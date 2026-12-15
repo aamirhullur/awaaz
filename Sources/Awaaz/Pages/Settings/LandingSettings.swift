@@ -4,6 +4,7 @@ import SwiftUI
 
 struct LandingSettings: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.appIcons) private var icons
 
     var body: some View {
         @Bindable var appState = appState
@@ -50,7 +51,7 @@ struct LandingSettings: View {
         let bundleID = BoxesModel.bundleID(ofKey: key)
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         return HStack(spacing: Brand.Spacing.md) {
-            SmallAppIcon(image: installed == nil ? nil : AppIconLookup.icon(for: bundleID))
+            SmallAppIcon(image: installed == nil ? nil : icons.icon(for: bundleID))
             VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
                 Text(name)
                     .font(Brand.Card.rowTitle)

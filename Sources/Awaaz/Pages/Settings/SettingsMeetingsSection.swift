@@ -6,6 +6,7 @@ import SwiftUI
 // ADR 0011 D388
 struct SettingsMeetingsSection: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.appIcons) private var icons
     @State private var browsers: Set<String> = []
 
     var body: some View {
@@ -115,7 +116,7 @@ struct SettingsMeetingsSection: View {
 
     private func icon(_ row: CallRuleRow) -> NSImage? {
         guard case .app(let bundleID) = row.kind, row.note == nil else { return nil }
-        return AppIconLookup.icon(for: bundleID)
+        return icons.icon(for: bundleID)
     }
 
     private func set(_ key: String, _ rule: CallRule) {

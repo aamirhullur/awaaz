@@ -14,7 +14,7 @@ final class AskCards {
     var stops: (CallWatch.Call) -> Void = { _ in }
     var settleItem: () -> Void = {}
     var announce: @MainActor (String) -> Void = SavedCards.post
-    var icon: (String) -> NSImage? = { AppIconLookup.icon(for: $0) }
+    var icon: (String) -> NSImage? = { AppIcons.workspace.icon(for: $0) }
     let card: DropCard
     private let watcher: CallWatcher
     private var shown: CallWatch.Call?

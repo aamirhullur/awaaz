@@ -55,6 +55,7 @@ final class UIWorld {
     let microphone = FakeInputUse()
     let systemAudio = GrantAnswer()
     let opened = OpenedURLs()
+    let icons = DrawnAppIcons()
     let leftovers: Leftovers
     let waits = Waits()
     private let directory: URL
@@ -166,6 +167,7 @@ final class UIWorld {
     func environment<V: View>(_ view: V) -> some View {
         view
             .environment(appState)
+            .environment(\.appIcons, icons.source)
             .defaultAppStorage(defaults)
     }
 

@@ -5,6 +5,7 @@ import SwiftUI
 
 struct NeverMuteList: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.appIcons) private var icons
     // ADR 0003 D2
     @State private var playing: [PlayingApp] = []
     // ADR 0003 D3
@@ -74,7 +75,7 @@ struct NeverMuteList: View {
     private func row(_ app: AwaazCore.Settings.MuteException) -> some View {
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID)
         return HStack(spacing: Brand.Spacing.md) {
-            SmallAppIcon(image: installed == nil ? nil : AppIconLookup.icon(for: app.bundleID))
+            SmallAppIcon(image: installed == nil ? nil : icons.icon(for: app.bundleID))
             VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
                 Text(app.name)
                     .font(Brand.Card.rowTitle)
