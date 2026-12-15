@@ -11,6 +11,14 @@ Builds and tests run on GitHub's macOS runners. `script/ci_only.py` refuses them
 - Read the results with gh: `gh pr checks <number>`, `gh run list --branch <branch>`, `gh run view <run-id> --log-failed`, and `gh run download <run-id>` for the logs and screenshots a run uploads.
 - Lint locally, which builds nothing: `python3 -I script/lint-repo.py` for the repo's text, ADR pointers and Markdown, and the source-scan registries of Tests/AwaazTests (IdleFreeTests, ConcurrencyEscapesTests and the rest, ADR 0014 D125), and a mutating call as the whole condition of `#expect` or `#require`, which does not compile (ADR 0014 D129), and a closure whose only `try` is inside `#expect(...)` or `#require(...)`, which Swift infers as non-throwing so the build fails (ADR 0014 D135), and a declaration in Sources that only Tests use (ADR 0014 D130), and an `exclude:` entry in Package.swift that names no file (ADR 0014 D132), on any machine with Python 3. Run it before every push: a registry left unchanged fails CI's Mac job about 10 minutes later. `--commit <rev>` lints a commit's tree instead of the working tree. On a Mac with Xcode 27, CI's format check is `xcrun swift-format format --configuration .swift-format -i <files>` on the Swift files you changed and then `git diff --exit-code`, and its lint is `xcrun swift-format lint --strict --configuration .swift-format <files>`.
 
+## Changelog
+
+A pull request says what it changes for the person in a change file of its own, never in CHANGELOG.md: two pull requests that each add a line to the same CHANGELOG.md list conflict on GitHub, which then runs no CI on them and will not merge them (ADR 0014 D136).
+
+1. Add `changes/<name>.md`, the name in lowercase letters, digits and hyphens (the branch's name fits). It holds a Keep a Changelog section heading such as `### Added`, `### Changed` or `### Fixed`, a blank line, and one `- ` line per change, written as a line under Unreleased in CHANGELOG.md was. One file may hold more than one section. `script/changelog.py` shows the form.
+2. The lint checks each change file's form. On a `feat`, `fix` or `perf` pull request that touches Sources/ or Resources/, it fails when the pull request adds no change file, and on any pull request it fails when a line is added under Unreleased in CHANGELOG.md without folding.
+3. Before a release, or whenever CHANGELOG.md should be current, run `python3 -I script/changelog.py fold` on fresh main and open a `docs(changelog)` pull request with CHANGELOG.md and the deleted change files. It puts each file's lines at the top of their section under Unreleased, the file that landed last on top, as lines added by hand were.
+
 ## Snapshot references
 
 AwaazUITests compares screenshots with references recorded on GitHub's `xcode-27` runner, which draws every screen the same on every run. A pull request that changes a view carries its own new references, recorded by CI's record-snapshots job and reviewed in the pull request:

@@ -2,6 +2,8 @@
 
 All notable changes to Awaaz. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+Changes not yet folded in wait in `changes/`, one file each, until `script/changelog.py fold` moves them under Unreleased.
+
 ## [Unreleased]
 
 ### Added

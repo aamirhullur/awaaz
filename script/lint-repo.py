@@ -487,6 +487,21 @@ def check_changelog_lists(repo):
     return problems
 
 
+# ADR 0014 D136
+def check_change_files(repo):
+    changelog = script_module("changelog")
+    problems = []
+    for path in repo.paths:
+        if not path.startswith(changelog.FOLDER):
+            continue
+        if not changelog.is_change_file(path):
+            problems.append(problem(path, 1, "change-file", "a change file is changes/<name>.md, the name in lowercase letters, digits and hyphens, with nothing else in changes/"))
+            continue
+        for line, message in changelog.parse(repo.text(path) or "")[1]:
+            problems.append(problem(path, line, "change-file", f"{message} (script/changelog.py shows the form)"))
+    return problems
+
+
 
 HOME_PATH = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
@@ -541,9 +556,9 @@ def check_markdown_placement(repo):
             continue
         if path in MARKDOWN_ROOT_ALLOWED:
             continue
-        if re.fullmatch(r"docs/adr/[^/]+\.md", path):
+        if re.fullmatch(r"docs/adr/[^/]+\.md", path) or path.startswith(script_module("changelog").FOLDER):
             continue
-        problems.append(problem(path, 1, "md-placement", "Markdown is only the root files and docs/adr/; put a fact in code where it is needed (a usage line, an error message, a check), and keep plans and notes out of the repo"))
+        problems.append(problem(path, 1, "md-placement", "Markdown is only the root files, docs/adr/ and change files in changes/; put a fact in code where it is needed (a usage line, an error message, a check), and keep plans and notes out of the repo"))
     return problems
 
 
@@ -761,36 +776,29 @@ def check_body(body):
     return [f"the description has no `{h}` heading" for h in BODY_HEADINGS if h not in lines]
 
 
-def unreleased_additions(new_text, diff):
-    lines = new_text.split("\n")
-    added = []
-    for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
-        start, count = int(hunk.group(1)), int(hunk.group(2) or "1")
-        added += range(start, start + count)
-    found = []
-    for number in added:
-        if not 1 <= number <= len(lines):
-            continue
-        line = lines[number - 1]
-        if not line.strip() or line.startswith("#"):
-            continue
-        section = next((lines[i] for i in range(number - 2, -1, -1) if lines[i].startswith("## ")), "")
-        if re.match(r"## \[?Unreleased\]?\s*$", section, re.IGNORECASE):
-            found.append(line)
-    return found
-
-
-def check_changelog(title, changed, additions):
+# ADR 0014 D136
+def check_changelog(title, changed, added, deleted, new_items):
+    """changed, added and deleted are the pull request's paths; new_items is how many more items
+    CHANGELOG.md has under Unreleased at its head than where it forked from main."""
+    is_change = script_module("changelog").is_change_file
+    problems = []
+    if new_items > 0 and not any(is_change(p) for p in deleted):
+        problems.append("it adds a line under Unreleased in CHANGELOG.md, which conflicts with every open pull request that adds one; put the line in a new file under changes/ instead (script/changelog.py shows the form)")
     kind = title.split("(", 1)[0]
-    if kind in CHANGELOG_EXEMPT:
-        return []
-    if any(p.startswith(("Sources/", "Resources/")) for p in changed) and not additions:
-        return [f"a {kind} change to Sources/ or Resources/ adds no line under Unreleased in CHANGELOG.md"]
-    return []
+    if kind not in CHANGELOG_EXEMPT and any(p.startswith(("Sources/", "Resources/")) for p in changed) and not any(is_change(p) for p in added):
+        problems.append(f"a {kind} change to Sources/ or Resources/ adds no file under changes/ saying what changed for the person (script/changelog.py shows the form)")
+    return problems
 
 
 def git(root, *args):
     return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=True).stdout
+
+
+def changelog_at(root, rev):
+    try:
+        return git(root, "show", f"{rev}:CHANGELOG.md")
+    except subprocess.CalledProcessError:
+        return ""
 
 
 def check_pull_request(root):
@@ -803,32 +811,34 @@ def check_pull_request(root):
     fork = git(root, "merge-base", base, head).strip()
     log = git(root, "log", "--format=%H%x00%B%x01", f"{fork}..{head}")
     messages = [tuple(entry.strip("\n").split("\0", 1)) for entry in log.split("\x01") if entry.strip()]
-    changed = [p for p in git(root, "diff", "--name-only", fork, head).split("\n") if p]
-    diff = git(root, "diff", "-U0", fork, head, "--", "CHANGELOG.md")
-    try:
-        new_text = git(root, "show", f"{head}:CHANGELOG.md")
-    except subprocess.CalledProcessError:
-        new_text = ""
-    additions = unreleased_additions(new_text, diff)
+    status = [line.split("\t") for line in git(root, "diff", "--name-status", "--no-renames", fork, head).split("\n") if line]
+    changed = [path for _, path in status]
+    added = [path for kind, path in status if kind == "A"]
+    deleted = [path for kind, path in status if kind == "D"]
+    items = [len(script_module("changelog").unreleased_items(changelog_at(root, rev))) for rev in (fork, head)]
     problems = []
     problems += [problem("pull-request", 1, "pr-title", m) for m in check_title(title)]
     problems += [problem("pull-request", 1, "pr-commits", m) for m in check_commits(messages)]
     problems += [problem("pull-request", 1, "pr-body", m) for m in check_body(body)]
-    problems += [problem("pull-request", 1, "pr-changelog", m) for m in check_changelog(title, changed, additions)]
+    problems += [problem("pull-request", 1, "pr-changelog", m) for m in check_changelog(title, changed, added, deleted, items[1] - items[0])]
     return problems
 
 
-REGISTRIES = []
+SCRIPT_MODULES = {}
+
+
+def script_module(name):
+    if name not in SCRIPT_MODULES:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py")
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        SCRIPT_MODULES[name] = module
+    return SCRIPT_MODULES[name]
 
 
 def registries_module():
-    if not REGISTRIES:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "registries.py")
-        spec = importlib.util.spec_from_file_location("registries", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        REGISTRIES.append(module)
-    return REGISTRIES[0]
+    return script_module("registries")
 
 
 def check_registries(repo):
@@ -1694,6 +1704,7 @@ TREE_RULES = {
     "paragraph": check_paragraphs,
     "heading-blank": check_heading_blanks,
     "changelog-list": check_changelog_lists,
+    "change-file": check_change_files,
     "personal": check_personal,
     "media": check_media,
     "md-placement": check_markdown_placement,
@@ -1965,6 +1976,10 @@ def self_test():
         ("heading-blank", {}, {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n- One.\n"}),
         ("changelog-list", {"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- One.\n- Two.\n\n### Fixed\n\n- Three.\n", "docs/a.md": "- loose\n\n- list\n"}, {"CHANGELOG.md": "# Changelog\n\n### Added\n\n- One.\n\n- Two.\n"}),
         ("changelog-list", {"CHANGELOG.md": "- One.\n\n```\ncode\n```\n\n- Two.\n"}, {"CHANGELOG.md": "1. One.\n\n\n2. Two.\n"}),
+        ("change-file", {"changes/fix-pill-2.md": "### Added\n\n- One.\n- Two.\n\n### Fixed\n\n- Three.\n"}, {"changes/fix-pill.md": "### Fixes\n\n- One.\n"}),
+        ("change-file", {"changes/a.md": "### Fixed\n\n- One.\n"}, {"changes/Fix_Pill.md": "### Fixed\n\n- One.\n"}),
+        ("change-file", {}, {"changes/notes.txt": "a\n"}),
+        ("md-placement", {"changes/a.md": "### Fixed\n\n- One.\n"}, {"notes/a.md": "# A\n"}),
         ("registry", {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated},
          {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated * 2}),
         ("package-exclude", {"Package.swift": "let p = Package(targets: [\n    .target(name: \"AwaazCore\", exclude: [\"Rules.swift\"]),\n    .testTarget(\n        name: \"AwaazTests\", dependencies: [.product(name: \"X\", package: \"X\")],\n        exclude: [\"FooTests.swift\"]),\n    .target(name: \"Tools\", path: \"script\", exclude: [\"run.sh\"]),\n    .testTarget(name: \"AwaazUITests\", exclude: [\"__Snapshots__\"]),\n])\n", "Tests/AwaazUITests/__Snapshots__/A/a.txt": "a\n"}, {"Package.swift": "let p = Package(targets: [\n    .target(name: \"AwaazCore\", exclude: [\"Rules.swift\", \"README.md\"]),\n])\n"}),
@@ -1983,7 +1998,6 @@ def self_test():
             found = TREE_RULES[rule](repo)
             if bool(found) != wanted:
                 failures.append(f"self-test: {rule}: the {label} sample {'passed' if wanted else 'failed'}: {found}")
-    changelog_new = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Was.\n- New.\n\n## [0.1.0] - 2026-10-28\n\n- Old.\n"
     pr_cases = [
         ("pr-title", lambda: check_title("ci(lint): repo text checks job"), lambda: check_title("ci(lint): add a job \u2014 fast")),
         ("pr-title", lambda: check_title("fix(app): locked takes stop on tap"), lambda: check_title("fix(app): a locked take always stops on the next tap")),
@@ -1991,10 +2005,10 @@ def self_test():
         ("pr-commits", lambda: check_commits([("a" * 40, "ci(lint): one line\n")]), lambda: check_commits([("b" * 40, "ci(lint): one line\n\nCo-Authored-By: X\n")])),
         ("pr-body", lambda: check_body("## Why\n\nx\n\n## Scope\n\ny\n\n## Verification\n\nz\n"), lambda: check_body("## Why\n\nx\n")),
         ("pr-body", lambda: check_body("## Why\n## Scope\n## Verification\n"), lambda: check_body("```\n## Why\n## Scope\n## Verification\n```\n")),
-        ("pr-changelog", lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions(changelog_new, "@@ -7,0 +8 @@\n+- New.\n")), lambda: check_changelog("fix(app): a b c", ["Sources/A.swift"], [])),
-        ("pr-changelog", lambda: check_changelog("test(app): a b c", ["Sources/A.swift"], []), lambda: check_changelog("feat(app): a b c", ["Resources/Info.plist"], [])),
-        ("pr-changelog", lambda: [], lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions("", "@@ -1,12 +0,0 @@\n"))),
-        ("pr-changelog", lambda: [], lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md"], unreleased_additions(changelog_new, "@@ -11,0 +12 @@\n+- Old.\n"))),
+        ("pr-changelog", lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "changes/fix-a.md"], ["changes/fix-a.md"], [], 0), lambda: check_changelog("fix(app): a b c", ["Sources/A.swift"], [], [], 0)),
+        ("pr-changelog", lambda: check_changelog("test(app): a b c", ["Sources/A.swift"], [], [], 0), lambda: check_changelog("feat(app): a b c", ["Resources/Info.plist", "changes/fix-a.md"], [], ["changes/fix-a.md"], 0)),
+        ("pr-changelog", lambda: check_changelog("docs(changelog): fold change files", ["CHANGELOG.md", "changes/a.md"], [], ["changes/a.md"], 3), lambda: check_changelog("fix(app): a b c", ["Sources/A.swift", "CHANGELOG.md", "changes/a.md"], ["changes/a.md"], [], 1)),
+        ("pr-changelog", lambda: check_changelog("docs(changelog): typo", ["CHANGELOG.md"], [], [], 0), lambda: check_changelog("docs(changelog): a b c", ["CHANGELOG.md"], [], [], 1)),
     ]
     for rule, good, bad in pr_cases:
         if good():
