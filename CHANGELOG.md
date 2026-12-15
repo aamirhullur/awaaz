@@ -54,6 +54,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- The dictation pill widens smoothly again as it listens: its left and right edges only ever move outward, where since the pill started widening before it grows taller each edge could step back a pixel and the pill shifted from side to side as the trace grew.
 - Awaaz's take recorder and the part that clears old takes no longer keep each other in memory. Nothing changes while the app runs, since it keeps both until it quits; Awaaz's own tests, which let them go, can now check that each test's history is closed before the next starts.
 - Live speaker labels no longer arrive late when the Mac is busy, most of all on the first call after installing or updating Awaaz, when it loads the speaker models for the first time. Telling voices apart now runs at the same priority as the transcript's own models instead of last, so Speaker 1, Speaker 2 show as soon as voices are heard.
 - A meeting still recording now shows on the Meetings page with the same Speaker 1, Speaker 2 and names the call panel shows, instead of Them for every line of the other side. The speakers are saved as the panel assigns them, so a meeting cut short by Quit or a crash keeps them.

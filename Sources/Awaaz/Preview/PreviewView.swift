@@ -142,8 +142,10 @@ struct PreviewView: View {
 
     private var panelHeight: CGFloat {
         guard model.isCard else { return Brand.Panel.captionRowHeight }
-        return Brand.Panel.textTop + min(model.textHeight, PreviewTextBlock.maxHeight)
+        let height =
+            Brand.Panel.textTop + min(model.textHeight, PreviewTextBlock.maxHeight)
             + Brand.Panel.captionRowHeight
+        return height.rounded(.up)
     }
 
     private var slotWidth: CGFloat {
@@ -225,7 +227,7 @@ struct CarryActions: View {
 }
 
 // ADR 0011 D390
-private nonisolated struct PanelLength: ViewModifier, Animatable {
+nonisolated struct PanelLength: ViewModifier, Animatable {
     let axis: Axis
     var length: CGFloat
 
@@ -235,9 +237,11 @@ private nonisolated struct PanelLength: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
+        // ADR 0011 D401
+        let whole = length.rounded()
         switch axis {
-        case .horizontal: content.frame(width: length, alignment: .bottomLeading)
-        case .vertical: content.frame(height: length, alignment: .bottomLeading)
+        case .horizontal: content.frame(width: whole, alignment: .bottomLeading)
+        case .vertical: content.frame(height: whole, alignment: .bottomLeading)
         }
     }
 }

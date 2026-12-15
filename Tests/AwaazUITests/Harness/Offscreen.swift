@@ -210,10 +210,11 @@ enum Offscreen {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    static func draw(_ host: NSView) -> NSImage {
+    // ADR 0011 D401
+    static func draw(_ host: NSView, scale: Int = 1) -> NSImage {
         let bounds = host.bounds
-        let width = Int(bounds.width.rounded())
-        let height = Int(bounds.height.rounded())
+        let width = Int(bounds.width.rounded()) * scale
+        let height = Int(bounds.height.rounded()) * scale
         guard
             let bitmap = NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,

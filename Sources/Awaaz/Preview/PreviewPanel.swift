@@ -221,7 +221,8 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         drag = nil
         if let screen = screenInUse {
             model.cardWidth = min(
-                Brand.Panel.cardWidth, screen.visibleFrame.width - Brand.Panel.screenMargin)
+                Brand.Panel.cardWidth,
+                (screen.visibleFrame.width - Brand.Panel.screenMargin).rounded(.down))
         }
         placeHome()
         if !isVisible {
