@@ -47,35 +47,48 @@ struct EndSortBenchTests {
         "Fay": "Moira",
     ]
 
+    // ADR 0016 D31
     static let scenes = [
         Bench.Scene(
             name: "four", seconds: 300,
             voices: ["Ana": "Samantha", "Bo": "Daniel", "Cy": "Karen", "Dee": "Rishi"], seed: 4),
         Bench.Scene(name: "six", seconds: 360, voices: six, seed: 6),
         Bench.Scene(name: "six long", seconds: 900, voices: six, seed: 16),
+        Bench.Scene(
+            name: "two", seconds: 180, voices: ["Ana": "Samantha", "Bo": "Daniel"], seed: 2),
+        Bench.Scene(
+            name: "three", seconds: 240,
+            voices: ["Ana": "Samantha", "Bo": "Daniel", "Cy": "Karen"], seed: 3),
+        Bench.Scene(
+            name: "lead", seconds: 360,
+            voices: ["Ana": "Samantha", "Bo": "Daniel", "Cy": "Karen", "Dee": "Rishi"],
+            weights: ["Ana": 12], turns: ["Ana": [2, 3, 4, 5], "Bo": [1], "Cy": [1], "Dee": [1]],
+            seed: 21),
+        Bench.Scene(
+            name: "uneven", seconds: 480,
+            voices: six.merging(["Gus": "Fred"]) { first, _ in first },
+            weights: ["Ana": 8, "Bo": 5, "Cy": 3, "Dee": 2, "Eli": 1, "Fay": 1, "Gus": 1],
+            seed: 22),
+        Bench.Scene(
+            name: "short", seconds: 100,
+            voices: ["Ana": "Samantha", "Bo": "Daniel", "Cy": "Karen"], seed: 23),
+        Bench.Scene(
+            name: "short five", seconds: 110,
+            voices: [
+                "Ana": "Samantha", "Bo": "Daniel", "Cy": "Karen", "Dee": "Rishi", "Eli": "Kathy",
+            ],
+            seed: 24),
     ]
 
-    static let settings = [
-        Setting(name: "shipped 0.6 Fa 0.07 Fb 0.8", config: .default),
-        Setting(
-            name: "Fb 0.4",
-            config: OfflineDiarizerConfig(clusteringThreshold: 0.6, Fa: 0.07, Fb: 0.4)),
-        Setting(
-            name: "Fb 0.2",
-            config: OfflineDiarizerConfig(clusteringThreshold: 0.6, Fa: 0.07, Fb: 0.2)),
-        Setting(
-            name: "Fa 0.15",
-            config: OfflineDiarizerConfig(clusteringThreshold: 0.6, Fa: 0.15, Fb: 0.8)),
-        Setting(
-            name: "Fa 0.3",
-            config: OfflineDiarizerConfig(clusteringThreshold: 0.6, Fa: 0.3, Fb: 0.8)),
-        Setting(
-            name: "AHC 0.4",
-            config: OfflineDiarizerConfig(clusteringThreshold: 0.4, Fa: 0.07, Fb: 0.8)),
-        Setting(
-            name: "AHC 0.8",
-            config: OfflineDiarizerConfig(clusteringThreshold: 0.8, Fa: 0.07, Fb: 0.8)),
-    ]
+    static let settings = [0.07, 0.1, 0.15, 0.2].map { fa in
+        let shipped = OfflineDiarizerConfig.default
+        return fa == shipped.Fa
+            ? Setting(name: "shipped 0.6 Fa \(fa) Fb 0.8", config: shipped)
+            : Setting(
+                name: "Fa \(fa)",
+                config: OfflineDiarizerConfig(
+                    clusteringThreshold: shipped.clusteringThreshold, Fa: fa, Fb: shipped.Fb))
+    }
 
     static func show(_ line: String) {
         print(line)

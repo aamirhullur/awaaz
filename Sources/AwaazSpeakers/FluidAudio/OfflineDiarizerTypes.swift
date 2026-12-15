@@ -172,7 +172,8 @@ public struct OfflineDiarizerConfig: Sendable {
 
         public static let community = Clustering(
             threshold: 0.6,
-            warmStartFa: 0.07,
+            // ADR 0016 D31
+            warmStartFa: 0.15,
             warmStartFb: 0.8,
             minSpeakers: nil,
             maxSpeakers: nil,

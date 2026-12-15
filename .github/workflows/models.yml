@@ -40,7 +40,7 @@ on:
         type: boolean
         default: true
       end_sort_bench:
-        description: Run the end sort bench, up to 55 more minutes
+        description: Run the end sort bench, up to 65 more minutes
         type: boolean
         default: false
 
@@ -78,7 +78,7 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     runs-on: xcode-27
     # ADR 0016 D22
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.bench || inputs.end_sort_bench) && 75 || 30 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.bench || inputs.end_sort_bench) && 85 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -159,7 +159,8 @@ jobs:
       # ADR 0016 D29
       - name: End sort bench
         if: github.event_name == 'workflow_dispatch' && inputs.end_sort_bench
-        timeout-minutes: 55
+        # ADR 0016 D31
+        timeout-minutes: 65
         env:
           # ADR 0016 D24
           SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned,warnings=suppressed

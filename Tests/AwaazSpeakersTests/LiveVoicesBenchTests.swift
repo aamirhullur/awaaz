@@ -36,6 +36,9 @@ struct LiveVoicesBenchTests {
         let seconds: Double
         let voices: [String: String]
         var joins: [String: Double] = [:]
+        // ADR 0016 D31
+        var weights: [String: Double] = [:]
+        var turns: [String: [Int]] = [:]
         let seed: UInt64
     }
 
@@ -137,6 +140,20 @@ struct LiveVoicesBenchTests {
         return said.map { $0 * 0.05 / rms }
     }
 
+    // ADR 0016 D31
+    static func pick(
+        from candidates: [String], weights: [String: Double], using random: inout Seeded
+    ) -> String? {
+        let total = candidates.reduce(0) { $0 + weights[$1, default: 1] }
+        guard total > 0 else { return candidates.randomElement(using: &random) }
+        var left = Double.random(in: 0..<total, using: &random)
+        for candidate in candidates {
+            left -= weights[candidate, default: 1]
+            if left < 0 { return candidate }
+        }
+        return candidates.last
+    }
+
     static func make(_ scene: Scene, in folder: URL) async throws -> Call? {
         var random = Seeded(state: scene.seed)
         let rate = 16_000.0
@@ -149,9 +166,14 @@ struct LiveVoicesBenchTests {
         while at < scene.seconds {
             let present = speakers.filter { scene.joins[$0, default: 0] <= at }
             let others = present.filter { $0 != last }
-            guard let speaker = (others.isEmpty ? present : others).randomElement(using: &random)
+            let candidates = others.isEmpty ? present : others
+            guard
+                let speaker = scene.weights.isEmpty
+                    ? candidates.randomElement(using: &random)
+                    : pick(from: candidates, weights: scene.weights, using: &random)
             else { break }
-            let count = [1, 1, 1, 2, 2, 3].randomElement(using: &random) ?? 1
+            let count =
+                (scene.turns[speaker] ?? [1, 1, 1, 2, 2, 3]).randomElement(using: &random) ?? 1
             var words: [String] = []
             for _ in 0..<count {
                 words.append(sentences.randomElement(using: &random) ?? "Yeah.")
