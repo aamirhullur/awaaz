@@ -1112,6 +1112,412 @@ def check_package_excludes(repo):
 
 
 
+SNAPSHOT_FOLDER = "/__Snapshots__/"
+SNAPSHOT_HELPERS = {
+    "Snapshots.assertImage": ((), "named: name, fileID: fileID"),
+    "Snapshots.assertScreens": (("Appearance",), 'named: "\\(name)-\\(appearance.rawValue)"'),
+    "Snapshots.assertWindow": (("WindowSize", "Appearance"), 'named: "\\(name)-\\(size.rawValue)"'),
+}
+SNAPSHOT_DIRECT = re.compile(r"\b(?:verifySnapshot|assertSnapshot|assertSnapshots)\s*\(")
+SNAPSHOT_BASE_CALL = re.compile(r"(?<![\w.])Snapshots\s*\.\s*(assertImage|assertScreens|assertWindow)\s*\(")
+SWIFT_FUNC = re.compile(r"\bfunc\s+([A-Za-z_]\w*)\s*(?:<[^>{]*>)?\s*\(")
+SWIFT_ENUM = re.compile(r"\benum\s+(\w+)\b[^{]*\{")
+WILDCARD = None
+
+
+def swift_scan(text):
+    """Swift code with comments blanked and each string literal's own text as S, its
+    interpolations kept as code, so brackets balance; and each literal by its start, as
+    (end, pieces), a piece its text or an interpolation's (start, stop)."""
+    code, literals, length = list(text), {}, len(text)
+
+    def blank(start, stop, mark):
+        for index in range(start, min(stop, length)):
+            if code[index] != "\n":
+                code[index] = mark
+
+    def string(start):
+        hashes = len(re.match(r"#*", text[start:]).group(0))
+        quote = start + hashes
+        delimiter = '"""' if text.startswith('"""', quote) else '"'
+        closer, escape = delimiter + "#" * hashes, "\\" + "#" * hashes
+        index, pieces, piece = quote + len(delimiter), [], []
+        blank(start, index, "S")
+        while index < length:
+            if text.startswith(closer, index):
+                blank(index, index + len(closer), "S")
+                index += len(closer)
+                break
+            if delimiter == '"' and text[index] == "\n":
+                break
+            if text.startswith(escape, index):
+                after = index + len(escape)
+                if after < length and text[after] == "(":
+                    blank(index, after, "S")
+                    close = scan(after + 1, ")")
+                    pieces += ["".join(piece), (after + 1, close)]
+                    piece = []
+                    index = close + 1
+                    continue
+                if after < length:
+                    piece.append({"n": "\n", "t": "\t", "0": "\0"}.get(text[after], text[after]))
+                blank(index, after + 1, "S")
+                index = after + 1
+                continue
+            piece.append(text[index])
+            blank(index, index + 1, "S")
+            index += 1
+        pieces.append("".join(piece))
+        literals[start] = (index, [p for p in pieces if p != ""])
+        return index
+
+    def scan(index, stop):
+        depth = 0
+        while index < length:
+            char = text[index]
+            if text.startswith("//", index):
+                end = text.find("\n", index)
+                end = length if end < 0 else end
+                blank(index, end, " ")
+                index = end
+                continue
+            if text.startswith("/*", index):
+                start, nesting, index = index, 1, index + 2
+                while index < length and nesting:
+                    if text.startswith("/*", index):
+                        nesting, index = nesting + 1, index + 2
+                    elif text.startswith("*/", index):
+                        nesting, index = nesting - 1, index + 2
+                    else:
+                        index += 1
+                blank(start, index, " ")
+                continue
+            if char == '"' or (char == "#" and re.match(r"#+\"", text[index:])):
+                index = string(index)
+                continue
+            if char in "([{":
+                depth += 1
+            elif char in ")]}":
+                if depth == 0 and char == stop:
+                    return index
+                depth -= 1
+            index += 1
+        return length
+
+    scan(0, None)
+    return "".join(code), literals
+
+
+def bracket_close(code, opening):
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    depth = 0
+    for index in range(opening, len(code)):
+        if code[index] in "([{":
+            depth += 1
+        elif code[index] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return index if code[index] == pairs[code[opening]] else -1
+    return -1
+
+
+def bracket_parts(code, opening, close):
+    spans, depth, start = [], 0, opening + 1
+    for index in range(opening + 1, close):
+        if code[index] in "([{":
+            depth += 1
+        elif code[index] in ")]}":
+            depth -= 1
+        elif code[index] == "," and depth == 0:
+            spans.append((start, index))
+            start = index + 1
+    spans.append((start, close))
+    return [(start, stop) for start, stop in spans if code[start:stop].strip()]
+
+
+def argument_spans(code, opening, close):
+    arguments = {}
+    for start, stop in bracket_parts(code, opening, close):
+        label = re.match(r"\s*([A-Za-z_]\w*)\s*:(?!:)", code[start:stop])
+        arguments[label.group(1) if label else "_"] = (start + label.end() if label else start, stop)
+    return arguments
+
+
+def swift_functions(code):
+    functions = []
+    for found in SWIFT_FUNC.finditer(code):
+        opening = found.end() - 1
+        close = bracket_close(code, opening)
+        body = code.find("{", close)
+        if close < 0 or body < 0 or re.search(r"\bfunc\b|[}=;]", code[close + 1:body]):
+            continue
+        parameters, labels = {}, []
+        for start, stop in bracket_parts(code, opening, close):
+            head, _, rest = code[start:stop].partition(":")
+            names = head.split()
+            if names:
+                labels.append(names[0])
+                parameters[names[-1]] = (names[0], rest)
+        functions.append({
+            "name": found.group(1), "signature": found.group(1) + "(" + "".join(f"{label}:" for label in labels) + ")",
+            "parameters": parameters, "body": (body, bracket_close(code, body)),
+        })
+    return functions
+
+
+def snapshot_sanitized(name):
+    return re.sub(r"^-|-$", "", re.sub(r"\W+", "-", name))
+
+
+def snapshot_runs(pieces):
+    runs = []
+    for piece in pieces:
+        if isinstance(piece, str) and runs and isinstance(runs[-1], str):
+            runs[-1] += piece
+        else:
+            runs.append(piece)
+    return runs
+
+
+def snapshot_inner(pieces):
+    """The regex a reference name matches once swift-snapshot-testing sanitizes it: each run
+    of non-word characters one hyphen, a hyphen at either end dropped."""
+    runs = snapshot_runs(pieces)
+    parts = []
+    for index, run in enumerate(runs):
+        if run is WILDCARD:
+            parts.append(r"[\w-]*")
+        elif isinstance(run, tuple):
+            parts.append("(?:" + "|".join(map(re.escape, run)) + ")")
+        else:
+            run = re.sub(r"\W+", "-", run)
+            if index == 0 and run.startswith("-"):
+                run = run[1:]
+            if index == len(runs) - 1 and run.endswith("-"):
+                run = run[:-1]
+            parts.append(re.escape(run))
+    return "".join(parts)
+
+
+def snapshot_shown(pieces):
+    return "".join("*" if run is WILDCARD else "{" + ",".join(run) + "}" if isinstance(run, tuple) else run
+                   for run in snapshot_runs(pieces))
+
+
+def name_alternatives(code, text, start, stop, literals):
+    while start < stop and code[start].isspace():
+        start += 1
+    while stop > start and code[stop - 1].isspace():
+        stop -= 1
+    depth = 0
+    for index in range(start, stop):
+        if code[index] in "([{":
+            depth += 1
+        elif code[index] in ")]}":
+            depth -= 1
+        elif code[index] == "?" and depth == 0 and index > start and code[index - 1].isspace():
+            inner = 0
+            for colon in range(index + 1, stop):
+                if code[colon] in "([{":
+                    inner += 1
+                elif code[colon] in ")]}":
+                    inner -= 1
+                elif code[colon] == ":" and inner == 0:
+                    return (name_alternatives(code, text, index + 1, colon, literals)
+                            + name_alternatives(code, text, colon + 1, stop, literals))
+            break
+    if start not in literals or literals[start][0] != stop:
+        return [[WILDCARD]]
+    names = [[]]
+    for piece in literals[start][1]:
+        if isinstance(piece, str):
+            names = [name + [piece] for name in names]
+            continue
+        inner = name_alternatives(code, text, *piece, literals)
+        if any(WILDCARD in alternative for alternative in inner):
+            inner = [[WILDCARD]]
+        names = [name + alternative for name in names for alternative in inner]
+    return names
+
+
+def enum_cases(repo, swift, name, scanned):
+    for path in swift:
+        if f"enum {name}" not in (repo.text(path) or ""):
+            continue
+        code = scanned(path)[0]
+        for found in SWIFT_ENUM.finditer(code):
+            if found.group(1) != name:
+                continue
+            text = repo.text(path)
+            body = text[found.end():bracket_close(code, found.end() - 1)]
+            cases = []
+            for line in re.findall(r"(?m)^\s*case\s+([^\n{(]+)$", body):
+                for case in line.split(","):
+                    raw = re.match(r"\s*(\w+)\s*(?:=\s*\"([^\"]*)\")?", case)
+                    if raw:
+                        cases.append(raw.group(2) if raw.group(2) is not None else raw.group(1))
+            return cases
+    return None
+
+
+def snapshot_sites(path, text, scan):
+    """Each call that draws references: (line, test name, name alternatives, helper, any appearance)."""
+    code, literals = scan
+    functions = swift_functions(code)
+    problems, sites = [], []
+
+    def enclosing(offset):
+        inside = [f for f in functions if f["body"][0] < offset < f["body"][1]]
+        return max(inside, key=lambda f: f["body"][0]) if inside else None
+
+    def forwards(function):
+        default = function["parameters"].get("testName", ("", ""))[1]
+        return "#function" in default
+
+    wrappers = {}
+    calls = []
+    changed = True
+    while changed:
+        changed = False
+        callees = [(SNAPSHOT_BASE_CALL, None)] + [
+            (re.compile(rf"(?<![\w.])(?:(?:self|Self)\s*\.\s*)?{re.escape(name)}\s*\("), name) for name in wrappers]
+        calls = []
+        for pattern, wrapper in callees:
+            for found in pattern.finditer(code):
+                if re.search(r"\bfunc\s*$", code[max(0, found.start() - 40):found.start()]):
+                    continue
+                helper = "Snapshots." + found.group(1) if wrapper is None else wrappers[wrapper]
+                calls.append((found, helper))
+        for found, helper in calls:
+            outer = enclosing(found.start())
+            if outer is None or outer["name"] in wrappers or not forwards(outer):
+                continue
+            arguments = argument_spans(code, found.end() - 1, bracket_close(code, found.end() - 1))
+            if "testName" in arguments and code[slice(*arguments["testName"])].strip() == "testName":
+                wrappers[outer["name"]] = helper
+                changed = True
+    for found, helper in sorted(calls, key=lambda call: call[0].start()):
+        line = line_of(text, found.start())
+        opening = found.end() - 1
+        close = bracket_close(code, opening)
+        arguments = argument_spans(code, opening, close)
+        outer = enclosing(found.start())
+        if "testName" in arguments:
+            value, stop = arguments["testName"]
+            given = code[value:stop].strip()
+            if given == "testName" and outer is not None and outer["name"] in wrappers:
+                named = arguments.get("named")
+                own = [internal for internal, (label, _) in outer["parameters"].items() if label == "named"]
+                if named is None or code[slice(*named)].strip() not in own:
+                    problems.append(problem(path, line, "snapshot",
+                        f"{outer['name']} passes its test's name on but not its own named: parameter as is, so the lint cannot read the references it draws; pass named: through unchanged"))
+                continue
+            names = name_alternatives(code, text, value, stop, literals)
+            if len(names) != 1 or WILDCARD in names[0]:
+                problems.append(problem(path, line, "snapshot",
+                    "testName: is not a plain string literal, so the lint cannot read the references this call draws"))
+                continue
+            test = "".join(names[0])
+        elif outer is None:
+            problems.append(problem(path, line, "snapshot",
+                "this call is outside a func, so the lint cannot read the test name its references carry"))
+            continue
+        else:
+            test = outer["signature"]
+        if "named" not in arguments:
+            problems.append(problem(path, line, "snapshot",
+                "this call has no named: argument, so the lint cannot read the references it draws"))
+            continue
+        names = name_alternatives(code, text, *arguments["named"], literals)
+        sites.append((line, test, names, helper, "appearances" in arguments))
+    return problems, sites
+
+
+# ADR 0014 D134
+def check_snapshots(repo):
+    swift = [path for path in repo.paths if path.startswith("Tests/") and path.endswith(".swift")
+             and re.search(r"Snapshot|enum (?:Appearance|WindowSize)\b", repo.text(path) or "")]
+    references = [path for path in repo.paths if SNAPSHOT_FOLDER in "/" + path and path.endswith(".png")]
+    scans = {}
+
+    def scanned(path):
+        if path not in scans:
+            scans[path] = swift_scan(repo.text(path) or "")
+        return scans[path]
+
+    harness = [path for path in swift if re.search(r"\benum\s+Snapshots\b", scanned(path)[0])]
+    problems = []
+    for path in swift:
+        if path in harness:
+            continue
+        for found in SNAPSHOT_DIRECT.finditer(scanned(path)[0]):
+            problems.append(problem(path, line_of(repo.text(path), found.start()), "snapshot",
+                "compare through Snapshots.assertImage, assertScreens or assertWindow, whose references the lint can match to their test"))
+    users = [path for path in swift if path not in harness and SNAPSHOT_BASE_CALL.search(scanned(path)[0])]
+    if not users and not references:
+        return problems
+    if len(harness) != 1:
+        return problems + [problem("Tests/", 1, "snapshot",
+            f"found {len(harness)} files declaring enum Snapshots, so the lint cannot read how references are named")]
+    harness_text = repo.text(harness[0]) or ""
+    for helper, (_, naming) in SNAPSHOT_HELPERS.items():
+        if naming not in harness_text:
+            problems.append(problem(harness[0], 1, "snapshot",
+                f"{helper} no longer names references with `{naming}`; update SNAPSHOT_HELPERS in script/lint-repo.py to match"))
+    cases = {}
+    for name in {name for suffix, _ in SNAPSHOT_HELPERS.values() for name in suffix}:
+        cases[name] = enum_cases(repo, swift, name, scanned)
+        if not cases[name]:
+            problems.append(problem(harness[0], 1, "snapshot", f"found no cases of enum {name} under Tests/, which names references"))
+    if problems:
+        return problems
+    folders = {}
+    for path in references:
+        folder, _, file = path.rpartition("/")
+        folders.setdefault(folder, []).append(file)
+    drawn = {}
+    for path in users:
+        text = repo.text(path) or ""
+        found, sites = snapshot_sites(path, text, scanned(path))
+        problems += found
+        directory, _, file = path.rpartition("/")
+        folder = f"{directory}/__Snapshots__/{file[:-len('.swift')]}"
+        files = folders.get(folder, [])
+        patterns = drawn.setdefault(folder, [])
+        for line, test, names, helper, any_appearance in sites:
+            suffixes = [[]]
+            for name in SNAPSHOT_HELPERS[helper][0]:
+                if name == "Appearance" and any_appearance:
+                    suffixes = [s + ["-", tuple(cases[name])] for s in suffixes]
+                else:
+                    suffixes = [s + ["-", case] for s in suffixes for case in cases[name]]
+            prefix = re.escape(snapshot_sanitized(test)) + r"\."
+            for pieces in names:
+                for suffix in suffixes:
+                    whole = pieces + suffix
+                    regex = re.compile(prefix + snapshot_inner(whole) + r"\.png")
+                    patterns.append(regex)
+                    if not any(regex.fullmatch(name) for name in files):
+                        shown = snapshot_sanitized(test) + "." + snapshot_shown(whole) + ".png"
+                        problems.append(problem(path, line, "snapshot",
+                            f"{test} compares {shown} but {folder}/ has none; record it on the runner (AGENTS.md, Snapshot references)"))
+    for folder, files in sorted(folders.items()):
+        source = folder.replace("/__Snapshots__/", "/") + ".swift"
+        for file in sorted(files):
+            if any(regex.fullmatch(file) for regex in drawn.get(folder, [])):
+                continue
+            if source not in repo.paths:
+                why = f"there is no {source}"
+            elif folder not in drawn:
+                why = f"{source} draws no references"
+            else:
+                why = f"no call in {source} draws it"
+            problems.append(problem(f"{folder}/{file}", 1, "snapshot",
+                f"{why}, so no test compares this reference; delete it, or record the references again on the runner (AGENTS.md, Snapshot references)"))
+    return problems
+
+
+
 TREE_RULES = {
     "adr": check_adr,
     "ascii": check_ascii,
@@ -1127,6 +1533,7 @@ TREE_RULES = {
     "expect-mutating": check_expect_mutating,
     "test-only": check_test_only,
     "package-exclude": check_package_excludes,
+    "snapshot": check_snapshots,
 }
 
 
@@ -1239,6 +1646,39 @@ def test_only_self_test():
     return failures
 
 
+SNAPSHOT_HARNESS = (
+    "enum Snapshots {\n    enum WindowSize: String {\n        case standard\n        case minimum\n    }\n"
+    "    static func assertScreens(named name: String) {\n        assertImage(named: \"\\(name)-\\(appearance.rawValue)\", fileID: fileID)\n    }\n"
+    "    static func assertImage(named name: String) {\n        verifySnapshot(named: name, fileID: fileID)\n    }\n"
+    "    static func assertWindow(named name: String) {\n        assertScreens(named: \"\\(name)-\\(size.rawValue)\", testName: testName)\n    }\n}\n"
+    "enum Appearance: String {\n    case light, dark\n}\n")
+SNAPSHOT_TESTS = (
+    "extension OffscreenUI {\n    struct Sheets {\n"
+    "        @Test func add() {\n            Snapshots.assertScreens(view, size: s, named: \"add\") // named: \"gone\"\n        }\n"
+    "        @Test(arguments: [true, false])\n        func tab(on: Bool) {\n"
+    "            Snapshots.assertWindow(world, named: \"tab-\\(on ? \"on\" : \"off\")\")\n        }\n"
+    "        @Test func kind() {\n            for kind in kinds {\n                sheet(named: \"kind-\\(kind)\")\n            }\n        }\n"
+    "        @Test func row() {\n            Snapshots.assertImage(image, named: \"row\", testName: \"rows()\")\n        }\n"
+    "        private func sheet(named name: String, testName: String = #function) {\n"
+    "            Snapshots.assertScreens(v, size: s, named: name, testName: testName)\n        }\n    }\n}\n")
+
+
+def snapshot_samples():
+    folder = "Tests/AwaazUITests/__Snapshots__/SheetTests/"
+    pictures = ["add.add-light", "add.add-dark", "kind.kind-x-light", "kind.kind-x-dark", "rows.row"]
+    pictures += [f"tab-on.tab-{on}-{size}-{look}" for on in ("on", "off") for size in ("standard", "minimum") for look in ("light", "dark")]
+    good = {"Tests/AwaazUITests/Harness/Snapshots.swift": SNAPSHOT_HARNESS, "Tests/AwaazUITests/SheetTests.swift": SNAPSHOT_TESTS}
+    good.update({f"{folder}{name}.png": None for name in pictures})
+    orphan = dict(good, **{f"{folder}add.gone-light.png": None})
+    missing = {path: text for path, text in good.items() if not path.endswith("add.add-dark.png")}
+    no_file = dict(good, **{"Tests/AwaazUITests/__Snapshots__/GoneTests/a.a-light.png": None})
+    no_kind = {path: text for path, text in good.items() if "/kind." not in path}
+    direct = dict(good, **{"Tests/AwaazUITests/SheetTests.swift": SNAPSHOT_TESTS.replace(
+        "Snapshots.assertImage(image, named:", "assertSnapshot(of: image, as: .image, named:")})
+    renamed = dict(good, **{"Tests/AwaazUITests/SheetTests.swift": SNAPSHOT_TESTS.replace("func add()", "func added()")})
+    return [("snapshot", good, bad) for bad in (orphan, missing, no_file, no_kind, direct, renamed)]
+
+
 def self_test():
     pointer = "// ADR" + " 0001 D"
     home = "/Us" + "ers/"
@@ -1312,6 +1752,7 @@ def self_test():
          {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
     ]
     cases += expect_mutating_cases()
+    cases += snapshot_samples()
     failures = []
     for rule, good, bad in cases:
         for label, files, wanted in (("good", good, False), ("bad", bad, True)):

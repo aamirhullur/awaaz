@@ -5,8 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ "$#" -ne 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "usage: script/snapshot-pull.sh <run-id>"
-  echo "Copies the references a CI record-snapshots run recorded into Tests/AwaazUITests/__Snapshots__,"
-  echo "and its review sheets into .build/snapshot-review, one path printed per sheet. The run must"
+  echo "Replaces Tests/AwaazUITests/__Snapshots__ with the references a CI record-snapshots run recorded,"
+  echo "and copies its review sheets into .build/snapshot-review, one path printed per sheet. The run must"
   echo "have recorded this checkout's HEAD. Start one with: gh workflow run CI --ref <branch> -f record_snapshots=true"
   [ "$#" -eq 1 ] && exit 0
   exit 64
@@ -42,6 +42,9 @@ fi
 
 gh run download "$RUN" --name snapshots --dir "$WORK/snapshots"
 gh run download "$RUN" --name snapshot-review --dir "$WORK/review" 2>/dev/null || mkdir -p "$WORK/review"
+# ADR 0014 D134
+rm -rf "$SNAPSHOTS"
+mkdir -p "$SNAPSHOTS"
 cp -R "$WORK/snapshots/." "$SNAPSHOTS/"
 rm -rf "$OUT"
 mkdir -p "$OUT"

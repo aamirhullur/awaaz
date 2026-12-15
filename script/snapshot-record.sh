@@ -17,6 +17,8 @@ LOG=".build-verify/snapshot-record.log"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 mkdir -p "$(dirname "$LOG")"
 
+# ADR 0014 D134
+find "$SNAPSHOTS" -name '*.png' -delete
 status=0
 SNAPSHOT_TESTING_RECORD=all swift test --scratch-path .build-verify --skip-build \
   --filter AwaazUITests >"$LOG" 2>&1 || status=$?
