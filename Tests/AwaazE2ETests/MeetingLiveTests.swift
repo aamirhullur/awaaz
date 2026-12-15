@@ -846,13 +846,13 @@ extension E2E {
             }
         }
 
-        // ADR 0011 D387
+        // ADR 0017 D56
         @Test func theAskCardKeepsTheCallAndNeverTakesTheKeys() async throws {
             try await Self.withAsk { app, card in
                 let front = SystemFocus.frontPID
                 let title = try await app.text(.id("meeting.ask.title"), in: card)
                 #expect(title == "Keep this Google Meet call as text?")
-                #expect(card.first(.containing("Always for Google Meet")) != nil)
+                #expect(card.first(.containing("Later Google Meet calls are kept too")) != nil)
                 #expect(app.app.focusedWindow?.first(.id("meeting.ask")) == nil)
                 #expect(SystemFocus.frontPID == front, "the app in front keeps the focus")
                 app.expectInBackground("while the ask card shows")
@@ -870,7 +870,7 @@ extension E2E {
         // ADR 0011 D387
         @Test func notNowLiftsTheAskAndRecordsNothing() async throws {
             try await Self.withAsk { app, card in
-                try await app.press(.button("Not now"), in: card)
+                try await app.press(.id("meeting.ask.notNow"), in: card)
                 try await Wait.until("the ask card to lift") {
                     Self.window(app, holding: "meeting.ask") == nil
                 }

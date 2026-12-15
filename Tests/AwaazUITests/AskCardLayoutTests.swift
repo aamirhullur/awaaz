@@ -10,14 +10,16 @@ extension OffscreenUI {
     @Suite("Ask card layout")
     struct AskCardLayout {
         nonisolated enum Shown: String, CaseIterable, CustomTestStringConvertible, Sendable {
-            case parley, meet, huddle, event, long, longEvent, noAlways
+            case parley, meet, huddle, event, long, longEvent, plain
 
             var testDescription: String { rawValue }
         }
 
-        static let drawn: Set<String> = [
-            "icon", "title", "promise", "always", "always.label", "never", "notNow", "keep",
-        ]
+        nonisolated enum Notice: String, CaseIterable, CustomTestStringConvertible, Sendable {
+            case huddle, event, long, longEvent
+
+            var testDescription: String { rawValue }
+        }
 
         static let rules = LayoutRules(
             edge: EdgeInsets(
@@ -27,111 +29,168 @@ extension OffscreenUI {
         // ADR 0013 D285
         static let slack: CGFloat = 1
 
-        static let longEvent =
-            "Quarterly planning review for the Riverbend Conference Bridge rollout across the "
-            + "northern and coastal regions"
+        static func ask(_ shown: Shown) throws -> (ask: AskCard.Ask, icon: NSImage?) {
+            let found = try #require(MeetingLive.asks.first { $0.name == shown.rawValue })
+            return (found.ask, found.hasIcon ? MeetingLive.standInIcon : nil)
+        }
 
-        static func card(_ shown: Shown) throws -> (ask: AskCard.Ask, always: Bool) {
+        static func notice(_ shown: Notice) throws -> (title: String, icon: NSImage?) {
+            let found = try #require(MeetingLive.notices.first { $0.name == shown.rawValue })
+            return (found.title, found.hasIcon ? MeetingLive.standInIcon : nil)
+        }
+
+        // ADR 0017 D56
+        static func shortens(_ shown: Shown) -> Set<String> {
             switch shown {
-            case .longEvent:
-                return (
-                    AskCard.Ask(
-                        bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
-                        event: longEvent),
-                    false
-                )
-            case .noAlways:
-                return (
-                    AskCard.Ask(
-                        bundleID: "com.example.ember", call: "Ember call", ruleName: "Ember",
-                        takesAlways: false),
-                    false
-                )
-            case .parley, .meet, .huddle, .event, .long:
-                let found = try #require(MeetingLive.asks.first { $0.name == shown.rawValue })
-                return (found.ask, found.always)
+            case .long, .longEvent: ["title"]
+            case .parley, .meet, .huddle, .event, .plain: []
             }
         }
 
-        static func shortens(_ shown: Shown) -> Set<String> {
-            switch shown {
-            case .long: ["title", "always.label"]
-            case .longEvent: ["title"]
-            case .parley, .meet, .huddle, .event, .noAlways: []
-            }
+        static func layout(_ view: some View, appearance: Offscreen.Appearance) -> DrawnLayout? {
+            Offscreen.drawnLayout(
+                view.meetingSurface(radius: Brand.Meeting.radius).padding(12),
+                size: .width(Brand.Meeting.askWidth + 24), appearance: appearance)
         }
 
         @Test(arguments: Shown.allCases)
         func everyControlStaysInsideTheCardWholeAndApart(_ shown: Shown) throws {
-            let (ask, always) = try Self.card(shown)
+            let (ask, icon) = try Self.ask(shown)
             for appearance in Offscreen.Appearance.allCases {
                 let layout = try #require(
-                    Offscreen.drawnLayout(
-                        AskCard(ask: ask, always: always)
-                            .meetingSurface(radius: Brand.Meeting.radius)
-                            .padding(12),
-                        size: .width(Brand.Meeting.askWidth + 24), appearance: appearance),
+                    Self.layout(AskCard(ask: ask, icon: icon), appearance: appearance),
                     "\(shown) names no card")
-                let drawn =
-                    ask.takesAlways
-                    ? Self.drawn : Self.drawn.subtracting(["always", "always.label"])
                 #expect(
-                    Set(layout.elements.map(\.name)) == drawn,
+                    Set(layout.elements.map(\.name))
+                        == ["icon", "title", "detail", "keep", "notNow"],
                     "\(shown), \(appearance.rawValue) draws other elements")
                 let problems =
                     Self.rules.problems(in: layout)
                     + Self.cutShort(
-                        ask, in: layout, appearance: appearance, allowing: Self.shortens(shown))
+                        [("title", ask.title), ("detail", ask.detail)], in: layout,
+                        appearance: appearance, allowing: Self.shortens(shown))
                 #expect(
                     problems.isEmpty,
                     "\(shown), \(appearance.rawValue):\n\(problems.joined(separator: "\n"))")
             }
         }
 
+        // ADR 0017 D56
+        @Test(arguments: Notice.allCases)
+        func theNoticeKeepsStopInsideTheCardWholeAndApart(_ shown: Notice) throws {
+            let (title, icon) = try Self.notice(shown)
+            for appearance in Offscreen.Appearance.allCases {
+                let layout = try #require(
+                    Self.layout(KeepingNotice(title: title, icon: icon), appearance: appearance),
+                    "\(shown) names no notice")
+                #expect(
+                    Set(layout.elements.map(\.name)) == ["icon", "title", "detail", "stop"],
+                    "\(shown), \(appearance.rawValue) draws other elements")
+                let shortens: Set<String> = shown == .long || shown == .longEvent ? ["title"] : []
+                let problems =
+                    Self.rules.problems(in: layout)
+                    + Self.cutShort(
+                        [("title", title), ("detail", AskCard.promise)], in: layout,
+                        appearance: appearance, allowing: shortens)
+                #expect(
+                    problems.isEmpty,
+                    "\(shown), \(appearance.rawValue):\n\(problems.joined(separator: "\n"))")
+            }
+        }
+
+        // ADR 0017 D56
+        static let worst: [(name: String, ask: AskCard.Ask)] = [
+            ("one letter", AskCard.Ask(bundleID: "com.example.q", call: "Q call", ruleName: "Q")),
+            (
+                "accented",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                    event: "Revue de conception avec \u{C9}lo\u{EF}se \u{D0}\u{1EB7}ng")
+            ),
+            (
+                "emoji",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                    event: "\u{1F680} Launch sync \u{1F389}")
+            ),
+            (
+                "unbroken",
+                AskCard.Ask(
+                    bundleID: "com.example.ember", call: "Google Meet call",
+                    ruleName: "Google Meet",
+                    event: "https://meet.google.com/abc-defg-hij?authuser=2")
+            ),
+            (
+                "long plain",
+                AskCard.Ask(
+                    bundleID: "com.example.ember",
+                    call: "Riverbend Conference Bridge Enterprise Edition call",
+                    ruleName: "Riverbend Conference Bridge Enterprise Edition", takesAlways: false)
+            ),
+        ]
+
+        // ADR 0017 D56
+        @Test func theWorstNamesKeepKeepAndTheCloseButtonWholeAndInside() throws {
+            for (name, ask) in Self.worst {
+                for appearance in Offscreen.Appearance.allCases {
+                    for drawn in [
+                        AnyView(AskCard(ask: ask, icon: nil)),
+                        AnyView(
+                            KeepingNotice(
+                                title: KeepingNotice.title(call: ask.call, event: ask.event),
+                                icon: nil)),
+                    ] {
+                        let layout = try #require(
+                            Self.layout(drawn, appearance: appearance), "\(name) names no card")
+                        let problems = Self.rules.problems(in: layout)
+                        #expect(
+                            problems.isEmpty,
+                            "\(name), \(appearance.rawValue):\n\(problems.joined(separator: "\n"))")
+                        let title = try #require(layout.elements.first { $0.name == "title" })
+                        #expect(
+                            title.frame.height < 40, "\(name): the title takes at most two lines")
+                    }
+                }
+            }
+        }
+
         // ADR 0013 D285
         @Test func aLabelDrawnTooNarrowForItsTextIsCutShort() throws {
-            let (ask, _) = try Self.card(.parley)
+            let (ask, _) = try Self.ask(.parley)
             let narrow = CGRect(x: 300, y: 60, width: 24, height: 15)
             let layout = try #require(
                 DrawnLayout([
                     .init(
                         name: "card",
-                        frame: CGRect(x: 0, y: 0, width: Brand.Meeting.askWidth, height: 92)),
-                    .init(name: "never", frame: narrow),
+                        frame: CGRect(x: 0, y: 0, width: Brand.Meeting.askWidth, height: 60)),
+                    .init(name: "detail", frame: narrow),
                 ]))
             for appearance in Offscreen.Appearance.allCases {
                 let problems = Self.cutShort(
-                    ask, in: layout, appearance: appearance,
-                    allowing: ["title", "promise", "always.label"])
+                    [("title", ask.title), ("detail", ask.detail)], in: layout,
+                    appearance: appearance, allowing: ["title"])
                 #expect(
                     problems.count == 1
                         && problems.first?.hasPrefix(
-                            "never \(LayoutRules.points(narrow)) is cut short") == true,
+                            "detail \(LayoutRules.points(narrow)) is cut short") == true,
                     "\(appearance.rawValue): \(problems)")
             }
         }
 
         // ADR 0013 D285
         static func cutShort(
-            _ ask: AskCard.Ask, in layout: DrawnLayout, appearance: Offscreen.Appearance,
-            allowing shortens: Set<String>
+            _ labels: [(name: String, text: String)], in layout: DrawnLayout,
+            appearance: Offscreen.Appearance, allowing shortens: Set<String>
         ) -> [String] {
-            let labels: [(name: String, text: String, font: Font)] = [
-                ("title", ask.title, Brand.Meeting.title),
-                ("promise", AskCard.promise, Brand.Meeting.cardDetail),
-                ("always.label", ask.alwaysTitle, Brand.Meeting.cardDetail),
-                ("never", AskCard.neverTitle, Brand.Meeting.cardDetail),
-            ]
-            let kept = labels.filter {
-                !shortens.contains($0.name) && (ask.takesAlways || $0.name != "always.label")
-            }
+            let fonts = ["title": Brand.Meeting.title, "detail": Brand.Meeting.cardDetail]
+            let kept = labels.filter { !shortens.contains($0.name) }
             let frames = Dictionary(
                 layout.elements.map { ($0.name, $0.frame) }, uniquingKeysWith: { first, _ in first }
             )
             let measured = VStack(alignment: .leading, spacing: 0) {
                 ForEach(kept.indices, id: \.self) { index in
                     Text(verbatim: kept[index].text)
-                        .font(kept[index].font)
+                        .font(fonts[kept[index].name] ?? Brand.Meeting.cardDetail)
                         .fixedSize(horizontal: false, vertical: true)
                         .layoutProbe(kept[index].name)
                         .frame(

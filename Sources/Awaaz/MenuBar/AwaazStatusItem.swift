@@ -89,7 +89,11 @@ final class AwaazStatusItem: NSObject {
         if !menuDuringCall {
             item.menu = look.meeting == nil ? menu : nil
         }
-        if look.meeting == nil { closePanel() }
+        if look.meeting == nil {
+            closePanel()
+            // ADR 0017 D56
+            asks.endNotice()
+        }
         allowMark(meetings.canMark)
         showTag(meetings.markedMinute)
     }
@@ -162,6 +166,8 @@ final class AwaazStatusItem: NSObject {
         guard case .recording(let recording) = appState.meetings.phase,
             !appState.coordinator.hasTakeInFlight
         else { return }
+        // ADR 0017 D56
+        asks.endNotice()
         let window = MeetingWindow(reach: .keys)
         let actions = MeetingPanelContent.Actions(
             mark: { [weak self] in self?.mark() },
@@ -273,6 +279,10 @@ final class AwaazStatusItem: NSObject {
         asks.settleItem = saved.settleItem
         asks.answers = { [appState] call, answer in
             appState.answer(call, answer)
+        }
+        // ADR 0017 D56
+        asks.stops = { [appState] call in
+            Task.immediate { await appState.stopKeeping(call) }
         }
         anchor.itemMoves = { [saved] in saved.card.follow() }
         saved.card.up = { [anchor] in anchor.follows($0) }

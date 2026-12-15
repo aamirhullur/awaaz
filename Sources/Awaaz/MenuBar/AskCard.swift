@@ -13,53 +13,91 @@ struct AskCard: View {
         var takesAlways = true
 
         var title: String { event.map { "Keep \($0) as text?" } ?? "Keep this \(call) as text?" }
-        var alwaysTitle: String { "Always for \(ruleName)" }
-        var neverHelp: String {
-            let never = "Awaaz will not ask about \(ruleName) calls again"
-            guard !takesAlways else { return never }
-            return
-                "\(never). A call Awaaz can name in \(ruleName), such as Google Meet, still asks."
+        // ADR 0017 D56
+        var detail: String {
+            takesAlways ? "\(AskCard.promise) Later \(call)s are kept too." : AskCard.promise
+        }
+        var keepHint: String {
+            takesAlways
+                ? "Keeps this call as text, and every later \(ruleName) call on its own"
+                : "Keeps this call as text"
         }
     }
 
-    static let promise = "Words and screens stay on this Mac. No audio."
-    static let neverTitle = "Never ask"
+    static let promise = "Text only, no audio."
+    static let notNowTitle = "Not now"
 
     let ask: Ask
     let icon: NSImage?
-    let keep: (Bool) -> Void
-    let notNow: () -> Void
-    let never: () -> Void
-    @State private var always: Bool
+    var keep: () -> Void = {}
+    var notNow: () -> Void = {}
 
-    init(
-        ask: Ask, icon: NSImage? = nil, always: Bool = false,
-        keep: @escaping (Bool) -> Void = { _ in },
-        notNow: @escaping () -> Void = {},
-        never: @escaping () -> Void = {}
-    ) {
-        self.ask = ask
-        self.icon = icon
-        self.keep = keep
-        self.notNow = notNow
-        self.never = never
-        _always = State(initialValue: always)
+    var body: some View {
+        CallCard(id: "meeting.ask", icon: icon, title: ask.title, detail: ask.detail) {
+            Button("Keep", action: keep)
+                .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))
+                .fixedSize()
+                .help(ask.keepHint)
+                .accessibilityHint(ask.keepHint)
+                .accessibilityIdentifier("meeting.ask.keep")
+                .layoutProbe("keep")
+            // ADR 0017 D56
+            Button(action: notNow) {
+                Image(systemName: "xmark")
+                    .font(Brand.Meeting.closeGlyph)
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .frame(width: Brand.Meeting.closeSize, height: Brand.Meeting.closeSize)
+                    .background(Brand.Color.selection, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(Self.notNowTitle)
+            .accessibilityLabel(Self.notNowTitle)
+            .accessibilityIdentifier("meeting.ask.notNow")
+            .layoutProbe("notNow")
+        }
+    }
+}
+
+// ADR 0017 D56
+struct KeepingNotice: View {
+    let title: String
+    let icon: NSImage?
+    var stop: () -> Void = {}
+
+    static func title(call: String, event: String?) -> String {
+        "Keeping \(event ?? call) as text"
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: Brand.Meeting.cardGap) {
+        CallCard(id: "meeting.keeping", icon: icon, title: title, detail: AskCard.promise) {
+            Button("Stop", action: stop)
+                .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
+                .fixedSize()
+                .help("Stops this recording, and asks before the next one")
+                .accessibilityHint("Stops this recording, and asks before the next one")
+                .accessibilityIdentifier("meeting.keeping.stop")
+                .layoutProbe("stop")
+        }
+    }
+}
+
+// ADR 0011 D387
+struct CallCard<Controls: View>: View {
+    let id: String
+    let icon: NSImage?
+    let title: String
+    let detail: String
+    @ViewBuilder let controls: Controls
+
+    var body: some View {
+        HStack(spacing: Brand.Meeting.cardGap) {
             Group {
                 if let icon {
                     Image(nsImage: icon).resizable()
                 } else {
                     RoundedRectangle(cornerRadius: Brand.Meeting.askIconRadius, style: .continuous)
                         .fill(Brand.Color.selection)
-                        .overlay {
-                            RoundedRectangle(
-                                cornerRadius: Brand.Meeting.askIconRadius, style: .continuous
-                            )
-                            .strokeBorder(Brand.Color.hairline)
-                        }
                         .overlay {
                             Image(systemName: Brand.Symbol.meetingFallbackApp)
                                 .font(Brand.Meeting.askFallbackGlyph)
@@ -71,52 +109,22 @@ struct AskCard: View {
             .accessibilityHidden(true)
             .layoutProbe("icon")
             VStack(alignment: .leading, spacing: Brand.Meeting.cardTextGap) {
-                Text(ask.title)
+                Text(title)
                     .font(Brand.Meeting.title)
                     .foregroundStyle(Brand.Color.textPrimary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("meeting.ask.title")
+                    .accessibilityIdentifier("\(id).title")
                     .layoutProbe("title")
-                Text(Self.promise)
+                Text(detail)
                     .font(Brand.Meeting.cardDetail)
                     .foregroundStyle(Brand.Color.textSecondary)
-                    .layoutProbe("promise")
-                HStack(spacing: Brand.Meeting.cardButtonGap) {
-                    // ADR 0017 D35
-                    if ask.takesAlways {
-                        Toggle(ask.alwaysTitle, isOn: $always)
-                            .toggleStyle(Check())
-                            .font(Brand.Meeting.cardDetail)
-                            .foregroundStyle(Brand.Color.textSecondary)
-                            .lineLimit(1)
-                            .accessibilityIdentifier("meeting.ask.always")
-                            .layoutProbe("always")
-                    }
-                    Spacer(minLength: Brand.Meeting.cardButtonGap)
-                    // ADR 0011 D387
-                    Button(Self.neverTitle, action: never)
-                        .buttonStyle(.plain)
-                        .font(Brand.Meeting.cardDetail)
-                        .foregroundStyle(Brand.Color.textSecondary)
-                        .fixedSize()
-                        .help(ask.neverHelp)
-                        .accessibilityLabel("Never ask about \(ask.ruleName) calls")
-                        .accessibilityIdentifier("meeting.ask.never")
-                        .layoutProbe("never")
-                    Button("Not now", action: notNow)
-                        .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
-                        .fixedSize()
-                        .layoutProbe("notNow")
-                    Button("Keep") { keep(always && ask.takesAlways) }
-                        .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))
-                        .fixedSize()
-                        .accessibilityHint("Keeps this call as text")
-                        .layoutProbe("keep")
-                }
-                .padding(.top, Brand.Meeting.askRowGap)
+                    // ADR 0017 D56
+                    .lineLimit(3)
+                    .layoutProbe("detail")
             }
-            .lineLimit(1)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            HStack(spacing: Brand.Meeting.cardButtonGap) { controls }
         }
         .padding(.horizontal, Brand.Meeting.padding)
         .padding(.top, Brand.Meeting.padding)
@@ -125,44 +133,6 @@ struct AskCard: View {
         // ADR 0013 D285
         .layoutProbe("card")
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("meeting.ask")
-    }
-
-    // ADR 0011 D387
-    private struct Check: ToggleStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            Button {
-                configuration.isOn.toggle()
-            } label: {
-                HStack(spacing: Brand.Meeting.askCheckGap) {
-                    RoundedRectangle(cornerRadius: Brand.Meeting.askCheckRadius, style: .continuous)
-                        .fill(configuration.isOn ? Color.accentColor : Brand.Color.control)
-                        .overlay {
-                            RoundedRectangle(
-                                cornerRadius: Brand.Meeting.askCheckRadius, style: .continuous
-                            )
-                            .strokeBorder(
-                                configuration.isOn ? .clear : Brand.Color.floatingEdge,
-                                lineWidth: Brand.Meeting.askCheckEdge)
-                        }
-                        .overlay {
-                            if configuration.isOn {
-                                Image(systemName: "checkmark")
-                                    .font(Brand.Meeting.askCheckMark)
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                        .frame(
-                            width: Brand.Meeting.askCheckSize, height: Brand.Meeting.askCheckSize)
-                    configuration.label
-                        .layoutProbe("always.label")
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(Text(configuration.isOn ? "on" : "off"))
-            .accessibilityAddTraits(.isToggle)
-        }
+        .accessibilityIdentifier(id)
     }
 }

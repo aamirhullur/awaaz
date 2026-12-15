@@ -429,15 +429,20 @@ final class AppState {
     // ADR 0017 D40
     func answer(_ call: CallWatch.Call, _ answer: AskCards.Answer) {
         switch answer {
-        case .keep(let always):
-            if always { settings.callRules[call.ruleKey] = .always }
+        // ADR 0017 D56
+        case .keep:
+            if callWatcher.takesAlways(call) { settings.callRules[call.ruleKey] = .always }
             callWatcher.keep(call)
         case .notNow:
-            callWatcher.answered(call)
-        case .never:
-            settings.callRules[call.ruleKey] = .never
+            if settings.callRules[call.ruleKey] == nil { settings.callRules[call.ruleKey] = .ask }
             callWatcher.answered(call)
         }
+    }
+
+    // ADR 0017 D56
+    func stopKeeping(_ call: CallWatch.Call) async {
+        settings.callRules[call.ruleKey] = .ask
+        await stopRecording()
     }
 
     func record(_ app: CallApp) async {

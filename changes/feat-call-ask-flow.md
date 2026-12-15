@@ -1,0 +1,4 @@
+### Added
+
+- Settings has a Meetings tab: each call app or service with a rule shows Ask, Always or Never, so a call app that keeps on its own can be set back to Ask, and Add App sets a rule before a call. History's shortcut in Settings is now Command-7.
+- When a call starts, a small card drops from the Awaaz item: "Keep this Zoom call as text?", "Text only, no audio. Later Zoom calls are kept too.", with Keep and a close button. Keep records the call as text, and from then on that app's calls (or that service's, for a call in a browser) start on their own; closing the card, or leaving it for 15 seconds, records nothing. A call that starts on its own shows "Keeping Zoom call as text" for 6 seconds with Stop, which ends that recording and asks again before the next one. A call in a browser shows its service's app icon, such as Slack's for a huddle, not the browser's. Every app Awaaz has asked about is listed in Settings, Meetings, where it can be set to Never.

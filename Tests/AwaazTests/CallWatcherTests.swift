@@ -805,7 +805,7 @@ import Testing
         let state: AppState
         let leftovers: Leftovers
 
-        init(callStarts: Bool = false) throws {
+        init(callStarts: Bool = false, browsers: Set<String> = []) throws {
             call = Gate(isOpen: callStarts)
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
@@ -823,7 +823,7 @@ import Testing
                 ]
             }
             callParts.name = { $0.pid == 10 ? "zoom.us" : "Parley" }
-            callParts.isBrowser = { _, _ in false }
+            callParts.isBrowser = { id, _ in browsers.contains(id) }
             var meetingParts = MeetingCoordinator.Parts()
             meetingParts.callTrack = { [call] _ in call }
             meetingParts.youTrack = { _ in FakeTrack() }

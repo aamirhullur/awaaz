@@ -123,8 +123,24 @@ extension OffscreenUI {
             }
         }
 
-        // ADR 0011 D387
-        static let asks: [(name: String, ask: AskCard.Ask, always: Bool)] = [
+        // ADR 0017 D56
+        static var standInIcon: NSImage {
+            NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+                NSColor(srgbRed: 0.29, green: 0.12, blue: 0.36, alpha: 1).setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: 4, dy: 4), xRadius: 14, yRadius: 14)
+                    .fill()
+                NSColor(srgbRed: 0.96, green: 0.76, blue: 0.27, alpha: 1).setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 20, dy: 20)).fill()
+                return true
+            }
+        }
+
+        static let longEvent =
+            "Quarterly planning review for the Riverbend Conference Bridge rollout across the "
+            + "northern and coastal regions"
+
+        // ADR 0017 D56
+        static let asks: [(name: String, ask: AskCard.Ask, hasIcon: Bool)] = [
             (
                 "parley",
                 AskCard.Ask(
@@ -140,8 +156,7 @@ extension OffscreenUI {
             ),
             (
                 "huddle",
-                AskCard.Ask(
-                    bundleID: "com.example.ember", call: "Slack huddle", ruleName: "Slack"),
+                AskCard.Ask(bundleID: "com.example.ember", call: "Slack huddle", ruleName: "Slack"),
                 true
             ),
             (
@@ -159,16 +174,54 @@ extension OffscreenUI {
                     ruleName: "Riverbend Conference Bridge Enterprise"),
                 false
             ),
+            (
+                "longEvent",
+                AskCard.Ask(
+                    bundleID: "com.example.parley", call: "Parley call", ruleName: "Parley",
+                    event: longEvent),
+                true
+            ),
+            (
+                "plain",
+                AskCard.Ask(
+                    bundleID: "com.example.ember", call: "Ember call", ruleName: "Ember",
+                    takesAlways: false),
+                false
+            ),
+        ]
+
+        // ADR 0017 D56
+        static let notices: [(name: String, title: String, hasIcon: Bool)] = [
+            ("huddle", KeepingNotice.title(call: "Slack huddle", event: nil), true),
+            ("event", KeepingNotice.title(call: "Parley call", event: "Design review"), true),
+            (
+                "long",
+                KeepingNotice.title(
+                    call: "Riverbend Conference Bridge Enterprise call", event: nil),
+                false
+            ),
+            ("longEvent", KeepingNotice.title(call: "Parley call", event: longEvent), true),
         ]
 
         // ADR 0011 D387
         @Test func askCard() {
-            for (name, ask, always) in Self.asks {
+            for (name, ask, hasIcon) in Self.asks {
                 Snapshots.assertScreens(
-                    AskCard(ask: ask, always: always)
+                    AskCard(ask: ask, icon: hasIcon ? Self.standInIcon : nil)
                         .meetingSurface(radius: Brand.Meeting.radius)
                         .padding(12),
                     size: .width(Brand.Meeting.askWidth + 24), named: "ask-\(name)")
+            }
+        }
+
+        // ADR 0017 D56
+        @Test func keepingNotice() {
+            for (name, title, hasIcon) in Self.notices {
+                Snapshots.assertScreens(
+                    KeepingNotice(title: title, icon: hasIcon ? Self.standInIcon : nil)
+                        .meetingSurface(radius: Brand.Meeting.radius)
+                        .padding(12),
+                    size: .width(Brand.Meeting.askWidth + 24), named: "keeping-\(name)")
             }
         }
 
