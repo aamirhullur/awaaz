@@ -14,13 +14,21 @@ import Testing
     private nonisolated final class BusyCores: Sendable {
         let count = ProcessInfo.processInfo.activeProcessorCount
         private let running = Atomic<Int>(0)
+        private let elsewhere = Atomic<Int>(0)
         private let done = Atomic<Bool>(false)
 
         var spinning: Int { running.load(ordering: .sequentiallyConsistent) }
+        var spinningAtAnotherQoS: Int { elsewhere.load(ordering: .sequentiallyConsistent) }
 
+        // ADR 0013 D439
         init(at qos: DispatchQoS.QoSClass) {
             for _ in 0..<count {
-                DispatchQueue.global(qos: qos).async { [self] in
+                DispatchQueue.global(qos: qos).async(
+                    qos: DispatchQoS(qosClass: qos, relativePriority: 0), flags: .enforceQoS
+                ) { [self] in
+                    if DispatchQoS.QoSClass(rawValue: qos_class_self()) != qos {
+                        elsewhere.wrappingAdd(1, ordering: .sequentiallyConsistent)
+                    }
                     running.wrappingAdd(1, ordering: .sequentiallyConsistent)
                     while !done.load(ordering: .relaxed) {}
                     running.wrappingSubtract(1, ordering: .sequentiallyConsistent)
@@ -126,9 +134,12 @@ import Testing
 
     @Test func runsTheBusyCoresCheck() async throws {
         guard ProcessInfo.processInfo.environment[Self.busyChildKey] != nil else { return }
+        // ADR 0013 D439
+        try #require(pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0)
         let busy = BusyCores(at: .default)
         defer { busy.stop() }
         try #require(await eventually { busy.spinning == busy.count })
+        try #require(busy.spinningAtAnotherQoS == 0, "a spinner ran above or below default QoS")
         let voices = FakeVoices(speakers: [0], tellsVoices: true)
         let worker = SpeakerWorker(voices: { voices.startUp() })
         let heard = Heard()
