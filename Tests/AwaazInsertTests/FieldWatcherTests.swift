@@ -50,7 +50,7 @@ import Testing
     // ADR 0013 D314
     func polledAgain() async throws {
         let reads = field.countReads
-        try #require(await eventually { field.countReads > reads + 1 })
+        try #require(await eventually { field.countReads > reads + 2 })
     }
 
     @MainActor func mainQueueRan() async {

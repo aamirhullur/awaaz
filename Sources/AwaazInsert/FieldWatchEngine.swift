@@ -69,6 +69,13 @@ final class FieldWatchEngine {
         case final
     }
 
+    // ADR 0005 D256
+    private enum Read {
+        case units([UInt16])
+        case failed(FieldReadError)
+        case moved
+    }
+
     private struct Pending {
         var take: UUID
         var receipt: Receipt
@@ -358,8 +365,16 @@ final class FieldWatchEngine {
         } catch {
             return failedRead(id, error)
         }
-        guard count > 0, !isBlank(watch.field, count: count) else {
-            return endElement(of: id, .fieldEmptied)
+        guard count > 0 else { return endElement(of: id, .fieldEmptied) }
+        if count <= Self.blankLength {
+            switch read(watch.field, 0..<count, count: count) {
+            case .moved:
+                return
+            case .units(let units) where Self.isBlank(units):
+                return endElement(of: id, .fieldEmptied)
+            case .units, .failed:
+                break
+            }
         }
         guard count <= Self.lengthCap else { return end(id, .tooLong) }
         if count == watch.window.fieldCount, trigger == .poll, watch.heardValueChange {
@@ -367,8 +382,14 @@ final class FieldWatchEngine {
             return
         }
         let span = watch.window.span(forCount: count)
-        guard let read = readUnits(watch.field, span) else {
-            return failedRead(id, .failed)
+        let read: [UInt16]
+        switch self.read(watch.field, span, count: count) {
+        case .units(let units):
+            read = units
+        case .failed(let error):
+            return failedRead(id, error)
+        case .moved:
+            return
         }
         let owning = now < watch.ownWriteUntil
         switch watch.window.change(toCount: count, read: read, at: span.lowerBound) {
@@ -402,10 +423,15 @@ final class FieldWatchEngine {
         let units: [UInt16]
         if lower >= span.lowerBound, upper <= span.upperBound {
             units = Array(read[(lower - span.lowerBound)..<(upper - span.lowerBound)])
-        } else if let fresh = readUnits(watch.field, lower..<upper) {
-            units = fresh
         } else {
-            return failedRead(id, .failed)
+            switch self.read(watch.field, lower..<upper, count: count) {
+            case .units(let fresh):
+                units = fresh
+            case .failed(let error):
+                return failedRead(id, error)
+            case .moved:
+                return
+            }
         }
         let moved = count != watch.window.fieldCount || units != watch.window.units
         watch.window = FieldWindow(start: lower, units: units, fieldCount: count)
@@ -417,19 +443,24 @@ final class FieldWatchEngine {
         store(watch)
     }
 
-    private func isBlank(_ field: any WatchableField, count: Int) -> Bool {
-        guard count <= Self.blankLength, let text = try? field.string(in: 0..<count) else {
-            return false
-        }
-        return text.unicodeScalars.allSatisfy {
+    private static func isBlank(_ units: [UInt16]) -> Bool {
+        String(decoding: units, as: UTF16.self).unicodeScalars.allSatisfy {
             CharacterSet.whitespacesAndNewlines.contains($0) || $0 == "\u{200B}"
         }
     }
 
-    private func readUnits(_ field: any WatchableField, _ range: Range<Int>) -> [UInt16]? {
-        guard let text = try? field.string(in: range) else { return nil }
-        let units = Array(text.utf16)
-        return units.count == range.count ? units : nil
+    // ADR 0005 D256
+    private func read(_ field: any WatchableField, _ range: Range<Int>, count: Int) -> Read {
+        let text = try? field.string(in: range)
+        do {
+            guard try field.characterCount() == count else { return .moved }
+        } catch {
+            return .failed(error)
+        }
+        guard let units = text.map({ Array($0.utf16) }), units.count == range.count else {
+            return .failed(.failed)
+        }
+        return .units(units)
     }
 
     private func failedRead(_ id: Int, _ error: FieldReadError) {

@@ -18,6 +18,13 @@ final class FakeField: WatchableField, Sendable {
         var classNames: [String] = []
         var countReads = 0
         var rangedReads = 0
+        var writeAfterCount: (range: Range<Int>, text: String)?
+
+        mutating func replace(_ range: Range<Int>, with text: String) {
+            let inserted = Array(text.utf16)
+            units.replaceSubrange(range, with: inserted)
+            caret = range.lowerBound + inserted.count
+        }
     }
 
     let pid: pid_t
@@ -45,11 +52,12 @@ final class FakeField: WatchableField, Sendable {
     }
 
     func replace(_ range: Range<Int>, with text: String) {
-        state.withLock { state in
-            let inserted = Array(text.utf16)
-            state.units.replaceSubrange(range, with: inserted)
-            state.caret = range.lowerBound + inserted.count
-        }
+        state.withLock { $0.replace(range, with: text) }
+    }
+
+    // ADR 0013 D441
+    func replaceAfterNextCount(_ range: Range<Int>, with text: String) {
+        state.withLock { $0.writeAfterCount = (range, text) }
     }
 
     func insert(_ text: String, at offset: Int) {
@@ -77,7 +85,13 @@ final class FakeField: WatchableField, Sendable {
 
     func characterCount() throws(FieldReadError) -> Int {
         let state = try readable()
-        self.state.withLock { $0.countReads += 1 }
+        self.state.withLock { state in
+            state.countReads += 1
+            if let write = state.writeAfterCount {
+                state.writeAfterCount = nil
+                state.replace(write.range, with: write.text)
+            }
+        }
         return state.units.count
     }
 

@@ -1814,9 +1814,9 @@ Where: `Sources/AwaazHotkey/HotkeyWatching.swift` (HotkeyWatching)
 
 ### D314. Two reads prove a whole poll
 
-Where: `Tests/AwaazInsertTests/FieldWatcherTests.swift` (FieldWatcherTests.polledAgain)
+Where: `Tests/AwaazInsertTests/FieldWatcherTests.swift` (FieldWatcherTests.polledAgain); `Tests/AwaazInsertTests/TapAndWatcherTests.swift` (TapAndWatcherTests.polledAgain)
 
-Each poll of the watcher's thread starts with one count read. Two count reads after the test's step mean one whole poll began after it, and so one pass of the thread's run loop, which runs the commands sent before it: a test waits on the field's reads, not on real time.
+Each poll of the watcher's thread starts with one count read, and since ADR 0005 D256 reads the count again after each read of the field's text. In these tests' short fields the window covers the whole field, so a poll reads text once, and a poll that began before the test's step makes at most two count reads after it. Three count reads after the step mean one whole poll began after it, and so one pass of the thread's run loop, which runs the commands sent before it: a test waits on the field's reads, not on real time.
 
 ### D315. A resume asks from what the part kept
 
@@ -2459,3 +2459,11 @@ Where: `Tests/AwaazTests/SpeakerWorkerTests.swift` (SpeakerWorkerTests.BusyCores
 `script/release.sh` on the maintainer's Mac at 083c615f, the first run with D439, passed D437's child in the plain test pass and failed it under both sanitizers: D439's own check found all 10 spinners at another QoS 0.05 s after they started. Both sanitizers intercept `dispatch_async` and pass the block on through `dispatch_async_f` with a function of their own (compiler-rt `tsan_libdispatch.cpp`, `DISPATCH_INTERCEPT_ASYNC_B`, and the `dispatch_async` interceptor in `asan_mac.cpp`), so the QoS and `.enforceQoS` that `async(qos:flags:)` puts on the block never reach libdispatch, and the fallback queue runs it at the sender's QoS again (D439): the child's main thread, pinned at user-interactive, capped at user-initiated. The runner showed none of this because its sanitizer workflow had not run since D439.
 
 `BusyCores` now sets the sending thread to the spinners' QoS while it sends them and puts the thread's own QoS back afterwards, so the QoS the fallback queue propagates is the spinners' own whether or not a sanitizer drops the block's. D439's block QoS and its check that every spinner runs at its QoS stay, so a host where either fails still says so at once.
+
+### D441. The fake field writes between a length read and the next read
+
+Where: `Tests/AwaazInsertTests/FakeField.swift` (FakeField.replaceAfterNextCount); `Tests/AwaazInsertTests/FieldWatchEngineTests.swift` (FieldWatchEngineOwnWriteTests.aWriteBetweenTheLengthAndTheWindowReadsKeepsTheWatch)
+
+`script/release.sh` on the maintainer's Mac at 6e360343 failed `FieldWatcherTests.anOwnWriteMovesTheWatchAcrossThreads` under the address sanitizer: after 120.9 s its `polledAgain` (D314) found the watcher had stopped reading the field, while the same test passed in the plain and thread sanitizer passes. The test writes "Oh. " into the field on the main thread right after it sees a poll's length read, so its write can land between that read and the window read the poll makes next, on the watcher's thread. The window then read a span made for the old length out of the new text, the watch took it as an edit across its region and ended without a result, and with no watch left the watcher stopped polling (ADR 0005 D100). The slower sanitized threads widen that gap.
+
+That timing cannot be made to happen on demand from outside, so the fake field writes it itself: `replaceAfterNextCount` makes the next length read return the old length and then apply the write, before any other read. The engine test sets it up and polls, once right after an own write and once with no write of Awaaz's, since an app or a person writing between the reads tears them the same way. Before ADR 0005 D256 both cases ended the watch without a result.

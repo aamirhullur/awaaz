@@ -480,6 +480,27 @@ import Testing
         watch.takeStartsElsewhere()
         #expect(watch.results.first?.final == "First bit.")
     }
+
+    // ADR 0013 D441
+    @Test(arguments: [true, false])
+    func aWriteBetweenTheLengthAndTheWindowReadsKeepsTheWatch(ownWrite: Bool) throws {
+        let watch = WatchHarness(text: "Hi. ", notifies: false)
+        watch.paste("Hello there.")
+        watch.wait(FieldWatchEngine.readBackWait)
+        try #require(watch.engine.watchCount == 1)
+        if ownWrite {
+            watch.engine.ownWrite(pid: watch.field.pid, at: watch.clock.now)
+        }
+        watch.field.replaceAfterNextCount(0..<0, with: "Oh. ")
+        watch.wait(0.25)
+        #expect(watch.engine.watchCount == 1)
+        watch.wait(0.25)
+        watch.field.delete(0..<watch.field.text.utf16.count)
+        watch.wait(0.25)
+        let result = try #require(watch.results.first)
+        #expect(result.final == "Hello there.")
+        #expect(result.ending == .fieldEmptied)
+    }
 }
 
 @Suite struct FieldWatchEngineDoneTests {
