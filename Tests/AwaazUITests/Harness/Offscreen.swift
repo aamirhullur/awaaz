@@ -107,6 +107,34 @@ enum Offscreen {
         }
     }
 
+    // ADR 0013 D443
+    private static let heldTurns = 400
+    private static let steadyDraws = 3
+
+    // ADR 0013 D443
+    static func settled<V: View, Mark: Equatable>(
+        of view: V, size: Size, appearance: Appearance, change: () -> Void,
+        mark: (CGImage) -> Mark, ready: (_ before: Mark, _ now: Mark) -> Bool
+    ) -> (before: CGImage, after: CGImage)? {
+        host(view, size: size, appearance: appearance) { host in
+            guard let before = frame(of: host, at: .zero)?.image else { return nil }
+            let first = mark(before)
+            change()
+            var last: Mark?
+            var steady = 0
+            for _ in 0..<heldTurns {
+                pump(turn)
+                host.layoutSubtreeIfNeeded()
+                guard let now = frame(of: host, at: .zero)?.image else { continue }
+                let marked = mark(now)
+                steady = ready(first, marked) && marked == last ? steady + 1 : 0
+                last = marked
+                if steady >= steadyDraws { return (before, now) }
+            }
+            return nil
+        }
+    }
+
     private static func frame(of host: NSView, at elapsed: Duration) -> Frame? {
         draw(host).cgImage(forProposedRect: nil, context: nil, hints: nil).map {
             Frame(elapsed: elapsed, image: $0)
