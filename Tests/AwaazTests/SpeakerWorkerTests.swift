@@ -21,7 +21,11 @@ import Testing
         var spinningAtAnotherQoS: Int { elsewhere.load(ordering: .sequentiallyConsistent) }
 
         // ADR 0013 D439
+        // ADR 0013 D440
         init(at qos: DispatchQoS.QoSClass) {
+            let sender = qos_class_self()
+            _ = pthread_set_qos_class_self_np(qos.rawValue, 0)
+            defer { _ = pthread_set_qos_class_self_np(sender, 0) }
             for _ in 0..<count {
                 DispatchQueue.global(qos: qos).async(
                     qos: DispatchQoS(qosClass: qos, relativePriority: 0), flags: .enforceQoS
