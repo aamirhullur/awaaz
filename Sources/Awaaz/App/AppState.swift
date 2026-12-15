@@ -523,8 +523,9 @@ final class AppState {
             pruner.prune()
             history.reload()
         }
-        coordinator.stored = { [weak coordinator] id in
-            pruner.stored(id)
+        // ADR 0013 D434
+        coordinator.stored = { [weak coordinator, weak pruner] id in
+            pruner?.stored(id)
             if let store = coordinator?.store {
                 E2EMode.noteStoredTakes(in: store)
             }

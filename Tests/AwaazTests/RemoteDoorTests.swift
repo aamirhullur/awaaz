@@ -74,29 +74,35 @@ import Testing
             path: "rd-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: folder) }
         let defaults = TestDefaults()
-        let app = AppState(offscreen: nil, defaults: defaults, storeDirectory: folder)
-        let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
-        let socket = folder.appending(path: SocketPlace.fileName).path(percentEncoded: false)
-        door.allowed = [.hearFiles]
-        await door.settled?.value
-        var info = stat()
-        #expect(lstat(socket, &info) == 0)
-        #expect(info.st_mode & S_IFMT == S_IFSOCK)
-        #expect(info.st_mode & 0o777 == 0o600)
-        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "tmp").path()))
-        let client = try RemoteClient(path: socket)
-        client.send(.status)
-        var events = client.events.makeAsyncIterator()
-        let event = try await events.next(isolation: #isolation)
-        guard case .status(let status) = event else {
-            Issue.record("expected a status, got \(String(describing: event))")
-            return
+        let leftovers: Leftovers
+        do {
+            let app = AppState(offscreen: nil, defaults: defaults, storeDirectory: folder)
+            leftovers = Leftovers(app, app.coordinator)
+            let door = RemoteDoor(folder: folder, hearing: AppHearing(app: app))
+            let socket = folder.appending(path: SocketPlace.fileName).path(percentEncoded: false)
+            door.allowed = [.hearFiles]
+            await door.settled?.value
+            var info = stat()
+            #expect(lstat(socket, &info) == 0)
+            #expect(info.st_mode & S_IFMT == S_IFSOCK)
+            #expect(info.st_mode & 0o777 == 0o600)
+            #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "tmp").path()))
+            let client = try RemoteClient(path: socket)
+            client.send(.status)
+            var events = client.events.makeAsyncIterator()
+            let event = try await events.next(isolation: #isolation)
+            guard case .status(let status) = event else {
+                Issue.record("expected a status, got \(String(describing: event))")
+                return
+            }
+            #expect(!status.takeRunning)
+            client.close()
+            door.allowed = []
+            await door.settled?.value
+            #expect(!FileManager.default.fileExists(atPath: socket))
+            #expect(throws: RemoteError.notRunning) { try RemoteClient(path: socket) }
         }
-        #expect(!status.takeRunning)
-        client.close()
-        door.allowed = []
-        await door.settled?.value
-        #expect(!FileManager.default.fileExists(atPath: socket))
-        #expect(throws: RemoteError.notRunning) { try RemoteClient(path: socket) }
+        // ADR 0013 D434
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 }

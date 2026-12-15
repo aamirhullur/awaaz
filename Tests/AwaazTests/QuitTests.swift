@@ -75,6 +75,7 @@ import Testing
         let app: AppState
         let defaults = TestDefaults()
         let clock = TestClock()
+        let leftovers: Leftovers
         var replied: Bool?
         private let answers: AsyncStream<Answer>
         private let answering: AsyncStream<Answer>.Continuation
@@ -85,13 +86,29 @@ import Testing
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
-            store = try TakeStore(directory: folder.appending(path: "store"), custody: custody)
-            app = AppState(
+            let store = try TakeStore(
+                directory: folder.appending(path: "store"), custody: custody)
+            self.store = store
+            let app = AppState(
                 offscreen: store, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"))
+            self.app = app
+            leftovers = Leftovers(app, app.coordinator, store)
             let made = AsyncStream<Answer>.makeStream()
             answers = made.stream
             answering = made.continuation
+        }
+
+        // ADR 0013 D434
+        static func run(_ body: (World) async throws -> Void) async throws {
+            let leftovers: Leftovers
+            do {
+                let world = try World()
+                defer { world.clock.stop() }
+                leftovers = world.leftovers
+                try await body(world)
+            }
+            #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
         }
 
         func quit() -> NSApplication.TerminateReply {
@@ -142,57 +159,63 @@ import Testing
     }
 
     @Test func aWriteInFlightAtQuitLandsWholeAndTheStoreClosesBeforeTheReply() async throws {
-        let world = try World()
-        let held = HeldWrite(in: world.store)
-        await held.started()
+        try await World.run { world in
+            let held = HeldWrite(in: world.store)
+            await held.started()
 
-        #expect(world.quit() == .terminateLater)
-        #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
-        #expect(world.replied == nil, "quit replied while a write was in flight")
+            #expect(world.quit() == .terminateLater)
+            #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
+            #expect(world.replied == nil, "quit replied while a write was in flight")
 
-        held.release()
-        let failure = await held.failure()
-        #expect(failure == nil)
-        #expect(await eventually { world.replied != nil })
-        let answer = await world.answer()
-        #expect(
-            answer == Answer(closed: true, storeClosed: true), "the store was open at the reply")
-        #expect(Set(try world.reopened()) == [held.first.id, held.second.id])
+            held.release()
+            let failure = await held.failure()
+            #expect(failure == nil)
+            #expect(await eventually { world.replied != nil })
+            let answer = await world.answer()
+            #expect(
+                answer == Answer(closed: true, storeClosed: true), "the store was open at the reply"
+            )
+            let reopened = try world.reopened()
+            #expect(Set(reopened) == [held.first.id, held.second.id])
+        }
     }
 
     @Test func aWriteAfterQuitDoesNotStartAndLeavesNoAudio() async throws {
-        let world = try World()
-        #expect(world.quit() == .terminateLater)
-        #expect(await eventually { world.replied != nil })
-        let answer = await world.answer()
-        #expect(answer == Answer(closed: true, storeClosed: true))
+        try await World.run { world in
+            #expect(world.quit() == .terminateLater)
+            #expect(await eventually { world.replied != nil })
+            let answer = await world.answer()
+            #expect(answer == Answer(closed: true, storeClosed: true))
 
-        let late = Self.take("late")
-        #expect(throws: TakeStoreError.closed) {
-            try world.store.save(late, audioData: Data([1, 2]))
+            let late = Self.take("late")
+            #expect(throws: TakeStoreError.closed) {
+                try world.store.save(late, audioData: Data([1, 2]))
+            }
+            let audio = world.store.directory.appending(path: TakeStore.audioPath(for: late.id))
+            #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
+            let reopened = try world.reopened()
+            #expect(reopened.isEmpty)
         }
-        let audio = world.store.directory.appending(path: TakeStore.audioPath(for: late.id))
-        #expect(!FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))
-        #expect(try world.reopened().isEmpty)
     }
 
     @Test func aWriteThatOutlastsTheBoundRepliesNotClosedAndLeavesNoRows() async throws {
-        let world = try World()
-        let held = HeldWrite(in: world.store)
-        await held.started()
+        try await World.run { world in
+            let held = HeldWrite(in: world.store)
+            await held.started()
 
-        #expect(world.quit() == .terminateLater)
-        #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
-        await world.clock.advance(by: Quit.storeClose)
-        #expect(await eventually { world.replied != nil })
-        let answer = await world.answer()
-        held.abandon()
-        let failure = await held.failure()
-        try #require(answer == Answer(closed: false, storeClosed: nil))
+            #expect(world.quit() == .terminateLater)
+            #expect(await eventually { world.replied != nil || world.clock.sleeping == 1 })
+            await world.clock.advance(by: Quit.storeClose)
+            #expect(await eventually { world.replied != nil })
+            let answer = await world.answer()
+            held.abandon()
+            let failure = await held.failure()
+            try #require(answer == Answer(closed: false, storeClosed: nil))
 
-        #expect(failure != nil, "the held write committed after quit gave up on it")
-        #expect(await eventually { Self.isClosed(world.store) })
-        #expect(try world.reopened().isEmpty, "a write cut off at quit left rows behind")
+            #expect(failure != nil, "the held write committed after quit gave up on it")
+            #expect(await eventually { Self.isClosed(world.store) })
+            #expect(try world.reopened().isEmpty, "a write cut off at quit left rows behind")
+        }
     }
 
     @Test func withNoQuitTheAppTerminatesNow() {

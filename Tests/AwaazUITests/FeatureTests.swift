@@ -25,11 +25,13 @@ extension OffscreenUI {
                 let relaunched = AppState(
                     offscreen: world.store, defaults: world.defaults,
                     storeDirectory: UIWorld.shownStoreDirectory)
+                world.wait(for: Leftovers(relaunched, relaunched.coordinator))
                 #expect(relaunched.pillInScreenshots, "on stays on after a relaunch")
                 relaunched.pillInScreenshots = false
                 let again = AppState(
                     offscreen: world.store, defaults: world.defaults,
                     storeDirectory: UIWorld.shownStoreDirectory)
+                world.wait(for: Leftovers(again, again.coordinator))
                 #expect(!again.pillInScreenshots, "off stays off after a relaunch")
             }
         }

@@ -754,12 +754,17 @@ import Testing
             path: "cw-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: folder) }
         let defaults = TestDefaults()
-        var app: AppState? = AppState(
-            offscreen: nil, defaults: defaults, storeDirectory: folder, callParts: parts)
-        #expect(await eventually { microphone.watchers == 1 })
-        #expect(app != nil)
-        app = nil
+        let leftovers: Leftovers
+        do {
+            let app = AppState(
+                offscreen: nil, defaults: defaults, storeDirectory: folder, callParts: parts)
+            leftovers = Leftovers(app, app.coordinator)
+            #expect(await eventually { microphone.watchers == 1 })
+            #expect(app.isOffscreen)
+        }
         #expect(await eventually { microphone.watchers == 0 })
+        // ADR 0013 D434
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     final class Gate: TrackCapturing {
@@ -798,14 +803,16 @@ import Testing
         let defaults = TestDefaults()
         let store: TakeStore
         let state: AppState
+        let leftovers: Leftovers
 
         init(callStarts: Bool = false) throws {
             call = Gate(isOpen: callStarts)
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
-            store = try TakeStore(
+            let store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
+            self.store = store
             var callParts = CallWatcher.Parts.quiet
             callParts.inputUse = microphone
             callParts.clock = clock
@@ -825,10 +832,24 @@ import Testing
             meetingParts.process = { _ in nil }
             // ADR 0017 D46
             meetingParts.systemAudio = { true }
-            state = AppState(
+            let state = AppState(
                 offscreen: store, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"), meetingParts: meetingParts,
                 callParts: callParts)
+            self.state = state
+            leftovers = Leftovers(state, state.coordinator, store)
+        }
+
+        // ADR 0013 D434
+        static func run(_ body: (App) async throws -> Void) async throws {
+            let leftovers: Leftovers
+            do {
+                let app = try App()
+                defer { app.clock.stop() }
+                leftovers = app.leftovers
+                try await body(app)
+            }
+            #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
         }
 
         func holdsTheMicrophone() async -> Bool {
@@ -841,28 +862,30 @@ import Testing
     }
 
     @Test func aMeetingStillStartingHoldsTheAskBack() async throws {
-        let app = try App()
-        await app.state.meetings.open(app.store)
-        let starting = Task {
-            await app.state.record(CallApp(bundleID: "com.example.parley", name: "Parley"))
+        try await App.run { app in
+            await app.state.meetings.open(app.store)
+            let starting = Task {
+                await app.state.record(CallApp(bundleID: "com.example.parley", name: "Parley"))
+            }
+            #expect(await eventually { app.call.isWaiting })
+            app.microphone.post(["us.zoom.xos"])
+            #expect(await eventually { app.state.callWatcher.calls == [Self.zoom] })
+            #expect(await app.holdsTheMicrophone())
+            for _ in 0..<20 { await Task.yield() }
+            #expect(app.state.callWatcher.asking == nil)
+            app.call.open()
+            await starting.value
+            await app.state.stopRecording()
         }
-        #expect(await eventually { app.call.isWaiting })
-        app.microphone.post(["us.zoom.xos"])
-        #expect(await eventually { app.state.callWatcher.calls == [Self.zoom] })
-        #expect(await app.holdsTheMicrophone())
-        for _ in 0..<20 { await Task.yield() }
-        #expect(app.state.callWatcher.asking == nil)
-        app.call.open()
-        await starting.value
-        await app.state.stopRecording()
     }
 
     @Test func aRuleSetToNeverInSettingsTakesTheAskBack() async throws {
-        let app = try App()
-        app.microphone.post(["us.zoom.xos"])
-        #expect(await app.holdsTheMicrophone())
-        #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
-        app.state.settings.callRules["us.zoom.xos"] = .never
-        #expect(await eventually { app.state.callWatcher.asking == nil })
+        try await App.run { app in
+            app.microphone.post(["us.zoom.xos"])
+            #expect(await app.holdsTheMicrophone())
+            #expect(await eventually { app.state.callWatcher.asking == Self.zoom })
+            app.state.settings.callRules["us.zoom.xos"] = .never
+            #expect(await eventually { app.state.callWatcher.asking == nil })
+        }
     }
 }

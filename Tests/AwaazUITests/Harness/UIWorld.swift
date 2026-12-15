@@ -7,6 +7,7 @@ import AwaazTestSupport
 import Foundation
 import SwiftUI
 import Synchronization
+import Testing
 
 @testable import Awaaz
 
@@ -54,6 +55,8 @@ final class UIWorld {
     let microphone = FakeInputUse()
     let systemAudio = GrantAnswer()
     let opened = OpenedURLs()
+    let leftovers: Leftovers
+    let waits = Waits()
     private let directory: URL
 
     init(
@@ -90,10 +93,12 @@ final class UIWorld {
         callParts.name = { _ in Self.callApp.name }
         callParts.isBrowser = { _, _ in false }
         meetingParts.calendar = calendar
-        appState = AppState(
+        let appState = AppState(
             offscreen: store, settings: settings, defaults: defaults,
             storeDirectory: Self.shownStoreDirectory, englishDownload: englishDownload,
             meetingParts: meetingParts, callParts: callParts)
+        self.appState = appState
+        leftovers = Leftovers(appState, appState.coordinator, store)
         appState.permissions.show(
             microphone: .granted, accessibility: .granted, speech: .installed,
             supportedLocales: Self.locales, globeKey: .doNothing)
@@ -108,12 +113,29 @@ final class UIWorld {
         _ body: (UIWorld) async throws -> Result
     ) async throws -> Result {
         try await AppClock.freeze(at: now) {
-            let world = try UIWorld(
-                seeded: seeded, settings: settings, englishDownload: englishDownload,
-                calendar: calendar)
-            defer { world.close() }
-            return try await body(world)
+            let leftovers: Leftovers
+            let waits: Waits
+            let result: Result
+            do {
+                let world = try UIWorld(
+                    seeded: seeded, settings: settings, englishDownload: englishDownload,
+                    calendar: calendar)
+                defer { world.close() }
+                leftovers = world.leftovers
+                waits = world.waits
+                result = try await body(world)
+            }
+            // ADR 0013 D434
+            #expect(
+                await eventually { leftovers.gone && waits.gone },
+                "outlived the test: \(leftovers) \(waits)")
+            return result
         }
+    }
+
+    // ADR 0013 D434
+    func wait(for leftovers: Leftovers) {
+        waits.leftovers.append(leftovers)
     }
 
     static let settings = AwaazCore.Settings(locale: Locale(identifier: "en_US"))
