@@ -2,6 +2,7 @@ import AwaazCore
 import CryptoKit
 import Foundation
 import GRDB
+import Synchronization
 import os
 
 // ADR 0007 D100
@@ -15,6 +16,8 @@ public final class TakeStore: Sendable {
     let queue: StoreQueue
     let sweepsAudio: Bool
     private let fileKey: SymmetricKey
+    // ADR 0016 D28
+    let liveReadings = Mutex<[UUID: Int]>([:])
 
     /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
     public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {

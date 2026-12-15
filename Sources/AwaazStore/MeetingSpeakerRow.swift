@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-struct MeetingSpeakerRow: Codable, FetchableRecord, PersistableRecord {
+struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "meeting_speakers"
 
     var id: String

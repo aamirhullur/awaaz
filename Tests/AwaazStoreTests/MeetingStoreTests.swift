@@ -615,22 +615,83 @@ import Testing
                 to: meeting.id, track: .call, start: 1, end: 2, heard: "y", text: "Y")
             let one = MeetingSpeakerRecord(label: 1)
             try store.keepLiveSpeakers(
-                of: meeting.id, speakers: [one], lines: [first: one.id])
+                of: meeting.id, reading: 1, speakers: [one], lines: [first: one.id])
             let two = MeetingSpeakerRecord(label: 2)
             try store.keepLiveSpeakers(
-                of: meeting.id, speakers: [one, two], lines: [first: one.id, second: two.id])
+                of: meeting.id, reading: 2, speakers: [one, two],
+                lines: [first: one.id, second: two.id])
             let kept = try #require(try store.meeting(id: meeting.id))
             #expect(kept.lines.map(\.speakerID) == [one.id, two.id])
             #expect(kept.speakers.map(\.label) == [1, 2])
             try store.endMeeting(id: meeting.id, at: Date(), state: .sorting)
             #expect(throws: TakeStoreError.meetingNotRecording(meeting.id)) {
-                try store.keepLiveSpeakers(of: meeting.id, speakers: [], lines: [:])
+                try store.keepLiveSpeakers(of: meeting.id, reading: 3, speakers: [], lines: [:])
             }
             #expect(try store.meeting(id: meeting.id)?.lines.map(\.speakerID) == [one.id, two.id])
             let unknown = UUID()
             #expect(throws: TakeStoreError.meetingNotFound(unknown)) {
-                try store.keepLiveSpeakers(of: unknown, speakers: [], lines: [:])
+                try store.keepLiveSpeakers(of: unknown, reading: 1, speakers: [], lines: [:])
             }
+        }
+    }
+
+    // ADR 0016 D28
+    @Test func aLiveReadingThatReachesTheStoreAfterANewerOneIsRefused() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .recording)
+            try store.createMeeting(meeting)
+            let first = try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "x", text: "X")
+            let last = try store.appendLine(
+                to: meeting.id, track: .call, start: 1, end: 2, heard: "y", text: "Y")
+            let one = MeetingSpeakerRecord(label: 1)
+            let two = MeetingSpeakerRecord(label: 2)
+            try store.keepLiveSpeakers(
+                of: meeting.id, reading: 2, speakers: [one, two],
+                lines: [first: one.id, last: two.id])
+            #expect(throws: TakeStoreError.liveSpeakersOutdated(meeting.id)) {
+                try store.keepLiveSpeakers(
+                    of: meeting.id, reading: 1, speakers: [one], lines: [first: one.id])
+            }
+            try store.endMeeting(id: meeting.id, at: Date(), state: .interrupted)
+            #expect(
+                try store.meeting(id: meeting.id)?.lines.map(\.speakerID) == [one.id, two.id],
+                "Quit's newest reading stays when the keeper's older write lands before the meeting ends"
+            )
+        }
+    }
+
+    // ADR 0016 D28
+    @Test func aLiveReadingLeavesEveryLineItDoesNotNameWithNoSpeaker() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .recording)
+            try store.createMeeting(meeting)
+            let lines = try (0..<3).map { index in
+                try store.appendLine(
+                    to: meeting.id, track: .call, start: Double(index), end: Double(index) + 1,
+                    heard: "x", text: "X")
+            }
+            let you = try store.appendLine(
+                to: meeting.id, track: .you, start: 4, end: 5, heard: "y", text: "Y")
+            let one = MeetingSpeakerRecord(label: 1)
+            let two = MeetingSpeakerRecord(label: 2)
+            let me = MeetingSpeakerRecord(label: 3, name: "Wren Halloway", nameSource: .person)
+            try store.replaceSpeakers(
+                of: meeting.id, with: [one, two, me],
+                lines: [lines[0]: one.id, lines[1]: two.id, lines[2]: two.id, you: me.id])
+            let odile = MeetingSpeakerRecord(
+                id: two.id, label: 2, name: "Odile Brun", nameSource: .voiceprint)
+            try store.keepLiveSpeakers(
+                of: meeting.id, reading: 1, speakers: [one, odile],
+                lines: [lines[0]: one.id, lines[2]: odile.id])
+            let kept = try #require(try store.meeting(id: meeting.id))
+            #expect(kept.lines.map(\.speakerID) == [one.id, nil, two.id, nil])
+            #expect(kept.speakers == [one, odile])
+            #expect(throws: TakeStoreError.lineNotFound(99)) {
+                try store.keepLiveSpeakers(
+                    of: meeting.id, reading: 2, speakers: [one], lines: [99: one.id])
+            }
+            #expect(try store.meeting(id: meeting.id) == kept, "a refused write changes nothing")
         }
     }
 

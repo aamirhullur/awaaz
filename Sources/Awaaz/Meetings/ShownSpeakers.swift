@@ -9,6 +9,7 @@ nonisolated struct ShownSpeakers: Equatable, Sendable {
     }
 
     struct Kept: Equatable, Sendable {
+        let reading: Int
         let speakers: [MeetingSpeakerRecord]
         let lines: [Int64: UUID]
     }
@@ -35,7 +36,7 @@ nonisolated struct ShownSpeakers: Equatable, Sendable {
         for line in stored { lines[line] = speaker }
     }
 
-    func kept(_ ids: inout [Speaker: UUID]) -> Kept {
+    func kept(_ ids: inout [Speaker: UUID], reading: Int) -> Kept {
         let numbers = speakers.compactMap {
             if case .number(let number) = $0 { number } else { nil }
         }
@@ -55,7 +56,7 @@ nonisolated struct ShownSpeakers: Equatable, Sendable {
             }
         }
         return Kept(
-            speakers: records.sorted { $0.label < $1.label },
+            reading: reading, speakers: records.sorted { $0.label < $1.label },
             lines: lines.compactMapValues { ids[$0] })
     }
 }

@@ -1,6 +1,7 @@
 import AwaazCore
 import Foundation
 import GRDB
+import Synchronization
 import os
 
 extension TakeStore {
@@ -384,9 +385,9 @@ extension TakeStore {
     }
 
     // ADR 0016 D28
-    /// Replaces a recording meeting's speakers with the ones its live panel shows and points each line in `lines` at its speaker, in one transaction; every other line is left with no speaker. A meeting no longer recording throws `meetingNotRecording` and keeps what it has, so a late write never replaces the speakers sorted at its end.
+    /// Replaces a recording meeting's speakers with the ones its live panel shows as of `reading`, which counts up through the call, and points each line in `lines` at its speaker, in one transaction; every other line is left with no speaker. A meeting no longer recording throws `meetingNotRecording`, and a reading older than one already kept throws `liveSpeakersOutdated`; both keep what the meeting has, so a write that reaches the store late never replaces a newer reading or the speakers sorted at its end.
     public func keepLiveSpeakers(
-        of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
+        of meeting: UUID, reading: Int, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID]
     ) throws {
         try Self.validateSpeakerAssignments(speakers: speakers, lines: lines)
         try queue.write { db in
@@ -396,7 +397,12 @@ extension TakeStore {
             guard state == MeetingRecord.State.recording.rawValue else {
                 throw TakeStoreError.meetingNotRecording(meeting)
             }
+            let last = liveReadings.withLock { $0[meeting] }
+            guard last.map({ reading >= $0 }) ?? true else {
+                throw TakeStoreError.liveSpeakersOutdated(meeting)
+            }
             try Self.writeSpeakers(of: meeting, speakers: speakers, lines: lines, db)
+            liveReadings.withLock { $0[meeting] = reading }
         }
     }
 
@@ -423,20 +429,37 @@ extension TakeStore {
         guard db.changesCount > 0 else { throw TakeStoreError.meetingNotSorting(meeting) }
     }
 
+    // ADR 0016 D28
     private static func writeSpeakers(
         of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID], _ db: Database
     ) throws {
-        try db.execute(
-            sql: "DELETE FROM meeting_speakers WHERE meetingID = ?",
+        let rows = speakers.map { MeetingSpeakerRow($0, meetingID: meeting) }
+        let stored = try MeetingSpeakerRow.fetchAll(
+            db, sql: "SELECT * FROM meeting_speakers WHERE meetingID = ?",
             arguments: [meeting.uuidString])
-        for speaker in speakers {
-            try MeetingSpeakerRow(speaker, meetingID: meeting).insert(db)
+        for row in stored where !rows.contains(row) {
+            try db.execute(sql: "DELETE FROM meeting_speakers WHERE id = ?", arguments: [row.id])
         }
-        for (line, speaker) in lines.sorted(by: { $0.key < $1.key }) {
+        for row in rows where !stored.contains(row) {
+            try row.insert(db)
+        }
+        var missing = Set(lines.keys)
+        var changed: [(line: Int64, speaker: String?)] = []
+        let current = try Row.fetchCursor(
+            db, sql: "SELECT id, speakerID FROM meeting_lines WHERE meetingID = ?",
+            arguments: [meeting.uuidString])
+        while let row = try current.next() {
+            let line: Int64 = row["id"]
+            let speaker: String? = row["speakerID"]
+            missing.remove(line)
+            let wanted = lines[line]?.uuidString
+            if speaker != wanted { changed.append((line, wanted)) }
+        }
+        if let line = missing.min() { throw TakeStoreError.lineNotFound(line) }
+        for change in changed {
             try db.execute(
-                sql: "UPDATE meeting_lines SET speakerID = ? WHERE id = ? AND meetingID = ?",
-                arguments: [speaker.uuidString, line, meeting.uuidString])
-            guard db.changesCount > 0 else { throw TakeStoreError.lineNotFound(line) }
+                sql: "UPDATE meeting_lines SET speakerID = ? WHERE id = ?",
+                arguments: [change.speaker, change.line])
         }
     }
 

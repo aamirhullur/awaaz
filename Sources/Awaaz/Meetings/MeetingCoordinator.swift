@@ -185,6 +185,7 @@ final class MeetingCoordinator {
         var shown = ShownSpeakers()
         var shownIDs: [ShownSpeakers.Speaker: UUID] = [:]
         var kept: ShownSpeakers.Kept?
+        var reading = 0
         var keeping: AsyncStream<ShownSpeakers.Kept>.Continuation?
         var keeper: Task<Void, Never>?
         var offeredThrough = 0.0
@@ -742,7 +743,8 @@ final class MeetingCoordinator {
         let shown = excerpt.shown
         guard shown != live.shown else { return }
         var ids = live.shownIDs
-        let kept = shown.kept(&ids)
+        let kept = shown.kept(&ids, reading: live.reading + 1)
+        self.live?.reading = kept.reading
         self.live?.shown = shown
         self.live?.shownIDs = ids
         self.live?.kept = kept
@@ -864,7 +866,8 @@ final class MeetingCoordinator {
         if let kept = live.kept {
             do {
                 try store.keepLiveSpeakers(
-                    of: recording.id, speakers: kept.speakers, lines: kept.lines)
+                    of: recording.id, reading: kept.reading, speakers: kept.speakers,
+                    lines: kept.lines)
             } catch {
                 logger.error(
                     "meeting \(recording.id, privacy: .public) live speakers not stored at quit: \(error)"
@@ -1472,7 +1475,8 @@ extension MeetingCoordinator {
     private nonisolated static func keepLive(
         _ kept: ShownSpeakers.Kept, of meeting: UUID, in store: TakeStore
     ) async throws {
-        try store.keepLiveSpeakers(of: meeting, speakers: kept.speakers, lines: kept.lines)
+        try store.keepLiveSpeakers(
+            of: meeting, reading: kept.reading, speakers: kept.speakers, lines: kept.lines)
     }
 
     @discardableResult

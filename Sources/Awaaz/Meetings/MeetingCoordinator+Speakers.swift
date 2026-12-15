@@ -15,10 +15,16 @@ extension MeetingCoordinator {
         // ADR 0017 D55
         if sorting != nil || marks?.isEmpty == false || invited != nil {
             do {
-                let lines = try store.meeting(id: meeting)?.lines ?? []
-                let assignment = SpeakerAssignment(
-                    lines, by: sorting, marks: marks, invited: invited,
-                    voiceprints: sorting == nil ? [] : voiceprints(in: store))
+                let stored = try store.meeting(id: meeting)
+                let lines = stored?.lines ?? []
+                // ADR 0016 D18
+                let assignment =
+                    sorting == nil
+                    ? SpeakerAssignment(
+                        lines, keeping: stored?.speakers ?? [], marks: marks, invited: invited)
+                    : SpeakerAssignment(
+                        lines, by: sorting, marks: marks, invited: invited,
+                        voiceprints: voiceprints(in: store))
                 try store.completeSpeakerSorting(
                     of: meeting, speakers: assignment.speakers, lines: assignment.lines)
                 let named = { (source: MeetingSpeakerRecord.NameSource) in

@@ -54,6 +54,7 @@ All notable changes to Awaaz. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 
+- A Google Meet meeting whose speakers could not be sorted when the call ended, as when the speaker models are missing or sorting runs out of time, now keeps the Speaker 1, Speaker 2 and voiceprint names the call panel showed, with Meet's names on the lines Meet showed someone speaking over, instead of saving every other line of the other side as Them. A meeting cut short by Quit now always keeps the speakers the panel showed last, never those of a moment before, and saving a speaker change during a long call no longer holds up the Meetings page.
 - The dictation pill widens smoothly again as it listens: its left and right edges only ever move outward, where since the pill started widening before it grows taller each edge could step back a pixel and the pill shifted from side to side as the trace grew.
 - Awaaz's take recorder and the part that clears old takes no longer keep each other in memory. Nothing changes while the app runs, since it keeps both until it quits; Awaaz's own tests, which let them go, can now check that each test's history is closed before the next starts.
 - Live speaker labels no longer arrive late when the Mac is busy, most of all on the first call after installing or updating Awaaz, when it loads the speaker models for the first time. Telling voices apart now runs at the same priority as the transcript's own models instead of last, so Speaker 1, Speaker 2 show as soon as voices are heard.
