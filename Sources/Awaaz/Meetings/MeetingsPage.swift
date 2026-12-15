@@ -16,6 +16,10 @@ struct MeetingsPage: View {
                     withAnimation(Brand.Motion.fade) {
                         model.rename(voice, to: name, undo: undoManager)
                     }
+                } accept: { speaker in
+                    withAnimation(Brand.Motion.fade) {
+                        model.accept(speaker, undo: undoManager)
+                    }
                 }
             } else {
                 MeetingsListView(model: model)

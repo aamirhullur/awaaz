@@ -6,6 +6,7 @@ struct MeetingTurnView: View {
     var highlighting = ""
     var voiceLines = 0
     var canRename = false
+    var suggestion: SpeakerSuggestion?
     var rename: ((String) -> Void)?
     @State private var isRenaming = false
 
@@ -58,7 +59,7 @@ struct MeetingTurnView: View {
             SpeakerNameButton(
                 name: turn.speaker, isEveryoneElse: turn.voice == .them, lines: voiceLines,
                 canRename: canRename,
-                isRenaming: $isRenaming, rename: rename)
+                isRenaming: $isRenaming, suggestion: suggestion, rename: rename)
         } else {
             Text(turn.speaker)
         }
