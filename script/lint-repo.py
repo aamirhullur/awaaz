@@ -969,6 +969,176 @@ def check_expect_mutating(repo):
     return problems
 
 
+ANY_MACRO = re.compile(r"#[A-Za-z_]\w*\s*\(")
+PLAIN_TRY = re.compile(r"\btry\b(?![?!])")
+THROWS_HERE = re.compile(r"\btry\b(?![?!])|\bthrow\b")
+BLOCK_WORDS = {"if", "guard", "while", "for", "switch", "catch", "else", "repeat", "defer"}
+BODY_WORDS = {
+    "func", "init", "deinit", "subscript", "get", "set", "willSet", "didSet",
+    "struct", "class", "enum", "extension", "actor", "protocol",
+}
+MODIFIERS = {
+    "public", "private", "fileprivate", "internal", "package", "open", "static", "final", "override",
+    "nonisolated", "mutating", "nonmutating", "lazy", "weak", "unowned", "convenience", "required",
+    "dynamic", "indirect", "isolated",
+}
+VALUE_STATEMENT = re.compile(r"(?:^|\breturn|[^=!<>]=)\s*(?:(?:try|await)\s+)*(if|switch|do)\b")
+CONTINUED_BY = re.compile(r"^(?:\.|\?\.|&&|\|\||->|\)|\]|(?:else|where|async|throws|rethrows)\b)")
+CONTINUES = (",", "(", "[", "=", "&&", "||", "->", ".", "+")
+
+
+def braces_of(code):
+    pairs, opened = {}, []
+    for index, char in enumerate(code):
+        if char == "{":
+            opened.append(index)
+        elif char == "}" and opened:
+            pairs[opened.pop()] = index
+    return pairs
+
+
+def brace_statement(code, opening):
+    """The statement a brace opens, as one line, or None when the brace sits inside an
+    argument list or an array, where only a closure can."""
+    depth, index = 0, opening - 1
+    while index >= 0:
+        char = code[index]
+        if char in ")]":
+            depth += 1
+        elif char in "([":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif char in "{};" and depth == 0:
+            break
+        index -= 1
+    lines, line, depth = [], [], 0
+    for char in code[index + 1:opening]:
+        depth += (char in "([") - (char in ")]")
+        if char == "\n" and depth == 0:
+            lines.append("".join(line).strip())
+            line = []
+        else:
+            line.append(char)
+    lines = [text for text in lines + ["".join(line).strip()] if text]
+    first = len(lines) - 1
+    while first > 0 and (CONTINUED_BY.match(lines[first]) or lines[first - 1].endswith(CONTINUES)):
+        first -= 1
+    return " ".join(lines[max(first, 0):])
+
+
+def brace_kind(code, opening):
+    """closure, do, block (another statement's body) or body (a declaration's)."""
+    statement = brace_statement(code, opening)
+    if statement is None or statement.endswith((":", "=")):
+        return "closure"
+    value = VALUE_STATEMENT.search(statement)
+    if value:
+        return "do" if value.group(1) == "do" else "block"
+    index = 0
+    while True:
+        attribute = re.match(r"\s*@[\w.]+\s*", statement[index:])
+        word = re.match(r"\s*([A-Za-z_]\w*)(?:\s*\(\s*set\s*\))?", statement[index:])
+        if attribute:
+            index += attribute.end()
+            if statement[index:index + 1] == "(":
+                index = registries_module().closing(statement, index) + 1
+        elif word and word.group(1) in MODIFIERS:
+            index += word.end()
+        else:
+            break
+    first = word.group(1) if word else ""
+    if first == "do":
+        return "do"
+    if first in BLOCK_WORDS:
+        return "block"
+    if first in BODY_WORDS:
+        return "body"
+    if first in ("var", "let"):
+        rest, depth = statement[index:], 0
+        for position, char in enumerate(rest):
+            depth += (char in "([") - (char in ")]")
+            if char == "=" and depth == 0 and rest[position - 1] not in "=!<>" and rest[position + 1:position + 2] != "=":
+                return "closure"
+        return "body"
+    return "closure"
+
+
+def macro_arguments(code):
+    return [(found.end() - 1, registries_module().closing(code, found.end() - 1)) for found in ANY_MACRO.finditer(code)]
+
+
+def outside(spans, code, start, stop, pattern):
+    """Each match of pattern in code[start:stop] that lies in none of spans."""
+    return [found for found in pattern.finditer(code, start, stop)
+            if not any(left < found.start() < right for left, right in spans)]
+
+
+def catches_all(code, close, pairs):
+    """Whether the catch clauses after a do block's closing brace end in a bare catch."""
+    while True:
+        clause = re.match(r"\s*catch\b([^{]*)\{", code[close + 1:])
+        if not clause:
+            return False
+        if not clause.group(1).strip():
+            return True
+        close = pairs.get(close + clause.end(), len(code))
+
+
+def closure_throws(code, opening, close, pairs, kinds, macros):
+    signature = code[opening + 1:close].split("\n", 1)[0]
+    if re.search(r"\bthrows\b[^{}]*\bin\b", signature):
+        return True
+    hidden = [(left, right) for left, right in macros if opening < left < close]
+    hidden += [(inner, pairs[inner]) for inner in pairs
+               if opening < inner < close and (kinds[inner] in ("closure", "body")
+                                                or kinds[inner] == "do" and catches_all(code, pairs[inner], pairs))]
+    return bool(outside(hidden, code, opening + 1, close, THROWS_HERE))
+
+
+# ADR 0014 D135
+def check_try_in_expect(repo):
+    problems = []
+    for path in repo.paths:
+        if not (path.startswith("Tests/") and path.endswith(".swift")):
+            continue
+        code = swift_scan(repo.text(path) or "")[0]
+        if not CONDITION_MACRO.search(code):
+            continue
+        pairs = braces_of(code)
+        kinds = {opening: brace_kind(code, opening) for opening in pairs}
+        macros = macro_arguments(code)
+        decided = {}
+        for macro in CONDITION_MACRO.finditer(code):
+            opening = macro.end() - 1
+            close = registries_module().closing(code, opening)
+            inner = [(left, pairs[left]) for left in pairs if opening < left < close]
+            inner += [(left, right) for left, right in macros if opening < left < close]
+            tries = outside(inner, code, opening + 1, close, PLAIN_TRY)
+            if not tries:
+                continue
+            closure = None
+            for brace in sorted((b for b in pairs if b < macro.start() < pairs[b]), reverse=True):
+                kind = kinds[brace]
+                if kind == "body" or (kind == "do" and re.match(r"\s*catch\b", code[pairs[brace] + 1:])):
+                    break
+                if kind == "closure":
+                    closure = brace
+                    break
+            if closure is None:
+                continue
+            if closure not in decided:
+                decided[closure] = closure_throws(code, closure, pairs[closure], pairs, kinds, macros)
+            if decided[closure]:
+                continue
+            problems.append(problem(path, line_of(code, tries[0].start()), "try-in-expect",
+                f"the try inside #{macro.group(1)}(...) is the only try in its closure (line {line_of(code, closure)}), "
+                "and Swift decides whether a closure throws from the trys it can see, never one inside a macro's "
+                "arguments, so the closure is non-throwing and the build fails with 'errors thrown from here are "
+                "not handled'; hoist the call: `let x = try ...` before the macro, then check x in it"))
+    return problems
+
+
 TEST_ONLY_ALLOWED = {
     "Sources/Awaaz/App/AppClock.swift: freeze": "test seam: pins the app's clock and calendar for one test's body",
     "Sources/Awaaz/E2E/E2EFixture.swift: missedTodayID": "fixture data the E2E app loads; tests find the missed take by it",
@@ -1531,6 +1701,7 @@ TREE_RULES = {
     "python-isolated": check_python_isolated,
     "registry": check_registries,
     "expect-mutating": check_expect_mutating,
+    "try-in-expect": check_try_in_expect,
     "test-only": check_test_only,
     "package-exclude": check_package_excludes,
     "snapshot": check_snapshots,
@@ -1610,6 +1781,56 @@ def expect_mutating_count():
     found = check_expect_mutating(sample_repo(expect_mutating_test(lines)))
     if len(found) != len(EXPECT_BAD):
         return [f"self-test: expect-mutating: {len(EXPECT_BAD)} bad forms among the good gave {len(found)}: {found}"]
+    return []
+
+
+TRY_BAD = [
+    "try await Harbor.run { dock in\n    #expect(try await dock.ask(.show(.last)) == [.failed(.off)])\n}",
+    "try await Harbor.run { dock in\n    let held = HeldWrite(in: dock.shelf)\n    await held.started()\n"
+    "    #expect(await settled { dock.replied != nil })\n    #expect(Set(try dock.reopened()) == [held.first.id])\n}",
+    "try await Harbor.run { dock in\n    #expect(throws: ShelfError.closed) {\n        try dock.shelf.save(late)\n    }\n"
+    "    #expect(try dock.reopened().isEmpty)\n}",
+    "try await Harbor.run(may: []) { dock in\n    #expect(throws: DockError.shut) { try DockClient(path: dock.socket) }\n"
+    "    if dock.isOpen {\n        #expect(try await dock.ask(.list(limit: 5)) == .done)\n    }\n}",
+    "Harbor.run { dock in\n    _ = try? dock.reset()\n    let read = { try dock.count() }\n    #expect(\n        try read()\n            == 1)\n}",
+    "Harbor.watch {\n    1\n} set: { value in\n    #expect(try dock.store(value) == 1)\n}",
+    "Task {\n    #expect(try #require(dock.first) == 1)\n}",
+    "Harbor.run { dock in\n    do {\n        try dock.reset()\n    } catch ShelfError.closed {\n    } catch {\n    }\n"
+    "    #expect(try dock.count() == 0)\n}",
+]
+TRY_GOOD = [
+    "try await Harbor.run { dock in\n    let events = try await dock.ask(.show(.last))\n    #expect(events == [.failed(.off)])\n}",
+    "try await Harbor.run { dock in\n    let answer = await dock.answer()\n    try #require(answer == .closed)\n"
+    "    #expect(try dock.reopened().isEmpty, \"a write left rows behind\")\n}",
+    "try await Harbor.run { dock in\n    try #expect(try dock.count() == 1)\n}",
+    "#expect(try dock.count() == 1)",
+    "for name in names {\n    #expect(try dock.count(of: name) == 1)\n}",
+    "let check = { (dock: Dock) throws in\n    #expect(try dock.count() == 1)\n}",
+    "Harbor.run { dock in\n    guard dock.isOpen else { throw Stop() }\n    #expect(try dock.count() == 1)\n}",
+    "Harbor.run { dock in\n    do {\n        #expect(try dock.count() == 1)\n    } catch {\n        Issue.record(error)\n    }\n}",
+    "Harbor.run { dock in\n    #expect((try? dock.count()) == 1)\n}",
+    "Harbor.run { dock in\n    do {\n        try dock.reset()\n    } catch ShelfError.closed {\n    }\n    #expect(try dock.count() == 0)\n}",
+    "Harbor.run { dock in\n    if dock.isOpen {\n        try dock.reset()\n    }\n    #expect(try dock.count() == 0)\n}",
+    "Harbor.run { dock in\n    let note = \"\\(dock.name): #expect(try dock.count())\"\n    // #expect(try dock.count() == 1)\n}",
+    "Harbor.run { dock in\n    let size = switch dock.kind {\n    case .small: try dock.count()\n    default: 2\n    }\n    #expect(try dock.count() == size)\n}",
+]
+
+
+def try_in_expect_test(body):
+    return {"Tests/AwaazTests/HarborTests.swift": (
+        "@Suite struct HarborTests {\n    @Test func docks() async throws {\n"
+        f"        {body}\n    }}\n}}\n")}
+
+
+def try_in_expect_cases():
+    good = try_in_expect_test("\n".join(TRY_GOOD))
+    return [("try-in-expect", good, try_in_expect_test(bad)) for bad in TRY_BAD]
+
+
+def try_in_expect_count():
+    found = check_try_in_expect(sample_repo(try_in_expect_test("\n".join(TRY_BAD + TRY_GOOD))))
+    if len(found) != len(TRY_BAD):
+        return [f"self-test: try-in-expect: {len(TRY_BAD)} bad forms among the good gave {len(found)}: {found}"]
     return []
 
 
@@ -1752,6 +1973,7 @@ def self_test():
          {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
     ]
     cases += expect_mutating_cases()
+    cases += try_in_expect_cases()
     cases += snapshot_samples()
     failures = []
     for rule, good, bad in cases:
@@ -1783,6 +2005,7 @@ def self_test():
     if Repo(here, ["script/lint-repo.py"], {}, disk=False).text("script/lint-repo.py") is not None:
         failures.append("self-test: commit: a file missing from the commit was read from the working tree")
     failures += expect_mutating_count()
+    failures += try_in_expect_count()
     failures += test_only_self_test()
     checked = {c[0] for c in cases} | {c[0] for c in pr_cases} | {"test-only"}
     missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
