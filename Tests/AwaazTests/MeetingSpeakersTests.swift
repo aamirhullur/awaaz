@@ -4,6 +4,7 @@ import AwaazTestSupport
 import Dispatch
 import Foundation
 import GRDB
+import OSLog
 import Synchronization
 import Testing
 
@@ -31,6 +32,14 @@ import Testing
                 turn.lines.map { _ in turn.speaker }
             }
         } ?? []
+    }
+
+    // ADR 0016 D29
+    private func logged(_ meeting: UUID?, _ why: String, since: Date) async -> Bool {
+        guard let meeting else { return false }
+        let log = OwnLog(since: since)
+        let line = "meeting \(meeting.uuidString) call lines not sorted into speakers: \(why)"
+        return await eventually { await log.has(line) }
     }
 
     private func withSorting(
@@ -228,6 +237,7 @@ import Testing
     @Test(arguments: [false, true])
     func stuckWorkerTimesOutWithoutHoldingTheMeeting(holdFinish: Bool) async throws {
         let voices = FakeVoices(speakers: [0, 1, 0])
+        let since = Date()
         try await withSorting(voices) { call in
             let recognizer = call.rig.recognizer
             let clock = call.rig.clock
@@ -272,6 +282,7 @@ import Testing
             #expect(call.transcript?.meeting.state == .ready)
             #expect(call.lines.count == 4)
             #expect(speakers(call) == ["Them", "You", "Them", "Them"])
+            #expect(await logged(recording.id, "the sorting deadline passed", since: since))
 
             let page = MeetingsModel(center: NotificationCenter())
             page.store = call.rig.store
@@ -298,6 +309,10 @@ import Testing
             #expect(call.transcript == renamed)
             #expect(try call.rig.store.meeting(id: next) == nextBeforeRelease)
             await call.meetings.stop()
+            #expect(
+                await logged(
+                    next, "the last meeting's speaker pass was still running when this one began",
+                    since: since))
             let nextAfterStop = try #require(try call.rig.store.meeting(id: next))
             #expect(nextAfterStop.meeting.state == .ready)
             #expect(nextAfterStop.lines == nextBeforeRelease.lines)
@@ -440,6 +455,7 @@ import Testing
     }
 
     @Test func withoutSpeakerModelsTheCallLinesStayUnsorted() async throws {
+        let since = Date()
         try await withSorting(nil) { call in
             threeCallLines(call)
             try await call.start()
@@ -449,6 +465,9 @@ import Testing
             #expect(call.transcript?.meeting.state == .ready)
             #expect(call.transcript?.speakers.isEmpty == true)
             #expect(speakers(call) == ["Them", "You", "Them", "Them"])
+            #expect(
+                await logged(
+                    call.transcript?.meeting.id, "no speaker models in this build", since: since))
         }
     }
 
@@ -457,6 +476,7 @@ import Testing
     func aPassThatFailsLeavesTheLinesUnsortedAndTheMeetingReady(
         addFails: Bool, finishFails: Bool, log: [String]
     ) async throws {
+        let since = Date()
         let voices = FakeVoices(speakers: [0, 1, 0], addFails: addFails, finishFails: finishFails)
         try await withSorting(voices) { call in
             threeCallLines(call)
@@ -470,6 +490,8 @@ import Testing
             #expect(speakers(call) == ["Them", "You", "Them", "Them"])
             #expect(voices.log == log, "a failed pass is not fed again")
             #expect(voices.finishes == (addFails ? 0 : 1))
+            #expect(
+                await logged(call.transcript?.meeting.id, "the speaker pass failed", since: since))
         }
     }
 
@@ -642,5 +664,29 @@ private nonisolated final class MeetingGate: Sendable {
 extension MeetingsModel {
     fileprivate var openRow: MeetingListRow? {
         rows.first { $0.id == openID }
+    }
+}
+
+// ADR 0016 D29
+private actor OwnLog {
+    static let readEvery = 100
+    private var since: Date
+    private var polls = 0
+
+    init(since: Date) { self.since = since }
+
+    func has(_ line: String) -> Bool {
+        polls += 1
+        guard polls % Self.readEvery == 1,
+            let store = try? OSLogStore(scope: .currentProcessIdentifier),
+            let entries = try? store.getEntries(
+                at: store.position(date: since),
+                matching: NSPredicate(format: "subsystem == %@", Logger.subsystem))
+        else { return false }
+        for entry in entries {
+            since = entry.date
+            if (entry as? OSLogEntryLog)?.composedMessage == line { return true }
+        }
+        return false
     }
 }

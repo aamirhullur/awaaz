@@ -647,6 +647,10 @@ final class MeetingCoordinator {
                 // ADR 0017 D55
                 let invitee = SpeakerNameOrder.invited(invited, meet: call)
                 let speaker = closing.speaker?.canFinish == true ? closing.speaker : nil
+                if speaker == nil {
+                    // ADR 0016 D29
+                    unsorted(recording.id, closing.speaker.map { $0.unsorted ?? .failed } ?? .busy)
+                }
                 // ADR 0016 D16
                 if speaker != nil || marks?.isEmpty == false || invitee != nil {
                     try await sort(
@@ -691,8 +695,19 @@ final class MeetingCoordinator {
         phase = .sorting(recording)
         let sorting = await speaker?.awaitSorting(until: deadline)
         guard phase == .sorting(recording) else { return }
+        if let speaker, sorting == nil {
+            // ADR 0016 D29
+            unsorted(recording.id, speaker.unsorted ?? .failed)
+        }
         await Self.completeSorting(
             of: recording.id, with: sorting, marks: marks, invited: invited, in: store)
+    }
+
+    // ADR 0016 D29
+    private func unsorted(_ meeting: UUID, _ why: SpeakerWorker.Unsorted) {
+        logger.error(
+            "meeting \(meeting, privacy: .public) call lines not sorted into speakers: \(why.rawValue, privacy: .public)"
+        )
     }
 
     // ADR 0017 D55

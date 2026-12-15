@@ -65,9 +65,10 @@ import Testing
                 "left, format: .fixed(precision: 1)", "live.id", "meeting",
                 "allowed.map(String.init) ?? \"unknown\"", "recording.id", "recording.id",
                 "meet.everyone.count", "meet.turns.count", "recording.id", "recording.id",
+                "meeting", "why.rawValue",
                 "meeting", "recording.id",
             ],
-            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, how many names and speaking marks a Meet call had, seconds of call audio left unheard or lost, the held-audio limit, and the system audio check's answer (true, false or unknown)"
+            "\(ids), \(timings), the track's name, how many people and companies a call's calendar context names, how many names and speaking marks a Meet call had, seconds of call audio left unheard or lost, the held-audio limit, the system audio check's answer (true, false or unknown), and why a meeting's call lines were not sorted into speakers, a fixed phrase"
         ),
         "Awaaz/Meetings/MeetingCoordinator+Speakers.swift": .init(
             [
@@ -85,8 +86,9 @@ import Testing
                 "PieceQueue.limit", "dropped.seconds, format: .fixed(precision: 1)",
                 "dropped.start, format: .fixed(precision: 1)",
                 "dropped.end, format: .fixed(precision: 1)",
-                "waiting, format: .fixed(precision: 1)",
-            ], "the queue's limit, dropped times and waits"),
+                "waiting, format: .fixed(precision: 1)", "code.domain", "code.code",
+            ],
+            "the queue's limit, dropped times and waits, and a failed pass's error domain and code"),
         "Awaaz/Meetings/MeetingsModel.swift": .init(
             ["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Meetings/CallWatcher.swift": .init(

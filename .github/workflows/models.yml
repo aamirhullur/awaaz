@@ -39,6 +39,10 @@ on:
         description: Run the live voices bench, about 10 more minutes
         type: boolean
         default: true
+      end_sort_bench:
+        description: Run the end sort bench, up to 55 more minutes
+        type: boolean
+        default: false
 
 concurrency:
   # ADR 0013 D350
@@ -74,7 +78,7 @@ jobs:
     if: needs.gate.outputs.run == 'true'
     runs-on: xcode-27
     # ADR 0016 D22
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.bench && 60 || 30 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && (inputs.bench || inputs.end_sort_bench) && 75 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -152,6 +156,30 @@ jobs:
             live-voices-bench.txt
             live-voices-bench.log
           if-no-files-found: ignore
+      # ADR 0016 D29
+      - name: End sort bench
+        if: github.event_name == 'workflow_dispatch' && inputs.end_sort_bench
+        timeout-minutes: 55
+        env:
+          # ADR 0016 D24
+          SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=all,registers=crashed,images=mentioned,warnings=suppressed
+        run: |
+          set -o pipefail
+          export AWAAZ_SPEAKER_MODELS="$AWAAZ_MODELS_DIR/speaker-diarization"
+          export AWAAZ_END_SORT_BENCH=1
+          swift test --skip-build --scratch-path .build-verify --filter EndSortBenchTests \
+            2>&1 | tee end-sort-bench.log
+          grep -E "^BENCH" end-sort-bench.log > end-sort-bench.txt
+          grep -E "Suite EndSortBenchTests passed" end-sort-bench.log
+      - name: End sort bench results
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.end_sort_bench
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: end-sort-bench
+          path: |
+            end-sort-bench.txt
+            end-sort-bench.log
+          if-no-files-found: ignore
       # ADR 0016 D24
       - name: Crash reports
         if: failure()
@@ -159,7 +187,7 @@ jobs:
           # ADR 0016 D24: one report that cannot be copied or read must not stop the rest
           set +e
           reports="$HOME/Library/Logs/DiagnosticReports"
-          if grep -qs "unexpected signal" speaker-tests.log live-voices-bench.log; then
+          if grep -qs "unexpected signal" speaker-tests.log live-voices-bench.log end-sort-bench.log; then
             sleep 45
           fi
           mkdir -p crash-reports
