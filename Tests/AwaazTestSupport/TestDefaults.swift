@@ -19,6 +19,12 @@ public final class TestDefaults: UserDefaults, @unchecked Sendable {
 
     public var file: String { name + ".plist" }
 
+    // ADR 0013 D442
+    public override func set(_ value: Any?, forKey defaultName: String) {
+        super.set(value, forKey: defaultName)
+        synchronize()
+    }
+
     deinit {
         Self.open.withLock { _ = $0.remove(name) }
         Self.remove(name)
