@@ -43,15 +43,24 @@ public enum AccessibilityStart {
     }
 
     // ADR 0005 D236
-    /// The visible element at point, in Accessibility coordinates, whichever app shows it. The one request off the main thread that cannot name its app first, since only the system-wide hit test answers with what is visible (ADR 0005 D237): its caller checks on the main actor that no Awaaz window covers point (`OwnWindows`).
+    /// The visible element at point, in Accessibility coordinates, whichever app shows it. The one request off the main thread that cannot name its app first, since only the system-wide hit test answers with what is visible (ADR 0005 D237): its caller checks on the main actor that no Awaaz window covers point (`OwnWindows`), and off the main thread a hit on Awaaz is dropped before anything asks it more.
     public static func element(at point: CGPoint) -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, messagingTimeout)
         var hit: AXUIElement?
         guard
             AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit)
-                == .success
+                == .success,
+            let hit
         else { return nil }
+        return elsewhere(hit)
+    }
+
+    // ADR 0005 D255
+    static func elsewhere(_ hit: AXUIElement) -> AXUIElement? {
+        guard pthread_main_np() == 0 else { return hit }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(hit, &pid) == .success, pid != getpid() else { return nil }
         return hit
     }
 }

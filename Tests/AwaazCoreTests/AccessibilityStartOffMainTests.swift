@@ -47,4 +47,21 @@ import Testing
         #expect(found.other == Self.other)
         #expect(found.own == nil)
     }
+
+    @Test func offTheMainThreadAHitOnAwaazIsDropped() async {
+        let own = getpid()
+        let kept = await Blocking.run {
+            (
+                own: AccessibilityStart.elsewhere(AXUIElementCreateApplication(own)) != nil,
+                other: AccessibilityStart.elsewhere(AXUIElementCreateApplication(Self.other))
+                    != nil
+            )
+        }
+        #expect(!kept.own)
+        #expect(kept.other)
+    }
+
+    @MainActor @Test func onTheMainThreadAHitOnAwaazIsKept() {
+        #expect(AccessibilityStart.elsewhere(AXUIElementCreateApplication(getpid())) != nil)
+    }
 }

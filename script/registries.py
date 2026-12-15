@@ -703,7 +703,7 @@ ACCESSIBILITY_HELPER = simple(
     r"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"
     r"|focusChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"
     r"|focusedText\(\)|windowText\(pid:)")
-OFF_THE_MAIN_ACTOR = simple(r"AccessibilityRequests\s*\.\s*ask\b|Blocking\s*\.\s*run\b|Task\s*\.\s*detached\b")
+OFF_THE_MAIN_ACTOR = simple(r"AccessibilityRequests\s*\.\s*ask(Focused)?\b|Blocking\s*\.\s*run\b|Task\s*\.\s*detached\b")
 ON_THE_MAIN_ACTOR = simple(r"MainActor\s*\.\s*(run|assumeIsolated)\b")
 MAIN_ACTOR_DECLARATION = simple(
     r"@MainActor\s+((public|private|fileprivate|internal|package|final|static|nonisolated|override|convenience)\s+)*"

@@ -247,4 +247,17 @@ import Testing
         #expect(log.actions == [.select(4..<16)])
         #expect(editor.ownAsksOffMain == 0)
     }
+
+    // ADR 0005 D255
+    @Test func anUndoLooksTheFocusUpOnlyForItsFirstReadAndItsLastCheck() async {
+        var receipt = receipt
+        receipt.pid = 9
+        let undoer = undoer(editor(), FakeKeyEvents(log: log))
+        let lookups = FocusLookups()
+        let outcome = await AccessibilityRequests.$lookUpFocusedPID.withValue(lookups.lookUp) {
+            await undoer.undo(receipt)
+        }
+        #expect(outcome == .undone)
+        #expect(lookups.count == 2)
+    }
 }

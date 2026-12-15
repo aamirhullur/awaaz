@@ -91,7 +91,7 @@ import Testing
     ]
 
     static let offTheMainActor =
-        #"AccessibilityRequests\s*\.\s*ask\b|Blocking\s*\.\s*run\b|Task\s*\.\s*detached\b"#
+        #"AccessibilityRequests\s*\.\s*ask(Focused)?\b|Blocking\s*\.\s*run\b|Task\s*\.\s*detached\b"#
 
     static let onTheMainActor = #"MainActor\s*\.\s*(run|assumeIsolated)\b"#
 

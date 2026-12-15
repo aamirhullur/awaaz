@@ -19,6 +19,6 @@ extension FieldEditing {
     /// The focused field an undo of receipt acts on, asked of the receipt's app once it is in front; nil while another app is.
     public func focusedField(for receipt: Receipt) async -> EditableField? {
         guard let bundleID = receipt.bundleID, bundleID == frontmostBundleID() else { return nil }
-        return await AccessibilityRequests.ask(receipt.pid) { focusedField() }
+        return await AccessibilityRequests.askFocused(receipt.pid) { focusedField() }
     }
 }

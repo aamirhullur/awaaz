@@ -693,7 +693,7 @@ final class FixLearning {
         let fieldEditor = fieldEditor
         let focus = focus
         // ADR 0005 D254
-        let read = await AccessibilityRequests.ask(deleted.pid) {
+        let read = await AccessibilityRequests.askFocused(deleted.pid) {
             () -> (isThere: Bool, focus: FocusSnapshot?) in
             let now = focus()
             guard receipt.bundleID == fieldEditor.frontmostBundleID(),

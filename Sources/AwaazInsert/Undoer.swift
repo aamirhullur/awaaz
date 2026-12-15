@@ -67,7 +67,7 @@ public struct Undoer: Sendable {
         // ADR 0005 D253
         if focused.isSelectedTextSettable, !focused.isWebContent {
             // ADR 0005 D145
-            let deleted = await ask(target) { field -> Bool? in
+            let deleted = await askFocused(target) { field -> Bool? in
                 guard Self.stillSelects(range, in: target, for: receipt, field) else { return nil }
                 return field.replaceSelection(with: "", in: target)
             }
@@ -79,7 +79,8 @@ public struct Undoer: Sendable {
         } else {
             // ADR 0005 D254
             guard
-                await ask(target, { Self.stillSelects(range, in: target, for: receipt, $0) }),
+                await askFocused(
+                    target, { Self.stillSelects(range, in: target, for: receipt, $0) }),
                 field.frontmostBundleID() == receipt.bundleID
             else { return (Self.changed(), nil) }
             do {
@@ -99,6 +100,14 @@ public struct Undoer: Sendable {
     ) async -> T {
         let field = field
         return await AccessibilityRequests.ask(target.pid) { request(field) }
+    }
+
+    // ADR 0005 D255
+    private func askFocused<T: Sendable>(
+        _ target: FieldElement, _ request: @escaping @Sendable (any FieldEditing) -> T
+    ) async -> T {
+        let field = field
+        return await AccessibilityRequests.askFocused(target.pid) { request(field) }
     }
 
     private static func changed() -> UndoOutcome {
