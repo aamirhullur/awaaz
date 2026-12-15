@@ -13,6 +13,7 @@ import Testing
         let folder: URL
         let app: AppState
         let defaults = TestDefaults()
+        let leftovers: Leftovers
 
         init(may: Set<Access>) throws {
             folder = URL(filePath: NSTemporaryDirectory()).appending(
@@ -25,9 +26,24 @@ import Testing
             try store.restore(MeetingReadTests.stored)
             var settings = Settings()
             settings.otherAppsMay = may
-            app = AppState(
+            let app = AppState(
                 offscreen: store, settings: settings, defaults: defaults,
                 storeDirectory: folder.appending(path: "store"), remoteFolder: folder)
+            self.app = app
+            leftovers = Leftovers(app, app.coordinator, store)
+        }
+
+        // ADR 0013 D434
+        static func run(may: Set<Access>, _ body: (World) async throws -> Void) async throws {
+            let leftovers: Leftovers
+            do {
+                let world = try World(may: may)
+                leftovers = world.leftovers
+                try await body(world)
+                world.app.remoteDoor?.allowed = []
+                await world.settled()
+            }
+            #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
         }
 
         var socket: String {
@@ -65,69 +81,78 @@ import Testing
 
     // ADR 0010 D99
     @Test func withEverySwitchOffThereIsNoSocket() async throws {
-        let world = try World(may: [])
-        await world.settled()
-        #expect(!FileManager.default.fileExists(atPath: world.socket))
-        #expect(throws: RemoteError.notRunning) { try RemoteClient(path: world.socket) }
-        world.app.settings.otherAppsMay = [.readTakes]
-        await world.settled()
-        #expect(try await world.ask(.meetings(.list(limit: 5))) == .done)
-        world.app.settings.otherAppsMay = []
-        await world.settled()
-        #expect(!FileManager.default.fileExists(atPath: world.socket))
+        try await World.run(may: []) { world in
+            await world.settled()
+            #expect(!FileManager.default.fileExists(atPath: world.socket))
+            #expect(throws: RemoteError.notRunning) { try RemoteClient(path: world.socket) }
+            world.app.settings.otherAppsMay = [.readTakes]
+            await world.settled()
+            let listed = try await world.ask(.meetings(.list(limit: 5)))
+            #expect(listed == .done)
+            world.app.settings.otherAppsMay = []
+            await world.settled()
+            #expect(!FileManager.default.fileExists(atPath: world.socket))
+        }
     }
 
     // ADR 0015 D18
     @Test func eachKindIsServedOnlyBehindItsOwnSwitch() async throws {
-        let world = try World(may: [.hearFiles])
-        await world.settled()
-        #expect(try await world.ask(.meetings(.list(limit: 5))) == .failed(.off))
-        #expect(try await world.ask(.meetings(.show(.last, .markdown))) == .failed(.off))
-        world.app.settings.otherAppsMay = [.readTakes]
-        await world.settled()
-        #expect(try await world.ask(.meetings(.list(limit: 5))) == .done)
-        #expect(try await world.transcribe() == .failed(.off))
+        try await World.run(may: [.hearFiles]) { world in
+            await world.settled()
+            let listedOff = try await world.ask(.meetings(.list(limit: 5)))
+            #expect(listedOff == .failed(.off))
+            let shownOff = try await world.ask(.meetings(.show(.last, .markdown)))
+            #expect(shownOff == .failed(.off))
+            world.app.settings.otherAppsMay = [.readTakes]
+            await world.settled()
+            let listed = try await world.ask(.meetings(.list(limit: 5)))
+            #expect(listed == .done)
+            let heard = try await world.transcribe()
+            #expect(heard == .failed(.off))
+        }
     }
 
     // ADR 0010 D105
     @Test func recentRequestsKeepWhatWasAskedNewestFirstAndNoContent() async throws {
-        let world = try World(may: [.readTakes])
-        await world.settled()
-        #expect(world.app.recentRequests.entries.isEmpty)
-        _ = try await world.ask(.meetings(.list(limit: 5)))
-        _ = try await world.ask(.meetings(.show(.id(MeetingReadTests.id), .markdown)))
-        _ = try await world.transcribe()
-        _ = try await world.ask(.status)
-        let entries = world.app.recentRequests.entries
-        #expect(entries.map(\.what) == [.hearFile, .readMeeting, .listMeetings])
-        #expect(entries.map(\.refused) == [true, false, false])
-        #expect(entries.map(\.access) == [.hearFiles, .readTakes, .readTakes])
-        #expect(entries.map(\.summary) == ["Hear a file", "Read a meeting", "List meetings"])
-        #expect(
-            OtherAppsSettings.spoken(entries[0]).contains(
-                "refused because Hear audio files was off"))
-        let me = ProcessInfo.processInfo.processName
-        #expect(entries.allSatisfy { $0.caller.map(me.hasPrefix) == true })
-        #expect(zip(entries, entries.dropFirst()).allSatisfy { $0.at >= $1.at })
-        let shown = Mirror(reflecting: entries[1]).children.map { "\($0.value)" }.joined()
-        #expect(!shown.contains(MeetingReadTests.id.uuidString))
-        #expect(!shown.contains("Parley"))
-        #expect(!shown.contains("Offline mode"))
+        try await World.run(may: [.readTakes]) { world in
+            await world.settled()
+            #expect(world.app.recentRequests.entries.isEmpty)
+            _ = try await world.ask(.meetings(.list(limit: 5)))
+            _ = try await world.ask(.meetings(.show(.id(MeetingReadTests.id), .markdown)))
+            _ = try await world.transcribe()
+            _ = try await world.ask(.status)
+            let entries = world.app.recentRequests.entries
+            #expect(entries.map(\.what) == [.hearFile, .readMeeting, .listMeetings])
+            #expect(entries.map(\.refused) == [true, false, false])
+            #expect(entries.map(\.access) == [.hearFiles, .readTakes, .readTakes])
+            #expect(entries.map(\.summary) == ["Hear a file", "Read a meeting", "List meetings"])
+            #expect(
+                OtherAppsSettings.spoken(entries[0]).contains(
+                    "refused because Hear audio files was off"))
+            let me = ProcessInfo.processInfo.processName
+            #expect(entries.allSatisfy { $0.caller.map(me.hasPrefix) == true })
+            #expect(zip(entries, entries.dropFirst()).allSatisfy { $0.at >= $1.at })
+            let shown = Mirror(reflecting: entries[1]).children.map { "\($0.value)" }.joined()
+            #expect(!shown.contains(MeetingReadTests.id.uuidString))
+            #expect(!shown.contains("Parley"))
+            #expect(!shown.contains("Offline mode"))
+        }
     }
 
     // ADR 0010 D105
     @Test func recentRequestsKeepTheNewestTwenty() async throws {
-        let world = try World(may: [.readTakes])
-        await world.settled()
-        for _ in 0..<(RecentRequests.limit + 5) {
-            _ = try await world.ask(.meetings(.list(limit: 1)))
+        try await World.run(may: [.readTakes]) { world in
+            await world.settled()
+            for _ in 0..<(RecentRequests.limit + 5) {
+                _ = try await world.ask(.meetings(.list(limit: 1)))
+            }
+            _ = try await world.transcribe()
+            let entries = world.app.recentRequests.entries
+            #expect(entries.count == RecentRequests.limit)
+            #expect(entries.first?.what == .hearFile)
+            #expect(entries.first?.refused == true)
+            #expect(entries.dropFirst().allSatisfy { $0.what == .listMeetings && !$0.refused })
+            #expect(entries.map(\.id) == entries.map(\.id).sorted(by: >))
         }
-        _ = try await world.transcribe()
-        let entries = world.app.recentRequests.entries
-        #expect(entries.count == RecentRequests.limit)
-        #expect(entries.first?.what == .hearFile)
-        #expect(entries.first?.refused == true)
-        #expect(entries.dropFirst().allSatisfy { $0.what == .listMeetings && !$0.refused })
-        #expect(entries.map(\.id) == entries.map(\.id).sorted(by: >))
     }
 }

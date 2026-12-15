@@ -6,25 +6,29 @@ import AwaazStore
 import Foundation
 
 nonisolated struct AppHearing: RemoteHearing {
-    let app: AppState
+    // ADR 0010 D107
+    weak var app: AppState?
 
     func status() async -> RemoteStatus {
-        await Self.status(of: app)
+        guard let app else { return Self.gone }
+        return await Self.status(of: app)
     }
 
     func transcribe(
         _ request: TranscribeRequest, audio: Int32,
         updates: @escaping @Sendable (AwaazRemote.TranscriptUpdate) -> Void
     ) async throws(TranscribeFailure) -> Transcript {
-        try await Self.transcribe(request, audio: audio, in: app, updates: updates).get()
+        guard let app else { throw .internal }
+        return try await Self.transcribe(request, audio: audio, in: app, updates: updates).get()
     }
 
     func allows(_ ask: Ask) async -> Bool {
-        await Self.allows(ask, in: app)
+        guard let app else { return false }
+        return await Self.allows(ask, in: app)
     }
 
     func meetings(_ request: MeetingsRequest) async throws(TranscribeFailure) -> Reply {
-        guard let store = await app.coordinator.store else { throw .internal }
+        guard let app, let store = await app.coordinator.store else { throw .internal }
         return try await Self.read(request, from: store)
     }
 
@@ -36,6 +40,7 @@ nonisolated struct AppHearing: RemoteHearing {
     }
 
     func meet(_ signal: MeetSignal, call: Int) async {
+        guard let app else { return }
         await Self.meet(signal, call: call, in: app)
     }
 
@@ -54,9 +59,17 @@ nonisolated struct AppHearing: RemoteHearing {
     // ADR 0001 D75
     @MainActor static func status(of app: AppState) -> RemoteStatus {
         RemoteStatus(
-            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-                as? String ?? "unknown",
-            english: english(in: app), takeRunning: !app.coordinator.acceptsRemoteRequest)
+            appVersion: version, english: english(in: app),
+            takeRunning: !app.coordinator.acceptsRemoteRequest)
+    }
+
+    private static var gone: RemoteStatus {
+        RemoteStatus(appVersion: version, english: .missing, takeRunning: false)
+    }
+
+    private static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? "unknown"
     }
 
     @MainActor static func english(in app: AppState) -> ModelState {

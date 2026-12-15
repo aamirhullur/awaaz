@@ -32,26 +32,6 @@ import Testing
         return code
     }
 
-    // ADR 0013 D434
-    static func arguments(after open: String.Index, in code: String) -> Substring {
-        var depth = 1
-        for index in code[open...].indices {
-            if code[index] == "(" { depth += 1 }
-            if code[index] == ")" {
-                depth -= 1
-                if depth == 0 { return code[open..<index] }
-            }
-        }
-        return code[open...]
-    }
-
-    static func isHeldByItsDoor(
-        _ construction: Regex<AnyRegexOutput>.Match, in code: String
-    ) -> Bool {
-        code[construction.range].contains("AppState")
-            && arguments(after: construction.range.upperBound, in: code).contains("remoteFolder:")
-    }
-
     static func isWaited(_ construction: Regex<AnyRegexOutput>.Match, in code: String) -> Bool {
         let before = code[..<construction.range.lowerBound]
         let line = before[
@@ -68,9 +48,7 @@ import Testing
 
     static func unwaited(in text: String) -> Int {
         let code = SourceScan.code(text)
-        return code.matches(of: made).filter {
-            !isWaited($0, in: code) && !isHeldByItsDoor($0, in: code)
-        }.count
+        return code.matches(of: made).filter { !isWaited($0, in: code) }.count
     }
 
     @Test(arguments: [
@@ -87,7 +65,7 @@ import Testing
         "appState = AppState(offscreen: s, defaults: d, storeDirectory: f)\nleftovers = Leftovers(appState, appState.coordinator)",
         "let app = AppState(offscreen: nil, defaults: d, storeDirectory: f)\nleftovers = Leftovers(app)",
         "let app = AppState(offscreen: nil, defaults: d, storeDirectory: f)\nleftovers = Leftovers(app.meetings)",
-        "let app = AppState(offscreen: s, defaults: Defaults(folder: f), storeDirectory: f)\nlet remoteFolder: URL? = f",
+        "app = AppState(\n    offscreen: s, defaults: d, storeDirectory: f, remoteFolder: f)",
     ])
     func aCoordinatorWithNoLeftoversIsFound(code: String) {
         #expect(Self.unwaited(in: code) == 1, "missed: \(code)")
@@ -108,7 +86,6 @@ import Testing
         "let again = AppState(offscreen: s, defaults: d, storeDirectory: f)\nworld.wait(for: Leftovers(again, again.coordinator))",
         "let state: AppState",
         "let world = try AppStateLifetimeTests.World()",
-        "app = AppState(\n    offscreen: s, defaults: d, storeDirectory: f, remoteFolder: f)",
     ])
     func aCoordinatorWithLeftoversOrNoneIsNotFound(code: String) {
         #expect(Self.unwaited(in: code) == 0, "counted: \(code)")

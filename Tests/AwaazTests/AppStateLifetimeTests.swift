@@ -42,18 +42,4 @@ import Testing
         }
         #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
-
-    @Test func anAppWithItsOwnDoorIsStillKeptByIt() {
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let leftovers: Leftovers
-        do {
-            let app = AppState(
-                offscreen: nil, defaults: TestDefaults(), storeDirectory: folder,
-                remoteFolder: folder)
-            leftovers = Leftovers(app, app.coordinator)
-        }
-        withKnownIssue("its remote door keeps the app; once fixed, wait in OtherAppsTests") {
-            #expect(leftovers.gone)
-        }
-    }
 }
