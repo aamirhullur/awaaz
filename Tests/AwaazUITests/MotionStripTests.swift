@@ -47,23 +47,26 @@ extension OffscreenUI {
         // ADR 0013 D443
         @Test func thePillWidensBeforeItGrowsTaller() async throws {
             try await UIWorld.run { _ in
-                let card = try Self.grown(at: Self.grownAt)
+                let card = try Self.grown(at: nil, textHeight: nil)
                 let pill = Self.surface(in: card.before)
                 let full = Self.surface(in: card.after)
                 try #require(full.width > pill.width && full.height > pill.height)
+                try #require(card.textHeight > 0)
                 var frames = [Offscreen.Frame(elapsed: .zero, image: card.before)]
                 var widthAhead = 0
                 for ms in Self.moments {
-                    let image = try Self.grown(at: ms).after
-                    frames.append(Offscreen.Frame(elapsed: .milliseconds(ms), image: image))
-                    let box = Self.surface(in: image)
+                    let grown = try Self.grown(at: ms, textHeight: card.textHeight)
+                    #expect(
+                        grown.textHeight == card.textHeight,
+                        "at \(ms) ms the text block moved the card's height a second time")
+                    frames.append(Offscreen.Frame(elapsed: .milliseconds(ms), image: grown.after))
+                    let box = Self.surface(in: grown.after)
                     let width = (box.width - pill.width) / (full.width - pill.width)
                     let height = (box.height - pill.height) / (full.height - pill.height)
                     #expect(width >= height - 0.03, "at \(ms) ms width \(width), height \(height)")
                     if width > height + 0.04 { widthAhead += 1 }
                 }
-                frames.append(
-                    Offscreen.Frame(elapsed: .milliseconds(Self.grownAt), image: card.after))
+                frames.append(Offscreen.Frame(elapsed: .seconds(1), image: card.after))
                 try Offscreen.writeStrip(frames, named: "pill-grows-into-card")
                 #expect(widthAhead > 0, "no moment caught the width ahead of the height")
             }
@@ -71,9 +74,12 @@ extension OffscreenUI {
 
         // ADR 0013 D443
         private static let moments = [28, 84, 140, 196, 252]
-        private static let grownAt = 3000
 
-        private static func grown(at ms: Int) throws -> (before: CGImage, after: CGImage) {
+        private static func grown(
+            at ms: Int?, textHeight: CGFloat?
+        ) throws -> (
+            before: CGImage, after: CGImage, textHeight: CGFloat
+        ) {
             let model = PreviewModel()
             model.wordClock = { .distantPast }
             model.autoHides = false
@@ -83,13 +89,16 @@ extension OffscreenUI {
                 width: Brand.Panel.cardWidth + 2 * PreviewPanel.inset,
                 height: PreviewPanel.maxCardHeight + 2 * PreviewPanel.inset)
             let drawn = Offscreen.settled(
-                of: PinnedGrowth(model: model, at: Double(ms) / 1000), size: .fixed(size),
-                appearance: .light,
+                of: PinnedGrowth(model: model, at: ms.map { Double($0) / 1000 }),
+                size: .fixed(size), appearance: .light,
                 change: {
+                    if let textHeight { model.textHeight = textHeight }
                     model.setTranscript(committed: "Look at the done button", volatile: "")
                 }, mark: { surface(in: $0) },
                 ready: { pill, now in model.textHeight > 0 && now != pill })
-            return try #require(drawn, "the card never held still \(ms) ms into its growth")
+            let settled = try #require(
+                drawn, "the card never held still \(ms ?? 0) ms into its growth")
+            return (settled.before, settled.after, model.textHeight)
         }
 
         private static func surface(in image: CGImage) -> CGRect {
@@ -112,22 +121,27 @@ extension OffscreenUI {
 // ADR 0013 D443
 private struct PinnedGrowth: View {
     let model: PreviewModel
-    let at: TimeInterval
+    let at: TimeInterval?
 
     var body: some View {
-        let grow = Animation(PinnedTime(base: Brand.Motion.panelGrow, at: at))
         let growth = Brand.Motion.Growth.panel(opening: model.isCard, reduceMotion: false)
         PreviewView(model: model)
             .padding(PreviewPanel.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .animation(grow, value: model.isCard)
+            .animation(pinned(Brand.Motion.panelGrow), value: model.isCard)
             .transaction(value: model.isCard) {
-                $0.panelGrowth = Brand.Motion.Growth(
-                    width: Animation(PinnedTime(base: growth.width, at: at)),
-                    height: Animation(PinnedTime(base: growth.height, at: at)),
-                    words: Animation(PinnedTime(base: growth.words, at: at)))
+                $0.panelGrowth = at.map { at in
+                    Brand.Motion.Growth(
+                        width: Animation(PinnedTime(base: growth.width, at: at)),
+                        height: Animation(PinnedTime(base: growth.height, at: at)),
+                        words: Animation(PinnedTime(base: growth.words, at: at)))
+                }
             }
-            .animation(grow, value: model.textHeight)
+            .animation(pinned(Brand.Motion.panelGrow), value: model.textHeight)
+    }
+
+    private func pinned(_ animation: Animation) -> Animation? {
+        at.map { Animation(PinnedTime(base: animation, at: $0)) }
     }
 }
 
