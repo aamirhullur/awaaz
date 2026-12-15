@@ -1420,63 +1420,67 @@ extension MeetingCoordinator {
         AVAudioTime.seconds(forHostTime: hostTime) - AVAudioTime.seconds(forHostTime: anchor)
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func addBookmark(
         at offset: Double, to meeting: UUID, in store: TakeStore
     ) async throws {
-        try store.addBookmark(at: offset, to: meeting)
+        try await store.onQueue { store in try store.addBookmark(at: offset, to: meeting) }
     }
 
     // ADR 0011 D386
-    @concurrent
     private nonisolated static func saved(
         _ meeting: UUID, in store: TakeStore
     ) async
         -> SavedMeeting?
     {
         do {
-            guard let record = try store.meetingRecord(id: meeting), record.state == .ready,
-                let endedAt = record.endedAt
-            else { return nil }
-            return SavedMeeting(
-                id: meeting, duration: endedAt.timeIntervalSince(record.startedAt),
-                marks: try store.bookmarks(of: meeting).count, ending: record.ending)
+            // ADR 0012 D75
+            return try await store.onQueue { store -> SavedMeeting? in
+                guard let record = try store.meetingRecord(id: meeting), record.state == .ready,
+                    let endedAt = record.endedAt
+                else { return nil }
+                return SavedMeeting(
+                    id: meeting, duration: endedAt.timeIntervalSince(record.startedAt),
+                    marks: try store.bookmarks(of: meeting).count, ending: record.ending)
+            }
         } catch {
             Logger.app.error("meeting \(meeting, privacy: .public) not read back: \(error)")
             return nil
         }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func create(
         _ meeting: MeetingRecord, in store: TakeStore
     )
         async throws
     {
-        try store.createMeeting(meeting)
+        try await store.onQueue { store in try store.createMeeting(meeting) }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func title(
         _ meeting: UUID, _ title: String, in store: TakeStore
     ) async throws -> Bool {
-        try store.titleUntitledMeeting(id: meeting, title)
+        try await store.onQueue { store in try store.titleUntitledMeeting(id: meeting, title) }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func appendOff(
         _ lines: [HeardLine], to meeting: UUID, in store: TakeStore
     ) async throws -> [Int64] {
-        try append(lines, to: meeting, in: store)
+        try await store.onQueue { store in try Self.append(lines, to: meeting, in: store) }
     }
 
     // ADR 0016 D28
-    @concurrent
     private nonisolated static func keepLive(
         _ kept: ShownSpeakers.Kept, of meeting: UUID, in store: TakeStore
     ) async throws {
-        try store.keepLiveSpeakers(
-            of: meeting, reading: kept.reading, speakers: kept.speakers, lines: kept.lines)
+        // ADR 0012 D75
+        try await store.onQueue { store in
+            try store.keepLiveSpeakers(
+                of: meeting, reading: kept.reading, speakers: kept.speakers, lines: kept.lines)
+        }
     }
 
     @discardableResult
@@ -1501,23 +1505,25 @@ extension MeetingCoordinator {
         return stored
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func end(
         _ meeting: UUID, at date: Date, state: MeetingRecord.State,
         ending: MeetingRecord.Ending?, in store: TakeStore
     ) async throws {
-        try store.endMeeting(id: meeting, at: date, state: state, ending: ending)
+        try await store.onQueue { store in
+            try store.endMeeting(id: meeting, at: date, state: state, ending: ending)
+        }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func finishUnsortedRecording(
         _ meeting: UUID, at date: Date, in store: TakeStore
     ) async throws {
-        try store.finishUnsortedRecording(meeting, at: date)
+        try await store.onQueue { store in try store.finishUnsortedRecording(meeting, at: date) }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func interruptUnfinished(in store: TakeStore) async throws -> Int {
-        try store.interruptUnfinishedMeetings()
+        try await store.onQueue { store in try store.interruptUnfinishedMeetings() }
     }
 }

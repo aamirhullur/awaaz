@@ -416,7 +416,7 @@ final class HistoryModel {
     // ADR 0007 D108
     func exportAll(
         to folder: URL,
-        using export: @Sendable (TakeStore, URL) throws -> URL = HistoryModel.writeArchive
+        using export: @escaping @Sendable (TakeStore, URL) throws -> URL = HistoryModel.writeArchive
     ) async {
         guard let store, !isExportingAll else { return }
         isExportingAll = true
@@ -430,12 +430,12 @@ final class HistoryModel {
         }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private static func exportAll(
         from store: TakeStore, to folder: URL,
-        using export: @Sendable (TakeStore, URL) throws -> URL
+        using export: @escaping @Sendable (TakeStore, URL) throws -> URL
     ) async throws -> URL {
-        try export(store, folder)
+        try await store.onQueue { store in try export(store, folder) }
     }
 
     private nonisolated static func writeArchive(

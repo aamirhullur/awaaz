@@ -319,6 +319,125 @@ import Testing
         }
     }
 
+    // ADR 0012 D75
+    static func storeMethods() throws -> Set<String> {
+        let declared = SourceScan.regex(#"\b(?:public|package)\s+(?:static\s+)?func\s+(\w+)"#)
+        var methods: Set<String> = []
+        for file in SourceScan.files() where file.hasPrefix("AwaazStore/TakeStore") {
+            for match in SourceScan.code(try SourceScan.text(of: file)).matches(of: declared) {
+                if let name = match.output[1].substring { methods.insert(String(name)) }
+            }
+        }
+        return methods.subtracting(["onQueue"])
+    }
+
+    static var storeCall: Regex<AnyRegexOutput> {
+        SourceScan.regex(#"\b\w*[sS]tore\s*\??\s*\.\s*(\w+)\s*\("#)
+    }
+
+    // ADR 0012 D75
+    static func runsOnTheSwiftPool(_ headers: [String]) -> Bool {
+        let nonisolated = SourceScan.regex(#"\bnonisolated\b"#)
+        var inTask = false
+        for (index, header) in headers.enumerated() {
+            let last = lastLine(header)
+            if last.contains(
+                SourceScan.regex(
+                    #"Blocking\s*\.\s*run\b|\.\s*onQueue\b|\.(async|sync|asyncAfter)\s*(\(|$)|\bThread\s*(\(|\{)"#
+                )
+            ) {
+                return false
+            }
+            if let function = header.ranges(
+                of: SourceScan.regex(#"\b(func\s+\w+|init[?!]?)\s*[<(]"#)
+            ).last {
+                let attributes = declaration(before: header[..<function.lowerBound])
+                if attributes.contains("@concurrent") { return true }
+                if attributes.contains("@MainActor") { return false }
+                let offTheMainActor =
+                    attributes.contains(nonisolated)
+                    || headers.dropFirst(index + 1).contains { outer in
+                        outer.contains(SourceScan.regex(#"\b(struct|enum|class|extension)\s+\w"#))
+                            && lastLine(outer).contains(nonisolated)
+                            || outer.contains(SourceScan.regex(#"\bactor\s+\w"#))
+                    }
+                return offTheMainActor
+                    && (inTask
+                        || header[function.lowerBound...].contains(
+                            SourceScan.regex(#"\basync\b"#)))
+            }
+            if last.contains(SourceScan.regex(#"\bTask\s*\.\s*detached\b"#)) { return true }
+            if last.contains(SourceScan.regex(#"\bTask\s*(\(.*\))?\s*$"#)) { inTask = true }
+        }
+        return false
+    }
+
+    static func declaration(before function: Substring) -> String {
+        let lines = function.split(separator: "\n", omittingEmptySubsequences: false)
+        var kept = [lines.last ?? ""]
+        for line in lines.dropLast().reversed() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.isEmpty || trimmed.hasPrefix("@") else { break }
+            kept.append(line)
+        }
+        return kept.joined(separator: " ")
+    }
+
+    static func storeAccessOnTheSwiftPool(in text: String, methods: Set<String>) -> Int {
+        let code = SourceScan.code(text)
+        return code.matches(of: storeCall).filter { call in
+            guard let name = call.output[1].substring, methods.contains(String(name)) else {
+                return false
+            }
+            let offset = code.utf8.distance(from: code.startIndex, to: call.range.lowerBound)
+            return runsOnTheSwiftPool(SourceScan.headers(around: offset, in: code))
+        }.count
+    }
+
+    @Test func aStoreAccessFromCodeOnTheSwiftPoolIsFound() {
+        let code = """
+            @concurrent
+            private nonisolated static func saved(in store: TakeStore) async throws -> Int {
+                try store.count()
+            }
+            nonisolated static func sort(in store: TakeStore) async {
+                _ = try? store.meeting(id: id)
+                _ = try? await store.onQueue { store in try store.meeting(id: id) }
+            }
+            func reload() async {
+                _ = try? store.count()
+            }
+            nonisolated func later() {
+                Task { _ = try? opened.store.count() }
+                DispatchQueue.global().async { _ = try? store.count() }
+                _ = try? store.forget()
+            }
+            nonisolated struct Sorter {
+                func run(_ store: TakeStore?) async { _ = try? store?.count() }
+                func now(_ store: TakeStore) { _ = try? store.count() }
+            }
+            actor Keeper {
+                func keep(_ store: TakeStore) { Task.detached { _ = try? store.count() } }
+            }
+            // nonisolated func x() async { _ = try? store.count() }
+            """
+        #expect(Self.storeAccessOnTheSwiftPool(in: code, methods: ["count", "meeting"]) == 5)
+    }
+
+    // ADR 0012 D75
+    @Test func noStoreAccessHoldsAThreadOfTheSwiftPool() throws {
+        let methods = try Self.storeMethods()
+        try #require(methods.isSuperset(of: ["save", "vocabulary", "replacementRecords"]))
+        for file in SourceScan.files() where !file.hasPrefix("AwaazStore/") {
+            let count = Self.storeAccessOnTheSwiftPool(
+                in: try SourceScan.text(of: file), methods: methods)
+            #expect(
+                count == 0,
+                "\(file) reaches the store \(count) times from code on the Swift pool; reach it through TakeStore.onQueue, which waits on a Dispatch queue (ADR 0012 D75; a synchronous helper called from such code is out of this scan's reach)"
+            )
+        }
+    }
+
     static func foundProcessWaits() throws -> [String: [String]] {
         var found: [String: [String]] = [:]
         for file in SourceScan.files() {

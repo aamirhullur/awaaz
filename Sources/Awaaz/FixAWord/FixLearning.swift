@@ -847,30 +847,33 @@ final class FixLearning {
     private nonisolated static func weigh(
         _ fix: ObservedFix, in store: TakeStore, with learner: FixLearner
     ) async throws -> [FixCandidate] {
-        let vocabulary = try store.vocabulary()
-        let knowledge = FixKnowledge(
-            typed: vocabulary.typedReplacements, learned: vocabulary.learnedReplacements,
-            words: vocabulary.words, snippets: vocabulary.snippets,
-            neverLearn: vocabulary.neverLearn, pending: try store.pendingFixes(),
-            transcripts: try store.heardTranscripts())
+        // ADR 0012 D75
+        let knowledge = try await store.onQueue { store in
+            let vocabulary = try store.vocabulary()
+            return FixKnowledge(
+                typed: vocabulary.typedReplacements, learned: vocabulary.learnedReplacements,
+                words: vocabulary.words, snippets: vocabulary.snippets,
+                neverLearn: vocabulary.neverLearn, pending: try store.pendingFixes(),
+                transcripts: try store.heardTranscripts())
+        }
         return learner.decide(fix, knowing: knowledge)
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func recordFirings(
         _ spoken: [String], in store: TakeStore
     )
         async throws
     {
-        try store.recordFirings(spoken: spoken)
+        try await store.onQueue { store in try store.recordFirings(spoken: spoken) }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func records(
         in store: TakeStore
     ) async throws
         -> [ReplacementRecord]
     {
-        try store.replacementRecords()
+        try await store.onQueue { store in try store.replacementRecords() }
     }
 }

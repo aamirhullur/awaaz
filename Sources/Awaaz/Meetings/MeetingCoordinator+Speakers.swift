@@ -15,18 +15,26 @@ extension MeetingCoordinator {
         // ADR 0017 D55
         if sorting != nil || marks?.isEmpty == false || invited != nil {
             do {
-                let stored = try store.meeting(id: meeting)
-                let lines = stored?.lines ?? []
+                let readsVoiceprints = sorting != nil
+                // ADR 0012 D75
+                let (lines, speakers, prints) = try await store.onQueue { store in
+                    let stored = try store.meeting(id: meeting)
+                    return (
+                        stored?.lines ?? [], stored?.speakers ?? [],
+                        readsVoiceprints ? Self.voiceprints(in: store) : []
+                    )
+                }
                 // ADR 0016 D18
                 let assignment =
                     sorting == nil
                     ? SpeakerAssignment(
-                        lines, keeping: stored?.speakers ?? [], marks: marks, invited: invited)
+                        lines, keeping: speakers, marks: marks, invited: invited)
                     : SpeakerAssignment(
-                        lines, by: sorting, marks: marks, invited: invited,
-                        voiceprints: voiceprints(in: store))
-                try store.completeSpeakerSorting(
-                    of: meeting, speakers: assignment.speakers, lines: assignment.lines)
+                        lines, by: sorting, marks: marks, invited: invited, voiceprints: prints)
+                try await store.onQueue { [assignment] store in
+                    try store.completeSpeakerSorting(
+                        of: meeting, speakers: assignment.speakers, lines: assignment.lines)
+                }
                 let named = { (source: MeetingSpeakerRecord.NameSource) in
                     assignment.speakers.filter { $0.nameSource == source }.count
                 }
@@ -41,16 +49,17 @@ extension MeetingCoordinator {
             }
         }
         do {
-            try store.completeUnsortedMeeting(meeting)
+            // ADR 0012 D75
+            try await store.onQueue { store in try store.completeUnsortedMeeting(meeting) }
         } catch {
             logger.error("meeting \(meeting, privacy: .public) ready not stored: \(error)")
         }
     }
 
     // ADR 0016 D26
-    @concurrent
     nonisolated static func liveVoiceprints(in store: TakeStore) async -> [Voiceprint] {
-        voiceprints(in: store)
+        // ADR 0012 D75
+        (try? await store.onQueue { store in Self.voiceprints(in: store) }) ?? []
     }
 
     // ADR 0007 D114
@@ -68,14 +77,18 @@ extension MeetingCoordinator {
     nonisolated static func keep(
         _ meet: MeetSignals, _ marks: MeetMarks, of meeting: UUID, in store: TakeStore
     ) async {
+        let names = meet.everyone.filter { $0 != MeetingConversation.you }.map {
+            MeetingName(name: $0, source: .meet)
+        }
+        let spoken = marks.marks.map {
+            SpeakingMark(name: $0.name, start: $0.start, end: $0.end)
+        }
         do {
-            try store.addMeetingNames(
-                meet.everyone.filter { $0 != MeetingConversation.you }.map {
-                    MeetingName(name: $0, source: .meet)
-                }, to: meeting)
-            try store.addSpeakingMarks(
-                marks.marks.map { SpeakingMark(name: $0.name, start: $0.start, end: $0.end) },
-                to: meeting)
+            // ADR 0012 D75
+            try await store.onQueue { store in
+                try store.addMeetingNames(names, to: meeting)
+                try store.addSpeakingMarks(spoken, to: meeting)
+            }
         } catch {
             Logger.app.error("meeting \(meeting, privacy: .public) Meet names not stored: \(error)")
         }

@@ -27,7 +27,8 @@ nonisolated enum Replay {
         do {
             // ADR 0007 D33
             let opened = try await store.open()
-            let vocabulary = try opened.store.vocabulary()
+            // ADR 0012 D75
+            let vocabulary = try await opened.store.onQueue { store in try store.vocabulary() }
             let raw: String
             if UnifiedRecognizer.hears(locale), let unified = EnglishModels.recognizer {
                 guard
@@ -65,7 +66,8 @@ nonisolated enum Replay {
                 id: id, startedAt: startedAt, durationMs: Int((audio.duration * 1000).rounded()),
                 rawText: raw, finalText: final, mode: .dictate, appBundleID: target.bundleID,
                 appName: target.name, windowTitle: file.lastPathComponent, levels: levels)
-            try opened.store.save(record, audio: audio.url)
+            let url = audio.url
+            try await opened.store.onQueue { store in try store.save(record, audio: url) }
             Logger.app.info(
                 "replay \(id, privacy: .public) stored with \(opened.custody.rawValue, privacy: .public) custody: \(raw.count) raw characters, \(final.count) final"
             )
@@ -242,8 +244,11 @@ nonisolated enum Replay {
     static func exportTakes(to folder: URL, from store: HeadlessStore) async -> Int32 {
         do {
             let opened = try await store.open()
-            let ids = try opened.store.takes(limit: 10_000).map(\.id)
-            let target = try Exporter(store: opened.store).export(ids: ids, to: folder)
+            // ADR 0012 D75
+            let target = try await opened.store.onQueue { store in
+                try Exporter(store: store).export(
+                    ids: store.takes(limit: 10_000).map(\.id), to: folder)
+            }
             print(target.path(percentEncoded: false))
             return 0
         } catch {

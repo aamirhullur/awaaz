@@ -52,6 +52,14 @@ public final class TakeStore: Sendable {
         Log.store.info("Closed the store")
     }
 
+    // ADR 0012 D75
+    /// Runs `access` on a Dispatch queue, never on a thread of the Swift concurrency pool, so a wait for the access in flight holds no thread of the pool.
+    public func onQueue<Value: Sendable>(
+        _ access: @escaping @Sendable (TakeStore) throws -> Value
+    ) async throws -> Value {
+        try await Blocking.run(on: .global(qos: .userInitiated)) { try access(self) }
+    }
+
     /// Seals `audio` into takes/ and inserts the row in one transaction: a failed insert or file write leaves neither behind.
     public func save(_ take: TakeRecord, audio: URL?) throws {
         try save(take, audioData: try audio.map { try Data(contentsOf: $0) })

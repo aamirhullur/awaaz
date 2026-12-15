@@ -2186,13 +2186,13 @@ final class TakeCoordinator {
                 fromWritingMode: rewritten || text != shaped.text))
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func save(
         _ record: TakeRecord, audio: URL?, to store: TakeStore
     )
         async throws
     {
-        try store.save(record, audio: audio)
+        try await store.onQueue { store in try store.save(record, audio: audio) }
     }
 
     // ADR 0001 D56

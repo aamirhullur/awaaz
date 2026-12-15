@@ -40,7 +40,10 @@ nonisolated enum ScreenCheck {
         print("read \(text.count) characters in \(elapsed) ms")
         print("screen words (\(screen.names.count)): \(screen.names.joined(separator: ", "))")
         guard let heard else { return 0 }
-        let vocabulary = try? await store.open().store.vocabulary()
+        // ADR 0012 D75
+        let vocabulary = try? await store.open().store.onQueue { store in
+            try store.vocabulary()
+        }
         let words = vocabulary?.words ?? []
         let replacements = vocabulary?.replacements ?? []
         let before = DictionaryMatcher(words: words, replacements: replacements).correct(heard)

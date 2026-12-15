@@ -118,25 +118,27 @@ final class TakePruner {
         }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func delete(
         from store: TakeStore, before cutoff: Date, keeping kept: UUID?
     ) async throws -> Int {
-        try store.deleteTakes(startedBefore: cutoff, keeping: kept)
+        try await store.onQueue { store in
+            try store.deleteTakes(startedBefore: cutoff, keeping: kept)
+        }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func deleteMeetings(
         from store: TakeStore, before cutoff: Date
     ) async throws -> Int {
-        try store.deleteMeetings(startedBefore: cutoff)
+        try await store.onQueue { store in try store.deleteMeetings(startedBefore: cutoff) }
     }
 
-    @concurrent
+    // ADR 0012 D75
     private nonisolated static func expireFixes(
         in store: TakeStore, before date: Date
     ) async throws -> Int {
-        try store.expirePendingFixes(before: date)
+        try await store.onQueue { store in try store.expirePendingFixes(before: date) }
     }
 
     // ADR 0001 D59
