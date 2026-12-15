@@ -110,8 +110,22 @@ import Testing
         #expect(voices.added.map(\.start) == [call[0].start])
     }
 
+    nonisolated static let busyChildKey = "AWAAZ_SPEAKER_BUSY_CORES_CHILD"
+    nonisolated static let busyMarker = "busy cores check done"
+
     // ADR 0016 D30
+    // ADR 0013 D437
     @Test func theFirstVoicesArriveWhileEveryCoreIsBusyAtDefaultQoS() async throws {
+        guard ProcessInfo.processInfo.environment[Self.busyChildKey] == nil else { return }
+        let child = try await TestingHelper.run(
+            filter: "runsTheBusyCoresCheck", adding: [Self.busyChildKey: "1"],
+            within: realWorkGiveUp * 2 + .seconds(60))
+        #expect(child.succeeded, "\(child.report)")
+        #expect(child.errors.contains(Self.busyMarker), "never finished: \(child.report)")
+    }
+
+    @Test func runsTheBusyCoresCheck() async throws {
+        guard ProcessInfo.processInfo.environment[Self.busyChildKey] != nil else { return }
         let busy = BusyCores(at: .default)
         defer { busy.stop() }
         try #require(await eventually { busy.spinning == busy.count })
@@ -128,5 +142,6 @@ import Testing
         worker.offer(pieces(1, seconds: 10)[0])
         #expect(await eventually { heard.first })
         worker.cancel()
+        FileHandle.standardError.write(Data((Self.busyMarker + "\n").utf8))
     }
 }
