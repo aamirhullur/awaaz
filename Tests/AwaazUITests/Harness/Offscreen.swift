@@ -36,6 +36,7 @@ enum Offscreen {
         _ view: V, size: Size, appearance: Appearance,
         _ body: (NSHostingView<AnyView>) throws -> Result
     ) rethrows -> Result {
+        trackpadScrollers()
         let root = AnyView(
             view
                 .environment(\.locale, locale)
@@ -159,7 +160,6 @@ enum Offscreen {
                     host.frame = frame
                 }
             }
-            pinOverlayScrollers(in: host)
             host.layoutSubtreeIfNeeded()
             pump(turn)
         }
@@ -168,13 +168,24 @@ enum Offscreen {
         host.displayIfNeeded()
     }
 
-    // ADR 0011 D384
-    private static func pinOverlayScrollers(in view: NSView) {
-        if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
-            scroll.scrollerStyle = .overlay
+    private static let showScrollBars = "AppleShowScrollBars"
+    private static let whenScrolling = "WhenScrolling"
+    private static let scrollerTurns = 200
+
+    // ADR 0013 D436
+    static func trackpadScrollers() {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: showScrollBars) != whenScrolling {
+            var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            arguments[showScrollBars] = whenScrolling
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         }
-        for subview in view.subviews {
-            pinOverlayScrollers(in: subview)
+        guard NSScroller.preferredScrollerStyle != .overlay else { return }
+        DistributedNotificationCenter.default().postNotificationName(
+            NSNotification.Name("AppleShowScrollBarsSettingChanged"), object: nil, userInfo: nil,
+            deliverImmediately: true)
+        for _ in 0..<scrollerTurns where NSScroller.preferredScrollerStyle != .overlay {
+            pump(turn)
         }
     }
 

@@ -54,6 +54,34 @@ struct OffscreenUI {
         #expect(seen.state == .key)
         #expect(NSApplication.shared.keyWindow == nil)
     }
+
+    // ADR 0013 D436
+    @Test func aPageThatScrollsIsDrawnAsATrackpadShowsIt() throws {
+        let size = CGSize(width: 300, height: 200)
+        let image = try #require(
+            Offscreen.image(TallPage(), size: .fixed(size), appearance: .light)
+                .cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let style = NSScroller.preferredScrollerStyle
+        #expect(style == .overlay, "AppKit prefers \(style == .legacy ? "legacy" : "overlay")")
+        let pixels = Sheet.Pixels(image)
+        let row = pixels.height / 2
+        let covered = (0..<pixels.width).filter { x in
+            let (red, green, blue, _) = pixels.pixel(x, row)
+            return red > 200 && green < 60 && blue < 60
+        }
+        #expect(
+            covered.count == pixels.width,
+            "the page covers \(covered.count) of \(pixels.width) px; a legacy scroller took the rest"
+        )
+    }
+}
+
+private struct TallPage: View {
+    var body: some View {
+        ScrollView {
+            Color(red: 1, green: 0, blue: 0).frame(height: 2000)
+        }
+    }
 }
 
 @MainActor

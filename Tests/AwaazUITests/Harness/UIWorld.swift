@@ -64,6 +64,8 @@ final class UIWorld {
         englishDownload: EnglishDownload.Phase = .notNeeded,
         calendar: any MeetingCalendar = NoCalendar()
     ) throws {
+        // ADR 0013 D436
+        Offscreen.trackpadScrollers()
         directory = FileManager.default.temporaryDirectory
             .appending(path: "awaaz-ui-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
