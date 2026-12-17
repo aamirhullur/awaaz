@@ -95,6 +95,45 @@ final class TakeCoordinator {
         }
     }
 
+    // ADR 0001 D79
+    private struct CaptureRun {
+        // ADR 0003 D7
+        var opening: Task<Result<AsyncStream<CapturedBuffer>, any Error>?, Never>?
+        var start: Task<AsyncStream<CapturedBuffer>?, Never>?
+        var task: Task<TakeAudio?, Never>?
+        // ADR 0001 D20
+        var stop: Task<Void, Never>?
+        var microphone: CaptureSummary?
+    }
+
+    // ADR 0001 D79
+    private struct RecognitionRun {
+        var start: Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never>?
+        var task: Task<Void, Never>?
+        // ADR 0001 D21
+        var end: Task<Void, Never>?
+        // ADR 0002 D15
+        var liveSoFar = ""
+        var liveFromFallback = false
+        var liveEnded = false
+        var liveChanged: AsyncStream<Void>.Continuation?
+    }
+
+    // ADR 0001 D79
+    private struct SessionTasks {
+        var lockLimit: Task<Void, Never>?
+        var deadline: Task<Void, Never>?
+        // ADR 0006 D6
+        var screenRead: Task<Void, Never>?
+        // ADR 0006 D46
+        var pressRead: Task<Void, Never>?
+
+        func cancel() {
+            lockLimit?.cancel()
+            deadline?.cancel()
+        }
+    }
+
     private struct Session {
         let id: UUID
         var mode: TakeMode
@@ -103,10 +142,6 @@ final class TakeCoordinator {
         let dictionary: DictionaryMatcher?
         // ADR 0006 D5
         var screen = ScreenWords()
-        // ADR 0006 D6
-        var screenRead: Task<Void, Never>?
-        // ADR 0006 D46
-        var pressRead: Task<Void, Never>?
         let isLocked: Bool
         let audioURL: URL?
         let interval: OSSignpostIntervalState
@@ -115,17 +150,11 @@ final class TakeCoordinator {
         var mutedOthers = false
         var releasedAt: Date?
         var releasedClock: ContinuousClock.Instant?
-        // ADR 0002 D15
-        var liveSoFar = ""
-        var liveFromFallback = false
-        var liveEnded = false
-        var liveChanged: AsyncStream<Void>.Continuation?
-        var captureTask: Task<TakeAudio?, Never>?
-        var recognitionStart: Task<AsyncThrowingStream<TranscriptUpdate, any Error>?, Never>?
-        var recognitionTask: Task<Void, Never>?
+        var capture = CaptureRun()
+        var recognition = RecognitionRun()
+        var tasks = SessionTasks()
         var words: [String] = []
         var shaped: ShapedText?
-        var lockLimit: Task<Void, Never>?
         var delivery = Delivery.pasted
         // ADR 0001 D18
         var latePaste: (receipt: Receipt, landing: Landing?)?
@@ -133,15 +162,6 @@ final class TakeCoordinator {
         var levels: [UInt8] = []
         var machine: TakeMachine
         let turns: Turns
-        // ADR 0003 D7
-        var captureOpening: Task<Result<AsyncStream<CapturedBuffer>, any Error>?, Never>?
-        var captureStart: Task<AsyncStream<CapturedBuffer>?, Never>?
-        // ADR 0001 D20
-        var captureStop: Task<Void, Never>?
-        var microphone: CaptureSummary?
-        // ADR 0001 D21
-        var recognizerEnd: Task<Void, Never>?
-        var deadline: Task<Void, Never>?
     }
 
     // ADR 0001 D22
@@ -256,7 +276,7 @@ final class TakeCoordinator {
     }
     // ADR 0017 D51
     var takesHeard: Int {
-        sessions.values.count { $0.captureStop == nil }
+        sessions.values.count { $0.capture.stop == nil }
     }
     // ADR 0013 D390
     var takePhases: [String] {
@@ -962,7 +982,7 @@ final class TakeCoordinator {
             if stuck.id == currentID {
                 handle(.escape)
             } else {
-                cancelSession(take: stuck.id)
+                end(take: stuck.id, cancelling: true)
             }
         }
         switch phase {
@@ -970,7 +990,7 @@ final class TakeCoordinator {
             logger.notice("hotkey down ignored while a take is recording")
             return nil
         case .idle, .failed:
-            if let currentID { cancelSession(take: currentID) }
+            if let currentID { end(take: currentID, cancelling: true) }
         case .finalizing, .shaping, .inserting, .storing:
             logger.info(
                 "take \(self.currentID?.uuidString ?? "", privacy: .public) finishes in the background"
@@ -1015,7 +1035,7 @@ final class TakeCoordinator {
             logger.notice("take \(id, privacy: .public) muted other audio")
         }
         if locked {
-            session.lockLimit = Task { [weak self, clock] in
+            session.tasks.lockLimit = Task { [weak self, clock] in
                 try? await clock.sleep(for: Self.lockLimit)
                 guard !Task.isCancelled else { return }
                 self?.lockLimitReached(take: id)
@@ -1051,7 +1071,7 @@ final class TakeCoordinator {
         let context = context
         let landing = landing
         let started = ContinuousClock.now
-        sessions[id]?.pressRead = Task { [weak self] in
+        sessions[id]?.tasks.pressRead = Task { [weak self] in
             guard let self else { return }
             let front = await settled(hearing: fronts, within: Self.keysBackLimit) {
                 reader.frontmostApp().map(\.pid).flatMap { $0 == own ? nil : $0 }
@@ -1273,7 +1293,7 @@ final class TakeCoordinator {
                 }
                 // ADR 0001 D45
                 if case .idle = session.machine.phase {
-                    finishSession(take: id)
+                    end(take: id, cancelling: false)
                 }
             case .startCapture:
                 startCapture(take: id)
@@ -1291,7 +1311,7 @@ final class TakeCoordinator {
                 await store(text: text, raw: raw, context: context, receipt: receipt, take: id)
             case .cancelAll:
                 let shown = id == currentID
-                cancelSession(take: id)
+                end(take: id, cancelling: true)
                 if case .failed(let failure) = session.machine.phase {
                     if shown {
                         show(failure)
@@ -1356,12 +1376,12 @@ final class TakeCoordinator {
                 return nil
             }
         }
-        sessions[id]?.captureOpening = opening
-        sessions[id]?.captureStart = starting
-        sessions[id]?.captureTask = Task { [capture, logger] in
+        sessions[id]?.capture.opening = opening
+        sessions[id]?.capture.start = starting
+        sessions[id]?.capture.task = Task { [capture, logger] in
             guard let stream = await starting.value else { return nil }
             // ADR 0001 D46
-            let recognizing = sessions[id]?.recognitionStart
+            let recognizing = sessions[id]?.recognition.start
             let audio = await pump.run(
                 stream, after: recognizing.map { start in Task { _ = await start.value } })
             if let failure = await capture.failure {
@@ -1391,10 +1411,10 @@ final class TakeCoordinator {
         guard sessions[id] != nil else { return }
         sessions[id]?.releasedAt = .now
         sessions[id]?.releasedClock = keyTime(of: .up)
-        sessions[id]?.lockLimit?.cancel()
+        sessions[id]?.tasks.lockLimit?.cancel()
         startDeadline(take: id)
         // ADR 0002 D16
-        if let start = sessions[id]?.recognitionStart {
+        if let start = sessions[id]?.recognition.start {
             Task { [recognizer] in
                 if await start.value != nil { await recognizer.released() }
             }
@@ -1402,7 +1422,7 @@ final class TakeCoordinator {
         await releaseCapture(take: id)?.value
         logRelease("capture stopped", take: id)
         // ADR 0001 D47
-        _ = await sessions[id]?.captureTask?.value
+        _ = await sessions[id]?.capture.task?.value
         logRelease("audio complete", take: id)
     }
 
@@ -1416,14 +1436,14 @@ final class TakeCoordinator {
     // ADR 0003 D16
     private func releaseCapture(take id: UUID) -> Task<Void, Never>? {
         guard let session = sessions[id] else { return nil }
-        if let stop = session.captureStop { return stop }
+        if let stop = session.capture.stop { return stop }
         let done = session.turns.capture.done
-        let starting = session.captureStart
+        let starting = session.capture.start
         let mutedOthers = session.mutedOthers
         let stop = Task { [capture, otherAudio] in
             if let starting, await starting.value != nil {
                 let summary = await capture.stop()
-                sessions[id]?.microphone = summary
+                sessions[id]?.capture.microphone = summary
             }
             // ADR 0003 D17
             if mutedOthers { otherAudio.unmute() }
@@ -1432,7 +1452,7 @@ final class TakeCoordinator {
             // ADR 0003 D18
             openMicrophoneWindow()
         }
-        sessions[id]?.captureStop = stop
+        sessions[id]?.capture.stop = stop
         return stop
     }
 
@@ -1465,13 +1485,13 @@ final class TakeCoordinator {
                 return nil
             }
         }
-        sessions[id]?.recognitionStart = start
-        sessions[id]?.recognitionTask = Task { [logger] in
+        sessions[id]?.recognition.start = start
+        sessions[id]?.recognition.task = Task { [logger] in
             guard let updates = await start.value else { return }
             do {
                 for try await update in updates {
-                    sessions[id]?.liveSoFar = update.text
-                    sessions[id]?.liveChanged?.yield()
+                    sessions[id]?.recognition.liveSoFar = update.text
+                    sessions[id]?.recognition.liveChanged?.yield()
                     handle(
                         .transcript(committed: update.committed, volatile: update.volatile),
                         take: id)
@@ -1486,8 +1506,8 @@ final class TakeCoordinator {
     }
 
     private func finishRecognition(take id: UUID) async {
-        guard let session = sessions[id], session.recognizerEnd == nil,
-            let start = session.recognitionStart
+        guard let session = sessions[id], session.recognition.end == nil,
+            let start = session.recognition.start
         else { return }
         let done = session.turns.recognizer.done
         // ADR 0002 D19
@@ -1497,27 +1517,27 @@ final class TakeCoordinator {
                 let text = try await recognizer.finish()
                 // ADR 0001 D48
                 let fromFallback = await recognizer.lastFinishUsedFallback
-                sessions[id]?.liveFromFallback = fromFallback
+                sessions[id]?.recognition.liveFromFallback = fromFallback
                 return .success(text)
             } catch {
                 return .failure(error)
             }
         }
-        sessions[id]?.recognizerEnd = Task {
+        sessions[id]?.recognition.end = Task {
             if case .success = await finishing.value {
                 logRelease("live transcript finished", take: id)
             }
             // ADR 0002 D20
             guard sessions[id] != nil else { return }
-            sessions[id]?.liveEnded = true
-            sessions[id]?.liveChanged?.yield()
+            sessions[id]?.recognition.liveEnded = true
+            sessions[id]?.recognition.liveChanged?.yield()
             done.finish()
         }
         guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil
         else { return }
         // ADR 0006 D46
-        if sessions[id]?.pressRead != nil { notePressRead("transcript waits for the read") }
-        await sessions[id]?.pressRead?.value
+        if sessions[id]?.tasks.pressRead != nil { notePressRead("transcript waits for the read") }
+        await sessions[id]?.tasks.pressRead?.value
         guard sessions[id] != nil else { return }
         switch result {
         case .success(let text):
@@ -1539,13 +1559,13 @@ final class TakeCoordinator {
     private func liveFinish(
         take id: UUID, finishing: Task<Result<String, any Error>?, Never>
     ) async -> Result<String, any Error>? {
-        let samples = await sessions[id]?.captureTask?.value?.samples ?? []
+        let samples = await sessions[id]?.capture.task?.value?.samples ?? []
         let quiet =
             AudioLevel.loudestWindow(of: samples, sampleRate: CaptureStream.format.sampleRate)
             < AudioLevel.speechFloor
         guard sessions[id] != nil else { return nil }
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        sessions[id]?.liveChanged = changed
+        sessions[id]?.recognition.liveChanged = changed
         // ADR 0002 D178
         changed.yield()
         let budgets = [quiet ? liveBudgets.quiet : nil, liveBudgets.words, liveBudgets.limit]
@@ -1561,7 +1581,7 @@ final class TakeCoordinator {
             group.cancelAll()
             return settled
         }
-        sessions[id]?.liveChanged = nil
+        sessions[id]?.recognition.liveChanged = nil
         if let settled { return settled }
         guard sessions[id] != nil else { return nil }
         return await finishing.value
@@ -1571,16 +1591,16 @@ final class TakeCoordinator {
         take id: UUID, quiet: Bool, elapsed: () -> Duration, on changes: AsyncStream<Void>
     ) async -> Result<String, any Error>? {
         for await _ in changes {
-            guard let session = sessions[id], !session.liveEnded else { return nil }
+            guard let session = sessions[id], !session.recognition.liveEnded else { return nil }
             let waited = elapsed()
             if quiet, waited >= liveBudgets.quiet {
                 logRelease("ends with nothing heard, the live recognizer is slow", take: id)
                 return .success("")
             }
-            if waited >= liveBudgets.words, !session.liveSoFar.isEmpty {
+            if waited >= liveBudgets.words, !session.recognition.liveSoFar.isEmpty {
                 logRelease(
                     "settles on the live words so far, the live recognizer is slow", take: id)
-                return .success(session.liveSoFar)
+                return .success(session.recognition.liveSoFar)
             }
             if waited >= liveBudgets.limit {
                 logRelease("fails, the live recognizer did not finish", take: id)
@@ -1593,7 +1613,7 @@ final class TakeCoordinator {
 
     // ADR 0008 D12
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
-        await sessions[id]?.screenRead?.value
+        await sessions[id]?.tasks.screenRead?.value
         let rules = textRules
         var dictionary = sessions[id]?.dictionary
         if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
@@ -1613,7 +1633,7 @@ final class TakeCoordinator {
     private func readScreen(take id: UUID) {
         let reader = windowReader
         let started = ContinuousClock.now
-        sessions[id]?.screenRead = Task { [weak self] in
+        sessions[id]?.tasks.screenRead = Task { [weak self] in
             let screen = await Self.screenWords(reader)
             guard let self, sessions[id] != nil else { return }
             sessions[id]?.screen = screen
@@ -2073,7 +2093,7 @@ final class TakeCoordinator {
         text: String, raw: String, context: TakeContext, receipt: Receipt?, take id: UUID
     ) async {
         guard let session = sessions[id] else { return }
-        let audio = await session.captureTask?.value?.recording
+        let audio = await session.capture.task?.value?.recording
         guard let session = sessions[id] else { return }
         let duration =
             audio?.duration ?? (session.releasedAt ?? .now).timeIntervalSince(context.startedAt)
@@ -2083,10 +2103,10 @@ final class TakeCoordinator {
             appBundleID: context.appBundleID, appName: context.appName,
             windowTitle: context.windowTitle, receipt: receipt ?? session.latePaste?.receipt,
             levels: session.levels,
-            liveText: Self.liveText(session.liveSoFar, raw: raw),
-            microphone: session.microphone?.device.name,
-            microphoneTransport: session.microphone?.device.transport.rawValue,
-            bridgedMs: session.microphone?.bridged?.milliseconds,
+            liveText: Self.liveText(session.recognition.liveSoFar, raw: raw),
+            microphone: session.capture.microphone?.device.name,
+            microphoneTransport: session.capture.microphone?.device.transport.rawValue,
+            bridgedMs: session.capture.microphone?.bridged?.milliseconds,
             // ADR 0007 D27
             dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
             landing: session.latePaste?.landing ?? session.delivery.landing)
@@ -2109,7 +2129,7 @@ final class TakeCoordinator {
             // ADR 0001 D55
             if sessions[id] != nil {
                 handle(.stored, take: id)
-                finishSession(take: id)
+                end(take: id, cancelling: false)
             }
             stored?(id)
         } catch {
@@ -2126,7 +2146,7 @@ final class TakeCoordinator {
             receipt, take: id,
             FixLearning.PastedTake(
                 shaped: shaped, locale: session.locale,
-                fromFallback: session.liveFromFallback,
+                fromFallback: session.recognition.liveFromFallback,
                 fromWritingMode: rewritten || text != shaped.text))
     }
 
@@ -2140,23 +2160,26 @@ final class TakeCoordinator {
     }
 
     // ADR 0001 D56
-    private func cancelSession(take id: UUID) {
+    // ADR 0001 D79
+    private func end(take id: UUID, cancelling: Bool) {
         guard let session = sessions[id] else { return }
-        logger.notice(
-            "take \(id, privacy: .public) cancelled while \(Self.name(of: session.machine.phase), privacy: .public)"
-        )
-        session.recognitionTask?.cancel()
-        session.captureTask?.cancel()
-        session.captureOpening?.cancel()
-        session.lockLimit?.cancel()
-        session.deadline?.cancel()
-        session.liveChanged?.finish()
+        if cancelling {
+            logger.notice(
+                "take \(id, privacy: .public) cancelled while \(Self.name(of: session.machine.phase), privacy: .public)"
+            )
+            session.recognition.task?.cancel()
+            session.capture.task?.cancel()
+            session.capture.opening?.cancel()
+        }
+        session.tasks.cancel()
+        session.recognition.liveChanged?.finish()
         let captureStop = releaseCapture(take: id)
         // ADR 0002 D25
+        // ADR 0002 D27
         let recognizerEnd = puttingAway(
             id, of: "take",
-            until: session.liveEnded
-                ? session.recognizerEnd ?? cancelRecognizer(of: session)
+            until: session.recognition.liveEnded
+                ? session.recognition.end ?? cancelRecognizer(of: session)
                 : cancelRecognizer(of: session))
         sessions[id] = nil
         if currentID == id { currentID = nil }
@@ -2164,7 +2187,16 @@ final class TakeCoordinator {
         learning.showWhenFree()
         Signposts.takes.endInterval("take", session.interval)
         let turns = session.turns
-        let captureTask = session.captureTask
+        guard cancelling else {
+            turns.insert.done.finish()
+            Task {
+                await recognizerEnd.value
+                turns.recognizer.done.finish()
+            }
+            Self.remove(session.audioURL)
+            return
+        }
+        let captureTask = session.capture.task
         let url = session.audioURL
         Task {
             await captureStop?.value
@@ -2177,8 +2209,8 @@ final class TakeCoordinator {
 
     // ADR 0001 D57
     private func startDeadline(take id: UUID) {
-        guard let session = sessions[id], session.deadline == nil else { return }
-        sessions[id]?.deadline = Task { [releaseDeadline, logger, clock] in
+        guard let session = sessions[id], session.tasks.deadline == nil else { return }
+        sessions[id]?.tasks.deadline = Task { [releaseDeadline, logger, clock] in
             try? await clock.sleep(for: releaseDeadline)
             guard !Task.isCancelled, let session = sessions[id] else { return }
             logger.error(
@@ -2190,7 +2222,7 @@ final class TakeCoordinator {
 
     // ADR 0002 D26
     private func cancelRecognizer(of session: Session) -> Task<Void, Never> {
-        let start = session.recognitionStart
+        let start = session.recognition.start
         let done = session.turns.recognizer.done
         return Task { [recognizer] in
             if let start, await start.value != nil {
@@ -2198,32 +2230,6 @@ final class TakeCoordinator {
             }
             done.finish()
         }
-    }
-
-    private func finishSession(take id: UUID) {
-        guard let session = sessions[id] else { return }
-        _ = releaseCapture(take: id)
-        session.liveChanged?.finish()
-        session.lockLimit?.cancel()
-        session.deadline?.cancel()
-        sessions[id] = nil
-        if currentID == id { currentID = nil }
-        resumeCarryIfIdle()
-        learning.showWhenFree()
-        let turns = session.turns
-        turns.insert.done.finish()
-        // ADR 0002 D27
-        let recognizerEnd = puttingAway(
-            id, of: "take",
-            until: session.liveEnded
-                ? session.recognizerEnd ?? cancelRecognizer(of: session)
-                : cancelRecognizer(of: session))
-        Task {
-            await recognizerEnd.value
-            turns.recognizer.done.finish()
-        }
-        Signposts.takes.endInterval("take", session.interval)
-        Self.remove(session.audioURL)
     }
 
     private static func remove(_ url: URL?) {
