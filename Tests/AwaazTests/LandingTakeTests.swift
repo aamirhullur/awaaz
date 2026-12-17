@@ -332,10 +332,10 @@ import Testing
                 pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
             var readsAtEscape: [String]?
             rig.pressNotes.onLine = {
-                [coordinator = rig.coordinator, accessibility = rig.accessibility] line in
+                [weak coordinator = rig.coordinator, accessibility = rig.accessibility] line in
                 guard line.hasPrefix("read:"), readsAtEscape == nil else { return }
                 readsAtEscape = accessibility.reads
-                coordinator.hotkeyEvent(.escape)
+                coordinator?.hotkeyEvent(.escape)
             }
             rig.coordinator.hotkeyEvent(.down)
             #expect(
