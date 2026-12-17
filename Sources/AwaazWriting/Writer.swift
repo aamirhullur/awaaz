@@ -18,7 +18,6 @@ public enum WriterAnswer: Sendable, Equatable {
 }
 
 extension WriteRequest {
-    /// The text the writer works on: the selection in a rewrite, the shaped text otherwise.
     var material: String {
         if case .rewrite(let selection) = mode { selection } else { shaped }
     }

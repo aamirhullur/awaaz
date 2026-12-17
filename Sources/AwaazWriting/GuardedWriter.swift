@@ -120,7 +120,6 @@ private enum Finish: Sendable {
     case cancelled
 }
 
-/// The first finish wins: it resumes the waiting caller once and cancels every task held.
 private final class FinishLine: Sendable {
     private struct State {
         var continuation: CheckedContinuation<Finish, Never>?

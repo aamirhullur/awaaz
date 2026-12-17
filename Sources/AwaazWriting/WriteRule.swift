@@ -46,18 +46,15 @@ public struct WriterLimits: Sendable, Equatable {
 
 // ADR 0008 D135
 enum ProtectedTokens {
-    /// Words that turn a statement around. Any word ending in n't counts too.
     static let negations: Set<String> = [
         "not", "no", "never", "none", "nobody", "nothing", "nowhere", "neither", "nor", "without",
         "cannot",
     ]
 
-    /// Every run of digits in `text`, in order.
     static func numbers(in text: String) -> [String] {
         text.matches(of: /\d+/).map { String($0.output) }
     }
 
-    /// How many negations `text` holds.
     static func negationCount(in text: String) -> Int {
         words(in: text).count { negations.contains($0) || $0.hasSuffix("n't") }
     }
@@ -84,7 +81,6 @@ public enum WriteRule: String, Sendable, CaseIterable {
     /// In a cleanup, under half the write's content words are in the input.
     case sharedWords
 
-    /// The first rule `output` breaks as a write for `input` in `mode`, or nil when it passes.
     static func broken(
         by output: String, input: String, mode: TakeMode, limits: WriterLimits
     ) -> WriteRule? {
@@ -93,7 +89,6 @@ public enum WriteRule: String, Sendable, CaseIterable {
         }
     }
 
-    /// Whether the rule checks writes in `mode`: a rewrite may change most words.
     func applies(in mode: TakeMode) -> Bool {
         switch self {
         case .sharedWords: mode == .dictate
@@ -125,7 +120,6 @@ public enum WriteRule: String, Sendable, CaseIterable {
         ["sure"], ["okay"], ["ok"], ["certainly"], ["absolutely"], ["alright"],
     ]
 
-    /// Function words left out when comparing content words.
     static let functionWords: Set<String> = [
         "a", "an", "the", "and", "or", "but", "so", "if", "then", "of", "to", "in", "on", "at",
         "for", "with", "by", "from", "as", "is", "are", "was", "were", "be", "been", "am", "it",

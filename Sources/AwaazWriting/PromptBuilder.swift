@@ -101,7 +101,6 @@ public struct PromptBuilder: Sendable, Equatable {
         return lines.joined(separator: "\n")
     }
 
-    /// The user prompt, with every text from the screen or a past take passed through `fence`.
     private func user(
         for request: WriteRequest, fence: (_ tag: String, _ text: String) -> String
     ) -> String {
