@@ -104,7 +104,7 @@ What a person dictates mid-call is for the app they are typing into, not the tra
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.hearPhrases(_:), MeetingCoordinator.recognizerFree())
 
-A window refused as busy is asked for again (D3), and the loop first waits on `Observations` of the take coordinator's recognizer holder until it is nobody, never by polling. While the English engine is still loading, the loop waits for that load (`piecesReady()`, ADR 0002 D181) and then hears what is due. When the engine is not loaded and no load runs, or a piece is answered `.stuck` because the recognizer has not put away a take or a cancelled remote request within its deadline (ADR 0001 D74 and D75), the phrases wait and are tried again when the next audio or the end arrives (D13). Neither costs a busy loop.
+A window refused as busy is asked for again (D3), and the loop first waits on `Observations` of `RecognizerLine.recognizerHolder`, on the line the take coordinator holds, until it is nobody, never by polling. While the English engine is still loading, the loop waits for that load (`piecesReady()`, ADR 0002 D181) and then hears what is due. When the engine is not loaded and no load runs, or a piece is answered `.stuck` because the recognizer has not put away a take or a cancelled remote request within its deadline (ADR 0001 D74 and D75), the phrases wait and are tried again when the next audio or the end arrives (D13). Neither costs a busy loop.
 
 ### D17. Each track is followed off the main actor
 

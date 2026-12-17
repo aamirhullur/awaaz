@@ -73,7 +73,7 @@ final class RecognizerLine {
         self.releaseDeadline = releaseDeadline
     }
 
-    // ADR 0001 D16
+    // ADR 0001 D28
     func join() -> Turn {
         Turn.join(&turns)
     }
