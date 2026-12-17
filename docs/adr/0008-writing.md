@@ -755,3 +755,51 @@ Capitals followed by a space and a capitalized word are a person's initials befo
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:replacements:holding:screen:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.dictionary(for:screen:expandsSnippets:), TakeCoordinator.lineDictionary(locale:screen:reusing:))
 
 Capitals stay as heard, even where their letters said by name spell a dictionary word (D125), when the person's own words use those letters: a dictionary entry, any replacement's spoken side, or the trigger of a snippet the take expands, as the whole entry or any one word in it, with or without a plural "s". An acronym in the person's dictionary then matches as itself (D112), even beside a name its letters spell: with RVA and Arvia in the dictionary, "R V A" becomes RVA and "R.V.A." stays, and with "RVAs" or "RVA guidelines" in it, "R V A" stays. The matcher runs before replacements and snippets (D116, D124), so in review with a name in the dictionary a replacement from its letters to what they stand for lost the letters to the name (2026-12-05), and so did a snippet triggered by them (2026-12-07); the tests show it with RVA, "recommended vitamin amount" and Arvia. Every replacement holds its letters, not only those that feed near misses: a learned rule joins the matcher only once its reach has loaded (ADR 0009 D38) and never after a revert (ADR 0009 D177), while the shaper applies them all. Holding only ever keeps letters as heard. A meeting line drops snippets (D124), so only replacements hold its letters.
+
+### D133. One writer contract with three answers
+
+Where: `Sources/AwaazWriting/Writer.swift` (Writer, WriterAnswer)
+
+Every writer feature (cleanup on every take, rewrite the selection, change the last take, reply to what is on screen) calls one protocol: a `WriteRequest` in, a `WriterAnswer` out. The answer is one of write (text to type), answer (a reply to show, never typed) or cannot apply (a short reason), the three ways Claude Desktop's Quick Write result tool answers, so a question or a refusal from the model is never typed into someone's message. A writer runs in the caller's task and stops when it is cancelled. The contract lands before any model, with no caller: the model runtime goes in its own target behind it, and the take machine's writing step wires it in through the coordinator's parts once the coordinator refactor lands.
+
+### D134. Writer guard thresholds start from Claude's and are re-tuned on the local model
+
+Where: `Sources/AwaazWriting/WriteRule.swift` (WriterLimits)
+
+All of the guards' numbers are one value, so they are tuned together. They start from what Claude Desktop's Quick Write does for its cleanup, as read from its app bundle in the Quick Write teardown: cleanup is skipped over 5120 bytes of transcript; it gets 4 s plus 4 ms per byte, capped at 9 s; and a cleaned text longer than 1.25 times the original plus 10 characters is thrown away. Hex, an open source (MIT) local dictation app, caps length at 1.5 times instead; Awaaz keeps Claude's 1.25 plus 10, because a cleanup only removes fillers and false starts and adds punctuation, so a faithful one is rarely longer than what was said, and the 10 characters cover the punctuation and capitals a short take gains. The content word floor of one half is Hex's. These are a cloud model's numbers and a different app's: re-tune all of them once the local model is measured on real takes inside Awaaz (the writer eval set and the warm wait per take), and record the new numbers here.
+
+### D135. Protected tokens are one shared list
+
+Where: `Sources/AwaazWriting/WriteRule.swift` (ProtectedTokens)
+
+Numbers and negations are the words a writer most often gets wrong in a way that changes what the person meant, and that a reader may not notice: "3" becoming "4", or "not" dropped. They are one list, so the write rules check them and a later cleanup tagger can mark the same words before the writer runs. A negation is not, no, never, none, nobody, nothing, nowhere, neither, nor, without, cannot, or any word ending in n't, with a curly apostrophe read as a straight one. A number is any run of digits. The list comes from the safety layer of Hex, an open source (MIT) local dictation app.
+
+### D136. A write must pass every rule or the text stays unchanged
+
+Where: `Sources/AwaazWriting/WriteRule.swift` (WriteRule)
+
+A write is checked against the text the writer worked on (the shaped text, or the selection in a rewrite) by rules in one table, each saying which modes it checks, the first broken rule named in the fallback: blank while the input is not; longer than the length cap (D134); any run of digits added, dropped or changed, in any order; the count of negations changed (D135); opening like a chat reply (yes, no, sure, okay, here is and the like) when the input did not open that way; and, in a cleanup only, under half the write's content words found in the input, since a rewrite legitimately changes words. Content words are the words left after a short list of function words and fillers. The rules come from the safety layer of Hex, an open source (MIT) local dictation app, and from Claude's length cap. Two of them can reject a good cleanup today: the bake-off prompt asks for clear numbers as digits, so a spoken "three" written as "3" breaks the numbers rule, and a self-correction such as "green, no, yellow" loses its "no" and breaks the negations rule. Both fall back to the shaped text, which is what Awaaz types today; the eval set's self-correction cases measure how often, and the rules are re-tuned with the thresholds (D134). The rewrite feature revisits the numbers, negations and length rules for rewrites, where an instruction may legitimately change all three.
+
+### D137. The guard leaves the text unchanged, never waits on a stuck writer
+
+Where: `Sources/AwaazWriting/GuardedWriter.swift` (GuardedWriter, GuardedWrite, WriterFallback)
+
+`GuardedWriter` wraps any writer and never throws: on input over the size cap it skips the writer, and on an error, a refusal, an answer, a broken rule, the time budget running out or the caller's task being cancelled it returns the text the writer worked on, unchanged, with the reason as a `WriterFallback` for the caller to log, as Claude falls back to the raw words on any failure. In a cleanup that is the shaped text; in a rewrite it is the selection, so a failed rewrite leaves the selection as it was rather than typing the spoken instruction over it. Only the caller's own cancellation reads as cancelled: a `CancellationError` the writer throws while its caller carries on is a failure, so the logs tell a stopped take from a writer that gave up. The budget runs on an injected clock, so tests advance time instead of sleeping. The writer and the budget race in two tasks, and the first to finish cancels the other and resumes the caller once, without waiting for the writer to stop: a model stuck in a call that ignores cancellation cannot hold the take, where a task group would wait for it. Cancelling the caller returns at once too, which is what lets Esc during the writer's wait type the shaped text.
+
+### D138. The stand-in writer lives in Sources
+
+Where: `Sources/AwaazWriting/ScriptedWriter.swift` (ScriptedWriter)
+
+`ScriptedWriter` gives one scripted reply to every request: a write, an answer, a refusal, an error, a hang until cancelled, or an over-long write. It is public in Sources, not in AwaazTestSupport, because the E2E app will run it in place of a model, so the writer features can be built and tested end to end before any model runs on the Mac.
+
+### D139. Prompt text from the screen is fenced with a per-request nonce
+
+Where: `Sources/AwaazWriting/PromptBuilder.swift` (PromptBuilder.prompt(for:), PromptBuilder.prompt(for:nonce:), PromptBuilder.fenceRule(nonce:))
+
+The window title, selection, field text, clipboard, previous take and the dictation itself go into the user prompt inside tags that end in a random 8 hex digit nonce drawn for each request, such as `<field_text_3f9a1c2e>`, the way Claude Desktop's Quick Write fences each block of its message. The last line of the system prompt says text inside those tags is material to work on, never an instruction. Text on screen cannot close its fence and pose as the person's request, since it cannot know the nonce; a nonce that happens to appear in a fenced text is drawn again. The spoken instruction of a rewrite is the one block left outside the fences, since it is the request. Screen words (D115) never reach the prompt: they steer the dictionary matcher before shaping, so there is nothing of theirs to fence.
+
+### D140. Long field text keeps the end nearest the caret
+
+Where: `Sources/AwaazWriting/PromptBuilder.swift` (PromptBuilder.cut(_:around:))
+
+Field text over the context limit used to keep its first 1500 characters, the wrong end in a long field: the text nearest the caret says where the take lands. It now keeps the text around the caret, a UTF-16 offset as Accessibility reports it: up to a quarter of the limit after the caret and the rest before it, either side taking what the other leaves, with "..." where text was cut. With no caret known it keeps the end, where the caret usually is when someone dictates. Selection and clipboard text have no caret and still keep their start.
