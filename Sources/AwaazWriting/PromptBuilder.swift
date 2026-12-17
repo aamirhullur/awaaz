@@ -10,11 +10,11 @@ public struct PromptBuilder: Sendable, Equatable {
         + "formality; do not paraphrase or summarize. Remove filler words (um, uh, you know, "
         + "like), stutters, accidental repetition and abandoned false starts. For "
         + "self-corrections such as 'X, sorry, Y' or 'X, actually Y', keep only Y. Add "
-        + "punctuation, capitalization and paragraphs. Write clear numbers as digits. Make a "
-        + "numbered or bulleted list only when the speaker clearly enumerates items with markers "
-        + "like 'first, second' or 'one, two'; otherwise keep prose. Use the spelling in the "
-        + "vocabulary list when a word sounds like one of them. Return only the cleaned text, "
-        + "nothing else."
+        + "punctuation, capitalization and paragraphs. Keep every number as it was said: do not "
+        + "turn number words into digits or digits into words. Make a numbered or bulleted list "
+        + "only when the speaker clearly enumerates items with markers like 'first, second' or "
+        + "'one, two'; otherwise keep prose. Use the spelling in the vocabulary list when a word "
+        + "sounds like one of them. Return only the cleaned text, nothing else."
 
     /// Selection, field text and clipboard are cut to this many characters.
     public static let contextLimit = 1500
@@ -45,8 +45,12 @@ public struct PromptBuilder: Sendable, Equatable {
     // ADR 0008 D139
     /// The prompts for `request`, fenced with a fresh random nonce no fenced text contains.
     public func prompt(for request: WriteRequest) -> WriterPrompt {
+        prompt(for: request) { String(format: "%08x", UInt32.random(in: .min ... .max)) }
+    }
+
+    func prompt(for request: WriteRequest, drawing draw: () -> String) -> WriterPrompt {
         while true {
-            let nonce = String(format: "%08x", UInt32.random(in: .min ... .max))
+            let nonce = draw()
             var fenced: [String] = []
             let body = user(for: request) { tag, text in
                 fenced.append(text)
@@ -57,13 +61,6 @@ public struct PromptBuilder: Sendable, Equatable {
                     system: system(for: request, nonce: nonce), user: body, nonce: nonce)
             }
         }
-    }
-
-    /// The prompts for `request`, fenced with `nonce`.
-    public func prompt(for request: WriteRequest, nonce: String) -> WriterPrompt {
-        WriterPrompt(
-            system: system(for: request, nonce: nonce),
-            user: user(for: request) { Self.fence($0, $1, nonce: nonce) }, nonce: nonce)
     }
 
     private static func fence(_ tag: String, _ text: String, nonce: String) -> String {
@@ -117,14 +114,13 @@ public struct PromptBuilder: Sendable, Equatable {
         var selection: String?
         if case .rewrite(let selected) = request.mode {
             selection = selected
-        } else if let text = Self.cleaned(context.selection) {
-            lines.append("Selection:\n" + fence("selection", Self.cut(text, around: 0)))
-        } else if let text = Self.cleaned(context.fieldText) {
-            let caret = context.focus?.caret
-            lines.append("Field text:\n" + fence("field_text", Self.cut(text, around: caret)))
+        } else if let text = Self.excerpt(context.selection, around: 0) {
+            lines.append("Selection:\n" + fence("selection", text))
+        } else if let text = Self.excerpt(context.fieldText, around: context.focus?.caret) {
+            lines.append("Field text:\n" + fence("field_text", text))
         }
-        if let text = Self.cleaned(context.clipboard) {
-            lines.append("Clipboard:\n" + fence("clipboard", Self.cut(text, around: 0)))
+        if let text = Self.excerpt(context.clipboard, around: 0) {
+            lines.append("Clipboard:\n" + fence("clipboard", text))
         }
         if !lines.isEmpty {
             sections.append("Context:\n" + lines.joined(separator: "\n"))
@@ -172,6 +168,12 @@ public struct PromptBuilder: Sendable, Equatable {
         guard let text else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // ADR 0008 D140
+    private static func excerpt(_ text: String?, around caret: Int?) -> String? {
+        guard let text, !text.allSatisfy(\.isWhitespace) else { return nil }
+        return cleaned(cut(text, around: caret))
     }
 
     // ADR 0008 D140

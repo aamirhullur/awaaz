@@ -120,6 +120,26 @@ import Testing
         #expect(await write.value == GuardedWrite(text: shaped, fallback: .cancelled))
     }
 
+    @Test("a write while an earlier one still runs falls back at once")
+    func busy() async {
+        let clock = TestClock()
+        let writer = guarded(.hang, clock: clock)
+        let request = request
+        let first = Task { await writer.write(request) }
+        await clock.untilSleeping(until: clock.now.advanced(by: budget))
+        #expect(await writer.write(request) == GuardedWrite(text: shaped, fallback: .busy))
+        first.cancel()
+        #expect(await first.value == GuardedWrite(text: shaped, fallback: .cancelled))
+    }
+
+    @Test("a write after an earlier one finished runs the writer")
+    func afterFinished() async {
+        let writer = guarded(.write("Send the blorp report to Quessa by 4."))
+        let expected = GuardedWrite(text: "Send the blorp report to Quessa by 4.", fallback: nil)
+        #expect(await writer.write(request) == expected)
+        #expect(await writer.write(request) == expected)
+    }
+
     @Test(
         "the budget grows with the input and stops at its cap",
         arguments: [(0, 4000), (500, 6000), (1250, 9000), (5000, 9000)])

@@ -7,6 +7,7 @@ public struct GuardedWriter<Inner: Writer, C: Clock<Duration>>: Sendable {
     private let inner: Inner
     private let clock: C
     private let limits: WriterLimits
+    private let flight = Flight()
 
     /// Guards `inner`, timing it on `clock`.
     public init(_ inner: Inner, clock: C, limits: WriterLimits = .standard) {
@@ -21,6 +22,9 @@ public struct GuardedWriter<Inner: Writer, C: Clock<Duration>>: Sendable {
         let bytes = input.utf8.count
         guard bytes <= limits.maxInputBytes else {
             return GuardedWrite(unchanged: request, .tooLong(bytes: bytes))
+        }
+        guard flight.takeOff() else {
+            return GuardedWrite(unchanged: request, .busy)
         }
         let budget = limits.budget(forBytes: bytes)
         switch await race(request, budget: budget) {
@@ -48,16 +52,20 @@ public struct GuardedWriter<Inner: Writer, C: Clock<Duration>>: Sendable {
         let finishLine = FinishLine()
         let inner = inner
         let clock = clock
+        let flight = flight
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 finishLine.park(continuation)
                 finishLine.hold(
                     Task {
+                        let finish: Finish
                         do {
-                            finishLine.finish(.answer(try await inner.write(request)))
+                            finish = .answer(try await inner.write(request))
                         } catch {
-                            finishLine.finish(.failed(String(describing: error)))
+                            finish = .failed(String(describing: error))
                         }
+                        flight.land()
+                        finishLine.finish(finish)
                     })
                 finishLine.hold(
                     Task {
@@ -99,6 +107,8 @@ public struct GuardedWrite: Sendable, Equatable {
 public enum WriterFallback: Sendable, Equatable {
     /// The input was over the size cap, so the writer never ran.
     case tooLong(bytes: Int)
+    /// An earlier write was still running, so the writer never ran.
+    case busy
     /// The writer did not answer within its budget.
     case timedOut(Duration)
     /// The caller's task was cancelled while the writer ran.
@@ -118,6 +128,21 @@ private enum Finish: Sendable {
     case failed(String)
     case timedOut
     case cancelled
+}
+
+private final class Flight: Sendable {
+    private let flying = Mutex(false)
+
+    func takeOff() -> Bool {
+        flying.withLock { flying in
+            defer { flying = true }
+            return !flying
+        }
+    }
+
+    func land() {
+        flying.withLock { $0 = false }
+    }
 }
 
 private final class FinishLine: Sendable {

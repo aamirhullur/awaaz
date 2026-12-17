@@ -16,7 +16,7 @@ public struct WriterLimits: Sendable, Equatable {
     public var lengthRatio: Double
     /// Characters a write may add beyond `lengthRatio`, so short takes can gain punctuation.
     public var lengthSlack: Int
-    /// The share of a cleanup's content words that must appear in the input.
+    /// The share of content words a cleanup must keep from the input, and take only from it.
     public var minSharedWords: Double
 
     /// Claude Desktop's Quick Write cleanup guards, and Hex's word-overlap floor.
@@ -52,11 +52,25 @@ enum ProtectedTokens {
     ]
 
     static func numbers(in text: String) -> [String] {
-        text.matches(of: /\d+/).map { String($0.output) }
+        let listMarker = /^[ \t]*\d+[.)][ \t]/.anchorsMatchLineEndings()
+        return text.replacing(listMarker, with: "").matches(of: /\d+/).map { String($0.output) }
+    }
+
+    static func isNegation(_ word: String) -> Bool {
+        negations.contains(word) || word.hasSuffix("n't")
     }
 
     static func negationCount(in text: String) -> Int {
-        words(in: text).count { negations.contains($0) || $0.hasSuffix("n't") }
+        words(in: text).count(where: isNegation)
+    }
+
+    static func negatedWords(in text: String) -> [String?] {
+        let tokens = words(in: text)
+        return tokens.indices.filter { isNegation(tokens[$0]) }.map { index in
+            tokens[(index + 1)...].first {
+                !isNegation($0) && !WriteRule.functionWords.contains($0)
+            }
+        }
     }
 
     static func words(in text: String) -> [String] {
@@ -74,12 +88,18 @@ public enum WriteRule: String, Sendable, CaseIterable {
     case length
     /// A run of digits was added, dropped or changed.
     case numbers
+    /// In a cleanup, the numbers are in another order.
+    case numberOrder
     /// The number of negations changed.
     case negations
+    /// In a cleanup, a negation moved to another word.
+    case negationPlace
     /// The write opens like a chat reply ("Sure, ...") and the input did not.
     case chatOpener
     /// In a cleanup, under half the write's content words are in the input.
     case sharedWords
+    /// In a cleanup, under half the input's content words are in the write.
+    case keptWords
 
     static func broken(
         by output: String, input: String, mode: TakeMode, limits: WriterLimits
@@ -91,7 +111,7 @@ public enum WriteRule: String, Sendable, CaseIterable {
 
     func applies(in mode: TakeMode) -> Bool {
         switch self {
-        case .sharedWords: mode == .dictate
+        case .numberOrder, .negationPlace, .sharedWords, .keptWords: mode == .dictate
         case .empty, .length, .numbers, .negations, .chatOpener: true
         }
     }
@@ -106,12 +126,18 @@ public enum WriteRule: String, Sendable, CaseIterable {
         case .numbers:
             ProtectedTokens.numbers(in: output).sorted()
                 != ProtectedTokens.numbers(in: input).sorted()
+        case .numberOrder:
+            ProtectedTokens.numbers(in: output) != ProtectedTokens.numbers(in: input)
         case .negations:
             ProtectedTokens.negationCount(in: output) != ProtectedTokens.negationCount(in: input)
+        case .negationPlace:
+            ProtectedTokens.negatedWords(in: output) != ProtectedTokens.negatedWords(in: input)
         case .chatOpener:
-            Self.opener(of: output).map { $0 != Self.opener(of: input) } ?? false
+            Self.opener(of: output).map { !Self.opens(input, with: $0) } ?? false
         case .sharedWords:
-            Self.sharedShare(of: output, in: input) < limits.minSharedWords
+            Self.share(of: output, foundIn: input) < limits.minSharedWords
+        case .keptWords:
+            Self.share(of: input, foundIn: output) < limits.minSharedWords
         }
     }
 
@@ -129,6 +155,8 @@ public enum WriteRule: String, Sendable, CaseIterable {
         "like",
     ]
 
+    private static let fillers: Set<String> = ["um", "uh", "so", "well", "like", "okay"]
+
     private static func isBlank(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -138,10 +166,20 @@ public enum WriteRule: String, Sendable, CaseIterable {
         return openers.first { words.starts(with: $0) }
     }
 
-    private static func sharedShare(of output: String, in input: String) -> Double {
-        let written = Set(ProtectedTokens.words(in: output)).subtracting(functionWords)
-        guard !written.isEmpty else { return 1 }
-        let heard = Set(ProtectedTokens.words(in: input))
-        return Double(written.intersection(heard).count) / Double(written.count)
+    private static func opens(_ input: String, with opener: [String]) -> Bool {
+        let words = ProtectedTokens.words(in: input)
+        let leadingFillers = words.prefix(while: fillers.contains).count
+        return (0...leadingFillers).contains { words.dropFirst($0).starts(with: opener) }
+    }
+
+    private static func share(of text: String, foundIn other: String) -> Double {
+        let content = contentWords(in: text)
+        let otherWords = Set(ProtectedTokens.words(in: other))
+        guard !content.isEmpty else { return contentWords(in: other).isEmpty ? 1 : 0 }
+        return Double(content.intersection(otherWords).count) / Double(content.count)
+    }
+
+    private static func contentWords(in text: String) -> Set<String> {
+        Set(ProtectedTokens.words(in: text)).subtracting(functionWords)
     }
 }
