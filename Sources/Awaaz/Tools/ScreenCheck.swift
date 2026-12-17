@@ -8,7 +8,7 @@ import Foundation
 nonisolated enum ScreenCheck {
     @concurrent
     static func run(
-        after seconds: Double, heard: String?, screenFile: URL?, saveTo: URL?,
+        after seconds: Double, heard: String?, screenFile: URL?, saveTo: URL?, locale: Locale,
         store: HeadlessStore
     ) async -> Int32 {
         try? await Task.sleep(for: .seconds(seconds))
@@ -41,14 +41,16 @@ nonisolated enum ScreenCheck {
         print("screen words (\(screen.names.count)): \(screen.names.joined(separator: ", "))")
         guard let heard else { return 0 }
         // ADR 0012 D75
-        let vocabulary = try? await store.open().store.onQueue { store in
-            try store.vocabulary()
+        let read = try? await store.open().store.onQueue { store in
+            (try store.vocabulary(), try store.replacementRecords())
         }
-        let words = vocabulary?.words ?? []
-        let replacements = vocabulary?.replacements ?? []
-        let before = DictionaryMatcher(words: words, replacements: replacements).correct(heard)
-        let after = DictionaryMatcher(words: words, replacements: replacements, screen: screen)
-            .correct(heard)
+        let rules = TextRules(
+            vocabulary: read?.0 ?? Vocabulary(), reach: TextRules.reach(read?.1 ?? []))
+        let before =
+            rules.dictionary(for: locale, expandsSnippets: true)?.correct(heard) ?? heard
+        let after =
+            rules.dictionary(for: locale, screen: screen, expandsSnippets: true)?.correct(heard)
+            ?? heard
         print("heard:  \(heard)")
         print("before: \(before)")
         print("after:  \(after)")
