@@ -133,11 +133,35 @@ nonisolated struct TextRulesTests {
 
     @Test func aLineDictionaryIsReusedUntilItsInputsChange() {
         let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
-        let built = rules.lineDictionary(locale: Self.english, screen: Self.screen, reusing: nil)
+        let fresh = rules.lineDictionary(locale: Self.english, screen: Self.screen, reusing: nil)
+        #expect(fresh.given.isEmpty)
+        let built = LineDictionary(
+            locale: Self.english, screen: Self.screen, vocabulary: Self.vocabulary,
+            replacements: rules.replacements, given: ["kept marker"], plain: nil, withScreen: nil)
         let again = rules.lineDictionary(locale: Self.english, screen: Self.screen, reusing: built)
-        #expect(again.given == built.given)
+        #expect(again.given == ["kept marker"])
+        #expect(again.plain == nil)
         let other = TextRules(vocabulary: Self.vocabulary, reach: [])
             .lineDictionary(locale: Self.english, screen: Self.screen, reusing: built)
         #expect(other.replacements.map(\.spoken) == ["zed bar"])
+        #expect(other.plain != nil)
+    }
+
+    // ADR 0008 D123
+    @Test func aRemoteRequestDoesNotHoldSnippetTriggers() {
+        let vocabulary = Vocabulary(
+            words: ["Arvia"],
+            snippets: [Snippet(trigger: "RVA", text: "Regional Vendor Audit")])
+        let rules = TextRules(vocabulary: vocabulary, reach: [])
+        let heard = "open RVA now"
+        #expect(
+            rules.dictionary(for: Self.english, expandsSnippets: true)?.correct(heard)
+                == "open RVA now")
+        #expect(
+            rules.dictionary(for: Self.english, expandsSnippets: false)?.correct(heard)
+                == "open Arvia now")
+        let remote = rules.remote(heard, locale: Self.english)
+        #expect(remote.contains("Arvia"))
+        #expect(!remote.contains("Regional"))
     }
 }
