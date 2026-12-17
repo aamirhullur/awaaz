@@ -4,6 +4,7 @@
 // speech synthesis, diarization and a prebuilt Rust library with it. Changes are marked Awaaz;
 // the rest is as upstream.
 
+import AwaazCore  // Awaaz: for the alternatives
 import Foundation
 
 final class Tokenizer: Sendable {
@@ -52,5 +53,17 @@ final class Tokenizer: Sendable {
     /// classify pieces (e.g. `ChunkProcessor.spliceSafeTokenIds`).
     public var vocabulary: [Int: String] {
         idToToken
+    }
+
+    // Awaaz: the decoder's runners-up as the text of their pieces. ADR 0002 D193
+    static func alternatives(
+        _ candidates: [(token: Int, prob: Float)], in vocabulary: [Int: String]
+    ) -> [HeardWord.Alternative] {
+        candidates.compactMap { candidate in
+            vocabulary[candidate.token].map {
+                HeardWord.Alternative(
+                    text: $0.replacingOccurrences(of: "\u{2581}", with: " "), score: candidate.prob)
+            }
+        }
     }
 }

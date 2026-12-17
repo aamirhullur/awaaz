@@ -1,3 +1,4 @@
+import AwaazCore
 import Foundation
 import Testing
 
@@ -145,13 +146,19 @@ import Testing
         after commit: RollingPass.Commit = .init()
     ) async throws -> (text: String, windows: [Range<Int>]) {
         var windows: [Range<Int>] = []
-        let text = try await RollingPass.hear(from: start, to: total, after: commit) { range in
+        let heard = try await RollingPass.hear(from: start, to: total, after: commit) { range in
             windows.append(range)
             let from = Double(range.lowerBound) / 16_000
             let to = Double(range.upperBound) / 16_000
             return words.filter { $0.start >= from && $0.end <= to }
         }
-        return (text, windows)
+        // ADR 0002 D192
+        #expect(
+            heard.text.isEmpty
+                ? heard.words.isEmpty : HeardWord.aligned(heard.words, to: heard.text) != nil,
+            "words \(heard.words.map(\.text)) against \(heard.text)")
+        #expect(zip(heard.words, heard.words.dropFirst()).allSatisfy { $0.start < $1.start })
+        return (heard.text, windows)
     }
 
     @Test func aTakeOfOneWindowIsHeardOnceAndWhole() async throws {
@@ -204,6 +211,29 @@ import Testing
             heard.text
                 == words.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
         )
+    }
+
+    // ADR 0002 D193
+    @Test func aWordKeepsItsWeakestPiecesRunnersUp() {
+        let tokens = [
+            Token(text: " pl", start: 0.4, end: 0.5, confidence: 0.9),
+            Token(
+                text: "im", start: 0.5, end: 0.6, confidence: 0.4,
+                alternatives: [
+                    HeardWord.Alternative(text: "um", score: 0.35),
+                    HeardWord.Alternative(text: " im", score: 0.1),
+                ]),
+            Token(text: ",", start: 0.6, end: 0.7, confidence: 0.8),
+            Token(text: " the", start: 0.9, end: 1.0, confidence: 0.99),
+        ]
+        let words = RollingPass.heardWords(of: tokens)
+        #expect(
+            words == [
+                HeardWord(
+                    text: "plim,", start: 0.4, end: 0.7, confidence: 0.4,
+                    alternatives: [HeardWord.Alternative(text: "plum", score: 0.35)]),
+                HeardWord(text: "the", start: 0.9, end: 1.0, confidence: 0.99),
+            ])
     }
 
     @Test func aReleaseHearsOnFromTheCommit() async throws {

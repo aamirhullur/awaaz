@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazSpeech
 import Foundation
 import Testing

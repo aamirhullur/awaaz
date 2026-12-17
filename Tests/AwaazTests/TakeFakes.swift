@@ -151,6 +151,19 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         get async { fallback }
     }
 
+    // ADR 0002 D192
+    var lastFinishWords: [HeardWord]? {
+        get async {
+            let text = state.withLock { $0.text }
+            return text.split(separator: " ").enumerated().map { index, word in
+                HeardWord(
+                    text: String(word), start: Double(index) * 0.4,
+                    end: Double(index) * 0.4 + 0.3, confidence: index == 1 ? 0.42 : 0.97,
+                    alternatives: index == 1 ? [HeardWord.Alternative(text: "flarn", score: 0.31)] : [])
+            }
+        }
+    }
+
     var fed: Int { state.withLock { $0.fed } }
     var sessionsStarted: Int { state.withLock { $0.started } }
     var piecesInEngine: Int { state.withLock { $0.piecesInEngine } }

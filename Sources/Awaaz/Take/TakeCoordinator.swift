@@ -109,6 +109,8 @@ final class TakeCoordinator {
         // ADR 0002 D15
         var liveSoFar = ""
         var liveFromFallback = false
+        // ADR 0002 D192
+        var heardWords: [HeardWord]?
         var liveEnded = false
         var liveChanged: AsyncStream<Void>.Continuation?
     }
@@ -1312,6 +1314,9 @@ final class TakeCoordinator {
                 // ADR 0001 D48
                 let fromFallback = await recognizer.lastFinishUsedFallback
                 sessions[id]?.recognition.liveFromFallback = fromFallback
+                // ADR 0002 D192
+                let heardWords = await recognizer.lastFinishWords
+                sessions[id]?.recognition.heardWords = fromFallback ? nil : heardWords
                 return .success(text)
             } catch {
                 return .failure(error)
@@ -1916,7 +1921,9 @@ final class TakeCoordinator {
             bridgedMs: session.capture.microphone?.bridged?.milliseconds,
             // ADR 0007 D27
             dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
-            landing: session.latePaste?.landing ?? session.delivery.landing)
+            landing: session.latePaste?.landing ?? session.delivery.landing,
+            // ADR 0002 D192
+            words: session.recognition.heardWords.flatMap { HeardWord.aligned($0, to: raw) })
         guard let store else {
             logger.error("take \(id, privacy: .public) not saved: the history store is not open")
             handle(.failed(.storeFailed("the history store is not open")), take: id)

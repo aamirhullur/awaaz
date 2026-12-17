@@ -238,6 +238,12 @@ enum Migrations {
                 table.primaryKey("name", .text)
             }
         }
+        // ADR 0007 D118
+        migrator.registerMigration("v17") { db in
+            try db.alter(table: "takes") { table in
+                table.add(column: "words", .blob)
+            }
+        }
         return migrator
     }
 }

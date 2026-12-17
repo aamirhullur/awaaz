@@ -458,6 +458,30 @@ import Testing
         }
     }
 
+    // ADR 0002 D192
+    @Test func aTakeStoresTheWordsItWasHeardAsInOrder() async throws {
+        try await withRig { rig in
+            try await speak(rig)
+            let take = try #require(try rig.store.takes(limit: 1).first)
+            let words = try #require(take.words)
+            #expect(words.map(\.text).joined(separator: " ") == take.rawText)
+            #expect(zip(words, words.dropFirst()).allSatisfy { $0.end <= $1.start })
+            #expect(words.allSatisfy { $0.start <= $0.end })
+            #expect(words[1].confidence == 0.42)
+            #expect(words[1].alternatives == [HeardWord.Alternative(text: "flarn", score: 0.31)])
+        }
+    }
+
+    // ADR 0002 D192
+    @Test func aTakeTheFallbackHeardStoresNoWords() async throws {
+        try await withRig(fallback: true) { rig in
+            try await speak(rig)
+            let take = try #require(try rig.store.takes(limit: 1).first)
+            #expect(take.rawText == Self.etme)
+            #expect(take.words == nil)
+        }
+    }
+
     // ADR 0009 D138
     @Test func theNoticeWaitsThroughTheNextTakeAndShowsAfter() async throws {
         try await withRig { rig in

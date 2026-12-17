@@ -37,6 +37,9 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     public var dictionaryChanges: [DictionaryChange]
     /// How the take found its field when nothing had focus at release; nil for a focused paste, a take that never landed, or an older take.
     public var landing: Landing?
+    // ADR 0002 D192
+    /// The words of `rawText` with when each was heard and how sure the engine was; nil when the engine kept none, or for an older take.
+    public var words: [HeardWord]?
 
     /// Creates a record; `save` fills `audioPath` when audio is given.
     public init(
@@ -57,7 +60,8 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         microphoneTransport: String? = nil,
         bridgedMs: Int? = nil,
         dictionaryChanges: [DictionaryChange] = [],
-        landing: Landing? = nil
+        landing: Landing? = nil,
+        words: [HeardWord]? = nil
     ) {
         self.id = id
         self.startedAt = startedAt
@@ -77,6 +81,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         self.bridgedMs = bridgedMs
         self.dictionaryChanges = dictionaryChanges
         self.landing = landing
+        self.words = words
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -98,6 +103,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         case bridgedMs
         case dictionaryChanges
         case landing
+        case words
     }
 
     public init(from decoder: any Decoder) throws {
@@ -123,6 +129,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
             try container.decodeIfPresent([DictionaryChange].self, forKey: .dictionaryChanges)
             ?? []
         landing = try? container.decodeIfPresent(Landing.self, forKey: .landing)
+        words = try container.decodeIfPresent([HeardWord].self, forKey: .words)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -149,5 +156,6 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
             try container.encode(dictionaryChanges, forKey: .dictionaryChanges)
         }
         try container.encodeIfPresent(landing, forKey: .landing)
+        try container.encodeIfPresent(words, forKey: .words)
     }
 }

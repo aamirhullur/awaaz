@@ -1,3 +1,4 @@
+import AwaazCore
 import Foundation
 
 // ADR 0002 D163
@@ -32,12 +33,25 @@ public enum RollingPass {
         public let start: Double
         public let end: Double
         public let confidence: Float
+        /// The pieces the engine ranked next at this token, most likely first.
+        public let alternatives: [HeardWord.Alternative]
 
-        public init(text: String, start: Double, end: Double, confidence: Float = 1) {
+        public init(
+            text: String, start: Double, end: Double, confidence: Float = 1,
+            alternatives: [HeardWord.Alternative] = []
+        ) {
             self.text = text
             self.start = start
             self.end = end
             self.confidence = confidence
+            self.alternatives = alternatives
+        }
+
+        init(_ timing: TokenTiming, offset: Double = 0, until limit: Double = .infinity) {
+            self.init(
+                text: timing.token, start: min(timing.startTime + offset, limit),
+                end: min(timing.endTime + offset, limit), confidence: timing.confidence,
+                alternatives: timing.alternatives)
         }
 
         var startsWord: Bool { text.hasPrefix(" ") && !isPunctuation }
@@ -49,14 +63,32 @@ public enum RollingPass {
     }
 
     // ADR 0002 D34
-    struct Word {
+    struct Word: Equatable {
         var text: String
         let start: Double
         var end: Double
         var confidence: Float
         // ADR 0002 D35
         var isWord = true
+        // ADR 0002 D193
+        var alternatives: [HeardWord.Alternative] = []
         var key: String { isWord ? Self.key(of: text) : "" }
+
+        var heard: HeardWord {
+            HeardWord(
+                text: text.trimmingCharacters(in: .whitespaces), start: start, end: end,
+                confidence: confidence, alternatives: alternatives)
+        }
+
+        // ADR 0002 D193
+        static func alternatives(of token: Token, after prefix: String) -> [HeardWord.Alternative] {
+            token.alternatives.compactMap { candidate in
+                guard candidate.text.hasPrefix(" ") == token.text.hasPrefix(" ") else { return nil }
+                let written = (prefix + candidate.text).trimmingCharacters(in: .whitespaces)
+                return written.isEmpty
+                    ? nil : HeardWord.Alternative(text: written, score: candidate.score)
+            }
+        }
 
         static func key(of text: String) -> String {
             text.lowercased().filter(\.isLetter)
@@ -76,6 +108,8 @@ public enum RollingPass {
         public var boundary: Double
         /// The last committed words, by their letters, for finding them in the next window.
         public var tail: [String]
+        // ADR 0002 D192
+        var heard: [Word] = []
 
         public init(text: String = "", until: Double = 0, boundary: Double = 0, tail: [String] = [])
         {
@@ -94,6 +128,15 @@ public enum RollingPass {
         /// When the last kept word was emitted, nil when none was.
         public var lastStart: Double?
         public var keys: [String]
+        // ADR 0002 D192
+        var heard: [Word] = []
+    }
+
+    // ADR 0002 D192
+    /// What a pass heard: its text, and its words with their evidence.
+    public struct Heard: Sendable, Equatable {
+        public var text: String
+        public var words: [HeardWord]
     }
 
     // ADR 0002 D177
@@ -120,15 +163,19 @@ public enum RollingPass {
         return Kept(
             words: kept.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
             punctuation: first == 0 ? nil : words[first - 1].punctuation,
-            lastStart: kept.last?.start, keys: kept.map(\.key).filter { !$0.isEmpty })
+            lastStart: kept.last?.start, keys: kept.map(\.key).filter { !$0.isEmpty },
+            heard: Array(kept))
     }
 
     /// The commit after a window's `kept` words, heard up to `until`.
     public static func commit(_ kept: Kept, after commit: Commit, until: Double) -> Commit {
-        Commit(
-            text: join(commit.text, punctuation: kept.punctuation, kept.words), until: until,
-            boundary: kept.lastStart ?? commit.boundary,
-            tail: Array((commit.tail + kept.keys).suffix(3)))
+        var next = commit
+        next.text = join(commit.text, punctuation: kept.punctuation, kept.words)
+        next.until = until
+        next.boundary = kept.lastStart ?? commit.boundary
+        next.tail = Array((commit.tail + kept.keys).suffix(3))
+        next.heard.append(contentsOf: kept.heard)
+        return next
     }
 
     // ADR 0002 D156
@@ -181,7 +228,7 @@ public enum RollingPass {
         let partial = Kept(
             words: committed.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
             punctuation: kept.punctuation, lastStart: committed.last?.start,
-            keys: committed.map(\.key).filter { !$0.isEmpty })
+            keys: committed.map(\.key).filter { !$0.isEmpty }, heard: Array(committed))
         return self.commit(partial, after: commit, until: all[best.index - 1].end)
     }
 
@@ -196,16 +243,16 @@ public enum RollingPass {
         let partial = Kept(
             words: words.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines),
             punctuation: kept.punctuation, lastStart: words.last?.start,
-            keys: words.map(\.key).filter { !$0.isEmpty })
+            keys: words.map(\.key).filter { !$0.isEmpty }, heard: Array(words))
         return self.commit(partial, after: commit, until: all[last].end)
     }
 
     // ADR 0002 D153
-    /// The text of samples start..<total of a take joined to commit, heard in windows of at most windowSamples.
+    /// The text of samples start..<total of a take joined to commit, heard in windows of at most windowSamples, with its words.
     public static func hear(
         from start: Int, to total: Int, after commit: Commit,
         window hear: (Range<Int>) async throws -> [Token]
-    ) async throws -> String {
+    ) async throws -> Heard {
         var commit = commit
         var start = max(0, start)
         while true {
@@ -213,7 +260,9 @@ public enum RollingPass {
             let tokens = try await hear(start..<end)
             if end >= total {
                 let kept = keep(tokens, after: commit)
-                return join(commit.text, punctuation: kept.punctuation, kept.words)
+                return Heard(
+                    text: join(commit.text, punctuation: kept.punctuation, kept.words),
+                    words: heardWords(of: commit.heard + kept.heard))
             }
             let startSeconds = Double(start) / sampleRate
             let endSeconds = Double(end) / sampleRate
@@ -242,15 +291,30 @@ public enum RollingPass {
                 words.append(
                     Word(
                         text: token.text, start: token.start, end: token.end,
-                        confidence: token.confidence, isWord: token.startsWord))
+                        confidence: token.confidence, isWord: token.startsWord,
+                        alternatives: Word.alternatives(of: token, after: "")))
             } else {
-                words[words.count - 1].text += token.text
-                words[words.count - 1].end = token.end
-                words[words.count - 1].confidence = min(
-                    words[words.count - 1].confidence, token.confidence)
+                let last = words.count - 1
+                if token.confidence < words[last].confidence {
+                    words[last].alternatives = Word.alternatives(
+                        of: token, after: words[last].text)
+                }
+                words[last].text += token.text
+                words[last].end = token.end
+                words[last].confidence = min(words[last].confidence, token.confidence)
             }
         }
         return words
+    }
+
+    // ADR 0002 D192
+    /// The words of tokens, each with its evidence, leaving out any with no text.
+    static func heardWords(of tokens: [Token]) -> [HeardWord] {
+        heardWords(of: words(of: tokens))
+    }
+
+    static func heardWords(of words: [Word]) -> [HeardWord] {
+        words.map(\.heard).filter { !$0.text.isEmpty }
     }
 
     static func match(_ commit: Commit, in words: [Word]) -> Int? {

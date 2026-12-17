@@ -22,7 +22,13 @@ final class UnifiedRnntDecoder {
         let frame: Int
         /// Softmax probability of the emitted token.
         let prob: Float
+        // Awaaz: the tokens the joint ranked next at this step, with their probabilities. ADR 0002 D193
+        var alternatives: [(token: Int, prob: Float)] = []
     }
+
+    // ADR 0002 D193
+    static let alternativesKept = 3
+    static let alternativeFloor: Float = 0.01
 
     private let decoderModel: MLModel
     private let jointDecisionModel: MLModel
@@ -119,7 +125,9 @@ final class UnifiedRnntDecoder {
                 let prob =
                     jointOutput.featureValue(for: "token_prob")?.multiArrayValue?[0].floatValue ?? 0
                 emissions.append(
-                    Emission(token: Int(tokenId), frame: globalFrameOffset + t, prob: prob)
+                    Emission(
+                        token: Int(tokenId), frame: globalFrameOffset + t, prob: prob,
+                        alternatives: alternatives(in: jointOutput, after: tokenId, prob: prob))
                 )
                 currentToken = tokenId
                 currentH = decoderStep.h
@@ -133,6 +141,36 @@ final class UnifiedRnntDecoder {
         hState = currentH
         cState = currentC
         return emissions
+    }
+
+    // Awaaz: the runners-up from the joint's own top-k, which it computes on every step. ADR 0002 D193
+    private func alternatives(
+        in output: any MLFeatureProvider, after token: Int32, prob: Float
+    ) -> [(token: Int, prob: Float)] {
+        guard let ids = output.featureValue(for: "top_k_ids")?.multiArrayValue,
+            let logits = output.featureValue(for: "top_k_logits")?.multiArrayValue,
+            ids.count == logits.count, ids.count > 1
+        else { return [] }
+        let read = min(ids.count, Self.alternativesKept + 2)
+        return Self.alternatives(
+            ids: (0..<read).map { ids[$0].intValue },
+            logits: (0..<read).map { logits[$0].floatValue },
+            emitted: Int(token), prob: prob, blank: config.blankIdx)
+    }
+
+    // ADR 0002 D193
+    static func alternatives(
+        ids: [Int], logits: [Float], emitted: Int, prob: Float, blank: Int
+    ) -> [(token: Int, prob: Float)] {
+        guard let top = ids.firstIndex(of: emitted) else { return [] }
+        var kept: [(token: Int, prob: Float)] = []
+        for (id, logit) in zip(ids, logits) where id != emitted && id != blank {
+            let score = prob * exp(logit - logits[top])
+            guard score >= alternativeFloor else { break }
+            kept.append((id, score))
+            if kept.count == alternativesKept { break }
+        }
+        return kept
     }
 
     private struct DecoderStep {
