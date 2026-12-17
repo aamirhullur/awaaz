@@ -608,7 +608,7 @@ final class MeetingCoordinator {
         live?.voicing?.cancel()
         live?.ending = true
         // ADR 0001 D75
-        await takes.endingMeeting {
+        await takes.line.endingMeeting {
             async let call: Void = closing.call.stop()
             async let you: Void = closing.you.stop()
             _ = await (call, you)
@@ -826,7 +826,7 @@ final class MeetingCoordinator {
             let (drained, done) = AsyncStream<Void>.makeStream()
             Task {
                 // ADR 0001 D75
-                await takes.endingMeeting {
+                await takes.line.endingMeeting {
                     if !stopping {
                         async let call: Void = closing.call.stop()
                         async let you: Void = closing.you.stop()
@@ -1224,7 +1224,7 @@ final class MeetingCoordinator {
             if !engineWaits, let (track, window) = nextWindow() {
                 let outcome =
                     window.samples.isEmpty && window.kind == .last
-                    ? .heard(HeardPiece(words: [])) : await takes.hear(piece: window.samples)
+                    ? .heard(HeardPiece(words: [])) : await takes.line.hear(piece: window.samples)
                 guard live?.id == id else { return }
                 switch outcome {
                 case .heard(let heard):
@@ -1245,7 +1245,7 @@ final class MeetingCoordinator {
                 case .busy:
                     await recognizerFree()
                 case .preparing:
-                    engineWaits = !(await takes.piecesReady())
+                    engineWaits = !(await takes.line.piecesReady())
                 // ADR 0001 D74
                 case .stuck:
                     engineWaits = true
@@ -1316,7 +1316,7 @@ final class MeetingCoordinator {
 
     private func recognizerFree() async {
         let takes = takes
-        for await holder in Observations({ takes.recognizerHolder }) where holder == .nobody {
+        for await holder in Observations({ takes.line.recognizerHolder }) where holder == .nobody {
             return
         }
     }
