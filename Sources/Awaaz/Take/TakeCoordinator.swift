@@ -121,16 +121,40 @@ final class TakeCoordinator {
 
     // ADR 0001 D79
     private struct SessionTasks {
-        var lockLimit: Task<Void, Never>?
-        var deadline: Task<Void, Never>?
-        // ADR 0006 D6
-        var screenRead: Task<Void, Never>?
-        // ADR 0006 D46
-        var pressRead: Task<Void, Never>?
+        struct Ending: OptionSet {
+            let rawValue: Int
+            static let cancel = Ending(rawValue: 1)
+            static let finish = Ending(rawValue: 2)
+        }
 
-        func cancel() {
-            lockLimit?.cancel()
-            deadline?.cancel()
+        enum Kind {
+            case lockLimit
+            case deadline
+            // ADR 0006 D6
+            case screenRead
+            // ADR 0006 D46
+            case pressRead
+
+            var stoppedBy: Ending {
+                switch self {
+                case .lockLimit, .deadline: [.cancel, .finish]
+                case .screenRead, .pressRead: []
+                }
+            }
+        }
+
+        private var held: [Kind: Task<Void, Never>] = [:]
+
+        subscript(kind: Kind) -> Task<Void, Never>? {
+            get { held[kind] }
+            set { held[kind] = newValue }
+        }
+
+        func end(cancelling: Bool) {
+            let ending: Ending = cancelling ? .cancel : .finish
+            for (kind, task) in held where kind.stoppedBy.contains(ending) {
+                task.cancel()
+            }
         }
     }
 
@@ -1035,7 +1059,7 @@ final class TakeCoordinator {
             logger.notice("take \(id, privacy: .public) muted other audio")
         }
         if locked {
-            session.tasks.lockLimit = Task { [weak self, clock] in
+            session.tasks[.lockLimit] = Task { [weak self, clock] in
                 try? await clock.sleep(for: Self.lockLimit)
                 guard !Task.isCancelled else { return }
                 self?.lockLimitReached(take: id)
@@ -1071,7 +1095,7 @@ final class TakeCoordinator {
         let context = context
         let landing = landing
         let started = ContinuousClock.now
-        sessions[id]?.tasks.pressRead = Task { [weak self] in
+        sessions[id]?.tasks[.pressRead] = Task { [weak self] in
             guard let self else { return }
             let front = await settled(hearing: fronts, within: Self.keysBackLimit) {
                 reader.frontmostApp().map(\.pid).flatMap { $0 == own ? nil : $0 }
@@ -1411,7 +1435,7 @@ final class TakeCoordinator {
         guard sessions[id] != nil else { return }
         sessions[id]?.releasedAt = .now
         sessions[id]?.releasedClock = keyTime(of: .up)
-        sessions[id]?.tasks.lockLimit?.cancel()
+        sessions[id]?.tasks[.lockLimit]?.cancel()
         startDeadline(take: id)
         // ADR 0002 D16
         if let start = sessions[id]?.recognition.start {
@@ -1536,8 +1560,8 @@ final class TakeCoordinator {
         guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil
         else { return }
         // ADR 0006 D46
-        if sessions[id]?.tasks.pressRead != nil { notePressRead("transcript waits for the read") }
-        await sessions[id]?.tasks.pressRead?.value
+        if sessions[id]?.tasks[.pressRead] != nil { notePressRead("transcript waits for the read") }
+        await sessions[id]?.tasks[.pressRead]?.value
         guard sessions[id] != nil else { return }
         switch result {
         case .success(let text):
@@ -1613,7 +1637,7 @@ final class TakeCoordinator {
 
     // ADR 0008 D12
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
-        await sessions[id]?.tasks.screenRead?.value
+        await sessions[id]?.tasks[.screenRead]?.value
         let rules = textRules
         var dictionary = sessions[id]?.dictionary
         if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
@@ -1633,7 +1657,7 @@ final class TakeCoordinator {
     private func readScreen(take id: UUID) {
         let reader = windowReader
         let started = ContinuousClock.now
-        sessions[id]?.tasks.screenRead = Task { [weak self] in
+        sessions[id]?.tasks[.screenRead] = Task { [weak self] in
             let screen = await Self.screenWords(reader)
             guard let self, sessions[id] != nil else { return }
             sessions[id]?.screen = screen
@@ -2171,7 +2195,7 @@ final class TakeCoordinator {
             session.capture.task?.cancel()
             session.capture.opening?.cancel()
         }
-        session.tasks.cancel()
+        session.tasks.end(cancelling: cancelling)
         session.recognition.liveChanged?.finish()
         let captureStop = releaseCapture(take: id)
         // ADR 0002 D25
@@ -2209,8 +2233,8 @@ final class TakeCoordinator {
 
     // ADR 0001 D57
     private func startDeadline(take id: UUID) {
-        guard let session = sessions[id], session.tasks.deadline == nil else { return }
-        sessions[id]?.tasks.deadline = Task { [releaseDeadline, logger, clock] in
+        guard let session = sessions[id], session.tasks[.deadline] == nil else { return }
+        sessions[id]?.tasks[.deadline] = Task { [releaseDeadline, logger, clock] in
             try? await clock.sleep(for: releaseDeadline)
             guard !Task.isCancelled, let session = sessions[id] else { return }
             logger.error(

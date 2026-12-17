@@ -142,6 +142,74 @@ import Testing
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
     }
 
+    static let savesAudio = AwaazCore.Settings(
+        locale: Locale(identifier: "en_US"), saveAudio: true, learnFromFixes: false)
+
+    private static func recordings(of rig: Rig) throws -> () -> Int {
+        let scratch = StoreOpener.scratchDirectory(in: rig.store.directory)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        return {
+            let files = try? FileManager.default.contentsOfDirectory(
+                at: scratch, includingPropertiesForKeys: nil)
+            return (files ?? []).count { $0.pathExtension == "m4a" }
+        }
+    }
+
+    // ADR 0013 D445
+    @Test func aFinishedTakeRemovesItsAudioFile() async throws {
+        try await withRig(settings: Self.savesAudio) { rig in
+            let recordings = try Self.recordings(of: rig)
+            #expect(recordings() == 0)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(recordings() == 1)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(recordings() == 0)
+        }
+    }
+
+    // ADR 0013 D445
+    @Test func escapeRemovesTheTakesAudioFile() async throws {
+        try await withRig(settings: Self.savesAudio) { rig in
+            let recordings = try Self.recordings(of: rig)
+            #expect(recordings() == 0)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(recordings() == 1)
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(await eventually { recordings() == 0 })
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.isEmpty)
+        }
+    }
+
+    // ADR 0013 D445
+    @Test func escapeKeepsTheAudioFileUntilTheCaptureReturns() async throws {
+        try await withRig(settings: Self.savesAudio) { rig in
+            let recordings = try Self.recordings(of: rig)
+            defer { rig.recognizer.releaseFeed() }
+            let fed = rig.recognizer.fed
+            rig.recognizer.holdFeed(number: fed + 10)
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.feedHeld })
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            await take(rig)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(
+                recordings() == 1, "the cancelled take's file is kept while its capture task runs")
+            rig.recognizer.releaseFeed()
+            #expect(await eventually { recordings() == 0 })
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.count == 1)
+        }
+    }
+
     // ADR 0013 D430
     @Test func aTakesCoordinatorAndStoreAreGoneWhenItsTestEnds() async throws {
         var leftovers: Leftovers?

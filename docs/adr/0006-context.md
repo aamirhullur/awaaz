@@ -14,7 +14,7 @@ The words in the front window as the take started, which shaping adds to `dictio
 
 ### D6. Shaping waits for the screen read
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.SessionTasks.screenRead)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.SessionTasks.Kind.screenRead)
 
 Reads `screen`; shaping waits for it. Nil when screen words are off or the take has no dictionary.
 
