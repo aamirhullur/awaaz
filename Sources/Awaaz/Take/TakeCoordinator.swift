@@ -138,7 +138,8 @@ final class TakeCoordinator {
             var stoppedBy: Ending {
                 switch self {
                 case .lockLimit, .deadline: [.cancel, .finish]
-                case .screenRead, .pressRead: []
+                // ADR 0006 D49
+                case .screenRead, .pressRead: [.cancel]
                 }
             }
         }
@@ -1100,6 +1101,8 @@ final class TakeCoordinator {
             let front = await settled(hearing: fronts, within: Self.keysBackLimit) {
                 reader.frontmostApp().map(\.pid).flatMap { $0 == own ? nil : $0 }
             }
+            // ADR 0006 D49
+            guard !Task.isCancelled else { return }
             notePressRead(
                 "front app \(front.map(String.init) ?? "still awaaz"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
@@ -1112,6 +1115,8 @@ final class TakeCoordinator {
                     _ in true
                 }
             }
+            // ADR 0006 D49
+            guard !Task.isCancelled else { return }
             notePressRead(
                 "keys back: \(back.map { "\($0.pid) \($0.role)" } ?? "no"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
@@ -1658,6 +1663,8 @@ final class TakeCoordinator {
         let reader = windowReader
         let started = ContinuousClock.now
         sessions[id]?.tasks[.screenRead] = Task { [weak self] in
+            // ADR 0006 D49
+            guard !Task.isCancelled else { return }
             let screen = await Self.screenWords(reader)
             guard let self, sessions[id] != nil else { return }
             sessions[id]?.screen = screen

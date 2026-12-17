@@ -283,6 +283,33 @@ import Testing
         }
     }
 
+    // ADR 0006 D49
+    @Test func escapeWhileThePressWaitsForTheKeysStopsItsReads() async throws {
+        try await withRig { rig in
+            rig.panel.held = true
+            rig.accessibility.front = Self.awaaz
+            rig.coordinator.dictating = { [panel = rig.panel] edge in
+                guard case .began = edge else { return }
+                panel.held = false
+            }
+            let fed = rig.recognizer.fed
+            let asked = rig.landing.asks.all
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            rig.accessibility.front = FrontmostApp(
+                bundleID: "com.apple.Notes", name: "Notes", pid: 42)
+            #expect(
+                await eventually {
+                    if case .terminated = rig.fronts.yield() { true } else { false }
+                })
+            #expect(rig.landing.asks.all == asked, "nothing is read for a cancelled take")
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.isEmpty)
+        }
+    }
+
     // ADR 0005 D186
     @Test func theReceiptNamesTheAppInFrontAtThePaste() async throws {
         try await withRig { rig in

@@ -191,3 +191,10 @@ Removed with the page: its sidebar row (`Page.apps`), its app chooser and delete
 What stays: `AppProfile` with `.terminal` and `.default`, and `AppProfileResolver`, which the box memory and the field watch use to tell a terminal. A profile keeps `tone`, `rewriteLevel`, `allowsLists` and `prompt`, which only `PromptBuilder` reads; it stays unwired by the same decision, listed in the lint's `TEST_ONLY_ALLOWED` (ADR 0014 D130).
 
 The profiles a person saved are not deleted. They are rows of the `app_profiles` table (an id and the profile as JSON) in the encrypted store, `awaaz.sqlite` in the app's data folder under Application Support. The app no longer reads or writes the table, and no migration drops it or its rows: that would delete the person's data for nothing, and a later step that wants profiles can read them back. Export All never wrote profiles, so it is unchanged. A window last left on Apps opens on Today, since `Page.load` falls back to Today for a page it does not know (`PageTests`).
+
+### D49. A cancelled take stops its press and screen reads
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.SessionTasks.cancelReads(), TakeCoordinator.end(take:cancelling:), TakeCoordinator.readOnceTheKeysAreBack(take:rawShortcutHeld:), TakeCoordinator.readScreen(take:)), `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.escapeWhileThePressWaitsForTheKeysStopsItsReads)
+
+Cancelling a take, by Escape, an abandon or a failure, cancels its press read (D46) and its screen read (D6), and each checks for that before its next Accessibility read. They used to run to the end and drop their result when the take was gone: a press made while the panel held the keys kept waiting up to two seconds for them to come back and then read the field, the window title and the window's text for a take nobody would paste. A read already inside one Accessibility call still runs to its end, since that call cannot be stopped from outside (ADR 0012 D65); what a cancel stops is every read after it. A finished take never cancels its reads: shaping waits for the screen read, and the press read ends before the transcript is used.
+
