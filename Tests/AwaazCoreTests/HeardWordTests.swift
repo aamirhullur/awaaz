@@ -9,7 +9,9 @@ import Testing
     }
 
     @Test func wordsTakeTheTextsCaseAndPunctuation() throws {
-        let heard = [Self.word("plim,", at: 0.1), Self.word("the", at: 0.5), Self.word("vorrel", at: 0.9)]
+        let heard = [
+            Self.word("plim,", at: 0.1), Self.word("the", at: 0.5), Self.word("vorrel", at: 0.9),
+        ]
         let aligned = try #require(HeardWord.aligned(heard, to: "Plim the vorrel."))
         #expect(aligned.map(\.text) == ["Plim", "the", "vorrel."])
         #expect(aligned.map(\.start) == [0.1, 0.5, 0.9])
@@ -25,7 +27,9 @@ import Testing
         "plim the vorrel and more", "plim the", "plim a vorrel", "", "   ",
     ])
     func otherWordsAlignToNothing(text: String) {
-        let heard = [Self.word("plim", at: 0.1), Self.word("the", at: 0.5), Self.word("vorrel", at: 0.9)]
+        let heard = [
+            Self.word("plim", at: 0.1), Self.word("the", at: 0.5), Self.word("vorrel", at: 0.9),
+        ]
         #expect(HeardWord.aligned(heard, to: text) == nil)
     }
 

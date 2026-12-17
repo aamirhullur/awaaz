@@ -85,7 +85,9 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
                 // ADR 0007 D57
                 landing: landing.flatMap { try? Self.decode(Landing.self, from: $0) },
                 // ADR 0007 D118
-                words: words.flatMap { try? JSONDecoder().decode(StoredHeardWords.self, from: $0).words })
+                words: words.flatMap {
+                    try? JSONDecoder().decode(StoredHeardWords.self, from: $0).words
+                })
         } catch let error as DecodingError {
             throw TakeStoreError.corruptRow(id: id, reason: "\(error)")
         }

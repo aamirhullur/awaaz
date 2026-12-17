@@ -709,7 +709,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D182
     static func piece(of timings: [TokenTiming], lasting seconds: Double) -> HeardPiece {
         HeardPiece(
-            words: RollingPass.heardWords(of: timings.map { RollingPass.Token($0, until: seconds) }))
+            words: RollingPass.heardWords(of: timings.map { RollingPass.Token($0, until: seconds) })
+        )
     }
 
     // ADR 0002 D88

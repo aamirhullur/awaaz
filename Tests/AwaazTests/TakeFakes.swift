@@ -159,7 +159,8 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
                 HeardWord(
                     text: String(word), start: Double(index) * 0.4,
                     end: Double(index) * 0.4 + 0.3, confidence: index == 1 ? 0.42 : 0.97,
-                    alternatives: index == 1 ? [HeardWord.Alternative(text: "flarn", score: 0.31)] : [])
+                    alternatives: index == 1
+                        ? [HeardWord.Alternative(text: "flarn", score: 0.31)] : [])
             }
         }
     }

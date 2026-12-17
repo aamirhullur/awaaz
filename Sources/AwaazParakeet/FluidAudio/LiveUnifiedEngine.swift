@@ -547,7 +547,8 @@ actor LiveUnifiedEngine {
                     startTime: start,
                     endTime: start + secondsPerFrame,
                     confidence: emission.prob,
-                    alternatives: Tokenizer.alternatives(emission.alternatives, in: tokenizer.vocabulary)  // Awaaz
+                    alternatives: Tokenizer.alternatives(
+                        emission.alternatives, in: tokenizer.vocabulary)  // Awaaz
                 )
                 current.pendingTokenTimings.append(timing)
                 current.transcriptCache += text

@@ -154,7 +154,8 @@ import Testing
                 "take words: \(words.count) words, \(bytes) bytes stored (\(keyed) keyed), "
                     + "\(Double(bytes) / Double(words.count)) bytes a word, "
                     + "\(added) added to a save and read of one take, "
-                    + "\(listRead) to decode the words of \(takes) takes as a history list read does")
+                    + "\(listRead) to decode the words of \(takes) takes as a history list read does"
+            )
         }
         #expect(Double(bytes) / Double(words.count) < 40)
         #expect(bytes * 2 < keyed)
