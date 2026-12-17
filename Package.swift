@@ -117,7 +117,8 @@ let package = Package(
             swiftSettings: library + grdbQuiet
         ),
         .testTarget(
-            name: "AwaazWritingTests", dependencies: ["AwaazWriting"], swiftSettings: library),
+            name: "AwaazWritingTests", dependencies: ["AwaazWriting", "AwaazTestSupport"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
             swiftSettings: library),
