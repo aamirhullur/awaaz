@@ -28,9 +28,7 @@ nonisolated enum Replay {
             // ADR 0007 D33
             let opened = try await store.open()
             // ADR 0012 D75
-            let (vocabulary, records) = try await opened.store.onQueue { store in
-                (try store.vocabulary(), try store.replacementRecords())
-            }
+            let rules = try await opened.store.onQueue { store in try Self.rules(in: store) }
             let raw: String
             if UnifiedRecognizer.hears(locale), let unified = EnglishModels.recognizer {
                 guard
@@ -39,7 +37,8 @@ nonisolated enum Replay {
                 else { return 1 }
                 raw = heard.text
             } else {
-                raw = try await AppleSpeechRecognizer().transcribe(file: file, locale: locale)
+                raw = try await AppleSpeechRecognizer().transcribe(
+                    file: file, locale: locale, vocabulary: rules.vocabulary.words)
             }
             guard !raw.isEmpty else {
                 Logger.app.notice(
@@ -52,8 +51,7 @@ nonisolated enum Replay {
                 file, into: StoreOpener.scratchDirectory(in: opened.store.directory), take: id)
             defer { try? FileManager.default.removeItem(at: audio.url) }
             let final = text(
-                raw, rules: TextRules(vocabulary: vocabulary, reach: TextRules.reach(records)),
-                locale: locale,
+                raw, rules: rules, locale: locale,
                 screen: screenFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                     .map(ScreenWords.init(text:)) ?? ScreenWords())
             print(final)
@@ -72,6 +70,13 @@ nonisolated enum Replay {
             FileHandle.standardError.write(Data("replay failed: \(error)\n".utf8))
             return 1
         }
+    }
+
+    // ADR 0013 D444
+    static func rules(in store: TakeStore) throws -> TextRules {
+        TextRules(
+            vocabulary: try store.vocabulary(),
+            reach: TextRules.reach(try store.replacementRecords()))
     }
 
     // ADR 0013 D444

@@ -41,19 +41,24 @@ nonisolated enum ScreenCheck {
         print("screen words (\(screen.names.count)): \(screen.names.joined(separator: ", "))")
         guard let heard else { return 0 }
         // ADR 0012 D75
-        let read = try? await store.open().store.onQueue { store in
-            (try store.vocabulary(), try store.replacementRecords())
-        }
-        let rules = TextRules(
-            vocabulary: read?.0 ?? Vocabulary(), reach: TextRules.reach(read?.1 ?? []))
-        let before =
-            rules.dictionary(for: locale, expandsSnippets: true)?.correct(heard) ?? heard
-        let after =
-            rules.dictionary(for: locale, screen: screen, expandsSnippets: true)?.correct(heard)
-            ?? heard
+        let rules =
+            (try? await store.open().store.onQueue { store in try Replay.rules(in: store) })
+            ?? TextRules(vocabulary: Vocabulary(), reach: [])
+        let (before, after) = corrected(heard, screen: screen, rules: rules, locale: locale)
         print("heard:  \(heard)")
         print("before: \(before)")
         print("after:  \(after)")
         return 0
+    }
+
+    // ADR 0013 D444
+    static func corrected(
+        _ heard: String, screen: ScreenWords, rules: TextRules, locale: Locale
+    ) -> (before: String, after: String) {
+        let before = rules.dictionary(for: locale, expandsSnippets: true)?.correct(heard) ?? heard
+        let after =
+            rules.dictionary(for: locale, screen: screen, expandsSnippets: true)?.correct(heard)
+            ?? heard
+        return (before, after)
     }
 }
