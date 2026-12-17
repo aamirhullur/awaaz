@@ -65,6 +65,15 @@ nonisolated enum Skip {
             comment: "skipped: no \(what) within \(timeout); \(reason)")
     }
 
+    // ADR 0013 D446
+    static func becauseAnAppIsInFront(_ pid: pid_t) throws -> Never {
+        try skip(
+            group: "tests that need no app in front did not run (an app is in front)",
+            comment:
+                "skipped: process \(pid) is the focused app, so a press would read it at once instead"
+                + " of waiting for an app to come to the front")
+    }
+
     static func becauseGitHubActions(_ reason: String) throws -> Never {
         try skip(
             group: "tests did not run on the GitHub runner (\(reason))",

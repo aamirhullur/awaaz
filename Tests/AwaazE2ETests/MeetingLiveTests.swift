@@ -554,7 +554,7 @@ extension E2E {
             try await FrontStandIn.inFront(field: Self.selected) {
                 let standIn = try #require(SystemFocus.frontPID, "the stand-in in front")
                 try await Wait.until("the stand-in's words selected in its field") {
-                    Self.focusedField(of: standIn)?.attribute("AXSelectedText") as? String
+                    Self.selection(in: standIn)
                         == Self.selected
                 }
                 try await Self.withCall(opensWindow: false, readsFocus: true) { app in
@@ -617,6 +617,51 @@ extension E2E {
                 "the take names the app in front; \(seen)")
         }
 
+        // ADR 0013 D446
+        @Test func escapeWhileAPressWaitsForTheKeysReadsNothingOnceAnAppComesToTheFront()
+            async throws
+        {
+            try Skip.unlessThePersonIsAway()
+            try await Self.withCall(opensWindow: false, readsFocus: true) { app in
+                _ = try await Self.openPanel(app)
+                try await Wait.until("the open panel to hold the keys") {
+                    Self.holdsTheKeys(app)
+                }
+                if let front = SystemFocus.frontPID, front != app.pid {
+                    try Skip.becauseAnAppIsInFront(front)
+                }
+                let stored = try await Wait.value("the count of stored takes") {
+                    app.storedTakes
+                }
+                app.keys(.press, .escape, .release)
+                try await Wait.until("the press read to stop: \(Self.pressReads(of: app))") {
+                    Self.pressReadLines(of: app).contains {
+                        $0.hasSuffix(": press read stopped, the take is over")
+                    }
+                }
+                try await FrontStandIn.inFront(field: Self.selected) {
+                    let standIn = try #require(SystemFocus.frontPID, "the stand-in in front")
+                    try await Wait.until("the stand-in's words selected in its field") {
+                        Self.selection(in: standIn)
+                            == Self.selected
+                    }
+                    try await Task.sleep(for: TakeCoordinator.keysBackLimit + .seconds(1))
+                    #expect(
+                        Self.selection(in: standIn)
+                            == Self.selected,
+                        "nothing landed in the app that came to the front")
+                }
+                let notes = Self.pressReadLines(of: app)
+                #expect(
+                    !notes.contains {
+                        $0.contains(": front app ") || $0.contains(": keys back")
+                            || $0.contains(": read: ")
+                    },
+                    "the cancelled press read nothing; the app wrote: \(Self.pressReads(of: app))")
+                #expect(app.storedTakes == stored, "the cancelled take stored nothing")
+            }
+        }
+
         // ADR 0013 D416
         @MainActor final class FocusTimeline {
             let app: AppSession
@@ -652,6 +697,10 @@ extension E2E {
         static func pressReads(of app: AppSession) -> String {
             let lines = pressReadLines(of: app)
             return lines.isEmpty ? "nothing" : lines.joined(separator: "; ")
+        }
+
+        static func selection(in pid: pid_t) -> String? {
+            focusedField(of: pid)?.attribute("AXSelectedText") as? String
         }
 
         static func focusedField(of pid: pid_t) -> AXElement? {

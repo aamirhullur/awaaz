@@ -139,7 +139,7 @@ final class TakeCoordinator {
                 switch self {
                 case .lockLimit, .deadline: [.cancel, .finish]
                 // ADR 0006 D49
-                case .screenRead, .pressRead: [.cancel]
+                case .screenRead, .pressRead: [.cancel, .finish]
                 }
             }
         }
@@ -1102,7 +1102,7 @@ final class TakeCoordinator {
                 reader.frontmostApp().map(\.pid).flatMap { $0 == own ? nil : $0 }
             }
             // ADR 0006 D49
-            guard !Task.isCancelled else { return }
+            if readStopped("press read") { return }
             notePressRead(
                 "front app \(front.map(String.init) ?? "still awaaz"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
@@ -1116,7 +1116,7 @@ final class TakeCoordinator {
                 }
             }
             // ADR 0006 D49
-            guard !Task.isCancelled else { return }
+            if readStopped("press read") { return }
             notePressRead(
                 "keys back: \(back.map { "\($0.pid) \($0.role)" } ?? "no"), after \((ContinuousClock.now - started).milliseconds) ms"
             )
@@ -1658,13 +1658,20 @@ final class TakeCoordinator {
         handle(.shaped(shaped.text), take: id)
     }
 
+    // ADR 0006 D49
+    private func readStopped(_ read: String) -> Bool {
+        guard Task.isCancelled else { return false }
+        notePressRead("\(read) stopped, the take is over")
+        return true
+    }
+
     // ADR 0006 D8
     private func readScreen(take id: UUID) {
         let reader = windowReader
         let started = ContinuousClock.now
         sessions[id]?.tasks[.screenRead] = Task { [weak self] in
             // ADR 0006 D49
-            guard !Task.isCancelled else { return }
+            if self?.readStopped("screen read") ?? true { return }
             let screen = await Self.screenWords(reader)
             guard let self, sessions[id] != nil else { return }
             sessions[id]?.screen = screen
@@ -1951,6 +1958,8 @@ final class TakeCoordinator {
                 }
             }
             group.cancelAll()
+            // ADR 0006 D49
+            guard !Task.isCancelled else { return nil }
             return await found()
         }
     }

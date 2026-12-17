@@ -496,7 +496,7 @@ final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
     private let state = Mutex(
         (
             front: FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42), ownAsks: 0,
-            text: FocusedText()
+            text: FocusedText(), reads: [String]()
         ))
 
     var front: FrontmostApp {
@@ -511,26 +511,32 @@ final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
 
     var ownAsksOffMain: Int { state.withLock { $0.ownAsks } }
 
+    // ADR 0006 D49
+    var reads: [String] { state.withLock { $0.reads } }
+
     func frontmostApp() -> FrontmostApp? { front }
 
     func windowTitle(pid: pid_t) -> String? {
-        noteAsk(of: pid)
+        noteAsk(of: pid, read: "windowTitle")
         return "Untitled"
     }
 
     func focusedText() -> FocusedText {
-        noteAsk(of: front.pid)
+        noteAsk(of: front.pid, read: "focusedText")
         return text
     }
 
     func windowText(pid: pid_t) -> String {
-        noteAsk(of: pid)
+        noteAsk(of: pid, read: "windowText")
         return ""
     }
 
-    private func noteAsk(of pid: pid_t) {
-        guard pid == getpid(), pthread_main_np() == 0 else { return }
-        state.withLock { $0.ownAsks += 1 }
+    private func noteAsk(of pid: pid_t, read: String) {
+        let own = pid == getpid() && pthread_main_np() == 0
+        state.withLock { state in
+            state.reads.append(read)
+            if own { state.ownAsks += 1 }
+        }
     }
 }
 
