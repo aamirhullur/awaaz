@@ -1,0 +1,32 @@
+Cleanup eval: datasets and their licenses
+
+The clips named in manifest.jsonl, and the transcripts the cleanup-eval workflow uploads, come from these
+public datasets. Each transcript is the recognizer's text for a clip cut from the dataset's audio, with the
+dataset's own reference text beside it. They are used for evaluation only.
+
+EdAcc: The Edinburgh International Accents of English Corpus
+  Ramon Sanabria, Nikolay Bogoychev, Nina Markl, Andrea Carmantini, Ondrej Klejch, Peter Bell. 2023.
+  https://huggingface.co/datasets/edinburghcstr/edacc (revision d9ae7bd344f0562b766ec93ee5ce8f2f9568ce66)
+  License: CC BY-SA 4.0 (the dataset card lists public domain and CC BY-SA).
+
+AMI Meeting Corpus, individual headset microphones
+  Jean Carletta et al. The AMI Meeting Corpus. 2005. University of Edinburgh and the AMI Consortium.
+  https://huggingface.co/datasets/edinburghcstr/ami (revision 46f28f2503e2ec48f8867a84eef356c70476beab)
+  License: CC BY 4.0. https://groups.inf.ed.ac.uk/ami/corpus/license.shtml
+
+Earnings-22
+  Miguel Del Rio, Peter Ha, Quinten McNamara, Corey Miller, Shipra Chandra. Earnings-22: A Practical
+  Benchmark for Accents in the Wild. 2022. Rev.com.
+  Audio and text from the chunked copy at https://huggingface.co/datasets/distil-whisper/earnings22
+  (revision 0a034f9ed86d33a3859d9025d3e621cf243773ab); call metadata from
+  https://github.com/revdotcom/speech-datasets (commit c05ab6fd8b4b627d123c922a22a39e993dd37635).
+  License: CC BY-SA 4.0.
+
+Dictation Speech
+  Tai Duc Nguyen. Dictation Speech. 2026.
+  https://huggingface.co/datasets/ductai199x/dictation-speech (revision 692f01ad28a5d6f26bde093b6d717e89cfae0067)
+  License: CC BY-SA 4.0; each row also keeps its passage's license (CC BY-SA 2.5 to 4.0, CC0 or public
+  domain) and source URL. All of its speech is synthetic (Kokoro-82M).
+
+Under ShareAlike, anything adapted from the CC BY-SA sets above, such as these transcripts, is shared
+under CC BY-SA 4.0.

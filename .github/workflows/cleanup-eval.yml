@@ -1,0 +1,157 @@
+name: Cleanup eval
+
+# ADR 0013 D444
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: cleanup-eval-${{ github.run_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  # ADR 0013 D445
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.clips }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Key
+        id: key
+        run: echo "clips=cleanup-eval-clips-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore clips
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clips
+          key: ${{ steps.key.outputs.clips }}
+          lookup-only: true
+      - name: Fetch clips
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow==22.0.0 fsspec==2025.10.0 aiohttp==3.13.2 \
+            numpy==2.3.5 soundfile==0.13.1 soxr==1.0.0
+          "$RUNNER_TEMP/venv/bin/python" -I script/cleanup-eval/clips.py fetch \
+            --manifest script/cleanup-eval/manifest.jsonl --out clips
+      - name: Save clips
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clips
+          key: ${{ steps.key.outputs.clips }}
+
+  # ADR 0013 D446
+  transcribe:
+    needs: clips
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Keys
+        id: keys
+        run: |
+          pin=$(sed -nE 's/.*sha256: "([0-9a-f]{64})".*/\1/p' Sources/AwaazParakeet/Download/PinnedModel.swift)
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+          echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "heard=cleanup-eval-heard-${pin:0:12}-${{ hashFiles('Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore transcripts
+        id: heard
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: heard.jsonl
+          key: ${{ steps.keys.outputs.heard }}
+      - name: Restore clips
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clips
+          key: ${{ needs.clips.outputs.key }}
+          fail-on-cache-miss: true
+      # ADR 0014 D3
+      - name: Restore build
+        if: steps.heard.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build-verify
+          key: tests-v2-${{ steps.keys.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            tests-v2-${{ steps.keys.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        if: steps.heard.outputs.cache-hit != 'true'
+        run: script/restore-mtimes.py .build-verify/file-times.json
+      - name: Build
+        if: steps.heard.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          swift build --product Awaaz --scratch-path .build-verify 2>&1 | tail -20
+      # ADR 0013 D447
+      - name: Restore model
+        id: model
+        if: steps.heard.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Application Support/Awaaz-dev/models
+          key: cleanup-eval-model-${{ steps.keys.outputs.pin }}
+      - name: Fetch model
+        if: steps.heard.outputs.cache-hit != 'true' && steps.model.outputs.cache-hit != 'true'
+        env:
+          PIN: ${{ steps.keys.outputs.pin }}
+        run: |
+          set -euo pipefail
+          url=$(sed -nE 's#.*"(https://[^"]+\.aar)".*#\1#p' Sources/AwaazParakeet/Download/PinnedModel.swift)
+          curl -fL --retry 3 --silent --show-error "$url" -o "$RUNNER_TEMP/model.aar"
+          [ "$(shasum -a 256 "$RUNNER_TEMP/model.aar" | cut -d ' ' -f 1)" = "$PIN" ]
+          dest="$HOME/Library/Application Support/Awaaz-dev/models/parakeet-unified-en-0.6b-${PIN:0:12}"
+          mkdir -p "$dest"
+          aa extract -d "$dest" -i "$RUNNER_TEMP/model.aar"
+          printf '%s' "$PIN" > "$dest/.archive-sha256"
+          ls "$dest"
+      - name: Save model
+        if: steps.heard.outputs.cache-hit != 'true' && steps.model.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Application Support/Awaaz-dev/models
+          key: cleanup-eval-model-${{ steps.keys.outputs.pin }}
+      - name: Transcribe
+        if: steps.heard.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          find "$PWD/clips" -name '*.wav' | sort > list.txt
+          wc -l < list.txt
+          start=$(date +%s)
+          .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US > heard.jsonl 2> transcribe.log
+          echo "transcribed $(wc -l < heard.jsonl) clips in $(( $(date +%s) - start )) s"
+          [ "$(wc -l < heard.jsonl)" -eq "$(wc -l < list.txt)" ]
+      - name: Save transcripts
+        if: steps.heard.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: heard.jsonl
+          key: ${{ steps.keys.outputs.heard }}
+      # ADR 0013 D448
+      - name: Collect
+        env:
+          PIN: ${{ steps.keys.outputs.pin }}
+        run: |
+          python3 -I script/cleanup-eval/clips.py collect --manifest script/cleanup-eval/manifest.jsonl \
+            --clips clips --heard heard.jsonl --out transcripts
+          cp script/cleanup-eval/attribution.txt transcripts/
+          printf '{"commit": "%s", "model_sha256": "%s", "runner": "%s", "cached": %s}\n' "$GITHUB_SHA" "$PIN" \
+            "$(sysctl -n machdep.cpu.brand_string)" "${{ steps.heard.outputs.cache-hit == 'true' }}" > transcripts/run.json
+      - name: Transcripts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cleanup-eval-transcripts
+          path: transcripts
+          retention-days: 3
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cleanup-eval-logs
+          path: transcribe.log
+          retention-days: 3
+          if-no-files-found: ignore
