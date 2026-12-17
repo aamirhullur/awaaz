@@ -165,9 +165,13 @@ final class FixLearning {
         defaults = parts.defaults
     }
 
+    // ADR 0008 D141
+    func textRules(_ vocabulary: Vocabulary) -> TextRules {
+        TextRules(vocabulary: vocabulary, reach: reach)
+    }
+
     func matcherReplacements(_ vocabulary: Vocabulary) -> [Replacement] {
-        let learned = vocabulary.learnedReplacements.filter { reach.contains($0.spoken) }
-        return vocabulary.typedReplacements + learned
+        textRules(vocabulary).replacements
     }
 
     // ADR 0009 D18
@@ -763,9 +767,7 @@ final class FixLearning {
         Task { [logger] in
             do {
                 let records = try await Self.records(in: store)
-                reach = Set(
-                    records.filter { $0.origin == .learned && $0.feedsMatcher }.map(
-                        \.replacement.spoken))
+                reach = TextRules.reach(records)
             } catch {
                 logger.error("learned rules not read: \(error)")
             }

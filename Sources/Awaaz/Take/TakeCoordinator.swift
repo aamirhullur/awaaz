@@ -485,9 +485,7 @@ final class TakeCoordinator {
         if answered == nil, remote?.id == request.id { handOverRemote() }
         let heard = answered ?? .failure(.cancelled)
         guard shaped, case .success(let raw) = heard else { return heard }
-        let text = shaper(expandsSnippets: false).shapedWithProvenance(
-            raw.text, mode: .dictate, dictionary: dictionary(for: locale, expandsSnippets: false)
-        ).text
+        let text = textRules.remote(raw.text, locale: locale)
         return .success(FileFeed.Heard(text: text, duration: raw.duration))
     }
 
@@ -604,72 +602,9 @@ final class TakeCoordinator {
         await pieces?.piecesReady() ?? false
     }
 
-    // ADR 0017 D8
-    func shapedLine(_ heard: String, dictionary: LineDictionary, meeting: UUID) -> String {
-        var corrected = dictionary.plain?.correct(heard) ?? heard
-        if let withScreen = dictionary.withScreen {
-            // ADR 0017 D25
-            let screened = withScreen.correct(heard) { heard, screen in
-                !dictionary.given.contains(screen.lowercased())
-                    && EverydayWords.contains(heard.lowercased())
-            }
-            let changed = Self.changedWords(corrected, screened)
-            if changed > 0 {
-                logger.notice(
-                    "meeting \(meeting, privacy: .public) screen words changed \(changed, privacy: .public) words"
-                )
-            }
-            corrected = screened
-        }
-        return shaper(expandsSnippets: false).shapedLine(corrected, dictionary: nil).text
-    }
-
-    // ADR 0017 D25
-    func lineDictionary(
-        locale: Locale, screen: ScreenWords, reusing built: LineDictionary?
-    ) -> LineDictionary {
-        let words = vocabulary.vocabulary
-        let replacements = learning.matcherReplacements(words)
-        // ADR 0008 D132
-        let holding = words.replacements.map(\.spoken)
-        if let built, built.locale == locale, built.screen == screen, built.vocabulary == words,
-            built.replacements == replacements
-        {
-            return built
-        }
-        let applies = DictionaryMatcher.applies(to: locale)
-        return LineDictionary(
-            locale: locale, screen: screen, vocabulary: words, replacements: replacements,
-            given: Set(screen.known.map { $0.lowercased() }),
-            plain: applies
-                ? DictionaryMatcher(
-                    words: words.words, replacements: replacements, holding: holding) : nil,
-            withScreen: applies && !screen.isEmpty
-                ? DictionaryMatcher(
-                    words: words.words, replacements: replacements, holding: holding,
-                    screen: screen)
-                : nil)
-    }
-
-    private func dictionary(
-        for locale: Locale, screen: ScreenWords = ScreenWords(), expandsSnippets: Bool
-    ) -> DictionaryMatcher? {
-        guard DictionaryMatcher.applies(to: locale) else { return nil }
-        let words = vocabulary.vocabulary
-        // ADR 0008 D132
-        let holding =
-            words.replacements.map(\.spoken)
-            + (expandsSnippets ? words.snippets.map(\.trigger) : [])
-        return DictionaryMatcher(
-            words: words.words, replacements: learning.matcherReplacements(words),
-            holding: holding, screen: screen)
-    }
-
-    // ADR 0008 D123
-    private func shaper(expandsSnippets: Bool) -> Shaper {
-        Shaper(
-            replacements: vocabulary.vocabulary.replacements,
-            snippets: expandsSnippets ? vocabulary.vocabulary.snippets : [])
+    // ADR 0008 D141
+    var textRules: TextRules {
+        learning.textRules(vocabulary.vocabulary)
     }
 
     var isHotkeyActive: Bool {
@@ -1063,7 +998,7 @@ final class TakeCoordinator {
             insert: Self.join(&insertLine))
         var session = Session(
             id: id, mode: mode, locale: locale,
-            dictionary: dictionary(for: locale, expandsSnippets: true),
+            dictionary: textRules.dictionary(for: locale, expandsSnippets: true),
             isLocked: locked,
             audioURL: store.map {
                 StoreOpener.scratchDirectory(in: $0.directory).appending(
@@ -1659,17 +1594,17 @@ final class TakeCoordinator {
     // ADR 0008 D12
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
         await sessions[id]?.screenRead?.value
+        let rules = textRules
         var dictionary = sessions[id]?.dictionary
         if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
-            let withScreen = self.dictionary(
+            let withScreen = rules.dictionary(
                 for: session.locale, screen: session.screen, expandsSnippets: true)
         {
             logScreenWords(
                 before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
             dictionary = withScreen
         }
-        let shaped = shaper(expandsSnippets: true).shapedWithProvenance(
-            transcript, mode: mode, dictionary: dictionary)
+        let shaped = rules.take(transcript, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
     }
@@ -1715,7 +1650,7 @@ final class TakeCoordinator {
 
     // ADR 0006 D9
     private func logScreenWords(before: String, after: String, take id: UUID) {
-        let changed = Self.changedWords(before, after)
+        let changed = TextRules.changedWords(before, after)
         guard changed > 0 else { return }
         if AppFlavor.current == .dev {
             logger.notice(
@@ -1726,13 +1661,6 @@ final class TakeCoordinator {
                 "take \(id, privacy: .public) screen words changed \(changed, privacy: .public) words"
             )
         }
-    }
-
-    private static func changedWords(_ before: String, _ after: String) -> Int {
-        let words = { (text: String) in text.split(whereSeparator: \.isWhitespace) }
-        let (old, new) = (words(before), words(after))
-        return old.count == new.count
-            ? zip(old, new).filter { $0 != $1 }.count : max(old.count, new.count)
     }
 
     // ADR 0001 D49

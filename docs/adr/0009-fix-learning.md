@@ -230,7 +230,7 @@ Notes whether a notice said what the takes' fixes taught, so their lines say it 
 
 ### D38. Learned rule reach read off the main actor
 
-Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.refreshReach)
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.refreshReach), `Sources/Awaaz/Take/TextRules.swift` (TextRules.reach(_:))
 
 Reads which learned rules feed the matcher, off the main actor.
 

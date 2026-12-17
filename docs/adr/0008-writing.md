@@ -56,7 +56,7 @@ Dictionary words show as they will be pasted, from the first time they are heard
 
 ### D12. Dictionary runs before shaping in every mode
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shape)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shape), `Sources/Awaaz/Take/TextRules.swift` (TextRules.take(_:mode:dictionary:))
 
 Puts the dictionary words into the transcript, then shapes it. The dictionary goes first so a replacement can still override what it wrote, and in every mode, raw included: it stands in for the bias the engine never had, so it is part of hearing the take. The stored raw transcript stays as the engine heard it. The take keeps where each part of the text came from, for learning from a fix to it and for counting which rules fired.
 
@@ -698,7 +698,7 @@ One part of what a shaping pass wrote: text copied from its input, or text it wr
 
 ### D123. Text for other apps never expands snippets
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.shaper(expandsSnippets:))
+Where: `Sources/Awaaz/Take/TextRules.swift` (TextRules.shaper(expandsSnippets:), TextRules.remote(_:locale:))
 
 The store is encrypted so that other programs run by the same user cannot read it, and a snippet can hold anything the person keeps there, an address or a signature. If shaped text for a remote request expanded snippets, any program could read a snippet back by playing audio that says its trigger. So text for another app gets spoken commands, dictionary words and replacements, and never snippets; it never gets screen words either, since a remote request reads nothing from the app in front. Takes and remote requests build their shaper in this one place, and only a take asks for snippets.
 
@@ -752,7 +752,7 @@ Capitals followed by a space and a capitalized word are a person's initials befo
 
 ### D132. Letters the person's own words use stay
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:replacements:holding:screen:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.dictionary(for:screen:expandsSnippets:), TakeCoordinator.lineDictionary(locale:screen:reusing:))
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.init(words:replacements:holding:screen:)), `Sources/Awaaz/Take/TextRules.swift` (TextRules.dictionary(for:screen:expandsSnippets:), TextRules.lineDictionary(locale:screen:reusing:))
 
 Capitals stay as heard, even where their letters said by name spell a dictionary word (D125), when the person's own words use those letters: a dictionary entry, any replacement's spoken side, or the trigger of a snippet the take expands, as the whole entry or any one word in it, with or without a plural "s". An acronym in the person's dictionary then matches as itself (D112), even beside a name its letters spell: with RVA and Arvia in the dictionary, "R V A" becomes RVA and "R.V.A." stays, and with "RVAs" or "RVA guidelines" in it, "R V A" stays. The matcher runs before replacements and snippets (D116, D124), so in review with a name in the dictionary a replacement from its letters to what they stand for lost the letters to the name (2026-12-05), and so did a snippet triggered by them (2026-12-07); the tests show it with RVA, "recommended vitamin amount" and Arvia. Every replacement holds its letters, not only those that feed near misses: a learned rule joins the matcher only once its reach has loaded (ADR 0009 D38) and never after a revert (ADR 0009 D177), while the shaper applies them all. Holding only ever keeps letters as heard. A meeting line drops snippets (D124), so only replacements hold its letters.
 
@@ -803,3 +803,9 @@ The window title, selection, field text, clipboard, previous take and the dictat
 Where: `Sources/AwaazWriting/PromptBuilder.swift` (PromptBuilder.excerpt(_:around:), PromptBuilder.cut(_:around:))
 
 Field text over the context limit used to keep its first 1500 characters, the wrong end in a long field: the text nearest the caret says where the take lands. It now keeps the text around the caret, a UTF-16 offset as Accessibility reports it: up to a quarter of the limit after the caret and the rest before it, either side taking what the other leaves, with "..." where text was cut. With no caret known it keeps the end, where the caret usually is when someone dictates. The field text is cut before its blank ends are trimmed, since the caret counts from the start of the text as the field holds it; trimming first shifted the window by the blank space removed. Selection, field text and clipboard all go through the same cut then trim, and blank text is left out before the cut, since a long blank text would otherwise come back as only its "...". Selection and clipboard text have no caret and still keep their start.
+
+### D141. One owner builds the rules that clean up text
+
+Where: `Sources/Awaaz/Take/TextRules.swift` (TextRules), `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.textRules(_:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.textRules)
+
+A take, another app's request and a meeting line each clean up heard text with the dictionary's matcher and the shaper, and each used to build them in its own place: the take with the replacements' spoken sides and snippet triggers held (D132), the request and the line without snippets (D123, 0017 D8), and the replay and screen check tools with every replacement, learned ones out of reach (0009 D38) included. The copies drifted, so a tool meant to replay a take cleaned it differently from the take. `TextRules` is one value built from the vocabulary and the learned rules in reach, and every one of those paths asks it for the matcher, the shaper or the finished text. A rule about cleanup changes there, once, and a step that runs after cleanup has one place to follow it.

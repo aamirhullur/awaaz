@@ -8,8 +8,8 @@ import Testing
     static let reviewed: [String: SourceScan.Review] = [
         "Awaaz/Take/TakeCoordinator.swift": .init(
             [
-                "(ContinuousClock.now - since).milliseconds", "meeting", "changed",
-                "self.settings.hotkey.logName", "reason", "id", "id", "id", "id", "id", "id",
+                "(ContinuousClock.now - since).milliseconds", "self.settings.hotkey.logName",
+                "reason", "id", "id", "id", "id", "id", "id",
                 "reason", "id", "reason", "id", "String(describing: event)",
                 "Self.name(of: self.phase)", "self.isPaused ? \", paused\" : \"\"", "stuck.id",
                 "self.currentID?.uuidString ?? \"\"", "id", "id",
@@ -36,6 +36,8 @@ import Testing
             ],
             "\(ids), timings, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"
         ),
+        "Awaaz/Take/TextRules.swift": .init(
+            ["meeting", "changed"], "a meeting id and a count of changed words"),
         "Awaaz/FixAWord/FixLearning.swift": .init(
             [
                 "source.message", "id", "result.take", "result.take", "result.take",
