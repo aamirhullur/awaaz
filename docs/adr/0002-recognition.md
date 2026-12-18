@@ -526,7 +526,7 @@ Heard in windows Awaaz lays out, never FluidAudio's grid (`RollingPass.windowSam
 
 Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.value(of:within:))
 
-`task`'s value, or nil when it takes longer than `budget`; the task runs on either way. Not a task group: one waits for every child, and a child awaiting `task` ignores the cancel, so the budget held nothing back. What is left of `wholeTakeBudget` since capture ended at `called`, so the head start's wait and the wait past the streaming finish share one budget.
+`task`'s value, or nil when it takes longer than `budget`; the task runs on either way. Not a task group: one waits for every child, and a child awaiting `task` ignores the cancel, so the budget held nothing back. What is left of `wholeTakeWait` (ADR 0013 D453) since capture ended at `called`, or no limit once the eval has lifted it, so the head start's wait and the wait past the streaming finish share one budget.
 
 ### D89. Load models at user-initiated priority
 

@@ -50,4 +50,31 @@ import Testing
         let quick = Task<String?, Never> { "heard" }
         #expect(await UnifiedRecognizer.value(of: quick, within: .seconds(1)) == "heard")
     }
+
+    // ADR 0013 D453
+    @Test func aTakeWaitsTheBudgetUntilTheEvalLiftsIt() async {
+        let recognizer = UnifiedRecognizer(modelsDirectory: FileManager.default.temporaryDirectory)
+        #expect(UnifiedRecognizer.wholeTakeBudget == .milliseconds(1500))
+        #expect(await recognizer.wholeTakeWait == .milliseconds(1500))
+        await recognizer.waitForWholeTake()
+        #expect(await recognizer.wholeTakeWait == nil)
+        #expect(UnifiedRecognizer.budgetLeft(nil, since: .now) == nil)
+    }
+
+    // ADR 0013 D453
+    @Test func withNoBudgetTheWaitLastsAsLongAsThePass() async throws {
+        let clock = TestClock()
+        defer { clock.stop() }
+        let slow = Task<String?, Never> {
+            try? await clock.sleep(for: .seconds(2))
+            return "late"
+        }
+        let waited = Task {
+            await UnifiedRecognizer.value(of: slow, within: nil, clock: clock)
+        }
+        try #require(await eventually { clock.sleeping == 1 })
+        try #require(await clock.run { clock.woken == 1 })
+        #expect(await waited.value == "late")
+        #expect(clock.now.offset == .seconds(2))
+    }
 }
