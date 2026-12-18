@@ -74,6 +74,26 @@ import Testing
         #expect(line.removed.isEmpty)
     }
 
+    @Test(
+        "dictate mode only removes heard words and keeps the rest in order",
+        arguments: measured.map(\.0))
+    func onlyRemovesWords(heard: String) {
+        let words = { (text: String) in
+            text.lowercased()
+                .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
+                .map(String.init)
+        }
+        let kept = words(shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text)
+        var remaining = words(heard)[...]
+        for word in kept {
+            guard let index = remaining.firstIndex(of: word) else {
+                Issue.record("\(word) is not a heard word in order")
+                return
+            }
+            remaining = remaining[remaining.index(after: index)...]
+        }
+    }
+
     @Test func eachRemovedWordIsRecorded() {
         let heard = "Uh, the the plan is set."
         let shaped = shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil)
