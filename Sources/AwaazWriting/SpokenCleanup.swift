@@ -57,6 +57,7 @@ enum SpokenCleanup {
                 }
                 let between = (first[first.count - 1] + 1)..<second[0]
                 if first.contains(where: { meantRepeats.contains(atoms[$0].key) })
+                    || SpokenCommands.phrases.contains(first.map { atoms[$0].key })
                     || blocks(first, in: atoms, isSecond: false)
                     || blocks(second, in: atoms, isSecond: true)
                     || between.contains(where: { atoms[$0].endsSentence })

@@ -111,6 +111,18 @@ import Testing
         #expect(shaped.text == "That is done.\nNext one")
     }
 
+    @Test(
+        "a spoken command said twice is never taken for a stutter",
+        arguments: [
+            "first point new line new line second point", "one newline newline two",
+            "intro new paragraph new paragraph body", "keep this scratch that scratch that",
+        ])
+    func repeatedCommandsStay(heard: String) {
+        #expect(
+            shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text
+                == shaper.shape(heard, mode: .raw))
+    }
+
     @Test func untouchedTextIsTheSameValue() {
         let heard = "nothing to clean here"
         #expect(

@@ -97,6 +97,9 @@ public enum SpokenCommands {
         }
     }
 
+    // ADR 0008 D144
+    static let phrases: [[String]] = Command.allCases.flatMap(\.spellings)
+
     private enum Command: CaseIterable {
         case newParagraph
         case newLine
