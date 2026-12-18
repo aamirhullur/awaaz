@@ -7,6 +7,7 @@ struct SaidWords {
         let fragment: Bool
         let endsSentence: Bool
         let setOff: Bool
+        let joined: Bool
 
         static func all(_ raw: Substring) -> [Said] {
             let text = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
@@ -21,9 +22,14 @@ struct SaidWords {
                 return Said(
                     word: parts[index], fragment: isLast && tail.first == "-",
                     endsSentence: isLast && tail.contains { ".?!".contains($0) },
-                    setOff: isLast && tail.contains { ",.?!;:".contains($0) })
+                    setOff: isLast && tail.contains { ",.?!;:".contains($0) }, joined: !isLast)
             }
         }
+    }
+
+    struct Correction {
+        let length: Int
+        let run: Range<Int>
     }
 
     static let fillers: Set<String> = ["um", "uh", "er", "erm", "ah", "hmm", "mm", "uhm"]
@@ -35,6 +41,15 @@ struct SaidWords {
 
     static let openers: [[String]] = [
         ["so"], ["well"], ["okay"], ["ok"], ["alright"], ["all", "right"],
+    ]
+
+    static let cueWords = Set(cues.filter { $0.count == 1 }.map { $0[0] })
+
+    static let numberWords: Set<String> = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+        "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+        "hundred", "thousand", "million", "billion",
     ]
 
     static let asides: [[String]] = [["you", "know"], ["i", "mean"]]
@@ -100,7 +115,7 @@ struct SaidWords {
                 let cues = lineMarkers[j].map { listCues(at: i, for: $0) } ?? []
                 let value =
                     keptNext(i, j) || free[i].contains { aligned(i + $0, j) }
-                    || repaired[i].contains { keptNext(i + $0, j) }
+                    || repaired[i].contains { keptNext(i + $0.length, j) && repairs($0, at: j) }
                     || cues.contains { keptNext(i + $0, j) }
                 ok[i * width + j] = value
             }
@@ -120,6 +135,7 @@ struct SaidWords {
                 continue
             }
             guard let opener = Self.openers.first(where: { phrase($0, at: end) }),
+                !said[end + opener.count - 1].joined,
                 opener == ["so"] || said[end + opener.count - 1].setOff
             else { break }
             end += opener.count
@@ -132,7 +148,8 @@ struct SaidWords {
         if Self.fillers.contains(words[index]) || said[index].fragment { lengths.append(1) }
         for length in 1...Self.longestRun where index + 2 * length <= words.count {
             if words[index..<index + length] == words[index + length..<index + 2 * length],
-                !said[index..<index + length].contains(where: \.setOff)
+                !said[index..<index + length].contains(where: { $0.setOff || $0.joined }),
+                !words[index..<index + length].allSatisfy(Self.isNumber)
             {
                 lengths.append(length)
             }
@@ -149,8 +166,8 @@ struct SaidWords {
         return lengths
     }
 
-    private func corrections(at index: Int) -> [Int] {
-        var lengths: [Int] = []
+    private func corrections(at index: Int) -> [Correction] {
+        var lengths: [Correction] = []
         var saysSomething = false
         for end in index..<min(index + Self.longestRun, said.count) {
             if ProtectedTokens.isNegation(words[end]) || said[end].endsSentence { break }
@@ -159,14 +176,27 @@ struct SaidWords {
             for cue in Self.cues where phrase(cue, at: end + 1) {
                 guard cue != ["no"] || said[end + 1].setOff else { continue }
                 var after = end + 1 + cue.count
-                lengths.append(after - index)
+                lengths.append(Correction(length: after - index, run: index..<end + 1))
                 while after < words.count, Self.fillers.contains(words[after]) {
                     after += 1
-                    lengths.append(after - index)
+                    lengths.append(Correction(length: after - index, run: index..<end + 1))
                 }
             }
         }
         return lengths
+    }
+
+    private func repairs(_ correction: Correction, at start: Int) -> Bool {
+        let content = correction.run.map { words[$0] }.filter {
+            !Self.fillers.contains($0) && !Self.cueWords.contains($0)
+        }
+        if content.count > 1, kept[start] != content[0] { return false }
+        guard content.contains(where: Self.isNumber) else { return true }
+        return kept[start..<min(start + content.count, kept.count)].contains(where: Self.isNumber)
+    }
+
+    static func isNumber(_ word: String) -> Bool {
+        word.contains(where: \.isNumber) || numberWords.contains(word)
     }
 
     private func listCues(at index: Int, for marker: Int) -> [Int] {

@@ -111,6 +111,11 @@ import Testing
             ("th- the plan works", "The plan works.", "a cut-off fragment ending in - goes"),
             ("green, no, yellow", "Yellow.", "a word corrected with no goes with its cue"),
             ("green, no, um, yellow", "Yellow.", "a filler between the cue and the repair goes"),
+            ("meet at 3, no, 4", "Meet at 4.", "a number corrected by a number goes with its cue"),
+            (
+                "meet at 3, no, meet at 4", "Meet at 4.",
+                "a corrected run repaired from its first word goes"
+            ),
             (
                 "tell sam it's ready, sorry, it's not ready", "Tell Sam it's not ready.",
                 "a corrected run goes with sorry, and the repair keeps its not"
@@ -229,6 +234,24 @@ import Testing
             ("i said no. no one came", "I said, no one came.", "a repeat across a sentence end"),
             ("i said no, no one came", "I said no one came.", "a repeat across a comma"),
             ("well water is unsafe", "Water is unsafe.", "an opener with no comma after it"),
+            (
+                "i'll be late, sorry, traffic is bad", "Traffic is bad.",
+                "a run of words is corrected only by a repair that starts the same way"
+            ),
+            (
+                "meeting moved to 3, sorry, the room was booked", "The room was booked.",
+                "a clause with a number is not a corrected run"
+            ),
+            (
+                "the total is 40, actually, i checked twice", "The total is, I checked twice.",
+                "a number is corrected only by a number"
+            ),
+            ("the code is 7 7 3 1", "The code is 7 3 1.", "a repeated digit may be part of a code"),
+            ("the results were so-so", "The results were so.", "a hyphenated word is not a repeat"),
+            (
+                "well-known people came", "Known people came.",
+                "half a hyphenated word is not an opener"
+            ),
         ])
     func unfaithful(input: String, output: String, proves: String) {
         #expect(broken(output, input) == .saidWords, "\(proves)")
