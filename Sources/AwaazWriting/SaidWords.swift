@@ -49,7 +49,13 @@ struct SaidWords {
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
         "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-        "hundred", "thousand", "million", "billion",
+        "hundred", "thousand", "million", "billion", "half", "quarter", "dozen", "couple", "noon",
+        "midnight",
+    ]
+
+    static let answers: Set<String> = [
+        "yes", "yeah", "yep", "yup", "nope", "okay", "ok", "sure", "maybe", "perhaps", "probably",
+        "fine", "right", "done", "thanks",
     ]
 
     static let asides: [[String]] = [["you", "know"], ["i", "mean"]]
@@ -149,7 +155,8 @@ struct SaidWords {
         for length in 1...Self.longestRun where index + 2 * length <= words.count {
             if words[index..<index + length] == words[index + length..<index + 2 * length],
                 !said[index..<index + length].contains(where: { $0.setOff || $0.joined }),
-                !words[index..<index + length].allSatisfy(Self.isNumber)
+                !words[index..<index + length].allSatisfy(Self.isNumber),
+                !words[index..<index + length].contains(where: ProtectedTokens.isNegation)
             {
                 lengths.append(length)
             }
@@ -191,6 +198,7 @@ struct SaidWords {
         while content.count > 1, let last = content.last, Self.cueWords.contains(last) {
             content.removeLast()
         }
+        if content.count == 1, Self.answers.contains(content[0]) { return false }
         let repair = Array(kept[start..<min(start + content.count + 1, kept.count)])
         if content.count > 1, !Self.restates(content, in: repair) { return false }
         guard content.contains(where: Self.isNumber) else { return true }
@@ -215,6 +223,7 @@ struct SaidWords {
 
     static func isNumber(_ word: String) -> Bool {
         word.contains(where: \.isNumber) || numberWords.contains(word)
+            || counted.contains { $0.dropFirst().contains(word) }
     }
 
     private func listCues(at index: Int, for marker: Int) -> [Int] {

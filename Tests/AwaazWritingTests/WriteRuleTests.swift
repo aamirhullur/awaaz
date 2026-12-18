@@ -126,6 +126,10 @@ import Testing
             ),
             ("meet at 3, no, at about 4", "Meet at about 4.", "a repair may add one word"),
             (
+                "meet at noon, sorry, at one", "Meet at one.",
+                "a time word corrected by a number goes"
+            ),
+            (
                 "tell sam it's ready, sorry, it's not ready", "Tell Sam it's not ready.",
                 "a corrected run goes with sorry, and the repair keeps its not"
             ),
@@ -263,6 +267,13 @@ import Testing
                 "go home, sorry, home is far", "Home is far.",
                 "a shorter repair keeps the run's first word"
             ),
+            ("yes, sorry, i was on mute", "I was on mute.", "an answer is not a corrected word"),
+            (
+                "maybe, actually, we should wait", "We should wait.",
+                "a hedge is not a corrected word"
+            ),
+            ("it's not not working", "It's not working.", "a repeated not is not a stutter"),
+            ("it costs half, sorry, it costs more", "It costs more.", "half is a number"),
             (
                 "meeting moved to 3, sorry, the room was booked", "The room was booked.",
                 "a clause with a number is not a corrected run"
