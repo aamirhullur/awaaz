@@ -492,7 +492,6 @@ def listen(args):
         problems.append(f"{len(clips - ids)} clips are not in clips.jsonl, such as {sorted(clips - ids)[0]}")
     if args.heard:
         # ADR 0013 D452
-        # Features come from the pass whose text was pasted, and from no other.
         wav_ids = {json.loads(line)["wav"]: json.loads(line)["id"]
                    for line in (args.clips / "clips.jsonl").read_text().splitlines()}
         pasted = {}

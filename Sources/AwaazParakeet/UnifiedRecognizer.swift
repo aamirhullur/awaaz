@@ -686,7 +686,6 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0013 D452
-    /// A whole-take pass the listen probe hears, with the sink and clip it was started for.
     private struct ListenedPass {
         let id: UUID
         let sink: any ListenSink
@@ -699,7 +698,6 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0013 D452
-    /// Hands the sink the windows of the pass whose text the take pasted, and drops every other pass's.
     private func fileListened(_ pasted: Task<RollingPass.Heard?, Never>?) async {
         let kept = pasted.flatMap { listenedPasses[$0] }
         let windows = kept.flatMap { listened[$0.id] } ?? []
