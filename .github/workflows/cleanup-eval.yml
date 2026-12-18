@@ -59,8 +59,9 @@ jobs:
         run: |
           pin=$(sed -nE 's/.*sha256: "([0-9a-f]{64})".*/\1/p' Sources/AwaazParakeet/Download/PinnedModel.swift)
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
-          echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-          echo "heard=cleanup-eval-heard-${pin:0:12}-${{ hashFiles('Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+          toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
+          echo "hash=$toolchain" >> "$GITHUB_OUTPUT"
+          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
       - name: Restore transcripts
         id: heard
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

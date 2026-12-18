@@ -2522,7 +2522,7 @@ The manifest names 1,000 clips by dataset, pinned revision, parquet file and row
 
 Where: `.github/workflows/cleanup-eval.yml` (transcribe job, Keys and Restore transcripts steps)
 
-The transcripts are cached under the model's pinned SHA-256, a hash of the recognizer's code (AwaazParakeet, AwaazSpeech, AwaazAudio, Replay.swift, FileFeed.swift, Package.resolved) and the manifest's hash. When all three match, the job restores the transcripts and skips the build, the model and the recognizer, so a rerun after a change to a cleanup candidate costs a minute. The build restores main's test build (ADR 0014 D3) and builds only the `Awaaz` product in debug, the same build the tests use, and never saves it.
+The transcripts are cached under the model's pinned SHA-256, the Swift toolchain's version, a hash of the code a transcription runs (AwaazCore, AwaazParakeet, AwaazSpeech, AwaazAudio, Replay.swift, FileFeed.swift, EnglishModels.swift, AppState.swift where `--transcribe-list` is read, Package.swift and Package.resolved) and the manifest's hash. When all of them match, the job restores the transcripts and skips the build, the model and the recognizer, so a rerun after a change to a cleanup candidate costs a minute. The build restores main's test build (ADR 0014 D3) and builds only the `Awaaz` product in debug, the same build the tests use, and never saves it.
 
 ### D450. The eval installs the pinned model the way the app downloads it
 
@@ -2534,4 +2534,4 @@ The job runs the unbundled build (ADR 0010 D3), which finds the English model on
 
 Where: `script/cleanup-eval/clips.py` (collect)
 
-`collect` joins each `--transcribe-list` line to its clip by file name and writes `<clip id>.json` with `text`, the other fields the line carried under `heard`, the clip's manifest row and the reference; for dictation-speech also its intended text and annotations. It copies every field the line carries, so per-word data a later `--transcribe-list` prints reaches the artifact with no change here. The transcribe step fails unless every clip got a line, as `transcribeUnifiedList` stops at the first file it cannot hear.
+`collect` joins each `--transcribe-list` line to its clip by file name and writes `<clip id>.json` with `text`, the other fields the line carried under `heard`, the clip's manifest row and the reference; for dictation-speech also its intended text, annotations, and the passage's source and source URL, which credit its author as its license asks. It copies every field the line carries, so per-word data a later `--transcribe-list` prints reaches the artifact with no change here. The transcribe step fails unless every clip got a line, as `transcribeUnifiedList` stops at the first file it cannot hear, and `collect` fails unless it wrote every clip, so restored transcripts that do not match the clips fail too.

@@ -342,7 +342,7 @@ def fetch(args):
         extra = {}
         if c["subset"] == "dictation":
             row = rows[(c["subset"], parts[0][0], parts[0][1])]
-            extra = {"final_text": row["final_text"], "annotations": row["annotations"]}
+            extra = {k: row[k] for k in ("final_text", "annotations", "source", "source_url")}
         index.append({"id": c["id"], "wav": wav.name, "seconds": round(len(wave) / RATE, 2),
                       "reference": " ".join(t.strip() for t in texts), **extra})
     (args.out / "clips.jsonl").write_text("".join(json.dumps(x) + "\n" for x in index))
@@ -363,16 +363,20 @@ def collect(args):
         clip = clips.get(Path(heard.get("file", "")).name)
         if not clip:
             continue
+        if "text" not in heard:
+            continue
         text = heard.pop("text")
         row = {"id": clip["id"], "text": text, "heard": {k: v for k, v in heard.items() if k != "file"},
                "reference": clip["reference"], "seconds": clip["seconds"],
                "clip": manifest[clip["id"]]}
-        for k in ("final_text", "annotations"):
+        for k in ("final_text", "annotations", "source", "source_url"):
             if k in clip:
                 row[k] = clip[k]
         (args.out / f"{clip['id']}.json").write_text(json.dumps(row, sort_keys=True) + "\n")
         done += 1
     print(f"{done} of {len(clips)} clips collected", file=sys.stderr)
+    if done != len(clips):
+        sys.exit(f"{len(clips) - done} clips have no transcript")
 
 
 def main():
