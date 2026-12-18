@@ -243,6 +243,28 @@ import Testing
         }
     }
 
+    // ADR 0007 D118
+    @Test func undoingADeleteRestoresTheTakesWords() throws {
+        try withHistory { history, store in
+            let words = [
+                HeardWord(text: "plim", start: 0.2, end: 0.5, confidence: 0.41),
+                HeardWord(
+                    text: "vorrel", start: 0.6, end: 1.1, confidence: 0.98,
+                    alternatives: [HeardWord.Alternative(text: "vorrels", score: 0.02)]),
+            ]
+            let take = TakeRecord(
+                startedAt: .now, durationMs: 1500, rawText: "plim vorrel",
+                finalText: "Plim vorrel.", mode: .dictate, appBundleID: nil, appName: nil,
+                words: words)
+            try store.save(take, audioData: nil)
+            history.reload()
+            let removed = history.delete(ids: [take.id])
+            history.restore(removed)
+            #expect(history.error == nil)
+            #expect(try store.take(id: take.id)?.words == words)
+        }
+    }
+
     // ADR 0009 D122
     @Test func undoingADeleteRestoresWhatTheTakesFixesDid() throws {
         try withHistory { history, store in

@@ -129,7 +129,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
             try container.decodeIfPresent([DictionaryChange].self, forKey: .dictionaryChanges)
             ?? []
         landing = try? container.decodeIfPresent(Landing.self, forKey: .landing)
-        words = try container.decodeIfPresent([HeardWord].self, forKey: .words)
+        words = try? container.decodeIfPresent([HeardWord].self, forKey: .words)
     }
 
     public func encode(to encoder: any Encoder) throws {

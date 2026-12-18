@@ -239,7 +239,7 @@ enum Migrations {
             }
         }
         // ADR 0007 D118
-        migrator.registerMigration("v17") { db in
+        migrator.registerMigration("v17", foreignKeyChecks: .immediate) { db in
             try db.alter(table: "takes") { table in
                 table.add(column: "words", .blob)
             }

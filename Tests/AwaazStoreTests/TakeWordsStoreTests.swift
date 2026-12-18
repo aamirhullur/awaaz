@@ -82,6 +82,60 @@ import Testing
         }
     }
 
+    @Test func listSearchAndSinceReadsLeaveTheWordsOutAndOneTakeReadsThem() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let take = Self.record(words: Self.words())
+            try store.save(take, audio: nil)
+            let listed = try store.takes(limit: 10)
+            let found = try store.takes(
+                matching: "vorrel", limit: 10, before: take.startedAt.addingTimeInterval(1))
+            let since = try store.takes(since: take.startedAt)
+            for read in [listed, found, since] {
+                #expect(read.map(\.id) == [take.id])
+                #expect(read.first?.words == nil)
+                #expect(read.first?.rawText == Self.heard)
+            }
+            #expect(try store.take(id: take.id)?.words == Self.words())
+        }
+    }
+
+    @Test func wordsThisBuildCannotReadLeaveAnExportedTakeReadable() throws {
+        let take = Self.record(words: Self.words())
+        var json = try #require(
+            try JSONSerialization.jsonObject(with: Exporter.encoder.encode(take))
+                as? [String: Any])
+        json["words"] = [["text": "plim"]]
+        let read = try Exporter.decoder.decode(
+            TakeRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(read.rawText == Self.heard)
+        #expect(read.words == nil)
+    }
+
+    @Test func migratingToSeventeenIgnoresAnOrphanRowElsewhere() throws {
+        try withTemporaryDirectory { directory in
+            let key = DataKey.random()
+            do {
+                let path = directory.appending(path: TakeStore.databaseName)
+                let queue = try DatabaseQueue(
+                    path: path.path(percentEncoded: false),
+                    configuration: TakeStore.configuration(key: key))
+                try Migrations.migrator.migrate(queue, upTo: "v16")
+                try queue.writeWithoutTransaction { db in
+                    try db.execute(sql: "PRAGMA foreign_keys = OFF")
+                    try db.execute(
+                        sql: """
+                            INSERT INTO meeting_marks (meetingID, name, startSeconds, endSeconds)
+                            VALUES ('gone', 'plim', 1, 2)
+                            """)
+                }
+            }
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody(key: key))
+            let columns = try store.queue.read { db in try db.columns(in: "takes").map(\.name) }
+            #expect(columns.contains("words"))
+        }
+    }
+
     @Test func aWordBlobThisBuildCannotReadLeavesTheTakeReadable() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
@@ -154,7 +208,7 @@ import Testing
                 "take words: \(words.count) words, \(bytes) bytes stored (\(keyed) keyed), "
                     + "\(Double(bytes) / Double(words.count)) bytes a word, "
                     + "\(added) added to a save and read of one take, "
-                    + "\(listRead) to decode the words of \(takes) takes as a history list read does"
+                    + "\(listRead) to decode the words of \(takes) takes, which list reads leave out"
             )
         }
         #expect(Double(bytes) / Double(words.count) < 40)

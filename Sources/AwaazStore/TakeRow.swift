@@ -11,6 +11,11 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
         static let createdAt = Column(CodingKeys.createdAt)
     }
 
+    // ADR 0007 D118
+    static var listed: QueryInterfaceRequest<TakeRow> {
+        TakeRow.select(AllColumnsExcluding([CodingKeys.words.stringValue]))
+    }
+
     var id: String
     var startedAt: Double
     var durationMs: Int
