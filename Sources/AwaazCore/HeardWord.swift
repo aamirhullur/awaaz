@@ -40,10 +40,12 @@ public struct HeardWord: Sendable, Equatable, Codable {
     }
 
     // ADR 0002 D192
-    /// `words` written as `text` writes them, or nil when they are not the same words in the same order.
+    /// `words` written as `text` writes them, or nil when they are not the same words in the same order or do not join with single spaces into `text`.
     public static func aligned(_ words: [HeardWord], to text: String) -> [HeardWord]? {
         let parts = text.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty, !parts.isEmpty else { return nil }
+        guard !words.isEmpty, !parts.isEmpty, parts.joined(separator: " ") == text else {
+            return nil
+        }
         var next = 0
         var aligned: [HeardWord] = []
         aligned.reserveCapacity(words.count)

@@ -488,6 +488,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     private func end(_ text: String, of take: Session, words: [HeardWord]? = nil) async -> String {
         guard owns(take.id) else { return text }
         lastFinishWords = words
+        // ADR 0002 D192
+        Log.parakeet.info(
+            "unified finish words: \(words.map { String($0.count) } ?? "none", privacy: .public)")
         publish(text)
         session?.continuation.finish()
         await putAway(take)

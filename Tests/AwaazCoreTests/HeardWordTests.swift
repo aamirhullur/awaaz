@@ -33,6 +33,16 @@ import Testing
         #expect(HeardWord.aligned(heard, to: text) == nil)
     }
 
+    @Test(arguments: [
+        "plim  the vorrel", " plim the vorrel", "plim the vorrel ", "plim\nthe vorrel",
+    ])
+    func wordsThatDoNotJoinIntoTheTextAlignToNothing(text: String) {
+        let heard = [
+            Self.word("plim", at: 0.1), Self.word("the", at: 0.5), Self.word("vorrel", at: 0.9),
+        ]
+        #expect(HeardWord.aligned(heard, to: text) == nil)
+    }
+
     @Test func noWordsAlignToNothing() {
         #expect(HeardWord.aligned([], to: "plim") == nil)
     }

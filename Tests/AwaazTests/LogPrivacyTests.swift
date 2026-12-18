@@ -29,9 +29,11 @@ import Testing
                 "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
                 "Self.name(of: session.machine.phase)", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
-                "Self.name(of: session.machine.phase)", "request",
+                "Self.name(of: session.machine.phase)", "request", "id", "id", "id",
+                "heard.count", "written", "id",
+                "words.count",
             ],
-            "\(ids), timings, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"
+            "\(ids), timings, word counts, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"
         ),
         "Awaaz/Take/RecognizerLine.swift": .init(
             [
@@ -193,6 +195,7 @@ import Testing
                 "(ContinuousClock.now - loaded).seconds, format: .fixed(precision: 1)",
                 "latency.rawValue",
                 "(ContinuousClock.now - started).seconds, format: .fixed(precision: 1)",
+                "words.map { String($0.count) } ?? \"none\"",
             ], "\(timings), and which pass was used"),
         "AwaazParakeet/ModelHome.swift": .init(
             ["entry.lastPathComponent"], "the name of a model folder this build no longer ships"),

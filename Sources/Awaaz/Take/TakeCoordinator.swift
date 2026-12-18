@@ -1315,8 +1315,7 @@ final class TakeCoordinator {
                 let fromFallback = await recognizer.lastFinishUsedFallback
                 sessions[id]?.recognition.liveFromFallback = fromFallback
                 // ADR 0002 D192
-                let heardWords = await recognizer.lastFinishWords
-                sessions[id]?.recognition.heardWords = fromFallback ? nil : heardWords
+                sessions[id]?.recognition.heardWords = await recognizer.lastFinishWords
                 return .success(text)
             } catch {
                 return .failure(error)
@@ -1901,6 +1900,31 @@ final class TakeCoordinator {
         return live
     }
 
+    // ADR 0002 D192
+    private func keptWords(
+        of recognition: RecognitionRun, raw: String, take id: UUID
+    )
+        -> [HeardWord]?
+    {
+        guard !recognition.liveFromFallback else {
+            logger.info("take \(id, privacy: .public) words dropped: fallback")
+            return nil
+        }
+        guard let heard = recognition.heardWords else {
+            logger.info("take \(id, privacy: .public) words dropped: none heard")
+            return nil
+        }
+        guard let words = HeardWord.aligned(heard, to: raw) else {
+            let written = raw.split(whereSeparator: \.isWhitespace).count
+            logger.notice(
+                "take \(id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(written, privacy: .public) in the text"
+            )
+            return nil
+        }
+        logger.info("take \(id, privacy: .public) words kept \(words.count, privacy: .public)")
+        return words
+    }
+
     private func store(
         text: String, raw: String, context: TakeContext, receipt: Receipt?, take id: UUID
     ) async {
@@ -1923,7 +1947,7 @@ final class TakeCoordinator {
             dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
             landing: session.latePaste?.landing ?? session.delivery.landing,
             // ADR 0002 D192
-            words: session.recognition.heardWords.flatMap { HeardWord.aligned($0, to: raw) })
+            words: keptWords(of: session.recognition, raw: raw, take: id))
         guard let store else {
             logger.error("take \(id, privacy: .public) not saved: the history store is not open")
             handle(.failed(.storeFailed("the history store is not open")), take: id)
