@@ -40,7 +40,7 @@ import Testing
     }
 
     func withRig(
-        takes: [String] = [etme], learn: Bool = true, fallback: Bool = false,
+        takes: [String] = [etme], learn: Bool = true, fallback: Bool = false, heard: String? = nil,
         setUp: (TakeStore) throws -> Void = { _ in }, _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -52,7 +52,7 @@ import Testing
             let defaults = TestDefaults()
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             try setUp(store)
-            let recognizer = FakeRecognizer(takes: takes, fallback: fallback)
+            let recognizer = FakeRecognizer(takes: takes, fallback: fallback, heard: heard)
             let pastes = PasteLog()
             let field = FakeFieldEditor()
             let focus = FakeFocus()
@@ -476,6 +476,17 @@ import Testing
     // ADR 0002 D192
     @Test func aTakeTheFallbackHeardStoresNoWords() async throws {
         try await withRig(fallback: true) { rig in
+            try await speak(rig)
+            let listed = try #require(try rig.store.takes(limit: 1).first)
+            let take = try #require(try rig.store.take(id: listed.id))
+            #expect(take.rawText == Self.etme)
+            #expect(take.words == nil)
+        }
+    }
+
+    // ADR 0002 D192
+    @Test func aTakeWhoseWordsDoNotMatchItsTextStoresNoWords() async throws {
+        try await withRig(heard: "log into Etme") { rig in
             try await speak(rig)
             let listed = try #require(try rig.store.takes(limit: 1).first)
             let take = try #require(try rig.store.take(id: listed.id))
