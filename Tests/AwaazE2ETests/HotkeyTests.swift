@@ -76,6 +76,22 @@ extension E2E {
             }
         }
 
+        // ADR 0008 D142
+        @Test func aDictatedTakeLandsWithoutFillersOrStutters() async throws {
+            try await withApp(
+                opensWindow: false,
+                arguments: { _ in
+                    [E2EMode.heardFlag, "um I I think we should uh go", E2EMode.holdToTalkFlag]
+                }
+            ) { app in
+                try await Self.lockedTake(app)
+                let text = try #require(Self.landed(app))
+                #expect(text.localizedCaseInsensitiveContains("I think we should go"))
+                #expect(!text.localizedCaseInsensitiveContains("um"))
+                #expect(!text.localizedCaseInsensitiveContains("uh"))
+            }
+        }
+
         // ADR 0004 D47
         @Test func aLockMadeInABurstStillStopsOnTheNextTap() async throws {
             try await Self.withTakes { app in
