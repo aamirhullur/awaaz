@@ -23,6 +23,9 @@ public struct GuardedWriter<Inner: Writer, C: Clock<Duration>>: Sendable {
         guard bytes <= limits.maxInputBytes else {
             return GuardedWrite(unchanged: request, .tooLong(bytes: bytes))
         }
+        guard !Task.isCancelled else {
+            return GuardedWrite(unchanged: request, .cancelled)
+        }
         guard flight.takeOff() else {
             return GuardedWrite(unchanged: request, .busy)
         }
