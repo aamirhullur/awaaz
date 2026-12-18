@@ -54,7 +54,9 @@ public struct Shaper: Sendable, Equatable {
         _ transcript: String, mode: TakeMode, dictionary: DictionaryMatcher?
     ) -> ShapedText {
         let heard = ShapedText(heard: transcript)
-        return shape(dictionary?.correct(heard) ?? heard, mode: mode)
+        // ADR 0008 D143
+        let cleaned = mode == .dictate ? SpokenCleanup.apply(heard) : heard
+        return shape(dictionary?.correct(cleaned) ?? cleaned, mode: mode)
     }
 
     // ADR 0008 D124

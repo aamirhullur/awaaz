@@ -217,7 +217,7 @@ final class FixLearning {
                     Self.rule(
                         theMatcherWrote: term, over: shaped.heardText(in: span.heardRange),
                         rules: matcherRules, words: vocabulary.vocabulary.words)?.spoken
-            case .heard, .snippet, .command:
+            case .heard, .snippet, .command, .cleanup:
                 fired = nil
             }
             if let fired, !spoken.contains(fired) {

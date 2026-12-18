@@ -220,7 +220,7 @@ public struct FixLearner: Sendable {
                 switch span.origin {
                 case .replacement(let replacement): .replacement(replacement)
                 case .matcher(let term): .matcher(term: term)
-                case .heard, .command, .snippet: nil
+                case .heard, .command, .snippet, .cleanup: nil
                 }
             if let misfire {
                 return caseOnly ? .reject(.ruleCaseOnly) : .misfire(misfire, typed: change.typed)

@@ -39,12 +39,15 @@ import Testing
     @Test("the text with provenance is the text the passes give", arguments: transcripts)
     func textMatches(transcript: String) {
         for mode in [TakeMode.dictate, .raw] {
+            let heard =
+                mode == .dictate
+                ? SpokenCleanup.apply(ShapedText(heard: transcript)).text : transcript
             let shaped = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: matcher)
-            #expect(shaped.text == shaper.shape(matcher.correct(transcript), mode: mode))
+            #expect(shaped.text == shaper.shape(matcher.correct(heard), mode: mode))
             #expect(shaped.heard == transcript)
             expectWellFormed(shaped)
             let plain = shaper.shapedWithProvenance(transcript, mode: mode, dictionary: nil)
-            #expect(plain.text == shaper.shape(transcript, mode: mode))
+            #expect(plain.text == shaper.shape(heard, mode: mode))
             expectWellFormed(plain)
         }
     }

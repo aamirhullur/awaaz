@@ -43,7 +43,7 @@ struct ShapedPieces {
 
 extension ShapedText {
     // ADR 0008 D76
-    func passed(through pieces: [ShapedPiece]) -> ShapedText {
+    func passed(through pieces: [ShapedPiece], removing cut: [Range<Int>] = []) -> ShapedText {
         var spans: [ShapedSpan] = []
         var text = ""
         var offset = 0
@@ -83,7 +83,9 @@ extension ShapedText {
                 offset += length
             }
         }
-        return ShapedText(heard: heard, text: text, spans: spans)
+        // ADR 0008 D146
+        let heardCut = cut.map(heardRange(under:)).filter { !$0.isEmpty }
+        return ShapedText(heard: heard, text: text, spans: spans, removed: removed + heardCut)
     }
 
     // ADR 0008 D78

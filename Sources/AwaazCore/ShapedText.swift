@@ -7,6 +7,8 @@ public struct ShapedText: Sendable, Hashable, Codable {
     public let text: String
     /// Consecutive spans that cover `text` exactly, in order.
     public let spans: [ShapedSpan]
+    /// The transcript ranges a pass took out of the text with nothing written over them, in the order they were removed.
+    public let removed: [Range<Int>]
 
     /// The transcript as heard, before any pass: one heard span over all of it.
     public init(heard: String) {
@@ -16,13 +18,15 @@ public struct ShapedText: Sendable, Hashable, Codable {
         spans =
             length == 0
             ? [] : [ShapedSpan(range: 0..<length, origin: .heard, heardRange: 0..<length)]
+        removed = []
     }
 
     /// Creates shaped text from its parts; the passes build it.
-    public init(heard: String, text: String, spans: [ShapedSpan]) {
+    public init(heard: String, text: String, spans: [ShapedSpan], removed: [Range<Int>] = []) {
         self.heard = heard
         self.text = text
         self.spans = spans
+        self.removed = removed
     }
 
     /// The spans that share at least one code unit with `range`, or the one that holds an empty `range`.
@@ -90,6 +94,8 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
         case snippet(Snippet)
         /// A line break a spoken command put in, over the words of the command.
         case command
+        /// A word the cleanup rewrote, over the word as heard: the capital of a sentence whose first word it removed.
+        case cleanup
     }
 
     /// Where the span sits in the shaped text.
