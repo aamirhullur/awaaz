@@ -710,18 +710,18 @@ final class AppState {
             return true
         }
         let screenFile = Self.argument(after: "--screen-text").map { URL(filePath: $0) }
+        let settings = settings
         if let seconds = Self.argument(after: "--read-screen").flatMap(Double.init) {
             let heard = Self.argument(after: "--heard")
             let saveTo = Self.argument(after: "--screen-out").map { URL(filePath: $0) }
             Quit.run { store in
                 await ScreenCheck.run(
                     after: seconds, heard: heard, screenFile: screenFile, saveTo: saveTo,
-                    store: store)
+                    locale: settings.locale ?? .current, store: store)
             }
             return true
         }
         guard let path = Self.argument(after: "--replay") else { return false }
-        let settings = settings
         let target = Self.replayTarget(bundleID: Self.argument(after: "--replay-app"))
         Quit.run { store in
             await Replay.run(
