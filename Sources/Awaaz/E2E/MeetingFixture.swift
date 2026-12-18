@@ -2,6 +2,7 @@ import AVFAudio
 import AVFoundation
 import AppKit
 import AwaazAudio
+import AwaazCore
 import AwaazMeetings
 import AwaazSpeech
 import Foundation

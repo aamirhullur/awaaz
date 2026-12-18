@@ -10,7 +10,11 @@ import Foundation
 // Awaaz: the token window and the seam collapse `WholeUnifiedEngine` runs on its window, without
 // the windowed TDT pipeline, its overlap merge or its seam-gap repair.
 struct ChunkProcessor {
-    typealias TokenWindow = (token: Int, timestamp: Int, confidence: Float, duration: Int)
+    // Awaaz: with the decoder's runners-up. ADR 0002 D193
+    typealias TokenWindow = (
+        token: Int, timestamp: Int, confidence: Float, duration: Int,
+        alternatives: [(token: Int, prob: Float)]
+    )
 
     // - process ~14.96s of audio per window (frame-aligned) to stay under encoder limit
     // - 2.0s overlap (frame-aligned) to give the decoder slack when merging windows
