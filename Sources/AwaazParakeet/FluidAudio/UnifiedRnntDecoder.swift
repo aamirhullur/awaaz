@@ -28,6 +28,7 @@ final class UnifiedRnntDecoder {
 
     // ADR 0002 D193
     static let alternativesKept = 3
+    static let alternativesRead = 8
     static let alternativeFloor: Float = 0.01
 
     private let decoderModel: MLModel
@@ -151,7 +152,7 @@ final class UnifiedRnntDecoder {
             let logits = output.featureValue(for: "top_k_logits")?.multiArrayValue,
             ids.count == logits.count, ids.count > 1
         else { return [] }
-        let read = min(ids.count, Self.alternativesKept + 2)
+        let read = min(ids.count, Self.alternativesRead)
         return Self.alternatives(
             ids: (0..<read).map { ids[$0].intValue },
             logits: (0..<read).map { logits[$0].floatValue },
@@ -168,7 +169,6 @@ final class UnifiedRnntDecoder {
             let score = prob * exp(logit - logits[top])
             guard score >= alternativeFloor else { break }
             kept.append((id, score))
-            if kept.count == alternativesKept { break }
         }
         return kept
     }

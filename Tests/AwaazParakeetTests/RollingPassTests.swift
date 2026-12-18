@@ -236,6 +236,27 @@ import Testing
             ])
     }
 
+    // ADR 0002 D193
+    @Test func punctuationNeverSetsAWordsConfidenceOrRunnersUp() {
+        let tokens = [
+            Token(
+                text: " plim", start: 0.4, end: 0.6, confidence: 0.95,
+                alternatives: [HeardWord.Alternative(text: " plum", score: 0.03)]),
+            Token(
+                text: ",", start: 0.6, end: 0.7, confidence: 0.4,
+                alternatives: [HeardWord.Alternative(text: ".", score: 0.35)]),
+            Token(text: " the", start: 0.9, end: 1.0, confidence: 0.99),
+        ]
+        let words = RollingPass.heardWords(of: tokens)
+        #expect(
+            words == [
+                HeardWord(
+                    text: "plim,", start: 0.4, end: 0.7, confidence: 0.95,
+                    alternatives: [HeardWord.Alternative(text: "plum", score: 0.03)]),
+                HeardWord(text: "the", start: 0.9, end: 1.0, confidence: 0.99),
+            ])
+    }
+
     @Test func aReleaseHearsOnFromTheCommit() async throws {
         let words = take(80)
         let commit = try #require(

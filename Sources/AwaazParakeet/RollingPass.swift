@@ -55,6 +55,11 @@ public enum RollingPass {
         }
 
         var startsWord: Bool { text.hasPrefix(" ") && !isPunctuation }
+        // ADR 0002 D193
+        var isSpelled: Bool { Self.spells(text) }
+        static func spells(_ text: String) -> Bool {
+            text.contains { $0.isLetter || $0.isNumber }
+        }
         var isPunctuation: Bool {
             let bare = text.trimmingCharacters(in: .whitespaces)
             return !bare.isEmpty && bare.allSatisfy { Self.punctuation.contains($0) }
@@ -295,13 +300,14 @@ public enum RollingPass {
                         alternatives: Word.alternatives(of: token, after: "")))
             } else {
                 let last = words.count - 1
-                if token.confidence < words[last].confidence {
+                // ADR 0002 D193
+                if token.isSpelled, token.confidence < words[last].confidence {
                     words[last].alternatives = Word.alternatives(
                         of: token, after: words[last].text)
+                    words[last].confidence = token.confidence
                 }
                 words[last].text += token.text
                 words[last].end = token.end
-                words[last].confidence = min(words[last].confidence, token.confidence)
             }
         }
         return words

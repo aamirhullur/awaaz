@@ -59,11 +59,16 @@ final class Tokenizer: Sendable {
     static func alternatives(
         _ candidates: [(token: Int, prob: Float)], in vocabulary: [Int: String]
     ) -> [HeardWord.Alternative] {
-        candidates.compactMap { candidate in
-            vocabulary[candidate.token].map {
-                HeardWord.Alternative(
-                    text: $0.replacingOccurrences(of: "\u{2581}", with: " "), score: candidate.prob)
+        Array(
+            candidates.lazy.compactMap { candidate -> HeardWord.Alternative? in
+                guard let piece = vocabulary[candidate.token],
+                    !(piece.hasPrefix("<") && piece.hasSuffix(">")),
+                    RollingPass.Token.spells(piece)
+                else { return nil }
+                return HeardWord.Alternative(
+                    text: piece.replacingOccurrences(of: "\u{2581}", with: " "),
+                    score: candidate.prob)
             }
-        }
+            .prefix(UnifiedRnntDecoder.alternativesKept))
     }
 }
