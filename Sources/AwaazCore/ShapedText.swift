@@ -7,6 +7,8 @@ public struct ShapedText: Sendable, Hashable, Codable {
     public let text: String
     /// Consecutive spans that cover `text` exactly, in order.
     public let spans: [ShapedSpan]
+    /// The transcript ranges a pass took out of the text with nothing written over them, in the order they were removed.
+    public let removed: [Range<Int>]
 
     /// The transcript as heard, before any pass: one heard span over all of it.
     public init(heard: String) {
@@ -16,13 +18,15 @@ public struct ShapedText: Sendable, Hashable, Codable {
         spans =
             length == 0
             ? [] : [ShapedSpan(range: 0..<length, origin: .heard, heardRange: 0..<length)]
+        removed = []
     }
 
     /// Creates shaped text from its parts; the passes build it.
-    public init(heard: String, text: String, spans: [ShapedSpan]) {
+    public init(heard: String, text: String, spans: [ShapedSpan], removed: [Range<Int>] = []) {
         self.heard = heard
         self.text = text
         self.spans = spans
+        self.removed = removed
     }
 
     /// The spans that share at least one code unit with `range`, or the one that holds an empty `range`.
@@ -34,11 +38,11 @@ public struct ShapedText: Sendable, Hashable, Codable {
         }
     }
 
-    /// The transcript range the text in `range` was copied from; nil when any part came from a pass, or `range` is not wholly inside the text.
+    /// The transcript range the text in `range` was copied from; nil when any part came from a pass that changed its letters' places, or `range` is not wholly inside the text.
     public func heardRange(of range: Range<Int>) -> Range<Int>? {
         guard range.lowerBound >= 0, range.upperBound <= text.utf16.count else { return nil }
         let covering = spans(overlapping: range)
-        guard !covering.isEmpty, covering.allSatisfy({ $0.origin == .heard }) else { return nil }
+        guard !covering.isEmpty, covering.allSatisfy(\.origin.keepsHeardPlaces) else { return nil }
         // ADR 0008 D14
         var lower: Int?
         var upper = 0
@@ -90,6 +94,17 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
         case snippet(Snippet)
         /// A line break a spoken command put in, over the words of the command.
         case command
+        /// A word the cleanup rewrote, over the word as heard: the capital of a sentence whose first word it removed. Its letters line up with the heard word's one for one.
+        case cleanup
+
+        // ADR 0008 D146
+        /// Whether each code unit of the span sits where its heard counterpart does, so a part of it maps onto the transcript by offset.
+        public var keepsHeardPlaces: Bool {
+            switch self {
+            case .heard, .cleanup: true
+            case .matcher, .replacement, .snippet, .command: false
+            }
+        }
     }
 
     /// Where the span sits in the shaped text.

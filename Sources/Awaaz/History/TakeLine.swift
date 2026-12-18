@@ -136,7 +136,7 @@ struct TakeLine: Equatable, Identifiable {
         switch change.origin {
         case .replacement(let rule): misfire = .replacement(rule)
         case .matcher(let term): misfire = .matcher(term: term)
-        case .heard, .snippet, .command: return (lead, nil)
+        case .heard, .snippet, .command, .cleanup: return (lead, nil)
         }
         var record = FixLearning.record(of: misfire, among: records)
         // ADR 0009 D49

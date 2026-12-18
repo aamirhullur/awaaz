@@ -43,7 +43,7 @@ struct ShapedPieces {
 
 extension ShapedText {
     // ADR 0008 D76
-    func passed(through pieces: [ShapedPiece]) -> ShapedText {
+    func passed(through pieces: [ShapedPiece], removing cut: [Range<Int>] = []) -> ShapedText {
         var spans: [ShapedSpan] = []
         var text = ""
         var offset = 0
@@ -83,7 +83,9 @@ extension ShapedText {
                 offset += length
             }
         }
-        return ShapedText(heard: heard, text: text, spans: spans)
+        // ADR 0008 D146
+        let heardCut = cut.map(heardRange(under:)).filter { !$0.isEmpty }
+        return ShapedText(heard: heard, text: text, spans: spans, removed: removed + heardCut)
     }
 
     // ADR 0008 D78
@@ -103,7 +105,7 @@ extension ShapedText {
 extension ShapedSpan {
     // ADR 0008 D79
     func heardRange(of part: Range<Int>) -> Range<Int> {
-        guard origin == .heard else { return heardRange }
+        guard origin.keepsHeardPlaces else { return heardRange }
         let shift = heardRange.lowerBound - range.lowerBound
         return (part.lowerBound + shift)..<(part.upperBound + shift)
     }

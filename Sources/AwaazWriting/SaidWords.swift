@@ -32,7 +32,8 @@ struct SaidWords {
         let run: Range<Int>
     }
 
-    static let fillers: Set<String> = ["um", "uh", "er", "erm", "ah", "hmm", "mm", "uhm"]
+    // ADR 0008 D142
+    static let fillers = SpokenCleanup.fillers.union(["hmm", "mm"])
 
     static let cues: [[String]] = [
         ["no"], ["sorry"], ["i", "mean"], ["actually"], ["wait"], ["rather"], ["or", "rather"],

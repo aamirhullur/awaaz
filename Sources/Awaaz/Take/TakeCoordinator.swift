@@ -1413,9 +1413,10 @@ final class TakeCoordinator {
     // ADR 0008 D12
     private func shape(_ transcript: String, mode: TakeMode, take id: UUID) async {
         await sessions[id]?.tasks[.screenRead]?.value
+        guard let session = sessions[id] else { return handle(.shaped(transcript), take: id) }
         let rules = textRules
-        var dictionary = sessions[id]?.dictionary
-        if let plain = dictionary, let session = sessions[id], !session.screen.isEmpty,
+        var dictionary = session.dictionary
+        if let plain = dictionary, !session.screen.isEmpty,
             let withScreen = rules.dictionary(
                 for: session.locale, screen: session.screen, expandsSnippets: true)
         {
@@ -1423,7 +1424,8 @@ final class TakeCoordinator {
                 before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
             dictionary = withScreen
         }
-        let shaped = rules.take(transcript, mode: mode, dictionary: dictionary)
+        let shaped = rules.take(
+            transcript, mode: mode, locale: session.locale, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
     }

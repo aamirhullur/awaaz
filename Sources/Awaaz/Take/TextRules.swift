@@ -40,15 +40,18 @@ nonisolated struct TextRules: Sendable {
     }
 
     // ADR 0008 D12
-    func take(_ transcript: String, mode: TakeMode, dictionary: DictionaryMatcher?) -> ShapedText {
+    func take(
+        _ transcript: String, mode: TakeMode, locale: Locale, dictionary: DictionaryMatcher?
+    ) -> ShapedText {
         shaper(expandsSnippets: true).shapedWithProvenance(
-            transcript, mode: mode, dictionary: dictionary)
+            transcript, mode: mode, locale: locale, dictionary: dictionary)
     }
 
     // ADR 0008 D123
     func remote(_ transcript: String, locale: Locale) -> String {
         shaper(expandsSnippets: false).shapedWithProvenance(
-            transcript, mode: .dictate, dictionary: dictionary(for: locale, expandsSnippets: false)
+            transcript, mode: .dictate, locale: locale,
+            dictionary: dictionary(for: locale, expandsSnippets: false)
         ).text
     }
 

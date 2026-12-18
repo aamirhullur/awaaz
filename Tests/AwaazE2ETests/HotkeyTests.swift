@@ -76,6 +76,26 @@ extension E2E {
             }
         }
 
+        // ADR 0008 D142
+        @Test func aDictatedTakeLandsWithoutFillersOrStutters() async throws {
+            let heard =
+                "um I I think the the plan is er very very good uh call room one one and ask Velda Velda at the ER"
+            try await withApp(
+                opensWindow: false,
+                arguments: { _ in [E2EMode.heardFlag, heard, E2EMode.holdToTalkFlag] }
+            ) { app in
+                try await Self.lockedTake(app)
+                let text = try #require(Self.landed(app))
+                try? "heard: \(heard)\nlanded: \(text)\n".write(
+                    to: app.artifacts.appending(path: "cleanup.txt"), atomically: true,
+                    encoding: .utf8)
+                #expect(
+                    text
+                        == "I think the plan is very very good call room one one and ask Velda Velda at the ER"
+                )
+            }
+        }
+
         // ADR 0004 D47
         @Test func aLockMadeInABurstStillStopsOnTheNextTap() async throws {
             try await Self.withTakes { app in

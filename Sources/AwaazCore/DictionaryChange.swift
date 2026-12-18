@@ -27,7 +27,7 @@ extension ShapedText {
         for span in spans {
             switch span.origin {
             case .replacement, .matcher: break
-            case .heard, .snippet, .command: continue
+            case .heard, .snippet, .command, .cleanup: continue
             }
             // ADR 0008 D13
             if let last = parts.last, last.origin == span.origin,
