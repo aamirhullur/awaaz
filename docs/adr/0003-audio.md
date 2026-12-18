@@ -44,7 +44,7 @@ Whether the press muted other apps' audio, which the take's capture ending unmut
 
 ### D7. Opening the microphone is cancellable
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.captureOpening)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.CaptureRun.opening)
 
 The microphone opening, off the main actor; cancelled with the take, so a take dropped while it waited for the microphone never opens it.
 

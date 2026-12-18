@@ -92,7 +92,7 @@ An English take refused while Unified's models load stays refused: Apple's recog
 
 ### D15. Live text keeps updating after release
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.liveSoFar)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.RecognitionRun.liveSoFar)
 
 Everything the live recognizer has heard so far, its volatile tail included; it keeps updating after the release while the recognizer hears the take's last audio.
 
@@ -152,7 +152,7 @@ The live recognizer's finish, or, when it is slow, what the take settles on with
 
 ### D25. Abandon a live finish on cancel
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.cancelSession)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.end(take:cancelling:))
 
 A live finish still in flight is abandoned, not awaited: a take dropped behind a slow finish once held the recognizer, and so the next press, until that finish returned.
 
@@ -164,9 +164,9 @@ Cancels the take's live session once it has started, so a recognizer still start
 
 ### D27. Settled takes abandon their slow finish
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.finishSession)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.end(take:cancelling:))
 
-A take that settled without its slow live finish still holds the recognizer: the finish is abandoned, as cancelSession does, and the next take waits only for that. A press right after a quiet tap once started over the finish and failed.
+A take that settled without its slow live finish still holds the recognizer: the finish is abandoned, as a cancelled take's is, and the next take waits only for that. A press right after a quiet tap once started over the finish and failed.
 
 ### D28. 200 or no status restarts the file
 
