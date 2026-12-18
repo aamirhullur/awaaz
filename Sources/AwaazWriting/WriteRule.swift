@@ -51,31 +51,100 @@ enum ProtectedTokens {
         "cannot",
     ]
 
-    static func numbers(in text: String) -> [String] {
-        let listMarker = /^[ \t]*\d+[.)][ \t]/.anchorsMatchLineEndings()
-        return text.replacing(listMarker, with: "").matches(of: /\d+/).map { String($0.output) }
-    }
-
     static func isNegation(_ word: String) -> Bool {
         negations.contains(word) || word.hasSuffix("n't")
     }
 
-    static func negationCount(in text: String) -> Int {
-        words(in: text).count(where: isNegation)
-    }
-
-    static func negatedWords(in text: String) -> [String?] {
-        let tokens = words(in: text)
+    static func negatedWords(in tokens: [String]) -> [NegatedPlace] {
+        let isContent = { (word: String) in
+            !isNegation(word) && !WriteRule.functionWords.contains(word)
+        }
         return tokens.indices.filter { isNegation(tokens[$0]) }.map { index in
-            tokens[(index + 1)...].first {
-                !isNegation($0) && !WriteRule.functionWords.contains($0)
-            }
+            NegatedPlace(
+                before: tokens[..<index].last(where: isContent),
+                after: tokens[(index + 1)...].first(where: isContent))
         }
     }
 
     static func words(in text: String) -> [String] {
         let straight = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
         return TextToken.tokenize(straight[...]).filter(\.isWord).map { String($0.text) }
+    }
+}
+
+struct NegatedPlace: Equatable {
+    var before: String?
+    var after: String?
+}
+
+// ADR 0008 D136
+struct Spoken {
+    static let fillers: [[String]] = [
+        ["um"], ["uh"], ["er"], ["erm"], ["hmm"], ["like"], ["so"], ["well"], ["okay"], ["ok"],
+        ["alright"], ["all", "right"], ["basically"], ["actually"], ["sorry"], ["you", "know"],
+        ["i", "mean"],
+    ]
+
+    static let cues: [[String]] = [
+        ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"],
+        ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"],
+        (1...20).map(String.init),
+    ]
+
+    let text: String
+    let numbers: [String]
+    let numbersWithMarkers: [String]
+    let allWords: [String]
+    let words: [String]
+    let contentWords: Set<String>
+    let negations: Int
+    let negatedWords: [NegatedPlace]
+
+    init(_ text: String) {
+        let body = text.replacing(/^[ \t]*\d+[.)][ \t]/.anchorsMatchLineEndings(), with: "")
+        self.text = text
+        numbers = body.matches(of: /\d+/).map { String($0.output) }
+        numbersWithMarkers = text.matches(of: /\d+/).map { String($0.output) }
+        allWords = ProtectedTokens.words(in: body)
+        words = Self.withoutCues(Self.withoutFillers(allWords))
+        contentWords = Set(words).subtracting(WriteRule.functionWords)
+        negations = allWords.count(where: ProtectedTokens.isNegation)
+        negatedWords = ProtectedTokens.negatedWords(in: words)
+    }
+
+    static func fillerLength(at index: Int, in words: [String]) -> Int? {
+        fillers.first { words[index...].starts(with: $0) }?.count
+    }
+
+    private static func withoutFillers(_ words: [String]) -> [String] {
+        var kept: [String] = []
+        var index = 0
+        while index < words.count {
+            if let length = fillerLength(at: index, in: words) {
+                index += length
+            } else {
+                kept.append(words[index])
+                index += 1
+            }
+        }
+        return kept
+    }
+
+    private static func withoutCues(_ words: [String]) -> [String] {
+        let cueIndices =
+            cues.map { counting in
+                words.indices.reduce(into: [Int]()) { found, index in
+                    if found.count < counting.count, words[index] == counting[found.count] {
+                        found.append(index)
+                    }
+                }
+            }.max { $0.count < $1.count } ?? []
+        guard cueIndices.count >= 2 else { return words }
+        var dropped = Set(cueIndices)
+        for index in cueIndices where index > 0 && words[index - 1] == "number" {
+            dropped.insert(index - 1)
+        }
+        return words.indices.filter { !dropped.contains($0) }.map { words[$0] }
     }
 }
 
@@ -104,7 +173,9 @@ public enum WriteRule: String, Sendable, CaseIterable {
     static func broken(
         by output: String, input: String, mode: TakeMode, limits: WriterLimits
     ) -> WriteRule? {
-        allCases.first {
+        let output = Spoken(output)
+        let input = Spoken(input)
+        return allCases.first {
             $0.applies(in: mode) && $0.isBroken(by: output, input: input, limits: limits)
         }
     }
@@ -116,22 +187,22 @@ public enum WriteRule: String, Sendable, CaseIterable {
         }
     }
 
-    private func isBroken(by output: String, input: String, limits: WriterLimits) -> Bool {
+    private func isBroken(by output: Spoken, input: Spoken, limits: WriterLimits) -> Bool {
         switch self {
         case .empty:
-            Self.isBlank(output) && !Self.isBlank(input)
+            Self.isBlank(output.text) && !Self.isBlank(input.text)
         case .length:
-            Double(output.count) > Double(input.count) * limits.lengthRatio
+            Double(output.text.count) > Double(input.text.count) * limits.lengthRatio
                 + Double(limits.lengthSlack)
         case .numbers:
-            ProtectedTokens.numbers(in: output).sorted()
-                != ProtectedTokens.numbers(in: input).sorted()
+            ![output.numbers, output.numbersWithMarkers].map { $0.sorted() }
+                .contains(input.numbers.sorted())
         case .numberOrder:
-            ProtectedTokens.numbers(in: output) != ProtectedTokens.numbers(in: input)
+            ![output.numbers, output.numbersWithMarkers].contains(input.numbers)
         case .negations:
-            ProtectedTokens.negationCount(in: output) != ProtectedTokens.negationCount(in: input)
+            output.negations != input.negations
         case .negationPlace:
-            ProtectedTokens.negatedWords(in: output) != ProtectedTokens.negatedWords(in: input)
+            output.negatedWords != input.negatedWords
         case .chatOpener:
             Self.opener(of: output).map { !Self.opens(input, with: $0) } ?? false
         case .sharedWords:
@@ -143,7 +214,7 @@ public enum WriteRule: String, Sendable, CaseIterable {
 
     static let openers: [[String]] = [
         ["here", "is"], ["here's"], ["here", "are"], ["of", "course"], ["yes"], ["yeah"], ["no"],
-        ["sure"], ["okay"], ["ok"], ["certainly"], ["absolutely"], ["alright"],
+        ["sure"], ["okay"], ["ok"], ["certainly"], ["absolutely"], ["alright"], ["all", "right"],
     ]
 
     static let functionWords: Set<String> = [
@@ -151,35 +222,30 @@ public enum WriteRule: String, Sendable, CaseIterable {
         "for", "with", "by", "from", "as", "is", "are", "was", "were", "be", "been", "am", "it",
         "its", "it's", "this", "that", "these", "those", "i", "me", "my", "we", "us", "our", "you",
         "your", "he", "him", "his", "she", "her", "they", "them", "their", "do", "does", "did",
-        "have", "has", "had", "will", "would", "can", "could", "should", "just", "um", "uh",
-        "like",
+        "have", "has", "had", "will", "would", "can", "could", "should", "just",
     ]
-
-    private static let fillers: Set<String> = ["um", "uh", "so", "well", "like", "okay"]
 
     private static func isBlank(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private static func opener(of text: String) -> [String]? {
-        let words = ProtectedTokens.words(in: text)
-        return openers.first { words.starts(with: $0) }
+    private static func opener(of text: Spoken) -> [String]? {
+        openers.first { text.allWords.starts(with: $0) }
     }
 
-    private static func opens(_ input: String, with opener: [String]) -> Bool {
-        let words = ProtectedTokens.words(in: input)
-        let leadingFillers = words.prefix(while: fillers.contains).count
-        return (0...leadingFillers).contains { words.dropFirst($0).starts(with: opener) }
+    private static func opens(_ input: Spoken, with opener: [String]) -> Bool {
+        let words = input.allWords
+        var start = 0
+        while true {
+            if words.dropFirst(start).starts(with: opener) { return true }
+            guard let length = Spoken.fillerLength(at: start, in: words) else { return false }
+            start += length
+        }
     }
 
-    private static func share(of text: String, foundIn other: String) -> Double {
-        let content = contentWords(in: text)
-        let otherWords = Set(ProtectedTokens.words(in: other))
-        guard !content.isEmpty else { return contentWords(in: other).isEmpty ? 1 : 0 }
-        return Double(content.intersection(otherWords).count) / Double(content.count)
-    }
-
-    private static func contentWords(in text: String) -> Set<String> {
-        Set(ProtectedTokens.words(in: text)).subtracting(functionWords)
+    private static func share(of text: Spoken, foundIn other: Spoken) -> Double {
+        let content = text.contentWords
+        guard !content.isEmpty else { return other.contentWords.isEmpty ? 1 : 0 }
+        return Double(content.intersection(other.allWords).count) / Double(content.count)
     }
 }
