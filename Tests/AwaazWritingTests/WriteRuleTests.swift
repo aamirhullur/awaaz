@@ -114,8 +114,17 @@ import Testing
             ("meet at 3, no, 4", "Meet at 4.", "a number corrected by a number goes with its cue"),
             (
                 "meet at 3, no, meet at 4", "Meet at 4.",
-                "a corrected run repaired from its first word goes"
+                "a corrected run said again with one word changed goes"
             ),
+            (
+                "we need two chairs, sorry, three chairs", "We need three chairs.",
+                "the changed word may be the run's first"
+            ),
+            (
+                "send it to the main office, sorry, to the office", "Send it to the office.",
+                "a repair may leave one word out"
+            ),
+            ("meet at 3, no, at about 4", "Meet at about 4.", "a repair may add one word"),
             (
                 "tell sam it's ready, sorry, it's not ready", "Tell Sam it's not ready.",
                 "a corrected run goes with sorry, and the repair keeps its not"
@@ -236,7 +245,23 @@ import Testing
             ("well water is unsafe", "Water is unsafe.", "an opener with no comma after it"),
             (
                 "i'll be late, sorry, traffic is bad", "Traffic is bad.",
-                "a run of words is corrected only by a repair that starts the same way"
+                "a clause after an apology is not a repair"
+            ),
+            (
+                "i'll be late, sorry, i'll call you", "I'll call you.",
+                "a next clause that starts with the same word is not a repair"
+            ),
+            (
+                "the build is green, actually, the deploy failed", "The deploy failed.",
+                "a repair changes at most one word of the run"
+            ),
+            (
+                "wait for dana, sorry, for sam", "For Sam.",
+                "a cue word that starts the run is a word"
+            ),
+            (
+                "go home, sorry, home is far", "Home is far.",
+                "a shorter repair keeps the run's first word"
             ),
             (
                 "meeting moved to 3, sorry, the room was booked", "The room was booked.",

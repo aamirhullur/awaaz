@@ -187,12 +187,30 @@ struct SaidWords {
     }
 
     private func repairs(_ correction: Correction, at start: Int) -> Bool {
-        let content = correction.run.map { words[$0] }.filter {
-            !Self.fillers.contains($0) && !Self.cueWords.contains($0)
+        var content = correction.run.map { words[$0] }.filter { !Self.fillers.contains($0) }
+        while content.count > 1, let last = content.last, Self.cueWords.contains(last) {
+            content.removeLast()
         }
-        if content.count > 1, kept[start] != content[0] { return false }
+        let repair = Array(kept[start..<min(start + content.count + 1, kept.count)])
+        if content.count > 1, !Self.restates(content, in: repair) { return false }
         guard content.contains(where: Self.isNumber) else { return true }
-        return kept[start..<min(start + content.count, kept.count)].contains(where: Self.isNumber)
+        return repair.contains(where: Self.isNumber)
+    }
+
+    static func restates(_ run: [String], in repair: [String]) -> Bool {
+        var previous = Array(0...repair.count)
+        for (row, word) in run.enumerated() {
+            var current = [row + 1] + Array(repeating: 0, count: repair.count)
+            for column in repair.indices {
+                current[column + 1] = min(
+                    previous[column + 1] + 1, current[column] + 1,
+                    previous[column] + (word == repair[column] ? 0 : 1))
+            }
+            previous = current
+        }
+        return previous.indices.contains { length in
+            previous[length] <= 1 && (length >= run.count || run.first == repair.first)
+        }
     }
 
     static func isNumber(_ word: String) -> Bool {
