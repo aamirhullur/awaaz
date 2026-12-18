@@ -227,7 +227,7 @@ import Testing
             call.you.say(2, loudness: 0.25)
             call.you.pause(4)
             call.rig.key.press(at: 0)
-            try #require(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            try #require(await eventually { call.rig.coordinator.line.recognizerHolder == .takes })
             try await call.start(.everyApp)
             call.play(through: 2.5)
             call.rig.key.release(at: 2.5)

@@ -1,6 +1,6 @@
 name: Cleanup eval
 
-# ADR 0013 D444
+# ADR 0013 D447
 on:
   workflow_dispatch:
   pull_request:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # ADR 0013 D445
+  # ADR 0013 D448
   clips:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -47,7 +47,7 @@ jobs:
           path: clips
           key: ${{ steps.key.outputs.clips }}
 
-  # ADR 0013 D446
+  # ADR 0013 D449
   transcribe:
     needs: clips
     runs-on: xcode-27
@@ -90,7 +90,7 @@ jobs:
         run: |
           set -o pipefail
           swift build --product Awaaz --scratch-path .build-verify 2>&1 | tail -20
-      # ADR 0013 D447
+      # ADR 0013 D450
       - name: Restore model
         id: model
         if: steps.heard.outputs.cache-hit != 'true'
@@ -134,7 +134,7 @@ jobs:
         with:
           path: heard.jsonl
           key: ${{ steps.keys.outputs.heard }}
-      # ADR 0013 D448
+      # ADR 0013 D451
       - name: Collect
         env:
           PIN: ${{ steps.keys.outputs.pin }}

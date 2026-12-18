@@ -279,7 +279,7 @@ def dictation(cache):
     return chosen
 
 
-# ADR 0013 D445
+# ADR 0013 D448
 def manifest(args):
     clips = []
     for name, pick in (("edacc", edacc), ("ami", ami), ("earnings22", earnings), ("dictation", dictation)):
@@ -293,7 +293,7 @@ def manifest(args):
     args.out.write_text("".join(json.dumps(c, sort_keys=True) + "\n" for c in clips))
 
 
-# ADR 0013 D445
+# ADR 0013 D448
 def fetch(args):
     import numpy as np
     import soundfile as sf
@@ -349,7 +349,7 @@ def fetch(args):
     print(f"{len(index)} clips, {sum(x['seconds'] for x in index) / 3600:.2f} h", file=sys.stderr)
 
 
-# ADR 0013 D448
+# ADR 0013 D451
 def collect(args):
     clips = {json.loads(line)["wav"]: json.loads(line) for line in (args.clips / "clips.jsonl").read_text().splitlines()}
     manifest = {json.loads(line)["id"]: json.loads(line) for line in args.manifest.read_text().splitlines() if line.strip()}

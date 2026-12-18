@@ -28,6 +28,12 @@ import Testing
         let accessibility: MovableAccessibility
         let panel: PanelKeys
         let fronts: AsyncStream<Void>.Continuation
+        let pressNotes: PressNotes
+    }
+
+    final class PressNotes {
+        var lines: [String] = []
+        var onLine: (String) -> Void = { _ in }
     }
 
     final class OwnWindowCover {
@@ -109,6 +115,11 @@ import Testing
             parts.ownWindowCovers = { _ in ownWindow.covers }
             let panel = PanelKeys()
             parts.pressGivesWay = { panel.held }
+            let pressNotes = PressNotes()
+            parts.notePressRead = { line in
+                pressNotes.lines.append(line)
+                pressNotes.onLine(line)
+            }
             let (frontStream, fronts) = AsyncStream<Void>.makeStream(
                 bufferingPolicy: .bufferingNewest(1))
             parts.frontChanges = { frontStream }
@@ -128,7 +139,7 @@ import Testing
                     events: events, outline: outline, pastes: pastes, recognizer: recognizer,
                     store: store,
                     ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
-                    panel: panel, fronts: fronts))
+                    panel: panel, fronts: fronts, pressNotes: pressNotes))
         }
         // ADR 0013 D430
         #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
@@ -140,6 +151,74 @@ import Testing
         #expect(await eventually { rig.recognizer.fed >= fed + 10 })
         rig.coordinator.hotkeyEvent(.up)
         #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
+    }
+
+    static let savesAudio = AwaazCore.Settings(
+        locale: Locale(identifier: "en_US"), saveAudio: true, learnFromFixes: false)
+
+    private static func recordings(of rig: Rig) throws -> () -> Int {
+        let scratch = StoreOpener.scratchDirectory(in: rig.store.directory)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        return {
+            let files = try? FileManager.default.contentsOfDirectory(
+                at: scratch, includingPropertiesForKeys: nil)
+            return (files ?? []).count { $0.pathExtension == "m4a" }
+        }
+    }
+
+    // ADR 0013 D445
+    @Test func aFinishedTakeRemovesItsAudioFile() async throws {
+        try await withRig(settings: Self.savesAudio) { rig in
+            let recordings = try Self.recordings(of: rig)
+            #expect(recordings() == 0)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(recordings() == 1)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(recordings() == 0)
+        }
+    }
+
+    // ADR 0013 D445
+    @Test func escapeRemovesTheTakesAudioFile() async throws {
+        try await withRig(settings: Self.savesAudio) { rig in
+            let recordings = try Self.recordings(of: rig)
+            #expect(recordings() == 0)
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(recordings() == 1)
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(await eventually { recordings() == 0 })
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.isEmpty)
+        }
+    }
+
+    // ADR 0013 D445
+    @Test func escapeKeepsTheAudioFileUntilTheCaptureReturns() async throws {
+        try await withRig(settings: Self.savesAudio) { rig in
+            let recordings = try Self.recordings(of: rig)
+            defer { rig.recognizer.releaseFeed() }
+            let fed = rig.recognizer.fed
+            rig.recognizer.holdFeed(number: fed + 10)
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.feedHeld })
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            await take(rig)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(
+                recordings() == 1, "the cancelled take's file is kept while its capture task runs")
+            rig.recognizer.releaseFeed()
+            #expect(await eventually { recordings() == 0 })
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.count == 1)
+        }
     }
 
     // ADR 0013 D430
@@ -212,6 +291,63 @@ import Testing
             #expect(stored.appBundleID == "com.apple.Notes")
             #expect(stored.windowTitle == "Untitled")
             #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    // ADR 0006 D49
+    @Test func escapeWhileThePressWaitsForTheKeysStopsItsReads() async throws {
+        try await withRig { rig in
+            rig.panel.held = true
+            let asked = rig.focus.asks.all
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(
+                await eventually {
+                    rig.pressNotes.lines.contains { $0.hasPrefix("front app 42") }
+                        && rig.focus.asks.all > asked
+                })
+            let focusAsks = rig.focus.asks.all
+            let reads = rig.accessibility.reads
+            rig.coordinator.hotkeyEvent(.escape)
+            #expect(
+                await eventually {
+                    rig.pressNotes.lines.contains("press read stopped, the take is over")
+                })
+            #expect(!rig.coordinator.hasTakeInFlight)
+            #expect(rig.focus.asks.all == focusAsks, "no focus read after Escape")
+            #expect(rig.accessibility.reads == reads, "no context read after Escape")
+            #expect(
+                !rig.pressNotes.lines.contains {
+                    $0.hasPrefix("keys back") || $0.hasPrefix("read:")
+                })
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.isEmpty)
+        }
+    }
+
+    // ADR 0006 D49
+    @Test func aScreenReadNotYetStartedNeverRunsAfterEscape() async throws {
+        try await withRig { rig in
+            rig.panel.held = true
+            rig.focus.now = FocusSnapshot(
+                pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
+            var readsAtEscape: [String]?
+            rig.pressNotes.onLine = {
+                [weak coordinator = rig.coordinator, accessibility = rig.accessibility] line in
+                guard line.hasPrefix("read:"), readsAtEscape == nil else { return }
+                readsAtEscape = accessibility.reads
+                coordinator?.hotkeyEvent(.escape)
+            }
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(
+                await eventually {
+                    rig.pressNotes.lines.contains("screen read stopped, the take is over")
+                })
+            #expect(!rig.coordinator.hasTakeInFlight)
+            let atEscape = try #require(readsAtEscape)
+            #expect(rig.accessibility.reads == atEscape, "nothing is read after Escape")
+            #expect(!atEscape.contains("windowText"))
+            let stored = try rig.store.takes(limit: 10)
+            #expect(stored.isEmpty)
         }
     }
 

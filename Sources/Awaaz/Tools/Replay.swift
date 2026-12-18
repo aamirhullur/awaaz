@@ -28,7 +28,7 @@ nonisolated enum Replay {
             // ADR 0007 D33
             let opened = try await store.open()
             // ADR 0012 D75
-            let vocabulary = try await opened.store.onQueue { store in try store.vocabulary() }
+            let rules = try await opened.store.onQueue { store in try Self.rules(in: store) }
             let raw: String
             if UnifiedRecognizer.hears(locale), let unified = EnglishModels.recognizer {
                 guard
@@ -37,7 +37,8 @@ nonisolated enum Replay {
                 else { return 1 }
                 raw = heard.text
             } else {
-                raw = try await AppleSpeechRecognizer().transcribe(file: file, locale: locale)
+                raw = try await AppleSpeechRecognizer().transcribe(
+                    file: file, locale: locale, vocabulary: rules.vocabulary.words)
             }
             guard !raw.isEmpty else {
                 Logger.app.notice(
@@ -49,18 +50,10 @@ nonisolated enum Replay {
             let (audio, levels, _) = try transcode(
                 file, into: StoreOpener.scratchDirectory(in: opened.store.directory), take: id)
             defer { try? FileManager.default.removeItem(at: audio.url) }
-            let heard =
-                DictionaryMatcher.applies(to: locale)
-                ? DictionaryMatcher(
-                    words: vocabulary.words, replacements: vocabulary.replacements,
-                    holding: vocabulary.snippets.map(\.trigger),
-                    screen: screenFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-                        .map(ScreenWords.init(text:)) ?? ScreenWords()
-                ).correct(raw) : raw
-            let final = Shaper(
-                replacements: vocabulary.replacements, snippets: vocabulary.snippets
-            )
-            .shape(heard, mode: .dictate)
+            let final = text(
+                raw, rules: rules, locale: locale,
+                screen: screenFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                    .map(ScreenWords.init(text:)) ?? ScreenWords())
             print(final)
             let record = TakeRecord(
                 id: id, startedAt: startedAt, durationMs: Int((audio.duration * 1000).rounded()),
@@ -77,6 +70,23 @@ nonisolated enum Replay {
             FileHandle.standardError.write(Data("replay failed: \(error)\n".utf8))
             return 1
         }
+    }
+
+    // ADR 0013 D444
+    static func rules(in store: TakeStore) throws -> TextRules {
+        TextRules(
+            vocabulary: try store.vocabulary(),
+            reach: TextRules.reach(try store.replacementRecords()))
+    }
+
+    // ADR 0013 D444
+    static func text(
+        _ raw: String, rules: TextRules, locale: Locale, screen: ScreenWords
+    ) -> String {
+        rules.take(
+            raw, mode: .dictate,
+            dictionary: rules.dictionary(for: locale, screen: screen, expandsSnippets: true)
+        ).text
     }
 
     // ADR 0013 D87

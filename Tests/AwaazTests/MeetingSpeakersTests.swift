@@ -166,7 +166,7 @@ import Testing
             #expect(await eventually { voices.added.count == 3 })
             let stopping = Task { await call.meetings.stop() }
             try #require(await eventually { voices.finishWaits })
-            #expect(call.rig.coordinator.recognizerHolder == .nobody)
+            #expect(call.rig.coordinator.line.recognizerHolder == .nobody)
             call.rig.key.press(at: 0)
             #expect(await eventually { call.rig.recognizer.sessionsStarted == 1 })
             call.rig.key.release(at: 1)
