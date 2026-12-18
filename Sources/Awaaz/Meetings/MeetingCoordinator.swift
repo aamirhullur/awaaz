@@ -1329,11 +1329,12 @@ final class MeetingCoordinator {
 
     private func line(from segment: TrackTake.Segment, of track: Track) -> [HeardLine] {
         guard let live, !segment.words.isEmpty else { return [] }
-        let dictionary = takes.lineDictionary(
+        let rules = takes.textRules
+        let dictionary = rules.lineDictionary(
             locale: live.locale, screen: live.words.screen(usingWindow: settings.usesScreenWords),
             reusing: live.dictionary)
         self.live?.dictionary = dictionary
-        let text = takes.shapedLine(segment.text, dictionary: dictionary, meeting: live.id)
+        let text = rules.line(segment.text, dictionary: dictionary, meeting: live.id)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return []
         }
