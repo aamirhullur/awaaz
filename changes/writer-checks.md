@@ -1,0 +1,3 @@
+### Fixed
+
+- The writer's cleanup check now keeps a cleanup only when every word it types was said, in the same order, and every word it leaves out is a sound filler, a repeat, a word cut off with a dash, a corrected stretch with its cue when the person says it again with one change, such as "green, no, yellow" or "meet at 3, no, meet at 4", a leading "so", or "okay" or "well" followed by a comma, a "you know" set off by commas, or a spoken list cue such as "number one". A cleanup that drops or moves a "not", drops or swaps a number, drops a clause after "sorry" or "actually", or drops a word such as "like" or "honestly" is turned away and the text is typed as said. No writer runs yet, so nothing changes in use.

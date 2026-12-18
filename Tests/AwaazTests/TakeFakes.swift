@@ -121,6 +121,8 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     private let holdsCancels: Bool
     // ADR 0013 D321
     private let hears: @Sendable ([Float]) -> String
+    // ADR 0002 D192
+    private let heard: String?
 
     init(live: String) {
         takes = [live]
@@ -130,12 +132,13 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         slowFinishes = .max
         holdsCancels = false
         hears = { _ in "" }
+        heard = nil
     }
 
     init(
         takes: [String], finishHangs: Bool = false, fallback: Bool = false, refusals: Int = 0,
         slowFinishes: Int = .max, holdsCancels: Bool = false,
-        hears: @escaping @Sendable ([Float]) -> String = { _ in "" }
+        hears: @escaping @Sendable ([Float]) -> String = { _ in "" }, heard: String? = nil
     ) {
         self.takes = takes
         self.finishHangs = finishHangs
@@ -144,11 +147,26 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         self.slowFinishes = slowFinishes
         self.holdsCancels = holdsCancels
         self.hears = hears
+        self.heard = heard
         state.withLock { $0.cancelsHeld = holdsCancels }
     }
 
     var lastFinishUsedFallback: Bool {
         get async { fallback }
+    }
+
+    // ADR 0002 D192
+    var lastFinishWords: [HeardWord]? {
+        get async {
+            let text = heard ?? state.withLock { $0.text }
+            return text.split(separator: " ").enumerated().map { index, word in
+                HeardWord(
+                    text: String(word), start: Double(index) * 0.4,
+                    end: Double(index) * 0.4 + 0.3, confidence: index == 1 ? 0.42 : 0.97,
+                    alternatives: index == 1
+                        ? [HeardWord.Alternative(text: "flarn", score: 0.31)] : [])
+            }
+        }
     }
 
     var fed: Int { state.withLock { $0.fed } }

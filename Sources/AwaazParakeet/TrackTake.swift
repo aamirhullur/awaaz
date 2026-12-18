@@ -1,4 +1,5 @@
 import AwaazAudio
+import AwaazCore
 import AwaazSpeech
 import Foundation
 

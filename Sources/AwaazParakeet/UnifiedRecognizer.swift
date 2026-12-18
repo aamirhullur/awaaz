@@ -1,5 +1,6 @@
 import AVFAudio
 import AwaazAudio
+import AwaazCore
 import AwaazSpeech
 import Foundation
 import os
@@ -68,9 +69,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         // ADR 0002 D46
         var shownWords: Set<Int> = []
         // ADR 0002 D47
-        var headStart: (heard: Int, pass: Task<String?, Never>)?
-        var finishPass: Task<String?, Never>?
+        var headStart: (heard: Int, pass: Task<RollingPass.Heard?, Never>)?
+        var finishPass: Task<RollingPass.Heard?, Never>?
         var rolling: Rolling?
+        // ADR 0002 D192
+        var tokens: [RollingPass.Token] = []
     }
 
     private struct Rolling {
@@ -94,6 +97,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     private(set) var cancelCalls = 0
     /// For each live word of the last finished take, seconds from spoken to first shown.
     public private(set) var lastWordLags: [Double] = []
+    // ADR 0002 D192
+    /// The words of the last finished take, as the pass whose text it returned heard them; nil when it returned none.
+    public private(set) var lastFinishWords: [HeardWord]?
     // ADR 0002 D53
     private var usesRollingPass = false
     private var loading: Task<LiveUnifiedEngine, any Error>?
@@ -116,7 +122,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0013 D452
     private var listening: (sink: any ListenSink, clip: String)?
     // ADR 0013 D452
-    private var listenedPasses: [Task<String?, Never>: ListenedPass] = [:]
+    private var listenedPasses: [Task<RollingPass.Heard?, Never>: ListenedPass] = [:]
     private var listened: [UUID: [(window: ListenWindow, from: Double)]] = [:]
     // ADR 0002 D58
     static let wholeTakeBudget: Duration = .milliseconds(1500)
@@ -270,10 +276,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             Log.parakeet.error("unified rolling pass failed, the release hears the whole take")
             return
         }
-        let tokens = heard.tokenTimings.map {
-            RollingPass.Token(
-                text: $0.token, start: $0.startTime + windowStart, end: $0.endTime + windowStart)
-        }
+        let tokens = heard.tokenTimings.map { RollingPass.Token($0, offset: windowStart) }
         let before = rolling.commit
         Self.debug(
             "rolling window \(windowStart)..\(end) boundary \(before.boundary): "
@@ -312,7 +315,10 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             guard let audio = Self.buffer(of: chunk) else { return }
             try await manager.appendAudio(audio)
             try await manager.processBufferedAudio()
-            let spoken = await manager.consumeTokenTimings().filter { $0.token.hasPrefix(" ") }
+            let timings = await manager.consumeTokenTimings()
+            // ADR 0002 D192
+            self.keep(timings, of: take)
+            let spoken = timings.filter { $0.token.hasPrefix(" ") }
             let none: (text: String, wordStarts: [Double], confidence: [Float]) = ("", [], [])
             let peeked = await self.showsTail ? (try? await manager.peek()) ?? none : none
             await self.publish(
@@ -370,6 +376,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         return loudest < surelyVoice ? .unsure : .clear
     }
 
+    private func keep(_ timings: [TokenTiming], of take: UUID) {
+        guard owns(take) else { return }
+        session?.tokens += timings.map { RollingPass.Token($0) }
+    }
+
     // ADR 0002 D73
     private func owns(_ take: UUID) -> Bool {
         session?.id == take && session?.isCancelled == false
@@ -386,7 +397,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         }
         lastPasted = nil
         finishing = current.id
-        var wholeTake: Task<String?, Never>?
+        lastFinishWords = nil
+        var wholeTake: Task<RollingPass.Heard?, Never>?
         defer {
             if finishing == current.id { finishing = nil }
             // ADR 0002 D180
@@ -423,7 +435,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 return await end("", of: current)
             }
             if trusted, let early,
-                let text = await Self.value(
+                let heard = await Self.value(
                     of: early.pass, within: Self.budgetLeft(wholeTakeWait, since: called))
             {
                 try stillOwn(current.id)
@@ -433,10 +445,10 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 )
                 lastWordLags = session?.wordLags ?? current.wordLags
                 Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
-                logDrift(text, source: "head start")
+                logDrift(heard.text, source: "head start")
                 lastPasted = .headStart
                 await fileListened(early.pass)
-                return await end(text, of: current)
+                return await end(heard.text, of: current, words: heard.words)
             }
             try stillOwn(current.id)
             let caughtUp = ContinuousClock.now
@@ -449,6 +461,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             let padded = ContinuousClock.now
             var text = try await manager.finish().trimmingCharacters(in: .whitespacesAndNewlines)
             try stillOwn(current.id)
+            // ADR 0002 D192
+            keep(await manager.consumeTokenTimings(), of: current.id)
+            var words: [HeardWord]?
             Log.parakeet.notice(
                 "unified finish: caught up in \((caughtUp - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, silence in \((padded - caughtUp).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, last window in \((ContinuousClock.now - padded).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
             )
@@ -465,14 +480,17 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 )
                 // ADR 0002 D77
                 if let heard, trusted || !text.isEmpty {
-                    logDrift(heard, source: "whole take")
-                    text = heard
+                    logDrift(heard.text, source: "whole take")
+                    text = heard.text
+                    words = heard.words
                     pasted = early == nil ? .wholeTake : .headStart
                 }
             }
             lastPasted = pasted
             await fileListened(pasted == .streaming ? nil : wholeTake)
-            return await end(text, of: current)
+            return await end(
+                text, of: current,
+                words: words ?? RollingPass.heardWords(of: session?.tokens ?? []))
         } catch {
             // ADR 0002 D78
             guard owns(current.id) else {
@@ -489,8 +507,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D79
-    private func end(_ text: String, of take: Session) async -> String {
+    private func end(_ text: String, of take: Session, words: [HeardWord]? = nil) async -> String {
         guard owns(take.id) else { return text }
+        lastFinishWords = words
+        // ADR 0002 D192
+        Log.parakeet.info(
+            "unified finish words: \(words.map { String($0.count) } ?? "none", privacy: .public)")
         publish(text)
         session?.continuation.finish()
         await putAway(take)
@@ -595,7 +617,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D85
-    private func wholeTakePass(over samples: [Float]) -> Task<String?, Never>? {
+    private func wholeTakePass(over samples: [Float]) -> Task<RollingPass.Heard?, Never>? {
         guard usesWholeTake, let whole, !samples.isEmpty else { return nil }
         let samples =
             samples
@@ -620,10 +642,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                     if listening != nil, let window = heard.listened {
                         await self.keepListened(window, from: offset, pass: pass)
                     }
-                    let tokens = heard.tokenTimings.map {
-                        RollingPass.Token(
-                            text: $0.token, start: $0.startTime + offset, end: $0.endTime + offset)
-                    }
+                    let tokens = heard.tokenTimings.map { RollingPass.Token($0, offset: offset) }
                     Self.debug(
                         "whole window \(offset)..\(Double(range.upperBound) / SpeechAudio.sampleRate): "
                             + tokens.map { "\($0.text)@\(String(format: "%.2f", $0.start))" }
@@ -633,22 +652,22 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 let end = Double(samples.count) / SpeechAudio.sampleRate
                 if let rolling = self.session?.rolling, !rolling.failed {
                     let start = RollingPass.windowStart(ending: end, after: rolling.commit)
-                    let text = try await RollingPass.hear(
+                    let heard = try await RollingPass.hear(
                         from: Int((start * SpeechAudio.sampleRate).rounded(.down)),
                         to: samples.count,
                         after: rolling.commit, window: hear)
                     Log.parakeet.notice(
                         "unified rolling release heard \(end - start, format: .fixed(precision: 1), privacy: .public) s of \(end, format: .fixed(precision: 1), privacy: .public) in \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
                     )
-                    return text.isEmpty ? nil : text
+                    return heard.text.isEmpty ? nil : heard
                 }
                 // ADR 0002 D87
-                let text = try await RollingPass.hear(
+                let heard = try await RollingPass.hear(
                     from: 0, to: samples.count, after: RollingPass.Commit(), window: hear)
                 Log.parakeet.notice(
                     "unified whole take heard \(end, format: .fixed(precision: 1), privacy: .public) s in \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"
                 )
-                return text.isEmpty ? nil : text
+                return heard.text.isEmpty ? nil : heard
             } catch is CancellationError {
                 Log.parakeet.notice(
                     "unified whole take stopped \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms in: its take was cancelled"
@@ -681,7 +700,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
 
     // ADR 0013 D452
     /// Hands the sink the windows of the pass whose text the take pasted, and drops every other pass's.
-    private func fileListened(_ pasted: Task<String?, Never>?) async {
+    private func fileListened(_ pasted: Task<RollingPass.Heard?, Never>?) async {
         let kept = pasted.flatMap { listenedPasses[$0] }
         let windows = kept.flatMap { listened[$0.id] } ?? []
         listenedPasses = [:]
@@ -752,19 +771,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
 
     // ADR 0002 D182
     static func piece(of timings: [TokenTiming], lasting seconds: Double) -> HeardPiece {
-        let tokens = timings.map {
-            RollingPass.Token(
-                text: $0.token, start: min($0.startTime, seconds), end: min($0.endTime, seconds),
-                confidence: $0.confidence)
-        }
-        let words = RollingPass.words(of: tokens).compactMap { word in
-            let text = word.text.trimmingCharacters(in: .whitespaces)
-            return text.isEmpty
-                ? nil
-                : HeardPiece.Word(
-                    text: text, start: word.start, end: word.end, confidence: word.confidence)
-        }
-        return HeardPiece(words: words)
+        HeardPiece(
+            words: RollingPass.heardWords(of: timings.map { RollingPass.Token($0, until: seconds) })
+        )
     }
 
     // ADR 0002 D88
@@ -779,14 +788,14 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         wholeTakeWait = nil
     }
 
-    static func value(
-        of task: Task<String?, Never>, within budget: Duration?,
+    static func value<Value: Sendable>(
+        of task: Task<Value?, Never>, within budget: Duration?,
         clock: any Clock<Duration> = ContinuousClock()
-    ) async -> String? {
+    ) async -> Value? {
         await withCheckedContinuation { continuation in
-            let pending = OSAllocatedUnfairLock<CheckedContinuation<String?, Never>?>(
+            let pending = OSAllocatedUnfairLock<CheckedContinuation<Value?, Never>?>(
                 initialState: continuation)
-            let resume: @Sendable (String?) -> Void = { value in
+            let resume: @Sendable (Value?) -> Void = { value in
                 pending.withLock { waiting in
                     waiting?.resume(returning: value)
                     waiting = nil

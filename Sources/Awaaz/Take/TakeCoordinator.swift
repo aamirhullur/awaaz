@@ -109,6 +109,8 @@ final class TakeCoordinator {
         // ADR 0002 D15
         var liveSoFar = ""
         var liveFromFallback = false
+        // ADR 0002 D192
+        var heardWords: [HeardWord]?
         var liveEnded = false
         var liveChanged: AsyncStream<Void>.Continuation?
     }
@@ -1312,6 +1314,9 @@ final class TakeCoordinator {
                 // ADR 0001 D48
                 let fromFallback = await recognizer.lastFinishUsedFallback
                 sessions[id]?.recognition.liveFromFallback = fromFallback
+                // ADR 0002 D192
+                let heard = await recognizer.lastFinishWords
+                sessions[id]?.recognition.heardWords = heard
                 return .success(text)
             } catch {
                 return .failure(error)
@@ -1896,6 +1901,31 @@ final class TakeCoordinator {
         return live
     }
 
+    // ADR 0002 D192
+    private func keptWords(
+        of recognition: RecognitionRun, raw: String, take id: UUID
+    )
+        -> [HeardWord]?
+    {
+        guard !recognition.liveFromFallback else {
+            logger.info("take \(id, privacy: .public) words dropped: fallback")
+            return nil
+        }
+        guard let heard = recognition.heardWords else {
+            logger.info("take \(id, privacy: .public) words dropped: none heard")
+            return nil
+        }
+        guard let words = HeardWord.aligned(heard, to: raw) else {
+            let inText = raw.split(whereSeparator: \.isWhitespace).count
+            logger.notice(
+                "take \(id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(inText, privacy: .public) in the text"
+            )
+            return nil
+        }
+        logger.info("take \(id, privacy: .public) words kept \(words.count, privacy: .public)")
+        return words
+    }
+
     private func store(
         text: String, raw: String, context: TakeContext, receipt: Receipt?, take id: UUID
     ) async {
@@ -1916,7 +1946,9 @@ final class TakeCoordinator {
             bridgedMs: session.capture.microphone?.bridged?.milliseconds,
             // ADR 0007 D27
             dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
-            landing: session.latePaste?.landing ?? session.delivery.landing)
+            landing: session.latePaste?.landing ?? session.delivery.landing,
+            // ADR 0002 D192
+            words: keptWords(of: session.recognition, raw: raw, take: id))
         guard let store else {
             logger.error("take \(id, privacy: .public) not saved: the history store is not open")
             handle(.failed(.storeFailed("the history store is not open")), take: id)

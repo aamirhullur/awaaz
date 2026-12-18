@@ -4,17 +4,19 @@ import Foundation
 // ADR 0008 D113
 /// Builds the system and user prompts for one write request.
 public struct PromptBuilder: Sendable, Equatable {
-    /// The system prompt the writer bake-off chose.
-    public static let bakeoffSystemPrompt =
-        "You clean up dictated speech. Rules: keep the speaker's meaning, wording, tone and "
-        + "formality; do not paraphrase or summarize. Remove filler words (um, uh, you know, "
-        + "like), stutters, accidental repetition and abandoned false starts. For "
-        + "self-corrections such as 'X, sorry, Y' or 'X, actually Y', keep only Y. Add "
-        + "punctuation, capitalization and paragraphs. Keep every number as it was said: do not "
-        + "turn number words into digits or digits into words. Make a numbered or bulleted list "
-        + "only when the speaker clearly enumerates items with markers like 'first, second' or "
-        + "'one, two'; otherwise keep prose. Use the spelling in the vocabulary list when a word "
-        + "sounds like one of them. Return only the cleaned text, nothing else."
+    // ADR 0008 D136
+    /// The system prompt for a cleanup: what it may change, and that every other word stays.
+    public static let cleanupPrompt =
+        "You clean up dictated speech. You may only: remove sound fillers such as um, uh and "
+        + "hmm; remove words said twice by accident; remove a false start the speaker cut off; "
+        + "remove words the speaker corrected together with the correction cue, so 'green, no, "
+        + "yellow' becomes 'Yellow.' and 'ping Dana, sorry, I mean Sam' becomes 'Ping Sam.'; and "
+        + "fix capitalization and punctuation. " + cleanupListsRule + " Keep every other word "
+        + "exactly as it was said and in the same order: never reword, paraphrase, summarize or "
+        + "fix grammar, never add a word, and never drop words such as 'like', 'yeah' or "
+        + "'honestly'. Keep every number as it was said: do not turn number words into digits "
+        + "or digits into words. Write a word from the vocabulary list with the list's "
+        + "capitalization. Return only the cleaned text, nothing else."
 
     /// Selection, field text and clipboard are cut to this many characters.
     public static let contextLimit = 1500
@@ -23,6 +25,12 @@ public struct PromptBuilder: Sendable, Equatable {
     static let listsRule =
         "Make a numbered or bulleted list only when the speaker clearly enumerates items with "
         + "markers like 'first, second' or 'one, two'; otherwise keep prose."
+
+    // ADR 0008 D68
+    static let cleanupListsRule =
+        "Make a numbered list, marked 1., 2., 3., only when the speaker counts items aloud, as "
+        + "'first, second' or 'number one, number two', and drop those counting words; "
+        + "otherwise keep prose."
 
     static let noListsRule =
         "Never make lists: keep everything as prose even when the speaker enumerates items."
@@ -75,14 +83,16 @@ public struct PromptBuilder: Sendable, Equatable {
 
     private func system(for request: WriteRequest, nonce: String) -> String {
         let profile = request.profile
-        let listsRule = profile.allowsLists ? Self.listsRule : Self.noListsRule
         var lines: [String] = []
         if case .rewrite = request.mode {
             lines.append(Self.rewriteTask)
-            lines.append(listsRule)
+            lines.append(profile.allowsLists ? Self.listsRule : Self.noListsRule)
+        } else if profile.allowsLists {
+            lines.append(Self.cleanupPrompt)
         } else {
             lines.append(
-                Self.bakeoffSystemPrompt.replacingOccurrences(of: Self.listsRule, with: listsRule))
+                Self.cleanupPrompt.replacingOccurrences(
+                    of: Self.cleanupListsRule, with: Self.noListsRule))
         }
         lines.append(Self.toneLine(for: profile.tone))
         if let level = Self.levelLine(for: profile.rewriteLevel) {

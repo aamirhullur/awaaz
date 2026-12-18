@@ -127,9 +127,49 @@ import Testing
         let request = request
         let first = Task { await writer.write(request) }
         await clock.untilSleeping(until: clock.now.advanced(by: budget))
-        #expect(await writer.write(request) == GuardedWrite(text: shaped, fallback: .busy))
+        let outcome = Outcome()
+        let second = Task { outcome.land(await writer.write(request)) }
+        #expect(await eventually { outcome.landed != nil })
+        second.cancel()
         first.cancel()
+        await second.value
+        #expect(outcome.landed == GuardedWrite(text: shaped, fallback: .busy))
         #expect(await first.value == GuardedWrite(text: shaped, fallback: .cancelled))
+    }
+
+    @Test("a take after a timeout is busy until the timed-out writer returns, then runs")
+    func busyAfterTimeout() async {
+        let clock = TestClock()
+        let stubborn = Stubborn()
+        let writer = GuardedWriter(stubborn, clock: clock)
+        let request = request
+        let first = Task { await writer.write(request) }
+        await clock.untilSleeping(until: clock.now.advanced(by: budget))
+        await clock.advance(by: budget)
+        #expect(await first.value == GuardedWrite(text: shaped, fallback: .timedOut(budget)))
+        #expect(await writer.write(request) == GuardedWrite(text: shaped, fallback: .busy))
+        stubborn.release()
+        #expect(await eventually { await writer.write(request).fallback != .busy })
+        #expect(await writer.write(request) == GuardedWrite(text: shaped, fallback: nil))
+    }
+
+    @Test("a take cancelled before it reaches the guard never starts the writer")
+    func cancelledOnEntry() async {
+        let clock = TestClock()
+        let stubborn = Stubborn()
+        let writer = GuardedWriter(stubborn, clock: clock)
+        let request = request
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await writer.write(request)
+        }
+        #expect(await cancelled.value == GuardedWrite(text: shaped, fallback: .cancelled))
+        let next = Task { await writer.write(request) }
+        #expect(await eventually { clock.sleeping == 1 })
+        await clock.advance(by: budget)
+        #expect(await next.value == GuardedWrite(text: shaped, fallback: .timedOut(budget)))
+        #expect(stubborn.calls == 1)
+        stubborn.release()
     }
 
     @Test("a write after an earlier one finished runs the writer")
@@ -149,13 +189,21 @@ import Testing
 }
 
 private final class Stubborn: Writer, Sendable {
-    private let state = Mutex<(released: Bool, waiting: CheckedContinuation<Void, Never>?)>(
-        (released: false, waiting: nil))
+    private struct State {
+        var released = false
+        var calls = 0
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    var calls: Int { state.withLock { $0.calls } }
 
     func write(_ request: WriteRequest) async throws -> WriterAnswer {
         await withCheckedContinuation { continuation in
             let released = state.withLock { state -> Bool in
-                if !state.released { state.waiting = continuation }
+                state.calls += 1
+                if !state.released { state.waiting.append(continuation) }
                 return state.released
             }
             if released { continuation.resume() }
@@ -164,10 +212,22 @@ private final class Stubborn: Writer, Sendable {
     }
 
     func release() {
-        state.withLock { state in
+        let waiting = state.withLock { state in
             state.released = true
-            return state.waiting.take()
-        }?.resume()
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+}
+
+private final class Outcome: Sendable {
+    private let value = Mutex<GuardedWrite?>(nil)
+
+    var landed: GuardedWrite? { value.withLock { $0 } }
+
+    func land(_ write: GuardedWrite) {
+        value.withLock { $0 = write }
     }
 }
 

@@ -537,11 +537,8 @@ actor LiveUnifiedEngine {
                     current.pendingTokenTimings[last].endTime > start
                 {
                     let prev = current.pendingTokenTimings[last]
-                    current.pendingTokenTimings[last] = TokenTiming(
-                        token: prev.token, tokenId: prev.tokenId,
-                        startTime: prev.startTime, endTime: max(prev.startTime, start),
-                        confidence: prev.confidence
-                    )
+                    current.pendingTokenTimings[last] = prev.ending(
+                        at: max(prev.startTime, start))
                 }
                 // Frontier token: provisional one-frame end until the next emission.
                 let timing = TokenTiming(
@@ -549,7 +546,9 @@ actor LiveUnifiedEngine {
                     tokenId: emission.token,
                     startTime: start,
                     endTime: start + secondsPerFrame,
-                    confidence: emission.prob
+                    confidence: emission.prob,
+                    alternatives: Tokenizer.alternatives(
+                        emission.alternatives, in: tokenizer.vocabulary)  // Awaaz
                 )
                 current.pendingTokenTimings.append(timing)
                 current.transcriptCache += text
