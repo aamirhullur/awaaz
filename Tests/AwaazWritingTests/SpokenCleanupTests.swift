@@ -56,7 +56,8 @@ import Testing
 
     @Test("dictate mode gives the output the measured rules give", arguments: measured)
     func matchesTheMeasuredRules(heard: String, expected: String) {
-        #expect(shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text == expected)
+        #expect(
+            shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text == expected)
     }
 
     @Test(

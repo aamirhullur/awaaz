@@ -7,8 +7,8 @@ enum SpokenCleanup {
     // ADR 0008 D144
     static let meantRepeats: Set<String> = [
         "very", "really", "much", "more", "had", "bye", "ha", "far", "long", "again", "many", "way",
-        "too", "over", "round", "around", "on", "knock", "tick", "hear", "well", "no", "yes", "yeah",
-        "okay", "ok", "right", "that", "so", "go", "come", "hey",
+        "too", "over", "round", "around", "on", "knock", "tick", "hear", "well", "no", "yes",
+        "yeah", "okay", "ok", "right", "that", "so", "go", "come", "hey",
     ]
 
     static let spelledNumbers: Set<String> = [
