@@ -69,12 +69,15 @@ jobs:
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
           echo "hash=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py', '.github/workflows/cleanup-eval.yml') }}-shard$SHARD-of$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Tools/ListenProbeFile.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py', '.github/workflows/cleanup-eval.yml') }}-shard$SHARD-of$SHARDS" >> "$GITHUB_OUTPUT"
+      # ADR 0013 D452
       - name: Restore transcripts
         id: heard
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: shard/heard.jsonl
+          path: |
+            shard/heard.jsonl
+            shard/listen
           key: ${{ steps.keys.outputs.heard }}
       - name: Restore clips
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -138,15 +141,19 @@ jobs:
           start=$(date +%s)
           status=0
           .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US --whole-take-wait \
-            > shard/heard.jsonl 2> shard/transcribe.log || status=$?
+            --listen-probe shard/listen > shard/heard.jsonl 2> shard/transcribe.log || status=$?
           python3 -I script/cleanup-eval/clips.py pace --heard shard/heard.jsonl --seconds "$(( $(date +%s) - start ))"
           [ "$status" -eq 0 ]
           [ "$(wc -l < shard/heard.jsonl)" -eq "$(wc -l < list.txt)" ]
+          cat shard/listen/meta.json
+          du -sh shard/listen
       - name: Save transcripts
         if: steps.heard.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: shard/heard.jsonl
+          path: |
+            shard/heard.jsonl
+            shard/listen
           key: ${{ steps.keys.outputs.heard }}
       # ADR 0013 D454
       - name: Shard record
@@ -200,4 +207,17 @@ jobs:
         with:
           name: cleanup-eval-transcripts
           path: transcripts
+          retention-days: 3
+      # ADR 0013 D452
+      - name: Listen features
+        run: |
+          python3 -I script/cleanup-eval/clips.py join-listen --manifest script/cleanup-eval/manifest.jsonl \
+            --out listen shards/*/listen
+          python3 -I script/cleanup-eval/clips.py listen --clips clips --listen listen --heard heard.jsonl
+          cp script/cleanup-eval/attribution.txt transcripts/run.json listen/
+      - name: Listen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cleanup-eval-listen
+          path: listen
           retention-days: 3

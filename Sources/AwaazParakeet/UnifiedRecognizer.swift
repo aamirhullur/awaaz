@@ -119,6 +119,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     var wholeRunsWaiting: Int { wholeWaiting.count }
     // ADR 0002 D57
     private var usesWholeTake = true
+    // ADR 0013 D452
+    private var listening: (sink: any ListenSink, clip: String)?
+    // ADR 0013 D452
+    private var listenedPasses: [Task<RollingPass.Heard?, Never>: ListenedPass] = [:]
+    private var listened: [UUID: [(window: ListenWindow, from: Double)]] = [:]
     // ADR 0002 D58
     static let wholeTakeBudget: Duration = .milliseconds(1500)
     // ADR 0013 D453
@@ -426,6 +431,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                     "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: current.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
                 )
                 lastPasted = .quiet
+                await fileListened(nil)
                 return await end("", of: current)
             }
             if trusted, let early,
@@ -441,6 +447,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
                 logDrift(heard.text, source: "head start")
                 lastPasted = .headStart
+                await fileListened(early.pass)
                 return await end(heard.text, of: current, words: heard.words)
             }
             try stillOwn(current.id)
@@ -480,6 +487,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 }
             }
             lastPasted = pasted
+            await fileListened(pasted == .streaming ? nil : wholeTake)
             return await end(
                 text, of: current,
                 words: words ?? RollingPass.heardWords(of: session?.tokens ?? []))
@@ -615,7 +623,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             samples
             + [Float](repeating: 0, count: Int(Self.wholeTakeSilence * SpeechAudio.sampleRate))
         let rolling = session?.rolling
-        return Task {
+        let listening = listening
+        let pass = UUID()
+        let task = Task {
             let started = ContinuousClock.now
             do {
                 // ADR 0002 D86
@@ -625,7 +635,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                     let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
                     let heard = try await self.onWhole {
                         try Task.checkCancellation()
+                        // ADR 0013 D452
+                        if listening != nil { return try await whole.listen(Array(samples[range])) }
                         return try await whole.transcribeWithTimings(Array(samples[range]))
+                    }
+                    if listening != nil, let window = heard.listened {
+                        await self.keepListened(window, from: offset, pass: pass)
                     }
                     let tokens = heard.tokenTimings.map { RollingPass.Token($0, offset: offset) }
                     Self.debug(
@@ -662,6 +677,35 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 Log.parakeet.error("unified whole take failed: \(error)")
                 return nil
             }
+        }
+        if let listening {
+            listenedPasses[task] = ListenedPass(
+                id: pass, sink: listening.sink, clip: listening.clip)
+        }
+        return task
+    }
+
+    // ADR 0013 D452
+    private struct ListenedPass {
+        let id: UUID
+        let sink: any ListenSink
+        let clip: String
+    }
+
+    // ADR 0013 D452
+    private func keepListened(_ window: ListenWindow, from start: Double, pass: UUID) {
+        listened[pass, default: []].append((window, start))
+    }
+
+    // ADR 0013 D452
+    private func fileListened(_ pasted: Task<RollingPass.Heard?, Never>?) async {
+        let kept = pasted.flatMap { listenedPasses[$0] }
+        let windows = kept.flatMap { listened[$0.id] } ?? []
+        listenedPasses = [:]
+        listened = [:]
+        guard let kept else { return }
+        for entry in windows {
+            await kept.sink.heard(entry.window, clip: kept.clip, from: entry.from)
         }
     }
 
@@ -870,6 +914,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     /// Turns the greyed words on or off from the next update.
     public func setShowsTail(_ shows: Bool) {
         showsTail = shows
+    }
+
+    // ADR 0013 D452
+    /// Hands the whole-take pass's per-word numbers to `sink` under `clip`, until set to nil.
+    public func setListening(_ sink: (any ListenSink)?, clip: String) {
+        listening = sink.map { ($0, clip) }
     }
 
     // ADR 0002 D94
