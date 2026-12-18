@@ -188,16 +188,17 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     func feed(_ buffer: CapturedBuffer) async {
-        state.withLock { state in
+        let count = state.withLock { state -> Int in
             state.fed += 1
             guard state.output != nil else {
                 if !state.cancelled { state.violations.append("fed outside a session") }
-                return
+                return state.fed
             }
             if let format = state.format, format != buffer.buffer.format {
                 state.violations.append("format changed mid-session")
             }
             state.format = state.format ?? buffer.buffer.format
+            return state.fed
         }
         let reached = state.withLock { state in
             let fed = state.fed
@@ -206,7 +207,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         }
         for waiter in reached { waiter.resume() }
         let holds = state.withLock { state -> Bool in
-            guard state.feedToHold == state.fed else { return false }
+            guard state.feedToHold == count else { return false }
             state.feedToHold = nil
             return true
         }
