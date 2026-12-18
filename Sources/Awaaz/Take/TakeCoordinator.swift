@@ -1952,6 +1952,8 @@ final class TakeCoordinator {
                 wake.finish()
             }
             for await _ in wakes {
+                // ADR 0006 D49
+                guard !Task.isCancelled else { break }
                 if let now = await found() {
                     group.cancelAll()
                     return now
