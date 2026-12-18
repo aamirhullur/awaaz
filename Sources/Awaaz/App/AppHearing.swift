@@ -60,7 +60,7 @@ nonisolated struct AppHearing: RemoteHearing {
     @MainActor static func status(of app: AppState) -> RemoteStatus {
         RemoteStatus(
             appVersion: version, english: english(in: app),
-            takeRunning: !app.coordinator.acceptsRemoteRequest)
+            takeRunning: !app.coordinator.line.acceptsRemoteRequest)
     }
 
     private static var gone: RemoteStatus {

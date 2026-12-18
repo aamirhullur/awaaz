@@ -509,7 +509,7 @@ struct MeetingSoakTests {
             if meetings.recording != nil { await meetings.stop() }
             #expect(meetings.phase == .idle)
             #expect(await eventually { !callTrack.isRunning && !youTrack.isRunning })
-            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            #expect(await eventually { rig.coordinator.line.recognizerHolder == .nobody })
         }
     }
 
