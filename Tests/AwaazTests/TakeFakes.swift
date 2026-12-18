@@ -103,6 +103,9 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         var piecesHeld = false
         var heldPieces: [CheckedContinuation<Void, Never>] = []
         var engine: [String] = []
+        var feedToHold: Int?
+        var heldFeed: CheckedContinuation<Void, Never>?
+        var feedReleased = false
     }
 
     private let state = Mutex(State())
@@ -185,16 +188,17 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     func feed(_ buffer: CapturedBuffer) async {
-        state.withLock { state in
+        let count = state.withLock { state -> Int in
             state.fed += 1
             guard state.output != nil else {
                 if !state.cancelled { state.violations.append("fed outside a session") }
-                return
+                return state.fed
             }
             if let format = state.format, format != buffer.buffer.format {
                 state.violations.append("format changed mid-session")
             }
             state.format = state.format ?? buffer.buffer.format
+            return state.fed
         }
         let reached = state.withLock { state in
             let fed = state.fed
@@ -202,6 +206,38 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
             return state.fedWaiters.filter { $0.count <= fed }.map(\.waiter)
         }
         for waiter in reached { waiter.resume() }
+        let holds = state.withLock { state -> Bool in
+            guard state.feedToHold == count else { return false }
+            state.feedToHold = nil
+            return true
+        }
+        guard holds else { return }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let released = state.withLock { state -> Bool in
+                if !state.feedReleased { state.heldFeed = waiter }
+                return state.feedReleased
+            }
+            if released { waiter.resume() }
+        }
+    }
+
+    // ADR 0013 D445
+    func holdFeed(number: Int) {
+        state.withLock { state in
+            state.feedToHold = number
+            state.feedReleased = false
+        }
+    }
+
+    var feedHeld: Bool { state.withLock { $0.heldFeed != nil } }
+
+    func releaseFeed() {
+        let held = state.withLock { state in
+            state.feedReleased = true
+            defer { state.heldFeed = nil }
+            return state.heldFeed
+        }
+        held?.resume()
     }
 
     // ADR 0013 D404
@@ -460,7 +496,7 @@ final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
     private let state = Mutex(
         (
             front: FrontmostApp(bundleID: "com.apple.Notes", name: "Notes", pid: 42), ownAsks: 0,
-            text: FocusedText()
+            text: FocusedText(), reads: [String]()
         ))
 
     var front: FrontmostApp {
@@ -475,26 +511,32 @@ final class MovableAccessibility: AccessibilityReading, @unchecked Sendable {
 
     var ownAsksOffMain: Int { state.withLock { $0.ownAsks } }
 
+    // ADR 0006 D49
+    var reads: [String] { state.withLock { $0.reads } }
+
     func frontmostApp() -> FrontmostApp? { front }
 
     func windowTitle(pid: pid_t) -> String? {
-        noteAsk(of: pid)
+        noteAsk(of: pid, read: "windowTitle")
         return "Untitled"
     }
 
     func focusedText() -> FocusedText {
-        noteAsk(of: front.pid)
+        noteAsk(of: front.pid, read: "focusedText")
         return text
     }
 
     func windowText(pid: pid_t) -> String {
-        noteAsk(of: pid)
+        noteAsk(of: pid, read: "windowText")
         return ""
     }
 
-    private func noteAsk(of pid: pid_t) {
-        guard pid == getpid(), pthread_main_np() == 0 else { return }
-        state.withLock { $0.ownAsks += 1 }
+    private func noteAsk(of pid: pid_t, read: String) {
+        let own = pid == getpid() && pthread_main_np() == 0
+        state.withLock { state in
+            state.reads.append(read)
+            if own { state.ownAsks += 1 }
+        }
     }
 }
 

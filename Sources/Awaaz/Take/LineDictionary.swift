@@ -4,7 +4,7 @@ import AwaazWriting
 import Foundation
 
 // ADR 0017 D25
-struct LineDictionary {
+nonisolated struct LineDictionary: Sendable {
     let locale: Locale
     let screen: ScreenWords
     let vocabulary: Vocabulary

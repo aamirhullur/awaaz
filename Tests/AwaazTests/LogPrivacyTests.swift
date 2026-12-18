@@ -8,8 +8,8 @@ import Testing
     static let reviewed: [String: SourceScan.Review] = [
         "Awaaz/Take/TakeCoordinator.swift": .init(
             [
-                "(ContinuousClock.now - since).milliseconds", "meeting", "changed",
-                "self.settings.hotkey.logName", "reason", "id", "id", "id", "id", "id", "id",
+                "self.settings.hotkey.logName",
+                "reason", "id", "id", "id", "id", "id", "id",
                 "reason", "id", "reason", "id", "String(describing: event)",
                 "Self.name(of: self.phase)", "self.isPaused ? \", paused\" : \"\"", "stuck.id",
                 "self.currentID?.uuidString ?? \"\"", "id", "id",
@@ -29,13 +29,19 @@ import Testing
                 "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
                 "Self.name(of: session.machine.phase)", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
-                "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
-                "Self.name(of: session.machine.phase)", "id", "id", "user", "user", "request",
-                "request", "request.id", "releaseDeadline.seconds, format: .fixed(precision: 0)",
-                "failed",
+                "Self.name(of: session.machine.phase)", "request",
             ],
             "\(ids), timings, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"
         ),
+        "Awaaz/Take/RecognizerLine.swift": .init(
+            [
+                "failed", "request.id", "releaseDeadline.seconds, format: .fixed(precision: 0)",
+                "id", "(ContinuousClock.now - since).milliseconds", "request", "user", "id",
+                "releaseDeadline.seconds, format: .fixed(precision: 0)", "user", "id",
+            ],
+            "\(ids), timings and the put-away deadline"),
+        "Awaaz/Take/TextRules.swift": .init(
+            ["meeting", "changed"], "a meeting id and a count of changed words"),
         "Awaaz/FixAWord/FixLearning.swift": .init(
             [
                 "source.message", "id", "result.take", "result.take", "result.take",

@@ -12,7 +12,7 @@ extension HotkeyTakeTests {
     static let stuckCaption = "The speech engine is stuck. Quit and reopen Awaaz."
 
     // ADR 0013 D409
-    static let putAwayTimer = "Awaaz.TakeCoordinator.puttingAway"
+    static let putAwayTimer = "Awaaz.RecognizerLine.puttingAway"
 
     nonisolated final class Gate: Sendable {
         private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>(
@@ -44,7 +44,8 @@ extension HotkeyTakeTests {
         rig.key.release(at: 1)
         try #require(
             await rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
-                rig.recognizer.cancelsWaiting == 1 && rig.coordinator.recognizerHolder == .nobody
+                rig.recognizer.cancelsWaiting == 1
+                    && rig.coordinator.line.recognizerHolder == .nobody
             }, "the take ended and the recognizer has not put it away")
     }
 
@@ -52,7 +53,7 @@ extension HotkeyTakeTests {
         try await endATakeTheRecognizerNeverPutsAway(rig)
         try #require(
             await rig.clock.run(budget: TakeCoordinator.stuckAfter + .seconds(1)) {
-                rig.coordinator.recognizerStuck
+                rig.coordinator.line.recognizerStuck
             }, "the put-away passed its deadline")
     }
 
@@ -71,7 +72,7 @@ extension HotkeyTakeTests {
             recognizer.endCancels()
             #expect(told, "the take says the engine is stuck without waiting on it")
             #expect(started == 1, "the take never reached the stuck recognizer")
-            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(await eventually { !rig.coordinator.line.recognizerStuck })
             rig.key.press(at: 20)
             try #require(await eventually { recognizer.sessionsStarted == 2 })
             rig.key.release(at: 21)
@@ -106,14 +107,14 @@ extension HotkeyTakeTests {
             try #require(await eventually { rig.coordinator.hasTakeInFlight })
             rig.key.release(at: 11)
             try #require(
-                await rig.clock.run(budget: .seconds(6)) { rig.coordinator.recognizerStuck },
+                await rig.clock.run(budget: .seconds(6)) { rig.coordinator.line.recognizerStuck },
                 "the earlier take's put-away passed its deadline")
             let told = await eventually { rig.announcements.said.contains(Self.stuckCaption) }
             let started = recognizer.sessionsStarted
             recognizer.endCancels()
             #expect(told, "the take waiting in line says the engine is stuck once it is")
             #expect(started == 1, "the take never reached the stuck recognizer")
-            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(await eventually { !rig.coordinator.line.recognizerStuck })
             #expect(recognizer.violations.isEmpty)
         }
     }
@@ -144,7 +145,7 @@ extension HotkeyTakeTests {
             #expect(answered, "the client hears the engine is stuck, not silence")
             #expect(answer.value == .failure(.stuck))
             #expect(started == 1, "the request never reached the stuck recognizer")
-            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(await eventually { !rig.coordinator.line.recognizerStuck })
             #expect(recognizer.violations.isEmpty)
         }
     }
@@ -170,12 +171,12 @@ extension HotkeyTakeTests {
             }
             try #require(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote
-                        && rig.coordinator.turnsWaitingForRecognizer == 1
+                    rig.coordinator.line.recognizerHolder == .remote
+                        && rig.coordinator.line.turnsWaitingForRecognizer == 1
                 }, "the request waits for the take still being put away")
             rig.key.press(at: 10)
             #expect(await request.value == .failure(.cancelled))
-            let queued = await eventually { rig.coordinator.turnsWaitingForRecognizer == 2 }
+            let queued = await eventually { rig.coordinator.line.turnsWaitingForRecognizer == 2 }
             let started = recognizer.sessionsStarted
             recognizer.endCancels()
             rig.key.release(at: 11)
@@ -213,11 +214,11 @@ extension HotkeyTakeTests {
                 ) { _ in }
             }
             try #require(
-                await eventually { rig.coordinator.turnsWaitingForRecognizer == 1 },
+                await eventually { rig.coordinator.line.turnsWaitingForRecognizer == 1 },
                 "the request waits for the take still being put away")
             try #require(
                 await rig.clock.run(budget: TakeCoordinator.stuckAfter + .seconds(1)) {
-                    rig.coordinator.recognizerStuck
+                    rig.coordinator.line.recognizerStuck
                 }, "the take's put-away passed its deadline")
             let answered = await eventually { answer.value != nil }
             let started = recognizer.sessionsStarted
@@ -225,7 +226,7 @@ extension HotkeyTakeTests {
             #expect(answered, "the request in line hears the engine is stuck once it is")
             #expect(answer.value == .failure(.stuck))
             #expect(started == 1, "the request never reached the stuck recognizer")
-            #expect(await eventually { !rig.coordinator.recognizerStuck })
+            #expect(await eventually { !rig.coordinator.line.recognizerStuck })
             #expect(recognizer.violations.isEmpty)
         }
     }

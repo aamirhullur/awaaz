@@ -196,7 +196,7 @@ nonisolated final class CallWindow: AccessibilityReading {
             try #require(
                 await eventually { window.waiting == 1 }, "the read is held off the main actor")
             call.rig.key.press(at: 0)
-            #expect(await eventually { call.rig.coordinator.recognizerHolder == .takes })
+            #expect(await eventually { call.rig.coordinator.line.recognizerHolder == .takes })
             call.rig.key.release(at: 1)
             #expect(await eventually { call.rig.storedTakes() == 1 })
             #expect(window.waiting == 1, "the take ran while the call window was still being read")

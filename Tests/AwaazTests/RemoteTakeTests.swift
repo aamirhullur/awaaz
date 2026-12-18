@@ -48,7 +48,7 @@ extension HotkeyTakeTests {
             }
             #expect(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                    rig.coordinator.line.recognizerHolder == .remote && rig.recognizer.fed >= 50
                 })
             rig.key.press(at: 0)
             #expect(await remote.value == .failure(.cancelled))
@@ -57,7 +57,7 @@ extension HotkeyTakeTests {
             let stored = try rig.store.takes(limit: 1)
             #expect(stored.first?.rawText == "hello there")
             #expect(rig.recognizer.violations.isEmpty)
-            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            #expect(await eventually { rig.coordinator.line.recognizerHolder == .nobody })
         }
     }
 
@@ -81,7 +81,7 @@ extension HotkeyTakeTests {
             }
             try #require(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                    rig.coordinator.line.recognizerHolder == .remote && rig.recognizer.fed >= 50
                 })
             remote.cancel()
             let answered = await eventually { answer.value != nil }
@@ -90,7 +90,7 @@ extension HotkeyTakeTests {
             #expect(answered, "the client hears its request was cancelled, not silence")
             #expect(stuck, "the recognizer was still putting the request away")
             #expect(answer.value == .failure(.cancelled))
-            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            #expect(await eventually { rig.coordinator.line.recognizerHolder == .nobody })
             #expect(rig.recognizer.violations.isEmpty)
         }
     }
@@ -115,14 +115,15 @@ extension HotkeyTakeTests {
             rig.key.release(at: 1)
             try #require(
                 await rig.clock.run(budget: TakeCoordinator.liveLimit + .seconds(1)) {
-                    recognizer.cancelsWaiting == 1 && rig.coordinator.recognizerHolder == .nobody
+                    recognizer.cancelsWaiting == 1
+                        && rig.coordinator.line.recognizerHolder == .nobody
                 }, "the take ended and the recognizer has not put it away")
             let waiting = Task {
                 await rig.coordinator.hear(audio: second, locale: Self.english, shaped: false) {
                     _ in
                 }
             }
-            try #require(await eventually { rig.coordinator.recognizerHolder == .remote })
+            try #require(await eventually { rig.coordinator.line.recognizerHolder == .remote })
             waiting.cancel()
             #expect(await waiting.value == .failure(.cancelled))
             var start = [UInt8](repeating: 0, count: 4)
@@ -168,7 +169,7 @@ extension HotkeyTakeTests {
             }
             try #require(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                    rig.coordinator.line.recognizerHolder == .remote && rig.recognizer.fed >= 50
                 })
             held.cancel()
             #expect(await held.value == .failure(.cancelled))
@@ -180,8 +181,8 @@ extension HotkeyTakeTests {
                 ) { _ in }
             }
             let answered = await eventually { during.value != nil }
-            let refused = !rig.coordinator.acceptsRemoteRequest
-            let free = rig.coordinator.recognizerHolder == .nobody
+            let refused = !rig.coordinator.line.acceptsRemoteRequest
+            let free = rig.coordinator.line.recognizerHolder == .nobody
             recognizer.endCancels()
             #expect(refused, "awaaz status says busy while the cancelled request is put away")
             #expect(free, "nothing holds the recognizer, so a meeting's piece is not held up")
@@ -213,7 +214,7 @@ extension HotkeyTakeTests {
             rig.key.press(at: 0)
             #expect(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .takes && rig.recognizer.fed >= 5
+                    rig.coordinator.line.recognizerHolder == .takes && rig.recognizer.fed >= 5
                 })
             let heard = await rig.coordinator.hear(audio: file, locale: Self.english, shaped: true)
             {
@@ -321,7 +322,8 @@ extension HotkeyTakeTests {
             }
             try #require(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote && recognizer.finishesWaiting == 1
+                    rig.coordinator.line.recognizerHolder == .remote
+                        && recognizer.finishesWaiting == 1
                 }, "the whole file is fed and the recognizer is slow to finish it")
             // ADR 0013 D411
             let due = rig.clock.now.advanced(by: .seconds(30) + TakeCoordinator.stuckAfter)
@@ -330,7 +332,7 @@ extension HotkeyTakeTests {
                 "the margin runs the file's 30 s and the take's own: \(rig.clock.pending)")
             await rig.clock.advance(by: TakeCoordinator.stuckAfter + .seconds(10))
             #expect(answer.value == nil, "the file is longer than the take's margin alone")
-            #expect(rig.coordinator.recognizerHolder == .remote)
+            #expect(rig.coordinator.line.recognizerHolder == .remote)
             recognizer.endSlowFinishes()
             #expect(await eventually { answer.value != nil })
             #expect(
@@ -363,11 +365,11 @@ extension HotkeyTakeTests {
             }
             try #require(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote
-                        && rig.coordinator.turnsWaitingForRecognizer == 1
+                    rig.coordinator.line.recognizerHolder == .remote
+                        && rig.coordinator.line.turnsWaitingForRecognizer == 1
                 }, "the request waits for the take still being put away")
             await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(15))
-            #expect(!rig.coordinator.recognizerStuck)
+            #expect(!rig.coordinator.line.recognizerStuck)
             recognizer.endCancels()
             try #require(
                 await eventually {
@@ -380,7 +382,7 @@ extension HotkeyTakeTests {
                 "the margin runs from when the request is heard: \(rig.clock.pending)")
             await rig.clock.advance(by: TakeCoordinator.stuckAfter - .seconds(4))
             #expect(answer.value == nil, "the time in line does not count against its margin")
-            #expect(rig.coordinator.recognizerHolder == .remote)
+            #expect(rig.coordinator.line.recognizerHolder == .remote)
             recognizer.endSlowFinishes()
             #expect(await eventually { answer.value != nil })
             #expect(
@@ -412,14 +414,14 @@ extension HotkeyTakeTests {
             }
             try #require(
                 await eventually {
-                    rig.coordinator.recognizerHolder == .remote && rig.recognizer.fed >= 50
+                    rig.coordinator.line.recognizerHolder == .remote && rig.recognizer.fed >= 50
                 })
             let answered = await rig.clock.run(
                 budget: .seconds(1) + TakeCoordinator.stuckAfter + .seconds(1)
             ) { answer.value != nil }
             #expect(answered, "nobody cancels the request, and its client still hears an answer")
             #expect(answer.value == .failure(.stuck))
-            #expect(await eventually { rig.coordinator.recognizerHolder == .nobody })
+            #expect(await eventually { rig.coordinator.line.recognizerHolder == .nobody })
             let next = Answered()
             #expect(
                 await eventually {
