@@ -462,7 +462,8 @@ import Testing
     @Test func aTakeStoresTheWordsItWasHeardAsInOrder() async throws {
         try await withRig { rig in
             try await speak(rig)
-            let take = try #require(try rig.store.takes(limit: 1).first)
+            let listed = try #require(try rig.store.takes(limit: 1).first)
+            let take = try #require(try rig.store.take(id: listed.id))
             let words = try #require(take.words)
             #expect(words.map(\.text).joined(separator: " ") == take.rawText)
             #expect(zip(words, words.dropFirst()).allSatisfy { $0.end <= $1.start })
@@ -476,7 +477,8 @@ import Testing
     @Test func aTakeTheFallbackHeardStoresNoWords() async throws {
         try await withRig(fallback: true) { rig in
             try await speak(rig)
-            let take = try #require(try rig.store.takes(limit: 1).first)
+            let listed = try #require(try rig.store.takes(limit: 1).first)
+            let take = try #require(try rig.store.take(id: listed.id))
             #expect(take.rawText == Self.etme)
             #expect(take.words == nil)
         }

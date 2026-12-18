@@ -150,7 +150,7 @@ private final class WholeLoads: Sendable {
             heard.words == [
                 HeardPiece.Word(text: "Fetan", start: 0.32, end: 0.48, confidence: 0.6),
                 HeardPiece.Word(text: "said", start: 0.8, end: 0.88, confidence: 0.95),
-                HeardPiece.Word(text: "hi.", start: 1.2, end: 1.36, confidence: 0.97),
+                HeardPiece.Word(text: "hi.", start: 1.2, end: 1.36, confidence: 1),
             ])
         #expect(heard.text == "Fetan said hi.")
         #expect(await whole.heard == [32_000 + 4_800], "0.3 s of padding")

@@ -321,7 +321,6 @@ public enum RollingPass {
     }
 
     // ADR 0002 D192
-    /// The words of tokens, each with its evidence, leaving out any with no text.
     static func heardWords(of tokens: [Token]) -> [HeardWord] {
         heardWords(of: words(of: tokens))
     }

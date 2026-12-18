@@ -30,7 +30,7 @@ import Testing
                 "Self.name(of: session.machine.phase)", "id",
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
                 "Self.name(of: session.machine.phase)", "request", "id", "id", "id",
-                "heard.count", "written", "id",
+                "heard.count", "inText", "id",
                 "words.count",
             ],
             "\(ids), timings, word counts, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"

@@ -1315,7 +1315,8 @@ final class TakeCoordinator {
                 let fromFallback = await recognizer.lastFinishUsedFallback
                 sessions[id]?.recognition.liveFromFallback = fromFallback
                 // ADR 0002 D192
-                sessions[id]?.recognition.heardWords = await recognizer.lastFinishWords
+                let heard = await recognizer.lastFinishWords
+                sessions[id]?.recognition.heardWords = heard
                 return .success(text)
             } catch {
                 return .failure(error)
@@ -1915,9 +1916,9 @@ final class TakeCoordinator {
             return nil
         }
         guard let words = HeardWord.aligned(heard, to: raw) else {
-            let written = raw.split(whereSeparator: \.isWhitespace).count
+            let inText = raw.split(whereSeparator: \.isWhitespace).count
             logger.notice(
-                "take \(id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(written, privacy: .public) in the text"
+                "take \(id, privacy: .public) words dropped: mismatch, \(heard.count, privacy: .public) heard for \(inText, privacy: .public) in the text"
             )
             return nil
         }
