@@ -257,6 +257,42 @@ import Testing
             ])
     }
 
+    @Test func aWordsFirstSpelledTokenSetsItsConfidence() {
+        let tokens = [
+            Token(
+                text: " ", start: 0.2, end: 0.3, confidence: 0.3,
+                alternatives: [HeardWord.Alternative(text: " ", score: 0.2)]),
+            Token(
+                text: "5", start: 0.3, end: 0.4, confidence: 0.9,
+                alternatives: [HeardWord.Alternative(text: "6", score: 0.05)]),
+        ]
+        #expect(
+            RollingPass.heardWords(of: tokens) == [
+                HeardWord(
+                    text: "5", start: 0.2, end: 0.4, confidence: 0.9,
+                    alternatives: [HeardWord.Alternative(text: "6", score: 0.05)])
+            ])
+    }
+
+    @Test func aWordKeepsThreeRunnersUpThatFitItsBoundary() {
+        let tokens = [
+            Token(
+                text: " plim", start: 0.4, end: 0.6, confidence: 0.6,
+                alternatives: [
+                    HeardWord.Alternative(text: "um", score: 0.2),
+                    HeardWord.Alternative(text: "im", score: 0.1),
+                    HeardWord.Alternative(text: "am", score: 0.05),
+                    HeardWord.Alternative(text: " plum", score: 0.04),
+                    HeardWord.Alternative(text: " plam", score: 0.03),
+                    HeardWord.Alternative(text: " plom", score: 0.02),
+                    HeardWord.Alternative(text: " plem", score: 0.015),
+                ])
+        ]
+        #expect(
+            RollingPass.heardWords(of: tokens).first?.alternatives.map(\.text)
+                == ["plum", "plam", "plom"])
+    }
+
     @Test func aReleaseHearsOnFromTheCommit() async throws {
         let words = take(80)
         let commit = try #require(

@@ -50,13 +50,13 @@ import Testing
         #expect(kept == [HeardWord.Alternative(text: "um", score: 0.04)])
     }
 
-    @Test func atMostThreeSpelledRunnersUpAreKeptAfterTheOthersAreLeftOut() {
+    @Test func everySpelledRunnerUpIsKeptInOrderForTheWordToCap() {
         let kept = Tokenizer.alternatives(
             [
                 (token: 0, prob: 0.3), (token: 1, prob: 0.2), (token: 2, prob: 0.1),
                 (token: 3, prob: 0.08), (token: 4, prob: 0.05), (token: 5, prob: 0.04),
             ],
             in: [0: "<unk>", 1: "\u{2581}plum", 2: ",", 3: "um", 4: "\u{2581}plim", 5: "am"])
-        #expect(kept.map(\.text) == [" plum", "um", " plim"])
+        #expect(kept.map(\.text) == [" plum", "um", " plim", "am"])
     }
 }

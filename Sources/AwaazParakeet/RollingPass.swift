@@ -87,12 +87,16 @@ public enum RollingPass {
 
         // ADR 0002 D193
         static func alternatives(of token: Token, after prefix: String) -> [HeardWord.Alternative] {
-            token.alternatives.compactMap { candidate in
-                guard candidate.text.hasPrefix(" ") == token.text.hasPrefix(" ") else { return nil }
-                let written = (prefix + candidate.text).trimmingCharacters(in: .whitespaces)
-                return written.isEmpty
-                    ? nil : HeardWord.Alternative(text: written, score: candidate.score)
-            }
+            Array(
+                token.alternatives.lazy.compactMap { candidate in
+                    guard candidate.text.hasPrefix(" ") == token.text.hasPrefix(" ") else {
+                        return nil
+                    }
+                    let written = (prefix + candidate.text).trimmingCharacters(in: .whitespaces)
+                    return written.isEmpty
+                        ? nil : HeardWord.Alternative(text: written, score: candidate.score)
+                }
+                .prefix(UnifiedRnntDecoder.alternativesKept))
         }
 
         static func key(of text: String) -> String {
@@ -301,7 +305,10 @@ public enum RollingPass {
             } else {
                 let last = words.count - 1
                 // ADR 0002 D193
-                if token.isSpelled, token.confidence < words[last].confidence {
+                if token.isSpelled,
+                    token.confidence < words[last].confidence
+                        || !Token.spells(words[last].text)
+                {
                     words[last].alternatives = Word.alternatives(
                         of: token, after: words[last].text)
                     words[last].confidence = token.confidence
