@@ -28,7 +28,6 @@ enum SpokenCleanup {
     ]
 
     // ADR 0008 D143
-    /// Whether the cleanup suits a take in `locale`: its fillers and repeat rules are English, so it runs on English takes only.
     static func applies(to locale: Locale) -> Bool {
         locale.language.languageCode?.identifier == "en"
     }
@@ -209,7 +208,6 @@ enum SpokenCleanup {
 
         var endsSentence: Bool { mark(Self.sentenceEnds) != nil }
 
-        /// Whether the word's last character is a comma, semicolon or colon, with no closing quote or bracket after it.
         var endsInPause: Bool { text.last.map(Self.pauses.contains) ?? false }
 
         func mark(_ marks: Set<Character>) -> (text: Substring, offset: Int)? {
@@ -264,7 +262,6 @@ enum SpokenCleanup {
         }
 
         // ADR 0008 D146
-        /// `word` with its first letter in capitals; nil unless every letter is lowercase, the first letter or digit is a letter, and its capital is as long, so the result lines up with the heard word letter for letter.
         static func capitalized(_ word: Substring) -> String? {
             let scalars = word.unicodeScalars
             guard let first = scalars.firstIndex(where: Self.isAlphanumeric),
