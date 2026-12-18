@@ -637,10 +637,13 @@ final class AppState {
                 Self.argument(after: "--locale").map(Locale.init(identifier:)) ?? settings.locale
                 ?? .current
             let latency = Self.argument(after: "--latency").flatMap(UnifiedLatency.init)
+            // ADR 0013 D452
+            let probe = Self.argument(after: "--listen-probe").map { URL(filePath: $0) }
             Quit.run { _ in
                 await Replay.transcribeUnifiedList(
                     list: URL(filePath: list), locale: locale,
-                    realtime: CommandLine.arguments.contains("--realtime"), latency: latency)
+                    realtime: CommandLine.arguments.contains("--realtime"), latency: latency,
+                    probe: probe)
             }
             return true
         }

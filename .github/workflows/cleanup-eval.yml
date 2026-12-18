@@ -61,12 +61,15 @@ jobs:
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
           echo "hash=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Tools/ListenProbeFile.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+      # ADR 0013 D452
       - name: Restore transcripts
         id: heard
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: heard.jsonl
+          path: |
+            heard.jsonl
+            listen
           key: ${{ steps.keys.outputs.heard }}
       - name: Restore clips
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -126,14 +129,19 @@ jobs:
           find "$PWD/clips" -name '*.wav' | sort > list.txt
           wc -l < list.txt
           start=$(date +%s)
-          .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US > heard.jsonl 2> transcribe.log
+          .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US --listen-probe listen \
+            > heard.jsonl 2> transcribe.log
           echo "transcribed $(wc -l < heard.jsonl) clips in $(( $(date +%s) - start )) s"
           [ "$(wc -l < heard.jsonl)" -eq "$(wc -l < list.txt)" ]
+          cat listen/meta.json
+          du -sh listen
       - name: Save transcripts
         if: steps.heard.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: heard.jsonl
+          path: |
+            heard.jsonl
+            listen
           key: ${{ steps.keys.outputs.heard }}
       # ADR 0013 D451
       - name: Collect
@@ -150,6 +158,17 @@ jobs:
         with:
           name: cleanup-eval-transcripts
           path: transcripts
+          retention-days: 3
+      # ADR 0013 D452
+      - name: Listen features
+        run: |
+          python3 -I script/cleanup-eval/clips.py listen --clips clips --listen listen
+          cp script/cleanup-eval/attribution.txt transcripts/run.json listen/
+      - name: Listen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cleanup-eval-listen
+          path: listen
           retention-days: 3
       - name: Logs
         if: failure()

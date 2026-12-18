@@ -379,6 +379,30 @@ def collect(args):
         sys.exit(f"{len(clips) - done} clips have no transcript")
 
 
+def listen(args):
+    """Checks the listen probe's files (ADR 0013 D452) agree with each other and name only known clips."""
+    ids = {json.loads(line)["id"] for line in (args.clips / "clips.jsonl").read_text().splitlines()}
+    meta = json.loads((args.listen / "meta.json").read_text())
+    rows = [json.loads(line) for line in (args.listen / "words.jsonl").read_text().splitlines() if line]
+    size = (args.listen / "vectors.f16").stat().st_size
+    problems = []
+    if not rows:
+        problems.append("no words")
+    if meta["words"] != len(rows):
+        problems.append(f"meta.json counts {meta['words']} words, words.jsonl holds {len(rows)}")
+    if [r["row"] for r in rows] != list(range(len(rows))):
+        problems.append("words.jsonl rows do not count up from 0")
+    if size != len(rows) * 2 * meta["dimension"] * 2:
+        problems.append(f"vectors.f16 is {size} bytes, not {len(rows)} words of 2 x {meta['dimension']} float16")
+    clips = {r["clip"] for r in rows}
+    if clips - ids:
+        problems.append(f"{len(clips - ids)} clips are not in clips.jsonl, such as {sorted(clips - ids)[0]}")
+    print(f"listen: {len(rows)} words in {len(clips)} of {len(ids)} clips, {meta['dimension']} dims, "
+          f"{size / 1e6:.1f} MB of vectors", file=sys.stderr)
+    if problems:
+        sys.exit("listen: " + "; ".join(problems))
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="command", required=True)
@@ -393,8 +417,11 @@ def main():
     c.add_argument("--clips", type=Path, required=True)
     c.add_argument("--heard", type=Path, required=True)
     c.add_argument("--out", type=Path, required=True)
+    s = sub.add_parser("listen")
+    s.add_argument("--clips", type=Path, required=True)
+    s.add_argument("--listen", type=Path, required=True)
     args = p.parse_args()
-    {"manifest": manifest, "fetch": fetch, "collect": collect}[args.command](args)
+    {"manifest": manifest, "fetch": fetch, "collect": collect, "listen": listen}[args.command](args)
 
 
 if __name__ == "__main__":

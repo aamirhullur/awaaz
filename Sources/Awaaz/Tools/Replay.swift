@@ -126,7 +126,7 @@ nonisolated enum Replay {
 
     // ADR 0013 D88
     static func transcribeUnifiedList(
-        list: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?
+        list: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?, probe: URL? = nil
     ) async -> Int32 {
         guard let recognizer = EnglishModels.recognizer,
             let paths = try? String(contentsOf: list, encoding: .utf8)
@@ -135,7 +135,19 @@ nonisolated enum Replay {
                 Data("transcribe failed: no Unified models or no list\n".utf8))
             return 1
         }
+        // ADR 0013 D452
+        let probeFile: ListenProbeFile?
+        do {
+            probeFile = try probe.map { try ListenProbeFile(folder: $0) }
+        } catch {
+            FileHandle.standardError.write(Data("listen probe failed: \(error)\n".utf8))
+            return 1
+        }
         for path in paths.split(separator: "\n").map(String.init) where !path.isEmpty {
+            if let probeFile {
+                await recognizer.setListening(
+                    probeFile, clip: URL(filePath: path).deletingPathExtension().lastPathComponent)
+            }
             guard
                 let heard = await hear(
                     file: URL(filePath: path), with: recognizer, locale: locale, realtime: realtime,
@@ -155,6 +167,15 @@ nonisolated enum Replay {
                 print(String(decoding: data, as: UTF8.self))
                 // ADR 0013 D89
                 fflush(stdout)
+            }
+        }
+        if let probeFile {
+            await recognizer.setListening(nil, clip: "")
+            do {
+                try await probeFile.finish()
+            } catch {
+                FileHandle.standardError.write(Data("listen probe failed: \(error)\n".utf8))
+                return 1
             }
         }
         return 0

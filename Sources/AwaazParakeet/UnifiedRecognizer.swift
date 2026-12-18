@@ -113,6 +113,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     var wholeRunsWaiting: Int { wholeWaiting.count }
     // ADR 0002 D57
     private var usesWholeTake = true
+    // ADR 0013 D452
+    private var listening: (sink: any ListenSink, clip: String)?
     // ADR 0002 D58
     static let wholeTakeBudget: Duration = .milliseconds(1500)
     // ADR 0002 D59
@@ -579,6 +581,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             samples
             + [Float](repeating: 0, count: Int(Self.wholeTakeSilence * SpeechAudio.sampleRate))
         let rolling = session?.rolling
+        let listening = listening
         return Task {
             let started = ContinuousClock.now
             do {
@@ -589,7 +592,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                     let offset = Double(range.lowerBound) / SpeechAudio.sampleRate
                     let heard = try await self.onWhole {
                         try Task.checkCancellation()
+                        // ADR 0013 D452
+                        if listening != nil { return try await whole.listen(Array(samples[range])) }
                         return try await whole.transcribeWithTimings(Array(samples[range]))
+                    }
+                    if let listening, let window = heard.listened {
+                        await listening.sink.heard(window, clip: listening.clip, from: offset)
                     }
                     let tokens = heard.tokenTimings.map {
                         RollingPass.Token(
@@ -837,6 +845,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     /// Turns the greyed words on or off from the next update.
     public func setShowsTail(_ shows: Bool) {
         showsTail = shows
+    }
+
+    // ADR 0013 D452
+    /// Hands the whole-take pass's per-word numbers to `sink` under `clip`, until set to nil.
+    public func setListening(_ sink: (any ListenSink)?, clip: String) {
+        listening = sink.map { ($0, clip) }
     }
 
     // ADR 0002 D94
