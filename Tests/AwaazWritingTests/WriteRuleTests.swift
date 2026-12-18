@@ -109,21 +109,22 @@ import Testing
             ("we we should go", "We should go.", "a repeated word goes"),
             ("i think i think we're done", "I think we're done.", "a repeated phrase goes"),
             ("th- the plan works", "The plan works.", "a cut-off fragment ending in - goes"),
-            ("th the plan works", "The plan works.", "a fragment that starts the next word goes"),
-            ("green no yellow", "Yellow.", "a word corrected with no goes with its cue"),
+            ("green, no, yellow", "Yellow.", "a word corrected with no goes with its cue"),
+            ("green, no, um, yellow", "Yellow.", "a filler between the cue and the repair goes"),
             (
-                "tell sam it's ready sorry it's not ready", "Tell Sam it's not ready.",
+                "tell sam it's ready, sorry, it's not ready", "Tell Sam it's not ready.",
                 "a corrected run goes with sorry, and the repair keeps its not"
             ),
             (
-                "we ship monday i mean we don't ship monday", "We don't ship Monday.",
+                "we ship monday, i mean we don't ship monday", "We don't ship Monday.",
                 "a whole corrected clause goes with i mean"
             ),
             (
-                "ping dana sorry i mean sam", "Ping Sam.",
+                "ping dana, sorry, i mean sam", "Ping Sam.",
                 "two cues in a row go with the corrected name"
             ),
-            ("okay well send it", "Send it.", "openers at the very start go"),
+            ("okay, well, send it", "Send it.", "openers set off at the very start go"),
+            ("so we ship it", "We ship it.", "so at the very start goes with no comma"),
             (
                 "we just need to, you know, ship it", "We just need to ship it.",
                 "you know set off by commas goes"
@@ -138,7 +139,16 @@ import Testing
                 "1. Call the vendor\n2. Send the deck", "first, second become the list's markers"
             ),
             (
-                "1 order 4 crates 2 call drennick", "1. Order 4 crates.\n2. Call Drennick.",
+                "firstly call the vendor secondly send the deck",
+                "1. Call the vendor\n2. Send the deck",
+                "firstly, secondly become the list's markers"
+            ),
+            (
+                "we need a follow up call", "We need a follow-up call.",
+                "two said words joined by a hyphen are both kept"
+            ),
+            (
+                "1, order 4 crates. 2, call drennick", "1. Order 4 crates.\n2. Call Drennick.",
                 "digit cues become the list's markers and a number inside an item stays"
             ),
             ("buy milk", "- Buy milk", "a bullet is layout, not a word"),
@@ -170,7 +180,7 @@ import Testing
             ("give them one or two", "Give them five.", "an invented number"),
             ("i need one two maybe three days", "I need ten days.", "numbers merged into one"),
             (
-                "ping dana sorry i mean sam", "Ping Dana.",
+                "ping dana, sorry, i mean sam", "Ping Dana.",
                 "the repair dropped and the corrected word kept"
             ),
             (
@@ -196,9 +206,29 @@ import Testing
                 "an opener that does not open the take"
             ),
             (
-                "pack the tent the stove the rope the map the lamp the axe no the rug",
+                "pack the tent the stove the rope the map the lamp the axe, no, the rug",
                 "Pack the rug.", "a correction reaching back more than 10 words"
             ),
+            (
+                "do not notify the team", "Do notify the team.",
+                "a word that starts the next one is kept unless it was cut off with -"
+            ),
+            (
+                "th the plan works", "The plan works.",
+                "a restart with no - looks like not before notify, so it is kept"
+            ),
+            ("i did not actually sign it", "I did sign it.", "a cue with no comma before it"),
+            ("there is no budget for travel", "Budget for travel.", "a no inside a sentence"),
+            ("we can wait until friday", "Until Friday.", "a wait inside a sentence"),
+            ("i did not, actually, sign it", "I did sign it.", "a corrected run that holds a not"),
+            ("i checked, no one came", "One came.", "a no with no punctuation after it"),
+            (
+                "i need one apple and two pears", "I need\n1. Apple and\n2. Pears.",
+                "amounts turned into list markers"
+            ),
+            ("i said no. no one came", "I said, no one came.", "a repeat across a sentence end"),
+            ("i said no, no one came", "I said no one came.", "a repeat across a comma"),
+            ("well water is unsafe", "Water is unsafe.", "an opener with no comma after it"),
         ])
     func unfaithful(input: String, output: String, proves: String) {
         #expect(broken(output, input) == .saidWords, "\(proves)")

@@ -8,17 +8,21 @@ struct SaidWords {
         let endsSentence: Bool
         let setOff: Bool
 
-        init?(_ raw: Substring) {
+        static func all(_ raw: Substring) -> [Said] {
             let text = raw.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
             let isWordy = { (character: Character) in character.isLetter || character.isNumber }
             guard let first = text.firstIndex(where: isWordy),
                 let last = text.lastIndex(where: isWordy)
-            else { return nil }
+            else { return [] }
             let tail = text[text.index(after: last)...]
-            word = String(text[first...last])
-            fragment = tail.first == "-"
-            endsSentence = tail.contains { ".?!".contains($0) }
-            setOff = tail.contains { ",.?!;:".contains($0) }
+            let parts = text[first...last].split(separator: "-").map(String.init)
+            return parts.indices.map { index in
+                let isLast = index == parts.count - 1
+                return Said(
+                    word: parts[index], fragment: isLast && tail.first == "-",
+                    endsSentence: isLast && tail.contains { ".?!".contains($0) },
+                    setOff: isLast && tail.contains { ",.?!;:".contains($0) })
+            }
         }
     }
 
@@ -36,9 +40,9 @@ struct SaidWords {
     static let asides: [[String]] = [["you", "know"], ["i", "mean"]]
 
     static let counted: [[String]] = [
-        ["one", "first"], ["two", "second"], ["three", "third"], ["four", "fourth"],
-        ["five", "fifth"], ["six", "sixth"], ["seven", "seventh"], ["eight", "eighth"],
-        ["nine", "ninth"], ["ten", "tenth"],
+        ["one", "first", "firstly"], ["two", "second", "secondly"], ["three", "third", "thirdly"],
+        ["four", "fourth", "fourthly"], ["five", "fifth", "fifthly"], ["six", "sixth"],
+        ["seven", "seventh"], ["eight", "eighth"], ["nine", "ninth"], ["ten", "tenth"],
     ]
 
     static let longestRun = 10
@@ -49,7 +53,7 @@ struct SaidWords {
     let lineMarkers: [Int: Int]
 
     init(write: String, input: String) {
-        said = input.split(whereSeparator: \.isWhitespace).compactMap(Said.init)
+        said = input.split(whereSeparator: \.isWhitespace).flatMap(Said.all)
         words = said.map(\.word)
         var kept: [String] = []
         var lineMarkers: [Int: Int] = [:]
@@ -62,7 +66,7 @@ struct SaidWords {
             var raws = line[...]
             let marker = numbered ? raws.first.flatMap(Self.marker) : nil
             if marker != nil { raws = raws.dropFirst() }
-            let lineWords = raws.compactMap(Said.init).map(\.word)
+            let lineWords = raws.flatMap(Said.all).map(\.word)
             if let marker, !lineWords.isEmpty { lineMarkers[kept.count] = marker }
             kept += lineWords
         }
@@ -93,12 +97,9 @@ struct SaidWords {
         }
         for i in stride(from: n - 1, through: 0, by: -1) {
             for j in 0...m {
-                let restart =
-                    j < m && words[i].count < kept[j].count && kept[j].hasPrefix(words[i])
                 let cues = lineMarkers[j].map { listCues(at: i, for: $0) } ?? []
                 let value =
                     keptNext(i, j) || free[i].contains { aligned(i + $0, j) }
-                    || (restart && aligned(i + 1, j))
                     || repaired[i].contains { keptNext(i + $0, j) }
                     || cues.contains { keptNext(i + $0, j) }
                 ok[i * width + j] = value
@@ -112,10 +113,16 @@ struct SaidWords {
     }
 
     private func leadingOpeners() -> Int {
-        let units = Self.openers + Self.fillers.map { [$0] }
         var end = 0
-        while let unit = units.first(where: { phrase($0, at: end) }) {
-            end += unit.count
+        while end < words.count {
+            if Self.fillers.contains(words[end]) {
+                end += 1
+                continue
+            }
+            guard let opener = Self.openers.first(where: { phrase($0, at: end) }),
+                opener == ["so"] || said[end + opener.count - 1].setOff
+            else { break }
+            end += opener.count
         }
         return end
     }
@@ -124,7 +131,9 @@ struct SaidWords {
         var lengths: [Int] = []
         if Self.fillers.contains(words[index]) || said[index].fragment { lengths.append(1) }
         for length in 1...Self.longestRun where index + 2 * length <= words.count {
-            if words[index..<index + length] == words[index + length..<index + 2 * length] {
+            if words[index..<index + length] == words[index + length..<index + 2 * length],
+                !said[index..<index + length].contains(where: \.setOff)
+            {
                 lengths.append(length)
             }
         }
@@ -144,22 +153,32 @@ struct SaidWords {
         var lengths: [Int] = []
         var saysSomething = false
         for end in index..<min(index + Self.longestRun, said.count) {
+            if ProtectedTokens.isNegation(words[end]) || said[end].endsSentence { break }
             saysSomething = saysSomething || !Self.fillers.contains(words[end])
-            if said[end].endsSentence { break }
-            guard saysSomething else { continue }
+            guard saysSomething, said[end].setOff else { continue }
             for cue in Self.cues where phrase(cue, at: end + 1) {
-                lengths.append(end + 1 + cue.count - index)
+                guard cue != ["no"] || said[end + 1].setOff else { continue }
+                var after = end + 1 + cue.count
+                lengths.append(after - index)
+                while after < words.count, Self.fillers.contains(words[after]) {
+                    after += 1
+                    lengths.append(after - index)
+                }
             }
         }
         return lengths
     }
 
     private func listCues(at index: Int, for marker: Int) -> [Int] {
-        var forms: Set<String> = [String(marker)]
-        if Self.counted.indices.contains(marker - 1) { forms.formUnion(Self.counted[marker - 1]) }
+        let names = Self.counted.indices.contains(marker - 1) ? Self.counted[marker - 1] : []
+        let counts = Set([String(marker)] + names.prefix(1))
+        let ordinals = Set(names.dropFirst())
         var lengths: [Int] = []
-        if forms.contains(words[index]) { lengths.append(1) }
-        if words[index] == "number", index + 1 < words.count, forms.contains(words[index + 1]) {
+        if ordinals.contains(words[index]) || (counts.contains(words[index]) && said[index].setOff)
+        {
+            lengths.append(1)
+        }
+        if words[index] == "number", index + 1 < words.count, counts.contains(words[index + 1]) {
             lengths.append(2)
         }
         return lengths
