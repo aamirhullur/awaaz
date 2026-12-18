@@ -51,11 +51,12 @@ public struct Shaper: Sendable, Equatable {
     // ADR 0008 D116
     /// The text a take pastes, with where every part of it came from.
     public func shapedWithProvenance(
-        _ transcript: String, mode: TakeMode, dictionary: DictionaryMatcher?
+        _ transcript: String, mode: TakeMode, locale: Locale, dictionary: DictionaryMatcher?
     ) -> ShapedText {
         let heard = ShapedText(heard: transcript)
         // ADR 0008 D143
-        let cleaned = mode == .dictate ? SpokenCleanup.apply(heard) : heard
+        let cleans = mode == .dictate && SpokenCleanup.applies(to: locale)
+        let cleaned = cleans ? SpokenCleanup.apply(heard) : heard
         return shape(dictionary?.correct(cleaned) ?? cleaned, mode: mode)
     }
 

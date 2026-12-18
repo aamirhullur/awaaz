@@ -59,6 +59,7 @@ import Testing
     func withRig(
         recognizer: FakeRecognizer = FakeRecognizer(
             takes: Array(repeating: "hello there", count: 6)),
+        locale: Locale = Locale(identifier: "en_US"),
         pieces: (any PieceHearing)? = nil, keyboard: KeyboardFocus? = nil,
         accessibility: any AccessibilityReading = FakeAccessibility(),
         clock: TestClock = TestClock(),
@@ -108,7 +109,7 @@ import Testing
                 preview: preview, history: HistoryModel(),
                 vocabulary: vocabulary,
                 settings: Settings(
-                    hotkey: Self.hotkey, locale: Locale(identifier: "en_US"), saveAudio: false,
+                    hotkey: Self.hotkey, locale: locale, saveAudio: false,
                     learnFromFixes: false),
                 parts: parts)
             coordinator.store = store
@@ -141,6 +142,24 @@ import Testing
             #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
             rig.key.tap(at: 5)
             #expect(await eventually { rig.storedTakes() == 1 })
+        }
+    }
+
+    // ADR 0008 D143
+    @Test(arguments: [
+        ("en_GB", "um the the plan is set", "the plan is set"),
+        ("de_DE", "dass er er kommt", "dass er er kommt"),
+    ])
+    func aTakeIsCleanedOnlyInEnglish(locale: String, heard: String, landed: String) async throws {
+        try await withRig(
+            recognizer: FakeRecognizer(takes: [heard]), locale: Locale(identifier: locale)
+        ) { rig in
+            doubleTap(rig.key, at: 0)
+            #expect(await eventually { rig.showsLockedTake && rig.recognizer.fed >= 10 })
+            rig.key.tap(at: 5)
+            #expect(await eventually { rig.storedTakes() == 1 })
+            let pasted = try #require(rig.pastes.texts.last)
+            #expect(pasted.trimmingCharacters(in: .whitespaces).lowercased() == landed)
         }
     }
 

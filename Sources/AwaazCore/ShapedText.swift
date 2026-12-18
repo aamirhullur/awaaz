@@ -38,11 +38,11 @@ public struct ShapedText: Sendable, Hashable, Codable {
         }
     }
 
-    /// The transcript range the text in `range` was copied from; nil when any part came from a pass, or `range` is not wholly inside the text.
+    /// The transcript range the text in `range` was copied from; nil when any part came from a pass that changed its letters' places, or `range` is not wholly inside the text.
     public func heardRange(of range: Range<Int>) -> Range<Int>? {
         guard range.lowerBound >= 0, range.upperBound <= text.utf16.count else { return nil }
         let covering = spans(overlapping: range)
-        guard !covering.isEmpty, covering.allSatisfy({ $0.origin == .heard }) else { return nil }
+        guard !covering.isEmpty, covering.allSatisfy(\.origin.keepsHeardPlaces) else { return nil }
         // ADR 0008 D14
         var lower: Int?
         var upper = 0
@@ -94,8 +94,17 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
         case snippet(Snippet)
         /// A line break a spoken command put in, over the words of the command.
         case command
-        /// A word the cleanup rewrote, over the word as heard: the capital of a sentence whose first word it removed.
+        /// A word the cleanup rewrote, over the word as heard: the capital of a sentence whose first word it removed. Its letters line up with the heard word's one for one.
         case cleanup
+
+        // ADR 0008 D146
+        /// Whether each code unit of the span sits where its heard counterpart does, so a part of it maps onto the transcript by offset.
+        public var keepsHeardPlaces: Bool {
+            switch self {
+            case .heard, .cleanup: true
+            case .matcher, .replacement, .snippet, .command: false
+            }
+        }
     }
 
     /// Where the span sits in the shaped text.

@@ -105,7 +105,7 @@ extension ShapedText {
 extension ShapedSpan {
     // ADR 0008 D79
     func heardRange(of part: Range<Int>) -> Range<Int> {
-        guard origin == .heard else { return heardRange }
+        guard origin.keepsHeardPlaces else { return heardRange }
         let shift = heardRange.lowerBound - range.lowerBound
         return (part.lowerBound + shift)..<(part.upperBound + shift)
     }

@@ -1,4 +1,5 @@
 import AwaazCore
+import Foundation
 import Testing
 
 @testable import AwaazWriting
@@ -54,10 +55,62 @@ import Testing
         ("I don't don't know", "I don't don't know"),
     ]
 
+    // ADR 0008 D144
+    // ADR 0008 D146
+    static let reviewed: [(String, String)] = [
+        ("Um, iPhone sales are up", "iPhone sales are up"),
+        ("Um, eBay is down", "eBay is down"),
+        ("Um, 5 people came", "5 people came"),
+        ("That is the plan, um.", "That is the plan."),
+        ("the plan, uh. Next one", "the plan. Next one"),
+        ("Um, plan, um.", "Plan."),
+        ("Give her her keys", "Give her her keys"),
+        ("they do do that", "they do do that"),
+        ("now now, calm down", "now now, calm down"),
+        ("please please come", "please please come"),
+        ("blah blah blah", "blah blah blah"),
+        ("hip hip hooray", "hip hip hooray"),
+    ]
+
     @Test("dictate mode gives the output the measured rules give", arguments: measured)
     func matchesTheMeasuredRules(heard: String, expected: String) {
         #expect(
-            shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text == expected)
+            shaper.shapedWithProvenance(
+                heard, mode: .dictate, locale: Locales.english, dictionary: nil
+            ).text == expected)
+    }
+
+    @Test("dictate mode keeps what a review found it cut", arguments: reviewed)
+    func keepsWhatTheReviewFound(heard: String, expected: String) {
+        #expect(
+            shaper.shapedWithProvenance(
+                heard, mode: .dictate, locale: Locales.english, dictionary: nil
+            ).text == expected)
+    }
+
+    // ADR 0008 D143
+    @Test(
+        "a take in another language keeps every word",
+        arguments: [
+            ("de_DE", "dass er kommt"), ("de_DE", "Er hat gesagt, die, die kommen"),
+            ("da_DK", "Det er godt"), ("nl_NL", "er is niets"), ("pt_BR", "um carro"),
+            ("fr_FR", "nous nous sommes vus"),
+        ])
+    func otherLanguagesAreUntouched(locale: String, heard: String) {
+        let shaped = shaper.shapedWithProvenance(
+            heard, mode: .dictate, locale: Locale(identifier: locale), dictionary: nil)
+        #expect(shaped.text == heard)
+        #expect(shaped.removed.isEmpty)
+    }
+
+    // ADR 0008 D143
+    @Test("a take in any English is cleaned", arguments: ["en_US", "en_GB", "en_IN", "en"])
+    func everyEnglishIsCleaned(locale: String) {
+        #expect(
+            shaper.shapedWithProvenance(
+                "um I I think so", mode: .dictate, locale: Locale(identifier: locale),
+                dictionary: nil
+            ).text == "I think so")
     }
 
     @Test(
@@ -65,7 +118,8 @@ import Testing
         arguments: ["um the the plan", "Uh, I I think so.", "we left uh."])
     func otherPathsAreUntouched(heard: String) {
         for mode in [TakeMode.raw, .rewrite(selection: "the old text")] {
-            let shaped = shaper.shapedWithProvenance(heard, mode: mode, dictionary: nil)
+            let shaped = shaper.shapedWithProvenance(
+                heard, mode: mode, locale: Locales.english, dictionary: nil)
             #expect(shaped.text == heard)
             #expect(shaped.removed.isEmpty)
         }
@@ -76,14 +130,17 @@ import Testing
 
     @Test(
         "dictate mode only removes heard words and keeps the rest in order",
-        arguments: measured.map(\.0))
+        arguments: (measured + reviewed).map(\.0))
     func onlyRemovesWords(heard: String) {
         let words = { (text: String) in
             text.lowercased()
                 .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
                 .map(String.init)
         }
-        let kept = words(shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text)
+        let kept = words(
+            shaper.shapedWithProvenance(
+                heard, mode: .dictate, locale: Locales.english, dictionary: nil
+            ).text)
         var remaining = words(heard)[...]
         for word in kept {
             guard let index = remaining.firstIndex(of: word) else {
@@ -96,7 +153,8 @@ import Testing
 
     @Test func eachRemovedWordIsRecorded() {
         let heard = "Uh, the the plan is set."
-        let shaped = shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil)
+        let shaped = shaper.shapedWithProvenance(
+            heard, mode: .dictate, locale: Locales.english, dictionary: nil)
         #expect(shaped.text == "The plan is set.")
         #expect(shaped.removed == [0..<3, 4..<7])
         #expect(shaped.removed.map { shaped.heardText(in: $0) } == ["Uh,", "the"])
@@ -107,8 +165,28 @@ import Testing
             ])
     }
 
+    // ADR 0008 D146
+    @Test func theWordThatTookTheCapitalMapsOntoTheHeardWord() {
+        let shaped = shaper.shapedWithProvenance(
+            "Uh, the plan is set.", mode: .dictate, locale: Locales.english, dictionary: nil)
+        #expect(shaped.text == "The plan is set.")
+        #expect(shaped.heardRange(of: 0..<3) == 4..<7)
+        #expect(shaped.heardRange(of: 1..<3) == 5..<7)
+        #expect(shaped.heardRange(of: 0..<8) == 4..<12)
+    }
+
+    // ADR 0008 D146
+    @Test func aWordThatCannotTakeACapitalStaysHeard() {
+        for heard in ["Um, 5 people came", "Um, iPhone sales are up"] {
+            let shaped = shaper.shapedWithProvenance(
+                heard, mode: .dictate, locale: Locales.english, dictionary: nil)
+            #expect(shaped.spans.allSatisfy { $0.origin == .heard })
+        }
+    }
+
     @Test func aMovedEndMarkIsStillHeard() {
-        let shaped = shaper.shapedWithProvenance("we left uh.", mode: .dictate, dictionary: nil)
+        let shaped = shaper.shapedWithProvenance(
+            "we left uh.", mode: .dictate, locale: Locales.english, dictionary: nil)
         #expect(shaped.text == "we left.")
         #expect(shaped.removed == [8..<11])
         #expect(shaped.spans.allSatisfy { $0.origin == .heard })
@@ -119,7 +197,7 @@ import Testing
         let shaper = Shaper(
             replacements: [Replacement(spoken: "plan", written: "roadmap")], snippets: [])
         let shaped = shaper.shapedWithProvenance(
-            "the the plan new line um Done", mode: .dictate,
+            "the the plan new line um Done", mode: .dictate, locale: Locales.english,
             dictionary: DictionaryMatcher(words: ["Quorvel"]))
         #expect(shaped.text == "the roadmap\nDone")
         #expect(shaped.removed.map { shaped.heardText(in: $0) } == ["the", "um"])
@@ -127,7 +205,7 @@ import Testing
 
     @Test func aLineBreakBeforeARemovedWordStays() {
         let shaped = shaper.shapedWithProvenance(
-            "That is done.\nUm, next one", mode: .dictate, dictionary: nil)
+            "That is done.\nUm, next one", mode: .dictate, locale: Locales.english, dictionary: nil)
         #expect(shaped.text == "That is done.\nNext one")
     }
 
@@ -139,14 +217,17 @@ import Testing
         ])
     func repeatedCommandsStay(heard: String) {
         #expect(
-            shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil).text
+            shaper.shapedWithProvenance(
+                heard, mode: .dictate, locale: Locales.english, dictionary: nil
+            ).text
                 == shaper.shape(heard, mode: .raw))
     }
 
     @Test func untouchedTextIsTheSameValue() {
         let heard = "nothing to clean here"
         #expect(
-            shaper.shapedWithProvenance(heard, mode: .dictate, dictionary: nil)
+            shaper.shapedWithProvenance(
+                heard, mode: .dictate, locale: Locales.english, dictionary: nil)
                 == ShapedText(heard: heard))
     }
 }

@@ -193,7 +193,9 @@ import Testing
         let shaper = Shaper(replacements: [], snippets: [snippet])
         #expect(matcher.correct(text) == text)
         #expect(
-            shaper.shapedWithProvenance(text, mode: .dictate, dictionary: matcher).text
+            shaper.shapedWithProvenance(
+                text, mode: .dictate, locale: Locales.english, dictionary: matcher
+            ).text
                 == expected)
     }
 
@@ -210,7 +212,9 @@ import Testing
         let shaper = Shaper(replacements: [replacement], snippets: [])
         #expect(matcher.correct(text) == text)
         #expect(
-            shaper.shapedWithProvenance(text, mode: .dictate, dictionary: matcher).text
+            shaper.shapedWithProvenance(
+                text, mode: .dictate, locale: Locales.english, dictionary: matcher
+            ).text
                 == expected)
         #expect(shaper.shapedLine(text, dictionary: matcher).text == expected)
     }

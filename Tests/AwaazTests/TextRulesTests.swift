@@ -41,14 +41,15 @@ nonisolated struct TextRulesTests {
     static func oldTake(_ heard: String, screen: ScreenWords) -> String {
         Shaper(replacements: vocabulary.replacements, snippets: vocabulary.snippets)
             .shapedWithProvenance(
-                heard, mode: .dictate, dictionary: oldMatcher(screen: screen, holdsSnippets: true)
+                heard, mode: .dictate, locale: Self.english,
+                dictionary: oldMatcher(screen: screen, holdsSnippets: true)
             ).text
     }
 
     static func oldRemote(_ heard: String) -> String {
         Shaper(replacements: vocabulary.replacements, snippets: [])
             .shapedWithProvenance(
-                heard, mode: .dictate,
+                heard, mode: .dictate, locale: Self.english,
                 dictionary: oldMatcher(screen: ScreenWords(), holdsSnippets: false)
             ).text
     }
@@ -71,7 +72,7 @@ nonisolated struct TextRulesTests {
         let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
         for screen in [ScreenWords(), Self.screen] {
             let cleaned = rules.take(
-                heard, mode: .dictate,
+                heard, mode: .dictate, locale: Self.english,
                 dictionary: rules.dictionary(
                     for: Self.english, screen: screen, expandsSnippets: true)
             ).text
@@ -102,7 +103,7 @@ nonisolated struct TextRulesTests {
         let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
         let heard = "thanks my sign off"
         let take = rules.take(
-            heard, mode: .dictate,
+            heard, mode: .dictate, locale: Self.english,
             dictionary: rules.dictionary(for: Self.english, expandsSnippets: true)
         ).text
         let line = rules.line(

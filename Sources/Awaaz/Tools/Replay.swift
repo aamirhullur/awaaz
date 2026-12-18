@@ -84,7 +84,7 @@ nonisolated enum Replay {
         _ raw: String, rules: TextRules, locale: Locale, screen: ScreenWords
     ) -> String {
         rules.take(
-            raw, mode: .dictate,
+            raw, mode: .dictate, locale: locale,
             dictionary: rules.dictionary(for: locale, screen: screen, expandsSnippets: true)
         ).text
     }

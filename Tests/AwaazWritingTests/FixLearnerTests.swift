@@ -23,10 +23,12 @@ private struct FakeSpellChecker: SpellChecking {
     private static let take = UUID()
     private static let english = Locale(identifier: "en_US")
 
-    private static func shaped(_ transcript: String, _ knowledge: FixKnowledge) -> ShapedText {
+    private static func shaped(
+        _ transcript: String, _ knowledge: FixKnowledge, locale: Locale = english
+    ) -> ShapedText {
         Shaper(replacements: knowledge.typed + knowledge.learned, snippets: knowledge.snippets)
             .shapedWithProvenance(
-                transcript, mode: .dictate,
+                transcript, mode: .dictate, locale: locale,
                 dictionary: DictionaryMatcher(
                     words: knowledge.words, replacements: knowledge.typed + knowledge.learned))
     }
@@ -36,7 +38,7 @@ private struct FakeSpellChecker: SpellChecking {
         locale: Locale = english, fromFallback: Bool = false, fromWritingMode: Bool = false,
         spelling: FakeSpellChecker = FakeSpellChecker()
     ) -> [FixDecision] {
-        let shaped = Self.shaped(heard, knowledge)
+        let shaped = Self.shaped(heard, knowledge, locale: locale)
         let fix = ObservedFix(
             before: shaped.text, after: after, shaped: shaped, takeID: Self.take, locale: locale,
             fromFallback: fromFallback, fromWritingMode: fromWritingMode, at: Self.now)
@@ -149,6 +151,13 @@ private struct FakeSpellChecker: SpellChecking {
                 "we use Zed um Fokus for the editor now",
                 "we use Zedfokus for the editor now", knowing: knowledge)
                 == [.reject(.notHeardTogether)])
+    }
+
+    // ADR 0008 D146
+    @Test func aFixToTheWordThatTookACapitalLearns() {
+        #expect(
+            decide("Um, etme has the claim", "Aetme has the claim")
+                == [.learn(heard: "etme", written: "Aetme", kind: .oneFix)])
     }
 
     @Test func aWordThatSoundsDifferentIsNotAdded() {

@@ -9,7 +9,8 @@ enum SpokenCleanup {
     static let meantRepeats: Set<String> = [
         "very", "really", "much", "more", "had", "bye", "ha", "far", "long", "again", "many", "way",
         "too", "over", "round", "around", "on", "knock", "tick", "hear", "well", "no", "yes",
-        "yeah", "okay", "ok", "right", "that", "so", "go", "come", "hey",
+        "yeah", "okay", "ok", "right", "that", "so", "go", "come", "hey", "her", "do", "now",
+        "please", "blah", "hip", "chop", "yada", "ho",
     ]
 
     static let spelledNumbers: Set<String> = [
@@ -25,6 +26,12 @@ enum SpokenCleanup {
         "dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "wont", "cant", "couldnt",
         "shouldnt", "wouldnt", "havent", "hasnt", "hadnt", "aint", "mustnt", "neednt",
     ]
+
+    // ADR 0008 D143
+    /// Whether the cleanup suits a take in `locale`: its fillers and repeat rules are English, so it runs on English takes only.
+    static func applies(to locale: Locale) -> Bool {
+        locale.language.languageCode?.identifier == "en"
+    }
 
     static func apply(_ text: ShapedText) -> ShapedText {
         let atoms = Atom.all(in: text.text)
@@ -101,16 +108,20 @@ enum SpokenCleanup {
         for (index, atom) in atoms.enumerated() {
             if cut[index] {
                 if atom.isCapitalized, opensSentence(atoms, index) { capitalizes = true }
-                if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last,
-                    last.mark == nil, atoms[last.index].mark(Atom.anyMarks) == nil
-                {
-                    kept[kept.count - 1].mark = mark
+                if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last, last.mark == nil {
+                    let before = atoms[last.index]
+                    if before.mark(Atom.anyMarks) == nil {
+                        kept[kept.count - 1].mark = mark
+                    } else if before.endsInPause {
+                        kept[kept.count - 1].mark = mark
+                        kept[kept.count - 1].dropsPause = true
+                    }
                 }
                 continue
             }
             var entry = Kept(index: index)
             if capitalizes, !atom.key.isEmpty {
-                if !atom.isCapitalized { entry.written = atom.capitalized }
+                entry.capitalizes = true
                 capitalizes = false
             }
             kept.append(entry)
@@ -126,10 +137,12 @@ enum SpokenCleanup {
                     text[atoms[previous].text.endIndex..<atoms[previous + 1].text.startIndex],
                     at: atoms[previous].range.upperBound)
             }
-            if let written = entry.written {
-                output.write(written, over: atom.range, origin: .cleanup)
+            let body = entry.dropsPause ? atom.text.dropLast() : atom.text
+            if entry.capitalizes, let written = Atom.capitalized(body) {
+                let start = atom.range.lowerBound
+                output.write(written, over: start..<(start + body.utf16.count), origin: .cleanup)
             } else {
-                output.copy(atom.text, at: atom.range.lowerBound)
+                output.copy(body, at: atom.range.lowerBound)
             }
             if let mark = entry.mark {
                 output.copy(mark.text, at: mark.offset)
@@ -141,13 +154,15 @@ enum SpokenCleanup {
 
     private struct Kept {
         let index: Int
-        var written: String?
+        var capitalizes = false
         var mark: (text: Substring, offset: Int)?
+        var dropsPause = false
     }
 
     struct Atom {
         static let sentenceEnds: Set<Character> = [".", "?", "!"]
         static let anyMarks: Set<Character> = [".", "?", "!", ",", ";", ":"]
+        private static let pauses: Set<Character> = [",", ";", ":"]
         private static let closers: Set<Character> = ["\"", "'", ")", "]"]
 
         let text: Substring
@@ -185,6 +200,9 @@ enum SpokenCleanup {
         }
 
         var endsSentence: Bool { mark(Self.sentenceEnds) != nil }
+
+        /// Whether the word's last character is a comma, semicolon or colon, with no closing quote or bracket after it.
+        var endsInPause: Bool { text.last.map(Self.pauses.contains) ?? false }
 
         func mark(_ marks: Set<Character>) -> (text: Substring, offset: Int)? {
             var start = text.endIndex
@@ -237,14 +255,22 @@ enum SpokenCleanup {
             return String(straight[first...last])
         }
 
-        var capitalized: String {
-            let scalars = text.unicodeScalars
-            guard let first = scalars.firstIndex(where: Self.isAlphanumeric) else {
-                return String(text)
-            }
+        // ADR 0008 D146
+        /// `word` with its first letter in capitals; nil unless every letter is lowercase, the first letter or digit is a letter, and its capital is as long, so the result lines up with the heard word letter for letter.
+        static func capitalized(_ word: Substring) -> String? {
+            let scalars = word.unicodeScalars
+            guard let first = scalars.firstIndex(where: Self.isAlphanumeric),
+                scalars[first].properties.isLowercase,
+                !scalars.contains(where: {
+                    $0.properties.isUppercase || $0.properties.generalCategory == .titlecaseLetter
+                })
+            else { return nil }
+            let letter = String(scalars[first])
+            let capital = letter.uppercased()
+            guard capital.utf16.count == letter.utf16.count else { return nil }
             let before = String(String.UnicodeScalarView(scalars[..<first]))
             let after = String(String.UnicodeScalarView(scalars[scalars.index(after: first)...]))
-            return before + String(scalars[first]).uppercased() + after
+            return before + capital + after
         }
 
         private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
