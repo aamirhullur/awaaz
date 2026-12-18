@@ -69,7 +69,7 @@ jobs:
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
           echo "hash=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Tools/ListenProbeFile.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}-shard$SHARD-of$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Tools/ListenProbeFile.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py', '.github/workflows/cleanup-eval.yml') }}-shard$SHARD-of$SHARDS" >> "$GITHUB_OUTPUT"
       # ADR 0013 D452
       - name: Restore transcripts
         id: heard
