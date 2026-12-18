@@ -1,4 +1,5 @@
 import AwaazAudio
+import AwaazCore
 import Foundation
 
 /// A streaming recognizer: `AppleSpeechRecognizer` in the app, fakes in tests.
@@ -19,6 +20,9 @@ public protocol SpeechRecognizing: Sendable {
     // ADR 0009 D175
     /// Whether the last `finish` returned words another engine heard, because this one heard none.
     var lastFinishUsedFallback: Bool { get async }
+    // ADR 0002 D192
+    /// The words the last `finish` returned, as the engine heard them, or nil when the engine keeps no word evidence.
+    var lastFinishWords: [HeardWord]? { get async }
 }
 
 extension SpeechRecognizing {
@@ -28,5 +32,10 @@ extension SpeechRecognizing {
     /// A recognizer without a fallback engine never uses one.
     public var lastFinishUsedFallback: Bool {
         get async { false }
+    }
+
+    /// A recognizer that keeps no word evidence has none to give.
+    public var lastFinishWords: [HeardWord]? {
+        get async { nil }
     }
 }

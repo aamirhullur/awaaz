@@ -231,11 +231,7 @@ actor WholeUnifiedEngine {
             // token's end to this token's start so durations reflect real gaps.
             if let last = timings.indices.last, timings[last].endTime > start {
                 let previous = timings[last]
-                timings[last] = TokenTiming(
-                    token: previous.token, tokenId: previous.tokenId,
-                    startTime: previous.startTime, endTime: max(previous.startTime, start),
-                    confidence: previous.confidence
-                )
+                timings[last] = previous.ending(at: max(previous.startTime, start))
             }
             // Frontier token: provisional one-frame end, as in the streaming manager.
             timings.append(
@@ -244,7 +240,9 @@ actor WholeUnifiedEngine {
                     tokenId: emission.token,
                     startTime: start,
                     endTime: start + secondsPerFrame,
-                    confidence: emission.confidence
+                    confidence: emission.confidence,
+                    // Awaaz: the runners-up, as text. ADR 0002 D193
+                    alternatives: Tokenizer.alternatives(emission.alternatives, in: vocabulary)
                 )
             )
         }
@@ -252,11 +250,7 @@ actor WholeUnifiedEngine {
         // audio actually stops, so don't hand callers a seek target past EOF.
         if let clipDuration, let last = timings.indices.last, timings[last].endTime > clipDuration {
             let previous = timings[last]
-            timings[last] = TokenTiming(
-                token: previous.token, tokenId: previous.tokenId,
-                startTime: previous.startTime, endTime: max(previous.startTime, clipDuration),
-                confidence: previous.confidence
-            )
+            timings[last] = previous.ending(at: max(previous.startTime, clipDuration))
         }
         return timings
     }
@@ -324,7 +318,10 @@ actor WholeUnifiedEngine {
             globalFrameOffset: chunkStart / config.frameSamples
         )
         return emissions.map {
-            (token: $0.token, timestamp: $0.frame, confidence: $0.prob, duration: 0)
+            (
+                token: $0.token, timestamp: $0.frame, confidence: $0.prob, duration: 0,
+                alternatives: $0.alternatives
+            )
         }
     }
 }

@@ -63,18 +63,8 @@ struct StoredWords: Codable {
         var container = encoder.unkeyedContainer()
         for word in words {
             try container.encode(word.text)
-            try container.encode(try Self.milliseconds(word.start, of: word))
-            try container.encode(try Self.milliseconds(word.end, of: word))
+            try container.encode(try wholeThousandths(word.start, of: word))
+            try container.encode(try wholeThousandths(word.end, of: word))
         }
-    }
-
-    private static func milliseconds(_ seconds: TimeInterval, of word: MeetingWord) throws -> Int {
-        guard let milliseconds = Int(exactly: (seconds * 1000).rounded()) else {
-            throw EncodingError.invalidValue(
-                word,
-                EncodingError.Context(
-                    codingPath: [], debugDescription: "a word time is not a finite number"))
-        }
-        return milliseconds
     }
 }

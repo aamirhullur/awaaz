@@ -1,4 +1,5 @@
 import AwaazAudio
+import AwaazCore
 import AwaazParakeet
 import AwaazSpeech
 import Foundation
@@ -78,6 +79,10 @@ actor RoutedRecognizer: SpeechRecognizing, PieceHearing {
 
     var lastFinishUsedFallback: Bool {
         get async { await finished?.lastFinishUsedFallback ?? false }
+    }
+
+    var lastFinishWords: [HeardWord]? {
+        get async { await finished?.lastFinishWords }
     }
 
     func cancel() async {

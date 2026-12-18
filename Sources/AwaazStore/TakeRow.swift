@@ -11,6 +11,11 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
         static let createdAt = Column(CodingKeys.createdAt)
     }
 
+    // ADR 0007 D118
+    static var listed: QueryInterfaceRequest<TakeRow> {
+        TakeRow.select(AllColumnsExcluding([CodingKeys.words.stringValue]))
+    }
+
     var id: String
     var startedAt: Double
     var durationMs: Int
@@ -30,6 +35,7 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
     var bridgedMs: Int?
     var dictionaryChanges: String?
     var landing: String?
+    var words: Data?
 
     init(_ record: TakeRecord, createdAt: Date) throws {
         id = record.id.uuidString
@@ -52,6 +58,8 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
         dictionaryChanges =
             record.dictionaryChanges.isEmpty ? nil : try Self.json(record.dictionaryChanges)
         landing = try record.landing.map(Self.json)
+        // ADR 0007 D118
+        words = record.words.flatMap { try? JSONEncoder().encode(StoredHeardWords($0)) }
     }
 
     func record() throws -> TakeRecord {
@@ -80,7 +88,11 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
                     try Self.decode([DictionaryChange].self, from: $0)
                 } ?? [],
                 // ADR 0007 D57
-                landing: landing.flatMap { try? Self.decode(Landing.self, from: $0) })
+                landing: landing.flatMap { try? Self.decode(Landing.self, from: $0) },
+                // ADR 0007 D118
+                words: words.flatMap {
+                    try? JSONDecoder().decode(StoredHeardWords.self, from: $0).words
+                })
         } catch let error as DecodingError {
             throw TakeStoreError.corruptRow(id: id, reason: "\(error)")
         }

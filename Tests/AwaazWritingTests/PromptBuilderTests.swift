@@ -8,7 +8,7 @@ import Testing
     private let builder = PromptBuilder()
     private let vocabulary = ["cvix", "Awaaz", "Tidefield", "kelvin", "Zovek"]
 
-    private let base = PromptBuilder.bakeoffSystemPrompt
+    private let base = PromptBuilder.cleanupPrompt
     private static let nonce = "0badc0de"
     private let fenceRule = PromptBuilder.fenceRule(nonce: nonce)
 
@@ -25,19 +25,21 @@ import Testing
     }
 
     private let baseNoLists =
-        "You clean up dictated speech. Rules: keep the speaker's meaning, wording, tone and "
-        + "formality; do not paraphrase or summarize. Remove filler words (um, uh, you know, "
-        + "like), stutters, accidental repetition and abandoned false starts. For "
-        + "self-corrections such as 'X, sorry, Y' or 'X, actually Y', keep only Y. Add "
-        + "punctuation, capitalization and paragraphs. Keep every number as it was said: do not "
-        + "turn number words into digits or digits into words. Never make lists: keep "
-        + "everything as prose even when the speaker enumerates items. Use the spelling in the "
-        + "vocabulary list when a word sounds like one of them. Return only the cleaned text, "
-        + "nothing else."
+        "You clean up dictated speech. You may only: remove sound fillers such as um, uh and "
+        + "hmm; remove words said twice by accident; remove a false start the speaker cut off; "
+        + "remove words the speaker corrected together with the correction cue, so 'green, no, "
+        + "yellow' becomes 'Yellow.' and 'ping Dana, sorry, I mean Sam' becomes 'Ping Sam.'; and "
+        + "fix capitalization and punctuation. Never make lists: keep everything as prose even "
+        + "when the speaker enumerates items. Keep every other word exactly as it was said and "
+        + "in the same order: never reword, paraphrase, summarize or fix grammar, never add a "
+        + "word, and never drop words such as 'like', 'yeah' or 'honestly'. Keep every number as "
+        + "it was said: do not turn number words into digits or digits into words. Write a word "
+        + "from the vocabulary list with the list's capitalization. Return only the cleaned "
+        + "text, nothing else."
 
-    @Test("the base prompt contains the list sentence the profiles replace")
+    @Test("the cleanup prompt contains the list sentence the profiles replace")
     func baseContainsListsRule() {
-        #expect(PromptBuilder.bakeoffSystemPrompt.contains(PromptBuilder.listsRule))
+        #expect(PromptBuilder.cleanupPrompt.contains(PromptBuilder.cleanupListsRule))
     }
 
     @Test("dictation in the terminal: no lists, plain tone, light edits")

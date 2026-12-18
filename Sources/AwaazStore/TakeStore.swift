@@ -118,11 +118,11 @@ public final class TakeStore: Sendable {
         }
     }
 
-    /// The newest `limit` takes, or with `before` the newest that started before that date.
+    /// The newest `limit` takes, or with `before` the newest that started before that date, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
     public func takes(limit: Int, before: Date? = nil) throws -> [TakeRecord] {
         try queue.read { db in
             var request =
-                TakeRow
+                TakeRow.listed
                 .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
                 .limit(limit)
             if let before {
@@ -133,10 +133,10 @@ public final class TakeStore: Sendable {
         }
     }
 
-    /// Every take that started at `since` or later, newest first.
+    /// Every take that started at `since` or later, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
     public func takes(since: Date) throws -> [TakeRecord] {
         try queue.read { db in
-            try TakeRow
+            try TakeRow.listed
                 .filter(TakeRow.Columns.startedAt >= since.timeIntervalSinceReferenceDate)
                 .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
                 .fetchAll(db).map { try $0.record() }
@@ -144,27 +144,26 @@ public final class TakeStore: Sendable {
     }
 
     // ADR 0007 D99
-    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first.
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
     public func takes(matching query: String, limit: Int, before: Date) throws -> [TakeRecord] {
         let pattern = Self.likePattern(query)
         return try queue.read { db in
-            try TakeRow.fetchAll(
-                db,
-                sql: """
-                    SELECT * FROM takes
-                    WHERE startedAt < ?
-                      AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
-                           OR appName LIKE ? ESCAPE '\\')
-                    ORDER BY startedAt DESC, createdAt DESC LIMIT ?
-                    """,
-                arguments: [
-                    before.timeIntervalSinceReferenceDate, pattern, pattern, pattern, limit,
-                ]
-            ).map { try $0.record() }
+            try TakeRow.listed
+                .filter(
+                    sql: """
+                        startedAt < ?
+                          AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
+                               OR appName LIKE ? ESCAPE '\\')
+                        """,
+                    arguments: [before.timeIntervalSinceReferenceDate, pattern, pattern, pattern]
+                )
+                .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
+                .limit(limit)
+                .fetchAll(db).map { try $0.record() }
         }
     }
 
-    /// One take by id, or nil.
+    /// One take by id with its words, or nil.
     public func take(id: UUID) throws -> TakeRecord? {
         try row(for: id)?.record()
     }
