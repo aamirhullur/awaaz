@@ -3,12 +3,16 @@
 
     clips.py manifest --out script/cleanup-eval/manifest.jsonl [--cache DIR]
     clips.py fetch --manifest script/cleanup-eval/manifest.jsonl --out DIR
+    clips.py pace --heard heard.jsonl --seconds N
+    clips.py merge --manifest script/cleanup-eval/manifest.jsonl --clips DIR --out heard.jsonl SHARD.jsonl...
     clips.py collect --clips DIR --heard heard.jsonl --out DIR
 
 `manifest` reads only the text columns of pinned dataset files and picks the clips: about half with a
 marked disfluency and half without, spread over speakers, accents, calls and voices. `fetch` reads the
 audio of those rows and writes one 16 kHz mono WAV per clip plus clips.jsonl. `collect` joins the
-recognizer's `--transcribe-list` lines to the clips and writes one JSON per clip. Needs pyarrow, fsspec,
+recognizer's `--transcribe-list` lines to the clips and writes one JSON per clip, and fails unless every
+clip's text came from a whole-take pass. `pace` prints a shard's speed and `merge` joins the shards' lines
+in manifest order. Needs pyarrow, fsspec,
 aiohttp, numpy, soundfile and soxr (see the cleanup-eval workflow).
 """
 
@@ -349,23 +353,66 @@ def fetch(args):
     print(f"{len(index)} clips, {sum(x['seconds'] for x in index) / 3600:.2f} h", file=sys.stderr)
 
 
+# ADR 0013 D453
+WHOLE_TAKE = {"whole take", "head start", "quiet"}
+
+
+# ADR 0013 D453
+def heard_lines(path):
+    """The JSON lines of a `--transcribe-list` output, skipping a last line a stopped run cut short."""
+    for line in path.read_text().splitlines():
+        try:
+            yield line, json.loads(line)
+        except ValueError:
+            continue
+
+
+# ADR 0013 D453
+def pace(args):
+    rows = [heard for _, heard in heard_lines(args.heard)]
+    audio = sum(r.get("take_s", 0) for r in rows)
+    minutes = args.seconds / 60
+    print(f"{len(rows)} clips, {audio / 60:.1f} min of audio in {minutes:.1f} min: "
+          f"{len(rows) / minutes if minutes else 0:.2f} clips per minute, "
+          f"real-time factor {args.seconds / audio if audio else 0:.2f}")
+
+
+# ADR 0013 D453
+def merge(args):
+    order = {json.loads(line)["id"]: i for i, line in enumerate(args.manifest.read_text().splitlines()) if line.strip()}
+    ids = {json.loads(line)["wav"]: json.loads(line)["id"] for line in (args.clips / "clips.jsonl").read_text().splitlines()}
+    lines = {}
+    for path in args.shards:
+        for line, heard in heard_lines(path):
+            clip = ids.get(Path(heard.get("file", "")).name)
+            if clip is None:
+                sys.exit(f"merge: {path} has a line for no known clip: {heard.get('file')}")
+            if clip in lines:
+                sys.exit(f"merge: {clip} was heard twice")
+            lines[clip] = line
+    args.out.write_text("".join(lines[c] + "\n" for c in sorted(lines, key=order.__getitem__)))
+    print(f"merge: {len(lines)} of {len(ids)} clips from {len(args.shards)} shards", file=sys.stderr)
+
+
 # ADR 0013 D451
 def collect(args):
     clips = {json.loads(line)["wav"]: json.loads(line) for line in (args.clips / "clips.jsonl").read_text().splitlines()}
     manifest = {json.loads(line)["id"]: json.loads(line) for line in args.manifest.read_text().splitlines() if line.strip()}
     args.out.mkdir(parents=True, exist_ok=True)
     done = 0
-    for line in args.heard.read_text().splitlines():
-        try:
-            heard = json.loads(line)
-        except ValueError:
-            continue
+    passes = Counter()
+    not_whole = []
+    for _, heard in heard_lines(args.heard):
         clip = clips.get(Path(heard.get("file", "")).name)
         if not clip:
             continue
         if "text" not in heard:
             continue
         text = heard.pop("text")
+        # ADR 0013 D453
+        passes[heard.get("pass", "none")] += 1
+        if heard.get("pass") not in WHOLE_TAKE:
+            not_whole.append(clip["id"])
         row = {"id": clip["id"], "text": text, "heard": {k: v for k, v in heard.items() if k != "file"},
                "reference": clip["reference"], "seconds": clip["seconds"],
                "clip": manifest[clip["id"]]}
@@ -374,9 +421,55 @@ def collect(args):
                 row[k] = clip[k]
         (args.out / f"{clip['id']}.json").write_text(json.dumps(row, sort_keys=True) + "\n")
         done += 1
-    print(f"{done} of {len(clips)} clips collected", file=sys.stderr)
+    print(f"{done} of {len(clips)} clips collected, pasted by pass: "
+          + ", ".join(f"{k} {v}" for k, v in sorted(passes.items())), file=sys.stderr)
     if done != len(clips):
         sys.exit(f"{len(clips) - done} clips have no transcript")
+    if not_whole:
+        sys.exit(f"{len(not_whole)} clips pasted text that no whole-take pass heard, such as "
+                 + ", ".join(sorted(not_whole)[:5]))
+
+
+# ADR 0013 D452
+def join_listen(args):
+    """Joins the shards' listen folders into one, clips in manifest order and rows numbered from 0 again."""
+    order = {json.loads(line)["id"]: i for i, line in enumerate(args.manifest.read_text().splitlines()) if line.strip()}
+    by_clip = {}
+    dimension = frame_seconds = None
+    for folder in args.shards:
+        meta = json.loads((folder / "meta.json").read_text())
+        if not meta["words"]:
+            continue
+        if dimension is not None and (meta["dimension"], meta["frame_seconds"]) != (dimension, frame_seconds):
+            sys.exit(f"join-listen: {folder} has {meta['dimension']} dims, others {dimension}")
+        dimension, frame_seconds = meta["dimension"], meta["frame_seconds"]
+        size = 2 * dimension * 2
+        vectors = (folder / "vectors.f16").read_bytes()
+        mine = {}
+        for line in (folder / "words.jsonl").read_text().splitlines():
+            if not line:
+                continue
+            word = json.loads(line)
+            mine.setdefault(word["clip"], []).append((word, vectors[word["row"] * size:(word["row"] + 1) * size]))
+        for clip, words in mine.items():
+            if clip in by_clip:
+                sys.exit(f"join-listen: {clip} has features in more than one shard")
+            by_clip[clip] = words
+    args.out.mkdir(parents=True, exist_ok=True)
+    row = 0
+    windows = 0
+    with (args.out / "words.jsonl").open("w") as words_file, (args.out / "vectors.f16").open("wb") as vectors_file:
+        for clip in sorted(by_clip, key=lambda c: order.get(c, len(order))):
+            windows += len({w["window"] for w, _ in by_clip[clip]})
+            for word, vector in by_clip[clip]:
+                word["row"] = row
+                words_file.write(json.dumps(word, sort_keys=True) + "\n")
+                vectors_file.write(vector)
+                row += 1
+    meta = {"dimension": dimension or 0, "frame_seconds": frame_seconds or 0, "words": row, "clips": len(by_clip),
+            "windows": windows, "row": "encoder mean over the word, then over its gap, float16 little-endian"}
+    (args.out / "meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True))
+    print(f"join-listen: {row} words in {len(by_clip)} clips from {len(args.shards)} shards", file=sys.stderr)
 
 
 def listen(args):
@@ -397,6 +490,22 @@ def listen(args):
     clips = {r["clip"] for r in rows}
     if clips - ids:
         problems.append(f"{len(clips - ids)} clips are not in clips.jsonl, such as {sorted(clips - ids)[0]}")
+    if args.heard:
+        # ADR 0013 D452
+        # Features come from the pass whose text was pasted, and from no other.
+        wav_ids = {json.loads(line)["wav"]: json.loads(line)["id"]
+                   for line in (args.clips / "clips.jsonl").read_text().splitlines()}
+        pasted = {}
+        for _, heard in heard_lines(args.heard):
+            clip = wav_ids.get(Path(heard.get("file", "")).name)
+            if clip:
+                pasted[clip] = heard.get("pass") in {"whole take", "head start"} and bool(heard.get("text", "").strip())
+        stray = sorted(c for c in clips if not pasted.get(c))
+        missing = sorted(c for c, whole in pasted.items() if whole and c not in clips)
+        if stray:
+            problems.append(f"{len(stray)} clips have features but pasted no whole-take text, such as {stray[0]}")
+        if missing:
+            problems.append(f"{len(missing)} clips pasted whole-take text but have no features, such as {missing[0]}")
     print(f"listen: {len(rows)} words in {len(clips)} of {len(ids)} clips, {meta['dimension']} dims, "
           f"{size / 1e6:.1f} MB of vectors", file=sys.stderr)
     if problems:
@@ -412,6 +521,14 @@ def main():
     f = sub.add_parser("fetch")
     f.add_argument("--manifest", type=Path, required=True)
     f.add_argument("--out", type=Path, required=True)
+    pc = sub.add_parser("pace")
+    pc.add_argument("--heard", type=Path, required=True)
+    pc.add_argument("--seconds", type=float, required=True)
+    mg = sub.add_parser("merge")
+    mg.add_argument("--manifest", type=Path, required=True)
+    mg.add_argument("--clips", type=Path, required=True)
+    mg.add_argument("--out", type=Path, required=True)
+    mg.add_argument("shards", type=Path, nargs="+")
     c = sub.add_parser("collect")
     c.add_argument("--manifest", type=Path, required=True)
     c.add_argument("--clips", type=Path, required=True)
@@ -420,8 +537,14 @@ def main():
     s = sub.add_parser("listen")
     s.add_argument("--clips", type=Path, required=True)
     s.add_argument("--listen", type=Path, required=True)
+    s.add_argument("--heard", type=Path)
+    jl = sub.add_parser("join-listen")
+    jl.add_argument("--manifest", type=Path, required=True)
+    jl.add_argument("--out", type=Path, required=True)
+    jl.add_argument("shards", type=Path, nargs="+")
     args = p.parse_args()
-    {"manifest": manifest, "fetch": fetch, "collect": collect, "listen": listen}[args.command](args)
+    {"manifest": manifest, "fetch": fetch, "pace": pace, "merge": merge, "collect": collect,
+     "listen": listen, "join-listen": join_listen}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -157,6 +157,10 @@ nonisolated enum Replay {
                 "file": path, "text": heard.text, "take_s": heard.seconds,
                 "finish_ms": heard.finish.milliseconds,
             ]
+            // ADR 0013 D453
+            if let pasted = heard.pasted {
+                row["pass"] = pasted.rawValue
+            }
             if let since = heard.sinceRelease {
                 row["since_release_ms"] = since.milliseconds
             }
@@ -187,6 +191,7 @@ nonisolated enum Replay {
         let finish: Duration
         let sinceRelease: Duration?
         let medianWordLag: Double?
+        let pasted: PastedPass?
     }
 
     private static func hear(
@@ -205,6 +210,10 @@ nonisolated enum Replay {
             }
             // ADR 0013 D91
             await recognizer.setRollingPass(CommandLine.arguments.contains("--rolling"))
+            // ADR 0013 D453
+            if CommandLine.arguments.contains("--whole-take-wait") {
+                await recognizer.waitForWholeTake()
+            }
             await recognizer.warmUp()
             let updates = try await recognizer.start(locale: locale, vocabulary: [])
             // ADR 0013 D92
@@ -260,10 +269,12 @@ nonisolated enum Replay {
                     Data("since release \(done - releasedAt)\n".utf8))
             }
             let lags = await recognizer.lastWordLags.sorted()
+            let pasted = await recognizer.lastPasted
             return Heard(
                 text: text, seconds: Double(samples.count) / SpeechAudio.sampleRate,
                 finish: done - released, sinceRelease: releasedAt.map { done - $0 },
-                medianWordLag: lags.isEmpty ? nil : lags[lags.count / 2])
+                medianWordLag: lags.isEmpty ? nil : lags[lags.count / 2],
+                pasted: pasted)
         } catch {
             FileHandle.standardError.write(Data("transcribe failed: \(error)\n".utf8))
             return nil

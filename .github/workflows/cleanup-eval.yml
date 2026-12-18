@@ -51,7 +51,15 @@ jobs:
   transcribe:
     needs: clips
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 110
+    # ADR 0013 D454
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Keys
@@ -61,15 +69,15 @@ jobs:
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
           toolchain=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)
           echo "hash=$toolchain" >> "$GITHUB_OUTPUT"
-          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Tools/ListenProbeFile.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}" >> "$GITHUB_OUTPUT"
+          echo "heard=cleanup-eval-heard-${pin:0:12}-$toolchain-${{ hashFiles('Sources/AwaazCore/**', 'Sources/AwaazParakeet/**', 'Sources/AwaazSpeech/**', 'Sources/AwaazAudio/**', 'Sources/Awaaz/Tools/Replay.swift', 'Sources/Awaaz/Tools/ListenProbeFile.swift', 'Sources/Awaaz/Take/FileFeed.swift', 'Sources/Awaaz/App/EnglishModels.swift', 'Sources/Awaaz/App/AppState.swift', 'Package.swift', 'Package.resolved') }}-${{ hashFiles('script/cleanup-eval/manifest.jsonl', 'script/cleanup-eval/clips.py') }}-shard$SHARD-of$SHARDS" >> "$GITHUB_OUTPUT"
       # ADR 0013 D452
       - name: Restore transcripts
         id: heard
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            heard.jsonl
-            listen
+            shard/heard.jsonl
+            shard/listen
           key: ${{ steps.keys.outputs.heard }}
       - name: Restore clips
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -122,37 +130,78 @@ jobs:
         with:
           path: ~/Library/Application Support/Awaaz-dev/models
           key: cleanup-eval-model-${{ steps.keys.outputs.pin }}
+      # ADR 0013 D453
       - name: Transcribe
         if: steps.heard.outputs.cache-hit != 'true'
+        timeout-minutes: 95
         run: |
-          set -o pipefail
-          find "$PWD/clips" -name '*.wav' | sort > list.txt
-          wc -l < list.txt
+          mkdir -p shard
+          find "$PWD/clips" -name '*.wav' | sort | awk -v n="$SHARDS" -v k="$SHARD" '(NR - 1) % n == k' > list.txt
+          echo "shard $SHARD of $SHARDS: $(wc -l < list.txt) clips"
           start=$(date +%s)
-          .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US --listen-probe listen \
-            > heard.jsonl 2> transcribe.log
-          echo "transcribed $(wc -l < heard.jsonl) clips in $(( $(date +%s) - start )) s"
-          [ "$(wc -l < heard.jsonl)" -eq "$(wc -l < list.txt)" ]
-          cat listen/meta.json
-          du -sh listen
+          status=0
+          .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US --whole-take-wait \
+            --listen-probe shard/listen > shard/heard.jsonl 2> shard/transcribe.log || status=$?
+          python3 -I script/cleanup-eval/clips.py pace --heard shard/heard.jsonl --seconds "$(( $(date +%s) - start ))"
+          [ "$status" -eq 0 ]
+          [ "$(wc -l < shard/heard.jsonl)" -eq "$(wc -l < list.txt)" ]
+          cat shard/listen/meta.json
+          du -sh shard/listen
       - name: Save transcripts
         if: steps.heard.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            heard.jsonl
-            listen
+            shard/heard.jsonl
+            shard/listen
           key: ${{ steps.keys.outputs.heard }}
-      # ADR 0013 D451
-      - name: Collect
+      # ADR 0013 D454
+      - name: Shard record
+        if: always()
         env:
           PIN: ${{ steps.keys.outputs.pin }}
         run: |
+          mkdir -p shard
+          printf '{"shard": %s, "shards": %s, "model_sha256": "%s", "runner": "%s", "cached": %s}\n' "$SHARD" "$SHARDS" \
+            "$PIN" "$(sysctl -n machdep.cpu.brand_string)" "${{ steps.heard.outputs.cache-hit == 'true' }}" > shard/run.json
+      - name: Shard
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cleanup-eval-shard-${{ matrix.shard }}
+          path: shard
+          retention-days: 3
+
+  # ADR 0013 D454
+  merge:
+    needs: [clips, transcribe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore clips
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clips
+          key: ${{ needs.clips.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cleanup-eval-shard-*
+          path: shards
+      # ADR 0013 D451
+      - name: Collect
+        run: |
+          python3 -I script/cleanup-eval/clips.py merge --manifest script/cleanup-eval/manifest.jsonl \
+            --clips clips --out heard.jsonl shards/*/heard.jsonl
           python3 -I script/cleanup-eval/clips.py collect --manifest script/cleanup-eval/manifest.jsonl \
             --clips clips --heard heard.jsonl --out transcripts
           cp script/cleanup-eval/attribution.txt transcripts/
-          printf '{"commit": "%s", "model_sha256": "%s", "runner": "%s", "cached": %s}\n' "$GITHUB_SHA" "$PIN" \
-            "$(sysctl -n machdep.cpu.brand_string)" "${{ steps.heard.outputs.cache-hit == 'true' }}" > transcripts/run.json
+          jq -s --arg commit "$GITHUB_SHA" \
+            '{commit: $commit, model_sha256: (map(.model_sha256) | unique | if length == 1 then .[0] else error("shards heard different models") end), shards: (sort_by(.shard))}' \
+            shards/*/run.json > transcripts/run.json
+          cat transcripts/run.json
       - name: Transcripts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -162,7 +211,9 @@ jobs:
       # ADR 0013 D452
       - name: Listen features
         run: |
-          python3 -I script/cleanup-eval/clips.py listen --clips clips --listen listen
+          python3 -I script/cleanup-eval/clips.py join-listen --manifest script/cleanup-eval/manifest.jsonl \
+            --out listen shards/*/listen
+          python3 -I script/cleanup-eval/clips.py listen --clips clips --listen listen --heard heard.jsonl
           cp script/cleanup-eval/attribution.txt transcripts/run.json listen/
       - name: Listen
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -170,11 +221,3 @@ jobs:
           name: cleanup-eval-listen
           path: listen
           retention-days: 3
-      - name: Logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cleanup-eval-logs
-          path: transcribe.log
-          retention-days: 3
-          if-no-files-found: ignore
