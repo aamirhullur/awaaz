@@ -184,6 +184,14 @@ import Testing
         }
     }
 
+    // ADR 0008 D146
+    @Test func aPauseMarkThatGaveWayIsRecorded() {
+        let shaped = shaper.shapedWithProvenance(
+            "That is the plan, um.", mode: .dictate, locale: Locales.english, dictionary: nil)
+        #expect(shaped.text == "That is the plan.")
+        #expect(shaped.removed.map { shaped.heardText(in: $0) } == [",", "um."])
+    }
+
     @Test func aMovedEndMarkIsStillHeard() {
         let shaped = shaper.shapedWithProvenance(
             "we left uh.", mode: .dictate, locale: Locales.english, dictionary: nil)

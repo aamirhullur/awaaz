@@ -216,6 +216,8 @@ public struct FixLearner: Sendable {
             return .reject(.snippet)
         }
         for span in spans {
+            // ADR 0008 D146
+            if caseOnly, span.origin == .cleanup { return .reject(.ruleCaseOnly) }
             let misfire: FixMisfire? =
                 switch span.origin {
                 case .replacement(let replacement): .replacement(replacement)

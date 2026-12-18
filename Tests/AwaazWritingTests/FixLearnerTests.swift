@@ -158,6 +158,8 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide("Um, etme has the claim", "Aetme has the claim")
                 == [.learn(heard: "etme", written: "Aetme", kind: .oneFix)])
+        #expect(
+            decide("Um, quorvel is up", "quorvel is up") == [.reject(.ruleCaseOnly)])
     }
 
     @Test func aWordThatSoundsDifferentIsNotAdded() {

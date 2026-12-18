@@ -37,8 +37,10 @@ enum SpokenCleanup {
         let atoms = Atom.all(in: text.text)
         let cut = repeatCuts(atoms, after: fillerCuts(atoms))
         guard cut.contains(true) else { return text }
-        let removed = atoms.indices.filter { cut[$0] }.map { atoms[$0].range }
-        return text.passed(through: pieces(atoms, cut, in: text.text), removing: removed)
+        let (shaped, dropped) = pieces(atoms, cut, in: text.text)
+        let removed = (atoms.indices.filter { cut[$0] }.map { atoms[$0].range } + dropped)
+            .sorted { $0.lowerBound < $1.lowerBound }
+        return text.passed(through: shaped, removing: removed)
     }
 
     // ADR 0008 D143
@@ -102,7 +104,9 @@ enum SpokenCleanup {
     }
 
     // ADR 0008 D146
-    private static func pieces(_ atoms: [Atom], _ cut: [Bool], in text: String) -> [ShapedPiece] {
+    private static func pieces(
+        _ atoms: [Atom], _ cut: [Bool], in text: String
+    ) -> (pieces: [ShapedPiece], dropped: [Range<Int>]) {
         var kept: [Kept] = []
         var capitalizes = false
         for (index, atom) in atoms.enumerated() {
@@ -126,8 +130,9 @@ enum SpokenCleanup {
             }
             kept.append(entry)
         }
-        guard let first = atoms.first, let last = atoms.last, !kept.isEmpty else { return [] }
+        guard let first = atoms.first, let last = atoms.last, !kept.isEmpty else { return ([], []) }
         var output = ShapedPieces()
+        var dropped: [Range<Int>] = []
         output.copy(text[text.startIndex..<first.text.startIndex], at: 0)
         for (place, entry) in kept.enumerated() {
             let atom = atoms[entry.index]
@@ -138,6 +143,9 @@ enum SpokenCleanup {
                     at: atoms[previous].range.upperBound)
             }
             let body = entry.dropsPause ? atom.text.dropLast() : atom.text
+            if entry.dropsPause {
+                dropped.append((atom.range.lowerBound + body.utf16.count)..<atom.range.upperBound)
+            }
             if entry.capitalizes, let written = Atom.capitalized(body) {
                 let start = atom.range.lowerBound
                 output.write(written, over: start..<(start + body.utf16.count), origin: .cleanup)
@@ -149,7 +157,7 @@ enum SpokenCleanup {
             }
         }
         output.copy(text[last.text.endIndex...], at: last.range.upperBound)
-        return output.pieces
+        return (output.pieces, dropped)
     }
 
     private struct Kept {
