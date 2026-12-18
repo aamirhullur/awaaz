@@ -115,6 +115,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     private var usesWholeTake = true
     // ADR 0002 D58
     static let wholeTakeBudget: Duration = .milliseconds(1500)
+    // ADR 0013 D453
+    /// How long a take waits for the whole-take pass after capture ends; nil waits as long as the pass runs.
+    public private(set) var wholeTakeWait: Duration? = UnifiedRecognizer.wholeTakeBudget
+    // ADR 0013 D453
+    /// Which pass's text the last finished take pasted.
+    public private(set) var lastPasted: PastedPass?
     // ADR 0002 D59
     static let overNoise: Float = 12
     static let underVoice: Float = 15
@@ -373,6 +379,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         guard let current = session, !current.isCancelled else {
             throw RecognitionError.notStarted
         }
+        lastPasted = nil
         finishing = current.id
         var wholeTake: Task<String?, Never>?
         defer {
@@ -406,10 +413,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 Log.parakeet.notice(
                     "unified heard no voice, loudest \(AudioLevel.loudestWindow(of: current.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1), privacy: .public) dBFS and no words live: the take ends with nothing"
                 )
+                lastPasted = .quiet
                 return await end("", of: current)
             }
             if trusted, let early,
-                let text = await Self.value(of: early.pass, within: Self.budgetLeft(since: called))
+                let text = await Self.value(
+                    of: early.pass, within: Self.budgetLeft(wholeTakeWait, since: called))
             {
                 try stillOwn(current.id)
                 // ADR 0002 D76
@@ -419,6 +428,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 lastWordLags = session?.wordLags ?? current.wordLags
                 Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
                 logDrift(text, source: "head start")
+                lastPasted = .headStart
                 return await end(text, of: current)
             }
             try stillOwn(current.id)
@@ -437,9 +447,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             )
             lastWordLags = session?.wordLags ?? current.wordLags
             Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
+            var pasted = PastedPass.streaming
             if let wholeTake {
                 let streamed = ContinuousClock.now
-                let heard = await Self.value(of: wholeTake, within: Self.budgetLeft(since: called))
+                let heard = await Self.value(
+                    of: wholeTake, within: Self.budgetLeft(wholeTakeWait, since: called))
                 try stillOwn(current.id)
                 Log.parakeet.notice(
                     "unified whole take: \(heard == nil ? "not used" : "used", privacy: .public), waited \((ContinuousClock.now - streamed).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms past the streaming finish, \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms since release"
@@ -448,8 +460,10 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 if let heard, trusted || !text.isEmpty {
                     logDrift(heard, source: "whole take")
                     text = heard
+                    pasted = early == nil ? .wholeTake : .headStart
                 }
             }
+            lastPasted = pasted
             return await end(text, of: current)
         } catch {
             // ADR 0002 D78
@@ -708,12 +722,19 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     // ADR 0002 D88
-    static func budgetLeft(since called: ContinuousClock.Instant) -> Duration {
-        max(.zero, wholeTakeBudget - (ContinuousClock.now - called))
+    static func budgetLeft(_ budget: Duration?, since called: ContinuousClock.Instant) -> Duration?
+    {
+        budget.map { max(.zero, $0 - (ContinuousClock.now - called)) }
+    }
+
+    // ADR 0013 D453
+    /// Has every take wait for the whole-take pass however long it runs, for the cleanup eval; the app never calls it.
+    public func waitForWholeTake() {
+        wholeTakeWait = nil
     }
 
     static func value(
-        of task: Task<String?, Never>, within budget: Duration,
+        of task: Task<String?, Never>, within budget: Duration?,
         clock: any Clock<Duration> = ContinuousClock()
     ) async -> String? {
         await withCheckedContinuation { continuation in
@@ -726,9 +747,12 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 }
             }
             Task { resume(await task.value) }
-            Task {
-                try? await clock.sleep(for: budget)
-                resume(nil)
+            // ADR 0013 D453
+            if let budget {
+                Task {
+                    try? await clock.sleep(for: budget)
+                    resume(nil)
+                }
             }
         }
     }
@@ -971,4 +995,17 @@ public enum UnifiedLatency: String, CaseIterable, Sendable {
         let frames = rawValue.split(separator: "_").compactMap { Int($0) }
         return UnifiedConfig(leftFrames: frames[0], chunkFrames: frames[1], rightFrames: frames[2])
     }
+}
+
+// ADR 0013 D453
+/// Which pass's text a finished take pasted.
+public enum PastedPass: String, Sendable {
+    /// The whole-take pass started at release, over the audio up to then.
+    case headStart = "head start"
+    /// The whole-take pass over the whole take.
+    case wholeTake = "whole take"
+    /// The streaming pass, when no whole-take text came in time or none was heard.
+    case streaming
+    /// No voice and no live words, so the take pasted nothing.
+    case quiet
 }

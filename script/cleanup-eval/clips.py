@@ -3,12 +3,16 @@
 
     clips.py manifest --out script/cleanup-eval/manifest.jsonl [--cache DIR]
     clips.py fetch --manifest script/cleanup-eval/manifest.jsonl --out DIR
+    clips.py pace --heard heard.jsonl --seconds N
+    clips.py merge --manifest script/cleanup-eval/manifest.jsonl --clips DIR --out heard.jsonl SHARD.jsonl...
     clips.py collect --clips DIR --heard heard.jsonl --out DIR
 
 `manifest` reads only the text columns of pinned dataset files and picks the clips: about half with a
 marked disfluency and half without, spread over speakers, accents, calls and voices. `fetch` reads the
 audio of those rows and writes one 16 kHz mono WAV per clip plus clips.jsonl. `collect` joins the
-recognizer's `--transcribe-list` lines to the clips and writes one JSON per clip. Needs pyarrow, fsspec,
+recognizer's `--transcribe-list` lines to the clips and writes one JSON per clip, and fails unless every
+clip's text came from a whole-take pass. `pace` prints a shard's speed and `merge` joins the shards' lines
+in manifest order. Needs pyarrow, fsspec,
 aiohttp, numpy, soundfile and soxr (see the cleanup-eval workflow).
 """
 
@@ -349,23 +353,66 @@ def fetch(args):
     print(f"{len(index)} clips, {sum(x['seconds'] for x in index) / 3600:.2f} h", file=sys.stderr)
 
 
+# ADR 0013 D453
+WHOLE_TAKE = {"whole take", "head start", "quiet"}
+
+
+# ADR 0013 D453
+def heard_lines(path):
+    """The JSON lines of a `--transcribe-list` output, skipping a last line a stopped run cut short."""
+    for line in path.read_text().splitlines():
+        try:
+            yield line, json.loads(line)
+        except ValueError:
+            continue
+
+
+# ADR 0013 D453
+def pace(args):
+    rows = [heard for _, heard in heard_lines(args.heard)]
+    audio = sum(r.get("take_s", 0) for r in rows)
+    minutes = args.seconds / 60
+    print(f"{len(rows)} clips, {audio / 60:.1f} min of audio in {minutes:.1f} min: "
+          f"{len(rows) / minutes if minutes else 0:.2f} clips per minute, "
+          f"real-time factor {args.seconds / audio if audio else 0:.2f}")
+
+
+# ADR 0013 D453
+def merge(args):
+    order = {json.loads(line)["id"]: i for i, line in enumerate(args.manifest.read_text().splitlines()) if line.strip()}
+    ids = {json.loads(line)["wav"]: json.loads(line)["id"] for line in (args.clips / "clips.jsonl").read_text().splitlines()}
+    lines = {}
+    for path in args.shards:
+        for line, heard in heard_lines(path):
+            clip = ids.get(Path(heard.get("file", "")).name)
+            if clip is None:
+                sys.exit(f"merge: {path} has a line for no known clip: {heard.get('file')}")
+            if clip in lines:
+                sys.exit(f"merge: {clip} was heard twice")
+            lines[clip] = line
+    args.out.write_text("".join(lines[c] + "\n" for c in sorted(lines, key=order.__getitem__)))
+    print(f"merge: {len(lines)} of {len(ids)} clips from {len(args.shards)} shards", file=sys.stderr)
+
+
 # ADR 0013 D451
 def collect(args):
     clips = {json.loads(line)["wav"]: json.loads(line) for line in (args.clips / "clips.jsonl").read_text().splitlines()}
     manifest = {json.loads(line)["id"]: json.loads(line) for line in args.manifest.read_text().splitlines() if line.strip()}
     args.out.mkdir(parents=True, exist_ok=True)
     done = 0
-    for line in args.heard.read_text().splitlines():
-        try:
-            heard = json.loads(line)
-        except ValueError:
-            continue
+    passes = Counter()
+    not_whole = []
+    for _, heard in heard_lines(args.heard):
         clip = clips.get(Path(heard.get("file", "")).name)
         if not clip:
             continue
         if "text" not in heard:
             continue
         text = heard.pop("text")
+        # ADR 0013 D453
+        passes[heard.get("pass", "none")] += 1
+        if heard.get("pass") not in WHOLE_TAKE:
+            not_whole.append(clip["id"])
         row = {"id": clip["id"], "text": text, "heard": {k: v for k, v in heard.items() if k != "file"},
                "reference": clip["reference"], "seconds": clip["seconds"],
                "clip": manifest[clip["id"]]}
@@ -374,9 +421,13 @@ def collect(args):
                 row[k] = clip[k]
         (args.out / f"{clip['id']}.json").write_text(json.dumps(row, sort_keys=True) + "\n")
         done += 1
-    print(f"{done} of {len(clips)} clips collected", file=sys.stderr)
+    print(f"{done} of {len(clips)} clips collected, pasted by pass: "
+          + ", ".join(f"{k} {v}" for k, v in sorted(passes.items())), file=sys.stderr)
     if done != len(clips):
         sys.exit(f"{len(clips) - done} clips have no transcript")
+    if not_whole:
+        sys.exit(f"{len(not_whole)} clips pasted text that no whole-take pass heard, such as "
+                 + ", ".join(sorted(not_whole)[:5]))
 
 
 def main():
@@ -388,13 +439,21 @@ def main():
     f = sub.add_parser("fetch")
     f.add_argument("--manifest", type=Path, required=True)
     f.add_argument("--out", type=Path, required=True)
+    pc = sub.add_parser("pace")
+    pc.add_argument("--heard", type=Path, required=True)
+    pc.add_argument("--seconds", type=float, required=True)
+    mg = sub.add_parser("merge")
+    mg.add_argument("--manifest", type=Path, required=True)
+    mg.add_argument("--clips", type=Path, required=True)
+    mg.add_argument("--out", type=Path, required=True)
+    mg.add_argument("shards", type=Path, nargs="+")
     c = sub.add_parser("collect")
     c.add_argument("--manifest", type=Path, required=True)
     c.add_argument("--clips", type=Path, required=True)
     c.add_argument("--heard", type=Path, required=True)
     c.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
-    {"manifest": manifest, "fetch": fetch, "collect": collect}[args.command](args)
+    {"manifest": manifest, "fetch": fetch, "pace": pace, "merge": merge, "collect": collect}[args.command](args)
 
 
 if __name__ == "__main__":
