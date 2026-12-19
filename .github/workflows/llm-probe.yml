@@ -1,0 +1,24 @@
+name: LLM probe
+
+on:
+  push:
+    branches: [probe/llm-metal]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - name: GPU
+        run: system_profiler SPDisplaysDataType | head -20; sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+      - name: MLX
+        run: |
+          python3 -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/pip" install --quiet mlx-lm==0.31.3
+          "$RUNNER_TEMP/v/bin/python" -I -c "import mlx.core as mx; print('device', mx.default_device(), 'metal', mx.metal.is_available())"
+      - name: Generate
+        run: |
+          /usr/bin/time -l "$RUNNER_TEMP/v/bin/python" -I -m mlx_lm generate --model mlx-community/Llama-3.2-1B-Instruct-4bit --prompt "Say hello in five words." --max-tokens 24 2>&1 | tail -25
