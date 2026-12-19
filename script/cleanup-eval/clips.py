@@ -72,6 +72,7 @@ ACCENT_GROUPS = {
 }
 GROUP_OF = {a: g for g, accents in ACCENT_GROUPS.items() for a in accents}
 TARGETS = {"edacc": 300, "ami": 150, "earnings22": 150}
+PER_SPEAKER = {"ami": 5}
 DICTATION = [("correction", "cue", 120), ("correction", "none", 40), ("restate", "cue", 45),
              ("command", "", 45), ("disfluent", "", 100), ("natural", "", 50)]
 
@@ -221,7 +222,7 @@ def ami(cache):
                       "speaker": speaker, "meeting": meeting, "group": "AMI", "kind": k,
                       "est_s": round(rs[-1]["end_time"] - first["begin_time"], 1),
                       "_h": h("ami", meeting, speaker, first["begin_time"])})
-    return balanced(items, TARGETS["ami"], lambda x: x["speaker"], lambda x: x["meeting"], 5)
+    return balanced(items, TARGETS["ami"], lambda x: x["speaker"], lambda x: x["meeting"], PER_SPEAKER["ami"])
 
 
 def earnings(cache):
@@ -285,8 +286,17 @@ def dictation(cache):
 
 # ADR 0013 D448
 def manifest(args):
+    global DICTATION
     clips = []
-    for name, pick in (("edacc", edacc), ("ami", ami), ("earnings22", earnings), ("dictation", dictation)):
+    pickers = (("edacc", edacc), ("ami", ami), ("earnings22", earnings), ("dictation", dictation))
+    if args.train:
+        SOURCES["ami"]["files"] = r"ihm/train-.*\.parquet"
+        SOURCES["dictation"]["files"] = r"data/corpus/train-.*\.parquet"
+        TARGETS["ami"], PER_SPEAKER["ami"] = 1200, 20
+        DICTATION = [("correction", "cue", 350), ("correction", "none", 100), ("restate", "cue", 150),
+                     ("disfluent", "", 350), ("natural", "", 300)]
+        pickers = (("ami", ami), ("dictation", dictation))
+    for name, pick in pickers:
         got = pick(args.cache)
         for c in got:
             c.pop("_h", None)
@@ -436,6 +446,7 @@ def main():
     m = sub.add_parser("manifest")
     m.add_argument("--out", type=Path, required=True)
     m.add_argument("--cache", type=Path)
+    m.add_argument("--train", action="store_true")
     f = sub.add_parser("fetch")
     f.add_argument("--manifest", type=Path, required=True)
     f.add_argument("--out", type=Path, required=True)
