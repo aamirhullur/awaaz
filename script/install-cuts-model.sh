@@ -75,7 +75,10 @@ else
   done
 fi
 for item in "${REQUIRED[@]}"; do
-  [ -e "$STAGING/$item" ] || { echo "error: $SOURCE has no $item" >&2; exit 1; }
+  [ -e "$STAGING/$item" ] || {
+    echo "error: $SOURCE has no $item; expected ${REQUIRED[*]} (and LICENSE, NOTICE) at its top level" >&2
+    exit 1
+  }
 done
 rm -rf "$STAGING/Tagger.mlmodelc"
 find "$STAGING" -type d -exec chmod 700 {} +
@@ -84,6 +87,15 @@ find "$STAGING" -type f -exec chmod 600 {} +
 if [ -e "$FINAL" ]; then
   mv "$FINAL" "$ASIDE"
 fi
-mv "$STAGING" "$FINAL"
+if ! mv "$STAGING" "$FINAL"; then
+  if [ -e "$ASIDE" ] && mv "$ASIDE" "$FINAL"; then
+    echo "error: could not move the new model into place; the old model is back at $FINAL" >&2
+  elif [ -e "$ASIDE" ]; then
+    echo "error: could not move the new model into place, nor the old one back; it is at $ASIDE" >&2
+  else
+    echo "error: could not move the new model into place" >&2
+  fi
+  exit 1
+fi
 rm -rf "$ASIDE"
 echo "==> installed the cut model as $FINAL; the next English dictation take uses it"
