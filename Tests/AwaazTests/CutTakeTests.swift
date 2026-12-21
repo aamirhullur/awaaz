@@ -96,7 +96,7 @@ nonisolated final class FakeCutter: WordCutting {
     @Test func aCorrectionIsCutBeforeThePaste() async throws {
         let cutter = FakeCutter(cutting: [2, 3, 4, 5])
         let taken = try await take(hearing: Self.correction, cutter: cutter)
-        #expect(taken.pasted == ["Let's meet on Friday"])
+        #expect(taken.pasted == ["Let's meet on Friday "])
         #expect(taken.record?.finalText == "Let's meet on Friday")
         #expect(taken.record?.rawText == Self.correction)
         #expect(cutter.seen == ["prepare", "cut \(Self.correction)"])
@@ -104,21 +104,21 @@ nonisolated final class FakeCutter: WordCutting {
 
     @Test func withoutACutterTheTakePastesWhatItDoesToday() async throws {
         let taken = try await take(hearing: Self.correction, cutter: nil)
-        #expect(taken.pasted == [Self.correction])
+        #expect(taken.pasted == [Self.correction + " "])
         #expect(taken.record?.finalText == Self.correction)
     }
 
     @Test func withNoModelInstalledTheTakePastesWhatItDoesToday() async throws {
         let taken = try await take(
             hearing: Self.correction, cutter: CutTagger(locate: { nil }))
-        #expect(taken.pasted == [Self.correction])
+        #expect(taken.pasted == [Self.correction + " "])
         #expect(taken.record?.finalText == Self.correction)
     }
 
     @Test func withNoModelInstalledTheTakeNeverReachesTheCutter() async throws {
         let cutter = FakeCutter(cutting: [2, 3, 4, 5], installed: false)
         let taken = try await take(hearing: Self.correction, cutter: cutter)
-        #expect(taken.pasted == [Self.correction])
+        #expect(taken.pasted == [Self.correction + " "])
         #expect(cutter.seen.isEmpty)
     }
 
@@ -126,7 +126,7 @@ nonisolated final class FakeCutter: WordCutting {
         let cutter = FakeCutter(cutting: [0])
         let heard = "wir sehen uns am Freitag"
         let taken = try await take(hearing: heard, cutter: cutter, locale: "de_DE")
-        #expect(taken.pasted == [heard])
+        #expect(taken.pasted == [heard + " "])
         #expect(cutter.seen.isEmpty)
     }
 
