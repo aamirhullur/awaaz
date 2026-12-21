@@ -36,7 +36,9 @@ struct WordTagger: Sendable {
                 if found.count < chunk.words.count { marked.formUnion(found) }
             }
             // ADR 0019 D7
-            if marked.count < segment.count { cuts.formUnion(marked) }
+            guard marked.count < segment.count else { continue }
+            // ADR 0019 D16
+            cuts.formUnion(CutReason.reasoned(marked, in: text.words[segment]))
         }
         return cuts
     }

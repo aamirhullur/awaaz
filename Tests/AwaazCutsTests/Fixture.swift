@@ -37,8 +37,11 @@ enum Fixture {
     }
 
     static func sentences() throws -> [Sentence] {
-        try JSONDecoder().decode(
-            [Sentence].self, from: Data(contentsOf: url("tagger-reference.json")))
+        try sentences(at: url("tagger-reference.json"))
+    }
+
+    static func sentences(at file: URL) throws -> [Sentence] {
+        try JSONDecoder().decode([Sentence].self, from: Data(contentsOf: file))
     }
 
     static func tagger(

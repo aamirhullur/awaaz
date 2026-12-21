@@ -1,0 +1,95 @@
+import AwaazCore
+import AwaazWriting
+import Foundation
+import Testing
+
+@testable import AwaazCuts
+
+// ADR 0019 D16
+@Suite struct CutReasonTests {
+    struct Case: Sendable, CustomTestStringConvertible {
+        let marked: String
+        let reason: CutReason?
+
+        init(_ marked: String, _ reason: CutReason?) {
+            self.marked = marked
+            self.reason = reason
+        }
+
+        var testDescription: String { marked }
+
+        var words: [String] {
+            marked.replacing("[", with: "").replacing("]", with: "").split(separator: " ")
+                .map(String.init)
+        }
+
+        var run: Range<Int>? {
+            let words = marked.split(separator: " ")
+            guard let first = words.firstIndex(where: { $0.hasPrefix("[") }),
+                let last = words.firstIndex(where: { $0.hasSuffix("]") })
+            else { return nil }
+            return first..<(last + 1)
+        }
+    }
+
+    @Test(
+        "a cut with a reason runs",
+        arguments: [
+            Case("Meet [on Thursday, no wait,] on Friday.", .cue),
+            Case("Book it [at 3 p.m. actually make it] 4 p.m.", .cue),
+            Case("It opened in [2011 know] 2005.", .cue),
+            Case("We have [50 weight] 60 seats.", .cue),
+            Case("Ask [Dana, sari,] Omar.", .cue),
+            Case("I need [um] two chairs.", .cue),
+            Case("I need [a] two chairs.", .sound),
+            Case("Send [the] a note.", .swapped),
+            Case("Put it [in] on the shelf.", .swapped),
+            Case("[We should,] we need to finish.", .saidAgain),
+            Case("[There\u{2019}s a] there are two ways.", .saidAgain),
+            Case("[Have you,] has anyone seen it?", .saidAgain),
+            Case("Send it to the [design team,] the whole team.", .saidAgain),
+            Case("I love it [I love it] so much.", .saidAgain),
+            Case("[Could you,] would you close the door?", .openedAgain),
+            Case("[If we,] when we get there, call me.", .openedAgain),
+            Case("Open the [proj] project.", .cutShort),
+        ])
+    func aCutWithAReasonRuns(example: Case) throws {
+        let run = try #require(example.run)
+        #expect(CutReason.find(for: run, in: example.words[...]) == example.reason)
+        #expect(CutReason.reasoned(Set(run), in: example.words[...]) == Set(run))
+    }
+
+    @Test(
+        "a cut with no reason keeps the words",
+        arguments: [
+            Case("I built it on Friday, [Saturday,] Sunday.", nil),
+            Case("Ask [Dana,] Omar and Priya.", nil),
+            Case("It runs in [June,] July, August.", nil),
+            Case("We need [three,] four chairs.", nil),
+            Case("It was [like] a party.", nil),
+            Case("They did it, [you know,] in a day.", nil),
+            Case("Send the report [today.]", nil),
+        ])
+    func aCutWithNoReasonKeepsTheWords(example: Case) throws {
+        let run = try #require(example.run)
+        #expect(CutReason.find(for: run, in: example.words[...]) == nil)
+        #expect(CutReason.reasoned(Set(run), in: example.words[...]).isEmpty)
+    }
+
+    @Test func eachRunNeedsItsOwnReason() {
+        let words = "Meet Friday, Saturday, or on Monday, no, on Tuesday.".split(separator: " ")
+            .map(String.init)
+        #expect(CutReason.runs(of: [1, 4, 5, 6]) == [1..<2, 4..<7])
+        #expect(CutReason.reasoned([1, 4, 5, 6], in: words[...]) == [4, 5, 6])
+    }
+
+    @Test func aListTheModelWouldCutIsPastedWhole() async {
+        let heard = ShapedText(heard: "I built it on Friday, Saturday, Sunday.")
+        let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
+            let tokenizer = try Fixture.tokenizer()
+            let first = tokenizer.line(CutWords(heard.text).words).firstTokens[5]
+            return try Fixture.tagger { ids in ids.indices.map { $0 == first ? 1 : 0 } }
+        }
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .cut(heard))
+    }
+}

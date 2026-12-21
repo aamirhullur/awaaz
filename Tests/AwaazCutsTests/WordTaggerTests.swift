@@ -254,17 +254,17 @@ import Testing
     }
 
     @Test func aCutThatWouldMakeANewLineKeepsTheText() async throws {
-        let heard = ShapedText(heard: "Draw a new long line. Then stop.")
+        let heard = ShapedText(heard: "Draw a new no, line. Then stop.")
         #expect(SpokenCommands.commands(in: heard.text).isEmpty)
         #expect(SpokenCommands.commands(in: heard.cutting(words: [3]).text) == ["newLine"])
-        let cutter = try tagger(cutting: "long", spaced: true)
+        let cutter = try tagger(cutting: "no", spaced: true)
         let answer = await cutter.cut(heard, by: .now + .seconds(60))
         #expect(answer == .unchanged(heard, .changesCommands))
     }
 
     @Test func aCutAwayFromTheCommandsStillRuns() async throws {
-        let heard = ShapedText(heard: "Draw a big long line. New line. Then stop.")
-        let cutter = try tagger(cutting: "long", spaced: true)
+        let heard = ShapedText(heard: "Draw a big no, line. New line. Then stop.")
+        let cutter = try tagger(cutting: "no", spaced: true)
         let answer = await cutter.cut(heard, by: .now + .seconds(60))
         #expect(answer.fallback == nil)
         #expect(answer.text.text == "Draw a big line. New line. Then stop.")
