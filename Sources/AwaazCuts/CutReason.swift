@@ -1,7 +1,6 @@
 import Foundation
 
 // ADR 0019 D16
-/// Why a run of words may be cut: something the speaker said that can be pointed to.
 enum CutReason: String, Sendable {
     case cue
     case sound
@@ -11,7 +10,6 @@ enum CutReason: String, Sendable {
     case cutShort
     case leftHanging
 
-    /// The words of `cuts` that sit in a run with a reason.
     static func reasoned(_ cuts: Set<Int>, in words: ArraySlice<String>) -> Set<Int> {
         var kept = Set<Int>()
         for run in runs(of: cuts) where find(for: run, in: words) != nil { kept.formUnion(run) }
@@ -70,7 +68,6 @@ enum CutReason: String, Sendable {
         return runs
     }
 
-    /// Whether the keys hold a cue and words beside it: a cue alone takes nothing back.
     private static func hasCue(_ keys: [String]) -> Bool {
         if keys == ["know"] || cues.contains(keys) { return false }
         return keys.indices.contains { index in
@@ -80,13 +77,11 @@ enum CutReason: String, Sendable {
         }
     }
 
-    /// The keys without a closing "I mean it", which takes nothing back.
     private static func meant(_ keys: [String], closing word: String) -> [String] {
         let isClosed = word.last.map { !$0.isLetter && !$0.isNumber } ?? false
         return isClosed && keys.suffix(3) == ["i", "mean", "it"] ? Array(keys.dropLast(3)) : keys
     }
 
-    /// Whether the run is a whole sentence, and not one the next words simply say again.
     private static func isFinished(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
         let last = words[run.upperBound - 1]
         guard run.count >= 3, let mark = last.last, ".?!".contains(mark),
@@ -96,7 +91,6 @@ enum CutReason: String, Sendable {
         return words[run].map(opened) != after.map(opened)
     }
 
-    /// The word in lower case without the marks around it.
     private static func key(_ word: String) -> String {
         let plain = word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
         let edge = { (character: Character) in !character.isLetter && !character.isNumber }
@@ -106,7 +100,6 @@ enum CutReason: String, Sendable {
         return String(plain[first...last])
     }
 
-    /// The key without its contraction, its verb form folded: "there's" is "there", "has" is "have".
     private static func opened(_ word: String) -> String {
         var plain = key(word)
         if let end = contractions.first(where: { plain.hasSuffix($0) && plain.count > $0.count }) {
@@ -147,7 +140,6 @@ extension CutReason {
         "is are was were do does did have has had can could will would should may might must")
     private static let openers = set(
         "what which who whom whose when where why how if whether because")
-    /// A clause does not end on these.
     private static let hanging = set(
         """
         a an the my your our their in on at to for from by with of into onto about is are was were \
@@ -155,7 +147,6 @@ extension CutReason {
         but because if that than as so not very really just gonna wanna be been being am i'm we're \
         he's she's they're it's that's there's
         """)
-    /// Said on purpose as often as not.
     private static let hedges: Set<ArraySlice<String>> = [
         ["kind", "of"], ["sort", "of"], ["type", "of"],
     ]
