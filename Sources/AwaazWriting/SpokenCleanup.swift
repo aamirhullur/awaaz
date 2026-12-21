@@ -34,7 +34,16 @@ enum SpokenCleanup {
 
     static func apply(_ text: ShapedText) -> ShapedText {
         let atoms = Atom.all(in: text.text)
-        let cut = repeatCuts(atoms, after: fillerCuts(atoms))
+        return cutting(text, atoms, repeatCuts(atoms, after: fillerCuts(atoms)))
+    }
+
+    // ADR 0019 D7
+    static func cutting(_ text: ShapedText, words: Set<Int>) -> ShapedText {
+        let atoms = Atom.all(in: text.text)
+        return cutting(text, atoms, atoms.indices.map(words.contains))
+    }
+
+    private static func cutting(_ text: ShapedText, _ atoms: [Atom], _ cut: [Bool]) -> ShapedText {
         guard cut.contains(true) else { return text }
         let (shaped, dropped) = pieces(atoms, cut, in: text.text)
         let removed = (atoms.indices.filter { cut[$0] }.map { atoms[$0].range } + dropped)

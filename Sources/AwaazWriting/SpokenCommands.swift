@@ -38,6 +38,16 @@ public enum SpokenCommands {
         return text.passed(through: pieces.pieces)
     }
 
+    // ADR 0019 D6
+    /// The UTF-16 offsets of the characters in `text` that the commands copy through: no command spells them or takes them out.
+    package static func untouchedOffsets(in text: String) -> Set<Int> {
+        var offsets = Set<Int>()
+        for source in applied(text).sources {
+            if case .copied(let offset) = source { offsets.insert(offset) }
+        }
+        return offsets
+    }
+
     private static func applied(_ text: String) -> Output {
         var output = Output()
         var index = text.startIndex

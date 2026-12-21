@@ -60,6 +60,9 @@ let package = Package(
             swiftSettings: library + grdbQuiet
         ),
         .target(name: "AwaazWriting", dependencies: ["AwaazCore"], swiftSettings: library),
+        // ADR 0019 D1
+        .target(
+            name: "AwaazCuts", dependencies: ["AwaazCore", "AwaazWriting"], swiftSettings: library),
         // ADR 0008 D1
         .executableTarget(
             name: "DictionaryReplay", dependencies: ["AwaazWriting"],
@@ -120,6 +123,9 @@ let package = Package(
         .testTarget(
             name: "AwaazWritingTests", dependencies: ["AwaazWriting", "AwaazTestSupport"],
             swiftSettings: library),
+        .testTarget(
+            name: "AwaazCutsTests", dependencies: ["AwaazCuts", "AwaazCore", "AwaazWriting"],
+            resources: [.copy("Fixtures")], swiftSettings: library),
         .testTarget(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
             swiftSettings: library),
