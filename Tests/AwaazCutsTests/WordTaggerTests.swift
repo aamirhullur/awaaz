@@ -208,3 +208,87 @@ import Testing
         #expect(answer.text.text == "We need to finish the report.")
     }
 }
+
+// ADR 0019 D6
+@Suite struct CommandInvariantTests {
+    private func tagger(cutting word: String, spaced: Bool) throws -> CutTagger {
+        let target = try #require(try Fixture.tokenizer().encode(word, spaced: spaced).first)
+        return CutTagger(locate: { URL(filePath: "/") }) { _ in
+            try Fixture.tagger { ids in ids.map { $0 == target ? 1 : 0 } }
+        }
+    }
+
+    @Test func aCutThatWouldTurnANewParagraphIntoWordsKeepsTheText() async throws {
+        let heard = ShapedText(heard: "First point new paragraph We, we need to ship it")
+        #expect(CutWords(heard.text).segments == [0..<2, 4..<10])
+        #expect(heard.cutting(words: [4]).text == "First point new paragraph we need to ship it")
+        let cutter = try tagger(cutting: "We", spaced: false)
+        let answer = await cutter.cut(heard, by: .now + .seconds(60))
+        #expect(answer == .unchanged(heard, .changesCommands))
+    }
+
+    @Test func aCutThatWouldMakeANewLineKeepsTheText() async throws {
+        let heard = ShapedText(heard: "Draw a new long line. Then stop.")
+        #expect(SpokenCommands.commands(in: heard.text).isEmpty)
+        #expect(SpokenCommands.commands(in: heard.cutting(words: [3]).text) == ["newLine"])
+        let cutter = try tagger(cutting: "long", spaced: true)
+        let answer = await cutter.cut(heard, by: .now + .seconds(60))
+        #expect(answer == .unchanged(heard, .changesCommands))
+    }
+
+    @Test func aCutAwayFromTheCommandsStillRuns() async throws {
+        let heard = ShapedText(heard: "Draw a big long line. New line. Then stop.")
+        let cutter = try tagger(cutting: "long", spaced: true)
+        let answer = await cutter.cut(heard, by: .now + .seconds(60))
+        #expect(answer.fallback == nil)
+        #expect(answer.text.text == "Draw a big line. New line. Then stop.")
+    }
+}
+
+// ADR 0019 D7
+@Suite struct QuotedPauseTests {
+    @Test func aCutLastWordHandsItsFullStopPastAClosingQuote() {
+        let heard = ShapedText(heard: "She said \"yes,\" okay. Book Friday. Scratch that.")
+        let cut = heard.cutting(words: [3])
+        #expect(cut.text == "She said \"yes.\" Book Friday. Scratch that.")
+    }
+
+    @Test func aChunkTheModelWouldEmptyKeepsEveryWord() throws {
+        let seen = SeenLines()
+        let tagger = try Fixture.tagger(maxTokens: 12) { ids in
+            seen.record(ids)
+            return ids.map { _ in seen.all.count == 1 ? 1 : 0 }
+        }
+        let text = CutWords("The first part is here. The second part is here.")
+        #expect(tagger.chunks(of: 0..<10, in: text).map(\.words) == [0..<5, 5..<10])
+        #expect(try tagger.cuts(in: text, by: .now + .seconds(60)).isEmpty)
+    }
+}
+
+// ADR 0019 D9
+@Suite struct LateScoresTests {
+    @Test func scoresThatArriveAfterTheDeadlineAreDropped() throws {
+        let clock = FakeNow(.now)
+        let tagger = try Fixture.tagger(now: { clock.now }) { ids in
+            clock.advance(by: .seconds(1))
+            return ids.indices.map { [1, 2].contains($0) ? 1 : 0 }
+        }
+        let text = CutWords("We should, we need to finish the report.")
+        #expect(throws: WordTagger.Stop.deadline) {
+            try tagger.cuts(in: text, by: clock.now + .milliseconds(150))
+        }
+    }
+
+    @Test func aLateResultGivesTheTextBackUnchanged() async {
+        let clock = FakeNow(.now)
+        let heard = ShapedText(heard: "We should, we need to finish the report.")
+        let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
+            try Fixture.tagger(now: { clock.now }) { ids in
+                clock.advance(by: .seconds(1))
+                return ids.indices.map { [1, 2].contains($0) ? 1 : 0 }
+            }
+        }
+        let answer = await tagger.cut(heard, by: clock.now + .milliseconds(150))
+        #expect(answer == .unchanged(heard, .deadline))
+    }
+}

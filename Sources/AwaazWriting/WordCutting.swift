@@ -20,6 +20,8 @@ public struct CutText: Sendable, Equatable {
         case deadline
         /// The model failed on this text.
         case failed
+        /// The cuts would change what the spoken commands do.
+        case changesCommands
     }
 
     /// The text to use.

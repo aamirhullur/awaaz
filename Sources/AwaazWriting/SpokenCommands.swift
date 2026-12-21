@@ -47,6 +47,11 @@ public enum SpokenCommands {
         return offsets
     }
 
+    // ADR 0019 D6
+    package static func commands(in text: String) -> [String] {
+        applied(text).commands
+    }
+
     private static func applied(_ text: String) -> Output {
         var output = Output()
         var index = text.startIndex
@@ -64,13 +69,17 @@ public enum SpokenCommands {
             let spoken = offset..<(offset + text.utf16.distance(from: index, to: end))
             switch command {
             case .newLine, .newParagraph:
+                output.commands.append("\(command)")
                 trimTrailingSpaces(of: &output)
                 for _ in 0..<(command == .newLine ? 1 : 2) {
                     output.append("\n", from: .inserted(spoken))
                 }
                 move(to: skipWhitespace(in: text, from: end))
             case .scratchThat:
+                let before = output.characters
                 scratchLastSentence(of: &output)
+                output.commands.append(
+                    "\(command): " + String(before[output.characters.count...]))
                 // ADR 0008 D87
                 move(
                     to: output.characters.isEmpty || output.characters.last == "\n"
@@ -89,6 +98,7 @@ public enum SpokenCommands {
 
         private(set) var characters: [Character] = []
         private(set) var sources: [Source] = []
+        var commands: [String] = []
 
         mutating func append(_ character: Character, from source: Source) {
             characters.append(character)

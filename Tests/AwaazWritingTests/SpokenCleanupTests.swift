@@ -70,6 +70,7 @@ import Testing
         ("please please come", "please please come"),
         ("blah blah blah", "blah blah blah"),
         ("hip hip hooray", "hip hip hooray"),
+        ("She said \"yes,\" um.", "She said \"yes.\""),
     ]
 
     @Test("dictate mode gives the output the measured rules give", arguments: measured)

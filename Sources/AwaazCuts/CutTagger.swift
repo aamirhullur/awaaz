@@ -48,7 +48,14 @@ public actor CutTagger: WordCutting {
         }
         switch result {
         case .success(let cuts):
-            return .cut(text.cutting(words: cuts))
+            let cut = text.cutting(words: cuts)
+            // ADR 0019 D6
+            guard SpokenCommands.commands(in: cut.text) == SpokenCommands.commands(in: text.text)
+            else {
+                Log.cuts.notice("the cuts would change a spoken command, the take keeps every word")
+                return .unchanged(text, .changesCommands)
+            }
+            return .cut(cut)
         case .failure(WordTagger.Stop.deadline):
             Log.cuts.notice("the cut tagger ran past its deadline, the take keeps every word")
             return .unchanged(text, .deadline)

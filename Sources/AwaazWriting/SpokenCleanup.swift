@@ -150,9 +150,12 @@ enum SpokenCleanup {
                     text[atoms[previous].text.endIndex..<atoms[previous + 1].text.startIndex],
                     at: atoms[previous].range.upperBound)
             }
-            let body = entry.dropsPause ? atom.text.dropLast() : atom.text
-            if entry.dropsPause {
-                dropped.append((atom.range.lowerBound + body.utf16.count)..<atom.range.upperBound)
+            var body = atom.text
+            var closing: (text: Substring, offset: Int)?
+            if entry.dropsPause, let pause = atom.mark(Atom.pauses) {
+                body = atom.text[..<pause.text.startIndex]
+                dropped.append(pause.offset..<(pause.offset + 1))
+                closing = (pause.text.dropFirst(), pause.offset + 1)
             }
             if entry.capitalizes, let written = Atom.capitalized(body) {
                 let start = atom.range.lowerBound
@@ -162,6 +165,9 @@ enum SpokenCleanup {
             }
             if let mark = entry.mark {
                 output.copy(mark.text, at: mark.offset)
+            }
+            if let closing {
+                output.copy(closing.text, at: closing.offset)
             }
         }
         output.copy(text[last.text.endIndex...], at: last.range.upperBound)
@@ -178,7 +184,7 @@ enum SpokenCleanup {
     struct Atom {
         static let sentenceEnds: Set<Character> = [".", "?", "!"]
         static let anyMarks: Set<Character> = [".", "?", "!", ",", ";", ":"]
-        private static let pauses: Set<Character> = [",", ";", ":"]
+        static let pauses: Set<Character> = [",", ";", ":"]
         private static let closers: Set<Character> = ["\"", "'", ")", "]"]
 
         let text: Substring
@@ -217,7 +223,7 @@ enum SpokenCleanup {
 
         var endsSentence: Bool { mark(Self.sentenceEnds) != nil }
 
-        var endsInPause: Bool { text.last.map(Self.pauses.contains) ?? false }
+        var endsInPause: Bool { mark(Self.pauses) != nil }
 
         func mark(_ marks: Set<Character>) -> (text: Substring, offset: Int)? {
             var start = text.endIndex

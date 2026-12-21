@@ -100,6 +100,7 @@ struct CutTokenizer: Sendable {
 
     private let merges: [UInt64: Merged]
     private let byteIDs: [Int32?]
+    private let space: Int32?
     private let addedTokens: [(content: String, id: Int32)]
     let cls: Int32
     let sep: Int32
@@ -151,6 +152,7 @@ struct CutTokenizer: Sendable {
             .sorted { $0.content.utf8.count > $1.content.utf8.count }
         self.merges = merges
         self.byteIDs = byteIDs
+        space = byteIDs[0x20]
     }
 
     // ADR 0019 D4
@@ -162,7 +164,9 @@ struct CutTokenizer: Sendable {
         var ids: [Int32] = [cls]
         var firstTokens = [Int?](repeating: nil, count: words.count)
         for (index, tokens) in words.enumerated() {
-            if !tokens.isEmpty { firstTokens[index] = ids.count }
+            if let first = tokens.firstIndex(where: { $0 != space }) {
+                firstTokens[index] = ids.count + first
+            }
             ids.append(contentsOf: tokens)
         }
         ids.append(sep)

@@ -30,7 +30,10 @@ struct WordTagger: Sendable {
             for chunk in chunks(of: segment, in: text) {
                 // ADR 0019 D9
                 guard now() < deadline else { throw Stop.deadline }
-                marked.formUnion(try self.cuts(in: chunk))
+                let found = try self.cuts(in: chunk)
+                guard now() < deadline else { throw Stop.deadline }
+                // ADR 0019 D7
+                if found.count < chunk.words.count { marked.formUnion(found) }
             }
             // ADR 0019 D7
             if marked.count < segment.count { cuts.formUnion(marked) }

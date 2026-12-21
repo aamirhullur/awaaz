@@ -9,7 +9,7 @@ import Testing
     @Test func everyReferenceSentenceGetsHuggingFacesIDs() throws {
         let tokenizer = try Fixture.tokenizer()
         let sentences = try Fixture.sentences()
-        #expect(sentences.count == 12)
+        #expect(sentences.count == 14)
         for sentence in sentences {
             #expect(sentence.words.joined(separator: " ") == sentence.text)
             #expect(tokenizer.line(sentence.words).ids == sentence.inputIDs, "\(sentence.text)")
@@ -55,6 +55,14 @@ import Testing
     @Test func eachWordIsDecidedByItsOwnFirstTokenTheLastIncluded() throws {
         let line = try Fixture.tokenizer().line(["A", "B", "C"])
         #expect(line.firstTokens == [1, 2, 3])
+    }
+
+    @Test func aTokenThatHoldsOnlyTheSpaceNeverDecidesAWord() throws {
+        let tokenizer = try Fixture.tokenizer()
+        let line = tokenizer.line(["Meet", "at", "\u{6771}\u{4EAC}", "station"])
+        let tokyo = tokenizer.encode("\u{6771}\u{4EAC}", spaced: true)
+        #expect(tokyo.first == tokenizer.encode(" ", spaced: false).first)
+        #expect(line.firstTokens == [1, 2, 4, 3 + tokyo.count])
     }
 
     @Test func theReferenceScoresGiveTheReferenceCuts() throws {
