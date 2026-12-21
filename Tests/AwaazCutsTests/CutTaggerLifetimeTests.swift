@@ -97,7 +97,7 @@ final class Loads: Sendable {
             try loads.load()
         }
         #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .unchanged(heard, .loadFailed))
-        try Self.touch(directory)
+        try Self.installAgain(directory)
         #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .unchanged(heard, .loadFailed))
         #expect(loads.all == 2)
     }
@@ -112,9 +112,24 @@ final class Loads: Sendable {
         #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
         #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
         #expect(loads.all == 1)
-        try Self.touch(directory)
+        try Self.installAgain(directory)
         #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
         #expect(loads.all == 2)
+    }
+
+    @Test func theCompiledModelKeptInTheFolderDoesNotLoadItAgain() async throws {
+        let directory = try Self.modelFolder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let loads = Loads()
+        let tagger = CutTagger(locate: { directory }, clock: TestClock()) { folder in
+            try FileManager.default.createDirectory(
+                at: folder.appending(path: CutModel.compiledName, directoryHint: .isDirectory),
+                withIntermediateDirectories: true)
+            return try loads.load()
+        }
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
+        #expect(loads.all == 1)
     }
 
     @Test func theAppAsksWhetherAModelIsInstalled() {
@@ -126,16 +141,17 @@ final class Loads: Sendable {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-cut-model-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
-            ofItemAtPath: directory.path(percentEncoded: false))
         return directory
     }
 
-    private static func touch(_ directory: URL) throws {
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date(timeIntervalSince1970: 2_000_000)],
-            ofItemAtPath: directory.path(percentEncoded: false))
+    private static func installAgain(_ directory: URL) throws {
+        let manager = FileManager.default
+        let staging = directory.appendingPathExtension("installing")
+        let aside = directory.appendingPathExtension("old")
+        try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+        try manager.moveItem(at: directory, to: aside)
+        try manager.moveItem(at: staging, to: directory)
+        try manager.removeItem(at: aside)
     }
 }
 

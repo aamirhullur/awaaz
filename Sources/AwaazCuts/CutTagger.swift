@@ -13,13 +13,18 @@ public actor CutTagger: WordCutting {
     static let idleLimit: Duration = .seconds(300)
     static let retryAfter: Duration = .seconds(60)
 
+    private struct Stamp: Equatable {
+        let number: Int?
+        let created: Date?
+    }
+
     private struct Loaded {
         let tagger: WordTagger
-        let stamp: Date?
+        let stamp: Stamp?
     }
 
     private struct Failure {
-        let stamp: Date?
+        let stamp: Stamp?
     }
 
     private let locate: @Sendable () -> URL?
@@ -153,10 +158,15 @@ public actor CutTagger: WordCutting {
         }
     }
 
-    private static func stamp(of directory: URL) -> Date? {
-        let attributes = try? FileManager.default.attributesOfItem(
-            atPath: directory.path(percentEncoded: false))
-        return attributes?[.modificationDate] as? Date
+    // ADR 0019 D13
+    private static func stamp(of directory: URL) -> Stamp? {
+        guard
+            let attributes = try? FileManager.default.attributesOfItem(
+                atPath: directory.path(percentEncoded: false))
+        else { return nil }
+        return Stamp(
+            number: (attributes[.systemFileNumber] as? NSNumber)?.intValue,
+            created: attributes[.creationDate] as? Date)
     }
 
     // ADR 0019 D13
