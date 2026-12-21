@@ -9,6 +9,7 @@ enum CutReason: String, Sendable {
     case saidAgain
     case openedAgain
     case cutShort
+    case leftHanging
 
     /// The words of `cuts` that sit in a run with a reason.
     static func reasoned(_ cuts: Set<Int>, in words: ArraySlice<String>) -> Set<Int> {
@@ -20,8 +21,13 @@ enum CutReason: String, Sendable {
     static func find(for run: Range<Int>, in words: ArraySlice<String>) -> CutReason? {
         let keys = words[run].map(key).filter { !$0.isEmpty }
         guard let opening = keys.first else { return .sound }
-        if hasCue(keys) { return .cue }
-        if keys.count <= 2, keys.allSatisfy(sounds.contains) { return .sound }
+        if keys.allSatisfy(fillers.contains)
+            || (keys.count <= 2 && keys.allSatisfy(sounds.contains))
+        {
+            return .sound
+        }
+        if hasCue(meant(keys, closing: words[run.upperBound - 1])) { return .cue }
+        if isFinished(run, in: words) { return nil }
 
         let reach = min(words.endIndex, run.upperBound + run.count + 3)
         let after = words[run.upperBound..<reach].map(opened).filter { !$0.isEmpty }
@@ -45,6 +51,10 @@ enum CutReason: String, Sendable {
             return .saidAgain
         }
         if next != span[span.count - 1], next.hasPrefix(span[span.count - 1]) { return .cutShort }
+        if keys.count >= 2, hanging.contains(keys[keys.count - 1]), !hedges.contains(keys.suffix(2))
+        {
+            return .leftHanging
+        }
         return nil
     }
 
@@ -60,12 +70,30 @@ enum CutReason: String, Sendable {
         return runs
     }
 
+    /// Whether the keys hold a cue and words beside it: a cue alone takes nothing back.
     private static func hasCue(_ keys: [String]) -> Bool {
-        keys.indices.contains { index in
-            cues.contains { keys[index...].starts(with: $0) }
+        if keys == ["know"] || cues.contains(keys) { return false }
+        return keys.indices.contains { index in
+            fillers.contains(keys[index]) || cues.contains { keys[index...].starts(with: $0) }
                 || (keys[index] == "know"
                     && (index == 0 || !beforeMeantKnow.contains(keys[index - 1])))
         }
+    }
+
+    /// The keys without a closing "I mean it", which takes nothing back.
+    private static func meant(_ keys: [String], closing word: String) -> [String] {
+        let isClosed = word.last.map { !$0.isLetter && !$0.isNumber } ?? false
+        return isClosed && keys.suffix(3) == ["i", "mean", "it"] ? Array(keys.dropLast(3)) : keys
+    }
+
+    /// Whether the run is a whole sentence, and not one the next words simply say again.
+    private static func isFinished(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
+        let last = words[run.upperBound - 1]
+        guard run.count >= 3, let mark = last.last, ".?!".contains(mark),
+            !hanging.contains(key(last))
+        else { return false }
+        let after = words[run.upperBound..<min(words.endIndex, run.upperBound + run.count)]
+        return words[run].map(opened) != after.map(opened)
     }
 
     /// The word in lower case without the marks around it.
@@ -99,9 +127,10 @@ extension CutReason {
         "what about", "move it", "push it", "switch it", "bump it", "use", "go with", "rephrase",
         "again", "let me", "excuse me", "pardon", "hold on", "hang on", "my bad", "my mistake",
         "apologies", "to be exact", "to be precise", "should i say", "that is", "well", "or",
-        "but", "oh", "um", "uh", "er", "err", "ere", "eh", "ah", "ur", "erm", "uhm", "hmm", "mm",
+        "but",
     ].map { $0.split(separator: " ").map(String.init) }
 
+    private static let fillers = set("oh um uh er err ere eh ah ur erm uhm hmm mm")
     private static let beforeMeantKnow = set("you i to they we")
     private static let sounds = set("a u um uh er ah hm mm hmm eh am al oh uhm erm")
     private static let small = set(
@@ -118,6 +147,18 @@ extension CutReason {
         "is are was were do does did have has had can could will would should may might must")
     private static let openers = set(
         "what which who whom whose when where why how if whether because")
+    /// A clause does not end on these.
+    private static let hanging = set(
+        """
+        a an the my your our their in on at to for from by with of into onto about is are was were \
+        do does did have has had can could will would should may might must i we he she they and or \
+        but because if that than as so not very really just gonna wanna be been being am i'm we're \
+        he's she's they're it's that's there's
+        """)
+    /// Said on purpose as often as not.
+    private static let hedges: Set<ArraySlice<String>> = [
+        ["kind", "of"], ["sort", "of"], ["type", "of"],
+    ]
     private static let swaps = [articles, pronouns, prepositions, helpers]
     private static let contractions = ["n't", "'s", "'re", "'ve", "'ll", "'d", "'m"]
     private static let stems = [

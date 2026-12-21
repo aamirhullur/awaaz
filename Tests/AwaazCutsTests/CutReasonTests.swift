@@ -40,7 +40,8 @@ import Testing
             Case("It opened in [2011 know] 2005.", .cue),
             Case("We have [50 weight] 60 seats.", .cue),
             Case("Ask [Dana, sari,] Omar.", .cue),
-            Case("I need [um] two chairs.", .cue),
+            Case("Meet by the gate, [no, make it] at seven.", .cue),
+            Case("I need [um] two chairs.", .sound),
             Case("I need [a] two chairs.", .sound),
             Case("Send [the] a note.", .swapped),
             Case("Put it [in] on the shelf.", .swapped),
@@ -52,6 +53,8 @@ import Testing
             Case("[Could you,] would you close the door?", .openedAgain),
             Case("[If we,] when we get there, call me.", .openedAgain),
             Case("Open the [proj] project.", .cutShort),
+            Case("[We want to go.] We want to go to the lake.", .saidAgain),
+            Case("[I was thinking we could,] maybe Omar should drive.", .leftHanging),
         ])
     func aCutWithAReasonRuns(example: Case) throws {
         let run = try #require(example.run)
@@ -69,6 +72,11 @@ import Testing
             Case("It was [like] a party.", nil),
             Case("They did it, [you know,] in a day.", nil),
             Case("Send the report [today.]", nil),
+            Case("Send it when you can, [no] rush.", nil),
+            Case("Is it for managers [or] everyone?", nil),
+            Case("Drive safely tonight, [I mean it.]", nil),
+            Case("It is [kind of] late.", nil),
+            Case("[We sold the boat.] We sold the trailer.", nil),
         ])
     func aCutWithNoReasonKeepsTheWords(example: Case) throws {
         let run = try #require(example.run)
