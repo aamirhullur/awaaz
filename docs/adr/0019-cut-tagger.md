@@ -46,7 +46,7 @@ The cut runs before the spoken commands, so the text still holds "scratch that",
 
 Where: `Sources/AwaazWriting/SpokenCleanup.swift` (cutting); `Sources/AwaazWriting/CutWords.swift` (cutting); `Sources/AwaazCuts/WordTagger.swift` (cuts in text)
 
-The words to cut go through the same pass the spoken cleanup uses for fillers and stutters (ADR 0008 D146), so the spacing, a full stop moved off a cut last word, the capital moved onto the new first word of a sentence, and where every kept character was heard, all come out the same way, and the removed words are kept in the shaped text. A run of words the model would cut whole, a stretch between spoken commands or one chunk of a long one, keeps every word: a restart always has its repair after it, so a run with nothing left is a wrong cut, and losing a whole stretch of dictation is worse than leaving a restart in.
+The words to cut go through the same pass the spoken cleanup uses for fillers and stutters (ADR 0008 D146), so the spacing, a full stop moved off a cut last word (when the sentence ends there, D15), the capital moved onto the new first word of a sentence, and where every kept character was heard, all come out the same way, and the removed words are kept in the shaped text. A run of words the model would cut whole, a stretch between spoken commands or one chunk of a long one, keeps every word: a restart always has its repair after it, so a run with nothing left is a wrong cut, and losing a whole stretch of dictation is worse than leaving a restart in.
 
 ### D8. Core ML on the CPU, compiled once, off the caller
 
@@ -89,3 +89,9 @@ The model is not loaded at launch, so a person who never dictates in English nev
 Where: `Sources/AwaazCuts/CutTagger.swift` (ready, first)
 
 The first take after a launch or an unload can be shaped before the model has loaded, since loading and compiling take longer than a short take. The cut then waits for the load only until the deadline: whichever comes first, the loaded model or the deadline, decides, and at the deadline the text passes through unchanged while the load goes on, so the next take finds the model ready.
+
+### D15. A cut inside a sentence leaves the sentence open
+
+Where: `Sources/AwaazWriting/SpokenCleanup.swift` (pieces, closesSentence)
+
+The recognizer often puts a full stop inside a correction, where the person paused ("Let's meet on Thursday. No, wait on Friday"), and an abbreviation brings its own ("at 3 p.m. actually make it 4 p.m."). When the model cuts the wrong part and the cue, the full stop on a cut word moved onto the kept word before the cut, as a removed filler's does (ADR 0008 D146), so the take read "Let's meet. Wait on Friday" and "at. make it 4 p.m.". A cut now hands its full stop to the word before it only when the words kept after the cut open a new sentence: the cut ends at a sentence end and the next kept word is not a word in lower case. A lower case word after a full stop shows the recognizer did not end the sentence there, as after "p.m.", and a capitalized word after a comma (a name, a weekday) continues the sentence the cut sits in. When nothing is kept after the cut, the full stop still moves, so "we left uh." stays "we left.". The capital of a cut first word moves onto the next kept word only when that word now opens a sentence: nothing is kept before it, or the kept word before it ends one. A cut that ends at a full stop before a capitalized word still hands the full stop on, so "Let's meet on Thursday. No, wait. On Friday" still reads "Let's meet. On Friday": the text alone does not say whether the person went on with the same sentence or began a new one.

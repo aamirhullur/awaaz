@@ -124,6 +124,32 @@ import Testing
         #expect(cut.text == "I will call you tomorrow.")
     }
 
+    // ADR 0019 D15
+    @Test(
+        "a cut the sentence goes on after keeps the sentence open",
+        arguments: [
+            (
+                "Let's meet on Thursday. No, wait on Friday at 3 p.m.", [2, 3, 4, 5],
+                "Let's meet on Friday at 3 p.m."
+            ),
+            (
+                "Let's meet on Thursday. No, wait on Friday at 3 p.m.", [2, 3, 4],
+                "Let's meet wait on Friday at 3 p.m."
+            ),
+            ("Book it at 3 p.m. actually make it 4 p.m.", [3, 4, 5, 6, 7], "Book it at 4 p.m."),
+            ("Book it at 3 p.m. actually make it 4 p.m.", [3, 4, 5], "Book it at make it 4 p.m."),
+            ("Send it to Sam. No, Alex.", [3, 4], "Send it to Alex."),
+        ])
+    func aCutInsideASentenceKeepsItOpen(heard: String, words: [Int], expected: String) {
+        #expect(ShapedText(heard: heard).cutting(words: Set(words)).text == expected)
+    }
+
+    // ADR 0019 D15
+    @Test func aCutBeforeANewSentenceStillHandsOnItsFullStop() {
+        let cut = ShapedText(heard: "We ship on Friday, um. Then we rest.").cutting(words: [4])
+        #expect(cut.text == "We ship on Friday. Then we rest.")
+    }
+
     @Test func noCutsGivesTheTextBack() {
         let heard = ShapedText(heard: "Nothing to cut here.")
         #expect(heard.cutting(words: []) == heard)

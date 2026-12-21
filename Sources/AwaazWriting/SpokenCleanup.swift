@@ -120,7 +120,10 @@ enum SpokenCleanup {
         for (index, atom) in atoms.enumerated() {
             if cut[index] {
                 if atom.isCapitalized, opensSentence(atoms, index) { capitalizes = true }
-                if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last, last.mark == nil {
+                // ADR 0019 D15
+                if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last, last.mark == nil,
+                    closesSentence(atoms, cut, after: index)
+                {
                     let before = atoms[last.index]
                     if before.mark(Atom.anyMarks) == nil {
                         kept[kept.count - 1].mark = mark
@@ -133,7 +136,9 @@ enum SpokenCleanup {
             }
             var entry = Kept(index: index)
             if capitalizes, !atom.key.isEmpty {
-                entry.capitalizes = true
+                // ADR 0019 D15
+                entry.capitalizes =
+                    kept.last.map { $0.mark != nil || atoms[$0.index].endsSentence } ?? true
                 capitalizes = false
             }
             kept.append(entry)
@@ -172,6 +177,16 @@ enum SpokenCleanup {
         }
         output.copy(text[last.text.endIndex...], at: last.range.upperBound)
         return (output.pieces, dropped)
+    }
+
+    // ADR 0019 D15
+    private static func closesSentence(_ atoms: [Atom], _ cut: [Bool], after index: Int) -> Bool {
+        guard
+            let next = atoms.indices[(index + 1)...].first(where: {
+                !cut[$0] && !atoms[$0].key.isEmpty
+            })
+        else { return true }
+        return Atom.capitalized(atoms[next].text) == nil && opensSentence(atoms, next)
     }
 
     private struct Kept {
