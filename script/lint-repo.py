@@ -1178,7 +1178,6 @@ TEST_ONLY_ALLOWED = {
     "Sources/AwaazWriting/ScriptedWriter.swift: ScriptedWriter": "unwired until the writer step lands: the stand-in writer the E2E app will run in place of a model (ADR 0008 D138)",
     "Sources/Awaaz/History/HistoryDayDirection.swift: sign": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
     "Sources/Awaaz/History/HistoryModel.swift: dayDirection": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
-    "Sources/AwaazCuts/CutTagger.swift: CutTagger": "unwired until the cut model is fetched and takes run it, the next pull requests of its stack (ADR 0019 D1)",
     "Sources/AwaazStore/TakeStore+Meetings.swift: updateLine": "unwired, owner decision pending: no screen lets a person fix a meeting line's text",
 }
 DECLARATION = re.compile(

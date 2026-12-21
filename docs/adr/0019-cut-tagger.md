@@ -59,3 +59,15 @@ The model runs with compute units `.cpuOnly`: the GPU gives wrong scores for thi
 Where: `Sources/AwaazWriting/WordCutting.swift` (Fallback); `Sources/AwaazCuts/CutTagger.swift` (cut); `Sources/AwaazCuts/WordTagger.swift` (cuts in text)
 
 The cut never stops a take. When the model is not installed, fails to load, fails on the text or returns scores of the wrong length, or the deadline passes, the take gets its text unchanged and the reason, which the caller can log. The deadline is checked before and after each chunk, so a long take stops between chunks and keeps every word rather than half its cuts, and a chunk whose scores come back after the deadline is dropped with the rest: past the deadline the text is always unchanged. The model's load is not bounded by the deadline: the caller loads it ahead with `prepare()`.
+
+### D10. The model is installed by hand into the app's models folder
+
+Where: `Sources/AwaazCuts/CutTagger.swift` (folderName, installed); `script/install-cuts-model.sh`
+
+The cut model is not downloaded yet: the maintainer uses it on his own Mac before anything is published. It lives in a folder named `cleanup-cuts-1` inside the app's models folder, the one the English model downloads into (ADR 0014 D12), in the flavor's data folder, never Caches, which macOS purges. The settled copies of bundled models in Caches are no place for it either: settling removes every folder there that the bundle does not ship (ADR 0014 D31). The English downloader's clean-up removes only older folders of its own name. The model counts as installed when its folder holds Tagger.mlpackage, tokenizer.json and runtime.json; the tagger compiles the package beside them on first use (D8). `script/install-cuts-model.sh` takes the .aar or a model folder, builds the new folder beside the old one under a temporary name, checks the three files, and renames it into place, so a take never sees a half-copied model; `--remove` renames the folder away and deletes it, and `--dry-run` only says what it would do. `--dev` installs into the Awaaz Dev app's folder.
+
+### D11. The real model runs in an opt-in test
+
+Where: `Tests/AwaazCutsTests/RealCutModelTests.swift`; `script/verify.py` (environment)
+
+CI has no model, so the test that runs the real one is opt-in: `RealCutModelTests` runs only when `AWAAZ_CUTS_MODEL` names a model folder, and skips otherwise. It checks that the full tokenizer gives the reference's ids for all 14 sentences, that every score is within 0.01 of Core ML's reference scores on the CPU, and that the cuts are exactly the reference's. The maintainer runs it after installing the model, from the repo, with `AWAAZ_CUTS_MODEL="$HOME/Library/Application Support/Awaaz/models/cleanup-cuts-1" swift test --filter RealCutModelTests`, which `script/ci_only.py` allows as one unit suite. The test compiles the package beside it, as the app would. `script/verify.py` clears the variable for its test bundles, so CI and its content cache never depend on what one Mac has.

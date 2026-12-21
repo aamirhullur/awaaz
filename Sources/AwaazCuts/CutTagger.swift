@@ -78,3 +78,22 @@ public actor CutTagger: WordCutting {
         return fresh
     }
 }
+
+extension CutTagger {
+    // ADR 0019 D10
+    /// The name of the cut model's folder inside the app's models folder.
+    public static let folderName = "cleanup-cuts-1"
+
+    /// The installed cut model in `models`, nil until its folder holds every file the tagger reads.
+    public static func installed(in models: URL) -> URL? {
+        let folder = models.appending(path: folderName, directoryHint: .isDirectory)
+        let files = [CutModel.packageName, CutModel.tokenizerName, CutModel.runtimeName]
+        let manager = FileManager.default
+        guard
+            files.allSatisfy({
+                manager.fileExists(atPath: folder.appending(path: $0).path(percentEncoded: false))
+            })
+        else { return nil }
+        return folder
+    }
+}
