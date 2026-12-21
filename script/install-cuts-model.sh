@@ -98,4 +98,4 @@ if ! mv "$STAGING" "$FINAL"; then
   exit 1
 fi
 rm -rf "$ASIDE"
-echo "==> installed the cut model as $FINAL; the next English dictation take uses it"
+echo "==> installed the cut model as $FINAL; Awaaz loads it at the next English dictation take, no restart needed"

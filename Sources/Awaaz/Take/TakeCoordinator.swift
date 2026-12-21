@@ -842,7 +842,7 @@ final class TakeCoordinator {
         sessions[id] = session
         currentID = id
         // ADR 0019 D13
-        if let cutter, Shaper.cleans(mode, in: locale) {
+        if let cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled {
             Task { await cutter.prepare() }
         }
         // ADR 0006 D7
@@ -1437,6 +1437,7 @@ final class TakeCoordinator {
         let cleaned = await cutWords(
             Shaper.cleaned(transcript, mode: mode, locale: session.locale), mode: mode,
             locale: session.locale, take: id)
+        guard sessions[id] != nil else { return handle(.shaped(transcript), take: id) }
         let shaped = rules.take(cleaned: cleaned, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
@@ -1446,7 +1447,9 @@ final class TakeCoordinator {
     private func cutWords(
         _ cleaned: ShapedText, mode: TakeMode, locale: Locale, take id: UUID
     ) async -> ShapedText {
-        guard let cutter, Shaper.cleans(mode, in: locale) else { return cleaned }
+        guard let cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled else {
+            return cleaned
+        }
         let started = ContinuousClock.now
         let answer = await cutter.cut(cleaned, by: started + Self.cutBudget)
         let removed = cleaned.text.count - answer.text.text.count

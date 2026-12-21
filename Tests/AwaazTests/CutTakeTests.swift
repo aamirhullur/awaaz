@@ -14,9 +14,11 @@ import Testing
 nonisolated final class FakeCutter: WordCutting {
     private let words: Set<Int>
     private let calls = Mutex<[String]>([])
+    let isInstalled: Bool
 
-    init(cutting words: Set<Int>) {
+    init(cutting words: Set<Int>, installed: Bool = true) {
         self.words = words
+        isInstalled = installed
     }
 
     var seen: [String] { calls.withLock { $0 } }
@@ -111,6 +113,13 @@ nonisolated final class FakeCutter: WordCutting {
             hearing: Self.correction, cutter: CutTagger(locate: { nil }))
         #expect(taken.pasted == [Self.correction])
         #expect(taken.record?.finalText == Self.correction)
+    }
+
+    @Test func withNoModelInstalledTheTakeNeverReachesTheCutter() async throws {
+        let cutter = FakeCutter(cutting: [2, 3, 4, 5], installed: false)
+        let taken = try await take(hearing: Self.correction, cutter: cutter)
+        #expect(taken.pasted == [Self.correction])
+        #expect(cutter.seen.isEmpty)
     }
 
     @Test func aTakeInAnotherLanguageNeverReachesTheCutter() async throws {

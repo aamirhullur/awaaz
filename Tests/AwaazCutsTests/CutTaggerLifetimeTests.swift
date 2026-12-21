@@ -68,21 +68,74 @@ final class Loads: Sendable {
             })
     }
 
-    @Test func aModelThatFailedToLoadIsTriedAgainOnlyAfterTheIdleLimit() async {
+    @Test func aFailedLoadIsTriedAgainAfterAMinuteWhileThePersonKeepsDictating() async {
         let clock = TestClock()
+        let due = clock.now.advanced(by: .seconds(60))
         let loads = Loads(fails: true)
         let tagger = CutTagger(locate: { [folder] in folder }, clock: clock) { _ in
             try loads.load()
         }
         #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .unchanged(heard, .loadFailed))
+        await clock.untilSleeping(until: due)
+        await clock.advance(by: .seconds(59))
         #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .unchanged(heard, .loadFailed))
+        await tagger.prepare()
         #expect(loads.all == 1)
-        await clock.advance(by: .seconds(300))
+        await clock.advance(by: .seconds(1))
         #expect(
             await eventually {
                 _ = await tagger.cut(heard, by: .now + .seconds(60))
                 return loads.all == 2
             })
+    }
+
+    @Test func aFailedLoadIsTriedAgainOnceTheModelFolderChanges() async throws {
+        let directory = try Self.modelFolder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let loads = Loads(fails: true)
+        let tagger = CutTagger(locate: { directory }, clock: TestClock()) { _ in
+            try loads.load()
+        }
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .unchanged(heard, .loadFailed))
+        try Self.touch(directory)
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)) == .unchanged(heard, .loadFailed))
+        #expect(loads.all == 2)
+    }
+
+    @Test func aModelInstalledAgainIsLoadedAgain() async throws {
+        let directory = try Self.modelFolder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let loads = Loads()
+        let tagger = CutTagger(locate: { directory }, clock: TestClock()) { _ in
+            try loads.load()
+        }
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
+        #expect(loads.all == 1)
+        try Self.touch(directory)
+        #expect(await tagger.cut(heard, by: .now + .seconds(60)).fallback == nil)
+        #expect(loads.all == 2)
+    }
+
+    @Test func theAppAsksWhetherAModelIsInstalled() {
+        #expect(CutTagger(locate: { URL(filePath: "/") }).isInstalled)
+        #expect(!CutTagger(locate: { nil }).isInstalled)
+    }
+
+    private static func modelFolder() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-cut-model-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
+            ofItemAtPath: directory.path(percentEncoded: false))
+        return directory
+    }
+
+    private static func touch(_ directory: URL) throws {
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 2_000_000)],
+            ofItemAtPath: directory.path(percentEncoded: false))
     }
 }
 
