@@ -33,7 +33,7 @@ let package = Package(
             dependencies: [
                 "AwaazCore", "AwaazAudio", "AwaazSpeech", "AwaazHotkey", "AwaazInsert",
                 "AwaazContext", "AwaazStore", "AwaazWriting", "AwaazParakeet", "AwaazRemote",
-                "AwaazMeetings", "AwaazSpeakers",
+                "AwaazMeetings", "AwaazSpeakers", "AwaazCuts",
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             resources: [.copy("Resources")],
@@ -124,7 +124,8 @@ let package = Package(
             name: "AwaazWritingTests", dependencies: ["AwaazWriting", "AwaazTestSupport"],
             swiftSettings: library),
         .testTarget(
-            name: "AwaazCutsTests", dependencies: ["AwaazCuts", "AwaazCore", "AwaazWriting"],
+            name: "AwaazCutsTests",
+            dependencies: ["AwaazCuts", "AwaazCore", "AwaazWriting", "AwaazTestSupport"],
             resources: [.copy("Fixtures")], swiftSettings: library),
         .testTarget(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],

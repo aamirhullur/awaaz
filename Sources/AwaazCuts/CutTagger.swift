@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazWriting
 import Foundation
+import Synchronization
 import os
 
 // ADR 0019 D1
@@ -8,27 +9,39 @@ import os
 public actor CutTagger: WordCutting {
     typealias Load = @Sendable (URL) throws -> WordTagger
 
+    // ADR 0019 D13
+    static let idleLimit: Duration = .seconds(300)
+
     private let locate: @Sendable () -> URL?
     private let load: Load
+    private let clock: any Clock<Duration>
     // ADR 0019 D8
     private let queue = DispatchQueue(label: "cut-tagger", qos: .userInitiated)
     private var tagger: WordTagger?
     private var loading: Task<WordTagger, any Error>?
+    private var failed = false
+    private var unloading: Task<Void, Never>?
 
     /// A tagger for the model folder `locate` returns, nil while the model is not installed.
     public init(locate: @escaping @Sendable () -> URL?) {
         self.init(locate: locate, load: WordTagger.load)
     }
 
-    init(locate: @escaping @Sendable () -> URL?, load: @escaping Load) {
+    init(
+        locate: @escaping @Sendable () -> URL?, clock: any Clock<Duration> = ContinuousClock(),
+        load: @escaping Load
+    ) {
         self.locate = locate
+        self.clock = clock
         self.load = load
     }
 
-    /// Loads the model now, so the first take does not wait for it.
-    public func prepare() async {
+    // ADR 0019 D13
+    public func prepare() {
         guard let directory = locate() else { return }
-        _ = try? await loaded(from: directory)
+        stayLoaded()
+        guard tagger == nil, !failed else { return }
+        _ = startLoading(from: directory)
     }
 
     public func cut(_ text: ShapedText, by deadline: ContinuousClock.Instant) async -> CutText {
@@ -36,10 +49,17 @@ public actor CutTagger: WordCutting {
         guard !words.segments.isEmpty else { return .cut(text) }
         // ADR 0019 D9
         guard let directory = locate() else { return .unchanged(text, .notInstalled) }
+        stayLoaded()
+        guard !failed else { return .unchanged(text, .loadFailed) }
         let tagger: WordTagger
-        do {
-            tagger = try await loaded(from: directory)
-        } catch {
+        switch await ready(from: directory, by: deadline) {
+        case .success(let ready?):
+            tagger = ready
+        case .success(nil):
+            Log.cuts.notice(
+                "the cut model was still loading at the deadline, the take keeps every word")
+            return .unchanged(text, .deadline)
+        case .failure(let error):
             Log.cuts.error("the cut model did not load, the take keeps every word: \(error)")
             return .unchanged(text, .loadFailed)
         }
@@ -65,17 +85,80 @@ public actor CutTagger: WordCutting {
         }
     }
 
-    private func loaded(from directory: URL) async throws -> WordTagger {
-        if let tagger { return tagger }
-        if let loading { return try await loading.value }
+    // ADR 0019 D14
+    private func ready(
+        from directory: URL, by deadline: ContinuousClock.Instant
+    ) async -> Result<WordTagger?, any Error> {
+        if let tagger { return .success(tagger) }
+        return await Self.first(of: startLoading(from: directory), by: deadline)
+    }
+
+    private func startLoading(from directory: URL) -> Task<WordTagger, any Error> {
+        if let loading { return loading }
         let task = Task { [load, queue] in
-            try await Blocking.run(on: queue) { try load(directory) }
+            let result = await Blocking.run(on: queue) { Result { try load(directory) } }
+            self.loaded(result)
+            return try result.get()
         }
         loading = task
-        defer { loading = nil }
-        let fresh = try await task.value
-        tagger = fresh
-        return fresh
+        return task
+    }
+
+    private func loaded(_ result: Result<WordTagger, any Error>) {
+        loading = nil
+        switch result {
+        case .success(let fresh): tagger = fresh
+        case .failure: failed = true
+        }
+        stayLoaded()
+    }
+
+    // ADR 0019 D13
+    private func stayLoaded() {
+        unloading?.cancel()
+        unloading = Task { [clock] in
+            do { try await clock.sleep(for: Self.idleLimit) } catch { return }
+            self.unload()
+        }
+    }
+
+    private func unload() {
+        guard tagger != nil || failed else { return }
+        tagger = nil
+        failed = false
+        Log.cuts.info("the cut model was idle for five minutes and is unloaded")
+    }
+
+    // ADR 0019 D14
+    private static func first(
+        of loading: Task<WordTagger, any Error>, by deadline: ContinuousClock.Instant
+    ) async -> Result<WordTagger?, any Error> {
+        let answer = Answer()
+        return await withCheckedContinuation { continuation in
+            answer.hold(continuation)
+            Task {
+                let result = await loading.result
+                answer.give(result.map { Optional($0) })
+            }
+            Task {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                answer.give(.success(nil))
+            }
+        }
+    }
+
+    private final class Answer: Sendable {
+        typealias Waiter = CheckedContinuation<Result<WordTagger?, any Error>, Never>
+
+        private let waiter = Mutex<Waiter?>(nil)
+
+        func hold(_ continuation: Waiter) {
+            waiter.withLock { $0 = continuation }
+        }
+
+        func give(_ result: Result<WordTagger?, any Error>) {
+            waiter.withLock { $0.take() }?.resume(returning: result)
+        }
     }
 }
 

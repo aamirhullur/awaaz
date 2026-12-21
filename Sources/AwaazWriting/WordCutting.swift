@@ -3,6 +3,10 @@ import AwaazCore
 // ADR 0019 D1
 /// Takes out the words a speaker corrected, restarted or repeated, never adding or changing a word.
 public protocol WordCutting: Sendable {
+    // ADR 0019 D13
+    /// Starts loading what `cut` needs, so the take that is starting does not wait for it.
+    func prepare() async
+
     /// `text` without the words to cut, or `text` unchanged with the reason when the cut could not run.
     func cut(_ text: ShapedText, by deadline: ContinuousClock.Instant) async -> CutText
 }

@@ -53,11 +53,30 @@ public struct Shaper: Sendable, Equatable {
     public func shapedWithProvenance(
         _ transcript: String, mode: TakeMode, locale: Locale, dictionary: DictionaryMatcher?
     ) -> ShapedText {
+        shapedWithProvenance(
+            cleaned: Self.cleaned(transcript, mode: mode, locale: locale), mode: mode,
+            dictionary: dictionary)
+    }
+
+    // ADR 0008 D143
+    /// Whether a take in `mode` and `locale` gets spoken cleanup, and with it the cut tagger.
+    public static func cleans(_ mode: TakeMode, in locale: Locale) -> Bool {
+        mode == .dictate && SpokenCleanup.applies(to: locale)
+    }
+
+    // ADR 0019 D12
+    /// The heard words with spoken cleanup when the take gets it: the text the cut tagger reads.
+    public static func cleaned(_ transcript: String, mode: TakeMode, locale: Locale) -> ShapedText {
         let heard = ShapedText(heard: transcript)
-        // ADR 0008 D143
-        let cleans = mode == .dictate && SpokenCleanup.applies(to: locale)
-        let cleaned = cleans ? SpokenCleanup.apply(heard) : heard
-        return shape(dictionary?.correct(cleaned) ?? cleaned, mode: mode)
+        return cleans(mode, in: locale) ? SpokenCleanup.apply(heard) : heard
+    }
+
+    // ADR 0019 D12
+    /// The text a take pastes from words already cleaned and cut: the dictionary, then the shaping.
+    public func shapedWithProvenance(
+        cleaned: ShapedText, mode: TakeMode, dictionary: DictionaryMatcher?
+    ) -> ShapedText {
+        shape(dictionary?.correct(cleaned) ?? cleaned, mode: mode)
     }
 
     // ADR 0008 D124
