@@ -125,7 +125,7 @@ public actor CutTagger: WordCutting {
         return task
     }
 
-    private func finished(_ result: Result<WordTagger, any Error>, stamp: Date?) {
+    private func finished(_ result: Result<WordTagger, any Error>, stamp: Stamp?) {
         loading = nil
         switch result {
         case .success(let fresh):
