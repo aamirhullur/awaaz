@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazTestSupport
+import AwaazWriting
 import Foundation
 import Synchronization
 import Testing
