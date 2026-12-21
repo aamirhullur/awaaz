@@ -2,14 +2,12 @@ import AwaazWriting
 import Foundation
 
 // ADR 0019 D4
-/// Tags the words of a take's text: which to cut, read from the model one chunk at a time.
 struct WordTagger: Sendable {
     enum Stop: Error, Equatable {
         case deadline
         case scores(expected: Int, got: Int)
     }
 
-    /// A run of words that fits one line, with each word's tokens: the first unspaced, the rest spaced.
     struct Chunk: Equatable {
         let words: Range<Int>
         let tokens: [[Int32]]
@@ -25,7 +23,6 @@ struct WordTagger: Sendable {
         return WordTagger(tokenizer: tokenizer, runtime: runtime, scorer: model)
     }
 
-    /// The indices of the words in `text` to cut; throws `Stop.deadline` when `deadline` passes before a chunk.
     func cuts(in text: CutWords, by deadline: ContinuousClock.Instant) throws -> Set<Int> {
         var cuts = Set<Int>()
         for segment in text.segments {
@@ -58,7 +55,6 @@ struct WordTagger: Sendable {
     }
 
     // ADR 0019 D5
-    /// The chunks of `segment`: whole sentences packed in order into lines of at most `maxTokens`, a sentence too long for one line split between its words.
     func chunks(of segment: Range<Int>, in text: CutWords) -> [Chunk] {
         let room = runtime.maxTokens - 2
         guard room > 0 else { return [] }

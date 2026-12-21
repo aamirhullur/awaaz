@@ -3,21 +3,16 @@ import Foundation
 import os
 
 // ADR 0019 D8
-/// Scores a line of token ids: for each token, the probability its word should be cut.
 protocol CutScoring: Sendable {
     func pCut(_ ids: [Int32]) throws -> [Float]
 }
 
-/// The model folder's settings, from its runtime.json.
 struct CutRuntime: Decodable, Equatable {
-    /// A word is cut when its first token's probability is at least this.
     let threshold: Float
-    /// The most tokens one line may hold, `[CLS]` and `[SEP]` included.
     let maxTokens: Int
 }
 
 // ADR 0019 D8
-/// The cut tagger's Core ML model on the CPU, with its tokenizer and settings.
 struct CutModel: CutScoring {
     static let packageName = "Tagger.mlpackage"
     static let compiledName = "Tagger.mlmodelc"
@@ -30,7 +25,6 @@ struct CutModel: CutScoring {
 
     let model: MLModel
 
-    /// Loads the model in `directory`, compiling it once and keeping the compiled copy beside it, then warms it up.
     static func load(from directory: URL) throws -> (CutModel, CutTokenizer, CutRuntime) {
         let runtime = try JSONDecoder().decode(
             CutRuntime.self, from: Data(contentsOf: directory.appending(path: runtimeName)))

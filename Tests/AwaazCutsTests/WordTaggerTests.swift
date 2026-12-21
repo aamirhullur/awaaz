@@ -200,7 +200,7 @@ import Testing
     @Test func aRunningModelCutsTheRestart() async {
         let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
             try Fixture.tagger { ids in
-                ids.indices.map { [1, 3].contains($0) ? 1 : 0 }
+                ids.indices.map { [1, 2].contains($0) ? 1 : 0 }
             }
         }
         let answer = await tagger.cut(heard, by: .now + .seconds(60))

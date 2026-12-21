@@ -42,7 +42,7 @@ import Testing
 
 // ADR 0019 D4
 @Suite struct FirstTokenTests {
-    @Test func eachWordIsDecidedByTheFirstTokenItsOffsetStartsIn() throws {
+    @Test func eachWordsFirstTokenMatchesTheReference() throws {
         let tokenizer = try Fixture.tokenizer()
         for sentence in try Fixture.sentences() {
             let expected = sentence.words.indices.map { word in
@@ -52,9 +52,9 @@ import Testing
         }
     }
 
-    @Test func theSpaceLedTokenOfAWordDecidesTheWordBeforeIt() throws {
+    @Test func eachWordIsDecidedByItsOwnFirstTokenTheLastIncluded() throws {
         let line = try Fixture.tokenizer().line(["A", "B", "C"])
-        #expect(line.firstTokens == [1, 3, nil])
+        #expect(line.firstTokens == [1, 2, 3])
     }
 
     @Test func theReferenceScoresGiveTheReferenceCuts() throws {

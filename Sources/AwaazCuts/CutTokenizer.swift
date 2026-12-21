@@ -1,7 +1,6 @@
 import Foundation
 
 // ADR 0019 D3
-/// The encoder's byte-level BPE tokenizer: the ids Hugging Face's tokenizer gives for single-spaced text, with each word's first token.
 struct CutTokenizer: Sendable {
     enum TokenizerError: Error, Equatable {
         case unreadable(String)
@@ -10,11 +9,8 @@ struct CutTokenizer: Sendable {
         case missingSpecialToken(String)
     }
 
-    /// A line of words as the model reads it.
     struct Line: Equatable, Sendable {
-        /// `[CLS]`, every word's tokens, then `[SEP]`.
         let ids: [Int32]
-        /// The position in `ids` of each word's first token, nil for a word no token starts in.
         let firstTokens: [Int?]
     }
 
@@ -158,28 +154,22 @@ struct CutTokenizer: Sendable {
     }
 
     // ADR 0019 D4
-    /// The line the model reads for `words`, joined by single spaces.
     func line(_ words: [String]) -> Line {
         line(encoded: words.indices.map { encode(words[$0], spaced: $0 > 0) })
     }
 
-    /// The line for words already encoded by `encode(_:spaced:)`, the first unspaced and the rest spaced.
     func line(encoded words: [[Int32]]) -> Line {
         var ids: [Int32] = [cls]
         var firstTokens = [Int?](repeating: nil, count: words.count)
         for (index, tokens) in words.enumerated() {
-            for (place, token) in tokens.enumerated() {
-                let word = index > 0 && place == 0 ? index - 1 : index
-                if firstTokens[word] == nil { firstTokens[word] = ids.count }
-                ids.append(token)
-            }
+            if !tokens.isEmpty { firstTokens[index] = ids.count }
+            ids.append(contentsOf: tokens)
         }
         ids.append(sep)
         return Line(ids: ids, firstTokens: firstTokens)
     }
 
     // ADR 0019 D3
-    /// The tokens of `word`, after the space that joins it to the word before when `spaced`.
     func encode(_ word: String, spaced: Bool) -> [Int32] {
         var rest = Substring((spaced ? " " : "") + word.precomposedStringWithCanonicalMapping)
         var ids: [Int32] = []
@@ -228,7 +218,6 @@ struct CutTokenizer: Sendable {
         ids.append(contentsOf: symbols)
     }
 
-    /// Whether `byte` can appear in UTF-8 text; the vocabulary has no token for the 13 that cannot.
     private static func inUTF8(_ byte: Int) -> Bool {
         !(0xC0...0xC1).contains(byte) && byte < 0xF5
     }
