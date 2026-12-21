@@ -57,8 +57,8 @@ struct RealCutModelTests {
         "the real model takes out what was corrected and keeps every list",
         arguments: [
             (
-                "Show me what I built on Friday, Saturday, Sunday.",
-                "Show me what I built on Friday, Saturday, Sunday."
+                "The shop is open on Friday, Saturday, Sunday.",
+                "The shop is open on Friday, Saturday, Sunday."
             ),
             ("Can you ask Dana, Omar about it?", "Can you ask Dana, Omar about it?"),
             ("The trip covers June, July, August.", "The trip covers June, July, August."),

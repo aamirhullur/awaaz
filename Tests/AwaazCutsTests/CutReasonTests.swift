@@ -62,7 +62,7 @@ import Testing
     @Test(
         "a cut with no reason keeps the words",
         arguments: [
-            Case("I built it on Friday, [Saturday,] Sunday.", nil),
+            Case("We are open on Friday, [Saturday,] Sunday.", nil),
             Case("Ask [Dana,] Omar and Priya.", nil),
             Case("It runs in [June,] July, August.", nil),
             Case("We need [three,] four chairs.", nil),
@@ -84,7 +84,7 @@ import Testing
     }
 
     @Test func aListTheModelWouldCutIsPastedWhole() async {
-        let heard = ShapedText(heard: "I built it on Friday, Saturday, Sunday.")
+        let heard = ShapedText(heard: "We are open on Friday, Saturday, Sunday.")
         let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
             let tokenizer = try Fixture.tokenizer()
             let first = tokenizer.line(CutWords(heard.text).words).firstTokens[5]
