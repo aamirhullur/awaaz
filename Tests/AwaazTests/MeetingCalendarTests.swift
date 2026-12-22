@@ -56,6 +56,16 @@ import Testing
         ]
     }
 
+    nonisolated static func oneOnOne(_ start: Date) -> [CalendarEvent] {
+        [
+            CalendarEvent(
+                title: title, start: start.addingTimeInterval(-60),
+                end: start.addingTimeInterval(1740), origin: .own,
+                url: MeetingLiveNamesTests.link, attendees: [invited[0], invited[2]],
+                calendarID: "work")
+        ]
+    }
+
     static func talk(_ call: FakeCall) {
         call.them.pause(0.5)
         call.them.say(2, loudness: 0.3)
@@ -119,6 +129,46 @@ import Testing
             await call.meetings.stop()
             #expect(calendar.offs == [[]] && calendar.answered == 1)
             #expect(call.transcript?.meeting.title == nil)
+        }
+    }
+
+    // ADR 0017 D60
+    @Test(arguments: [false, true])
+    func aCalendarTurnedOffDuringACallGivesItNothingMoreUntilItIsOnAgain(
+        isOnAgain: Bool
+    ) async throws {
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(hearing: Self.misheard),
+            calendar: FakeCalendar(access: .granted, events: Self.oneOnOne),
+            callApps: [MeetingLiveNamesTests.zoom]
+        ) { call in
+            for _ in 0..<2 {
+                call.them.pause(0.5)
+                call.them.say(2, loudness: 0.3)
+                call.them.pause(3)
+            }
+            call.you.pause(11)
+            try await call.start(app: MeetingLiveNamesTests.zoom)
+            try #require(await eventually { call.meetings.eventContext != nil })
+            call.play(through: 5.5)
+            try #require(
+                await eventually { call.meetings.excerpt.rows.map(\.name) == ["Ines Okafor"] })
+            call.meetings.settings.calendarsOff = ["work"]
+            #expect(call.meetings.eventContext == nil)
+            #expect(call.meetings.excerpt.rows.map(\.name) == [nil], "the panel drops the name")
+            if isOnAgain { call.meetings.settings.calendarsOff = [] }
+            call.play(through: 11)
+            try #require(await eventually { call.meetings.excerpt.rows.count == 2 })
+            let name = isOnAgain ? "Ines Okafor" : nil
+            #expect(call.meetings.excerpt.rows.map(\.name) == [name, name])
+            await call.meetings.stop()
+            let transcript = try #require(call.transcript)
+            #expect(transcript.speakers.map(\.name) == (isOnAgain ? [name] : []))
+            let fixed = "Okafor has the Kestrel numbers"
+            let texts = transcript.lines.map(\.text)
+            #expect(texts.first?.contains(fixed) == true, "a line already corrected stays")
+            #expect(texts.last?.contains(fixed) == isOnAgain)
+            #expect(transcript.meeting.title == Self.title)
         }
     }
 
@@ -206,18 +256,22 @@ import Testing
         }
     }
 
+    static func recognizer(hearing text: String) -> FakeRecognizer {
+        FakeRecognizer(
+            takes: ["hello there"],
+            hears: { samples in
+                Int(((samples.map(abs).max() ?? 0) * 100).rounded()) == 30 ? text : ""
+            })
+    }
+
     func line(
         heard text: String = misheard, with calendar: any MeetingCalendar,
         once ready: (MeetingCoordinator) -> Bool
     ) async throws -> MeetingLineRecord? {
         var line: MeetingLineRecord?
-        let recognizer = FakeRecognizer(
-            takes: ["hello there"],
-            hears: { samples in
-                Int(((samples.map(abs).max() ?? 0) * 100).rounded()) == 30 ? text : ""
-            })
-        try await MeetingCoordinatorTests().withCall(recognizer: recognizer, calendar: calendar) {
-            call in
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(hearing: text), calendar: calendar
+        ) { call in
             call.them.pause(0.5)
             call.them.say(2, loudness: 0.3)
             call.them.pause(3)

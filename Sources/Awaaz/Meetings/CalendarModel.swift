@@ -83,7 +83,9 @@ final class CalendarModel {
         guard !Task.isCancelled else { return }
         readUntil = end
         // ADR 0017 D64
-        let new = Set(accounts.map(\.id)).subtracting(self.accounts.map(\.id))
+        let listed = Set(accounts.map(\.id))
+        if !arrived.isSubset(of: listed) { arrived.formIntersection(listed) }
+        let new = listed.subtracting(self.accounts.map(\.id))
         if hasRead, !new.isEmpty {
             arrived = new
             adding = nil

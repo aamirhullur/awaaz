@@ -9,8 +9,10 @@ struct CalendarList: View {
     let turn: (String, _ on: Bool) -> Void
     // ADR 0017 D64
     var announce: @MainActor (String) -> Void = SavedCards.post
-    @State var query = ""
+    @State var query: String
     @State private var scrollRequest: String?
+    // ADR 0017 D64
+    @State private var faded: Set<String> = []
 
     var body: some View {
         let total = Self.total(accounts)
@@ -33,7 +35,10 @@ struct CalendarList: View {
                 }
             }
             // ADR 0017 D64
-            .onChange(of: arrived, initial: true) { welcome() }
+            .onChange(of: arrived, initial: true) { old, new in
+                faded.formIntersection(new)
+                welcome(old == new ? new : new.subtracting(old))
+            }
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
                 proxy.scrollTo(request, anchor: .top)
@@ -43,8 +48,8 @@ struct CalendarList: View {
     }
 
     // ADR 0017 D64
-    private func welcome() {
-        let new = accounts.filter { arrived.contains($0.id) }
+    private func welcome(_ ids: Set<String>) {
+        let new = accounts.filter { ids.contains($0.id) }
         guard let first = new.first else { return }
         query = ""
         scrollRequest = first.id
@@ -79,7 +84,8 @@ struct CalendarList: View {
         let shown = Self.matching(query, in: accounts)
         VStack(spacing: 0) {
             ForEach(shown) { account in
-                section(account, isNew: arrived.contains(account.id))
+                section(
+                    account, isNew: arrived.contains(account.id) && !faded.contains(account.id))
             }
             if shown.isEmpty {
                 Text("No calendar matches")
@@ -111,7 +117,7 @@ struct CalendarList: View {
                 .modifier(ArrivingRow(index: isNew ? index + 1 : nil))
             }
         }
-        .modifier(ArrivalWash(isNew: isNew))
+        .modifier(ArrivalWash(isNew: isNew, faded: { faded.insert(account.id) }))
     }
 }
 
@@ -175,6 +181,7 @@ private struct ArrivingRow: ViewModifier {
 // ADR 0017 D64
 private struct ArrivalWash: ViewModifier {
     let isNew: Bool
+    let faded: () -> Void
     @State private var hasFaded = false
     @Environment(\.appearsActive) private var isActive
 
@@ -183,7 +190,11 @@ private struct ArrivalWash: ViewModifier {
             .background(Brand.Color.arrival.opacity(isNew && !hasFaded ? 1 : 0))
             .onChange(of: isActive, initial: true) {
                 guard isNew, isActive else { return }
-                withAnimation(Brand.Arrival.washFade) { hasFaded = true }
+                withAnimation(Brand.Arrival.washFade) {
+                    hasFaded = true
+                } completion: {
+                    faded()
+                }
             }
     }
 }

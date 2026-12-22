@@ -304,6 +304,21 @@ import Testing
     }
 
     // ADR 0017 D64
+    @Test func anAccountThatGoesAndComesBackArrivesAgain() async {
+        let calendar = FakeCalendar(access: .granted, accounts: [Self.home])
+        let model = CalendarModel(calendar: calendar) { _ in }
+        await model.read()
+        for _ in 0..<2 {
+            calendar.sync([Self.work, Self.home])
+            await model.read()
+            #expect(model.arrived == ["google"])
+            calendar.sync([Self.home])
+            await model.read()
+            #expect(model.arrived.isEmpty, "an account that is gone has not arrived")
+        }
+    }
+
+    // ADR 0017 D64
     @Test func leavingOrCancelEndsTheWait() async throws {
         let (_, model) = Self.model([])
         let following = Task { await model.follow() }
