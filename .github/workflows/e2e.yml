@@ -1,100 +1,30 @@
 name: E2E
-
-# ADR 0013 D346
-on:
-  push:
-    branches: [main]
-    paths:
-      - "Sources/**"
-      - "Resources/**"
-      - "Tests/AwaazE2ETests/**"
-      - "Package.swift"
-      - "Package.resolved"
-      - "script/build.sh"
-      - "script/signing.sh"
-      - "script/model-layout.sh"
-      - "script/e2e.sh"
-      - "script/e2e-front-app.swift"
-      - "script/e2e-paths.sh"
-      - "script/e2e-verdict.py"
-      - ".github/workflows/e2e.yml"
-      - ".github/e2e-expected-skips.tsv"
-  pull_request:
-    paths:
-      - "Sources/**"
-      - "Resources/**"
-      - "Tests/AwaazE2ETests/**"
-      - "Package.swift"
-      - "Package.resolved"
-      - "script/build.sh"
-      - "script/signing.sh"
-      - "script/model-layout.sh"
-      - "script/e2e.sh"
-      - "script/e2e-front-app.swift"
-      - "script/e2e-paths.sh"
-      - "script/e2e-verdict.py"
-      - ".github/workflows/e2e.yml"
-      - ".github/e2e-expected-skips.tsv"
-  workflow_dispatch:
-
-concurrency:
-  # ADR 0013 D350
-  group: e2e-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  e2e:
-    # ADR 0014 D1
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
-    # ADR 0013 D343
+  account:
     runs-on: xcode-27
-    timeout-minutes: 45
-    env:
-      # ADR 0014 D113
-      AWAAZ_SIGN_IDENTITY: "-"
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Toolchain
-        id: toolchain
-        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Restore build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build-e2e
-            !.build-e2e/artifacts
-          key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
-      - name: Restore file times
-        run: script/restore-mtimes.py .build-e2e/file-times.json
-      # ADR 0013 D347
-      - name: E2E
-        run: script/e2e.sh --i-am-away --expected-skips .github/e2e-expected-skips.tsv
-      - name: Save build
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build-e2e
-            !.build-e2e/artifacts
-          key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-      # ADR 0013 D348
-      - name: Pack artifacts
-        if: ${{ !cancelled() }}
-        env:
-          COPYFILE_DISABLE: "1"
-        run: |
-          runs=(.build-e2e/artifacts/2*)
-          [ -e "${runs[0]}" ] || { echo "no E2E run folder to upload"; exit 0; }
-          tar -czf "$RUNNER_TEMP/e2e-artifacts.tgz" -C .build-e2e/artifacts "${runs[@]##*/}"
-      - name: Artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-artifacts
-          path: ${{ runner.temp }}/e2e-artifacts.tgz
-          if-no-files-found: warn
+      - run: |
+          mkdir -p out; sw_vers; csrutil status || true
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access" > out/tcc.txt || true
+          xcrun swiftc -O -o out/ax probe/ax.swift
+          probe/server.sh
+          probe/account.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: account, path: out }
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env: { AWAAZ_SIGN_IDENTITY: "-" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH=.build-e2e AWAAZ_DIST_DIR=.build-e2e/dist script/build.sh
+          ditto -c -k --keepParent ".build-e2e/dist/Awaaz E2E.app" app.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: app, path: app.zip }

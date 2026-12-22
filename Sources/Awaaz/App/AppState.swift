@@ -172,7 +172,8 @@ final class AppState {
         var callParts = CallWatcher.Parts()
         // ADR 0017 D29
         meetingParts.calendar =
-            E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar.eventKit
+            E2EMode.isActive && !CommandLine.arguments.contains("--e2e-real-calendar")
+            ? MeetingFixture.calendar() : SystemCalendar.eventKit
         if let root = E2EMode.root {
             // ADR 0013 D401
             meetingParts.open = { MeetingFixture.open($0, in: root) }
