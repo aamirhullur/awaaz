@@ -18,6 +18,9 @@ VERSION="${AWAAZ_VERSION:-0.1.0}"
 CONFIG="${AWAAZ_CONFIG:-release}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=script/person-only.sh
+source "$ROOT_DIR/script/person-only.sh"
+may_build
 # ADR 0014 D113
 if [ "${AWAAZ_SIGN_IDENTITY:-}" = "-" ] && [ "$FLAVOR" != "e2e" ]; then
   echo "error: ad hoc signing is only for the e2e flavor, not $FLAVOR" >&2

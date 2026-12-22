@@ -4,7 +4,9 @@ Awaaz is a macOS menu bar app for on-device dictation and meeting transcripts.
 
 ## Checks run on GitHub CI
 
-Builds and tests run on GitHub's macOS runners. `script/ci_only.py` refuses them on any other machine and says what may run there (ADR 0014 D128).
+Builds and tests run on GitHub's macOS runners. `script/ci_only.py` refuses them on any other machine and says what may run there (ADR 0014 D128), and Package.swift does not load for a build that was not let in (ADR 0014 D137).
+
+One unit suite may run on the maintainer's Mac, only through `script/when_away.py swift test --filter <suite>`: it waits until nobody uses the Mac and pauses when someone does, so run it in the background and expect it to take hours in the daytime.
 
 - Open a pull request and push to it. Lint runs on every change. CI (`.github/workflows/ci.yml`: the format check, strict lint, every test suite, the screenshot suite AwaazUITests included, and the flake gate) runs unless the change is only Markdown, `docs/`, `LICENSE`, `assets/`, `.greptile/` or `.gitignore`. E2E (`.github/workflows/e2e.yml`) runs when the app, its resources, the package or the E2E tests change. A push to a branch with no pull request starts nothing.
 - Start a run on any pushed branch, with or without a pull request: `gh workflow run CI --ref <branch>`, and `gh workflow run E2E --ref <branch>` for the end-to-end suites. A CI run started this way skips the flake gate unless it is given `-f gate_base=<sha>`, the commit to compare with.

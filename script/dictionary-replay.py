@@ -21,6 +21,7 @@ Usage:
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,7 @@ def replay() -> dict[str, str]:
     subprocess.run(
         ["taskpolicy", "-b", "swift", "build", "-c", "release", "--product", "DictionaryReplay"],
         cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
+        env={**os.environ, "AWAAZ_BUILD_BY": "dictionary-replay.py"},
     )
     subprocess.run([ROOT / ".build/release/DictionaryReplay", DATA], check=True)
     lines = (DATA / "replay.jsonl").read_text().splitlines()

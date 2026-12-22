@@ -998,6 +998,8 @@ def main():
     # ADR 0014 D128
     if not args.dry_run and not args.from_release:
         ci_only.gate("verify.py")
+    # ADR 0014 D137
+    os.environ.setdefault("AWAAZ_BUILD_BY", "verify.py")
     checks = args.checks or list(CHECKS)
     unknown = [check for check in checks if check not in CHECKS]
     if unknown:
