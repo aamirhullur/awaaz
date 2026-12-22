@@ -72,6 +72,7 @@ final class LineModel {
     @ObservationIgnored private var calls: [LineCall] = []
     @ObservationIgnored private var events: [LineEvent] = []
     @ObservationIgnored private var read: [UUID: (row: MeetingListRow, call: LineCall)] = [:]
+    @ObservationIgnored private var picked: [UUID: (text: String, said: [LineSaid])] = [:]
     @ObservationIgnored private weak var history: HistoryModel?
     @ObservationIgnored private weak var meetings: MeetingsModel?
 
@@ -193,7 +194,10 @@ final class LineModel {
             } else {
                 try store.takes(since: week.start).map(HistoryRow.init)
             }
-        return rows.filter { $0.startedAt < week.end && !Self.isAQuestion($0) }
+        let shown = rows.filter { $0.startedAt < week.end && !Self.isAQuestion($0) }
+        let ids = Set(shown.map(\.id))
+        picked = picked.filter { ids.contains($0.key) }
+        return shown
     }
 
     // ADR 0011 D410
@@ -341,16 +345,17 @@ final class LineModel {
     func promises(on days: [LineDay]) -> [LinePromise] {
         days.flatMap { day in
             let talks = day.talks.flatMap { row in
-                LineSaid.picked(from: [LineCall.Turn(row)]).filter { $0.kind == .will }.map {
+                said(in: row).filter { $0.kind == .will }.map {
                     LinePromise(
-                        id: row.id.uuidString, spot: .talk(row.id), at: row.startedAt,
+                        id: "\(row.id.uuidString):\($0.order)", spot: .talk(row.id),
+                        at: row.startedAt,
                         text: $0.text, place: "In \(row.appLabel)")
                 }
             }
             let calls = day.calls.flatMap { call in
                 call.said.filter { $0.kind == .will && $0.person == 0 }.map { said in
                     LinePromise(
-                        id: "\(call.id.uuidString):\(said.turn)", spot: .turn(call.id, said.turn),
+                        id: "\(call.id.uuidString):\(said.id)", spot: .turn(call.id, said.turn),
                         at: call.turns.first { $0.id == said.turn }.map(call.when) ?? call.start,
                         text: said.text,
                         place: call.company.map { "To \($0), in \(call.title)" }
@@ -360,6 +365,14 @@ final class LineModel {
             return talks + calls
         }
         .sorted { $0.at > $1.at }
+    }
+
+    // ADR 0011 D407
+    private func said(in row: HistoryRow) -> [LineSaid] {
+        if let known = picked[row.id], known.text == row.finalText { return known.said }
+        let said = LineSaid.picked(from: row)
+        picked[row.id] = (row.finalText, said)
+        return said
     }
 
     func setDone(_ promise: LinePromise, _ isDone: Bool) {

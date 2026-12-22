@@ -2400,13 +2400,13 @@ A letter is often dictated in four takes, and four rows with four times and four
 
 Where: `Sources/Awaaz/Line/LineSaid.swift` (LineSaid, LineSaid.picked(from:)), `Sources/Awaaz/Line/LineDayPage.swift` (LineOutcomes), `Sources/Awaaz/Line/LineCallPage.swift` (LineCallPage.came(out:))
 
-A call's decisions, promises and open questions are lines picked out of the talk and shown in the speaker's words, each with its speaker and its minute, and a click goes to it. No text is written about a call, so nothing on the page can be something nobody said. Until the picker is in the app nothing is picked, and the parts that show it stay away.
+A call's decisions, promises and open questions are lines picked out of the talk and shown in the speaker's words, each with its speaker and its minute, and a click goes to it. No text is written about a call, so nothing on the page can be something nobody said. The picking is ADR 0020's. A long speech that the page splits into paragraphs is read as one, so what the next person answers is never the same person going on, and each line still goes to the paragraph it stands in. A call being written down is picked over once, when it ends: its text grows every few seconds, and a decision is only one once the others have answered.
 
 ### D407. A promise is ticked by its place, and its words are not stored again
 
 Where: `Sources/Awaaz/Line/LineModel.swift` (LineModel.done, LineModel.promises(on:), LineModel.setDone(_:_:)), `Sources/Awaaz/Line/LinePage.swift` (LinePromiseRow), `Sources/Awaaz/Pages/Settings/SettingsKey.swift` (SettingsKey.lineDone)
 
-What the person said they would do is gathered from their takes and from their own lines in calls. A tick stores the id of the take, or of the call and the line, in the app's defaults, never the words: the words are in the store, sealed and deleted with it, and a copy in a plain file would outlive them.
+What the person said they would do is gathered from their takes and from their own lines in calls. The takes' lines are worked out once for each text and kept in memory only while the take is in the week shown. A tick stores the id of the take, or of the call and the line, in the app's defaults, never the words: the words are in the store, sealed and deleted with it, and a copy in a plain file would outlive them.
 
 ### D408. The calendar is read for the week shown and never stored
 

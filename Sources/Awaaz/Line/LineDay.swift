@@ -56,7 +56,7 @@ struct LineCall: Identifiable, Equatable {
                 start: turn.start, end: turn.lines.last?.end ?? turn.start, text: turn.text)
         }
         self.turns = turns
-        said = LineSaid.picked(from: turns)
+        said = isLive ? [] : LineSaid.picked(from: turns)
     }
 
     func name(of turn: Turn) -> String {

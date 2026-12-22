@@ -72,6 +72,29 @@ extension OffscreenUI {
             try await demo("words") { $0.appState.page = .dictionary }
         }
 
+        // ADR 0011 D406
+        @Test func theDayListsWhatYouSaidYouWould() async throws {
+            try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
+                try await AppClock.freeze(at: LineDemo.now) {
+                    try LineDemo.seed(world)
+                    let line = world.appState.line
+                    let promises = line.promises(on: [line.shown])
+                    #expect(
+                        promises.map(\.text) == [
+                            "I will write up the notes after this call.",
+                            "I will send the draft over by Friday afternoon.",
+                            "I will send you the cleaned file tomorrow morning.",
+                        ])
+                    let first = try #require(promises.first)
+                    line.setDone(first, true)
+                    #expect(
+                        LineModel(defaults: world.appState.defaults).done == [first.id])
+                    let open = try #require(line.leftOpen(with: ["Priya", "Tom"]))
+                    #expect(open.said.text == "Who tells support about the new help page?")
+                }
+            }
+        }
+
         // ADR 0011 D413
         @Test func deletingEverythingEmptiesTheLine() async throws {
             try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
