@@ -112,6 +112,11 @@ extension E2E {
             try await Wait.until("the recording item") {
                 MeetingLive.item(app).contains("recording a call")
             }
+            try await app.show(.meetings)
+            let live = AXQuery.id("meetings.row").with(text: .contains(title))
+            let row = try await app.element(live, timeout: .seconds(20))
+            note("the row of the call being recorded: \(row.snapshot.texts.joined(separator: " "))")
+            try await shot("\(call)-list-while-recording", app)
             let panel = try await MeetingLive.openPanel(app)
             try await Wait.until("the panel to say \(title)", timeout: .seconds(20)) {
                 panel.first(.id("meeting.title"))?.snapshot.texts.joined().contains(title) == true
