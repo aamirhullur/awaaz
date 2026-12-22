@@ -34,7 +34,16 @@ enum SpokenCleanup {
 
     static func apply(_ text: ShapedText) -> ShapedText {
         let atoms = Atom.all(in: text.text)
-        let cut = repeatCuts(atoms, after: fillerCuts(atoms))
+        return cutting(text, atoms, repeatCuts(atoms, after: fillerCuts(atoms)))
+    }
+
+    // ADR 0019 D7
+    static func cutting(_ text: ShapedText, words: Set<Int>) -> ShapedText {
+        let atoms = Atom.all(in: text.text)
+        return cutting(text, atoms, atoms.indices.map(words.contains))
+    }
+
+    private static func cutting(_ text: ShapedText, _ atoms: [Atom], _ cut: [Bool]) -> ShapedText {
         guard cut.contains(true) else { return text }
         let (shaped, dropped) = pieces(atoms, cut, in: text.text)
         let removed = (atoms.indices.filter { cut[$0] }.map { atoms[$0].range } + dropped)
@@ -70,6 +79,7 @@ enum SpokenCleanup {
                     || blocks(first, in: atoms, isSecond: false)
                     || blocks(second, in: atoms, isSecond: true)
                     || between.contains(where: { atoms[$0].endsSentence })
+                    || isMeant(at: position, of: live, size: size, in: atoms)
                 {
                     continue
                 }
@@ -80,6 +90,29 @@ enum SpokenCleanup {
             position += step
         }
         return cuts
+    }
+
+    // ADR 0008 D144
+    private static func isMeant(
+        at position: Int, of live: [Int], size: Int, in atoms: [Atom]
+    ) -> Bool {
+        let words = live[position...].map { atoms[$0] }
+        let copy = words.prefix(size)
+        if copy.allSatisfy({ SmallWords.contains($0.word) }) {
+            let isVerb = size == 1 && ["is", "was"].contains(words[0].key)
+            return isVerb && isAsked(before: live[position], in: atoms)
+        }
+        let before = live[..<position].last.map { atoms[$0].key }
+        let after = words.dropFirst(2 * size).prefix(size).map(\.key)
+        if before == words[size - 1].key || after == copy.map(\.key) { return true }
+        let end = size == 1 ? words[0] : words[2 * size - 1]
+        return end.endsInPause || (size > 1 && !SmallWords.contains(words[0].word))
+    }
+
+    // ADR 0008 D144
+    private static func isAsked(before index: Int, in atoms: [Atom]) -> Bool {
+        atoms[..<index].reversed().prefix { !$0.endsSentence }
+            .contains { ["what", "who", "where", "when", "why", "how"].contains($0.key) }
     }
 
     private static func blocks(_ copy: [Int], in atoms: [Atom], isSecond: Bool) -> Bool {
@@ -111,7 +144,10 @@ enum SpokenCleanup {
         for (index, atom) in atoms.enumerated() {
             if cut[index] {
                 if atom.isCapitalized, opensSentence(atoms, index) { capitalizes = true }
-                if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last, last.mark == nil {
+                // ADR 0019 D15
+                if let mark = atom.mark(Atom.sentenceEnds), let last = kept.last, last.mark == nil,
+                    closesSentence(atoms, cut, after: index)
+                {
                     let before = atoms[last.index]
                     if before.mark(Atom.anyMarks) == nil {
                         kept[kept.count - 1].mark = mark
@@ -124,7 +160,9 @@ enum SpokenCleanup {
             }
             var entry = Kept(index: index)
             if capitalizes, !atom.key.isEmpty {
-                entry.capitalizes = true
+                // ADR 0019 D15
+                entry.capitalizes =
+                    kept.last.map { $0.mark != nil || atoms[$0.index].endsSentence } ?? true
                 capitalizes = false
             }
             kept.append(entry)
@@ -141,9 +179,12 @@ enum SpokenCleanup {
                     text[atoms[previous].text.endIndex..<atoms[previous + 1].text.startIndex],
                     at: atoms[previous].range.upperBound)
             }
-            let body = entry.dropsPause ? atom.text.dropLast() : atom.text
-            if entry.dropsPause {
-                dropped.append((atom.range.lowerBound + body.utf16.count)..<atom.range.upperBound)
+            var body = atom.text
+            var closing: (text: Substring, offset: Int)?
+            if entry.dropsPause, let pause = atom.mark(Atom.pauses) {
+                body = atom.text[..<pause.text.startIndex]
+                dropped.append(pause.offset..<(pause.offset + 1))
+                closing = (pause.text.dropFirst(), pause.offset + 1)
             }
             if entry.capitalizes, let written = Atom.capitalized(body) {
                 let start = atom.range.lowerBound
@@ -154,9 +195,22 @@ enum SpokenCleanup {
             if let mark = entry.mark {
                 output.copy(mark.text, at: mark.offset)
             }
+            if let closing {
+                output.copy(closing.text, at: closing.offset)
+            }
         }
         output.copy(text[last.text.endIndex...], at: last.range.upperBound)
         return (output.pieces, dropped)
+    }
+
+    // ADR 0019 D15
+    private static func closesSentence(_ atoms: [Atom], _ cut: [Bool], after index: Int) -> Bool {
+        guard
+            let next = atoms.indices[(index + 1)...].first(where: {
+                !cut[$0] && !atoms[$0].key.isEmpty
+            })
+        else { return true }
+        return Atom.capitalized(atoms[next].text) == nil && opensSentence(atoms, next)
     }
 
     private struct Kept {
@@ -169,7 +223,7 @@ enum SpokenCleanup {
     struct Atom {
         static let sentenceEnds: Set<Character> = [".", "?", "!"]
         static let anyMarks: Set<Character> = [".", "?", "!", ",", ";", ":"]
-        private static let pauses: Set<Character> = [",", ";", ":"]
+        static let pauses: Set<Character> = [",", ";", ":"]
         private static let closers: Set<Character> = ["\"", "'", ")", "]"]
 
         let text: Substring
@@ -208,7 +262,7 @@ enum SpokenCleanup {
 
         var endsSentence: Bool { mark(Self.sentenceEnds) != nil }
 
-        var endsInPause: Bool { text.last.map(Self.pauses.contains) ?? false }
+        var endsInPause: Bool { mark(Self.pauses) != nil }
 
         func mark(_ marks: Set<Character>) -> (text: Substring, offset: Int)? {
             var start = text.endIndex

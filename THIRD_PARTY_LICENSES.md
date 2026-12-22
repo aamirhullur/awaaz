@@ -290,6 +290,26 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## Hex
+
+`Sources/AwaazCuts/CutTokenizer.swift` is derived from the byte-level BPE tokenizer of Hex, an open source local dictation app (commit 6554fa9f, `ios/HEXMobile/CleanupV3/BpeTokenizer.swift`). Hex is licensed under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2026 Christopher Langton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## Ettin encoder tokenizer
+
+`Tests/AwaazCutsTests/Fixtures/tokenizer.json` is a subset of the tokenizer of the Ettin encoder 68M (https://huggingface.co/jhu-clsp/ettin-encoder-68m), as saved with the cut tagger trained from it: the merges and tokens the tests' text uses. The tests read it to check that Awaaz's tokenizer gives the same ids. The Ettin models are licensed under the MIT License, Copyright (c) 2025 Johns Hopkins University Center for Language and Speech Processing.
+
 ## GRDB with SQLCipher
 
 The history database uses DuckDuckGo's GRDB.swift fork (https://github.com/duckduckgo/GRDB.swift, release 3.0.0, commit 46098847), a prebuilt framework of GRDB 7.4.1 with SQLCipher 4.7.0 compiled in. GRDB (https://github.com/groue/GRDB.swift) is licensed under the MIT License:

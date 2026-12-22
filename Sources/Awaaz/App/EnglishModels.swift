@@ -1,3 +1,4 @@
+import AwaazCuts
 import AwaazParakeet
 import Foundation
 
@@ -8,6 +9,9 @@ nonisolated enum EnglishModels {
 
     // ADR 0014 D11
     static let downloads = Bundle.main.object(forInfoDictionaryKey: downloadsKey) as? Bool ?? false
+
+    // ADR 0019 D12
+    static let cutter = CutTagger(locate: { CutTagger.installed(in: folder) })
 
     // ADR 0014 D12
     static var folder: URL {
