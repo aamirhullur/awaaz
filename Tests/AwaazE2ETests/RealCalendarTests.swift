@@ -127,9 +127,19 @@ extension E2E {
                 "\(call)-panel", window: panel, comparesWithReference: false)
             note("panel of the \(call) call: \(MeetingLive.rows(panel))")
             if let frame = panel.first(.id("meeting.title"))?.frame {
-                Pointer.moveBackIfAllowed(to: CGPoint(x: frame.midX - 4, y: frame.midY))
-                Pointer.moveBackIfAllowed(to: CGPoint(x: frame.midX, y: frame.midY))
-                try await Task.sleep(for: .seconds(3))
+                for step in 0..<12 {
+                    let point = CGPoint(
+                        x: frame.midX - 24 + CGFloat(step * 2), y: frame.midY)
+                    CGWarpMouseCursorPosition(point)
+                    CGEvent(
+                        mouseEventSource: nil, mouseType: .mouseMoved,
+                        mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                try await Task.sleep(for: .seconds(4))
+                let at = CGEvent(source: nil)?.location ?? .zero
+                let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "no app"
+                note("the pointer is at \(at), the title at \(frame), \(front) is in front")
                 try await screen("\(call)-panel-pointer-on-the-title")
             }
             let id = try await MeetingLive.windowID(of: panel, in: app)
