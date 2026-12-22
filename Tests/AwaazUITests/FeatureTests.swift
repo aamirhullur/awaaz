@@ -768,12 +768,28 @@ extension OffscreenUI {
                 try world.environment(MenuContent()).inspect()
                     .find(button: MeetingMenu.calendarTitle).tap()
                 #expect(await eventually { appState.calendarAccess == .granted })
+                // ADR 0017 D68
+                #expect(await eventually { appState.page == .settings })
+                #expect(appState.windowRequest == WindowID.main)
+                #expect(
+                    world.defaults.string(forKey: SettingsKey.settingsTab)
+                        == SettingsTab.meetings.rawValue)
                 appState.menuOpened()
                 #expect(throws: (any Error).self) {
                     try world.environment(MenuContent()).inspect().find(
                         button: MeetingMenu.calendarTitle)
                 }
                 await appState.record(UIWorld.callApp)
+                // ADR 0011 D423
+                #expect(
+                    await eventually { appState.meetings.eventTitle == MeetingFixture.eventTitle })
+                await AppClock.freeze(at: UIWorld.now.addingTimeInterval(65)) {
+                    appState.menuOpened()
+                }
+                #expect(throws: Never.self) {
+                    try world.environment(MenuContent()).inspect()
+                        .find(text: "Recording \(MeetingFixture.eventTitle), 1:05")
+                }
                 await appState.stopRecording()
                 let saved = try world.store.meetings(limit: 5).first?.meeting
                 #expect(saved?.title == MeetingFixture.eventTitle)
@@ -809,6 +825,32 @@ extension OffscreenUI {
                     try world.environment(MenuContent()).inspect().find(
                         button: MeetingMenu.calendarTitle)
                 }
+            }
+        }
+
+        // ADR 0017 D30
+        @Test func theCalendarAllowedInSystemSettingsMidCallNamesThatCall() async throws {
+            let title = "Roadmap review"
+            let calendar = CountingCalendar(
+                access: .denied,
+                events: [
+                    CalendarEvent(
+                        title: title, start: UIWorld.now, end: UIWorld.now.addingTimeInterval(1800),
+                        origin: .own, attendees: MeetingFixture.invited)
+                ])
+            try await UIWorld.run(seeded: false, calendar: calendar) { world in
+                let appState = world.appState
+                await appState.meetings.open(world.store)
+                await appState.refreshCalendarAccess()
+                await appState.record(UIWorld.callApp)
+                await appState.refreshCalendarAccess()
+                #expect(appState.meetings.eventContext == nil)
+                calendar.answer(.granted)
+                await appState.refreshCalendarAccess()
+                #expect(await eventually { appState.meetings.eventContext?.title == title })
+                await appState.stopRecording()
+                let saved = try world.store.meetings(limit: 5).first?.meeting
+                #expect(saved?.title == title)
             }
         }
 

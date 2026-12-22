@@ -54,6 +54,20 @@ import Testing
         }
     }
 
+    // ADR 0011 D423
+    @Test func aRowLeadsWithTheTitleTheCalendarGaveTheCall() async throws {
+        try await withMeetings { model, store, _ in
+            #expect(model.rows.map(\.title) == [nil, nil, nil], "a call the calendar did not name")
+            let titled = try store.titleUntitledMeeting(
+                id: E2EFixture.namedMeetingID, "Kestrel weekly sync")
+            #expect(titled)
+            model.reload()
+            #expect(model.rows.map(\.title) == ["Kestrel weekly sync", nil, nil])
+            #expect(model.rows.first?.preview == "Hi both, can you hear me all right?")
+            #expect(model.rows.first?.appName == "Safari")
+        }
+    }
+
     @Test func noMeetingsLeavesAnEmptyList() async throws {
         try await withMeetings(seeded: false) { model, _, _ in
             #expect(!model.hasMeetings)
@@ -568,6 +582,29 @@ import Testing
         }
     }
 
+    // ADR 0011 D423
+    @Test func theCalendarsTitleReachesTheListAndTheOpenCallBeforeAWordIsSaid() async throws {
+        let calendar = FakeCalendar(access: .granted, events: MeetingCalendarTests.around)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            let model = MeetingsModel(center: NotificationCenter())
+            model.store = call.rig.store
+            let following = Task { await model.follow(call.meetings) }
+            defer { following.cancel() }
+            try await call.start()
+            let id = try #require(call.meeting)
+            #expect(await eventually { model.rows.first?.id == id })
+            model.open(id)
+            #expect(model.rows.first?.title == nil)
+            #expect(model.conversation?.title == "Call call")
+            calendar.release()
+            #expect(await eventually { model.rows.first?.title == MeetingCalendarTests.title })
+            #expect(model.conversation?.title == MeetingCalendarTests.title)
+            #expect(call.lines.isEmpty)
+            await call.meetings.stop()
+        }
+    }
+
     // ADR 0011 D367
     @Test func aCallBeingRecordedSitsAtTheTopAndItsLinesArriveAsTheyAreHeard() async throws {
         try await MeetingCoordinatorTests().withCall { call in
@@ -596,13 +633,13 @@ import Testing
             #expect(await eventually { model.conversation?.turns.count == 1 })
             #expect(call.heard == ["welcome to awaz"])
             #expect(model.conversation?.turns.first?.text == call.lines.first?.text)
-            #expect(model.rows.first?.preview == call.lines.first?.text)
+            #expect(await eventually { model.rows.first?.preview == call.lines.first?.text })
             call.play(through: 12)
             #expect(await eventually { model.conversation?.transcript.lines.count == 3 })
             #expect(call.heard == ["welcome to awaz", "yes I hear you", "great let us begin"])
             #expect(model.conversation?.turns.map(\.speaker) == ["Them", "You", "Them"])
             #expect(model.conversation?.turns.map(\.text) == call.lines.map(\.text))
-            #expect(model.rows.first?.preview == call.lines.last?.text)
+            #expect(await eventually { model.rows.first?.preview == call.lines.last?.text })
             await call.meetings.stop()
             #expect(
                 await eventually { model.rows.first?.isRecording == false && model.canDeleteOpen })

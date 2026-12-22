@@ -75,6 +75,10 @@ import Testing
             ["TimelineView(.everyMinute) { context in"],
             "the clock in the drawn menu bar, one wake a minute while onboarding shows it"
         ),
+        "Awaaz/Pages/Settings/SettingsCalendarCard.swift": .init(
+            ["return TimelineView(.everyMinute) { timeline in"],
+            "the next meeting's wait counts down and a passed meeting gives way to the next, one wake a minute while the Meetings tab shows (ADR 0017 D63)"
+        ),
         "Awaaz/Preview/PreviewIndicatorView.swift": .init(
             ["TimelineView(.periodic(from: start, by: reduceMotion ? 1 : 1.0 / 30)) { context in"],
             "the carry countdown ring, drawn only while a carried take counts down (ADR 0011 D233)"
@@ -92,7 +96,7 @@ import Testing
     }
     static var ticking: Regex<AnyRegexOutput> {
         SourceScan.regex(
-            #"\bTimelineView\s*\(\s*(\.\s*)?(everyMinute|periodic\b|animation\b(?!\s*\([^)]*paused:)|PeriodicTimelineSchedule|EveryMinuteTimelineSchedule|AnimationTimelineSchedule\s*\(\s*(minimumInterval:[^,)]*)?\))"#
+            #"\bTimelineView\s*\(\s*(\.\s*)?(everyMinute|periodic\b|animation\b(?!\s*\([^)]*paused:(?!\s*reduceMotion\s*\)))|PeriodicTimelineSchedule|EveryMinuteTimelineSchedule|AnimationTimelineSchedule\s*\(\s*(minimumInterval:[^,)]*)?\))"#
         )
     }
     static var sleep: Regex<AnyRegexOutput> { pattern(#"(^|[^\w.])u?sleep\(|\.sleep\("#) }
@@ -261,7 +265,7 @@ import Testing
         for difference in SourceScan.differences(
             try Self.foundTickingTimelines(), Self.tickingTimelines,
             rule:
-                "a TimelineView with .everyMinute, .periodic or an unpaused .animation wakes on a schedule and Awaaz is idle-free (ADR 0012 D62): make it event driven",
+                "a TimelineView with .everyMinute, .periodic or an .animation that nothing but Reduce Motion pauses wakes on a schedule and Awaaz is idle-free (ADR 0012 D62): make it event driven",
             list: "IdleFreeTests.tickingTimelines")
         {
             Issue.record(Comment(rawValue: difference))
@@ -281,8 +285,10 @@ import Testing
             TimelineView(.animation(paused: !isPlaying)) { _ in Text("f") }
             TimelineView(.explicit(dates)) { _ in Text("g") }
             // TimelineView(.everyMinute) { _ in Text("h") }
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { _ in Text("i") }
+            TimelineView(.animation(paused: reduceMotion || hasRested)) { _ in Text("j") }
             """
-        #expect(Self.tickingStatements(in: text).count == 4)
+        #expect(Self.tickingStatements(in: text).count == 5)
     }
 
     static func foundSelfRescheduling() throws -> [String: Int] {

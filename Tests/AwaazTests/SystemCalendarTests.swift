@@ -3,6 +3,7 @@ import AwaazTestSupport
 import Dispatch
 import EventKit
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -39,12 +40,80 @@ import Testing
         arguments: [
             (EKAuthorizationStatus.fullAccess, CalendarAccess.granted),
             (.notDetermined, .undecided),
-            (.writeOnly, .denied),
+            (.writeOnly, .addOnly),
             (.denied, .denied),
             (.restricted, .denied),
         ] as [(EKAuthorizationStatus, CalendarAccess)])
     func onlyFullAccessReadsTheCalendar(status: EKAuthorizationStatus, access: CalendarAccess) {
         #expect(SystemCalendar.access(status) == access)
+    }
+
+    // ADR 0017 D60
+    @Test func aCalendarWithNoColorYetIsListedInGray() {
+        #expect(CalendarAccount.Listed(id: "new", name: "New", cgColor: nil).color == .gray)
+    }
+
+    // ADR 0017 D60
+    @Test func theCalendarsThatAreOffReachTheReader() async {
+        let calendar = SystemCalendar(
+            status: { .granted }, ask: {},
+            read: { start, end, off in
+                off.sorted().map {
+                    CalendarEvent(title: $0, start: start, end: end, origin: .own)
+                }
+            },
+            list: { [] }, watch: { AsyncStream { $0.finish() } })
+        let start = Date(timeIntervalSinceReferenceDate: 812_000_000)
+        let read = await calendar.events(
+            from: start, to: start.addingTimeInterval(60), off: ["home", "choir"])
+        #expect(read.map(\.title) == ["choir", "home"])
+    }
+
+    // ADR 0017 D60
+    // ADR 0017 D66
+    @Test(
+        arguments: [
+            (EKSourceType.local, "Default", CalendarAccount.Kind.onMyMac, "On My Mac"),
+            (.calDAV, "iCloud", .iCloud, "iCloud"),
+            (.mobileMe, "MobileMe", .iCloud, "MobileMe"),
+            (.calDAV, "nora@fernwood.example", .other, "nora@fernwood.example"),
+            (.exchange, "Fernwood", .other, "Fernwood"),
+        ] as [(EKSourceType, String, CalendarAccount.Kind, String)])
+    func anAccountIsICloudOnThisMacOrAnother(
+        type: EKSourceType, title: String, kind: CalendarAccount.Kind, name: String
+    ) {
+        let account = CalendarAccount(id: "1", type: type, title: title, calendars: [])
+        #expect(account.kind == kind)
+        #expect(account.name == name)
+    }
+
+    // ADR 0017 D60
+    @Test func anAccountOfAnotherKindComesFirstAndThisMacsOwnLast() {
+        let accounts = [
+            CalendarAccount(id: "1", name: "On My Mac", kind: .onMyMac, calendars: []),
+            CalendarAccount(id: "2", name: "iCloud", kind: .iCloud, calendars: []),
+            CalendarAccount(id: "3", name: "Fernwood 10", kind: .other, calendars: []),
+            CalendarAccount(id: "4", name: "Fernwood 9", kind: .other, calendars: []),
+        ]
+        #expect(CalendarAccount.inOrder(accounts).map(\.id) == ["4", "3", "2", "1"])
+    }
+
+    // ADR 0017 D61
+    @Test func anEventsGuestsReadInOneOrderHoweverTheyAreHanded() {
+        let guests = [
+            CalendarEvent.Attendee(name: "tom becker", email: "tom@kestrel.example"),
+            CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@kestrel.example"),
+            CalendarEvent.Attendee(name: nil, email: "lena@kestrel.example"),
+            CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@fernwood.example"),
+        ]
+        let read = guests.indices.map { turn in
+            CalendarEvent.Attendee.inOrder(Array(guests[turn...] + guests[..<turn])).map(\.email)
+        }
+        let order = [
+            "ines@fernwood.example", "ines@kestrel.example", "lena@kestrel.example",
+            "tom@kestrel.example",
+        ]
+        #expect(read == Array(repeating: order, count: guests.count))
     }
 
     // ADR 0012 D65
@@ -92,10 +161,12 @@ private nonisolated final class HeldCalendar: Sendable {
                 return .granted
             },
             ask: {},
-            read: { [self] start, _ in
+            read: { [self] start, _, _ in
                 hold()
                 return events(start)
-            })
+            },
+            list: { [] },
+            watch: { AsyncStream { $0.finish() } })
     }
 
     func release() { gate.signal() }

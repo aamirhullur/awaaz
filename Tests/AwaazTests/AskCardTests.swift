@@ -225,18 +225,22 @@ import Testing
                 CalendarEvent.Attendee(
                     name: "Rowan Fairley", email: "rowan@example.com", isYou: true),
                 CalendarEvent.Attendee(name: "Wren Halloway", email: "wren@example.com"),
-            ])
+            ], calendarID: "work")
     }
 
-    static func announced(with event: CalendarEvent) async throws -> [String] {
+    static func announced(
+        with event: CalendarEvent, off: Set<String> = [], thenOff later: Set<String> = []
+    ) async throws -> [String] {
         let calendar = FakeCalendar(access: .granted, events: { _ in [event] })
         let rig = Rig(calendar: calendar)
+        rig.watcher.calendarsOff = { off }
         let card = CardRig()
         defer { card.clock.stop() }
         let asked = Asked(rig.watcher, card: card.card)
         rig.microphone.post(["us.zoom.xos"])
         try #require(await eventually { calendar.answered == 1 })
         for _ in 0..<20 { await Task.yield() }
+        rig.watcher.calendarsOff = { off.union(later) }
         try #require(await rig.holdsTheMicrophone())
         try #require(await eventually { card.card.isShown })
         #expect(card.windows.count == 1)
@@ -248,6 +252,23 @@ import Testing
         let zoom = Self.review(at: "https://example.zoom.us/j/81234567890")
         #expect(
             try await Self.announced(with: zoom) == [
+                "Keep Design review as text? Awaaz asks from the menu bar."
+            ])
+    }
+
+    // ADR 0017 D60
+    @Test func anEventOnACalendarThatIsOffDoesNotNameTheAsk() async throws {
+        let zoom = Self.review(at: "https://example.zoom.us/j/81234567890")
+        #expect(
+            try await Self.announced(with: zoom, off: ["work"]) == [
+                "Keep this Zoom call as text? Awaaz asks from the menu bar."
+            ])
+        #expect(
+            try await Self.announced(with: zoom, thenOff: ["work"]) == [
+                "Keep this Zoom call as text? Awaaz asks from the menu bar."
+            ], "turned off after the read, before the ask")
+        #expect(
+            try await Self.announced(with: zoom, off: ["home"]) == [
                 "Keep Design review as text? Awaaz asks from the menu bar."
             ])
     }

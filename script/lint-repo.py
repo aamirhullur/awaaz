@@ -1157,7 +1157,6 @@ TEST_ONLY_ALLOWED = {
     "Sources/Awaaz/E2E/E2EFixture.swift: weekTakes": "fixture data the E2E app loads; tests derive the expected week from it",
     "Sources/Awaaz/E2E/PostedHotkey.swift: appReadEveryPress": "test seam: a test waits until the app has read every posted key press",
     "Sources/Awaaz/FixAWord/FixLearning.swift: weighed": "test seam: a test waits for the fix weighing in flight to finish",
-    "Sources/Awaaz/Meetings/MeetingCoordinator.swift: eventContext": "test seam: tests read the calendar event the live call matched",
     "Sources/Awaaz/Meetings/MeetingCoordinator.swift: levelsHeld": "test seam: tests check no audio levels stay held after a phrase",
     "Sources/Awaaz/Meetings/MeetingCoordinator.swift: hasWindowDue": "test seam: tests check a phrase stays queued rather than dropped",
     "Sources/Awaaz/Meetings/MeetingCoordinator.swift: readsCallWindow": "test seam: tests check the call window is read only when it should be",

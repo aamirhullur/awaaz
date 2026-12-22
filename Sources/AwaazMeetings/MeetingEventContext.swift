@@ -47,7 +47,15 @@ public struct MeetingEventContext: Sendable, Equatable {
         guard let callApp,
             event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
         else { return nil }
-        let invitees = others(in: event).filter { $0.response != .declined }
+        return invited(in: event)
+    }
+
+    // ADR 0017 D55
+    // ADR 0017 D61
+    /// The one person `event` invites besides the person, whose name its call takes in an app its link opens in; nil when it links no call or invites no one else or several.
+    public static func invited(in event: CalendarEvent) -> String? {
+        guard !event.services.isEmpty else { return nil }
+        let invitees = event.guests.filter { $0.response != .declined }
         guard invitees.allSatisfy({ $0.kind == .person }) else { return nil }
         var seen = Set<String>()
         let others = invitees.filter { attendee in
@@ -59,13 +67,25 @@ public struct MeetingEventContext: Sendable, Equatable {
         return name(of: others[0])
     }
 
-    // ADR 0017 D55
-    static func others(in event: CalendarEvent) -> [CalendarEvent.Attendee] {
-        let yours = Set(event.attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
-        return event.attendees.filter { attendee in
-            attendee.kind != .room && !attendee.isYou
-                && (attendee.email.map { !yours.contains($0.lowercased()) } ?? true)
+    // ADR 0017 D61
+    /// Who an event invites besides the person, without those who declined.
+    public struct Others: Sendable, Equatable {
+        public let names: [String]
+        /// How many more are invited: groups, and people whose name neither the calendar nor their address gives.
+        public let unnamed: Int
+    }
+
+    // ADR 0017 D61
+    /// Reads who `event` invites besides the person, each address counted once.
+    public static func others(in event: CalendarEvent) -> Others {
+        let coming = event.guests.filter { $0.response != .declined }
+        let named = coming.filter { $0.kind != .group && name(of: $0) != nil }
+        var counted = Set(named.compactMap { $0.email?.lowercased() })
+        let unnamed = coming.filter { guest in
+            guard guest.kind == .group || name(of: guest) == nil else { return false }
+            return guest.email.map { counted.insert($0.lowercased()).inserted } ?? true
         }
+        return Others(names: unique(named.compactMap(name(of:))), unnamed: unnamed.count)
     }
 
     /// Every name the meeting's lines can be checked against: the people, then the companies.
@@ -153,8 +173,16 @@ extension MeetingEventContext {
         ]
 
         static func isPersonal(_ domain: String) -> Bool {
-            personal.contains(domain)
-                || calendarSystems.contains { domain == $0 || domain.hasSuffix("." + $0) }
+            personal.contains(domain) || isCalendar(domain)
+        }
+
+        static func isCalendar(_ domain: String) -> Bool {
+            calendarSystems.contains { domain == $0 || domain.hasSuffix("." + $0) }
+        }
+
+        // ADR 0017 D55
+        static func isCalendar(address: String?) -> Bool {
+            address?.split(separator: "@").last.map { isCalendar($0.lowercased()) } ?? false
         }
 
         static func organization(of domain: String) -> String? {

@@ -28,7 +28,7 @@ public struct InviteList: Sendable, Equatable {
 
     /// Reads the list from `event`, leaving out rooms and the person's own addresses, with one person for each name.
     public init(_ event: CalendarEvent) {
-        let others = MeetingEventContext.others(in: event)
+        let others = event.guests
         let coming = others.filter { $0.response != .declined }
         let you = event.attendees.first(where: \.isYou).flatMap(MeetingEventContext.name(of:))
         var people: [Person] = []

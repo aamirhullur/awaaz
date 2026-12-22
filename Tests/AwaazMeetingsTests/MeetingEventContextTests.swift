@@ -27,6 +27,31 @@ import Testing
         #expect(context.people == ["Mira Castellanos", "Jonah Abernathy"])
     }
 
+    // ADR 0017 D61
+    @Test func theOthersAreThePeopleComingWithoutThePersonAndWithACountOfTheUnnamed() {
+        let start = Date(timeIntervalSinceReferenceDate: 812_000_000)
+        let event = CalendarEvent(
+            title: "Kestrel standup", start: start, end: start, origin: .own,
+            attendees: [
+                Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
+                Attendee(name: "Mira", email: "Mira@kestrel.example"),
+                Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example"),
+                Attendee(name: "Ines Okafor", email: nil, kind: .unknown),
+                Attendee(name: "jonah abernathy", email: "jonah@mailbox.example"),
+                Attendee(name: nil, email: "Jonah@kestrel.example"),
+                Attendee(name: nil, email: "pell@kestrel.example"),
+                Attendee(name: "Pell@kestrel.example", email: "Pell@kestrel.example"),
+                Attendee(name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
+                Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
+                Attendee(name: "Lena Ruiz", email: "lena@kestrel.example", response: .declined),
+                Attendee(name: nil, email: "wren@kestrel.example", response: .declined),
+            ])
+        let others = MeetingEventContext.others(in: event)
+        #expect(others.names == ["Jonah Abernathy", "Ines Okafor"])
+        #expect(others.unnamed == 2, "pell and the design list, each once")
+        #expect(Set(others.names).isSubset(of: MeetingEventContext(event).people))
+    }
+
     @Test(
         arguments: [
             ("tobias.ferreira-lund@kestrel.example", "Tobias Ferreira Lund"),
@@ -176,6 +201,22 @@ import Testing
         #expect(Self.invited([you, list]) == nil, "a mailing list the calendar gives as a person")
         let titled = Attendee(name: "Product Design - All", email: "product@kestrel.example")
         #expect(Self.invited([you, titled]) == nil, "the word after the dash says it is a list")
+    }
+
+    static func address(on host: String) -> String { "c_1a2b3c@\(host)" }
+
+    @Test(
+        arguments: [Attendee.Kind.person, .unknown, .group],
+        ["group.calendar.google.com", "Group.Calendar.Google.com"])
+    func aSharedCalendarThatOrganizesItsEventsIsNobody(kind: Attendee.Kind, host: String) {
+        let you = Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true)
+        let jonah = Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example")
+        let shared = Attendee(name: "Design team", email: Self.address(on: host), kind: kind)
+        #expect(Self.invited([you, jonah, shared]) == "Jonah Abernathy")
+        let context = Self.context("Sync", [you, jonah, shared])
+        #expect(context.people == ["Mira Castellanos", "Jonah Abernathy"])
+        #expect(context.invites.people.map(\.name) == ["Jonah Abernathy"])
+        #expect(context.invites.isWhole)
     }
 
     @Test func theOwnersOwnAddressUnderAnotherNameIsTheOwnerButANamesakeIsSomeoneElse() {

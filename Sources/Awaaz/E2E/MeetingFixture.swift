@@ -6,6 +6,7 @@ import AwaazCore
 import AwaazMeetings
 import AwaazSpeech
 import Foundation
+import SwiftUI
 import Synchronization
 
 // ADR 0013 D327
@@ -104,6 +105,7 @@ nonisolated enum MeetingFixture {
     // ADR 0013 D340
     static let calendarFlag = "--e2e-calendar"
     static let eventTitle = "Kestrel weekly sync"
+    static let calendarID = "work"
     static let invited = [
         CalendarEvent.Attendee(
             name: "Mira Castellanos", email: "mira.castellanos@kestrel.example", isYou: true),
@@ -142,16 +144,37 @@ nonisolated enum MeetingFixture {
             }
         }
 
-        func events(from start: Date, to end: Date) async -> [CalendarEvent] {
+        // ADR 0017 D60
+        func accounts() async -> [CalendarAccount] {
             guard granted.withLock({ $0 }) == .granted else { return [] }
+            return [
+                CalendarAccount(
+                    id: "kestrel", name: "Kestrel", kind: .other,
+                    calendars: [.init(id: calendarID, name: "Work", color: .blue)])
+            ]
+        }
+
+        // ADR 0017 D63
+        func changes() -> AsyncStream<Void> {
+            AsyncStream { changes in
+                changes.yield()
+                changes.finish()
+            }
+        }
+
+        func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
+            guard granted.withLock({ $0 }) == .granted, !off.contains(calendarID) else {
+                return []
+            }
             return [
                 CalendarEvent(
                     title: "Offsite", start: start.addingTimeInterval(-3600),
                     end: start.addingTimeInterval(36_000), origin: .own, isAllDay: true,
-                    attendees: invited),
+                    attendees: invited, calendarID: calendarID),
                 CalendarEvent(
                     title: eventTitle, start: start.addingTimeInterval(-120),
-                    end: start.addingTimeInterval(1680), origin: .own, attendees: invited),
+                    end: start.addingTimeInterval(1680), origin: .own, attendees: invited,
+                    calendarID: calendarID),
             ]
         }
     }

@@ -23,10 +23,7 @@ public enum EventMatch {
         among events: [CalendarEvent],
         lead: TimeInterval = EventMatch.lead
     ) -> CalendarEvent? {
-        let copies = events.enumerated().map { (key: Occurrence($1, at: $0), event: $1) }
-        let ruledOut = Set(
-            copies.filter { $0.event.isCanceled || $0.event.youDeclined }.map(\.key))
-        let kept = copies.filter { !ruledOut.contains($0.key) }
+        let kept = Self.kept(events)
         let running = kept.map(\.event).filter { isUnderWay($0, at: start) }
         var ranked: [(key: Occurrence, event: CalendarEvent, rank: Rank)] = []
         for (key, event) in kept
@@ -59,6 +56,44 @@ public enum EventMatch {
         event(
             recordingAt: now, in: bundleID, isBrowser: isBrowser,
             among: events.filter { !$0.services.isEmpty }, lead: askLead)
+    }
+
+    // ADR 0017 D61
+    /// The events starting before `end` that a call recorded from their start, or from `now` when they have begun, would be named from in whatever app it is held, soonest first.
+    public static func meetings(
+        from now: Date, until end: Date, among events: [CalendarEvent]
+    ) -> [CalendarEvent] {
+        let ordered = events.filter { isMeeting($0) || $0.isCanceled || $0.youDeclined }
+            .sorted { $0.start < $1.start }
+        return ordered.filter { event in
+            guard event.start < end, isMeeting(event) else { return false }
+            let start = max(now, event.start)
+            let around = ordered.filter {
+                $0.start <= start.addingTimeInterval(lead) && start < $0.end
+            }
+            return self.event(recordingAt: start, in: nil, isBrowser: false, among: around)
+                == event
+        }
+    }
+
+    // ADR 0017 D61
+    /// The meetings starting before `end` that a call recorded at `now` or later can be, also when another at the same time leaves it unclear which one the call is.
+    public static func ahead(
+        from now: Date, until end: Date, among events: [CalendarEvent]
+    ) -> [CalendarEvent] {
+        kept(events).map(\.event).filter { event in
+            event.start < end
+                && canBe(event, recordingAt: max(now, event.start), in: nil, isBrowser: false)
+        }
+    }
+
+    private static func kept(
+        _ events: [CalendarEvent]
+    ) -> [(key: Occurrence, event: CalendarEvent)] {
+        let copies = events.enumerated().map { (key: Occurrence($1, at: $0), event: $1) }
+        let ruledOut = Set(
+            copies.filter { $0.event.isCanceled || $0.event.youDeclined }.map(\.key))
+        return copies.filter { !ruledOut.contains($0.key) }
     }
 
     static func isMeeting(_ event: CalendarEvent) -> Bool {

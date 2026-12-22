@@ -161,6 +161,12 @@ final class MeetingCoordinator {
         var acrossPause = false
     }
 
+    // ADR 0017 D60
+    private struct MatchedEvent {
+        let context: MeetingEventContext
+        let calendarID: String?
+    }
+
     private struct Live {
         let id: UUID
         // ADR 0017 D50
@@ -214,7 +220,7 @@ final class MeetingCoordinator {
         var windowRead: WindowRead?
         var dictionary: LineDictionary?
         var naming: Task<Void, Never>?
-        var event: MeetingEventContext?
+        var event: MatchedEvent?
 
         // ADR 0017 D2
         var closing: Closing {
@@ -279,7 +285,17 @@ final class MeetingCoordinator {
     var callUnheard: Bool { callHearing == .unheard }
     // ADR 0017 D45
     private(set) var people: [String] = []
-    var settings: Settings
+    // ADR 0011 D423
+    private(set) var eventTitle: String?
+    var settings: Settings {
+        didSet {
+            // ADR 0017 D60
+            if settings.calendarsOff != oldValue.calendarsOff {
+                useEvent()
+                matchAgain()
+            }
+        }
+    }
     // ADR 0017 D12
     private(set) var store: TakeStore?
     @ObservationIgnored let meet = MeetCalls()
@@ -467,6 +483,7 @@ final class MeetingCoordinator {
         if dictating > 0 { excerpt.add(dictationAt: 0) }
         callHearing = .waiting
         people = []
+        eventTitle = nil
         takes.dictating = { [weak self] in self?.dictation($0) }
         phase = .recording(recording)
         logger.notice("meeting \(meeting.id, privacy: .public) recording")
@@ -625,9 +642,9 @@ final class MeetingCoordinator {
         guard live?.id == recording.id else { return }
         let callIsBrowser = live?.callIsBrowser == true
         // ADR 0017 D55
-        let invited = live?.event?.invited
+        let invited = eventContext?.invited
         // ADR 0017 D72
-        let invites = live?.event?.invites
+        let invites = eventContext?.invites
         takes.dictating = nil
         live = nil
         callHearing = .waiting
@@ -672,6 +689,7 @@ final class MeetingCoordinator {
         }
         guard self.recording?.id == recording.id else { return }
         isPaused = false
+        eventTitle = nil
         phase = .idle
         logger.notice("meeting \(recording.id, privacy: .public) ended")
         ended?(recording.id)
@@ -721,7 +739,7 @@ final class MeetingCoordinator {
         let call =
             live.callIsBrowser ? meet.record(from: recording.startedAt, to: AppClock.now) : nil
         var invited = excerpt
-        if invited.invite(SpeakerNameOrder.invited(live.event?.invited, meet: call)) {
+        if invited.invite(SpeakerNameOrder.invited(eventContext?.invited, meet: call)) {
             excerpt = invited
         }
     }
@@ -905,7 +923,19 @@ final class MeetingCoordinator {
         }
     }
 
-    var eventContext: MeetingEventContext? { live?.event }
+    // ADR 0017 D60
+    var eventContext: MeetingEventContext? {
+        guard let event = live?.event else { return nil }
+        if let id = event.calendarID, settings.calendarsOff.contains(id) { return nil }
+        return event.context
+    }
+
+    // ADR 0017 D60
+    private func useEvent() {
+        guard let recording, live?.event != nil else { return }
+        know(eventContext?.knownNames ?? [])
+        offerCalendar(of: recording)
+    }
 
     // ADR 0017 D29
     func calendarAccess() async -> CalendarAccess {
@@ -915,10 +945,16 @@ final class MeetingCoordinator {
     // ADR 0017 D30
     func askForCalendar() async -> CalendarAccess {
         let access = await calendar.requestAccess()
-        if access == .granted, case .recording(let recording) = phase, live?.event == nil {
-            live?.naming = matchEvent(recording)
-        }
+        if access == .granted { matchAgain() }
         return access
+    }
+
+    // ADR 0017 D30
+    // ADR 0017 D60
+    func matchAgain() {
+        guard case .recording(let recording) = phase, live?.event == nil else { return }
+        live?.naming?.cancel()
+        live?.naming = matchEvent(recording)
     }
 
     // ADR 0017 D26
@@ -944,21 +980,21 @@ final class MeetingCoordinator {
     }
 
     private func nameFromCalendar(_ recording: Recording) async {
-        guard await calendar.access() == .granted else { return }
+        guard await calendar.access() == .granted, !Task.isCancelled else { return }
         let events = await calendar.events(
             from: recording.startedAt,
-            to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60))
+            to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60),
+            off: settings.calendarsOff)
+        // ADR 0017 D60
+        guard !Task.isCancelled, live?.id == recording.id else { return }
         // ADR 0017 D50
-        var inBrowser = false
-        if let app = recording.appBundleID {
-            inBrowser =
-                live?.id == recording.id
-                ? live?.callIsBrowser == true : await isBrowser(app, process(app))
-        }
+        let inBrowser = live?.callIsBrowser == true
+        // ADR 0017 D60
+        let off = settings.calendarsOff
         guard
             let event = EventMatch.event(
                 recordingAt: recording.startedAt, in: recording.appBundleID,
-                isBrowser: inBrowser, among: events)
+                isBrowser: inBrowser, among: events.filter { !$0.isOff(off) })
         else {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return
@@ -966,21 +1002,20 @@ final class MeetingCoordinator {
         let context = MeetingEventContext(
             event, callApp: recording.appBundleID, isBrowser: inBrowser)
         // ADR 0017 D28
-        if live?.id == recording.id {
-            live?.event = context
-            know(context.knownNames)
-            offerCalendar(of: recording)
-        }
+        live?.event = MatchedEvent(context: context, calendarID: event.calendarID)
+        useEvent()
         // ADR 0017 D31
         logger.notice(
             "meeting \(recording.id, privacy: .public) is a calendar event with \(context.people.count, privacy: .public) people and \(context.companies.count, privacy: .public) companies"
         )
-        guard let title = context.title, let store, !Task.isCancelled else { return }
+        guard let title = context.title, let store else { return }
         do {
             let titled = try await Self.title(recording.id, title, in: store)
-            if !titled {
+            guard titled else {
                 logger.notice("meeting \(recording.id, privacy: .public) keeps its own title")
+                return
             }
+            if self.recording?.id == recording.id { eventTitle = title }
         } catch {
             logger.error("meeting \(recording.id, privacy: .public) title not stored: \(error)")
         }

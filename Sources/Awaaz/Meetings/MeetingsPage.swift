@@ -10,7 +10,10 @@ struct MeetingsPage: View {
     var body: some View {
         Group {
             if model.openID != nil {
-                MeetingDetailView(model: model) {
+                MeetingDetailView(
+                    model: model,
+                    openCalendar: offersCalendar ? { appState.openCalendarSettings() } : nil
+                ) {
                     model.deleteOpen(undo: undoManager)
                 } rename: { voice, name in
                     withAnimation(Brand.Motion.fade) {
@@ -26,6 +29,11 @@ struct MeetingsPage: View {
             }
         }
         .task { await model.follow(appState.meetings) }
+    }
+
+    // ADR 0017 D68
+    private var offersCalendar: Bool {
+        appState.calendarAccess == .undecided && model.conversation?.hasUnnamedVoice == true
     }
 }
 

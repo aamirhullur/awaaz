@@ -13,6 +13,9 @@ nonisolated final class FakeCalendar: MeetingCalendar {
         var answered = 0
         var cancelled = 0
         var reads: [ClosedRange<Date>] = []
+        var offs: [Set<String>] = []
+        var accounts: [CalendarAccount]
+        var changes: [AsyncStream<Void>.Continuation] = []
         var holds = false
         var held: [CheckedContinuation<Void, Never>] = []
         var heldWaiters: [(count: Int, waiter: CheckedContinuation<Void, Never>)] = []
@@ -25,9 +28,10 @@ nonisolated final class FakeCalendar: MeetingCalendar {
 
     init(
         access: CalendarAccess, answer: CalendarAccess = .granted,
+        accounts: [CalendarAccount] = [],
         events: @escaping @Sendable (Date) -> [CalendarEvent] = { _ in [] }
     ) {
-        state = Mutex(State(access: access))
+        state = Mutex(State(access: access, accounts: accounts))
         self.answer = answer
         self.events = events
     }
@@ -37,6 +41,7 @@ nonisolated final class FakeCalendar: MeetingCalendar {
     var answered: Int { state.withLock { $0.answered } }
     var cancelled: Int { state.withLock { $0.cancelled } }
     var reads: [ClosedRange<Date>] { state.withLock { $0.reads } }
+    var offs: [Set<String>] { state.withLock { $0.offs } }
     var waiting: Int { state.withLock { $0.held.count } }
 
     func access() async -> CalendarAccess {
@@ -54,9 +59,38 @@ nonisolated final class FakeCalendar: MeetingCalendar {
         }
     }
 
-    func events(from start: Date, to end: Date) async -> [CalendarEvent] {
+    // ADR 0017 D63
+    func accounts() async -> [CalendarAccount] {
+        state.withLock { $0.access == .granted ? $0.accounts : [] }
+    }
+
+    // ADR 0017 D63
+    func changes() -> AsyncStream<Void> {
+        let (changes, change) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        state.withLock { $0.changes.append(change) }
+        change.yield()
+        return changes
+    }
+
+    func sync(_ accounts: [CalendarAccount]) {
+        state.withLock { $0.accounts = accounts }
+        reportChange()
+    }
+
+    // ADR 0017 D63
+    func allow(_ access: CalendarAccess) {
+        state.withLock { $0.access = access }
+        reportChange()
+    }
+
+    private func reportChange() {
+        for change in state.withLock({ $0.changes }) { change.yield() }
+    }
+
+    func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
         let holds = state.withLock { state in
             state.reads.append(start...end)
+            state.offs.append(off)
             return state.holds
         }
         if holds {
@@ -82,7 +116,7 @@ nonisolated final class FakeCalendar: MeetingCalendar {
             }
             for waiter in reached { waiter.resume() }
         }
-        return events(start)
+        return events(start).filter { !$0.isOff(off) }
     }
 
     // ADR 0013 D435

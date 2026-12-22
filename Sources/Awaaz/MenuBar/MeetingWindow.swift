@@ -43,6 +43,8 @@ final class MeetingWindow: NSPanel {
         hasShadow = true
         isFloatingPanel = true
         hidesOnDeactivate = false
+        // ADR 0011 D423
+        allowsToolTipsWhenApplicationIsInactive = true
         isReleasedWhenClosed = false
         animationBehavior = .none
         level = .popUpMenu

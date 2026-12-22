@@ -19,6 +19,8 @@ struct MeetingPanelContent: View {
     let minute: Int
     let isPaused: Bool
     let excerpt: MeetingExcerpt
+    // ADR 0011 D423
+    var title: String?
     var callUnheard = false
     // ADR 0011 D397
     var people: [String] = []
@@ -63,6 +65,10 @@ struct MeetingPanelContent: View {
         }
     }
 
+    private var call: String {
+        appName.map { "\($0) call" } ?? "Meeting"
+    }
+
     private var header: some View {
         HStack(spacing: Brand.Meeting.headerGap) {
             Group {
@@ -75,10 +81,13 @@ struct MeetingPanelContent: View {
             }
             .frame(width: Brand.Meeting.appIconSize, height: Brand.Meeting.appIconSize)
             .accessibilityHidden(true)
-            Text(appName.map { "\($0) call" } ?? "Meeting")
+            Text(title ?? call)
                 .font(Brand.Meeting.title)
                 .foregroundStyle(Brand.Color.textPrimary)
                 .lineLimit(1)
+                .help(title ?? "")
+                .accessibilityLabel(title.map { "\($0), \(call)" } ?? call)
+                .accessibilityIdentifier("meeting.title")
             Spacer(minLength: 0)
             Text(isPaused ? "Paused" : "\(minute)m")
                 .font(Brand.Meeting.state)

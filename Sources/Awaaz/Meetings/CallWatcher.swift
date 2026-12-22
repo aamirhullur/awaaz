@@ -63,6 +63,8 @@ final class CallWatcher {
     private(set) var askingEvent: String?
     @ObservationIgnored var starts: ((CallWatch.Call) async -> Bool)?
     @ObservationIgnored var rules: () -> [String: CallRule] = { [:] }
+    // ADR 0017 D60
+    @ObservationIgnored var calendarsOff: () -> Set<String> = { [] }
     @ObservationIgnored var meetingRuns: () -> Bool = { false }
     @ObservationIgnored var canStart: () -> Bool = { true }
     // ADR 0017 D56
@@ -272,11 +274,12 @@ final class CallWatcher {
         reads[bundleID]?.cancel()
         schedules[bundleID] = nil
         let calendar = parts.calendar
+        let off = calendarsOff()
         let now = AppClock.now
         reads[bundleID] = Task { [weak self] in
             guard await calendar.access() == .granted, !Task.isCancelled else { return }
             let events = await calendar.events(
-                from: now, to: now.addingTimeInterval(EventMatch.askLead + 60))
+                from: now, to: now.addingTimeInterval(EventMatch.askLead + 60), off: off)
             guard !Task.isCancelled, let self else { return }
             reads[bundleID] = nil
             schedules[bundleID] = events
@@ -292,9 +295,11 @@ final class CallWatcher {
     // ADR 0017 D54
     private func event(for call: CallWatch.Call) -> String? {
         guard let events = schedules[call.bundleID] else { return nil }
+        // ADR 0017 D60
+        let off = calendarsOff()
         return EventMatch.askedEvent(
             at: AppClock.now, in: call.bundleID, isBrowser: browsers[call.bundleID] ?? false,
-            among: events)?.title
+            among: events.filter { !$0.isOff(off) })?.title
     }
 
     private func ask(_ call: CallWatch.Call?) {
