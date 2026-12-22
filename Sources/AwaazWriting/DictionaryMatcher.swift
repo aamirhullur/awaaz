@@ -423,9 +423,11 @@ public struct DictionaryMatcher: Sendable {
                 // ADR 0008 D39
                 guard run.count > 1 else { continue }
                 // ADR 0008 D157
-                guard screenStanding.contains(term.forms[0]) || !Self.isEveryday(source) else {
-                    continue
-                }
+                guard
+                    screenStanding.contains(term.forms[0])
+                        || term.text.dropFirst().contains(where: \.isUppercase)
+                        || !EverydayWords.makeUp(source)
+                else { continue }
             }
             found.append(Match(term: index, range: range, replacement: replacement, distance: 0))
         }
@@ -470,12 +472,6 @@ public struct DictionaryMatcher: Sendable {
                     distance: distance))
         }
         return found
-    }
-
-    // ADR 0008 D157
-    private static func isEveryday(_ source: Substring) -> Bool {
-        source.split { !$0.isLetter && $0 != "'" }
-            .allSatisfy { EverydayWords.contains($0.lowercased()) }
     }
 
     // ADR 0008 D41
