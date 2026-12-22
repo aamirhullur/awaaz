@@ -99,6 +99,21 @@ nonisolated struct TextRulesTests {
         }
     }
 
+    // ADR 0008 D156
+    @Test func aGuestWithAnEverydayNameStillFixesALine() {
+        let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
+        let window = ScreenWords(text: "ask Stephen about it, then ping Stephen")
+        let heard = "Steven said he will do it"
+        for (screen, wanted) in [
+            (window, heard),
+            (ScreenWords(known: ["Stephen Okonji"], adding: window), "Stephen said he will do it"),
+        ] {
+            let dictionary = rules.lineDictionary(
+                locale: Self.english, screen: screen, reusing: nil)
+            #expect(rules.line(heard, dictionary: dictionary, meeting: UUID()) == wanted)
+        }
+    }
+
     @Test func onlyATakeExpandsSnippets() {
         let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
         let heard = "thanks my sign off"
