@@ -61,9 +61,10 @@ jobs:
           AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealCalendar
       - if: always()
         run: |
-          mkdir -p out; for d in .build-e2e/artifacts/2*; do cp -R "$d" out/ || true; done
+          mkdir -p out; for d in .build-e2e/artifacts/"$(date +%Y%m%d)"*; do cp -R "$d" out/ || true; done
           log show --last 25m --style compact --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > out/app.log || true
           rm -rf out/*/roots
+          tar czf proof.tgz out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: proof, path: out }
+        with: { name: proof, path: proof.tgz }
