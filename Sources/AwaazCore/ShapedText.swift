@@ -92,7 +92,7 @@ public struct ShapedSpan: Sendable, Hashable, Codable {
         case replacement(Replacement)
         /// A snippet's text, over the words of its trigger.
         case snippet(Snippet)
-        /// A line break a spoken command put in, over the words of the command.
+        /// A line break a spoken command put in, or a mark a spoken list put in, over the words that asked for it.
         case command
         /// A word the cleanup rewrote, over the word as heard: the capital of a sentence whose first word it removed. Its letters line up with the heard word's one for one.
         case cleanup

@@ -5,14 +5,17 @@ public enum PastedText {
     static let closing: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}"]
 
     // ADR 0005 D243
-    /// The take's text with one space after it, fitted to the caret surroundings; none for a rewrite or text ending in whitespace.
+    /// The take's text with one space after it, fitted to the caret surroundings; none for a rewrite or text ending in whitespace. A text that opens a line starts a new one unless the caret is at the start of one.
     public static func of(
-        _ text: String, mode: TakeMode, around: CaretSurroundings? = nil
+        _ text: String, mode: TakeMode, around: CaretSurroundings? = nil, opensLine: Bool = false
     ) -> String {
         if case .rewrite = mode { return text }
         guard let first = text.first, let last = text.last else { return text }
         var pasted = text
-        if let before = around?.before, endsAWord(before), !first.isWhitespace,
+        if opensLine, let before = around?.before, !before.isNewline {
+            // ADR 0008 D154
+            pasted = "\n" + pasted
+        } else if let before = around?.before, endsAWord(before), !first.isWhitespace,
             !closing.contains(first)
         {
             pasted = " " + pasted
