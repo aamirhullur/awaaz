@@ -126,6 +126,12 @@ extension E2E {
             try await app.screenshot(
                 "\(call)-panel", window: panel, comparesWithReference: false)
             note("panel of the \(call) call: \(MeetingLive.rows(panel))")
+            if let frame = panel.first(.id("meeting.title"))?.frame {
+                Pointer.moveBackIfAllowed(to: CGPoint(x: frame.midX - 4, y: frame.midY))
+                Pointer.moveBackIfAllowed(to: CGPoint(x: frame.midX, y: frame.midY))
+                try await Task.sleep(for: .seconds(3))
+                try await screen("\(call)-panel-pointer-on-the-title")
+            }
             let id = try await MeetingLive.windowID(of: panel, in: app)
             try await app.press(.button("End"), in: panel)
             try await Wait.until("the panel to close as the call ends", timeout: .seconds(120)) {
