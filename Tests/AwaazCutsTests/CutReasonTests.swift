@@ -60,6 +60,10 @@ import Testing
             Case("[What now?] What now for the garden?", .saidAgain),
             Case("Ask [Mr. Mr.] Mr. Abernathy.", .saidAgain),
             Case("[The bike.] The bikes are both there.", .saidAgain),
+            // ADR 0019 D17
+            Case("[Order the medium one. Wait.] Order the large one.", .cue),
+            Case("[Should we wait, no.] Should we go ahead?", .cue),
+            Case("There must [be a] I should ask for a cheaper one.", .leftHanging),
         ])
     func aCutWithAReasonRuns(example: Case) throws {
         let run = try #require(example.run)
@@ -88,6 +92,16 @@ import Testing
             Case("[Why us?] Why not ask Priya instead?", nil),
             Case("[Who's here?] Who's got the spare key?", nil),
             Case("[Is it] windy? Is it cold enough for a coat?", nil),
+            // ADR 0019 D17
+            Case("[Should we wait?] Should we go ahead without them?", nil),
+            Case("[Do I delete it?] Do I archive it?", nil),
+            Case("[What does] this button do? What happens after that?", nil),
+            Case("We added [about an] hour to the trip.", nil),
+            Case("I missed you all, [and I mean that,] because it was long.", nil),
+            Case("Go, [go,] go, the shop closes soon!", nil),
+            Case("She read page [after page] after page.", nil),
+            Case("Thank you [thank you] thank you.", nil),
+            Case("[We're in.] We're staying until Sunday.", nil),
             Case("[Now] what? Now do we order lunch?", nil),
         ])
     func aCutWithNoReasonKeepsTheWords(example: Case) throws {

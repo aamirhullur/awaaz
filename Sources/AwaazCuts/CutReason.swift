@@ -25,7 +25,11 @@ enum CutReason: String, Sendable {
             return .sound
         }
         if shortQuestions.contains(keys), isFinished(run, in: words) { return nil }
-        if hasCue(meant(keys, closing: words[run.upperBound - 1])) { return .cue }
+        // ADR 0019 D17
+        if isSaidForWeight(run, in: words) { return nil }
+        let said = meant(keys, closing: words[run.upperBound - 1])
+        if !isWholeWithItsCues(run, in: words), hasCue(said) { return .cue }
+        if said != keys { return nil }
         if isFinished(run, in: words) { return nil }
 
         var reach = words[run.upperBound..<min(words.endIndex, run.upperBound + run.count + 3)]
@@ -54,7 +58,8 @@ enum CutReason: String, Sendable {
             return .saidAgain
         }
         if next != span[span.count - 1], next.hasPrefix(span[span.count - 1]) { return .cutShort }
-        if keys.count >= 2, hanging.contains(keys[keys.count - 1]), !hedges.contains(keys.suffix(2))
+        if keys.count >= 2, hanging.contains(keys[keys.count - 1]),
+            !hedges.contains(keys.suffix(2)), isBrokenOff(run, in: words)
         {
             return .leftHanging
         }
@@ -83,8 +88,70 @@ enum CutReason: String, Sendable {
     }
 
     private static func meant(_ keys: [String], closing word: String) -> [String] {
-        let isClosed = word.last.map { !$0.isLetter && !$0.isNumber } ?? false
-        return isClosed && keys.suffix(3) == ["i", "mean", "it"] ? Array(keys.dropLast(3)) : keys
+        let isMeant =
+            keys.suffix(3) == ["i", "mean", "it"] || keys.suffix(3) == ["i", "mean", "that"]
+        return isMeant && key(word) != folded(word) ? Array(keys.dropLast(3)) : keys
+    }
+
+    // ADR 0019 D17
+    private static func isWholeWithItsCues(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool
+    {
+        guard run.lowerBound == words.startIndex || endsSentence(words[run.lowerBound - 1]),
+            !words[run].dropLast().contains(where: endsSentence), isFinished(run, in: words)
+        else { return false }
+        let keys = words[run].map(key)
+        return !keys.indices.contains { index in
+            let isSetOff =
+                index == 0 || ",;:-".contains(words[run.lowerBound + index - 1].last ?? " ")
+            return fillers.contains(keys[index])
+                || cues.contains {
+                    keys[index...].starts(with: $0) && (isSetOff || firm.contains($0))
+                }
+                || (keys[index] == "know"
+                    && (index == 0 || !beforeMeantKnow.contains(keys[index - 1])))
+        }
+    }
+
+    // ADR 0019 D17
+    private static func isSaidForWeight(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
+        let span = words[run].map(opened)
+        guard
+            let size = [1, 2].first(where: { size in
+                size <= span.count && span.indices.allSatisfy { span[$0] == span[$0 % size] }
+            })
+        else { return false }
+        var (first, end) = (run.lowerBound, run.upperBound)
+        while first > words.startIndex, opened(words[first - 1]) == opened(words[first - 1 + size])
+        {
+            first -= 1
+        }
+        while end < words.endIndex, opened(words[end]) == opened(words[end - size]) { end += 1 }
+        let unit = words[first..<(first + size)].map(opened)
+        if pronouns.contains(unit[0])
+            || unit.allSatisfy({ small.contains($0) || fillers.contains($0) })
+        {
+            return false
+        }
+        let length = end - first
+        return length - run.count >= 2 * size || (size == 2 && length >= 5 && length % 2 == 1)
+    }
+
+    // ADR 0019 D17
+    private static func isBrokenOff(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
+        let last = words[run.upperBound - 1]
+        if key(last) != folded(last) { return true }
+        if run.count == 2, openers.contains(key(words[run.lowerBound])) { return false }
+        guard run.upperBound < words.endIndex else { return false }
+        let next = words[run.upperBound]
+        let nextKey = key(next)
+        let isNewSentence =
+            next.first?.isUppercase == true
+            && !["i", "i'm", "i'll", "i've", "i'd"].contains(nextKey)
+        return isNewSentence || pronouns.contains(nextKey) || openers.contains(nextKey)
+            || starters.contains(nextKey)
+            || contractions.contains {
+                nextKey.hasSuffix($0) && pronouns.contains(String(nextKey.dropLast($0.count)))
+            }
     }
 
     private static func isFinished(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
@@ -104,6 +171,8 @@ enum CutReason: String, Sendable {
         let isWhole =
             shortQuestions.contains([key(words[run.lowerBound]), closing])
             || (canClose && !hanging.contains(closing))
+            || (["in", "on"].contains(closing)
+                && ["'m", "'re", "'s"].contains { key(words[run.lowerBound]).hasSuffix($0) })
         guard isWhole, run.upperBound < words.endIndex else { return isWhole }
         let next = words[run.upperBound]
         return next.first?.isLowercase != true && key(next) != closing
@@ -123,12 +192,16 @@ enum CutReason: String, Sendable {
     }
 
     private static func key(_ word: String) -> String {
-        let plain = word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
+        let plain = folded(word)
         let edge = { (character: Character) in !character.isLetter && !character.isNumber }
         guard let first = plain.firstIndex(where: { !edge($0) }),
             let last = plain.lastIndex(where: { !edge($0) })
         else { return "" }
         return String(plain[first...last])
+    }
+
+    private static func folded(_ word: String) -> String {
+        word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
     }
 
     private static func opened(_ word: String) -> String {
@@ -153,6 +226,16 @@ extension CutReason {
         "apologies", "to be exact", "to be precise", "should i say", "that is", "well", "or",
         "but",
     ].map { $0.split(separator: " ").map(String.init) }
+
+    // ADR 0019 D17
+    private static let firm = Set(
+        [
+            "no", "nope", "nah", "sorry", "sari", "i mean", "i meant", "scratch", "oops", "whoops",
+            "never mind", "nevermind", "correction", "my bad", "my mistake", "pardon", "excuse me",
+            "hold on", "hang on", "apologies", "start over", "start again", "starting over",
+        ].map { $0.split(separator: " ").map(String.init) })
+    private static let starters = set(
+        "let's maybe there's that's can could should would do does did is are was were")
 
     private static let fillers = set("oh um uh er err ere eh ah ur erm uhm hmm mm")
     private static let beforeMeantKnow = set("you i to they we")
