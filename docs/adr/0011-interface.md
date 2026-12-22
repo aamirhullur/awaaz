@@ -2374,21 +2374,21 @@ The offer sits in the people line because that line lists each speaker once: it 
 
 ### D403. The window is the day as one line
 
-Where: `Sources/Awaaz/Line/LineWindow.swift` (LineWindow), `Sources/Awaaz/Line/LineModel.swift` (LineModel, LineModel.arrange(), LineModel.readTalks(), LineModel.readCalls(), LineModel.take(_:), LineModel.pageID), `Sources/Awaaz/Line/LineScene.swift` (LineScene), `Sources/Awaaz/Line/LinePainter.swift` (LinePainter), `Sources/Awaaz/Line/LineWave.swift` (LineWave), `Sources/Awaaz/Line/LineDay.swift` (LineCall), `Sources/Awaaz/Line/LineStrip.swift` (LineStrip, LineTipPlace), `Sources/Awaaz/Line/LinePage.swift` (LinePage), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line), `Sources/Awaaz/App/AppState.swift` (AppState.line)
+Where: `Sources/Awaaz/Line/LineWindow.swift` (LineWindow), `Sources/Awaaz/Line/LineModel.swift` (LineModel, LineModel.arrange(), LineModel.readTalks(), LineModel.take(_:), LineModel.pageID), `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.revision), `Sources/Awaaz/Line/LineScene.swift` (LineScene), `Sources/Awaaz/Line/LinePainter.swift` (LinePainter), `Sources/Awaaz/Line/LineWave.swift` (LineWave), `Sources/Awaaz/Line/LineDay.swift` (LineCall), `Sources/Awaaz/Line/LineStrip.swift` (LineStrip, LineTipPlace), `Sources/Awaaz/Line/LinePage.swift` (LinePage), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line), `Sources/Awaaz/App/AppState.swift` (AppState.line)
 
 Today, Takes and Meetings each held a part of one day in a list of their own, so what was dictated before a call, what was promised in it and what was written after it were three pages apart. The mark of the app is a voice line that ends in a text cursor, and the window is now that line: orange where the person dictated, drawn from the take's own levels, a box with two voices where they were in a call, the cursor at now, and the calendar's events ahead of it as dashed boxes. Everything under the line belongs to the place on it.
 
-The line is one Canvas drawn from a value (LineScene), and nothing is drawn while nothing moves: no timer but the one a minute that moves the cursor (ADR 0012 D62). A wave is a noise curve seeded by the take, so a take looks the same each time. Takes that touch are drawn as one wave, since at a day's scale two minutes are narrower than a stroke. A week is read once and kept as values. Takes come from the ones Takes already holds when they reach back to the week's first day, and a call is read from the store only when its row in the list changed.
+The line is one Canvas drawn from a value (LineScene), and nothing is drawn while nothing moves: no timer but the one a minute that moves the cursor (ADR 0012 D62). A wave is a noise curve seeded by the take, so a take looks the same each time. Takes that touch are drawn as one wave, since at a day's scale two minutes are narrower than a stroke. A week is read once and kept as values. Takes come from the ones Takes already holds when they reach back to the week's first day, and from the store, for the seven days only, when they do not. The history counts every time it read its takes again, and the line reads on that count: a word fixed in a take from before the held ones changes no held row, and a line that watched the rows kept the old word.
 
 ### D404. Week, day and call are three distances from the same line
 
-Where: `Sources/Awaaz/Line/LineGeometry.swift` (LineZoom, LineGeometry, LineGeometry.shown, LineGeometry.callEdges(base:people:near:), LineGeometry.room(forRow:height:)), `Sources/Awaaz/Line/LineStrip.swift` (LineZooming, LineStrip.move(to:)), `Sources/Awaaz/Line/LineScene.swift` (LineScene.row(at:in:), LineScene.spot(at:in:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.zoom, LineModel.open(_:), LineModel.zoomOut()), `Sources/Awaaz/Line/LineLanes.swift` (LineLanes, LineLaneName), `Sources/Awaaz/Line/LineBar.swift` (LineCrumbs, LineCrumbs.weekTitle(from:to:calendar:)), `Sources/Awaaz/Line/LineWindow.swift` (LineWindow.pinch), `Sources/Awaaz/Line/LineWeekPage.swift` (LineWeekPage), `Sources/Awaaz/Line/LineCallPage.swift` (LineCallPage), `Sources/Awaaz/Line/LinePage.swift` (LinePage), `Sources/Awaaz/Line/LineScene.swift` (LineScroll), `Sources/Awaaz/Line/LineModel.swift` (LineModel.bring(_:)), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line.zoom)
+Where: `Sources/Awaaz/Line/LineGeometry.swift` (LineZoom, LineGeometry, LineGeometry.shown, LineGeometry.callEdges(base:people:near:), LineGeometry.room(forRow:height:)), `Sources/Awaaz/Line/LineStrip.swift` (LineZooming, LineStrip.move(to:)), `Sources/Awaaz/Line/LineScene.swift` (LineScene.row(at:in:), LineScene.spot(at:in:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.zoom, LineModel.open(_:), LineModel.zoomOut()), `Sources/Awaaz/Line/LineLanes.swift` (LineLanes, LineLanes.named(of:), LineLanePlace, LineLaneName), `Sources/Awaaz/Line/LineBar.swift` (LineCrumbs, LineCrumbs.short(_:), LineCrumbs.weekTitle(from:to:calendar:)), `Sources/Awaaz/Line/LineWindow.swift` (LineWindow.pinch), `Sources/Awaaz/Line/LineWeekPage.swift` (LineWeekPage), `Sources/Awaaz/Line/LineCallPage.swift` (LineCallPage), `Sources/Awaaz/Line/LinePage.swift` (LinePage), `Sources/Awaaz/Line/LineScene.swift` (LineScroll), `Sources/Awaaz/Line/LineModel.swift` (LineModel.bring(_:)), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line.zoom)
 
 There is no sidebar. A click or a pinch on a call moves closer until its minutes fill the width and its two voices part into one lane a person; Esc or a pinch the other way moves back, to the day and then to the week. The titles in the bar, week, day and call, are the same three distances. Four numbers hold where the line is (LineZoom), and every position is worked out from them, so a zoom can turn round half way and starts from where it is. Between the day and a call the hours shown shrink by a constant ratio around the one point that is at the same share of both widths, so the call grows out of its own place and nothing slides past it. One critically damped spring moves all four, with no overshoot; with Reduce Motion the line is at its new place at once.
 
 Every moment between two distances is a picture that could stand still. A call's box does not fade while its lanes part: it opens until it holds them all, and goes only at the very end, when it is as large as the window. Another day of the week is drawn only once all of it fits between the top edge and the hours, so no box ever crosses the times below it.
 
-From the week the picked day's row is set before the zoom starts, without a motion, since at the week's distance that number moves nothing and otherwise the row would pass the days between. The titles in the bar are toolbar items, because the window's title bar takes the clicks of anything drawn under it. The lanes' names are the ones the call page renames (D373), and a voice that sounds like someone (D402) asks at its own lane.
+From the week the picked day's row is set before the zoom starts, without a motion, since at the week's distance that number moves nothing and otherwise the row would pass the days between. The titles in the bar are toolbar items, because the window's title bar takes the clicks of anything drawn under it. The lanes' names are the ones the call page renames (D373), and a voice that sounds like someone (D402) asks at its own lane. A window has room for six lanes, so with more people than that the last lane holds everybody else and says how many, with their names on hover, rather than leaving voices out without a word. A call's title is whatever its window was called, so in the bar it is cut to a length that leaves room for the buttons; the page under it has all of it.
 
 Arriving at something, a take from the week, a line from a search, brings the page to it: a page that opens starts at that place, and a page already open moves there. What to show stays set until the next place, so the page being left cannot use it up before the new one is there, and a count tells the same place asked for twice. A call's lines arrive a moment after its page, and a narrow window moves the side column on top of the list, so the page goes to the place again after either, as long as that place is still the lit one.
 
@@ -2396,7 +2396,7 @@ Arriving at something, a take from the week, a line from a search, brings the pa
 
 Where: `Sources/Awaaz/Line/LineDay.swift` (LineDay.Entry, LineDay.entries, LineCall.company), `Sources/Awaaz/Line/LineDayPage.swift` (LineDayPage, LineTimed, LineTalkApp, LineSay, LineCallEntry)
 
-A letter is often dictated in four takes, and four rows with four times and four icons hide that it is one letter. Takes in one app, each within 20 minutes of the one before, are one entry, unless a call lies between them or one of them did not land, since that one has something to do. Each keeps its own text: a click opens the take in place with everything the Takes page offers, playing it, fixing a word, pasting it again and deleting it (HistoryDetailView, D128). Calls stand among the entries at their time. In the list every take is a row of its own that knows whether it opens or closes its entry: the list only makes the rows in view, and it can only move to a row it knows by its id, which a take inside another row is not.
+A letter is often dictated in four takes, and four rows with four times and four icons hide that it is one letter. Takes in one app, each within 20 minutes of the one before, are one entry, unless a call lies between them or one of them did not land, since that one has something to do. Each keeps its own text: a click opens the take in place with everything the Takes page offers, playing it, fixing a word, pasting it again and deleting it (HistoryDetailView, D128). Calls stand among the entries at their time. In the list every take is a row of its own that knows whether it opens or closes its entry: the list only makes the rows in view, and it can only move to a row it knows by its id, which a take inside another row is not. A call that is the lit entry has the same ground as an open take, so coming back from it shows where it stands.
 
 Orange on this page is the person's voice, so the button that starts a recording is the quiet one here and not the filled one the Meetings page has.
 
@@ -2408,9 +2408,9 @@ A call's decisions, promises and open questions are lines picked out of the talk
 
 ### D407. A promise is ticked by its place, and its words are not stored again
 
-Where: `Sources/Awaaz/Line/LineModel.swift` (LineModel.done, LineModel.promises(on:), LineModel.setDone(_:_:)), `Sources/Awaaz/Line/LinePage.swift` (LinePromiseRow), `Sources/Awaaz/Pages/Settings/SettingsKey.swift` (SettingsKey.lineDone)
+Where: `Sources/Awaaz/Line/LineModel.swift` (LineModel.done, LineModel.owed, LineModel.promises(on:), LineModel.setDone(_:_:)), `Sources/Awaaz/Line/LinePage.swift` (LinePromiseRow), `Sources/Awaaz/Pages/Settings/SettingsKey.swift` (SettingsKey.lineDone)
 
-What the person said they would do is gathered from their takes and from their own lines in calls. The takes' lines are worked out once for each text and kept in memory only while the take is in the week shown. A tick stores the id of the take, or of the call and the line, in the app's defaults, never the words: the words are in the store, sealed and deleted with it, and a copy in a plain file would outlive them.
+What the person said they would do is gathered from their takes and from their own lines in calls. The takes' lines are worked out once for each text and kept in memory only while the take is in the week shown. A tick stores the id of the take, or of the call and the line, in the app's defaults, never the words: the words are in the store, sealed and deleted with it, and a copy in a plain file would outlive them. Today's page also lists what was promised earlier this week and is not ticked, with its day, since a promise does not end at midnight. One ticked there stays in its place, crossed out, until the window closes, so a wrong click can be taken back. Another day's page lists only its own.
 
 ### D408. The calendar is read for the week shown and never stored
 
@@ -2420,15 +2420,19 @@ The events ahead of the cursor come from the calendars this Mac already has, thr
 
 ### D409. The page opens with the next call
 
-Where: `Sources/Awaaz/Line/LineHeadline.swift` (LineHeadline, LineModel.headline(at:), LineModel.count(calls:takes:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.next(after:), LineModel.leftOpen(with:)), `Sources/Awaaz/Line/LinePage.swift` (LineHead)
+Where: `Sources/Awaaz/Line/LineHeadline.swift` (LineHeadline, LineModel.headline(at:), LineModel.count(calls:takes:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.next(after:), LineModel.lastWithTheNext(among:), LineModel.leftOpen(with:)), `Sources/Awaaz/Line/LinePage.swift` (LineHead)
 
-A count of words spoken is about the app; what is next is about the person. With a call on the calendar within three hours the headline says which and how soon, who is in it, and the last question left open in a call with any of them this week. People are matched by first name, since a calendar and a call window rarely write the rest the same way. Without one it says what the day held.
+A count of words spoken is about the app; what is next is about the person. With a call on the calendar within three hours the headline says which and how soon, who is in it, and the question left open in the last call with any of them. That call is looked for among the listed ones when it was before this week, since the people met every other Tuesday are the ones whose last call is forgotten. People are matched by first name, since a calendar and a call window rarely write the rest the same way. Without one it says what the day held.
 
 ### D410. One field finds anything said or heard
 
-Where: `Sources/Awaaz/Line/LineAsk.swift` (LineAsk), `Sources/Awaaz/Line/LineFinder.swift` (LineFinder, LineFinder.rarest), `Sources/Awaaz/Line/LineModel.swift` (LineModel.find(), LineModel.older(_:), LineModel.isAQuestion(_:)), `Sources/Awaaz/Line/LineFoundPage.swift` (LineFoundPage), `Sources/Awaaz/Line/LineBar.swift` (LineTools)
+Where: `Sources/Awaaz/Line/LineAsk.swift` (LineAsk), `Sources/Awaaz/Line/LineFinder.swift` (LineFinder, LineFinder.sought, LineFinder.unstored), `Sources/Awaaz/Line/LineSearch.swift` (LineSearch, LineSearch.hits(of:in:), LineSearch.hits(from:outside:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.Search, LineModel.find(afresh:), LineModel.look(for:), LineModel.findNear(), HistoryRow.isAQuestion), `Sources/Awaaz/App/AppState.swift` (AppState.forgetAQuestion(_:)), `Sources/Awaaz/Line/LineFoundPage.swift` (LineFoundPage), `Sources/Awaaz/Line/LineBar.swift` (LineTools), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line.mostFound)
 
-The field at the bottom has the focus when the window opens, so the dictation key held there writes the question into it like into any other field, and typing works too. A question is spoken in whole sentences, so the small words (what did, about, who said) are left out, endings are dropped, and a line matches when it holds every word left; a word that is the speaker's name asks for that speaker's lines. The week shown is searched in memory and its hits are lit on the line; older ones are found in the store by the longest word and then judged the same way. Takes dictated into Awaaz itself are questions, not the person's writing, and are left off the line.
+The field at the bottom has the focus when the window opens, so the dictation key held there writes the question into it like into any other field, and typing works too. A question is spoken in whole sentences, so the small words (what did, about, who said) are left out, endings are dropped, and a line matches when it holds every word left; a word that is the speaker's name asks for that speaker's lines.
+
+The page may only say that nobody said something once everything stored was looked at. The week shown is searched first, in memory, and its hits are lit on the line. Then the store is read backwards in stretches of 400 takes and 20 calls (ADR 0007 D119), each judged by the same rule as the week, so an older hit has the same id, speaker and line before it as the page that opens from it. The hits come in as they are found, and the title says that it is looking, that nobody said it, or, when a stretch could not be read, that it was not found so far. It ends at a hundred hits: more than that are read by nobody, and one more word is the way on. All of it runs away from the main thread, a tenth of a second after the last key, and a new key ends the search before it.
+
+A question that lands in Awaaz itself is not the person's writing. While this window is on, the take is deleted as soon as it is stored: left in, it would be kept with its recording and shown nowhere. Questions stored before, by the other window, are left off the line. One that landed nowhere is kept and shown like any take, since it is all that is left of the words.
 
 The question stays in the field, so the page's headline is the answer, how often it was said, and not the question a second time.
 
@@ -2436,13 +2440,13 @@ The question stays in the field, so the page's headline is the answer, how often
 
 Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow), `Sources/Awaaz/App/AppState.swift` (AppState.showsLine), `Sources/Awaaz/Pages/Settings/SettingsGeneralSection.swift` (SettingsGeneralSection), `Sources/Awaaz/Pages/Settings/SettingsKey.swift` (SettingsKey.showsLine), `Sources/Awaaz/Line/LineModel.swift` (LineModel.follow(_:takes:), LineModel.follow(call:)), `Sources/Awaaz/Line/LineWindow.swift` (LineFollowing)
 
-The window with the line and the one with pages are both in the app, chosen by a switch in Settings, General, off by default, so the two can be compared on real days before one of them goes. What opens the window elsewhere, the menu, a notice about a saved call, Command comma, still names a Page, and the line goes to the place that page became: Today and Takes the day, Meetings the call, and the dictionary, privacy and settings pages are shown as they are, with the line folded away.
+The window with the line and the one with pages are both in the app, chosen by a switch in Settings, General, off by default, so the two can be compared on real days before one of them goes. What opens the window elsewhere, the menu, a notice about a saved call, Command comma, still names a Page, and the line goes to the place that page became: Today and Takes the day it is, Meetings the call, and the dictionary, privacy and settings pages are shown as they are, with the line folded away.
 
 ### D412. VoiceOver reads the line as the calls and days on it
 
 Where: `Sources/Awaaz/Line/LineStrip.swift` (LineStrip.spoken)
 
-A drawing says nothing to VoiceOver, so the line stands for a list of buttons: the calls of the day shown, or in the week each day and its calls. The takes are not repeated there, since the page under the line reads every one.
+A drawing says nothing to VoiceOver, so the line stands for a list of buttons: the calls of the day shown, or in the week each day and its calls. The calendar's events ahead are read out between them, since no page lists those. The takes are not repeated there, since the page under the line reads every one.
 
 ### D413. What is deleted leaves the line at once
 
@@ -2455,3 +2459,29 @@ The line keeps the shown week's words in memory so that moving and searching rea
 Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.pageTransition), `Sources/Awaaz/Line/LineWindow.swift` (LineWindow)
 
 Two pages of text drawn over each other can be read as neither, even for a tenth of a second, and one caption's swap (D93) is too small to show it. The page being left is gone in the first frame and the next one fades in over the bare page, while the line above it moves without a break and says where the person went. It is only a fade, so it is the same with Reduce Motion.
+
+### D415. Calls are read and picked over away from the main thread
+
+Where: `Sources/Awaaz/Line/LineModel.swift` (LineModel.readCalls(), LineModel.hear(_:in:), LineModel.calls(_:in:), LineModel.picked(from:), LineModel.keep(_:of:), LineModel.nextUnpicked), `Sources/Awaaz/Line/LineDay.swift` (LineCall.init(_:), LineCall.hasSameTalk(as:))
+
+An hour of talk is hundreds of lines, and working out who said what and which lines were decisions takes long enough on a full week to hold the window still while it opens. A call is drawn at once from its row in the list, which has its title, start and length: a box in its place. Its talk is read and split off the main thread and fills the box, and then the calls are picked over one at a time, those of the day shown first. A call is read again only when its row changed, and picked over again only when its words did, so naming a speaker costs one read. A change of week ends the reading for the week before.
+
+### D416. The window opens on today and steps back to it
+
+Where: `Sources/Awaaz/Line/LineModel.swift` (LineModel.holds(_:), LineModel.dayChanged(), LineModel.leave(), LineModel.canTurnForward, LineModel.turn(by:)), `Sources/Awaaz/App/AppState.swift` (AppState.putLineAway()), `Sources/Awaaz/Window/MainWindow.swift` (MainWindow), `Sources/Awaaz/Line/LineBar.swift` (LineCrumbs), `Sources/Awaaz/Line/LineWindow.swift` (LineFollowing)
+
+A window that is a picture of the day has to be a picture of this day. Closing it puts the line back on today with nothing lit, no question and no call open, so the next opening is never last week's call. At midnight a window left on today moves to the new day, and one left on another day, in a call or in a search stays, since somebody is reading it. On another day the bar offers Today. The arrows go by day on the day and by week on the week, and never past today, because a day ahead holds only what the calendar says.
+
+A week holds its first midnight and not its last. `DateInterval.contains` counts both ends, and a week read with it took next Sunday for its own and showed it empty.
+
+### D417. The keys move through the page
+
+Where: `Sources/Awaaz/Line/LineWindow.swift` (LineWindow.asker), `Sources/Awaaz/Line/LineModel.swift` (LineModel.spots, LineModel.step(by:), LineModel.openLit(), LineModel.playLit()), `Sources/Awaaz/Line/LineDayPage.swift` (LineSay)
+
+The field keeps the focus, so everything else has to work from inside it. Up and down light the entry, the paragraph of a call or the hit before or after the lit one, and the page follows. Return opens a lit call or hit, Esc moves back, left and right turn the day while the field is empty, Space plays the open take while the field is empty, and Command Delete deletes it, with Undo. Nothing here moves slower for a key: the page goes to the place in one step.
+
+### D418. What fails is said above the field
+
+Where: `Sources/Awaaz/Line/LineWindow.swift` (LineTrouble, LineWindow.trouble), `Sources/Awaaz/Line/LineModel.swift` (LineModel.error, LineModel.fail(_:_:))
+
+A line that could not be read looks like a quiet day. When the line, the history or the meetings report an error, its sentence stands above the field on every page of the line until the next read goes through, and what was read before stays on the page.

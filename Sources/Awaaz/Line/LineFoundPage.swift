@@ -10,7 +10,9 @@ struct LineFoundPage: View {
             LineHead(title: title, lead: lead) {}
         } main: {
             ForEach(line.hits) { hit in
-                LineHitRow(hit: hit, text: finder.marked(hit.text)) { line.open(hit) }
+                LineHitRow(
+                    hit: hit, text: finder.marked(hit.text), isLit: line.lit == hit.spot
+                ) { line.open(hit) }
             }
         } side: {
             EmptyView()
@@ -18,16 +20,26 @@ struct LineFoundPage: View {
     }
 
     private var title: String {
-        switch line.hits.count {
-        case 0: "Nobody said that"
-        case 1: "Said once"
-        case let count: "Said \(count) times"
+        switch (line.search, line.hits.count) {
+        case (.idle, 0), (.running, 0): "Looking..."
+        case (.failed, 0): "Not found so far"
+        case (.done, 0), (.full, 0): "Nobody said that"
+        case (.full, _): "Said more than \(Brand.Line.mostFound) times"
+        case (_, 1): "Said once"
+        case (_, let count): "Said \(count) times"
         }
     }
 
     private var lead: String {
-        if line.hits.isEmpty { return "Try fewer words." }
-        return switch line.hits.count(where: { line.week.contains($0.at) }) {
+        if line.hits.isEmpty {
+            return switch line.search {
+            case .idle, .running: "Everything you said or heard is being searched."
+            case .failed: "Not everything could be searched."
+            case .done, .full: "Try fewer words."
+            }
+        }
+        if line.search == .full { return "The newest are first. One more word narrows it down." }
+        return switch line.hits.count(where: { line.holds($0.at) }) {
         case 0: "Before the week on the line."
         case 1: "The dot on the line shows when."
         default: "The dots on the line show when."
@@ -38,6 +50,7 @@ struct LineFoundPage: View {
 private struct LineHitRow: View {
     let hit: LineHit
     let text: AttributedString
+    let isLit: Bool
     let open: () -> Void
     @State private var isHovered = false
 
@@ -75,7 +88,9 @@ private struct LineHitRow: View {
             }
             .padding(.horizontal, Brand.Journal.rowPadding)
             .padding(.vertical, Brand.Journal.rowVerticalPadding)
-            .background(isHovered ? Brand.Color.hover : .clear, in: shape)
+            .background(
+                isLit ? Brand.Color.picked : isHovered ? Brand.Color.hover : .clear, in: shape
+            )
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -85,8 +100,8 @@ private struct LineHitRow: View {
     }
 
     private var day: String {
-        let calendar = AppClock.calendar
-        let isNear = (calendar.dateInterval(of: .weekOfYear, for: AppClock.now)?.contains(hit.at))
+        let week = AppClock.calendar.dateInterval(of: .weekOfYear, for: AppClock.now)
+        let isNear = week.map { hit.at >= $0.start && hit.at < $0.end }
         return isNear == true
             ? hit.at.formatted(.dateTime.weekday(.wide))
             : hit.at.formatted(.dateTime.month(.abbreviated).day())

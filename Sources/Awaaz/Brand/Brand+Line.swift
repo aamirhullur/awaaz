@@ -126,7 +126,10 @@ extension Brand {
         static let sideText: SwiftUI.Font = .system(size: 13.5, weight: .regular)
         static let sideSection: CGFloat = 24
         static let chipPadding = EdgeInsets(top: 3, leading: 9, bottom: 3, trailing: 9)
-        static let olderLimit = 60
+        // ADR 0011 D410
+        static let mostFound = 100
+        static let findPause: Duration = .milliseconds(120)
+        static let titleCrumb = 42
 
         static let zoomIn: CGFloat = 1.18
         static let zoomOut: CGFloat = 0.85

@@ -16,14 +16,18 @@ extension OffscreenUI {
         ) async throws {
             try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
                 try await AppClock.freeze(at: LineDemo.now) {
-                    try LineDemo.seed(world)
+                    try await LineDemo.seed(world)
                     await world.appState.refreshCalendarAccess()
                     await world.appState.line.readEvents(from: world.appState.meetings)
-                    try await prepare(world)
+                    await world.appState.line.reading?.value
                     for (size, points) in sizes {
-                        Snapshots.assertScreens(
-                            LineFrame(world: world), size: .fixed(points),
-                            named: "line-\(name)-\(size)")
+                        for appearance in Offscreen.Appearance.allCases {
+                            // ADR 0011 D416
+                            try await prepare(world)
+                            Snapshots.assertScreens(
+                                LineFrame(world: world), size: .fixed(points),
+                                named: "line-\(name)-\(size)", appearances: [appearance])
+                        }
                     }
                 }
             }
@@ -68,14 +72,15 @@ extension OffscreenUI {
 
         @Test func found() async throws {
             try await demo("found") { world in
-                world.appState.line.query = "what did we say about the beta"
+                await LineDemo.ask("what did we say about the beta", in: world)
                 #expect(world.appState.line.hits.count == 4)
             }
         }
 
         @Test func nothingFound() async throws {
-            try await demo("nothingFound") {
-                $0.appState.line.query = "who mentioned the lighthouse"
+            try await demo("nothingFound") { world in
+                await LineDemo.ask("who mentioned the lighthouse", in: world)
+                #expect(world.appState.line.search == .done)
             }
         }
 
@@ -87,7 +92,7 @@ extension OffscreenUI {
         @Test func theDayListsWhatYouSaidYouWould() async throws {
             try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
                 try await AppClock.freeze(at: LineDemo.now) {
-                    try LineDemo.seed(world)
+                    try await LineDemo.seed(world)
                     let line = world.appState.line
                     let promises = line.promises(on: [line.shown])
                     #expect(
@@ -110,10 +115,10 @@ extension OffscreenUI {
         @Test func deletingEverythingEmptiesTheLine() async throws {
             try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
                 try await AppClock.freeze(at: LineDemo.now) {
-                    try LineDemo.seed(world)
+                    try await LineDemo.seed(world)
                     let line = world.appState.line
                     #expect(line.shown.calls.count == 3)
-                    line.query = "beta"
+                    await LineDemo.ask("beta", in: world)
                     #expect(!line.hits.isEmpty)
                     world.appState.deleteEverything()
                     #expect(line.days.allSatisfy { $0.calls.isEmpty && $0.talks.isEmpty })

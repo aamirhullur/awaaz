@@ -5,11 +5,16 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
     let line: LineModel
     var hasSide = true
     var isRead = true
+    // ADR 0011 D371
+    var newest: Int64?
     @ViewBuilder let head: Head
     @ViewBuilder let main: Main
     @ViewBuilder let side: Side
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isWide = true
+    @State private var isAtEnd = true
+
+    private static var end: String { "line.end" }
 
     private struct Settled: Equatable {
         let isRead: Bool
@@ -22,10 +27,13 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     head
                     columns
+                    Color.clear
+                        .frame(height: Brand.Line.pageBottom)
+                        .accessibilityHidden(true)
+                        .id(Self.end)
                 }
                 .padding(.horizontal, Brand.Line.margin)
                 .padding(.top, Brand.Line.headTop)
-                .padding(.bottom, Brand.Line.pageBottom)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: Bool.self) { geometry in
                     geometry.size.width >= Brand.Line.twoColumnLeast
@@ -33,15 +41,31 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
                     isWide = fits
                 }
             }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height
+                    >= geometry.contentSize.height - Brand.Meetings.followSlack
+            } action: { _, isNow in
+                isAtEnd = isNow
+            }
             // ADR 0011 D404
             .onChange(of: Settled(isRead: isRead, isWide: isWide), initial: true) {
-                guard isRead, let spot = line.scroll?.spot, spot == line.lit else { return }
-                proxy.scrollTo(spot, anchor: .center)
+                guard isRead else { return }
+                if let spot = line.scroll?.spot, spot == line.lit {
+                    proxy.scrollTo(spot, anchor: .center)
+                } else if newest != nil {
+                    proxy.scrollTo(Self.end, anchor: .bottom)
+                }
+            }
+            // ADR 0011 D371
+            .onChange(of: newest) { _, newest in
+                guard isAtEnd, newest != nil else { return }
+                proxy.scrollTo(Self.end, anchor: .bottom)
             }
             .onChange(of: line.scroll) { _, scroll in
-                guard let spot = scroll?.spot else { return }
-                withAnimation(reduceMotion ? nil : Brand.Motion.fade) {
-                    proxy.scrollTo(spot, anchor: .center)
+                guard let scroll else { return }
+                // ADR 0011 D417
+                withAnimation(reduceMotion || scroll.isAtOnce ? nil : Brand.Motion.fade) {
+                    proxy.scrollTo(scroll.spot, anchor: .center)
                 }
             }
         }

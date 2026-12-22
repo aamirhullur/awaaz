@@ -104,6 +104,7 @@ import Testing
             "how many apps are on the microphone, how many calls are seen, and how many apps have held it 2 s, counts only"
         ),
         "Awaaz/History/HistoryModel.swift": .init(["what"], "the step that failed, a fixed phrase"),
+        "Awaaz/Line/LineModel.swift": .init(["what"], "the step that failed, a fixed phrase"),
         "Awaaz/Take/AudioPump.swift": .init(
             ["takeID", "(ContinuousClock.now - pressedAt).milliseconds", "takeID", "takeID"],
             "take ids and the first audio's delay"),

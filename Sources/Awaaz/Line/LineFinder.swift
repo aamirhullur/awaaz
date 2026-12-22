@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 // ADR 0011 D410
-struct LineFinder {
+nonisolated struct LineFinder: Sendable {
     let words: [String]
 
     static let small: Set<String> = [
@@ -19,8 +19,11 @@ struct LineFinder {
     }
 
     // ADR 0011 D410
-    var rarest: String? {
-        words.map(Self.stem).max { $0.count < $1.count }.flatMap { $0.count > 2 ? $0 : nil }
+    static let unstored: Set<String> = ["you", "them", "speaker"]
+
+    // ADR 0011 D410
+    var sought: [String] {
+        words.filter { !Self.unstored.contains($0) && !$0.allSatisfy(\.isNumber) }.map(Self.stem)
     }
 
     static func words(of text: String) -> [String] {
@@ -75,7 +78,7 @@ struct LineFinder {
         .sorted { $0.at > $1.at }
     }
 
-    func marked(_ text: String) -> AttributedString {
+    @MainActor func marked(_ text: String) -> AttributedString {
         var marked = AttributedString(text)
         let stems = words.map(Self.stem)
         for range in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map({

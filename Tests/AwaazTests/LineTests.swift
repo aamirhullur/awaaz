@@ -173,10 +173,10 @@ import Testing
         #expect(LineFinder("what about you").words == ["what", "about", "you"])
     }
 
-    @Test func theStoreIsAskedForTheLongestWord() {
-        #expect(LineFinder("when does the beta go out").rarest == "beta")
-        #expect(LineFinder("who is it").rarest == "who")
-        #expect(LineFinder("it is").rarest == nil)
+    @Test func theStoreIsAskedForWhatItCanHold() {
+        #expect(LineFinder("when does the beta go out").sought == ["beta", "go", "out"])
+        #expect(LineFinder("what did you say about signing").sought == ["sign"])
+        #expect(LineFinder("Speaker 3 and the papers").sought == ["paper"])
     }
 }
 
@@ -207,5 +207,22 @@ import Testing
         let across = LineCrumbs.weekTitle(
             from: try day(9, 28), to: try day(10, 2), calendar: calendar)
         #expect(across.hasSuffix(try day(10, 2).formatted(.dateTime.month(.wide).day())))
+    }
+
+    // ADR 0011 D404
+    @Test func aLongTitleIsCutInTheBar() {
+        #expect(LineCrumbs.short("Release planning") == "Release planning")
+        let long = LineCrumbs.short(String(repeating: "Release planning, ", count: 9))
+        #expect(long.count <= Brand.Line.titleCrumb)
+        #expect(long.hasSuffix("..."))
+    }
+
+    // ADR 0011 D404
+    @Test func theLastLaneHoldsEverybodyWhoDoesNotFit() {
+        func people(_ count: Int) -> [MeetingConversation.Person] {
+            (0..<count).map { .init(voice: .speaker(UUID()), name: "Speaker \($0)") }
+        }
+        #expect(LineLanes.named(of: people(6)).count == 6)
+        #expect(LineLanes.named(of: people(9)).count == 5)
     }
 }

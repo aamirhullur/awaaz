@@ -25,6 +25,8 @@ struct MainWindow: View {
         .onDisappear {
             undoManager?.removeAllActions(withTarget: appState.history)
             undoManager?.removeAllActions(withTarget: appState.transcripts)
+            // ADR 0011 D416
+            if appState.showsLine { appState.putLineAway() }
         }
     }
 

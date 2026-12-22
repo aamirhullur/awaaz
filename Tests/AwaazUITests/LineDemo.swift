@@ -23,7 +23,7 @@ enum LineDemo {
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: start) ?? start
     }
 
-    static func seed(_ world: UIWorld) throws {
+    static func seed(_ world: UIWorld) async throws {
         for (number, take) in takes.enumerated() {
             let landed =
                 take.landed
@@ -48,6 +48,7 @@ enum LineDemo {
         state.transcripts.readVoiceprints = { _ in known }
         state.transcripts.reload()
         state.line.follow(state.history, state.transcripts)
+        await state.line.reading?.value
     }
 
     static func open(_ call: UUID, in world: UIWorld) async {
@@ -56,6 +57,13 @@ enum LineDemo {
         state.transcripts.open(call)
         await state.transcripts.suggesting?.value
         state.line.follow(call: call)
+        await state.line.reading?.value
+    }
+
+    // ADR 0011 D410
+    static func ask(_ question: String, in world: UIWorld) async {
+        world.appState.line.query = question
+        await world.appState.line.finding?.value
     }
 
     private static func levels(seconds: Int, seed: Int) -> [UInt8] {

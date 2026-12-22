@@ -514,6 +514,22 @@ final class AppState {
         if !history.hasStoredHistory { line.forgetTicks() }
     }
 
+    // ADR 0011 D416
+    func putLineAway() {
+        transcripts.close()
+        history.selection = []
+        line.leave()
+        page = .today
+    }
+
+    // ADR 0011 D410
+    private func forgetAQuestion(_ id: UUID) {
+        guard showsLine, history.rows.first(where: { $0.id == id })?.isAQuestion == true else {
+            return
+        }
+        _ = history.delete(ids: [id])
+    }
+
     // ADR 0012 D73
     func quit(clock: any Clock<Duration> = ContinuousClock()) async -> Bool {
         // ADR 0005 D2
@@ -547,11 +563,12 @@ final class AppState {
             history.reload()
         }
         // ADR 0013 D434
-        coordinator.stored = { [weak coordinator, weak pruner] id in
+        coordinator.stored = { [weak self, weak coordinator, weak pruner] id in
             pruner?.stored(id)
             if let store = coordinator?.store {
                 E2EMode.noteStoredTakes(in: store)
             }
+            self?.forgetAQuestion(id)
         }
     }
 

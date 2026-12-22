@@ -7,22 +7,49 @@ struct LineLanes: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Array(lanes.enumerated()), id: \.element.id) { index, person in
+            ForEach(Array(named.enumerated()), id: \.element.id) { index, person in
                 LineLaneName(call: call, person: person, line: line)
-                    .frame(
-                        width: Brand.Line.laneGutter - Brand.Spacing.md,
-                        height: Brand.Line.laneLabelHeight, alignment: .leading
-                    )
-                    .offset(
-                        x: Brand.Line.margin,
-                        y: LineGeometry.lane(index) - Brand.Line.laneLabelHeight / 2)
+                    .modifier(LineLanePlace(lane: index))
+            }
+            if named.count < call.people.count {
+                Text("\(call.people.count - named.count) others")
+                    .font(Brand.Line.laneName)
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .lineLimit(1)
+                    .help(call.people.dropFirst(named.count).map(\.name).formatted())
+                    .modifier(LineLanePlace(lane: named.count))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var lanes: ArraySlice<MeetingConversation.Person> {
-        call.people.prefix(Brand.Line.mostLanes)
+    // ADR 0011 D404
+    private var named: ArraySlice<MeetingConversation.Person> {
+        Self.named(of: call.people)
+    }
+
+    // ADR 0011 D404
+    static func named(
+        of people: [MeetingConversation.Person]
+    ) -> ArraySlice<MeetingConversation.Person> {
+        people.count > Brand.Line.mostLanes
+            ? people.prefix(Brand.Line.mostLanes - 1) : people[...]
+    }
+}
+
+// ADR 0011 D404
+private struct LineLanePlace: ViewModifier {
+    let lane: Int
+
+    func body(content: Content) -> some View {
+        content
+            .frame(
+                width: Brand.Line.laneGutter - Brand.Spacing.md,
+                height: Brand.Line.laneLabelHeight, alignment: .leading
+            )
+            .offset(
+                x: Brand.Line.margin,
+                y: LineGeometry.lane(lane) - Brand.Line.laneLabelHeight / 2)
     }
 }
 

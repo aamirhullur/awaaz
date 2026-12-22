@@ -15,7 +15,11 @@ struct LineCallPage: View {
             line.place == .call($0.transcript.meeting.id) ? $0 : nil
         }
         let said = line.focused?.said ?? []
-        LinePage(line: line, hasSide: !said.isEmpty, isRead: conversation != nil) {
+        let isLive = conversation?.transcript.meeting.state == .recording
+        LinePage(
+            line: line, hasSide: !said.isEmpty, isRead: conversation != nil,
+            newest: isLive ? conversation?.transcript.lines.last?.id : nil
+        ) {
             LineHead(title: line.focused?.title ?? "", lead: lead) {
                 Button(copied ? "Copied" : "Copy", action: copy)
                     .buttonStyle(.awaaz)

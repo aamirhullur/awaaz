@@ -64,23 +64,40 @@ struct LineWindow: View {
     }
 
     private var asking: some View {
+        VStack(spacing: Brand.Spacing.sm) {
+            if let trouble { LineTrouble(text: trouble) }
+            asker
+        }
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            LinearGradient(
+                stops: [
+                    .init(color: Brand.Color.page.opacity(0), location: 0),
+                    .init(color: Brand.Color.page, location: Brand.Line.askCover),
+                ], startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: Brand.Line.askFade)
+            .allowsHitTesting(false)
+        }
+    }
+
+    // ADR 0011 D418
+    private var trouble: String? {
+        line.error ?? appState.history.error ?? appState.transcripts.error
+    }
+
+    private var asker: some View {
         LineAsk(line: line, isFocused: $isAskFocused)
             // ADR 0011 D404
             .onKeyPress(.leftArrow) { turn(by: -1) }
             .onKeyPress(.rightArrow) { turn(by: 1) }
+            // ADR 0011 D417
+            .onKeyPress(.upArrow) { line.step(by: -1) ? .handled : .ignored }
+            .onKeyPress(.downArrow) { line.step(by: 1) ? .handled : .ignored }
+            .onKeyPress(.space) { line.playLit() ? .handled : .ignored }
+            .onSubmit { line.openLit() }
             .padding(.horizontal, Brand.Line.margin)
             .padding(.bottom, Brand.Line.askBottom)
-            .frame(maxWidth: .infinity)
-            .background(alignment: .bottom) {
-                LinearGradient(
-                    stops: [
-                        .init(color: Brand.Color.page.opacity(0), location: 0),
-                        .init(color: Brand.Color.page, location: Brand.Line.askCover),
-                    ], startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: Brand.Line.askFade)
-                .allowsHitTesting(false)
-            }
     }
 
     private var title: String {
@@ -97,8 +114,10 @@ struct LineWindow: View {
     }
 
     private func turn(by days: Int) -> KeyPress.Result {
-        guard line.query.isEmpty, line.place == .day else { return .ignored }
-        line.show(dayOffset: days)
+        guard line.query.isEmpty, line.place == .day || line.place == .week else {
+            return .ignored
+        }
+        line.turn(by: days)
         return .handled
     }
 
@@ -125,6 +144,27 @@ struct LineWindow: View {
     }
 }
 
+// ADR 0011 D418
+private struct LineTrouble: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Brand.Font.historyMeta)
+            .foregroundStyle(Brand.Color.danger)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, Brand.Spacing.md)
+            .padding(.vertical, Brand.Spacing.xs)
+            .background(
+                Brand.Color.page,
+                in: .rect(cornerRadius: Brand.Line.crumbRadius, style: .continuous)
+            )
+            .padding(.horizontal, Brand.Line.margin)
+            .accessibilityIdentifier("line.trouble")
+    }
+}
+
 // ADR 0011 D411
 private struct LineFollowing: ViewModifier {
     let line: LineModel
@@ -140,7 +180,9 @@ private struct LineFollowing: ViewModifier {
         let meetings = appState.transcripts
         content
             .onAppear { line.follow(history, meetings) }
-            .onChange(of: history.rows) { line.reloadTalks() }
+            .onChange(of: history.revision) { line.reloadTalks() }
+            // ADR 0011 D416
+            .onChange(of: history.today) { line.dayChanged() }
             .onChange(of: meetings.rows) { line.reloadCalls() }
             .onChange(of: meetings.conversation) { _, conversation in
                 if let conversation { line.take(conversation) }

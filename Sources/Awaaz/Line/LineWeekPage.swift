@@ -27,7 +27,7 @@ struct LineWeekPage: View {
     }
 
     private func title(open: Int, promises: Int) -> String {
-        guard promises > 0 else { return line.week.contains(line.today) ? "This week" : "The week" }
+        guard promises > 0 else { return line.holds(line.today) ? "This week" : "The week" }
         if open == 0 { return "Everything you said you would do is done" }
         return open == 1
             ? "1 thing you said you would do" : "\(open) things you said you would do"

@@ -12,7 +12,7 @@ extension OffscreenUI {
         {
             try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
                 try await AppClock.freeze(at: LineDemo.now) {
-                    try LineDemo.seed(world)
+                    try await LineDemo.seed(world)
                     world.appState.showsLine = false
                     await world.appState.refreshCalendarAccess()
                     try await prepare(world)
