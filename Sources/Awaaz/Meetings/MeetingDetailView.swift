@@ -72,6 +72,7 @@ struct MeetingDetailView: View {
                     .foregroundStyle(Brand.Color.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(Brand.Meetings.titleNarrowestScale)
+                    .help(model.conversation?.title ?? "")
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("meetings.title")
             }
@@ -91,7 +92,6 @@ struct MeetingDetailView: View {
                     .accessibilityIdentifier("page.subtitle")
             }
         }
-        .fixedSize()
     }
 
     private var isLive: Bool {

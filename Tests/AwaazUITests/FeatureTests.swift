@@ -780,6 +780,16 @@ extension OffscreenUI {
                         button: MeetingMenu.calendarTitle)
                 }
                 await appState.record(UIWorld.callApp)
+                // ADR 0011 D423
+                #expect(
+                    await eventually { appState.meetings.eventTitle == MeetingFixture.eventTitle })
+                await AppClock.freeze(at: UIWorld.now.addingTimeInterval(65)) {
+                    appState.menuOpened()
+                }
+                #expect(throws: Never.self) {
+                    try world.environment(MenuContent()).inspect()
+                        .find(text: "Recording \(MeetingFixture.eventTitle), 1:05")
+                }
                 await appState.stopRecording()
                 let saved = try world.store.meetings(limit: 5).first?.meeting
                 #expect(saved?.title == MeetingFixture.eventTitle)

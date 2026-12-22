@@ -85,6 +85,7 @@ struct MeetingPanelContent: View {
                 .font(Brand.Meeting.title)
                 .foregroundStyle(Brand.Color.textPrimary)
                 .lineLimit(1)
+                .help(title ?? "")
                 .accessibilityLabel(title.map { "\($0), \(call)" } ?? call)
                 .accessibilityIdentifier("meeting.title")
             Spacer(minLength: 0)

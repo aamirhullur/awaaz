@@ -78,7 +78,7 @@ struct MenuContent: View {
             byHand: appState.frontApp.start, failure: appState.meetings.failure,
             calendar: appState.calendarAccess,
             hasMeetings: appState.transcripts.hasMeetings, now: appState.menuOpenedAt,
-            callUnheard: appState.meetings.callUnheard)
+            title: appState.meetings.eventTitle, callUnheard: appState.meetings.callUnheard)
         if !menu.items.isEmpty {
             Divider()
             ForEach(Array(menu.items.enumerated()), id: \.offset) { _, item in

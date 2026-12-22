@@ -292,6 +292,8 @@ import Testing
             }
             calendar.release()
             #expect(await eventually { call.meetings.eventContext != nil })
+            for _ in 0..<20 { try await call.rig.store.queue.write { _ in } }
+            #expect(call.meetings.eventTitle == nil, "the call was not named for the event")
             await call.meetings.stop()
             #expect(call.transcript?.meeting.title == "Pricing, my notes")
             #expect(call.meetings.phase == .idle)

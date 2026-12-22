@@ -649,7 +649,6 @@ final class MeetingCoordinator {
         live = nil
         callHearing = .waiting
         people = []
-        eventTitle = nil
         // ADR 0017 D22
         excerpt = MeetingExcerpt()
         var saved: SavedMeeting?
@@ -690,6 +689,7 @@ final class MeetingCoordinator {
         }
         guard self.recording?.id == recording.id else { return }
         isPaused = false
+        eventTitle = nil
         phase = .idle
         logger.notice("meeting \(recording.id, privacy: .public) ended")
         ended?(recording.id)
@@ -1015,7 +1015,7 @@ final class MeetingCoordinator {
                 logger.notice("meeting \(recording.id, privacy: .public) keeps its own title")
                 return
             }
-            if live?.id == recording.id { eventTitle = title }
+            if self.recording?.id == recording.id { eventTitle = title }
         } catch {
             logger.error("meeting \(recording.id, privacy: .public) title not stored: \(error)")
         }

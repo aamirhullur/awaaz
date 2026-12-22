@@ -582,6 +582,29 @@ import Testing
         }
     }
 
+    // ADR 0011 D423
+    @Test func theCalendarsTitleReachesTheListAndTheOpenCallBeforeAWordIsSaid() async throws {
+        let calendar = FakeCalendar(access: .granted, events: MeetingCalendarTests.around)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            let model = MeetingsModel(center: NotificationCenter())
+            model.store = call.rig.store
+            let following = Task { await model.follow(call.meetings) }
+            defer { following.cancel() }
+            try await call.start()
+            let id = try #require(call.meeting)
+            #expect(await eventually { model.rows.first?.id == id })
+            model.open(id)
+            #expect(model.rows.first?.title == nil)
+            #expect(model.conversation?.title == "Call call")
+            calendar.release()
+            #expect(await eventually { model.rows.first?.title == MeetingCalendarTests.title })
+            #expect(model.conversation?.title == MeetingCalendarTests.title)
+            #expect(call.lines.isEmpty)
+            await call.meetings.stop()
+        }
+    }
+
     // ADR 0011 D367
     @Test func aCallBeingRecordedSitsAtTheTopAndItsLinesArriveAsTheyAreHeard() async throws {
         try await MeetingCoordinatorTests().withCall { call in
