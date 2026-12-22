@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- The text under the name field, which says where a suggested name comes from, is shown in full instead of being cut after one line.
+- In the rename popover, a long suggested name and the line that explains Them are shown in full instead of being cut after one line.

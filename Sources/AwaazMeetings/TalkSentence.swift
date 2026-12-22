@@ -27,6 +27,11 @@ struct TalkSentence: Sendable {
         !words.indices.contains(index) || words[index].ends
     }
 
+    func clause(from start: Int) -> ArraySlice<String> {
+        let end = words[start...].firstIndex(where: \.ends) ?? words.count - 1
+        return keys[start...end]
+    }
+
     // ADR 0017 D59
     var tag: Int? {
         let start = words.dropLast().lastIndex(where: \.ends).map { $0 + 1 } ?? 0
@@ -79,10 +84,14 @@ struct TalkSentence: Sendable {
     }
 
     static func key(_ word: some StringProtocol) -> String {
-        String(word).replacing("\u{2019}", with: "'")
+        let folded = String(word).replacing("\u{2019}", with: "'")
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+        return String(folded.map { strokes[$0] ?? $0 })
     }
 
+    private static let strokes: [Character: Character] = [
+        "\u{F8}": "o", "\u{142}": "l", "\u{111}": "d",
+    ]
     private static let stops: Set<Character> = [".", "!", "?", "\u{2026}", "\n", "\r\n"]
     private static let pauses: Set<Character> = [
         ",", ";", ":", "\"", "(", ")", "\u{2014}", "\u{2013}", "\u{201C}", "\u{201D}",
