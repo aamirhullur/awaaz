@@ -8,8 +8,22 @@ enum CutReason: String, Sendable {
 
     static func reasoned(_ cuts: Set<Int>, in words: ArraySlice<String>) -> Set<Int> {
         var kept = Set<Int>()
-        for run in runs(of: cuts) where find(for: run, in: words) != nil { kept.formUnion(run) }
+        for run in runs(of: cuts) {
+            let cue = cueStarts(words[run].map(key)).min() ?? 0
+            let whole = cue > 0 ? widened(run, in: words) : run
+            if find(for: whole, in: words) != nil { kept.formUnion(whole) }
+        }
         return kept
+    }
+
+    // ADR 0019 D16
+    private static func widened(_ run: Range<Int>, in words: ArraySlice<String>) -> Range<Int> {
+        let before = words[..<run.lowerBound]
+        let start = before.lastIndex(where: endsSentence).map { $0 + 1 } ?? before.startIndex
+        let first = (start..<run.lowerBound).first { index in
+            isNext(words[index..<run.lowerBound].map(opened), at: run.upperBound, in: words)
+        }
+        return (first ?? run.lowerBound)..<run.upperBound
     }
 
     static func find(for run: Range<Int>, in words: ArraySlice<String>) -> CutReason? {
@@ -22,17 +36,15 @@ enum CutReason: String, Sendable {
             return small.contains(key(next)) || Kind(next) == .number ? .sound : nil
         }
         if isQuoted(run, in: words) { return nil }
-        let starts = cueStarts(keys)
-        if starts.contains(0) {
-            let isDoubled =
-                keys.count == 1 && small.contains(keys[0]) && opened(keys[0]) == opened(next)
-            return isDoubled ? .saidAgain : nil
+        if let cue = cueStarts(keys).min() {
+            if cue == 0 {
+                let isDoubled =
+                    keys.count == 1 && small.contains(keys[0]) && opened(keys[0]) == opened(next)
+                return isDoubled ? .saidAgain : nil
+            }
+            let said = run.lowerBound..<(run.lowerBound + cue)
+            if isTakenBack(said, before: run.upperBound, in: words) { return .takenBack }
         }
-        let isTaken = starts.contains {
-            isTakenBack(
-                run.lowerBound..<(run.lowerBound + $0), before: run.upperBound, in: words)
-        }
-        if isTaken { return .takenBack }
         return isSaidAgain(run, in: words) ? .saidAgain : nil
     }
 
@@ -88,21 +100,23 @@ enum CutReason: String, Sendable {
             hasKind
             && kind(at: said.lowerBound, in: words[..<said.upperBound]) == kind(at: next, in: words)
         if !isFirm || cue[0] == "wait", !closes(last), !isOneKind { return false }
+        if cue[0] == "i", !closes(last), closes(words[next - 1]) { return false }
+        if weight.contains(key(follower)) { return false }
         if endsSentence(last) {
             let end = words[next...].first(where: endsSentence) ?? words[words.endIndex - 1]
             let isAnswered = last.last == "?" && answers.contains(cue[0]) && end.last != "?"
             if isAnswered || (opensSentence && !isFirm) { return false }
         }
         if hasKind {
-            let isDoubled =
-                !opensSentence && slots.contains(key(follower))
-                && key(words[said.lowerBound - 1]) == key(follower)
-            return isOneKind && !isDoubled
+            return isOneKind
                 && !(Kind(follower) == .number && isInsideNumber(said.lowerBound, in: words))
         }
-        return changesWords(said, before: next, in: words)
-            && !(answers.contains(cue[cue.count - 1]) && !closes(words[next - 1])
-                && !isSameKindSecond(said, before: next, in: words))
+        if leavesNumber(said, before: next, in: words) { return false }
+        if isUnchanged(said, before: next, in: words) {
+            return said.count > 2 && hanging.contains(key(last))
+        }
+        return !isTalkedAbout(said, before: next, in: words)
+            && !isDenial(said, before: next, in: words)
             && takesPlace(of: said, before: next, cue: cue, isFirm: isFirm, in: words)
     }
 
@@ -130,24 +144,60 @@ enum CutReason: String, Sendable {
     }
 
     // ADR 0019 D17
-    private static func changesWords(
+    private static func isUnchanged(
         _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
     ) -> Bool {
+        isNext(plain(said, in: words), at: next, in: words)
+    }
+
+    private static func plain(_ said: Range<Int>, in words: ArraySlice<String>) -> [String] {
         var same = words[said].map(opened)
         while same.count > 1, let last = same.last, ["and", "but"].contains(last) {
             same.removeLast()
         }
-        return !isNext(same, at: next, in: words)
+        return same
     }
 
     // ADR 0019 D17
-    private static func isSameKindSecond(
+    private static func leavesNumber(
         _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
     ) -> Bool {
+        guard said.lowerBound > words.startIndex else { return false }
+        let before = words[said.lowerBound - 1]
+        return Kind(before) == .number && !closes(before)
+            && words[next...].prefix(said.count).contains { Kind(opened($0)) == .number }
+    }
+
+    // ADR 0019 D17
+    private static func isTalkedAbout(
+        _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
+    ) -> Bool {
+        guard said.count > 1, articles.contains(key(words[said.lowerBound])) else { return false }
+        return words[next...].dropFirst().first.map(opened) == plain(said, in: words).last
+    }
+
+    // ADR 0019 D17
+    private static func isDenial(
+        _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
+    ) -> Bool {
+        let cue = words[next - 1]
+        guard answers.contains(key(cue)), !closes(cue) else { return false }
+        let (last, follower) = (words[said.upperBound - 1], key(words[next]))
+        if articles.contains(follower) || pronouns.contains(follower) {
+            let ahead = words[next...].prefix(said.count)
+            guard ahead.count == said.count, let end = ahead.last else { return true }
+            let endsTheSame = said.count > 1 && opened(end) == opened(last)
+            let startsTheSame =
+                said.count > 2 && isNext(words[said].prefix(2).map(opened), at: next, in: words)
+            return !(endsTheSame || startsTheSame || closes(end))
+        }
+        if prepositions.contains(follower), follower == key(words[said.lowerBound]), !closes(last) {
+            return false
+        }
         guard said.count > 1, next + 1 < words.endIndex,
             let second = Kind(words[said.lowerBound + 1])
-        else { return false }
-        return second == Kind(words[next + 1])
+        else { return true }
+        return second != Kind(words[next + 1])
     }
 
     // ADR 0019 D16
@@ -215,7 +265,11 @@ enum CutReason: String, Sendable {
                 && !(size == 1 && ["is", "was"].contains(keys[0]) && isAsked)
         }
         let opens = isSmall(keys[0]) || openers.contains(opened(keys[0]))
-        return run.count == size && (opens || hanging.contains(keys[keys.count - 1]))
+        let isNamedAgain =
+            articles.contains(keys[0]) && closes(words[run.upperBound - 1])
+            && !(before.last.map(closes) ?? true)
+        return run.count == size && !isNamedAgain
+            && (opens || hanging.contains(keys[keys.count - 1]))
             && before.last.map(opened) != unit.last.map(opened)
             && before.suffix(size).map(opened) != unit.map(opened)
             && !closes(words[run.upperBound + size - 1])
@@ -339,6 +393,7 @@ extension CutReason {
     private static let cues = erasing.union(firm).union(soft).union(fillers.map { [$0] })
     private static let inside = erasing.union(firm).union([["actually"]])
     private static let answers = set("no nope nah")
+    private static let weight = set("seriously really honestly literally truly")
 
     private static let fillers = set("oh um uh er err ere eh ah ur erm uhm hmm mm")
     private static let sounds = set("a u um uh er ah hm mm hmm eh am al oh uhm erm")

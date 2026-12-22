@@ -46,7 +46,12 @@ import Testing
             Case("It is made out of [iron, sorry,] ferrite and glue.", .takenBack),
             Case("Put it [on the shelf, no,] under the shelf.", .takenBack),
             Case("[Order the medium one. Wait.] Order the large one.", .takenBack),
-            Case("[Should we wait, no.] Should we go ahead?", .takenBack),
+            Case("Meet outside [the museum, no] the library, at seven.", .takenBack),
+            Case("[It was Ingrid who called, no] it was Tobiah who called.", .takenBack),
+            Case("Move it [to the shed no] to the garage.", .takenBack),
+            Case(
+                "[The hive on the right has, sorry,] the hive on the right has no queen.",
+                .takenBack),
             Case("[The door is open. Scratch that.] We can go home now.", .takenBack),
             Case("I need [um] two chairs.", .sound),
             Case("I need [a] two chairs.", .sound),
@@ -87,6 +92,13 @@ import Testing
             Case("The hill is [steep, and I mean] steep.", nil),
             Case("Call [four four seven, no,] on Monday.", nil),
             Case("I was [late, sorry,] traffic was bad.", nil),
+            Case("It should [be blue, no,] seriously, blue is best.", nil),
+            Case("You know [the thing I mean,] the little one on the side.", nil),
+            Case("Give him half [a tablet, no,] a quarter tablet.", nil),
+            Case("It is a talk with [the old mayor, no,] the mayor was boring.", nil),
+            Case("Say yes [to the soup, no] to the salad.", nil),
+            Case("We land on [the Wednesday no] the flight is overnight.", nil),
+            Case("It is not the printer, it is [the cable,] the cable behind it.", nil),
             Case("Send it to the [design team,] the whole team.", nil),
             Case("[There are rules, and] there are rules.", nil),
             Case("[I was thinking we could,] maybe Omar should drive.", nil),
@@ -129,6 +141,12 @@ import Testing
             .map(String.init)
         #expect(CutReason.runs(of: [1, 4, 5, 6]) == [1..<2, 4..<7])
         #expect(CutReason.reasoned([1, 4, 5, 6], in: words[...]) == [4, 5, 6])
+    }
+
+    @Test func aCutReachesBackToWhereItsReplacementStarts() {
+        let words = "Meet on Monday, no, on Tuesday, um, at noon.".split(separator: " ")
+            .map(String.init)
+        #expect(CutReason.reasoned([2, 3, 6], in: words[...]) == [1, 2, 3, 6])
     }
 
     @Test func aListTheModelWouldCutIsPastedWhole() async {
