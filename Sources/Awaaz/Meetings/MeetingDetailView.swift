@@ -5,6 +5,8 @@ import SwiftUI
 // ADR 0011 D370
 struct MeetingDetailView: View {
     @Bindable var model: MeetingsModel
+    // ADR 0017 D68
+    var openCalendar: (() -> Void)?
     let delete: () -> Void
     var rename: (MeetingConversation.Voice, String) -> Void = { _, _ in }
     let accept: (UUID) -> Void
@@ -203,16 +205,27 @@ struct MeetingDetailView: View {
 
     private func about(_ conversation: MeetingConversation) -> some View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
-            MeetingPeopleLine(
-                people: conversation.people, lines: conversation.lineCounts,
-                canRename: model.canRenameOpen, rename: rename, suggestions: model.suggestions,
-                accept: accept
-            )
+            WrappingLine {
+                MeetingPeopleLine(
+                    people: conversation.people, lines: conversation.lineCounts,
+                    canRename: model.canRenameOpen, rename: rename,
+                    suggestions: model.suggestions, accept: accept
+                )
+                .foregroundStyle(Brand.Color.textSecondary)
+                // ADR 0011 D402
+                .animation(Brand.Motion.fade, value: model.suggestions)
+                .accessibilityIdentifier("meetings.people")
+                .padding(.trailing, openCalendar == nil ? 0 : Brand.Spacing.md)
+                if let openCalendar {
+                    Button("Name people from your calendar", action: openCalendar)
+                        .buttonStyle(SpeakerSuggestionStyle())
+                        .foregroundStyle(Brand.Color.accent)
+                        .fixedSize()
+                        .help("Set up your calendar in Settings")
+                        .accessibilityIdentifier("meetings.calendar")
+                }
+            }
             .font(Brand.Journal.meta)
-            .foregroundStyle(Brand.Color.textSecondary)
-            // ADR 0011 D402
-            .animation(Brand.Motion.fade, value: model.suggestions)
-            .accessibilityIdentifier("meetings.people")
             if let note = conversation.note {
                 Label {
                     Text(note).foregroundStyle(Brand.Color.textSecondary)

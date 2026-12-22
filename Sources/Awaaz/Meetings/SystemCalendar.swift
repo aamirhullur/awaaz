@@ -2,18 +2,24 @@ import AwaazCore
 import AwaazMeetings
 import EventKit
 import Foundation
+import SwiftUI
+import Synchronization
 import os
 
 // ADR 0017 D29
 nonisolated struct SystemCalendar: MeetingCalendar {
     let status: @Sendable () -> CalendarAccess
     let ask: @Sendable () async -> Void
-    let read: @Sendable (Date, Date) -> [CalendarEvent]
+    let read: @Sendable (Date, Date, Set<String>) -> [CalendarEvent]
+    let list: @Sendable () -> [CalendarAccount]
+    let watch: @Sendable () -> AsyncStream<Void>
 
     static let eventKit = SystemCalendar(
         status: { access(EKEventStore.authorizationStatus(for: .event)) },
         ask: { await request() },
-        read: { readNow(from: $0, to: $1) })
+        read: { readNow(from: $0, to: $1, off: $2) },
+        list: { accountsNow() },
+        watch: { StoreWatch.stream() })
 
     func access() async -> CalendarAccess {
         // ADR 0012 D65
@@ -25,10 +31,17 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         return await access()
     }
 
-    func events(from start: Date, to end: Date) async -> [CalendarEvent] {
+    func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
         // ADR 0012 D65
-        await Blocking.run { read(start, end) }
+        await Blocking.run { read(start, end, off) }
     }
+
+    func accounts() async -> [CalendarAccount] {
+        // ADR 0012 D65
+        await Blocking.run { list() }
+    }
+
+    func changes() -> AsyncStream<Void> { watch() }
 
     static func access(_ status: EKAuthorizationStatus) -> CalendarAccess {
         switch status {
@@ -49,11 +62,86 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         }
     }
 
-    private static func readNow(from start: Date, to end: Date) -> [CalendarEvent] {
+    private static func readNow(
+        from start: Date, to end: Date, off: Set<String>
+    ) -> [CalendarEvent] {
         let store = EKEventStore()
+        // ADR 0017 D60
+        let on: [EKCalendar]? =
+            off.isEmpty
+            ? nil
+            : store.calendars(for: .event).filter { !off.contains($0.calendarIdentifier) }
+        if let on, on.isEmpty { return [] }
         let own = store.defaultCalendarForNewEvents?.calendarIdentifier
-        let overlapping = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        let overlapping = store.predicateForEvents(withStart: start, end: end, calendars: on)
         return store.events(matching: overlapping).map { CalendarEvent($0, defaultCalendar: own) }
+    }
+
+    // ADR 0017 D60
+    private static func accountsNow() -> [CalendarAccount] {
+        let store = EKEventStore()
+        let naming = store.calendars(for: .event).filter {
+            CalendarEvent.Origin($0, defaultCalendar: nil).canNameCalls
+        }
+        let accounts = store.sources.map { source in
+            CalendarAccount(
+                id: source.sourceIdentifier, name: source.title,
+                kind: CalendarAccount.Kind(source.sourceType, title: source.title),
+                calendars: naming.filter { $0.source.sourceIdentifier == source.sourceIdentifier }
+                    .map { calendar in
+                        CalendarAccount.Listed(
+                            id: calendar.calendarIdentifier, name: calendar.title,
+                            color: Color(cgColor: calendar.cgColor))
+                    }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+        }
+        return CalendarAccount.inOrder(accounts.filter { !$0.calendars.isEmpty })
+    }
+}
+
+// ADR 0017 D63
+private nonisolated final class StoreWatch: Sendable {
+    private let store = Mutex<EKEventStore?>(nil)
+    private let token: NotificationCenter.ObservationToken
+
+    private init(_ change: AsyncStream<Void>.Continuation) {
+        token = NotificationCenter.default.addObserver(
+            of: EKEventStore.self, for: .changed
+        ) { _ in
+            change.yield()
+        }
+    }
+
+    static func stream() -> AsyncStream<Void> {
+        let (changes, change) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let watch = StoreWatch(change)
+        change.onTermination = { _ in withExtendedLifetime(watch) {} }
+        Task {
+            // ADR 0012 D65
+            await Blocking.run { watch.connect() }
+            change.yield()
+        }
+        return changes
+    }
+
+    private func connect() {
+        store.withLock { store in
+            store = EKEventStore()
+            _ = store?.sources
+        }
+    }
+}
+
+extension CalendarAccount.Kind {
+    // ADR 0017 D66
+    nonisolated init(_ type: EKSourceType, title: String) {
+        self =
+            switch type {
+            case .local: .onMyMac
+            case .mobileMe: .iCloud
+            case .calDAV where title == "iCloud": .iCloud
+            default: .other
+            }
     }
 }
 
@@ -73,7 +161,8 @@ extension CalendarEvent {
             attendees: (invited + [organizer].compactMap(\.self)).map {
                 Attendee($0, organizes: $0.url == event.organizer?.url)
             },
-            externalID: event.calendarItemExternalIdentifier
+            externalID: event.calendarItemExternalIdentifier,
+            calendarID: event.calendar?.calendarIdentifier
         )
     }
 }

@@ -75,6 +75,10 @@ import Testing
             ["TimelineView(.everyMinute) { context in"],
             "the clock in the drawn menu bar, one wake a minute while onboarding shows it"
         ),
+        "Awaaz/Pages/Settings/SettingsCalendarCard.swift": .init(
+            ["return TimelineView(.everyMinute) { timeline in"],
+            "the next meeting's wait counts down and a passed meeting gives way to the next, one wake a minute while the Meetings tab shows (ADR 0017 D63)"
+        ),
         "Awaaz/Preview/PreviewIndicatorView.swift": .init(
             ["TimelineView(.periodic(from: start, by: reduceMotion ? 1 : 1.0 / 30)) { context in"],
             "the carry countdown ring, drawn only while a carried take counts down (ADR 0011 D233)"

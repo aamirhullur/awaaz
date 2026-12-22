@@ -27,6 +27,26 @@ import Testing
         #expect(context.people == ["Mira Castellanos", "Jonah Abernathy"])
     }
 
+    // ADR 0017 D61
+    @Test func theOthersAreTheNamesACallIsCheckedAgainstWithoutThePersonsOwn() {
+        let start = Date(timeIntervalSinceReferenceDate: 812_000_000)
+        let event = CalendarEvent(
+            title: "Kestrel standup", start: start, end: start, origin: .own,
+            attendees: [
+                Attendee(name: "Mira Castellanos", email: "mira@kestrel.example", isYou: true),
+                Attendee(name: "Mira", email: "Mira@kestrel.example"),
+                Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example"),
+                Attendee(name: "Ines Okafor", email: nil, kind: .unknown),
+                Attendee(name: "jonah abernathy", email: "jonah@mailbox.example"),
+                Attendee(name: nil, email: "pell@kestrel.example"),
+                Attendee(name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
+                Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
+            ])
+        let others = MeetingEventContext.others(in: event)
+        #expect(others == ["Jonah Abernathy", "Ines Okafor"])
+        #expect(Set(others).isSubset(of: MeetingEventContext(event).people))
+    }
+
     @Test(
         arguments: [
             ("tobias.ferreira-lund@kestrel.example", "Tobias Ferreira Lund"),

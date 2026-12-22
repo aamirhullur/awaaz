@@ -80,6 +80,30 @@ import Testing
         }
     }
 
+    // ADR 0017 D60
+    @Test(
+        arguments: [([], title), (["home"], title), (["work"], nil), (["work", "home"], nil)]
+            as [(Set<String>, String?)])
+    func aCalendarThatIsOffNamesNoMeeting(off: Set<String>, title: String?) async throws {
+        let calendar = FakeCalendar(access: .granted) { start in
+            [
+                CalendarEvent(
+                    title: Self.title, start: start.addingTimeInterval(-120),
+                    end: start.addingTimeInterval(1680), origin: .own, attendees: Self.invited,
+                    calendarID: "work")
+            ]
+        }
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            call.meetings.settings.calendarsOff = off
+            try await call.start()
+            try #require(await eventually { calendar.answered == 1 })
+            #expect(calendar.offs == [off])
+            if title != nil { #expect(await eventually { call.meetings.eventContext != nil }) }
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == title)
+        }
+    }
+
     @Test func aTitleThePersonTypedIsNeverReplaced() async throws {
         let calendar = FakeCalendar(access: .granted, events: Self.around)
         calendar.hold()

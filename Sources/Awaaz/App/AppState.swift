@@ -99,6 +99,8 @@ final class AppState {
     let meetings: MeetingCoordinator
     // ADR 0017 D39
     let callWatcher: CallWatcher
+    // ADR 0017 D63
+    let calendars: CalendarModel
     // ADR 0017 D50
     let frontApp: FrontCallApp
     @ObservationIgnored let pruner = TakePruner()
@@ -199,6 +201,7 @@ final class AppState {
             parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
+        calendars = CalendarModel(calendar: meetingParts.calendar, open: meetingParts.open)
         // ADR 0017 D50
         frontApp = FrontCallApp(
             parts: E2EMode.isActive ? MeetingFixture.frontParts : FrontCallApp.Parts())
@@ -269,6 +272,7 @@ final class AppState {
             parts: parts)
         meetings = MeetingCoordinator(takes: coordinator, settings: settings, parts: meetingParts)
         callWatcher = CallWatcher(parts: callParts)
+        calendars = CalendarModel(calendar: meetingParts.calendar, open: meetingParts.open)
         frontApp = FrontCallApp(parts: frontParts)
         shownStoreDirectory = storeDirectory
         self.custody = custody
@@ -424,6 +428,8 @@ final class AppState {
     func refreshCalendarAccess() async {
         let access = await meetings.calendarAccess()
         if access != calendarAccess { calendarAccess = access }
+        // ADR 0017 D63
+        calendars.readAgain()
     }
 
     // ADR 0017 D40
@@ -458,6 +464,8 @@ final class AppState {
     private func watchCalls() {
         let callWatcher = callWatcher
         callWatcher.rules = { [weak self] in self?.settings.callRules ?? [:] }
+        // ADR 0017 D60
+        callWatcher.calendarsOff = { [weak self] in self?.settings.calendarsOff ?? [] }
         callWatcher.meetingRuns = { [weak meetings] in (meetings?.phase ?? .idle) != .idle }
         callWatcher.canStart = { [weak meetings] in meetings?.store != nil }
         callWatcher.starts = { [weak meetings] call in
@@ -487,6 +495,12 @@ final class AppState {
     // ADR 0017 D30
     func askForCalendar() async {
         calendarAccess = await meetings.askForCalendar()
+    }
+
+    // ADR 0017 D68
+    func openCalendarSettings() {
+        defaults.set(SettingsTab.meetings.rawValue, forKey: SettingsKey.settingsTab)
+        openWindow(on: .settings)
     }
 
     // ADR 0011 D358

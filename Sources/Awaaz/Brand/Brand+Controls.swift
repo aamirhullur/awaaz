@@ -14,6 +14,10 @@ extension Brand.Color {
     static let page = translucent(light: (0xFBFAF8, 1), dark: (0x211F1D, 1))
     static let card = translucent(light: (0xFFFFFF, 1), dark: (0x2A2826, 1))
     static let wellDeep = translucent(light: (0xEAE6DF, 1), dark: (0x34322E, 1))
+    // ADR 0017 D62
+    static let inset = translucent(light: (0xF2EFEA, 1), dark: (0x34322E, 1))
+    // ADR 0017 D64
+    static let arrival = translucent(light: (0xAC4E1A, 0.1), dark: (0xE39A55, 0.15))
 
     private static func translucent(
         light: (UInt32, CGFloat), dark: (UInt32, CGFloat)

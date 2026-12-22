@@ -61,6 +61,24 @@ public enum EventMatch {
             among: events.filter { !$0.services.isEmpty }, lead: askLead)
     }
 
+    // ADR 0017 D61
+    /// The events starting before `end` that a call recorded from their start, or from `now` when they have begun, would be named from in whatever app it is held, soonest first.
+    public static func meetings(
+        from now: Date, until end: Date, among events: [CalendarEvent]
+    ) -> [CalendarEvent] {
+        let ordered = events.filter { isMeeting($0) || $0.isCanceled || $0.youDeclined }
+            .sorted { $0.start < $1.start }
+        return ordered.filter { event in
+            guard event.start < end, isMeeting(event) else { return false }
+            let start = max(now, event.start)
+            let around = ordered.filter {
+                $0.start <= start.addingTimeInterval(lead) && start < $0.end
+            }
+            return self.event(recordingAt: start, in: nil, isBrowser: false, among: around)
+                == event
+        }
+    }
+
     static func isMeeting(_ event: CalendarEvent) -> Bool {
         !event.isAllDay && !event.isCanceled && !event.isFree && !event.youDeclined
             && event.end.timeIntervalSince(event.start) < longest && event.isYours

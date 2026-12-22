@@ -107,7 +107,11 @@ struct MenuContent: View {
                     }
                 case .useCalendar:
                     Button(MeetingMenu.calendarTitle) {
-                        Task.immediate { await appState.askForCalendar() }
+                        Task.immediate {
+                            await appState.askForCalendar()
+                            // ADR 0017 D68
+                            appState.openCalendarSettings()
+                        }
                     }
                 }
             }

@@ -66,6 +66,13 @@ extension E2E {
                 try await Self.shootMenu(app, "calendar-offer")
                 try await app.pressStatusMenuItem(MeetingMenu.calendarTitle)
                 try await Wait.until("the offer to go once chosen") { !Self.offers(app) }
+                // ADR 0017 D68
+                let next = AXQuery.id("settings.calendar.next")
+                    .with(text: .contains(MeetingFixture.eventTitle))
+                _ = try await app.element(next, in: try await app.mainWindow())
+                try await app.screenshot(
+                    "calendar-settings", window: try await app.mainWindow(),
+                    comparesWithReference: false)
                 try await Self.openMenu(app)
                 #expect(!Self.offers(app), "asked once, the offer is gone")
                 try await Self.shootMenu(app, "calendar-decided")

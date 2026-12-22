@@ -453,6 +453,78 @@ import Testing
         #expect((named != nil) == names)
     }
 
+    static func ahead(_ events: [CalendarEvent], hours: Double = 7 * 24) -> [String] {
+        EventMatch.meetings(
+            from: start, until: start.addingTimeInterval(hours * 3600), among: events
+        ).map(\.title)
+    }
+
+    // ADR 0017 D61
+    @Test func theMeetingsAheadAreTheOnesThatNameACallSoonestFirst() {
+        let events = [
+            Self.event("Kestrel standup", from: 1440, to: 1455),
+            Self.event("Offsite", from: 0, to: 600, isAllDay: true),
+            Self.event("Called off", from: 10, to: 40, isCanceled: true),
+            Self.event("Lunch", from: 20, to: 50, isFree: true),
+            Self.event("Focus time", from: 30, to: 60, attendees: []),
+            Self.event("Said no", from: 40, to: 70, attendees: [Self.you(.declined)]),
+            Self.event("Choir", from: 45, to: 75, origin: Origin(isSubscribed: true)),
+            Self.event("Roadmap review", from: 90, to: 120),
+            Self.event("Next month", from: 60 * 24 * 8, to: 60 * 24 * 8 + 30),
+        ]
+        #expect(Self.ahead(events) == ["Roadmap review", "Kestrel standup"])
+        #expect(Self.ahead(events, hours: 2) == ["Roadmap review"])
+        #expect(Self.ahead([]).isEmpty)
+    }
+
+    // ADR 0017 D61
+    @Test(arguments: [(0.0, true), (-15.0, true), (-15.1, false)])
+    func aMeetingThatHasBegunIsAheadWhileALateCallStillTakesItsName(
+        minutes: Double, isAhead: Bool
+    ) {
+        let begun = Self.event("Roadmap review", from: minutes, to: 30)
+        #expect(Self.ahead([begun]) == (isAhead ? ["Roadmap review"] : []))
+    }
+
+    // ADR 0017 D61
+    @Test func twoMeetingsAtOnceAreNeitherAheadSinceNeitherNamesACall() {
+        let review = Self.event("Roadmap review", from: 60, to: 90, location: Self.zoomLink)
+        let sync = Self.event("Design sync", from: 60, to: 90, notes: Self.meetLink)
+        let later = Self.event("Kestrel standup", from: 180, to: 195)
+        #expect(Self.ahead([review, sync, later]) == ["Kestrel standup"])
+        #expect(Self.ahead([review, later]) == ["Roadmap review", "Kestrel standup"])
+    }
+
+    // ADR 0017 D61
+    @Test func aMeetingOnTwoCalendarsIsAheadOnceAndNotAtAllOnceDeclinedOnOne() {
+        let own = Self.event("Roadmap review", from: 60, to: 90, id: "review")
+        let team = Self.event(
+            "Roadmap review", from: 60, to: 90, origin: Origin(), id: "review")
+        let declined = Self.event(
+            "Roadmap review", from: 60, to: 90, attendees: [Self.you(.declined)] + Self.others(1),
+            id: "review")
+        #expect(Self.ahead([own, team]) == ["Roadmap review"])
+        #expect(Self.ahead([own, declined]).isEmpty)
+    }
+
+    // ADR 0017 D61
+    @Test func everyMeetingAheadNamesTheCallHeldInItsAppAtItsStart() {
+        let day = (0..<24).map { index in
+            Self.event(
+                "Meeting \(index)", from: Double(index * 25), to: Double(index * 25 + 40),
+                location: index.isMultiple(of: 3) ? nil : Self.zoomLink)
+        }
+        let ahead = EventMatch.meetings(
+            from: Self.start, until: Self.start.addingTimeInterval(86_400), among: day)
+        #expect(!ahead.isEmpty)
+        for event in ahead {
+            #expect(
+                EventMatch.event(
+                    recordingAt: event.start, in: Self.zoomApp, isBrowser: false, among: day)
+                    == event)
+        }
+    }
+
     @Test func aServiceRunsInItsOwnAppOrAKnownBrowser() {
         #expect(Self.runs(.meet, in: Self.browser))
         #expect(Self.runs(.meet, in: "com.apple.Safari"))

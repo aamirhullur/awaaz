@@ -39,11 +39,7 @@ public struct MeetingEventContext: Sendable, Equatable {
         guard let callApp,
             event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
         else { return nil }
-        let yours = Set(event.attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
-        let invitees = event.attendees.filter { attendee in
-            attendee.kind != .room && !attendee.isYou && attendee.response != .declined
-                && (attendee.email.map { !yours.contains($0.lowercased()) } ?? true)
-        }
+        let invitees = event.guests.filter { $0.response != .declined }
         guard invitees.allSatisfy({ $0.kind == .person }) else { return nil }
         var seen = Set<String>()
         let others = invitees.filter { attendee in
@@ -53,6 +49,12 @@ public struct MeetingEventContext: Sendable, Equatable {
         }
         guard others.count == 1 else { return nil }
         return name(of: others[0])
+    }
+
+    // ADR 0017 D61
+    /// The names a call recorded from `event` is checked against, without the person's own.
+    public static func others(in event: CalendarEvent) -> [String] {
+        unique(event.guests.filter { $0.kind != .group }.compactMap(name(of:)))
     }
 
     /// Every name the meeting's lines can be checked against: the people, then the companies.

@@ -19,6 +19,7 @@ import Testing
         #expect(settings.keepTakes == .forever)
         #expect(settings.keepMeetings == .forever)
         #expect(settings.callRules.isEmpty)
+        #expect(settings.calendarsOff.isEmpty)
         #expect(settings.saveAudio)
         #expect(settings.learnFromFixes)
         #expect(settings.mutesOtherAudio)
@@ -53,6 +54,7 @@ import Testing
             keepTakes: .thirtyDays,
             keepMeetings: .sevenDays,
             callRules: ["us.zoom.xos": .always, "meet": .never],
+            calendarsOff: ["calendar-home", "calendar-choir"],
             saveAudio: false,
             learnFromFixes: false,
             tapsToToggle: false,
