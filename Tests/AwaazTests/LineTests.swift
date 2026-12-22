@@ -59,6 +59,24 @@ import Testing
         #expect(geometry.weekRow(at: -20, of: 5) == 0)
         #expect(geometry.weekRow(at: 9000, of: 5) == 4)
     }
+
+    @Test func aCallsBoxOpensUntilItHoldsEveryLane() {
+        let geometry = geometry(call: 1)
+        let closed = geometry.callEdges(base: 88, people: 3, near: 0)
+        let half = geometry.callEdges(base: 88, people: 3, near: 0.5)
+        let open = geometry.callEdges(base: 88, people: 3, near: 1)
+        #expect(closed.lowerBound < 88 && closed.upperBound > 88)
+        #expect(half.lowerBound < closed.lowerBound)
+        #expect(open.lowerBound < LineGeometry.lane(0))
+        #expect(open.upperBound > LineGeometry.lane(2))
+    }
+
+    @Test func aDayOfTheWeekIsDrawnOnlyWhereItFitsAboveTheHours() {
+        let week = LineGeometry.weekHeight(days: 7)
+        for row in 0..<7 { #expect(geometry(week: 1).room(forRow: row, height: week) == 1) }
+        #expect(geometry(week: 0.5, row: 1).room(forRow: 3, height: 200) == 0)
+        #expect(geometry().room(forRow: 1, height: 172) == 1)
+    }
 }
 
 // ADR 0011 D405

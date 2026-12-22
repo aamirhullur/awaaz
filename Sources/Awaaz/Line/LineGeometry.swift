@@ -106,6 +106,28 @@ nonisolated struct LineGeometry: Equatable {
         return Self.between(near, Self.lane(person), zoom.call)
     }
 
+    private var callHalf: CGFloat {
+        Self.between(Brand.Line.callHeight, Brand.Line.weekCallHeight, zoom.week) / 2
+    }
+
+    // ADR 0011 D404
+    func callEdges(base: CGFloat, people: Int, near: Double) -> ClosedRange<CGFloat> {
+        let half = callHalf
+        let around = Brand.Line.laneGap / 2
+        let top = Self.between(base - half, Self.lane(0) - around, near)
+        let bottom = Self.between(base + half, Self.lane(max(people, 1) - 1) + around, near)
+        return top...max(top, bottom)
+    }
+
+    // ADR 0011 D404
+    func room(forRow index: Int, height: CGFloat) -> Double {
+        guard zoom.week > 0 else { return 1 }
+        let base = base(index)
+        let half = callHalf
+        let below = height - Brand.Line.hoursBottom - Brand.Line.titleGap - base - half
+        return Self.unit(Double(min(below, base - half) / Brand.Line.rowFade))
+    }
+
     static func lane(_ person: Int) -> CGFloat {
         Brand.Line.laneTop + CGFloat(min(person, Brand.Line.mostLanes - 1)) * Brand.Line.laneGap
     }

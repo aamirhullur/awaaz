@@ -69,7 +69,7 @@ struct LinePainter {
         let sliding = abs(zoom.row - Double(scene.shown)) > 0.01
         let away = here ? 1 : max(LineGeometry.unit(week * 1.6 - 0.2), sliding ? 1 - week : 0)
         let fade =
-            away * (here ? 1 : 1 - zoom.call)
+            away * (here ? 1 : (1 - zoom.call) * geometry.room(forRow: index, height: height))
             * LineGeometry.between(1, Brand.Line.dimmed, zoom.dim)
         guard fade > 0.01 else { return }
         let quiet = fade * LineGeometry.unit(1 - zoom.call * 1.8)
@@ -213,14 +213,13 @@ struct LinePainter {
         let start = geometry.x(day.hour(call.start))
         let end = geometry.x(day.hour(call.end))
         let marked = scene.isMarked(.call(call.id))
+        let edges = geometry.callEdges(base: base, people: call.people.count, near: near)
         let box = CGRect(
-            x: start - Brand.Line.callInset,
-            y: base - LineGeometry.between(
-                Brand.Line.callHeight, Brand.Line.weekCallHeight, week) / 2,
+            x: start - Brand.Line.callInset, y: edges.lowerBound,
             width: end - start + Brand.Line.callInset * 2,
-            height: LineGeometry.between(Brand.Line.callHeight, Brand.Line.weekCallHeight, week))
+            height: edges.upperBound - edges.lowerBound)
         var context = context
-        context.opacity = opacity * LineGeometry.unit(1 - near * 1.7)
+        context.opacity = opacity * LineGeometry.unit((1 - near) * 4)
         if context.opacity > 0 {
             let shape = Path(
                 roundedRect: box, cornerRadius: Brand.Line.callRadius, style: .continuous)

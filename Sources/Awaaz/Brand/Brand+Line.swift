@@ -14,6 +14,7 @@ extension Brand {
         static let mostLanes = 6
         static let hoursBottom: CGFloat = 14
         static let base: CGFloat = 0.6
+        static let rowFade: CGFloat = 12
 
         static let margin: CGFloat = 40
         static let weekGutter: CGFloat = 86
