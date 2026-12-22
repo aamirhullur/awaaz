@@ -20,6 +20,8 @@ check $'a badge that says Staff, beside another Staff badge' "a lot of stuff to 
 check $'I asked Mike about it, then Mike left' "make it smaller" "make it smaller"
 check $'it says Like there, then Like again' "I told Luke about it" "I told Luke about it"
 check $'Todo\nIn Progress\nDone' "What is on for today" "What is on for today"
+check $'Todo\nIn Progress\nDone' "I have a lot to do, so what is left to do?" "I have a lot to do, so what is left to do?"
+check $'Dreskit\nHome' "open the dres kit" "open the Dreskit"
 check $'Queued\nIn progress\nSuccess' "it is quite good" "it is quite good"
 check $'I asked Claude to look at the logs and then Claude found it' "I can see it in cloud code" "I can see it in Claude code"
 check $'Like the Dresk bot or Tamsel notes' "similar to the dresc bot" "similar to the Dresk bot"
