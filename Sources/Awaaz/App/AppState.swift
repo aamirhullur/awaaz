@@ -508,6 +508,10 @@ final class AppState {
     func deleteEverything() {
         guard !deleteWaitsForTheCall else { return }
         history.deleteAll()
+        // ADR 0011 D413
+        transcripts.reload()
+        line.reload()
+        if !history.hasStoredHistory { line.forgetTicks() }
     }
 
     // ADR 0012 D73
@@ -531,9 +535,12 @@ final class AppState {
         let pruner = pruner
         pruner.isTakeInFlight = { coordinator.hasTakeInFlight }
         let transcripts = transcripts
+        let line = line
         pruner.pruned = {
             history.reload()
             transcripts.reload()
+            // ADR 0011 D413
+            line.reload()
         }
         meetings.ended = { _ in
             pruner.prune()

@@ -2435,3 +2435,9 @@ The window with the line and the one with pages are both in the app, chosen by a
 Where: `Sources/Awaaz/Line/LineStrip.swift` (LineStrip.spoken)
 
 A drawing says nothing to VoiceOver, so the line stands for a list of buttons: the calls of the day shown, or in the week each day and its calls. The takes are not repeated there, since the page under the line reads every one.
+
+### D413. What is deleted leaves the line at once
+
+Where: `Sources/Awaaz/App/AppState.swift` (AppState.deleteEverything, AppState.wirePruner), `Sources/Awaaz/Line/LineModel.swift` (LineModel.reload, LineModel.forgetTicks)
+
+The line keeps the shown week's words in memory so that moving and searching read nothing. Those words are a copy, so whatever deletes takes or calls reads the line again right after: Delete everything, and the daily clean-up of old recordings, also while the window is closed. Delete everything forgets the ticks too. If only a part could be deleted, the line shows what is still stored.

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // ADR 0011 D410
 struct LineFinder {

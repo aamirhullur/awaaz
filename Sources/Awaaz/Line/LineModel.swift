@@ -367,6 +367,12 @@ final class LineModel {
         defaults.set(done.sorted(), forKey: SettingsKey.lineDone)
     }
 
+    // ADR 0011 D413
+    func forgetTicks() {
+        done = []
+        defaults.removeObject(forKey: SettingsKey.lineDone)
+    }
+
     // ADR 0011 D409
     func next(after now: Date) -> LineEvent? {
         days.first { $0.day == today }?.events.first {

@@ -72,6 +72,22 @@ extension OffscreenUI {
             try await demo("words") { $0.appState.page = .dictionary }
         }
 
+        // ADR 0011 D413
+        @Test func deletingEverythingEmptiesTheLine() async throws {
+            try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
+                try await AppClock.freeze(at: LineDemo.now) {
+                    try LineDemo.seed(world)
+                    let line = world.appState.line
+                    #expect(line.shown.calls.count == 3)
+                    line.query = "beta"
+                    #expect(!line.hits.isEmpty)
+                    world.appState.deleteEverything()
+                    #expect(line.days.allSatisfy { $0.calls.isEmpty && $0.talks.isEmpty })
+                    #expect(line.hits.isEmpty)
+                }
+            }
+        }
+
         @Test func empty() async throws {
             try await UIWorld.run(seeded: false) { world in
                 world.appState.showsLine = true

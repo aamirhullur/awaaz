@@ -1,5 +1,5 @@
+import AwaazCore
 import AwaazMeetings
-import AwaazSpeakers
 import AwaazStore
 import Foundation
 
