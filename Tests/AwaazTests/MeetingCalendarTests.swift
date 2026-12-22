@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazMeetings
 import AwaazTestSupport
 import Foundation
@@ -82,9 +83,9 @@ import Testing
 
     // ADR 0017 D60
     @Test(
-        arguments: [([], title), (["home"], title), (["work"], nil), (["work", "home"], nil)]
-            as [(Set<String>, String?)])
-    func aCalendarThatIsOffNamesNoMeeting(off: Set<String>, title: String?) async throws {
+        arguments: [([], true), (["home"], true), (["work"], false), (["work", "home"], false)]
+            as [(Set<String>, Bool)])
+    func aCalendarThatIsOffNamesNoMeeting(off: Set<String>, names: Bool) async throws {
         let calendar = FakeCalendar(access: .granted) { start in
             [
                 CalendarEvent(
@@ -98,9 +99,9 @@ import Testing
             try await call.start()
             try #require(await eventually { calendar.answered == 1 })
             #expect(calendar.offs == [off])
-            if title != nil { #expect(await eventually { call.meetings.eventContext != nil }) }
+            if names { #expect(await eventually { call.meetings.eventContext != nil }) }
             await call.meetings.stop()
-            #expect(call.transcript?.meeting.title == title)
+            #expect(call.transcript?.meeting.title == (names ? Self.title : nil))
         }
     }
 
