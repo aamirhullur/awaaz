@@ -131,6 +131,8 @@ extension Brand {
         static let findPause: Duration = .milliseconds(120)
         static let landing: TimeInterval = 3
         static let titleCrumb = 42
+        static let titleCrumbNarrow = 22
+        static let wideLeast: CGFloat = 980
 
         static let zoomIn: CGFloat = 1.18
         static let zoomOut: CGFloat = 0.85

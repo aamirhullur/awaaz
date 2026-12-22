@@ -1,3 +1,4 @@
+import AppKit
 import AwaazCore
 import SwiftUI
 
@@ -40,6 +41,18 @@ struct LineAsk: View {
         )
         .contentShape(Capsule(style: .circular))
         .onTapGesture { isFocused = true }
+        // ADR 0011 D417
+        .onChange(of: line.query.isEmpty) { _, isEmpty in
+            if isEmpty { Task { Self.forgetTyping() } }
+        }
+    }
+
+    // ADR 0011 D417
+    private static func forgetTyping() {
+        guard let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.isFieldEditor,
+            let text = field.textStorage
+        else { return }
+        field.undoManager?.removeAllActions(withTarget: text)
     }
 
     private var prompt: String {

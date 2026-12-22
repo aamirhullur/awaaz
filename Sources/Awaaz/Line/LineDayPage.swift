@@ -178,7 +178,7 @@ struct LineSay: View {
                 .padding(.horizontal, -Brand.Journal.rowPadding)
             } else {
                 Button {
-                    line.lit = spot
+                    line.unfold(spot)
                 } label: {
                     VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
                         Text(row.finalText)

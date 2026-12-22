@@ -3,6 +3,7 @@ import SwiftUI
 // ADR 0011 D404
 struct LineCrumbs: View {
     let line: LineModel
+    var isNarrow = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -68,7 +69,10 @@ struct LineCrumbs: View {
     private var title: String? {
         switch line.place {
         case .week, .day: nil
-        case .call: Self.short(line.focused?.title ?? "Call")
+        case .call:
+            Self.short(
+                line.focused?.title ?? "Call",
+                to: isNarrow ? Brand.Line.titleCrumbNarrow : Brand.Line.titleCrumb)
         case .words: Page.dictionary.title
         case .privacy: "Privacy"
         case .settings: "Settings"
@@ -76,28 +80,36 @@ struct LineCrumbs: View {
     }
 
     // ADR 0011 D404
-    static func short(_ title: String) -> String {
-        guard title.count > Brand.Line.titleCrumb else { return title }
-        let kept = title.prefix(Brand.Line.titleCrumb - 3)
+    static func short(_ title: String, to most: Int) -> String {
+        guard title.count > most else { return title }
+        let kept = title.prefix(most - 3)
         return kept.trimmingCharacters(in: .whitespaces) + "..."
     }
 
     private var dayTitle: String {
-        line.shownDay.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        line.shownDay.formatted(
+            isNarrow
+                ? .dateTime.weekday(.abbreviated).month(.abbreviated).day()
+                : .dateTime.weekday(.wide).month(.wide).day())
     }
 
     private var weekTitle: String {
         guard let first = line.days.first?.day, let last = line.days.last?.day else { return "" }
-        return Self.weekTitle(from: first, to: last, calendar: AppClock.calendar)
+        return Self.weekTitle(
+            from: first, to: last, calendar: AppClock.calendar,
+            month: isNarrow ? .abbreviated : .wide)
     }
 
     // ADR 0011 D404
-    static func weekTitle(from first: Date, to last: Date, calendar: Calendar) -> String {
-        let start = first.formatted(.dateTime.month(.wide).day())
+    static func weekTitle(
+        from first: Date, to last: Date, calendar: Calendar,
+        month: Date.FormatStyle.Symbol.Month = .wide
+    ) -> String {
+        let start = first.formatted(.dateTime.month(month).day())
         let isOneMonth = calendar.isDate(first, equalTo: last, toGranularity: .month)
         let end =
             isOneMonth
-            ? last.formatted(.dateTime.day()) : last.formatted(.dateTime.month(.wide).day())
+            ? last.formatted(.dateTime.day()) : last.formatted(.dateTime.month(month).day())
         return "\(start) to \(end)"
     }
 }

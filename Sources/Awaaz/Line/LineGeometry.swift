@@ -146,7 +146,7 @@ nonisolated struct LineGeometry: Equatable {
     // ADR 0011 D419
     static func sideDrop(height: CGFloat, in shown: CGRect?) -> CGFloat {
         guard let shown else { return 0 }
-        let tooLong = height + Brand.Line.headTop + Brand.Line.pageBottom - shown.height
+        let tooLong = height + Brand.Line.headTop - shown.height
         return max(shown.minY + Brand.Line.headTop - max(tooLong, 0), 0)
     }
 
