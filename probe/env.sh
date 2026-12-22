@@ -1,1 +1,1 @@
-ME="mira.castellanos@kestrel.example"; U="https://localhost:5232/${ME/@/%40}"; CA="$(dirname "$0")/../out/ca.pem"
+ME="mira.castellanos@kestrel.example"; U="http://localhost:5232/${ME/@/%40}"

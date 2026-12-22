@@ -12,4 +12,4 @@ else
 echo "ATTENDEE;CN=Ines Okafor;PARTSTAT=NEEDS-ACTION;CUTYPE=INDIVIDUAL:mailto:ines@orbitlabs.example"
 echo "ATTENDEE;CN=Studio 4B;PARTSTAT=ACCEPTED;CUTYPE=ROOM:mailto:studio4b@rooms.kestrel.example"
 fi
-echo "END:VEVENT"; echo "END:VCALENDAR"; } | sed 's/$/\r/' | curl -s --cacert "$CA" -w "event $2 %{http_code}\n" -u "$ME:x" -X PUT "$U/$1/$2.ics" -H 'Content-Type: text/calendar' --data-binary @-
+echo "END:VEVENT"; echo "END:VCALENDAR"; } | sed 's/$/\r/' | curl -s -w "event $2 %{http_code}\n" -u "$ME:x" -X PUT "$U/$1/$2.ics" -H 'Content-Type: text/calendar' --data-binary @-

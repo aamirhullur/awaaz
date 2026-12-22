@@ -15,7 +15,7 @@ jobs:
       - run: |
           mkdir -p out; sw_vers
           xcrun swiftc -O -o out/ax probe/ax.swift
-          probe/server.sh; probe/trust.sh
+          probe/server.sh
           probe/account.sh
           log show --last 3m --style compact --predicate 'process == "accountsd" OR process == "CalendarAgent" OR subsystem == "com.apple.CalDAV"' > out/accounts.log || true
           sleep 20; open -a Calendar; sleep 15; screencapture -x out/calendar.png
@@ -52,17 +52,17 @@ jobs:
           mv "$AWAAZ_MODELS_DIR/$N/parakeet_unified_encoder_int8.mlmodelc" "$AWAAZ_MODELS_DIR/$N-shared"
           ls -la "$AWAAZ_MODELS_DIR"/*
       - name: Build, and the same feature with the stand-in calendar
-        run: script/e2e.sh --i-am-away --allow-skips --filter CalendarNames
+        run: touch started; script/e2e.sh --i-am-away --allow-skips --filter CalendarNames
       - name: Proof
         run: |
           mkdir -p out; sw_vers
           xcrun swiftc -O -o out/ax probe/ax.swift
           python3 probe/call.py out/calls
-          probe/server.sh +10; probe/trust.sh
+          probe/server.sh +10
           AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealCalendar
       - if: always()
         run: |
-          mkdir -p out; for d in .build-e2e/artifacts/"$(date +%Y%m%d)"*; do cp -R "$d" out/ || true; done
+          mkdir -p out; find .build-e2e/artifacts -mindepth 1 -maxdepth 1 -newer started -exec cp -R {} out/ \; || true
           log show --last 25m --style compact --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > out/app.log || true
           log show --last 25m --style compact --predicate 'process == "accountsd" OR process == "CalendarAgent" OR subsystem == "com.apple.CalDAV"' > out/accounts.log || true
           rm -rf out/*/roots

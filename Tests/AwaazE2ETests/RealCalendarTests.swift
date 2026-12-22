@@ -212,6 +212,8 @@ extension E2E {
                 try await E2E.Settings.show("Meetings", in: app)
                 try await Self.waitNext(Self.sync, app)
                 try await Self.flip("Work", app)
+                try await Self.run(
+                    ". probe/env.sh; curl -s -u \"$ME:x\" -X DELETE \"$U/Home/kitchen-1.ics\"")
                 try await Self.run("probe/event.sh Home tom-1 'Catch up with Tom' -1 one")
                 try await Self.run("probe/refresh.sh")
                 try await Self.flip("Home", app)
