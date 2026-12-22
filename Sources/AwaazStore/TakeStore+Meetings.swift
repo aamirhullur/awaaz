@@ -472,17 +472,30 @@ extension TakeStore {
         }
     }
 
-    /// Names one speaker, and so every line of that voice; nil takes the name away. An unknown id throws `speakerNotFound`.
+    /// Names one speaker, and so every line of that voice, and drops the clue to its name; nil takes the name away. An unknown id throws `speakerNotFound`.
     public func renameSpeaker(
         id: UUID, to name: String?, source: MeetingSpeakerRecord.NameSource = .person
     ) throws {
         let changed = try queue.write { db -> Int in
-            try db.execute(
-                sql: "UPDATE meeting_speakers SET name = ?, nameSource = ? WHERE id = ?",
-                arguments: [name, name == nil ? nil : source.rawValue, id.uuidString])
+            try Self.name(id, name, from: source, db)
             return db.changesCount
         }
         guard changed > 0 else { throw TakeStoreError.speakerNotFound(id) }
+    }
+
+    // ADR 0007 D119
+    private static func name(
+        _ speaker: UUID, _ name: String?, from source: MeetingSpeakerRecord.NameSource,
+        _ db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+                UPDATE meeting_speakers
+                SET name = ?, nameSource = ?,
+                    clueName = NULL, clueKind = NULL, clueLine = NULL, clueWords = NULL
+                WHERE id = ?
+                """,
+            arguments: [name, name == nil ? nil : source.rawValue, speaker.uuidString])
     }
 
     // ADR 0007 D111
@@ -496,11 +509,7 @@ extension TakeStore {
             let id: UUID
             if let speaker {
                 try Self.requireSpeaker(speaker, of: meeting, db)
-                try db.execute(
-                    sql: "UPDATE meeting_speakers SET name = ?, nameSource = ? WHERE id = ?",
-                    arguments: [
-                        name, MeetingSpeakerRecord.NameSource.person.rawValue, speaker.uuidString,
-                    ])
+                try Self.name(speaker, name, from: .person, db)
                 id = speaker
             } else {
                 let last =

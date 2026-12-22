@@ -1,5 +1,4 @@
 import AwaazCore
-import AwaazSpeakers
 import AwaazStore
 import Foundation
 import Observation
@@ -36,7 +35,7 @@ final class MeetingsModel {
     }
     private(set) var found: [MeetingConversation.Turn] = []
     // ADR 0011 D402
-    private(set) var suggestions: [UUID: String] = [:]
+    private(set) var suggestions: [UUID: SuggestedName] = [:]
     @ObservationIgnored private(set) var suggesting: Task<Void, Never>?
     @ObservationIgnored var announce: @MainActor (String) -> Void = SavedCards.post
     @ObservationIgnored var readVoiceprints: @Sendable (TakeStore) throws -> [Voiceprint] = {
@@ -213,7 +212,7 @@ final class MeetingsModel {
 
     // ADR 0011 D402
     func accept(_ speaker: UUID, undo: UndoManager?) {
-        guard let name = suggestions[speaker],
+        guard let name = suggestions[speaker]?.name,
             let was = conversation?.name(of: .speaker(speaker))
         else { return }
         rename(.speaker(speaker), to: name, undo: undo)
@@ -222,30 +221,10 @@ final class MeetingsModel {
         }
     }
 
-    // ADR 0011 D402
-    nonisolated static func suggestions(
-        for transcript: MeetingTranscript, voiceprints: [Voiceprint]
-    ) -> [UUID: String] {
-        let held = Set(transcript.speakers.compactMap(\.name))
-        let embeddings = voiceprints.map(\.embedding)
-        var suggestions: [UUID: String] = [:]
-        for speaker in transcript.speakers where speaker.name == nil {
-            guard let voice = speaker.voice, let speech = speaker.speech else { continue }
-            switch VoiceprintMatch.match(voice, speech: speech, against: embeddings) {
-            case .named(let index), .ask(let index, _):
-                let name = voiceprints[index].name
-                if !held.contains(name) { suggestions[speaker.id] = name }
-            case .unknown, .tooLittleSpeech:
-                continue
-            }
-        }
-        return suggestions
-    }
-
     // ADR 0011 D374
-    static let nameLimit = 80
+    nonisolated static let nameLimit = 80
 
-    static func speakerName(_ typed: String) -> String {
+    nonisolated static func speakerName(_ typed: String) -> String {
         let words = typed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return String(words.prefix(nameLimit)).trimmingCharacters(in: .whitespaces)
     }
@@ -306,47 +285,52 @@ final class MeetingsModel {
         if conversation != self.conversation {
             self.conversation = conversation
             found = conversation.found(query)
-            suggest(for: transcript, from: store)
+            suggest(for: conversation, from: store)
         }
     }
 
     // ADR 0011 D402
-    private func suggest(for transcript: MeetingTranscript, from store: TakeStore) {
+    private func suggest(for conversation: MeetingConversation, from store: TakeStore) {
         suggesting?.cancel()
         suggesting = nil
-        let held = Set(transcript.speakers.compactMap(\.name))
-        let unnamed = Set(transcript.speakers.filter { $0.name == nil }.map(\.id))
-        suggestions = suggestions.filter { unnamed.contains($0.key) && !held.contains($0.value) }
-        let judged = transcript.speakers.contains {
-            $0.name == nil && $0.voice != nil && ($0.speech ?? 0) >= VoiceprintMatch.leastSpeech
-        }
-        guard isOpenSettled, judged else {
+        guard isOpenSettled else {
             suggestions = [:]
             return
         }
+        // ADR 0011 D415
+        let said = SuggestedName.names(for: conversation, voiceprints: nil)
+        let judged = conversation.transcript.speakers.filter(SuggestedName.isJudged).map(\.id)
+        guard !judged.isEmpty else {
+            suggestions = said
+            return
+        }
+        let held = conversation.transcript.speakers.compactMap(\.name)
+        let kept = suggestions.filter {
+            judged.contains($0.key) && $0.value.isFree(beside: held)
+        }
+        suggestions = kept.merging(said) { _, said in said }
         let read = readVoiceprints
         suggesting = Task { [weak self] in
-            let offers = await Self.suggestions(for: transcript, in: store, read: read)
-            guard let offers, !Task.isCancelled, let self,
-                self.conversation?.transcript == transcript
+            let names = await Self.names(for: conversation, in: store, read: read)
+            guard let names, !Task.isCancelled, let self, self.conversation == conversation
             else { return }
-            self.suggestions = offers
+            self.suggestions = names
         }
     }
 
     // ADR 0012 D75
-    private nonisolated static func suggestions(
-        for transcript: MeetingTranscript, in store: TakeStore,
+    private nonisolated static func names(
+        for conversation: MeetingConversation, in store: TakeStore,
         read: @escaping @Sendable (TakeStore) throws -> [Voiceprint]
-    ) async -> [UUID: String]? {
+    ) async -> [UUID: SuggestedName]? {
         guard !Task.isCancelled else { return nil }
         do {
             return try await store.onQueue { store in
-                suggestions(for: transcript, voiceprints: try read(store))
+                SuggestedName.names(for: conversation, voiceprints: try read(store))
             }
         } catch {
-            Logger.app.error("voiceprints not read, no name is suggested: \(error)")
-            return [:]
+            Logger.app.error("voiceprints not read, no judged voice is given a name: \(error)")
+            return SuggestedName.names(for: conversation, voiceprints: nil)
         }
     }
 

@@ -226,7 +226,7 @@ The system's prompt is never popped by a meeting starting, since it would land o
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.nameFromCalendar(_:))
 
-The logs say only whether a meeting matched an event and how many people and companies it gave, never a title, name, address or link, in any build. Events are read into memory for the one match and dropped; the invite list is not stored, and nothing read from the calendar leaves the app.
+The logs say only whether a meeting matched an event and how many people and companies it gave, never a title, name, address or link, in any build. Events are read into memory for the one match and dropped; the invite list is not stored, only the one name the talk points at for a voice that has none (D72), and nothing read from the calendar leaves the app.
 
 ### D33. Call apps are a table, and a browser tab's call service is read from its host
 
@@ -437,7 +437,7 @@ Where: `Sources/AwaazMeetings/MeetingTalk.swift` (MeetingTalk, MeetingTalk.sugge
 
 A saved call of several people reads You, Priya, Speaker 3: the calendar names someone only when one other person is invited (D55), a voiceprint only a voice named before (ADR 0016 D23), and Meet's marks only in Meet (D43). But people say each other's names. "Thanks, Tom" as a voice stops says the voice may be Tom, "Lena, what do you think?" says the next one may be Lena, and "Hi, this is Tom" says it outright. This reads only Awaaz's own lines and the matched event, so it works the same in every call app, and nothing leaves the Mac.
 
-`MeetingTalk` takes the lines with the voice of each, the people invited, the names voices already have and the person's dictionary, and gives each unnamed voice one name, two when it is truly between two people, or nothing. Each name comes with the clue behind it: the line, its words as said (at most 12) and who said them, so a screen can show the reason and the person can judge it. It is a suggestion, never a name: nothing is stored under it.
+`MeetingTalk` takes the lines with the voice of each, the people invited, the names voices already have and the person's dictionary, and gives each unnamed voice one name, two when it is truly between two people, or nothing. Each name comes with the clue behind it: the line, its words as said (at most 12) and who said them, so a screen can show the reason and the person can judge it. It is a suggestion, never a name: the voice has none until the person says so (D72).
 
 The invited people are the only names it can offer. `InviteList` leaves out rooms and the person's own addresses, as D55 does. It keeps those who declined, marked, so "Thanks, Raj" to someone who declined after all counts against another name instead of being unknown, though Raj is not offered. It also says whether the list is whole: a group, someone the calendar gives no kind for, or someone with no name means others may be on the call, which matters to D71's last step. Unlike D55 it does not ask for a link to the call app: with a wrong event the names said on the call are mostly not the names invited, so there is no clue. The list lives in memory with the rest of the event (D28, D31).
 
@@ -491,10 +491,12 @@ The rules were found with a Python copy of them, not in the repo, on 220 public 
 
 How well the voices are sorted matters most. On the same 25 minute cuts, 10% of the turns put on a wrong voice gave 13 wrong of 216 names, and two people sorted into one voice gave 31 wrong of 107. With a third of the speakers not invited, 8 of 151 were wrong, 5 of them from the last step. These are edited transcripts of podcasts, where people name each other more, and with cleaner text, than on most calls; the rules have not been tried on a real call.
 
-### D72. The rules run when the end sort finishes, and only counts are logged until a screen shows the names
+### D72. The rules run when the end sort finishes, and each clear name is kept with its voice as a question
 
-Where: `Sources/Awaaz/Meetings/MeetingCoordinator+Speakers.swift` (MeetingCoordinator.completeSorting(of:with:marks:invited:invites:in:), MeetingCoordinator.logNamesFromTalk(of:_:_:invites:in:)), `Sources/Awaaz/Meetings/SpeakerAssignment+Talk.swift` (SpeakerAssignment.suggestedNames(in:invites:dictionary:)), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (stop, sort), `Tests/AwaazTests/TalkNamingTests.swift`
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator+Speakers.swift` (MeetingCoordinator.completeSorting(of:with:marks:invited:invites:in:), MeetingCoordinator.namesFromTalk(of:_:_:invites:in:)), `Sources/Awaaz/Meetings/SpeakerAssignment+Talk.swift` (SpeakerAssignment.suggestedNames(in:invites:dictionary:), SpeakerAssignment.speakers(asking:)), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (stop, sort), `Tests/AwaazTests/TalkNamingTests.swift`
 
-Once a meeting's voices are sorted and stored, and one of them has no name, the rules read the lines against the event's people and the log says how many unnamed voices they would name and how many of those as the last one left. No name, word or line is logged (D31). That shows on real calls how often there is anything to suggest, before any screen depends on it. It runs after the meeting is stored as ready, so it cannot change what is saved. The Saved card waits for it: the Python copy (D71) reads the longest of its 220 transcripts, 22,700 words, in 0.09 s; the Swift has not been timed.
+Once a meeting's voices are sorted, and one of them has no name, the rules read the lines against the event's people. This is the one moment that has both the sorted voices and the invite list, which lives in memory only (D31). When they give a voice exactly one name, that name and its clue are stored with the voice (ADR 0007 D119), in the transaction that stores the voices and makes the meeting ready, so no reader ever sees a ready meeting that will ask a moment later. The voice itself stays unnamed: only the person's click names it (ADR 0011 D414). When it may be either of two people nothing is kept, since the page has no way to ask that yet. A call with no calendar event keeps nothing.
 
-The names do not go into the suggestions a saved meeting shows today (ADR 0011 D402): those read "Sounds like", which would give a false reason, and they are worked out when the meeting is opened, when the invite list is gone (D31). A screen that shows these names has to say the clue, and keep the suggestions when the sort ends or keep the list.
+The log says how many unnamed voices the rules would name, for how many of them one name, and how many of those as the last one left. No name, word or line is logged (D31).
+
+The rules now run before the voices are stored, so the time they take is added to the sorting state. The Python copy (D71) reads the longest of its 220 transcripts, 22,700 words, in 0.09 s; the Swift has not been timed.

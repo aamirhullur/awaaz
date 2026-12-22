@@ -13,6 +13,11 @@ struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord
     // ADR 0007 D114
     var voice: Data?
     var speechSeconds: Double?
+    // ADR 0007 D119
+    var clueName: String?
+    var clueKind: String?
+    var clueLine: Int64?
+    var clueWords: String?
 
     init(_ record: MeetingSpeakerRecord, meetingID: UUID) {
         id = record.id.uuidString
@@ -23,6 +28,11 @@ struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord
         voiceprintID = record.voiceprintID?.uuidString
         voice = record.voice.map(Self.data)
         speechSeconds = record.voice == nil ? nil : record.speech
+        let clue = name == nil ? record.clue : nil
+        clueName = clue?.name
+        clueKind = clue?.kind.rawValue
+        clueLine = clue?.line
+        clueWords = clue?.words
     }
 
     // ADR 0007 D114
@@ -52,6 +62,15 @@ struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord
         return MeetingSpeakerRecord(
             id: uuid, label: label, name: name, nameSource: name == nil ? nil : source,
             voiceprintID: voiceprintID.flatMap(UUID.init(uuidString:)),
-            voice: voice.flatMap(Self.voice), speech: voice == nil ? nil : speechSeconds)
+            voice: voice.flatMap(Self.voice), speech: voice == nil ? nil : speechSeconds,
+            clue: clue)
+    }
+
+    // ADR 0007 D119
+    private var clue: SpeakerClue? {
+        guard name == nil, let clueName, let clueLine, let clueWords,
+            let kind = clueKind.flatMap(SpeakerClue.Kind.init(rawValue:))
+        else { return nil }
+        return SpeakerClue(name: clueName, kind: kind, line: clueLine, words: clueWords)
     }
 }

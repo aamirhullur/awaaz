@@ -18,6 +18,8 @@ nonisolated struct E2EFixture: Sendable {
     static let longAppFlag = "--e2e-long-app"
     static let longMail = App(
         name: "Bramblewood Correspondence Studio", bundleID: "com.example.bramblewood")
+    // ADR 0013 D455
+    static let asksNamesFlag = "--e2e-asks-names"
 
     static let missedTodayID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000004")!
     static let audioTakeID = UUID(uuidString: "E2E00000-0000-4000-8000-000000000006")!
@@ -27,6 +29,7 @@ nonisolated struct E2EFixture: Sendable {
     static let namedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000001")!
     static let unsortedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000002")!
     static let interruptedMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000003")!
+    static let askingMeetingID = UUID(uuidString: "E2E00000-0000-4000-9000-000000000004")!
 
     // ADR 0013 D28
     static let words = ["Parakeet", "SwiftUI"]
@@ -52,7 +55,9 @@ nonisolated struct E2EFixture: Sendable {
     // ADR 0013 D325
     let meetings: [StoredMeeting]
 
-    init(now: Date, calendar: Calendar = .current, mail: App = Self.mail) {
+    init(
+        now: Date, calendar: Calendar = .current, mail: App = Self.mail, asksNames: Bool = false
+    ) {
         self.now = now
         self.calendar = calendar
         let today = calendar.startOfDay(for: now)
@@ -121,8 +126,78 @@ nonisolated struct E2EFixture: Sendable {
         learnedWord = Learned(
             replacement: Replacement(spoken: Self.learnedWordHeard, written: "SwiftUI"),
             app: Self.notes, at: at(-1, 16, 5))
-        meetings = Self.meetings(at: at)
+        meetings =
+            Self.meetings(at: at) + (asksNames ? [Self.askingMeeting(startedAt: at(0, 11, 0))] : [])
     }
+
+    // ADR 0013 D455
+    private static func askingMeeting(startedAt: Date) -> StoredMeeting {
+        func speaker(
+            _ label: Int, _ name: String? = nil,
+            from source: MeetingSpeakerRecord.NameSource? = nil, voice: [Float]? = nil,
+            clue: SpeakerClue? = nil
+        ) -> MeetingSpeakerRecord {
+            MeetingSpeakerRecord(
+                id: UUID(uuidString: "E2E00000-0000-4000-9200-00000000000\(label)")!, label: label,
+                name: name, nameSource: source, voice: voice, speech: voice == nil ? nil : 45,
+                clue: clue)
+        }
+        let firstLine: Int64 = 1001
+        let thanks = firstLine + Int64(askingTalk.count)
+        let you = speaker(1, "You", from: .you)
+        let lena = speaker(2, "Lena", from: .meet, voice: [1, 0, 0])
+        let tom = speaker(
+            3, voice: [0, 1, 0],
+            clue: SpeakerClue(
+                name: "Tom Becker", kind: .thanked, line: thanks, words: "Thanks, Tom"))
+        let nadia = speaker(
+            4, voice: [0, 0, 1],
+            clue: SpeakerClue(
+                name: "Nadia Ruiz", kind: .introduced, line: firstLine + 1, words: "Hi, I'm Nadia"))
+        let voices = [lena, nadia, tom, you]
+        let said =
+            askingTalk.enumerated().map { index, text in (voices[index % voices.count], text) }
+            + [(lena, "Thanks, Tom. That settles the order.")]
+        let lines = said.enumerated().map { index, said in
+            MeetingLineRecord(
+                id: firstLine + Int64(index), track: said.0 == you ? .you : .call,
+                speakerID: said.0.id, start: Double(index * 12 + 4), end: Double(index * 12 + 11),
+                heard: said.1.lowercased(), text: said.1)
+        }
+        return StoredMeeting(
+            meeting: MeetingRecord(
+                id: askingMeetingID, startedAt: startedAt,
+                endedAt: startedAt.addingTimeInterval(600), title: "Kestrel weekly sync",
+                appBundleID: safari.bundleID, appName: safari.name, state: .ready,
+                locale: "en_US"),
+            speakers: [you, lena, tom, nadia], lines: lines, names: [], marks: [])
+    }
+
+    private static let askingTalk = [
+        "Morning, everyone. Shall we start with the boxes?",
+        "Hi, I'm Nadia. I pack the orders in the north shed.",
+        "I drew three sizes, and the small one fits most orders.",
+        "How many of the small ones do we need a week?",
+        "About two hundred, going by last month.",
+        "The shed has room for a month of them, flat.",
+        "Then one delivery a month is enough.",
+        "What about the tape?",
+        "We changed the tape in spring, and nobody has complained.",
+        "It holds, but it is loud to pull.",
+        "There is a quiet kind for a little more.",
+        "Let us try one roll of it.",
+        "Good. Then the labels.",
+        "The labels curl when the shed is cold.",
+        "The printer has a setting for thicker paper.",
+        "I can change that after the call.",
+        "Please do, and tell the shed when it is done.",
+        "We will save the old ones for returns.",
+        "The return address changed too, so check that.",
+        "I have the new one here.",
+        "Then the last thing is who orders the boxes.",
+        "It was always the shed before.",
+        "I will order them today and send the bill round.",
+    ]
 
     private static func meetings(at: (Int, Int, Int) -> Date) -> [StoredMeeting] {
         let you = MeetingSpeakerRecord(

@@ -24,12 +24,7 @@ struct SpeakerNameButton: View {
         .popover(isPresented: $isRenaming, arrowEdge: .bottom) {
             SpeakerRenameView(
                 name: name, lines: lines, isEveryoneElse: isEveryoneElse,
-                suggestion: suggestion.map { suggestion in
-                    SpeakerSuggestion(name: suggestion.name) {
-                        isRenaming = false
-                        suggestion.accept()
-                    }
-                }
+                suggestion: suggestion?.closing { isRenaming = false }
             ) { newName in
                 isRenaming = false
                 rename(newName)

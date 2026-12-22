@@ -2,19 +2,40 @@ import SwiftUI
 
 // ADR 0011 D402
 struct SpeakerSuggestion {
-    let name: String
+    let suggested: SuggestedName
     let accept: () -> Void
+    // ADR 0011 D414
+    var show: (() -> Void)?
+
+    var name: String { suggested.name }
+    var why: String { suggested.why }
 }
 
 extension SpeakerSuggestion {
     init?(
-        for voice: MeetingConversation.Voice, in suggestions: [UUID: String], canRename: Bool,
-        accept: @escaping (UUID) -> Void
+        for voice: MeetingConversation.Voice, in suggestions: [UUID: SuggestedName],
+        canRename: Bool, accept: @escaping (UUID) -> Void, show: ((Int64) -> Void)? = nil
     ) {
-        guard canRename, case .speaker(let id) = voice, let name = suggestions[id] else {
+        guard canRename, case .speaker(let id) = voice, let suggested = suggestions[id] else {
             return nil
         }
-        self.init(name: name) { accept(id) }
+        self.init(suggested: suggested, accept: { accept(id) })
+        if let show, let line = suggested.line { self.show = { show(line) } }
+    }
+
+    func closing(_ close: @escaping () -> Void) -> SpeakerSuggestion {
+        SpeakerSuggestion(
+            suggested: suggested,
+            accept: {
+                close()
+                accept()
+            },
+            show: show.map { show in
+                return {
+                    close()
+                    show()
+                }
+            })
     }
 }
 
@@ -55,9 +76,9 @@ struct SpeakerSuggestionButton: View {
         .onHover { isHovered = $0 }
         .animation(Brand.Motion.fade, value: isHovered)
         .padding(.leading, 2 * wash + Brand.Spacing.sm)
-        .help("Sounds like \(suggestion.name). Click to name \(speaker) as \(suggestion.name).")
+        .help("\(suggestion.why) Click to name \(speaker) as \(suggestion.name).")
         .accessibilityLabel("Name \(speaker) as \(suggestion.name)")
-        .accessibilityHint("This voice sounds like \(suggestion.name).")
+        .accessibilityHint(suggestion.why)
         .accessibilityIdentifier("meetings.suggestion")
     }
 }

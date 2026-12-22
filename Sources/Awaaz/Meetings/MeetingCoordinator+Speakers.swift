@@ -31,9 +31,13 @@ extension MeetingCoordinator {
                         lines, keeping: speakers, marks: marks, invited: invited)
                     : SpeakerAssignment(
                         lines, by: sorting, marks: marks, invited: invited, voiceprints: prints)
+                // ADR 0017 D72
+                let offered = await namesFromTalk(
+                    of: meeting, lines, assignment, invites: invites, in: store)
+                let sorted = assignment.speakers(asking: offered)
                 try await store.onQueue { [assignment] store in
                     try store.completeSpeakerSorting(
-                        of: meeting, speakers: assignment.speakers, lines: assignment.lines)
+                        of: meeting, speakers: sorted, lines: assignment.lines)
                 }
                 let named = { (source: MeetingSpeakerRecord.NameSource) in
                     assignment.speakers.filter { $0.nameSource == source }.count
@@ -42,11 +46,6 @@ extension MeetingCoordinator {
                 logger.notice(
                     "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers, \(named(.meet), privacy: .public) named by Meet, \(named(.calendar), privacy: .public) by the calendar and \(named(.voiceprint), privacy: .public) by voiceprint"
                 )
-                // ADR 0017 D72
-                if let invites, assignment.speakers.contains(where: { $0.name == nil }) {
-                    await logNamesFromTalk(
-                        of: meeting, lines, assignment, invites: invites, in: store)
-                }
                 return
             } catch {
                 logger.error(
@@ -62,20 +61,23 @@ extension MeetingCoordinator {
     }
 
     // ADR 0017 D72
-    private nonisolated static func logNamesFromTalk(
+    private nonisolated static func namesFromTalk(
         of meeting: UUID, _ lines: [MeetingLineRecord], _ assignment: SpeakerAssignment,
-        invites: InviteList, in store: TakeStore
-    ) async {
+        invites: InviteList?, in store: TakeStore
+    ) async -> [UUID: [NameSuggestion]] {
+        let unnamed = assignment.speakers.filter { $0.name == nil }.count
+        guard let invites, unnamed > 0 else { return [:] }
         // ADR 0012 D75
         let vocabulary = try? await store.onQueue { store in try store.vocabulary() }
         let offered = assignment.suggestedNames(
             in: lines, invites: invites, dictionary: vocabulary?.replacements ?? [])
-        let unnamed = assignment.speakers.filter { $0.name == nil }.count
+        let clear = offered.values.filter { $0.count == 1 }.count
         let last = offered.values.filter { $0.contains { $0.clue.kind == .last } }.count
         // ADR 0017 D31
         Logger.app.notice(
-            "meeting \(meeting, privacy: .public) talk suggests a name for \(offered.count, privacy: .public) of \(unnamed, privacy: .public) unnamed speakers, \(last, privacy: .public) as the last one left"
+            "meeting \(meeting, privacy: .public) talk suggests a name for \(offered.count, privacy: .public) of \(unnamed, privacy: .public) unnamed speakers, \(clear, privacy: .public) of them one name and \(last, privacy: .public) as the last one left"
         )
+        return offered
     }
 
     // ADR 0016 D26

@@ -244,6 +244,15 @@ enum Migrations {
                 table.add(column: "words", .blob)
             }
         }
+        // ADR 0007 D119
+        migrator.registerMigration("v18", foreignKeyChecks: .immediate) { db in
+            try db.alter(table: "meeting_speakers") { table in
+                table.add(column: "clueName", .text)
+                table.add(column: "clueKind", .text)
+                table.add(column: "clueLine", .integer)
+                table.add(column: "clueWords", .text)
+            }
+        }
         return migrator
     }
 }

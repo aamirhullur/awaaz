@@ -162,7 +162,8 @@ struct MeetingDetailView: View {
                             voiceLines: lines[turn.voice] ?? 0, canRename: model.canRenameOpen,
                             suggestion: SpeakerSuggestion(
                                 for: turn.voice, in: model.suggestions,
-                                canRename: model.canRenameOpen, accept: accept)
+                                canRename: model.canRenameOpen, accept: accept,
+                                show: { model.reveal($0) })
                         ) { name in
                             rename(turn.voice, name)
                         }
@@ -206,7 +207,7 @@ struct MeetingDetailView: View {
             MeetingPeopleLine(
                 people: conversation.people, lines: conversation.lineCounts,
                 canRename: model.canRenameOpen, rename: rename, suggestions: model.suggestions,
-                accept: accept
+                accept: accept, show: { model.reveal($0) }
             )
             .font(Brand.Journal.meta)
             .foregroundStyle(Brand.Color.textSecondary)

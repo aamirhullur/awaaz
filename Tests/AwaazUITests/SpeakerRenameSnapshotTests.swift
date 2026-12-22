@@ -1,3 +1,4 @@
+import AwaazStore
 import SwiftUI
 import Testing
 
@@ -111,7 +112,9 @@ extension OffscreenUI {
             Snapshots.assertScreens(
                 SpeakerRenameView(
                     name: "Speaker 2", lines: 4,
-                    suggestion: SpeakerSuggestion(name: long) {}, rename: { _ in }, cancel: {}
+                    suggestion: SpeakerSuggestion(
+                        suggested: SuggestedName(name: long, reason: .soundsLike), accept: {}),
+                    rename: { _ in }, cancel: {}
                 )
                 .background(Color(nsColor: .windowBackgroundColor)),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopoverSuggestion")
@@ -129,9 +132,11 @@ extension OffscreenUI {
                     voice: index == 0 ? .you : index == names.count - 1 ? .them : .speaker(UUID()),
                     name: name)
             }
-            var suggestions: [UUID: String] = [:]
+            var suggestions: [UUID: SuggestedName] = [:]
             for (person, name) in zip(people[1...4], ["Cy", "Cy", long, Self.accented]) {
-                if case .speaker(let id) = person.voice { suggestions[id] = name }
+                if case .speaker(let id) = person.voice {
+                    suggestions[id] = SuggestedName(name: name, reason: .soundsLike)
+                }
             }
             let line = MeetingPeopleLine(
                 people: people, canRename: true, rename: { _, _ in }, suggestions: suggestions,
@@ -152,10 +157,12 @@ extension OffscreenUI {
                 + (1...20).map {
                     MeetingConversation.Person(voice: .speaker(UUID()), name: "Speaker \($0)")
                 }
-            var suggestions: [UUID: String] = [:]
+            var suggestions: [UUID: SuggestedName] = [:]
             for (index, person) in people.enumerated() where index.isMultiple(of: 2) {
                 if case .speaker(let id) = person.voice {
-                    suggestions[id] = index == 10 ? Self.accented : "Person \(index)"
+                    suggestions[id] = SuggestedName(
+                        name: index == 10 ? Self.accented : "Person \(index)",
+                        reason: .soundsLike)
                 }
             }
             let line = MeetingPeopleLine(
@@ -168,6 +175,79 @@ extension OffscreenUI {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Brand.Color.page)
             Snapshots.assertScreens(line, size: .width(Self.width), named: "twentyVoices")
+        }
+
+        static func said(
+            _ kind: SpeakerClue.Kind, _ words: String, by speaker: String = "Lena",
+            name: String = "Tom Becker"
+        ) -> SuggestedName {
+            SuggestedName(
+                name: name,
+                reason: .said(
+                    SpeakerClue(name: name, kind: kind, line: 1, words: words), by: speaker))
+        }
+
+        // ADR 0011 D414
+        @Test func renamePopoverWithTheReason() {
+            Snapshots.assertScreens(
+                SpeakerRenameView(
+                    name: "Speaker 3", lines: 6,
+                    suggestion: SpeakerSuggestion(
+                        suggested: Self.said(.thanked, "Thanks, Tom"), accept: {}, show: {}),
+                    rename: { _ in }, cancel: {}
+                )
+                .background(Color(nsColor: .windowBackgroundColor)),
+                size: .width(Brand.Meetings.renameWidth), named: "renamePopoverReason")
+        }
+
+        // ADR 0011 D414
+        @Test func aReasonForEachClue() {
+            let long = "Maximiliana Theodora Castellanos-Wordsworth of the Platform Team"
+            let suggested = [
+                Self.said(.introduced, "Hi, I'm Tom"),
+                Self.said(.asked, "Tom, can you go next", by: "You"),
+                Self.said(.greeted, "Hi, Tom", by: "Speaker 2"),
+                Self.said(.thanked, "Thanks, Tom"),
+                Self.said(.last, "Thanks, Raj"),
+                Self.said(
+                    .asked,
+                    "Maximiliana, could you tell everyone where the quarterly numbers for the",
+                    by: Self.accented, name: long),
+            ]
+            let reasons = VStack(alignment: .leading, spacing: Brand.Spacing.lg) {
+                ForEach(Array(suggested.enumerated()), id: \.offset) { _, suggested in
+                    SuggestionReason(
+                        suggestion: SpeakerSuggestion(
+                            suggested: suggested, accept: {},
+                            show: suggested.line == nil ? nil : {}),
+                        speaker: "Speaker 3")
+                }
+            }
+            .padding(Brand.Spacing.md)
+            .background(Color(nsColor: .windowBackgroundColor))
+            Snapshots.assertScreens(
+                reasons, size: .width(Brand.Meetings.renameWidth), named: "reasons")
+        }
+
+        // ADR 0011 D414
+        @Test func aVoiceTheTalkPointsAtAsksInThePeopleLine() {
+            let tom = UUID()
+            let line = MeetingPeopleLine(
+                people: [
+                    MeetingConversation.Person(voice: .you, name: "You"),
+                    MeetingConversation.Person(voice: .speaker(UUID()), name: "Lena"),
+                    MeetingConversation.Person(voice: .speaker(tom), name: "Speaker 3"),
+                    MeetingConversation.Person(voice: .speaker(UUID()), name: "Speaker 4"),
+                ],
+                canRename: true, rename: { _, _ in },
+                suggestions: [tom: Self.said(.thanked, "Thanks, Tom")], accept: { _ in }
+            )
+            .font(Brand.Journal.meta)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .padding(Brand.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Brand.Color.page)
+            Snapshots.assertScreens(line, size: .width(Self.width), named: "peopleLineAsks")
         }
 
         private static let accented = "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard"

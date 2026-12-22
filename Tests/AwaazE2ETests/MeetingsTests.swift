@@ -232,6 +232,113 @@ extension E2E {
             }
         }
 
+        static let asking = "Morning, everyone. Shall we start with the boxes?"
+        static let asks = [
+            "Name Speaker 3 as Tom Becker", "Name Speaker 4 as Nadia Ruiz",
+        ]
+
+        static func questions(_ app: AppSession) -> [String] {
+            app.elements(.id("meetings.suggestion")).compactMap { $0.snapshot.text }
+        }
+
+        static func openAsking(_ app: AppSession) async throws {
+            try await open(app, holding: asking, title: "Kestrel weekly sync")
+        }
+
+        // ADR 0011 D414
+        @Test func aVoiceTheTalkPointsAtAsksAndOneClickNamesIt() async throws {
+            try await withApp(arguments: { _ in [E2EFixture.asksNamesFlag] }) { app in
+                try await Self.openAsking(app)
+                try await Wait.until("both questions") { Self.questions(app) == Self.asks }
+                let question = try await app.element(
+                    AXQuery.id("meetings.suggestion").with(text: .exact(Self.asks[0])))
+                let help = question.help ?? ""
+                #expect(
+                    help.contains("Lena said \"Thanks, Tom\" right after this voice."), "\(help)")
+                try await app.screenshot(
+                    "meeting-asks", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+
+                try await app.relaunch()
+                try await Self.openAsking(app)
+                try await Wait.until("both questions after the relaunch") {
+                    Self.questions(app) == Self.asks
+                }
+                try await app.press(
+                    AXQuery.id("meetings.suggestion").with(text: .exact(Self.asks[0])))
+                try await Wait.until("only the other question left") {
+                    Self.questions(app) == [Self.asks[1]]
+                }
+                #expect(
+                    try await app.text(.id("meetings.people"))
+                        == "With You, Lena, Tom Becker, and Speaker 4")
+                try await Wait.until("the voice's turns to say Tom Becker") {
+                    let turns = Self.turns(app)
+                    return turns.contains { $0.contains("Tom Becker") }
+                        && !turns.contains { $0.contains("Speaker 3") }
+                }
+                try await app.screenshot(
+                    "meeting-answered", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+
+                try await app.relaunch()
+                try await Self.openAsking(app)
+                try await Wait.until("the answered question gone for good") {
+                    Self.questions(app) == [Self.asks[1]]
+                }
+                #expect(
+                    try await app.text(.id("meetings.people"))
+                        == "With You, Lena, Tom Becker, and Speaker 4")
+            }
+        }
+
+        // ADR 0011 D414
+        @Test func theReasonInTheRenamePopoverGoesToItsLine() async throws {
+            try await withApp(arguments: { _ in [E2EFixture.asksNamesFlag] }) { app in
+                try await Self.openAsking(app)
+                let line = AXQuery.id("meetings.turn").with(text: .contains("That settles the"))
+                try await Wait.until("both questions") { Self.questions(app) == Self.asks }
+                #expect(app.elements(line).isEmpty, "the line is far below the first turns")
+                try await app.press(AXQuery.id("meetings.person").with(text: .exact("Speaker 3")))
+                let popover = try await app.element(.id("meetings.rename"), in: app.app)
+                let reason = try await app.element(.id("meetings.rename.reason"), in: popover)
+                #expect(
+                    reason.snapshot.text == "Lena said \"Thanks, Tom\" right after this voice.")
+                let window = try #require(try await app.mainWindow().frame)
+                try await CalendarNames.shoot(window, "meeting-asks-why", for: app)
+                try await app.press(.id("meetings.rename.reason"), in: popover)
+                try await app.waitGone(.id("meetings.rename"), in: app.app)
+                _ = try await app.element(line)
+                try await app.screenshot(
+                    "meeting-asks-line", window: try await app.mainWindow(),
+                    comparesWithReference: false)
+            }
+        }
+
+        // ADR 0011 D414
+        @Test func undoingAnAnswerBringsTheQuestionBack() async throws {
+            try await withApp(arguments: { _ in [E2EFixture.asksNamesFlag] }) { app in
+                try await Self.openAsking(app)
+                try await Wait.until("both questions") { Self.questions(app) == Self.asks }
+                try await app.press(
+                    AXQuery.id("meetings.suggestion").with(text: .exact(Self.asks[0])))
+                try await Wait.until("only the other question left") {
+                    Self.questions(app) == [Self.asks[1]]
+                }
+                try await app.pressMenuItem(["Edit", "Undo"], identifier: "undo:")
+                try await app.waitOrSkip(
+                    "the question back after Edit > Undo",
+                    because:
+                        "Undo acts on the key window, and an app in the background may have none"
+                ) {
+                    Self.questions(app) == Self.asks
+                }
+                #expect(
+                    try await app.text(.id("meetings.people"))
+                        == "With You, Lena, Speaker 3, and Speaker 4")
+            }
+        }
+
         @Test func anInterruptedMeetingSaysSoAndKeepsItsLines() async throws {
             try await withApp { app in
                 try await app.show(.meetings)

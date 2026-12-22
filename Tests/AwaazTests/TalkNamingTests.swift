@@ -65,4 +65,72 @@ import Testing
         #expect(assigned.lines[2] == nil)
         #expect(assigned.suggestedNames(in: lines, invites: Self.invites).isEmpty)
     }
+
+    static func sorted(
+        _ said: [(MeetingLineRecord.Track, String)], voices: [Int?], invites: InviteList?,
+        dictionary: [Replacement] = []
+    ) async throws -> MeetingTranscript {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-talk-names-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        for rule in dictionary { try store.setReplacement(rule, at: .now) }
+        let meeting = MeetingRecord(
+            startedAt: Date(timeIntervalSinceReferenceDate: 800_000_000),
+            endedAt: Date(timeIntervalSinceReferenceDate: 800_000_060), appName: "Zoom",
+            state: .sorting, locale: "en-US")
+        try store.createMeeting(meeting)
+        for (index, line) in said.enumerated() {
+            try store.appendLine(
+                to: meeting.id, track: line.0, start: Double(index) * 3,
+                end: Double(index) * 3 + 2, heard: "", text: line.1)
+        }
+        await MeetingCoordinator.completeSorting(
+            of: meeting.id, with: CalendarNamingTests.sorting(voices), invites: invites, in: store)
+        return try #require(try store.meeting(id: meeting.id))
+    }
+
+    static let twoNames: [(MeetingLineRecord.Track, String)] = [
+        (.call, "The build is green."), (.you, "Thanks, Tom. Shivon, can you go next?"),
+        (.call, "Sure, support is quiet."),
+    ]
+
+    @Test func theEndSortKeepsEachClearNameWithItsVoiceAndNamesNobody() async throws {
+        let transcript = try await Self.sorted(
+            Self.twoNames, voices: [0, nil, 1], invites: Self.invites,
+            dictionary: [Replacement(spoken: "Shivon", written: "Siobhan")])
+        let said = transcript.lines[1].id
+        #expect(transcript.meeting.state == .ready)
+        #expect(transcript.speakers.map(\.name) == [nil, nil])
+        #expect(
+            transcript.speakers.map(\.clue) == [
+                SpeakerClue(name: "Tom Becker", kind: .thanked, line: said, words: "Thanks, Tom"),
+                SpeakerClue(
+                    name: "Siobhan Keane", kind: .asked, line: said,
+                    words: "Shivon, can you go next"),
+            ],
+            "Raj Patel was only invited, so nothing is kept of them")
+        #expect(transcript.lines.map(\.speakerID).first == transcript.speakers.first?.id)
+    }
+
+    @Test func aVoiceThatMayBeEitherOfTwoPeopleKeepsNothing() async throws {
+        let toms = InviteList(
+            people: ["Tom Becker", "Tom Archer", "Raj Patel"].map { InviteList.Person(name: $0) })
+        let lines = Self.twoNames.enumerated().map { index, said in
+            Self.line(Int64(index) + 1, said.1, track: said.0)
+        }
+        let assigned = SpeakerAssignment(lines, by: CalendarNamingTests.sorting([0, nil, 1]))
+        let first = try #require(assigned.lines[1])
+        #expect(assigned.suggestedNames(in: lines, invites: toms)[first]?.count == 2)
+        let transcript = try await Self.sorted(Self.twoNames, voices: [0, nil, 1], invites: toms)
+        #expect(transcript.meeting.state == .ready)
+        #expect(transcript.speakers.map(\.clue) == [nil, nil])
+    }
+
+    @Test func withNoCalendarEventNothingIsKept() async throws {
+        let transcript = try await Self.sorted(Self.twoNames, voices: [0, nil, 1], invites: nil)
+        #expect(transcript.meeting.state == .ready)
+        #expect(transcript.speakers.map(\.clue) == [nil, nil])
+    }
 }
