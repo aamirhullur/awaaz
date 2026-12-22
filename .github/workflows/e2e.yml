@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   account:
-    strategy: { fail-fast: false, matrix: { mac: [macos-26, xcode-27] } }
+    strategy: { fail-fast: false, matrix: { mac: [macos-26] } }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 12
     steps:
