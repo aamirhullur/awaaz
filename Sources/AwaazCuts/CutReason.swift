@@ -2,13 +2,9 @@ import Foundation
 
 // ADR 0019 D16
 enum CutReason: String, Sendable {
-    case cue
     case sound
-    case swapped
+    case takenBack
     case saidAgain
-    case openedAgain
-    case cutShort
-    case leftHanging
 
     static func reasoned(_ cuts: Set<Int>, in words: ArraySlice<String>) -> Set<Int> {
         var kept = Set<Int>()
@@ -17,60 +13,27 @@ enum CutReason: String, Sendable {
     }
 
     static func find(for run: Range<Int>, in words: ArraySlice<String>) -> CutReason? {
-        let keys = words[run].map(key).filter { !$0.isEmpty }
-        guard let opening = keys.first else { return .sound }
-        if keys.allSatisfy(fillers.contains)
-            || (keys.count <= 2 && keys.allSatisfy(sounds.contains))
-        {
-            return .sound
+        let keys = words[run].map(key)
+        let said = keys.filter { !$0.isEmpty }
+        if said.allSatisfy(fillers.contains) { return .sound }
+        guard run.upperBound < words.endIndex else { return nil }
+        let next = words[run.upperBound]
+        if said.count <= 2, said.allSatisfy(sounds.contains) {
+            return small.contains(key(next)) || Kind(next) == .number ? .sound : nil
         }
-        if shortQuestions.contains(keys), isFinished(run, in: words) { return nil }
-        // ADR 0019 D17
-        if isQuoted(run, in: words) || isSaidForWeight(run, in: words)
-            || isBuiltUp(run, in: words) || isSaidTwice(run, in: words)
-            || isStartOfLongerName(run, in: words)
-        {
-            return nil
+        if isQuoted(run, in: words) { return nil }
+        let starts = cueStarts(keys)
+        if starts.contains(0) {
+            let isDoubled =
+                keys.count == 1 && small.contains(keys[0]) && opened(keys[0]) == opened(next)
+            return isDoubled ? .saidAgain : nil
         }
-        let said = meant(keys, closing: words[run.upperBound - 1])
-        if !isWholeWithItsCues(run, in: words), hasCue(said) {
-            return isOnlyCues(keys) || isHalfTaken(run, in: words) ? nil : .cue
+        let isTaken = starts.contains {
+            isTakenBack(
+                run.lowerBound..<(run.lowerBound + $0), before: run.upperBound, in: words)
         }
-        if said != keys { return nil }
-        if isFinished(run, in: words) { return nil }
-
-        var reach = words[run.upperBound..<min(words.endIndex, run.upperBound + run.count + 3)]
-        if !endsSentence(words[run.upperBound - 1]), let end = reach.firstIndex(where: endsSentence)
-        {
-            reach = reach[...end]
-        }
-        let after = reach.map(opened).filter { !$0.isEmpty }
-        guard let next = after.first else { return nil }
-        let nextKey = key(words[run.upperBound])
-        if keys.count == 1, swaps.contains(where: { $0.contains(opening) && $0.contains(nextKey) })
-        {
-            return .swapped
-        }
-        let span = keys.map(opened)
-        if span[0] == next { return .saidAgain }
-        if [openers, helpers].contains(where: { $0.contains(opening) && $0.contains(nextKey) }) {
-            return .openedAgain
-        }
-        let before = words[max(words.startIndex, run.lowerBound - run.count)..<run.lowerBound]
-        if before.map(opened).filter({ !$0.isEmpty }) == span { return .saidAgain }
-        let shared = Set(span).intersection(after)
-        if !shared.isSubset(of: small) || shared.count >= 2
-            || (shared.count == 1 && span.count >= 3)
-        {
-            return .saidAgain
-        }
-        if next != span[span.count - 1], next.hasPrefix(span[span.count - 1]) { return .cutShort }
-        if keys.count >= 2, hanging.contains(keys[keys.count - 1]),
-            !hedges.contains(keys.suffix(2)), isBrokenOff(run, in: words)
-        {
-            return .leftHanging
-        }
-        return nil
+        if isTaken { return .takenBack }
+        return isSaidAgain(run, in: words) ? .saidAgain : nil
     }
 
     static func runs(of cuts: Set<Int>) -> [Range<Int>] {
@@ -85,199 +48,236 @@ enum CutReason: String, Sendable {
         return runs
     }
 
-    private static func hasCue(_ keys: [String]) -> Bool {
-        if keys == ["know"] || cues.contains(keys) { return false }
-        return keys.indices.contains { index in
-            fillers.contains(keys[index]) || cues.contains { keys[index...].starts(with: $0) }
-                || (keys[index] == "know"
-                    && (index == 0 || !beforeMeantKnow.contains(keys[index - 1])))
-        }
-    }
-
-    private static func meant(_ keys: [String], closing word: String) -> [String] {
-        let isMeant =
-            keys.suffix(3) == ["i", "mean", "it"] || keys.suffix(3) == ["i", "mean", "that"]
-        return isMeant && key(word) != folded(word) ? Array(keys.dropLast(3)) : keys
-    }
-
-    // ADR 0019 D17
-    private static func isWholeWithItsCues(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool
-    {
-        guard run.lowerBound == words.startIndex || endsSentence(words[run.lowerBound - 1]),
-            !words[run].dropLast().contains(where: endsSentence), isFinished(run, in: words)
-        else { return false }
-        let keys = words[run].map(key)
-        return !keys.indices.contains { index in
-            let isSetOff =
-                index == 0 || ",;:-".contains(words[run.lowerBound + index - 1].last ?? " ")
-            return fillers.contains(keys[index])
-                || cues.contains {
-                    keys[index...].starts(with: $0) && (isSetOff || firm.contains($0))
-                }
-                || (keys[index] == "know"
-                    && (index == 0 || !beforeMeantKnow.contains(keys[index - 1])))
-        }
-    }
-
-    // ADR 0019 D17
-    private static func isSaidForWeight(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        let span = words[run].map(opened)
-        guard
-            let size = [1, 2].first(where: { size in
-                size <= span.count && span.indices.allSatisfy { span[$0] == span[$0 % size] }
-            })
-        else { return false }
-        var (first, end) = (run.lowerBound, run.upperBound)
-        while first > words.startIndex, opened(words[first - 1]) == opened(words[first - 1 + size])
-        {
-            first -= 1
-        }
-        while end < words.endIndex, opened(words[end]) == opened(words[end - size]) { end += 1 }
-        let unit = words[first..<(first + size)].map(opened)
-        if pronouns.contains(unit[0])
-            || unit.allSatisfy({ small.contains($0) || fillers.contains($0) })
-        {
-            return false
-        }
-        let length = end - first
-        return length - run.count >= 2 * size || (size == 2 && length >= 5 && length % 2 == 1)
-    }
-
-    // ADR 0019 D17
-    private static func isOnlyCues(_ keys: [String]) -> Bool {
-        var reached: Set<Int> = [0]
-        for index in keys.indices where reached.contains(index) {
-            if fillers.contains(keys[index]) { reached.insert(index + 1) }
-            for cue in cues where keys[index...].starts(with: cue) {
-                reached.insert(index + cue.count)
+    private static func cueStarts(_ keys: [String]) -> Set<Int> {
+        var reached: Set<Int> = [keys.count]
+        for end in keys.indices.reversed().map({ $0 + 1 }) where reached.contains(end) {
+            for cue in cues where keys[..<end].suffix(cue.count).elementsEqual(cue) {
+                reached.insert(end - cue.count)
             }
         }
-        return reached.contains(keys.count)
+        return reached.subtracting([keys.count])
     }
 
     // ADR 0019 D17
     private static func isQuoted(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        let marks =
-            words[..<run.lowerBound].joined() + String(words[run.lowerBound].prefix(1))
+        let marks = words[..<run.lowerBound].joined() + words[run.lowerBound].prefix(1)
         func count(_ mark: Character) -> Int { marks.count { $0 == mark } }
         return !count("\"").isMultiple(of: 2) || count("\u{201C}") > count("\u{201D}")
     }
 
-    // ADR 0019 D17
-    private static func isHalfTaken(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        let before = Set(
-            words[max(words.startIndex, run.lowerBound - 2)..<run.lowerBound].map(opened)
-        ).subtracting(small)
-        let after = words[run.upperBound..<min(words.endIndex, run.upperBound + 2)].map(opened)
-        return !before.isDisjoint(with: after) && before.isDisjoint(with: words[run].map(opened))
-    }
-
-    // ADR 0019 D17
-    private static func isStartOfLongerName(
-        _ run: Range<Int>, in words: ArraySlice<String>
+    // ADR 0019 D16
+    private static func isTakenBack(
+        _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
     ) -> Bool {
-        guard run.lowerBound > words.startIndex, !endsSentence(words[run.lowerBound - 1]),
-            words[run.upperBound - 1].last == ",",
-            run.upperBound + run.count < words.endIndex
-        else { return false }
-        let after = words[run.upperBound...(run.upperBound + run.count)]
-        return (words[run] + after).allSatisfy { $0.first?.isUppercase == true }
-            && words[run].map(key) == after.dropLast().map(key)
-            && !firstPerson.contains(key(words[run.lowerBound]))
-    }
-
-    // ADR 0019 D17
-    private static func isBuiltUp(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        guard run.count >= 3, words[run.upperBound - 1].last == "," else { return false }
-        let start = words[run].prefix(2).map(key)
-        let openings = words[run.upperBound...].dropLast()
-        let end = openings.firstIndex(where: endsSentence) ?? openings.endIndex
-        return openings.indices.count {
-            $0 <= end && [key(words[$0]), key(words[$0 + 1])] == start
-        } >= 2
-    }
-
-    // ADR 0019 D17
-    private static func isSaidTwice(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        guard run.count == 1, run.upperBound < words.endIndex,
-            key(words[run.lowerBound]) == key(words[run.upperBound])
-        else { return false }
-        let word = key(words[run.lowerBound])
-        if ["is", "was"].contains(word) {
-            let before = words[..<run.lowerBound]
-            let start = before.lastIndex(where: endsSentence).map { $0 + 1 } ?? before.startIndex
-            return before[start...].contains { openers.contains(key($0)) }
+        let (first, last, follower) = (
+            words[said.lowerBound], words[said.upperBound - 1], words[next]
+        )
+        let cue = words[said.upperBound..<next].map(key)
+        if words[said].dropLast().contains(where: endsSentence) { return false }
+        let opensSentence =
+            said.lowerBound == words.startIndex || endsSentence(words[said.lowerBound - 1])
+        let erases = says(cue, erasing)
+        if erases, opensSentence,
+            !words[next...].prefix(5).contains(where: { leaning.contains(key($0)) })
+        {
+            return true
         }
-        return ![word, stems[word] ?? word, opened(word)].contains(where: small.contains)
-            && !fillers.contains(word) && word != "let's"
+        let isFirm = erases || says(cue, firm)
+        let hasKind = Kind(first) != nil || Kind(follower) != nil
+        let isOneKind =
+            hasKind
+            && kind(at: said.lowerBound, in: words[..<said.upperBound]) == kind(at: next, in: words)
+        if !isFirm || cue[0] == "wait", !closes(last), !isOneKind { return false }
+        if endsSentence(last) {
+            let end = words[next...].first(where: endsSentence) ?? words[words.endIndex - 1]
+            let isAnswered = last.last == "?" && answers.contains(cue[0]) && end.last != "?"
+            if isAnswered || (opensSentence && !isFirm) { return false }
+        }
+        if hasKind {
+            let isDoubled =
+                !opensSentence && slots.contains(key(follower))
+                && key(words[said.lowerBound - 1]) == key(follower)
+            return isOneKind && !isDoubled
+                && !(Kind(follower) == .number && isInsideNumber(said.lowerBound, in: words))
+        }
+        return changesWords(said, before: next, in: words)
+            && !(answers.contains(cue[cue.count - 1]) && !closes(words[next - 1])
+                && !isSameKindSecond(said, before: next, in: words))
+            && takesPlace(of: said, before: next, cue: cue, isFirm: isFirm, in: words)
+    }
+
+    // ADR 0019 D16
+    private static func takesPlace(
+        of said: Range<Int>, before next: Int, cue: [String], isFirm: Bool,
+        in words: ArraySlice<String>
+    ) -> Bool {
+        let (first, follower) = (words[said.lowerBound], words[next])
+        if opened(first) == opened(follower) || (isFirm && isSwap(first, follower, in: swaps)) {
+            return true
+        }
+        if said.count <= 3, isName(said.lowerBound, in: words), isName(next, in: words) {
+            return true
+        }
+        if said.count > 1 {
+            let last = next + said.count - 1
+            return last < words.endIndex
+                && opened(words[last]) == opened(words[said.upperBound - 1])
+        }
+        if isSmall(key(first)) || isSmall(key(follower)) { return false }
+        return closes(follower)
+            || (says(cue, swapping) && said.lowerBound > words.startIndex
+                && slots.contains(key(words[said.lowerBound - 1])))
     }
 
     // ADR 0019 D17
-    private static func isBrokenOff(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        let last = words[run.upperBound - 1]
-        if key(last) != folded(last) { return true }
-        if run.count == 2, openers.contains(key(words[run.lowerBound])) { return false }
-        guard run.upperBound < words.endIndex else { return false }
-        let next = words[run.upperBound]
-        let nextKey = key(next)
-        let isNewSentence =
-            next.first?.isUppercase == true
-            && !firstPerson.contains(nextKey)
-        return isNewSentence || pronouns.contains(nextKey) || openers.contains(nextKey)
-            || starters.contains(nextKey)
-            || contractions.contains {
-                nextKey.hasSuffix($0) && pronouns.contains(String(nextKey.dropLast($0.count)))
-            }
+    private static func changesWords(
+        _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
+    ) -> Bool {
+        var same = words[said].map(opened)
+        while same.count > 1, let last = same.last, ["and", "but"].contains(last) {
+            same.removeLast()
+        }
+        return !isNext(same, at: next, in: words)
     }
 
-    private static func isFinished(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        guard run.count >= 2, endsSentence(words[run.upperBound - 1]) else { return false }
-        if run.count == 2 {
-            guard isShortSentence(run, in: words) else { return false }
-        } else if hanging.contains(key(words[run.upperBound - 1])) {
+    // ADR 0019 D17
+    private static func isSameKindSecond(
+        _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
+    ) -> Bool {
+        guard said.count > 1, next + 1 < words.endIndex,
+            let second = Kind(words[said.lowerBound + 1])
+        else { return false }
+        return second == Kind(words[next + 1])
+    }
+
+    // ADR 0019 D16
+    private static func kind(at index: Int, in words: ArraySlice<String>) -> Kind? {
+        let isLed = slots.contains(key(words[index])) && index + 1 < words.endIndex
+        return Kind(words[isLed ? index + 1 : index])
+    }
+
+    // ADR 0019 D17
+    private static func isInsideNumber(_ index: Int, in words: ArraySlice<String>) -> Bool {
+        guard index > words.startIndex, !closes(words[index - 1]) else { return false }
+        if Kind(words[index - 1]) == .number { return true }
+        return key(words[index - 1]) == "and" && index - 1 > words.startIndex
+            && Kind(words[index - 2]) == .number
+    }
+
+    // ADR 0019 D16
+    private static func isSaidAgain(_ cut: Range<Int>, in heard: ArraySlice<String>) -> Bool {
+        var words = Array(heard)
+        var run = (cut.lowerBound - heard.startIndex)..<(cut.upperBound - heard.startIndex)
+        while run.count > 1, fillers.contains(key(words[run.upperBound - 1])) {
+            words.remove(at: run.upperBound - 1)
+            run = run.lowerBound..<(run.upperBound - 1)
+        }
+        let keys = words[run].map(key)
+        let last = words[run.upperBound - 1]
+        if words[run].dropLast().contains(where: endsSentence) { return false }
+        if keys.count > 1, says(keys, inside) { return false }
+        if endsSentence(last), !isBrokenSentence(keys, closing: last) { return false }
+        let same = words[run].map(opened)
+        if keys.count > 1, keys.last == "and",
+            isNext(Array(same.dropLast()), at: run.upperBound, in: words[...])
+        {
             return false
         }
-        return !isRepeated(run, in: words)
+        let size =
+            (1...same.count).first { size in
+                same.count.isMultiple(of: size)
+                    && same.indices.allSatisfy { same[$0] == same[$0 % size] }
+            } ?? same.count
+        if isNext(Array(same.prefix(size)), at: run.upperBound, in: words[...]) {
+            return isSlip(of: size, run, in: words)
+        }
+        return startsOver(run, keys: keys, in: words)
     }
 
-    private static func isShortSentence(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        let last = words[run.upperBound - 1]
-        let closing = key(last)
-        let canClose = !small.contains(closing) || objects.contains(closing) || last.last == "?"
+    // ADR 0019 D17
+    private static func isBrokenSentence(_ keys: [String], closing last: String) -> Bool {
         let isWhole =
-            shortQuestions.contains([key(words[run.lowerBound]), closing])
-            || (canClose && !hanging.contains(closing))
-            || (["in", "on"].contains(closing)
-                && ["'m", "'re", "'s"].contains { key(words[run.lowerBound]).hasSuffix($0) })
-        guard isWhole, run.upperBound < words.endIndex else { return isWhole }
-        let next = words[run.upperBound]
-        return next.first?.isLowercase != true && key(next) != closing
+            keys.count == 2 && ["in", "on"].contains(keys[1])
+            && ["'m", "'re", "'s"].contains(where: keys[0].hasSuffix)
+        return hanging.contains(keys[keys.count - 1]) && !isWhole
+            && !shortQuestions.contains(keys) && !(keys.last == "you" && last.last == "?")
     }
 
-    private static func isRepeated(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
-        let after = words[run.upperBound..<min(words.endIndex, run.upperBound + run.count)]
-        let (said, again) = (words[run].map(opened), after.map(opened))
-        guard said.count == again.count, let last = said.last, let longer = again.last else {
-            return false
+    // ADR 0019 D17
+    private static func isSlip(of size: Int, _ run: Range<Int>, in words: [String]) -> Bool {
+        let keys = words[run].map(key)
+        let unit = keys.prefix(size)
+        let before = words[..<run.lowerBound]
+        if unit.allSatisfy(isSmall) {
+            let start = before.lastIndex(where: endsSentence).map { $0 + 1 } ?? 0
+            let isAsked = before[start...].contains { openers.contains(key($0)) }
+            return unit.map(opened) != ["so"]
+                && !(size == 1 && ["is", "was"].contains(keys[0]) && isAsked)
         }
-        return said.dropLast() == again.dropLast() && longer.hasPrefix(last)
+        let opens = isSmall(keys[0]) || openers.contains(opened(keys[0]))
+        return run.count == size && (opens || hanging.contains(keys[keys.count - 1]))
+            && before.last.map(opened) != unit.last.map(opened)
+            && before.suffix(size).map(opened) != unit.map(opened)
+            && !closes(words[run.upperBound + size - 1])
+    }
+
+    // ADR 0019 D16
+    private static func startsOver(_ run: Range<Int>, keys: [String], in words: [String]) -> Bool {
+        let (first, next) = (words[run.lowerBound], words[run.upperBound])
+        if keys.count == 1 {
+            return isSwap(first, next, in: swaps)
+                || (keys[0].count > 1 && !isSmall(keys[0]) && key(next) != keys[0]
+                    && key(next).hasPrefix(keys[0]))
+        }
+        guard hanging.contains(keys[keys.count - 1]) else { return false }
+        if opened(first) == opened(next) {
+            return isSmall(keys[0]) || openers.contains(opened(first))
+        }
+        if isSwap(first, next, in: [prepositions, helpers, openers]) { return true }
+        return breaking.contains(keys[keys.count - 1]) && closes(words[run.upperBound - 1])
+            && (run.lowerBound == 0 || closes(words[run.lowerBound - 1]))
+    }
+
+    private static func isNext(
+        _ said: [String], at index: Int, in words: ArraySlice<String>
+    ) -> Bool {
+        words[index...].prefix(said.count).map(opened) == said
+    }
+
+    private static func isName(_ index: Int, in words: ArraySlice<String>) -> Bool {
+        words[index].first?.isUppercase == true && index > words.startIndex
+            && !endsSentence(words[index - 1]) && !firstPerson.contains(key(words[index]))
+    }
+
+    private static func isSwap(_ said: String, _ next: String, in sets: [Set<String>]) -> Bool {
+        sets.contains { $0.contains(key(said)) && $0.contains(key(next)) }
+    }
+
+    private static func isSmall(_ key: String) -> Bool {
+        small.contains(key) || small.contains(opened(key)) || fillers.contains(key)
+            || key == "let's"
+    }
+
+    private static func says(_ keys: [String], _ phrases: Set<[String]>) -> Bool {
+        keys.indices.contains { index in phrases.contains { keys[index...].starts(with: $0) } }
     }
 
     private static func endsSentence(_ word: String) -> Bool {
-        word.last.map { ".?!".contains($0) } ?? false
+        guard let last = word.last, ".?!".contains(last) else { return false }
+        return !(last == "." && shortened.contains(key(word)))
+    }
+
+    private static func closes(_ word: String) -> Bool {
+        word.last.map { ",.;:?!".contains($0) } ?? false
     }
 
     private static func key(_ word: String) -> String {
-        let plain = folded(word)
+        let plain = word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
         let edge = { (character: Character) in !character.isLetter && !character.isNumber }
         guard let first = plain.firstIndex(where: { !edge($0) }),
             let last = plain.lastIndex(where: { !edge($0) })
         else { return "" }
         return String(plain[first...last])
-    }
-
-    private static func folded(_ word: String) -> String {
-        word.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()
     }
 
     private static func opened(_ word: String) -> String {
@@ -291,31 +291,56 @@ enum CutReason: String, Sendable {
 
 // ADR 0019 D16
 extension CutReason {
-    private static let cues: [[String]] = [
-        "no", "nope", "nah", "not", "wait", "weight", "waite", "sorry", "sari", "actually",
-        "i mean", "i meant", "rather", "instead", "make it", "make that", "make them", "scratch",
-        "strike", "delete", "forget", "ignore", "never mind", "nevermind", "start over",
-        "start again", "starting over", "correct", "correction", "oops", "whoops", "change",
-        "let's make", "let's say", "let's do", "let's go with", "let's try", "how about",
-        "what about", "move it", "push it", "switch it", "bump it", "use", "go with", "rephrase",
-        "again", "let me", "excuse me", "pardon", "hold on", "hang on", "my bad", "my mistake",
-        "apologies", "to be exact", "to be precise", "should i say", "that is", "well", "or",
-        "but",
-    ].map { $0.split(separator: " ").map(String.init) }
+    private enum Kind {
+        case number
+        case day
+        case month
 
-    // ADR 0019 D17
-    private static let firm = Set(
-        [
-            "no", "nope", "nah", "sorry", "sari", "i mean", "i meant", "scratch", "oops", "whoops",
-            "never mind", "nevermind", "correction", "my bad", "my mistake", "pardon", "excuse me",
-            "hold on", "hang on", "apologies", "start over", "start again", "starting over",
-        ].map { $0.split(separator: " ").map(String.init) })
-    private static let firstPerson = set("i i'm i'll i've i'd")
-    private static let starters = set(
-        "let's maybe there's that's can could should would do does did is are was were")
+        init?(_ word: String) {
+            let key = CutReason.key(word)
+            guard let first = key.first else { return nil }
+            let parts = key.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+            var single = key[...]
+            while single.last == "s" { single.removeLast() }
+            if first.isNumber || parts.allSatisfy(numbers.contains) {
+                self = .number
+            } else if days.contains(key) || days.contains(String(single)) {
+                self = .day
+            } else if months.contains(key) {
+                self = .month
+            } else {
+                return nil
+            }
+        }
+    }
+
+    private static let erasing = phrases(
+        """
+        scratch that|strike that|delete that|forget that|ignore that|never mind|nevermind|\
+        let me rephrase|let me rephrase that|rephrase that|let me say that again|\
+        let me start over|let's start over|start over|start again|starting over|\
+        let me try again|let me try that again|let's try that again|\
+        let's try that from the beginning|scratch it|delete it|correct that
+        """)
+    private static let firm = phrases(
+        """
+        no|nope|nah|sorry|sari|i mean|i meant|or rather|oops|whoops|correction|my bad|\
+        my mistake|excuse me|pardon|wait
+        """)
+    private static let soft = phrases(
+        """
+        weight|waite|actually|rather|instead|make it|make that|make them|pardon me|apologies|\
+        hold on|hang on|or|well|know|let's say|let's make it|let's make that|let's do|\
+        let's go with|how about|what about|change that to|change it to|should i say|\
+        to be exact|to be precise|let me
+        """)
+    private static let swapping = phrases(
+        "sorry|sari|or rather|no wait|wait no|correction|oops|whoops|make that")
+    private static let cues = erasing.union(firm).union(soft).union(fillers.map { [$0] })
+    private static let inside = erasing.union(firm).union([["actually"]])
+    private static let answers = set("no nope nah")
 
     private static let fillers = set("oh um uh er err ere eh ah ur erm uhm hmm mm")
-    private static let beforeMeantKnow = set("you i to they we")
     private static let sounds = set("a u um uh er ah hm mm hmm eh am al oh uhm erm")
     private static let small = set(
         """
@@ -326,27 +351,48 @@ extension CutReason {
     private static let articles = set(
         "a an the my your his her our their this that these those some any")
     private static let pronouns = set("i we you he she they it")
-    private static let prepositions = set("in on at to for from by with of into onto about")
+    private static let prepositions = set(
+        """
+        in on at to for from by with of into onto about behind under over near between before \
+        after around
+        """)
     private static let helpers = set(
         "is are was were do does did have has had can could will would should may might must")
     private static let openers = set(
-        "what which who whom whose when where why how if whether because")
-    private static let hanging = set(
+        "what which who whom whose when where why how if whether because once")
+    private static let swaps = [articles, pronouns, prepositions, helpers, openers]
+    private static let slots = articles.union(prepositions)
+    private static let breaking = set(
+        "a an the my your our their his her and or but because if than")
+    private static let hanging = breaking.union(helpers).union(
+        set(
+            """
+            in on at to for from by with of into onto about i we he she they you that as so not \
+            very really just gonna wanna be been being am i'm we're he's she's they're it's \
+            that's there's
+            """))
+    private static let leaning = set(
+        "it its they them he him she her that this those these there one ones")
+    private static let numbers = set(
         """
-        a an the my your our their in on at to for from by with of into onto about is are was were \
-        do does did have has had can could will would should may might must i we he she they and or \
-        but because if that than as so not very really just gonna wanna be been being am i'm we're \
-        he's she's they're it's that's there's
+        zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen \
+        fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy \
+        eighty ninety hundred thousand million billion half quarter dozen first second third \
+        fourth fifth sixth seventh eighth ninth tenth eleventh twelfth twentieth thirtieth oh
         """)
-    private static let hedges: Set<ArraySlice<String>> = [
-        ["kind", "of"], ["sort", "of"], ["type", "of"],
-    ]
-    private static let objects = set("me him us them this that these those there")
-    private static let shortQuestions: Set<[String]> = [
-        ["why", "not"], ["where", "to"], ["what", "for"], ["how", "so"], ["who", "with"],
-        ["what", "about"],
-    ]
-    private static let swaps = [articles, pronouns, prepositions, helpers]
+    private static let days = set(
+        """
+        monday tuesday wednesday thursday friday saturday sunday today tomorrow tonight \
+        yesterday noon midnight
+        """)
+    private static let months = set(
+        """
+        january february march april may june july august september october november december
+        """)
+    private static let shortQuestions = phrases(
+        "why not|where to|what for|how so|who with|what about")
+    private static let shortened = set("mr mrs ms dr prof st a.m p.m am pm vs etc e.g i.e no")
+    private static let firstPerson = set("i i'm i'll i've i'd")
     private static let contractions = ["n't", "'s", "'re", "'ve", "'ll", "'d", "'m"]
     private static let stems = [
         "has": "have", "had": "have", "is": "be", "are": "be", "was": "be", "were": "be",
@@ -355,5 +401,9 @@ extension CutReason {
 
     private static func set(_ words: String) -> Set<String> {
         Set(words.split(separator: " ").map(String.init))
+    }
+
+    private static func phrases(_ list: String) -> Set<[String]> {
+        Set(list.split(separator: "|").map { $0.split(separator: " ").map(String.init) })
     }
 }
