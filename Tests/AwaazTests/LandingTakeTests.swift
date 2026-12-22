@@ -91,7 +91,7 @@ import Testing
             var parts = TakeCoordinator.Parts()
             parts.capture = FakeCapture()
             parts.recognizer = recognizer
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.focus = focus
             let accessibility = MovableAccessibility()
             parts.accessibility = accessibility

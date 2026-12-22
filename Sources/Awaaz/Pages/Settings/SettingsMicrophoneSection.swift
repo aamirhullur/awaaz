@@ -75,7 +75,7 @@ struct SettingsMicrophoneSection: View {
         SettingToggle(
             "Mute other audio while dictating",
             detail:
-                "A video or music on your speakers is heard as your words. Other apps go quiet while you dictate and come back when you stop. Never with headphones, and never VoiceOver.",
+                "Videos and music go quiet while you dictate and come back when you stop, so they are not heard as your words. A call in your headphones keeps playing, and so does VoiceOver.",
             isOn: Binding(
                 get: { appState.settings.mutesOtherAudio },
                 set: { appState.settings.mutesOtherAudio = $0 })

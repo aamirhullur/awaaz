@@ -23,27 +23,71 @@ import Testing
     @Test func aVideoOnTheSpeakersIsMutedWithEverythingButAwaazAndVoiceOver() {
         let decision = MuteDecision.decide(
             route: .speakers, processes: [Self.awaaz, Self.browser, Self.voiceOver, Self.zoom],
-            ownPID: Self.own, exceptions: [])
+            ownPID: Self.own, exceptions: [], calls: [])
         #expect(decision == .mute(sparing: [1, 3]))
     }
 
     @Test func anExceptedAppKeepsPlaying() {
         let decision = MuteDecision.decide(
             route: .speakers, processes: [Self.awaaz, Self.browser, Self.voiceOver, Self.zoom],
-            ownPID: Self.own, exceptions: ["us.zoom.xos"])
+            ownPID: Self.own, exceptions: ["us.zoom.xos"], calls: [])
         #expect(decision == .mute(sparing: [1, 3, 4]))
     }
 
-    @Test func headphonesAreNeverMuted() {
+    // ADR 0003 D223
+    @Test func aVideoInHeadphonesIsMutedLikeOneOnTheSpeakers() {
         let decision = MuteDecision.decide(
-            route: .headphones, processes: [Self.browser], ownPID: Self.own, exceptions: [])
-        #expect(decision == .skip(.headphones))
+            route: .headphones, processes: [Self.awaaz, Self.browser, Self.voiceOver],
+            ownPID: Self.own, exceptions: [], calls: ["us.zoom.xos"])
+        #expect(decision == .mute(sparing: [1, 3]))
+    }
+
+    // ADR 0003 D223
+    @Test func aCallInHeadphonesKeepsPlayingWhileAVideoGoesQuiet() {
+        let video = AudioProcess(
+            object: 9, pid: 900, bundleID: "com.example.player", app: "com.example.player",
+            isPlaying: true)
+        let microphone = AudioProcess(
+            object: 10, pid: 201, bundleID: "net.imput.helium.helper", app: "net.imput.helium",
+            isPlaying: false, isRecording: true)
+        let decision = MuteDecision.decide(
+            route: .headphones,
+            processes: [Self.awaaz, Self.browser, microphone, Self.zoom, video],
+            ownPID: Self.own, exceptions: [], calls: ["us.zoom.xos"])
+        #expect(decision == .mute(sparing: [1, 2, 10, 4]))
+    }
+
+    // ADR 0003 D223
+    @Test func onlyACallInHeadphonesMutesNothing() {
+        let decision = MuteDecision.decide(
+            route: .headphones, processes: [Self.awaaz, Self.zoom], ownPID: Self.own,
+            exceptions: [], calls: ["us.zoom.xos"])
+        #expect(decision == .skip(.nothingPlaying))
+    }
+
+    // ADR 0003 D223
+    @Test func aCallOnTheSpeakersIsMutedSoItIsNotTyped() {
+        let decision = MuteDecision.decide(
+            route: .speakers, processes: [Self.awaaz, Self.zoom], ownPID: Self.own,
+            exceptions: [], calls: ["us.zoom.xos"])
+        #expect(decision == .mute(sparing: [1]))
+    }
+
+    // ADR 0003 D223
+    @Test func awaazListeningDoesNotMakeItsOwnTakeACall() {
+        let own = AudioProcess(
+            object: 1, pid: Self.own, bundleID: "com.razah.awaaz.dev", app: "com.razah.awaaz.dev",
+            isPlaying: false, isRecording: true)
+        let decision = MuteDecision.decide(
+            route: .headphones, processes: [own, Self.browser], ownPID: Self.own, exceptions: [],
+            calls: [])
+        #expect(decision == .mute(sparing: [1]))
     }
 
     @Test func nothingPlayingMutesNothing() {
         let decision = MuteDecision.decide(
             route: .speakers, processes: [Self.awaaz, Self.quietBrowser], ownPID: Self.own,
-            exceptions: [])
+            exceptions: [], calls: [])
         #expect(decision == .skip(.nothingPlaying))
     }
 
@@ -51,7 +95,7 @@ import Testing
     @Test func onlyAnExceptedAppPlayingMutesNothing() {
         let decision = MuteDecision.decide(
             route: .speakers, processes: [Self.zoom, Self.quietBrowser], ownPID: Self.own,
-            exceptions: ["us.zoom.xos"])
+            exceptions: ["us.zoom.xos"], calls: [])
         #expect(decision == .skip(.nothingPlaying))
     }
 

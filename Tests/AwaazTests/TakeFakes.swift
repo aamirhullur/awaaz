@@ -825,30 +825,32 @@ struct KnowingSpellChecker: SpellChecking {
 
 final class FakeOtherAudio: OtherAudioMuting {
     private struct State {
-        var audible: Bool
+        var playing: OutputRoute?
         var mutes = 0
         var unmutes = 0
         var prepared = 0
         var exceptions: [Set<String>] = []
+        var calls: [Set<String>] = []
     }
 
     private let state: Mutex<State>
 
-    init(audible: Bool = true) {
-        state = Mutex(State(audible: audible))
+    init(playing: OutputRoute? = .speakers) {
+        state = Mutex(State(playing: playing))
     }
 
     var mutes: Int { state.withLock { $0.mutes } }
     var unmutes: Int { state.withLock { $0.unmutes } }
     var prepared: Int { state.withLock { $0.prepared } }
     var exceptions: [Set<String>] { state.withLock { $0.exceptions } }
+    var calls: [Set<String>] { state.withLock { $0.calls } }
 
-    func muteIfAudible(sparing exceptions: Set<String>) -> Bool {
+    func muteIfAudible(sparing exceptions: Set<String>, calls: Set<String>) -> OutputRoute? {
         state.withLock { state in
             state.exceptions.append(exceptions)
-            guard state.audible else { return false }
-            state.mutes += 1
-            return true
+            state.calls.append(calls)
+            if state.playing != nil { state.mutes += 1 }
+            return state.playing
         }
     }
 

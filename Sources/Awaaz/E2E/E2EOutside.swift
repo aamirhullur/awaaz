@@ -42,7 +42,7 @@ nonisolated struct E2EOutside: FocusReading, AccessibilityReading, PasteboardRea
 
     func replaceSelection(with text: String, in field: FieldElement) -> Bool { false }
 
-    func muteIfAudible(sparing exceptions: Set<String>) -> Bool { false }
+    func muteIfAudible(sparing exceptions: Set<String>, calls: Set<String>) -> OutputRoute? { nil }
 
     func unmute() {}
 

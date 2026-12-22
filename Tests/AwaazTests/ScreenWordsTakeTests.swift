@@ -27,7 +27,7 @@ import Testing
             parts.quietLanding()
             parts.capture = FakeCapture()
             parts.recognizer = recognizer
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.focus = FakeFocus()
             parts.accessibility = FakeAccessibility(screen: screen)
             parts.pasteboard = QuietPasteboard()

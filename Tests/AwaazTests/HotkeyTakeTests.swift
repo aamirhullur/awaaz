@@ -82,7 +82,7 @@ import Testing
             parts.capture = FakeCapture()
             parts.recognizer = recognizer
             parts.pieces = pieces ?? recognizer
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.focus = FakeFocus()
             parts.accessibility = accessibility
             parts.pasteboard = QuietPasteboard()

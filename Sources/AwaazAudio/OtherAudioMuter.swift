@@ -4,12 +4,12 @@ import Synchronization
 import os
 
 // ADR 0003 D176
-/// Silences what other apps play while a take records, so a video on the speakers is not heard as dictation.
+/// Silences what other apps play while a take records, so a video is not heard as dictation and does not talk over the person.
 public protocol OtherAudioMuting: Sendable {
     // ADR 0003 D175
-    /// Mutes the other apps' audio when the speakers are playing some, and says whether it did; the apps in `exceptions` keep playing.
-    func muteIfAudible(sparing exceptions: Set<String>) -> Bool
-    /// Ends one `muteIfAudible` that returned true; the audio comes back once none is left.
+    /// Mutes the other apps' audio when some is playing, and says where it played, nil when it muted none; the apps in `exceptions` keep playing, and in headphones the call apps `calls` too.
+    func muteIfAudible(sparing exceptions: Set<String>, calls: Set<String>) -> OutputRoute?
+    /// Ends one `muteIfAudible` that returned a route; the audio comes back once none is left.
     func unmute()
     /// Asks for the system audio recording grant now, without muting, so its prompt comes when the person turns the feature on.
     func prepare()
@@ -77,6 +77,11 @@ public struct AudioProcess: Equatable, Sendable {
         MuteDecision.spared.contains { bundleID.hasPrefix($0) }
     }
 
+    // ADR 0003 D223
+    func isSameApp(as other: AudioProcess) -> Bool {
+        object == other.object || (!app.isEmpty && app == other.app)
+    }
+
     // ADR 0003 D173
     /// Whether the person's exception for the app `bundleID` covers this process: through the app it runs from, its own id or a child id.
     public func belongs(to bundleID: String) -> Bool {
@@ -103,7 +108,6 @@ public enum MuteDecision: Equatable, Sendable {
     case skip(Reason)
 
     public enum Reason: Equatable, Sendable {
-        case headphones
         case nothingPlaying
     }
 
@@ -112,14 +116,19 @@ public enum MuteDecision: Equatable, Sendable {
         "com.apple.VoiceOver", "com.apple.speech", "com.apple.accessibility",
     ]
 
-    /// Mute when the room can hear the output and something other than awaaz, the spared services and the person's `exceptions` is playing.
+    /// Mute when something other than awaaz, the spared services, the person's `exceptions` and, in headphones, an app on a call is playing.
     public static func decide(
-        route: OutputRoute, processes: [AudioProcess], ownPID: pid_t, exceptions: Set<String>
+        route: OutputRoute, processes: [AudioProcess], ownPID: pid_t, exceptions: Set<String>,
+        calls: Set<String>
     ) -> MuteDecision {
-        guard route == .speakers else { return .skip(.headphones) }
+        // ADR 0003 D223
+        let kept = route == .headphones ? exceptions.union(calls) : exceptions
+        let recording =
+            route == .headphones ? processes.filter { $0.isRecording && $0.pid != ownPID } : []
         let sparing = processes.filter { process in
             process.pid == ownPID || process.isSpared
-                || exceptions.contains { process.belongs(to: $0) }
+                || kept.contains { process.belongs(to: $0) }
+                || recording.contains { process.isSameApp(as: $0) }
         }
         let spareSet = Set(sparing.map(\.object))
         guard processes.contains(where: { $0.isPlaying && !spareSet.contains($0.object) }) else {
@@ -151,22 +160,20 @@ public final class OtherAudioMuter: OtherAudioMuting {
     public init() {}
 
     // ADR 0003 D171
-    /// Decides at the press from two quick reads, the output's route and whether anything is using it; the per-process scan is left to the queue.
-    public func muteIfAudible(sparing exceptions: Set<String>) -> Bool {
-        let route = Self.route()
-        guard route == .speakers, Self.outputInUse() else {
-            Log.audio.info(
-                "other audio left playing: \(route == .speakers ? "nothing playing" : "headphones", privacy: .public)"
-            )
-            return false
+    /// Decides at the press from two quick reads, whether anything is using the output and its route; the per-process scan is left to the queue.
+    public func muteIfAudible(sparing exceptions: Set<String>, calls: Set<String>) -> OutputRoute? {
+        guard Self.outputInUse() else {
+            Log.audio.info("other audio left playing: nothing playing")
+            return nil
         }
+        let route = Self.route()
         state.withLock { $0.holders += 1 }
         queue.async { [self] in
             guard state.withLock({ $0.holders > 0 && $0.active == nil }) else { return }
             let began = ContinuousClock.now
             let decision = MuteDecision.decide(
                 route: route, processes: Self.processes(), ownPID: getpid(),
-                exceptions: exceptions)
+                exceptions: exceptions, calls: calls)
             guard case .mute(let sparing) = decision else {
                 // ADR 0003 D102
                 Log.audio.info(
@@ -181,13 +188,13 @@ public final class OtherAudioMuter: OtherAudioMuting {
             }
             if keep {
                 Log.audio.notice(
-                    "other audio muted in \(Int((ContinuousClock.now - began) / .milliseconds(1)), privacy: .public) ms, sparing \(sparing.count, privacy: .public) processes"
+                    "other audio on \(String(describing: route), privacy: .public) muted in \(Int((ContinuousClock.now - began) / .milliseconds(1)), privacy: .public) ms, sparing \(sparing.count, privacy: .public) processes"
                 )
             } else {
                 Self.stop(active)
             }
         }
-        return true
+        return route
     }
 
     public func unmute() {
