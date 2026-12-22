@@ -15,8 +15,9 @@ jobs:
       - run: |
           mkdir -p out; sw_vers
           xcrun swiftc -O -o out/ax probe/ax.swift
-          probe/server.sh
+          probe/server.sh; probe/trust.sh
           probe/account.sh
+          log show --last 3m --style compact --predicate 'process == "accountsd" OR process == "CalendarAgent" OR subsystem == "com.apple.CalDAV"' > out/accounts.log || true
           sleep 20; open -a Calendar; sleep 15; screencapture -x out/calendar.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -57,7 +58,7 @@ jobs:
           mkdir -p out; sw_vers
           xcrun swiftc -O -o out/ax probe/ax.swift
           python3 probe/call.py out/calls
-          probe/server.sh +10
+          probe/server.sh +10; probe/trust.sh
           AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealCalendar
       - if: always()
         run: |
