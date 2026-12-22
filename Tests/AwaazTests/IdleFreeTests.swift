@@ -71,6 +71,10 @@ import Testing
             ["TimelineView(.everyMinute) { timeline in"],
             "Today's counts turn over at midnight and its times read relative to now; one wake a minute while the page shows (ADR 0011 D299)"
         ),
+        "Awaaz/Line/LineWindow.swift": .init(
+            ["TimelineView(.everyMinute) { timeline in"],
+            "the cursor on the line stands at now, and the next call's wait is told in minutes; one wake a minute while the window shows (ADR 0011 D403)"
+        ),
         "Awaaz/Onboarding/OnboardingMenuBarStrip.swift": .init(
             ["TimelineView(.everyMinute) { context in"],
             "the clock in the drawn menu bar, one wake a minute while onboarding shows it"

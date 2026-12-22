@@ -1,0 +1,3 @@
+### Added
+
+- Settings, General, "Your day as one line" swaps the window for a new one. Your day is one line: orange where you dictated, a box where you were in a call, the cursor at now, and your calendar's next calls ahead of it. Click or pinch a call to move closer, until every person has a line of their own, and press Esc to move back to the day and the week. Under the line is what you said, letter by letter instead of take by take, and what was said in the call. Hold your dictation key in the window and ask for anything you said or heard: it is lit on the line. It is off by default, and the pages are still there.

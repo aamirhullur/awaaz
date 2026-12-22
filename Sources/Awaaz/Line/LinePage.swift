@@ -1,0 +1,164 @@
+import SwiftUI
+
+// ADR 0011 D403
+struct LinePage<Head: View, Main: View, Side: View>: View {
+    let line: LineModel
+    var hasSide = true
+    @ViewBuilder let head: Head
+    @ViewBuilder let main: Main
+    @ViewBuilder let side: Side
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isWide = true
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    head
+                    columns
+                }
+                .padding(.horizontal, Brand.Line.margin)
+                .padding(.top, Brand.Line.headTop)
+                .padding(.bottom, Brand.Line.pageBottom)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: Bool.self) { geometry in
+                    geometry.size.width >= Brand.Line.twoColumnLeast
+                } action: { fits in
+                    isWide = fits
+                }
+            }
+            .onChange(of: line.scrollRequest, initial: true) { _, request in
+                guard let request else { return }
+                withAnimation(reduceMotion ? nil : Brand.Motion.fade) {
+                    proxy.scrollTo(request, anchor: .center)
+                }
+                line.scrollRequest = nil
+            }
+        }
+    }
+
+    @ViewBuilder private var columns: some View {
+        if hasSide, isWide {
+            HStack(alignment: .top, spacing: Brand.Line.columnGap) {
+                column
+                VStack(alignment: .leading, spacing: 0) { side }
+                    .frame(width: Brand.Line.sideWidth, alignment: .leading)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: Brand.Spacing.xxl) {
+                if hasSide { VStack(alignment: .leading, spacing: 0) { side } }
+                column
+            }
+        }
+    }
+
+    private var column: some View {
+        LazyVStack(alignment: .leading, spacing: 0) { main }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// ADR 0011 D409
+struct LineHead<Actions: View>: View {
+    let title: String
+    var lead: String?
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        PageHeader(subtitle: lead.map(Text.init)) {
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("line.title")
+        } actions: {
+            actions
+        }
+    }
+}
+
+// ADR 0011 D407
+struct LinePromiseRow: View {
+    let promise: LinePromise
+    let line: LineModel
+    var showsDay = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isDone = line.done.contains(promise.id)
+        HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
+            Button {
+                withAnimation(reduceMotion ? nil : Brand.Motion.fade) {
+                    line.setDone(promise, !isDone)
+                }
+            } label: {
+                LineTick(isDone: isDone)
+            }
+            .buttonStyle(.plain)
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Brand.Line.tickDrop }
+            .accessibilityLabel(promise.text)
+            .accessibilityValue(isDone ? "Done" : "Not done")
+            .accessibilityIdentifier("line.promise.tick")
+            Button {
+                line.open(promise.spot)
+            } label: {
+                VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
+                    Text(promise.text)
+                        .font(Brand.Line.sideText)
+                        .strikethrough(isDone)
+                        .foregroundStyle(
+                            isDone ? Brand.Color.textTertiary : Brand.Color.textPrimary)
+                    Text("\(promise.place), \(time)")
+                        .font(Brand.Journal.meta)
+                        .foregroundStyle(Brand.Color.textTertiary)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Show where you said it")
+            .accessibilityIdentifier("line.promise")
+        }
+        .onHover { line.hovered = $0 ? promise.spot : nil }
+    }
+
+    private var time: String {
+        let time = promise.at.formatted(date: .omitted, time: .shortened)
+        return showsDay
+            ? "\(promise.at.formatted(.dateTime.weekday(.wide))) \(time)" : time
+    }
+}
+
+private struct LineTick: View {
+    let isDone: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(
+                    isDone ? Color.clear : Brand.Color.textTertiary,
+                    lineWidth: Brand.Line.tickStroke
+                )
+                .background(isDone ? Brand.Color.listening : .clear, in: Circle())
+            if isDone {
+                Image(systemName: Brand.Symbol.ticked)
+                    .font(Brand.Line.tickMark)
+                    .foregroundStyle(Brand.Color.onAccent)
+            }
+        }
+        .frame(width: Brand.Line.tick, height: Brand.Line.tick)
+        .contentShape(Circle())
+    }
+}
+
+struct LineSideHeading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(Brand.Line.sideHeading)
+            .foregroundStyle(Brand.Color.textPrimary)
+            .padding(.bottom, Brand.Spacing.md)
+            .accessibilityAddTraits(.isHeader)
+    }
+}

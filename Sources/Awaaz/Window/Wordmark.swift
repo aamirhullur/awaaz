@@ -6,29 +6,44 @@ struct Wordmark: View {
 
     var body: some View {
         HStack(spacing: Brand.Sidebar.markGap) {
-            ZStack {
-                MarkWave()
-                    .stroke(Brand.Color.listening, style: Self.stroke)
-                MarkCaret()
-                    .stroke(Brand.Color.textPrimary, style: Self.stroke)
-            }
-            .frame(width: Brand.Sidebar.markSize, height: Brand.Sidebar.markSize)
+            Mark()
+                .frame(width: Brand.Sidebar.markSize, height: Brand.Sidebar.markSize)
             Text(verbatim: "awaaz")
                 .font(Brand.Sidebar.wordmark)
                 .tracking(Brand.Sidebar.wordmarkTracking)
                 .foregroundStyle(Brand.Color.textPrimary)
             if let tag = flavor.tag {
-                Text(verbatim: tag)
-                    .font(Brand.Sidebar.tag)
-                    .tracking(Brand.Sidebar.tagTracking)
-                    .foregroundStyle(Brand.Color.writing)
-                    .padding(Brand.Sidebar.tagPadding)
-                    .background(
-                        Brand.Color.writing.opacity(Brand.Sidebar.tagFillOpacity), in: Capsule())
+                FlavorTag(tag: tag)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(flavor.tag == nil ? "awaaz" : "awaaz dev")
+    }
+}
+
+// ADR 0011 D53
+struct FlavorTag: View {
+    let tag: String
+
+    var body: some View {
+        Text(verbatim: tag)
+            .font(Brand.Sidebar.tag)
+            .tracking(Brand.Sidebar.tagTracking)
+            .foregroundStyle(Brand.Color.writing)
+            .padding(Brand.Sidebar.tagPadding)
+            .background(Brand.Color.writing.opacity(Brand.Sidebar.tagFillOpacity), in: Capsule())
+    }
+}
+
+// ADR 0011 D326
+struct Mark: View {
+    var body: some View {
+        ZStack {
+            MarkWave()
+                .stroke(Brand.Color.listening, style: Self.stroke)
+            MarkCaret()
+                .stroke(Brand.Color.textPrimary, style: Self.stroke)
+        }
     }
 
     private static let stroke = StrokeStyle(

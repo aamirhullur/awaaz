@@ -1,0 +1,107 @@
+import SwiftUI
+import Testing
+
+@testable import Awaaz
+
+extension OffscreenUI {
+    // ADR 0011 D403
+    @MainActor
+    @Suite("Line snapshots")
+    struct LineSnapshots {
+        static let wide = CGSize(width: 1080, height: 740)
+
+        private func demo(
+            _ name: String, sizes: [(String, CGSize)] = [("wide", LineSnapshots.wide)],
+            _ prepare: (UIWorld) async throws -> Void
+        ) async throws {
+            try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
+                try await AppClock.freeze(at: LineDemo.now) {
+                    try LineDemo.seed(world)
+                    await world.appState.refreshCalendarAccess()
+                    await world.appState.line.readEvents(from: world.appState.meetings)
+                    try await prepare(world)
+                    for (size, points) in sizes {
+                        Snapshots.assertScreens(
+                            LineFrame(world: world), size: .fixed(points),
+                            named: "line-\(name)-\(size)")
+                    }
+                }
+            }
+        }
+
+        private static let both = [
+            ("wide", wide), ("minimum", Snapshots.WindowSize.minimum.size),
+        ]
+
+        @Test func day() async throws {
+            try await demo("day", sizes: Self.both) { _ in }
+        }
+
+        @Test func week() async throws {
+            try await demo("week") { $0.appState.line.go(to: .week) }
+        }
+
+        @Test func call() async throws {
+            try await demo("call", sizes: Self.both) { world in
+                await LineDemo.open(LineDemo.releaseID, in: world)
+            }
+        }
+
+        @Test func takeOpen() async throws {
+            try await demo("take") { world in
+                let line = world.appState.line
+                let row = try #require(line.shown.talks.first { $0.finalText.contains("matte") })
+                line.show(.talk(row.id))
+            }
+        }
+
+        @Test func found() async throws {
+            try await demo("found") { world in
+                world.appState.line.query = "what did we say about the beta"
+                #expect(world.appState.line.hits.count == 4)
+            }
+        }
+
+        @Test func nothingFound() async throws {
+            try await demo("nothingFound") {
+                $0.appState.line.query = "who mentioned the lighthouse"
+            }
+        }
+
+        @Test func words() async throws {
+            try await demo("words") { $0.appState.page = .dictionary }
+        }
+
+        @Test func empty() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                world.appState.showsLine = true
+                Snapshots.assertScreens(
+                    LineFrame(world: world), size: .fixed(Self.wide), named: "line-empty-wide")
+            }
+        }
+    }
+}
+
+// ADR 0011 D404
+@MainActor
+private struct LineFrame: View {
+    let world: UIWorld
+
+    private static let bar: CGFloat = 52
+    private static let lights: CGFloat = 84
+
+    var body: some View {
+        let line = world.appState.line
+        VStack(spacing: 0) {
+            HStack {
+                LineCrumbs(line: line)
+                Spacer()
+                LineTools(line: line) {}
+            }
+            .padding(.leading, Self.lights)
+            .padding(.trailing, Brand.Spacing.lg)
+            .frame(height: Self.bar)
+            world.environment(MainWindow())
+        }
+    }
+}

@@ -907,6 +907,12 @@ final class MeetingCoordinator {
         await calendar.access()
     }
 
+    // ADR 0011 D408
+    func events(from start: Date, to end: Date) async -> [CalendarEvent] {
+        guard await calendar.access() == .granted else { return [] }
+        return await calendar.events(from: start, to: end)
+    }
+
     // ADR 0017 D30
     func askForCalendar() async -> CalendarAccess {
         let access = await calendar.requestAccess()

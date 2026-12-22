@@ -1,0 +1,85 @@
+import SwiftUI
+
+// ADR 0011 D410
+struct LineFoundPage: View {
+    let line: LineModel
+
+    var body: some View {
+        let finder = LineFinder(line.query)
+        LinePage(line: line, hasSide: false) {
+            LineHead(title: line.query, lead: lead) {}
+        } main: {
+            ForEach(line.hits) { hit in
+                LineHitRow(hit: hit, text: finder.marked(hit.text)) { line.open(hit) }
+            }
+        } side: {
+            EmptyView()
+        }
+    }
+
+    private var lead: String {
+        let count = line.hits.count
+        if count == 0 { return "Nobody said that. Try fewer words." }
+        let here = line.hits.count { line.week.contains($0.at) }
+        let times = count == 1 ? "Said once" : "Said \(count) times"
+        return here == 0 ? "\(times), before this week." : "\(times). The dots show when."
+    }
+}
+
+private struct LineHitRow: View {
+    let hit: LineHit
+    let text: AttributedString
+    let open: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Brand.Journal.rowRadius, style: .continuous)
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: Brand.Journal.columnGap) {
+                VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
+                    Text(day)
+                    Text(hit.at.formatted(date: .omitted, time: .shortened))
+                }
+                .font(Brand.Journal.time)
+                .foregroundStyle(Brand.Color.textTertiary)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(width: Brand.Line.timeWidth, alignment: .leading)
+                VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
+                    Text(hit.who)
+                        .font(Brand.Journal.meta)
+                        .foregroundStyle(Brand.Color.textTertiary)
+                    if let before = hit.before {
+                        Text(before)
+                            .font(Brand.Line.picked)
+                            .foregroundStyle(Brand.Color.textTertiary)
+                            .lineLimit(1)
+                    }
+                    Text(text)
+                        .font(Brand.Font.takeText)
+                        .lineSpacing(Brand.Journal.textLineSpacing)
+                        .foregroundStyle(Brand.Color.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, Brand.Journal.rowPadding)
+            .padding(.vertical, Brand.Journal.rowVerticalPadding)
+            .background(isHovered ? Brand.Color.hover : .clear, in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, -Brand.Journal.rowPadding)
+        .onHover { isHovered = $0 }
+        .accessibilityIdentifier("line.hit")
+    }
+
+    private var day: String {
+        let calendar = AppClock.calendar
+        let isNear = (calendar.dateInterval(of: .weekOfYear, for: AppClock.now)?.contains(hit.at))
+        return isNear == true
+            ? hit.at.formatted(.dateTime.weekday(.wide))
+            : hit.at.formatted(.dateTime.month(.abbreviated).day())
+    }
+}

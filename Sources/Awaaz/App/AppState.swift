@@ -45,6 +45,11 @@ final class AppState {
     }
     static let pillInScreenshotsKey = "pillInScreenshots"
 
+    // ADR 0011 D411
+    var showsLine = false {
+        didSet { defaults.set(showsLine, forKey: SettingsKey.showsLine) }
+    }
+
     // ADR 0005 D1
     var pastesTakes =
         !AppState.hasLab
@@ -95,6 +100,8 @@ final class AppState {
     let history: HistoryModel
     let transcripts = MeetingsModel()
     let vocabulary = VocabularyModel()
+    // ADR 0011 D403
+    let line: LineModel
     let coordinator: TakeCoordinator
     let meetings: MeetingCoordinator
     // ADR 0017 D39
@@ -150,6 +157,7 @@ final class AppState {
         presence = .shared
         page = Page.load(from: .standard)
         history = HistoryModel()
+        line = LineModel(defaults: .standard)
         previewPanel = PreviewPanel(model: preview, capturable: Self.previewDemoAtLaunch)
         // ADR 0002 D3
         unified = EnglishModels.recognizer
@@ -232,6 +240,7 @@ final class AppState {
             }
         }
         pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
+        showsLine = defaults.bool(forKey: SettingsKey.showsLine)
         // ADR 0010 D15
         previewPanel?.allowCapture(pillInScreenshots)
         coordinator.startHotkey()
@@ -260,6 +269,7 @@ final class AppState {
         presence = Presence(defaults: defaults, appliesPolicy: false)
         page = Page.load(from: defaults)
         history = HistoryModel()
+        line = LineModel(defaults: defaults)
         previewPanel = nil
         self.englishDownload = EnglishDownload(showing: englishDownload)
         var parts = TakeCoordinator.Parts()
@@ -283,6 +293,7 @@ final class AppState {
         transcripts.store = store
         pruner.store = store
         pillInScreenshots = defaults.bool(forKey: Self.pillInScreenshotsKey)
+        showsLine = defaults.bool(forKey: SettingsKey.showsLine)
         watchCalls()
         frontApp.follow()
     }

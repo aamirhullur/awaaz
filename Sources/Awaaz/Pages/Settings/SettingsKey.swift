@@ -11,4 +11,8 @@ nonisolated enum SettingsKey {
     // ADR 0010 D69
     static let showsInMenuBar = "showsInMenuBar"
     static let showsInDock = "showsInDock"
+    // ADR 0011 D411
+    static let showsLine = "showsLine"
+    // ADR 0011 D407
+    static let lineDone = "lineDone"
 }

@@ -1,0 +1,141 @@
+import AwaazMeetings
+import AwaazStore
+import Foundation
+
+// ADR 0011 D403
+struct LineCall: Identifiable, Equatable {
+    struct Turn: Identifiable, Equatable {
+        let id: Int64
+        let person: Int
+        let start: TimeInterval
+        let end: TimeInterval
+        let text: String
+    }
+
+    let id: UUID
+    let start: Date
+    let length: TimeInterval
+    let title: String
+    let people: [MeetingConversation.Person]
+    let turns: [Turn]
+    let said: [LineSaid]
+    let isLive: Bool
+    let others: [String]
+    let unnamed: Int
+
+    var end: Date { start.addingTimeInterval(length) }
+
+    // ADR 0011 D405
+    var company: String? {
+        let rest = unnamed == 1 ? ["someone new"] : unnamed > 1 ? ["\(unnamed) others"] : []
+        let all = others + rest
+        return all.isEmpty ? nil : all.formatted(.list(type: .and))
+    }
+
+    init(_ conversation: MeetingConversation) {
+        let meeting = conversation.transcript.meeting
+        let people = conversation.people
+        id = meeting.id
+        start = meeting.startedAt
+        isLive = meeting.state == .recording
+        length = max(
+            isLive
+                ? AppClock.now.timeIntervalSince(meeting.startedAt) : conversation.duration, 60)
+        title = conversation.title
+        self.people = people
+        let named = Set(
+            conversation.transcript.speakers.filter { $0.name != nil }.map {
+                MeetingConversation.Voice.speaker($0.id)
+            })
+        let rest = people.filter { $0.voice != .you && $0.voice != .them }
+        others = rest.filter { named.contains($0.voice) }.map(\.name)
+        unnamed = rest.count { !named.contains($0.voice) }
+        let turns = conversation.turns.map { turn in
+            Turn(
+                id: turn.id, person: people.firstIndex { $0.voice == turn.voice } ?? 0,
+                start: turn.start, end: turn.lines.last?.end ?? turn.start, text: turn.text)
+        }
+        self.turns = turns
+        said = LineSaid.picked(from: turns)
+    }
+
+    func name(of turn: Turn) -> String {
+        people.indices.contains(turn.person) ? people[turn.person].name : MeetingConversation.them
+    }
+
+    func when(_ turn: Turn) -> Date { start.addingTimeInterval(turn.start) }
+
+    func turn(at seconds: TimeInterval) -> Turn? {
+        guard seconds >= 0, seconds <= length else { return nil }
+        return turns.last { $0.start <= seconds } ?? turns.first
+    }
+}
+
+struct LineEvent: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+    let people: [String]
+
+    init?(_ event: CalendarEvent) {
+        let title = event.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !event.isAllDay, !event.isCanceled, !event.youDeclined, event.isYours,
+            !title.isEmpty, event.end > event.start
+        else { return nil }
+        id = (event.externalID ?? title) + "@\(event.start.timeIntervalSinceReferenceDate)"
+        self.title = title
+        start = event.start
+        end = event.end
+        people = event.people.filter { !$0.isYou && $0.response != .declined }.compactMap(\.name)
+    }
+}
+
+struct LineDay: Identifiable, Equatable {
+    let day: Date
+    var talks: [HistoryRow] = []
+    var calls: [LineCall] = []
+    var events: [LineEvent] = []
+
+    var id: Date { day }
+    var isEmpty: Bool { talks.isEmpty && calls.isEmpty && events.isEmpty }
+
+    func hour(_ date: Date) -> Double { date.timeIntervalSince(day) / 3600 }
+
+    // ADR 0011 D405
+    enum Entry: Identifiable, Equatable {
+        case talks([HistoryRow])
+        case call(LineCall)
+
+        var id: UUID {
+            switch self {
+            case .talks(let rows): rows[0].id
+            case .call(let call): call.id
+            }
+        }
+
+        var start: Date {
+            switch self {
+            case .talks(let rows): rows[0].startedAt
+            case .call(let call): call.start
+            }
+        }
+    }
+
+    // ADR 0011 D405
+    var entries: [Entry] {
+        var groups: [[HistoryRow]] = []
+        for row in talks.sorted(by: { $0.startedAt < $1.startedAt }) {
+            if let last = groups.last?.last, last.appLabel == row.appLabel,
+                !last.didNotLand, !row.didNotLand,
+                row.startedAt.timeIntervalSince(last.startedAt) < Brand.Line.gather,
+                !calls.contains(where: { $0.start > last.startedAt && $0.start < row.startedAt })
+            {
+                groups[groups.count - 1].append(row)
+            } else {
+                groups.append([row])
+            }
+        }
+        return (groups.map(Entry.talks) + calls.map(Entry.call)).sorted { $0.start > $1.start }
+    }
+}

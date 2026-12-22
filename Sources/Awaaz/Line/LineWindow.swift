@@ -1,0 +1,175 @@
+import AppKit
+import SwiftUI
+
+// ADR 0011 D403
+struct LineWindow: View {
+    let line: LineModel
+    @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isAskFocused: Bool
+    @State private var isPinched = false
+
+    var body: some View {
+        TimelineView(.everyMinute) { timeline in
+            content(now: AppClock.now(or: timeline.date))
+        }
+        .flavorTitle(title)
+        .toolbar {
+            // ADR 0011 D404
+            ToolbarItem(placement: .navigation) { LineCrumbs(line: line) }
+                .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .primaryAction) { LineTools(line: line, find: ask) }
+                .sharedBackgroundVisibility(.hidden)
+        }
+        .defaultFocus($isAskFocused, true)
+        .onExitCommand { line.zoomOut() }
+        .simultaneousGesture(pinch)
+        .modifier(LineFollowing(line: line))
+    }
+
+    private func content(now: Date) -> some View {
+        VStack(spacing: 0) {
+            LineStrip(line: line, scene: line.scene(at: now))
+                .zIndex(1)
+            Divider()
+                .opacity(line.place.isOnTheLine ? 1 : 0)
+            ZStack {
+                page(now: now)
+                    .id(line.pageID)
+                    .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollContentBackground(.hidden)
+            .background(Brand.Color.page)
+            .clipped()
+            .overlay(alignment: .bottom) { if line.place.isOnTheLine { asking } }
+            .animation(Brand.Motion.stateSwap, value: line.pageID)
+        }
+    }
+
+    @ViewBuilder private func page(now: Date) -> some View {
+        if line.isAsking {
+            LineFoundPage(line: line)
+        } else {
+            switch line.place {
+            case .week: LineWeekPage(line: line)
+            case .day: LineDayPage(line: line, now: now)
+            case .call: LineCallPage(line: line)
+            case .words: DictionaryPage()
+            case .privacy: PrivacyPage()
+            case .settings: SettingsPage()
+            }
+        }
+    }
+
+    private var asking: some View {
+        LineAsk(line: line, isFocused: $isAskFocused)
+            // ADR 0011 D404
+            .onKeyPress(.leftArrow) { turn(by: -1) }
+            .onKeyPress(.rightArrow) { turn(by: 1) }
+            .padding(.horizontal, Brand.Line.margin)
+            .padding(.bottom, Brand.Line.askBottom)
+            .frame(maxWidth: .infinity)
+            .background(alignment: .bottom) {
+                LinearGradient(
+                    colors: [Brand.Color.page.opacity(0), Brand.Color.page], startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: Brand.Line.askFade)
+                .allowsHitTesting(false)
+            }
+    }
+
+    private var title: String {
+        switch line.place {
+        case .week, .day: Page.today.title
+        case .call: line.focused?.title ?? Page.meetings.title
+        case .words, .privacy, .settings: line.place.page.title
+        }
+    }
+
+    private func ask() {
+        if !line.place.isOnTheLine { line.go(to: .day) }
+        isAskFocused = true
+    }
+
+    private func turn(by days: Int) -> KeyPress.Result {
+        guard line.query.isEmpty, line.place == .day else { return .ignored }
+        line.show(dayOffset: days)
+        return .handled
+    }
+
+    // ADR 0011 D404
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                guard !isPinched, line.place.isOnTheLine else { return }
+                if value.magnification > Brand.Line.zoomIn {
+                    isPinched = true
+                    zoomIn()
+                } else if value.magnification < Brand.Line.zoomOut {
+                    isPinched = true
+                    line.lit = nil
+                    line.zoomOut()
+                }
+            }
+            .onEnded { _ in isPinched = false }
+    }
+
+    private func zoomIn() {
+        if let spot = line.hovered { return line.open(spot) }
+        if line.place == .week { line.go(to: .day) }
+    }
+}
+
+// ADR 0011 D411
+private struct LineFollowing: ViewModifier {
+    let line: LineModel
+    @Environment(AppState.self) private var appState
+
+    private struct Events: Equatable {
+        let week: Date
+        let access: CalendarAccess
+    }
+
+    func body(content: Content) -> some View {
+        let history = appState.history
+        let meetings = appState.transcripts
+        content
+            .onAppear { line.follow(history, meetings) }
+            .onChange(of: history.rows) { line.reloadTalks() }
+            .onChange(of: meetings.rows) { line.reloadCalls() }
+            .onChange(of: meetings.conversation) { _, conversation in
+                if let conversation { line.take(conversation) }
+            }
+            .onChange(of: appState.page, initial: true) { _, page in
+                line.follow(page, takes: history.selected)
+                appState.page = line.place.page
+            }
+            .onChange(of: meetings.openID, initial: true) { _, id in line.follow(call: id) }
+            .onChange(of: line.place) { _, place in
+                appState.page = place.page
+                if case .call(let id) = place {
+                    if meetings.openID != id { meetings.open(id) }
+                } else if meetings.openID != nil {
+                    meetings.close()
+                }
+            }
+            .onChange(of: line.lit) { _, lit in
+                guard case .talk(let id) = lit else { return history.selection = [] }
+                history.select(id, scroll: false)
+            }
+            .task { await meetings.follow(appState.meetings) }
+            // ADR 0011 D408
+            .task(id: Events(week: line.week.start, access: appState.calendarAccess)) {
+                await line.readEvents(from: appState.meetings)
+            }
+            .onReceive(
+                NotificationCenter.default.publisher(
+                    for: NSApplication.didBecomeActiveNotification)
+            ) { _ in
+                Task { await line.readEvents(from: appState.meetings) }
+            }
+    }
+}

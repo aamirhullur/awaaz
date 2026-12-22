@@ -6,6 +6,29 @@ struct MainWindow: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
+        Group {
+            // ADR 0011 D411
+            if appState.showsLine {
+                LineWindow(line: appState.line)
+            } else {
+                pages
+            }
+        }
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .containerBackground(Brand.Color.background, for: .window)
+        .frame(
+            minWidth: Brand.Window.mainMinimumSize.width,
+            minHeight: Brand.Window.mainMinimumSize.height
+        )
+        // ADR 0011 D322
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: appState.history)
+            undoManager?.removeAllActions(withTarget: appState.transcripts)
+        }
+    }
+
+    private var pages: some View {
         HStack(spacing: 0) {
             Sidebar()
                 .frame(width: Brand.Sidebar.width)
@@ -18,20 +41,8 @@ struct MainWindow: View {
                 .scrollContentBackground(.hidden)
                 .background(Brand.Color.page.ignoresSafeArea())
         }
-        .toolbar(removing: .title)
         // ADR 0011 D321
         .toolbar { ToolbarSpacer(.flexible) }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .containerBackground(Brand.Color.background, for: .window)
-        .frame(
-            minWidth: Brand.Window.mainMinimumSize.width,
-            minHeight: Brand.Window.mainMinimumSize.height
-        )
-        // ADR 0011 D322
-        .onDisappear {
-            undoManager?.removeAllActions(withTarget: appState.history)
-            undoManager?.removeAllActions(withTarget: appState.transcripts)
-        }
     }
 
     @ViewBuilder private var detail: some View {
