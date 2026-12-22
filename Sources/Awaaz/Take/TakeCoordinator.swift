@@ -68,6 +68,8 @@ final class TakeCoordinator {
         var carryDuration: Duration = PreviewPhase.carryDuration
         // ADR 0013 D81
         var clock: any Clock<Duration> = ContinuousClock()
+        // ADR 0019 D12
+        var cutter: (any WordCutting)?
         var hotkey: @MainActor (Hotkey, PersonKeys) -> (any HotkeyWatching)? = {
             AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0, keys: $1) : nil
         }
@@ -188,6 +190,8 @@ final class TakeCoordinator {
     // ADR 0001 D22
     static let stuckAfter: Duration = liveLimit + .seconds(30)
     static let lockLimit: Duration = .seconds(10 * 60)
+    // ADR 0019 D12
+    static let cutBudget: Duration = .milliseconds(150)
 
     enum LockStart: Equatable {
         // ADR 0001 D23
@@ -286,6 +290,7 @@ final class TakeCoordinator {
     @ObservationIgnored private let liveBudgets: (quiet: Duration, words: Duration, limit: Duration)
     @ObservationIgnored private let releaseDeadline: Duration
     @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let cutter: (any WordCutting)?
     // ADR 0001 D28
     @ObservationIgnored private var captureLine: Task<Void, Never>?
     // ADR 0001 D80
@@ -349,6 +354,7 @@ final class TakeCoordinator {
         liveBudgets = parts.liveBudgets
         releaseDeadline = parts.releaseDeadline
         clock = parts.clock
+        cutter = parts.cutter
         line = RecognizerLine(
             recognizer: parts.recognizer, pieces: parts.pieces, clock: parts.clock,
             releaseDeadline: parts.releaseDeadline)
@@ -843,6 +849,10 @@ final class TakeCoordinator {
         }
         sessions[id] = session
         currentID = id
+        // ADR 0019 D13
+        if let cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled {
+            Task { await cutter.prepare() }
+        }
         // ADR 0006 D7
         if !givesWay, settings.usesScreenWords, session.dictionary != nil,
             captured.focus?.isSecure != true
@@ -1435,10 +1445,29 @@ final class TakeCoordinator {
                 before: plain.correct(transcript), after: withScreen.correct(transcript), take: id)
             dictionary = withScreen
         }
-        let shaped = rules.take(
-            transcript, mode: mode, locale: session.locale, dictionary: dictionary)
+        let cleaned = await cutWords(
+            Shaper.cleaned(transcript, mode: mode, locale: session.locale), mode: mode,
+            locale: session.locale, take: id)
+        guard sessions[id] != nil else { return handle(.shaped(transcript), take: id) }
+        let shaped = rules.take(cleaned: cleaned, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
         handle(.shaped(shaped.text), take: id)
+    }
+
+    // ADR 0019 D12
+    private func cutWords(
+        _ cleaned: ShapedText, mode: TakeMode, locale: Locale, take id: UUID
+    ) async -> ShapedText {
+        guard let cutter, Shaper.cleans(mode, in: locale), cutter.isInstalled else {
+            return cleaned
+        }
+        let started = ContinuousClock.now
+        let answer = await cutter.cut(cleaned, by: started + Self.cutBudget)
+        let removed = cleaned.text.count - answer.text.text.count
+        logger.notice(
+            "take \(id, privacy: .public) cut \(removed) characters in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms, \(answer.fallback?.rawValue ?? "ran", privacy: .public)"
+        )
+        return answer.text
     }
 
     // ADR 0006 D49
