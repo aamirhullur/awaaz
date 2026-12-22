@@ -96,7 +96,7 @@ import Testing
     }
 
     // ADR 0011 D423
-    @Test func aCallTheCalendarNamedIsSaidByItsTitleCutToTheMenusWidth() {
+    @Test func aCallTheCalendarNamedIsSaidByItsTitleCutAsTheLastTakeIs() {
         func line(_ phase: MeetingCoordinator.Phase, _ title: String) -> MeetingMenu.Item? {
             MeetingMenu(
                 phase: phase, callApps: [], failure: nil, calendar: .denied, hasMeetings: false,

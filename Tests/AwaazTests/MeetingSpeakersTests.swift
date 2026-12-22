@@ -321,6 +321,35 @@ import Testing
         }
     }
 
+    // ADR 0011 D423
+    @Test func theCalendarsTitleIsSaidUntilTheVoicesAreSorted() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0])
+        let calendar = FakeCalendar(access: .granted, events: MeetingCalendarTests.around)
+        try await MeetingCoordinatorTests().withCall(
+            voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() },
+            calendar: calendar
+        ) { call in
+            threeCallLines(call)
+            voices.holdFinish()
+            defer { voices.releaseFinish() }
+            try await call.start()
+            let recording = try #require(call.meetings.recording)
+            try #require(await eventually { call.meetings.eventTitle != nil })
+            call.play(through: 14.5)
+            try #require(await eventually { call.lines.count == 4 && voices.added.count == 3 })
+            let stopping = Task { await call.meetings.stop() }
+            try #require(
+                await eventually {
+                    call.meetings.phase == .sorting(recording) && voices.finishWaits
+                })
+            #expect(call.meetings.eventTitle == MeetingCalendarTests.title)
+            voices.releaseFinish()
+            await stopping.value
+            #expect(call.meetings.phase == .idle)
+            #expect(call.meetings.eventTitle == nil)
+        }
+    }
+
     @Test func aBlockedCancellationHandlerCannotHoldStop() async throws {
         let gate = MeetingGate()
         let voices = FakeVoices(speakers: [0, 1, 0], onCancel: { gate.hold() })
