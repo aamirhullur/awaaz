@@ -131,15 +131,25 @@ import Testing
     // ADR 0008 D156
     @Test func anEverydayNameInTheDictionaryOrGivenStillFixesAWord() {
         let screen = "ask Stephen about it, then ping Stephen"
-        let heard = "Steven said he will do it"
+        let heard = "I told Steven he can do it"
         #expect(corrected(heard, screen: screen) == heard)
         #expect(
-            corrected(heard, screen: screen, words: ["Stephen"]) == "Stephen said he will do it")
+            corrected(heard, screen: screen, words: ["Stephen"]) == "I told Stephen he can do it")
         let given = ScreenWords(known: ["Stephen Okonji"], adding: ScreenWords(text: screen))
         #expect(given.names == ["Stephen", "Okonji"])
         #expect(
             DictionaryMatcher(words: [], screen: given).correct(heard)
-                == "Stephen said he will do it")
+                == "I told Stephen he can do it")
+    }
+
+    // ADR 0008 D156
+    @Test func aGuestWithAnEverydayNameLeavesOrdinaryWords() {
+        let screen = ScreenWords(
+            known: ["Mike Okonji", "Will Okonji"],
+            adding: ScreenWords(text: "ask Mike and tell Mike, then ask Will and tell Will"))
+        #expect(screen.names == ["Mike", "Okonji", "Will"])
+        let heard = "Well, make it smaller. Make it well"
+        #expect(DictionaryMatcher(words: [], screen: screen).correct(heard) == heard)
     }
 
     // ADR 0008 D157
@@ -147,6 +157,7 @@ import Testing
         "a label never replaces an everyday word",
         arguments: [
             ("What is on for today", "Todo\nIn Progress\nDone"),
+            ("I have a lot to do, so what is left to do?", "Todo\nIn Progress\nDone"),
             ("it is quite good", "Queued\nIn progress\nSuccess"),
         ])
     func aLabelLeavesAnEverydayWord(heard: String, screen: String) {
@@ -157,6 +168,7 @@ import Testing
     // ADR 0008 D157
     @Test func aLabelStillFixesAWordThatIsNotEveryday() {
         #expect(corrected("ask vilsar today", screen: "Velsar\nOkonji") == "ask Velsar today")
+        #expect(corrected("open the dres kit", screen: "Dreskit\nHome") == "open the Dreskit")
     }
 
     @Test func aWordThatSoundsDifferentStays() {

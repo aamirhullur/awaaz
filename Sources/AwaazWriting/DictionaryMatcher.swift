@@ -21,6 +21,8 @@ public struct DictionaryMatcher: Sendable {
     // ADR 0008 D23
     private let screenBySound: [String: [(term: Int, form: String)]]
     private let screenSeen: [String: Int]
+    // ADR 0008 D156
+    private let screenEveryday: Set<String>
     // ADR 0008 D157
     private let screenStanding: Set<String>
     /// The words this matcher took from the screen, as it writes them: a span written with one came from the screen.
@@ -101,6 +103,7 @@ public struct DictionaryMatcher: Sendable {
         dictionaryCount = dictionary.count
         self.screenBySound = screenBySound
         screenSeen = screen.seen
+        screenEveryday = Set(screen.everydayNames.map(Self.letters(of:)))
         screenStanding = screen.standing
         screenTerms = Set(fromScreen.map(\.text))
         self.byForm = byForm
@@ -416,8 +419,14 @@ public struct DictionaryMatcher: Sendable {
             }
             // ADR 0008 D38
             if run.joined != term.forms[0], run.isAllCommon { continue }
-            // ADR 0008 D39
-            if index >= dictionaryCount, run.count == 1 { continue }
+            if index >= dictionaryCount {
+                // ADR 0008 D39
+                guard run.count > 1 else { continue }
+                // ADR 0008 D157
+                guard screenStanding.contains(term.forms[0]) || !Self.isEveryday(source) else {
+                    continue
+                }
+            }
             found.append(Match(term: index, range: range, replacement: replacement, distance: 0))
         }
         guard !run.isAllCommon, !run.hasNumber, run.joined.count >= Self.nearMissLetters else {
@@ -463,6 +472,12 @@ public struct DictionaryMatcher: Sendable {
         return found
     }
 
+    // ADR 0008 D157
+    private static func isEveryday(_ source: Substring) -> Bool {
+        source.split { !$0.isLetter && $0 != "'" }
+            .allSatisfy { EverydayWords.contains($0.lowercased()) }
+    }
+
     // ADR 0008 D41
     private func screenMatches(
         for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
@@ -475,10 +490,13 @@ public struct DictionaryMatcher: Sendable {
         else { return [] }
         let sound = PhoneticKey.of(run.joined)
         let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
+        let heardAsName = source.first?.isUppercase == true && !startsSentence
         var found: [Match] = []
         for (index, form) in keys.flatMap({ screenBySound[$0] ?? [] }) {
             let term = terms[index]
             let fromDictionary = index < dictionaryCount
+            // ADR 0008 D156
+            guard fromDictionary || heardAsName || !screenEveryday.contains(form) else { continue }
             // ADR 0008 D43
             let isName =
                 term.text.first?.isUppercase == true

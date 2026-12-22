@@ -19,7 +19,7 @@ public struct ScreenWords: Sendable, Equatable {
     // ADR 0008 D71
     let seen: [String: Int]
     // ADR 0008 D156
-    /// The everyday words the screen writes as names, which `names` leaves out.
+    /// The everyday words the screen writes as names, which `names` leaves out unless one is also given outright.
     let everydayNames: [String]
     // ADR 0008 D157
     /// The words, lowercase, that stand as names: written with a capital inside a sentence at least twice, or given outright.
@@ -94,7 +94,7 @@ public struct ScreenWords: Sendable, Equatable {
     }
 
     // ADR 0017 D25
-    /// `screen`'s words with the names given outright, such as a call's attendees: each word of them is known, and one that is not common English is also kept wherever it stands, ahead of the screen's.
+    /// `screen`'s words with the names given outright, such as a call's attendees: each word of them is known, and one that is not common English, or that the screen writes as a name, is also kept ahead of the screen's.
     public init(known names: [String], adding screen: ScreenWords = ScreenWords()) {
         var known = screen.known
         for name in names {
@@ -118,7 +118,7 @@ public struct ScreenWords: Sendable, Equatable {
         self.names = given + screen.names.filter { !added.contains($0.lowercased()) }
         self.known = known
         self.seen = seen
-        everydayNames = screen.everydayNames.filter { !added.contains($0.lowercased()) }
+        everydayNames = screen.everydayNames
         standing = screen.standing.union(added)
     }
 
