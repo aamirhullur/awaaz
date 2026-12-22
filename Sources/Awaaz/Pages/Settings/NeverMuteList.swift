@@ -16,8 +16,8 @@ struct NeverMuteList: View {
             SettingRow(
                 "Never mute",
                 detail: appState.settings.neverMute.isEmpty
-                    ? "Every other app goes quiet. Add an app here to keep it playing, such as a call."
-                    : "These keep playing while you dictate, and can be heard in the take."
+                    ? "Add an app here to keep it playing while you dictate, such as a music player."
+                    : "These keep playing while you dictate. On speakers they can be heard in the take."
             ) {
                 addMenu
             }

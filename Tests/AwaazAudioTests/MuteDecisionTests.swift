@@ -58,17 +58,54 @@ import Testing
     }
 
     // ADR 0003 D223
+    @Test func aNeverMuteAppKeepsPlayingInHeadphones() {
+        let music = AudioProcess(
+            object: 11, pid: 1100, bundleID: "com.example.music", app: "com.example.music",
+            isPlaying: true)
+        let decision = MuteDecision.decide(
+            route: .headphones, processes: [Self.awaaz, music, Self.browser], ownPID: Self.own,
+            exceptions: ["com.example.music"], calls: ["us.zoom.xos"])
+        #expect(decision == .mute(sparing: [1, 11]))
+    }
+
+    // ADR 0003 D223
+    @Test func aFaceTimeCallInHeadphonesKeepsPlayingWithItsMicrophoneOff() {
+        let faceTime = AudioProcess(
+            object: 12, pid: 1200, bundleID: "com.apple.avconferenced", isPlaying: true)
+        let decision = MuteDecision.decide(
+            route: .headphones, processes: [Self.awaaz, faceTime, Self.browser], ownPID: Self.own,
+            exceptions: [], calls: [])
+        #expect(decision == .mute(sparing: [1, 12]))
+    }
+
+    // ADR 0003 D223
+    @Test func aServiceListeningOutsideAnyAppKeepsNoPlayerGoing() {
+        let listener = AudioProcess(
+            object: 13, pid: 1300, bundleID: "com.example.listener", isPlaying: false,
+            isRecording: true)
+        let player = AudioProcess(
+            object: 8, pid: 800, bundleID: "com.apple.WebKit.GPU", isPlaying: true)
+        let decision = MuteDecision.decide(
+            route: .headphones, processes: [Self.awaaz, listener, player], ownPID: Self.own,
+            exceptions: [], calls: [])
+        #expect(decision == .mute(sparing: [1, 13]))
+    }
+
+    // ADR 0003 D223
     @Test func onlyACallInHeadphonesMutesNothing() {
         let decision = MuteDecision.decide(
             route: .headphones, processes: [Self.awaaz, Self.zoom], ownPID: Self.own,
             exceptions: [], calls: ["us.zoom.xos"])
-        #expect(decision == .skip(.nothingPlaying))
+        #expect(decision == .skip(.onlyKeptPlaying))
     }
 
     // ADR 0003 D223
     @Test func aCallOnTheSpeakersIsMutedSoItIsNotTyped() {
+        let tab = AudioProcess(
+            object: 2, pid: 200, bundleID: "net.imput.helium.helper", app: "net.imput.helium",
+            isPlaying: true, isRecording: true)
         let decision = MuteDecision.decide(
-            route: .speakers, processes: [Self.awaaz, Self.zoom], ownPID: Self.own,
+            route: .speakers, processes: [Self.awaaz, Self.zoom, tab], ownPID: Self.own,
             exceptions: [], calls: ["us.zoom.xos"])
         #expect(decision == .mute(sparing: [1]))
     }
@@ -96,7 +133,7 @@ import Testing
         let decision = MuteDecision.decide(
             route: .speakers, processes: [Self.zoom, Self.quietBrowser], ownPID: Self.own,
             exceptions: ["us.zoom.xos"], calls: [])
-        #expect(decision == .skip(.nothingPlaying))
+        #expect(decision == .skip(.onlyKeptPlaying))
     }
 
     // ADR 0003 D147

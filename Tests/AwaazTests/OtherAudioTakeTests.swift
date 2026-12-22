@@ -154,6 +154,17 @@ import Testing
         }
     }
 
+    // ADR 0003 D223
+    @Test func theAppOfTheMeetingBeingRecordedCountsAsACall() async throws {
+        try await withRig(playing: .headphones) { rig in
+            rig.coordinator.meetingApp = "com.example.browser"
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            #expect(rig.otherAudio.calls.first?.contains("com.example.browser") == true)
+        }
+    }
+
     @Test func nothingPlayingKeepsThePreRollAndNeedsNoUnmute() async throws {
         try await withRig(playing: nil) { rig in
             await press(rig)
