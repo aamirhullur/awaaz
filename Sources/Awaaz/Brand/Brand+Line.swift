@@ -87,7 +87,7 @@ extension Brand {
         static let sideWidth: CGFloat = 270
         static let columnGap: CGFloat = 40
         static let twoColumnLeast: CGFloat = 820
-        static let pageBottom: CGFloat = 88
+        static let pageBottom: CGFloat = 100
         static let timeWidth: CGFloat = 68
         static let callTitle: SwiftUI.Font = .system(size: 17, weight: .semibold)
         static let callTitleTracking: CGFloat = -0.2
@@ -108,7 +108,8 @@ extension Brand {
         static let askShadowOpacity: Double = 0.14
         static let askShadowRadius: CGFloat = 14
         static let askShadowOffset: CGFloat = 5
-        static let askFade: CGFloat = 76
+        static let askFade: CGFloat = 96
+        static let askCover: CGFloat = 0.45
 
         static let tipWidth: CGFloat = 340
         static let tipLines = 3

@@ -23,7 +23,8 @@ struct SettingsGeneralSection: View {
             // ADR 0011 D411
             SettingToggle(
                 "Your day as one line",
-                detail: "What you said, your calls and what comes next, on one line. Being tried.",
+                detail:
+                    "A new main window: what you said, your calls and what comes next. An experiment.",
                 isOn: $appState.showsLine
             )
             .accessibilityIdentifier("settings.general.showsLine")

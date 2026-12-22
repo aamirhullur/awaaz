@@ -2382,7 +2382,7 @@ The line is one Canvas drawn from a value (LineScene), and nothing is drawn whil
 
 ### D404. Week, day and call are three distances from the same line
 
-Where: `Sources/Awaaz/Line/LineGeometry.swift` (LineZoom, LineGeometry, LineGeometry.shown, LineGeometry.callEdges(base:people:near:), LineGeometry.room(forRow:height:)), `Sources/Awaaz/Line/LineStrip.swift` (LineZooming, LineStrip.move(to:)), `Sources/Awaaz/Line/LineScene.swift` (LineScene.row(at:in:), LineScene.spot(at:in:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.zoom, LineModel.open(_:), LineModel.zoomOut()), `Sources/Awaaz/Line/LineLanes.swift` (LineLanes, LineLaneName), `Sources/Awaaz/Line/LineBar.swift` (LineCrumbs, LineCrumbs.weekTitle(from:to:calendar:)), `Sources/Awaaz/Line/LineWindow.swift` (LineWindow.pinch), `Sources/Awaaz/Line/LineWeekPage.swift` (LineWeekPage), `Sources/Awaaz/Line/LineCallPage.swift` (LineCallPage), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line.zoom)
+Where: `Sources/Awaaz/Line/LineGeometry.swift` (LineZoom, LineGeometry, LineGeometry.shown, LineGeometry.callEdges(base:people:near:), LineGeometry.room(forRow:height:)), `Sources/Awaaz/Line/LineStrip.swift` (LineZooming, LineStrip.move(to:)), `Sources/Awaaz/Line/LineScene.swift` (LineScene.row(at:in:), LineScene.spot(at:in:)), `Sources/Awaaz/Line/LineModel.swift` (LineModel.zoom, LineModel.open(_:), LineModel.zoomOut()), `Sources/Awaaz/Line/LineLanes.swift` (LineLanes, LineLaneName), `Sources/Awaaz/Line/LineBar.swift` (LineCrumbs, LineCrumbs.weekTitle(from:to:calendar:)), `Sources/Awaaz/Line/LineWindow.swift` (LineWindow.pinch), `Sources/Awaaz/Line/LineWeekPage.swift` (LineWeekPage), `Sources/Awaaz/Line/LineCallPage.swift` (LineCallPage), `Sources/Awaaz/Line/LinePage.swift` (LinePage), `Sources/Awaaz/Line/LineScene.swift` (LineScroll), `Sources/Awaaz/Line/LineModel.swift` (LineModel.bring(_:)), `Sources/Awaaz/Brand/Brand+Line.swift` (Brand.Line.zoom)
 
 There is no sidebar. A click or a pinch on a call moves closer until its minutes fill the width and its two voices part into one lane a person; Esc or a pinch the other way moves back, to the day and then to the week. The titles in the bar, week, day and call, are the same three distances. Four numbers hold where the line is (LineZoom), and every position is worked out from them, so a zoom can turn round half way and starts from where it is. Between the day and a call the hours shown shrink by a constant ratio around the one point that is at the same share of both widths, so the call grows out of its own place and nothing slides past it. One critically damped spring moves all four, with no overshoot; with Reduce Motion the line is at its new place at once.
 
@@ -2390,11 +2390,15 @@ Every moment between two distances is a picture that could stand still. A call's
 
 From the week the picked day's row is set before the zoom starts, without a motion, since at the week's distance that number moves nothing and otherwise the row would pass the days between. The titles in the bar are toolbar items, because the window's title bar takes the clicks of anything drawn under it. The lanes' names are the ones the call page renames (D373), and a voice that sounds like someone (D402) asks at its own lane.
 
+Arriving at something, a take from the week, a line from a search, brings the page to it: a page that opens starts at that place, and a page already open moves there. What to show stays set until the next place, so the page being left cannot use it up before the new one is there, and a count tells the same place asked for twice. A call's lines arrive a moment after its page, and a narrow window moves the side column on top of the list, so the page goes to the place again after either, as long as that place is still the lit one.
+
 ### D405. The day reads as entries, not as takes
 
-Where: `Sources/Awaaz/Line/LineDay.swift` (LineDay.Entry, LineDay.entries, LineCall.company), `Sources/Awaaz/Line/LineDayPage.swift` (LineDayPage, LineTimed, LineTalks, LineSay, LineCallEntry)
+Where: `Sources/Awaaz/Line/LineDay.swift` (LineDay.Entry, LineDay.entries, LineCall.company), `Sources/Awaaz/Line/LineDayPage.swift` (LineDayPage, LineTimed, LineTalkApp, LineSay, LineCallEntry)
 
-A letter is often dictated in four takes, and four rows with four times and four icons hide that it is one letter. Takes in one app, each within 20 minutes of the one before, are one entry, unless a call lies between them or one of them did not land, since that one has something to do. Each keeps its own text: a click opens the take in place with everything the Takes page offers, playing it, fixing a word, pasting it again and deleting it (HistoryDetailView, D128). Calls stand among the entries at their time.
+A letter is often dictated in four takes, and four rows with four times and four icons hide that it is one letter. Takes in one app, each within 20 minutes of the one before, are one entry, unless a call lies between them or one of them did not land, since that one has something to do. Each keeps its own text: a click opens the take in place with everything the Takes page offers, playing it, fixing a word, pasting it again and deleting it (HistoryDetailView, D128). Calls stand among the entries at their time. In the list every take is a row of its own that knows whether it opens or closes its entry: the list only makes the rows in view, and it can only move to a row it knows by its id, which a take inside another row is not.
+
+Orange on this page is the person's voice, so the button that starts a recording is the quiet one here and not the filled one the Meetings page has.
 
 ### D406. What came out of a call is only ever what somebody said
 
@@ -2426,6 +2430,8 @@ Where: `Sources/Awaaz/Line/LineAsk.swift` (LineAsk), `Sources/Awaaz/Line/LineFin
 
 The field at the bottom has the focus when the window opens, so the dictation key held there writes the question into it like into any other field, and typing works too. A question is spoken in whole sentences, so the small words (what did, about, who said) are left out, endings are dropped, and a line matches when it holds every word left; a word that is the speaker's name asks for that speaker's lines. The week shown is searched in memory and its hits are lit on the line; older ones are found in the store by the longest word and then judged the same way. Takes dictated into Awaaz itself are questions, not the person's writing, and are left off the line.
 
+The question stays in the field, so the page's headline is the answer, how often it was said, and not the question a second time.
+
 ### D411. The new window is behind one switch
 
 Where: `Sources/Awaaz/Window/MainWindow.swift` (MainWindow), `Sources/Awaaz/App/AppState.swift` (AppState.showsLine), `Sources/Awaaz/Pages/Settings/SettingsGeneralSection.swift` (SettingsGeneralSection), `Sources/Awaaz/Pages/Settings/SettingsKey.swift` (SettingsKey.showsLine), `Sources/Awaaz/Line/LineModel.swift` (LineModel.follow(_:takes:), LineModel.follow(call:)), `Sources/Awaaz/Line/LineWindow.swift` (LineFollowing)
@@ -2443,3 +2449,9 @@ A drawing says nothing to VoiceOver, so the line stands for a list of buttons: t
 Where: `Sources/Awaaz/App/AppState.swift` (AppState.deleteEverything, AppState.wirePruner), `Sources/Awaaz/Line/LineModel.swift` (LineModel.reload, LineModel.forgetTicks)
 
 The line keeps the shown week's words in memory so that moving and searching read nothing. Those words are a copy, so whatever deletes takes or calls reads the line again right after: Delete everything, and the daily clean-up of old recordings, also while the window is closed. Delete everything forgets the ticks too. If only a part could be deleted, the line shows what is still stored.
+
+### D414. A page leaves at once and the next one fades in
+
+Where: `Sources/Awaaz/Brand/Brand.swift` (Brand.Motion.pageTransition), `Sources/Awaaz/Line/LineWindow.swift` (LineWindow)
+
+Two pages of text drawn over each other can be read as neither, even for a tenth of a second, and one caption's swap (D93) is too small to show it. The page being left is gone in the first frame and the next one fades in over the bare page, while the line above it moves without a break and says where the person went. It is only a fade, so it is the same with Reduce Motion.

@@ -7,7 +7,7 @@ struct LineFoundPage: View {
     var body: some View {
         let finder = LineFinder(line.query)
         LinePage(line: line, hasSide: false) {
-            LineHead(title: line.query, lead: lead) {}
+            LineHead(title: title, lead: lead) {}
         } main: {
             ForEach(line.hits) { hit in
                 LineHitRow(hit: hit, text: finder.marked(hit.text)) { line.open(hit) }
@@ -17,12 +17,18 @@ struct LineFoundPage: View {
         }
     }
 
+    private var title: String {
+        switch line.hits.count {
+        case 0: "Nobody said that"
+        case 1: "Said once"
+        case let count: "Said \(count) times"
+        }
+    }
+
     private var lead: String {
-        let count = line.hits.count
-        if count == 0 { return "Nobody said that. Try fewer words." }
-        let here = line.hits.count { line.week.contains($0.at) }
-        let times = count == 1 ? "Said once" : "Said \(count) times"
-        return here == 0 ? "\(times), before this week." : "\(times). The dots show when."
+        if line.hits.isEmpty { return "Try fewer words." }
+        return line.hits.contains { line.week.contains($0.at) }
+            ? "The dots on the line show when." : "Before the week on the line."
     }
 }
 

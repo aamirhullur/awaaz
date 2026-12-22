@@ -4,11 +4,17 @@ import SwiftUI
 struct LinePage<Head: View, Main: View, Side: View>: View {
     let line: LineModel
     var hasSide = true
+    var isRead = true
     @ViewBuilder let head: Head
     @ViewBuilder let main: Main
     @ViewBuilder let side: Side
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isWide = true
+
+    private struct Settled: Equatable {
+        let isRead: Bool
+        let isWide: Bool
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -27,12 +33,16 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
                     isWide = fits
                 }
             }
-            .onChange(of: line.scrollRequest, initial: true) { _, request in
-                guard let request else { return }
+            // ADR 0011 D404
+            .onChange(of: Settled(isRead: isRead, isWide: isWide), initial: true) {
+                guard isRead, let spot = line.scroll?.spot, spot == line.lit else { return }
+                proxy.scrollTo(spot, anchor: .center)
+            }
+            .onChange(of: line.scroll) { _, scroll in
+                guard let spot = scroll?.spot else { return }
                 withAnimation(reduceMotion ? nil : Brand.Motion.fade) {
-                    proxy.scrollTo(request, anchor: .center)
+                    proxy.scrollTo(spot, anchor: .center)
                 }
-                line.scrollRequest = nil
             }
         }
     }

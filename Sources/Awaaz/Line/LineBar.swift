@@ -62,7 +62,7 @@ struct LineCrumbs: View {
         switch line.place {
         case .week, .day: nil
         case .call: line.focused?.title ?? "Call"
-        case .words: "Words"
+        case .words: Page.dictionary.title
         case .privacy: "Privacy"
         case .settings: "Settings"
         }
@@ -104,7 +104,7 @@ struct LineTools: View {
                     .keyboardShortcut("f")
                     .accessibilityIdentifier("line.find")
             }
-            tool("Words", isHere: line.place == .words) { line.go(to: .words) }
+            tool(Page.dictionary.title, isHere: line.place == .words) { line.go(to: .words) }
                 .accessibilityIdentifier("line.words")
             tool("Privacy", isHere: line.place == .privacy) { line.go(to: .privacy) }
                 .accessibilityIdentifier("line.privacy")

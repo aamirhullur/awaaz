@@ -181,6 +181,11 @@ public enum Brand {
             (reduceMotion ? Reduced.rowSwap : rowSwap).transition
         }
 
+        // ADR 0011 D414
+        public static var pageTransition: AnyTransition {
+            .asymmetric(insertion: .opacity.animation(stateSwap), removal: .identity)
+        }
+
         public static func animation(
             _ standard: Animation, _ reduced: Animation, reduceMotion: Bool
         ) -> Animation {

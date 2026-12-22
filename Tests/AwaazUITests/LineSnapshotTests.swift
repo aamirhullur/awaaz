@@ -48,10 +48,21 @@ extension OffscreenUI {
         }
 
         @Test func takeOpen() async throws {
-            try await demo("take") { world in
+            try await demo("take", sizes: Self.both) { world in
                 let line = world.appState.line
                 let row = try #require(line.shown.talks.first { $0.finalText.contains("matte") })
                 line.show(.talk(row.id))
+            }
+        }
+
+        // ADR 0011 D404
+        @Test func lineOpen() async throws {
+            try await demo("heard", sizes: Self.both) { world in
+                await LineDemo.open(LineDemo.releaseID, in: world)
+                let line = world.appState.line
+                let call = try #require(line.focused)
+                let turn = try #require(call.turns.last)
+                line.show(.turn(call.id, turn.id))
             }
         }
 
@@ -69,7 +80,7 @@ extension OffscreenUI {
         }
 
         @Test func words() async throws {
-            try await demo("words") { $0.appState.page = .dictionary }
+            try await demo("words") { $0.appState.line.go(to: .words) }
         }
 
         // ADR 0011 D406

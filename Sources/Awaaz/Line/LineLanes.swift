@@ -83,11 +83,12 @@ struct LineChipStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(Brand.Color.textPrimary)
             .padding(Brand.Line.chipPadding)
-            .background(Brand.Color.control, in: Capsule())
+            .background(Brand.Color.control, in: Capsule(style: .circular))
             .overlay {
-                Capsule().strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
+                Capsule(style: .circular).strokeBorder(
+                    Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
             }
-            .contentShape(Capsule())
+            .contentShape(Capsule(style: .circular))
             .scaleEffect(configuration.isPressed && !reduceMotion ? Brand.Control.pressedScale : 1)
             .animation(reduceMotion ? nil : Brand.Control.press, value: configuration.isPressed)
     }

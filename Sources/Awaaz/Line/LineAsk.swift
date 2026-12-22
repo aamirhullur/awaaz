@@ -29,15 +29,16 @@ struct LineAsk: View {
         .padding(.trailing, line.isAsking ? Brand.Spacing.xs : Brand.Spacing.md)
         .frame(height: Brand.Line.askHeight)
         .frame(maxWidth: Brand.Line.askWidth)
-        .background(Brand.Color.surfaceElevated, in: Capsule())
+        .background(Brand.Color.surfaceElevated, in: Capsule(style: .circular))
         .overlay {
-            Capsule().strokeBorder(Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
+            Capsule(style: .circular).strokeBorder(
+                Brand.Color.hairline, lineWidth: Brand.Panel.edgeWidth)
         }
         .shadow(
             color: .black.opacity(Brand.Line.askShadowOpacity), radius: Brand.Line.askShadowRadius,
             y: Brand.Line.askShadowOffset
         )
-        .contentShape(Capsule())
+        .contentShape(Capsule(style: .circular))
         .onTapGesture { isFocused = true }
     }
 

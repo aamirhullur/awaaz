@@ -103,12 +103,20 @@ import Testing
     }
 
     private func groups(_ day: LineDay) -> [Int] {
-        day.entries.reversed().map { entry in
-            switch entry {
-            case .talks(let rows): rows.count
-            case .call: 0
+        var counts: [Int] = []
+        var isOpen = false
+        for entry in day.entries {
+            guard case .talk(_, let opens, let closes) = entry else {
+                counts.append(0)
+                continue
             }
+            #expect(opens == !isOpen)
+            if opens { counts.append(0) }
+            counts[counts.count - 1] += 1
+            isOpen = !closes
         }
+        #expect(!isOpen)
+        return counts.reversed()
     }
 
     @Test func oneLetterInFourTakesIsOneEntry() {
@@ -117,6 +125,9 @@ import Testing
             talks: [take(9, "Mail"), take(2, "Mail"), take(5, "Mail"), take(0, "Mail")]
         )
         #expect(groups(day) == [4])
+        #expect(
+            day.entries.map(\.id)
+                == day.talks.sorted { $0.startedAt < $1.startedAt }.map { .talk($0.id) })
     }
 
     @Test func anotherAppALongPauseOrAMissedTakeBeginsANewEntry() {
