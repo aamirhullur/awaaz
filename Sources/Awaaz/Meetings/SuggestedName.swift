@@ -27,15 +27,13 @@ nonisolated struct SuggestedName: Equatable, Sendable {
         }
     }
 
-    var words: String? {
+    private var quoted: SpeakerClue? {
         guard case .said(let clue, _) = reason, clue.kind != .last else { return nil }
-        return clue.words
+        return clue
     }
 
-    var line: Int64? {
-        guard case .said(let clue, _) = reason, clue.kind != .last else { return nil }
-        return clue.line
-    }
+    var words: String? { quoted?.words }
+    var line: Int64? { quoted?.line }
 }
 
 // ADR 0011 D422

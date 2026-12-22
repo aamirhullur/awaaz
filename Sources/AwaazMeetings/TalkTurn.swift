@@ -8,10 +8,8 @@ struct TalkTurn: Sendable {
         let before: Int
 
         func quote(_ span: Range<Int>, naming name: Range<Int>) -> String {
-            let start =
-                name.lowerBound == span.lowerBound
-                ? span.lowerBound
-                : max(span.lowerBound, min(name.lowerBound, span.upperBound - TalkTurn.quoted))
+            let start = max(
+                span.lowerBound, min(name.lowerBound, span.upperBound - TalkTurn.quoted))
             let stop = min(span.upperBound, max(name.upperBound, start + TalkTurn.quoted))
             let words = sentence.words[start..<stop]
             guard let first = words.first, let last = words.last else { return "" }
