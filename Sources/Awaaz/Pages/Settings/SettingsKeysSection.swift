@@ -50,7 +50,8 @@ struct SettingsKeysSection: View {
             AwaazCardDivider()
             SettingRow(
                 "Undo last take",
-                detail: "Removes the last paste if the text is still where it went."
+                detail:
+                    "Puts back words the take took out, then removes the paste, if the text is still where it went."
             ) {
                 KeyboardShortcuts.Recorder(for: .undoLastTake)
                     .accessibilityIdentifier("settings.keys.undoLastTake")

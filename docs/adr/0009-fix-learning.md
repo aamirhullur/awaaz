@@ -106,7 +106,7 @@ Whether learning is on; off stops the watcher, so nothing reads a field after a 
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.init)
 
-`writes` is what the paster and the undoer were made with, so the watcher made here hears Awaaz's own writes; `paster`, `undoer` and `fieldEditor` serve Put back.
+`writes` is what the paster and the undoer were made with, so the watcher made here hears Awaaz's own writes; `replacer` (ADR 0005 D258), made from both, and `fieldEditor` serve Put back.
 
 ### D18. Watches read regions before next paste
 
@@ -190,7 +190,7 @@ Logs a candidate's decision code. The Dev build names the heard and written word
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.showWhenFree)
 
-Shows the queued notices one at a time, each once no take is running and the pill is idle, while its message was sent under ten seconds ago and its app is still in front; otherwise its words are learned quietly. A take running meanwhile only delays it. The queue looks again only when a notice is queued, the pill goes idle, a take ends or a take starts over a shown notice, never on a tick, so freshness and the app in front are judged at the moment the pill is free. It looks one main-actor turn after the event that woke it, never inside it (ADR 0011 D389).
+Shows the queued notices one at a time, each once no take is running and the pill is idle, while its message was sent under ten seconds ago and its app is still in front; otherwise its words are learned quietly. A take running meanwhile only delays it. The queue looks again only when a notice is queued, the pill goes idle, a take ends or a take starts over a shown notice, never on a tick, so freshness and the app in front are judged at the moment the pill is free. The words a cut took out are shown before anything queued (D201). It looks one main-actor turn after the event that woke it, never inside it (ADR 0011 D389).
 
 ### D32. A shown notice put back clears noticed
 
@@ -202,7 +202,7 @@ Shown, then put back by a take and never shown again: the line says it.
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.undoKeyPressed, FixLearning.take)
 
-Control Option Z: the notice on screen takes it only when no paste is newer than the takes it covers, and its step is an undo or a put back, never a removal. Returns whether it did, so Undo Last Take runs otherwise. While the step it took still runs, deciding whether its word can be put back or putting it back, both of which wait on the field's app (ADR 0005 D254), the notice keeps the key and a press does nothing: the press is meant for the notice still on screen, and Undo Last Take there would act on the whole take under it. A take's start ends that hold (D18).
+Control Option Z: the notice on screen takes it only when no paste is newer than the takes it covers, and its step is an undo or a put back, never a removal, nor the words of a cut, whose key the take coordinator answers (D201). Returns whether it did, so Undo Last Take runs otherwise. While the step it took still runs, deciding whether its word can be put back or putting it back, both of which wait on the field's app (ADR 0005 D254), the notice keeps the key and a press does nothing: the press is meant for the notice still on screen, and Undo Last Take there would act on the whole take under it. A take's start ends that hold (D18).
 
 ### D34. Notice undo leaves the text alone
 
@@ -406,7 +406,7 @@ The one-time lines the first notice ever carries, since learning is on by defaul
 
 Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice.added)
 
-Words were added to the dictionary from the fixes to one message, in one take or several (1A, 1B, 1C). `ownsKeys` is whether Control Option Z undoes them, which holds while no paste is newer than the message's takes.
+Words were added to the dictionary from the fixes to one message, in one take or several (1A, 1B, 1C). `ownsKeys` is whether Control Option Z undoes them, which holds while no paste is newer than the message's takes and the shortcut is still that one (D202).
 
 ### D68. Rule removal is never one keystroke
 
@@ -1205,3 +1205,19 @@ a mishearing spans a word or a short phrase ("a carrot" for "Acare"), never a cl
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner)
 
 When in doubt it learns nothing: a wrong rule rewrites the person's text in every app from then on, while a missed one only costs another fix. It is pure: the field watcher supplies the text before and after, the take its provenance, and the store the dictionary and the evidence; the spell checker is the one outside party.
+
+### D201. The words a cut took out are offered back by the same notice
+
+Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.tookOut, FixLearning.showQueued, FixLearning.Step.putWordsBack, FixLearning.putWordsBack, FixLearning.takeWillStart, FixLearning.undoKeyPressed); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.tookOut); `Tests/AwaazTests/PutItBackTests.swift`
+
+A take that lost words for good offers them back in the pill (ADR 0019 D19). That is the same thing a learned word's notice does: wait for the pill to be free, show for 4.5 seconds, hold while the pointer is on it, stay ten seconds for VoiceOver, take a click without taking the focus. So the offer goes through the same code, one more step beside undo, put back and remove, and there is no second timer, click target or announcement. It works with learning from fixes turned off, since it is about the cut and not about the dictionary.
+
+It differs from a queued notice in three ways. It is shown first, since it is about the paste just made, and only then do queued notices follow. It is not weighed for freshness or the app in front (D31): it comes about half a second after its own paste. And a new take ends it for good rather than queueing it again (D18): by then the newest paste is about to be another one, and an offer about the one before would point at text the key no longer reaches. So a person who starts the next take within half a second never sees it; Takes still shows the take as it was heard.
+
+The key is not the notice's. The offer leaves after 4.5 seconds but the key goes on putting the words back while the take is the newest paste, so the coordinator, which knows that, answers it (ADR 0019 D20), and the notice only answers its button.
+
+### D202. The keys are drawn only while the shortcut is the one drawn
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Parts.undoKeyIsDrawn); `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.show, FixLearning.showQueued); `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aNoticeDrawsNoKeysOnceTheUndoShortcutIsAnother)
+
+The notices draw Control, Option and Z, and VoiceOver reads "Control Option Z", but Undo Last Take can be set to another shortcut in Settings, or to none. Then the drawn keys did nothing, or something else. So both notices draw and read the keys only while the shortcut is Control Option Z; otherwise the button stands alone, and the shortcut the person chose works all the same. Drawing whichever shortcut is set was left out: the caps are three fixed glyphs, and a shortcut can hold keys with long names.

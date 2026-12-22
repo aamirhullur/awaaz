@@ -9,7 +9,7 @@ import Testing
         "Awaaz/Take/TakeCoordinator.swift": .init(
             [
                 "self.settings.hotkey.logName",
-                "reason", "id", "id", "id", "id", "id", "id",
+                "reason", "cut.take", "id", "id", "lost.count", "id", "id", "id", "id", "id", "id",
                 "reason", "id", "reason", "id", "String(describing: event)",
                 "Self.name(of: self.phase)", "self.isPaused ? \", paused\" : \"\"", "stuck.id",
                 "self.currentID?.uuidString ?? \"\"", "id", "id",
@@ -34,7 +34,7 @@ import Testing
                 "words.count", "id", "(ContinuousClock.now - started).milliseconds",
                 "answer.fallback?.rawValue ?? \"ran\"",
             ],
-            "\(ids), timings, word counts, the hotkey's name, refusal reasons, element roles, landing captions and why a cut gave its text back; the screen words before and after only in Dev"
+            "\(ids), timings, counts of words and of stretches taken out, the hotkey's name, refusal reasons, element roles, landing captions and why a cut gave its text back; the screen words before and after only in Dev"
         ),
         "Awaaz/Take/RecognizerLine.swift": .init(
             [

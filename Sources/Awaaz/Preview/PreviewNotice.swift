@@ -5,6 +5,8 @@ struct PreviewNotice: Equatable {
     enum Symbol: Equatable {
         case dictionary
         case done
+        // ADR 0011 D403
+        case tookOut
     }
 
     struct Change: Equatable {
@@ -15,6 +17,9 @@ struct PreviewNotice: Equatable {
     var changes: [Change] = []
     var question: String?
     var caption: String
+    // ADR 0011 D403
+    var crossesOutCaption = false
+    var others = 0
     var symbol: Symbol
     var action: String?
     var showsKeys = false
@@ -75,6 +80,22 @@ struct PreviewNotice: Equatable {
             question: question, caption: rule, symbol: .dictionary, action: "Remove",
             hold: addedHold, announcement: "\(question) \(rule).")
     }
+
+    // ADR 0011 D403
+    static func tookOut(_ words: [String], ownsKeys: Bool) -> PreviewNotice {
+        let longest = words.max { $0.count < $1.count } ?? ""
+        let others = max(0, words.count - 1)
+        let more = others == 0 ? "" : " and \(others) more"
+        let key = ownsKeys ? " Put it back with Control Option Z." : ""
+        return PreviewNotice(
+            caption: longest, crossesOutCaption: true, others: others, symbol: .tookOut,
+            action: "Put it back", showsKeys: ownsKeys, hold: addedHold,
+            announcement: "Took out \"\(longest)\"\(more).\(key)")
+    }
+
+    static let wordsBack = PreviewNotice(
+        caption: "Put back, word for word", symbol: .done, hold: removedHold,
+        announcement: "Put back, word for word")
 
     func forVoiceOver(_ running: Bool) -> PreviewNotice {
         guard running, action != nil else { return self }

@@ -21,6 +21,7 @@ import Testing
         let preview: PreviewModel
         let store: TakeStore
         let vocabulary: VocabularyModel
+        let history: HistoryModel
         let recognizer: FakeRecognizer
         let pastes: PasteLog
         let field: FakeFieldEditor
@@ -41,6 +42,7 @@ import Testing
 
     func withRig(
         takes: [String] = [etme], learn: Bool = true, fallback: Bool = false, heard: String? = nil,
+        cutter: (any WordCutting)? = nil, undoKeyIsDrawn: Bool = true,
         setUp: (TakeStore) throws -> Void = { _ in }, _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -79,11 +81,15 @@ import Testing
             parts.spellChecker = KnowingSpellChecker()
             parts.defaults = defaults
             parts.rawShortcutHeld = { false }
+            parts.cutter = cutter
+            // ADR 0009 D202
+            parts.undoKeyIsDrawn = { undoKeyIsDrawn }
             let preview = PreviewModel(clock: clock)
+            let history = HistoryModel()
             let vocabulary = VocabularyModel()
             vocabulary.store = store
             let coordinator = TakeCoordinator(
-                preview: preview, history: HistoryModel(), vocabulary: vocabulary,
+                preview: preview, history: history, vocabulary: vocabulary,
                 settings: Settings(
                     locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: learn),
                 parts: parts)
@@ -92,8 +98,9 @@ import Testing
             try await body(
                 Rig(
                     coordinator: coordinator, preview: preview, store: store,
-                    vocabulary: vocabulary, recognizer: recognizer, pastes: pastes, field: field,
-                    focus: focus, clock: clock, watchers: { made.all }))
+                    vocabulary: vocabulary, history: history, recognizer: recognizer,
+                    pastes: pastes, field: field, focus: focus, clock: clock,
+                    watchers: { made.all }))
             #expect(recognizer.violations.isEmpty)
         }
         // ADR 0013 D430
@@ -167,6 +174,20 @@ import Testing
             #expect(
                 notice.announcement
                     == "Aetme added to your dictionary. Undo with Control Option Z.")
+        }
+    }
+
+    // ADR 0009 D202
+    @Test func aNoticeDrawsNoKeysOnceTheUndoShortcutIsAnother() async throws {
+        try await withRig(undoKeyIsDrawn: false) { rig in
+            try await speak(rig)
+            rig.watcher?.deliver(try fixed(rig, to: Self.aetme))
+            #expect(await eventually { rig.notice != nil })
+            let notice = try #require(rig.notice)
+            #expect(!notice.showsKeys)
+            #expect(notice.announcement == "Aetme added to your dictionary.")
+            await rig.coordinator.undoLastTake()
+            #expect(rig.records.isEmpty, "the shortcut itself still undoes the word")
         }
     }
 
