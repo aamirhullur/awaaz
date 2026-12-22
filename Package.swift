@@ -50,7 +50,7 @@ let package = Package(
             dependencies: [
                 "AwaazCore", "AwaazAudio", "AwaazSpeech", "AwaazHotkey", "AwaazInsert",
                 "AwaazContext", "AwaazStore", "AwaazWriting", "AwaazParakeet", "AwaazRemote",
-                "AwaazMeetings", "AwaazSpeakers",
+                "AwaazMeetings", "AwaazSpeakers", "AwaazCuts",
                 .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             ],
             resources: [.copy("Resources")],
@@ -77,6 +77,9 @@ let package = Package(
             swiftSettings: library + grdbQuiet
         ),
         .target(name: "AwaazWriting", dependencies: ["AwaazCore"], swiftSettings: library),
+        // ADR 0019 D1
+        .target(
+            name: "AwaazCuts", dependencies: ["AwaazCore", "AwaazWriting"], swiftSettings: library),
         // ADR 0008 D1
         .executableTarget(
             name: "DictionaryReplay", dependencies: ["AwaazWriting"],
@@ -137,6 +140,10 @@ let package = Package(
         .testTarget(
             name: "AwaazWritingTests", dependencies: ["AwaazWriting", "AwaazTestSupport"],
             swiftSettings: library),
+        .testTarget(
+            name: "AwaazCutsTests",
+            dependencies: ["AwaazCuts", "AwaazCore", "AwaazWriting", "AwaazTestSupport"],
+            resources: [.copy("Fixtures")], swiftSettings: library),
         .testTarget(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
             swiftSettings: library),

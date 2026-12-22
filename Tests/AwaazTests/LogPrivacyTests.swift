@@ -31,9 +31,10 @@ import Testing
                 "releaseDeadline.seconds, format: .fixed(precision: 0)", "id",
                 "Self.name(of: session.machine.phase)", "request", "id", "id", "id",
                 "heard.count", "inText", "id",
-                "words.count",
+                "words.count", "id", "(ContinuousClock.now - started).milliseconds",
+                "answer.fallback?.rawValue ?? \"ran\"",
             ],
-            "\(ids), timings, word counts, the hotkey's name, refusal reasons, element roles and landing captions; the screen words before and after only in Dev"
+            "\(ids), timings, word counts, the hotkey's name, refusal reasons, element roles, landing captions and why a cut gave its text back; the screen words before and after only in Dev"
         ),
         "Awaaz/Take/RecognizerLine.swift": .init(
             [
