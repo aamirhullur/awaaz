@@ -56,18 +56,18 @@ struct HistoryHeaderLayout: Layout {
             )
         }
         // ADR 0011 D423
-        let day =
+        let top =
             day.width > width
             ? subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil)) : day
-        let stacked = max(width, day.width)
+        let stacked = max(width, top.width)
         let searchWidth = max(stacked - filter.width - Self.gap, 0)
         let search = CGSize(width: searchWidth, height: searchHeight(searchWidth))
         let rowHeight = max(filter.height, search.height)
-        let rowY = day.height + Self.rowGap
+        let rowY = top.height + Self.rowGap
         return (
             CGSize(width: stacked, height: rowY + rowHeight),
             [
-                CGRect(origin: .zero, size: day),
+                CGRect(origin: .zero, size: top),
                 CGRect(
                     origin: CGPoint(x: 0, y: rowY + (rowHeight - filter.height) / 2), size: filter),
                 CGRect(
