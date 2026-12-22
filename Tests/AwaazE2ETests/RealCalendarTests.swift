@@ -61,6 +61,7 @@ extension E2E {
             try await Wait.until("the next meeting to be \(words)", timeout: timeout) {
                 next(app).contains(words)
             }
+            #expect(!next(app).contains("Tom Becker and Ines"), "the guests changed places")
             note("next meeting after \(ContinuousClock.now - began): \(next(app))")
         }
 
@@ -102,7 +103,9 @@ extension E2E {
             try button.press()
         }
 
-        static func record(_ call: String, seconds: Double, _ app: AppSession) async throws {
+        static func record(
+            _ call: String, seconds: Double, titled title: String, _ app: AppSession
+        ) async throws {
             try await run("mkdir -p out/call && cp out/calls/\(call)/*.wav out/call/")
             try #require(app.statusItem).press()
             try await app.pressStatusMenuItem(MeetingMenu.recordTitle(MeetingLive.parley))
@@ -110,6 +113,10 @@ extension E2E {
                 MeetingLive.item(app).contains("recording a call")
             }
             let panel = try await MeetingLive.openPanel(app)
+            try await Wait.until("the panel to say \(title)", timeout: .seconds(20)) {
+                panel.first(.id("meeting.title"))?.snapshot.texts.joined().contains(title) == true
+            }
+            note("the panel's title: \(panel.first(.id("meeting.title"))?.snapshot.texts ?? [])")
             try await Task.sleep(for: .seconds(seconds))
             try await app.screenshot(
                 "\(call)-panel", window: panel, comparesWithReference: false)
@@ -126,12 +133,12 @@ extension E2E {
 
         static func openNewestCall(_ app: AppSession, title: String) async throws {
             try await app.show(.meetings)
-            let calls = AXQuery.id("meetings.row").with(text: .contains(MeetingFixture.appName))
-            let row = try await Wait.value("the newest call in the list") {
+            let calls = AXQuery.id("meetings.row").with(text: .contains(title))
+            let row = try await Wait.value("the call in the list, by its title") {
                 app.elements(calls).first
             }
             note("the call in the list: \(row.snapshot.texts.joined(separator: " "))")
-            try await shot("list-before-\(title.prefix(8))", app)
+            try await shot("list-with-\(title.prefix(8))", app)
             try row.press()
             _ = try await app.element(AXQuery.id("meetings.title").with(text: .exact(title)))
             note("the open call is titled: \(title)")
@@ -202,7 +209,7 @@ extension E2E {
                 try await Task.sleep(for: .seconds(20))
                 try await Self.run("ps -p \(app.pid) -o cputime=")
 
-                try await Self.run("probe/event.sh Home kitchen-1 'Kitchen plans' +1")
+                try await Self.run("probe/event.sh Home kitchen-1 'Kitchen plans' +2")
                 try await Self.run("probe/refresh.sh")
                 try await Self.waitNext("Kitchen plans", app, timeout: .seconds(180))
                 try await Self.shot("5-a-new-event-by-itself", app)
@@ -211,7 +218,7 @@ extension E2E {
                 try await Self.waitNext(Self.sync, app)
                 try await Self.shot("6-home-switched-off", app)
 
-                try await Self.record("group", seconds: 72, app)
+                try await Self.record("group", seconds: 72, titled: Self.sync, app)
                 try await Self.openNewestCall(app, title: Self.sync)
                 let tom = try await Wait.value(
                     "a question that names Tom Becker", timeout: .seconds(120)
@@ -252,7 +259,7 @@ extension E2E {
                 try await Self.waitNext("Catch up with Tom", app, timeout: .seconds(180))
                 try await Self.shot("10-work-off-one-to-one-next", app)
 
-                try await Self.record("one", seconds: 38, app)
+                try await Self.record("one", seconds: 38, titled: "Catch up with Tom", app)
                 try await Self.openNewestCall(app, title: "Catch up with Tom")
                 try await Wait.until("Tom named with no question", timeout: .seconds(120)) {
                     Self.people(app).contains("Tom Becker") && Meetings.questions(app).isEmpty

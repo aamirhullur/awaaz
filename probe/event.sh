@@ -3,7 +3,7 @@
 set -eu
 . "$(dirname "$0")/env.sh"
 { echo "BEGIN:VCALENDAR"; echo "VERSION:2.0"; echo "PRODID:-//probe//EN"; echo "BEGIN:VEVENT"; echo "UID:$2@kestrel.example"
-echo "DTSTAMP:$(date -u +%Y%m%dT%H%M%SZ)"; echo "DTSTART:$(date -u -v"$4"M +%Y%m%dT%H%M%SZ)"; echo "DTEND:$(date -u -v"$4"M -v+30M +%Y%m%dT%H%M%SZ)"; echo "SUMMARY:$3"
+echo "DTSTAMP:$(date -u +%Y%m%dT%H%M%SZ)"; echo "DTSTART:$(date -u -v"$4"M +%Y%m%dT%H%M00Z)"; echo "DTEND:$(date -u -v"$4"M -v+30M +%Y%m%dT%H%M00Z)"; echo "SUMMARY:$3"
 echo "ORGANIZER;CN=Mira Castellanos:mailto:$ME"
 echo "ATTENDEE;CN=Mira Castellanos;PARTSTAT=ACCEPTED;CUTYPE=INDIVIDUAL:mailto:$ME"
 echo "ATTENDEE;CN=Tom Becker;PARTSTAT=ACCEPTED;CUTYPE=INDIVIDUAL:mailto:tom.becker@kestrel.example"
