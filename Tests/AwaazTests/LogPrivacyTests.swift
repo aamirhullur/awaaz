@@ -83,9 +83,9 @@ import Testing
             [
                 "meeting", "assignment.speakers.count", "named(.meet)", "named(.calendar)",
                 "named(.voiceprint)",
-                "meeting", "meeting", "meeting",
+                "meeting", "meeting", "meeting", "offered.count", "unnamed", "last", "meeting",
             ],
-            "meeting ids, speaker counts and how many speakers Meet, the calendar and voiceprints named"
+            "meeting ids, speaker counts, how many speakers Meet, the calendar and voiceprints named and how many the talk suggests a name for"
         ),
         "Awaaz/Meetings/MeetCalls.swift": .init(
             ["record?.roster.count ?? 0", "record?.turns.count ?? 0"],
