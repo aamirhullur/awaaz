@@ -232,7 +232,7 @@ The sound ignores digits, so a near miss must keep them: "Qorra3" is not "Qorra"
 
 Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:))
 
-The words on screen that may replace a single heard word, a few letters apart at most, when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or both with a vowel, when the screen shows the heard word less than half as often. A common one needs the same sound, and becomes only a dictionary word or a capitalised name with its first letter: "cloud" becomes "Claude", "tender" never becomes "tendor". Recasing is for names: "dresk" becomes "Dresk", "done" never "Done". A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name a cloud. Each match ranks behind any dictionary match over the same words.
+The words on screen that may replace a single heard word, a few letters apart at most, when the word neither gains nor loses an ending ("repo" is not "repos"). An uncommon heard word may become one with the same or a loose sound, as "clawed" (KLWT) does "Claude" (KLT), starting with the same letter, or both with a vowel, when the screen shows the heard word less than half as often. A common one needs the same sound, and becomes only a dictionary word or a capitalised name with its first letter that is not an everyday word itself (D156): "cloud" becomes "Claude", "tender" never becomes "tendor", "what" never becomes "Wait". Recasing is for names: "dresk" becomes "Dresk", "done" never "Done". A common word right after another name stays: "Google's Cloud" and "Railway Cloud" name a cloud. Each match ranks behind any dictionary match over the same words.
 
 ### D42. Contractions never become screen words
 
@@ -1020,3 +1020,17 @@ A take that found no field and waits on the clipboard or for a click, and one jo
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.pasteAgain(take:)), `Sources/AwaazWriting/SpokenLists.swift` (SpokenLists.onOneLine(_:), SpokenLists.opensWithMark(_:))
 
 A take stored with its list on lines can be pasted again anywhere, a terminal included. Where the field may not keep lines (0005 D258), the lines are joined with spaces and the marks stay ("Two things: 1. Call the bank. 2. Book the flights."). Only a dictated take that holds a line starting with a mark is joined; other text with line breaks is pasted as it was before.
+
+### D156. An everyday word on screen never replaces an ordinary word
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.screenMatches(for:source:range:startsSentence:followsName:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.screenWords(_:)), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests), `Tests/AwaazTests/ScreenWordsTakeTests.swift` (ScreenWordsTakeTests)
+
+Screen words are there for names the recognizer cannot spell, such as "Claude". A word like "Wait", "Done" or "Mike" is not one of those: the recognizer knows it, so if the person had said it, it would have written it. But a common word counts as a name once the screen writes it twice with a capital inside a sentence (D73, D115), as a list of tasks named "Wait for the build" does, and then every "what" became "Wait" for as long as that window was in front, though the recognizer had heard "what" with 97 to 99 percent confidence (2026-12-22).
+
+So a screen word that is one of the 4,972 most frequent English words (`EverydayWords`, 0017 D25) never replaces a common heard word. On the owner's takes from 2026-10-27 to 2026-12-22 this stops 25 replacements, each of one ordinary word by another, and keeps all 18 of "cloud" by "Claude". Eight of an everyday word by a rarer screen word stay as they were; they are too few to draw a rule from.
+
+Two things still go through. A word of the person's own dictionary does, since they asked for it. And a heard word the recognizer wrote with a capital inside a sentence does, since it heard a name there and the screen says how that name is spelled: "I told Steven" becomes "I told Stephen". At the start of a sentence every word has a capital, so the name stays as heard there.
+
+This is in the matcher, so it holds for takes and for a meeting's lines. The rule of 0017 D25 goes further, for a call's window only, and stays: no word of the window replaces an everyday heard word. It would not do for takes, since "cloud" is an everyday word too.
+
+The list is read off the main actor, before the screen is.

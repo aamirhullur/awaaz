@@ -470,6 +470,7 @@ public struct DictionaryMatcher: Sendable {
         else { return [] }
         let sound = PhoneticKey.of(run.joined)
         let keys = Set([sound, PhoneticKey.accentFolded(sound), Self.looseSound(sound)])
+        let heardAsName = source.first?.isUppercase == true && !startsSentence
         var found: [Match] = []
         for (index, form) in keys.flatMap({ screenBySound[$0] ?? [] }) {
             let term = terms[index]
@@ -497,6 +498,9 @@ public struct DictionaryMatcher: Sendable {
                     // ADR 0008 D45
                     guard sameSound, !followsName,
                         fromDictionary || (isName && form.first == run.joined.first)
+                    else { continue }
+                    // ADR 0008 D156
+                    guard fromDictionary || heardAsName || !EverydayWords.contains(form)
                     else { continue }
                 } else {
                     guard screenSeen[run.joined, default: 0] * 2 < screenSeen[form, default: 0]

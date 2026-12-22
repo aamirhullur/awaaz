@@ -113,6 +113,46 @@ import Testing
         #expect(corrected(heard, screen: screen) == heard)
     }
 
+    // ADR 0008 D156
+    @Test(
+        "an everyday word on screen never replaces an ordinary word the person said",
+        arguments: [
+            (
+                "What time is it? The meal is what they asked for", "Wait",
+                "a task named Wait for the build, then Wait for the tests"
+            ),
+            (
+                "slow down a bit", "Done",
+                "click it and then Done shows, so pause until Done appears"
+            ),
+            ("send it over", "Sent", "it says Sent there, then Sent again"),
+            (
+                "a lot of stuff to do", "Staff",
+                "a badge that says Staff, beside another Staff badge"
+            ),
+            ("make it smaller", "Mike", "I asked Mike about it, then Mike left"),
+        ])
+    func anEverydayWordOnScreenStaysOut(heard: String, name: String, screen: String) {
+        #expect(ScreenWords(text: screen).names == [name])
+        #expect(corrected(heard, screen: screen) == heard)
+    }
+
+    // ADR 0008 D156
+    @Test func aNameHeardIsSpelledAsTheScreenSpellsIt() {
+        let screen = "ask Stephen about it, then ping Stephen"
+        #expect(corrected("I told Steven about it", screen: screen) == "I told Stephen about it")
+        #expect(
+            corrected("Steven said yes", screen: screen) == "Steven said yes",
+            "a capital that starts a sentence does not say it was a name")
+    }
+
+    // ADR 0008 D156
+    @Test func anEverydayDictionaryWordStillReachesTheHeardWord() {
+        let screen = "ask Mike about it, then ping Mike"
+        #expect(
+            corrected("ask make about it", screen: screen, words: ["Mike"]) == "ask Mike about it")
+    }
+
     @Test func aWordThatSoundsDifferentStays() {
         let screen = "I asked Claude to fix it, then Claude did"
         #expect(corrected("the crowd was loud", screen: screen) == "the crowd was loud")
