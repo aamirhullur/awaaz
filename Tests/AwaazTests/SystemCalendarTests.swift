@@ -69,19 +69,22 @@ import Testing
         #expect(read.map(\.title) == ["choir", "home"])
     }
 
+    // ADR 0017 D60
     // ADR 0017 D66
     @Test(
         arguments: [
-            (EKSourceType.local, "On My Mac", CalendarAccount.Kind.onMyMac),
-            (.calDAV, "iCloud", .iCloud),
-            (.mobileMe, "MobileMe", .iCloud),
-            (.calDAV, "nora@fernwood.example", .other),
-            (.exchange, "Fernwood", .other),
-        ] as [(EKSourceType, String, CalendarAccount.Kind)])
+            (EKSourceType.local, "Default", CalendarAccount.Kind.onMyMac, "On My Mac"),
+            (.calDAV, "iCloud", .iCloud, "iCloud"),
+            (.mobileMe, "MobileMe", .iCloud, "MobileMe"),
+            (.calDAV, "nora@fernwood.example", .other, "nora@fernwood.example"),
+            (.exchange, "Fernwood", .other, "Fernwood"),
+        ] as [(EKSourceType, String, CalendarAccount.Kind, String)])
     func anAccountIsICloudOnThisMacOrAnother(
-        type: EKSourceType, title: String, kind: CalendarAccount.Kind
+        type: EKSourceType, title: String, kind: CalendarAccount.Kind, name: String
     ) {
-        #expect(CalendarAccount.Kind(type, title: title) == kind)
+        let account = CalendarAccount(id: "1", type: type, title: title, calendars: [])
+        #expect(account.kind == kind)
+        #expect(account.name == name)
     }
 
     // ADR 0017 D60
