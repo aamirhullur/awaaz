@@ -27,6 +27,7 @@ struct TalkCase: Sendable, CustomTestStringConvertible {
     }
 
     let testDescription: String
+    let you: String
     let invited: [String]
     let lines: [MeetingTalk.Line]
     let answers: [Character: Answer]
@@ -36,11 +37,13 @@ struct TalkCase: Sendable, CustomTestStringConvertible {
     let isWhole: Bool
 
     init(
-        _ name: String, invited: [String], talk: [String], answers: [Character: Answer] = [:],
-        given: [Character: String] = [:], declined: Set<String> = [],
-        dictionary: [Replacement] = [], isWhole: Bool = true, waits: [Int: Double] = [:]
+        _ name: String, you: String = "Ines Okafor", invited: [String], talk: [String],
+        answers: [Character: Answer] = [:], given: [Character: String] = [:],
+        declined: Set<String> = [], dictionary: [Replacement] = [], isWhole: Bool = true,
+        waits: [Int: Double] = [:]
     ) {
         testDescription = name
+        self.you = you
         self.invited = invited
         self.answers = answers
         self.given = given
@@ -68,7 +71,7 @@ struct TalkCase: Sendable, CustomTestStringConvertible {
         MeetingTalk(
             lines,
             invited: InviteList(
-                you: "Ines Okafor",
+                you: you,
                 people: invited.map {
                     InviteList.Person(name: $0, declined: declined.contains($0))
                 }, isWhole: isWhole),

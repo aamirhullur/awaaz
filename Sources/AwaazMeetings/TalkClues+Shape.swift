@@ -5,8 +5,12 @@ extension TalkClues {
         while let last = lead.last, TalkWords.fillers.contains(last) { lead.removeLast() }
         let rest = sentence.keys.dropFirst(name.stop)
         if isReport(lead, in: sentence) || isRole(lead) { return nil }
+        let isLeft =
+            lead.allSatisfy { TalkWords.openers.contains($0) }
+            || TalkWords.hold(lead, any: TalkWords.handoffs, endingWithin: 0)
         let isApart =
-            lead.isEmpty || (lead.count == name.start && sentence.ends(at: name.start - 1))
+            lead.isEmpty
+            || (sentence.ends(at: name.start - 1) && (lead.count == name.start || isLeft))
         let isClosed = sentence.ends(at: name.stop - 1)
         let isGreeted =
             lead.last.map { TalkWords.greetings.contains($0) } == true
@@ -107,7 +111,11 @@ extension TalkClues {
         return keys.indices.contains { index in
             let start = TalkWords.opening(keys, from: index)
             return sentence.ends(at: index - 1)
-                && TalkWords.goodbyes.contains { keys[start...].starts(with: $0) }
+                && TalkWords.goodbyes.contains { phrase in
+                    let stop = start + phrase.count
+                    return keys[start...].starts(with: phrase) && sentence.key(at: stop) != "of"
+                        && !(start..<stop - 1).contains { sentence.ends(at: $0) }
+                }
         }
     }
 
