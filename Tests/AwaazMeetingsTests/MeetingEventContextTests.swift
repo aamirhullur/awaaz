@@ -59,6 +59,7 @@ import Testing
             ("tobias@kestrel.example", nil),
             ("t.ferreira@kestrel.example", nil),
             ("ops.team2@kestrel.example", nil),
+            ("all-staff@kestrel.example", nil),
         ] as [(String, String?)])
     func anInviteeWithNoNameIsNamedFromAnEmailLikeFirstDotLast(email: String, name: String?) {
         #expect(MeetingEventContext.name(of: Attendee(name: email, email: email)) == name)
@@ -196,6 +197,10 @@ import Testing
             name: "Design list", email: "design@kestrel.example", kind: .group,
             response: .declined)
         #expect(Self.invited([you, jonah, declinedGroup]) == "Jonah Abernathy")
+        let list = Attendee(name: "All Staff", email: "all-staff@kestrel.example")
+        #expect(Self.invited([you, list]) == nil, "a mailing list the calendar gives as a person")
+        let titled = Attendee(name: "Product Design - All", email: "product@kestrel.example")
+        #expect(Self.invited([you, titled]) == nil, "the word after the dash says it is a list")
     }
 
     static func address(on host: String) -> String { "c_1a2b3c@\(host)" }

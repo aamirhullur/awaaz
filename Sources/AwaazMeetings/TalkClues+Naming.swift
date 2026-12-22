@@ -17,7 +17,7 @@ extension TalkClues {
         for voice in words.keys where !names.named.contains(voice) {
             offers[voice] = offer(to: voice, from: tally)
         }
-        if let (voice, offer) = lastLeft(offers, tally) { offers[voice] = [offer] }
+        if offers.isEmpty, let (voice, offer) = lastLeft(tally) { offers[voice] = [offer] }
         return offers.mapValues { offers in
             offers.map { NameSuggestion(name: names.people[$0.person].name, clue: $0.clue) }
         }
@@ -66,15 +66,11 @@ extension TalkClues {
         return people.sorted().map { Offer(person: $0, clue: clue) }
     }
 
-    private func lastLeft(
-        _ offers: [UUID: [Offer]], _ tally: Tally
-    ) -> (voice: UUID, offer: Offer)? {
-        let silent = words.keys.filter { offers[$0] == nil && !names.named.contains($0) }
-        let given = offers.values.flatMap(\.self)
-        let held = Set(given.map(\.person))
-        let left = names.people.indices.filter { names.isFree($0) && !held.contains($0) }
-        guard names.isWhole, given.count == offers.count, silent.count == 1, left.count == 1,
-            let voice = silent.first, let person = left.first,
+    private func lastLeft(_ tally: Tally) -> (voice: UUID, offer: Offer)? {
+        let unnamed = words.keys.filter { !names.named.contains($0) }
+        let left = names.people.indices.filter { !names.isTaken($0) }
+        guard names.isWhole, unnamed.count == 1, left.count == 1,
+            let voice = unnamed.first, let person = left.first, names.isFree(person),
             words[voice, default: 0] >= Self.lastVoiceWords, !away.contains(person),
             denials[Denial(voice: voice, person: person)] == nil,
             (tally[voice] ?? [:]).keys.allSatisfy({ $0 == .invited(person) })
@@ -82,9 +78,10 @@ extension TalkClues {
         let settled = points.filter { point in
             point.names.contains { names.holds($0, for: point.voice) }
         }
-        let shown = given.map(\.clue) + settled.map(\.clue)
         guard
-            let fits = shown.min(by: { ($0.line, $0.words) < ($1.line, $1.words) })
+            let fits = settled.map(\.clue).min(by: {
+                ($0.line, $0.words) < ($1.line, $1.words)
+            })
         else { return nil }
         let clue = NameClue(
             kind: .last, line: fits.line, words: fits.words, speaker: fits.speaker)

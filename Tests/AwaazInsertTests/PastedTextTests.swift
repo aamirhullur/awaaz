@@ -54,6 +54,19 @@ import Testing
         #expect(PastedText.of(", and so on", mode: .dictate, around: afterWord) == ", and so on ")
     }
 
+    // ADR 0008 D154
+    @Test(
+        "text that opens a line starts a new one unless the caret is at the start of one",
+        arguments: [
+            (nil, "1. Milk "), ("\n", "1. Milk "), ("g", "\n1. Milk "), (".", "\n1. Milk "),
+            (" ", "\n1. Milk "),
+        ] as [(Character?, String)])
+    func opensALine(before: Character?, expected: String) {
+        let around = CaretSurroundings(before: before)
+        #expect(
+            PastedText.of("1. Milk", mode: .dictate, around: around, opensLine: true) == expected)
+    }
+
     @Test(
         "the space after is left out when a space or closing punctuation already follows",
         arguments: [

@@ -191,6 +191,18 @@ import Testing
             machine.phase == .storing(context, .dictate, text: "Hello there.", receipt: receipt))
     }
 
+    // ADR 0008 D154
+    @Test("a list laid out for its field is the text stored")
+    func aLaidOutListIsStored() {
+        var machine = machine(at: .inserting)
+        let effects = machine.handle(.laidOut("1. Milk\n2. Eggs"))
+        #expect(effects.isEmpty)
+        #expect(machine.phase == .inserting(context, .dictate, text: "1. Milk\n2. Eggs"))
+        let stored = machine.handle(.inserted(receipt))
+        #expect(
+            stored == [.store(text: "1. Milk\n2. Eggs", raw: "hello there", context, receipt)])
+    }
+
     @Test("a raw take stores the shaped text, the transcript as heard as raw, no receipt needed")
     func rawTakeStoresTranscript() {
         var machine = TakeMachine(vocabulary: vocabulary)
@@ -283,8 +295,10 @@ import Testing
             (.finalizing, .hotkeyUp),
             (.finalizing, .shaped("x")),
             (.shaping, .transcriptFinished("x")),
+            (.shaping, .laidOut("x")),
             (.inserting, .stored),
             (.storing, .inserted(nil)),
+            (.storing, .laidOut("x")),
             (.storing, .hotkeyUp),
             (.failed, .hotkeyUp),
             (.failed, .stored),

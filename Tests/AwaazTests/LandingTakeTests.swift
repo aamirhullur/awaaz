@@ -62,7 +62,8 @@ import Testing
         role: "AXTextArea", placeholder: "Write a message. @ people, # topics, / actions")
     static let field = LandingField(pid: 42, print: composer)
 
-    private func withRig(
+    func withRig(
+        takes: [String] = ["hello there", "and again"],
         settings: AwaazCore.Settings = AwaazCore.Settings(
             locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
         front: FrontApp = LandingTakeTests.app, landingSettle: Duration = .milliseconds(1),
@@ -77,7 +78,7 @@ import Testing
             let defaults = TestDefaults()
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             let pastes = PasteLog()
-            let recognizer = FakeRecognizer(takes: ["hello there", "and again"])
+            let recognizer = FakeRecognizer(takes: takes)
             let focus = MovableFocus()
             let landing = FakeLanding()
             defer { landing.releaseChecks() }
@@ -145,7 +146,7 @@ import Testing
         #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
-    private func take(_ rig: Rig, count: Int = 1) async {
+    func take(_ rig: Rig, count: Int = 1) async {
         let fed = rig.recognizer.fed
         rig.coordinator.hotkeyEvent(.down)
         #expect(await eventually { rig.recognizer.fed >= fed + 10 })

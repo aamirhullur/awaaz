@@ -24,7 +24,8 @@ import Testing
                 "step", "(ContinuousClock.now - released).milliseconds", "id", "id", "id", "id",
                 "id", "screen.names.count", "(ContinuousClock.now - started).milliseconds", "id",
                 "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id", "id",
-                "reason", "id", "id", "reason", "way.caption", "way.caption", "way.caption",
+                "reason", "id", "id", "reason", "id", "field?.role ?? \"nothing\"",
+                "way.caption", "way.caption", "way.caption",
                 "way.caption", "field.print.role", "stayed ?? \"nothing\"", "id",
                 "id", "now?.role ?? \"nothing\"", "id", "id", "id", "id",
                 "Self.name(of: session.machine.phase)", "id",
@@ -83,7 +84,8 @@ import Testing
             [
                 "meeting", "assignment.speakers.count", "named(.meet)", "named(.calendar)",
                 "named(.voiceprint)",
-                "meeting", "meeting", "meeting", "offered.count", "unnamed", "last", "meeting",
+                "meeting", "meeting", "meeting", "offered.count", "unnamed", "clear", "last",
+                "meeting",
             ],
             "meeting ids, speaker counts, how many speakers Meet, the calendar and voiceprints named and how many the talk suggests a name for"
         ),

@@ -477,7 +477,8 @@ import Testing
         addFails: Bool, finishFails: Bool, log: [String]
     ) async throws {
         let since = Date()
-        let voices = FakeVoices(speakers: [0, 1, 0], addFails: addFails, finishFails: finishFails)
+        let voices = FakeVoices(
+            speakers: [0, 1, 0], failsAfter: addFails ? 0 : nil, finishFails: finishFails)
         try await withSorting(voices) { call in
             threeCallLines(call)
             try await call.start()
