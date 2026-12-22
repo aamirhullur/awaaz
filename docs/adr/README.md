@@ -24,3 +24,4 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0016](0016-speakers.md) | Speakers |
 | [0017](0017-meetings.md) | Meetings |
 | [0018](0018-meet-extension.md) | Meet extension |
+| [0020](0020-said-lines.md) | Said lines |

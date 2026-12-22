@@ -1175,6 +1175,7 @@ TEST_ONLY_ALLOWED = {
     "Sources/AwaazSpeakers/SpeakerPass.swift: holdsModels": "test seam: tests check a pass lets its models go",
     "Sources/AwaazSpeakers/SpeakerPass.swift: skippedWindows": "test seam: tests count the windows a pass skipped",
     "Sources/AwaazWriting/PromptBuilder.swift: PromptBuilder": "unwired by decision until a writer exists (2026-12-11, ADR 0006 D48): the only reader of a profile's edit level, tone, lists and instruction, which no screen sets since the Apps page was removed",
+    "Sources/AwaazWriting/SaidLines.swift: picks": "unwired until the day page lands: the page will ask it for a call's and a take's lines (ADR 0020 D1)",
     "Sources/AwaazWriting/ScriptedWriter.swift: ScriptedWriter": "unwired until the writer step lands: the stand-in writer the E2E app will run in place of a model (ADR 0008 D138)",
     "Sources/Awaaz/History/HistoryDayDirection.swift: sign": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
     "Sources/Awaaz/History/HistoryModel.swift: dayDirection": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
