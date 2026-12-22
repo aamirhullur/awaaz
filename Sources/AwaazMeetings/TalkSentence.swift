@@ -27,6 +27,17 @@ struct TalkSentence: Sendable {
         !words.indices.contains(index) || words[index].ends
     }
 
+    // ADR 0017 D59
+    var tag: Int? {
+        let start = words.dropLast().lastIndex(where: \.ends).map { $0 + 1 } ?? 0
+        return isQuestion && TalkWords.tags.contains(Array(keys[start...])) ? start : nil
+    }
+
+    func isTagged(after index: Int) -> Bool {
+        guard let tag, tag > index else { return false }
+        return !(index..<tag - 1).contains { ends(at: $0) }
+    }
+
     static func split(_ text: String) -> [TalkSentence] {
         var sentences: [TalkSentence] = []
         var words: [Word] = []

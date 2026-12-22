@@ -16,7 +16,7 @@ public struct InviteList: Sendable, Equatable {
     /// The name of the person whose calendar it is; nil when it gives none.
     public let you: String?
     public let people: [Person]
-    /// Whether `people` is everyone invited; false when the event invites a group, anyone with no name or of no known kind, or one name at two addresses.
+    /// Whether `people` is everyone invited; false when the event invites a group, also one listed as a person, anyone with no name or of no known kind, or one name at two addresses.
     public let isWhole: Bool
 
     /// Creates a list.
@@ -50,7 +50,7 @@ public struct InviteList: Sendable, Equatable {
     }
 
     // ADR 0017 D59
-    /// Whether two names are one person's, however the calendar, the call or the person writes each: Tom, Tom A. Becker and Becker, Tom are, Tom Becker and Tom Okafor are not.
+    /// Whether two names are one person's, however the calendar, the call or the person writes each: Tom, Tom B, Tom A. Becker and Becker, Tom are, Tom Becker and Tom Okafor are not.
     public static func isSamePerson(_ one: String, _ other: String) -> Bool {
         one == other
             || InvitedNames.isSame(InvitedNames.parts(of: one), InvitedNames.parts(of: other))

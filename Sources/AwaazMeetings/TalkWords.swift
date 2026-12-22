@@ -1,22 +1,24 @@
 // ADR 0017 D58
 enum TalkWords {
     static let greetings = set("afternoon evening hello hey hi morning welcome")
-    static let openers = greetings.union(
+    static let groups = set("all everybody everyone folks guys staff team")
+    static let openers = greetings.union(groups).union(
         set(
             """
-            again all alright and cool everybody everyone folks good great guys now oh ok okay right
-            so team there uh um well yeah yep yes
+            again alright and cool good great now oh ok okay right so there uh um well yeah yep yes
             """))
     static let acknowledgements = set(
         """
         ah cool exactly great hmm huh mhm mm nice no oh ok okay right sure totally true uh wow
         yeah yep yes
         """)
-    static let thirdPersons = set("he he'll he's she she'll she's they they'll they're")
-    static let others = thirdPersons.union(set("her his my our their which who whose"))
+    static let heOrShe = set("he he'll he's she she'll she's")
+    static let thirdPersons = heOrShe.union(set("they they'll they're"))
+    static let spokenOf = thirdPersons.union(set("which who whose"))
+    static let others = spokenOf.union(set("her his my our their"))
     static let you = set("you you'd you'll you're you've your yours yourself")
     static let reports = set("asked goes like said says told went")
-    static let thanks = set("cheers thank thanks thx")
+    static let thanks = phrases("cheers, thank you, thanks, thx")
     static let credit = phrases(
         """
         good point, great point, fair point, excellent point, good question, great question,
@@ -32,14 +34,19 @@ enum TalkWords {
     static let farewells = set("bye coming episode goodbye having hosting joining show")
     static let beforeName = set(
         """
-        agree agreed alright answer awesome call catch cool exactly explanation idea it no ok okay
-        one overview perfect point put question right said sense so sorry story summary sure think
-        update well yeah yep yes
+        agree agreed alright awesome cool exactly explanation idea it ok okay one overview perfect
+        right sense so sorry story summary sure think well yeah yep yes
         """)
-    static let asks = set(
+    static let alsoVerbs = set("answer call catch point put question update")
+    static let beforeNoun = set(
         """
-        are can could did do go have take tell thoughts walk want will would you you're your
+        a an another any excellent fair final first good great last more my next nice other quick
+        short status the well your
         """)
+    static let being = set("be is isn't was wasn't")
+    static let asks = set("are do go have take tell thoughts walk want you you're your")
+    static let helpers = set("can could did will would")
+    static let subjects = set("i we you")
     static let wonders = set("any how how's what what's when where where's which why")
     static let neverNames = openers.union(you).union(wonders).union(
         set(
@@ -62,7 +69,8 @@ enum TalkWords {
         joining, on leave, on vacation, on holiday, out today, out sick, sends
         """)
     static let interrupts = phrases("jump in, cut in, before we, before you")
-    static let identity = phrases("that you, this you")
+    static let identity = phrases("is it you, that you, this you")
+    static let tags = phrases("correct, is it, isn't it, no, right, yeah, yes")
     static let denying = thirdPersons.union(set("no nope not"))
     static let goingOn = set("and or who whose")
     static let articles = set("a an the")

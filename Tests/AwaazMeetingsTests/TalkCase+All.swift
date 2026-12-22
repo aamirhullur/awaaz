@@ -4,11 +4,63 @@ import AwaazMeetings
 // ADR 0017 D57
 extension TalkCase {
     static let all: [TalkCase] = [
-        naming, wordNames, aboutSomeone, otherAnswers, contrary, whoMayBeNamed, twoPeople, lastLeft,
+        naming, asked, thanked, wordNames, aboutSomeone, askedAbout, thankedBefore, otherAnswers,
+        contrary, whoMayBeNamed, twoPeople, lastLeft,
     ].flatMap(\.self)
 
     private static let goesOn =
         "It took most of last week and the numbers look steady across every region we cover."
+
+    // ADR 0017 D59
+    private static let asked: [TalkCase] = [
+        ("Can you give us a quick update Tom?", "Sure, sharing now."),
+        ("Are you taking this one Tom?", "Yes, today."),
+        ("What is it Tom?", "The build broke."),
+        ("Tom could we get your numbers?", "Sure, one second."),
+    ].map { said, reply in
+        TalkCase(
+            said, invited: ["Tom Becker", "Lena Ruiz"], talk: ["Y: \(said)", "A: \(reply)"],
+            answers: ["A": Answer("Tom Becker", by: .asked, line: 1, String(said.dropLast()))])
+    }
+
+    private static let askedAbout: [TalkCase] = [
+        ("Who set that up, was it Tom?", "I think so, yes."),
+        ("Is it Tom?", "Yes, it is."),
+        ("Are you doing that, or is it Tom?", "That one is mine."),
+        ("Is the second one Tom?", "I think so."),
+        ("Was it Tom, do you know?", "I think so."),
+        ("Is it you, Tom?", "No, wrong guess."),
+        ("Tom, right?", "Yes."),
+        ("Who set that up, Tom?", "I think so, yes."),
+        ("Sorry, who, Tom?", "Yes."),
+        ("And Tom, is he joining today?", "I think so."),
+        ("No Tom?", "Not today."),
+        ("Did you call Tom?", "Not yet."),
+        ("Can you update Tom?", "I will."),
+        ("Can you thank Tom?", "I will."),
+        ("Tom will send you the notes, okay?", "Great, thanks."),
+        ("Tom would have told you, right?", "I think so."),
+        ("Lena, who is out today, sent her notes, right?", "Yes, I read them."),
+        ("Next up is Lena, but she is out today.", "I can go then."),
+    ].map { said, reply in
+        TalkCase(
+            said, invited: ["Tom Becker", "Lena Ruiz"], talk: ["Y: \(said)", "A: \(reply)"])
+    }
+
+    // ADR 0017 D70
+    private static let thanked: [TalkCase] = ["Thanks for that, Tom.", "Got it Tom."].map { said in
+        TalkCase(
+            said, invited: ["Tom Becker", "Lena Ruiz"],
+            talk: ["A: The numbers are in the sheet now.", "Y: \(said)"],
+            answers: ["A": Answer("Tom Becker", by: .thanked, line: 2, String(said.dropLast()))])
+    }
+
+    private static let thankedBefore: [TalkCase] = [
+        "Thanks for the deck, Tom.", "Thanks for sending that over, Tom.", "We should thank Tom.",
+        "Thanks, I will call Tom.",
+    ].map { said in
+        TalkCase(said, invited: ["Tom Becker", "Lena Ruiz"], talk: ["B: Morning.", "Y: \(said)"])
+    }
 
     private static let naming: [TalkCase] = [
         TalkCase(
@@ -169,6 +221,16 @@ extension TalkCase {
                 "A": Answer("Tom Becker", by: .introduced, line: 1, "Tom here")
             ]),
         TalkCase(
+            "Tom here, who is this?",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Tom here, who is this?",
+                "Y: Hello.",
+            ],
+            answers: [
+                "A": Answer("Tom Becker", by: .introduced, line: 1, "Tom here")
+            ]),
+        TalkCase(
             "an accent the recognizer drops",
             invited: ["Zo\u{EB} Lindqvist", "Tom Becker"],
             talk: [
@@ -309,6 +371,13 @@ extension TalkCase {
                 "A: May, I think, is when we are ready.",
             ]),
         TalkCase(
+            "thanks, man",
+            invited: ["Man Ho", "Lena Ruiz"],
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, man.",
+            ]),
+        TalkCase(
             "May is asked",
             invited: ["May Lindgren", "Lena Ruiz"],
             talk: [
@@ -392,6 +461,34 @@ extension TalkCase {
             talk: [
                 "A: Hi, this is Tom?",
                 "Y: No, wrong number.",
+            ]),
+        TalkCase(
+            "hi, this is Tom, right?",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Hi, this is Tom, right?",
+                "Y: No, wrong number.",
+            ]),
+        TalkCase(
+            "the roll is called",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Is everyone on? Tom here?",
+                "B: Yes, hi.",
+            ]),
+        TalkCase(
+            "Tom here, who runs billing",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Tom here, who runs billing, will take it.",
+                "Y: Great.",
+            ]),
+        TalkCase(
+            "two people at one microphone",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Hi, this is Tom and Lena from billing.",
+                "Y: Hello both.",
             ]),
         TalkCase(
             "a question that wanders on after a name",
@@ -592,6 +689,31 @@ extension TalkCase {
                 "B: Hello.",
             ],
             given: ["B": "Tommy Becker"]),
+        TalkCase(
+            "a name already given, with an initial",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "C: Hello.",
+            ],
+            given: ["C": "Tom B"]),
+        TalkCase(
+            "a name already given, with one surname of two",
+            invited: ["Maria Garcia Lopez", "Lena Ruiz"],
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Maria.",
+                "C: Hello.",
+            ],
+            given: ["C": "Maria Garcia"]),
+        TalkCase(
+            "a mailing list invited as a person",
+            invited: ["All Staff", "Tom Becker"],
+            talk: [
+                "B: The build is green.",
+                "Y: Thanks, all.",
+            ]),
         TalkCase(
             "the person's own name",
             invited: ["Ines Duarte", "Lena Ruiz"],
