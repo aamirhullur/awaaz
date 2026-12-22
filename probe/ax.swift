@@ -171,6 +171,34 @@ case "press", "click":
     }
     print("NOT FOUND", a[2])
     exit(1)
+case "has":
+    exit(find(a[1], a[2], a.count > 3 ? a[3] : nil) == nil ? 1 : 0)
+case "inside":
+    guard let e = find(a[1], a[2], nil) else {
+        print("NOT FOUND", a[2])
+        exit(1)
+    }
+    let q = frame(e)
+    let spot = CGPoint(
+        x: q.minX + q.width * Double(a[3])!, y: q.minY + q.height * Double(a[4])!)
+    mouse(spot)
+    print("ok inside", s(e, "AXRole"), texts(e), q, spot)
+case "pick":
+    guard let popup = find(a[1], a[2], "AXPopUpButton") else {
+        print("NOT FOUND", a[2])
+        exit(1)
+    }
+    AXUIElementPerformAction(popup, "AXPress" as CFString)
+    for _ in 0..<10 {
+        usleep(500_000)
+        if let item = find(a[1], a[3], "AXMenuItem") {
+            AXUIElementPerformAction(item, "AXPress" as CFString)
+            print("ok pick", texts(item))
+            exit(0)
+        }
+    }
+    print("NOT FOUND", a[3])
+    exit(1)
 case "type": type(a[1])
 case "tab": key(48)
 case "return": key(36)
