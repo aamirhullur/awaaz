@@ -169,6 +169,9 @@ import Testing
     @Test func aLabelStillFixesAWordThatIsNotEveryday() {
         #expect(corrected("ask vilsar today", screen: "Velsar\nOkonji") == "ask Velsar today")
         #expect(corrected("open the dres kit", screen: "Dreskit\nHome") == "open the Dreskit")
+        #expect(
+            corrected("put it in good step", screen: "GoodStep\nHome") == "put it in GoodStep",
+            "a capital inside a word marks a name, a label or not")
     }
 
     @Test func aWordThatSoundsDifferentStays() {

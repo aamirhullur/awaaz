@@ -6,6 +6,13 @@ public enum EverydayWords {
         all.contains(word)
     }
 
+    // ADR 0008 D157
+    /// Whether every word of `text`, in any case, is one of them: "to do" as much as "today".
+    public static func makeUp(_ text: some StringProtocol) -> Bool {
+        text.split { !$0.isLetter && !$0.isNumber && $0 != "'" }
+            .allSatisfy { contains($0.lowercased()) }
+    }
+
     /// Reads the list now, so that no later lookup pays for it.
     public static func load() {
         _ = all.count
