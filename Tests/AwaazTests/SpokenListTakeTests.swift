@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazHotkey
 import AwaazInsert
 import AwaazStore
 import AwaazTestSupport
@@ -10,7 +11,7 @@ import Testing
 // ADR 0005 D258
 @MainActor
 @Suite struct LineBreaksTests {
-    static let editor = "com.microsoft.VSCode"
+    nonisolated static let editor = "com.microsoft.VSCode"
 
     @Test(
         "a field of many lines keeps a list",
@@ -65,12 +66,15 @@ extension LandingTakeTests {
 
     @Test(
         arguments: [
-            (terminal, "AXTextArea", []), (app, "AXTextField", []), (app, "AXTextArea", ["xterm"]),
-            (app, "AXTextArea", nil),
-        ] as [(FrontApp, String, [String]?)])
+            ("com.apple.Terminal", "AXTextArea", []),
+            ("com.example.ternpad", "AXTextField", []),
+            ("com.example.ternpad", "AXTextArea", ["xterm"]),
+            ("com.example.ternpad", "AXTextArea", nil),
+        ] as [(String, String, [String]?)])
     func aSpokenListStaysOnOneLineWhereLinesMayNotKeep(
-        front: FrontApp, role: String, classNames: [String]?
+        bundleID: String, role: String, classNames: [String]?
     ) async throws {
+        let front = FrontApp(pid: 42, bundleID: bundleID, name: "Tern Pad")
         try await withRig(takes: [Self.saidList], front: front) { rig in
             rig.focus.now = FocusSnapshot(
                 pid: 42, role: role, isEditable: true, isSecure: false, caret: 0)
@@ -99,7 +103,7 @@ extension LandingTakeTests {
 
 // ADR 0008 D155
 extension MissedTakeTests {
-    static let list = "1. Call the bank.\n2. Book the flights."
+    nonisolated static let list = "1. Call the bank.\n2. Book the flights."
 
     @Test(arguments: [
         ("com.apple.Notes", list, list + " "),
