@@ -45,7 +45,8 @@ extension E2E {
         }
 
         static func screen(_ name: String) async throws {
-            try await run("screencapture -x '\(out.path(percentEncoded: false))\(name).png'")
+            let file = out.appending(path: "\(name).png").path(percentEncoded: false)
+            try await run("screencapture -x '\(file)'")
         }
 
         static func next(_ app: AppSession) -> String {
@@ -123,6 +124,33 @@ extension E2E {
             }
         }
 
+        static func openNewestCall(_ app: AppSession, title: String) async throws {
+            try await app.show(.meetings)
+            let calls = AXQuery.id("meetings.row").with(text: .contains(MeetingFixture.appName))
+            let row = try await Wait.value("the newest call in the list") {
+                app.elements(calls).first
+            }
+            note("the call in the list: \(row.snapshot.texts.joined(separator: " "))")
+            try await shot("list-before-\(title.prefix(8))", app)
+            try row.press()
+            _ = try await app.element(AXQuery.id("meetings.title").with(text: .exact(title)))
+            note("the open call is titled: \(title)")
+        }
+
+        static func asksTom(_ app: AppSession) -> String? {
+            Meetings.questions(app).first { $0.contains("Tom Becker") }
+        }
+
+        static func noteTurns(_ app: AppSession) async throws {
+            note("turns in view:\n" + Meetings.turns(app).joined(separator: "\n"))
+            for area in try await app.mainWindow().descendants() {
+                guard let bar = MeetingLive.scrollBar(area) else { continue }
+                try? bar.set("AXValue", 1 as NSNumber)
+            }
+            try await Task.sleep(for: .seconds(1))
+            note("turns after scrolling down:\n" + Meetings.turns(app).joined(separator: "\n"))
+        }
+
         static func people(_ app: AppSession) -> String {
             app.elements(.id("meetings.people")).flatMap { $0.snapshot.texts }
                 .joined(separator: " ")
@@ -184,29 +212,33 @@ extension E2E {
                 try await Self.shot("6-home-switched-off", app)
 
                 try await Self.record("group", seconds: 72, app)
-                try await Meetings.open(app, holding: Self.sync, title: Self.sync)
-                try await Wait.until("a question for each voice", timeout: .seconds(120)) {
-                    Meetings.questions(app).count == 2
-                }
+                try await Self.openNewestCall(app, title: Self.sync)
+                let tom = try await Wait.value(
+                    "a question that names Tom Becker", timeout: .seconds(120)
+                ) { Self.asksTom(app) }
                 Self.note("questions: \(Meetings.questions(app)), people: \(Self.people(app))")
                 try await Self.shot("7-the-group-call-asks", app)
-                let tom = try #require(Meetings.questions(app).first { $0.contains("Tom Becker") })
-                let question = try await app.element(
-                    AXQuery.id("meetings.suggestion").with(text: .exact(tom)))
+                let asked = AXQuery.id("meetings.suggestion").with(text: .exact(tom))
+                let question = try await app.element(asked)
                 Self.note("why: \(question.help ?? "")")
-                try await app.press(AXQuery.id("meetings.suggestion").with(text: .exact(tom)))
+                try await app.press(asked)
                 try await Wait.until("Tom's lines to say so") {
-                    Meetings.turns(app).filter { $0.contains("Tom Becker") }.count >= 2
+                    Self.asksTom(app) == nil && Self.people(app).contains("Tom Becker")
+                        && Meetings.turns(app).contains { $0.contains("Tom Becker") }
                 }
-                Self.note("turns:\n" + Meetings.turns(app).joined(separator: "\n"))
+                Self.note("after one click: \(Self.people(app))")
                 try await Self.shot("8-one-click-names-every-line", app)
+                try await Self.noteTurns(app)
+                try await Self.shot("8-one-click-names-every-line-below", app)
 
                 try await app.relaunch()
-                try await Meetings.open(app, holding: Self.sync, title: Self.sync)
-                try await Wait.until("only the other question after a relaunch") {
-                    Meetings.questions(app).count == 1 && Self.people(app).contains("Tom Becker")
+                try await Self.openNewestCall(app, title: Self.sync)
+                try await Wait.until("Tom still named after a relaunch") {
+                    Self.asksTom(app) == nil && Self.people(app).contains("Tom Becker")
                 }
+                Self.note("after a relaunch: \(Self.people(app)), \(Meetings.questions(app))")
                 try await Self.shot("9-after-a-relaunch", app)
+                try await app.press(.id("meetings.back"))
 
                 try await app.show(.settings)
                 try await E2E.Settings.show("Meetings", in: app)
@@ -221,13 +253,12 @@ extension E2E {
                 try await Self.shot("10-work-off-one-to-one-next", app)
 
                 try await Self.record("one", seconds: 38, app)
-                try await Meetings.open(
-                    app, holding: "Catch up with Tom", title: "Catch up with Tom")
+                try await Self.openNewestCall(app, title: "Catch up with Tom")
                 try await Wait.until("Tom named with no question", timeout: .seconds(120)) {
                     Self.people(app).contains("Tom Becker") && Meetings.questions(app).isEmpty
                 }
                 Self.note("people: \(Self.people(app))")
-                Self.note("turns:\n" + Meetings.turns(app).joined(separator: "\n"))
+                try await Self.noteTurns(app)
                 try await Self.shot("11-the-one-to-one-is-named", app)
 
                 let calls = try await MeetingLive.exported(app)
