@@ -288,7 +288,10 @@ final class MeetingCoordinator {
     var settings: Settings {
         didSet {
             // ADR 0017 D60
-            if settings.calendarsOff != oldValue.calendarsOff { useEvent() }
+            if settings.calendarsOff != oldValue.calendarsOff {
+                useEvent()
+                matchAgain()
+            }
         }
     }
     // ADR 0017 D12
@@ -939,10 +942,16 @@ final class MeetingCoordinator {
     // ADR 0017 D30
     func askForCalendar() async -> CalendarAccess {
         let access = await calendar.requestAccess()
-        if access == .granted, case .recording(let recording) = phase, live?.event == nil {
-            live?.naming = matchEvent(recording)
-        }
+        if access == .granted { matchAgain() }
         return access
+    }
+
+    // ADR 0017 D30
+    // ADR 0017 D60
+    private func matchAgain() {
+        guard case .recording(let recording) = phase, live?.event == nil else { return }
+        live?.naming?.cancel()
+        live?.naming = matchEvent(recording)
     }
 
     // ADR 0017 D26
@@ -968,18 +977,15 @@ final class MeetingCoordinator {
     }
 
     private func nameFromCalendar(_ recording: Recording) async {
-        guard await calendar.access() == .granted else { return }
+        guard await calendar.access() == .granted, !Task.isCancelled else { return }
         let events = await calendar.events(
             from: recording.startedAt,
             to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60),
             off: settings.calendarsOff)
+        // ADR 0017 D60
+        guard !Task.isCancelled, live?.id == recording.id else { return }
         // ADR 0017 D50
-        var inBrowser = false
-        if let app = recording.appBundleID {
-            inBrowser =
-                live?.id == recording.id
-                ? live?.callIsBrowser == true : await isBrowser(app, process(app))
-        }
+        let inBrowser = live?.callIsBrowser == true
         // ADR 0017 D60
         let off = settings.calendarsOff
         guard
@@ -993,15 +999,13 @@ final class MeetingCoordinator {
         let context = MeetingEventContext(
             event, callApp: recording.appBundleID, isBrowser: inBrowser)
         // ADR 0017 D28
-        if live?.id == recording.id {
-            live?.event = MatchedEvent(context: context, calendarID: event.calendarID)
-            useEvent()
-        }
+        live?.event = MatchedEvent(context: context, calendarID: event.calendarID)
+        useEvent()
         // ADR 0017 D31
         logger.notice(
             "meeting \(recording.id, privacy: .public) is a calendar event with \(context.people.count, privacy: .public) people and \(context.companies.count, privacy: .public) companies"
         )
-        guard let title = context.title, let store, !Task.isCancelled else { return }
+        guard let title = context.title, let store else { return }
         do {
             let titled = try await Self.title(recording.id, title, in: store)
             if !titled {

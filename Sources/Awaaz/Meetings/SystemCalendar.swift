@@ -88,7 +88,7 @@ nonisolated struct SystemCalendar: MeetingCalendar {
             CalendarAccount(
                 id: source.sourceIdentifier, name: source.title,
                 kind: CalendarAccount.Kind(source.sourceType, title: source.title),
-                calendars: naming.filter { $0.source.sourceIdentifier == source.sourceIdentifier }
+                calendars: naming.filter { $0.source?.sourceIdentifier == source.sourceIdentifier }
                     .map { calendar in
                         CalendarAccount.Listed(
                             id: calendar.calendarIdentifier, name: calendar.title,
