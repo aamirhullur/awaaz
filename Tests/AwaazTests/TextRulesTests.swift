@@ -103,10 +103,10 @@ nonisolated struct TextRulesTests {
     @Test func aGuestWithAnEverydayNameStillFixesALine() {
         let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
         let window = ScreenWords(text: "ask Stephen about it, then ping Stephen")
-        let heard = "Steven said he will do it"
+        let heard = "I told Steven he can do it"
         for (screen, wanted) in [
             (window, heard),
-            (ScreenWords(known: ["Stephen Okonji"], adding: window), "Stephen said he will do it"),
+            (ScreenWords(known: ["Stephen Okonji"], adding: window), "I told Stephen he can do it"),
         ] {
             let dictionary = rules.lineDictionary(
                 locale: Self.english, screen: screen, reusing: nil)
