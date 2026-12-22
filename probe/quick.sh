@@ -27,32 +27,35 @@ SwitchAudioSource -t output -s "BlackHole 2ch"; SwitchAudioSource -t input -s "B
 $O/bin/rec > $O/devices.txt; cat $O/devices.txt
 [ -z "${ONLY_TOOLS:-}" ] || exit 0
 case_() { # name muter players...
-  local n=$1 m=$2; shift 2; echo "== $n"
-  $O/bin/rec "BlackHole 2ch" 13 $O/$n.f32 > $O/$n.rec.txt & local rec=$!
-  sleep 1; local pids=()
+  local n=$1 m=$2 wait=3.5 len=13; shift 2; echo "== $n"
+  [[ " $* " == *" chrome"* ]] && { wait=14; len=24; }
+  $O/bin/rec "BlackHole 2ch" $len $O/$n.f32 > $O/$n.rec.txt & local rec=$!
+  sleep 1
   for p in "$@"; do
     case $p in
-      video) $O/bin/Video.app/Contents/MacOS/Video $O/video.wav --loop --seconds 11 > $O/$n.video.txt 2>&1 & ;;
-      call) $O/bin/Call.app/Contents/MacOS/Call $O/call.wav --loop --mic --seconds 11 > $O/$n.call.txt 2>&1 & ;;
-      chrome) "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --user-data-dir="$PWD/$O/chrome-$n" --no-first-run --autoplay-policy=no-user-gesture-required "file://$PWD/$O/video.html" > $O/$n.chrome.txt 2>&1 & pids+=($!) ;;
+      video) $O/bin/Video.app/Contents/MacOS/Video $O/video.wav --loop --seconds $((len-2)) > $O/$n.video.txt 2>&1 & ;;
+      call) $O/bin/Call.app/Contents/MacOS/Call $O/call.wav --loop --mic --seconds $((len-2)) > $O/$n.call.txt 2>&1 & ;;
+      chrome) open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-$n" --no-first-run --no-default-browser-check --use-mock-keychain --autoplay-policy=no-user-gesture-required "file://$PWD/$O/video.html" ;;
     esac
   done
-  sleep 3.5
+  sleep $wait; screencapture -x $O/$n.png || true
   open -W -g --stdout "$PWD/$O/$n.mute.txt" --stderr "$PWD/$O/$n.mute.err" "$O/bin/$m.app" --args 3 us.zoom.xos
-  wait $rec; for p in "${pids[@]:-}"; do [ -n "$p" ] && kill $p 2>/dev/null; done; sleep 1
+  wait $rec; pkill -f "user-data-dir=$PWD/$O/chrome-$n" 2>/dev/null; sleep 1
   cat $O/$n.*.txt | cut -c1-900
   local start rate press release
   start=$(awk '/^start/{print $2}' $O/$n.rec.txt); rate=$(awk '/rate/{print $NF}' $O/$n.rec.txt)
   press=$(awk '/^press/{print $2}' $O/$n.mute.txt); release=$(awk '/^release/{print $2}' $O/$n.mute.txt)
-  python3 -I probe/sound.py $O/$n.f32 "$rate" "$start" $O/$n.levels.txt video=440 call=1000 -- begin=$(python3 -c "print($start+3)") press="$press" release="$release" | tee $O/$n.summary.txt
+  python3 -I probe/sound.py $O/$n.f32 "$rate" "$start" $O/$n.levels.txt video=440 call=1000 -- begin=$(python3 -c "print($press-1.6)") press="$press" release="$release" | tee $O/$n.summary.txt
 }
 echo '<title>A video</title><body><video id=v autoplay loop controls src="video.mp4"></video>' > $O/video.html
 ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=30 -i $O/video.wav -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac -t 2 $O/video.mp4 || echo "no ffmpeg"
 case_ old-video MuteOld video
 case_ new-video MuteNew video
 case_ new-video-call MuteNew video call
+case_ old-chrome MuteOld chrome
 case_ new-chrome MuteNew chrome
+case_ new-chrome-call MuteNew chrome call
 case_ new-call-only MuteNew call
-log show --last 5m --style compact --predicate 'subsystem BEGINSWITH "com.example" OR (process == "tccd" AND eventMessage CONTAINS "com.example")' > $O/log.txt
+log show --last 6m --style compact --predicate 'subsystem BEGINSWITH "com.example" OR (process == "tccd" AND eventMessage CONTAINS "com.example")' > $O/log.txt
 grep -i "other audio" $O/log.txt | cut -c1-240
 rm -rf $O/chrome-*
