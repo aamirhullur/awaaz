@@ -4,7 +4,8 @@ permissions:
   contents: read
 jobs:
   account:
-    runs-on: xcode-27
+    strategy: { fail-fast: false, matrix: { mac: [macos-26, xcode-27] } }
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -16,15 +17,4 @@ jobs:
           probe/account.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: account, path: out }
-  app:
-    runs-on: xcode-27
-    timeout-minutes: 40
-    env: { AWAAZ_SIGN_IDENTITY: "-" }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH=.build-e2e AWAAZ_DIST_DIR=.build-e2e/dist script/build.sh
-          ditto -c -k --keepParent ".build-e2e/dist/Awaaz E2E.app" app.zip
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: app, path: app.zip }
+        with: { name: 'account-${{ matrix.mac }}', path: out }
