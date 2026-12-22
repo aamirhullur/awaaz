@@ -137,6 +137,11 @@ struct LineStrip: View {
                     line.open(.call(call.id))
                 }
             }
+            ForEach(day.events.filter { $0.end > scene.now }) { event in
+                Text(
+                    "\(event.title), \(event.start.formatted(date: .omitted, time: .shortened)), from your calendar"
+                )
+            }
         }
     }
 }

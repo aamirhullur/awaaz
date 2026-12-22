@@ -3,7 +3,7 @@ import AwaazStore
 import Foundation
 
 // ADR 0011 D403
-struct LineCall: Identifiable, Equatable {
+nonisolated struct LineCall: Identifiable, Equatable {
     struct Turn: Identifiable, Equatable {
         let id: Int64
         let person: Int
@@ -18,7 +18,7 @@ struct LineCall: Identifiable, Equatable {
     let title: String
     let people: [MeetingConversation.Person]
     let turns: [Turn]
-    let said: [LineSaid]
+    var said: [LineSaid] = []
     let isLive: Bool
     let others: [String]
     let unnamed: Int
@@ -56,7 +56,25 @@ struct LineCall: Identifiable, Equatable {
                 start: turn.start, end: turn.lines.last?.end ?? turn.start, text: turn.text)
         }
         self.turns = turns
-        said = isLive ? [] : LineSaid.picked(from: turns)
+    }
+
+    // ADR 0011 D415
+    init(_ row: MeetingListRow) {
+        id = row.id
+        start = row.startedAt
+        isLive = row.isRecording
+        length = max(
+            isLive ? AppClock.now.timeIntervalSince(row.startedAt) : row.duration, 60)
+        title = row.title
+        people = [MeetingConversation.Person(voice: .you, name: MeetingConversation.you)]
+        turns = []
+        others = []
+        unnamed = 0
+    }
+
+    // ADR 0011 D415
+    func hasSameTalk(as other: LineCall) -> Bool {
+        isLive == other.isLive && turns == other.turns
     }
 
     func name(of turn: Turn) -> String {
@@ -71,7 +89,7 @@ struct LineCall: Identifiable, Equatable {
     }
 }
 
-struct LineEvent: Identifiable, Equatable {
+nonisolated struct LineEvent: Identifiable, Equatable {
     let id: String
     let title: String
     let start: Date
@@ -91,7 +109,7 @@ struct LineEvent: Identifiable, Equatable {
     }
 }
 
-struct LineDay: Identifiable, Equatable {
+nonisolated struct LineDay: Identifiable, Equatable {
     let day: Date
     var talks: [HistoryRow] = []
     var calls: [LineCall] = []

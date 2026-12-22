@@ -6,11 +6,10 @@ struct LineDayPage: View {
     let line: LineModel
     let now: Date
     @Environment(AppState.self) private var appState
-    @State private var playback = AudioPlayback()
 
     var body: some View {
         let day = line.shown
-        let promises = line.promises(on: [day])
+        let promises = line.owed
         let entries = day.entries
         LinePage(line: line, hasSide: !promises.isEmpty) {
             head
@@ -24,7 +23,7 @@ struct LineDayPage: View {
                         gap: closes ? Brand.Line.entryGap : Brand.Line.sayGap
                     ) {
                         if opens { LineTalkApp(row: row, line: line) }
-                        LineSay(row: row, line: line, playback: playback)
+                        LineSay(row: row, line: line, playback: line.playback)
                     }
                 case .call(let call):
                     LineCallEntry(call: call, line: line)
@@ -33,11 +32,14 @@ struct LineDayPage: View {
         } side: {
             LineSideHeading(title: "You said you would")
             VStack(alignment: .leading, spacing: Brand.Line.sideGap) {
-                ForEach(promises) { LinePromiseRow(promise: $0, line: line) }
+                ForEach(promises) { promise in
+                    LinePromiseRow(
+                        promise: promise, line: line, showsDay: promise.at < day.day)
+                }
             }
         }
-        .onChange(of: line.lit) { playback.stop() }
-        .onDisappear { playback.stop() }
+        .onChange(of: line.lit) { line.playback.stop() }
+        .onDisappear { line.playback.stop() }
     }
 
     private var head: some View {
@@ -160,6 +162,13 @@ struct LineSay: View {
                     row: row, model: appState.history, playback: playback,
                     showsCopied: showsCopied, copy: copy, delete: delete
                 )
+                // ADR 0011 D417
+                .background {
+                    Button("Delete take", action: delete)
+                        .keyboardShortcut(.delete, modifiers: .command)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
                 .padding(Brand.Journal.rowPadding)
                 .background(Brand.Color.picked, in: shape)
                 .padding(.horizontal, -Brand.Journal.rowPadding)
@@ -278,7 +287,10 @@ struct LineCallEntry: View {
                 .multilineTextAlignment(.leading)
                 .padding(Brand.Line.saySlop)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(isHovered ? Brand.Color.hover : .clear, in: shape)
+                .background(
+                    line.lit == .call(call.id)
+                        ? Brand.Color.picked : isHovered ? Brand.Color.hover : .clear, in: shape
+                )
                 .contentShape(shape)
             }
             .buttonStyle(.plain)

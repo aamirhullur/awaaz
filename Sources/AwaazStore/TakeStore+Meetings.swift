@@ -102,9 +102,9 @@ extension TakeStore {
             arguments: [date.timeIntervalSinceReferenceDate, meeting.uuidString])
     }
 
-    /// The newest `limit` meetings with counts and speakers. Pass the last start and id to continue through ties.
+    /// The newest `limit` meetings with counts and speakers, none that started before `since`. Pass the last start and id to continue through ties.
     public func meetings(
-        limit: Int, before: Date? = nil, beforeID: UUID? = nil
+        limit: Int, before: Date? = nil, beforeID: UUID? = nil, since: Date? = nil
     ) throws
         -> [MeetingSummary]
     {
@@ -124,12 +124,13 @@ extension TakeStore {
                         (SELECT speakerID FROM meeting_lines WHERE meetingID = meetings.id
                             AND track = 'you' AND speakerID IS NOT NULL
                             ORDER BY startSeconds, id LIMIT 1) AS you
-                    FROM meetings WHERE (startedAt, id) < (?, ?)
+                    FROM meetings WHERE (startedAt, id) < (?, ?) AND startedAt >= ?
                     ORDER BY startedAt DESC, id DESC LIMIT ?
                     """,
                 arguments: [
                     before?.timeIntervalSinceReferenceDate ?? Double.infinity,
-                    beforeID?.uuidString ?? "", limit,
+                    beforeID?.uuidString ?? "",
+                    since?.timeIntervalSinceReferenceDate ?? -Double.infinity, limit,
                 ])
             let meetings = try rows.map { try MeetingRow(row: $0).record() }
             let speakers = try Self.speakers(of: meetings.map(\.id), db)
@@ -164,15 +165,16 @@ extension TakeStore {
             guard let row = try MeetingRow.fetchOne(db, key: id.uuidString) else { return nil }
             return MeetingTranscript(
                 meeting: try row.record(), speakers: try Self.speakers(of: [id], db)[id] ?? [],
-                lines: try MeetingLineRow.fetchAll(
-                    db,
-                    sql: """
-                        SELECT * FROM meeting_lines WHERE meetingID = ?
-                        ORDER BY startSeconds, id
-                        """,
-                    arguments: [id.uuidString]
-                ).map { try $0.record() })
+                lines: try Self.lines(of: id, db))
         }
+    }
+
+    static func lines(of meeting: UUID, _ db: Database) throws -> [MeetingLineRecord] {
+        try MeetingLineRow.fetchAll(
+            db,
+            sql: "SELECT * FROM meeting_lines WHERE meetingID = ? ORDER BY startSeconds, id",
+            arguments: [meeting.uuidString]
+        ).map { try $0.record() }
     }
 
     /// Everything stored for one meeting, as `restore(_:)` takes it back, or nil.
@@ -661,7 +663,7 @@ extension TakeStore {
         guard found == true else { throw TakeStoreError.speakerNotFound(id) }
     }
 
-    private static func speakers(
+    static func speakers(
         of meetings: [UUID], _ db: Database
     ) throws -> [UUID:
         [MeetingSpeakerRecord]]

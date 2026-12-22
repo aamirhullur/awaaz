@@ -2,7 +2,7 @@ import AwaazWriting
 import Foundation
 
 // ADR 0011 D406
-struct LineSaid: Identifiable, Equatable {
+nonisolated struct LineSaid: Identifiable, Equatable {
     enum Kind: String, CaseIterable, Equatable {
         case decided
         case will
@@ -73,7 +73,7 @@ struct LineSaid: Identifiable, Equatable {
     }
 }
 
-extension LineSaid.Kind {
+nonisolated extension LineSaid.Kind {
     fileprivate init(_ kind: SaidLines.Kind) {
         self =
             switch kind {

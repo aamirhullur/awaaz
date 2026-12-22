@@ -3,7 +3,7 @@ import AwaazCore
 import AwaazStore
 import Foundation
 
-struct HistoryRow: Identifiable, Equatable {
+nonisolated struct HistoryRow: Identifiable, Equatable {
     let id: UUID
     let startedAt: Date
     let duration: Duration
@@ -77,7 +77,7 @@ struct HistoryRow: Identifiable, Equatable {
         return label
     }
 
-    var microphoneSymbol: String? {
+    @MainActor var microphoneSymbol: String? {
         switch microphoneTransport {
         case nil, .builtIn: nil
         case .bluetooth: Brand.Symbol.takeHeadset

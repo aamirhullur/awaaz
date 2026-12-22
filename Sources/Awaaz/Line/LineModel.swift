@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import os
 
-struct LineHit: Identifiable, Equatable {
+nonisolated struct LineHit: Identifiable, Equatable {
     let spot: LineSpot
     let day: Date
     let at: Date
@@ -52,6 +52,15 @@ final class LineModel {
         }
     }
 
+    // ADR 0011 D410
+    enum Search: Equatable {
+        case idle
+        case running
+        case done
+        case full
+        case failed
+    }
+
     private(set) var place = Place.day
     private(set) var shownDay = AppClock.calendar.startOfDay(for: AppClock.now)
     private(set) var days: [LineDay] = []
@@ -63,19 +72,37 @@ final class LineModel {
         didSet { if query != oldValue { find() } }
     }
     private(set) var hits: [LineHit] = []
+    // ADR 0011 D410
+    private(set) var search = Search.idle
     private(set) var error: String?
+    private(set) var today = AppClock.calendar.startOfDay(for: AppClock.now)
+    let playback = AudioPlayback()
     // ADR 0011 D407
     private(set) var done: Set<String>
 
+    // ADR 0011 D407
+    @ObservationIgnored private var tickedNow: Set<String> = []
     @ObservationIgnored private var scrolls = 0
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var talks: [HistoryRow] = []
-    @ObservationIgnored private var calls: [LineCall] = []
+    @ObservationIgnored private var rows: [MeetingListRow] = []
     @ObservationIgnored private var events: [LineEvent] = []
-    @ObservationIgnored private var read: [UUID: (row: MeetingListRow, call: LineCall)] = [:]
+    // ADR 0011 D415
+    @ObservationIgnored private var read: [UUID: Read] = [:]
+    @ObservationIgnored private(set) var reading: Task<Void, Never>?
+    @ObservationIgnored private var near: [LineHit] = []
+    @ObservationIgnored private var far: [LineHit] = []
+    @ObservationIgnored private(set) var finding: Task<Void, Never>?
     @ObservationIgnored private var picked: [UUID: (text: String, said: [LineSaid])] = [:]
     @ObservationIgnored private weak var history: HistoryModel?
     @ObservationIgnored private weak var meetings: MeetingsModel?
+
+    // ADR 0011 D415
+    private struct Read {
+        let row: MeetingListRow
+        var call: LineCall
+        var isPicked: Bool
+    }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -84,8 +111,6 @@ final class LineModel {
 
     var isAsking: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    var today: Date { AppClock.calendar.startOfDay(for: AppClock.now) }
-
     var shownIndex: Int { days.firstIndex { $0.day == shownDay } ?? 0 }
 
     var shown: LineDay { days.first { $0.day == shownDay } ?? LineDay(day: shownDay) }
@@ -93,6 +118,12 @@ final class LineModel {
     var week: DateInterval {
         AppClock.calendar.dateInterval(of: .weekOfYear, for: shownDay)
             ?? DateInterval(start: shownDay, duration: 0)
+    }
+
+    // ADR 0011 D416
+    func holds(_ date: Date) -> Bool {
+        let week = week
+        return date >= week.start && date < week.end
     }
 
     var focused: LineCall? {
@@ -140,29 +171,51 @@ final class LineModel {
     func follow(_ history: HistoryModel, _ meetings: MeetingsModel) {
         self.history = history
         self.meetings = meetings
+        dayChanged()
         reload()
+    }
+
+    // ADR 0011 D416
+    func dayChanged() {
+        let was = today
+        today = AppClock.calendar.startOfDay(for: AppClock.now)
+        guard today != was else { return }
+        guard shownDay == was, !isInCall, !isAsking else { return arrange() }
+        go(to: place, day: today)
+    }
+
+    // ADR 0011 D416
+    func leave() {
+        go(to: .day, day: today)
+        tickedNow = []
+        playback.stop()
     }
 
     func reload() {
         attempt {
             talks = try readTalks()
-            calls = try readCalls()
+            try readCalls()
         }
+        if isAsking { find(afresh: true) }
     }
 
     func reloadTalks() { attempt { talks = try readTalks() } }
 
-    func reloadCalls() { attempt { calls = try readCalls() } }
+    func reloadCalls() { attempt { try readCalls() } }
 
     private func attempt(_ reading: () throws -> Void) {
         do {
             try reading()
             error = nil
         } catch {
-            self.error = "The line could not be read: \(error)"
-            Logger.app.error("the line could not be read: \(error)")
+            fail("The line could not be read", error)
         }
         arrange()
+    }
+
+    private func fail(_ what: String, _ error: any Error) {
+        self.error = "\(what): \(error)"
+        Logger.app.error("\(what, privacy: .public): \(error)")
     }
 
     // ADR 0011 D403
@@ -170,6 +223,8 @@ final class LineModel {
         let calendar = AppClock.calendar
         let start = week.start
         let all = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        // ADR 0011 D415
+        let calls = rows.map { read[$0.id]?.call ?? LineCall($0) }
         let days = all.map { day in
             func isHere(_ date: Date) -> Bool { calendar.isDate(date, inSameDayAs: day) }
             return LineDay(
@@ -181,8 +236,9 @@ final class LineModel {
             !calendar.isDateInWeekend(day.day) || !day.isEmpty || day.day == today
                 || day.day == shownDay
         }
-        if days != self.days { self.days = days }
-        if isAsking { find() }
+        guard days != self.days else { return }
+        self.days = days
+        if isAsking { findNear() }
     }
 
     // ADR 0011 D403
@@ -193,51 +249,125 @@ final class LineModel {
             if let oldest = history.rows.last, oldest.startedAt < week.start {
                 history.rows.filter { $0.startedAt >= week.start }
             } else {
-                try store.takes(since: week.start).map(HistoryRow.init)
+                try store.takes(since: week.start, before: week.end).map(HistoryRow.init)
             }
-        let shown = rows.filter { $0.startedAt < week.end && !Self.isAQuestion($0) }
+        let shown = rows.filter { $0.startedAt < week.end && !$0.isAQuestion }
         let ids = Set(shown.map(\.id))
         picked = picked.filter { ids.contains($0.key) }
         return shown
     }
 
-    // ADR 0011 D410
-    private static func isAQuestion(_ row: HistoryRow) -> Bool {
-        row.appBundleID.map(AppFlavor.isAwaaz) ?? false
-    }
-
-    // ADR 0011 D403
-    private func readCalls() throws -> [LineCall] {
-        guard let meetings, let store = meetings.store else { return [] }
+    // ADR 0011 D415
+    private func readCalls() throws {
+        reading?.cancel()
+        reading = nil
+        guard let meetings, let store = meetings.store else {
+            rows = []
+            read = [:]
+            return
+        }
         let week = week
         let reaches =
             !meetings.hasOlder || (meetings.rows.last?.startedAt ?? AppClock.now) < week.start
-        let rows =
+        let known =
             reaches
             ? meetings.rows
-            : try store.meetings(limit: MeetingsModel.limit, before: week.end)
+            : try store.meetings(limit: MeetingsModel.limit, before: week.end, since: week.start)
                 .map(MeetingListRow.init)
-        var kept: [UUID: (row: MeetingListRow, call: LineCall)] = [:]
-        for row in rows where row.startedAt >= week.start && row.startedAt < week.end {
-            if let known = read[row.id], known.row == row {
-                kept[row.id] = known
-            } else if let transcript = try store.meeting(id: row.id) {
-                kept[row.id] = (row, LineCall(MeetingConversation(transcript)))
+        rows = known.filter { $0.startedAt >= week.start && $0.startedAt < week.end }
+        let kept = rows + (lastWithTheNext(among: meetings.rows).map { [$0] } ?? [])
+        let ids = Set(kept.map(\.id))
+        read = read.filter { ids.contains($0.key) }
+        var unread = kept.filter { read[$0.id]?.row != $0 }
+        if let open = meetings.conversation,
+            let at = unread.firstIndex(where: { $0.id == open.transcript.meeting.id })
+        {
+            keep(LineCall(open), of: unread.remove(at: at))
+        }
+        guard !unread.isEmpty || nextUnpicked != nil else { return }
+        reading = Task { [weak self, unread] in await self?.hear(unread, in: store) }
+    }
+
+    // ADR 0011 D409
+    private func lastWithTheNext(among rows: [MeetingListRow]) -> MeetingListRow? {
+        guard let next = next(after: AppClock.now) else { return nil }
+        let wanted = Set(next.people.map(Self.firstName))
+        return rows.first { row in
+            row.startedAt < week.start && !wanted.isDisjoint(with: row.people.map(Self.firstName))
+        }
+    }
+
+    // ADR 0011 D415
+    private func hear(_ unread: [MeetingListRow], in store: TakeStore) async {
+        defer { if !Task.isCancelled { reading = nil } }
+        if !unread.isEmpty {
+            do {
+                let calls = try await Self.calls(unread.map(\.id), in: store)
+                guard !Task.isCancelled else { return }
+                for row in unread {
+                    if let call = calls[row.id] { keep(call, of: row) }
+                }
+                arrange()
+            } catch {
+                guard !Task.isCancelled else { return }
+                return fail("The calls could not be read", error)
             }
         }
-        read = kept
-        return kept.values.map(\.call)
+        while !Task.isCancelled, let call = nextUnpicked {
+            let said = await Self.picked(from: call.turns)
+            guard var known = read[call.id], known.call.hasSameTalk(as: call) else { continue }
+            known.call.said = said
+            known.isPicked = true
+            read[call.id] = known
+            arrange()
+        }
+    }
+
+    // ADR 0011 D415
+    private func keep(_ call: LineCall, of row: MeetingListRow) {
+        var call = call
+        var isPicked = call.isLive
+        if let known = read[row.id], known.isPicked, known.call.hasSameTalk(as: call) {
+            call.said = known.call.said
+            isPicked = true
+        }
+        read[row.id] = Read(row: row, call: call, isPicked: isPicked)
+    }
+
+    // ADR 0011 D415
+    private var nextUnpicked: LineCall? {
+        let left = read.values.filter { !$0.isPicked }.map(\.call)
+        let shown = left.filter { AppClock.calendar.isDate($0.start, inSameDayAs: shownDay) }
+        return (shown.isEmpty ? left : shown).max { $0.start < $1.start }
+    }
+
+    // ADR 0011 D415
+    @concurrent private nonisolated static func calls(
+        _ ids: [UUID], in store: TakeStore
+    ) async throws -> [UUID: LineCall] {
+        let read = try await store.onQueue { store in
+            try ids.compactMap { try store.meeting(id: $0) }
+        }
+        return Dictionary(
+            read.map { ($0.meeting.id, LineCall(MeetingConversation($0))) },
+            uniquingKeysWith: { first, _ in first })
+    }
+
+    // ADR 0011 D415
+    @concurrent private nonisolated static func picked(
+        from turns: [LineCall.Turn]
+    ) async -> [LineSaid] {
+        LineSaid.picked(from: turns)
     }
 
     // ADR 0011 D403
     func take(_ conversation: MeetingConversation) {
         let id = conversation.transcript.meeting.id
-        guard let known = read[id] else { return }
-        let call = LineCall(conversation)
-        guard call != known.call else { return }
-        read[id] = (known.row, call)
-        calls = read.values.map(\.call)
+        guard let row = read[id]?.row ?? rows.first(where: { $0.id == id }) else { return }
+        keep(LineCall(conversation), of: row)
         arrange()
+        guard reading == nil, nextUnpicked != nil, let store = meetings?.store else { return }
+        reading = Task { [weak self] in await self?.hear([], in: store) }
     }
 
     // ADR 0011 D408
@@ -249,11 +379,13 @@ final class LineModel {
         guard events != self.events else { return }
         self.events = events
         arrange()
+        // ADR 0011 D409
+        reloadCalls()
     }
 
     func go(to place: Place, day: Date? = nil, lit: LineSpot? = nil) {
         if let day, day != shownDay {
-            let isInWeek = week.contains(day)
+            let isInWeek = holds(day)
             shownDay = day
             if isInWeek { arrange() } else { reload() }
         }
@@ -265,15 +397,15 @@ final class LineModel {
         if !query.isEmpty { query = "" }
     }
 
-    func show(_ spot: LineSpot) {
+    func show(_ spot: LineSpot, atOnce: Bool = false) {
         lit = spot
-        bring(spot)
+        bring(spot, atOnce: atOnce)
     }
 
     // ADR 0011 D404
-    private func bring(_ spot: LineSpot?) {
+    private func bring(_ spot: LineSpot?, atOnce: Bool = false) {
         scrolls += 1
-        scroll = spot.map { LineScroll(spot: $0, count: scrolls) }
+        scroll = spot.map { LineScroll(spot: $0, count: scrolls, isAtOnce: atOnce) }
     }
 
     func open(_ hit: LineHit) {
@@ -291,8 +423,11 @@ final class LineModel {
             guard let day = days.first(where: { $0.talks.contains { $0.id == id } }) else { return }
             go(to: .day, day: day.day, lit: spot)
         case .call(let id), .turn(let id, _):
-            guard let day = days.first(where: { $0.calls.contains { $0.id == id } }) else { return }
-            go(to: .call(id), day: day.day, lit: spot == .call(id) ? nil : spot)
+            guard let start = rows.first(where: { $0.id == id })?.startedAt ?? read[id]?.call.start
+            else { return }
+            go(
+                to: .call(id), day: AppClock.calendar.startOfDay(for: start),
+                lit: spot == .call(id) ? nil : spot)
         case .event: break
         }
     }
@@ -301,6 +436,7 @@ final class LineModel {
     func zoomOut() {
         if !query.isEmpty {
             query = ""
+            lit = nil
             return
         }
         switch place {
@@ -312,20 +448,69 @@ final class LineModel {
         }
     }
 
-    func show(dayOffset: Int) {
-        guard let day = AppClock.calendar.date(byAdding: .day, value: dayOffset, to: shownDay),
-            day <= today
+    // ADR 0011 D416
+    var canTurnForward: Bool {
+        place == .week ? !holds(today) && shownDay < today : shownDay < today
+    }
+
+    // ADR 0011 D416
+    func turn(by steps: Int) {
+        let days = place == .week ? steps * 7 : steps
+        guard steps < 0 || canTurnForward,
+            let day = AppClock.calendar.date(byAdding: .day, value: days, to: shownDay)
         else { return }
-        go(to: .day, day: day)
+        go(to: place == .week ? .week : .day, day: min(day, today))
+    }
+
+    // ADR 0011 D417
+    private var spots: [LineSpot] {
+        if isAsking { return hits.map(\.spot) }
+        return switch place {
+        case .day: shown.entries.map(\.id)
+        case .call(let id): focused?.turns.map { .turn(id, $0.id) } ?? []
+        case .week, .words, .privacy, .settings: []
+        }
+    }
+
+    // ADR 0011 D417
+    func step(by steps: Int) -> Bool {
+        let spots = spots
+        guard !spots.isEmpty else { return false }
+        let at = lit.flatMap { spots.firstIndex(of: $0) }
+        let next = at.map { min(max($0 + steps, 0), spots.count - 1) }
+        show(spots[next ?? (steps > 0 ? 0 : spots.count - 1)], atOnce: true)
+        return true
+    }
+
+    // ADR 0011 D417
+    func openLit() {
+        if isAsking {
+            if let hit = hits.first(where: { $0.spot == lit }) ?? hits.first { open(hit) }
+        } else if case .call(let id) = lit, place == .day {
+            open(.call(id))
+        }
+    }
+
+    // ADR 0011 D417
+    func playLit() -> Bool {
+        guard query.isEmpty, place == .day, case .talk(let id) = lit, let history,
+            shown.talks.contains(where: { $0.id == id && $0.hasAudio })
+        else { return false }
+        do {
+            try playback.toggle(take: id) { try history.audio(for: id) }
+        } catch {
+            fail("The take could not be played", error)
+        }
+        return true
     }
 
     // ADR 0011 D411
     func follow(_ page: Page, takes selected: HistoryRow?) {
         switch page {
         case .today:
-            if place != .day, place != .week { go(to: .day) }
+            if place != .day, place != .week { go(to: .day, day: today) }
         case .takes:
-            guard let selected else { return go(to: .day) }
+            guard let selected else { return go(to: .day, day: today) }
             go(
                 to: .day, day: AppClock.calendar.startOfDay(for: selected.startedAt),
                 lit: .talk(selected.id))
@@ -346,6 +531,14 @@ final class LineModel {
             return
         }
         go(to: .call(id), day: AppClock.calendar.startOfDay(for: row.startedAt))
+    }
+
+    // ADR 0011 D407
+    var owed: [LinePromise] {
+        guard shownDay == today else { return promises(on: [shown]) }
+        return promises(on: days).filter {
+            $0.at >= today || !done.contains($0.id) || tickedNow.contains($0.id)
+        }
     }
 
     // ADR 0011 D407
@@ -383,6 +576,7 @@ final class LineModel {
     }
 
     func setDone(_ promise: LinePromise, _ isDone: Bool) {
+        if isDone { tickedNow.insert(promise.id) }
         if isDone { done.insert(promise.id) } else { done.remove(promise.id) }
         defaults.set(done.sorted(), forKey: SettingsKey.lineDone)
     }
@@ -403,7 +597,7 @@ final class LineModel {
     // ADR 0011 D409
     func leftOpen(with people: [String]) -> (call: LineCall, said: LineSaid)? {
         let wanted = Set(people.map(Self.firstName))
-        let last = days.flatMap(\.calls).sorted { $0.start > $1.start }.first { call in
+        let last = read.values.map(\.call).sorted { $0.start > $1.start }.first { call in
             !wanted.isDisjoint(with: call.others.map(Self.firstName))
         }
         guard let last, let said = last.said.last(where: { $0.kind == .open }) else { return nil }
@@ -415,36 +609,80 @@ final class LineModel {
     }
 
     // ADR 0011 D410
-    private func find() {
-        guard isAsking else {
-            hits = []
-            return
+    private func find(afresh: Bool = false) {
+        finding?.cancel()
+        finding = nil
+        if afresh || !isAsking {
+            near = []
+            far = []
+            showFound()
         }
+        search = isAsking ? .running : .idle
+        guard isAsking else { return }
         let finder = LineFinder(query)
-        let found = finder.hits(in: days) + older(finder)
-        if found != hits { hits = found }
+        finding = Task { [weak self] in
+            try? await Task.sleep(for: Brand.Line.findPause)
+            guard !Task.isCancelled else { return }
+            await self?.look(for: finder)
+        }
     }
 
     // ADR 0011 D410
-    private func older(_ finder: LineFinder) -> [LineHit] {
-        guard let word = finder.rarest, let store = history?.store else { return [] }
-        let start = week.start
+    private func look(for finder: LineFinder) async {
+        let week = week
+        let days = days
+        let found = await LineSearch.hits(of: finder, in: days)
+        guard !Task.isCancelled else { return }
+        near = found
+        far = []
+        showFound()
+        if days != self.days { findNear() }
+        guard let store = history?.store else { return search = .done }
+        let past = LineSearch(finder: finder, store: store)
+        var place = LineSearch.Place()
         do {
-            let takes = try store.takes(matching: word, limit: Brand.Line.olderLimit, before: start)
-            let calls = try store.meetings(
-                matching: word, limit: Brand.Line.olderLimit, before: start)
-            let day = LineDay(
-                day: start, talks: takes.map(HistoryRow.init).filter { !Self.isAQuestion($0) },
-                calls: calls.map { LineCall(MeetingConversation($0)) })
-            return finder.hits(in: [day])
+            while !place.isOver, hits.count < Brand.Line.mostFound {
+                let read = try await past.hits(from: place, outside: week)
+                guard !Task.isCancelled else { return }
+                place = read.next
+                guard !read.hits.isEmpty else { continue }
+                far += read.hits
+                showFound()
+            }
+            search = place.isOver ? .done : .full
         } catch {
-            Logger.app.error("older words could not be searched: \(error)")
-            return []
+            guard !Task.isCancelled else { return }
+            search = .failed
+            fail("Older words could not be searched", error)
         }
+    }
+
+    // ADR 0011 D410
+    private func findNear() {
+        let finder = LineFinder(query)
+        let days = days
+        Task { [weak self] in
+            let found = await LineSearch.hits(of: finder, in: days)
+            guard let self, LineFinder(query).words == finder.words, days == self.days else {
+                return
+            }
+            near = found
+            showFound()
+        }
+    }
+
+    private func showFound() {
+        let found = (near + far).sorted { $0.at > $1.at }
+        if found != hits { hits = found }
     }
 }
 
-extension LineCall.Turn {
+nonisolated extension HistoryRow {
+    // ADR 0011 D410
+    var isAQuestion: Bool { !didNotLand && appBundleID.map(AppFlavor.isAwaaz) ?? false }
+}
+
+nonisolated extension LineCall.Turn {
     init(_ row: HistoryRow) {
         self.init(id: 0, person: 0, start: 0, end: row.duration.seconds, text: row.finalText)
     }

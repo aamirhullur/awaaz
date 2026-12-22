@@ -133,13 +133,18 @@ public final class TakeStore: Sendable {
         }
     }
 
-    /// Every take that started at `since` or later, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
-    public func takes(since: Date) throws -> [TakeRecord] {
+    /// Every take that started at `since` or later, and with `before` earlier than that date, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
+    public func takes(since: Date, before: Date? = nil) throws -> [TakeRecord] {
         try queue.read { db in
-            try TakeRow.listed
+            var request =
+                TakeRow.listed
                 .filter(TakeRow.Columns.startedAt >= since.timeIntervalSinceReferenceDate)
                 .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
-                .fetchAll(db).map { try $0.record() }
+            if let before {
+                request = request.filter(
+                    TakeRow.Columns.startedAt < before.timeIntervalSinceReferenceDate)
+            }
+            return try request.fetchAll(db).map { try $0.record() }
         }
     }
 

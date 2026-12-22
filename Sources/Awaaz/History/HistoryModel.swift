@@ -30,6 +30,8 @@ final class HistoryModel {
     private(set) var error: String?
     private(set) var isExportingAll = false
     private(set) var hasStoredHistory = false
+    // ADR 0011 D403
+    private(set) var revision = 0
     var store: TakeStore? {
         didSet { reload() }
     }
@@ -79,6 +81,7 @@ final class HistoryModel {
     }
 
     func reload() {
+        defer { revision += 1 }
         guard let store else {
             hasStoredHistory = false
             found = []

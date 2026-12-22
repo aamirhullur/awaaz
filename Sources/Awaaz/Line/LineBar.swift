@@ -24,13 +24,20 @@ struct LineCrumbs: View {
                 }
                 .accessibilityIdentifier("line.here")
             }
-            if line.place == .day, !line.isAsking {
+            if line.place == .day || line.place == .week, !line.isAsking {
+                let step = line.place == .week ? "week" : "day"
                 HStack(spacing: 0) {
-                    turn("Previous day", Brand.Symbol.previousDay, by: -1)
-                    turn("Next day", Brand.Symbol.nextDay, by: 1)
-                        .disabled(line.shownDay >= line.today)
+                    turn("Previous \(step)", Brand.Symbol.previousDay, by: -1)
+                    turn("Next \(step)", Brand.Symbol.nextDay, by: 1)
+                        .disabled(!line.canTurnForward)
                 }
                 .padding(.leading, Brand.Spacing.xs)
+                // ADR 0011 D416
+                if line.shownDay != line.today {
+                    crumb("Today", isHere: false) { line.go(to: .day, day: line.today) }
+                        .help("Back to today")
+                        .accessibilityIdentifier("line.today")
+                }
             }
         }
         .lineLimit(1)
@@ -53,7 +60,7 @@ struct LineCrumbs: View {
     }
 
     private func turn(_ title: String, _ symbol: String, by days: Int) -> some View {
-        Button(title, systemImage: symbol) { line.show(dayOffset: days) }
+        Button(title, systemImage: symbol) { line.turn(by: days) }
             .buttonStyle(.awaazIcon)
             .help(title)
     }
@@ -61,11 +68,18 @@ struct LineCrumbs: View {
     private var title: String? {
         switch line.place {
         case .week, .day: nil
-        case .call: line.focused?.title ?? "Call"
+        case .call: Self.short(line.focused?.title ?? "Call")
         case .words: Page.dictionary.title
         case .privacy: "Privacy"
         case .settings: "Settings"
         }
+    }
+
+    // ADR 0011 D404
+    static func short(_ title: String) -> String {
+        guard title.count > Brand.Line.titleCrumb else { return title }
+        let kept = title.prefix(Brand.Line.titleCrumb - 3)
+        return kept.trimmingCharacters(in: .whitespaces) + "..."
     }
 
     private var dayTitle: String {

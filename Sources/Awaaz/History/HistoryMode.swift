@@ -1,4 +1,4 @@
-enum HistoryMode: Equatable {
+nonisolated enum HistoryMode: Equatable {
     case dictate
     case raw
     case rewrite
@@ -11,7 +11,7 @@ enum HistoryMode: Equatable {
         }
     }
 
-    var symbol: String? {
+    @MainActor var symbol: String? {
         switch self {
         case .dictate: nil
         case .raw: Brand.Symbol.rawMode
