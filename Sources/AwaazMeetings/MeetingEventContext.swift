@@ -10,13 +10,20 @@ public struct MeetingEventContext: Sendable, Equatable {
     // ADR 0017 D55
     /// The one person invited besides the person, when the event invites exactly one other person and links a call the recorded app can be; nil otherwise.
     public let invited: String?
+    // ADR 0017 D57
+    /// The people the call's voices can be named from.
+    public let invites: InviteList
 
     /// Creates a context.
-    public init(title: String?, people: [String], companies: [String], invited: String? = nil) {
+    public init(
+        title: String?, people: [String], companies: [String], invited: String? = nil,
+        invites: InviteList = InviteList()
+    ) {
         self.title = title
         self.people = people
         self.companies = companies
         self.invited = invited
+        self.invites = invites
     }
 
     /// Reads a context from `event`, recorded in the call app `callApp`, a browser when `isBrowser` says so.
@@ -31,7 +38,8 @@ public struct MeetingEventContext: Sendable, Equatable {
         self.init(
             title: title.isEmpty ? nil : title, people: people,
             companies: Self.unique(fromMail + fromTitle),
-            invited: Self.invited(in: event, callApp: callApp, isBrowser: isBrowser))
+            invited: Self.invited(in: event, callApp: callApp, isBrowser: isBrowser),
+            invites: InviteList(event))
     }
 
     // ADR 0017 D55
@@ -39,11 +47,7 @@ public struct MeetingEventContext: Sendable, Equatable {
         guard let callApp,
             event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
         else { return nil }
-        let yours = Set(event.attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
-        let invitees = event.attendees.filter { attendee in
-            attendee.kind != .room && !attendee.isYou && attendee.response != .declined
-                && (attendee.email.map { !yours.contains($0.lowercased()) } ?? true)
-        }
+        let invitees = others(in: event).filter { $0.response != .declined }
         guard invitees.allSatisfy({ $0.kind == .person }) else { return nil }
         var seen = Set<String>()
         let others = invitees.filter { attendee in
@@ -53,6 +57,15 @@ public struct MeetingEventContext: Sendable, Equatable {
         }
         guard others.count == 1 else { return nil }
         return name(of: others[0])
+    }
+
+    // ADR 0017 D55
+    static func others(in event: CalendarEvent) -> [CalendarEvent.Attendee] {
+        let yours = Set(event.attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
+        return event.attendees.filter { attendee in
+            attendee.kind != .room && !attendee.isYou
+                && (attendee.email.map { !yours.contains($0.lowercased()) } ?? true)
+        }
     }
 
     /// Every name the meeting's lines can be checked against: the people, then the companies.

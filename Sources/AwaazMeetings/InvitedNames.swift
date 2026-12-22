@@ -1,0 +1,172 @@
+import AwaazCore
+import Foundation
+
+// ADR 0017 D59
+struct InvitedNames: Sendable {
+    typealias Form = [String]
+
+    enum Candidate: Hashable, Sendable {
+        case invited(Int)
+        case stranger(Form)
+    }
+
+    struct Found: Sendable {
+        let start: Int
+        let stop: Int
+        let form: Form
+
+        var isWord: Bool { InvitedNames.isWord(form) }
+    }
+
+    let people: [InviteList.Person]
+    let named: Set<UUID>
+    private(set) var isWhole: Bool
+    private let yours: Set<Form>
+    private let forms: [Form: [Int]]
+    private let longest: Int
+    private var taken: [Int: Set<UUID>] = [:]
+
+    init(_ invites: InviteList, named: [UUID: String], dictionary: [Replacement]) {
+        let rules = dictionary.map {
+            (
+                spoken: Self.parts(of: $0.spoken).flatMap(\.self),
+                written: Self.parts(of: $0.written).flatMap(\.self)
+            )
+        }
+        var forms: [Form: [Int]] = [:]
+        for (index, person) in invites.people.enumerated() {
+            var own = Self.forms(of: person.name)
+            for rule in rules {
+                if own.contains(rule.written) {
+                    own.append(rule.spoken)
+                } else if own.contains(rule.spoken) {
+                    own.append(rule.written)
+                }
+            }
+            for form in own where !form.isEmpty && forms[form]?.contains(index) != true {
+                forms[form, default: []].append(index)
+            }
+        }
+        let firsts = invites.people.map { Self.parts(of: $0.name).first?.first ?? "" }
+        for (form, who) in forms where form.count == 1 && form[0].count > 2 {
+            forms[form] =
+                who
+                + firsts.indices.filter {
+                    !who.contains($0) && firsts[$0].hasPrefix(form[0])
+                        && firsts[$0].count >= form[0].count + Self.leastShortened
+                }
+        }
+        people = invites.people
+        isWhole = invites.isWhole
+        yours = Set(invites.you.map(Self.forms(of:)) ?? [])
+        longest = forms.keys.map(\.count).max() ?? 0
+        self.forms = forms
+        self.named = Set(named.keys)
+        for (voice, name) in named {
+            let who = indices(of: name)
+            if who.isEmpty { isWhole = false }
+            for index in who { taken[index, default: []].insert(voice) }
+        }
+    }
+
+    func isFree(_ person: Int) -> Bool {
+        !people[person].declined && taken[person] == nil
+    }
+
+    func isYours(_ form: Form) -> Bool { yours.contains(form) }
+
+    func holds(_ candidate: Candidate, for voice: UUID) -> Bool {
+        guard case .invited(let person) = candidate else { return false }
+        return taken[person]?.contains(voice) == true
+    }
+
+    func onlyPerson(called form: Form) -> Int? {
+        guard !isYours(form), let who = forms[form], who.count == 1 else { return nil }
+        return who.first
+    }
+
+    func candidates(for form: Form, of voice: UUID) -> Set<Candidate> {
+        let who = forms[form] ?? []
+        guard !who.isEmpty else { return [.stranger(form)] }
+        let own = who.filter { taken[$0]?.contains(voice) == true }
+        let free = who.filter { isFree($0) }
+        let best = own.isEmpty ? (free.isEmpty ? who : free) : own
+        return Set(best.map { Candidate.invited($0) })
+    }
+
+    func found(in sentence: TalkSentence) -> [Found] {
+        let keys = sentence.keys
+        var found: [Found] = []
+        var start = 0
+        while start < keys.count {
+            var size = min(longest, keys.count - start)
+            while size > 0 {
+                let isBroken = (start..<start + size - 1).contains { sentence.words[$0].ends }
+                if !isBroken, forms[Array(keys[start..<start + size])] != nil { break }
+                size -= 1
+            }
+            if size > 0 {
+                let stop = start + size
+                found.append(Found(start: start, stop: stop, form: Array(keys[start..<stop])))
+            }
+            start += max(size, 1)
+        }
+        return found
+    }
+
+    static func isWord(_ form: Form) -> Bool {
+        form.count == 1 && TalkWords.alsoWords.contains(form[0])
+    }
+
+    static func isStranger(_ word: TalkSentence.Word) -> Bool {
+        word.isCapital && word.key.count > 1 && !word.key.contains("'")
+            && !TalkWords.neverNames.contains(word.key) && !TalkWords.alsoWords.contains(word.key)
+    }
+
+    static func parts(of name: String) -> [Form] {
+        var name = name.replacing(#/\([^)]*\)|\[[^\]]*\]/#, with: " ")
+        let sides = name.split(separator: ",", omittingEmptySubsequences: false)
+        if sides.count == 2 { name = "\(sides[1]) \(sides[0])" }
+        var parts = name.split(whereSeparator: \.isWhitespace)
+            .map { TalkSentence.split(String($0)).flatMap(\.keys) }
+            .filter { !$0.isEmpty }
+        while parts.count > 1, parts[0].count == 1, TalkWords.honorifics.contains(parts[0][0]) {
+            parts.removeFirst()
+        }
+        return parts
+    }
+
+    static func forms(of name: String) -> [Form] {
+        let parts = Self.parts(of: name)
+        guard let first = parts.first, let last = parts.last else { return [] }
+        let spellings: [Form] = [
+            first, parts.flatMap(\.self), parts.count > 1 ? first + last : first,
+            parts.prefix(2).flatMap(\.self),
+        ]
+        var forms: [Form] = []
+        for form in spellings where form.joined().count > 1 && !forms.contains(form) {
+            forms.append(form)
+        }
+        return forms
+    }
+
+    private static let leastShortened = 3
+
+    private func indices(of name: String) -> [Int] {
+        let parts = Self.parts(of: name)
+        guard let first = parts.first, let last = parts.last else { return [] }
+        let others = people.map { Self.parts(of: $0.name) }
+        let whole = parts.flatMap(\.self)
+        let exact = others.indices.filter { others[$0].flatMap(\.self) == whole }
+        guard exact.isEmpty else { return exact }
+        return others.indices.filter { index in
+            guard let otherFirst = others[index].first, let otherLast = others[index].last else {
+                return false
+            }
+            if parts.count == 1 || others[index].count == 1 {
+                return first == otherFirst || forms[first]?.contains(index) == true
+            }
+            return last == otherLast && first.first?.first == otherFirst.first?.first
+        }
+    }
+}
