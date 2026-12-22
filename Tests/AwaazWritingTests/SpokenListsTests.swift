@@ -93,7 +93,7 @@ import Testing
         ),
         (
             "Two reasons. One, it costs less. Two, it is faster. We tried it in June.",
-            "Two reasons:\n1. It costs less.\n2. It is faster. We tried it in June."
+            "Two reasons:\n1. It costs less.\n2. It is faster.\nWe tried it in June."
         ),
         (
             "One, is the room free? Two, who has the key?",

@@ -23,8 +23,9 @@ enum SpokenListWords {
         draft drive drop eat email feed file fill find finish fix follow go hire lock look mail
         measure meet merge message move open order organize pack paint pay phone pick plan plant post
         press print pull push put read record rename renew reply report rest return review rewrite
-        run save schedule search select set share ship sign sort start stop switch take talk tap test
-        text throw track train try turn type update upgrade upload use visit walk wash water wrap
+        run save scan schedule search select set share ship sign sort start stop switch take talk tap
+        test text throw track train try turn type update upgrade upload use visit walk wash water
+        wrap
         """)
     static let objects = words(
         """
@@ -92,6 +93,7 @@ enum SpokenListWords {
         list tell give summarize summarise explain describe show compare outline name break provide
         write make put format send keep use include
         """)
+    static let naming = words("the my your our")
     static let bare = words("please thanks ok okay yes no yeah")
     static let greetings = words("hi hey hello dear good")
 
@@ -107,31 +109,19 @@ enum SpokenListWords {
         """
         thats it
         thats all
-        thats everything
         that is all
         anyway
-        anyways
         """)
     static let closings = phrases(
         """
-        that is it
         thanks
         thank you
         let me know
-        please let me know
-        cheers
-        talk soon
         see you
-        hope that helps
-        okay thanks
-        best regards
-        kind regards
-        so anyway
-        does that work
-        does that sound
-        sounds good
-        what do you think
+        talk soon
+        cheers
         """)
+    static let titles = words("dr mr mrs ms mx prof st mt jr sr vs capt lt sgt gen rev")
 
     private static func words(_ text: String) -> Set<String> {
         Set(text.split(whereSeparator: \.isWhitespace).map(String.init))
