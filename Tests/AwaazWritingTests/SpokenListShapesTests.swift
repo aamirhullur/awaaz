@@ -236,11 +236,35 @@ import Testing
 
     // ADR 0008 D153
     @Test(
-        "the last item keeps a sentence about it, and any other goes under the list",
+        "a sentence after the last item goes under the list, whatever it starts with",
         arguments: [
             (
+                "What the plumber should look at. Bullet point, the kitchen tap drips. Bullet point, no hot water upstairs. Bullet point, the boiler hums at night. It began after the storm.",
+                "What the plumber should look at:\n- The kitchen tap drips.\n- No hot water upstairs.\n- The boiler hums at night.\nIt began after the storm."
+            ),
+            (
+                "Jobs for Odette. One, sweep the porch. Two, call the glazier. They open at nine.",
+                "Jobs for Odette:\n1. Sweep the porch.\n2. Call the glazier.\nThey open at nine."
+            ),
+            (
+                "Jobs for Odette. One, sweep the porch. Two, call the glazier. That one can't wait.",
+                "Jobs for Odette:\n1. Sweep the porch.\n2. Call the glazier.\nThat one can't wait."
+            ),
+            (
+                "Jobs for Odette. One, sweep the porch. Two, call the glazier. Its number is on the fridge.",
+                "Jobs for Odette:\n1. Sweep the porch.\n2. Call the glazier.\nIts number is on the fridge."
+            ),
+            (
+                "New bullet, wash the car. It's filthy.",
+                "- Wash the car.\nIt's filthy."
+            ),
+            (
+                "First, sweep the hall. Second, lock the shed. It sticks a bit.",
+                "1. Sweep the hall.\n2. Lock the shed.\nIt sticks a bit."
+            ),
+            (
                 "Action items. One, write to Bram. Two, sign the lease. It has to go out Monday.",
-                "Action items:\n1. Write to Bram.\n2. Sign the lease. It has to go out Monday."
+                "Action items:\n1. Write to Bram.\n2. Sign the lease.\nIt has to go out Monday."
             ),
             (
                 "Action items. One, write to Bram. Two, sign the lease. The other copy is for Odette.",
@@ -251,7 +275,48 @@ import Testing
                 "Action items:\n1. Write to Bram.\n2. Sign the lease.\nIt would be great to finish early."
             ),
         ])
-    func theLastItemKeepsItsOwnWords(said: String, expected: String) {
+    func theLastItemSwallowsNoSentence(said: String, expected: String) {
+        expectList(said, expected)
+    }
+
+    // ADR 0008 D153
+    @Test(
+        "a closing sentence goes under the list when items hold more than one sentence",
+        arguments: [
+            (
+                "Notes on your speech. Number one, the start is strong. Keep the joke. Number two, the middle is long. I'd lose the bit about the ferry. Number three, end on a question. Overall I liked it a lot.",
+                "Notes on your speech:\n1. The start is strong. Keep the joke.\n2. The middle is long. I'd lose the bit about the ferry.\n3. End on a question.\nOverall I liked it a lot."
+            ),
+            (
+                "Notes on the flat. One, the hall is dark. It needs a lamp. Two, the oven is old. It still works. All in all, we should take it.",
+                "Notes on the flat:\n1. The hall is dark. It needs a lamp.\n2. The oven is old. It still works.\nAll in all, we should take it."
+            ),
+            (
+                "Notes on the flat. One, the hall is dark. It needs a lamp. Two, the oven is old. It still works. Okay, that's it.",
+                "Notes on the flat:\n1. The hall is dark. It needs a lamp.\n2. The oven is old. It still works.\nOkay, that's it."
+            ),
+            (
+                "Notes on the flat. One, the hall is dark. It needs a lamp. Two, the oven is old. It still works. So overall, a yes from me.",
+                "Notes on the flat:\n1. The hall is dark. It needs a lamp.\n2. The oven is old. It still works.\nSo overall, a yes from me."
+            ),
+            (
+                "Notes on the flat. One, the hall is dark. It needs a lamp. Two, the oven is old. It still works. Please let me know. Bram",
+                "Notes on the flat:\n1. The hall is dark. It needs a lamp.\n2. The oven is old. It still works.\nPlease let me know. Bram"
+            ),
+            (
+                "Notes on the flat. One, the hall is dark. It needs a lamp. Two, the oven is old. It still works. Talk soon.",
+                "Notes on the flat:\n1. The hall is dark. It needs a lamp.\n2. The oven is old. It still works.\nTalk soon."
+            ),
+            (
+                "Notes on the flat. One, the hall is dark. Overall it feels small. Two, the oven is old. It still works.",
+                "Notes on the flat:\n1. The hall is dark. Overall it feels small.\n2. The oven is old. It still works."
+            ),
+            (
+                "Bullet points. Call the bank. Book the flights. Overall, a quiet week.",
+                "- Call the bank.\n- Book the flights.\nOverall, a quiet week."
+            ),
+        ])
+    func aClosingSentenceEndsTheList(said: String, expected: String) {
         expectList(said, expected)
     }
 

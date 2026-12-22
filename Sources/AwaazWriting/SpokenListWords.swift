@@ -240,11 +240,29 @@ enum SpokenListWords {
         """)
     static let closings = phrases(
         """
+        overall
+        all in all
+        all told
+        in short
+        in summary
+        in conclusion
+        to sum up
+        to summarize
+        to summarise
+        either way
+        that should do it
+        that covers it
+        that about covers it
+        thats about it
+        thats everything
         thanks
         thank you
         let me know
+        please let me know
         see you
         talk soon
+        talk to you soon
+        speak soon
         cheers
         """)
     static let titles = words("dr mr mrs ms mx prof st mt jr sr vs capt lt sgt gen rev")

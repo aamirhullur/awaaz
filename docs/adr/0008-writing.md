@@ -928,19 +928,20 @@ One mark that cannot be placed, such as "Next," between numbers, leaves the whol
 
 **A word before the number.** "Point one", "item one", "task one", "reason one", "question one", "topic one", "step one" and "number one" are marks, and the word goes with the number. "Option one", "Plan A", "Phase one", "Room one" and any other noun are names: what is said later refers to them ("I'd go with option two"), and with a bare 2 in their place nobody could tell what is meant. So the text stays as spoken. Option was a mark at first and is no longer.
 
-**Measured** on what five testers wrote without seeing the rules, 790 dictations. All of them were read while the rules were changed, so they prove that nothing seen is broken, not how new speech will do.
+**Measured** on what six testers wrote without seeing the rules, 940 dictations. All of them were read while the rules were changed, so they prove that nothing seen is broken, not how new speech will do.
 
-| | round 1 | round 2 | round 3 | round 4 | round 5 |
-| --- | --- | --- | --- | --- | --- |
-| meant lists right, before statements were told apart | 54 of 60 | 57 of 60 | 30 of 50 | | |
-| meant lists right, before marks counted anywhere | 50 of 60 | 54 of 60 | 45 of 50 | 49 of 70 | |
-| meant lists right, before number and bullet always counted | 50 of 60 | 56 of 60 | 45 of 50 | 65 of 70 | 59 of 70 |
-| meant lists right now | 50 of 60 | 56 of 60 | 46 of 50 | 65 of 70 | 62 of 70 |
-| ordinary dictations changed, at all four times | 0 of 60 | 0 of 60 | 0 of 50 | 0 of 80 | 0 of 80 |
-| arguments the tester wanted as text made a list now | | | 3 of 37 | 2 of 41 | 2 of 33 |
-| arguments the tester wanted as a list made one now | | | 8 of 13 | 9 of 9 | 17 of 17 |
+| | round 1 | round 2 | round 3 | round 4 | round 5 | round 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| meant lists right, before statements were told apart | 54 of 60 | 57 of 60 | 30 of 50 | | | |
+| meant lists right, before marks counted anywhere | 50 of 60 | 54 of 60 | 45 of 50 | 49 of 70 | | |
+| meant lists right, before number and bullet always counted | 50 of 60 | 56 of 60 | 45 of 50 | 65 of 70 | 59 of 70 | |
+| meant lists right, before the last item kept to one sentence (D153) | 50 of 60 | 56 of 60 | 46 of 50 | 65 of 70 | 62 of 70 | 52 of 60 |
+| meant lists right now | 50 of 60 | 56 of 60 | 46 of 50 | 65 of 70 | 62 of 70 | 54 of 60 |
+| ordinary dictations changed, at every step | 0 of 60 | 0 of 60 | 0 of 50 | 0 of 80 | 0 of 80 | 0 of 60 |
+| arguments the tester wanted as text made a list now | | | 3 of 37 | 2 of 41 | 2 of 33 | 1 of 22 |
+| arguments the tester wanted as a list made one now | | | 8 of 13 | 9 of 9 | 17 of 17 | 7 of 8 |
 
-The five of rounds 3 and 4 made a list all say "number one", and the two of round 5 count with plain numbers. One list of round 1 has a sentence of its last item under the list (D153). Of 184 more plain sentences written to break the wider rules, none became a list. 148 takes with two or more of these marks were also read with their pauses changed: all 148 are a list as written, with no commas, with commas for full stops and with full stops for commas, and 143 with no mark at all, where 115, 86, 122, 114 and 78 were before. Still missed on purpose: statements under a line that names a case ("four reasons", "three problems") or under "two things", "Option one", letters as marks, a dash said by name, and items in one breath that start with a word the rules do not know as a verb ("one lentil soup two roast chicken").
+The five of rounds 3 and 4 made a list all say "number one", and the three of rounds 5 and 6 count with plain numbers. One list of round 1 has a sentence of its last item under the list (D153). Of 184 more plain sentences written to break the wider rules, none became a list. 148 takes with two or more of these marks were also read with their pauses changed: all 148 are a list as written, with no commas, with commas for full stops and with full stops for commas, and 143 with no mark at all, where 115, 86, 122, 114 and 78 were before. Still missed on purpose: statements under a line that names a case ("four reasons", "three problems") or under "two things", "Option one", letters as marks, a dash said by name, and items in one breath that start with a word the rules do not know as a verb ("one lentil soup two roast chicken").
 
 On 244,847 paragraphs of ordinary text (12 public domain novels, the Dolly and OpenAssistant prompts and answers, the DialogSum conversations) 104 became lists at first, 34 before marks counted anywhere, and 39 do now. The change to number and bullet moved none of them. A read of all of them found that every one is a list its writer had numbered. That text is written, not dictated, so the share of real takes that change is not known from it.
 
@@ -994,13 +995,13 @@ Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.joined(at
 
 The words that join a mark to the item before it go with the mark, for every kind of mark: and, then, so, also, plus, but, next, finally, lastly, "last but not least", and any run of them ("..., and then, number two, ...", "And finally. Number four, the key."). They used to hang at the end of the item before ("A copy of your insurance. And finally."). A word the item needs stays in it: "tell me who comes last, number four, ..." keeps last, since no pause stands before it.
 
-The last item holds one sentence when every item before it does, and what comes after goes on a line of its own under the list. A person who gives each item one sentence gives the last one the same, so "Three, Ansel is on call this weekend. Shout if anything looks off." ends after "weekend". One thing is kept: a sentence that starts with it or its speaks of the item, so "Two, sign the lease. It has to go out Monday." stays one item, but "It would be great to finish early." goes out.
+The last item holds one sentence unless an item before it holds more, and what comes after goes on a line of its own under the list, whatever it starts with. A person who gives each item one sentence gives the last one the same, so "Three, Ansel is on call this weekend. Shout if anything looks off." ends after "weekend".
 
-Any other second sentence that did belong to the last item stands under the list, whole, in its place and in its order ("Two, sign the lease. The other copy is for Odette."). There a reader can take it to be about every item. That is accepted, since the other way round a sign-off would end up inside an item, and neither can be told apart by its words. A test holds both cases.
+When it is not clear whether a sentence belongs to the last item, it goes outside. A line break too many is seen at once, and a sentence swallowed by an item is not. So "Two, sign the lease. It has to go out Monday." puts the second sentence under the list, whole and in its place, where a reader can take it to be about every item. A sentence that starts with it or its stayed in the item at first; the sixth tester's "Bullet point, can't sleep past four. It started about two weeks ago." showed that it can close the whole list just as well, so that exception is gone.
 
 A sentence ends at a question mark or an exclamation mark, or at a full stop with a capital after it. A full stop after a title such as Dr., after a single letter, or in a word with another full stop in it (5 p.m.) ends nothing here: when it is not clear, the words stay in the item, as splitting a name is worse.
 
-When an item before the last has more than one sentence, or the list was asked for with "bullet points" and has no marks, the count says nothing. Then one of ten phrases ends it, such as "that's it" or "anyway" at the start of a clause, or "thanks" or "let me know" at the start of a sentence. A line break the person asked for always ends the list.
+When an item before the last has more than one sentence, or the list was asked for with "bullet points" and has no marks, the count says nothing. Then a sentence that closes or sums up ends it, also after words such as so or okay: overall, all in all, in short, that's it, anyway, thanks, let me know, talk soon and the like, a closed set (SpokenListWords.closings). "That's it" and "anyway" do so at the start of a clause too. A line break the person asked for always ends the list.
 
 ### D154. A list is laid out at the paste, once the field is known
 

@@ -1146,13 +1146,10 @@ struct SpokenListReader {
     // ADR 0008 D153
     private func listEnd(from start: Int, after earlier: [Range<Int>]) -> Int {
         let end = closing(from: start, to: words.count)
-        guard !earlier.isEmpty, !earlier.contains(where: { $0.dropLast().contains(where: isDone) })
-        else { return end }
-        return (start..<end).first { isDone($0) && !speaksOfItem($0 + 1) }.map { $0 + 1 } ?? end
-    }
-
-    private func speaksOfItem(_ index: Int) -> Bool {
-        (key(index) == "it" || key(index) == "its") && key(index + 1) != "would"
+        guard !earlier.contains(where: { $0.dropLast().contains(where: isDone) }) else {
+            return end
+        }
+        return (start..<end).first(where: isDone).map { $0 + 1 } ?? end
     }
 
     private func isDone(_ index: Int) -> Bool {
@@ -1162,12 +1159,18 @@ struct SpokenListReader {
     }
 
     private func closing(from start: Int, to end: Int) -> Int {
-        (start..<end).dropFirst().first { index in
-            words[index].hasBreakBefore
-                || (opensClause(index)
-                    && Words.closingsAnywhere.contains { matches($0, at: index) })
-                || (opensSentence(index) && Words.closings.contains { matches($0, at: index) })
-        } ?? end
+        for index in (start..<end).dropFirst() {
+            if words[index].hasBreakBefore { return index }
+            let opener = openerStart(before: index)
+            let isClosing = Words.closingsAnywhere.contains { matches($0, at: index) }
+            if opener > start, opensSentence(opener),
+                isClosing || Words.closings.contains(where: { matches($0, at: index) })
+            {
+                return opener
+            }
+            if isClosing, opensClause(index) { return index }
+        }
+        return end
     }
 
     private func saysSomething(_ item: Range<Int>) -> Bool {
