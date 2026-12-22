@@ -24,6 +24,8 @@ struct LineScene: Equatable {
     var lit: LineSpot?
     var hovered: LineSpot?
     var hits: [LineHit] = []
+    // ADR 0011 D417
+    var isPicking = false
 
     func geometry(width: CGFloat, zoom: LineZoom) -> LineGeometry {
         let day = days.indices.contains(shown) ? marks(days[shown]) : []

@@ -44,6 +44,7 @@ struct PageHeader<Title: View, Actions: View>: View {
 // ADR 0011 D398
 struct TitleFirst: Layout {
     let spacing: CGFloat
+    var isAtTop = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
@@ -59,8 +60,10 @@ struct TitleFirst: Layout {
         let fit = measure(width: bounds.width, subviews)
         let frames = Self.frames(in: bounds, title: fit.title, actions: fit.actions)
         subviews[0].place(at: frames.title.origin, anchor: .topLeading, proposal: fit.across)
+        let top = isAtTop ? bounds.minY : frames.actions.minY
         subviews[1].place(
-            at: frames.actions.origin, anchor: .topLeading, proposal: ProposedViewSize(fit.actions))
+            at: CGPoint(x: frames.actions.minX, y: top), anchor: .topLeading,
+            proposal: ProposedViewSize(fit.actions))
     }
 
     // ADR 0011 D399

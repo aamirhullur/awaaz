@@ -115,8 +115,10 @@ extension TakeStore {
                     SELECT meetings.*,
                         (SELECT COUNT(*) FROM meeting_lines WHERE meetingID = meetings.id)
                             AS lineCount,
-                        (SELECT MAX(endSeconds) FROM meeting_lines WHERE meetingID = meetings.id)
-                            AS lastEnd,
+                        CASE WHEN endedAt IS NULL THEN
+                            (SELECT MAX(endSeconds) FROM meeting_lines
+                                WHERE meetingID = meetings.id)
+                            END AS lastEnd,
                         (SELECT text FROM meeting_lines WHERE meetingID = meetings.id
                             ORDER BY startSeconds, id LIMIT 1) AS firstLine,
                         (SELECT text FROM meeting_lines WHERE meetingID = meetings.id

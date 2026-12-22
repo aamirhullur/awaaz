@@ -10,6 +10,13 @@ nonisolated struct LineCall: Identifiable, Equatable {
         let start: TimeInterval
         let end: TimeInterval
         let text: String
+        // ADR 0011 D407
+        var lines: [Line] = []
+
+        struct Line: Equatable {
+            let id: Int64
+            let at: Int
+        }
     }
 
     let id: UUID
@@ -51,9 +58,15 @@ nonisolated struct LineCall: Identifiable, Equatable {
         others = rest.filter { named.contains($0.voice) }.map(\.name)
         unnamed = rest.count { !named.contains($0.voice) }
         let turns = conversation.turns.map { turn in
-            Turn(
+            var at = 0
+            let lines = turn.lines.map { line in
+                defer { at += line.text.count + 1 }
+                return Turn.Line(id: line.id, at: at)
+            }
+            return Turn(
                 id: turn.id, person: people.firstIndex { $0.voice == turn.voice } ?? 0,
-                start: turn.start, end: turn.lines.last?.end ?? turn.start, text: turn.text)
+                start: turn.start, end: turn.lines.last?.end ?? turn.start, text: turn.text,
+                lines: lines)
         }
         self.turns = turns
     }
@@ -118,7 +131,12 @@ nonisolated struct LineDay: Identifiable, Equatable {
     var id: Date { day }
     var isEmpty: Bool { talks.isEmpty && calls.isEmpty && events.isEmpty }
 
-    func hour(_ date: Date) -> Double { date.timeIntervalSince(day) / 3600 }
+    // ADR 0011 D403
+    func hour(_ date: Date) -> Double {
+        let zone = AppClock.calendar.timeZone
+        let moved = zone.secondsFromGMT(for: date) - zone.secondsFromGMT(for: day)
+        return (date.timeIntervalSince(day) + Double(moved)) / 3600
+    }
 
     // ADR 0011 D405
     enum Entry: Identifiable, Equatable {

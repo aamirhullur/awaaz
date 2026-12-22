@@ -46,31 +46,35 @@ struct LineDayPage: View {
         let headline = line.headline(at: now)
         return VStack(alignment: .leading, spacing: 0) {
             LineHead(title: headline.title, lead: headline.lead) {
+                if let text = headline.leftOpen, let spot = headline.leftOpenAt {
+                    leftOpen(text, at: spot)
+                }
+            } actions: {
                 if line.shownDay == line.today {
                     MeetingStartButton(arrangement: .stacked, isQuiet: true)
                 }
-            }
-            if let text = headline.leftOpen, let spot = headline.leftOpenAt {
-                Button {
-                    line.open(spot)
-                } label: {
-                    Text(
-                        "Left open last time: \(Text(text).font(Brand.Line.leadStrong).foregroundStyle(Brand.Color.textPrimary))"
-                    )
-                    .font(Brand.Line.lead)
-                    .foregroundStyle(Brand.Color.textSecondary)
-                    .multilineTextAlignment(.leading)
-                }
-                .buttonStyle(.plain)
-                .help("Show where it was said")
-                .padding(.top, Brand.Spacing.xs - Brand.PageHeader.bottom)
-                .padding(.bottom, Brand.PageHeader.bottom)
-                .accessibilityIdentifier("line.leftOpen")
             }
             if line.shownDay == line.today, appState.calendarAccess == .undecided {
                 calendarOffer
             }
         }
+    }
+
+    // ADR 0011 D409
+    private func leftOpen(_ text: String, at spot: LineSpot) -> some View {
+        Button {
+            line.open(spot)
+        } label: {
+            Text(
+                "Left open last time: \(Text(text).font(Brand.Line.leadStrong).foregroundStyle(Brand.Color.textPrimary))"
+            )
+            .font(Brand.Line.lead)
+            .foregroundStyle(Brand.Color.textSecondary)
+            .multilineTextAlignment(.leading)
+        }
+        .buttonStyle(.plain)
+        .help("Show where it was said")
+        .accessibilityIdentifier("line.leftOpen")
     }
 
     // ADR 0011 D408

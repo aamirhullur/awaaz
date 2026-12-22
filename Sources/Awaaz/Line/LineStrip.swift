@@ -52,7 +52,6 @@ struct LineStrip: View {
                 withAnimation(motion) { height = next }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityChildren { spoken }
             .accessibilityIdentifier("line.strip")
     }
 
@@ -66,6 +65,8 @@ struct LineStrip: View {
             )
             .paint(&context)
         }
+        // ADR 0011 D412
+        .accessibilityChildren { spoken }
         .overlay(alignment: .topLeading) {
             if let call = scene.focus, zoom.call > Brand.Line.lanesFrom {
                 LineLanes(line: line, call: call)
@@ -127,7 +128,7 @@ struct LineStrip: View {
     @ViewBuilder private var spoken: some View {
         let days = line.zoom.week == 1 ? scene.days : scene.days.filter { $0.day == line.shownDay }
         ForEach(days) { day in
-            if line.zoom.week == 1 {
+            if line.zoom.week == 1, day.day <= line.today {
                 Button(day.day.formatted(.dateTime.weekday(.wide).month(.wide).day())) {
                     line.go(to: .day, day: day.day)
                 }

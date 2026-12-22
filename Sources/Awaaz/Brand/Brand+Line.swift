@@ -129,6 +129,7 @@ extension Brand {
         // ADR 0011 D410
         static let mostFound = 100
         static let findPause: Duration = .milliseconds(120)
+        static let landing: TimeInterval = 3
         static let titleCrumb = 42
 
         static let zoomIn: CGFloat = 1.18

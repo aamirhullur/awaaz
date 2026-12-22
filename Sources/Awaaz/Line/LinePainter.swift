@@ -96,6 +96,15 @@ struct LinePainter {
         guard opacity > 0.02 else { return }
         var context = context
         context.opacity = opacity
+        // ADR 0011 D417
+        if here, scene.isPicking {
+            let ground = CGRect(
+                x: Brand.Line.margin - Brand.Spacing.sm, y: base - Brand.Line.laneLabelHeight / 2,
+                width: Brand.Line.weekGutter - Brand.Spacing.sm, height: Brand.Line.laneLabelHeight)
+            context.fill(
+                Path(roundedRect: ground, cornerRadius: Brand.Line.crumbRadius),
+                with: .color(Brand.Color.picked))
+        }
         let isToday = AppClock.calendar.isDate(day.day, inSameDayAs: scene.now)
         context.draw(
             Text(day.day.formatted(.dateTime.weekday(.abbreviated)))
@@ -386,7 +395,7 @@ struct LinePainter {
         title(
             event.title, over: box,
             until: next.map { geometry.x(day.hour($0)) - Brand.Line.titleGap }
-                ?? geometry.right + Brand.Line.margin / 2, marked, context)
+                ?? geometry.right + Brand.Line.margin - Brand.Line.titleGap * 2, marked, context)
     }
 
     private func draw(
