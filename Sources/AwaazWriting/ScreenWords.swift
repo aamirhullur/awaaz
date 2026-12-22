@@ -19,10 +19,8 @@ public struct ScreenWords: Sendable, Equatable {
     // ADR 0008 D71
     let seen: [String: Int]
     // ADR 0008 D156
-    /// The everyday words the screen writes as names, which `names` leaves out unless one is also given outright.
     let everydayNames: [String]
     // ADR 0008 D157
-    /// The words, lowercase, that stand as names: written with a capital inside a sentence at least twice, or given outright.
     let standing: Set<String>
 
     /// No words, as for a take whose screen could not be read.
