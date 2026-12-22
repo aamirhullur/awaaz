@@ -954,10 +954,12 @@ final class MeetingCoordinator {
                 live?.id == recording.id
                 ? live?.callIsBrowser == true : await isBrowser(app, process(app))
         }
+        // ADR 0017 D60
+        let off = settings.calendarsOff
         guard
             let event = EventMatch.event(
                 recordingAt: recording.startedAt, in: recording.appBundleID,
-                isBrowser: inBrowser, among: events)
+                isBrowser: inBrowser, among: events.filter { !$0.isOff(off) })
         else {
             logger.notice("meeting \(recording.id, privacy: .public) is no calendar event")
             return

@@ -89,6 +89,20 @@ import Testing
         #expect(Settings.load(from: defaults).callRules.isEmpty)
     }
 
+    // ADR 0017 D60
+    @Test func damagedCalendarsOffKeepEveryOtherSetting() throws {
+        Settings(
+            hotkey: .rightOption, callRules: ["meet": .never], calendarsOff: ["calendar-home"],
+            saveAudio: false
+        ).save(to: defaults)
+        var stored = defaults.dictionary(forKey: Settings.defaultsKey) ?? [:]
+        stored["calendarsOff"] = 42
+        defaults.set(stored, forKey: Settings.defaultsKey)
+        #expect(
+            Settings.load(from: defaults)
+                == Settings(hotkey: .rightOption, callRules: ["meet": .never], saveAudio: false))
+    }
+
     @Test("settings stored before other apps could ask keep other apps out")
     func otherAppsAreOutForOlderSettings() throws {
         defaults.set(["hotkey": "fnGlobe", "saveAudio": true], forKey: Settings.defaultsKey)

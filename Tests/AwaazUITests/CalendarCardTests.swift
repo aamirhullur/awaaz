@@ -1,3 +1,4 @@
+import AppKit
 import AwaazCore
 import AwaazTestSupport
 import Foundation
@@ -41,7 +42,7 @@ extension OffscreenUI {
                 #expect(Self.shows("in 25 min", in: world))
                 #expect(
                     Self.shows(
-                        "Awaaz will give this call its title, and can suggest who is who after it.",
+                        "If you keep this call, Awaaz gives it this title, and can suggest who is who after it.",
                         in: world))
                 #expect(Self.shows("6 meetings, next 7 days", in: world))
                 #expect(Self.shows("1 meeting, next 7 days", in: world))
@@ -57,7 +58,8 @@ extension OffscreenUI {
                 #expect(Self.shows("Kitchen plans", in: world))
                 #expect(
                     Self.shows(
-                        "Awaaz will give this call its title and Nadia Frost's name.", in: world))
+                        "If you keep this call, Awaaz gives it this title and Nadia Frost's name.",
+                        in: world))
                 try Self.turn("home", in: world)
                 #expect(Self.shows("Every calendar is off", in: world))
                 try Self.turn("work", in: world)
@@ -95,8 +97,12 @@ extension OffscreenUI {
                 try Self.press("Cancel", in: world)
                 #expect(Self.shows("Are your meetings in another account?", in: world))
                 try Self.press("Add Account...", in: world)
+                let signIn =
+                    "Click Add Account and type your email, or choose from the list, where Microsoft 365 is called Exchange. If your account is already there, click it and turn on Calendars."
+                #expect(Self.shows(signIn, in: world))
                 try Self.press("Open Internet Accounts", in: world)
                 #expect(world.opened.urls == [CalendarModel.accountsSettings])
+                #expect(Self.shows("1", in: world), "the first step is not shown as done")
                 let waits = "Waiting for the new account. It shows here by itself."
                 #expect(Self.shows(waits, in: world))
                 await appState.calendars.read()
@@ -111,6 +117,78 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0017 D64
+        @Test(arguments: [(8, ""), (13, ""), (13, "room 1")])
+        func aNewAccountIsScrolledToWhateverWasSearchedAndSaid(rooms: Int, query: String) {
+            let list = ListModel([
+                CalendarAccount(
+                    id: "rooms", name: "Rooms", kind: .other,
+                    calendars: (1...rooms).map {
+                        CalendarStage.listed("room\($0)", "Project room \($0)", 0x2C8A8A)
+                    })
+            ])
+            Offscreen.host(
+                ListStage(model: list, query: query), size: Self.listSize, appearance: .light
+            ) { host in
+                #expect(list.said.isEmpty)
+                list.add(CalendarStage.iCloud)
+                #expect(
+                    Self.pump(host) { Self.showsTheLast(of: rooms + 1, in: host) },
+                    "every calendar is back in the list and the new one, the last, is in view")
+                #expect(list.said == ["iCloud added, 1 calendar"])
+            }
+        }
+
+        // ADR 0017 D64
+        @Test func aNewAccountStaysTintedUntilThePersonIsBack() {
+            let list = ListModel([CalendarStage.iCloud])
+            list.isActive = false
+            Offscreen.host(ListStage(model: list), size: Self.listSize, appearance: .light) {
+                host in
+                let plain = Self.edge(of: host)
+                list.add(CalendarStage.google)
+                #expect(Self.pump(host) { Self.edge(of: host) != plain }, "it arrives tinted")
+                RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+                host.layoutSubtreeIfNeeded()
+                #expect(Self.edge(of: host) != plain, "and stays so behind System Settings")
+                list.isActive = true
+                #expect(
+                    Self.pump(host) { Self.edge(of: host) == plain },
+                    "and the tint fades once Awaaz is in front")
+            }
+        }
+
+        private static let listSize = Offscreen.Size.fixed(CGSize(width: 480, height: 400))
+
+        private static func pump(_ host: NSView, until done: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(20)
+            while Date() < end {
+                host.layoutSubtreeIfNeeded()
+                if done() { return true }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            return done()
+        }
+
+        private static func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap(scrollView(in:)).first
+        }
+
+        private static func showsTheLast(of calendars: Int, in host: NSView) -> Bool {
+            guard let scroll = scrollView(in: host) else { return false }
+            let height = scroll.documentView?.frame.height ?? 0
+            return height > CGFloat(calendars) * Brand.CalendarCard.rowHeight
+                && scroll.contentView.bounds.maxY >= height - 1
+        }
+
+        private static func edge(of host: NSView) -> [UInt8] {
+            let image = Offscreen.draw(host).cgImage(forProposedRect: nil, context: nil, hints: nil)
+            guard let image else { return [] }
+            let (red, green, blue, _) = Sheet.Pixels(image).pixel(4, 40)
+            return [red, green, blue]
+        }
+
         // ADR 0017 D67
         @Test func theCardAsksForTheCalendarOnceAndThenShowsWhatItReads() async throws {
             let calendar = CountingCalendar(
@@ -119,6 +197,9 @@ extension OffscreenUI {
             try await UIWorld.run(calendar: calendar) { world in
                 let appState = world.appState
                 await appState.refreshCalendarAccess()
+                #expect(Self.shows(SettingsCalendarCard.reads, in: world))
+                #expect(
+                    SettingsCalendarCard.reads.contains("the title, time, people and call link"))
                 try Self.press("Use My Calendar", in: world)
                 #expect(await eventually { appState.calendarAccess == .granted })
                 await appState.calendars.read()
@@ -140,6 +221,7 @@ extension OffscreenUI {
                 await world.appState.refreshCalendarAccess()
                 let why =
                     stage == .refused ? SettingsCalendarCard.refusal : SettingsCalendarCard.addOnly
+                #expect(why.contains("without their calendar title or guests."))
                 #expect(why.hasSuffix(change))
                 #expect(Self.shows(why, in: world))
                 try Self.press("Open System Settings", in: world)
@@ -211,5 +293,36 @@ extension OffscreenUI {
                 #expect(CalendarAddRows.offer(kinds).detail.contains("Google, Microsoft 365"))
             }
         }
+    }
+}
+
+@Observable
+private final class ListModel {
+    var accounts: [CalendarAccount]
+    var arrived: Set<String> = []
+    var isActive = true
+    @ObservationIgnored var said: [String] = []
+
+    init(_ accounts: [CalendarAccount]) {
+        self.accounts = accounts
+    }
+
+    func add(_ account: CalendarAccount) {
+        arrived = [account.id]
+        accounts = CalendarAccount.inOrder(accounts + [account])
+    }
+}
+
+private struct ListStage: View {
+    let model: ListModel
+    var query = ""
+
+    var body: some View {
+        CalendarList(
+            accounts: model.accounts, arrived: model.arrived, counts: nil, off: [],
+            turn: { _, _ in }, announce: { model.said.append($0) }, query: query
+        )
+        .environment(\.appearsActive, model.isActive)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }

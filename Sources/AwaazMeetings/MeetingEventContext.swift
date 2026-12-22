@@ -68,11 +68,24 @@ public struct MeetingEventContext: Sendable, Equatable {
     }
 
     // ADR 0017 D61
-    /// The names of the people `event` invites besides the person, without those who declined.
-    public static func others(in event: CalendarEvent) -> [String] {
-        unique(
-            event.guests.filter { $0.kind != .group && $0.response != .declined }
-                .compactMap(name(of:)))
+    /// Who an event invites besides the person, without those who declined.
+    public struct Others: Sendable, Equatable {
+        public let names: [String]
+        /// How many more are invited: groups, and people whose name neither the calendar nor their address gives.
+        public let unnamed: Int
+    }
+
+    // ADR 0017 D61
+    /// Reads who `event` invites besides the person, each address counted once.
+    public static func others(in event: CalendarEvent) -> Others {
+        let coming = event.guests.filter { $0.response != .declined }
+        let named = coming.filter { $0.kind != .group && name(of: $0) != nil }
+        var counted = Set(named.compactMap { $0.email?.lowercased() })
+        let unnamed = coming.filter { guest in
+            guard guest.kind == .group || name(of: guest) == nil else { return false }
+            return guest.email.map { counted.insert($0.lowercased()).inserted } ?? true
+        }
+        return Others(names: unique(named.compactMap(name(of:))), unnamed: unnamed.count)
     }
 
     /// Every name the meeting's lines can be checked against: the people, then the companies.

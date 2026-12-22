@@ -17,6 +17,7 @@ enum CalendarStage: String, CaseIterable {
     case noEvents
     case overlapping
     case everyOff
+    case onlyInOff
     case crowded
 
     static let google = CalendarAccount(
@@ -79,6 +80,10 @@ enum CalendarStage: String, CaseIterable {
         case .allowed, .everyOff:
             CountingCalendar(
                 access: .granted, accounts: [Self.google, Self.iCloud], events: Self.week)
+        case .onlyInOff:
+            CountingCalendar(
+                access: .granted, accounts: [Self.google, Self.iCloud],
+                events: Self.week.filter { $0.calendarID == "work" })
         case .noEvents:
             CountingCalendar(access: .granted, accounts: [Self.google, Self.iCloud])
         case .overlapping:
@@ -110,6 +115,7 @@ enum CalendarStage: String, CaseIterable {
     var off: Set<String> {
         switch self {
         case .everyOff: ["work", "design", "home"]
+        case .onlyInOff: ["work"]
         case .crowded: ["work2"]
         default: []
         }

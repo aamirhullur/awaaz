@@ -7,27 +7,54 @@ struct CalendarList: View {
     let counts: [String: Int]?
     let off: Set<String>
     let turn: (String, _ on: Bool) -> Void
-    @State private var query = ""
+    // ADR 0017 D64
+    var announce: @MainActor (String) -> Void = SavedCards.post
+    @State var query = ""
+    @State private var scrollRequest: String?
 
     var body: some View {
         let total = Self.total(accounts)
-        VStack(spacing: 0) {
-            if total > Brand.CalendarCard.searchedRows {
-                PageSearchField(
-                    query: $query, width: nil, prompt: "Search calendars",
-                    help: "Search calendars", identifier: "settings.calendar.search"
-                )
-                .padding(.horizontal, Brand.Card.rowPadding)
-                .padding(.vertical, Brand.Card.rowVerticalPadding)
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                if total > Brand.CalendarCard.searchedRows {
+                    PageSearchField(
+                        query: $query, width: nil, prompt: "Search calendars",
+                        help: "Search calendars", identifier: "settings.calendar.search"
+                    )
+                    .padding(.horizontal, Brand.Card.rowPadding)
+                    .padding(.vertical, Brand.Card.rowVerticalPadding)
+                }
+                // ADR 0017 D62
+                if total > Brand.CalendarCard.shownRows {
+                    ScrollView { rows }
+                        .frame(height: Brand.CalendarCard.shownHeight)
+                } else {
+                    rows
+                }
             }
-            // ADR 0017 D62
-            if total > Brand.CalendarCard.shownRows {
-                ScrollView { rows }
-                    .frame(height: Brand.CalendarCard.shownHeight)
-            } else {
-                rows
+            // ADR 0017 D64
+            .onChange(of: arrived, initial: true) { welcome() }
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                proxy.scrollTo(request, anchor: .top)
+                scrollRequest = nil
             }
         }
+    }
+
+    // ADR 0017 D64
+    private func welcome() {
+        let new = accounts.filter { arrived.contains($0.id) }
+        guard let first = new.first else { return }
+        query = ""
+        scrollRequest = first.id
+        announce(Self.arrival(of: new))
+    }
+
+    static func arrival(of accounts: [CalendarAccount]) -> String {
+        let names = accounts.map(\.name).formatted(.list(type: .and))
+        let count = total(accounts)
+        return "\(names) added, \(count == 1 ? "1 calendar" : "\(count) calendars")"
     }
 
     private static func total(_ accounts: [CalendarAccount]) -> Int {
@@ -149,12 +176,13 @@ private struct ArrivingRow: ViewModifier {
 private struct ArrivalWash: ViewModifier {
     let isNew: Bool
     @State private var hasFaded = false
+    @Environment(\.appearsActive) private var isActive
 
     func body(content: Content) -> some View {
         content
             .background(Brand.Color.arrival.opacity(isNew && !hasFaded ? 1 : 0))
-            .onAppear {
-                guard isNew else { return }
+            .onChange(of: isActive, initial: true) {
+                guard isNew, isActive else { return }
                 withAnimation(Brand.Arrival.washFade) { hasFaded = true }
             }
     }

@@ -33,22 +33,48 @@ import Testing
 
     @Test func fourPeopleAreNamedAndTheRestCounted() {
         let names = ["Nora", "Tom", "Lena", "Sam", "Nadia", "Wren", "Ines"]
-        #expect(NextCall.with([]) == nil)
-        #expect(NextCall.with(["Nora"]) == "With Nora")
-        #expect(NextCall.with(Array(names.prefix(4))) == "With Nora, Tom, Lena, and Sam")
-        #expect(NextCall.with(names) == "With Nora, Tom, Lena, Sam, and 3 more")
+        #expect(NextCall.with([], unnamed: 0) == nil)
+        #expect(NextCall.with(["Nora"], unnamed: 0) == "With Nora")
+        #expect(
+            NextCall.with(Array(names.prefix(4)), unnamed: 0) == "With Nora, Tom, Lena, and Sam")
+        #expect(NextCall.with(names, unnamed: 0) == "With Nora, Tom, Lena, Sam, and 3 more")
+        #expect(NextCall.with(names, unnamed: 2) == "With Nora, Tom, Lena, Sam, and 5 more")
+        #expect(NextCall.with(["Nora"], unnamed: 2) == "With Nora and 2 more")
+        #expect(NextCall.with([], unnamed: 1) == "With 1 guest")
+        #expect(NextCall.with([], unnamed: 3) == "With 3 guests")
+    }
+
+    @Test func turningACalendarOffIsAdvisedOnlyForAnOverlapAcrossCalendars() {
+        let why =
+            "With two at one time, Awaaz may not know which one your call is, and then gives it no title."
+        #expect(NextCall.overlapping(acrossCalendars: false).words?.note == why)
+        #expect(
+            NextCall.overlapping(acrossCalendars: true).words?.note
+                == why + " Turning off a calendar you do not need can help.")
+    }
+
+    @Test func noCallsIsSaidOnlyOfTheCalendarsThatAreOnWhenOneThatIsOffHasThem() {
+        let title = NextCall.onlyInCalendarsOff.words?.title
+        #expect(title == "No calls in the calendars that are on")
+        #expect(NextCall.nothingAhead.words?.title == "No calls in the next 7 days")
     }
 
     @Test(
         arguments: [
-            (true, "Nora", 1, "Awaaz will give this call its title and Nora's name."),
+            (
+                true, "Nora", 1,
+                "If you keep this call, Awaaz gives it this title and Nora's name."
+            ),
             (
                 true, nil, 3,
-                "Awaaz will give this call its title, and can suggest who is who after it."
+                "If you keep this call, Awaaz gives it this title, and can suggest who is who after it."
             ),
-            (true, nil, 0, "Awaaz will give this call its title."),
-            (false, "Nora", 1, "Awaaz will name Nora in this call."),
-            (false, nil, 2, "Awaaz can suggest who is who after this call."),
+            (true, nil, 0, "If you keep this call, Awaaz gives it this title."),
+            (false, "Nora", 1, "If you keep this call, Awaaz names Nora in it."),
+            (
+                false, nil, 2,
+                "If you keep this call, Awaaz can suggest who is who after it."
+            ),
             (false, nil, 0, "This meeting has no title and names no one yet."),
         ] as [(Bool, String?, Int, String)])
     func thePromiseIsOnlyWhatTheEventGives(
@@ -58,25 +84,40 @@ import Testing
     }
 
     static func meeting(
-        with others: [String], linked: Bool = true
+        with others: [String], linked: Bool = true, unnamed: [CalendarEvent.Attendee] = []
     ) -> NextCall.Meeting {
         let you = CalendarEvent.Attendee(name: "Rowan Fairley", email: nil, isYou: true)
+        let named = others.map { CalendarEvent.Attendee(name: $0, email: nil) }
+        let left = [
+            CalendarEvent.Attendee(name: "Sam Reyes", email: nil, response: .declined),
+            CalendarEvent.Attendee(name: "Studio 4B", email: nil, kind: .room),
+        ]
         return NextCall.Meeting(
             CalendarEvent(
                 title: " Roadmap\n review ", start: tuesdayAfternoon,
                 end: tuesdayAfternoon.addingTimeInterval(1800), origin: .own,
                 url: linked ? URL(string: "https://meet.google.com/abc-defg-hij") : nil,
-                attendees: [you] + others.map { CalendarEvent.Attendee(name: $0, email: nil) } + [
-                    CalendarEvent.Attendee(name: "Sam Reyes", email: nil, response: .declined),
-                    CalendarEvent.Attendee(name: "Studio 4B", email: nil, kind: .room),
-                ], calendarID: "work"))
+                attendees: [you] + named + unnamed + left, calendarID: "work"))
     }
 
     @Test func aMeetingIsShownWithThePeopleComingToIt() {
         let meeting = Self.meeting(with: ["Nora Lindqvist"])
         #expect(meeting.title == "Roadmap review")
         #expect(meeting.people == ["Nora Lindqvist"], "Sam Reyes declined")
+        #expect(meeting.unnamed == 0, "a room is no guest")
         #expect(meeting.calendarID == "work" && meeting.start == Self.tuesdayAfternoon)
+    }
+
+    @Test func guestsWithNoNameAreCountedBesideTheOnesNamed() {
+        let meeting = Self.meeting(
+            with: ["Nora Lindqvist"],
+            unnamed: [
+                CalendarEvent.Attendee(name: nil, email: "pell@mailbox.example"),
+                CalendarEvent.Attendee(
+                    name: "Design list", email: "design@fernwood.example", kind: .group),
+            ])
+        #expect(meeting.people == ["Nora Lindqvist"] && meeting.unnamed == 2)
+        #expect(meeting.invited == nil)
     }
 
     @Test func onlyTheOnePersonACallIsNamedAfterIsPromised() {

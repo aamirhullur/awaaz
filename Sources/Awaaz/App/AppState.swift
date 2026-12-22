@@ -431,7 +431,7 @@ final class AppState {
         let access = await meetings.calendarAccess()
         if access != calendarAccess { calendarAccess = access }
         // ADR 0017 D63
-        calendars.readAgain()
+        if access == .granted { calendars.readAgain() } else { calendars.forget() }
     }
 
     // ADR 0017 D40

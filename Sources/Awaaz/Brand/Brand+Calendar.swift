@@ -30,7 +30,6 @@ extension Brand {
         static let stepNumber: CGFloat = 20
         static let stepGap: CGFloat = 10
         static let stepPadding: CGFloat = 7
-        static let stepDone: Animation = .easeInOut(duration: 0.2)
     }
 
     // ADR 0017 D64
@@ -55,6 +54,7 @@ extension Brand {
         static let period: Double = 1.1
         static let lag: Double = 0.12
         static let peak: Double = 0.3
+        static let longest: Duration = .seconds(60)
 
         static func scale(of bar: Int, at time: Double) -> Double {
             let cycle = (time - Double(bar) * lag) / period

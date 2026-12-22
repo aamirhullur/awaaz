@@ -82,21 +82,19 @@ public struct CalendarEvent: Sendable, Equatable {
     public let isCanceled: Bool
     /// Whether it leaves the person free, as a hold or a lunch does.
     public let isFree: Bool
-    public let location: String?
-    public let url: URL?
-    /// The description, where calendars put the call's link.
-    public let notes: String?
     public let attendees: [Attendee]
     /// The calendar server's identifier for the event: the same in each calendar that shows it, and in every occurrence of a repeating one.
     public let externalID: String?
     // ADR 0017 D60
     /// The identifier of the calendar it is on, as the person's off switches keep it.
     public let calendarID: String?
-    // ADR 0017 D61
-    /// The call services its link or location names.
+    // ADR 0017 D27
+    // ADR 0017 D31
+    /// The call services its location, link or notes name.
     public let services: Set<CallService>
 
-    /// Creates an event.
+    // ADR 0017 D31
+    /// Creates an event; `location`, `url` and `notes` are read for `services` and not kept.
     public init(
         title: String, start: Date, end: Date, origin: Origin, isAllDay: Bool = false,
         isCanceled: Bool = false, isFree: Bool = false, location: String? = nil, url: URL? = nil,
@@ -110,9 +108,6 @@ public struct CalendarEvent: Sendable, Equatable {
         self.isAllDay = isAllDay
         self.isCanceled = isCanceled
         self.isFree = isFree
-        self.location = location
-        self.url = url
-        self.notes = notes
         self.attendees = attendees
         self.externalID = externalID
         self.calendarID = calendarID

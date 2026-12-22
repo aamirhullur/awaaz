@@ -495,7 +495,7 @@ def per_file(files, read, scan):
 
 TIMER = default(r"\bTimer(\.init)?\(|scheduledTimer|CFRunLoopTimerCreate|makeTimerSource|Timer\.publish")
 TICKING = simple(
-    r"\bTimelineView\s*\(\s*(\.\s*)?(everyMinute|periodic\b|animation\b(?!\s*\([^)]*paused:)|PeriodicTimelineSchedule"
+    r"\bTimelineView\s*\(\s*(\.\s*)?(everyMinute|periodic\b|animation\b(?!\s*\([^)]*paused:(?!\s*reduceMotion\s*\)))|PeriodicTimelineSchedule"
     r"|EveryMinuteTimelineSchedule|AnimationTimelineSchedule\s*\(\s*(minimumInterval:[^,)]*)?\))")
 SLEEP = default(r"(^|[^\w.])u?sleep\(|\.sleep\(")
 LOOP = default(r"(^|[^\w.])(while|repeat|for\b(?!\s*:))\b")
@@ -1386,7 +1386,9 @@ def self_test():
         "TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { _ in Text(\"e\") }\n"
         "TimelineView(.animation(paused: !isPlaying)) { _ in Text(\"f\") }\n"
         "TimelineView(.explicit(dates)) { _ in Text(\"g\") }\n"
-        "// TimelineView(.everyMinute) { _ in Text(\"h\") }\n")), 4)
+        "// TimelineView(.everyMinute) { _ in Text(\"h\") }\n"
+        "TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { _ in Text(\"i\") }\n"
+        "TimelineView(.animation(paused: reduceMotion || hasRested)) { _ in Text(\"j\") }\n")), 5)
     expect("a timer counts in every form", len([line for line in (
         "let a = Timer(timeInterval: 1, repeats: true) { _ in tick() }\n"
         "let b = Timer.init(timeInterval: 1, repeats: true) { _ in tick() }\n"

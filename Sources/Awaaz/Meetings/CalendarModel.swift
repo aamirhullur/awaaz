@@ -70,6 +70,11 @@ final class CalendarModel {
     }
 
     func read() async {
+        // ADR 0017 D63
+        guard await calendar.access() == .granted else {
+            forget()
+            return
+        }
         let now = AppClock.now
         let end = now.addingTimeInterval(Self.readAhead)
         let accounts = await calendar.accounts()
@@ -85,6 +90,13 @@ final class CalendarModel {
         }
         if accounts != self.accounts { self.accounts = accounts }
         if events != self.events { self.events = events }
+    }
+
+    // ADR 0017 D63
+    func forget() {
+        accounts = []
+        events = nil
+        arrived = []
     }
 
     private func leave() {
@@ -105,14 +117,14 @@ final class CalendarModel {
         }
         let on = events.filter { !$0.isOff(off) }
         let next: NextCall =
-            if let named = EventMatch.meetings(from: now, until: end, among: on).first {
-                .meeting(NextCall.Meeting(named))
+            if let first = NextCall.first(from: now, until: end, among: on) {
+                first
             } else if off.isSuperset(of: listed) {
                 .everyCalendarOff
-            } else if EventMatch.ahead(from: now, until: end, among: on).isEmpty {
-                .nothingAhead
+            } else if off.contains(where: { counts[$0, default: 0] > 0 }) {
+                .onlyInCalendarsOff
             } else {
-                .overlapping
+                .nothingAhead
             }
         return Week(next: next, counts: counts)
     }

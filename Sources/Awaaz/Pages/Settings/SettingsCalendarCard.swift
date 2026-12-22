@@ -6,11 +6,11 @@ struct SettingsCalendarCard: View {
     @Environment(AppState.self) private var appState
 
     static let reads =
-        "Awaaz reads the title, time and people of your meetings to name your calls. It only reads, and it all stays on this Mac."
+        "Awaaz reads the title, time, people and call link of your meetings to name your calls. It only reads, and it all stays on this Mac."
     static let refusal =
-        "Awaaz is not allowed to see your calendar, so calls are kept without their title or people. To change that, turn on Awaaz under Calendars."
+        "Awaaz is not allowed to see your calendar, so calls are kept without their calendar title or guests. To change that, turn on Awaaz under Calendars."
     static let addOnly =
-        "Awaaz may add events to your calendar but not read them, so calls are kept without their title or people. To change that, choose Full Access for Awaaz under Calendars."
+        "Awaaz may add events to your calendar but not read them, so calls are kept without their calendar title or guests. To change that, choose Full Access for Awaaz under Calendars."
     static let leftOut =
         "Birthdays, holidays and calendars you can only view are left out, since a call is never named from them."
 
