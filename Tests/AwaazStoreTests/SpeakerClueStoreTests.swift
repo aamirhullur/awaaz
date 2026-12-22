@@ -5,7 +5,7 @@ import Testing
 
 @testable import AwaazStore
 
-// ADR 0007 D119
+// ADR 0007 D120
 @Suite struct SpeakerClueStoreTests {
     private func withStore(_ body: (TakeStore) throws -> Void) throws {
         try withTemporaryDirectory { directory in

@@ -244,7 +244,7 @@ enum Migrations {
                 table.add(column: "words", .blob)
             }
         }
-        // ADR 0007 D119
+        // ADR 0007 D120
         migrator.registerMigration("v18", foreignKeyChecks: .immediate) { db in
             try db.alter(table: "meeting_speakers") { table in
                 table.add(column: "clueName", .text)

@@ -297,7 +297,7 @@ final class MeetingsModel {
             suggestions = [:]
             return
         }
-        // ADR 0011 D415
+        // ADR 0011 D422
         let said = SuggestedName.names(for: conversation, voiceprints: nil)
         let judged = conversation.transcript.speakers.filter(SuggestedName.isJudged).map(\.id)
         guard !judged.isEmpty else {

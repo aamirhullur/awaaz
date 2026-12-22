@@ -247,6 +247,8 @@ class Bundles:
         # ADR 0017 D18
         env.pop("AWAAZ_CALL_AUDIO", None)
         env.pop("AWAAZ_ENGLISH_MODELS", None)
+        # ADR 0019 D11
+        env.pop("AWAAZ_CUTS_MODEL", None)
         env.update(width_environment())
         frameworks = self.executable(name).parent.parent / "Frameworks"
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))

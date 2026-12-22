@@ -13,7 +13,7 @@ struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord
     // ADR 0007 D114
     var voice: Data?
     var speechSeconds: Double?
-    // ADR 0007 D119
+    // ADR 0007 D120
     var clueName: String?
     var clueKind: String?
     var clueLine: Int64?
@@ -66,7 +66,7 @@ struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord
             clue: clue)
     }
 
-    // ADR 0007 D119
+    // ADR 0007 D120
     private var clue: SpeakerClue? {
         guard name == nil, let clueName, let clueLine, let clueWords,
             let kind = clueKind.flatMap(SpeakerClue.Kind.init(rawValue:))

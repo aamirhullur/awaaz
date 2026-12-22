@@ -2,7 +2,7 @@ import AwaazSpeakers
 import AwaazStore
 import Foundation
 
-// ADR 0011 D414
+// ADR 0011 D421
 nonisolated struct SuggestedName: Equatable, Sendable {
     enum Reason: Equatable, Sendable {
         case soundsLike
@@ -43,7 +43,7 @@ nonisolated struct SuggestedName: Equatable, Sendable {
         }
     }
 
-    // ADR 0011 D415
+    // ADR 0011 D422
     static func isSamePerson(_ one: String, _ other: String) -> Bool {
         let names = [one, other].map { name in
             name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
@@ -54,7 +54,7 @@ nonisolated struct SuggestedName: Equatable, Sendable {
     }
 }
 
-// ADR 0011 D415
+// ADR 0011 D422
 nonisolated extension SuggestedName {
     static func isJudged(_ speaker: MeetingSpeakerRecord) -> Bool {
         speaker.name == nil && speaker.voice != nil

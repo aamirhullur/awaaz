@@ -714,7 +714,7 @@ A take's heard words (ADR 0002 D192) are a `words` column of the `takes` table, 
 
 Migration v17 only adds a column with no foreign key, so it is registered with `foreignKeyChecks: .immediate`: foreign keys stay on while it runs and GRDB skips its check of every foreign key in the database after it. That check reads every meeting's lines, speakers, names, marks and bookmarks, and one orphan row anywhere, which nothing reads, would fail the migration and leave the store unopened (`migratingToSeventeenIgnoresAnOrphanRowElsewhere`). The earlier migrations are left as they are: they have run on every store already.
 
-### D119. The name the talk points at is kept with the voice until the voice has a name
+### D120. The name the talk points at is kept with the voice until the voice has a name
 
 Where: `Sources/AwaazStore/SpeakerClue.swift` (SpeakerClue), `Sources/AwaazStore/MeetingSpeakerRecord.swift` (MeetingSpeakerRecord.clue), `Sources/AwaazStore/MeetingSpeakerRow.swift` (MeetingSpeakerRow), `Sources/AwaazStore/Migrations.swift` (v18), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.renameSpeaker(id:to:source:), TakeStore.nameUnsortedLines(of:track:speaker:to:)), `Tests/AwaazStoreTests/SpeakerClueStoreTests.swift`
 

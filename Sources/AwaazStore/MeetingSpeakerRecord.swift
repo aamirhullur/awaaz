@@ -30,7 +30,7 @@ public struct MeetingSpeakerRecord: Sendable, Equatable, Codable, Identifiable {
     public var voice: [Float]?
     /// Seconds of speech the pass heard from the voice; nil with no voice.
     public var speech: TimeInterval?
-    // ADR 0007 D119
+    // ADR 0007 D120
     /// The name the talk points at while the voice has none; stored only for a speaker with no name. Never exported.
     public var clue: SpeakerClue?
 

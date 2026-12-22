@@ -14,7 +14,7 @@ struct MeetingPeopleLine: View {
     // ADR 0011 D402
     var suggestions: [UUID: SuggestedName] = [:]
     let accept: (UUID) -> Void
-    // ADR 0011 D414
+    // ADR 0011 D421
     var show: ((Int64) -> Void)?
     @State private var renaming: MeetingConversation.Voice?
 

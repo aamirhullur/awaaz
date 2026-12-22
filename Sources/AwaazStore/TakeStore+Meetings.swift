@@ -483,7 +483,7 @@ extension TakeStore {
         guard changed > 0 else { throw TakeStoreError.speakerNotFound(id) }
     }
 
-    // ADR 0007 D119
+    // ADR 0007 D120
     private static func name(
         _ speaker: UUID, _ name: String?, from source: MeetingSpeakerRecord.NameSource,
         _ db: Database

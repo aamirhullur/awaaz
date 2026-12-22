@@ -1,4 +1,4 @@
-// ADR 0007 D119
+// ADR 0007 D120
 /// A name the talk of a meeting points at for a voice that has none, kept as a question for the person until the voice has a name.
 public struct SpeakerClue: Sendable, Equatable {
     /// How the talk points at the name.
