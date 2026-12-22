@@ -17,13 +17,15 @@ app MuteNew com.example.mute.new $O/new/*.swift
 app MuteOld com.example.mute.old $O/old/*.swift
 app Video com.example.video probe/player.swift
 app Call com.example.call probe/player.swift
+app Voice com.example.voice probe/player.swift
 xcrun swiftc -O -o $O/bin/rec probe/rec.swift
-python3 probe/tcc.py com.example.mute.new com.example.mute.old com.example.call com.example.video /bin/bash
+python3 probe/tcc.py com.example.mute.new com.example.mute.old com.example.call com.example.video com.example.voice /bin/bash
 ps -o pid,ppid,comm -p $$ ; P=$$; while [ "${P:-1}" -gt 1 ]; do P=$(ps -o ppid= -p $P | tr -d ' '); ps -o pid=,comm= -p $P; done
 sox -n -r 48000 -c 2 $O/video.wav synth 2 sine 440 gain -12
 sox -n -r 48000 -c 2 $O/call.wav synth 2 sine 1000 gain -12
 SwitchAudioSource -t output -s "BlackHole 2ch"; SwitchAudioSource -t input -s "BlackHole 16ch"
 $O/bin/rec > $O/devices.txt; cat $O/devices.txt
+[ -z "${ONLY_TOOLS:-}" ] || exit 0
 case_() { # name muter players...
   local n=$1 m=$2; shift 2; echo "== $n"
   $O/bin/rec "BlackHole 2ch" 13 $O/$n.f32 > $O/$n.rec.txt & local rec=$!

@@ -16,8 +16,11 @@ extension TakeCoordinator.Parts {
         let clipboard: any PasteboardWriting =
             carries ? PrivateClipboard() : GeneralPasteboardWriter()
         hotkey = { hotkey, _ in PostedHotkey(hotkey: hotkey, listens: true) }
-        capture = ToneCapture()
-        recognizer = FixedRecognizer(words: heard)
+        if !E2EMode.realSound {
+            capture = ToneCapture()
+            recognizer = FixedRecognizer(words: heard)
+            otherAudio = outside
+        }
         focus = outside
         accessibility = outside
         pasteboard = outside
@@ -25,7 +28,6 @@ extension TakeCoordinator.Parts {
         undoer = { Undoer(field: outside, events: log, writes: $0) }
         fieldEditor = outside
         watcher = { _, _ in outside }
-        otherAudio = outside
         rawShortcutHeld = { false }
         frontApp = { nil }
         // ADR 0013 D416

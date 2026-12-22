@@ -6,12 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
-  quick:
-    if: inputs.what == 'quick'
+  proof:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
       OLD: 22d09084
+      AWAAZ_SIGN_IDENTITY: "-"
+      AWAAZ_NO_MODELS: "0"
+      AWAAZ_MODELS_DIR: ${{ github.workspace }}/../models
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
@@ -23,10 +25,45 @@ jobs:
           for f in switchaudio-osx sox ffmpeg; do brew list $f >/dev/null 2>&1 || brew install -q $f; done
           for c in blackhole-2ch blackhole-16ch; do ls /Library/Audio/Plug-Ins/HAL | grep -qi "${c/blackhole-/BlackHole}" || brew install --cask $c; done
           sudo killall coreaudiod; sleep 4; SwitchAudioSource -a
-      - name: Proof
+      - name: Quick proof
+        if: inputs.what == 'quick'
         run: probe/quick.sh
+      - if: inputs.what == 'take'
+        id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - if: inputs.what == 'take'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-e2e
+            !.build-e2e/artifacts
+          key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - if: inputs.what == 'take'
+        run: script/restore-mtimes.py .build-e2e/file-times.json || true
+      - name: Speech model
+        if: inputs.what == 'take'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          N=parakeet-unified-en-0.6b; mkdir -p "$AWAAZ_MODELS_DIR/$N"
+          gh release download model-$N-823a752d315c -p "$N.aar" -D "$RUNNER_TEMP"
+          aa extract -i "$RUNNER_TEMP/$N.aar" -d "$AWAAZ_MODELS_DIR/$N"
+          mv "$AWAAZ_MODELS_DIR/$N/parakeet_unified_encoder_int8.mlmodelc" "$AWAAZ_MODELS_DIR/$N-shared"
+          ls -la "$AWAAZ_MODELS_DIR"/*
+      - name: Take proof
+        if: inputs.what == 'take'
+        run: |
+          touch started
+          ONLY_TOOLS=1 probe/quick.sh
+          probe/take.sh
       - if: always()
-        run: tar czf proof.tgz out
+        run: |
+          mkdir -p out
+          [ -e started ] && find .build-e2e/artifacts -mindepth 1 -maxdepth 1 -newer started -exec cp -R {} out/ \; || true
+          log show --last 25m --style compact --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > out/app.log || true
+          rm -rf out/*/roots
+          tar czf proof.tgz out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: proof, path: proof.tgz }

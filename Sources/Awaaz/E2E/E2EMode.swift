@@ -24,6 +24,8 @@ nonisolated enum E2EMode {
     static let meetNamesFlag = "--e2e-meet-names"
     // ADR 0013 D416
     static let readsFocusFlag = "--e2e-reads-focus"
+    static let realSoundFlag = "--e2e-real-sound"
+    static var realSound: Bool { isActive && CommandLine.arguments.contains(realSoundFlag) }
     static let defaultHeard = "hello from the end to end harness"
 
     static let root: URL? = root(
@@ -149,6 +151,12 @@ nonisolated enum E2EMode {
                 settings.tapsToToggle = !holds
                 settings.otherAppsMay = answers ? [.hearFiles, .readTakes] : []
                 if meetNames { settings.otherAppsMay.insert(.meetNames) }
+                if CommandLine.arguments.contains(realSoundFlag) {
+                    settings.keepsMicrophoneReadyAfterTakes = true
+                    settings.neverMute = [
+                        MuteException(bundleID: "com.example.voice", name: "Voice")
+                    ]
+                }
                 settings.save(to: .standard)
             }
             seedsFixture = true
