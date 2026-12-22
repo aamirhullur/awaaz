@@ -17,7 +17,7 @@ trap cleanup_work EXIT
 REPO="$WORK/repo"
 mkdir -p "$REPO/script" "$WORK/bin"
 cp "$TREE/script/e2e.sh" "$TREE/script/ci_only.py" "$REPO/script/"
-for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh script/e2e-front-app.swift; do
+for optional in script/e2e-verdict.py script/e2e-paths.sh script/build.sh script/person-only.sh script/e2e-front-app.swift; do
   if [ -f "$TREE/$optional" ]; then cp "$TREE/$optional" "$REPO/$optional"; fi
 done
 git -C "$REPO" init -q
@@ -204,6 +204,8 @@ check "the usage error says it is not UTF-8" 1 "$(count 'expected-notutf8.tsv is
 check "build.sh: ad hoc signing outside the e2e flavor: exit 1" 1 "$(cd "$REPO" && AWAAZ_SIGN_IDENTITY=- AWAAZ_FLAVOR=dev script/build.sh > "$WORK/out" 2>&1; echo $?)"
 check "build.sh: names the refusal" 1 "$(count 'ad hoc signing is only for the e2e flavor' "$WORK/out")"
 check "build.sh: ad hoc signing of prod: exit 1" 1 "$(cd "$REPO" && AWAAZ_SIGN_IDENTITY=- AWAAZ_FLAVOR=prod script/build.sh > "$WORK/out" 2>&1; echo $?)"
+check "build.sh: off CI with no terminal: exit 1" 1 "$(cd "$REPO" && env -u GITHUB_ACTIONS -u AWAAZ_BUILD_BY script/build.sh > "$WORK/out" 2>&1 < /dev/null; echo $?)"
+check "build.sh: says it is for a person" 1 "$(count 'build.sh builds Awaaz on this Mac. It is for a person at a terminal' "$WORK/out")"
 e2e pass --i-am-away > /dev/null
 check "an app newer than its inputs is reused" 1 "$(count '^==> reusing' "$WORK/out")"
 touch "$REPO/script/build.sh"

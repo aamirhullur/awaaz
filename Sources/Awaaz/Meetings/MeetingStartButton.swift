@@ -8,6 +8,7 @@ struct MeetingStartButton: View {
     }
 
     let arrangement: Arrangement
+    var isQuiet = false
 
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,7 +59,8 @@ struct MeetingStartButton: View {
                 Label(control.main.title, systemImage: Self.symbol(control.main.press))
             }
             .buttonStyle(
-                AwaazButtonStyle(kind: control.main.press == .stop ? .secondary : .primary)
+                AwaazButtonStyle(
+                    kind: isQuiet || control.main.press == .stop ? .secondary : .primary)
             )
             .disabled(control.main.press == nil)
         }

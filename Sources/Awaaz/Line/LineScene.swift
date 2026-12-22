@@ -7,6 +7,12 @@ enum LineSpot: Hashable {
     case event(String)
 }
 
+// ADR 0011 D404
+struct LineScroll: Equatable {
+    let spot: LineSpot
+    let count: Int
+}
+
 // ADR 0011 D403
 struct LineScene: Equatable {
     var days: [LineDay] = []

@@ -5,7 +5,6 @@ import SwiftUI
 struct LineWindow: View {
     let line: LineModel
     @Environment(AppState.self) private var appState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isAskFocused: Bool
     @State private var isPinched = false
 
@@ -36,8 +35,9 @@ struct LineWindow: View {
                 .opacity(line.place.isOnTheLine ? 1 : 0)
             ZStack {
                 page(now: now)
+                    .padding(.top, line.place.isOnTheLine ? 0 : Brand.Spacing.md)
                     .id(line.pageID)
-                    .transition(Brand.Motion.rowTransition(reduceMotion: reduceMotion))
+                    .transition(Brand.Motion.pageTransition)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollContentBackground(.hidden)
@@ -73,8 +73,10 @@ struct LineWindow: View {
             .frame(maxWidth: .infinity)
             .background(alignment: .bottom) {
                 LinearGradient(
-                    colors: [Brand.Color.page.opacity(0), Brand.Color.page], startPoint: .top,
-                    endPoint: .bottom
+                    stops: [
+                        .init(color: Brand.Color.page.opacity(0), location: 0),
+                        .init(color: Brand.Color.page, location: Brand.Line.askCover),
+                    ], startPoint: .top, endPoint: .bottom
                 )
                 .frame(height: Brand.Line.askFade)
                 .allowsHitTesting(false)

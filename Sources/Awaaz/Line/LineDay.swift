@@ -104,20 +104,13 @@ struct LineDay: Identifiable, Equatable {
 
     // ADR 0011 D405
     enum Entry: Identifiable, Equatable {
-        case talks([HistoryRow])
+        case talk(HistoryRow, opens: Bool, closes: Bool)
         case call(LineCall)
 
-        var id: UUID {
+        var id: LineSpot {
             switch self {
-            case .talks(let rows): rows[0].id
-            case .call(let call): call.id
-            }
-        }
-
-        var start: Date {
-            switch self {
-            case .talks(let rows): rows[0].startedAt
-            case .call(let call): call.start
+            case .talk(let row, _, _): .talk(row.id)
+            case .call(let call): .call(call.id)
             }
         }
     }
@@ -136,6 +129,15 @@ struct LineDay: Identifiable, Equatable {
                 groups.append([row])
             }
         }
-        return (groups.map(Entry.talks) + calls.map(Entry.call)).sorted { $0.start > $1.start }
+        let written = groups.map { rows in
+            (
+                start: rows[0].startedAt,
+                entries: rows.enumerated().map { index, row in
+                    Entry.talk(row, opens: index == 0, closes: index == rows.count - 1)
+                }
+            )
+        }
+        let heard = calls.map { (start: $0.start, entries: [Entry.call($0)]) }
+        return (written + heard).sorted { $0.start > $1.start }.flatMap { $0.entries }
     }
 }

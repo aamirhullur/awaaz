@@ -58,7 +58,7 @@ final class LineModel {
     private(set) var focus: UUID?
     var lit: LineSpot?
     var hovered: LineSpot?
-    var scrollRequest: LineSpot?
+    private(set) var scroll: LineScroll?
     var query = "" {
         didSet { if query != oldValue { find() } }
     }
@@ -67,6 +67,7 @@ final class LineModel {
     // ADR 0011 D407
     private(set) var done: Set<String>
 
+    @ObservationIgnored private var scrolls = 0
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var talks: [HistoryRow] = []
     @ObservationIgnored private var calls: [LineCall] = []
@@ -259,14 +260,20 @@ final class LineModel {
         if case .call(let id) = place { focus = id }
         self.place = place
         self.lit = lit
-        scrollRequest = lit
+        bring(lit)
         hovered = nil
         if !query.isEmpty { query = "" }
     }
 
     func show(_ spot: LineSpot) {
         lit = spot
-        scrollRequest = spot
+        bring(spot)
+    }
+
+    // ADR 0011 D404
+    private func bring(_ spot: LineSpot?) {
+        scrolls += 1
+        scroll = spot.map { LineScroll(spot: $0, count: scrolls) }
     }
 
     func open(_ hit: LineHit) {

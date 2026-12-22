@@ -1,7 +1,9 @@
 #!/usr/bin/env -S python3 -I
 """Keeps Awaaz's builds and tests on GitHub CI. The maintainer's Mac runs lint, self-tests,
-dry runs, git and gh, a `swift test --filter` of one unit suite, and script/release.sh, the
-install, which runs the whole gate by design. Everything else that builds or tests is refused.
+dry runs, git and gh, a `swift test --filter` of one unit suite through script/when_away.py,
+which runs it only while nobody uses the Mac, and script/release.sh, the install, which runs the
+whole gate by design. Everything else that builds or tests is refused. Package.swift refuses to
+load for a build this lets through by mistake (ADR 0014 D137), so this only says so sooner.
 
 Two ways in, one policy:
   - Claude Code runs this before each Bash call (the PreToolUse hook in .claude/settings.json)
@@ -41,12 +43,17 @@ TEST_FLAGS = {"--skip-build", "-q", "--quiet", "-v", "--verbose", "--parallel"}
 FILTER = re.compile(r"(?:([A-Za-z_]\w*)\.)?([A-Za-z_]\w*)(?:/[\w().:, ]*)?")
 DECLARED = re.compile(r"\b(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)")
 PATH = re.compile(r"(?:~|/)[^\s'\";|&()<>]*")
+ASSIGNED = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
+VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+REDIRECT = re.compile(r"&?[<>]+[&|]?")
+AWAY = "when_away.py"
 REASON = ("Awaaz builds and tests run on GitHub CI, not on this Mac. Push to the pull request "
           "and read the results: gh pr checks <number>, gh run view <run-id> --log-failed. "
           "Allowed here: python3 -I script/lint-repo.py, any script's --self-test or --dry-run, "
-          "git, gh, swift test --filter naming one unit suite or test outside AwaazE2ETests and "
-          "AwaazUITests, and script/release.sh. If the command only mentions a build in text, "
-          "write that text to a file with the Write tool.")
+          "git, gh, script/release.sh, and script/when_away.py swift test --filter naming one unit "
+          "suite or test outside AwaazE2ETests and AwaazUITests, which waits until nobody uses the "
+          "Mac, so run it in the background. If the command only mentions a build in text, write "
+          "that text to a file with the Write tool.")
 
 
 # ADR 0014 D128
@@ -88,6 +95,30 @@ def declared(root, targets):
     return names
 
 
+def without_redirects(words):
+    kept, i = [], 0
+    while i < len(words):
+        if words[i].isdigit() and i + 1 < len(words) and REDIRECT.fullmatch(words[i + 1]):
+            i += 1
+        if REDIRECT.fullmatch(words[i]):
+            i += 2
+        else:
+            kept.append(words[i])
+            i += 1
+    return kept
+
+
+def expanded(words, known):
+    """The words with each variable the command or the environment sets written out, and the
+    command's own assignments added to `known`. One set from a command's output stays as it is."""
+    words = [VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), word) for word in words]
+    for word in words:
+        match = ASSIGNED.fullmatch(word)
+        if match and "$" not in match[2] and "`" not in match[2]:
+            known[match[1]] = match[2]
+    return words
+
+
 def small_test(words, root):
     """True for `swift test --filter X` where X names one suite (or a test in it) declared in a
     unit test target, and matches nothing in AwaazE2ETests or AwaazUITests, since swift test
@@ -95,7 +126,7 @@ def small_test(words, root):
     at = next((i for i in range(len(words) - 1) if words[i] == "swift" and words[i + 1] == "test"), None)
     if at is None:
         return False
-    rest, filters, i = words[at + 2:], [], 0
+    rest, filters, i = without_redirects(words[at + 2:]), [], 0
     while i < len(rest):
         word = rest[i]
         if word == "--filter" and i + 1 < len(rest):
@@ -192,8 +223,20 @@ def heavy(text, root):
             return True
         if "-c" in words and any(os.path.basename(w) in SHELLS for w in words):
             return True
-        return not ("swift" in words and small_test(words, root))
+        if "swift" not in words or AWAY not in map(os.path.basename, words[:words.index("swift")]):
+            return True
+        return not small_test(words, root)
     return bool(SCRIPT.search(text)) and not SAFE_FLAGS.search(text)
+
+
+def package(words, here):
+    """The Awaaz package folder a command part works in, or None: the one --package-path names,
+    else the one around the folder it runs in, else the one around the first path it names."""
+    if "--package-path" in words[:-1]:
+        named = os.path.expanduser(words[words.index("--package-path") + 1])
+        return package_root(os.path.join(here or "/", named))
+    paths = [path for path in PATH.findall(" ".join(words)) if len(path) > 1]
+    return next(filter(None, map(package_root, [here or "/", *paths])), None)
 
 
 def denied(command, cwd):
@@ -202,8 +245,9 @@ def denied(command, cwd):
         parts = segments(command)
     except ValueError:
         parts = [command.split()]
-    here = cwd
+    here, known = cwd, dict(os.environ)
     for words in parts:
+        words = expanded(words, known)
         name, at = program(words)
         if name == "cd" and at + 1 < len(words):
             target = os.path.expanduser(words[at + 1])
@@ -211,9 +255,10 @@ def denied(command, cwd):
             continue
         if name in READERS:
             continue
-        text = " ".join(words)
-        roots = [root for root in [package_root(here or "/")] + [package_root(p) for p in PATH.findall(text) if len(p) > 1] if root]
-        if roots and heavy(text, roots[0]):
+        if any(word.startswith("AWAAZ_BUILD_BY=") for word in words):
+            return True
+        root = package(words, here)
+        if root and heavy(" ".join(words), root):
             return True
     return False
 
@@ -224,6 +269,9 @@ def decide(event):
         return None
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                    "permissionDecisionReason": REASON}}
+
+
+AWAY_RUN = "script/when_away.py "
 
 
 def command_cases(repo, other, unit, e2e, ui):
@@ -256,14 +304,30 @@ def command_cases(repo, other, unit, e2e, ui):
         ("tmux new -d -s t 'cd " + repo + " && swift test'", other, True),
         ("bash -c 'swift build'", repo, True),
         ("bash -c 'swift test --filter " + unit + "'", repo, True),
+        ("swift test --filter " + unit, repo, True),
+        ("W=" + repo + "; swift test --package-path $W --filter " + unit, other, True),
+        ("W=" + repo + "\nnice -n 19 swift build --package-path \"$W\"", other, True),
+        ("export W=" + repo + " && cd ${W} && swift build", other, True),
+        ("W=" + repo + "; X=$W/.worktree/some-branch; swift build --package-path $X", other, True),
+        ("AWAAZ_BUILD_BY=me swift build", repo, True),
+        ("export AWAAZ_BUILD_BY=me; swift build", other, True),
+        (AWAY_RUN + "swift build", repo, True),
+        (AWAY_RUN + "swift test", repo, True),
+        (AWAY_RUN + "swift test --filter " + e2e, repo, True),
+        (AWAY_RUN + "swift test --filter " + unit + " && swift test --filter " + unit, repo, True),
         ("git status\nswift build", repo, True),
         ("SWIFT_DETERMINISTIC=1 swift build -c release", repo, True),
         ("xcrun swift build", repo, True),
-        ("swift test --filter " + unit, repo, False),
-        ("swift test --filter=" + unit, repo, False),
-        ("swift test --filter AwaazTests." + unit, repo, False),
-        ("swift test --filter '" + unit + "/aTest()'", repo, False),
-        ("swift test --filter " + unit + " --package-path " + repo, other, False),
+        (AWAY_RUN + "swift test --filter " + unit, repo, False),
+        ("python3 -I " + AWAY_RUN + "swift test --filter=" + unit, repo, False),
+        (AWAY_RUN + "swift test --filter AwaazTests." + unit, repo, False),
+        (AWAY_RUN + "swift test --filter '" + unit + "/aTest()'", repo, False),
+        (AWAY_RUN + "swift test --filter " + unit + " 2>&1 | tail -5", repo, False),
+        (AWAY_RUN + "swift test --filter " + unit + " > out.txt 2>&1", repo, False),
+        ("W=" + tree + "; " + repo + "/" + AWAY_RUN + "swift test --package-path $W --filter "
+         "NewTests", other, False),
+        ("W=" + other + "; swift build --package-path $W", repo, False),
+        (AWAY_RUN + "--self-test", repo, False),
         ("git -C " + repo + " status && swift build", other, False),
         ("swift build", other, False),
         ("script/release.sh", repo, False),
@@ -343,6 +407,10 @@ def self_test():
             handle.write('let package = Package(\n    name: "Awaaz",\n)\n')
         with open(os.path.join(repo, ".worktree", "some-branch", "Package.swift"), "w") as handle:
             handle.write('let package = Package(name: "Awaaz")\n')
+        os.makedirs(os.path.join(repo, ".worktree", "some-branch", "Tests", "AwaazTests"))
+        with open(os.path.join(repo, ".worktree", "some-branch", "Tests", "AwaazTests", "New.swift"),
+                  "w") as handle:
+            handle.write("@Suite struct NewTests {}\n")
         with open(os.path.join(other, "Package.swift"), "w") as handle:
             handle.write('let package = Package(name: "Other")\n')
         suites = {"AwaazTests": "@Suite struct ClockTests {}\n@Suite struct LayoutTests {}\n",
@@ -354,12 +422,12 @@ def self_test():
             with open(os.path.join(repo, "Tests", target, "Suites.swift"), "w") as handle:
                 handle.write(text)
         cases = command_cases(repo, other, "ClockTests", "E2ETodayTests", "SnapshotPanelTests")
-        cases += [("swift test --filter LayoutTests", repo, True),
-                  ("swift test --filter PanelTests", repo, True),
-                  ("swift test --filter AwaazCoreTests.StoreTests", repo, False),
-                  ("swift test --filter AwaazCoreTests.ClockTests", repo, True),
-                  ("swift test --filter VerifyScriptTests", ROOT, False),
-                  ("swift test --filter LayoutTests", ROOT, True)]
+        cases += [(AWAY_RUN + "swift test --filter LayoutTests", repo, True),
+                  (AWAY_RUN + "swift test --filter PanelTests", repo, True),
+                  (AWAY_RUN + "swift test --filter AwaazCoreTests.StoreTests", repo, False),
+                  (AWAY_RUN + "swift test --filter AwaazCoreTests.ClockTests", repo, True),
+                  (AWAY_RUN + "swift test --filter VerifyScriptTests", ROOT, False),
+                  (AWAY_RUN + "swift test --filter LayoutTests", ROOT, True)]
         failures = []
         for command, cwd, want in cases:
             got = denied(command, cwd)

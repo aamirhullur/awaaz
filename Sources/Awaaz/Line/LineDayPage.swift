@@ -18,11 +18,16 @@ struct LineDayPage: View {
             if entries.isEmpty { empty }
             ForEach(entries) { entry in
                 switch entry {
-                case .talks(let rows):
-                    LineTalks(rows: rows, line: line, playback: playback)
+                case .talk(let row, let opens, let closes):
+                    LineTimed(
+                        time: opens ? row.startedAt : nil,
+                        gap: closes ? Brand.Line.entryGap : Brand.Line.sayGap
+                    ) {
+                        if opens { LineTalkApp(row: row, line: line) }
+                        LineSay(row: row, line: line, playback: playback)
+                    }
                 case .call(let call):
                     LineCallEntry(call: call, line: line)
-                        .id(LineSpot.call(call.id))
                 }
             }
         } side: {
@@ -39,7 +44,9 @@ struct LineDayPage: View {
         let headline = line.headline(at: now)
         return VStack(alignment: .leading, spacing: 0) {
             LineHead(title: headline.title, lead: headline.lead) {
-                if line.shownDay == line.today { MeetingStartButton(arrangement: .stacked) }
+                if line.shownDay == line.today {
+                    MeetingStartButton(arrangement: .stacked, isQuiet: true)
+                }
             }
             if let text = headline.leftOpen, let spot = headline.leftOpenAt {
                 Button {
@@ -92,12 +99,13 @@ struct LineDayPage: View {
 
 // ADR 0011 D405
 struct LineTimed<Content: View>: View {
-    let time: Date
+    let time: Date?
+    var gap = Brand.Line.entryGap
     @ViewBuilder let content: Content
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Brand.Journal.columnGap) {
-            Text(time.formatted(date: .omitted, time: .shortened))
+            Text(time?.formatted(date: .omitted, time: .shortened) ?? "")
                 .font(Brand.Journal.time)
                 .foregroundStyle(Brand.Color.textTertiary)
                 .lineLimit(1)
@@ -106,33 +114,26 @@ struct LineTimed<Content: View>: View {
             VStack(alignment: .leading, spacing: Brand.Line.sayGap) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.bottom, Brand.Line.entryGap)
+        .padding(.bottom, gap)
     }
 }
 
 // ADR 0011 D405
-struct LineTalks: View {
-    let rows: [HistoryRow]
+private struct LineTalkApp: View {
+    let row: HistoryRow
     let line: LineModel
-    let playback: AudioPlayback
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        LineTimed(time: rows[0].startedAt) {
-            HStack(spacing: Brand.Spacing.sm - Brand.Spacing.xxs) {
-                TakeAppIcon(bundleID: rows[0].appBundleID)
-                Text(rows[0].appLabel)
+        HStack(spacing: Brand.Spacing.sm - Brand.Spacing.xxs) {
+            TakeAppIcon(bundleID: row.appBundleID)
+            Text(row.appLabel)
+                .font(Brand.Journal.meta)
+                .foregroundStyle(Brand.Color.textTertiary)
+            if row.didNotLand, line.lit != .talk(row.id) {
+                HistoryMissedMarker(row: row, model: appState.history)
                     .font(Brand.Journal.meta)
-                    .foregroundStyle(Brand.Color.textTertiary)
-                if rows[0].didNotLand, line.lit != .talk(rows[0].id) {
-                    HistoryMissedMarker(row: rows[0], model: appState.history)
-                        .font(Brand.Journal.meta)
-                        .padding(.leading, Brand.Spacing.xs)
-                }
-            }
-            ForEach(rows) { row in
-                LineSay(row: row, line: line, playback: playback)
-                    .id(LineSpot.talk(row.id))
+                    .padding(.leading, Brand.Spacing.xs)
             }
         }
     }
