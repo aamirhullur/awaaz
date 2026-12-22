@@ -228,10 +228,8 @@ struct InvitedNames: Sendable {
     private static let leastShortened = 3
 
     private static func shorts(of name: String) -> [Form] {
-        guard let first = parts(of: name).first?.first,
-            first.count >= leastShort + leastShortened
-        else { return [] }
-        return (leastShort...first.count - leastShortened).map { [String(first.prefix($0))] }
+        guard let long = parts(of: name).first, let first = long.first else { return [] }
+        return first.indices.map { [String(first[..<$0])] }.filter { isShort($0, for: long) }
     }
 
     private static func isShort(_ short: Form, for long: Form) -> Bool {

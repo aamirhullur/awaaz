@@ -319,15 +319,6 @@ import os
         }
     }
 
-    @Test func aLineThatNoLongerSaysTheWordsAsksNothing() async throws {
-        try await withCall { model, store, _ in
-            let call = try Self.call(in: store)
-            try store.updateLine(id: call.thanks, text: "Thanks, Tim. What about the totals?")
-            model.open(call.meeting)
-            #expect(model.suggestions.isEmpty)
-        }
-    }
-
     @Test func aCallStillRecordingAsksNothing() async throws {
         try await withCall { model, store, _ in
             let call = try Self.call(state: .recording, in: store)

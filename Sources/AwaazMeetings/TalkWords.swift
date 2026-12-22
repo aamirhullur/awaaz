@@ -121,7 +121,7 @@ enum TalkWords {
         holly honey honor hope houston hunter in india indigo iris israel ivy jack jade jan jay
         jet jewel jordan joy judge june juniper justice kent king kit lance lane lark lee lily
         lincoln linden link london long love luna lyric madison major mar mark marsh marshall
-        mason max may melody mercy merry miles min mint misty monday moss my nick no noble nova odd
+        mason max may melody mercy merry miles min mint misty monday moss my nick noble nova odd
         olive on opal or page paige paris parker pat patience pearl penny per phoenix pierce piper
         poet pope porter prince prudence rain ranger ray red reed rex rich ridge river rob robin
         rocky rose rosemary royal ruby rush rusty sage saint sandy saturday savannah scarlet scout

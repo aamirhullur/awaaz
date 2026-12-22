@@ -178,6 +178,7 @@ struct TalkClues: Sendable {
         let sentence = place.said.sentence
         let lead = sentence.keys.prefix(name.start)
         let rest = sentence.keys.dropFirst(name.stop)
+        let isThanksAfter = TalkWords.thanks.contains { rest.starts(with: $0) }
         if sentence.isQuestion, TalkWords.hold(lead, any: TalkWords.identity) { return }
         let isAsked =
             shape == .handed || TalkWords.hold(lead, any: TalkWords.handoffs)
@@ -200,16 +201,13 @@ struct TalkClues: Sendable {
                 name.form, to: next.voice, weight: Self.weak, .greeted, place, 0..<name.stop,
                 naming: name.span)
         } else if Self.credits(lead, name.isWord)
-            || TalkWords.thanks.contains(where: { rest.starts(with: $0) })
-            || TalkWords.hold(rest.prefix(4), any: TalkWords.credit)
+            || isThanksAfter || TalkWords.hold(rest.prefix(4), any: TalkWords.credit)
         {
             guard place.said.before <= Self.opening, !partsWays(place),
                 let last = neighbour(of: place.turn, by: -1),
                 !turns[last.turn].said.contains(where: { Self.isGoodbye($0.sentence) })
             else { return }
-            let isThanks =
-                TalkWords.hold(lead, any: TalkWords.thanks)
-                || TalkWords.thanks.contains(where: { rest.starts(with: $0) })
+            let isThanks = isThanksAfter || TalkWords.hold(lead, any: TalkWords.thanks)
             let isClear =
                 last.isSure && sentence.ends(at: name.stop - 1)
                 && !Self.isForSomething(Array(lead) + Array(rest))
