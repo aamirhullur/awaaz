@@ -6,18 +6,21 @@ nonisolated enum NextCall: Hashable {
     case unread
     case everyCalendarOff
     case nothingAhead
+    case overlapping
     case meeting(Meeting)
 
     struct Meeting: Hashable {
         let title: String?
         let start: Date
         let people: [String]
+        let invited: String?
         let calendarID: String?
 
         init(_ event: CalendarEvent) {
             title = MeetingEventContext(event).title
             start = event.start
             people = MeetingEventContext.others(in: event)
+            invited = MeetingEventContext.invited(in: event)
             calendarID = event.calendarID
         }
     }
@@ -53,22 +56,26 @@ nonisolated enum NextCall: Hashable {
     }
 
     // ADR 0017 D61
-    static func promise(titled: Bool, people: Int) -> String {
-        let look =
-            people == 1 ? "look for this person in it" : "look for these \(people) people in it"
-        return switch (titled, people) {
-        case (true, 0): "Awaaz will give this call its title."
-        case (true, _): "Awaaz will give this call its title and \(look)."
-        case (false, 0): "This meeting has no title and names no one yet."
-        case (false, _): "Awaaz will \(look)."
+    static func promise(titled: Bool, invited: String?, people: Int) -> String {
+        switch (titled, invited) {
+        case (true, let name?): "Awaaz will give this call its title and \(name)'s name."
+        case (false, let name?): "Awaaz will name \(name) in this call."
+        case (true, nil) where people > 0:
+            "Awaaz will give this call its title, and can suggest who is who after it."
+        case (true, nil): "Awaaz will give this call its title."
+        case (false, nil) where people > 0: "Awaaz can suggest who is who after this call."
+        case (false, nil): "This meeting has no title and names no one yet."
         }
     }
 
+    // ADR 0017 D61
     static func count(_ meetings: Int) -> String {
-        switch meetings {
-        case 0: "No meetings"
-        case 1: "1 meeting this week"
-        default: "\(meetings) meetings this week"
-        }
+        let count =
+            switch meetings {
+            case 0: "No meetings"
+            case 1: "1 meeting"
+            default: "\(meetings) meetings"
+            }
+        return "\(count), next 7 days"
     }
 }

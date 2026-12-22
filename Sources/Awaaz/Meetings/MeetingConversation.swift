@@ -105,6 +105,12 @@ nonisolated struct MeetingConversation: Equatable {
         people.first { $0.voice == voice }?.name
     }
 
+    // ADR 0017 D68
+    var hasUnnamedVoice: Bool {
+        let named = transcript.speakers.filter { $0.name != nil }.map { Voice.speaker($0.id) }
+        return people.contains { $0.voice != .you && !named.contains($0.voice) }
+    }
+
     static let you = "You"
     static let them = "Them"
     // ADR 0011 D361

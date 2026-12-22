@@ -9,6 +9,8 @@ struct SettingsCalendarCard: View {
         "Awaaz reads the title, time and people of your meetings to name your calls. It only reads, and it all stays on this Mac."
     static let refusal =
         "Awaaz is not allowed to see your calendar, so calls are kept without their title or people. To change that, turn on Awaaz under Calendars."
+    static let addOnly =
+        "Awaaz may add events to your calendar but not read them, so calls are kept without their title or people. To change that, choose Full Access for Awaaz under Calendars."
     static let leftOut =
         "Birthdays, holidays and calendars you can only view are left out, since a call is never named from them."
 
@@ -17,12 +19,10 @@ struct SettingsCalendarCard: View {
             switch appState.calendarAccess {
             case .undecided:
                 CalendarAskRows()
+            case .addOnly:
+                refused(Self.addOnly)
             case .denied:
-                SettingRow("Calendar", detail: Self.detail(Self.refusal)) {
-                    Button("Open System Settings") { appState.calendars.openPrivacy() }
-                        .buttonStyle(.awaaz)
-                        .accessibilityIdentifier("settings.calendar.privacy")
-                }
+                refused(Self.refusal)
             case .granted:
                 rows
             }
@@ -41,6 +41,14 @@ struct SettingsCalendarCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Brand.Card.rowPadding)
             .padding(.bottom, Brand.CalendarCard.noteBottom)
+    }
+
+    private func refused(_ why: String) -> some View {
+        SettingRow("Calendar", detail: Self.detail(why)) {
+            Button("Open System Settings") { appState.calendars.openPrivacy() }
+                .buttonStyle(.awaaz)
+                .accessibilityIdentifier("settings.calendar.privacy")
+        }
     }
 
     private var rows: some View {
@@ -66,6 +74,8 @@ struct SettingsCalendarCard: View {
                     CalendarAddRows(model: model)
                 }
             }
+            // ADR 0017 D63
+            .onChange(of: now) { _, now in model.keepUp(with: now) }
         }
         .task { await model.follow() }
     }
@@ -84,7 +94,7 @@ private struct CalendarAskRows: View {
     @Environment(AppState.self) private var appState
 
     static let foot =
-        "Google, iCloud, Outlook: any calendar on this Mac. macOS asks once and calls it full access. Awaaz never adds or changes an event."
+        "Works with every account in your Mac's Calendar app: Google, iCloud, Microsoft 365 and most others. If yours is not there yet, you can add it in the next step. macOS asks once and calls it full access. Awaaz never changes an event."
 
     var body: some View {
         SettingRow(
@@ -97,14 +107,14 @@ private struct CalendarAskRows: View {
             .accessibilityIdentifier("settings.calendar.use")
         }
         BeforeAfter {
-            half("Now", first: Text("Zoom call"), second: "Speaker 2, Speaker 3")
+            half("Now", first: Text("Zoom call"), second: "Speaker 2")
                 .foregroundStyle(Brand.Color.textSecondary)
             Image(systemName: Brand.Symbol.becomes)
                 .foregroundStyle(Brand.Color.textTertiary)
                 .accessibilityHidden(true)
             half(
                 "With your calendar", first: Text("Roadmap review").fontWeight(.semibold),
-                second: "Nora, Tom"
+                second: "Nora"
             )
             .foregroundStyle(Brand.Color.textPrimary)
         }

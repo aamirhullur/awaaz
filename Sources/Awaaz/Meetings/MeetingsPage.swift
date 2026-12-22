@@ -12,8 +12,7 @@ struct MeetingsPage: View {
             if model.openID != nil {
                 MeetingDetailView(
                     model: model,
-                    openCalendar: appState.calendarAccess == .undecided
-                        ? { appState.openCalendarSettings() } : nil
+                    openCalendar: offersCalendar ? { appState.openCalendarSettings() } : nil
                 ) {
                     model.deleteOpen(undo: undoManager)
                 } rename: { voice, name in
@@ -30,6 +29,11 @@ struct MeetingsPage: View {
             }
         }
         .task { await model.follow(appState.meetings) }
+    }
+
+    // ADR 0017 D68
+    private var offersCalendar: Bool {
+        appState.calendarAccess == .undecided && model.conversation?.hasUnnamedVoice == true
     }
 }
 

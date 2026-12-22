@@ -47,6 +47,14 @@ public struct MeetingEventContext: Sendable, Equatable {
         guard let callApp,
             event.services.contains(where: { $0.runs(in: callApp, isBrowser: isBrowser) })
         else { return nil }
+        return invited(in: event)
+    }
+
+    // ADR 0017 D55
+    // ADR 0017 D61
+    /// The one person `event` invites besides the person, whose name its call takes in an app its link opens in; nil when it links no call or invites no one else or several.
+    public static func invited(in event: CalendarEvent) -> String? {
+        guard !event.services.isEmpty else { return nil }
         let invitees = event.guests.filter { $0.response != .declined }
         guard invitees.allSatisfy({ $0.kind == .person }) else { return nil }
         var seen = Set<String>()
@@ -60,9 +68,11 @@ public struct MeetingEventContext: Sendable, Equatable {
     }
 
     // ADR 0017 D61
-    /// The names a call recorded from `event` is checked against, without the person's own.
+    /// The names of the people `event` invites besides the person, without those who declined.
     public static func others(in event: CalendarEvent) -> [String] {
-        unique(event.guests.filter { $0.kind != .group }.compactMap(name(of:)))
+        unique(
+            event.guests.filter { $0.kind != .group && $0.response != .declined }
+                .compactMap(name(of:)))
     }
 
     /// Every name the meeting's lines can be checked against: the people, then the companies.
@@ -147,8 +157,16 @@ extension MeetingEventContext {
         ]
 
         static func isPersonal(_ domain: String) -> Bool {
-            personal.contains(domain)
-                || calendarSystems.contains { domain == $0 || domain.hasSuffix("." + $0) }
+            personal.contains(domain) || isCalendar(domain)
+        }
+
+        static func isCalendar(_ domain: String) -> Bool {
+            calendarSystems.contains { domain == $0 || domain.hasSuffix("." + $0) }
+        }
+
+        // ADR 0017 D55
+        static func isCalendar(address: String?) -> Bool {
+            address?.split(separator: "@").last.map { isCalendar($0.lowercased()) } ?? false
         }
 
         static func organization(of domain: String) -> String? {

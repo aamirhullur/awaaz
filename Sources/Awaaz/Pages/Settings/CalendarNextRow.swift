@@ -45,6 +45,11 @@ struct CalendarNextRow: View {
                 "No calls in the next 7 days",
                 "The calendars below are connected. Your next meeting with other people shows here."
             )
+        case .overlapping:
+            nothing(
+                "Your next meetings overlap",
+                "With two at one time, Awaaz may not know which one your call is, and then gives it no title. Turning off a calendar you do not need can help."
+            )
         case .meeting(let meeting):
             self.meeting(meeting)
         }
@@ -86,7 +91,10 @@ struct CalendarNextRow: View {
                             .help(meeting.people.formatted(.list(type: .and)))
                     }
                 }
-                note(NextCall.promise(titled: meeting.title != nil, people: meeting.people.count))
+                note(
+                    NextCall.promise(
+                        titled: meeting.title != nil, invited: meeting.invited,
+                        people: meeting.people.count))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let source = accounts.flatMap(\.calendars).first(where: {

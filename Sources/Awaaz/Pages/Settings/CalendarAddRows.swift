@@ -19,16 +19,17 @@ struct CalendarAddRows: View {
 
     // ADR 0017 D66
     static func offer(_ kinds: Set<CalendarAccount.Kind>) -> (title: String, detail: String) {
+        let works =
+            "Google, Microsoft 365 and most others work, even if you use them in a browser or in Outlook."
         if kinds.isEmpty || kinds.contains(.other) {
             return (
-                "Missing a calendar?", "Add your Google, Microsoft or other account to this Mac."
+                "Missing a calendar?", "Add its account to this Mac and it shows here. \(works)"
             )
         }
+        let listed = kinds == [.iCloud] ? "Only iCloud is listed so far. " : ""
         return (
-            "Are your meetings in Google?",
-            kinds.contains(.iCloud)
-                ? "Only iCloud is on this Mac so far. Add your Google account to it, and Awaaz sees it too."
-                : "Add your Google account to this Mac, and Awaaz sees it too."
+            "Are your meetings in another account?",
+            "\(listed)Add that account to this Mac and it shows here. \(works)"
         )
     }
 
@@ -48,7 +49,8 @@ struct CalendarAddRows: View {
             .padding(.bottom, Brand.Spacing.xs)
             step(
                 1, isDone: waits, title: "Sign in to it in System Settings", isNext: true,
-                detail: "Choose Google, sign in, and leave Calendars on."
+                detail:
+                    "Choose Google, Exchange for Microsoft 365, or your own provider, sign in, and leave Calendars on."
             ) {
                 Button("Open Internet Accounts") { model.openAccounts() }
                     .buttonStyle(AwaazButtonStyle(kind: waits ? .secondary : .primary))

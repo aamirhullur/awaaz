@@ -10,7 +10,7 @@ struct CalendarList: View {
     @State private var query = ""
 
     var body: some View {
-        let total = accounts.reduce(0) { $0 + $1.calendars.count }
+        let total = Self.total(accounts)
         VStack(spacing: 0) {
             if total > Brand.CalendarCard.searchedRows {
                 PageSearchField(
@@ -30,9 +30,15 @@ struct CalendarList: View {
         }
     }
 
+    private static func total(_ accounts: [CalendarAccount]) -> Int {
+        accounts.reduce(0) { $0 + $1.calendars.count }
+    }
+
     static func matching(_ query: String, in accounts: [CalendarAccount]) -> [CalendarAccount] {
         let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return accounts }
+        guard total(accounts) > Brand.CalendarCard.searchedRows, !query.isEmpty else {
+            return accounts
+        }
         return accounts.compactMap { account in
             if account.name.localizedStandardContains(query) { return account }
             let found = account.calendars.filter { $0.name.localizedStandardContains(query) }
