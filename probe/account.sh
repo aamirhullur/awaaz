@@ -14,7 +14,7 @@ $X fill "$S" "User Name" "$ME"
 $X fill "$S" "Password" "probe"
 $X fill "$S" "Server Address" "127.0.0.1"
 $X fill "$S" "Server Path" "/mira.castellanos%40kestrel.example/"
-$X fill "$S" "Port" "5232"
-$X off "$S" "SSL"; sleep 1; shot filled
+$X off "$S" "SSL"; sleep 1
+$X fill "$S" "Port" "5232"; sleep 1; shot filled
 $X press "$S" "Sign In" AXButton; sleep 10; shot signed
 $X press "$S" "Done" AXButton; sleep 5; shot done

@@ -85,6 +85,7 @@ func type(_ text: String) {
         var c = u
         for d in [true, false] {
             let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)
+            e?.flags = []
             e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
             e?.post(tap: .cghidEventTap)
             usleep(15_000)
@@ -111,7 +112,9 @@ case "fill":
             let q = frame(e)
             mouse(CGPoint(x: q.maxX - 12, y: q.midY))
             usleep(200_000)
-            key(0, .maskCommand)
+            if !value(e).isEmpty {
+                AXUIElementSetAttributeValue(e, "AXValue" as CFString, "" as CFString)
+            }
             type(a[3])
             usleep(200_000)
             print("ok fill", a[2], texts(e), q)
