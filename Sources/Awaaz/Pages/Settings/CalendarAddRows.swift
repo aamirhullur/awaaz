@@ -50,7 +50,7 @@ struct CalendarAddRows: View {
             step(
                 1, isDone: waits, title: "Sign in to it in System Settings", isNext: true,
                 detail:
-                    "Choose Google, Exchange for Microsoft 365, or your own provider, sign in, and leave Calendars on."
+                    "Click Add Account and type your email, or choose from the list, where Microsoft 365 is called Exchange. Leave Calendars on."
             ) {
                 Button("Open Internet Accounts") { model.openAccounts() }
                     .buttonStyle(AwaazButtonStyle(kind: waits ? .secondary : .primary))
