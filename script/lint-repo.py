@@ -1254,8 +1254,8 @@ MEMBER_NAME = re.compile(r"\b(?:let|var|func|case)[ \t]+`?([a-z]\w*)`?")
 BARE_MEMBER = re.compile(r"(?<![\w\])?!}\"`>.])(?<!\brounded\()\.([a-z]\w*)\b")
 # ADR 0014 D138
 SYSTEM_MEMBERS = set(
-    "all clear command commit contains control disabled down dropped element error failure fixed format general joined key "
-    "limit minutes muted nanoseconds none off option shift sound standard success system type".split())
+    "all clear command commit contains control day disabled down dropped element error failure fixed format general hour "
+    "joined key limit minute minutes month muted nanoseconds none off option shift sound standard success system type weekday year".split())
 TESTING_NAME = re.compile(r"@(?:Test|Suite)\b|#(?:expect|require)\b|\bCustomTestStringConvertible\b|\bIssue\.record\b")
 
 
