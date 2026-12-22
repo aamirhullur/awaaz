@@ -626,7 +626,7 @@ final class MeetingCoordinator {
         let callIsBrowser = live?.callIsBrowser == true
         // ADR 0017 D55
         let invited = live?.event?.invited
-        // ADR 0017 D62
+        // ADR 0017 D72
         let invites = live?.event?.invites
         takes.dictating = nil
         live = nil

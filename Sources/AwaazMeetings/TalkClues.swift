@@ -56,7 +56,7 @@ struct TalkClues: Sendable {
         }
     }
 
-    // ADR 0017 D60
+    // ADR 0017 D70
     private mutating func introduce(_ place: Place) -> Int? {
         let sentence = place.said.sentence
         let keys = sentence.keys
@@ -151,7 +151,7 @@ struct TalkClues: Sendable {
         if spots.count == 1 { read(spots[0].name, spots[0].shape, place) }
     }
 
-    // ADR 0017 D60
+    // ADR 0017 D70
     private mutating func read(_ name: InvitedNames.Found, _ shape: Shape, _ place: Place) {
         let sentence = place.said.sentence
         let lead = sentence.keys.prefix(name.start)
@@ -190,7 +190,7 @@ struct TalkClues: Sendable {
         }
     }
 
-    // ADR 0017 D61
+    // ADR 0017 D71
     private mutating func hearStranger(_ place: Place) {
         let sentence = place.said.sentence
         let keys = sentence.keys
@@ -233,7 +233,7 @@ struct TalkClues: Sendable {
         denials[Denial(voice: id, person: person), default: 0] += weight
     }
 
-    // ADR 0017 D61
+    // ADR 0017 D71
     private mutating func speakOf(
         _ form: InvitedNames.Form, then after: some Collection<String>, _ place: Place
     ) {

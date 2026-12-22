@@ -439,7 +439,7 @@ A saved call of several people reads You, Priya, Speaker 3: the calendar names s
 
 `MeetingTalk` takes the lines with the voice of each, the people invited, the names voices already have and the person's dictionary, and gives each unnamed voice one name, two when it is truly between two people, or nothing. Each name comes with the clue behind it: the line, its words as said (at most 12) and who said them, so a screen can show the reason and the person can judge it. It is a suggestion, never a name: nothing is stored under it.
 
-The invited people are the only names it can offer. `InviteList` leaves out rooms and the person's own addresses, as D55 does. It keeps those who declined, marked, so "Thanks, Raj" to someone who declined after all counts against another name instead of being unknown, though Raj is not offered. It also says whether the list is whole: a group, someone the calendar gives no kind for, or someone with no name means others may be on the call, which matters to D61's last step. Unlike D55 it does not ask for a link to the call app: with a wrong event the names said on the call are mostly not the names invited, so there is no clue. The list lives in memory with the rest of the event (D28, D31).
+The invited people are the only names it can offer. `InviteList` leaves out rooms and the person's own addresses, as D55 does. It keeps those who declined, marked, so "Thanks, Raj" to someone who declined after all counts against another name instead of being unknown, though Raj is not offered. It also says whether the list is whole: a group, someone the calendar gives no kind for, or someone with no name means others may be on the call, which matters to D71's last step. Unlike D55 it does not ask for a link to the call app: with a wrong event the names said on the call are mostly not the names invited, so there is no clue. The list lives in memory with the rest of the event (D28, D31).
 
 The rules are English. In another language the names are still found, but only a few of the shapes around them, so it says little.
 
@@ -463,7 +463,7 @@ A person is heard by first name, full name, first and last name, and the diction
 
 Close to 300 first names are also words, months, places or assistants (Will, Mark, Grace, May). Those need all three signs of calling at once: a capital, a pause on each side unless a thanks or greeting stands before, and a "you" in the sentence or thanks. "Thanks, will do", "mark that down" and "Perfect, May" name nobody.
 
-### D60. A clue weighs by how rarely it is wrong
+### D70. A clue weighs by how rarely it is wrong
 
 Where: `Sources/AwaazMeetings/TalkClues.swift` (TalkClues.certain, TalkClues.clear, TalkClues.weak, TalkClues.introduce(_:), TalkClues.read(_:_:_:))
 
@@ -473,7 +473,7 @@ Where: `Sources/AwaazMeetings/TalkClues.swift` (TalkClues.certain, TalkClues.cle
 
 Thanks next to a goodbye or "for coming", "for joining" or "for having me" give nothing: they go to a guest, whoever spoke last. On public transcripts these were most of the wrong thanks.
 
-### D61. A name is offered only well ahead of every rival, and the last person to the last voice
+### D71. A name is offered only well ahead of every rival, and the last person to the last voice
 
 Where: `Sources/AwaazMeetings/TalkClues+Naming.swift` (TalkClues.suggestions, TalkClues.offer(to:from:), TalkClues.lastLeft(_:_:)), `Sources/AwaazMeetings/TalkClues.swift` (TalkClues.hearStranger(_:), TalkClues.speakOf(_:then:_:)), `Tests/AwaazMeetingsTests/MeetingTalkTests.swift` (whateverIsSaidNoOneButAFreeInviteeIsOffered)
 
@@ -491,10 +491,10 @@ The rules were found with a Python copy of them, not in the repo, on 220 public 
 
 How well the voices are sorted matters most. On the same 25 minute cuts, 10% of the turns put on a wrong voice gave 13 wrong of 216 names, and two people sorted into one voice gave 31 wrong of 107. With a third of the speakers not invited, 8 of 151 were wrong, 5 of them from the last step. These are edited transcripts of podcasts, where people name each other more, and with cleaner text, than on most calls; the rules have not been tried on a real call.
 
-### D62. The rules run when the end sort finishes, and only counts are logged until a screen shows the names
+### D72. The rules run when the end sort finishes, and only counts are logged until a screen shows the names
 
 Where: `Sources/Awaaz/Meetings/MeetingCoordinator+Speakers.swift` (MeetingCoordinator.completeSorting(of:with:marks:invited:invites:in:), MeetingCoordinator.logNamesFromTalk(of:_:_:invites:in:)), `Sources/Awaaz/Meetings/SpeakerAssignment+Talk.swift` (SpeakerAssignment.suggestedNames(in:invites:dictionary:)), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (stop, sort), `Tests/AwaazTests/TalkNamingTests.swift`
 
-Once a meeting's voices are sorted and stored, and one of them has no name, the rules read the lines against the event's people and the log says how many unnamed voices they would name and how many of those as the last one left. No name, word or line is logged (D31). That shows on real calls how often there is anything to suggest, before any screen depends on it. It runs after the meeting is stored as ready, so it cannot change what is saved. The Saved card waits for it: the Python copy (D61) reads the longest of its 220 transcripts, 22,700 words, in 0.09 s; the Swift has not been timed.
+Once a meeting's voices are sorted and stored, and one of them has no name, the rules read the lines against the event's people and the log says how many unnamed voices they would name and how many of those as the last one left. No name, word or line is logged (D31). That shows on real calls how often there is anything to suggest, before any screen depends on it. It runs after the meeting is stored as ready, so it cannot change what is saved. The Saved card waits for it: the Python copy (D71) reads the longest of its 220 transcripts, 22,700 words, in 0.09 s; the Swift has not been timed.
 
 The names do not go into the suggestions a saved meeting shows today (ADR 0011 D402): those read "Sounds like", which would give a false reason, and they are worked out when the meeting is opened, when the invite list is gone (D31). A screen that shows these names has to say the clue, and keep the suggestions when the sort ends or keep the list.

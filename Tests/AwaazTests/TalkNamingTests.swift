@@ -7,7 +7,7 @@ import Testing
 
 @testable import Awaaz
 
-// ADR 0017 D62
+// ADR 0017 D72
 @MainActor @Suite struct TalkNamingTests {
     static let invites = InviteList(
         you: "Ines Okafor",

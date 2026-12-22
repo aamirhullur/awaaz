@@ -98,7 +98,7 @@ import Testing
         #expect(offered[voice]?.map(\.name) == ["Dr. Tom Becker (Kestrel)"])
     }
 
-    // ADR 0017 D61
+    // ADR 0017 D71
     @Test func whateverIsSaidNoOneButAFreeInviteeIsOffered() {
         var random = Seeded(state: 57)
         let invites = InviteList(

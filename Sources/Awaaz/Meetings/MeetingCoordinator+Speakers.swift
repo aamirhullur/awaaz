@@ -42,7 +42,7 @@ extension MeetingCoordinator {
                 logger.notice(
                     "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers, \(named(.meet), privacy: .public) named by Meet, \(named(.calendar), privacy: .public) by the calendar and \(named(.voiceprint), privacy: .public) by voiceprint"
                 )
-                // ADR 0017 D62
+                // ADR 0017 D72
                 if let invites, assignment.speakers.contains(where: { $0.name == nil }) {
                     await logNamesFromTalk(
                         of: meeting, lines, assignment, invites: invites, in: store)
@@ -61,7 +61,7 @@ extension MeetingCoordinator {
         }
     }
 
-    // ADR 0017 D62
+    // ADR 0017 D72
     private nonisolated static func logNamesFromTalk(
         of meeting: UUID, _ lines: [MeetingLineRecord], _ assignment: SpeakerAssignment,
         invites: InviteList, in store: TakeStore

@@ -1,6 +1,6 @@
 import Foundation
 
-// ADR 0017 D61
+// ADR 0017 D71
 extension TalkClues {
     private struct Offer {
         let person: Int

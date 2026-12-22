@@ -3,7 +3,7 @@ import AwaazMeetings
 import AwaazStore
 import Foundation
 
-// ADR 0017 D62
+// ADR 0017 D72
 nonisolated extension SpeakerAssignment {
     func suggestedNames(
         in talk: [MeetingLineRecord], invites: InviteList, dictionary: [Replacement] = []
