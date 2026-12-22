@@ -50,11 +50,44 @@ import Testing
         #expect(!Self.list([Self.ines, Self.tom, attendee]).isWhole)
     }
 
-    @Test func aGroupThatDeclinedLeavesTheListWhole() {
+    @Test func aGroupThatDeclinedLeavesTheListOpenAndAPersonWhoDidLeavesItWhole() {
         let group = Attendee(
             name: "Design list", email: "design@kestrel.example", kind: .group,
             response: .declined)
-        #expect(Self.list([Self.ines, Self.tom, group]).isWhole)
+        let lena = Attendee(
+            name: "Lena Ruiz", email: "lena@kestrel.example", response: .declined)
+        #expect(!Self.list([Self.ines, Self.tom, group]).isWhole)
+        #expect(Self.list([Self.ines, Self.tom, lena]).isWhole)
+    }
+
+    @Test func oneNameAtTwoAddressesIsOnePersonAndThePersonsOwnIsNoGuest() {
+        let again = Attendee(
+            name: "Becker, Tom", email: "tom@mail.example", response: .declined)
+        let home = Attendee(name: "ines okafor", email: "ines@mail.example")
+        let twice = Self.list([Self.ines, again, Self.tom])
+        #expect(twice.people == [InviteList.Person(name: "Tom Becker")])
+        #expect(!twice.isWhole, "a namesake may be on the call")
+        let own = Self.list([Self.ines, Self.tom, home])
+        #expect(own.people == [InviteList.Person(name: "Tom Becker")])
+        #expect(!own.isWhole)
+    }
+
+    // ADR 0017 D59
+    @Test(arguments: [
+        ("Tom", "Tom Becker", true), ("tom becker", "Tom Becker", true),
+        ("Zoe Lindqvist", "Zo\u{EB} Lindqvist", true), ("Becker, Tom", "Tom Becker", true),
+        ("Becker, Tom", "Tom", true), ("Chris", "Christopher Lee", true),
+        ("Chris Lee", "Christopher Lee", true), ("Dr. Tom Becker", "Tom Becker", true),
+        ("Tom A. Becker", "Tom Becker", true), ("T. Becker", "Tom Becker", true),
+        ("\u{1F98A}", "\u{1F98A}", true), ("Tom Becker", "Tom Okafor", false),
+        ("Raj Patel", "Ravi Patel", false), ("Tommy", "Tom Becker", false),
+        ("Dan", "Dana Cole", false), ("", "Tom Becker", false), ("(", "\u{1F98A}", false),
+    ])
+    func oneFirstNameIsThatPersonAndAnotherSurnameIsNot(
+        _ one: String, _ other: String, _ same: Bool
+    ) {
+        #expect(InviteList.isSamePerson(one, other) == same)
+        #expect(InviteList.isSamePerson(other, one) == same)
     }
 
     @Test func aGroupIsNobodyToName() {

@@ -114,7 +114,7 @@ struct TalkClues: Sendable {
         if InvitedNames.isWord(form), !(word.isCapital && (isClear || isNamed)) { return nil }
         add(
             form, to: place.speaker, weight: Self.certain, .introduced, place,
-            first..<(speaks ? stop + 1 : stop))
+            first..<(speaks ? stop + 1 : stop), naming: start..<stop)
         return start
     }
 
@@ -168,10 +168,12 @@ struct TalkClues: Sendable {
             let span = shape == .leading ? name.start..<sentence.keys.count : 0..<name.stop
             add(
                 name.form, to: next.voice, weight: next.isSure ? Self.clear : Self.weak, .asked,
-                place, span)
+                place, span, naming: name.span)
         } else if Self.greets(lead) {
             guard let next = answer(to: place) else { return }
-            add(name.form, to: next.voice, weight: Self.weak, .greeted, place, 0..<name.stop)
+            add(
+                name.form, to: next.voice, weight: Self.weak, .greeted, place, 0..<name.stop,
+                naming: name.span)
         } else if Self.credits(lead, name.isWord)
             || rest.first.map({ TalkWords.thanks.contains($0) }) == true
             || TalkWords.hold(rest.prefix(4), any: TalkWords.credit)
@@ -186,7 +188,7 @@ struct TalkClues: Sendable {
                 ? name.stop : min(name.stop + 4, sentence.keys.count)
             add(
                 name.form, to: last.voice, weight: isClear ? Self.clear : Self.weak, .thanked,
-                place, 0..<stop)
+                place, 0..<stop, naming: name.span)
         }
     }
 
@@ -201,27 +203,31 @@ struct TalkClues: Sendable {
             guard index > 0, index < keys.count, sentence.ends(at: index),
                 InvitedNames.isStranger(sentence.words[index]), let next = answer(to: place)
             else { return }
-            add([keys[index]], to: next.voice, weight: Self.clear, .asked, place, 0..<index + 1)
+            add(
+                [keys[index]], to: next.voice, weight: Self.clear, .asked, place, 0..<index + 1,
+                naming: index..<index + 1)
         } else if TalkWords.thanks.contains(keys[0]), place.said.before <= Self.opening {
             let index = keys[1] == "you" ? 2 : 1
             guard index < keys.count, InvitedNames.isStranger(sentence.words[index]),
                 let last = neighbour(of: place.turn, by: -1)
             else { return }
-            add([keys[index]], to: last.voice, weight: Self.clear, .thanked, place, 0..<index + 1)
+            add(
+                [keys[index]], to: last.voice, weight: Self.clear, .thanked, place, 0..<index + 1,
+                naming: index..<index + 1)
         }
     }
 
     private mutating func add(
         _ form: InvitedNames.Form, to voice: MeetingTalk.Voice, weight: Int, _ kind: NameClue.Kind,
-        _ place: Place, _ span: Range<Int>
+        _ place: Place, _ span: Range<Int>, naming name: Range<Int>
     ) {
         guard case .speaker(let id) = voice else { return }
         points.append(
             Point(
                 names: names.candidates(for: form, of: id), voice: id, weight: weight,
                 clue: NameClue(
-                    kind: kind, line: place.said.line.id, words: place.said.quote(span),
-                    speaker: place.speaker)))
+                    kind: kind, line: place.said.line.id,
+                    words: place.said.quote(span, naming: name), speaker: place.speaker)))
     }
 
     private mutating func deny(

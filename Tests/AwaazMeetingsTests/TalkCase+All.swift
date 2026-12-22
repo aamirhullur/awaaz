@@ -680,7 +680,7 @@ extension TalkCase {
 
     private static let lastLeft: [TalkCase] = [
         TalkCase(
-            "the last voice is the last person",
+            "the last voice while another name is only offered",
             invited: ["Tom Becker", "Lena Ruiz"],
             talk: [
                 "A: The build is green.",
@@ -688,11 +688,10 @@ extension TalkCase {
                 "B: Support is quiet. \(goesOn)",
             ],
             answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom"),
-                "B": Answer("Lena Ruiz", by: .last, line: 2, "Thanks, Tom"),
+                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
             ]),
         TalkCase(
-            "the last voice after a name given by hand",
+            "the last voice is the last person once every other has a name",
             invited: ["Tom Becker", "Lena Ruiz"],
             talk: [
                 "A: The build is green.",
@@ -703,6 +702,24 @@ extension TalkCase {
                 "B": Answer("Lena Ruiz", by: .last, line: 2, "Thanks, Tom")
             ],
             given: ["A": "Tom Becker"]),
+        TalkCase(
+            "the last voice when someone else declined",
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"],
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. \(goesOn)",
+            ],
+            given: ["A": "Tom Becker"], declined: ["Raj Patel"]),
+        TalkCase(
+            "the last voice when one name fits two people",
+            invited: ["Tom Becker", "Tom Archer", "Lena Ruiz"],
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. \(goesOn)",
+            ],
+            given: ["A": "Tom"]),
         TalkCase(
             "no clue that the list fits the call",
             invited: ["Tom Becker", "Lena Ruiz"],
@@ -723,11 +740,7 @@ extension TalkCase {
                 "B: Support is quiet. \(goesOn)",
                 "D: Hello.",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom"),
-                "C": Answer("Raj Patel", by: .thanked, line: 4, "Thanks, Raj"),
-            ],
-            given: ["D": "Sam"]),
+            given: ["A": "Tom Becker", "C": "Raj Patel", "D": "Sam"]),
         TalkCase(
             "a group was invited too",
             invited: ["Tom Becker", "Lena Ruiz"],
@@ -736,10 +749,7 @@ extension TalkCase {
                 "Y: Thanks, Tom.",
                 "B: Support is quiet. \(goesOn)",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
-            ],
-            isWhole: false),
+            given: ["A": "Tom Becker"], isWhole: false),
         TalkCase(
             "someone not invited is on the call",
             invited: ["Tom Becker", "Lena Ruiz"],
@@ -749,9 +759,7 @@ extension TalkCase {
                 "B: Support is quiet. \(goesOn)",
                 "Y: Thanks, Sam.",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
-            ]),
+            given: ["A": "Tom Becker"]),
         TalkCase(
             "the last person is away",
             invited: ["Tom Becker", "Lena Ruiz"],
@@ -760,9 +768,7 @@ extension TalkCase {
                 "Y: Thanks, Tom.",
                 "B: Support is quiet. \(goesOn)",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
-            ]),
+            given: ["A": "Tom Becker"]),
         TalkCase(
             "is Lena joining? No",
             invited: ["Tom Becker", "Lena Ruiz"],
@@ -772,9 +778,7 @@ extension TalkCase {
                 "Y: Thanks, Tom.",
                 "B: Support is quiet. \(goesOn)",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 3, "Thanks, Tom")
-            ]),
+            given: ["A": "Tom Becker"]),
         TalkCase(
             "a last voice that said a word or two",
             invited: ["Tom Becker", "Lena Ruiz"],
@@ -783,9 +787,7 @@ extension TalkCase {
                 "Y: Thanks, Tom.",
                 "B: Okay then.",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
-            ]),
+            given: ["A": "Tom Becker"]),
         TalkCase(
             "two voices and two people left",
             invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"],
@@ -795,8 +797,6 @@ extension TalkCase {
                 "B: Support is quiet. \(goesOn)",
                 "C: Sales is quiet too. \(goesOn)",
             ],
-            answers: [
-                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
-            ]),
+            given: ["A": "Tom Becker"]),
     ]
 }

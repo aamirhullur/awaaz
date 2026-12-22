@@ -107,6 +107,41 @@ import Testing
         }
     }
 
+    // ADR 0016 D18
+    // ADR 0017 D72
+    @Test func aCallOfSeveralWhoseEndSortFailsStillReadsTheTalkForNames() async throws {
+        let voices = FakeVoices(speakers: [0, 1, 0], finishFails: true, tellsVoices: true)
+        let said = [30: "the build is green", 40: "thanks Tamsin", 25: "the notes are out"]
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"],
+            hears: { said[Int((($0.map(abs).max() ?? 0) * 100).rounded())] ?? "" })
+        let ines = CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@orbitlabs.example")
+        let calendar = FakeCalendar(access: .granted) { start in
+            [
+                CalendarEvent(
+                    title: "Three of us", start: start.addingTimeInterval(-60),
+                    end: start.addingTimeInterval(1800), origin: .own, url: Self.link,
+                    attendees: [Self.you, Self.tamsin, ines])
+            ]
+        }
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: recognizer, voices: { voices.startUp() },
+            releaseHolds: { voices.releaseHolds() }, calendar: calendar, callApps: [Self.zoom]
+        ) { call in
+            threeCallLines(call)
+            try await call.start(app: Self.zoom)
+            try #require(await eventually { call.meetings.eventContext != nil })
+            call.play(through: 26)
+            try #require(
+                await eventually { shown(call) == ["Speaker 1", "Speaker 2", "Speaker 1"] })
+            await call.meetings.stop()
+            let transcript = try #require(call.transcript)
+            #expect(transcript.meeting.state == .ready)
+            #expect(transcript.speakers.map(\.name) == [nil, nil])
+            #expect(transcript.speakers.map(\.clue?.name) == ["Tamsin Hale", nil])
+        }
+    }
+
     @Test func anEventWithNoCallLinkNamesNoOne() async throws {
         let voices = FakeVoices(speakers: [0, 0, 0], tellsVoices: true)
         let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne(link: nil))

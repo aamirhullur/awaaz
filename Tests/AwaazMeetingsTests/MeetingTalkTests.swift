@@ -29,8 +29,8 @@ import Testing
                 }
             }
         }
-        #expect(TalkCase.all.count == 82)
-        #expect(score == Score(right: 46, wrong: 0, silent: 65, missed: 0))
+        #expect(TalkCase.all.count == 84)
+        #expect(score == Score(right: 37, wrong: 0, silent: 68, missed: 0))
     }
 
     @Test(arguments: TalkCase.all)
@@ -65,21 +65,30 @@ import Testing
         #expect(MeetingTalk(lines, invited: tom).suggestions.isEmpty)
     }
 
-    @Test func aLongQuestionIsQuotedByItsFirstWords() throws {
+    @Test(arguments: [
+        (
+            "Tom, can you say how the move to the new billing pages went for the two teams last week?",
+            "Tom, can you say how the move to the new billing pages..."
+        ),
+        (
+            "So what do you think about moving the whole launch to the second week, Tom?",
+            "...you think about moving the whole launch to the second week, Tom"
+        ),
+        (
+            "What do you think about moving the launch to Monday, Tom?",
+            "What do you think about moving the launch to Monday, Tom"
+        ),
+    ])
+    func aLongQuestionIsCutAroundTheNameAndSaysSo(asked: String, quoted: String) throws {
         let tom = InviteList(people: [InviteList.Person(name: "Tom Becker")])
         let voice = UUID()
         let lines = [
-            MeetingTalk.Line(
-                id: 1, voice: .you, start: 0, end: 6,
-                text:
-                    "Tom, can you say how the move to the new billing pages went for the two teams last week?"
-            ),
+            MeetingTalk.Line(id: 1, voice: .you, start: 0, end: 6, text: asked),
             MeetingTalk.Line(
                 id: 2, voice: .speaker(voice), start: 6.2, end: 8, text: "It went well."),
         ]
         let offered = try #require(MeetingTalk(lines, invited: tom).suggestions[voice])
-        #expect(
-            offered.map(\.clue.words) == ["Tom, can you say how the move to the new billing pages"])
+        #expect(offered.map(\.clue.words) == [quoted])
     }
 
     // ADR 0017 D59

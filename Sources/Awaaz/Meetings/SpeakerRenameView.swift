@@ -29,17 +29,7 @@ struct SpeakerRenameView: View {
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             // ADR 0011 D402
             if let suggestion {
-                HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
-                    Text("Sounds like \(suggestion.name)")
-                        .font(Brand.Font.historyMeta)
-                        .foregroundStyle(Brand.Color.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button("Use", action: suggestion.accept)
-                        .buttonStyle(.awaaz)
-                        .accessibilityLabel("Name \(name) as \(suggestion.name)")
-                        .accessibilityIdentifier("meetings.rename.suggestion")
-                }
+                SuggestionReason(suggestion: suggestion, speaker: name)
             }
             TextField("Name", text: $draft)
                 .awaazField(focused: focused)
