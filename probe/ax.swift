@@ -70,7 +70,66 @@ func key(_ c: CGKeyCode, _ f: CGEventFlags = []) {
         usleep(40_000)
     }
 }
+func all(_ app: String, _ roles: [String]) -> [AXUIElement] {
+    var out: [AXUIElement] = []
+    for r in roots(app) {
+        _ = walk(r, 0) { e, _ in
+            if roles.contains(s(e, "AXRole")) { out.append(e) }
+            return false
+        }
+    }
+    return out
+}
+func type(_ text: String) {
+    for u in text.utf16 {
+        var c = u
+        for d in [true, false] {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)
+            e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
+            e?.post(tap: .cghidEventTap)
+            usleep(15_000)
+        }
+    }
+}
+func holds(_ e: AXUIElement, _ text: String) -> Bool {
+    texts(e).contains { $0.localizedCaseInsensitiveContains(text) }
+}
+func input(_ app: String, _ label: String) -> AXUIElement? {
+    let boxes = all(app, ["AXTextField", "AXSecureTextField", "AXComboBox"])
+    if let own = boxes.first(where: { holds($0, label) }) { return own }
+    for w in all(app, ["AXStaticText"]) where holds(w, label) {
+        let y = frame(w).midY
+        let near = boxes.min { abs(frame($0).midY - y) < abs(frame($1).midY - y) }
+        if let near, abs(frame(near).midY - y) < 14 { return near }
+    }
+    return nil
+}
 switch a[0] {
+case "fill":
+    for _ in 0..<10 {
+        if let e = input(a[1], a[2]) {
+            let q = frame(e)
+            mouse(CGPoint(x: q.maxX - 12, y: q.midY))
+            usleep(200_000)
+            key(0, .maskCommand)
+            type(a[3])
+            usleep(200_000)
+            print("ok fill", a[2], texts(e), q)
+            exit(0)
+        }
+        usleep(500_000)
+    }
+    print("NOT FOUND", a[2])
+    exit(1)
+case "off":
+    for e in all(a[1], ["AXCheckBox"]) where holds(e, a[2]) {
+        if value(e) == "1" { AXUIElementPerformAction(e, "AXPress" as CFString) }
+        usleep(300_000)
+        print("ok off", texts(e))
+        exit(0)
+    }
+    print("NOT FOUND", a[2])
+    exit(1)
 case "apps":
     for r in NSWorkspace.shared.runningApplications {
         print(r.processIdentifier, r.bundleIdentifier ?? "-", r.localizedName ?? "-")
@@ -94,6 +153,8 @@ case "dump":
 case "press", "click":
     for _ in 0..<20 {
         if let e = find(a[1], a[2], a.count > 3 ? a[3] : nil) {
+            AXUIElementPerformAction(e, "AXScrollToVisible" as CFString)
+            usleep(300_000)
             let q = frame(e)
             var how = "press"
             if a[0] == "click" || AXUIElementPerformAction(e, "AXPress" as CFString) != .success {
@@ -107,16 +168,7 @@ case "press", "click":
     }
     print("NOT FOUND", a[2])
     exit(1)
-case "type":
-    for u in a[1].utf16 {
-        var c = u
-        for d in [true, false] {
-            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)
-            e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
-            e?.post(tap: .cghidEventTap)
-            usleep(15_000)
-        }
-    }
+case "type": type(a[1])
 case "tab": key(48)
 case "return": key(36)
 case "all": key(0, .maskCommand)
