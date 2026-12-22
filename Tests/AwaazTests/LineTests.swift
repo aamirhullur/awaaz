@@ -76,7 +76,7 @@ import Testing
     @Test func theSideStaysInSightWhileThePageMoves() {
         func drop(_ scrolled: CGFloat, side: CGFloat = 300) -> CGFloat {
             LineGeometry.sideDrop(
-                height: side, in: CGRect(x: 0, y: scrolled, width: 270, height: 520))
+                height: side, in: CGRect(x: 0, y: scrolled, width: 270, height: 420))
         }
         #expect(LineGeometry.sideDrop(height: 300, in: nil) == 0)
         #expect(drop(-120) == 0)
@@ -84,7 +84,7 @@ import Testing
         let long: CGFloat = 700
         #expect(drop(100, side: long) == 0)
         let end = long + drop(900, side: long) - 900
-        #expect(end == 520 - Brand.Line.pageBottom)
+        #expect(end == 420)
     }
 
     @Test func aDayOfTheWeekIsDrawnOnlyWhereItFitsAboveTheHours() {
@@ -227,9 +227,9 @@ import Testing
 
     // ADR 0011 D404
     @Test func aLongTitleIsCutInTheBar() {
-        #expect(LineCrumbs.short("Release planning") == "Release planning")
-        let long = LineCrumbs.short(String(repeating: "Release planning, ", count: 9))
-        #expect(long.count <= Brand.Line.titleCrumb)
+        #expect(LineCrumbs.short("Release planning", to: 16) == "Release planning")
+        let long = LineCrumbs.short(String(repeating: "Release planning, ", count: 9), to: 40)
+        #expect(long.count <= 40)
         #expect(long.hasSuffix("..."))
     }
 

@@ -6,7 +6,10 @@ struct LineWindow: View {
     let line: LineModel
     @Environment(AppState.self) private var appState
     @FocusState private var isAskFocused: Bool
+    @FocusState private var isPageFocused: Bool
     @State private var isPinched = false
+    // ADR 0011 D404
+    @State private var isNarrow = false
 
     var body: some View {
         TimelineView(.everyMinute) { timeline in
@@ -18,18 +21,24 @@ struct LineWindow: View {
         .flavorTitle(title)
         .toolbar {
             // ADR 0011 D404
-            ToolbarItem(placement: .navigation) { LineCrumbs(line: line) }
+            ToolbarItem(placement: .navigation) { LineCrumbs(line: line, isNarrow: isNarrow) }
                 .sharedBackgroundVisibility(.hidden)
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) { LineTools(line: line, find: ask) }
                 .sharedBackgroundVisibility(.hidden)
         }
+        // ADR 0011 D404
+        .onGeometryChange(for: Bool.self) { geometry in
+            geometry.size.width < Brand.Line.wideLeast
+        } action: { isNow in
+            isNarrow = isNow
+        }
         // ADR 0011 D417
-        .onAppear { Task { isAskFocused = true } }
+        .onAppear { Task { focus() } }
         .onExitCommand { line.zoomOut() }
         .simultaneousGesture(pinch)
         // ADR 0011 D417
-        .onChange(of: line.pageID) { if line.place.isOnTheLine { isAskFocused = true } }
+        .onChange(of: line.pageID) { focus() }
         .onChange(of: line.lit) { _, lit in if lit == nil { isAskFocused = true } }
         // ADR 0011 D410
         .onChange(of: appState.coordinator.activity) { _, activity in
@@ -51,6 +60,10 @@ struct LineWindow: View {
                     .transition(Brand.Motion.pageTransition)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // ADR 0011 D417
+            .focusable(!line.place.isOnTheLine, interactions: .edit)
+            .focusEffectDisabled()
+            .focused($isPageFocused)
             .scrollContentBackground(.hidden)
             .background(Brand.Color.page)
             .clipped()
@@ -117,6 +130,11 @@ struct LineWindow: View {
         case .call: line.focused?.title ?? Page.meetings.title
         case .words, .privacy, .settings: line.place.page.title
         }
+    }
+
+    // ADR 0011 D417
+    private func focus() {
+        if line.place.isOnTheLine { isAskFocused = true } else { isPageFocused = true }
     }
 
     private func ask() {

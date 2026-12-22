@@ -28,7 +28,7 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
                     head
                     columns
                     Color.clear
-                        .frame(height: Brand.Line.pageBottom)
+                        .frame(height: 0)
                         .accessibilityHidden(true)
                         .id(Self.end)
                 }
@@ -41,6 +41,8 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
                     isWide = fits
                 }
             }
+            // ADR 0011 D404
+            .contentMargins(.bottom, Brand.Line.pageBottom, for: .scrollContent)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.containerSize.height
                     >= geometry.contentSize.height - Brand.Meetings.followSlack
@@ -62,7 +64,7 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
                 guard let scroll else { return }
                 // ADR 0011 D417
                 withAnimation(reduceMotion || scroll.isAtOnce ? nil : Brand.Motion.fade) {
-                    proxy.scrollTo(scroll.spot, anchor: .center)
+                    proxy.scrollTo(scroll.spot, anchor: scroll.isInSight ? nil : .center)
                 }
             }
         }

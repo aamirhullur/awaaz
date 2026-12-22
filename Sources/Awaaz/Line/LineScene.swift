@@ -13,6 +13,8 @@ struct LineScroll: Equatable {
     let count: Int
     // ADR 0011 D417
     let isAtOnce: Bool
+    // ADR 0011 D404
+    let isInSight: Bool
 }
 
 // ADR 0011 D403

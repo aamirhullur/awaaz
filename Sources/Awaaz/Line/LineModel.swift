@@ -466,9 +466,17 @@ final class LineModel {
     }
 
     // ADR 0011 D404
-    private func bring(_ spot: LineSpot?, atOnce: Bool = false) {
+    func unfold(_ spot: LineSpot) {
+        lit = spot
+        bring(spot, inSight: true)
+    }
+
+    // ADR 0011 D404
+    private func bring(_ spot: LineSpot?, atOnce: Bool = false, inSight: Bool = false) {
         scrolls += 1
-        scroll = spot.map { LineScroll(spot: $0, count: scrolls, isAtOnce: atOnce) }
+        scroll = spot.map {
+            LineScroll(spot: $0, count: scrolls, isAtOnce: atOnce, isInSight: inSight)
+        }
     }
 
     func open(_ hit: LineHit) {
@@ -504,8 +512,8 @@ final class LineModel {
         }
         switch place {
         case .call(let id): go(to: .day, lit: .call(id))
-        case .day where lit != nil: lit = nil
-        case .day: go(to: .week)
+        case .day:
+            if case .talk = lit { lit = nil } else { go(to: .week) }
         case .week: break
         case .words, .privacy, .settings: go(to: .day)
         }
@@ -569,9 +577,10 @@ final class LineModel {
 
     // ADR 0011 D417
     func playLit() -> Bool {
-        guard query.isEmpty, place == .day, case .talk(let id) = lit, let history,
+        guard query.isEmpty else { return false }
+        guard place == .day, case .talk(let id) = lit, let history,
             shown.talks.contains(where: { $0.id == id && $0.hasAudio })
-        else { return false }
+        else { return true }
         do {
             try playback.toggle(take: id) { try history.audio(for: id) }
             clear(.sound)

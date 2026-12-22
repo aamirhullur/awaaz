@@ -85,5 +85,28 @@ extension E2E {
                 #expect(try await app.text(.id("line.title")) == "Safari call")
             }
         }
+
+        // ADR 0011 D417
+        @Test func undoAfterAQuestionTakesTheDeleteBack() async throws {
+            try await withApp { app in
+                try await Self.turnOn(app)
+                let field = try await app.element(.id("line.ask"))
+                try app.enter("signing work", into: field)
+                try await app.element(.id("line.hit")).press()
+                try await app.press(.id("line.call.delete"))
+                try await app.waitGone(.id("line.call.delete"))
+                try await app.pressMenuItem(["Edit", "Undo"], identifier: "undo:")
+                try await app.waitOrSkip(
+                    "the call back after Edit > Undo",
+                    because:
+                        "Undo acts on the key window, and an app in the background may have none"
+                ) {
+                    app.mainWindowNow?.first(
+                        AXQuery.id("line.call").with(text: .contains("Safari call"))) != nil
+                        || app.mainWindowNow?.first(.id("line.hit")) != nil
+                }
+                #expect(app.mainWindowNow?.first(.id("line.hit")) == nil)
+            }
+        }
     }
 }
