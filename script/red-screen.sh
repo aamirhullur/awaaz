@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 app="$1"; out="$2"; n=0; bad=0
-ls -la "$(dirname "$app")"
+root="$(mktemp -d)"
 check() { # screen, heard, wanted
   n=$((n + 1)); printf '%s\n' "$1" > "$out/$n.screen.txt"
-  "$app" --read-screen 0 --screen-text "$out/$n.screen.txt" --heard "$2" > "$out/$n.log" 2> "$out/$n.err" &
+  "$app" --e2e "$root" --read-screen 0 --screen-text "$out/$n.screen.txt" --heard "$2" > "$out/$n.log" 2> "$out/$n.err" &
   local pid=$!
   for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
   if kill -0 "$pid" 2>/dev/null; then echo "case $n hung"; kill "$pid"; fi
+  local code=0; wait "$pid" || code=$?
+  if [ "$code" != 0 ]; then echo "case $n: the app ended with $code"; cat "$out/$n.err"; fi
   local got; got="$(sed -n 's/^after:  //p' "$out/$n.log")"
   if [ "$got" = "$3" ]; then verdict=ok; else verdict=WRONG; bad=1; fi
   printf '%s | screen: %s | said: %s | written: %s\n' "$verdict" "$1" "$2" "$got" | tee -a "$out/results.txt"
