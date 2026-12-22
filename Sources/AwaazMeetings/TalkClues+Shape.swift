@@ -81,10 +81,15 @@ extension TalkClues {
     ) -> Bool {
         let lead = sentence.keys.prefix(name.start)
         let rest = sentence.keys.dropFirst(name.stop)
+        if !isAlone, !sentence.isQuestion, TalkWords.hold(lead, any: TalkWords.handoffs),
+            !lead.contains(where: { TalkWords.you.contains($0) })
+        {
+            return true
+        }
         switch shape {
         case .trailing:
             let first = lead.first { !TalkWords.openers.contains($0) }
-            return first.map { TalkWords.whom.contains($0) } == true
+            return (first.map { TalkWords.whom.contains($0) } ?? sentence.isQuestion)
                 || lead.last.map { TalkWords.whom.contains($0) } == true
                 || (name.isWord && first.map { TalkWords.whereOrWhen.contains($0) } == true)
         case .leading:

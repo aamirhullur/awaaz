@@ -29,8 +29,8 @@ import Testing
                 }
             }
         }
-        #expect(TalkCase.all.count == 189)
-        #expect(score == Score(right: 71, wrong: 0, silent: 152, missed: 0))
+        #expect(TalkCase.all.count == 199)
+        #expect(score == Score(right: 74, wrong: 0, silent: 159, missed: 0))
     }
 
     @Test(arguments: TalkCase.all)

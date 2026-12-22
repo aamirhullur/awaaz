@@ -50,7 +50,10 @@ enum TalkWords {
     static let toldThat = phrases("that, sharing, sharing that")
     static let farewells = set("coming episode having hosting joining show")
     static let goodbyes = phrases(
-        "bye, goodbye, have a good, have a great, i'll see you, see you, take care, talk soon")
+        """
+        bye, goodbye, have a good, have a great, i'll see you, see you, take care, take care of
+        yourself, take care of yourselves, talk soon
+        """)
     static let beforeName = set(
         """
         agree agreed alright awesome cool exactly explanation idea it ok okay one overview perfect
