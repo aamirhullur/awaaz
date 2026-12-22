@@ -224,6 +224,7 @@ extension OffscreenUI {
                 }
             }
             .padding(Brand.Spacing.md)
+            .frame(width: Brand.Meetings.renameWidth)
             .background(Color(nsColor: .windowBackgroundColor))
             Snapshots.assertScreens(
                 reasons, size: .width(Brand.Meetings.renameWidth), named: "reasons")
