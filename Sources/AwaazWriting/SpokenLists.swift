@@ -36,20 +36,24 @@ public enum SpokenLists {
         var page = Page(text.text)
         let opening = words[list.items[0].lowerBound].start
         let ending = words[words.count - 1].end
-        if list.lead > 0 {
-            let last = words[list.lead - 1]
-            page.copy(from: page.start, to: last.markStart)
-            if reader.takesColon(before: list) {
+        func endLine(before mark: Int) {
+            let last = words[mark - 1]
+            if reader.takesColon(before: mark, itemCount: list.items.count) {
                 page.write(":", from: last.markStart, to: last.markEnd)
             } else {
                 page.copy(from: last.markStart, to: last.markEnd)
             }
             page.copy(from: last.markEnd, to: last.end)
-            page.breakLine(from: last.end, to: words[list.lead])
+            page.breakLine(from: last.end, to: words[mark])
+        }
+        if list.lead > 0 {
+            page.copy(from: page.start, to: words[list.lead - 1].markStart)
+            endLine(before: list.lead)
         } else {
             page.copy(from: page.start, to: words[0].start)
         }
-        page.write(mark(0, in: list), from: words[list.lead].start, to: opening)
+        page.write(mark(1, in: list), from: words[list.lead].start, to: opening)
+        var count = 1
         let endsSentences = list.items.dropLast().contains {
             words[$0.upperBound - 1].endsSentence
         }
@@ -67,11 +71,18 @@ public enum SpokenLists {
                 page.copy(from: last.markStart, to: last.markEnd)
             }
             page.copy(from: last.markEnd, to: last.end)
-            if number + 1 < list.items.count {
-                page.write(
-                    "\n" + mark(number + 1, in: list), from: last.end,
-                    to: words[list.items[number + 1].lowerBound].start)
+            guard number + 1 < list.items.count else { break }
+            let next = words[list.items[number + 1].lowerBound].start
+            count += 1
+            guard let heading = list.headings[number + 1] else {
+                page.write("\n" + mark(count, in: list), from: last.end, to: next)
+                continue
             }
+            count = 1
+            page.write("\n", from: last.end, to: words[heading.lowerBound].start)
+            page.open(words[heading.lowerBound], to: words[heading.upperBound - 1].markStart)
+            endLine(before: heading.upperBound)
+            page.write(mark(count, in: list), from: words[heading.upperBound].start, to: next)
         }
         if list.end < words.count {
             page.breakLine(from: words[list.end - 1].end, to: words[list.end])
@@ -83,7 +94,7 @@ public enum SpokenLists {
     }
 
     private static func mark(_ number: Int, in list: SpokenList) -> String {
-        list.isBulleted ? "- " : "\(number + 1). "
+        list.isBulleted ? "- " : "\(number). "
     }
 
     // ADR 0008 D152

@@ -103,7 +103,6 @@ import Testing
         "One hour to pack. Two hours to drive. Three hours to unpack.",
         "Things got worse. One child cried. Two parents left. Three teachers resigned.",
         "Things to know about her. One brother, two sisters, three cats.",
-        "Number one the crowd shouted. Number two the crowd ignored.",
         "Bullet wounds are rare here. The next bullet missed the wall.",
         "Bullet the dog is fast. The next bullet train leaves at 9.",
         "He bit the bullet. Next bullet train is at 6.",

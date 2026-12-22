@@ -893,7 +893,7 @@ The reader splits the text into words once, each with the punctuation after it, 
 
 ### D149. A list is made when its marks can only be marks
 
-Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.numberedMarkers(anywhere:), SpokenListReader.sequencedMarkers, SpokenListReader.isTold(_:), SpokenListReader.countsItems(_:upTo:isTitled:), SpokenListReader.isStatement(_:), SpokenListReader.asksForList(before:isPair:), SpokenListReader.isPartOfSentence(_:isPaused:), SpokenListReader.numberMarker(at:after:anywhere:)), `Sources/AwaazWriting/SpokenListWords.swift` (SpokenListWords.verbs), `Tests/AwaazWritingTests/SpokenListsTests.swift` (SpokenListsTests), `Tests/AwaazWritingTests/SpokenListShapesTests.swift` (SpokenListShapesTests), `Tests/AwaazWritingTests/SpokenListRunningTests.swift` (SpokenListRunningTests), `Tests/AwaazWritingTests/SpokenListStatementsTests.swift` (SpokenListStatementsTests), `Tests/AwaazWritingTests/SpokenListMarksTests.swift` (SpokenListMarksTests)
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.phrasedMarkers, SpokenListReader.isOwned(_:isLater:), SpokenListReader.runsOn(_:isLater:isLed:opens:), SpokenListReader.isCut(at:itemCount:), SpokenListReader.countsItems(_:isLed:), SpokenListReader.numberedMarkers(anywhere:), SpokenListReader.sequencedMarkers, SpokenListReader.isTold(_:), SpokenListReader.isStatement(_:), SpokenListReader.asksForList(before:isPair:), SpokenListReader.isPartOfSentence(_:isPaused:), SpokenListReader.numberMarker(at:after:anywhere:)), `Sources/AwaazWriting/SpokenListWords.swift` (SpokenListWords.verbs), `Tests/AwaazWritingTests/SpokenListsTests.swift` (SpokenListsTests), `Tests/AwaazWritingTests/SpokenListShapesTests.swift` (SpokenListShapesTests), `Tests/AwaazWritingTests/SpokenListRunningTests.swift` (SpokenListRunningTests), `Tests/AwaazWritingTests/SpokenListStatementsTests.swift` (SpokenListStatementsTests), `Tests/AwaazWritingTests/SpokenListMarksTests.swift` (SpokenListMarksTests), `Tests/AwaazWritingTests/SpokenListPhrasesTests.swift` (SpokenListPhrasesTests)
 
 A person can only trust this when they can guess it, so three sentences hold most of it:
 
@@ -903,7 +903,14 @@ A person can only trust this when they can guess it, so three sentences hold mos
 
 The first two hold wherever the marks stand, after any words and in the middle of a sentence. Before, the same marks made a list after "Things to buy:" and none after "go to the store and get", and a tester could not see why.
 
-**Number and bullet.** Nobody counts in an argument with these words by accident, so two of them are enough, with or without a pause, for statements too ("Listen, number one, I never promised that. Number two, ..."). The fourth tester wrote that very shape once as a list and once as text, so no rule can please both, and this one settles it: who says "number one" is dictating a list. That makes a list of five arguments the testers wanted as text. What stays text is a number that is itself what the sentence speaks of: "Number one is too long", "she was number one", "give number one a try", "I liked number one most", "bus number one ... bus number two". Without a pause a bare noun or a "the" after the number is not enough on its own ("number two yesterday"), so then it takes three marks, and either a first item that is clear or a line before them that announces the list.
+**Number and bullet.** Nobody counts in an argument with these words by accident, so two of them in order are a list, whatever is inside the items and whatever pauses the recognizer wrote, for statements too ("Listen, number one, I never promised that. Number two, ..."). The fourth tester wrote that very shape once as a list and once as text, so no rule can please both, and this one settles it: who says "number one" is dictating a list. That makes a list of five arguments the testers wanted as text.
+
+The fifth tester found four such lists still left as text. One had an item that opens with a number ("number three, two of the authors ..."), one had no pause and a bare name after the number ("number one The Glass Orchard"), one had a name straight after "bullet point", and one had a second heading (D151). The first three fell to checks on how the item starts. For these marks those checks are gone, and what is left asks one thing: is the number part of the sentence? Two kinds of words say yes.
+
+- The words before own it: "my number one reason", "she was number one", "give number one a try", or the same word before every number ("bus number one ... bus number two").
+- The words after go on with it: a verb, a preposition or an "and" with no pause between ("number one is too long", "number one on the list", "number one or number two").
+
+With no pause on either side of the first number, something must show that an item starts there: a, a subject or a thing to do right after it, a title, a greeting or a word such as need or get right before it ("we need number one milk number two eggs"), or three marks. "Number one today and number two tomorrow" has none of these. A rare one goes wrong: "Number one the crowd shouted. Number two the crowd ignored." is now a list, since those words can be dictated as one.
 
 **Plain numbers.** They need at least two marks of one kind, counting up from one with none missing, repeated or out of order, and something said after each. Three make a list anywhere. With two, the marks must open sentences, or the words before them must announce a list or have no verb of their own, since "one ... two ..." inside a sentence often only counts. Each mark after the first opens a sentence or a clause. The first may stand after any word that does not make the number part of the sentence: "the one", "at one" and "game one" are no marks, and after to, of, for, with, in, about, like and say a pause must follow it ("we're bringing one, a blanket, two, ..."). A comma item with a verb after its own comma ("one, the marathon, is done, two, ...") is a subject and keeps the text, and so does an item that starts with a preposition or with "to" ("You need two people, one, to hold the ladder, and two, to climb it.").
 
@@ -921,20 +928,21 @@ One mark that cannot be placed, such as "Next," between numbers, leaves the whol
 
 **A word before the number.** "Point one", "item one", "task one", "reason one", "question one", "topic one", "step one" and "number one" are marks, and the word goes with the number. "Option one", "Plan A", "Phase one", "Room one" and any other noun are names: what is said later refers to them ("I'd go with option two"), and with a bare 2 in their place nobody could tell what is meant. So the text stays as spoken. Option was a mark at first and is no longer.
 
-**Measured** on what four testers wrote without seeing the rules, 590 dictations. All of them were read while the rules were changed, so they prove that nothing seen is broken, not how new speech will do.
+**Measured** on what five testers wrote without seeing the rules, 790 dictations. All of them were read while the rules were changed, so they prove that nothing seen is broken, not how new speech will do.
 
-| | round 1 | round 2 | round 3 | round 4 |
-| --- | --- | --- | --- | --- |
-| meant lists right, before statements were told apart | 54 of 60 | 57 of 60 | 30 of 50 | |
-| meant lists right, before marks counted anywhere | 50 of 60 | 54 of 60 | 45 of 50 | 49 of 70 |
-| meant lists right now | 50 of 60 | 56 of 60 | 45 of 50 | 65 of 70 |
-| ordinary dictations changed, at all three times | 0 of 60 | 0 of 60 | 0 of 50 | 0 of 80 |
-| arguments the tester wanted as text made a list now | | | 3 of 37 | 2 of 41 |
-| arguments the tester wanted as a list made one now | | | 8 of 13 | 9 of 9 |
+| | round 1 | round 2 | round 3 | round 4 | round 5 |
+| --- | --- | --- | --- | --- | --- |
+| meant lists right, before statements were told apart | 54 of 60 | 57 of 60 | 30 of 50 | | |
+| meant lists right, before marks counted anywhere | 50 of 60 | 54 of 60 | 45 of 50 | 49 of 70 | |
+| meant lists right, before number and bullet always counted | 50 of 60 | 56 of 60 | 45 of 50 | 65 of 70 | 59 of 70 |
+| meant lists right now | 50 of 60 | 56 of 60 | 46 of 50 | 65 of 70 | 62 of 70 |
+| ordinary dictations changed, at all four times | 0 of 60 | 0 of 60 | 0 of 50 | 0 of 80 | 0 of 80 |
+| arguments the tester wanted as text made a list now | | | 3 of 37 | 2 of 41 | 2 of 33 |
+| arguments the tester wanted as a list made one now | | | 8 of 13 | 9 of 9 | 17 of 17 |
 
-The five arguments made a list all say "number one". One list of round 1 has a sentence of its last item under the list (D153). Of 85 more plain sentences written to break the wider rule, none became a list. Still missed on purpose: statements under a line that names a case ("four reasons", "three problems") or under "two things", "Option one", letters as marks, a dash said by name, items in one breath that start with a word the rules do not know as a verb ("one lentil soup two roast chicken"), and two lists in one take.
+The five of rounds 3 and 4 made a list all say "number one", and the two of round 5 count with plain numbers. One list of round 1 has a sentence of its last item under the list (D153). Of 184 more plain sentences written to break the wider rules, none became a list. 148 takes with two or more of these marks were also read with their pauses changed: all 148 are a list as written, with no commas, with commas for full stops and with full stops for commas, and 143 with no mark at all, where 115, 86, 122, 114 and 78 were before. Still missed on purpose: statements under a line that names a case ("four reasons", "three problems") or under "two things", "Option one", letters as marks, a dash said by name, and items in one breath that start with a word the rules do not know as a verb ("one lentil soup two roast chicken").
 
-On 244,847 paragraphs of ordinary text (12 public domain novels, the Dolly and OpenAssistant prompts and answers, the DialogSum conversations) 104 became lists at first, 34 before marks counted anywhere, and 39 do now. A read of all of them found that every one is a list its writer had numbered. That text is written, not dictated, so the share of real takes that change is not known from it.
+On 244,847 paragraphs of ordinary text (12 public domain novels, the Dolly and OpenAssistant prompts and answers, the DialogSum conversations) 104 became lists at first, 34 before marks counted anywhere, and 39 do now. The change to number and bullet moved none of them. A read of all of them found that every one is a list its writer had numbered. That text is written, not dictated, so the share of real takes that change is not known from it.
 
 ### D150. Text the person saved is never a mark
 
@@ -944,17 +952,19 @@ A word from a snippet, a replacement or the dictionary was chosen by the person,
 
 ### D151. Bullets need the words that ask for them
 
-Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.bulletMarkers, SpokenListReader.bulletMarker(at:isFirst:runsOn:), SpokenListReader.closingMarker(after:), SpokenListReader.trigger, SpokenListReader.pointedList), `Tests/AwaazWritingTests/SpokenListStatementsTests.swift` (SpokenListStatementsTests), `Tests/AwaazWritingTests/SpokenListMarksTests.swift` (SpokenListMarksTests)
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.bulletMarkers, SpokenListReader.bulletMarker(at:after:of:isRunning:isCounted:), SpokenListReader.isMentioned(_:after:), SpokenListReader.isHeading(_:after:), SpokenListReader.closingMarker(after:), SpokenListReader.trigger, SpokenListReader.pointedList), `Tests/AwaazWritingTests/SpokenListStatementsTests.swift` (SpokenListStatementsTests), `Tests/AwaazWritingTests/SpokenListMarksTests.swift` (SpokenListMarksTests), `Tests/AwaazWritingTests/SpokenListPhrasesTests.swift` (SpokenListPhrasesTests)
 
 "Bullet" and "bullet point" open an item, alone or with new, next, first to tenth, last or final before them and a number after them ("First bullet, tents.", "Bullet two, the helmet."). Nobody says these words by accident, so their items may be statements (D149). It takes two of them, or one "new bullet" or "next bullet" that opens a sentence and has a pause after it.
 
 A pause after the word is not needed when the word opens a clause, follows words that announce a list ("meeting notes bullet point ..."), or the whole take has no mark in it ("bullet call the plumber bullet renew the passport"). Then the next word must not be a verb form that makes the bullet a subject ("The first bullet hit the wall", "Bullet needs a walk").
 
-The first "bullet point" may also stand in the middle of a sentence, since the two words together name nothing else: after is or are ("The pros are bullet point it's quiet bullet point it has a balcony"), with a pause after them, or before a, the, a subject or a thing to do. After a or the it is a noun ("a bullet point about rent"), and before a bare noun it describes one ("too much bullet point talk"), so both stay.
+"Bullet point" is the wider of the two, since the two words together name nothing else. After the first one each later one is a mark, whatever comes after it: a name, a past form, a question ("Bullet point nobody was hurt. Bullet point is there a spare?"). The first may stand in the middle of a sentence after is or are ("The pros are bullet point it's quiet bullet point it has a balcony"), with a pause after it, before a, the, a subject or a thing to do, after a title, or when three are said. Text stays when the words are a noun: after a or the ("a bullet point about rent"), with "and" or "or" after them, with a number they are known by ("compare bullet point one with bullet point two"), or as the subject of a verb each time ("Bullet point essays are bad and bullet point speeches are worse"). "Fix the second bullet point" inside an item speaks of a bullet and opens none.
 
 "Finally", "lastly" or "last" with a pause, at the start of the first sentence after the last bullet's own, is the last bullet ("Next bullet, we have thirty customers. Finally, we are asking for two hundred thousand."). Later in the text it is the person's next thought.
 
-**Every bullet said must be a mark, or none is.** One that cannot be read as a mark ("The last bullet, chocolate", "He took a bullet for me") leaves the whole take as spoken, and so does a second heading between two bullets ("Cons. Bullet, far."), since half a list is worse than none. Only names of other things are passed over: bullet train, bullet hole, bullet points, bullet journal and the like. Bullets that only count themselves with no pause stay as well ("Bullet one is too long and bullet two is too short").
+**Every bullet said must be a mark, or none is.** One that cannot be read as a mark ("The last bullet, chocolate", "He took a bullet for me") leaves the whole take as spoken, since half a list is worse than none. Only names of other things are passed over: bullet train, bullet hole, bullet points, bullet journal and the like. Bullets that only count themselves with no pause stay as well ("Bullet one is too long and bullet two is too short").
+
+**A second list under its own heading.** A sentence between two bullets is a heading when the first list has a line before it and either the two start with the same word and this one is a title too ("Things that went well." and then "Things that went badly."), or it is at most three words and ends in a word that names a list or a case ("Cons.", "Risks.", "Next steps."). It takes a line of its own, with a colon as D152 says. "Number one" said again after a sentence of its own needs no such check, and the second list counts from one again. Any other short sentence stays in the item before it, because nothing tells it from a remark ("Bullet point, Jonas, no shellfish. Severe. Bullet point, Mina, no nuts."). With plain "bullet" it leaves the take as spoken.
 
 "Numbered list" asks for a list as "bulleted list" does, below, and gives numbers.
 
@@ -962,7 +972,7 @@ The first "bullet point" may also stand in the middle of a sentence, since the t
 
 ### D152. The words before a list stay, and items follow the person's own style
 
-Where: `Sources/AwaazWriting/SpokenLists.swift` (SpokenLists.layOut(_:from:in:), SpokenLists.Page), `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.takesColon(before:), SpokenListReader.introduces(_:itemCount:), SpokenListReader.isTitle(_:))
+Where: `Sources/AwaazWriting/SpokenLists.swift` (SpokenLists.layOut(_:from:in:), SpokenLists.Page), `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.takesColon(before:itemCount:), SpokenListReader.introduces(_:itemCount:), SpokenListReader.isTitle(_:))
 
 The words before the first mark stay on their own line. That line ends in a colon when it introduces the list, and a full sentence that only happens to come before it keeps its full stop ("I'm back from the dentist."). A line introduces the list in one of three ways:
 
@@ -980,7 +990,9 @@ Marks, line breaks, colons and added full stops are `command` spans over the wor
 
 ### D153. The last item is no longer than the ones before it
 
-Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.listEnd(from:after:), SpokenListReader.closing(from:to:))
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.joined(at:after:), SpokenListReader.listEnd(from:after:), SpokenListReader.closing(from:to:)), `Tests/AwaazWritingTests/SpokenListPhrasesTests.swift` (SpokenListPhrasesTests)
+
+The words that join a mark to the item before it go with the mark, for every kind of mark: and, then, so, also, plus, but, next, finally, lastly, "last but not least", and any run of them ("..., and then, number two, ...", "And finally. Number four, the key."). They used to hang at the end of the item before ("A copy of your insurance. And finally."). A word the item needs stays in it: "tell me who comes last, number four, ..." keeps last, since no pause stands before it.
 
 The last item holds one sentence when every item before it does, and what comes after goes on a line of its own under the list. A person who gives each item one sentence gives the last one the same, so "Three, Ansel is on call this weekend. Shout if anything looks off." ends after "weekend". One thing is kept: a sentence that starts with it or its speaks of the item, so "Two, sign the lease. It has to go out Monday." stays one item, but "It would be great to finish early." goes out.
 

@@ -251,7 +251,6 @@ import Testing
         "Skip it. One, costs the earth. Two, takes a year.",
         "Bullet, eggs. Bullet, bite the bullet and call her.",
         "Bullet one the laptop, bullet two the camera bag.",
-        "Pros. Bullet, cheap. Bullet, quiet. Cons. Bullet, far. Bullet, damp.",
         "Look, I get it, but the numbers don't work. One, rent went up nine percent. Two, foot traffic fell off a cliff after the roadworks started.",
         "The jury should believe Miss Okoro. First, her story never changed. Second, the phone records back her up.",
         "I'd skip the seafood place. One, the kitchen closes early. Two, they add the tip themselves.",
@@ -464,7 +463,6 @@ import Testing
             "First bullet, tents. Second bullet lamps, and a bullet for the rope.",
             "Bullet, tents. Bullet, lamps. The bullet I forgot was rope.",
             "New bullet, tents. New bullet, lamps. He took a bullet for me.",
-            "Pros, bullet cheap, bullet quiet. Cons, bullet far, bullet damp.",
             "One, tents. Two, lamps. Next, the rope. Three, chocolate.",
         ])
     func neverHalfAList(said: String) {

@@ -154,7 +154,36 @@ enum SpokenListWords {
             """))
     static let unsure = words("maybe perhaps possibly probably")
     static let leadingIn = words("to of for with in about like say")
-    static let giving = words("give gave giving send sent show offer hand call name make")
+    static let giving = words(
+        """
+        give gave giving send sent show offer hand call name make rate rated lend owe pay paid
+        """)
+    static let articles = words("a an the my your our his their its")
+    static let pointing = words("this that these those no")
+    static let being = words("is are was were am came")
+    static let holding = words("of at to from by for with than between through")
+    static let reaching = holding.union(tensed).union(words("in on"))
+    static let needing = words(
+        "need needs want wants get grab buy bring order pack me us are is include includes")
+    static let tails = words(
+        """
+        today tomorrow yesterday tonight now first later last again twice once already too instead
+        here there home back this next early late
+        """)
+    static let goingOn = acting.subtracting(subjects).subtracting(words("do dont need have"))
+    static let conditions = words("if when while until unless")
+    static let linking = words("and or but so then number as like")
+    static let fillers = openers.union(bare).union(words("um uh well look listen"))
+
+    // ADR 0008 D153
+    static let joiners = openers.union(words("also plus but or finally lastly"))
+    static let late = closers.union(words("next also plus"))
+    static let notLeast = ["last", "but", "not", "least"]
+
+    // ADR 0008 D151
+    static let goingAfter = words("and or but so then of after")
+
+    // ADR 0008 D149
     static let degrees = words(
         """
         most least best worst same other bit lot few couple while week month year day hour minute

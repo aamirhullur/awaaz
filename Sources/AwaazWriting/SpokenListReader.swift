@@ -4,6 +4,7 @@ import AwaazCore
 struct SpokenList {
     let isBulleted: Bool
     let items: [Range<Int>]
+    var headings: [Int: Range<Int>] = [:]
     let lead: Int
     let end: Int
 }
@@ -50,11 +51,13 @@ struct SpokenListReader {
     private struct Marker {
         let kind: Kind
         let value: Int
-        let start: Int
+        let index: Int
+        var start: Int
         let content: Int
         let trust: Trust
         var noun: String?
         var needsThree = false
+        var heading: Int?
 
         var isSure: Bool { trust == .sure }
         var saysNumber: Bool { noun == "number" }
@@ -121,20 +124,231 @@ struct SpokenListReader {
     }
 
     func list() -> SpokenList? {
-        var numbered = numberedMarkers()
+        var numbered = phrasedMarkers()
+        if numbered.isEmpty { numbered = numberedMarkers() }
         if numbered.isEmpty { numbered = sequencedMarkers() }
         if numbered.isEmpty { numbered = numberedMarkers(anywhere: true) }
         let markers = numbered.isEmpty ? bulletMarkers() : numbered
         guard let first = markers.first, let last = markers.last else { return pointedList() }
-        let earlier = zip(markers, markers.dropFirst()).map { $0.content..<$1.start }
+        let earlier = zip(markers, markers.dropFirst()).map {
+            $0.content..<($1.heading ?? $1.start)
+        }
+        var headings: [Int: Range<Int>] = [:]
+        for (number, marker) in markers.enumerated() {
+            if let heading = marker.heading { headings[number] = heading..<marker.start }
+        }
         let end = listEnd(from: last.content, after: earlier)
         let items = earlier + [last.content..<end]
         guard items.allSatisfy(saysSomething) else { return nil }
         if !numbered.isEmpty, let asked = trigger(), asked.content == first.start {
             return SpokenList(
-                isBulleted: asked.isBulleted, items: items, lead: asked.start, end: end)
+                isBulleted: asked.isBulleted, items: items, headings: headings, lead: asked.start,
+                end: end)
         }
-        return SpokenList(isBulleted: numbered.isEmpty, items: items, lead: first.start, end: end)
+        return SpokenList(
+            isBulleted: numbered.isEmpty, items: items, headings: headings, lead: first.start,
+            end: end)
+    }
+
+    // ADR 0008 D153
+    private func joined(at index: Int, after floor: Int) -> Int {
+        var start = index
+        while start > floor, words[start - 1].isHeard, !words[start].hasBreakBefore {
+            let last = words[start - 1]
+            let isLate = Words.late.contains(last.key)
+            if isLate || Words.joiners.contains(last.key),
+                last.mark == nil || last.mark == "," || (isLate && last.pauses)
+            {
+                start -= 1
+            } else if start - 4 >= floor, matches(Words.notLeast, at: start - 4) {
+                start -= 4
+            } else {
+                break
+            }
+        }
+        while start < index, !opensClause(start), words[start].key != "and",
+            !matches(Words.notLeast, at: start),
+            words[start].mark != nil || !Words.joiners.contains(words[start].key)
+        {
+            start += 1
+        }
+        return start
+    }
+
+    private func settled(_ markers: [Marker]) -> [Marker] {
+        var markers = markers
+        for place in markers.indices.dropFirst() where markers[place].heading == nil {
+            markers[place].start = joined(
+                at: markers[place].index, after: markers[place - 1].content)
+        }
+        return markers
+    }
+
+    private func ended(_ markers: [Marker]) -> [Marker] {
+        guard let first = markers.first, let last = markers.last else { return [] }
+        let isRunning = !markers.dropFirst().allSatisfy { opensSentence($0.start) }
+        let closer = (last.content + 1..<words.count).dropLast().first { index in
+            guard Words.closers.contains(words[index].key), words[index].isHeard,
+                words[index].pauses || (words[index].mark == nil && words[index].key != "last")
+            else { return false }
+            let start = openerStart(before: index)
+            return opensSentence(start) || (isRunning && opensClause(start))
+        }
+        guard let closer else { return settled(markers) }
+        return settled(
+            markers + [
+                Marker(
+                    kind: last.kind, value: last.value + 1, index: closer,
+                    start: openerStart(before: closer), content: closer + 1, trust: .sure,
+                    noun: first.noun)
+            ])
+    }
+
+    // ADR 0008 D149
+    private func phrasedMarkers() -> [Marker] {
+        var markers: [Marker] = []
+        var isLed = false
+        for index in words.indices {
+            guard var marker = phrasedMarker(at: index) else { continue }
+            let last = markers.last
+            let opens =
+                opensClause(marker.start)
+                || last.map { opensClause(joined(at: index, after: $0.content)) } ?? false
+            let isNamed = last == nil ? isIntroduced(marker.start) : isLed
+            guard !isOwned(marker, isLater: last != nil) else { continue }
+            let isNext = marker.value == (last?.value ?? 0) + 1
+            if runsOn(marker, isLater: last != nil, isLed: isNamed, opens: opens) {
+                if last != nil, isNext { return [] }
+                continue
+            }
+            if isNext {
+                isLed = isNamed
+            } else if let last, marker.value == 1, last.value > 1,
+                sectionStart(before: marker.start) > last.content
+            {
+                marker.heading = sectionStart(before: marker.start)
+            } else if last != nil, opens || marker.value == 1 {
+                return []
+            } else {
+                continue
+            }
+            markers.append(marker)
+        }
+        guard markers.count > 1, let last = markers.last, last.value > 1 else { return [] }
+        markers = settled(markers)
+        return countsItems(markers, isLed: isLed) ? ended(markers) : []
+    }
+
+    private func phrasedMarker(at index: Int) -> Marker? {
+        guard words[index].key == "number", let spoken = number(at: index) else { return nil }
+        let last = words[spoken.last]
+        guard !key(spoken.last + 1).isEmpty, !last.hasBreakBefore, last.mark == nil || last.pauses
+        else { return nil }
+        return Marker(
+            kind: .cardinal, value: spoken.value, index: index, start: openerStart(before: index),
+            content: spoken.last + 1, trust: .sure, noun: "number")
+    }
+
+    private func countsItems(_ markers: [Marker], isLed: Bool) -> Bool {
+        let first = markers[0]
+        let opens = markers.map { opensClause($0.start) }
+        let isPaused = words[first.content - 1].pauses
+        guard !zip(markers, markers.dropFirst()).contains(where: { $0.content == $1.start }),
+            opens.contains(true) || Set(markers.map { key($0.start - 1) }).count > 1,
+            markers.contains(where: { words[$0.content - 1].pauses })
+                || Set(markers.map { key($0.content) }).count > 1
+                || Words.object.contains(key(first.content)) || key(first.content) == "to"
+                || opensItem(first.content)
+        else { return false }
+        return opens[0] || (isPaused && opens.contains(true)) || isLed
+            || isCut(at: first, itemCount: markers.count)
+    }
+
+    private func isOwned(_ marker: Marker, isLater: Bool) -> Bool {
+        guard !opensClause(marker.start) else { return false }
+        let before = marker.start - 1
+        let last = key(before)
+        if isLater
+            ? Words.articles.contains(last)
+            : Words.determiners.contains(last) && !Words.pointing.contains(last)
+        {
+            return true
+        }
+        if words[before].contraction.map(Words.people.contains) ?? false
+            || (Words.being.contains(last) && Words.people.contains(key(before - 1)))
+            || (!words[marker.content - 1].pauses && Words.giving.contains(last))
+            || ["and", "or", "but"].contains(key(marker.content))
+        {
+            return true
+        }
+        guard isLater else { return false }
+        let isVerb = Words.verbs.contains(last) || Words.nounVerbs.contains(last) || isPast(last)
+        return Words.holding.contains(last)
+            || (isVerb && opensClause(openerStart(before: before)))
+    }
+
+    private func runsOn(_ marker: Marker, isLater: Bool, isLed: Bool, opens: Bool) -> Bool {
+        let word = key(marker.content)
+        let next = key(marker.content + 1)
+        if ["or", "plus", "minus"].contains(word), Words.unsure.contains(next) || next == "number" {
+            return true
+        }
+        guard !words[marker.content - 1].pauses else { return false }
+        if Words.goingOn.contains(word) {
+            let end = sentenceEnd(from: marker.content, to: words.count)
+            return !Words.people.contains(next) && !Words.subjects.contains(next)
+                && words[end - 1].mark != "?"
+        }
+        if !isLater, !isLed, !opens, Words.conditions.contains(word) { return true }
+        if word == "to" {
+            return !asksForSomething(at: marker.content + 1, after: .cardinal)
+                && (!isLed || Words.determiners.contains(next))
+        }
+        return Words.linking.contains(word)
+            || (isLater ? word == "of" : word != "plus" && Words.prepositions.contains(word))
+            || (!isLed && isPast(word))
+    }
+
+    private func isCut(at marker: Marker, itemCount: Int) -> Bool {
+        let index = marker.content
+        let lead = sentence(before: marker.start)
+        guard !Words.tails.contains(key(index)),
+            !Words.determiners.contains(key(index)) || !Words.degrees.contains(key(index + 1))
+        else { return false }
+        guard let first = lead.first, let last = lead.last else { return true }
+        guard !Words.giving.contains(last), first != last || !Words.helpers.contains(last) else {
+            return false
+        }
+        if opensItem(index) || greets(lead) || (max(lead.count, itemCount) > 2 && isTitle(lead))
+            || Words.fillers.isSuperset(of: lead)
+        {
+            return true
+        }
+        if words[index - 1].pauses, Words.reaching.contains(last) { return false }
+        if lead.count > 1, Words.needing.contains(last) { return true }
+        let isVerb =
+            Words.verbs.contains(last) || Words.nounVerbs.contains(last)
+            || (isPast(last) && lead.count > 1 && !Words.helpers.contains(lead[lead.count - 2]))
+        return itemCount > 2 && !isVerb
+    }
+
+    private func opensItem(_ index: Int) -> Bool {
+        let word = key(index)
+        return ["a", "an", "some"].contains(word) || asksForSomething(at: index, after: .cardinal)
+            || showsStatement(index, in: index..<index + 2)
+            || (!Words.joins.contains(word) && !Words.portions.contains(word)
+                && Words.acting.contains(key(index + 1)) && words[index].mark == nil)
+    }
+
+    private func isIntroduced(_ index: Int) -> Bool {
+        announces(sentence(before: index)) || asksForList(before: index)
+    }
+
+    private func sectionStart(before index: Int) -> Int {
+        guard index > 0, opensClause(index) else { return 0 }
+        var start = index - 1
+        while !(opensSentence(index) ? opensSentence(start) : opensClause(start)) { start -= 1 }
+        return start
     }
 
     // ADR 0008 D149
@@ -156,25 +370,11 @@ struct SpokenListReader {
             }
             index = marker.content
         }
-        guard markers.count > 1, let first = markers.first, let last = markers.last else {
-            return []
-        }
-        guard !goesOn(after: markers), !describes(markers) else { return [] }
-        let isRunning = !markers.dropFirst().allSatisfy { opensSentence($0.start) }
-        for index in (last.content + 1..<words.count).dropLast()
-        where Words.closers.contains(words[index].key) && words[index].isHeard
-            && (words[index].pauses || (words[index].mark == nil && words[index].key != "last"))
-        {
-            let start = openerStart(before: index)
-            guard opensSentence(start) || (isRunning && opensClause(start)) else { continue }
-            markers.append(
-                Marker(
-                    kind: last.kind, value: last.value + 1, start: start, content: index + 1,
-                    trust: .sure, noun: first.noun))
-            break
-        }
-        let isUnread = words.indices.dropFirst(first.start).contains {
-            words[$0].key == "next" && words[$0].pauses && opensSentence($0)
+        guard markers.count > 1, !goesOn(after: markers), !describes(markers) else { return [] }
+        markers = ended(markers)
+        let isUnread = words.indices.dropFirst(markers[0].start).contains { index in
+            words[index].key == "next" && words[index].pauses && opensSentence(index)
+                && !markers.contains { ($0.start..<$0.content).contains(index) }
         }
         return !isUnread && isTold(markers) ? markers : []
     }
@@ -187,7 +387,7 @@ struct SpokenListReader {
         guard let opening else { return [] }
         func marker(_ value: Int, at index: Int) -> Marker {
             Marker(
-                kind: .ordinal, value: value, start: openerStart(before: index),
+                kind: .ordinal, value: value, index: index, start: openerStart(before: index),
                 content: index + 1, trust: .sure)
         }
         let first = marker(1, at: opening)
@@ -202,13 +402,14 @@ struct SpokenListReader {
             let word = words[index]
             let isLast = Words.closers.contains(word.key)
             guard isLast || Words.sequence.contains(word.key), word.isHeard, word.pauses,
-                opensSentence(openerStart(before: index))
+                opensSentence(openerStart(before: index)),
+                !Words.closers.contains(key(index + 1)) || !words[index + 1].pauses
             else { continue }
             markers.append(marker(markers.count + 1, at: index))
             if isLast { break }
         }
         return markers.count > 2 && markers.allSatisfy { ordersSomething($0.content) }
-            ? markers : []
+            ? settled(markers) : []
     }
 
     private func ordersSomething(_ index: Int) -> Bool {
@@ -224,13 +425,10 @@ struct SpokenListReader {
         guard let first = markers.first, Set(markers.map(\.entry)).count == 1,
             markers.count > 2 || !markers.contains(where: \.needsThree)
         else { return false }
+        if first.saysNumber { return true }
         let lead = sentence(before: first.start)
         let isTitled = announces(lead) || isTitle(lead)
         let stops = markers.dropFirst().map(\.start) + [words.count]
-        if first.saysNumber {
-            return countsItems(
-                markers, upTo: stops, isTitled: isTitled || asksForList(before: first.start))
-        }
         let isWritten = key(first.content - 1).allSatisfy(Self.digits.contains)
         let isAsked = asksForList(before: first.start, isPair: markers.count == 2 && !isWritten)
         if markers.contains(where: { $0.trust == .weak }) {
@@ -253,18 +451,6 @@ struct SpokenListReader {
         else { return false }
         return opens || isTitled || announces(lead, itemCount: markers.count)
             || lead.starts(with: ["to", "do"]) || markers.count > 2
-    }
-
-    private func countsItems(_ markers: [Marker], upTo stops: [Int], isTitled: Bool) -> Bool {
-        if markers.contains(where: { $0.trust == .weak }) {
-            guard markers.count > 2, isTitled || markers[0].trust != .weak else { return false }
-        }
-        let said = zip(markers, stops).map { marker, stop in
-            keys(marker.content..<stop).reversed().drop(while: Words.openers.contains)
-        }
-        guard !said.dropFirst().contains(where: { $0.elementsEqual(said[0]) }) else { return false }
-        return markers.contains { opensClause($0.start) }
-            || Set(markers.map { key($0.start - 1) }).count > 1
     }
 
     private func isSubject(_ item: Range<Int>) -> Bool {
@@ -438,21 +624,11 @@ struct SpokenListReader {
         return false
     }
 
-    private func isPartOfSentence(_ marker: Marker, isPaused: Bool) -> Bool {
-        let last = key(marker.start - 1)
-        if Words.determiners.contains(last) { return true }
-        guard marker.saysNumber else {
-            return Words.countedAfter.contains(last)
-                && !(isPaused ? Words.leadingIn.contains(last) : last == "to")
-        }
-        let next = key(marker.content)
-        if Words.finite.contains(next) || Words.joins.contains(next) || Words.giving.contains(last)
-        {
-            return true
-        }
-        if words[marker.start - 1].contraction.map(Words.people.contains) ?? false { return true }
-        return (Words.tensed.contains(last) || last == "am")
-            && Words.people.contains(key(marker.start - 2))
+    private func isPartOfSentence(_ start: Int, isPaused: Bool) -> Bool {
+        let last = key(start - 1)
+        return Words.determiners.contains(last)
+            || (Words.countedAfter.contains(last)
+                && !(isPaused ? Words.leadingIn.contains(last) : last == "to"))
     }
 
     private func numberMarker(at index: Int, after markers: [Marker], anywhere: Bool) -> Marker? {
@@ -480,12 +656,12 @@ struct SpokenListReader {
         }
         func marker(_ trust: Trust, needsThree: Bool = false) -> Marker {
             Marker(
-                kind: spoken.kind, value: spoken.value, start: start, content: content,
-                trust: trust, noun: noun, needsThree: needsThree)
+                kind: spoken.kind, value: spoken.value, index: index, start: start,
+                content: content, trust: trust, noun: noun, needsThree: needsThree)
         }
         let isFirst =
-            anywhere && spoken.value == 1 && !isClause
-            && !isPartOfSentence(marker(.sure), isPaused: last.pauses)
+            anywhere && spoken.value == 1 && !isClause && noun != "number"
+            && !isPartOfSentence(start, isPaused: last.pauses)
         if last.pauses {
             let isDigits = last.key.contains(where: Self.digits.contains)
             if before?.mark == ",", last.mark == "." || last.mark == ";", !isDigits { return nil }
@@ -500,7 +676,7 @@ struct SpokenListReader {
             let isLater =
                 anywhere && spoken.value > 1 && isWritten && !isNumber(content)
                 && !words[content].isCapitalized
-            return isFirst || isLater ? marker(.sure, needsThree: noun != "number") : nil
+            return isFirst || isLater ? marker(.sure, needsThree: true) : nil
         }
         guard last.mark == nil else { return nil }
         let isNextVerb =
@@ -525,20 +701,7 @@ struct SpokenListReader {
         if spoken.kind == .ordinal, opensSentence(start), Words.subjects.contains(next) {
             return marker(.fair)
         }
-        if noun == "number" {
-            guard isClause || !isPartOfSentence(marker(.sure), isPaused: false),
-                !Words.degrees.contains(key(content + 1))
-            else { return nil }
-            if ["a", "an", "some"].contains(next)
-                || showsStatement(content, in: content..<content + 2)
-            {
-                return marker(.fair)
-            }
-        }
-        let isLoose =
-            noun == "number" && !Words.finite.contains(next) && !Words.joins.contains(next)
-        return isLoose || (opensSentence(start) && Words.naming.contains(next))
-            ? marker(.weak) : nil
+        return opensSentence(start) && Words.naming.contains(next) ? marker(.weak) : nil
     }
 
     private func countsSomething(_ index: Int) -> Bool {
@@ -574,7 +737,7 @@ struct SpokenListReader {
 
     private func asksForSomething(at index: Int, after kind: Kind) -> Bool {
         var index = index
-        if words[index].key == "please", words[index].mark == nil { index += 1 }
+        if key(index) == "please", words[index].mark == nil { index += 1 }
         let verb = key(index)
         if Words.verbs.contains(verb) { return true }
         guard Words.nounVerbs.contains(verb), words[index].mark == nil else { return false }
@@ -616,32 +779,60 @@ struct SpokenListReader {
             words[index].key == "bullet" && words[index].isHeard
                 && !(words[index].mark == nil && Words.notBullets.contains(key(index + 1)))
         }
-        guard let first = places.first else { return [] }
+        guard let opening = places.first else { return [] }
         let isRunning =
-            places.count > 1 && words[first...].dropLast().allSatisfy { $0.mark == nil }
+            places.count > 1 && words[opening...].dropLast().allSatisfy { $0.mark == nil }
+        let isCounted = places.enumerated().allSatisfy { place, index in
+            let count = isPoint(index) ? number(after: index + 1) : nil
+            return count?.kind == .cardinal && count?.value == place + 1
+        }
         var markers: [Marker] = []
         for place in places {
-            guard
-                let marker = bulletMarker(
-                    at: place, isFirst: markers.isEmpty, runsOn: isRunning && !markers.isEmpty)
-            else { return [] }
-            markers.append(marker)
-        }
-        guard markers.count > 1 || markers[0].isSure else { return [] }
-        if markers.allSatisfy({ $0.trust == .weak }) {
-            let countsUp = markers.enumerated().allSatisfy {
-                Words.cardinals[key($1.content)] == $0 + 1
+            let marker = bulletMarker(
+                at: place, after: markers.count, of: places.count, isRunning: isRunning,
+                isCounted: isCounted)
+            if let marker {
+                markers.append(marker)
+            } else if !isPoint(place) || !isMentioned(place, after: markers.count) {
+                return []
             }
-            guard !countsUp,
-                isRunning
-                    || !markers.contains(where: {
-                        Words.finite.contains(key($0.content + 1))
-                            && !Words.subjects.contains(key($0.content))
-                    })
-            else { return [] }
         }
-        guard !zip(markers, markers.dropFirst()).contains(where: startsAnother) else { return [] }
-        return markers + closingMarker(after: markers[markers.count - 1])
+        let saysPoints = isPoint(opening)
+        guard let first = markers.first, markers.count > 1 || first.isSure,
+            !readsAsSentence(markers, saysPoints: saysPoints, isRunning: isRunning)
+        else { return [] }
+        markers = settled(markers)
+        for next in markers.indices.dropFirst() {
+            let end = markers[next].start
+            let start = sentenceStart(of: end - 1)
+            guard start > markers[next - 1].content else { continue }
+            if isHeading(start..<end, after: sentence(before: first.start)) {
+                markers[next].heading = start
+            } else if !saysPoints, !opensSentence(end) || isTitle(keys(start..<end)) {
+                return []
+            }
+        }
+        return settled(markers + closingMarker(after: markers[markers.count - 1]))
+    }
+
+    private func readsAsSentence(_ markers: [Marker], saysPoints: Bool, isRunning: Bool) -> Bool {
+        guard markers.allSatisfy({ $0.trust == .weak }) else { return false }
+        let countsUp = markers.enumerated().allSatisfy {
+            Words.cardinals[key($1.content)] == $0 + 1
+        }
+        guard !countsUp else { return true }
+        let said = markers.map { (subject: key($0.content), verb: key($0.content + 1)) }
+        guard saysPoints else {
+            return !isRunning
+                && said.contains {
+                    Words.finite.contains($0.verb) && !Words.subjects.contains($0.subject)
+                }
+        }
+        return !isIntroduced(markers[0].start) && !isTitle(sentence(before: markers[0].start))
+            && said.allSatisfy {
+                Words.finite.contains($0.verb) && !Words.people.contains($0.subject)
+                    && !Words.subjects.contains($0.subject)
+            }
     }
 
     private func closingMarker(after last: Marker) -> [Marker] {
@@ -652,62 +843,120 @@ struct SpokenListReader {
         guard let closer, openerStart(before: closer) == start, words[closer].isHeard,
             words[closer].pauses
         else { return [] }
-        return [Marker(kind: .bullet, value: 0, start: start, content: closer + 1, trust: .fair)]
+        return [
+            Marker(
+                kind: .bullet, value: 0, index: closer, start: start, content: closer + 1,
+                trust: .fair)
+        ]
     }
 
-    private func startsAnother(_ marker: Marker, before next: Marker) -> Bool {
-        let start = sentenceStart(of: next.start - 1)
-        return start > marker.content
-            && (!opensSentence(next.start) || isTitle(keys(start..<next.start)))
+    private func isPoint(_ index: Int) -> Bool {
+        matches(["bullet", "point"], at: index)
     }
 
-    private func bulletMarker(at bullet: Int, isFirst: Bool, runsOn: Bool) -> Marker? {
+    private func number(after index: Int) -> (kind: Kind, value: Int, last: Int)? {
+        index + 1 < words.count ? number(at: index + 1) : nil
+    }
+
+    private func isMentioned(_ bullet: Int, after count: Int) -> Bool {
+        let isPlaced = isNumber(bullet - 1) || Words.bulletOrder.contains(key(bullet - 1))
+        if Words.determiners.contains(key(bullet - (isPlaced ? 2 : 1))) { return true }
+        guard let found = number(after: bullet + 1) else { return false }
+        return found.value != count + 1 && !countsSomething(bullet + 2)
+    }
+
+    // ADR 0008 D151
+    private func isHeading(_ heading: Range<Int>, after lead: [String]) -> Bool {
+        let lead = withoutDeterminer(lead)
+        let said = withoutDeterminer(keys(heading))
+        guard let first = said.first, let last = said.last, let opening = lead.first else {
+            return false
+        }
+        if first == opening, isTitle(said) || said.dropFirst().first == "that" { return true }
+        return said.count < 4 && isTitle(said)
+            && (Words.listWords.contains(last) || Words.listNames.contains(last))
+    }
+
+    private func withoutDeterminer(_ keys: [String]) -> [String] {
+        let said = Array(keys.drop(while: Words.openers.contains))
+        return said.first.map(Words.determiners.contains) ?? false ? Array(said.dropFirst()) : said
+    }
+
+    private func bulletMarker(
+        at bullet: Int, after count: Int, of total: Int, isRunning: Bool, isCounted: Bool
+    ) -> Marker? {
+        let saysPoint = isPoint(bullet)
         let isPlaced =
             bullet > 0 && Words.bulletOrder.contains(words[bullet - 1].key)
             && words[bullet - 1].mark == nil && words[bullet - 1].isHeard
             && !words[bullet].hasBreakBefore
-        let start = openerStart(before: isPlaced ? bullet - 1 : bullet)
-        var last = matches(["bullet", "point"], at: bullet) ? bullet + 1 : bullet
-        if words[last].mark == nil, last + 1 < words.count, let count = number(at: last + 1),
-            count.kind == .cardinal, words[count.last].pauses
-        {
-            last = count.last
+        let index = isPlaced ? bullet - 1 : bullet
+        var start = openerStart(before: index)
+        if saysPoint, count > 0 { start = joined(at: index, after: 0) }
+        let isClause = opensClause(start)
+        var last = saysPoint ? bullet + 1 : bullet
+        if words[last].mark == nil, let found = number(after: last) {
+            if saysPoint, found.value != count + 1, !isClause, !countsSomething(last + 1) {
+                return nil
+            }
+            if found.kind == .cardinal, isCounted || words[found.last].pauses {
+                last = found.last
+            }
         }
         let content = last + 1
-        guard content < words.count, words[last].mark == nil || words[last].pauses else {
-            return nil
-        }
-        func marker(_ trust: Trust) -> Marker {
-            Marker(kind: .bullet, value: 0, start: start, content: content, trust: trust)
-        }
-        let isClause = opensClause(start)
-        let before = key(start - 1)
-        if isPlaced, ["new", "next"].contains(words[bullet - 1].key) {
-            guard isClause || !Words.determiners.contains(before) else { return nil }
-            return marker(opensSentence(start) && words[last].pauses ? .sure : .fair)
-        }
         let isPaused = words[last].pauses
-        if isClause, isPaused { return marker(.fair) }
-        guard !isPlaced else { return nil }
-        let isPoint = isFirst && matches(["bullet", "point"], at: bullet)
-        let prior = key(bullet - 1)
-        let isShown = isPoint && (prior == "is" || prior == "are")
-        if !isClause {
-            let leadsIn = isShown || (isPoint && isPaused && Words.leadingIn.contains(prior))
-            guard !isNumber(bullet - 1), !Words.determiners.contains(prior),
-                leadsIn || !Words.joins.contains(prior)
-            else { return nil }
+        guard content < words.count, words[last].mark == nil || isPaused else { return nil }
+        func marker(_ trust: Trust) -> Marker {
+            Marker(
+                kind: .bullet, value: 0, index: index, start: start, content: content, trust: trust)
         }
-        if isPaused { return isPoint ? marker(.fair) : nil }
+        let prior = key(start - 1)
+        if isPlaced, ["new", "next"].contains(words[index].key) {
+            guard isClause || !Words.determiners.contains(prior) else { return nil }
+            return marker(opensSentence(start) && isPaused ? .sure : .fair)
+        }
+        if isClause, isPaused { return marker(.fair) }
+        let isShown = saysPoint && (prior == "is" || prior == "are")
         let next = words[content].key
-        let startsItem =
-            isPoint
-            && (Words.determiners.contains(next) || asksForSomething(at: content, after: .cardinal)
-                || showsStatement(content, in: content..<content + 2))
-        guard !Words.joins.contains(next), !Words.acting.contains(next), !isPast(next),
-            isClause || runsOn || isShown || startsItem || announces(sentence(before: bullet))
-        else { return nil }
-        return marker(.weak)
+        if !isClause {
+            guard !["and", "or", "but"].contains(next) else { return nil }
+            if saysPoint, count > 0 {
+                guard !Words.articles.contains(prior) else { return nil }
+            } else {
+                let leadsIn =
+                    isShown
+                    || (saysPoint && (isPaused || total > 2) && Words.leadingIn.contains(prior))
+                guard !isNumber(start - 1), !Words.determiners.contains(prior),
+                    leadsIn || !Words.joins.contains(prior)
+                else { return nil }
+            }
+        }
+        if saysPoint, isPaused, !isPlaced { return marker(.fair) }
+        guard !isPaused, saysPoint || !isPlaced else { return nil }
+        let isCut =
+            isClause || (isRunning && count > 0) || isShown || announces(sentence(before: bullet))
+            || (saysPoint && opensPoint(content, from: start, after: count, of: total))
+        guard isCut else { return nil }
+        if Words.acting.contains(next) {
+            let after = key(content + 1)
+            return saysPoint && (Words.people.contains(after) || Words.subjects.contains(after))
+                ? marker(.weak) : nil
+        }
+        if saysPoint {
+            let isWhole = start == 0 && Words.joins.contains(next)
+            return isWhole || Words.goingAfter.contains(next) ? nil : marker(.weak)
+        }
+        return Words.joins.contains(next) || isPast(next) ? nil : marker(.weak)
+    }
+
+    private func opensPoint(
+        _ content: Int, from start: Int, after count: Int, of total: Int
+    ) -> Bool {
+        let lead = sentence(before: start)
+        let prior = key(start - 1)
+        return count > 0 || isIntroduced(start) || (isTitle(lead) && max(lead.count, total) > 2)
+            || Words.determiners.contains(key(content)) || opensItem(content)
+            || (total > 2 && (Words.needing.contains(prior) || Words.leadingIn.contains(prior)))
     }
 
     private func trigger() -> (
@@ -799,16 +1048,16 @@ struct SpokenListReader {
     }
 
     // ADR 0008 D152
-    func takesColon(before list: SpokenList) -> Bool {
-        let start = sentenceStart(of: list.lead - 1)
-        var said = keys(start..<list.lead)
+    func takesColon(before mark: Int, itemCount: Int) -> Bool {
+        let start = sentenceStart(of: mark - 1)
+        var said = keys(start..<mark)
         if let first = said.first, Words.greetings.contains(first) {
-            let comma = (start..<list.lead).first { words[$0].mark == "," } ?? list.lead - 1
-            said = keys(comma + 1..<list.lead)
+            let comma = (start..<mark).first { words[$0].mark == "," } ?? mark - 1
+            said = keys(comma + 1..<mark)
         }
-        return switch words[list.lead - 1].mark {
+        return switch words[mark - 1].mark {
         case nil: true
-        case ".": introduces(said, itemCount: list.items.count)
+        case ".": introduces(said, itemCount: itemCount)
         case ",", ";": !Words.bare.isSuperset(of: said)
         default: false
         }
