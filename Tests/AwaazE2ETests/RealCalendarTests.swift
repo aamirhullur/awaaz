@@ -160,7 +160,7 @@ extension E2E {
                 try await Task.sleep(for: .seconds(5))
                 try await Self.screen("system-settings-from-the-card")
                 try await Self.shot("3-waiting-for-the-account", app)
-                try await Self.run("probe/account.sh")
+                try await Self.run("probe/account.sh open")
                 try await Self.waitNext(Self.sync, app, timeout: .seconds(180))
                 try await Task.sleep(for: .seconds(2))
                 try await Self.shot("4-the-account-arrived", app)
