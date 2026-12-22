@@ -1499,7 +1499,6 @@ final class TakeCoordinator {
     ) async -> ScreenWords {
         await Blocking.run {
             guard let app = reader.frontmostApp() else { return ScreenWords() }
-            EverydayWords.load()
             return ScreenWords(text: reader.windowText(pid: app.pid))
         }
     }
