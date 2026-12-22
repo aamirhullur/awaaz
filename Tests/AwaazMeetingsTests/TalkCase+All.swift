@@ -21,6 +21,9 @@ extension TalkCase {
         ("What do you think, uh, Tom?", "I would wait a week."),
         ("Do you want to go next, um, Tom?", "Sure, two updates."),
         ("Over to you, uh, Tom.", "Thanks. Two updates from billing."),
+        ("Thanks, Lena, and now over to you, Tom.", "Sure, two updates."),
+        ("Go ahead, Tom.", "Sure, two updates."),
+        ("Should Lena go first, Tom?", "Yes, I need a minute."),
         ("What are you saying, Tom?", "That we need a week."),
         ("How did it go with the client, Tom?", "Quite well."),
         ("Tom, our numbers look off, can you check?", "Sure, one second."),
@@ -60,6 +63,10 @@ extension TalkCase {
         ("I think Tom, can you check?", "Sure."),
         ("So the client keeps asking, Tom, where is my report?", "Classic."),
         ("Whose turn is it, Tom?", "No, mine."),
+        ("Oh, Tom?", "Yes, I think so."),
+        ("And, um, Tom?", "Yes, I think so."),
+        ("Lena can go first, Tom, you're after that.", "Sure, two updates."),
+        ("Lena will go first, um, Tom.", "Sure, two updates."),
     ].map { said, reply in
         TalkCase(
             said, invited: ["Tom Becker", "Lena Ruiz"], talk: ["Y: \(said)", "A: \(reply)"])
@@ -864,6 +871,20 @@ extension TalkCase {
                 "Y: Thanks, Tom.",
             ]),
         TalkCase(
+            "two people asked in one breath",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "Y: Lena, what do you think? And, uh, Tom?",
+                "A: I would wait a week.",
+            ]),
+        TalkCase(
+            "thanks after take care of yourselves",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "B: Okay, take care of yourselves, everyone.",
+                "Y: Thanks, Tom.",
+            ]),
+        TalkCase(
             "thanks said long after the voice stopped",
             invited: ["Tom Becker", "Lena Ruiz"],
             talk: [
@@ -1182,6 +1203,16 @@ extension TalkCase {
                 "B: Support is quiet. \(goesOn)",
             ],
             given: ["A": "Tom"]),
+        TalkCase(
+            "the last voice when a no answers for the last person",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Lena. And, uh, Tom?",
+                "A: No, not today.",
+                "B: Support is quiet. \(goesOn)",
+            ],
+            given: ["A": "Lena Ruiz"]),
         TalkCase(
             "no clue that the list fits the call",
             invited: ["Tom Becker", "Lena Ruiz"],

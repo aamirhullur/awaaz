@@ -142,6 +142,7 @@ struct TalkClues: Sendable {
 
     private mutating func address(_ place: Place, besides own: Int?) {
         let sentence = place.said.sentence
+        let isAlone = isAlone(in: sentence)
         let found = names.found(in: sentence).filter { $0.start != own }
         var spots: [(name: InvitedNames.Found, shape: Shape)] = []
         for name in found {
@@ -150,12 +151,11 @@ struct TalkClues: Sendable {
                 shape = Self.shape(of: name, in: sentence)
                 if shape == nil, Self.isHanded(name, in: sentence) { shape = .handed }
             }
-            if shape == nil || shape == .handed {
-                if !name.isWord {
-                    speakOf(name.form, then: sentence.keys.dropFirst(name.stop).prefix(4), place)
-                }
-            } else {
-                deny(name.form, by: place.speaker, weight: Self.clear)
+            let isCalled = shape != nil && shape != .handed
+            if isCalled { deny(name.form, by: place.speaker, weight: Self.clear) }
+            let isGuess = shape.map { Self.isGuess(name, $0, in: sentence, isAlone: isAlone) }
+            if !name.isWord, !isCalled || isGuess == true {
+                speakOf(name.form, then: sentence.keys.dropFirst(name.stop).prefix(4), place)
             }
             if let shape, place.speaker == .you || !names.isYours(name.form) {
                 spots.append((name, shape))
