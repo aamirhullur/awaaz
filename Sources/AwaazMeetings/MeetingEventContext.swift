@@ -10,13 +10,20 @@ public struct MeetingEventContext: Sendable, Equatable {
     // ADR 0017 D55
     /// The one person invited besides the person, when the event invites exactly one other person and links a call the recorded app can be; nil otherwise.
     public let invited: String?
+    // ADR 0017 D57
+    /// The people the call's voices can be named from.
+    public let invites: InviteList
 
     /// Creates a context.
-    public init(title: String?, people: [String], companies: [String], invited: String? = nil) {
+    public init(
+        title: String?, people: [String], companies: [String], invited: String? = nil,
+        invites: InviteList = InviteList()
+    ) {
         self.title = title
         self.people = people
         self.companies = companies
         self.invited = invited
+        self.invites = invites
     }
 
     /// Reads a context from `event`, recorded in the call app `callApp`, a browser when `isBrowser` says so.
@@ -31,7 +38,8 @@ public struct MeetingEventContext: Sendable, Equatable {
         self.init(
             title: title.isEmpty ? nil : title, people: people,
             companies: Self.unique(fromMail + fromTitle),
-            invited: Self.invited(in: event, callApp: callApp, isBrowser: isBrowser))
+            invited: Self.invited(in: event, callApp: callApp, isBrowser: isBrowser),
+            invites: InviteList(event))
     }
 
     // ADR 0017 D55

@@ -430,6 +430,75 @@ Three flows were drawn and recorded on the runner before this one was chosen: a 
 
 The notice and the Saved card share one drop card (ADR 0011 D387), so the Saved card's rule that a recording lifts it now lifts only the Saved card, and leaves the notice that a recording start brings.
 
+
+### D57. A voice with no name is offered one from what was said, out of the people invited
+
+Where: `Sources/AwaazMeetings/MeetingTalk.swift` (MeetingTalk, MeetingTalk.suggestions, NameSuggestion, NameClue), `Sources/AwaazMeetings/InviteList.swift` (InviteList, InviteList.init(_:)), `Sources/AwaazMeetings/MeetingEventContext.swift` (MeetingEventContext.invites, MeetingEventContext.others(in:)), `Tests/AwaazMeetingsTests/MeetingTalkTests.swift`, `Tests/AwaazMeetingsTests/TalkCase.swift`, `Tests/AwaazMeetingsTests/TalkCase+All.swift`, `Tests/AwaazMeetingsTests/InviteListTests.swift`
+
+A saved call of several people reads You, Priya, Speaker 3: the calendar names someone only when one other person is invited (D55), a voiceprint only a voice named before (ADR 0016 D23), and Meet's marks only in Meet (D43). But people say each other's names. "Thanks, Tom" as a voice stops says the voice may be Tom, "Lena, what do you think?" says the next one may be Lena, and "Hi, this is Tom" says it outright. This reads only Awaaz's own lines and the matched event, so it works the same in every call app, and nothing leaves the Mac.
+
+`MeetingTalk` takes the lines with the voice of each, the people invited, the names voices already have and the person's dictionary, and gives each unnamed voice one name, two when it is truly between two people, or nothing. Each name comes with the clue behind it: the line, its words as said (at most 12) and who said them, so a screen can show the reason and the person can judge it. It is a suggestion, never a name: nothing is stored under it.
+
+The invited people are the only names it can offer. `InviteList` leaves out rooms and the person's own addresses, as D55 does. It keeps those who declined, marked, so "Thanks, Raj" to someone who declined after all counts against another name instead of being unknown, though Raj is not offered. It also says whether the list is whole: a group, someone the calendar gives no kind for, or someone with no name means others may be on the call, which matters to D71's last step. Unlike D55 it does not ask for a link to the call app: with a wrong event the names said on the call are mostly not the names invited, so there is no clue. The list lives in memory with the rest of the event (D28, D31).
+
+The rules are English. In another language the names are still found, but only a few of the shapes around them, so it says little.
+
+### D58. Clues are read from turns: who spoke right before and who right after
+
+Where: `Sources/AwaazMeetings/TalkTurn.swift` (TalkTurn, TalkTurn.near, TalkTurn.isAcknowledgement), `Sources/AwaazMeetings/TalkSentence.swift` (TalkSentence), `Sources/AwaazMeetings/TalkClues.swift` (TalkClues, TalkClues.opening), `Sources/AwaazMeetings/TalkWords.swift` (TalkWords)
+
+Lines of one voice with at most 8 s between them are one turn. "Thanks, Tom" is about the turn before it and a question about the turn after it, and only when the two are at most 8 s apart, the thanks comes within the first 12 words of its turn, and at most 12 words follow the question in its own. Past that the talk has moved on. A turn that is only a "mm-hmm" or "right" between the two is stepped over, since listeners make those sounds while someone else speaks, but the clue then counts half: sometimes the "yes" was the answer. A line no voice covers ends the search, because nobody knows whose turn it was.
+
+A question is not answered by the person asked when the reply starts with "she", "he" or "they" ("She's on mute"), or asks to jump in.
+
+The recognizer writes no quotation marks and sometimes no commas or capitals, so a sentence is kept as plain words, each with whether it was a capital and whether a pause mark follows it. Accents are dropped on both sides, since the recognizer often leaves them out. The word lists are in one file, `TalkWords`.
+
+### D59. A name counts when someone is spoken to by it, not when they are spoken of
+
+Where: `Sources/AwaazMeetings/TalkClues+Shape.swift` (TalkClues.shape(of:in:), TalkClues.isListed(_:among:in:), TalkClues.isHanded(_:in:)), `Sources/AwaazMeetings/InvitedNames.swift` (InvitedNames, InvitedNames.forms(of:), InvitedNames.isWord(_:)), `Sources/AwaazMeetings/TalkWords.swift` (TalkWords.alsoWords)
+
+"Tom said yesterday", "ask Tom" and "Tom's idea" are about someone who may not be there. So a name is a clue only where a name is used to call someone: at the start or end of a sentence, set off by a pause, a greeting or thanks ("How is it going, Tom?", "thanks Tom"), or followed by a request with "you" where the comma was lost ("Tom can you share"). A name in a list ("Tom, Lena and Raj, can you all look?") calls nobody in particular, and neither does one after "said", "asked" or "goes", where someone is telling a story. Two names called in one sentence give no clue.
+
+A person is heard by first name, full name, first and last name, and the dictionary's spelling of any of them. "Chris" may also be Christopher, when the longer name has at least three letters more, so "Dan" is not taken for Dana.
+
+Close to 300 first names are also words, months, places or assistants (Will, Mark, Grace, May). Those need all three signs of calling at once: a capital, a pause on each side unless a thanks or greeting stands before, and a "you" in the sentence or thanks. "Thanks, will do", "mark that down" and "Perfect, May" name nobody.
+
+### D70. A clue weighs by how rarely it is wrong
+
+Where: `Sources/AwaazMeetings/TalkClues.swift` (TalkClues.certain, TalkClues.clear, TalkClues.weak, TalkClues.introduce(_:), TalkClues.read(_:_:_:))
+
+- 4 points: the voice says its own name ("Hi, this is Tom", "my name is Tom", "Tom here"). "This is Tom" alone is not enough: it needs a greeting or "here", and the next words must not go on with "he" or "she", which is how someone else is introduced.
+- 2 points: a question or a hand-over to the name that the voice answers; thanks or credit by name as the voice stops.
+- 1 point: a greeting by name before the voice speaks, since a room is greeted in any order; any of the 2-point clues with a "mm-hmm" between (D58); thanks for something ("Thanks Tom for the deck"), which may be about last week.
+
+Thanks next to a goodbye or "for coming", "for joining" or "for having me" give nothing: they go to a guest, whoever spoke last. On public transcripts these were most of the wrong thanks.
+
+### D71. A name is offered only well ahead of every rival, and the last person to the last voice
+
+Where: `Sources/AwaazMeetings/TalkClues+Naming.swift` (TalkClues.suggestions, TalkClues.offer(to:from:), TalkClues.lastLeft(_:_:)), `Sources/AwaazMeetings/TalkClues.swift` (TalkClues.hearStranger(_:), TalkClues.speakOf(_:then:_:)), `Tests/AwaazMeetingsTests/MeetingTalkTests.swift` (whateverIsSaidNoOneButAFreeInviteeIsOffered)
+
+A wrong name is worse than Speaker 3, since the person may not notice it. So a name needs 2 points, must lead by 2, and must have twice the points of each rival: another name for the same voice, the same name on another voice, and what the voice itself says. A voice that calls to Tom is hardly Tom (2 points against), and one that speaks of Tom probably is not (1 point). Those count against a name rather than rule it out, because people do quote others speaking to them.
+
+A name said to a voice that no one invited has ("Thanks, Sam"), a name already given to another voice, and one of a person who declined count as rivals, and are never offered. When a call voice uses a first name that the person and an invitee share, it says nothing, since it was most likely meant for the person.
+
+Two names are offered only when the very same clues fit two invited people, such as two called Priya, and fall to one when a later clue gives the full name or when one of the two already has a voice.
+
+When one voice and one invited person are left, the voice is offered that person, with the clue of another voice that shows the invite fits the call. This needs a whole list (D57), every other name settled on one person, at least 15 words from the voice, nothing said against it, and nobody saying that the person is away. It is the weakest step, because a guest who was not on the invite looks just like the last person on it; its clue has a kind of its own (`last`), so a screen can word it as a guess.
+
+The 82 made-up conversations in `TalkCase+All.swift` cover each rule here and give 46 right names, 0 wrong and 65 voices rightly left alone.
+
+The rules were found with a Python copy of them, not in the repo, on 220 public podcast transcripts: one speaker taken as the person, the others as sorted voices, and the invite made of the others and up to two people who were not there, four times over with other picks. One half was used to tune the rules and the other kept aside. On the half kept aside, whole episodes gave 981 voices: 569 right, 1 between two, 3 wrong, 408 silent. Cut to 25 minutes, nearer a meeting's length, 935 voices gave 230 right, 6 wrong (2.5% of the names given) and 699 silent. One rule, Chris for Christopher, was added after a miss seen on that half; before it the counts were 569 right and 4 wrong, and 230 and 6.
+
+How well the voices are sorted matters most. On the same 25 minute cuts, 10% of the turns put on a wrong voice gave 13 wrong of 216 names, and two people sorted into one voice gave 31 wrong of 107. With a third of the speakers not invited, 8 of 151 were wrong, 5 of them from the last step. These are edited transcripts of podcasts, where people name each other more, and with cleaner text, than on most calls; the rules have not been tried on a real call.
+
+### D72. The rules run when the end sort finishes, and only counts are logged until a screen shows the names
+
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator+Speakers.swift` (MeetingCoordinator.completeSorting(of:with:marks:invited:invites:in:), MeetingCoordinator.logNamesFromTalk(of:_:_:invites:in:)), `Sources/Awaaz/Meetings/SpeakerAssignment+Talk.swift` (SpeakerAssignment.suggestedNames(in:invites:dictionary:)), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (stop, sort), `Tests/AwaazTests/TalkNamingTests.swift`
+
+Once a meeting's voices are sorted and stored, and one of them has no name, the rules read the lines against the event's people and the log says how many unnamed voices they would name and how many of those as the last one left. No name, word or line is logged (D31). That shows on real calls how often there is anything to suggest, before any screen depends on it. It runs after the meeting is stored as ready, so it cannot change what is saved. The Saved card waits for it: the Python copy (D71) reads the longest of its 220 transcripts, 22,700 words, in 0.09 s; the Swift has not been timed.
+
+The names do not go into the suggestions a saved meeting shows today (ADR 0011 D402): those read "Sounds like", which would give a false reason, and they are worked out when the meeting is opened, when the invite list is gone (D31). A screen that shows these names has to say the clue, and keep the suggestions when the sort ends or keep the list.
+
 ### D60. A calendar turned off is kept by its identifier and read for nothing but its count
 
 Where: `Sources/AwaazCore/Settings.swift` (Settings.calendarsOff), `Sources/Awaaz/Meetings/CalendarAccount.swift` (CalendarAccount, CalendarAccount.inOrder(_:)), `Sources/Awaaz/Meetings/MeetingCalendar.swift` (MeetingCalendar.events(from:to:off:), MeetingCalendar.accounts()), `Sources/Awaaz/Meetings/SystemCalendar.swift` (SystemCalendar.readNow(from:to:off:), SystemCalendar.accountsNow()), `Sources/Awaaz/Meetings/CalendarModel.swift` (CalendarModel.read()), `Sources/Awaaz/Meetings/CallWatcher.swift` (CallWatcher.calendarsOff), `Sources/Awaaz/App/AppState.swift` (AppState.watchCalls()), `Sources/Awaaz/Pages/Settings/CalendarList.swift` (CalendarList), `Sources/AwaazMeetings/CalendarEvent.swift` (CalendarEvent.calendarID, CalendarEvent.Origin.canNameCalls), `Sources/Awaaz/E2E/MeetingFixture.swift`, `Tests/AwaazTests/MeetingCalendarTests.swift` (MeetingCalendarTests.aCalendarThatIsOffNamesNoMeeting()), `Tests/AwaazTests/AskCardTests.swift`, `Tests/AwaazTests/SystemCalendarTests.swift`, `Tests/AwaazUITests/CalendarCardTests.swift` (turningACalendarOffChangesTheNextMeetingAndWhatACallIsNamedFrom())
