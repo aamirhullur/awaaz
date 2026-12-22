@@ -524,10 +524,10 @@ final class AppState {
 
     // ADR 0011 D410
     private func forgetAQuestion(_ id: UUID) {
-        guard showsLine, history.rows.first(where: { $0.id == id })?.isAQuestion == true else {
-            return
-        }
-        _ = history.delete(ids: [id])
+        guard showsLine, let take = try? coordinator.store?.take(id: id),
+            let receipt = take.receipt, receipt.bundleID.map(AppFlavor.isAwaaz) == true
+        else { return }
+        line.landed(take.id, take.finalText, at: receipt.insertedAt)
     }
 
     // ADR 0012 D73

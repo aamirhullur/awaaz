@@ -40,7 +40,7 @@ struct LineFoundPage: View {
         }
         if line.search == .full { return "The newest are first. One more word narrows it down." }
         return switch line.hits.count(where: { line.holds($0.at) }) {
-        case 0: "Before the week on the line."
+        case 0: "None of them in the week on the line."
         case 1: "The dot on the line shows when."
         default: "The dots on the line show when."
         }
@@ -102,8 +102,11 @@ private struct LineHitRow: View {
     private var day: String {
         let week = AppClock.calendar.dateInterval(of: .weekOfYear, for: AppClock.now)
         let isNear = week.map { hit.at >= $0.start && hit.at < $0.end }
-        return isNear == true
-            ? hit.at.formatted(.dateTime.weekday(.wide))
-            : hit.at.formatted(.dateTime.month(.abbreviated).day())
+        if isNear == true { return hit.at.formatted(.dateTime.weekday(.wide)) }
+        let isThisYear = AppClock.calendar.isDate(
+            hit.at, equalTo: AppClock.now, toGranularity: .year)
+        return isThisYear
+            ? hit.at.formatted(.dateTime.month(.abbreviated).day())
+            : hit.at.formatted(.dateTime.month(.abbreviated).year())
     }
 }

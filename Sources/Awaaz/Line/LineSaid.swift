@@ -18,12 +18,14 @@ nonisolated struct LineSaid: Identifiable, Equatable {
     }
 
     let turn: Int64
+    // ADR 0011 D407
+    let line: Int64
     let order: Int
     let person: Int
     let kind: Kind
     let text: String
 
-    var id: String { "\(turn):\(order)" }
+    var id: String { "\(line):\(order)" }
 
     // ADR 0011 D406
     static func picked(from turns: [LineCall.Turn]) -> [LineSaid] {
@@ -40,10 +42,11 @@ nonisolated struct LineSaid: Identifiable, Equatable {
     private static func lines(_ picks: [SaidLines.Pick], of speeches: [Speech]) -> [LineSaid] {
         picks.reduce(into: []) { lines, pick in
             let speech = speeches[pick.turn]
-            let turn = speech.turn(at: pick.range.lowerBound)
+            let place = speech.place(of: pick.range.lowerBound)
             lines.append(
                 LineSaid(
-                    turn: turn, order: lines.count { $0.turn == turn }, person: speech.person,
+                    turn: place.turn, line: place.line,
+                    order: lines.count { $0.line == place.line }, person: speech.person,
                     kind: Kind(pick.kind), text: String(speech.text[pick.range])))
         }
     }
@@ -52,23 +55,37 @@ nonisolated struct LineSaid: Identifiable, Equatable {
     private struct Speech {
         let person: Int
         var text: String
-        var starts: [(turn: Int64, at: Int)]
+        var starts: [Start]
+
+        struct Start {
+            let turn: Int64
+            let line: Int64
+            let at: Int
+        }
 
         static func joined(_ turns: [LineCall.Turn]) -> [Speech] {
             turns.reduce(into: []) { speeches, turn in
                 if let last = speeches.last, last.person == turn.person {
-                    speeches[speeches.count - 1].starts.append((turn.id, last.text.count + 1))
+                    speeches[speeches.count - 1].starts += starts(of: turn, at: last.text.count + 1)
                     speeches[speeches.count - 1].text += " " + turn.text
                 } else {
                     speeches.append(
-                        Speech(person: turn.person, text: turn.text, starts: [(turn.id, 0)]))
+                        Speech(
+                            person: turn.person, text: turn.text, starts: starts(of: turn, at: 0)))
                 }
             }
         }
 
-        func turn(at index: String.Index) -> Int64 {
+        private static func starts(of turn: LineCall.Turn, at: Int) -> [Start] {
+            turn.lines.isEmpty
+                ? [Start(turn: turn.id, line: turn.id, at: at)]
+                : turn.lines.map { Start(turn: turn.id, line: $0.id, at: at + $0.at) }
+        }
+
+        func place(of index: String.Index) -> (turn: Int64, line: Int64) {
             let offset = text.distance(from: text.startIndex, to: index)
-            return starts.last { $0.at <= offset }?.turn ?? 0
+            let start = starts.last { $0.at <= offset }
+            return (start?.turn ?? 0, start?.line ?? 0)
         }
     }
 }

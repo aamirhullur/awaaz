@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Testing
 
@@ -24,13 +25,37 @@ extension OffscreenUI {
                         for appearance in Offscreen.Appearance.allCases {
                             // ADR 0011 D416
                             try await prepare(world)
-                            Snapshots.assertScreens(
-                                LineFrame(world: world), size: .fixed(points),
-                                named: "line-\(name)-\(size)", appearances: [appearance])
+                            Snapshots.assertImage(
+                                Offscreen.host(
+                                    LineFrame(world: world), size: .fixed(points),
+                                    appearance: appearance
+                                ) { host in
+                                    Self.rest(host, world.appState.line)
+                                    return Offscreen.draw(host)
+                                }, named: "line-\(name)-\(size)-\(appearance.rawValue)")
                         }
                     }
                 }
             }
+        }
+
+        // ADR 0011 D404
+        static func rest(_ host: NSView, _ line: LineModel) {
+            for _ in 0..<100 {
+                pump(0.02)
+                if line.search != .running, line.reading == nil { break }
+            }
+            pump(0.7)
+            host.layoutSubtreeIfNeeded()
+        }
+
+        private static func pump(_ seconds: TimeInterval) {
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        }
+
+        private static func scrolled(_ view: NSView) -> CGFloat? {
+            if let scroll = view as? NSScrollView { return scroll.contentView.bounds.minY }
+            return view.subviews.lazy.compactMap(scrolled).first
         }
 
         private static let both = [
@@ -85,7 +110,30 @@ extension OffscreenUI {
         }
 
         @Test func words() async throws {
-            try await demo("words") { $0.appState.line.go(to: .words) }
+            try await demo("words") { $0.appState.page = .dictionary }
+        }
+
+        // ADR 0011 D404
+        @Test func whatWasFoundIsInSightOnItsDay() async throws {
+            try await UIWorld.run(seeded: false, calendar: LineDemo.calendar) { world in
+                try await AppClock.freeze(at: LineDemo.now) {
+                    try await LineDemo.seed(world)
+                    let line = world.appState.line
+                    try Offscreen.host(
+                        LineFrame(world: world), size: .fixed(Self.wide), appearance: .light
+                    ) { host in
+                        Self.rest(host, line)
+                        line.query = "ferns"
+                        Self.pump(0.3)
+                        Self.rest(host, line)
+                        let hit = try #require(line.hits.first)
+                        line.open(hit)
+                        Self.rest(host, line)
+                        #expect(line.lit == hit.spot)
+                        #expect(try #require(Self.scrolled(host)) > 100)
+                    }
+                }
+            }
         }
 
         // ADR 0011 D406
@@ -139,7 +187,7 @@ extension OffscreenUI {
 
 // ADR 0011 D404
 @MainActor
-private struct LineFrame: View {
+struct LineFrame: View {
     let world: UIWorld
 
     private static let bar: CGFloat = 52

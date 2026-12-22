@@ -10,7 +10,10 @@ struct LineWindow: View {
 
     var body: some View {
         TimelineView(.everyMinute) { timeline in
-            content(now: AppClock.now(or: timeline.date))
+            let now = AppClock.now(or: timeline.date)
+            content(now: now)
+                // ADR 0011 D416
+                .onChange(of: AppClock.calendar.startOfDay(for: now)) { line.dayChanged() }
         }
         .flavorTitle(title)
         .toolbar {
@@ -21,9 +24,17 @@ struct LineWindow: View {
             ToolbarItem(placement: .primaryAction) { LineTools(line: line, find: ask) }
                 .sharedBackgroundVisibility(.hidden)
         }
-        .defaultFocus($isAskFocused, true)
+        // ADR 0011 D417
+        .onAppear { Task { isAskFocused = true } }
         .onExitCommand { line.zoomOut() }
         .simultaneousGesture(pinch)
+        // ADR 0011 D417
+        .onChange(of: line.pageID) { if line.place.isOnTheLine { isAskFocused = true } }
+        .onChange(of: line.lit) { _, lit in if lit == nil { isAskFocused = true } }
+        // ADR 0011 D410
+        .onChange(of: appState.coordinator.activity) { _, activity in
+            if activity == .listening { listen() }
+        }
         .modifier(LineFollowing(line: line))
     }
 
@@ -83,7 +94,7 @@ struct LineWindow: View {
 
     // ADR 0011 D418
     private var trouble: String? {
-        line.error ?? appState.history.error ?? appState.transcripts.error
+        line.error ?? appState.storeError ?? appState.history.error ?? appState.transcripts.error
     }
 
     private var asker: some View {
@@ -111,6 +122,18 @@ struct LineWindow: View {
     private func ask() {
         if !line.place.isOnTheLine { line.go(to: .day) }
         isAskFocused = true
+    }
+
+    // ADR 0011 D410
+    private func listen() {
+        guard line.place.isOnTheLine, NSApp.isActive, let window = NSApp.keyWindow,
+            window === NSApp.mainWindow
+        else { return }
+        if isAskFocused, !line.query.isEmpty {
+            NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+        } else if !(window.firstResponder is NSText) {
+            isAskFocused = true
+        }
     }
 
     private func turn(by days: Int) -> KeyPress.Result {
@@ -181,9 +204,8 @@ private struct LineFollowing: ViewModifier {
         content
             .onAppear { line.follow(history, meetings) }
             .onChange(of: history.revision) { line.reloadTalks() }
-            // ADR 0011 D416
-            .onChange(of: history.today) { line.dayChanged() }
-            .onChange(of: meetings.rows) { line.reloadCalls() }
+            // ADR 0011 D415
+            .onChange(of: meetings.revision) { line.reloadCalls() }
             .onChange(of: meetings.conversation) { _, conversation in
                 if let conversation { line.take(conversation) }
             }

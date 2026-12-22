@@ -24,6 +24,8 @@ final class MeetingsModel {
         didSet { sections = Self.sections(of: rows, calendar: calendar, today: AppClock.now) }
     }
     private(set) var sections: [MeetingSection] = []
+    // ADR 0011 D415
+    private(set) var revision = 0
     private(set) var hasOlder = false
     private(set) var openID: UUID?
     private(set) var conversation: MeetingConversation?
@@ -88,6 +90,7 @@ final class MeetingsModel {
     }
 
     func reload() {
+        defer { revision += 1 }
         guard let store else {
             rows = []
             hasOlder = false
@@ -106,6 +109,22 @@ final class MeetingsModel {
                 self.rows = rows
             }
             try readOpen(from: store)
+            error = nil
+        } catch {
+            fail("Meetings could not be read", error)
+        }
+    }
+
+    // ADR 0011 D415
+    private func reloadNewest() {
+        guard let store, let known = rows.first, known.isRecording else { return reload() }
+        do {
+            guard let row = try store.meetings(limit: 1).first.map(MeetingListRow.init),
+                row.id == known.id, row.isRecording
+            else { return reload() }
+            if row != known { rows[0] = row }
+            if openID == row.id { try readOpen(from: store) }
+            revision += 1
             error = nil
         } catch {
             fail("Meetings could not be read", error)
@@ -283,8 +302,10 @@ final class MeetingsModel {
         }
         var last: Progress?
         for await progress in changes where progress != last {
+            // ADR 0011 D415
+            let isOnlyTalk = last?.phase == progress.phase && last?.speakers == progress.speakers
             last = progress
-            reload()
+            if isOnlyTalk { reloadNewest() } else { reload() }
         }
     }
 

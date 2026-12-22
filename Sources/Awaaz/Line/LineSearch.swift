@@ -41,7 +41,7 @@ nonisolated struct LineSearch: Sendable {
         }
         let read = LineDay(
             day: week.start,
-            talks: (talks?.found ?? []).map(HistoryRow.init).filter { !$0.isAQuestion },
+            talks: (talks?.found ?? []).map(HistoryRow.init),
             calls: (calls?.found ?? []).map { LineCall(MeetingConversation($0)) })
         let hits = finder.hits(in: [read]).filter { hit in
             hit.day < week.start || hit.day >= week.end

@@ -1,5 +1,6 @@
 import AwaazCore
 import AwaazStore
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -69,6 +70,21 @@ import Testing
         #expect(half.lowerBound < closed.lowerBound)
         #expect(open.lowerBound < LineGeometry.lane(0))
         #expect(open.upperBound > LineGeometry.lane(2))
+    }
+
+    // ADR 0011 D419
+    @Test func theSideStaysInSightWhileThePageMoves() {
+        func drop(_ scrolled: CGFloat, side: CGFloat = 300) -> CGFloat {
+            LineGeometry.sideDrop(
+                height: side, in: CGRect(x: 0, y: scrolled, width: 270, height: 520))
+        }
+        #expect(LineGeometry.sideDrop(height: 300, in: nil) == 0)
+        #expect(drop(-120) == 0)
+        #expect(drop(100) == 100 + Brand.Line.headTop)
+        let long: CGFloat = 700
+        #expect(drop(100, side: long) == 0)
+        let end = long + drop(900, side: long) - 900
+        #expect(end == 520 - Brand.Line.pageBottom)
     }
 
     @Test func aDayOfTheWeekIsDrawnOnlyWhereItFitsAboveTheHours() {

@@ -143,6 +143,13 @@ nonisolated struct LineGeometry: Equatable {
             + Brand.Line.laneBottom + Brand.Line.laneTop / 2
     }
 
+    // ADR 0011 D419
+    static func sideDrop(height: CGFloat, in shown: CGRect?) -> CGFloat {
+        guard let shown else { return 0 }
+        let tooLong = height + Brand.Line.headTop + Brand.Line.pageBottom - shown.height
+        return max(shown.minY + Brand.Line.headTop - max(tooLong, 0), 0)
+    }
+
     static func weekHeight(days: Int) -> CGFloat {
         CGFloat(days) * Brand.Line.weekRow + Brand.Line.weekTop + Brand.Line.weekBottom
     }

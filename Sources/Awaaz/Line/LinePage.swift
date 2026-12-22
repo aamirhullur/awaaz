@@ -49,13 +49,10 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
             }
             // ADR 0011 D404
             .onChange(of: Settled(isRead: isRead, isWide: isWide), initial: true) {
-                guard isRead else { return }
-                if let spot = line.scroll?.spot, spot == line.lit {
-                    proxy.scrollTo(spot, anchor: .center)
-                } else if newest != nil {
-                    proxy.scrollTo(Self.end, anchor: .bottom)
-                }
+                arrive(proxy)
             }
+            // ADR 0011 D404
+            .task { arrive(proxy) }
             // ADR 0011 D371
             .onChange(of: newest) { _, newest in
                 guard isAtEnd, newest != nil else { return }
@@ -71,12 +68,29 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
         }
     }
 
+    // ADR 0011 D404
+    private func arrive(_ proxy: ScrollViewProxy) {
+        guard isRead else { return }
+        if let spot = line.scroll?.spot, spot == line.lit {
+            proxy.scrollTo(spot, anchor: .center)
+        } else if newest != nil {
+            proxy.scrollTo(Self.end, anchor: .bottom)
+        }
+    }
+
     @ViewBuilder private var columns: some View {
         if hasSide, isWide {
             HStack(alignment: .top, spacing: Brand.Line.columnGap) {
                 column
                 VStack(alignment: .leading, spacing: 0) { side }
                     .frame(width: Brand.Line.sideWidth, alignment: .leading)
+                    // ADR 0011 D419
+                    .visualEffect { side, geometry in
+                        side.offset(
+                            y: LineGeometry.sideDrop(
+                                height: geometry.size.height,
+                                in: geometry.bounds(of: .scrollView(axis: .vertical))))
+                    }
             }
         } else {
             VStack(alignment: .leading, spacing: Brand.Spacing.xxl) {
@@ -93,19 +107,42 @@ struct LinePage<Head: View, Main: View, Side: View>: View {
 }
 
 // ADR 0011 D409
-struct LineHead<Actions: View>: View {
+struct LineHead<Note: View, Actions: View>: View {
     let title: String
     var lead: String?
+    @ViewBuilder let note: Note
     @ViewBuilder let actions: Actions
 
     var body: some View {
-        PageHeader(subtitle: lead.map(Text.init)) {
-            Text(title)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("line.title")
-        } actions: {
-            actions
+        TitleFirst(spacing: Brand.Spacing.lg, isAtTop: true) {
+            VStack(alignment: .leading, spacing: Brand.Line.leadGap) {
+                Text(title)
+                    .font(Brand.PageHeader.title)
+                    .tracking(Brand.PageHeader.titleTracking)
+                    .foregroundStyle(Brand.Color.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("line.title")
+                if let lead {
+                    Text(lead)
+                        .font(Brand.Line.lead)
+                        .monospacedDigit()
+                        .foregroundStyle(Brand.Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("line.lead")
+                }
+                note
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: Brand.PageHeader.actionsGap) { actions }
         }
+        .padding(.bottom, Brand.PageHeader.bottom)
+    }
+}
+
+extension LineHead where Note == EmptyView {
+    init(title: String, lead: String?, @ViewBuilder actions: () -> Actions) {
+        self.init(title: title, lead: lead, note: { EmptyView() }, actions: actions)
     }
 }
 
