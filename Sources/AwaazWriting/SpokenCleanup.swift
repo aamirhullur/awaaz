@@ -93,7 +93,6 @@ enum SpokenCleanup {
     }
 
     // ADR 0008 D144
-    /// Whether the `size` words at `position`, which come twice in a row, are repeated for weight and not by a slip.
     private static func isMeant(
         at position: Int, of live: [Int], size: Int, in atoms: [Atom]
     ) -> Bool {

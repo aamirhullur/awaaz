@@ -74,11 +74,11 @@ import Testing
     @Test func theModelSeesOnlyTheSegmentsAndTheCommandsStayAsToday() async throws {
         let seen = SeenLines()
         let tokenizer = try Fixture.tokenizer()
-        let the = tokenizer.encode("the", spaced: true)
+        let twice = tokenizer.encode("the", spaced: true) + tokenizer.encode("the", spaced: true)
         let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
             try Fixture.tagger { ids in
                 seen.record(ids)
-                return ids.indices.map { $0 > 0 && [ids[$0 - 1], ids[$0]] == the + the ? 1 : 0 }
+                return ids.indices.map { ids[$0...].starts(with: twice) ? Float(1) : 0 }
             }
         }
         let heard = "Send the the report. Send it the Friday. Scratch that. Send it Monday."
@@ -237,10 +237,13 @@ import Testing
 
 // ADR 0019 D6
 @Suite struct CommandInvariantTests {
-    private func tagger(cutting word: String, spaced: Bool) throws -> CutTagger {
-        let target = try #require(try Fixture.tokenizer().encode(word, spaced: spaced).first)
+    private func tagger(cutting word: Int, of words: [String]) throws -> CutTagger {
+        let line = try Fixture.tokenizer().line(words)
+        let target = try #require(line.firstTokens[word])
         return CutTagger(locate: { URL(filePath: "/") }) { _ in
-            try Fixture.tagger { ids in ids.map { $0 == target ? 1 : 0 } }
+            try Fixture.tagger { ids in
+                ids.indices.map { ids == line.ids && $0 == target ? 1 : 0 }
+            }
         }
     }
 
@@ -248,23 +251,24 @@ import Testing
         let heard = ShapedText(heard: "First point new paragraph We, we need to ship it")
         #expect(CutWords(heard.text).segments == [0..<2, 4..<10])
         #expect(heard.cutting(words: [4]).text == "First point new paragraph we need to ship it")
-        let cutter = try tagger(cutting: "We", spaced: false)
+        let cutter = try tagger(cutting: 0, of: ["We,", "we", "need", "to", "ship", "it"])
         let answer = await cutter.cut(heard, by: .now + .seconds(60))
         #expect(answer == .unchanged(heard, .changesCommands))
     }
 
     @Test func aCutThatWouldMakeANewLineKeepsTheText() async throws {
-        let heard = ShapedText(heard: "Draw the new a, line. Then stop.")
+        let heard = ShapedText(heard: "Draw the new um, line. Then stop.")
         #expect(SpokenCommands.commands(in: heard.text).isEmpty)
         #expect(SpokenCommands.commands(in: heard.cutting(words: [3]).text) == ["newLine"])
-        let cutter = try tagger(cutting: "a", spaced: true)
+        let cutter = try tagger(
+            cutting: 3, of: ["Draw", "the", "new", "um,", "line.", "Then", "stop."])
         let answer = await cutter.cut(heard, by: .now + .seconds(60))
         #expect(answer == .unchanged(heard, .changesCommands))
     }
 
     @Test func aCutAwayFromTheCommandsStillRuns() async throws {
-        let heard = ShapedText(heard: "Draw the big a, line. New line. Then stop.")
-        let cutter = try tagger(cutting: "a", spaced: true)
+        let heard = ShapedText(heard: "Draw the big um, line. New line. Then stop.")
+        let cutter = try tagger(cutting: 3, of: ["Draw", "the", "big", "um,", "line."])
         let answer = await cutter.cut(heard, by: .now + .seconds(60))
         #expect(answer.fallback == nil)
         #expect(answer.text.text == "Draw the big line. New line. Then stop.")
