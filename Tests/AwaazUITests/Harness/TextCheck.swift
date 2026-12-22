@@ -18,6 +18,7 @@ enum TextCheck {
     // ADR 0011 D349
     static let designedEllipses = [
         "Export All", "Delete All", "Choose Other", "Remove All Learned Words", "Remove All",
+        "Add Account",
     ]
 
     static func lines(in image: NSImage) throws -> [String] {

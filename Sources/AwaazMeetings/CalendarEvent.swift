@@ -65,6 +65,10 @@ public struct CalendarEvent: Sendable, Equatable {
 
         /// The calendar the person's new events go to.
         public static let own = Origin(isDefault: true)
+
+        // ADR 0017 D60
+        /// Whether an event on it can name a call: the person can change it, and it is not subscribed to.
+        public var canNameCalls: Bool { !isSubscribed && allowsChanges }
     }
 
     public let title: String
@@ -82,12 +86,19 @@ public struct CalendarEvent: Sendable, Equatable {
     public let attendees: [Attendee]
     /// The calendar server's identifier for the event: the same in each calendar that shows it, and in every occurrence of a repeating one.
     public let externalID: String?
+    // ADR 0017 D60
+    /// The identifier of the calendar it is on, as the person's off switches keep it.
+    public let calendarID: String?
+    // ADR 0017 D61
+    /// The call services its link or location names.
+    public let services: Set<CallService>
 
     /// Creates an event.
     public init(
         title: String, start: Date, end: Date, origin: Origin, isAllDay: Bool = false,
         isCanceled: Bool = false, isFree: Bool = false, location: String? = nil, url: URL? = nil,
-        notes: String? = nil, attendees: [Attendee] = [], externalID: String? = nil
+        notes: String? = nil, attendees: [Attendee] = [], externalID: String? = nil,
+        calendarID: String? = nil
     ) {
         self.title = title
         self.start = start
@@ -101,6 +112,10 @@ public struct CalendarEvent: Sendable, Equatable {
         self.notes = notes
         self.attendees = attendees
         self.externalID = externalID
+        self.calendarID = calendarID
+        services = [location, url?.absoluteString, notes].compactMap(\.self).reduce(
+            CallService.placed(in: location ?? "")
+        ) { $0.union(CallService.linked(in: $1)) }
     }
 
     /// Whether the person said no to it.
@@ -112,7 +127,7 @@ public struct CalendarEvent: Sendable, Equatable {
     // ADR 0017 D26
     /// Whether it is the person's own: on a calendar they can change, it lists them as an invitee or the organizer, or lists no one on their default calendar or one on this Mac.
     public var isYours: Bool {
-        guard !origin.isSubscribed, origin.allowsChanges else { return false }
+        guard origin.canNameCalls else { return false }
         if attendees.contains(where: \.isYou) { return true }
         return attendees.isEmpty && (origin.isDefault || origin.isLocal)
     }
@@ -123,10 +138,12 @@ public struct CalendarEvent: Sendable, Equatable {
     /// The invited people, without rooms or groups; an invitee of no known kind counts as one.
     public var people: [Attendee] { attendees.filter { $0.kind == .person || $0.kind == .unknown } }
 
-    /// The call services its link or location names.
-    public var services: Set<CallService> {
-        [location, url?.absoluteString, notes].compactMap(\.self).reduce(
-            CallService.placed(in: location ?? "")
-        ) { $0.union(CallService.linked(in: $1)) }
+    // ADR 0017 D55
+    var guests: [Attendee] {
+        let yours = Set(attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
+        return attendees.filter { attendee in
+            attendee.kind != .room && !attendee.isYou
+                && (attendee.email.map { !yours.contains($0.lowercased()) } ?? true)
+        }
     }
 }

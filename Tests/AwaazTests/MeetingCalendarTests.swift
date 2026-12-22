@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazMeetings
 import AwaazTestSupport
 import Foundation
@@ -77,6 +78,30 @@ import Testing
             #expect(call.heard == ["welcome to awaz", "yes I hear you"])
             #expect(calendar.asked == 0)
             #expect(calendar.checked == 1, "one status read per meeting start")
+        }
+    }
+
+    // ADR 0017 D60
+    @Test(
+        arguments: [([], true), (["home"], true), (["work"], false), (["work", "home"], false)]
+            as [(Set<String>, Bool)])
+    func aCalendarThatIsOffNamesNoMeeting(off: Set<String>, names: Bool) async throws {
+        let calendar = FakeCalendar(access: .granted) { start in
+            [
+                CalendarEvent(
+                    title: Self.title, start: start.addingTimeInterval(-120),
+                    end: start.addingTimeInterval(1680), origin: .own, attendees: Self.invited,
+                    calendarID: "work")
+            ]
+        }
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            call.meetings.settings.calendarsOff = off
+            try await call.start()
+            try #require(await eventually { calendar.answered == 1 })
+            #expect(calendar.offs == [off])
+            if names { #expect(await eventually { call.meetings.eventContext != nil }) }
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == (names ? Self.title : nil))
         }
     }
 

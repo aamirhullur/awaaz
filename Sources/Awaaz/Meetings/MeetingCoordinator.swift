@@ -948,7 +948,8 @@ final class MeetingCoordinator {
         guard await calendar.access() == .granted else { return }
         let events = await calendar.events(
             from: recording.startedAt,
-            to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60))
+            to: recording.startedAt.addingTimeInterval(EventMatch.lead + 60),
+            off: settings.calendarsOff)
         // ADR 0017 D50
         var inBrowser = false
         if let app = recording.appBundleID {

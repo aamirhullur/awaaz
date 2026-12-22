@@ -768,6 +768,12 @@ extension OffscreenUI {
                 try world.environment(MenuContent()).inspect()
                     .find(button: MeetingMenu.calendarTitle).tap()
                 #expect(await eventually { appState.calendarAccess == .granted })
+                // ADR 0017 D68
+                #expect(await eventually { appState.page == .settings })
+                #expect(appState.windowRequest == WindowID.main)
+                #expect(
+                    world.defaults.string(forKey: SettingsKey.settingsTab)
+                        == SettingsTab.meetings.rawValue)
                 appState.menuOpened()
                 #expect(throws: (any Error).self) {
                     try world.environment(MenuContent()).inspect().find(

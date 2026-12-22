@@ -47,6 +47,32 @@ import Testing
         #expect(SystemCalendar.access(status) == access)
     }
 
+    // ADR 0017 D66
+    @Test(
+        arguments: [
+            (EKSourceType.local, "On My Mac", CalendarAccount.Kind.onMyMac),
+            (.calDAV, "iCloud", .iCloud),
+            (.mobileMe, "MobileMe", .iCloud),
+            (.calDAV, "nora@fernwood.example", .other),
+            (.exchange, "Fernwood", .other),
+        ] as [(EKSourceType, String, CalendarAccount.Kind)])
+    func anAccountIsICloudOnThisMacOrAnother(
+        type: EKSourceType, title: String, kind: CalendarAccount.Kind
+    ) {
+        #expect(CalendarAccount.Kind(type, title: title) == kind)
+    }
+
+    // ADR 0017 D60
+    @Test func anAccountOfAnotherKindComesFirstAndThisMacsOwnLast() {
+        let accounts = [
+            CalendarAccount(id: "1", name: "On My Mac", kind: .onMyMac, calendars: []),
+            CalendarAccount(id: "2", name: "iCloud", kind: .iCloud, calendars: []),
+            CalendarAccount(id: "3", name: "Fernwood 10", kind: .other, calendars: []),
+            CalendarAccount(id: "4", name: "Fernwood 9", kind: .other, calendars: []),
+        ]
+        #expect(CalendarAccount.inOrder(accounts).map(\.id) == ["4", "3", "2", "1"])
+    }
+
     // ADR 0012 D65
     // ADR 0013 D354
     @MainActor @Test
@@ -92,10 +118,12 @@ private nonisolated final class HeldCalendar: Sendable {
                 return .granted
             },
             ask: {},
-            read: { [self] start, _ in
+            read: { [self] start, _, _ in
                 hold()
                 return events(start)
-            })
+            },
+            list: { [] },
+            watch: { AsyncStream { $0.finish() } })
     }
 
     func release() { gate.signal() }

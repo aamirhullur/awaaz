@@ -10,7 +10,11 @@ struct MeetingsPage: View {
     var body: some View {
         Group {
             if model.openID != nil {
-                MeetingDetailView(model: model) {
+                MeetingDetailView(
+                    model: model,
+                    openCalendar: appState.calendarAccess == .undecided
+                        ? { appState.openCalendarSettings() } : nil
+                ) {
                     model.deleteOpen(undo: undoManager)
                 } rename: { voice, name in
                     withAnimation(Brand.Motion.fade) {

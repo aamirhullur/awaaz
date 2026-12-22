@@ -7,12 +7,35 @@ import SwiftUI
 struct SettingsMeetingsSection: View {
     @Environment(AppState.self) private var appState
     @Environment(\.appIcons) private var icons
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var browsers: Set<String> = []
 
+    // ADR 0017 D62
+    private struct CardShape: Equatable {
+        let access: CalendarAccess
+        let accounts: [CalendarAccount]
+        let hasRead: Bool
+        let adding: CalendarModel.Adding?
+    }
+
     var body: some View {
+        let calendars = appState.calendars
+        VStack(alignment: .leading, spacing: Brand.SettingsPane.cardGap) {
+            SettingsCalendarCard()
+            calls
+        }
+        .animation(
+            Brand.Motion.animation(
+                Brand.Motion.panelGrow, Brand.Motion.Reduced.panelGrow, reduceMotion: reduceMotion),
+            value: CardShape(
+                access: appState.calendarAccess, accounts: calendars.accounts,
+                hasRead: calendars.hasRead, adding: calendars.adding))
+    }
+
+    private var calls: some View {
         let rules = appState.settings.callRules
         let rows = CallRuleRow.rows(rules, appName: Self.appName, isBrowser: isBrowser)
-        AwaazCard {
+        return AwaazCard {
             VStack(spacing: 0) {
                 SettingRow(
                     "Calls",
