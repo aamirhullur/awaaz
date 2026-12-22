@@ -753,10 +753,13 @@ nonisolated final class HeardOrder: Sendable {
             try await call.start()
             #expect(await eventually { call.inputUse.watchers == 1 })
             #expect(call.rig.coordinator.dictating != nil)
+            #expect(call.rig.coordinator.meetingApp == call.meetings.recording?.appBundleID)
+            #expect(call.rig.coordinator.meetingApp != nil)
             await call.meetings.stop()
             #expect(await eventually { call.inputUse.watchers == 0 })
             #expect(call.rig.clock.sleeping == 0)
             #expect(call.rig.coordinator.dictating == nil)
+            #expect(call.rig.coordinator.meetingApp == nil)
             #expect(!call.callTrack.isRunning && !call.youTrack.isRunning)
             #expect(call.meetings.recording == nil)
         }

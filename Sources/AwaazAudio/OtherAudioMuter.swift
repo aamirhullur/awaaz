@@ -109,6 +109,8 @@ public enum MuteDecision: Equatable, Sendable {
 
     public enum Reason: Equatable, Sendable {
         case nothingPlaying
+        // ADR 0003 D102
+        case onlyKeptPlaying
     }
 
     /// Never muted, never listed and never recorded: VoiceOver and spoken content, which a person may be relying on.
@@ -116,23 +118,29 @@ public enum MuteDecision: Equatable, Sendable {
         "com.apple.VoiceOver", "com.apple.speech", "com.apple.accessibility",
     ]
 
+    // ADR 0003 D223
+    static let callServices: Set<String> = ["com.apple.avconferenced"]
+
     /// Mute when something other than awaaz, the spared services, the person's `exceptions` and, in headphones, an app on a call is playing.
     public static func decide(
         route: OutputRoute, processes: [AudioProcess], ownPID: pid_t, exceptions: Set<String>,
         calls: Set<String>
     ) -> MuteDecision {
         // ADR 0003 D223
-        let kept = route == .headphones ? exceptions.union(calls) : exceptions
-        let recording =
-            route == .headphones ? processes.filter { $0.isRecording && $0.pid != ownPID } : []
+        let kept =
+            route == .headphones
+            ? exceptions.union(calls).union(callServices) : exceptions
+        let recording = route == .headphones ? processes.filter(\.isRecording) : []
         let sparing = processes.filter { process in
             process.pid == ownPID || process.isSpared
                 || kept.contains { process.belongs(to: $0) }
                 || recording.contains { process.isSameApp(as: $0) }
         }
         let spareSet = Set(sparing.map(\.object))
-        guard processes.contains(where: { $0.isPlaying && !spareSet.contains($0.object) }) else {
-            return .skip(.nothingPlaying)
+        let playing = processes.filter { $0.isPlaying && $0.pid != ownPID }
+        guard !playing.isEmpty else { return .skip(.nothingPlaying) }
+        guard playing.contains(where: { !spareSet.contains($0.object) }) else {
+            return .skip(.onlyKeptPlaying)
         }
         return .mute(sparing: sparing.map(\.object))
     }

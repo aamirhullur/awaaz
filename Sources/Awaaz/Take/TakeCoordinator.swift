@@ -298,6 +298,8 @@ final class TakeCoordinator {
     @ObservationIgnored let line: RecognizerLine
     // ADR 0001 D73
     @ObservationIgnored var dictating: ((Dictation) -> Void)?
+    // ADR 0003 D223
+    @ObservationIgnored var meetingApp: String?
     @ObservationIgnored private var insertLine: Task<Void, Never>?
     @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
@@ -837,7 +839,8 @@ final class TakeCoordinator {
         // ADR 0003 D10
         if settings.mutesOtherAudio,
             let route = otherAudio.muteIfAudible(
-                sparing: Set(settings.neverMute.map(\.bundleID)), calls: Set(CallApps.calls.keys))
+                sparing: Set(settings.neverMute.map(\.bundleID)),
+                calls: Set(CallApps.calls.keys).union([meetingApp].compactMap(\.self)))
         {
             session.mutedOthers = route
             logger.notice("take \(id, privacy: .public) muted other audio")
