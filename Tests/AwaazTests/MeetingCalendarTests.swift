@@ -56,6 +56,15 @@ import Testing
         ]
     }
 
+    nonisolated static func onWorkAndTeam(_ start: Date) -> [CalendarEvent] {
+        onWork(start) + [
+            CalendarEvent(
+                title: "Design review", start: start.addingTimeInterval(-120),
+                end: start.addingTimeInterval(1680), origin: .own, attendees: invited,
+                calendarID: "team")
+        ]
+    }
+
     nonisolated static func oneOnOne(_ start: Date) -> [CalendarEvent] {
         [
             CalendarEvent(
@@ -127,8 +136,102 @@ import Testing
             call.meetings.settings.calendarsOff = ["work"]
             calendar.release()
             await call.meetings.stop()
-            #expect(calendar.offs == [[]] && calendar.answered == 1)
+            #expect(calendar.offs == [[], ["work"]])
             #expect(call.transcript?.meeting.title == nil)
+        }
+    }
+
+    // ADR 0017 D60
+    @Test func aCalendarTurnedOffWhileEndWaitsForItNamesNoMeeting() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.onWork)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            await calendar.untilWaiting()
+            let meetings = call.meetings
+            let clock = call.rig.clock
+            let bound = clock.now.advanced(by: .seconds(3))
+            let ending = Task { await meetings.stop() }
+            await clock.untilSleeping(until: bound)
+            meetings.settings.calendarsOff = ["work"]
+            calendar.release()
+            await ending.value
+            #expect(calendar.offs == [[]], "no match starts once End is pressed")
+            #expect(call.transcript?.meeting.title == nil)
+        }
+    }
+
+    // ADR 0017 D60
+    @Test(arguments: [false, true])
+    func turningOffOneOfTwoOverlappingCalendarsNamesTheCallBeingRecorded(
+        isPaused: Bool
+    ) async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.onWorkAndTeam)
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            let started = try #require(call.meetings.recording?.startedAt)
+            try #require(await eventually { calendar.answered == 1 })
+            #expect(call.meetings.eventContext == nil, "either meeting can be the call")
+            if isPaused { call.meetings.pause() }
+            call.meetings.settings.calendarsOff = ["team"]
+            #expect(await eventually { call.meetings.eventContext?.title == Self.title })
+            #expect(calendar.offs == [[], ["team"]])
+            #expect(calendar.reads.map(\.lowerBound) == [started, started])
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == Self.title)
+        }
+    }
+
+    // ADR 0017 D60
+    @Test func aCalendarTurnedOnDuringACallNamesTheCallAndTheLinesAlreadyHeard() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.oneOnOne)
+        try await MeetingCoordinatorTests().withCall(
+            recognizer: Self.recognizer(hearing: Self.misheard), calendar: calendar,
+            callApps: [MeetingLiveNamesTests.zoom]
+        ) { call in
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            call.meetings.settings.calendarsOff = ["work"]
+            try await call.start(app: MeetingLiveNamesTests.zoom)
+            try #require(await eventually { calendar.answered == 1 })
+            call.play(through: 5.5)
+            try #require(await eventually { call.meetings.excerpt.rows.map(\.name) == [nil] })
+            call.meetings.settings.calendarsOff = []
+            #expect(
+                await eventually { call.meetings.excerpt.rows.map(\.name) == ["Ines Okafor"] })
+            await call.meetings.stop()
+            let transcript = try #require(call.transcript)
+            #expect(transcript.meeting.title == Self.title)
+            #expect(transcript.speakers.map(\.name) == ["Ines Okafor"])
+        }
+    }
+
+    // ADR 0017 D60
+    @Test(
+        arguments: [(["team"], [[]], false), (["work"], [[], ["team"]], true)]
+            as [(Set<String>, [Set<String>], Bool)])
+    func switchesFlippedWhileTheCalendarIsReadEndAsTheLastOneSays(
+        off: Set<String>, flips: [Set<String>], names: Bool
+    ) async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.onWorkAndTeam)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            call.meetings.settings.calendarsOff = off
+            try await call.start()
+            await calendar.untilWaiting()
+            for flip in flips { call.meetings.settings.calendarsOff = flip }
+            calendar.release()
+            try #require(await eventually { calendar.answered == 2 })
+            let read: [Set<String>] = [off] + flips.suffix(1)
+            #expect(calendar.offs == read, "only the last switch is read for")
+            let title = names ? Self.title : nil
+            #expect(
+                await eventually { call.meetings.eventContext?.title == title },
+                "the read from before the switches names nothing")
+            await call.meetings.stop()
+            #expect(call.transcript?.meeting.title == title)
         }
     }
 
