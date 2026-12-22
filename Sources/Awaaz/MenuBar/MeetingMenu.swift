@@ -20,7 +20,7 @@ struct MeetingMenu: Equatable {
     init(
         phase: MeetingCoordinator.Phase, callApps: [CallApp], byHand: ManualStart = .everyApp,
         failure: MeetingCoordinator.StartFailure?, calendar: CalendarAccess, hasMeetings: Bool,
-        now: Date, callUnheard: Bool = false
+        now: Date, title: String? = nil, callUnheard: Bool = false
     ) {
         let call: [Item]
         switch phase {
@@ -39,14 +39,22 @@ struct MeetingMenu: Equatable {
         case .recording(let recording):
             let elapsed = Self.elapsed(now.timeIntervalSince(recording.startedAt))
             call =
-                [.line("Recording \(recording.callName), \(elapsed)")]
+                [.line("Recording \(Self.name(title, recording)), \(elapsed)")]
                 + (callUnheard ? [.line(Self.unheardLine), .audioSettings] : []) + [.stop]
         case .stopping(let recording), .sorting(let recording):
-            call = [.line("Finishing \(recording.callName)")]
+            call = [.line("Finishing \(Self.name(title, recording))")]
         }
         // ADR 0011 D383
         let records = phase != .idle || !callApps.isEmpty || hasMeetings
         items = call + (calendar == .undecided && records ? [.useCalendar] : [])
+    }
+
+    // ADR 0011 D423
+    private static func name(
+        _ title: String?, _ recording: MeetingCoordinator.Recording
+    ) -> String {
+        title.map { LastTakeSummary.firstLine(of: $0, fits: LastTakeSummary.fitsTheMenu) }
+            ?? recording.callName
     }
 
     static func recordTitle(_ app: CallApp) -> String {

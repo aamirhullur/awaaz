@@ -12,6 +12,8 @@ final class MeetingsModel {
         let lines: Int
         // ADR 0016 D28
         let speakers: Int
+        // ADR 0011 D423
+        let title: String?
     }
 
     static let limit = 200
@@ -258,7 +260,7 @@ final class MeetingsModel {
         let changes = Observations {
             Progress(
                 phase: meetings.phase, lines: meetings.linesStored,
-                speakers: meetings.speakersKept)
+                speakers: meetings.speakersKept, title: meetings.eventTitle)
         }
         var last: Progress?
         for await progress in changes where progress != last {

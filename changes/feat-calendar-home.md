@@ -4,4 +4,8 @@
 
 ### Changed
 
-- A call named from your calendar shows that name where you look for it: in the Meetings list, above the first line of what was said, and in the menu bar panel while it is being recorded, where it said Zoom call.
+- The Meetings list, the menu bar panel and the menu now show the title a call got from your calendar. Before, the panel and the menu said Zoom call, and the list showed only what was said.
+
+### Fixed
+
+- A long meeting title no longer pushes the back button and the search field out of the window.

@@ -108,6 +108,8 @@ extension OffscreenUI {
                 world.appState.transcripts.reload()
                 world.appState.page = .meetings
                 Snapshots.assertWindow(world, named: "meetings-titled")
+                world.appState.openMeeting(E2EFixture.interruptedMeetingID)
+                Snapshots.assertWindow(world, named: "meetings-titled-open")
             }
         }
 

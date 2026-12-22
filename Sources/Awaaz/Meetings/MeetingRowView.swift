@@ -59,6 +59,7 @@ struct MeetingRowView: View {
             Text(title)
                 .font(Brand.Meetings.rowTitle)
                 .foregroundStyle(Brand.Color.textPrimary)
+                .help(title)
             said(in: Brand.Color.textSecondary)
                 .font(Brand.Meetings.rowLine)
         }

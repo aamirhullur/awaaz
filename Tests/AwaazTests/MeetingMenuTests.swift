@@ -95,6 +95,29 @@ import Testing
         #expect(MeetingMenu.stopTitle == "Stop Recording")
     }
 
+    // ADR 0011 D423
+    @Test func aCallTheCalendarNamedIsSaidByItsTitleCutToTheMenusWidth() {
+        func line(_ phase: MeetingCoordinator.Phase, _ title: String) -> MeetingMenu.Item? {
+            MeetingMenu(
+                phase: phase, callApps: [], failure: nil, calendar: .denied, hasMeetings: false,
+                now: Self.start.addingTimeInterval(245), title: title
+            ).items.first
+        }
+        #expect(
+            line(.recording(Self.recording), "Kestrel weekly sync")
+                == .line("Recording Kestrel weekly sync, 4:05"))
+        #expect(
+            line(.sorting(Self.recording), "Kestrel weekly sync")
+                == .line("Finishing Kestrel weekly sync"))
+        let long = "Planning the spring release with design, support and the two partner teams"
+        guard case .line(let cut) = line(.recording(Self.recording), long) else {
+            Issue.record("a recording with no line")
+            return
+        }
+        #expect(cut.hasPrefix("Recording Planning the") && cut.hasSuffix("..., 4:05"))
+        #expect(cut.count < long.count)
+    }
+
     // ADR 0017 D46
     @Test func aCallAwaazCannotHearSaysSoAndOffersTheSettingAboveStop() {
         let menu = MeetingMenu(

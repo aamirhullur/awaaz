@@ -55,6 +55,10 @@ struct HistoryHeaderLayout: Layout {
                 ]
             )
         }
+        // ADR 0011 D423
+        let day =
+            day.width > width
+            ? subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil)) : day
         let stacked = max(width, day.width)
         let searchWidth = max(stacked - filter.width - Self.gap, 0)
         let search = CGSize(width: searchWidth, height: searchHeight(searchWidth))
