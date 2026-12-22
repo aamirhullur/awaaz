@@ -874,3 +874,81 @@ Only case and end marks move. When a removed word ended a sentence ("we left uh.
 
 The shaped text records what was removed, so a later screen can show it and put it back: `ShapedText.removed` holds the transcript range of each removed word, and of each comma, semicolon or colon that gave way to an end mark, in order, and later passes carry it unchanged, since transcript ranges never move. A word that took a capital is a `cleanup` span over the word as heard, letter for letter, so `heardRange(of:)` maps it, or any part of it, onto the transcript as it does a heard span: a fix of "Etme" to "Aetme" in "Um, etme has the claim" is learned from the heard "etme", as it would be with no "um" in front. A fix that only changes that capital ("quorvel" for "Quorvel") is the cleanup's own case, as a case-only fix of a replacement's text is the replacement's (0009 D84), so it is not learned: a rule from "quorvel" to "quorvel" would change nothing. A moved end mark is still copied from where it was heard. A fix the person types across a removed word is not learned from, since the words on either side were not heard together.
 
+
+### D147. A list said out loud goes on lines of its own
+
+Where: `Sources/AwaazWriting/SpokenLists.swift` (SpokenLists.laidOut(_:mode:locale:))
+
+A person who said "I want to do three things, one call the bank, two book the flights" got one long sentence back. Dictate mode now turns a clear list into lines: "one ... two ...", "first ... second ...", "firstly", "number one", "step one" and "1. ... 2. ..." become `1. `, `2. `, and "bullet points ..." or "new bullet ..." become `- `. Every list of numbers is written the same way, `1. `, however it was said, since that is the form text fields, notes and chat apps read as a list.
+
+Rules and no model, for the reasons D143 gives: they run in well under a take's budget, they are the same every time, and nothing leaves the Mac. A list wrongly made is worse than a list missed: the person must join lines again by hand in the first case, and has what they had before in the second. So every rule below refuses when it is not sure, and one refusal leaves the whole text as it was.
+
+Only a take dictated in English has a list, by the test the cleanup uses (D143), since the words are English. Raw mode, a rewrite's instruction, a meeting line and text for another app stay as they are. The layout is the last pass, on text the cleanup, the dictionary, the spoken commands and the replacements have finished, and it runs only when the text is about to be pasted (D154).
+
+### D148. Marks first, then items
+
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenList, SpokenListReader), `Sources/AwaazWriting/SpokenListWords.swift` (SpokenListWords)
+
+The reader splits the text into words once, each with the punctuation after it, and finds the marks: the words that open an item. The items are what lies between one mark and the next, the lead is what comes before the first, and the last item ends where the closing starts (D153). One value, `SpokenList`, holds the four, and the layout (D152) only writes it out, so no rule about what counts as a list sits in the code that writes one. All word tables are in one file, so a word that behaves wrongly is moved there and no rule changes.
+
+### D149. A number is a mark only when it opens an item
+
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.numberedMarkers, SpokenListReader.numberMarker(at:whileListing:)), `Sources/AwaazWriting/SpokenListWords.swift` (SpokenListWords.verbs), `Tests/AwaazWritingTests/SpokenListsTests.swift` (SpokenListsTests)
+
+A list needs at least two marks of one kind, counting up from one with none missing, repeated or out of order, and something said after each. A last "finally" or "lastly" is one more item. A number word is a mark in one of two ways.
+
+With a pause after it ("one, call the bank"), it is a mark when it opens a sentence or a clause. When there is a comma before and a full stop after, it closes its clause and is not a mark ("London, one; Lisbon, two").
+
+With no pause after it ("one do this two do that"), the next word must ask for something. A word that is almost only a verb is enough (add, buy, send); one that is also a noun (call, book, plan) needs an object after it, so "one call the bank" is an item and "one call was enough" is not. After first and second the object must be a or the or a person, since "first call this morning" is a call. First and second also count at the start of a sentence before I, we, it and the like ("First we need more time"). In the middle of a sentence the words before must announce a list, so "three things to do one call the bank" counts, and a number after at, room, page, the, any and the like is never a mark.
+
+Nothing is a list when the word after a number is another number, or, maybe, percent, of and the like, when the count goes on in a way the marks did not follow, or when an item said without a pause tells what happened ("first call the bank made was short").
+
+Measured with a Python copy of the rules on made-up sentences. The first table, 36 lists and 47 traps, was used while the rules were written. A second, 14 lists and 60 traps, was written before the rules were run on it: every trap stayed, and 13 lists came out as written down. The other one, "Okay, so one, print the labels ...", came out as a right list without the "Okay" that its writer had kept; and, then, so and okay said right before a mark go with it, so that answer was accepted. The tests hold both tables, every trap included.
+
+Then on 244,847 paragraphs of ordinary text: 12 public domain novels, the Dolly and OpenAssistant prompts and answers, and the DialogSum conversations. 112 became lists, and a read of all 112 found one that is doubtful and the rest lists their writers had numbered in words or digits. That text is written, not dictated, so the share of real takes that change is not known from it.
+
+### D150. Text the person saved is never a mark
+
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.init(_:))
+
+A word from a snippet, a replacement or the dictionary was chosen by the person, letter for letter. So it is never a mark, its commas never split an item, its line breaks never end a list, and it takes no capital. The spans of the shaped text (D76) say which words those are. A comma said right after a snippet still counts.
+
+### D151. Bullets need the words that ask for them
+
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.bulletMarkers, SpokenListReader.trigger, SpokenListReader.pointedList)
+
+"New bullet" and "next bullet" open an item; one alone counts only when it opens a sentence and has a pause after it, and "a new bullet" or "the new bullet trains" never does. "Bullet point, ..." opens an item too, but only when it is said at least twice.
+
+"Bullet points", "bulleted list" and the like, alone or after in or as, ask for a list when they open a sentence and a pause follows, and what follows is a run of three or more items split by commas, two after a colon, or two or more sentences. In the middle of a sentence they count only when the person speaks of their own plan ("I want to do a couple of things in bulleted points"). "Send me the summary in bullet points. Thanks." is a request to somebody else and stays. After a comma each item that does not start with a verb must be three words or fewer and hold no verb, so "Bullet points, in my opinion, are overused" stays. Of 312 texts in the corpora of D149 that mention bullet points or a list, none became one.
+
+### D152. The words before a list stay, and items follow the person's own style
+
+Where: `Sources/AwaazWriting/SpokenLists.swift` (SpokenLists.layOut(_:from:in:), SpokenLists.Page), `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.announces(_:))
+
+The words before the first mark stay on their own line. They end in a colon when they had no mark or a comma, and when their full stop closed a sentence that announces the list: it names a count of things ("three things"), ends in a word such as list or plan, starts with here, or says the number of items. A greeting keeps its comma ("Hi Tamsin,"), and a question keeps its question mark.
+
+Capitals and end marks follow what the recognizer wrote, as the cleanup does (D146). Items start with a capital unless the take starts in lowercase, and only where the cleanup would give one, so "iPhone" stays. When an item before the last ends a sentence, every item ends with its own mark or a full stop; otherwise the commas between items and a last full stop go, so "Milk, eggs, bread." gives three bare lines.
+
+Marks, line breaks, colons and added full stops are `command` spans over the words that asked for them, a new capital is a `cleanup` span, and a dropped comma or full stop goes on the list of removed parts. So learning from a fix still maps a word in an item to the word as heard.
+
+### D153. What follows the list leaves it only when it is clearly not an item
+
+Where: `Sources/AwaazWriting/SpokenListReader.swift` (SpokenListReader.closing(from:to:))
+
+The last item runs to the end of the text, unless one of these opens a line of its own: a line break the person asked for; "that's it", "that's all" or "anyway" at the start of a clause; or, at the start of a sentence, a phrase that closes a message, such as "thanks", "let me know" or "see you". Any other sentence stays in the last item, since nothing said tells "It is faster. We tried it in June." from an item and a new thought.
+
+### D154. A list is laid out at the paste, once the field is known
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.spokenList(take:in:of:), TakeCoordinator.insert(_:context:take:)), `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.handle(_:)), `Sources/AwaazInsert/PastedText.swift` (PastedText.of(_:mode:around:opensLine:))
+
+Where the text goes decides whether it may have lines (0005 D258), and only the paste knows that: the app read at the press may not be the one in front at the release. So the text is shaped as before, and right before the paste, when it says a list and the field keeps lines, the list takes its place. The take then stores the laid out text, through the `laidOut` event, so history, Copy and the receipt hold what was pasted. A take with no list asks the app nothing more than before. The words on the pill are not written again for this: they leave at the same moment.
+
+A list whose first line is an item needs a line of its own, so it starts with a line break unless the caret is at the start of the field or of a line.
+
+A take that found no field and waits on the clipboard or for a click, and one joined with such a take, stays one paragraph: the field is not known when its text is fixed.
+
+### D155. Paste again fits a stored list to its field
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.pasteAgain(take:)), `Sources/AwaazWriting/SpokenLists.swift` (SpokenLists.onOneLine(_:), SpokenLists.opensWithMark(_:))
+
+A take stored with its list on lines can be pasted again anywhere, a terminal included. Where the field may not keep lines (0005 D258), the lines are joined with spaces and the marks stay ("Two things: 1. Call the bank. 2. Book the flights."). Only a dictated take that holds a line starting with a mark is joined; other text with line breaks is pasted as it was before.

@@ -14,6 +14,8 @@ public enum TakeEvent: Sendable, Equatable {
     case transcriptFinished(String)
     /// The shaping pass produced this text.
     case shaped(String)
+    /// The list in the text went on lines of its own for the field it is about to be pasted into.
+    case laidOut(String)
     /// The paste happened, with a receipt when the target could be identified.
     case inserted(Receipt?)
     /// The take was saved to history.

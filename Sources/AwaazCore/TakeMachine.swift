@@ -81,6 +81,10 @@ public struct TakeMachine: Sendable, Equatable {
             }
             phase = .inserting(context, mode, text: text)
             return [.insert(text, context)]
+        // ADR 0008 D154
+        case (.inserting(let context, let mode, _), .laidOut(let text)):
+            phase = .inserting(context, mode, text: text)
+            return []
         case (.inserting(let context, let mode, let text), .inserted(let receipt)):
             phase = .storing(context, mode, text: text, receipt: receipt)
             return [.store(text: text, raw: raw, context, receipt)]

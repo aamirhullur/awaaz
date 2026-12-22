@@ -1563,3 +1563,15 @@ Where: `Sources/AwaazInsert/AccessibilityRequests.swift` (AccessibilityRequests.
 macOS 27.3 replaced the Accessibility permission with System & App Protection Override, where a person either lets an app control every app or chooses the apps it may control. With chosen apps the system-wide element answers no focus question, even while a chosen app is in front, so a take reads as having no focused field and stays on the clipboard. An app's own element still answers when that app is chosen. The maintainers of TypeWhisper, an open source dictation app, measured both on 27.3 beta 2 (their issue 2054, 2026-11-29). Nobody has run Awaaz on 27.3 yet.
 
 So on 27.3 and later, when the system-wide element names no focused application, a request that reads the focus asks the app its caller saw in front. That would be wrong while a panel of Awaaz's holds the keys without activating Awaaz (D255): another app is in front, and a paste would go to the panel. AppKit knows that without asking Accessibility, so while Awaaz has a key window there is no stand-in and the take stays on the clipboard. The context of a take, read at the press, asks the app in front the same way. An app the person did not choose refuses the request, which reads as no focused field, and the take stays on the clipboard as before; the pill does not yet say which app to allow. Before 27.3 nothing changes: there the lookup fails only when no app has the focus or the app does not answer in time, and asking the app in front would only wait for it again.
+
+### D258. Which fields keep the lines of a list
+
+Where: `Sources/Awaaz/Take/LineBreaks.swift` (LineBreaks), `Sources/AwaazInsert/FocusReading.swift` (FocusReading.classNames), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.keepsLineBreaks(_:of:))
+
+A line break pasted into a terminal can run the line before it, and a field of one line drops it or swallows the text after it. So a spoken list (0008 D154) gets its lines only in a field known to keep them, and stays on one line everywhere else.
+
+A field keeps lines when all of this holds: it is a text area or an editable page, not a text field or a combo box; the app in front is known and its profile allows lists, which the terminals' profile does not (0006 D17 to D21); and the element's web class names can be read and none is xterm's, the terminal inside VS Code, other Electron apps and web consoles. A code editor whose element has no class names at all draws its own text and its own terminal, and nothing told apart so far says which one has the focus, so it stays on one line: Xcode, Zed and Sublime Text (D11), and every JetBrains app. When the app does not answer in time, the list stays on one line.
+
+A chat box where Return sends is no reason against lines. Awaaz never presses Return: it pastes, and a paste puts the line breaks in the box as text.
+
+The class names are asked for only when a take says a list or a stored list is pasted again, off the main thread like every read of the focused field (D254).

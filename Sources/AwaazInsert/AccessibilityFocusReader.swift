@@ -21,6 +21,10 @@ public struct AccessibilityFocusReader: FocusReading {
             CaretSurroundings.read(from:))
     }
 
+    public func classNames() -> [String]? {
+        Self.focusedUIElement().flatMap(AccessibilityWatchedField.init)?.classNames()
+    }
+
     func focusedElement() -> FocusedElement? {
         guard let app = AccessibilityStart.focusedApp() else { return nil }
         enableTreeIfFirstSeen(app)

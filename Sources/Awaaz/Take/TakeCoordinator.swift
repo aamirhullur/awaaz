@@ -600,6 +600,13 @@ final class TakeCoordinator {
         let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
         let front = focusReturned ? frontApp() : nil
         let read = focusReturned ? await readTarget(in: front) : nil
+        // ADR 0008 D155
+        var fitted = record.mode == .dictate ? SpokenLists.onOneLine(text) : text
+        var opensLine = false
+        if fitted != text, await keepsLineBreaks(read?.focus, of: front) {
+            fitted = text
+            opensLine = SpokenLists.opensWithMark(text)
+        }
         // ADR 0001 D30
         guard focusReturned, sessions.isEmpty, let read else {
             return pasteAgainCopy(text, take: id, focusReturned: focusReturned)
@@ -615,7 +622,8 @@ final class TakeCoordinator {
             var target = read.context
             target.focus = now
             do {
-                let pasted = PastedText.of(text, mode: record.mode, around: read.around)
+                let pasted = PastedText.of(
+                    fitted, mode: record.mode, around: read.around, opensLine: opensLine)
                 let receipt = try paster.paste(pasted, context: target)
                 lastReceipt = receipt
                 logger.info("take \(id, privacy: .public) pasted again, \(text.count) characters")
@@ -956,6 +964,7 @@ final class TakeCoordinator {
         case .transcript: "transcript"
         case .transcriptFinished(let text): "transcript finished, \(text.count) characters"
         case .shaped(let text): "shaped, \(text.count) characters"
+        case .laidOut(let text): "list laid out, \(text.count) characters"
         case .inserted(let receipt): receipt == nil ? "inserted" : "inserted with a receipt"
         case .stored: "stored"
         case .failed(let failure): "failed (\(failure))"
@@ -1028,6 +1037,8 @@ final class TakeCoordinator {
 
     // ADR 0001 D38
     private func reflect(_ event: TakeEvent) {
+        // ADR 0008 D154
+        if case .laidOut = event { return }
         let text = session?.machine.previewText ?? (committed: "", volatile: "")
         switch phase {
         case .idle:
@@ -1531,8 +1542,10 @@ final class TakeCoordinator {
             }
         }
         var around: CaretSurroundings?
+        var list: ShapedText?
         if case .paste = decision {
             around = await AccessibilityRequests.askFocused(front?.pid) { focus.surroundings() }
+            list = await spokenList(take: id, in: now, of: front)
         }
         // ADR 0005 D254
         if case .paste = decision, let front, frontApp()?.pid != front.pid {
@@ -1560,8 +1573,17 @@ final class TakeCoordinator {
                 refreshed.appBundleID = front.bundleID
                 refreshed.appName = front.name
             }
+            // ADR 0008 D154
+            var opensLine = false
+            if joined.isEmpty, let list {
+                text = list.text
+                opensLine = SpokenLists.opensWithMark(text)
+                sessions[id]?.shaped = list
+                handle(.laidOut(text), take: id)
+            }
             do {
-                let pasted = PastedText.of(text, mode: mode, around: around)
+                let pasted = PastedText.of(
+                    text, mode: mode, around: around, opensLine: opensLine)
                 let receipt = try paster.paste(pasted, context: refreshed)
                 lastReceipt = receipt
                 latestPaste = id
@@ -1620,6 +1642,29 @@ final class TakeCoordinator {
         }
         sessions[id]?.delivery = .clipboard
         handle(.inserted(nil), take: id)
+    }
+
+    // ADR 0008 D154
+    private func spokenList(
+        take id: UUID, in field: FocusSnapshot?, of front: FrontApp?
+    ) async -> ShapedText? {
+        guard let session = sessions[id], let shaped = session.shaped,
+            let list = SpokenLists.laidOut(shaped, mode: session.mode, locale: session.locale)
+        else { return nil }
+        guard await keepsLineBreaks(field, of: front) else {
+            logger.notice(
+                "take \(id, privacy: .public) keeps its list on one line: \(field?.role ?? "nothing", privacy: .public) may not keep line breaks"
+            )
+            return nil
+        }
+        return list
+    }
+
+    // ADR 0005 D258
+    private func keepsLineBreaks(_ field: FocusSnapshot?, of front: FrontApp?) async -> Bool {
+        let focus = focus
+        let classNames = await AccessibilityRequests.askFocused(front?.pid) { focus.classNames() }
+        return LineBreaks.stay(in: field?.role, classNames: classNames, app: front?.bundleID)
     }
 
     private enum Found {
