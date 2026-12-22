@@ -40,7 +40,6 @@ import Testing
             Case("It opened in [2011 know] 2005.", .cue),
             Case("We have [50 weight] 60 seats.", .cue),
             Case("Ask [Dana, sari,] Omar.", .cue),
-            Case("Meet by the gate, [no, make it] at seven.", .cue),
             Case("I need [um] two chairs.", .sound),
             Case("I need [a] two chairs.", .sound),
             Case("Send [the] a note.", .swapped),
@@ -64,6 +63,10 @@ import Testing
             Case("[Order the medium one. Wait.] Order the large one.", .cue),
             Case("[Should we wait, no.] Should we go ahead?", .cue),
             Case("There must [be a] I should ask for a cheaper one.", .leftHanging),
+            Case("He wants [forty percent, or rather] thirty percent.", .cue),
+            Case("Is this [the] the report?", .swapped),
+            Case("[We went,] we went home, and then we slept.", .saidAgain),
+            Case("[Let's,] let's keep the first one.", .saidAgain),
         ])
     func aCutWithAReasonRuns(example: Case) throws {
         let run = try #require(example.run)
@@ -103,6 +106,14 @@ import Testing
             Case("Thank you [thank you] thank you.", nil),
             Case("[We're in.] We're staying until Sunday.", nil),
             Case("[Now] what? Now do we order lunch?", nil),
+            Case("We need twelve chairs. [Actually make it] fifteen.", nil),
+            Case("Meet by the gate, [no, make it] at seven.", nil),
+            Case("He wants forty percent [up front, or rather] thirty percent.", nil),
+            Case("It stops at [Selby,] Selby North and Goole.", nil),
+            Case("He said, \"at [noon, no wait,] at one,\" and hung up.", nil),
+            Case("[Never,] never leave it outside.", nil),
+            Case("What he [is] is a patient teacher.", nil),
+            Case("[I want the truth,] I want all of it, and I want it now.", nil),
         ])
     func aCutWithNoReasonKeepsTheWords(example: Case) throws {
         let run = try #require(example.run)
