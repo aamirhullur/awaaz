@@ -895,12 +895,12 @@ An app keeping the display awake was the first sign tried for a call or a film. 
 
 ### D138. The lint names a missing import, and a constant @Test may not read
 
-Where: `script/lint-repo.py` (check_member_imports, check_test_arguments, case_names, in_free_type, SYSTEM_MEMBERS), `AGENTS.md`
+Where: `script/lint-repo.py` (check_member_imports, check_test_arguments, case_names, type_around, SYSTEM_MEMBERS), `AGENTS.md`
 
 With `MemberImportVisibility` on, a file must import the module that declares each member it names, also when the type comes from another module it does import. A Mac catches that in seconds, but builds run only on CI (D123), so on 2026-12-22 four pushes in one night waited in the queue for up to an hour to fail on it: `.thanked` and `.introduced` without `import AwaazMeetings`, a case type without `import Testing`, a hotkey type without `import AwaazHotkey`. In the same night two pushes failed because `@Test(arguments:)` read a `static let` of a suite in a target whose code belongs to the main actor by default.
 
 The `member-import` rule reads every Swift file once and notes, for each module, the enum cases and the public static members it declares. A leading-dot name (`.thanked`) that some module declares, and that no module this file imports or belongs to declares, is a problem, which names the module to import. A name the system's modules also declare says nothing, so those are listed in SYSTEM_MEMBERS. A file that uses `@Test`, `@Suite`, `#expect`, `#require`, `Issue.record` or `CustomTestStringConvertible` needs `import Testing`. The rule reads text, not types, so a member called on a value (`pace.next()`) and a type named without its module are beyond it: the hotkey one would still reach CI.
 
-The `test-arguments` rule reads Package.swift for the test targets built with `swiftSettings: app`, and in their files finds each `static let` that is not `nonisolated`, in a type that is not `nonisolated` either, named inside a `@Test(` of the same file.
+The `test-arguments` rule reads Package.swift for the test targets built with `swiftSettings: app`, and in their files finds each `static let` that is not `nonisolated`, in a type that is not `nonisolated` either, named inside a `@Test(` of the same type in the same file.
 
 On the three commits that failed (d86cd23f, 02fd99e0 and the parent of d74ea92a) the rules name what the fixes added, but for the hotkey import. On main and on the heads of the seven branches open that night they find nothing. Together they add about 2 seconds to the lint's 17 (the maintainer's Mac, 2026-12-22). `--self-test` holds a sample of each that passes and one that fails.

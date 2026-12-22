@@ -1309,15 +1309,19 @@ def check_member_imports(repo):
 
 TEST_ARGUMENTS = re.compile(r"@Test[ \t]*\(")
 TYPE_CONSTANT = re.compile(r"(?m)^[ \t]*((?:(?:private|fileprivate|package|public|nonisolated)[ \t]+)*)static[ \t]+let[ \t]+(\w+)")
-TYPE_LINE = re.compile(r"[ \t]*(?:(?:@\w+(?:\([^)]*\))?|\w+)[ \t]+)*(?:struct|enum|class|actor|extension)[ \t]+\w")
+TYPE_LINE = re.compile(r"[ \t]*(?:(?:@\w+(?:\([^)]*\))?|\w+)[ \t]+)*(?:struct|enum|class|actor|extension)[ \t]+(\w+)")
 MAIN_ACTOR_TARGET = re.compile(r'name:\s*"(\w+Tests)"(?:(?!\bname:).)*?swiftSettings:\s*app\b', re.S)
 
 
-def in_free_type(code, at):
-    """Whether the type around the declaration at this offset is nonisolated, which frees its constants too."""
-    indent = len(code[at:]) - len(code[at:].lstrip(" "))
-    around = [line for line in code[:at].split("\n") if TYPE_LINE.match(line) and len(line) - len(line.lstrip(" ")) < indent]
-    return bool(around) and "nonisolated" in around[-1]
+def type_around(code, at):
+    """The line that opens the type around the declaration at this offset, and the type's name."""
+    line = code[code.rfind("\n", 0, at) + 1:]
+    indent = len(line) - len(line.lstrip(" "))
+    for line in reversed(code[:at].split("\n")):
+        opens = TYPE_LINE.match(line)
+        if opens and len(line) - len(line.lstrip(" ")) < indent:
+            return line, opens.group(1)
+    return "", ""
 
 
 # ADR 0014 D138
@@ -1328,11 +1332,14 @@ def check_test_arguments(repo):
         if not (path.startswith("Tests/") and path.endswith(".swift") and target_of(path) in targets):
             continue
         code = registries_module().code_of(repo.text(path) or "")
-        held = {use.group(2) for use in TYPE_CONSTANT.finditer(code)
-                if "nonisolated" not in use.group(1) and not in_free_type(code, use.start())}
+        held = set()
+        for constant in TYPE_CONSTANT.finditer(code):
+            opening, owner = type_around(code, constant.start(1))
+            if "nonisolated" not in constant.group(1) + opening:
+                held.add((owner, constant.group(2)))
         for test in TEST_ARGUMENTS.finditer(code) if held else ():
             close = registries_module().closing(code, test.end() - 1)
-            for name in sorted(held):
+            for name in sorted(name for owner, name in held if owner == type_around(code, test.start())[1]):
                 use = re.search(rf"(?<![\w.]){name}\b(?!\s*:)|\bSelf\.{name}\b", code[test.end():close])
                 if use:
                     problems.append(problem(path, line_of(code, test.end() + use.start()), "test-arguments",
@@ -2091,7 +2098,7 @@ def self_test():
          {"Sources/AwaazCore/Pace.swift": pace, "Tests/AwaazTests/PaceTests.swift": "import Testing\n\n@Test func slows() {\n    #expect(next(.brisk) == 3)\n}\n"}),
         ("member-import", {"Sources/AwaazCore/Pace.swift": pace, "Sources/AwaazCore/Walk.swift": "let usual = Pace.brisk\nlet slow: Pace = .calm(1)\n", "Tests/AwaazTests/ToneTests.swift": "import SwiftUI\n\nlet tone = shade(.crimson)\n"},
          {"Tests/AwaazTests/PaceCase.swift": "import Foundation\n\nstruct PaceCase: CustomTestStringConvertible {}\n"}),
-        ("test-arguments", {"Package.swift": suites, "Tests/AwaazTests/PaceTests.swift": "@Suite struct PaceTests {\n    nonisolated static let paces = [1, 2]\n    static let start = 3\n    @Test(arguments: paces) func walks(pace: Int) {\n        #expect(pace < Self.start)\n    }\n}\n", "Tests/AwaazTests/FreeTests.swift": "nonisolated struct FreeTests {\n    static let paces = [1, 2]\n    @Test(arguments: paces) func walks(pace: Int) {}\n}\n", "Tests/AwaazCoreTests/PaceTests.swift": "@Suite struct PaceTests {\n    static let paces = [1, 2]\n    @Test(arguments: paces) func walks(pace: Int) {}\n}\n"},
+        ("test-arguments", {"Package.swift": suites, "Tests/AwaazTests/PaceTests.swift": "@Suite struct PaceTests {\n    nonisolated static let paces = [1, 2]\n    static let start = 3\n    @Test(arguments: paces) func walks(pace: Int) {\n        #expect(pace < Self.start)\n    }\n}\n", "Tests/AwaazTests/FreeTests.swift": "nonisolated struct FreeTests {\n    static let paces = [1, 2]\n    @Test(arguments: paces) func walks(pace: Int) {}\n}\n\nextension PaceTests {\n    static let paces = [3]\n}\n", "Tests/AwaazCoreTests/PaceTests.swift": "@Suite struct PaceTests {\n    static let paces = [1, 2]\n    @Test(arguments: paces) func walks(pace: Int) {}\n}\n"},
          {"Package.swift": suites, "Tests/AwaazTests/PaceTests.swift": "@Suite struct PaceTests {\n    static let paces = [1, 2]\n    @Test(arguments: Self.paces) func walks(pace: Int) {}\n}\n"}),
         ("package-exclude", {}, {"Package.swift": "let p = Package(targets: [\n    .testTarget(name: \"AwaazCore\", exclude: [\"Rules.swift\"]),\n])\n"}),
         ("registry", {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held},
