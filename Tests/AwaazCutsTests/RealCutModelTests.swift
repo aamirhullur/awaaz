@@ -62,6 +62,7 @@ struct RealCutModelTests {
             ),
             ("Can you ask Dana, Omar about it?", "Can you ask Dana, Omar about it?"),
             ("The trip covers June, July, August.", "The trip covers June, July, August."),
+            ("What now? What are the options?", "What now? What are the options?"),
             (
                 "Let's schedule a meeting at 3 p.m., actually make it 4 p.m.",
                 "Let's schedule a meeting at 4 p.m."

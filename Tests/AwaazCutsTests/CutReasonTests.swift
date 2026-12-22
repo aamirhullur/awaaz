@@ -55,6 +55,11 @@ import Testing
             Case("Open the [proj] project.", .cutShort),
             Case("[We want to go.] We want to go to the lake.", .saidAgain),
             Case("[I was thinking we could,] maybe Omar should drive.", .leftHanging),
+            Case("[What is.] What are the options?", .saidAgain),
+            Case("[Can we.] Can you send the file?", .saidAgain),
+            Case("[What now?] What now for the garden?", .saidAgain),
+            Case("Ask [Mr. Mr.] Mr. Abernathy.", .saidAgain),
+            Case("[The bike.] The bikes are both there.", .saidAgain),
         ])
     func aCutWithAReasonRuns(example: Case) throws {
         let run = try #require(example.run)
@@ -77,6 +82,13 @@ import Testing
             Case("Drive safely tonight, [I mean it.]", nil),
             Case("It is [kind of] late.", nil),
             Case("[We sold the boat.] We sold the trailer.", nil),
+            Case("Okay, [what now?] What are the options?", nil),
+            Case("[Why not?] Why would we wait?", nil),
+            Case("[We won.] We are going out tonight.", nil),
+            Case("[Why us?] Why not ask Priya instead?", nil),
+            Case("[Who's here?] Who's got the spare key?", nil),
+            Case("[Is it] windy? Is it cold enough for a coat?", nil),
+            Case("[Now] what? Now do we order lunch?", nil),
         ])
     func aCutWithNoReasonKeepsTheWords(example: Case) throws {
         let run = try #require(example.run)

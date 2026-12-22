@@ -24,11 +24,16 @@ enum CutReason: String, Sendable {
         {
             return .sound
         }
+        if shortQuestions.contains(keys), isFinished(run, in: words) { return nil }
         if hasCue(meant(keys, closing: words[run.upperBound - 1])) { return .cue }
         if isFinished(run, in: words) { return nil }
 
-        let reach = min(words.endIndex, run.upperBound + run.count + 3)
-        let after = words[run.upperBound..<reach].map(opened).filter { !$0.isEmpty }
+        var reach = words[run.upperBound..<min(words.endIndex, run.upperBound + run.count + 3)]
+        if !endsSentence(words[run.upperBound - 1]), let end = reach.firstIndex(where: endsSentence)
+        {
+            reach = reach[...end]
+        }
+        let after = reach.map(opened).filter { !$0.isEmpty }
         guard let next = after.first else { return nil }
         let nextKey = key(words[run.upperBound])
         if keys.count == 1, swaps.contains(where: { $0.contains(opening) && $0.contains(nextKey) })
@@ -83,12 +88,38 @@ enum CutReason: String, Sendable {
     }
 
     private static func isFinished(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
+        guard run.count >= 2, endsSentence(words[run.upperBound - 1]) else { return false }
+        if run.count == 2 {
+            guard isShortSentence(run, in: words) else { return false }
+        } else if hanging.contains(key(words[run.upperBound - 1])) {
+            return false
+        }
+        return !isRepeated(run, in: words)
+    }
+
+    private static func isShortSentence(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
         let last = words[run.upperBound - 1]
-        guard run.count >= 3, let mark = last.last, ".?!".contains(mark),
-            !hanging.contains(key(last))
-        else { return false }
+        let closing = key(last)
+        let canClose = !small.contains(closing) || objects.contains(closing) || last.last == "?"
+        let isWhole =
+            shortQuestions.contains([key(words[run.lowerBound]), closing])
+            || (canClose && !hanging.contains(closing))
+        guard isWhole, run.upperBound < words.endIndex else { return isWhole }
+        let next = words[run.upperBound]
+        return next.first?.isLowercase != true && key(next) != closing
+    }
+
+    private static func isRepeated(_ run: Range<Int>, in words: ArraySlice<String>) -> Bool {
         let after = words[run.upperBound..<min(words.endIndex, run.upperBound + run.count)]
-        return words[run].map(opened) != after.map(opened)
+        let (said, again) = (words[run].map(opened), after.map(opened))
+        guard said.count == again.count, let last = said.last, let longer = again.last else {
+            return false
+        }
+        return said.dropLast() == again.dropLast() && longer.hasPrefix(last)
+    }
+
+    private static func endsSentence(_ word: String) -> Bool {
+        word.last.map { ".?!".contains($0) } ?? false
     }
 
     private static func key(_ word: String) -> String {
@@ -149,6 +180,11 @@ extension CutReason {
         """)
     private static let hedges: Set<ArraySlice<String>> = [
         ["kind", "of"], ["sort", "of"], ["type", "of"],
+    ]
+    private static let objects = set("me him us them this that these those there")
+    private static let shortQuestions: Set<[String]> = [
+        ["why", "not"], ["where", "to"], ["what", "for"], ["how", "so"], ["who", "with"],
+        ["what", "about"],
     ]
     private static let swaps = [articles, pronouns, prepositions, helpers]
     private static let contractions = ["n't", "'s", "'re", "'ve", "'ll", "'d", "'m"]
