@@ -1,20 +1,69 @@
 name: E2E
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      what: { default: proof, type: string }
 permissions:
   contents: read
 jobs:
   account:
-    strategy: { fail-fast: false, matrix: { mac: [macos-26] } }
-    runs-on: ${{ matrix.mac }}
+    if: inputs.what == 'account'
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
-          mkdir -p out; sw_vers; csrutil status || true
-          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access" > out/tcc.txt || true
+          mkdir -p out; sw_vers
           xcrun swiftc -O -o out/ax probe/ax.swift
           probe/server.sh
           probe/account.sh
+          sleep 20; open -a Calendar; sleep 15; screencapture -x out/calendar.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: 'account-${{ matrix.mac }}', path: out }
+        with: { name: account, path: out }
+  proof:
+    if: inputs.what == 'proof'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      AWAAZ_SIGN_IDENTITY: "-"
+      AWAAZ_NO_MODELS: "0"
+      AWAAZ_MODELS_DIR: ${{ github.workspace }}/../models
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-e2e
+            !.build-e2e/artifacts
+          key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - run: script/restore-mtimes.py .build-e2e/file-times.json
+      - name: Speech model
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          N=parakeet-unified-en-0.6b; mkdir -p "$AWAAZ_MODELS_DIR/$N"
+          gh release download model-$N-823a752d315c -p "$N.aar" -D "$RUNNER_TEMP"
+          aa extract -i "$RUNNER_TEMP/$N.aar" -d "$AWAAZ_MODELS_DIR/$N"
+          mv "$AWAAZ_MODELS_DIR/$N/parakeet_unified_encoder_int8.mlmodelc" "$AWAAZ_MODELS_DIR/$N-shared"
+          ls -la "$AWAAZ_MODELS_DIR"/*
+      - name: Build, and the same feature with the stand-in calendar
+        run: script/e2e.sh --i-am-away --allow-skips --filter CalendarNames
+      - name: Proof
+        run: |
+          mkdir -p out; sw_vers
+          xcrun swiftc -O -o out/ax probe/ax.swift
+          python3 probe/call.py out/calls
+          probe/server.sh +10
+          AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealCalendar
+      - if: always()
+        run: |
+          mkdir -p out; for d in .build-e2e/artifacts/2*; do cp -R "$d" out/ || true; done
+          log show --last 25m --style compact --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > out/app.log || true
+          rm -rf out/*/roots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: proof, path: out }

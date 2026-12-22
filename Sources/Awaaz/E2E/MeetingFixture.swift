@@ -14,8 +14,8 @@ nonisolated enum MeetingFixture {
     static let flag = "--e2e-meeting"
     // ADR 0013 D401
     static let unheardFlag = "--e2e-meeting-unheard"
-    static let bundleID = "com.example.parley"
-    static let appName = "Parley"
+    static let bundleID = "us.zoom.xos"
+    static let appName = "Zoom"
     static let theirLines = [
         "Offline mode ships for every plan on Monday.",
         "Pricing stays the same for every team.",

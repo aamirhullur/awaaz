@@ -197,6 +197,12 @@ final class AppState {
             meetingParts.isBrowser = { _, _ in isBrowser }
             callParts = MeetingFixture.callParts
         }
+        if let call = RecordedCall.folder {
+            parts.pieces = router
+            meetingParts.callTrack = { _ in RecordedCall(file: call.appending(path: "them.wav")) }
+            meetingParts.youTrack = { _ in RecordedCall(file: call.appending(path: "you.wav")) }
+            meetingParts.open = { NSWorkspace.shared.open($0) }
+        }
         // ADR 0017 D54
         callParts.calendar = meetingParts.calendar
         coordinator = TakeCoordinator(

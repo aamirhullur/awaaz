@@ -10,5 +10,5 @@ curl -s -o /dev/null -w "principal %{http_code}\n" -u "$ME:x" "$U/"
 for c in Work Home; do
   curl -s -w "$c %{http_code}\n" -u "$ME:x" -X MKCALENDAR "$U/$c/" -H 'Content-Type: application/xml' --data "<?xml version='1.0'?><C:mkcalendar xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:set><D:prop><D:displayname>$c</D:displayname><C:supported-calendar-component-set><C:comp name='VEVENT'/></C:supported-calendar-component-set></D:prop></D:set></C:mkcalendar>"
 done
-probe/event.sh Work sync-1 "Kestrel weekly sync" 6
+probe/event.sh Work sync-1 "Delivery check-in" "${1:-+6}"
 curl -s -u "$ME:x" -X PROPFIND "$U/" -H 'Depth: 0' --data "<?xml version='1.0'?><D:propfind xmlns:D='DAV:' xmlns:C='urn:ietf:params:xml:ns:caldav'><D:prop><C:calendar-user-address-set/><C:calendar-home-set/></D:prop></D:propfind>"
