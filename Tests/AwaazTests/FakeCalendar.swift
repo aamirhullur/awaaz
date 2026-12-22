@@ -73,20 +73,18 @@ nonisolated final class FakeCalendar: MeetingCalendar {
     }
 
     func sync(_ accounts: [CalendarAccount]) {
-        let changes = state.withLock { state in
-            state.accounts = accounts
-            return state.changes
-        }
-        for change in changes { change.yield() }
+        state.withLock { $0.accounts = accounts }
+        reportChange()
     }
 
     // ADR 0017 D63
     func allow(_ access: CalendarAccess) {
-        let changes = state.withLock { state in
-            state.access = access
-            return state.changes
-        }
-        for change in changes { change.yield() }
+        state.withLock { $0.access = access }
+        reportChange()
+    }
+
+    private func reportChange() {
+        for change in state.withLock({ $0.changes }) { change.yield() }
     }
 
     func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
@@ -118,7 +116,7 @@ nonisolated final class FakeCalendar: MeetingCalendar {
             }
             for waiter in reached { waiter.resume() }
         }
-        return events(start).filter { event in event.calendarID.map { !off.contains($0) } ?? true }
+        return events(start).filter { !$0.isOff(off) }
     }
 
     // ADR 0013 D435

@@ -353,7 +353,7 @@ private struct ListStage: View {
 
     var body: some View {
         CalendarList(
-            accounts: model.accounts, arrived: model.arrived, counts: nil, off: [],
+            accounts: model.accounts, arrived: model.arrived, counts: [:], off: [],
             turn: { _, _ in }, announce: { model.said.append($0) }, query: query
         )
         .environment(\.appearsActive, model.isActive)

@@ -3,7 +3,6 @@ import Foundation
 
 // ADR 0017 D61
 nonisolated enum NextCall: Hashable {
-    case unread
     case everyCalendarOff
     case onlyInCalendarsOff
     case nothingAhead
@@ -61,7 +60,7 @@ nonisolated enum NextCall: Hashable {
     // ADR 0017 D61
     var words: (title: String, note: String)? {
         switch self {
-        case .unread, .meeting: nil
+        case .meeting: nil
         case .everyCalendarOff:
             ("Every calendar is off", "Turn one on below and its next meeting shows here.")
         case .onlyInCalendarsOff:
@@ -98,9 +97,8 @@ nonisolated enum NextCall: Hashable {
         case ..<1: return "in \(Int((seconds / 3600).rounded())) hr"
         case 1: return "tomorrow"
         case 2..<7:
-            var weekday = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
-            weekday = weekday.weekday(.wide)
-            return start.formatted(weekday)
+            return start.formatted(
+                Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
         default: return "in \(days) days"
         }
     }

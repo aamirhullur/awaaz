@@ -919,9 +919,8 @@ final class MeetingCoordinator {
 
     // ADR 0017 D60
     var eventContext: MeetingEventContext? {
-        guard let event = live?.event,
-            event.calendarID.map({ settings.calendarsOff.contains($0) }) != true
-        else { return nil }
+        guard let event = live?.event else { return nil }
+        if let id = event.calendarID, settings.calendarsOff.contains(id) { return nil }
         return event.context
     }
 

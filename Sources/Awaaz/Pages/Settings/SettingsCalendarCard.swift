@@ -59,17 +59,16 @@ struct SettingsCalendarCard: View {
             let week = model.week(at: now, off: off)
             VStack(spacing: 0) {
                 SettingRow("Calendar", detail: Self.detail(Self.reads)) { EmptyView() }
-                if !model.accounts.isEmpty {
-                    CalendarNextRow(
-                        next: week?.next ?? .unread, now: now, accounts: model.accounts)
+                if let week, !model.accounts.isEmpty {
+                    CalendarNextRow(next: week.next, now: now, accounts: model.accounts)
                     AwaazCardDivider()
                     CalendarList(
-                        accounts: model.accounts, arrived: model.arrived, counts: week?.counts,
+                        accounts: model.accounts, arrived: model.arrived, counts: week.counts,
                         off: off, turn: { turn($0, on: $1) }, query: "")
                     Self.note(Self.leftOut)
                         .padding(.top, Brand.Spacing.xs)
                 }
-                if model.hasRead || !model.accounts.isEmpty {
+                if model.hasRead {
                     AwaazCardDivider()
                     CalendarAddRows(model: model)
                 }

@@ -4,7 +4,7 @@ import SwiftUI
 struct CalendarList: View {
     let accounts: [CalendarAccount]
     let arrived: Set<String>
-    let counts: [String: Int]?
+    let counts: [String: Int]
     let off: Set<String>
     let turn: (String, _ on: Bool) -> Void
     // ADR 0017 D64
@@ -110,7 +110,7 @@ struct CalendarList: View {
                 .modifier(ArrivingRow(index: isNew ? 0 : nil))
             ForEach(Array(account.calendars.enumerated()), id: \.element.id) { index, calendar in
                 CalendarSwitchRow(
-                    calendar: calendar, account: account.name, count: counts?[calendar.id],
+                    calendar: calendar, account: account.name, count: counts[calendar.id],
                     isOn: Binding(
                         get: { !off.contains(calendar.id) }, set: { turn(calendar.id, $0) })
                 )

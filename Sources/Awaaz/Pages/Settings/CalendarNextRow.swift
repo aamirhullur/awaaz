@@ -38,8 +38,6 @@ struct CalendarNextRow: View {
             self.meeting(meeting)
         } else if let words = next.words {
             nothing(words.title, words.note)
-        } else {
-            Color.clear.frame(height: 0)
         }
     }
 
