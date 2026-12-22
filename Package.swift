@@ -1,5 +1,22 @@
 // swift-tools-version: 6.2
+import Foundation
 import PackageDescription
+
+// ADR 0014 D137
+#if os(macOS)
+    if Context.environment["GITHUB_ACTIONS"] != "true", Context.environment["AWAAZ_BUILD_BY"] == nil
+    {
+        let refusal = """
+            Awaaz did not build. A build uses every core, so on a Mac it needs a way in:
+              push, and GitHub CI builds and tests it: gh pr checks <number>
+              script/when_away.py swift test --filter <one unit suite>, which runs while nobody uses the Mac
+              script/build.sh at a terminal, to build the app
+
+            """
+        FileHandle.standardError.write(Data(refusal.utf8))
+        exit(1)
+    }
+#endif
 
 // ADR 0014 D7
 let concurrency: [SwiftSetting] = [

@@ -1,3 +1,4 @@
+import AwaazCore
 import Darwin
 import Testing
 
@@ -25,5 +26,28 @@ import Testing
             await AccessibilityRequests.ask(Self.other) {}
         }
         #expect(lookups.count == 0)
+    }
+
+    // ADR 0005 D257
+    @Test(arguments: [true, false])
+    func theAppInFrontIsAskedOnlyWhereMacOSMayHideTheFocus(hides: Bool) async {
+        let lookups = FocusLookups()
+        let asked = await AccessibilityRequests.$mayHideFocus.withValue(hides) {
+            await AccessibilityRequests.$lookUpFocusedPID.withValue(lookups.lookUp) {
+                await AccessibilityRequests.askFocused(Self.other) { AccessibilityStart.focusedPID }
+            }
+        }
+        #expect(lookups.count == 1)
+        #expect(asked == (hides ? Self.other : nil))
+    }
+
+    // ADR 0005 D257
+    @Test func theAppMacOSNamesIsAskedOverTheAppInFront() async {
+        let asked = await AccessibilityRequests.$mayHideFocus.withValue(true) {
+            await AccessibilityRequests.$lookUpFocusedPID.withValue({ 12 }) {
+                await AccessibilityRequests.askFocused(Self.other) { AccessibilityStart.focusedPID }
+            }
+        }
+        #expect(asked == 12)
     }
 }
