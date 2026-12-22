@@ -98,6 +98,24 @@ import Testing
         #expect(CalendarAccount.inOrder(accounts).map(\.id) == ["4", "3", "2", "1"])
     }
 
+    // ADR 0017 D61
+    @Test func anEventsGuestsReadInOneOrderHoweverTheyAreHanded() {
+        let guests = [
+            CalendarEvent.Attendee(name: "tom becker", email: "tom@kestrel.example"),
+            CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@kestrel.example"),
+            CalendarEvent.Attendee(name: nil, email: "lena@kestrel.example"),
+            CalendarEvent.Attendee(name: "Ines Okafor", email: "ines@fernwood.example"),
+        ]
+        let read = guests.indices.map { turn in
+            CalendarEvent.Attendee.inOrder(Array(guests[turn...] + guests[..<turn])).map(\.email)
+        }
+        let order = [
+            "ines@fernwood.example", "ines@kestrel.example", "lena@kestrel.example",
+            "tom@kestrel.example",
+        ]
+        #expect(read == Array(repeating: order, count: guests.count))
+    }
+
     // ADR 0012 D65
     // ADR 0013 D354
     @MainActor @Test

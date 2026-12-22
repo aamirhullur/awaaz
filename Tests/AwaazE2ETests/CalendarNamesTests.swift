@@ -36,13 +36,17 @@ extension E2E {
         }
 
         // ADR 0013 D415
-        static func recordAndEnd(_ app: AppSession) async throws {
+        static func recordAndEnd(_ app: AppSession, titled title: String) async throws {
             try await app.pressStatusMenuItem(MeetingMenu.recordTitle(MeetingLive.parley))
             try await Wait.until("the recording item") {
                 MeetingLive.item(app).contains("recording a call")
             }
             let panel = try await MeetingLive.openPanel(app)
             try await MeetingLive.lineFromThem(in: panel)
+            // ADR 0011 D423
+            try await Wait.until("the panel to say \(title)") {
+                panel.first(.containing(title)) != nil
+            }
             let id = try await MeetingLive.windowID(of: panel, in: app)
             try await app.press(.button("End"), in: panel)
             try await Wait.until("the panel to close as the call ends") {
@@ -55,8 +59,11 @@ extension E2E {
             (call["meeting"] as? [String: Any])?["title"] as? String
         }
 
-        static func openCall(_ app: AppSession, titled title: String) async throws {
-            try await Meetings.open(app, holding: MeetingFixture.appName, title: title)
+        // ADR 0011 D423
+        static func openCall(
+            _ app: AppSession, holding text: String, titled title: String
+        ) async throws {
+            try await Meetings.open(app, holding: text, title: title)
         }
 
         @Test func theMenuAsksOnceAndTheNextCallIsNamedForItsEvent() async throws {
@@ -76,8 +83,9 @@ extension E2E {
                 try await Self.openMenu(app)
                 #expect(!Self.offers(app), "asked once, the offer is gone")
                 try await Self.shootMenu(app, "calendar-decided")
-                try await Self.recordAndEnd(app)
-                try await Self.openCall(app, titled: MeetingFixture.eventTitle)
+                try await Self.recordAndEnd(app, titled: MeetingFixture.eventTitle)
+                try await Self.openCall(
+                    app, holding: MeetingFixture.eventTitle, titled: MeetingFixture.eventTitle)
                 try await app.screenshot(
                     "calendar-named-meeting", window: try await app.mainWindow(),
                     comparesWithReference: false)
@@ -90,8 +98,10 @@ extension E2E {
             try await Self.withMenuCall(calendar: "denied") { app in
                 try await Self.openMenu(app)
                 #expect(!Self.offers(app))
-                try await Self.recordAndEnd(app)
-                try await Self.openCall(app, titled: "\(MeetingFixture.appName) call")
+                try await Self.recordAndEnd(app, titled: "\(MeetingFixture.appName) call")
+                try await Self.openCall(
+                    app, holding: MeetingFixture.appName,
+                    titled: "\(MeetingFixture.appName) call")
                 let call = try await MeetingLive.exportedCall(app)
                 #expect(Self.title(call) == nil)
             }

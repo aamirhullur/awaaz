@@ -285,6 +285,8 @@ final class MeetingCoordinator {
     var callUnheard: Bool { callHearing == .unheard }
     // ADR 0017 D45
     private(set) var people: [String] = []
+    // ADR 0011 D423
+    private(set) var eventTitle: String?
     var settings: Settings {
         didSet {
             // ADR 0017 D60
@@ -481,6 +483,7 @@ final class MeetingCoordinator {
         if dictating > 0 { excerpt.add(dictationAt: 0) }
         callHearing = .waiting
         people = []
+        eventTitle = nil
         takes.dictating = { [weak self] in self?.dictation($0) }
         phase = .recording(recording)
         logger.notice("meeting \(meeting.id, privacy: .public) recording")
@@ -646,6 +649,7 @@ final class MeetingCoordinator {
         live = nil
         callHearing = .waiting
         people = []
+        eventTitle = nil
         // ADR 0017 D22
         excerpt = MeetingExcerpt()
         var saved: SavedMeeting?
@@ -1007,9 +1011,11 @@ final class MeetingCoordinator {
         guard let title = context.title, let store else { return }
         do {
             let titled = try await Self.title(recording.id, title, in: store)
-            if !titled {
+            guard titled else {
                 logger.notice("meeting \(recording.id, privacy: .public) keeps its own title")
+                return
             }
+            if live?.id == recording.id { eventTitle = title }
         } catch {
             logger.error("meeting \(recording.id, privacy: .public) title not stored: \(error)")
         }

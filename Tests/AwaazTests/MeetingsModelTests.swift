@@ -54,6 +54,20 @@ import Testing
         }
     }
 
+    // ADR 0011 D423
+    @Test func aRowLeadsWithTheTitleTheCalendarGaveTheCall() async throws {
+        try await withMeetings { model, store, _ in
+            #expect(model.rows.map(\.title) == [nil, nil, nil], "a call the calendar did not name")
+            let titled = try store.titleUntitledMeeting(
+                id: E2EFixture.namedMeetingID, "Kestrel weekly sync")
+            #expect(titled)
+            model.reload()
+            #expect(model.rows.map(\.title) == ["Kestrel weekly sync", nil, nil])
+            #expect(model.rows.first?.preview == "Hi both, can you hear me all right?")
+            #expect(model.rows.first?.appName == "Safari")
+        }
+    }
+
     @Test func noMeetingsLeavesAnEmptyList() async throws {
         try await withMeetings(seeded: false) { model, _, _ in
             #expect(!model.hasMeetings)

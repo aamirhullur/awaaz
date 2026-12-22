@@ -94,6 +94,8 @@ import Testing
             #expect(context.title == Self.title)
             #expect(context.people == ["Mira Castellanos", "Jonah Abernathy", "Ines Okafor"])
             #expect(context.companies == ["Kestrel"])
+            // ADR 0011 D423
+            #expect(await eventually { call.meetings.eventTitle == Self.title })
             let read = try #require(calendar.reads.first)
             let started = try #require(call.meetings.recording?.startedAt)
             #expect(read.lowerBound == started)
@@ -103,6 +105,7 @@ import Testing
             await call.meetings.stop()
             #expect(call.transcript?.meeting.title == Self.title)
             #expect(call.meetings.eventContext == nil, "the names go with the meeting")
+            #expect(call.meetings.eventTitle == nil, "the title goes with the meeting")
             #expect(call.heard == ["welcome to awaz", "yes I hear you"])
             #expect(calendar.asked == 0)
             #expect(calendar.checked == 1, "one status read per meeting start")
