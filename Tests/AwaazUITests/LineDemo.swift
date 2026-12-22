@@ -44,7 +44,8 @@ enum LineDemo {
         let state = world.appState
         state.showsLine = true
         state.history.reload()
-        state.transcripts.readVoiceprints = { _ in [tom] }
+        let known = [tom]
+        state.transcripts.readVoiceprints = { _ in known }
         state.transcripts.reload()
         state.line.follow(state.history, state.transcripts)
     }
