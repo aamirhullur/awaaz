@@ -13,8 +13,8 @@ $X press "$S" "Automatic" AXPopUpButton || $X press "$S" "Account Type" AXPopUpB
 $X press "$S" "Advanced" AXMenuItem; sleep 2; shot advanced
 $X fill "$S" "User Name" "$ME"
 $X fill "$S" "Password" "probe"
-$X fill "$S" "Server Address" "localhost"
-$X fill "$S" "Server Path" "/mira.castellanos%40kestrel.example/"
+$X fill "$S" "Server Address" "127.0.0.1"
+$X fill "$S" "Server Path" "/$ME/"
 $X off "$S" "SSL"; sleep 1
 $X fill "$S" "Port" "5232"; sleep 1; shot filled
 $X press "$S" "Sign In" AXButton; sleep 10; shot signed

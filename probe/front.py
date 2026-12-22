@@ -2,9 +2,8 @@
 import base64
 import http.client
 import re
-import socket
+import socketserver
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ME = sys.argv[1]
@@ -54,9 +53,11 @@ for verb in "GET HEAD PUT POST DELETE OPTIONS PROPFIND PROPPATCH REPORT MKCALEND
     setattr(Front, "do_" + verb, Front.pass_on)
 
 
-class Six(ThreadingHTTPServer):
-    address_family = socket.AF_INET6
+class Quiet(ThreadingHTTPServer):
+    def server_bind(self):
+        # The usual one looks this Mac's name up on the network, and macOS then asks about local networks.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", 5232
 
 
-threading.Thread(target=Six(("::1", 5232), Front).serve_forever, daemon=True).start()
-ThreadingHTTPServer(("127.0.0.1", 5232), Front).serve_forever()
+Quiet(("127.0.0.1", 5232), Front).serve_forever()
