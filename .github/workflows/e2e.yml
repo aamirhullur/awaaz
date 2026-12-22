@@ -78,7 +78,7 @@ jobs:
             AWAAZ_DIST_DIR="$RUNNER_TEMP/dist" script/build.sh > "$RUNNER_TEMP/screen/build.log" 2>&1 ||
             { tail -60 "$RUNNER_TEMP/screen/build.log"; exit 1; }
       - name: Replay
-        run: script/red-screen.sh "$RUNNER_TEMP/dist/Awaaz E2E.app/Contents/MacOS/Awaaz" "$RUNNER_TEMP/screen"
+        run: script/red-screen.sh "$RUNNER_TEMP/dist/Awaaz E2E.app/Contents/MacOS/Awaaz E2E" "$RUNNER_TEMP/screen"
       - name: Results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
