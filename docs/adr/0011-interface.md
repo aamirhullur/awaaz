@@ -2374,7 +2374,7 @@ The offer sits in the people line because that line lists each speaker once: it 
 
 ### D403. Words taken out are shown crossed out, with Put it back beside them
 
-Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice.tookOut, PreviewNotice.wordsBack, PreviewNotice.crossesOutCaption, PreviewNotice.others); `Sources/Awaaz/Preview/PreviewNoticeView.swift` (PreviewNoticeView); `Sources/Awaaz/Preview/PreviewDemo.swift` (PreviewDemo.tookOut); `Tests/AwaazUITests/LayoutCollisionTests.swift`
+Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice.tookOut, PreviewNotice.wordsBack, PreviewNotice.crossesOutCaption, PreviewNotice.others); `Sources/Awaaz/Preview/PreviewNoticeView.swift` (PreviewNoticeView); `Sources/Awaaz/Preview/PreviewDemo.swift` (PreviewDemo.tookOut); `Tests/AwaazUITests/NoticeSnapshotTests.swift`; `Tests/AwaazUITests/LayoutCollisionTests.swift`
 
 The offer is one row of the notice (D254) in the pill's place: the symbol Undo Last Take has in the menu, the words that went, the three key caps, and Put it back. The words are crossed out as a dictionary notice crosses out the old word, but in the accent rather than the quietest text color, because here they are the message: they are what a person has to judge in a glance. The accent on white is about 5.4 to 1 (calculated), enough for 11 point text; the orange of the listening trace, about 3.5 to 1, is not.
 
