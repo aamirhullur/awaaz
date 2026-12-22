@@ -71,30 +71,17 @@ jobs:
             e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
       - name: Restore file times
         run: script/restore-mtimes.py .build-e2e/file-times.json
-      # ADR 0013 D347
-      - name: E2E
-        run: script/e2e.sh --i-am-away --expected-skips .github/e2e-expected-skips.tsv
-      - name: Save build
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build-e2e
-            !.build-e2e/artifacts
-          key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-      # ADR 0013 D348
-      - name: Pack artifacts
-        if: ${{ !cancelled() }}
-        env:
-          COPYFILE_DISABLE: "1"
+      - name: Build
         run: |
-          runs=(.build-e2e/artifacts/2*)
-          [ -e "${runs[0]}" ] || { echo "no E2E run folder to upload"; exit 0; }
-          tar -czf "$RUNNER_TEMP/e2e-artifacts.tgz" -C .build-e2e/artifacts "${runs[@]##*/}"
-      - name: Artifacts
+          mkdir -p "$RUNNER_TEMP/dist" "$RUNNER_TEMP/screen"
+          AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH="$PWD/.build-e2e" \
+            AWAAZ_DIST_DIR="$RUNNER_TEMP/dist" script/build.sh > "$RUNNER_TEMP/screen/build.log" 2>&1 ||
+            { tail -60 "$RUNNER_TEMP/screen/build.log"; exit 1; }
+      - name: Replay
+        run: script/red-screen.sh "$RUNNER_TEMP/dist/Awaaz E2E.app/Contents/MacOS/Awaaz" "$RUNNER_TEMP/screen"
+      - name: Results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-artifacts
-          path: ${{ runner.temp }}/e2e-artifacts.tgz
-          if-no-files-found: warn
+          name: screen
+          path: ${{ runner.temp }}/screen
