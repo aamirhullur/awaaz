@@ -1564,7 +1564,7 @@ macOS 27.3 replaced the Accessibility permission with System & App Protection Ov
 
 So on 27.3 and later, when the system-wide element names no focused application, a request that reads the focus asks the app its caller saw in front. That would be wrong while a panel of Awaaz's holds the keys without activating Awaaz (D255): another app is in front, and a paste would go to the panel. AppKit knows that without asking Accessibility, so while Awaaz has a key window there is no stand-in and the take stays on the clipboard. The context of a take, read at the press, asks the app in front the same way. An app the person did not choose refuses the request, which reads as no focused field, and the take stays on the clipboard as before; the pill does not yet say which app to allow. Before 27.3 nothing changes: there the lookup fails only when no app has the focus or the app does not answer in time, and asking the app in front would only wait for it again.
 
-### D258. One owner takes a paste out and puts other text in its place
+### D270. One owner takes a paste out and puts other text in its place
 
 Where: `Sources/Awaaz/Take/PasteReplacer.swift` (PasteReplacer.replace, PasteReplacer.Outcome); `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.putBackShowing); `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.putWordsBack); `Tests/AwaazTests/PutItBackTests.swift`
 

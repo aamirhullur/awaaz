@@ -3,7 +3,7 @@ import AwaazInsert
 import Foundation
 import os
 
-// ADR 0005 D258
+// ADR 0005 D270
 struct PasteReplacer {
     enum Outcome {
         case pasted(Receipt)

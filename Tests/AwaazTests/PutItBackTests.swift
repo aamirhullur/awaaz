@@ -185,7 +185,7 @@ import Testing
         }
     }
 
-    // ADR 0005 D258
+    // ADR 0005 D270
     @Test func aRefusedPasteboardNeverSaysTheTextWasCopied() async throws {
         try await withRig { rig in
             try await speakUntilTheOffer(rig)

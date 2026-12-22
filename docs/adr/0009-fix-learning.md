@@ -106,7 +106,7 @@ Whether learning is on; off stops the watcher, so nothing reads a field after a 
 
 Where: `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.init)
 
-`writes` is what the paster and the undoer were made with, so the watcher made here hears Awaaz's own writes; `replacer` (ADR 0005 D258), made from both, and `fieldEditor` serve Put back.
+`writes` is what the paster and the undoer were made with, so the watcher made here hears Awaaz's own writes; `replacer` (ADR 0005 D270), made from both, and `fieldEditor` serve Put back.
 
 ### D18. Watches read regions before next paste
 

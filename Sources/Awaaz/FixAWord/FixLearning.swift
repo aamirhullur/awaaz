@@ -711,7 +711,7 @@ final class FixLearning {
     }
 
     private func putBackShowing(_ receipt: Receipt, old: String) async -> PreviewPhase {
-        // ADR 0005 D258
+        // ADR 0005 D270
         switch await replacer.replace(receipt, with: old) {
         case .pasted:
             logger.info("put a fixed word back")
