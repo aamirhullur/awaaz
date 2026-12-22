@@ -45,7 +45,7 @@ enum SpokenListWords {
         """
         things items tasks steps points pointers reasons ideas options questions notes goals topics
         changes issues problems requests priorities updates errands chores rules ways choices parts
-        jobs todos tips conditions
+        jobs todos tips conditions concerns suggestions comments favours favors
         """)
     static let headings = words(
         "agenda list plan process todo todos groceries chores errands following follows")

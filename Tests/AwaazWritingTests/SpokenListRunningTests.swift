@@ -146,6 +146,9 @@ import Testing
         "Between the two of us, one, I'm right, and two, you know it.",
         "We slept there two nights, one, it's loud, and two, the bed is broken, so never again.",
         "No problems here, one, it's paid for, and two, it's insured.",
+        "We met a few weeks ago, one, he's funny, and two, he cooks, so yes, I like him.",
+        "I've told you several times, one, I'm not going, and two, I never said I would.",
+        "He has few friends, one, he's rude, and two, he never calls anybody back.",
     ]
 
     static let nearOrdinary = [
@@ -316,6 +319,10 @@ import Testing
             (
                 "The plumber wants three photos, one, the sink, two, the boiler, three, the meter.",
                 "The plumber wants three photos:\n1. The sink\n2. The boiler\n3. The meter"
+            ),
+            (
+                "I have a few concerns, one, the price, two, the support, and three, the contract.",
+                "I have a few concerns:\n1. The price\n2. The support\n3. The contract"
             ),
             (
                 "Here's the agenda, one, the budget, two, the office move, three, lunch.",
