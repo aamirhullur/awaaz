@@ -11,7 +11,7 @@ public struct SpeakerClue: Sendable, Equatable {
         case greeted
         /// Someone thanked the person by name right after the voice spoke.
         case thanked
-        /// Everyone else invited has a voice, and only this one is left.
+        /// Everyone else invited had a named voice when the call ended, and only this one is left.
         case last
     }
 
@@ -19,7 +19,7 @@ public struct SpeakerClue: Sendable, Equatable {
     public var kind: Kind
     /// The meeting's line the words are in, whose speaker said them.
     public var line: Int64
-    /// The words as that line has them.
+    /// The words as that line has them, with "..." where a long sentence was cut.
     public var words: String
 
     /// Creates a clue.

@@ -298,17 +298,11 @@ final class MeetingsModel {
             return
         }
         // ADR 0011 D422
-        let said = SuggestedName.names(for: conversation, voiceprints: nil)
-        let judged = conversation.transcript.speakers.filter(SuggestedName.isJudged).map(\.id)
-        guard !judged.isEmpty else {
-            suggestions = said
+        guard conversation.transcript.speakers.contains(where: SuggestedName.isJudged) else {
+            suggestions = SuggestedName.names(for: conversation, voiceprints: nil)
             return
         }
-        let held = conversation.transcript.speakers.compactMap(\.name)
-        let kept = suggestions.filter {
-            judged.contains($0.key) && $0.value.isFree(beside: held)
-        }
-        suggestions = kept.merging(said) { _, said in said }
+        suggestions = SuggestedName.stillAsked(suggestions, in: conversation)
         let read = readVoiceprints
         suggesting = Task { [weak self] in
             let names = await Self.names(for: conversation, in: store, read: read)

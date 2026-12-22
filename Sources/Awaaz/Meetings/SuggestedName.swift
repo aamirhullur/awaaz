@@ -1,3 +1,4 @@
+import AwaazMeetings
 import AwaazSpeakers
 import AwaazStore
 import Foundation
@@ -35,23 +36,6 @@ nonisolated struct SuggestedName: Equatable, Sendable {
         guard case .said(let clue, _) = reason, clue.kind != .last else { return nil }
         return clue.line
     }
-
-    func isFree(beside names: [String]) -> Bool {
-        switch reason {
-        case .soundsLike: !names.contains(name)
-        case .said: !names.contains { Self.isSamePerson($0, name) }
-        }
-    }
-
-    // ADR 0011 D422
-    static func isSamePerson(_ one: String, _ other: String) -> Bool {
-        let names = [one, other].map { name in
-            name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-                .split(whereSeparator: \.isWhitespace)
-        }
-        return names.allSatisfy { !$0.isEmpty }
-            && (names[0].starts(with: names[1]) || names[1].starts(with: names[0]))
-    }
 }
 
 // ADR 0011 D422
@@ -64,25 +48,62 @@ nonisolated extension SuggestedName {
     static func names(
         for conversation: MeetingConversation, voiceprints: [Voiceprint]?
     ) -> [UUID: SuggestedName] {
-        let speakers = conversation.transcript.speakers
-        let held = speakers.compactMap(\.name)
+        let held = Self.held(in: conversation)
+        let others = voiceprints?.filter { isFree($0.name, beside: held) }
         var names: [UUID: SuggestedName] = [:]
-        for speaker in speakers where speaker.name == nil {
+        for speaker in conversation.transcript.speakers where speaker.name == nil {
             let said = speaker.clue.flatMap { SuggestedName($0, in: conversation) }
             let name =
                 isJudged(speaker)
-                ? voiceprints.flatMap { SuggestedName(speaker, said: said, against: $0) } : said
-            if let name, name.isFree(beside: held) { names[speaker.id] = name }
+                ? (said == nil ? voiceprints : others).flatMap {
+                    SuggestedName(speaker, said: said, against: $0)
+                } : said
+            if let name, isFree(name.name, beside: held) { names[speaker.id] = name }
+        }
+        let talked = names.filter { $0.value.reason != .soundsLike }
+        return names.filter { voice, name in
+            !talked.contains {
+                $0.key != voice && InviteList.isSamePerson($0.value.name, name.name)
+            }
+        }
+    }
+
+    static func stillAsked(
+        _ shown: [UUID: SuggestedName], in conversation: MeetingConversation
+    ) -> [UUID: SuggestedName] {
+        let held = Self.held(in: conversation)
+        var names: [UUID: SuggestedName] = [:]
+        for speaker in conversation.transcript.speakers where speaker.name == nil {
+            guard let name = shown[speaker.id], isFree(name.name, beside: held) else { continue }
+            let said = speaker.clue.flatMap { SuggestedName($0, in: conversation) }
+            let reason = name.reason == .soundsLike ? name.reason : said?.reason
+            names[speaker.id] = reason.map { SuggestedName(name: name.name, reason: $0) }
         }
         return names
     }
 
+    private static func held(in conversation: MeetingConversation) -> [String] {
+        conversation.transcript.speakers.filter { $0.nameSource != .you }.compactMap(\.name)
+    }
+
+    private static func isFree(_ name: String, beside held: [String]) -> Bool {
+        !held.contains { InviteList.isSamePerson($0, name) }
+    }
+
     private init?(_ clue: SpeakerClue, in conversation: MeetingConversation) {
         let name = MeetingsModel.speakerName(clue.name)
+        let words = clue.words.trimmingCharacters(in: ["."])
         guard !name.isEmpty, let turn = conversation.turn(holding: clue.line),
-            turn.lines.contains(where: { $0.id == clue.line && $0.text.contains(clue.words) })
+            turn.lines.contains(where: { $0.id == clue.line && $0.text.contains(words) }),
+            clue.kind != .last || !Self.isCorrected(conversation)
         else { return nil }
         self.init(name: name, reason: .said(clue, by: turn.speaker))
+    }
+
+    private static func isCorrected(_ conversation: MeetingConversation) -> Bool {
+        conversation.transcript.speakers.contains {
+            $0.nameSource == .person && $0.id != conversation.you
+        }
     }
 
     private init?(
@@ -92,11 +113,11 @@ nonisolated extension SuggestedName {
         switch VoiceprintMatch.match(voice, speech: speech, against: voiceprints.map(\.embedding)) {
         case .named(let index), .ask(let index, _):
             let name = voiceprints[index].name
-            if let said, !Self.isSamePerson(said.name, name) { return nil }
+            if let said, !InviteList.isSamePerson(said.name, name) { return nil }
             self.init(name: name, reason: said?.reason ?? .soundsLike)
         case .unknown, .tooLittleSpeech:
             guard let said,
-                !voiceprints.contains(where: { Self.isSamePerson($0.name, said.name) })
+                !voiceprints.contains(where: { InviteList.isSamePerson($0.name, said.name) })
             else { return nil }
             self = said
         }

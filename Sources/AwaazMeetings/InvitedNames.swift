@@ -16,6 +16,7 @@ struct InvitedNames: Sendable {
         let form: Form
 
         var isWord: Bool { InvitedNames.isWord(form) }
+        var span: Range<Int> { start..<stop }
     }
 
     let people: [InviteList.Person]
@@ -47,13 +48,12 @@ struct InvitedNames: Sendable {
                 forms[form, default: []].append(index)
             }
         }
-        let firsts = invites.people.map { Self.parts(of: $0.name).first?.first ?? "" }
-        for (form, who) in forms where form.count == 1 && form[0].count > 2 {
+        let firsts = invites.people.map { Self.parts(of: $0.name).first ?? [] }
+        for (form, who) in forms {
             forms[form] =
                 who
                 + firsts.indices.filter {
-                    !who.contains($0) && firsts[$0].hasPrefix(form[0])
-                        && firsts[$0].count >= form[0].count + Self.leastShortened
+                    !who.contains($0) && Self.isShort(form, for: firsts[$0])
                 }
         }
         people = invites.people
@@ -64,14 +64,14 @@ struct InvitedNames: Sendable {
         self.named = Set(named.keys)
         for (voice, name) in named {
             let who = indices(of: name)
-            if who.isEmpty { isWhole = false }
+            if who.count != 1 { isWhole = false }
             for index in who { taken[index, default: []].insert(voice) }
         }
     }
 
-    func isFree(_ person: Int) -> Bool {
-        !people[person].declined && taken[person] == nil
-    }
+    func isTaken(_ person: Int) -> Bool { taken[person] != nil }
+
+    func isFree(_ person: Int) -> Bool { !people[person].declined && !isTaken(person) }
 
     func isYours(_ form: Form) -> Bool { yours.contains(form) }
 
@@ -136,6 +136,21 @@ struct InvitedNames: Sendable {
         return parts
     }
 
+    static func whole(_ name: String) -> Form { parts(of: name).flatMap(\.self) }
+
+    static func isSame(_ one: [Form], _ other: [Form]) -> Bool {
+        guard let first = one.first, let last = one.last, let otherFirst = other.first,
+            let otherLast = other.last
+        else { return false }
+        if one.count == 1 || other.count == 1 {
+            return first == otherFirst || isShort(first, for: otherFirst)
+                || isShort(otherFirst, for: first)
+        }
+        let given = first.joined()
+        let otherGiven = otherFirst.joined()
+        return last == otherLast && (given.hasPrefix(otherGiven) || otherGiven.hasPrefix(given))
+    }
+
     static func forms(of name: String) -> [Form] {
         let parts = Self.parts(of: name)
         guard let first = parts.first, let last = parts.last else { return [] }
@@ -152,21 +167,22 @@ struct InvitedNames: Sendable {
 
     private static let leastShortened = 3
 
+    private static func isShort(_ short: Form, for long: Form) -> Bool {
+        guard short.count == 1, short[0].count > 2, let first = long.first else { return false }
+        return first.hasPrefix(short[0]) && first.count >= short[0].count + leastShortened
+    }
+
     private func indices(of name: String) -> [Int] {
         let parts = Self.parts(of: name)
-        guard let first = parts.first, let last = parts.last else { return [] }
-        let others = people.map { Self.parts(of: $0.name) }
-        let whole = parts.flatMap(\.self)
-        let exact = others.indices.filter { others[$0].flatMap(\.self) == whole }
+        guard let first = parts.first else { return [] }
+        let whole = Self.whole(name)
+        let exact = people.indices.filter { Self.whole(people[$0].name) == whole }
         guard exact.isEmpty else { return exact }
-        return others.indices.filter { index in
-            guard let otherFirst = others[index].first, let otherLast = others[index].last else {
-                return false
-            }
-            if parts.count == 1 || others[index].count == 1 {
-                return first == otherFirst || forms[first]?.contains(index) == true
-            }
-            return last == otherLast && first.first?.first == otherFirst.first?.first
+        return people.indices.filter { index in
+            let others = Self.parts(of: people[index].name)
+            return Self.isSame(parts, others)
+                || ((parts.count == 1 || others.count == 1)
+                    && forms[first]?.contains(index) == true)
         }
     }
 }

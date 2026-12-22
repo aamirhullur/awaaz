@@ -338,13 +338,25 @@ import os
         }
     }
 
-    @Test func aNameTheMeetingAlreadyHasIsNotOffered() async throws {
+    @Test(arguments: ["Cy", "Cy Lindqvist", "Lindqvist, Cy"])
+    func aNameTheMeetingAlreadyHasIsNotOffered(name: String) async throws {
         try await withOffers { model, store, _ in
             try Self.learn(["Cy"], in: store)
-            let meet = MeetingSpeakerRecord(
-                label: 1, name: "Cy", nameSource: .meet, voice: Self.voice(near: 0, at: 0.6),
+            let named = MeetingSpeakerRecord(
+                label: 1, name: name, nameSource: .calendar, voice: Self.voice(near: 0, at: 0.6),
                 speech: 40)
-            let meeting = try Self.call([meet, Self.unnamed(2, near: 0, at: 0.1)], in: store)
+            let meeting = try Self.call([named, Self.unnamed(2, near: 0, at: 0.1)], in: store)
+            await Self.open(meeting, in: model)
+            #expect(model.suggestions.isEmpty)
+        }
+    }
+
+    @Test func aVoiceNearestAPersonTheMeetingHasIsNotSaidToSoundLikeTheNext() async throws {
+        try await withOffers { model, store, _ in
+            try Self.learn(["Cy", "Dee"], in: store)
+            let cy = MeetingSpeakerRecord(label: 1, name: "Cy", nameSource: .meet)
+            let between = MeetingSpeakerRecord(label: 2, voice: [0.8, 0.6, 0], speech: 40)
+            let meeting = try Self.call([cy, between], in: store)
             await Self.open(meeting, in: model)
             #expect(model.suggestions.isEmpty)
         }

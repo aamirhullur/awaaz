@@ -21,7 +21,10 @@ import os
     static let name = "Tom Becker"
 
     static func call(
+        _ kind: SpeakerClue.Kind = .thanked, words: String = "Thanks, Tom",
         voice: [Float]? = nil, speech: Double = 40,
+        beside priya: MeetingSpeakerRecord = MeetingSpeakerRecord(
+            label: 1, name: "Priya", nameSource: .meet),
         state: MeetingRecord.State = .ready, in store: TakeStore
     ) throws -> Call {
         let meeting = MeetingRecord(
@@ -37,10 +40,9 @@ import os
                 to: meeting.id, track: .call, start: Double(index * 5),
                 end: Double(index * 5 + 4), heard: text.lowercased(), text: text)
         }
-        let priya = MeetingSpeakerRecord(label: 1, name: "Priya", nameSource: .meet)
         let asked = MeetingSpeakerRecord(
             label: 2, voice: voice, speech: voice == nil ? nil : speech,
-            clue: SpeakerClue(name: name, kind: .thanked, line: lines[1], words: "Thanks, Tom"))
+            clue: SpeakerClue(name: name, kind: kind, line: lines[1], words: words))
         try store.completeSpeakerSorting(
             of: meeting.id, speakers: [priya, asked],
             lines: [lines[0]: asked.id, lines[1]: priya.id, lines[2]: asked.id])
@@ -173,15 +175,107 @@ import os
         }
     }
 
-    @Test func aVoiceAndATalkThatAgreeAskOneQuestionUnderTheKnownName() async throws {
+    @Test(arguments: ["Tom", "Becker, Tom", "Dr. Tom A. Becker"])
+    func aVoiceAndATalkThatAgreeAskOneQuestionUnderTheKnownName(known: String) async throws {
         try await withCall { model, store, _ in
-            try SpeakerSuggestionTests.learn(["Tom"], in: store)
+            try SpeakerSuggestionTests.learn([known], in: store)
             let call = try Self.call(
                 voice: SpeakerSuggestionTests.voice(near: 0, at: 0.3), in: store)
             await SpeakerSuggestionTests.open(call.meeting, in: model)
             let asked = try #require(model.suggestions[call.asked])
-            #expect(asked.name == "Tom", "the name already taught, not a second voiceprint")
+            #expect(asked.name == known, "the name already taught, not a second voiceprint")
             #expect(asked.why == call.why)
+        }
+    }
+
+    @Test(arguments: [MeetingSpeakerRecord.NameSource.meet, .calendar])
+    func aVoiceNearSomeoneTheMeetingHasIsStillAskedAbout(
+        source: MeetingSpeakerRecord.NameSource
+    ) async throws {
+        try await withCall { model, store, _ in
+            try SpeakerSuggestionTests.learn(["Nadia"], in: store)
+            let nadia = MeetingSpeakerRecord(
+                label: 1, name: "Nadia", nameSource: source, voice: [1, 0, 0], speech: 40)
+            let call = try Self.call(
+                voice: SpeakerSuggestionTests.voice(near: 0, at: 0.35), beside: nadia, in: store)
+            await SpeakerSuggestionTests.open(call.meeting, in: model)
+            #expect(model.suggestions.mapValues(\.name) == [call.asked: Self.name])
+        }
+    }
+
+    @Test func namingOneVoiceLeavesTheQuestionAboutAnother() async throws {
+        try await withCall { model, store, _ in
+            let other = MeetingSpeakerRecord(label: 1, voice: [1, 0, 0], speech: 40)
+            let call = try Self.call(
+                voice: SpeakerSuggestionTests.voice(near: 0, at: 0.35), beside: other, in: store)
+            await SpeakerSuggestionTests.open(call.meeting, in: model)
+            #expect(model.suggestions.mapValues(\.name) == [call.asked: Self.name])
+            model.rename(.speaker(other.id), to: "Nadia", undo: nil)
+            await model.suggesting?.value
+            #expect(try store.voiceprints().map(\.name) == ["Nadia"])
+            #expect(model.suggestions.mapValues(\.name) == [call.asked: Self.name])
+        }
+    }
+
+    @Test func aPersonTheTalkPointsAtOneVoiceForIsNotOfferedToAnother() async throws {
+        try await withCall { model, store, _ in
+            try SpeakerSuggestionTests.learn(["Tom"], in: store)
+            let near = SpeakerSuggestionTests.unnamed(1, near: 0, at: 0.3)
+            let call = try Self.call(voice: [0, 1, 0], speech: 10, beside: near, in: store)
+            await SpeakerSuggestionTests.open(call.meeting, in: model)
+            #expect(model.suggestions.mapValues(\.name) == [call.asked: Self.name])
+            model.rename(.speaker(call.asked), to: "Raj", undo: nil)
+            await model.suggesting?.value
+            #expect(model.suggestions.mapValues(\.name) == [near.id: "Tom"])
+        }
+    }
+
+    @Test func theQuestionsOfAMeetingShowTogether() async throws {
+        try await withCall { model, store, _ in
+            try SpeakerSuggestionTests.learn(["Cy"], in: store)
+            let near = SpeakerSuggestionTests.unnamed(1, near: 0, at: 0.3)
+            let call = try Self.call(beside: near, in: store)
+            model.open(call.meeting)
+            #expect(model.suggestions.isEmpty, "one alone would move as the other came")
+            await model.suggesting?.value
+            let both = [call.asked: Self.name, near.id: "Cy"]
+            #expect(model.suggestions.mapValues(\.name) == both)
+        }
+    }
+
+    @Test func theLastOneLeftIsAskedAboutUntilTheNamesItRestsOnAreCorrected() async throws {
+        try await withCall { model, store, _ in
+            let call = try Self.call(.last, voice: [1, 0, 0], in: store)
+            try store.appendLine(
+                to: call.meeting, track: .you, start: 20, end: 22, heard: "good", text: "Good.")
+            await SpeakerSuggestionTests.open(call.meeting, in: model)
+            model.rename(.you, to: "Ines", undo: nil)
+            await model.suggesting?.value
+            #expect(
+                model.suggestions[call.asked]?.why
+                    == "Everyone else invited is matched to a voice, so this may be Tom Becker.")
+
+            let undo = Self.grouped { model.rename(.speaker(call.priya), to: "Raj", undo: $0) }
+            #expect(model.suggestions.isEmpty, "Priya was invited and has no voice now")
+            await model.suggesting?.value
+            #expect(model.suggestions.isEmpty)
+
+            undo.undo()
+            await model.suggesting?.value
+            #expect(model.suggestions.mapValues(\.name) == [call.asked: Self.name])
+        }
+    }
+
+    @Test func aCutQuoteIsAskedWithItsDotsAndCheckedWithoutThem() async throws {
+        try await withCall { model, store, _ in
+            let call = try Self.call(words: "...Tom. What about the...", in: store)
+            model.open(call.meeting)
+            #expect(
+                model.suggestions[call.asked]?.why
+                    == "Priya said \"...Tom. What about the...\" right after this voice.")
+            try store.updateLine(id: call.thanks, text: "Thanks, Tim. What about the totals?")
+            model.reload()
+            #expect(model.suggestions.isEmpty)
         }
     }
 
@@ -213,12 +307,14 @@ import os
         try await withCall { model, store, _ in
             let call = try Self.call(in: store)
             model.open(call.meeting)
-            model.rename(.speaker(call.priya), to: "tom", undo: nil)
-            #expect(model.suggestions.isEmpty, "tom is Tom Becker")
-            model.rename(.speaker(call.priya), to: "Tomasz", undo: nil)
+            for known in ["tom", "Becker, Tom", "Tom A. Becker"] {
+                model.rename(.speaker(call.priya), to: known, undo: nil)
+                #expect(model.suggestions.isEmpty, "\(known) is Tom Becker")
+            }
+            model.rename(.speaker(call.priya), to: "Tom Okafor", undo: nil)
             #expect(
                 model.suggestions[call.asked]?.why
-                    == "Tomasz said \"Thanks, Tom\" right after this voice.",
+                    == "Tom Okafor said \"Thanks, Tom\" right after this voice.",
                 "the reason names its speaker as the page does")
         }
     }
@@ -263,16 +359,5 @@ import os
             shown.accept()
             #expect(model.conversation?.name(of: .speaker(call.asked)) == Self.name)
         }
-    }
-
-    @Test(arguments: [
-        ("Tom", "Tom Becker", true), ("tom becker", "Tom Becker", true),
-        ("Zoe Lindqvist", "Zo\u{EB} Lindqvist", true), ("Tom Archer", "Tom Becker", false),
-        ("Tommy", "Tom Becker", false), ("", "Tom Becker", false),
-    ])
-    func aFirstNameIsThatPersonAndAnotherSurnameIsNot(_ one: String, _ other: String, _ same: Bool)
-    {
-        #expect(SuggestedName.isSamePerson(one, other) == same)
-        #expect(SuggestedName.isSamePerson(other, one) == same)
     }
 }

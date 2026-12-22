@@ -12,8 +12,7 @@ extension MeetingCoordinator {
         invited: String? = nil, invites: InviteList? = nil, in store: TakeStore
     ) async {
         let logger = Logger.app
-        // ADR 0017 D55
-        if sorting != nil || marks?.isEmpty == false || invited != nil {
+        if sorting != nil || canName(from: marks, invited: invited, invites: invites) {
             do {
                 let readsVoiceprints = sorting != nil
                 // ADR 0012 D75
@@ -58,6 +57,14 @@ extension MeetingCoordinator {
         } catch {
             logger.error("meeting \(meeting, privacy: .public) ready not stored: \(error)")
         }
+    }
+
+    // ADR 0017 D55
+    // ADR 0017 D72
+    nonisolated static func canName(
+        from marks: MeetMarks?, invited: String?, invites: InviteList?
+    ) -> Bool {
+        marks?.isEmpty == false || invited != nil || invites?.people.isEmpty == false
     }
 
     // ADR 0017 D72

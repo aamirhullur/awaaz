@@ -1,3 +1,3 @@
 ### Added
 
-- Groundwork for naming the people on a call from what they say to each other ("Thanks, Tom", "Lena, what do you think?", "Hi, this is Tom"), checked against the people the calendar event invites. It runs on this Mac when a meeting ends and only counts what it would suggest. No screen shows a suggestion yet, so nothing changes in use.
+- What people on a call say to each other ("Thanks, Tom", "Lena, what do you think?", "Hi, this is Tom") now says who a voice with no name probably is, checked against the people the calendar event invites. Awaaz reads it on this Mac when the meeting ends and keeps the name as a question for you.

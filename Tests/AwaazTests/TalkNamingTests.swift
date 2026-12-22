@@ -128,6 +128,37 @@ import Testing
         #expect(transcript.speakers.map(\.clue) == [nil, nil])
     }
 
+    // ADR 0016 D18
+    @Test func withNoEndSortTheTalkIsReadOverTheVoicesThePanelShowed() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-talk-names-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let started = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let meeting = MeetingRecord(
+            startedAt: started, appName: "Zoom", state: .recording, locale: "en-US")
+        try store.createMeeting(meeting)
+        let lines = try Self.twoNames.enumerated().map { index, line in
+            try store.appendLine(
+                to: meeting.id, track: line.0, start: Double(index) * 3,
+                end: Double(index) * 3 + 2, heard: "", text: line.1)
+        }
+        let one = MeetingSpeakerRecord(label: 1)
+        let two = MeetingSpeakerRecord(label: 2)
+        try store.keepLiveSpeakers(
+            of: meeting.id, reading: 1, speakers: [one, two],
+            lines: [lines[0]: one.id, lines[2]: two.id])
+        try store.endMeeting(id: meeting.id, at: started.addingTimeInterval(20), state: .sorting)
+        await MeetingCoordinator.completeSorting(
+            of: meeting.id, with: nil, invites: Self.invites, in: store)
+        let transcript = try #require(try store.meeting(id: meeting.id))
+        #expect(transcript.meeting.state == .ready)
+        #expect(transcript.lines.map(\.speakerID) == [one.id, nil, two.id])
+        #expect(transcript.speakers.map(\.clue?.name) == ["Tom Becker", nil])
+        #expect(transcript.speakers.map(\.name) == [nil, nil])
+    }
+
     @Test func withNoCalendarEventNothingIsKept() async throws {
         let transcript = try await Self.sorted(Self.twoNames, voices: [0, nil, 1], invites: nil)
         #expect(transcript.meeting.state == .ready)

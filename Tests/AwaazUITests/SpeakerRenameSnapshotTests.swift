@@ -211,7 +211,7 @@ extension OffscreenUI {
                 Self.said(.last, "Thanks, Raj"),
                 Self.said(
                     .asked,
-                    "Maximiliana, could you tell everyone where the quarterly numbers for the",
+                    "Maximiliana, could you tell everyone where the quarterly numbers for the pilot...",
                     by: Self.accented, name: long),
             ]
             let reasons = VStack(alignment: .leading, spacing: Brand.Spacing.lg) {
