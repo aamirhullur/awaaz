@@ -9,7 +9,7 @@ extension MeetingCoordinator {
     @concurrent
     nonisolated static func completeSorting(
         of meeting: UUID, with sorting: SpeakerSorting?, marks: MeetMarks? = nil,
-        invited: String? = nil, in store: TakeStore
+        invited: String? = nil, invites: InviteList? = nil, in store: TakeStore
     ) async {
         let logger = Logger.app
         // ADR 0017 D55
@@ -42,6 +42,11 @@ extension MeetingCoordinator {
                 logger.notice(
                     "meeting \(meeting, privacy: .public) sorted into \(assignment.speakers.count, privacy: .public) speakers, \(named(.meet), privacy: .public) named by Meet, \(named(.calendar), privacy: .public) by the calendar and \(named(.voiceprint), privacy: .public) by voiceprint"
                 )
+                // ADR 0017 D62
+                if let invites, assignment.speakers.contains(where: { $0.name == nil }) {
+                    await logNamesFromTalk(
+                        of: meeting, lines, assignment, invites: invites, in: store)
+                }
                 return
             } catch {
                 logger.error(
@@ -54,6 +59,23 @@ extension MeetingCoordinator {
         } catch {
             logger.error("meeting \(meeting, privacy: .public) ready not stored: \(error)")
         }
+    }
+
+    // ADR 0017 D62
+    private nonisolated static func logNamesFromTalk(
+        of meeting: UUID, _ lines: [MeetingLineRecord], _ assignment: SpeakerAssignment,
+        invites: InviteList, in store: TakeStore
+    ) async {
+        // ADR 0012 D75
+        let vocabulary = try? await store.onQueue { store in try store.vocabulary() }
+        let offered = assignment.suggestedNames(
+            in: lines, invites: invites, dictionary: vocabulary?.replacements ?? [])
+        let unnamed = assignment.speakers.filter { $0.name == nil }.count
+        let last = offered.values.filter { $0.contains { $0.clue.kind == .last } }.count
+        // ADR 0017 D31
+        Logger.app.notice(
+            "meeting \(meeting, privacy: .public) talk suggests a name for \(offered.count, privacy: .public) of \(unnamed, privacy: .public) unnamed speakers, \(last, privacy: .public) as the last one left"
+        )
     }
 
     // ADR 0016 D26

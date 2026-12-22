@@ -128,7 +128,8 @@ let package = Package(
             dependencies: ["AwaazRemote", "AwaazCommand", "AwaazTestSupport"],
             swiftSettings: library),
         .testTarget(
-            name: "AwaazMeetingsTests", dependencies: ["AwaazMeetings"], swiftSettings: library),
+            name: "AwaazMeetingsTests", dependencies: ["AwaazCore", "AwaazMeetings"],
+            swiftSettings: library),
         .testTarget(
             name: "AwaazParakeetTests", dependencies: ["AwaazParakeet", "AwaazTestSupport"],
             swiftSettings: library),
