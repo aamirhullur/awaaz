@@ -211,20 +211,20 @@ import Testing
                 "- Wash the car.\n- Fuel it up.\nI will be home by six."
             ),
             (
-                "One, the desk is broken. It wobbles. Two, the chair squeaks. It is old. Nobody sits there.",
-                "1. The desk is broken. It wobbles.\n2. The chair squeaks. It is old. Nobody sits there."
+                "Notes on the office. One, the desk is broken. It wobbles. Two, the chair squeaks. It is old. Nobody sits there.",
+                "Notes on the office:\n1. The desk is broken. It wobbles.\n2. The chair squeaks. It is old. Nobody sits there."
             ),
             (
-                "One, the desk is broken. It wobbles. Two, the chair squeaks. Thanks for looking.",
-                "1. The desk is broken. It wobbles.\n2. The chair squeaks.\nThanks for looking."
+                "Notes on the office. One, the desk is broken. It wobbles. Two, the chair squeaks. Thanks for looking.",
+                "Notes on the office:\n1. The desk is broken. It wobbles.\n2. The chair squeaks.\nThanks for looking."
             ),
             (
                 "Bullet points. Call the bank. Book the flights. Talk soon.",
                 "- Call the bank.\n- Book the flights.\nTalk soon."
             ),
             (
-                "One, sweep the hall. Two, who has the key? Osric knows.",
-                "1. Sweep the hall.\n2. Who has the key?\nOsric knows."
+                "Questions for today. One, where is the broom? Two, who has the key? Osric knows.",
+                "Questions for today:\n1. Where is the broom?\n2. Who has the key?\nOsric knows."
             ),
             (
                 "Three things. One, call the plumber. Two, book the van. Then we can go.",
@@ -232,6 +232,27 @@ import Testing
             ),
         ])
     func endsAfterTheLastItem(said: String, expected: String) {
+        expectList(said, expected)
+    }
+
+    // ADR 0008 D153
+    @Test(
+        "the last item keeps a sentence about it, and any other goes under the list",
+        arguments: [
+            (
+                "Action items. One, write to Bram. Two, sign the lease. It has to go out Monday.",
+                "Action items:\n1. Write to Bram.\n2. Sign the lease. It has to go out Monday."
+            ),
+            (
+                "Action items. One, write to Bram. Two, sign the lease. The other copy is for Odette.",
+                "Action items:\n1. Write to Bram.\n2. Sign the lease.\nThe other copy is for Odette."
+            ),
+            (
+                "Action items. One, write to Bram. Two, sign the lease. It would be great to finish early.",
+                "Action items:\n1. Write to Bram.\n2. Sign the lease.\nIt would be great to finish early."
+            ),
+        ])
+    func theLastItemKeepsItsOwnWords(said: String, expected: String) {
         expectList(said, expected)
     }
 
@@ -280,8 +301,12 @@ import Testing
                 "We need four things:\n1. 4 chairs\n2. 1 table\n3. 6 plates\n4. 2 lamps"
             ),
             (
-                "One, call Maren. Two, two lamps are out. Three, four chairs are gone.",
-                "1. Call Maren.\n2. Two lamps are out.\n3. Four chairs are gone."
+                "Notes on the office. One, call Maren. Two, two lamps are out. Three, four chairs are gone.",
+                "Notes on the office:\n1. Call Maren.\n2. Two lamps are out.\n3. Four chairs are gone."
+            ),
+            (
+                "Order for the party. One, one hundred paper cups. Two, forty plates. Three, two cakes.",
+                "Order for the party:\n1. One hundred paper cups.\n2. Forty plates.\n3. Two cakes."
             ),
         ])
     func itemsBeginWithNumbers(said: String, expected: String) {

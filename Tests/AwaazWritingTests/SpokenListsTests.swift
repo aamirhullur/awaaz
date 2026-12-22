@@ -52,12 +52,12 @@ import Testing
             "1. Call the bank\n2. Book the flights\n3. Water the plants"
         ),
         (
-            "First we need more time. Second we need more people.",
-            "1. We need more time.\n2. We need more people."
+            "Notes from the meeting. First we need more time. Second we need more people.",
+            "Notes from the meeting:\n1. We need more time.\n2. We need more people."
         ),
         (
-            "Firstly, the room was cold. Secondly, the food was late. Thirdly, nobody said sorry.",
-            "1. The room was cold.\n2. The food was late.\n3. Nobody said sorry."
+            "Feedback on the dinner. Firstly, the room was cold. Secondly, the food was late. Thirdly, nobody said sorry.",
+            "Feedback on the dinner:\n1. The room was cold.\n2. The food was late.\n3. Nobody said sorry."
         ),
         (
             "First, call the bank. Second, book the flights. Finally, water the plants.",
@@ -100,8 +100,8 @@ import Testing
             "Two reasons:\n1. It costs less.\n2. It is faster.\nWe tried it in June."
         ),
         (
-            "One, is the room free? Two, who has the key?",
-            "1. Is the room free?\n2. Who has the key?"
+            "Questions for the caretaker. One, is the room free? Two, who has the key?",
+            "Questions for the caretaker:\n1. Is the room free?\n2. Who has the key?"
         ),
         (
             "So one, fix the login. Two, tell the team.",

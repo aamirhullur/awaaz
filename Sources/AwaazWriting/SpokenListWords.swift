@@ -7,14 +7,14 @@ enum SpokenListWords {
     static let ordinalAdverbs = numbered(
         "firstly secondly thirdly fourthly fifthly sixthly seventhly eighthly ninthly tenthly")
     static let prefixes = words("number step")
-    static let entries = words("option point item task reason question idea topic rule")
+    static let entries = words("point item task reason question topic")
     static let openers = words("and then so okay ok")
-    static let closers = words("finally lastly")
+    static let closers = words("finally lastly last")
 
     // ADR 0008 D149
     static let verbs = words(
         """
-        add ask attend avoid bring buy cancel choose collect compare confirm create decide define
+        add ask attend avoid be bring buy cancel choose collect compare confirm create decide define
         delete deliver describe discuss do dont ensure enter explain explore get give grab identify
         install invite keep learn make notify prepare remove remind send submit tell verify write
         """)
@@ -25,28 +25,45 @@ enum SpokenListWords {
         measure meet merge message move open order organize pack paint pay phone pick plan plant post
         press print pull push put read record rename renew reply report rest return review rewrite
         run save scan schedule search select set share ship sign sort start stop switch take talk tap
-        test text throw track train try turn type update upgrade upload use visit walk wash water
-        wrap
+        test text throw track train try turn type update upgrade upload use visit wait walk wash
+        water wrap
         """)
-    static let objects = words(
+    static let object = words(
         """
-        the a an my your our it them him me us this that these those his her their its some all every
-        each up out off back
+        a an the my your our his her their its every any some no it them him me us this that these
+        those
         """)
+    static let particles = words("up out off back")
+    static let objects = object.union(particles).union(words("all each"))
     static let ordinalObjects = words("the a an my your our it them him me us")
     static let towardVerbs = words("go listen move reply return switch talk try write")
     static let tensed = words("is are was were has have had went came")
     static let subjects = words(
-        "i we you they he she it im ill id ive were well youll theyll lets theres")
+        """
+        i we you they he she it im ill id ive were well youll theyll lets theres thats hes shes youre
+        theyre weve youve
+        """)
 
     static let quantities = words(
         "couple few some several these following many various multiple numerous")
-    static let things = words(
+    static let askedFor = words(
         """
-        things items tasks steps points pointers reasons ideas options questions notes goals topics
-        changes issues problems requests priorities updates errands chores rules ways choices parts
-        jobs todos tips conditions concerns suggestions comments favours favors
+        things items tasks steps pointers questions notes goals topics changes requests priorities
+        updates errands chores rules jobs todos tips favours favors asks
         """)
+    static let things = askedFor.union(
+        words(
+            """
+            points reasons ideas options issues problems ways choices parts conditions concerns
+            suggestions comments
+            """))
+    static let listNames = words(
+        """
+        agenda list plan feedback advice summary recap overview reminders decisions lessons
+        instructions bugs findings observations symptoms results highlights complaints benefits
+        risks thoughts facts pros cons causes requirements deadlines differences
+        """)
+    static let judgements = words("good great bad nice fair lovely terrible awful wild no any")
     static let headings = words(
         "agenda list plan process todo todos groceries chores errands following follows")
     static let listWords = things.union(headings)
@@ -75,8 +92,8 @@ enum SpokenListWords {
         """)
     static let notBullets = words(
         """
-        train trains journal journals hole holes proof point points list lists for in with to and or
-        is was are were style type format from
+        train trains journal journals hole holes proof points list lists style type format wound
+        wounds fragment fragments casing casings resistant
         """)
     static let asides = words(
         """
@@ -84,13 +101,20 @@ enum SpokenListWords {
         so but or are is was were you i we they he she it please though although however then
         instead maybe into about
         """)
-    static let finite = words(
+    static let bulletOrder = words("new next last final").union(ordinals.keys)
+        .union(ordinalAdverbs.keys)
+    static let helpers = words(
         """
-        is are was were am be has have had will would can could should may might must does did help
-        helps work works make makes look looks matter matters beat beats win wins seem seems feel
-        feels get gets keep keeps save saves take takes mean means need needs dont doesnt didnt isnt
-        arent wont cant wouldnt couldnt shouldnt
+        is are was were am has have had will would can could should may might must does do did isnt
+        arent wasnt werent hasnt havent hadnt wont wouldnt cant cannot couldnt shouldnt doesnt dont
+        didnt need needs
         """)
+    static let finite = helpers.union(
+        words(
+            """
+            be help helps hurt hurts work works make makes look looks matter matters beat beats win
+            wins seem seems feel feels get gets keep keeps save saves take takes mean means
+            """))
     static let requests = words(
         """
         list tell give summarize summarise explain describe show compare outline name break provide
@@ -99,22 +123,62 @@ enum SpokenListWords {
     static let naming = words("the my your our")
     static let joins = asides.subtracting(subjects).union(words("and after number"))
     static let bare = words(
-        "please thanks thank sorry let ok okay yes no yeah right well alright so")
+        """
+        please thanks thank sorry let ok okay yes no yeah right well alright so congratulations
+        congrats guys folks
+        """)
     static let greetings = words("hi hey hello dear good")
 
     // ADR 0008 D152
     static let askers = words("what how why where who when which")
     static let pointingAhead = [["do", "this"], ["like", "this"]]
-    static let clauseWords = subjects.union(finite).union(tensed).union(
-        words(
-            """
-            said told made took got gave left met sent rang called found thought knew saw
-            felt lost won paid ran broke fell wrote slept began
-            """))
+    static let clauseWords = subjects.union(finite).union(tensed)
     static let notPlurals = finite.union(tensed).union(
         words("sometimes always perhaps besides nowadays"))
     static let notCounted = finite.union(tensed).union(
         words("seconds minutes hours days nights weeks months years times us this its his as"))
+
+    // ADR 0008 D149
+    static let people = words(
+        "i we you they he she it there nobody everybody everyone somebody someone")
+    static let speakers = words("i we they he she")
+    static let contracting = people.union(words("that what who"))
+    static let acting = helpers.union(
+        words(
+            """
+            gets goes comes runs starts stops ends leaves says sounds costs stays opens closes lives
+            takes makes keeps works looks feels seems means matters helps wins saves gives puts pays
+            loses
+            """))
+    static let imperativeHelpers = words("have do need")
+    static let past = tensed.union(
+        words(
+            """
+            said told made took got gave left met sent rang called found thought knew saw felt lost
+            won paid ran broke fell wrote slept began became blew bought brought built caught chose
+            drew drove flew forgot froze grew heard held hid kept rose sang sat sold spent spoke
+            stood stole taught threw wore
+            """))
+    static let notPast = words("bed shed red hundred")
+    static let prepositions = words(
+        """
+        of in on at by for from to with about into onto as like between under over behind near
+        beside inside outside through across during against along around beyond below above toward
+        towards until since plus past off out up down among except upon per via after before without
+        within than
+        """)
+    static let nounFollows = prepositions.union(
+        words("a an the my your our his her its their every no and"))
+    static let beforeThings = determiners.union(asides).union(prepositions).union(["and"])
+    static let titleLinks = beforeThings.union(words("today tomorrow"))
+    static let measures = words("seconds minutes hours days nights weeks months years times")
+    static let endsPlainWords = people.union(subjects).union(helpers).union(
+        beforeThings.subtracting(determiners))
+    static let neverRequests = people.union(acting).union(beforeThings).union(portions)
+    static let links = words(
+        "because if when while until unless before after so once that who which where")
+    static let portions = words("half all both only just not even most none more less enough then")
+    static let spoken = words("thanks thank sorry yeah congratulations congrats wow ouch")
 
     static let bulletPhrases = phrases(
         """

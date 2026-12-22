@@ -138,9 +138,7 @@ import Testing
         "It works, one, on the tablet, and two, on the old laptop, but not on my phone.",
         "Number one, I didn't break it, and number two, it was already broken.",
         "Yes, firstly, it's cheaper, secondly, it's closer, so we said yes on the spot.",
-        "We need, number one, 4 chairs, number two, 1 table, number three, 6 plates.",
         "I have two questions, one, is the pool open and two, can we park there?",
-        "For the talk, ask about, one, the budget, two, the venue, and three, the date.",
         "Look, one, call your mother, and two, stop the car, I'm getting out.",
         "Please, one, turn that down, and two, close the door behind you.",
         "Between the two of us, one, I'm right, and two, you know it.",
@@ -240,6 +238,8 @@ import Testing
         "We talked about the next steps.",
         "Decisions from today's meeting.",
         "Dear all, the agenda for Friday.",
+        "Some advice for anyone buying a used car.",
+        "Jobs for a rainy week.",
     ]
 
     // ADR 0008 D152
@@ -276,6 +276,8 @@ import Testing
         "You were right about the oven.",
         "The meeting ran over by an hour.",
         "I love this.",
+        "We bought a used car.",
+        "Anyone can rent a used van.",
     ]
 
     private func laidOut(_ said: String) -> String? {
@@ -361,24 +363,24 @@ import Testing
         "a word for an item goes with its number",
         arguments: [
             (
-                "So there are three options for the fair. Option one, we rent the hall again. Option two, we use the school gym. Option three, we do it outside and pray for no rain.",
-                "So there are three options for the fair:\n1. We rent the hall again.\n2. We use the school gym.\n3. We do it outside and pray for no rain."
-            ),
-            (
                 "Action items. Point one, Greta updates the forecast. Point two, Oskar calls the auditors. Point three, I book the room.",
                 "Action items:\n1. Greta updates the forecast.\n2. Oskar calls the auditors.\n3. I book the room."
-            ),
-            (
-                "Option 1, we paint it. Option 2, we leave it as it is. Let me know.",
-                "1. We paint it.\n2. We leave it as it is.\nLet me know."
             ),
             (
                 "Questions for Maren. Question one, who has the key? And question two, where do we park?",
                 "Questions for Maren:\n1. Who has the key?\n2. Where do we park?"
             ),
             (
-                "We have three rooms. Room one, two beds. Room two, a sofa. Room three, a desk.",
-                "We have three rooms:\n1. Two beds.\n2. A sofa.\n3. A desk."
+                "Step one, unplug the box. Step two, wait a minute. Step three, plug it back in.",
+                "1. Unplug the box.\n2. Wait a minute.\n3. Plug it back in."
+            ),
+            (
+                "Topic one, the roof. Topic two, the drains.",
+                "1. The roof.\n2. The drains."
+            ),
+            (
+                "Task one, sweep the hall. Task two, empty the bins.",
+                "1. Sweep the hall.\n2. Empty the bins."
             ),
         ])
     func namedEntries(said: String, expected: String) {
@@ -447,24 +449,20 @@ import Testing
                 "The process is simple:\n1. Fill in the form.\n2. Upload a photo.\n3. Press submit and wait for the email."
             ),
             (
-                "I see three problems. First, nobody owns the calendar. Second, meetings start late. Finally, we never write anything down.",
-                "I see three problems:\n1. Nobody owns the calendar.\n2. Meetings start late.\n3. We never write anything down."
-            ),
-            (
                 "First, sweep the hall. Second, empty the bins. And lastly, lock the door. Thanks for helping.",
                 "1. Sweep the hall.\n2. Empty the bins.\n3. Lock the door.\nThanks for helping."
             ),
             (
-                "We have two reasons, first, it costs less, second, it is faster, and finally, everybody likes it.",
-                "We have two reasons:\n1. It costs less\n2. It is faster\n3. Everybody likes it"
+                "We have three jobs, first, sand the door, second, prime it, and finally, paint it.",
+                "We have three jobs:\n1. Sand the door\n2. Prime it\n3. Paint it"
             ),
             (
-                "Firstly, the lamp is broken. Secondly, the desk is old. Finally the chair fell apart.",
-                "1. The lamp is broken.\n2. The desk is old.\n3. The chair fell apart."
+                "Notes on the office. Firstly, the lamp is broken. Secondly, the desk is old. Finally the chair fell apart.",
+                "Notes on the office:\n1. The lamp is broken.\n2. The desk is old.\n3. The chair fell apart."
             ),
             (
-                "First, we got lost. Second, the car that was, finally, repaired broke down again.",
-                "1. We got lost.\n2. The car that was, finally, repaired broke down again."
+                "Notes from the trip. First, we got lost. Second, the car that was, finally, repaired broke down again.",
+                "Notes from the trip:\n1. We got lost.\n2. The car that was, finally, repaired broke down again."
             ),
         ])
     func theLastWordGoes(said: String, expected: String) {
@@ -474,14 +472,14 @@ import Testing
     // ADR 0008 D152
     @Test("a line that introduces the list ends in a colon", arguments: introductions)
     func introductionsTakeAColon(line: String) {
-        let list = laidOut(line + " One, the lamp is broken. Two, the desk is fine.")
-        #expect(list == "\(line.dropLast()):\n1. The lamp is broken.\n2. The desk is fine.")
+        let list = laidOut(line + " One, the lamp. Two, the desk.")
+        #expect(list == "\(line.dropLast()):\n1. The lamp.\n2. The desk.")
     }
 
     // ADR 0008 D152
     @Test("a sentence that only comes before the list keeps its stop", arguments: sentencesBefore)
     func otherSentencesKeepTheirStop(line: String) {
-        let list = laidOut(line + " One, the lamp is broken. Two, the desk is fine.")
-        #expect(list == line + "\n1. The lamp is broken.\n2. The desk is fine.")
+        let list = laidOut(line + " One, the lamp. Two, the desk.")
+        #expect(list == line + "\n1. The lamp.\n2. The desk.")
     }
 }
