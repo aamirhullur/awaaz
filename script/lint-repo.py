@@ -1245,6 +1245,102 @@ def check_test_only(repo, allowed=None):
             f"TEST_ONLY_ALLOWED lists {key}, which is no longer a declaration only Tests use; remove the entry"))
     return problems
 
+IMPORTED = re.compile(
+    r"(?m)^[ \t]*(?:@\w+(?:\([^)\n]*\))?[ \t]+)*(?:(?:public|package|internal|private|fileprivate)[ \t]+)?import[ \t]+"
+    r"(?:(?:struct|class|enum|protocol|func|let|var|typealias)[ \t]+)?(\w+)")
+CASE_LINE = re.compile(r"(?m)^[ \t]*(?:indirect[ \t]+)?case[ \t]+([a-z]\w*.*)$")
+SHARED_MEMBER = re.compile(r"\bpublic[ \t]+(?:nonisolated[ \t]+)?static[ \t]+(?:let|var|func)[ \t]+(\w+)")
+MEMBER_NAME = re.compile(r"\b(?:let|var|func|case)[ \t]+`?([a-z]\w*)`?")
+BARE_MEMBER = re.compile(r"(?<![\w\])?!}\"`>.])(?<!\brounded\()\.([a-z]\w*)\b")
+# ADR 0014 D138
+SYSTEM_MEMBERS = set(
+    "all clear command commit contains control disabled down dropped element error failure fixed format general joined key "
+    "limit minutes muted nanoseconds none off option shift sound standard success system type".split())
+TESTING_NAME = re.compile(r"@(?:Test|Suite)\b|#(?:expect|require)\b|\bCustomTestStringConvertible\b|\bIssue\.record\b")
+
+
+def target_of(path):
+    return path.split("/")[1] if path.count("/") > 1 else ""
+
+
+def case_names(line):
+    flat, depth = [], 0
+    for char in line:
+        depth += (char == "(") - (char == ")")
+        if depth == 0 and char != ")":
+            flat.append(char)
+    return re.findall(r"(?:^|,)[ \t]*`?([a-z]\w*)", re.sub(r"=[^,]*", "", "".join(flat)))
+
+
+# ADR 0014 D138
+def check_member_imports(repo):
+    codes, homes, shared = {}, {}, set()
+    for path in repo.paths:
+        if not (path.startswith(("Sources/", "Tests/")) and path.endswith(".swift")):
+            continue
+        code = codes[path] = registries_module().code_of(repo.text(path) or "")
+        for name in MEMBER_NAME.findall(code):
+            homes.setdefault(name, set()).add(target_of(path))
+        for line in CASE_LINE.findall(code):
+            for name in case_names(line):
+                homes.setdefault(name, set()).add(target_of(path))
+                shared.add(name)
+        shared.update(SHARED_MEMBER.findall(code))
+    problems = []
+    for path, code in codes.items():
+        seen = set(IMPORTED.findall(code)) | {target_of(path)}
+        told = set()
+        testing = TESTING_NAME.search(code)
+        if testing and "Testing" not in seen:
+            problems.append(problem(path, line_of(code, testing.start()), "member-import",
+                f"{testing.group(0)} is declared in Testing, which this file does not import; add `import Testing`"))
+        for use in BARE_MEMBER.finditer(code):
+            name = use.group(1)
+            if name in told or name not in shared or name in SYSTEM_MEMBERS or homes[name] & seen:
+                continue
+            told.add(name)
+            wanted = " or ".join(f"`import {home}`" for home in sorted(homes[name]) if not home.endswith("Tests"))
+            problems.append(problem(path, line_of(code, use.start()), "member-import",
+                f".{name} is declared in {', '.join(sorted(homes[name]))}, which this file does not import, so the build "
+                f"fails with 'not available due to missing import'; add {wanted or 'the import'}, or list the name in "
+                "SYSTEM_MEMBERS in script/lint-repo.py if it is the system's"))
+    return problems
+
+
+TEST_ARGUMENTS = re.compile(r"@Test[ \t]*\(")
+TYPE_CONSTANT = re.compile(r"(?m)^[ \t]*((?:(?:private|fileprivate|package|public|nonisolated)[ \t]+)*)static[ \t]+let[ \t]+(\w+)")
+TYPE_LINE = re.compile(r"[ \t]*(?:(?:@\w+(?:\([^)]*\))?|\w+)[ \t]+)*(?:struct|enum|class|actor|extension)[ \t]+\w")
+MAIN_ACTOR_TARGET = re.compile(r'name:\s*"(\w+Tests)"(?:(?!\bname:).)*?swiftSettings:\s*app\b', re.S)
+
+
+def in_free_type(code, at):
+    """Whether the type around the declaration at this offset is nonisolated, which frees its constants too."""
+    indent = len(code[at:]) - len(code[at:].lstrip(" "))
+    around = [line for line in code[:at].split("\n") if TYPE_LINE.match(line) and len(line) - len(line.lstrip(" ")) < indent]
+    return bool(around) and "nonisolated" in around[-1]
+
+
+# ADR 0014 D138
+def check_test_arguments(repo):
+    targets = set(MAIN_ACTOR_TARGET.findall(repo.text("Package.swift") or "")) if "Package.swift" in repo.paths else set()
+    problems = []
+    for path in repo.paths:
+        if not (path.startswith("Tests/") and path.endswith(".swift") and target_of(path) in targets):
+            continue
+        code = registries_module().code_of(repo.text(path) or "")
+        held = {use.group(2) for use in TYPE_CONSTANT.finditer(code)
+                if "nonisolated" not in use.group(1) and not in_free_type(code, use.start())}
+        for test in TEST_ARGUMENTS.finditer(code) if held else ():
+            close = registries_module().closing(code, test.end() - 1)
+            for name in sorted(held):
+                use = re.search(rf"(?<![\w.]){name}\b(?!\s*:)|\bSelf\.{name}\b", code[test.end():close])
+                if use:
+                    problems.append(problem(path, line_of(code, test.end() + use.start()), "test-arguments",
+                        f"{name} belongs to the main actor in this target and @Test reads its arguments off it, so the "
+                        f"build fails; declare it `nonisolated static let {name}`"))
+    return problems
+
+
 TARGET_CALL = re.compile(r"\.(?:target|executableTarget|testTarget|plugin|macro)\(")
 
 
@@ -1715,6 +1811,8 @@ TREE_RULES = {
     "expect-mutating": check_expect_mutating,
     "try-in-expect": check_try_in_expect,
     "test-only": check_test_only,
+    "member-import": check_member_imports,
+    "test-arguments": check_test_arguments,
     "package-exclude": check_package_excludes,
     "snapshot": check_snapshots,
 }
@@ -1724,8 +1822,8 @@ TREE_RULES = {
 def sample_repo(files, binaries=()):
     base = {
         "docs/adr/0001-area.md": "# Area\n\n### D1. One\n\nWhy.\n\n### D2. Two\n\nWhy.\n",
-        "Tests/AwaazTests/FooTests.swift": "@Suite struct FooTests {}\n",
-        "Tests/AwaazE2ETests/PageTests.swift": "extension E2E {\n    @Suite @MainActor struct Page {}\n}\n",
+        "Tests/AwaazTests/FooTests.swift": "import Testing\n\n@Suite struct FooTests {}\n",
+        "Tests/AwaazE2ETests/PageTests.swift": "import Testing\n\nextension E2E {\n    @Suite @MainActor struct Page {}\n}\n",
         "script/run.sh": "#!/bin/bash\necho \"usage: run.sh [--fast]\"\n",
         "Sources/AwaazCore/Settings.swift": "let name = env[\"AWAAZ_FLAVOR\"]\n",
         "Sources/AwaazCore/Rules.swift": "// ADR" + " 0001 D1\nlet one = 1\n// ADR" + " 0001 D2\nlet two = 2\n",
@@ -1929,6 +2027,11 @@ def self_test():
     held = "func hold(for id: String) async {\n    try? await clock.sleep(for: hold)\n}\n"
     looped = "func poll() async {\n    while true {\n        try? await Task.sleep(for: wait)\n    }\n}\n"
     held = held + looped
+    pace = "public enum Pace {\n    case brisk, calm(Int)\n    public static let usual = Pace.brisk\n}\npublic func next(_ pace: Pace) -> Pace { .calm(3) }\n"
+    suites = (
+        "let app: [SwiftSetting] = [.defaultIsolation(MainActor.self)]\nlet p = Package(targets: [\n"
+        "    .testTarget(\n        name: \"AwaazTests\", dependencies: [\"Awaaz\"], swiftSettings: app),\n"
+        "    .testTarget(\n        name: \"AwaazCoreTests\", dependencies: [\"AwaazCore\"], swiftSettings: library),\n])\n")
     cases = [
         ("adr", {"Sources/A.swift": pointer + "2\n"}, {"Sources/A.swift": pointer + "3\n"}),
         ("adr", {}, {"docs/adr/0001-area.md": "### D1. One\n\n### D1. Again\n"}),
@@ -1984,6 +2087,12 @@ def self_test():
         ("registry", {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated},
          {"Tests/AwaazTests/ConcurrencyEscapesTests.swift": escapes % "1", "Sources/Awaaz/A.swift": isolated * 2}),
         ("package-exclude", {"Package.swift": "let p = Package(targets: [\n    .target(name: \"AwaazCore\", exclude: [\"Rules.swift\"]),\n    .testTarget(\n        name: \"AwaazTests\", dependencies: [.product(name: \"X\", package: \"X\")],\n        exclude: [\"FooTests.swift\"]),\n    .target(name: \"Tools\", path: \"script\", exclude: [\"run.sh\"]),\n    .testTarget(name: \"AwaazUITests\", exclude: [\"__Snapshots__\"]),\n])\n", "Tests/AwaazUITests/__Snapshots__/A/a.txt": "a\n"}, {"Package.swift": "let p = Package(targets: [\n    .target(name: \"AwaazCore\", exclude: [\"Rules.swift\", \"README.md\"]),\n])\n"}),
+        ("member-import", {"Sources/AwaazCore/Pace.swift": pace, "Tests/AwaazTests/PaceTests.swift": "import AwaazCore\nimport Testing\n\n@Test func slows() {\n    #expect(next(.brisk) == .calm(3))\n}\n"},
+         {"Sources/AwaazCore/Pace.swift": pace, "Tests/AwaazTests/PaceTests.swift": "import Testing\n\n@Test func slows() {\n    #expect(next(.brisk) == 3)\n}\n"}),
+        ("member-import", {"Sources/AwaazCore/Pace.swift": pace, "Sources/AwaazCore/Walk.swift": "let usual = Pace.brisk\nlet slow: Pace = .calm(1)\n", "Tests/AwaazTests/ToneTests.swift": "import SwiftUI\n\nlet tone = shade(.crimson)\n"},
+         {"Tests/AwaazTests/PaceCase.swift": "import Foundation\n\nstruct PaceCase: CustomTestStringConvertible {}\n"}),
+        ("test-arguments", {"Package.swift": suites, "Tests/AwaazTests/PaceTests.swift": "@Suite struct PaceTests {\n    nonisolated static let paces = [1, 2]\n    static let start = 3\n    @Test(arguments: paces) func walks(pace: Int) {\n        #expect(pace < Self.start)\n    }\n}\n", "Tests/AwaazTests/FreeTests.swift": "nonisolated struct FreeTests {\n    static let paces = [1, 2]\n    @Test(arguments: paces) func walks(pace: Int) {}\n}\n", "Tests/AwaazCoreTests/PaceTests.swift": "@Suite struct PaceTests {\n    static let paces = [1, 2]\n    @Test(arguments: paces) func walks(pace: Int) {}\n}\n"},
+         {"Package.swift": suites, "Tests/AwaazTests/PaceTests.swift": "@Suite struct PaceTests {\n    static let paces = [1, 2]\n    @Test(arguments: Self.paces) func walks(pace: Int) {}\n}\n"}),
         ("package-exclude", {}, {"Package.swift": "let p = Package(targets: [\n    .testTarget(name: \"AwaazCore\", exclude: [\"Rules.swift\"]),\n])\n"}),
         ("registry", {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held},
          {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
