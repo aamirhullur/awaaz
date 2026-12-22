@@ -8,25 +8,26 @@ enum SpokenListWords {
         "firstly secondly thirdly fourthly fifthly sixthly seventhly eighthly ninthly tenthly")
     static let prefixes = words("number step")
     static let entries = words("point item task reason question topic")
-    static let openers = words("and then so okay ok")
+    static let openers = words("and then so okay ok oh")
     static let closers = words("finally lastly last")
 
     // ADR 0008 D149
     static let verbs = words(
         """
-        add ask attend avoid be bring buy cancel choose collect compare confirm create decide define
-        delete deliver describe discuss do dont ensure enter explain explore get give grab identify
-        install invite keep learn make notify prepare remove remind send submit tell verify write
+        add apply arrive ask assemble attach attend avoid be bring buy cancel choose collect compare
+        confirm create decide define delete deliver describe discuss do dont ensure enter explain
+        explore get give grab identify install invite keep learn make notify prepare remove remind
+        replace send submit tell unplug verify wear write
         """)
     static let nounVerbs = words(
         """
         answer arrange book break build call change charge check clean click close cook copy download
-        draft drive drop eat email feed file fill find finish fix follow go hang hire lock look mail
+        draft drive drop eat email empty feed file fill find finish fix follow go hang hire lock look mail
         measure meet merge message move open order organize pack paint pay phone pick plan plant post
-        press print pull push put read record rename renew reply report rest return review rewrite
-        run save scan schedule search select set share ship sign sort start stop switch take talk tap
-        test text throw track train try turn type update upgrade upload use visit wait walk wash
-        water wrap
+        press print pull push put read record refill rename renew reply report reset rest restart
+        return review rewrite run save scan schedule search select set share ship sign sort start
+        stop sweep switch tag take talk tap test text throw track train try turn type update upgrade
+        upload use visit wait walk wash water wipe wrap
         """)
     static let object = words(
         """
@@ -36,6 +37,7 @@ enum SpokenListWords {
     static let particles = words("up out off back")
     static let objects = object.union(particles).union(words("all each"))
     static let ordinalObjects = words("the a an my your our it them him me us")
+    static let requested = ordinalObjects.union(particles).union(words("his her their everything"))
     static let towardVerbs = words("go listen move reply return switch talk try write")
     static let tensed = words("is are was were has have had went came")
     static let subjects = words(
@@ -125,7 +127,7 @@ enum SpokenListWords {
     static let bare = words(
         """
         please thanks thank sorry let ok okay yes no yeah right well alright so congratulations
-        congrats guys folks
+        congrats guys folks maybe perhaps
         """)
     static let greetings = words("hi hey hello dear good")
 
@@ -147,9 +149,19 @@ enum SpokenListWords {
         words(
             """
             gets goes comes runs starts stops ends leaves says sounds costs stays opens closes lives
-            takes makes keeps works looks feels seems means matters helps wins saves gives puts pays
+            takes makes wants keeps works looks feels seems means matters helps wins saves gives puts pays
             loses
             """))
+    static let unsure = words("maybe perhaps possibly probably")
+    static let leadingIn = words("to of for with in about like say")
+    static let giving = words("give gave giving send sent show offer hand call name make")
+    static let degrees = words(
+        """
+        most least best worst same other bit lot few couple while week month year day hour minute
+        """)
+    static let making = words("make making made need want write writing start starting")
+    static let vague = things.subtracting(askedFor).union(["things"])
+    static let sequence = words("next then")
     static let imperativeHelpers = words("have do need")
     static let past = tensed.union(
         words(
@@ -171,7 +183,8 @@ enum SpokenListWords {
         words("a an the my your our his her its their every no and"))
     static let beforeThings = determiners.union(asides).union(prepositions).union(["and"])
     static let titleLinks = beforeThings.union(words("today tomorrow"))
-    static let measures = words("seconds minutes hours days nights weeks months years times")
+    static let measures = words(
+        "seconds minutes hours days nights weeks months years times once twice")
     static let endsPlainWords = people.union(subjects).union(helpers).union(
         beforeThings.subtracting(determiners))
     static let neverRequests = people.union(acting).union(beforeThings).union(portions)
