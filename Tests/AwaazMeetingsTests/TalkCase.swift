@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazMeetings
 import Foundation
+import Testing
 
 // ADR 0017 D57
 struct TalkCase: Sendable, CustomTestStringConvertible {
