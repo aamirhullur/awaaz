@@ -79,6 +79,7 @@ enum SpokenCleanup {
                     || blocks(first, in: atoms, isSecond: false)
                     || blocks(second, in: atoms, isSecond: true)
                     || between.contains(where: { atoms[$0].endsSentence })
+                    || isMeant(at: position, of: live, size: size, in: atoms)
                 {
                     continue
                 }
@@ -89,6 +90,30 @@ enum SpokenCleanup {
             position += step
         }
         return cuts
+    }
+
+    // ADR 0008 D144
+    /// Whether the `size` words at `position`, which come twice in a row, are repeated for weight and not by a slip.
+    private static func isMeant(
+        at position: Int, of live: [Int], size: Int, in atoms: [Atom]
+    ) -> Bool {
+        let words = live[position...].map { atoms[$0] }
+        let copy = words.prefix(size)
+        if copy.allSatisfy({ SmallWords.contains($0.word) }) {
+            let isVerb = size == 1 && ["is", "was"].contains(words[0].key)
+            return isVerb && isAsked(before: live[position], in: atoms)
+        }
+        let before = live[..<position].last.map { atoms[$0].key }
+        let after = words.dropFirst(2 * size).prefix(size).map(\.key)
+        if before == words[size - 1].key || after == copy.map(\.key) { return true }
+        let end = size == 1 ? words[0] : words[2 * size - 1]
+        return end.endsInPause || (size > 1 && !SmallWords.contains(words[0].word))
+    }
+
+    // ADR 0008 D144
+    private static func isAsked(before index: Int, in atoms: [Atom]) -> Bool {
+        atoms[..<index].reversed().prefix { !$0.endsSentence }
+            .contains { ["what", "who", "where", "when", "why", "how"].contains($0.key) }
     }
 
     private static func blocks(_ copy: [Int], in atoms: [Atom], isSecond: Bool) -> Bool {

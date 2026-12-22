@@ -1,3 +1,4 @@
+import AwaazWriting
 import Foundation
 
 // ADR 0019 D16
@@ -9,21 +10,48 @@ enum CutReason: String, Sendable {
     static func reasoned(_ cuts: Set<Int>, in words: ArraySlice<String>) -> Set<Int> {
         var kept = Set<Int>()
         for run in runs(of: cuts) {
+            let run = lengthened(run, in: words)
             let cue = cueStarts(words[run].map(key)).min() ?? 0
-            let whole = cue > 0 ? widened(run, in: words) : run
+            let whole = cue > 0 ? widened(run, cueAt: run.lowerBound + cue, in: words) : run
             if find(for: whole, in: words) != nil { kept.formUnion(whole) }
         }
         return kept
     }
 
     // ADR 0019 D16
-    private static func widened(_ run: Range<Int>, in words: ArraySlice<String>) -> Range<Int> {
+    private static func lengthened(_ run: Range<Int>, in words: ArraySlice<String>) -> Range<Int> {
+        let isTakenBack = cueStarts(words[run].map(key)).min().map { $0 > 0 } ?? false
+        for start in (isTakenBack ? [run.upperBound] : []) + run.suffix(2).reversed() {
+            for end in (run.upperBound + 1)...min(run.upperBound + 2, start + 3)
+            where end < words.endIndex && closes(words[end - 1])
+                && cues.contains(words[start..<end].map(key))
+            {
+                return run.lowerBound..<end
+            }
+        }
+        return run
+    }
+
+    // ADR 0019 D16
+    private static func widened(
+        _ run: Range<Int>, cueAt cue: Int, in words: ArraySlice<String>
+    ) -> Range<Int> {
         let before = words[..<run.lowerBound]
         let start = before.lastIndex(where: endsSentence).map { $0 + 1 } ?? before.startIndex
-        let first = (start..<run.lowerBound).first { index in
+        let again = (start..<run.lowerBound).first { index in
             isNext(words[index..<run.lowerBound].map(opened), at: run.upperBound, in: words)
         }
-        return (first ?? run.lowerBound)..<run.upperBound
+        if let again { return again..<run.upperBound }
+        let numbered = words[start..<run.lowerBound].reversed().prefix {
+            Kind($0) == .number && !closes($0)
+        }
+        let first = run.lowerBound - numbered.count
+        let ahead = words[run.upperBound...].prefix(cue - first)
+        let endsTheSame =
+            !numbered.isEmpty && ahead.count == cue - first
+            && ahead.last.map(opened) == opened(words[cue - 1])
+        return endsTheSame && ahead.contains { Kind($0) == .number }
+            ? first..<run.upperBound : run
     }
 
     static func find(for run: Range<Int>, in words: ArraySlice<String>) -> CutReason? {
@@ -35,7 +63,7 @@ enum CutReason: String, Sendable {
         if said.count <= 2, said.allSatisfy(sounds.contains) {
             return small.contains(key(next)) || Kind(next) == .number ? .sound : nil
         }
-        if isQuoted(run, in: words) { return nil }
+        if isQuoted(run, in: words) || isRepeatedAloud(after: run, in: words) { return nil }
         if let cue = cueStarts(keys).min() {
             if cue == 0 {
                 let isDoubled =
@@ -77,6 +105,15 @@ enum CutReason: String, Sendable {
         return !count("\"").isMultiple(of: 2) || count("\u{201C}") > count("\u{201D}")
     }
 
+    // ADR 0019 D17
+    private static func isRepeatedAloud(
+        after run: Range<Int>, in words: ArraySlice<String>
+    ) -> Bool {
+        repeating.contains {
+            words[run.upperBound...].prefix($0.count).map(key).elementsEqual($0)
+        }
+    }
+
     // ADR 0019 D16
     private static func isTakenBack(
         _ said: Range<Int>, before next: Int, in words: ArraySlice<String>
@@ -101,7 +138,9 @@ enum CutReason: String, Sendable {
             && kind(at: said.lowerBound, in: words[..<said.upperBound]) == kind(at: next, in: words)
         if !isFirm || cue[0] == "wait", !closes(last), !isOneKind { return false }
         if cue[0] == "i", !closes(last), closes(words[next - 1]) { return false }
-        if weight.contains(key(follower)) { return false }
+        if weight.contains(key(follower)) || (key(follower) == "not" && key(first) != "not") {
+            return false
+        }
         if endsSentence(last) {
             let end = words[next...].first(where: endsSentence) ?? words[words.endIndex - 1]
             let isAnswered = last.last == "?" && answers.contains(cue[0]) && end.last != "?"
@@ -267,9 +306,11 @@ enum CutReason: String, Sendable {
         let opens = isSmall(keys[0]) || openers.contains(opened(keys[0]))
         let isNamedAgain =
             articles.contains(keys[0]) && closes(words[run.upperBound - 1])
-            && !(before.last.map(closes) ?? true)
+            && !(before.last.map { closes($0) || opening.contains(key($0)) } ?? true)
         return run.count == size && !isNamedAgain
-            && (opens || hanging.contains(keys[keys.count - 1]))
+            && (opens
+                || (hanging.contains(keys[keys.count - 1])
+                    && !closes(words[run.upperBound - 1])))
             && before.last.map(opened) != unit.last.map(opened)
             && before.suffix(size).map(opened) != unit.map(opened)
             && !closes(words[run.upperBound + size - 1])
@@ -283,6 +324,11 @@ enum CutReason: String, Sendable {
                 || (keys[0].count > 1 && !isSmall(keys[0]) && key(next) != keys[0]
                     && key(next).hasPrefix(keys[0]))
         }
+        if keys.count <= 3, isSmall(keys[0]) || openers.contains(opened(first)),
+            breaksOff(keys, before: run.upperBound, in: words)
+        {
+            return true
+        }
         guard hanging.contains(keys[keys.count - 1]) else { return false }
         if opened(first) == opened(next) {
             return isSmall(keys[0]) || openers.contains(opened(first))
@@ -290,6 +336,16 @@ enum CutReason: String, Sendable {
         if isSwap(first, next, in: [prepositions, helpers, openers]) { return true }
         return breaking.contains(keys[keys.count - 1]) && closes(words[run.upperBound - 1])
             && (run.lowerBound == 0 || closes(words[run.lowerBound - 1]))
+    }
+
+    // ADR 0019 D16
+    private static func breaksOff(_ keys: [String], before next: Int, in words: [String]) -> Bool {
+        let ahead = words[next...].prefix(keys.count).map(key)
+        guard ahead.count == keys.count, let part = keys.last, let whole = ahead.last else {
+            return false
+        }
+        return ahead.dropLast() == keys.dropLast() && part.count > 1 && !small.contains(part)
+            && whole != part && whole.hasPrefix(part)
     }
 
     private static func isNext(
@@ -394,15 +450,12 @@ extension CutReason {
     private static let inside = erasing.union(firm).union([["actually"]])
     private static let answers = set("no nope nah")
     private static let weight = set("seriously really honestly literally truly")
+    private static let repeating = phrases("i repeat|and i repeat|i say again")
+    private static let opening = set("so and but because then")
 
     private static let fillers = set("oh um uh er err ere eh ah ur erm uhm hmm mm")
     private static let sounds = set("a u um uh er ah hm mm hmm eh am al oh uhm erm")
-    private static let small = set(
-        """
-        a an the and or but if then so of to in on at by for with from as is are was were be been \
-        it its this that these those i you he she we they me him her us them my your his our their \
-        do does did have has had will would can could should may might there
-        """)
+    private static let small = SmallWords.all
     private static let articles = set(
         "a an the my your his her our their this that these those some any")
     private static let pronouns = set("i we you he she they it")
@@ -433,7 +486,8 @@ extension CutReason {
         zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen \
         fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy \
         eighty ninety hundred thousand million billion half quarter dozen first second third \
-        fourth fifth sixth seventh eighth ninth tenth eleventh twelfth twentieth thirtieth oh
+        fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth \
+        fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth oh
         """)
     private static let days = set(
         """

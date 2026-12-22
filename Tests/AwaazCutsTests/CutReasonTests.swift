@@ -68,6 +68,8 @@ import Testing
             Case("[Can we.] Can you send the file?", .saidAgain),
             Case("[Let's,] let's keep the first one.", .saidAgain),
             Case("Open the [proj] project.", .saidAgain),
+            Case("Open [the proj] the project first.", .saidAgain),
+            Case("So [the main reason,] the main reason I came is the noise.", .saidAgain),
         ])
     func aCutWithAReasonRuns(example: Case) throws {
         let run = try #require(example.run)
@@ -94,7 +96,10 @@ import Testing
             Case("I was [late, sorry,] traffic was bad.", nil),
             Case("It should [be blue, no,] seriously, blue is best.", nil),
             Case("You know [the thing I mean,] the little one on the side.", nil),
-            Case("Give him half [a tablet, no,] a quarter tablet.", nil),
+            Case("Add half [an onion, no,] a quarter leek.", nil),
+            Case("I am allergic to [walnuts, sorry,] not walnuts, cashews.", nil),
+            Case("[I will not,] I repeat, will not be there.", nil),
+            Case("Call five five [one two, no,] three four.", nil),
             Case("It is a talk with [the old mayor, no,] the mayor was boring.", nil),
             Case("Say yes [to the soup, no] to the salad.", nil),
             Case("We land on [the Wednesday no] the flight is overnight.", nil),
@@ -119,6 +124,7 @@ import Testing
             Case("Go, [go,] go, the shop closes soon!", nil),
             Case("She read page [after page] after page.", nil),
             Case("Thank you [thank you] thank you.", nil),
+            Case("[Thank you,] thank you for the soup.", nil),
             Case("[We're in.] We're staying until Sunday.", nil),
             Case("[Now] what? Now do we order lunch?", nil),
             Case("We need twelve chairs. [Actually make it] fifteen.", nil),
@@ -147,6 +153,21 @@ import Testing
         let words = "Meet on Monday, no, on Tuesday, um, at noon.".split(separator: " ")
             .map(String.init)
         #expect(CutReason.reasoned([2, 3, 6], in: words[...]) == [1, 2, 3, 6])
+    }
+
+    @Test(
+        "a cut takes the whole of what was taken back",
+        arguments: [
+            ("In ten [minutes, uh,] twenty minutes.", "In twenty minutes."),
+            ("Give him half [a tablet, no,] a quarter tablet.", "Give him a quarter tablet."),
+            ("It is on [the ninth, hang] on, the tenth.", "It is on the tenth."),
+            ("It is on [the ninth, no] wait, the tenth.", "It is on the tenth."),
+        ])
+    func aCutTakesTheWholeOfWhatWasTakenBack(marked: String, left: String) throws {
+        let example = Case(marked, .takenBack)
+        let cut = CutReason.reasoned(Set(try #require(example.run)), in: example.words[...])
+        let kept = example.words.indices.filter { !cut.contains($0) }.map { example.words[$0] }
+        #expect(kept.joined(separator: " ") == left)
     }
 
     @Test func aListTheModelWouldCutIsPastedWhole() async {

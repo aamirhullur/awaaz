@@ -71,6 +71,18 @@ import Testing
         ("blah blah blah", "blah blah blah"),
         ("hip hip hooray", "hip hip hooray"),
         ("She said \"yes,\" um.", "She said \"yes.\""),
+        ("It was cold, cold, cold all week", "It was cold, cold, cold all week"),
+        ("it was cold cold cold all week", "it was cold cold cold all week"),
+        ("a big, big house", "a big, big house"),
+        ("we walked and walked and walked home", "we walked and walked and walked home"),
+        ("page after page after page of it", "page after page after page of it"),
+        ("thank you, thank you for coming", "thank you, thank you for coming"),
+        ("we won, we won, tell her", "we won, we won, tell her"),
+        ("What it is is a paperweight", "What it is is a paperweight"),
+        ("the plan is is good", "the plan is good"),
+        ("I'm, I'm on my way", "I'm on my way"),
+        ("we went went home", "we went home"),
+        ("I think, I think we should go", "I think we should go"),
     ]
 
     @Test("dictate mode gives the output the measured rules give", arguments: measured)
