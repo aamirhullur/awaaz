@@ -32,7 +32,10 @@ nonisolated enum E2EMode {
     static var isActive: Bool { root != nil }
 
     // ADR 0013 D35
-    static var staysInBackground: Bool { isActive }
+    static var staysInBackground: Bool { isActive && !tries }
+
+    static let tryFlag = "--e2e-try"
+    static let tries = isActive && CommandLine.arguments.contains(tryFlag)
 
     static var carries: Bool { isActive && CommandLine.arguments.contains(carryFlag) }
 
@@ -151,6 +154,10 @@ nonisolated enum E2EMode {
                 if meetNames { settings.otherAppsMay.insert(.meetNames) }
                 settings.save(to: .standard)
             }
+            if tries {
+                Settings().save(to: .standard)
+                UserDefaults.standard.set(true, forKey: SettingsKey.showsLine)
+            }
             seedsFixture = true
         }
         Logger.app.notice("E2E run in \(root.path(percentEncoded: false), privacy: .public)")
@@ -174,6 +181,7 @@ nonisolated enum E2EMode {
         guard seedsFixture, let root else { return }
         seedsFixture = false
         do {
+            if tries { return try TryDay.seed(into: store) }
             let long = CommandLine.arguments.contains(E2EFixture.longAppFlag)
             try E2EFixture(now: fixtureNow(), mail: long ? E2EFixture.longMail : E2EFixture.mail)
                 .seed(into: store, scratch: root.appending(path: "seed"))

@@ -177,6 +177,7 @@ final class AppState {
         // ADR 0017 D29
         meetingParts.calendar =
             E2EMode.isActive ? MeetingFixture.calendar() : SystemCalendar.eventKit
+        if E2EMode.tries { meetingParts.calendar = TryDay.calendar }
         if let root = E2EMode.root {
             // ADR 0013 D401
             meetingParts.open = { MeetingFixture.open($0, in: root) }
@@ -217,6 +218,10 @@ final class AppState {
         watchCalendarAccess()
         AppDelegate.quit = { [weak self] in await self?.quit() ?? true }
         if runLaunchDemo() || runReplay() { return }
+        if E2EMode.tries {
+            let known = [TryDay.tom]
+            transcripts.readVoiceprints = { _ in known }
+        }
         openStore()
         watchCalls()
         frontApp.follow()
