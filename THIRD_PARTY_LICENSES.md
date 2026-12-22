@@ -270,6 +270,34 @@ The speaker pass runs Fluid Inference's Core ML conversion of pyannote's speaker
 }
 ```
 
+## llama.cpp
+
+The `AwaazWriter` library runs a writer model with llama.cpp (https://github.com/ggml-org/llama.cpp, release b13368, commit 7b923e60), a prebuilt framework. The app does not carry it yet. llama.cpp is licensed under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## mobius
 
 The encoder build in `script/unified-shared.sh` follows FluidInference's mobius (https://github.com/FluidInference/mobius, commit 55772002, `models/stt/parakeet-unified-en-0.6b/coreml`). `script/unified-shared/export_encoders.py` mirrors its `convert-coreml.py` and runs its `components.py`, copied verbatim into the build workspace, and `script/unified-shared/quantize.py` uses the int8 recipe of its `quantize_int8.py`. mobius is licensed under the Apache License 2.0, the same text as FluidAudio's above.

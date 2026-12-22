@@ -226,6 +226,9 @@ import Testing
         "AwaazRelaunch/RelaunchWatch.swift": .init(
             ["reason", "reason", "reason", "error", "error.localizedDescription"],
             "why the relaunch refused or failed"),
+        "AwaazWriter/WriterModel.swift": .init(
+            ["took", "why.rawValue"],
+            "the time a load took and one of three fixed phrases for why the model went"),
     ]
 
     static let textNames: Set<String> = [

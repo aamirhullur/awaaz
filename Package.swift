@@ -60,6 +60,15 @@ let package = Package(
             swiftSettings: library + grdbQuiet
         ),
         .target(name: "AwaazWriting", dependencies: ["AwaazCore"], swiftSettings: library),
+        // ADR 0020 D1
+        .binaryTarget(
+            name: "LlamaFramework",
+            url:
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-xcframework.zip",
+            checksum: "00ecc2c07b9f3c8fbbc428015e11757b431eec126ef8761b5f67dc18fa40fef6"),
+        .target(
+            name: "AwaazWriter", dependencies: ["AwaazWriting", "LlamaFramework"],
+            swiftSettings: library),
         // ADR 0008 D1
         .executableTarget(
             name: "DictionaryReplay", dependencies: ["AwaazWriting"],
@@ -119,6 +128,10 @@ let package = Package(
         ),
         .testTarget(
             name: "AwaazWritingTests", dependencies: ["AwaazWriting", "AwaazTestSupport"],
+            swiftSettings: library),
+        .testTarget(
+            name: "AwaazWriterTests",
+            dependencies: ["AwaazWriter", "AwaazWriting", "AwaazCore", "AwaazTestSupport"],
             swiftSettings: library),
         .testTarget(
             name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
