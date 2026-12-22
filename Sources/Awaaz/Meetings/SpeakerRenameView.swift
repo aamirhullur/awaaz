@@ -62,6 +62,8 @@ struct SpeakerRenameView: View {
                     .accessibilityIdentifier("meetings.rename.save")
             }
         }
+        // ADR 0011 D402
+        .lineLimit(nil)
         .padding(Brand.Spacing.md)
         .frame(width: Brand.Meetings.renameWidth)
         .onAppear { focused = true }

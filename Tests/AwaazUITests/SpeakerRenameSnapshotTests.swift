@@ -11,17 +11,17 @@ extension OffscreenUI {
     struct SpeakerRenameSnapshots {
         @Test func renamePopover() {
             Snapshots.assertScreens(
-                SpeakerRenameView(name: "Speaker 3", lines: 2, rename: { _ in }, cancel: {})
-                    .background(Color(nsColor: .windowBackgroundColor)),
+                Self.inARow(
+                    SpeakerRenameView(name: "Speaker 3", lines: 2, rename: { _ in }, cancel: {})),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopover")
         }
 
         @Test func renamePopoverForThem() {
             Snapshots.assertScreens(
-                SpeakerRenameView(
-                    name: "Them", lines: 5, isEveryoneElse: true, rename: { _ in }, cancel: {}
-                )
-                .background(Color(nsColor: .windowBackgroundColor)),
+                Self.inARow(
+                    SpeakerRenameView(
+                        name: "Them", lines: 5, isEveryoneElse: true, rename: { _ in }, cancel: {}
+                    )),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopoverThem")
         }
 
@@ -107,23 +107,31 @@ extension OffscreenUI {
 
         // ADR 0011 D402
         @Test func renamePopoverWithASuggestion() {
-            let long =
-                "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
             Snapshots.assertScreens(
-                SpeakerRenameView(
-                    name: "Speaker 2", lines: 4,
-                    suggestion: SpeakerSuggestion(
-                        suggested: SuggestedName(name: long, reason: .soundsLike), accept: {}),
-                    rename: { _ in }, cancel: {}
-                )
-                .background(Color(nsColor: .windowBackgroundColor)),
+                Self.inARow(
+                    SpeakerRenameView(
+                        name: "Speaker 2", lines: 4,
+                        suggestion: SpeakerSuggestion(
+                            suggested: SuggestedName(name: Self.long, reason: .soundsLike),
+                            accept: {}),
+                        rename: { _ in }, cancel: {})),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopoverSuggestion")
         }
 
         // ADR 0011 D402
+        @Test func aLongReasonMakesThePopoverTallerInARowOfOneLine() {
+            #expect(
+                Self.height(Self.said(.thanked, "Thanks, Tom"))
+                    > Self.height(Self.said(.introduced, "Hi, I'm Tom")),
+                "the reason is cut to one line")
+            #expect(
+                Self.height(SuggestedName(name: Self.long, reason: .soundsLike))
+                    > Self.height(SuggestedName(name: "Cy", reason: .soundsLike)),
+                "the name is cut to one line")
+        }
+
+        // ADR 0011 D402
         @Test func suggestionsInThePeopleLine() {
-            let long =
-                "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
             let names = [
                 "You", "Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4", "Dee", "Them",
             ]
@@ -133,7 +141,7 @@ extension OffscreenUI {
                     name: name)
             }
             var suggestions: [UUID: SuggestedName] = [:]
-            for (person, name) in zip(people[1...4], ["Cy", "Cy", long, Self.accented]) {
+            for (person, name) in zip(people[1...4], ["Cy", "Cy", Self.long, Self.accented]) {
                 if case .speaker(let id) = person.voice {
                     suggestions[id] = SuggestedName(name: name, reason: .soundsLike)
                 }
@@ -190,13 +198,7 @@ extension OffscreenUI {
         // ADR 0011 D421
         @Test func renamePopoverWithTheReason() {
             Snapshots.assertScreens(
-                SpeakerRenameView(
-                    name: "Speaker 3", lines: 6,
-                    suggestion: SpeakerSuggestion(
-                        suggested: Self.said(.thanked, "Thanks, Tom"), accept: {}, show: {}),
-                    rename: { _ in }, cancel: {}
-                )
-                .background(Color(nsColor: .windowBackgroundColor)),
+                Self.inARow(Self.popover(Self.said(.thanked, "Thanks, Tom"))),
                 size: .width(Brand.Meetings.renameWidth), named: "renamePopoverReason")
         }
 
@@ -251,6 +253,32 @@ extension OffscreenUI {
             Snapshots.assertScreens(line, size: .width(Self.width), named: "peopleLineAsks")
         }
 
+        private static func popover(_ suggested: SuggestedName) -> SpeakerRenameView {
+            SpeakerRenameView(
+                name: "Speaker 3", lines: 6,
+                suggestion: SpeakerSuggestion(suggested: suggested, accept: {}, show: {}),
+                rename: { _ in }, cancel: {})
+        }
+
+        // ADR 0011 D402
+        private static func inARow(_ popover: SpeakerRenameView) -> some View {
+            popover
+                .font(Brand.Meetings.speaker)
+                .foregroundStyle(Brand.Color.listening)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .background(Color(nsColor: .windowBackgroundColor))
+        }
+
+        private static func height(_ suggested: SuggestedName) -> CGFloat {
+            Offscreen.host(
+                inARow(popover(suggested)), size: .width(Brand.Meetings.renameWidth),
+                appearance: .light
+            ) { $0.frame.height }
+        }
+
+        private static let long =
+            "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
         private static let accented = "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard"
         private static let width: CGFloat = 320
         private static let narrow: CGFloat = 260

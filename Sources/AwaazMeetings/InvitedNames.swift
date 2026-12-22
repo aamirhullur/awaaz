@@ -44,7 +44,7 @@ struct InvitedNames: Sendable {
                     own.append(rule.written)
                 }
             }
-            for form in own where !form.isEmpty && forms[form]?.contains(index) != true {
+            for form in own where Self.isHeard(form) && forms[form]?.contains(index) != true {
                 forms[form, default: []].append(index)
             }
         }
@@ -114,6 +114,15 @@ struct InvitedNames: Sendable {
         return found
     }
 
+    // ADR 0017 D57
+    static func isGroup(_ name: String) -> Bool {
+        whole(name).contains { TalkWords.groups.contains($0) }
+    }
+
+    private static func isHeard(_ form: Form) -> Bool {
+        form.count > 1 || form.first.map { TalkWords.neverNames.contains($0) } == false
+    }
+
     static func isWord(_ form: Form) -> Bool {
         form.count == 1 && TalkWords.alsoWords.contains(form[0])
     }
@@ -139,16 +148,22 @@ struct InvitedNames: Sendable {
     static func whole(_ name: String) -> Form { parts(of: name).flatMap(\.self) }
 
     static func isSame(_ one: [Form], _ other: [Form]) -> Bool {
-        guard let first = one.first, let last = one.last, let otherFirst = other.first,
-            let otherLast = other.last
-        else { return false }
+        guard let first = one.first, let otherFirst = other.first else { return false }
         if one.count == 1 || other.count == 1 {
             return first == otherFirst || isShort(first, for: otherFirst)
                 || isShort(otherFirst, for: first)
         }
         let given = first.joined()
         let otherGiven = otherFirst.joined()
-        return last == otherLast && (given.hasPrefix(otherGiven) || otherGiven.hasPrefix(given))
+        return (given.hasPrefix(otherGiven) || otherGiven.hasPrefix(given))
+            && (hasLast(of: one, other) || hasLast(of: other, one))
+    }
+
+    private static func hasLast(of short: [Form], _ name: [Form]) -> Bool {
+        guard let last = short.last?.last else { return false }
+        return name.dropFirst().flatMap(\.self).contains {
+            $0 == last || (last.count == 1 && $0.hasPrefix(last))
+        }
     }
 
     static func forms(of name: String) -> [Form] {

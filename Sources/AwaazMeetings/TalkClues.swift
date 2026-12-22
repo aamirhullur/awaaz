@@ -91,16 +91,25 @@ struct TalkClues: Sendable {
             && (sentence.ends(at: stop)
                 || sentence.key(at: stop + 1).map { TalkWords.afterHere.contains($0) } == true)
         let goesOn = after.map { TalkWords.afterOwnName.contains($0) } == true
-        guard speaks || ((own ?? shown) != nil && (isClosed || goesOn)),
-            !(sentence.isQuestion && stop == keys.count)
-        else { return nil }
+        let end = speaks ? stop + 1 : stop
+        let isAsked =
+            sentence.isQuestion && (end == keys.count || sentence.isTagged(after: stop - 1))
+        guard speaks || ((own ?? shown) != nil && (isClosed || goesOn)), !isAsked else {
+            return nil
+        }
+        if speaks, !sentence.isQuestion, let next = sentence.key(at: end),
+            TalkWords.spokenOf.contains(next)
+        {
+            return nil
+        }
         let isClear = isGreeted || speaks
         if own == nil, shown != nil {
             let next = said.indices.contains(place.index + 1) ? said[place.index + 1] : nil
             let nextWord = next?.sentence.keys.first
             guard isClear, nextWord.map({ TalkWords.others.contains($0) }) != true,
                 !keys.dropFirst(stop).contains(where: { TalkWords.others.contains($0) }),
-                sentence.key(at: stop).map({ TalkWords.articles.contains($0) }) != true
+                sentence.key(at: stop).map({ TalkWords.articles.contains($0) }) != true,
+                isClosed || name.map({ Self.isListed($0, among: found, in: sentence) }) != true
             else { return nil }
         }
         let isNamed = own?.first == "my"
@@ -114,7 +123,7 @@ struct TalkClues: Sendable {
         if InvitedNames.isWord(form), !(word.isCapital && (isClear || isNamed)) { return nil }
         add(
             form, to: place.speaker, weight: Self.certain, .introduced, place,
-            first..<(speaks ? stop + 1 : stop), naming: start..<stop)
+            first..<end, naming: start..<stop)
         return start
     }
 
@@ -165,9 +174,10 @@ struct TalkClues: Sendable {
             guard !name.isWord || sentence.keys.contains(where: { TalkWords.you.contains($0) }),
                 let next = answer(to: place)
             else { return }
+            let isClear = next.isSure && !Self.isGuess(shape, after: lead, before: rest)
             let span = shape == .leading ? name.start..<sentence.keys.count : 0..<name.stop
             add(
-                name.form, to: next.voice, weight: next.isSure ? Self.clear : Self.weak, .asked,
+                name.form, to: next.voice, weight: isClear ? Self.clear : Self.weak, .asked,
                 place, span, naming: name.span)
         } else if Self.greets(lead) {
             guard let next = answer(to: place) else { return }
@@ -175,14 +185,15 @@ struct TalkClues: Sendable {
                 name.form, to: next.voice, weight: Self.weak, .greeted, place, 0..<name.stop,
                 naming: name.span)
         } else if Self.credits(lead, name.isWord)
-            || rest.first.map({ TalkWords.thanks.contains($0) }) == true
+            || TalkWords.thanks.contains(where: { rest.starts(with: $0) })
             || TalkWords.hold(rest.prefix(4), any: TalkWords.credit)
         {
             guard place.said.before <= Self.opening, !partsWays(place),
                 let last = neighbour(of: place.turn, by: -1)
             else { return }
             let isClear =
-                last.isSure && sentence.ends(at: name.stop - 1) && !rest.prefix(4).contains("for")
+                last.isSure && sentence.ends(at: name.stop - 1) && !Self.isForSomething(lead)
+                && !rest.prefix(4).contains("for")
             let stop =
                 Self.credits(lead, name.isWord)
                 ? name.stop : min(name.stop + 4, sentence.keys.count)
@@ -206,8 +217,10 @@ struct TalkClues: Sendable {
             add(
                 [keys[index]], to: next.voice, weight: Self.clear, .asked, place, 0..<index + 1,
                 naming: index..<index + 1)
-        } else if TalkWords.thanks.contains(keys[0]), place.said.before <= Self.opening {
-            let index = keys[1] == "you" ? 2 : 1
+        } else if let thanks = TalkWords.thanks.first(where: { keys.starts(with: $0) }),
+            place.said.before <= Self.opening
+        {
+            let index = thanks.count
             guard index < keys.count, InvitedNames.isStranger(sentence.words[index]),
                 let last = neighbour(of: place.turn, by: -1)
             else { return }

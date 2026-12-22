@@ -82,6 +82,11 @@ import Testing
         ("\u{1F98A}", "\u{1F98A}", true), ("Tom Becker", "Tom Okafor", false),
         ("Raj Patel", "Ravi Patel", false), ("Tommy", "Tom Becker", false),
         ("Dan", "Dana Cole", false), ("", "Tom Becker", false), ("(", "\u{1F98A}", false),
+        ("Tom B", "Tom Becker", true), ("Tom B.", "Tom A. Becker", true),
+        ("Maria Garcia", "Maria Garcia Lopez", true), ("Maria Garcia", "Maria Garcia-Lopez", true),
+        ("Tom B", "Tom Okafor", false), ("Tom A. Becker", "Tom Archer", false),
+        ("Maria Garcia Lopez", "Maria Garcia Ruiz", false),
+        ("Mike Becker", "Michael Becker", false),
     ])
     func oneFirstNameIsThatPersonAndAnotherSurnameIsNot(
         _ one: String, _ other: String, _ same: Bool
@@ -90,8 +95,16 @@ import Testing
         #expect(InviteList.isSamePerson(other, one) == same)
     }
 
-    @Test func aGroupIsNobodyToName() {
-        let group = Attendee(name: "Design list", email: "design@kestrel.example", kind: .group)
-        #expect(Self.list([Self.tom, group]).people.map(\.name) == ["Tom Becker"])
+    @Test(
+        arguments: [
+            Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
+            Attendee(name: "Design Team", email: "design@kestrel.example"),
+            Attendee(name: nil, email: "all-staff@kestrel.example"),
+            Attendee(name: nil, email: "all-staff@kestrel.example", kind: .unknown),
+        ])
+    func aGroupIsNobodyToNameAndLeavesTheListOpen(group: Attendee) {
+        let list = Self.list([Self.tom, group])
+        #expect(list.people.map(\.name) == ["Tom Becker"])
+        #expect(!list.isWhole)
     }
 }

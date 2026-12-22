@@ -306,6 +306,13 @@ extension E2E {
                     reason.snapshot.text == "Lena said \"Thanks, Tom\" right after this voice.")
                 let window = try #require(try await app.mainWindow().frame)
                 try await CalendarNames.shoot(window, "meeting-asks-why", for: app)
+                let renames = try await app.element(
+                    AXQuery.role("AXStaticText").with(text: .prefix("Renames all")), in: popover)
+                let oneLine = try #require(renames.frame).height
+                let drawn = try #require(reason.frame).height
+                #expect(
+                    drawn >= 2 * oneLine - 1,
+                    "the reason is cut to one line: \(drawn) pt beside a line of \(oneLine) pt")
                 try await app.press(.id("meetings.rename.reason"), in: popover)
                 try await app.waitGone(.id("meetings.rename"), in: app.app)
                 _ = try await app.element(line)
