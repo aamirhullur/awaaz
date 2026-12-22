@@ -86,8 +86,7 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         }
         let accounts = store.sources.map { source in
             CalendarAccount(
-                id: source.sourceIdentifier, name: source.title,
-                kind: CalendarAccount.Kind(source.sourceType, title: source.title),
+                id: source.sourceIdentifier, type: source.sourceType, title: source.title,
                 calendars: naming.filter { $0.source?.sourceIdentifier == source.sourceIdentifier }
                     .map { calendar in
                         CalendarAccount.Listed(
@@ -130,6 +129,15 @@ private nonisolated final class StoreWatch: Sendable {
             store = EKEventStore()
             _ = store?.sources
         }
+    }
+}
+
+extension CalendarAccount {
+    // ADR 0017 D60
+    nonisolated init(id: String, type: EKSourceType, title: String, calendars: [Listed]) {
+        let kind = Kind(type, title: title)
+        self.init(
+            id: id, name: kind == .onMyMac ? "On My Mac" : title, kind: kind, calendars: calendars)
     }
 }
 
