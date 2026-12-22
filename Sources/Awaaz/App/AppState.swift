@@ -169,6 +169,8 @@ final class AppState {
         var parts = TakeCoordinator.Parts()
         parts.recognizer = router
         parts.pieces = router
+        // ADR 0019 D12
+        parts.cutter = EnglishModels.cutter
         if let root = E2EMode.root {
             parts.e2e(root: root, heard: E2EMode.heard())
         }

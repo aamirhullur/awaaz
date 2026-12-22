@@ -25,3 +25,4 @@ When you change code that has a pointer, read the decision first. If the change 
 | [0017](0017-meetings.md) | Meetings |
 | [0018](0018-meet-extension.md) | Meet extension |
 | [0020](0020-said-lines.md) | Said lines |
+| [0019](0019-cut-tagger.md) | Cut tagger |
