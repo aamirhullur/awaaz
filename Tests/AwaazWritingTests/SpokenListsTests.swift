@@ -61,7 +61,7 @@ import Testing
         ),
         (
             "First, call the bank. Second, book the flights. Finally, water the plants.",
-            "1. Call the bank.\n2. Book the flights.\n3. Finally, water the plants."
+            "1. Call the bank.\n2. Book the flights.\n3. Water the plants."
         ),
         (
             "Number one, the food was cold. Number two, the room was loud.",
@@ -86,6 +86,10 @@ import Testing
         (
             "What do we need? One, a bigger room. Two, more chairs.",
             "What do we need?\n1. A bigger room.\n2. More chairs."
+        ),
+        (
+            "Suggestions for the trip: one, leave early. Two, take the coast road.",
+            "Suggestions for the trip:\n1. Leave early.\n2. Take the coast road."
         ),
         (
             "One, ask about the lease. It ends in May. Two, pay the deposit.",
@@ -226,10 +230,6 @@ import Testing
             "Two questions:\n1. When does it open?\n2. Can we bring the dog?"
         ),
         (
-            "firstly the price is high secondly the wait is long",
-            "1. the price is high\n2. the wait is long"
-        ),
-        (
             "I have a few errands: one, post the parcel; two, pick up the keys; three, return the drill.",
             "I have a few errands:\n1. Post the parcel\n2. Pick up the keys\n3. Return the drill"
         ),
@@ -259,7 +259,7 @@ import Testing
         ),
         (
             "First of the month. One, pay the rent. Two, check the meter.",
-            "First of the month.\n1. Pay the rent.\n2. Check the meter."
+            "First of the month:\n1. Pay the rent.\n2. Check the meter."
         ),
     ]
 
@@ -325,6 +325,7 @@ import Testing
         "Plan one, we drive. Plan two, we fly.",
         "On one hand it is cheap, on the other hand it is slow.",
         "One plus one, two plus two.",
+        "firstly the price is high secondly the wait is long",
     ]
 
     private func laidOut(_ said: String) -> ShapedText? {

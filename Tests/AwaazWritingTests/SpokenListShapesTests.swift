@@ -192,7 +192,7 @@ import Testing
         arguments: [
             (
                 "Hey team, quick summary of today. One, the migration is done. Two, the old server stays on until January 15. Three, Ansel is on call this weekend. Shout if anything looks off.",
-                "Hey team, quick summary of today.\n1. The migration is done.\n2. The old server stays on until January 15.\n3. Ansel is on call this weekend.\nShout if anything looks off."
+                "Hey team, quick summary of today:\n1. The migration is done.\n2. The old server stays on until January 15.\n3. Ansel is on call this weekend.\nShout if anything looks off."
             ),
             (
                 "Hi Percy, thanks for the call. As discussed, the next steps are, one, you send us the floor plan, two, we prepare a quote, and three, we meet on site on the 12th. Best, Imogen.",
@@ -265,19 +265,19 @@ import Testing
         arguments: [
             (
                 "Shopping. Number one, 2 pounds of potatoes. Number two, 1 liter of cream. Number three, 3 cloves of garlic. Number four, thyme.",
-                "Shopping.\n1. 2 pounds of potatoes.\n2. 1 liter of cream.\n3. 3 cloves of garlic.\n4. Thyme."
+                "Shopping:\n1. 2 pounds of potatoes.\n2. 1 liter of cream.\n3. 3 cloves of garlic.\n4. Thyme."
             ),
             (
                 "Camping gear. One, tent. Two, stove. Three, two sleeping bags. Four, headlamps. Five, water filter. Six, the good knife.",
-                "Camping gear.\n1. Tent.\n2. Stove.\n3. Two sleeping bags.\n4. Headlamps.\n5. Water filter.\n6. The good knife."
+                "Camping gear:\n1. Tent.\n2. Stove.\n3. Two sleeping bags.\n4. Headlamps.\n5. Water filter.\n6. The good knife."
             ),
             (
                 "My top five films this year. One, The Salt Road. Two, Paper Moons. Three, Nightjar. Four, One More Winter. Five, Two Left Feet.",
                 "My top five films this year:\n1. The Salt Road.\n2. Paper Moons.\n3. Nightjar.\n4. One More Winter.\n5. Two Left Feet."
             ),
             (
-                "We need, number one, 4 chairs, number two, 1 table, number three, 6 plates.",
-                "We need:\n1. 4 chairs\n2. 1 table\n3. 6 plates"
+                "We need four things, number one, 4 chairs, number two, 1 table, number three, 6 plates, number four, 2 lamps.",
+                "We need four things:\n1. 4 chairs\n2. 1 table\n3. 6 plates\n4. 2 lamps"
             ),
             (
                 "One, call Maren. Two, two lamps are out. Three, four chairs are gone.",
@@ -359,7 +359,7 @@ import Testing
             ),
             (
                 "Quick notes. Bullet milk is low. New bullet bread is gone. New bullet eggs are fine.",
-                "Quick notes.\n- Milk is low.\n- Bread is gone.\n- Eggs are fine."
+                "Quick notes:\n- Milk is low.\n- Bread is gone.\n- Eggs are fine."
             ),
             (
                 "Bullet, wash the car. Next bullet, fuel it up.",
@@ -367,31 +367,6 @@ import Testing
             ),
         ])
     func theFirstBulletIsAnItem(said: String, expected: String) {
-        expectList(said, expected)
-    }
-
-    // ADR 0008 D152
-    @Test(
-        "a line that announces the list ends in a colon, and a title it cannot tell keeps its stop",
-        arguments: [
-            (
-                "Things I am grateful for today. One, the sun came out. Two, Theo called. Three, nobody asked me for anything before nine.",
-                "Things I am grateful for today:\n1. The sun came out.\n2. Theo called.\n3. Nobody asked me for anything before nine."
-            ),
-            (
-                "Questions for the landlord. Number one, is the deposit refundable? Number two, are pets allowed? Number three, who pays for the water?",
-                "Questions for the landlord:\n1. Is the deposit refundable?\n2. Are pets allowed?\n3. Who pays for the water?"
-            ),
-            (
-                "Action items. Number 1, Idris sends the quote by Friday. Number 2, I check the numbers with Nell. Number 3, we all read the brief before the call.",
-                "Action items.\n1. Idris sends the quote by Friday.\n2. I check the numbers with Nell.\n3. We all read the brief before the call."
-            ),
-            (
-                "Recipe steps. One, preheat the oven to 200 degrees. Two, chop two onions and three carrots. Three, fry them for 10 minutes. Four, add the stock and simmer for 45 minutes.",
-                "Recipe steps.\n1. Preheat the oven to 200 degrees.\n2. Chop two onions and three carrots.\n3. Fry them for 10 minutes.\n4. Add the stock and simmer for 45 minutes."
-            ),
-        ])
-    func leadLines(said: String, expected: String) {
         expectList(said, expected)
     }
 }

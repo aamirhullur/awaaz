@@ -38,15 +38,8 @@ public enum SpokenLists {
         let ending = words[words.count - 1].end
         if list.lead > 0 {
             let last = words[list.lead - 1]
-            let takesColon =
-                switch last.mark {
-                case nil: true
-                case ".": reader.announces(list)
-                case ",", ";": !reader.greets(before: list.lead)
-                default: false
-                }
             page.copy(from: page.start, to: last.markStart)
-            if takesColon {
+            if reader.takesColon(before: list) {
                 page.write(":", from: last.markStart, to: last.markEnd)
             } else {
                 page.copy(from: last.markStart, to: last.markEnd)
