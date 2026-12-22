@@ -86,7 +86,12 @@ import Testing
         ("Maria Garcia", "Maria Garcia Lopez", true), ("Maria Garcia", "Maria Garcia-Lopez", true),
         ("Tom B", "Tom Okafor", false), ("Tom A. Becker", "Tom Archer", false),
         ("Maria Garcia Lopez", "Maria Garcia Ruiz", false),
-        ("Mike Becker", "Michael Becker", false),
+        ("Mike Becker", "Michael Becker", false), ("Tom Becker, PhD", "Tom Becker", true),
+        ("Becker, Tom, MD", "Tom Becker", true), ("Tom Becker, Jr.", "Tom", true),
+        ("Rahman, Md", "Md Rahman", true), ("Tom Becker | Platform Team", "Tom Becker", true),
+        ("Tom Becker - Kestrel", "Tom Archer - Kestrel", false),
+        ("S\u{F8}ren Holm", "Soren Holm", true), ("\u{141}ukasz Nowak", "Lukasz Nowak", true),
+        ("\u{110}or\u{111}e Nowak", "Dorde Nowak", true),
     ])
     func oneFirstNameIsThatPersonAndAnotherSurnameIsNot(
         _ one: String, _ other: String, _ same: Bool
@@ -99,6 +104,7 @@ import Testing
         arguments: [
             Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
             Attendee(name: "Design Team", email: "design@kestrel.example"),
+            Attendee(name: "Kestrel - Data Team", email: "data@kestrel.example"),
             Attendee(name: nil, email: "all-staff@kestrel.example"),
             Attendee(name: nil, email: "all-staff@kestrel.example", kind: .unknown),
         ])
@@ -106,5 +112,14 @@ import Testing
         let list = Self.list([Self.tom, group])
         #expect(list.people.map(\.name) == ["Tom Becker"])
         #expect(!list.isWhole)
+    }
+
+    @Test(arguments: ["Lena Ruiz - Staff Engineer", "Lena Ruiz | Platform Team"])
+    func aTeamInTheTitleAfterANameIsNoGroup(name: String) {
+        let list = Self.list([
+            Self.ines, Self.tom, Attendee(name: name, email: "lena@kestrel.example"),
+        ])
+        #expect(list.people.map(\.name) == ["Tom Becker", name])
+        #expect(list.isWhole)
     }
 }
