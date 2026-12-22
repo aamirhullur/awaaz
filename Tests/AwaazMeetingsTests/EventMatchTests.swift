@@ -365,8 +365,8 @@ import Testing
         #expect(Self.match([first, second]) == nil)
         let unnamed = [first, second].map {
             CalendarEvent(
-                title: $0.title, start: $0.start, end: $0.end, origin: $0.origin, notes: $0.notes,
-                attendees: $0.attendees)
+                title: $0.title, start: $0.start, end: $0.end, origin: $0.origin,
+                notes: Self.meetLink, attendees: $0.attendees)
         }
         #expect(Self.match(unnamed) == nil)
     }

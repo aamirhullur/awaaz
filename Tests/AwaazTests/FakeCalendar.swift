@@ -59,8 +59,9 @@ nonisolated final class FakeCalendar: MeetingCalendar {
         }
     }
 
+    // ADR 0017 D63
     func accounts() async -> [CalendarAccount] {
-        state.withLock { $0.accounts }
+        state.withLock { $0.access == .granted ? $0.accounts : [] }
     }
 
     // ADR 0017 D63
@@ -74,6 +75,15 @@ nonisolated final class FakeCalendar: MeetingCalendar {
     func sync(_ accounts: [CalendarAccount]) {
         let changes = state.withLock { state in
             state.accounts = accounts
+            return state.changes
+        }
+        for change in changes { change.yield() }
+    }
+
+    // ADR 0017 D63
+    func allow(_ access: CalendarAccess) {
+        let changes = state.withLock { state in
+            state.access = access
             return state.changes
         }
         for change in changes { change.yield() }

@@ -34,24 +34,12 @@ struct CalendarNextRow: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch next {
-        case .unread:
-            Color.clear.frame(height: 0)
-        case .everyCalendarOff:
-            nothing(
-                "Every calendar is off", "Turn one on below and its next meeting shows here.")
-        case .nothingAhead:
-            nothing(
-                "No calls in the next 7 days",
-                "The calendars below are connected. Your next meeting with other people shows here."
-            )
-        case .overlapping:
-            nothing(
-                "Your next meetings overlap",
-                "With two at one time, Awaaz may not know which one your call is, and then gives it no title. Turning off a calendar you do not need can help."
-            )
-        case .meeting(let meeting):
+        if case .meeting(let meeting) = next {
             self.meeting(meeting)
+        } else if let words = next.words {
+            nothing(words.title, words.note)
+        } else {
+            Color.clear.frame(height: 0)
         }
     }
 
@@ -82,7 +70,7 @@ struct CalendarNextRow: View {
                 VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
                     title(meeting.title ?? "No title")
                         .help(meeting.title ?? "")
-                    if let people = NextCall.with(meeting.people) {
+                    if let people = NextCall.with(meeting.people, unnamed: meeting.unnamed) {
                         Text(people)
                             .font(Brand.Font.settingsBody)
                             .foregroundStyle(Brand.Color.textPrimary)

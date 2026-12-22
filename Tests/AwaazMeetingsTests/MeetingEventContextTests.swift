@@ -28,7 +28,7 @@ import Testing
     }
 
     // ADR 0017 D61
-    @Test func theOthersAreThePeopleComingWithoutThePerson() {
+    @Test func theOthersAreThePeopleComingWithoutThePersonAndWithACountOfTheUnnamed() {
         let start = Date(timeIntervalSinceReferenceDate: 812_000_000)
         let event = CalendarEvent(
             title: "Kestrel standup", start: start, end: start, origin: .own,
@@ -38,14 +38,18 @@ import Testing
                 Attendee(name: "Jonah Abernathy", email: "jonah@kestrel.example"),
                 Attendee(name: "Ines Okafor", email: nil, kind: .unknown),
                 Attendee(name: "jonah abernathy", email: "jonah@mailbox.example"),
+                Attendee(name: nil, email: "Jonah@kestrel.example"),
                 Attendee(name: nil, email: "pell@kestrel.example"),
+                Attendee(name: "Pell@kestrel.example", email: "Pell@kestrel.example"),
                 Attendee(name: "Studio 4B", email: "studio4b@rooms.kestrel.example", kind: .room),
                 Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
                 Attendee(name: "Lena Ruiz", email: "lena@kestrel.example", response: .declined),
+                Attendee(name: nil, email: "wren@kestrel.example", response: .declined),
             ])
         let others = MeetingEventContext.others(in: event)
-        #expect(others == ["Jonah Abernathy", "Ines Okafor"])
-        #expect(Set(others).isSubset(of: MeetingEventContext(event).people))
+        #expect(others.names == ["Jonah Abernathy", "Ines Okafor"])
+        #expect(others.unnamed == 2, "pell and the design list, each once")
+        #expect(Set(others.names).isSubset(of: MeetingEventContext(event).people))
     }
 
     @Test(

@@ -48,16 +48,16 @@ struct CalendarAddRows: View {
             .padding(.top, Brand.Card.rowVerticalPadding)
             .padding(.bottom, Brand.Spacing.xs)
             step(
-                1, isDone: waits, title: "Sign in to it in System Settings", isNext: true,
+                1, title: "Sign in to it in System Settings", isNext: true,
                 detail:
-                    "Choose Google, Exchange for Microsoft 365, or your own provider, sign in, and leave Calendars on."
+                    "Click Add Account and type your email, or choose from the list, where Microsoft 365 is called Exchange. If your account is already there, click it and turn on Calendars."
             ) {
                 Button("Open Internet Accounts") { model.openAccounts() }
                     .buttonStyle(AwaazButtonStyle(kind: waits ? .secondary : .primary))
                     .accessibilityIdentifier("settings.calendar.accounts")
             }
             step(
-                2, isDone: false, title: "Come back here", isNext: waits,
+                2, title: "Come back here", isNext: waits,
                 detail: waits
                     ? "Waiting for the new account. It shows here by itself."
                     : "The new calendars show here by themselves."
@@ -70,24 +70,15 @@ struct CalendarAddRows: View {
     }
 
     private func step(
-        _ number: Int, isDone: Bool, title: String, isNext: Bool, detail: String,
+        _ number: Int, title: String, isNext: Bool, detail: String,
         @ViewBuilder trailing: () -> some View
     ) -> some View {
         HStack(spacing: Brand.CalendarCard.stepGap) {
-            ZStack {
-                if isDone {
-                    Image(systemName: Brand.Symbol.copied)
-                        .foregroundStyle(Brand.Color.onAccent)
-                        .accessibilityLabel("Done")
-                } else {
-                    Text(number.formatted())
-                        .foregroundStyle(Brand.Color.textPrimary)
-                }
-            }
-            .font(Brand.CalendarCard.account)
-            .frame(width: Brand.CalendarCard.stepNumber, height: Brand.CalendarCard.stepNumber)
-            .background(isDone ? Brand.Color.success : Brand.Color.wellDeep, in: Circle())
-            .animation(Brand.CalendarCard.stepDone, value: isDone)
+            Text(number.formatted())
+                .font(Brand.CalendarCard.account)
+                .foregroundStyle(Brand.Color.textPrimary)
+                .frame(width: Brand.CalendarCard.stepNumber, height: Brand.CalendarCard.stepNumber)
+                .background(Brand.Color.wellDeep, in: Circle())
             VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
                 Text(title)
                     .font(isNext ? Brand.Card.rowTitle : Brand.Font.settingsBody)
@@ -107,9 +98,11 @@ struct CalendarAddRows: View {
 // ADR 0017 D64
 struct WaitingWave: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hasRested = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+        let isStill = reduceMotion || hasRested
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isStill)) { timeline in
             let time = AppClock.now(or: timeline.date).timeIntervalSinceReferenceDate
             HStack(spacing: Brand.WaitingWave.gap) {
                 ForEach(0..<Brand.WaitingWave.bars, id: \.self) { bar in
@@ -118,11 +111,15 @@ struct WaitingWave: View {
                         .frame(
                             width: Brand.WaitingWave.barWidth, height: Brand.WaitingWave.height
                         )
-                        .scaleEffect(
-                            y: reduceMotion ? 1 : Brand.WaitingWave.scale(of: bar, at: time))
+                        .scaleEffect(y: isStill ? 1 : Brand.WaitingWave.scale(of: bar, at: time))
                 }
             }
         }
         .accessibilityLabel("Waiting")
+        .task {
+            try? await Task.sleep(for: Brand.WaitingWave.longest)
+            guard !Task.isCancelled else { return }
+            hasRested = true
+        }
     }
 }

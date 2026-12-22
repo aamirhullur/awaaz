@@ -53,6 +53,22 @@ import Testing
         #expect(CalendarAccount.Listed(id: "new", name: "New", cgColor: nil).color == .gray)
     }
 
+    // ADR 0017 D60
+    @Test func theCalendarsThatAreOffReachTheReader() async {
+        let calendar = SystemCalendar(
+            status: { .granted }, ask: {},
+            read: { start, end, off in
+                off.sorted().map {
+                    CalendarEvent(title: $0, start: start, end: end, origin: .own)
+                }
+            },
+            list: { [] }, watch: { AsyncStream { $0.finish() } })
+        let start = Date(timeIntervalSinceReferenceDate: 812_000_000)
+        let read = await calendar.events(
+            from: start, to: start.addingTimeInterval(60), off: ["home", "choir"])
+        #expect(read.map(\.title) == ["choir", "home"])
+    }
+
     // ADR 0017 D66
     @Test(
         arguments: [

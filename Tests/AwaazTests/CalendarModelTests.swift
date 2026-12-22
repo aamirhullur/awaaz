@@ -20,12 +20,13 @@ import Testing
         calendars: [CalendarAccount.Listed(id: "home", name: "Home", color: .red)])
 
     nonisolated static func event(
-        _ title: String, inMinutes minutes: Double, on calendarID: String, id: String? = nil,
+        _ title: String, inMinutes minutes: Double, lasting length: Double = 30,
+        on calendarID: String, id: String? = nil,
         answer: CalendarEvent.Attendee.Response = .accepted
     ) -> CalendarEvent {
         CalendarEvent(
             title: title, start: now.addingTimeInterval(minutes * 60),
-            end: now.addingTimeInterval((minutes + 30) * 60), origin: .own,
+            end: now.addingTimeInterval((minutes + length) * 60), origin: .own,
             attendees: [
                 CalendarEvent.Attendee(
                     name: "Nora Lindqvist", email: nil, isYou: true, response: answer),
@@ -63,12 +64,21 @@ import Testing
         #expect(Self.title(without.next) == "Design sync")
         #expect(
             without.counts == ["work": 2, "team": 1, "home": 0], "an off calendar still counts")
-        #expect(model.week(at: Self.now, off: ["work", "team"])?.next == .nothingAhead)
         #expect(
             model.week(at: Self.now, off: ["work", "team", "home"])?.next == .everyCalendarOff)
         let later = try #require(
             model.week(at: Self.now.addingTimeInterval(3600), off: []))
         #expect(Self.title(later.next) == "Design sync", "a passed meeting gives way to the next")
+    }
+
+    // ADR 0017 D61
+    @Test func noCallsIsSaidOfTheCalendarsThatAreOnWhenOneThatIsOffHasThem() async throws {
+        let (_, model) = Self.model([Self.event("Design sync", inMinutes: 90, on: "team")])
+        await model.read()
+        #expect(model.week(at: Self.now, off: ["team"])?.next == .onlyInCalendarsOff)
+        let (_, empty) = Self.model([])
+        await empty.read()
+        #expect(empty.week(at: Self.now, off: ["team"])?.next == .nothingAhead)
     }
 
     // ADR 0017 D61
@@ -79,10 +89,44 @@ import Testing
         ])
         await model.read()
         let both = try #require(model.week(at: Self.now, off: []))
-        #expect(both.next == .overlapping && both.counts == ["work": 1, "team": 1, "home": 0])
+        #expect(both.next == .overlapping(acrossCalendars: true))
+        #expect(both.counts == ["work": 1, "team": 1, "home": 0])
         let one = try #require(model.week(at: Self.now, off: ["team"]))
         #expect(Self.title(one.next) == "Roadmap review")
         #expect(one.counts == both.counts)
+    }
+
+    // ADR 0017 D61
+    @Test(arguments: [("team", true), ("work", false)])
+    func aDoubleBookedHourIsNotSkippedForALaterMeeting(
+        second: String, acrossCalendars: Bool
+    ) async throws {
+        let (_, model) = Self.model([
+            Self.event("Kestrel standup", inMinutes: 2880, on: "home"),
+            Self.event("Roadmap review", inMinutes: 25, on: "work"),
+            Self.event("Design sync", inMinutes: 25, on: second),
+        ])
+        await model.read()
+        let week = try #require(model.week(at: Self.now, off: []))
+        #expect(week.next == .overlapping(acrossCalendars: acrossCalendars))
+    }
+
+    // ADR 0017 D61
+    @Test func aMeetingTheCallWouldNotTakeGivesWayWithoutAWordOfOverlap() async throws {
+        let (_, backToBack) = Self.model([
+            Self.event("Kestrel standup", inMinutes: -8, lasting: 15, on: "work"),
+            Self.event("Roadmap review", inMinutes: 7, on: "work"),
+        ])
+        await backToBack.read()
+        let soon = try #require(backToBack.week(at: Self.now, off: []))
+        #expect(Self.title(soon.next) == "Roadmap review", "the standup ends as it starts")
+        let (_, unanswered) = Self.model([
+            Self.event("Kestrel all hands", inMinutes: 25, on: "work", answer: .unanswered),
+            Self.event("Roadmap review", inMinutes: 30, on: "work"),
+        ])
+        await unanswered.read()
+        let accepted = try #require(unanswered.week(at: Self.now, off: []))
+        #expect(Self.title(accepted.next) == "Roadmap review", "a call at either start is this one")
     }
 
     // ADR 0017 D61
@@ -141,6 +185,74 @@ import Testing
         calendar.sync([Self.work])
         for _ in 0..<20 { await Task.yield() }
         #expect(calendar.answered == read + 1)
+    }
+
+    // ADR 0017 D63
+    @Test func whatIsAskedDuringAReadEndsInOneMoreAndNeverOneBesideIt() async {
+        let (calendar, model) = Self.model([])
+        calendar.hold()
+        let following = Task { await model.follow() }
+        await calendar.untilWaiting()
+        for _ in 0..<3 { model.readAgain() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(calendar.reads.count == 1)
+        calendar.release()
+        await calendar.untilAnswered(2)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(calendar.reads.count == 2)
+        following.cancel()
+        await following.value
+    }
+
+    // ADR 0017 D63
+    @Test func aReadThatEndsAfterTheTabIsLeftIsDropped() async {
+        let (calendar, model) = Self.model([Self.event("Design sync", inMinutes: 90, on: "team")])
+        calendar.hold()
+        let following = Task { await model.follow() }
+        await calendar.untilWaiting()
+        following.cancel()
+        calendar.release()
+        await following.value
+        #expect(calendar.answered == 1)
+        #expect(!model.hasRead && model.accounts.isEmpty)
+    }
+
+    // ADR 0017 D63
+    @Test func accessTakenAwayAndGivenBackIsNoNewAccount() async throws {
+        let (calendar, model) = Self.model([Self.event("Design sync", inMinutes: 90, on: "team")])
+        let following = Task { await model.follow() }
+        try #require(await eventually { model.hasRead })
+        calendar.allow(.denied)
+        try #require(await eventually { !model.hasRead })
+        #expect(model.accounts.isEmpty)
+        calendar.allow(.granted)
+        try #require(await eventually { model.hasRead })
+        #expect(model.accounts == [Self.work, Self.home])
+        #expect(model.arrived.isEmpty)
+        following.cancel()
+        await following.value
+    }
+
+    // ADR 0017 D63
+    // ADR 0013 D434
+    @Test func theAppForgetsTheCalendarOnceItMayNotReadIt() async {
+        let calendar = FakeCalendar(access: .granted, accounts: [Self.home])
+        var parts = MeetingCoordinator.Parts()
+        parts.calendar = calendar
+        let leftovers: Leftovers
+        do {
+            let app = AppState(
+                offscreen: nil, defaults: TestDefaults(),
+                storeDirectory: URL(filePath: NSTemporaryDirectory()), meetingParts: parts)
+            leftovers = Leftovers(app, app.coordinator)
+            await app.calendars.read()
+            await app.refreshCalendarAccess()
+            #expect(app.calendars.accounts == [Self.home])
+            calendar.allow(.denied)
+            await app.refreshCalendarAccess()
+            #expect(!app.calendars.hasRead && app.calendars.accounts.isEmpty)
+        }
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     // ADR 0017 D64

@@ -47,6 +47,15 @@ import Testing
         ]
     }
 
+    nonisolated static func onWork(_ start: Date) -> [CalendarEvent] {
+        [
+            CalendarEvent(
+                title: title, start: start.addingTimeInterval(-120),
+                end: start.addingTimeInterval(1680), origin: .own, attendees: invited,
+                calendarID: "work")
+        ]
+    }
+
     static func talk(_ call: FakeCall) {
         call.them.pause(0.5)
         call.them.say(2, loudness: 0.3)
@@ -86,14 +95,7 @@ import Testing
         arguments: [([], true), (["home"], true), (["work"], false), (["work", "home"], false)]
             as [(Set<String>, Bool)])
     func aCalendarThatIsOffNamesNoMeeting(off: Set<String>, names: Bool) async throws {
-        let calendar = FakeCalendar(access: .granted) { start in
-            [
-                CalendarEvent(
-                    title: Self.title, start: start.addingTimeInterval(-120),
-                    end: start.addingTimeInterval(1680), origin: .own, attendees: Self.invited,
-                    calendarID: "work")
-            ]
-        }
+        let calendar = FakeCalendar(access: .granted, events: Self.onWork)
         try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
             call.meetings.settings.calendarsOff = off
             try await call.start()
@@ -102,6 +104,21 @@ import Testing
             if names { #expect(await eventually { call.meetings.eventContext != nil }) }
             await call.meetings.stop()
             #expect(call.transcript?.meeting.title == (names ? Self.title : nil))
+        }
+    }
+
+    // ADR 0017 D60
+    @Test func aCalendarTurnedOffWhileItIsReadNamesNoMeeting() async throws {
+        let calendar = FakeCalendar(access: .granted, events: Self.onWork)
+        calendar.hold()
+        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
+            try await call.start()
+            await calendar.untilWaiting()
+            call.meetings.settings.calendarsOff = ["work"]
+            calendar.release()
+            await call.meetings.stop()
+            #expect(calendar.offs == [[]] && calendar.answered == 1)
+            #expect(call.transcript?.meeting.title == nil)
         }
     }
 
