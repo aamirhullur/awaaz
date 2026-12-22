@@ -16,6 +16,7 @@ struct InvitedNames: Sendable {
         let form: Form
 
         var isWord: Bool { InvitedNames.isWord(form) }
+        var span: Range<Int> { start..<stop }
     }
 
     let people: [InviteList.Person]
@@ -23,6 +24,7 @@ struct InvitedNames: Sendable {
     private(set) var isWhole: Bool
     private let yours: Set<Form>
     private let forms: [Form: [Int]]
+    private let shortened: Set<Form>
     private let longest: Int
     private var taken: [Int: Set<UUID>] = [:]
 
@@ -43,37 +45,49 @@ struct InvitedNames: Sendable {
                     own.append(rule.written)
                 }
             }
-            for form in own where !form.isEmpty && forms[form]?.contains(index) != true {
+            for form in own where Self.isHeard(form) && forms[form]?.contains(index) != true {
                 forms[form, default: []].append(index)
             }
         }
-        let firsts = invites.people.map { Self.parts(of: $0.name).first?.first ?? "" }
-        for (form, who) in forms where form.count == 1 && form[0].count > 2 {
+        let firsts = invites.people.map { Self.parts(of: $0.name).first ?? [] }
+        for (form, who) in forms {
             forms[form] =
                 who
                 + firsts.indices.filter {
-                    !who.contains($0) && firsts[$0].hasPrefix(form[0])
-                        && firsts[$0].count >= form[0].count + Self.leastShortened
+                    !who.contains($0) && Self.isShort(form, for: firsts[$0])
                 }
         }
+        var shorts: [Form: [Int]] = [:]
+        for (index, person) in invites.people.enumerated() {
+            for form in Self.shorts(of: person.name)
+            where forms[form] == nil && Self.isHeard(form) {
+                shorts[form, default: []].append(index)
+            }
+        }
+        shorts = shorts.filter { $0.value.count == 1 }
         people = invites.people
         isWhole = invites.isWhole
-        yours = Set(invites.you.map(Self.forms(of:)) ?? [])
+        yours = Set(invites.you.map { Self.forms(of: $0) + Self.shorts(of: $0) } ?? [])
         longest = forms.keys.map(\.count).max() ?? 0
-        self.forms = forms
+        shortened = Set(shorts.keys)
+        self.forms = forms.merging(shorts) { whole, _ in whole }
         self.named = Set(named.keys)
         for (voice, name) in named {
             let who = indices(of: name)
-            if who.isEmpty { isWhole = false }
+            if who.count != 1 { isWhole = false }
             for index in who { taken[index, default: []].insert(voice) }
         }
     }
 
-    func isFree(_ person: Int) -> Bool {
-        !people[person].declined && taken[person] == nil
-    }
+    func isTaken(_ person: Int) -> Bool { taken[person] != nil }
+
+    func isFree(_ person: Int) -> Bool { !people[person].declined && !isTaken(person) }
 
     func isYours(_ form: Form) -> Bool { yours.contains(form) }
+
+    func isShared(_ one: Form, _ other: Form) -> Bool {
+        (forms[one] ?? []).contains { forms[other]?.contains($0) == true }
+    }
 
     func holds(_ candidate: Candidate, for voice: UUID) -> Bool {
         guard case .invited(let person) = candidate else { return false }
@@ -102,7 +116,9 @@ struct InvitedNames: Sendable {
             var size = min(longest, keys.count - start)
             while size > 0 {
                 let isBroken = (start..<start + size - 1).contains { sentence.words[$0].ends }
-                if !isBroken, forms[Array(keys[start..<start + size])] != nil { break }
+                if !isBroken, hears(Array(keys[start..<start + size]), sentence.words[start]) {
+                    break
+                }
                 size -= 1
             }
             if size > 0 {
@@ -114,6 +130,22 @@ struct InvitedNames: Sendable {
         return found
     }
 
+    private func hears(_ form: Form, _ word: TalkSentence.Word) -> Bool {
+        forms[form] != nil && (word.isCapital || !shortened.contains(form))
+    }
+
+    // ADR 0017 D57
+    static func isGroup(_ name: String) -> Bool {
+        let sides = words(of: name).split(whereSeparator: isBreak)
+        let title: Form = (sides.last ?? []).flatMap { TalkSentence.split($0).flatMap(\.keys) }
+        return whole(name).contains { TalkWords.groups.contains($0) }
+            || (!title.isEmpty && title.allSatisfy { TalkWords.groups.contains($0) })
+    }
+
+    private static func isHeard(_ form: Form) -> Bool {
+        form.count > 1 || form.first.map { TalkWords.neverNames.contains($0) } == false
+    }
+
     static func isWord(_ form: Form) -> Bool {
         form.count == 1 && TalkWords.alsoWords.contains(form[0])
     }
@@ -123,17 +155,59 @@ struct InvitedNames: Sendable {
             && !TalkWords.neverNames.contains(word.key) && !TalkWords.alsoWords.contains(word.key)
     }
 
+    // ADR 0017 D59
     static func parts(of name: String) -> [Form] {
-        var name = name.replacing(#/\([^)]*\)|\[[^\]]*\]/#, with: " ")
-        let sides = name.split(separator: ",", omittingEmptySubsequences: false)
-        if sides.count == 2 { name = "\(sides[1]) \(sides[0])" }
-        var parts = name.split(whereSeparator: \.isWhitespace)
-            .map { TalkSentence.split(String($0)).flatMap(\.keys) }
-            .filter { !$0.isEmpty }
+        var words = Self.words(of: name)
+        if let title = words.dropFirst(2).firstIndex(where: isBreak) {
+            words.removeSubrange(title...)
+        }
+        var sides: [[Form]] = []
+        for side in words.joined(separator: " ").split(separator: ",") {
+            let parts = side.split(whereSeparator: \.isWhitespace)
+                .map { TalkSentence.split(String($0)).flatMap(\.keys) }
+                .filter { !$0.isEmpty }
+            if !parts.isEmpty { sides.append(parts) }
+        }
+        let named = sides.filter { side in
+            !side.allSatisfy { part in TalkWords.credentials.contains(part.joined()) }
+        }
+        if named.map(\.count).reduce(0, +) > 1 { sides = named }
+        if sides.count == 2 { sides.swapAt(0, 1) }
+        var parts: [Form] = sides.flatMap(\.self)
         while parts.count > 1, parts[0].count == 1, TalkWords.honorifics.contains(parts[0][0]) {
             parts.removeFirst()
         }
         return parts
+    }
+
+    private static func words(of name: String) -> [String] {
+        name.replacing(#/\([^)]*\)|\[[^\]]*\]/#, with: " ")
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    private static func isBreak(_ word: String) -> Bool {
+        word != "&" && word != "+" && TalkSentence.split(word).isEmpty
+    }
+
+    static func whole(_ name: String) -> Form { parts(of: name).flatMap(\.self) }
+
+    static func isSame(_ one: [Form], _ other: [Form]) -> Bool {
+        guard let first = one.first, let otherFirst = other.first else { return false }
+        if one.count == 1 || other.count == 1 {
+            return first == otherFirst || isShort(first, for: otherFirst)
+                || isShort(otherFirst, for: first)
+        }
+        let given = first.joined()
+        let otherGiven = otherFirst.joined()
+        return (given.hasPrefix(otherGiven) || otherGiven.hasPrefix(given))
+            && (hasLast(of: one, other) || hasLast(of: other, one))
+    }
+
+    private static func hasLast(of short: [Form], _ name: [Form]) -> Bool {
+        guard let last = short.last?.last else { return false }
+        return name.dropFirst().flatMap(\.self).contains {
+            $0 == last || (last.count == 1 && $0.hasPrefix(last))
+        }
     }
 
     static func forms(of name: String) -> [Form] {
@@ -150,23 +224,32 @@ struct InvitedNames: Sendable {
         return forms
     }
 
+    private static let leastShort = 3
     private static let leastShortened = 3
+
+    private static func shorts(of name: String) -> [Form] {
+        guard let long = parts(of: name).first, let first = long.first else { return [] }
+        return first.indices.map { [String(first[..<$0])] }.filter { isShort($0, for: long) }
+    }
+
+    private static func isShort(_ short: Form, for long: Form) -> Bool {
+        guard short.count == 1, short[0].count >= leastShort, let first = long.first else {
+            return false
+        }
+        return first.hasPrefix(short[0]) && first.count >= short[0].count + leastShortened
+    }
 
     private func indices(of name: String) -> [Int] {
         let parts = Self.parts(of: name)
-        guard let first = parts.first, let last = parts.last else { return [] }
-        let others = people.map { Self.parts(of: $0.name) }
-        let whole = parts.flatMap(\.self)
-        let exact = others.indices.filter { others[$0].flatMap(\.self) == whole }
+        guard let first = parts.first else { return [] }
+        let whole = Self.whole(name)
+        let exact = people.indices.filter { Self.whole(people[$0].name) == whole }
         guard exact.isEmpty else { return exact }
-        return others.indices.filter { index in
-            guard let otherFirst = others[index].first, let otherLast = others[index].last else {
-                return false
-            }
-            if parts.count == 1 || others[index].count == 1 {
-                return first == otherFirst || forms[first]?.contains(index) == true
-            }
-            return last == otherLast && first.first?.first == otherFirst.first?.first
+        return people.indices.filter { index in
+            let others = Self.parts(of: people[index].name)
+            return Self.isSame(parts, others)
+                || ((parts.count == 1 || others.count == 1)
+                    && forms[first]?.contains(index) == true)
         }
     }
 }

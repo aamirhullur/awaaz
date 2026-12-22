@@ -22,4 +22,30 @@ nonisolated extension SpeakerAssignment {
             }, invited: invites, named: named, dictionary: dictionary
         ).suggestions
     }
+
+    // ADR 0017 D72
+    func speakers(asking offered: [UUID: [NameSuggestion]]) -> [MeetingSpeakerRecord] {
+        speakers.map { speaker in
+            guard let names = offered[speaker.id], names.count == 1 else { return speaker }
+            var speaker = speaker
+            speaker.clue = SpeakerClue(names[0])
+            return speaker
+        }
+    }
+}
+
+nonisolated extension SpeakerClue {
+    init(_ suggestion: NameSuggestion) {
+        let kind: Kind =
+            switch suggestion.clue.kind {
+            case .introduced: .introduced
+            case .asked: .asked
+            case .greeted: .greeted
+            case .thanked: .thanked
+            case .last: .last
+            }
+        self.init(
+            name: suggestion.name, kind: kind, line: suggestion.clue.line,
+            words: suggestion.clue.words)
+    }
 }

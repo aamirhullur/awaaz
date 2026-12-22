@@ -67,13 +67,14 @@ public struct NameClue: Sendable, Equatable {
         case greeted
         /// Someone thanked or agreed with the person by name as the voice stopped.
         case thanked
-        /// The voice and the person are the last ones left; the words are another voice's, and show the invite fits the call.
+        /// Everyone else invited has a named voice, and this voice and person are the only ones left; the words are another voice's, and show the invite fits the call.
         case last
     }
 
     public let kind: Kind
     /// The line the words are in.
     public let line: Int64
+    /// The words as the line has them, the name among them, with "..." where a long sentence was cut.
     public let words: String
     public let speaker: MeetingTalk.Voice
 }

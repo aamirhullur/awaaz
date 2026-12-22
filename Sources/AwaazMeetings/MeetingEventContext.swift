@@ -83,7 +83,9 @@ public struct MeetingEventContext: Sendable, Equatable {
     // ADR 0017 D28
     static func name(of attendee: CalendarEvent.Attendee) -> String? {
         let given = attendee.name.map(oneLine) ?? ""
-        if !given.isEmpty, !given.contains("@") { return given }
+        if !given.isEmpty, !given.contains("@") {
+            return InvitedNames.isGroup(given) ? nil : given
+        }
         guard let email = attendee.email, let local = email.split(separator: "@").first else {
             return nil
         }
@@ -91,8 +93,9 @@ public struct MeetingEventContext: Sendable, Equatable {
         guard (2...3).contains(parts.count),
             parts.allSatisfy({ $0.count >= 2 && $0.allSatisfy(\.isLetter) })
         else { return nil }
-        return parts.map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }
+        let name = parts.map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }
             .joined(separator: " ")
+        return InvitedNames.isGroup(name) ? nil : name
     }
 
     // ADR 0017 D28

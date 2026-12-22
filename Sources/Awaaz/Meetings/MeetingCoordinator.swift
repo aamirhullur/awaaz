@@ -654,7 +654,9 @@ final class MeetingCoordinator {
                     unsorted(recording.id, closing.speaker.map { $0.unsorted ?? .failed } ?? .busy)
                 }
                 // ADR 0016 D16
-                if speaker != nil || marks?.isEmpty == false || invitee != nil {
+                if speaker != nil
+                    || Self.canName(from: marks, invited: invitee, invites: invites)
+                {
                     try await sort(
                         recording, with: speaker, marks: marks, invited: invitee, invites: invites,
                         ending: ending, in: store)

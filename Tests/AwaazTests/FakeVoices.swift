@@ -37,21 +37,21 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
     private let speakers: [Int?]
     private let centroids: [[Float]]
     private let speech: [TimeInterval]?
-    private let addFails: Bool
+    private let failsAfter: Int?
     private let finishFails: Bool
     private let tellsVoices: Bool
     private let onCancel: @Sendable () -> Void
 
     init(
         speakers: [Int?] = [], centroids: [[Float]] = [], speech: [TimeInterval]? = nil,
-        addFails: Bool = false, finishFails: Bool = false, tellsVoices: Bool = false,
+        failsAfter: Int? = nil, finishFails: Bool = false, tellsVoices: Bool = false,
         onCancel: @escaping @Sendable () -> Void = {}
     ) {
         self.tellsVoices = tellsVoices
         self.speakers = speakers
         self.centroids = centroids
         self.speech = speech
-        self.addFails = addFails
+        self.failsAfter = failsAfter
         self.finishFails = finishFails
         self.onCancel = onCancel
     }
@@ -123,7 +123,7 @@ nonisolated final class FakeVoices: VoiceSorting, Sendable {
             state.withLock { $0.log.append("cancelled") }
             throw CancellationError()
         }
-        if addFails {
+        if added.count == failsAfter {
             state.withLock { $0.log.append("failed") }
             throw Failure()
         }

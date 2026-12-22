@@ -7,15 +7,22 @@ struct TalkTurn: Sendable {
         let sentence: TalkSentence
         let before: Int
 
-        func quote(_ span: Range<Int>) -> String {
-            let words = sentence.words[span].prefix(TalkTurn.quoted)
+        func quote(_ span: Range<Int>, naming name: Range<Int>) -> String {
+            let start = max(
+                span.lowerBound, min(name.lowerBound, span.upperBound - TalkTurn.quoted))
+            let stop = min(span.upperBound, max(name.upperBound, start + TalkTurn.quoted))
+            let words = sentence.words[start..<stop]
             guard let first = words.first, let last = words.last else { return "" }
-            return String(line.text[first.range.lowerBound..<last.range.upperBound])
+            let said = line.text[first.range.lowerBound..<last.range.upperBound]
+            let before = start > span.lowerBound ? TalkTurn.cut : ""
+            let after = stop < span.upperBound ? TalkTurn.cut : ""
+            return "\(before)\(said)\(after)"
         }
     }
 
     static let near = 8.0
     static let quoted = 12
+    static let cut = "..."
     static let longestAcknowledgement = 3
 
     let voice: MeetingTalk.Voice?
