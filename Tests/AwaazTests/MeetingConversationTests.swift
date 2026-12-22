@@ -43,6 +43,22 @@ import Testing
         }
     }
 
+    // ADR 0017 D68
+    @Test func aVoiceIsUnnamedUntilItHasANameAndThePersonsOwnNeverIs() {
+        let you = MeetingSpeakerRecord(label: 1, nameSource: .you)
+        let priya = MeetingSpeakerRecord(label: 2, name: "Priya", nameSource: .meet)
+        let third = MeetingSpeakerRecord(label: 3)
+        let yours = Said(track: .you, speaker: you.id, start: 0, end: 2, text: "Hi.")
+        let hers = Said(track: .call, speaker: priya.id, start: 3, end: 5, text: "Hello.")
+        let theirs = Said(track: .call, speaker: third.id, start: 6, end: 8, text: "Hey.")
+        let unsorted = Said(track: .call, start: 9, end: 11, text: "Morning.")
+        #expect(!Self.conversation([yours, hers], speakers: [you, priya]).hasUnnamedVoice)
+        #expect(
+            Self.conversation([yours, hers, theirs], speakers: [you, priya, third])
+                .hasUnnamedVoice)
+        #expect(Self.conversation([yours, unsorted], speakers: [you]).hasUnnamedVoice)
+    }
+
     @Test func aTurnUnderFortySecondsStaysOneParagraphThroughItsPauses() {
         let conversation = Self.conversation([
             Said(track: .call, start: 0, end: 5, text: "The build is green again."),

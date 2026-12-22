@@ -4,6 +4,8 @@ import Foundation
 nonisolated enum CalendarAccess: Equatable, Sendable {
     case undecided
     case granted
+    // ADR 0017 D29
+    case addOnly
     case denied
 }
 

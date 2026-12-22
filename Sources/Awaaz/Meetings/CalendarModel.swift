@@ -8,7 +8,7 @@ final class CalendarModel {
     // ADR 0017 D64
     enum Adding: Equatable {
         case steps
-        case waiting(besides: Set<String>)
+        case waiting
     }
 
     // ADR 0017 D61
@@ -19,6 +19,8 @@ final class CalendarModel {
 
     // ADR 0017 D61
     static let ahead: TimeInterval = 7 * 24 * 3600
+    // ADR 0017 D63
+    static let readAhead: TimeInterval = ahead + 24 * 3600
     // ADR 0017 D65
     static let accountsSettings = URL(
         string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!
@@ -30,6 +32,7 @@ final class CalendarModel {
     private(set) var adding: Adding?
     private(set) var arrived: Set<String> = []
     private var events: [CalendarEvent]?
+    @ObservationIgnored private var readUntil = Date.distantFuture
     @ObservationIgnored private let calendar: any MeetingCalendar
     @ObservationIgnored private let open: (URL) -> Void
     @ObservationIgnored private var ask: AsyncStream<Void>.Continuation?
@@ -61,20 +64,24 @@ final class CalendarModel {
         ask?.yield()
     }
 
+    // ADR 0017 D63
+    func keepUp(with now: Date) {
+        if now.addingTimeInterval(Self.ahead + EventMatch.lead + 60) > readUntil { readAgain() }
+    }
+
     func read() async {
         let now = AppClock.now
+        let end = now.addingTimeInterval(Self.readAhead)
         let accounts = await calendar.accounts()
         // ADR 0017 D60
-        let events = await calendar.events(
-            from: now, to: now.addingTimeInterval(Self.ahead + EventMatch.lead + 60), off: [])
+        let events = await calendar.events(from: now, to: end, off: [])
         guard !Task.isCancelled else { return }
+        readUntil = end
         // ADR 0017 D64
-        if case .waiting(let known) = adding {
-            let new = Set(accounts.map(\.id)).subtracting(known)
-            if !new.isEmpty {
-                arrived = new
-                adding = nil
-            }
+        let new = Set(accounts.map(\.id)).subtracting(self.accounts.map(\.id))
+        if hasRead, !new.isEmpty {
+            arrived = new
+            adding = nil
         }
         if accounts != self.accounts { self.accounts = accounts }
         if events != self.events { self.events = events }
@@ -90,31 +97,28 @@ final class CalendarModel {
     func week(at now: Date, off: Set<String>) -> Week? {
         guard let events else { return nil }
         let end = now.addingTimeInterval(Self.ahead)
-        func meetings(off: Set<String>) -> [CalendarEvent] {
-            EventMatch.meetings(
-                from: now, until: end,
-                among: events.filter { event in
-                    event.calendarID.map { !off.contains($0) } ?? true
-                })
-        }
-        let named = meetings(off: off)
         let listed = accounts.flatMap(\.calendars).map(\.id)
         var counts: [String: Int] = [:]
         for id in listed {
-            let own = off.contains(id) ? meetings(off: off.subtracting([id])) : named
-            counts[id] = own.count(where: { $0.calendarID == id })
+            let own = events.filter { $0.calendarID == id }
+            counts[id] = EventMatch.ahead(from: now, until: end, among: own).count
         }
+        let on = events.filter { !$0.isOff(off) }
         let next: NextCall =
-            named.first.map { NextCall.meeting(NextCall.Meeting($0)) }
-            ?? (off.isSuperset(of: listed) ? .everyCalendarOff : .nothingAhead)
+            if let named = EventMatch.meetings(from: now, until: end, among: on).first {
+                .meeting(NextCall.Meeting(named))
+            } else if off.isSuperset(of: listed) {
+                .everyCalendarOff
+            } else if EventMatch.ahead(from: now, until: end, among: on).isEmpty {
+                .nothingAhead
+            } else {
+                .overlapping
+            }
         return Week(next: next, counts: counts)
     }
 
     // ADR 0017 D64
-    var isWaiting: Bool {
-        guard case .waiting = adding else { return false }
-        return true
-    }
+    var isWaiting: Bool { adding == .waiting }
 
     func addAccount() {
         adding = .steps
@@ -126,7 +130,7 @@ final class CalendarModel {
 
     // ADR 0017 D64
     func openAccounts() {
-        if !isWaiting { adding = .waiting(besides: Set(accounts.map(\.id))) }
+        adding = .waiting
         open(Self.accountsSettings)
     }
 

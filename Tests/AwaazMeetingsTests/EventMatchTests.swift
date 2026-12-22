@@ -175,6 +175,9 @@ import Testing
 
     @Test func aBlockWithNoInviteesAndNoCallLinkIsNeverTheCall() {
         let room = CalendarEvent.Attendee(name: "Room 4B", email: nil, kind: .room)
+        let shared = CalendarEvent.Attendee(
+            name: "Design team",
+            email: MeetingEventContextTests.address(on: "group.calendar.google.com"))
         let blocks = [
             Self.event("Focus", from: -13, to: 62, attendees: []),
             Self.event("Lunch", from: -8, to: 52, attendees: []),
@@ -183,6 +186,7 @@ import Testing
                 notes: "Scheduled by Planwise: https://planwise.example/t/4821",
                 attendees: [Self.you()]),
             Self.event("Desk time", from: -10, to: 50, attendees: [Self.you(), room]),
+            Self.event("On call", from: -10, to: 50, attendees: [Self.you(), shared]),
         ]
         let oneOnOne = Self.event("Tamsin / Mira 1:1", from: 2, to: 32, location: Self.zoomLink)
         for block in blocks {
@@ -484,6 +488,25 @@ import Testing
     ) {
         let begun = Self.event("Roadmap review", from: minutes, to: 30)
         #expect(Self.ahead([begun]) == (isAhead ? ["Roadmap review"] : []))
+        #expect(Self.held([begun]) == (isAhead ? ["Roadmap review"] : []))
+    }
+
+    static func held(_ events: [CalendarEvent]) -> [String] {
+        EventMatch.ahead(from: start, until: start.addingTimeInterval(7 * 86_400), among: events)
+            .map(\.title)
+    }
+
+    // ADR 0017 D61
+    @Test func meetingsAtOnceAreHeldThoughNeitherNamesACall() {
+        let review = Self.event("Roadmap review", from: 60, to: 90, id: "review")
+        let sync = Self.event("Design sync", from: 60, to: 90)
+        let focus = Self.event("Focus time", from: 60, to: 90, attendees: [])
+        let nextMonth = Self.event("Next month", from: 60 * 24 * 8, to: 60 * 24 * 8 + 30)
+        #expect(Self.ahead([review, sync]).isEmpty)
+        #expect(Self.held([review, sync, focus, nextMonth]) == ["Roadmap review", "Design sync"])
+        let declined = Self.event(
+            "Roadmap review", from: 60, to: 90, attendees: [Self.you(.declined)], id: "review")
+        #expect(Self.held([review, declined]).isEmpty, "a decline on one calendar counts for both")
     }
 
     // ADR 0017 D61

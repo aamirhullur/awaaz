@@ -3,6 +3,7 @@ import AwaazTestSupport
 import Dispatch
 import EventKit
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -39,12 +40,17 @@ import Testing
         arguments: [
             (EKAuthorizationStatus.fullAccess, CalendarAccess.granted),
             (.notDetermined, .undecided),
-            (.writeOnly, .denied),
+            (.writeOnly, .addOnly),
             (.denied, .denied),
             (.restricted, .denied),
         ] as [(EKAuthorizationStatus, CalendarAccess)])
     func onlyFullAccessReadsTheCalendar(status: EKAuthorizationStatus, access: CalendarAccess) {
         #expect(SystemCalendar.access(status) == access)
+    }
+
+    // ADR 0017 D60
+    @Test func aCalendarWithNoColorYetIsListedInGray() {
+        #expect(CalendarAccount.Listed(id: "new", name: "New", cgColor: nil).color == .gray)
     }
 
     // ADR 0017 D66

@@ -217,7 +217,7 @@ struct MeetingDetailView: View {
                 .accessibilityIdentifier("meetings.people")
                 .padding(.trailing, openCalendar == nil ? 0 : Brand.Spacing.md)
                 if let openCalendar {
-                    Button("Name people from your calendar", action: openCalendar)
+                    Button("Name your next calls from your calendar", action: openCalendar)
                         .buttonStyle(SpeakerSuggestionStyle())
                         .foregroundStyle(Brand.Color.accent)
                         .fixedSize()

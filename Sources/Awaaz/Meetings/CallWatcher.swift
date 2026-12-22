@@ -295,9 +295,11 @@ final class CallWatcher {
     // ADR 0017 D54
     private func event(for call: CallWatch.Call) -> String? {
         guard let events = schedules[call.bundleID] else { return nil }
+        // ADR 0017 D60
+        let off = calendarsOff()
         return EventMatch.askedEvent(
             at: AppClock.now, in: call.bundleID, isBrowser: browsers[call.bundleID] ?? false,
-            among: events)?.title
+            among: events.filter { !$0.isOff(off) })?.title
     }
 
     private func ask(_ call: CallWatch.Call?) {

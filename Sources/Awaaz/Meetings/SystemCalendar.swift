@@ -47,7 +47,8 @@ nonisolated struct SystemCalendar: MeetingCalendar {
         switch status {
         case .fullAccess: .granted
         case .notDetermined: .undecided
-        case .writeOnly, .denied, .restricted: .denied
+        case .writeOnly: .addOnly
+        case .denied, .restricted: .denied
         @unknown default: .denied
         }
     }
@@ -91,7 +92,7 @@ nonisolated struct SystemCalendar: MeetingCalendar {
                     .map { calendar in
                         CalendarAccount.Listed(
                             id: calendar.calendarIdentifier, name: calendar.title,
-                            color: Color(cgColor: calendar.cgColor))
+                            cgColor: calendar.cgColor)
                     }
                     .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
         }
@@ -129,6 +130,13 @@ private nonisolated final class StoreWatch: Sendable {
             store = EKEventStore()
             _ = store?.sources
         }
+    }
+}
+
+extension CalendarAccount.Listed {
+    // ADR 0017 D60
+    nonisolated init(id: String, name: String, cgColor: CGColor?) {
+        self.init(id: id, name: name, color: cgColor.map { Color(cgColor: $0) } ?? .gray)
     }
 }
 

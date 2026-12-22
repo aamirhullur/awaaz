@@ -20,15 +20,17 @@ import Testing
         calendars: [CalendarAccount.Listed(id: "home", name: "Home", color: .red)])
 
     nonisolated static func event(
-        _ title: String, inMinutes minutes: Double, on calendarID: String
+        _ title: String, inMinutes minutes: Double, on calendarID: String, id: String? = nil,
+        answer: CalendarEvent.Attendee.Response = .accepted
     ) -> CalendarEvent {
         CalendarEvent(
             title: title, start: now.addingTimeInterval(minutes * 60),
             end: now.addingTimeInterval((minutes + 30) * 60), origin: .own,
             attendees: [
-                CalendarEvent.Attendee(name: "Nora Lindqvist", email: nil, isYou: true),
+                CalendarEvent.Attendee(
+                    name: "Nora Lindqvist", email: nil, isYou: true, response: answer),
                 CalendarEvent.Attendee(name: "Tom Okafor", email: nil),
-            ], calendarID: calendarID)
+            ], externalID: id, calendarID: calendarID)
     }
 
     static func model(
@@ -70,17 +72,54 @@ import Testing
     }
 
     // ADR 0017 D61
-    @Test func aMeetingAnotherCalendarClashesWithIsNextOnceThatOneIsOff() async throws {
+    @Test func meetingsAtOneTimeCountAndAreSaidToOverlapUntilOneCalendarIsOff() async throws {
         let (_, model) = Self.model([
             Self.event("Roadmap review", inMinutes: 25, on: "work"),
             Self.event("Design sync", inMinutes: 25, on: "team"),
         ])
         await model.read()
         let both = try #require(model.week(at: Self.now, off: []))
-        #expect(both.next == .nothingAhead && both.counts == ["work": 0, "team": 0, "home": 0])
+        #expect(both.next == .overlapping && both.counts == ["work": 1, "team": 1, "home": 0])
         let one = try #require(model.week(at: Self.now, off: ["team"]))
         #expect(Self.title(one.next) == "Roadmap review")
-        #expect(one.counts == ["work": 1, "team": 0, "home": 0])
+        #expect(one.counts == both.counts)
+    }
+
+    // ADR 0017 D61
+    @Test func oneInviteOnTwoCalendarsCountsOnEachAndOverlapsNothing() async throws {
+        let work = Self.event("Roadmap review", inMinutes: 25, on: "work", id: "review")
+        let (_, accepted) = Self.model([
+            work, Self.event("Roadmap review", inMinutes: 25, on: "team", id: "review"),
+        ])
+        await accepted.read()
+        let week = try #require(accepted.week(at: Self.now, off: []))
+        #expect(Self.title(week.next) == "Roadmap review")
+        #expect(week.counts == ["work": 1, "team": 1, "home": 0])
+        let (_, declined) = Self.model([
+            work,
+            Self.event(
+                "Roadmap review", inMinutes: 25, on: "team", id: "review", answer: .declined),
+        ])
+        await declined.read()
+        #expect(declined.week(at: Self.now, off: [])?.next == .nothingAhead)
+    }
+
+    // ADR 0017 D63
+    @Test func theCalendarIsReadAgainBeforeTheWeekShownRunsPastWhatWasRead() async throws {
+        let (calendar, model) = Self.model([])
+        let following = Task { await model.follow() }
+        try #require(await eventually { model.hasRead })
+        let read = try #require(calendar.reads.first)
+        #expect(
+            read.upperBound.timeIntervalSince(read.lowerBound) >= CalendarModel.ahead + 24 * 3600)
+        let answered = calendar.answered
+        model.keepUp(with: read.lowerBound.addingTimeInterval(23 * 3600))
+        for _ in 0..<20 { await Task.yield() }
+        #expect(calendar.answered == answered, "the week still lies in what was read")
+        model.keepUp(with: read.lowerBound.addingTimeInterval(24 * 3600))
+        #expect(await eventually { calendar.answered == answered + 1 })
+        following.cancel()
+        await following.value
     }
 
     // ADR 0017 D63
@@ -134,6 +173,22 @@ import Testing
         following.cancel()
         await following.value
         #expect(model.arrived.isEmpty)
+    }
+
+    // ADR 0017 D64
+    @Test(arguments: [true, false])
+    func anAccountAddedWithoutTheCardsButtonIsNoticedToo(stepsShow: Bool) async throws {
+        let calendar = FakeCalendar(access: .granted, accounts: [Self.home])
+        let model = CalendarModel(calendar: calendar) { _ in }
+        let following = Task { await model.follow() }
+        try #require(await eventually { model.accounts == [Self.home] })
+        #expect(model.arrived.isEmpty, "the first read finds nothing new")
+        if stepsShow { model.addAccount() }
+        calendar.sync([Self.work, Self.home])
+        #expect(await eventually { model.arrived == ["google"] })
+        #expect(model.adding == nil)
+        following.cancel()
+        await following.value
     }
 
     // ADR 0017 D64

@@ -149,7 +149,7 @@ import Testing
             phase: .recording(Self.recording), callApps: [], failure: nil, calendar: .undecided,
             hasMeetings: false, now: Self.start)
         #expect(recording.items == [.line("Recording zoom.us call, 0:00"), .stop, .useCalendar])
-        for decided in [CalendarAccess.granted, .denied] {
+        for decided in [CalendarAccess.granted, .addOnly, .denied] {
             let menu = MeetingMenu(
                 phase: .idle, callApps: [Self.zoom], byHand: .app(Self.zoom), failure: nil,
                 calendar: decided, hasMeetings: true, now: Self.start)

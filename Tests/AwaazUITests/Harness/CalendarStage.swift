@@ -9,11 +9,13 @@ import SwiftUI
 enum CalendarStage: String, CaseIterable {
     case neverAsked
     case refused
+    case addOnly
     case allowed
     case onlyICloud
     case adding
     case waiting
     case noEvents
+    case overlapping
     case everyOff
     case crowded
 
@@ -47,6 +49,7 @@ enum CalendarStage: String, CaseIterable {
         let you = CalendarEvent.Attendee(name: "Rowan Fairley", email: nil, isYou: true)
         return CalendarEvent(
             title: title, start: start, end: start.addingTimeInterval(1800), origin: .own,
+            url: URL(string: "https://meet.google.com/abc-defg-hij"),
             attendees: [you] + people.map { CalendarEvent.Attendee(name: $0, email: nil) },
             calendarID: calendarID)
     }
@@ -71,11 +74,20 @@ enum CalendarStage: String, CaseIterable {
             CountingCalendar(access: .undecided)
         case .refused:
             CountingCalendar(access: .denied)
+        case .addOnly:
+            CountingCalendar(access: .addOnly)
         case .allowed, .everyOff:
             CountingCalendar(
                 access: .granted, accounts: [Self.google, Self.iCloud], events: Self.week)
         case .noEvents:
             CountingCalendar(access: .granted, accounts: [Self.google, Self.iCloud])
+        case .overlapping:
+            CountingCalendar(
+                access: .granted, accounts: [Self.google, Self.iCloud],
+                events: [
+                    Self.event("Roadmap review", inHours: 1.5, on: "work"),
+                    Self.event("Design critique", inHours: 1.5, on: "design"),
+                ])
         case .onlyICloud, .adding, .waiting:
             CountingCalendar(access: .granted, accounts: [Self.iCloud], events: Self.week)
         case .crowded:

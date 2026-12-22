@@ -41,35 +41,55 @@ import Testing
 
     @Test(
         arguments: [
-            (true, 3, "Awaaz will give this call its title and look for these 3 people in it."),
-            (true, 1, "Awaaz will give this call its title and look for this person in it."),
-            (true, 0, "Awaaz will give this call its title."),
-            (false, 2, "Awaaz will look for these 2 people in it."),
-        ] as [(Bool, Int, String)])
-    func thePromiseIsOnlyWhatTheEventGives(titled: Bool, people: Int, promise: String) {
-        #expect(NextCall.promise(titled: titled, people: people) == promise)
+            (true, "Nora", 1, "Awaaz will give this call its title and Nora's name."),
+            (
+                true, nil, 3,
+                "Awaaz will give this call its title, and can suggest who is who after it."
+            ),
+            (true, nil, 0, "Awaaz will give this call its title."),
+            (false, "Nora", 1, "Awaaz will name Nora in this call."),
+            (false, nil, 2, "Awaaz can suggest who is who after this call."),
+            (false, nil, 0, "This meeting has no title and names no one yet."),
+        ] as [(Bool, String?, Int, String)])
+    func thePromiseIsOnlyWhatTheEventGives(
+        titled: Bool, invited: String?, people: Int, promise: String
+    ) {
+        #expect(NextCall.promise(titled: titled, invited: invited, people: people) == promise)
     }
 
-    @Test func aMeetingIsShownWithTheNamesTheCallWillBeCheckedAgainst() {
-        let event = CalendarEvent(
-            title: " Roadmap\n review ", start: Self.tuesdayAfternoon,
-            end: Self.tuesdayAfternoon.addingTimeInterval(1800),
-            origin: .own,
-            attendees: [
-                CalendarEvent.Attendee(name: "Rowan Fairley", email: nil, isYou: true),
-                CalendarEvent.Attendee(name: "Nora Lindqvist", email: nil),
-                CalendarEvent.Attendee(name: "Studio 4B", email: nil, kind: .room),
-            ], calendarID: "work")
-        let meeting = NextCall.Meeting(event)
+    static func meeting(
+        with others: [String], linked: Bool = true
+    ) -> NextCall.Meeting {
+        let you = CalendarEvent.Attendee(name: "Rowan Fairley", email: nil, isYou: true)
+        return NextCall.Meeting(
+            CalendarEvent(
+                title: " Roadmap\n review ", start: tuesdayAfternoon,
+                end: tuesdayAfternoon.addingTimeInterval(1800), origin: .own,
+                url: linked ? URL(string: "https://meet.google.com/abc-defg-hij") : nil,
+                attendees: [you] + others.map { CalendarEvent.Attendee(name: $0, email: nil) } + [
+                    CalendarEvent.Attendee(name: "Sam Reyes", email: nil, response: .declined),
+                    CalendarEvent.Attendee(name: "Studio 4B", email: nil, kind: .room),
+                ], calendarID: "work"))
+    }
+
+    @Test func aMeetingIsShownWithThePeopleComingToIt() {
+        let meeting = Self.meeting(with: ["Nora Lindqvist"])
         #expect(meeting.title == "Roadmap review")
-        #expect(meeting.people == ["Nora Lindqvist"])
+        #expect(meeting.people == ["Nora Lindqvist"], "Sam Reyes declined")
         #expect(meeting.calendarID == "work" && meeting.start == Self.tuesdayAfternoon)
+    }
+
+    @Test func onlyTheOnePersonACallIsNamedAfterIsPromised() {
+        #expect(Self.meeting(with: ["Nora Lindqvist"]).invited == "Nora Lindqvist")
+        #expect(Self.meeting(with: ["Nora Lindqvist", "Tom Okafor"]).invited == nil)
+        #expect(Self.meeting(with: ["Nora Lindqvist"], linked: false).invited == nil)
+        #expect(Self.meeting(with: []).invited == nil)
     }
 
     @Test func countsAreWords() {
         #expect(
             [0, 1, 6].map(NextCall.count) == [
-                "No meetings", "1 meeting this week", "6 meetings this week",
+                "No meetings, next 7 days", "1 meeting, next 7 days", "6 meetings, next 7 days",
             ])
     }
 
