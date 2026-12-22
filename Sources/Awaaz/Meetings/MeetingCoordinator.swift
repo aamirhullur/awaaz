@@ -921,9 +921,8 @@ final class MeetingCoordinator {
 
     // ADR 0017 D60
     var eventContext: MeetingEventContext? {
-        guard let event = live?.event,
-            event.calendarID.map({ settings.calendarsOff.contains($0) }) != true
-        else { return nil }
+        guard let event = live?.event else { return nil }
+        if let id = event.calendarID, settings.calendarsOff.contains(id) { return nil }
         return event.context
     }
 
@@ -948,7 +947,7 @@ final class MeetingCoordinator {
 
     // ADR 0017 D30
     // ADR 0017 D60
-    private func matchAgain() {
+    func matchAgain() {
         guard case .recording(let recording) = phase, live?.event == nil else { return }
         live?.naming?.cancel()
         live?.naming = matchEvent(recording)

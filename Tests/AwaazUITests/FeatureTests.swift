@@ -818,6 +818,32 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0017 D30
+        @Test func theCalendarAllowedInSystemSettingsMidCallNamesThatCall() async throws {
+            let title = "Roadmap review"
+            let calendar = CountingCalendar(
+                access: .denied,
+                events: [
+                    CalendarEvent(
+                        title: title, start: UIWorld.now, end: UIWorld.now.addingTimeInterval(1800),
+                        origin: .own, attendees: MeetingFixture.invited)
+                ])
+            try await UIWorld.run(seeded: false, calendar: calendar) { world in
+                let appState = world.appState
+                await appState.meetings.open(world.store)
+                await appState.refreshCalendarAccess()
+                await appState.record(UIWorld.callApp)
+                await appState.refreshCalendarAccess()
+                #expect(appState.meetings.eventContext == nil)
+                calendar.answer(.granted)
+                await appState.refreshCalendarAccess()
+                #expect(await eventually { appState.meetings.eventContext?.title == title })
+                await appState.stopRecording()
+                let saved = try world.store.meetings(limit: 5).first?.meeting
+                #expect(saved?.title == title)
+            }
+        }
+
         @Test func aRefusedCalendarIsNeverOfferedAndTheCallKeepsItsAppName() async throws {
             try await UIWorld.run(
                 seeded: false, calendar: MeetingFixture.Schedule(access: .denied)
