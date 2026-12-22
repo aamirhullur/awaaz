@@ -429,7 +429,11 @@ final class AppState {
 
     func refreshCalendarAccess() async {
         let access = await meetings.calendarAccess()
-        if access != calendarAccess { calendarAccess = access }
+        if access != calendarAccess {
+            calendarAccess = access
+            // ADR 0017 D30
+            if access == .granted { meetings.matchAgain() }
+        }
         // ADR 0017 D63
         if access == .granted { calendars.readAgain() } else { calendars.forget() }
     }

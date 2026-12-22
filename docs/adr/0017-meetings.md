@@ -218,9 +218,9 @@ Where: `Sources/Awaaz/Meetings/MeetingCalendar.swift` (MeetingCalendar, NoCalend
 
 ### D30. The menu and the calendar's card ask for the calendar; a meeting never does
 
-Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.askForCalendar(), MeetingCoordinator.matchAgain()), `Sources/Awaaz/App/AppState.swift` (AppState.askForCalendar()), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu)
+Where: `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.askForCalendar(), MeetingCoordinator.matchAgain()), `Sources/Awaaz/App/AppState.swift` (AppState.askForCalendar(), AppState.refreshCalendarAccess()), `Sources/Awaaz/MenuBar/MeetingMenu.swift` (MeetingMenu)
 
-The system's prompt is never popped by a meeting starting, since it would land on the person mid-call. The menu offers it while access is undecided (ADR 0011 D383), and choosing it asks; so does Use My Calendar in Settings, Meetings (D67). Nothing else asks: the door in an open meeting only opens that card (D68). Allowed during a call, the call being recorded is matched at once, from its own start. Denied, meetings run exactly as before.
+The system's prompt is never popped by a meeting starting, since it would land on the person mid-call. The menu offers it while access is undecided (ADR 0011 D383), and choosing it asks; so does Use My Calendar in Settings, Meetings (D67). Nothing else asks: the door in an open meeting only opens that card (D68). Allowed during a call, the call being recorded is matched at once, from its own start; allowed in System Settings instead, it is matched when the person comes back to Awaaz, which is when Awaaz looks (D29). Denied, meetings run exactly as before.
 
 ### D31. Calendar content stays on the Mac and out of the logs
 
@@ -545,7 +545,7 @@ The next meeting and the example sit on a filled box. The app's `well` is the ca
 
 Where: `Sources/Awaaz/Meetings/CalendarModel.swift` (CalendarModel, CalendarModel.follow(), CalendarModel.read(), CalendarModel.forget(), CalendarModel.readAgain(), CalendarModel.keepUp(with:), CalendarModel.readAhead), `Sources/Awaaz/Meetings/SystemCalendar.swift` (StoreWatch), `Sources/Awaaz/Meetings/MeetingCalendar.swift` (MeetingCalendar.changes()), `Sources/Awaaz/App/AppState.swift` (AppState.calendars, AppState.refreshCalendarAccess()), `Sources/Awaaz/E2E/MeetingFixture.swift`, `Tests/AwaazTests/CalendarModelTests.swift` (CalendarModelTests), `Tests/AwaazTests/FakeCalendar.swift`, `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.tickingTimelines), `Tests/AwaazUITests/CalendarCardSnapshotTests.swift`, `Tests/AwaazUITests/Harness/CountingCalendar.swift`
 
-While the Meetings tab shows and the calendar is allowed, the card follows it: one read as it opens, one at each change the system reports (`EKEventStoreChanged`), and one when Awaaz becomes the active app, as when the person comes back from System Settings. Reads never run side by side, and changes that come during a read end in one more, not one each. A meeting still reads the calendar once, at its start (D26), whatever the card has.
+While the Meetings tab shows and the calendar is allowed, the card follows it: one read as it opens, one at each change the system reports (`EKEventStoreChanged`), and one when Awaaz becomes the active app, as when the person comes back from System Settings. Reads never run side by side, and changes that come during a read end in one more, not one each. A meeting reads the calendar for itself (D26, D60), whatever the card has.
 
 Apple ties the change notice to an `EKEventStore` and does not say that a process with none still gets it. So one store is made and asked for its accounts when the tab opens and let go when it is left, the one store the app keeps (D29); each read still makes its own. The notice says nothing of what changed, and Apple asks for everything to be read again.
 

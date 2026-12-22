@@ -945,7 +945,7 @@ final class MeetingCoordinator {
 
     // ADR 0017 D30
     // ADR 0017 D60
-    private func matchAgain() {
+    func matchAgain() {
         guard case .recording(let recording) = phase, live?.event == nil else { return }
         live?.naming?.cancel()
         live?.naming = matchEvent(recording)
