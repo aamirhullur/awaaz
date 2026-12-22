@@ -15,8 +15,10 @@ extension Brand {
         static let squareRadius: CGFloat = 3
         static let squareGap: CGFloat = 9
         static let sourceGap: CGFloat = 6
+        static let sourceWidth: CGFloat = 110
         static let rowHeight: CGFloat = 32
         static let shownRows = 8
+        static let shownHeight: CGFloat = 265
         static let searchedRows = 12
         static let noteBottom: CGFloat = 11
         static let offName: Double = 0.6

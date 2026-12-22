@@ -81,11 +81,13 @@ extension OffscreenUI {
                 #expect(Self.shows(waits, in: world))
                 await appState.calendars.read()
                 #expect(Self.shows(waits, in: world), "nothing new yet")
+                #expect(Self.shows("Kitchen plans", in: world))
                 calendar.add(CalendarStage.google)
                 await appState.calendars.read()
                 #expect(!Self.shows(waits, in: world))
                 #expect(Self.shows("Design team", in: world))
                 #expect(Self.shows("Missing a calendar?", in: world))
+                #expect(Self.shows("Roadmap review", in: world))
             }
         }
 

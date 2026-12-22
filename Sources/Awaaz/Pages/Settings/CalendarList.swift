@@ -23,9 +23,7 @@ struct CalendarList: View {
             // ADR 0017 D62
             if total > Brand.CalendarCard.shownRows {
                 ScrollView { rows }
-                    .frame(
-                        height: Brand.CalendarCard.rowHeight
-                            * CGFloat(Brand.CalendarCard.shownRows))
+                    .frame(height: Brand.CalendarCard.shownHeight)
             } else {
                 rows
             }

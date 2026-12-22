@@ -94,11 +94,15 @@ struct CalendarNextRow: View {
             }) {
                 HStack(spacing: Brand.CalendarCard.sourceGap) {
                     CalendarSquare(color: source.color)
-                    Text(source.name)
-                        .font(Brand.Card.note)
-                        .foregroundStyle(Brand.Color.textSecondary)
-                        .lineLimit(1)
+                    CappedWidth(cap: Brand.CalendarCard.sourceWidth) {
+                        Text(source.name)
+                            .font(Brand.Card.note)
+                            .foregroundStyle(Brand.Color.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
+                .fixedSize(horizontal: true, vertical: false)
+                .help(source.name)
                 .frame(minHeight: Brand.CalendarCard.nextLine)
                 .padding(.leading, Brand.Spacing.md)
             }

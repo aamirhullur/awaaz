@@ -29,7 +29,7 @@ nonisolated enum NextCall: Hashable {
         let seconds = start.timeIntervalSince(now)
         guard seconds > 0 else { return "now" }
         let minutes = Int((seconds / 60).rounded(.up))
-        if minutes < 60 { return "in \(minutes) min" }
+        if minutes < 120 { return "in \(minutes) min" }
         let days =
             calendar.dateComponents(
                 [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: start)

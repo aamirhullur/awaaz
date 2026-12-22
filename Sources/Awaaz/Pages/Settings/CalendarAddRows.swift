@@ -75,7 +75,7 @@ struct CalendarAddRows: View {
             ZStack {
                 if isDone {
                     Image(systemName: Brand.Symbol.copied)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Brand.Color.onAccent)
                         .accessibilityLabel("Done")
                 } else {
                     Text(number.formatted())

@@ -46,7 +46,10 @@ nonisolated final class CountingCalendar: MeetingCalendar {
     }
 
     func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
-        events.filter { event in event.calendarID.map { !off.contains($0) } ?? true }
+        let listed = Set(state.withLock { $0.accounts }.flatMap(\.calendars).map(\.id))
+        return events.filter { event in
+            event.calendarID.map { listed.contains($0) && !off.contains($0) } ?? true
+        }
     }
 
     func accounts() async -> [CalendarAccount] {

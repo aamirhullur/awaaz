@@ -19,7 +19,8 @@ import Testing
     @Test(
         arguments: [
             (-10.0, "now"), (0, "now"), (0.2, "in 1 min"), (25, "in 25 min"),
-            (59, "in 59 min"), (60, "in 1 hr"), (175, "in 3 hr"), (620, "in 10 hr"),
+            (90, "in 90 min"), (119, "in 119 min"), (120, "in 2 hr"), (175, "in 3 hr"),
+            (620, "in 10 hr"),
             (1235, "tomorrow"), (2 * 1440, "Thursday"), (6 * 1440, "Monday"),
             (7 * 1440 - 5, "in 7 days"),
         ] as [(Double, String)])

@@ -139,7 +139,6 @@ public struct CalendarEvent: Sendable, Equatable {
     public var people: [Attendee] { attendees.filter { $0.kind == .person || $0.kind == .unknown } }
 
     // ADR 0017 D55
-    /// Everyone invited besides the person, whose own address may be listed twice; a room booked is no one.
     var guests: [Attendee] {
         let yours = Set(attendees.filter(\.isYou).compactMap { $0.email?.lowercased() })
         return attendees.filter { attendee in
