@@ -121,6 +121,20 @@ import Testing
         #expect(fixture.takes.contains { $0.id == E2EFixture.audioTakeID })
     }
 
+    // ADR 0013 D455
+    @Test func theMeetingThatAsksNamesPointsAtLinesThatSayThem() throws {
+        #expect(fixture.meetings.count == 3)
+        let asking = try #require(
+            E2EFixture(now: now, calendar: calendar, asksNames: true).meetings.last)
+        #expect(asking.meeting.id == E2EFixture.askingMeetingID)
+        let clues = asking.speakers.compactMap(\.clue)
+        #expect(clues.map(\.name) == ["Tom Becker", "Nadia Ruiz"])
+        for clue in clues {
+            let line = try #require(asking.lines.first { $0.id == clue.line })
+            #expect(line.text.contains(clue.words))
+        }
+    }
+
     @Test func seedingFillsAThrowawayStore() throws {
         let root = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-e2e-seed-\(UUID().uuidString)")

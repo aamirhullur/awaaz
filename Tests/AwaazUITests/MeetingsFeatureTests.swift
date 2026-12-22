@@ -131,6 +131,33 @@ extension OffscreenUI {
             return view.subviews.lazy.compactMap(scrollView(in:)).first
         }
 
+        // ADR 0011 D414
+        @Test func theReasonInTheRenamePopoverIsAButtonToItsLine() throws {
+            var shown = 0
+            var accepted = 0
+            func popover(_ kind: SpeakerClue.Kind) -> SpeakerRenameView {
+                let suggested = SpeakerRenameSnapshots.said(kind, "Thanks, Tom")
+                return SpeakerRenameView(
+                    name: "Speaker 3", lines: 6,
+                    suggestion: SpeakerSuggestion(
+                        suggested: suggested, accept: { accepted += 1 },
+                        show: suggested.line == nil ? nil : { shown += 1 }),
+                    rename: { _ in }, cancel: {})
+            }
+            try popover(.thanked).inspect()
+                .find(viewWithAccessibilityIdentifier: "meetings.rename.reason").button().tap()
+            #expect(shown == 1)
+            #expect(accepted == 0, "looking at the line names nobody")
+            try popover(.thanked).inspect()
+                .find(viewWithAccessibilityIdentifier: "meetings.rename.suggestion").button().tap()
+            #expect(accepted == 1)
+            let last = try popover(.last).inspect()
+                .find(viewWithAccessibilityIdentifier: "meetings.rename.reason")
+            #expect(throws: (any Error).self, "no line of the talk names the last one left") {
+                try last.button()
+            }
+        }
+
         @Test func deleteOnThePageRemovesTheOpenMeeting() async throws {
             try await UIWorld.run { world in
                 let model = world.appState.transcripts

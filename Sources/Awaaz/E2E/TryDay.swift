@@ -2,6 +2,7 @@ import AwaazCore
 import AwaazMeetings
 import AwaazStore
 import Foundation
+import Synchronization
 
 // ADR 0013 D29
 @MainActor
@@ -273,35 +274,79 @@ enum TryDay {
         ]
     }
 
-    nonisolated struct Planned: MeetingCalendar {
-        let events: [CalendarEvent]
+    nonisolated final class Planned: MeetingCalendar {
+        private let events: [CalendarEvent]
+        private let answer: Mutex<CalendarAccess>
 
-        func access() async -> CalendarAccess { .granted }
-        func requestAccess() async -> CalendarAccess { .granted }
-        func events(from start: Date, to end: Date) async -> [CalendarEvent] {
-            events.filter { $0.start >= start && $0.start < end }
+        init(events: [CalendarEvent], access: CalendarAccess) {
+            self.events = events
+            answer = Mutex(access)
+        }
+
+        func access() async -> CalendarAccess { answer.withLock { $0 } }
+
+        func requestAccess() async -> CalendarAccess {
+            answer.withLock { access in
+                if access == .undecided { access = .granted }
+                return access
+            }
+        }
+
+        func accounts() async -> [CalendarAccount] {
+            guard answer.withLock({ $0 }) == .granted else { return [] }
+            return [
+                CalendarAccount(
+                    id: "work", name: "Harbour Maps", kind: .other,
+                    calendars: [
+                        .init(id: "own", name: "Sam", color: .blue),
+                        .init(id: "team", name: "Team", color: .green),
+                    ]),
+                CalendarAccount(
+                    id: "icloud", name: "iCloud", kind: .iCloud,
+                    calendars: [.init(id: "home", name: "Home", color: .orange)]),
+            ]
+        }
+
+        func changes() -> AsyncStream<Void> {
+            AsyncStream { changes in
+                changes.yield()
+                changes.finish()
+            }
+        }
+
+        func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
+            guard answer.withLock({ $0 }) == .granted else { return [] }
+            return events.filter {
+                $0.start >= start && $0.start < end && !off.contains($0.calendarID ?? "")
+            }
         }
     }
 
     static var calendar: Planned {
-        func event(_ start: Date, minutes: Int, _ title: String, _ names: [String]) -> CalendarEvent
-        {
+        func event(
+            _ start: Date, minutes: Int, _ title: String, _ names: [String],
+            on calendar: String = "own"
+        ) -> CalendarEvent {
             CalendarEvent(
                 title: title, start: start, end: start.addingTimeInterval(Double(minutes) * 60),
                 origin: .init(isDefault: true),
                 attendees: [.init(name: "Sam", email: nil, isYou: true)]
-                    + names.map { .init(name: $0, email: nil) })
+                    + names.map { .init(name: $0, email: nil) }, calendarID: calendar)
         }
-        return Planned(events: [
-            event(at(0, 17, 0), minutes: 30, "Design review", ["Priya", "Tom"]),
-            event(at(0, 18, 15), minutes: 30, "Paper samples", ["Marta"]),
-            event(at(1, 9, 40), minutes: 20, "Morning check-in", ["Priya", "Joan"]),
-            event(at(1, 11, 0), minutes: 60, "Tide tables, April", ["Joan"]),
-            event(at(2, 9, 40), minutes: 20, "Morning check-in", ["Priya", "Joan"]),
-            event(at(2, 10, 30), minutes: 45, "Paper test", ["Marta"]),
-            event(at(2, 15, 0), minutes: 30, "Sailing club", ["Priya"]),
-            event(at(3, 9, 40), minutes: 20, "Morning check-in", ["Priya", "Joan"]),
-            event(at(3, 14, 0), minutes: 45, "Harbour names", ["Joan"]),
-        ])
+        return Planned(
+            events: [
+                event(at(0, 17, 0), minutes: 30, "Design review", ["Priya", "Tom"]),
+                event(at(0, 18, 15), minutes: 30, "Paper samples", ["Marta"]),
+                event(
+                    at(1, 9, 40), minutes: 20, "Morning check-in", ["Priya", "Joan"], on: "team"),
+                event(at(1, 11, 0), minutes: 60, "Tide tables, April", ["Joan"]),
+                event(
+                    at(2, 9, 40), minutes: 20, "Morning check-in", ["Priya", "Joan"], on: "team"),
+                event(at(2, 10, 30), minutes: 45, "Paper test", ["Marta"]),
+                event(at(2, 15, 0), minutes: 30, "Sailing club", ["Priya"], on: "home"),
+                event(
+                    at(3, 9, 40), minutes: 20, "Morning check-in", ["Priya", "Joan"], on: "team"),
+                event(at(3, 14, 0), minutes: 45, "Harbour names", ["Joan"]),
+            ], access: MeetingFixture.calendarAccess() ?? .granted)
     }
 }

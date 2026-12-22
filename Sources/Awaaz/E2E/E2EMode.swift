@@ -183,8 +183,11 @@ nonisolated enum E2EMode {
         do {
             if tries { return try TryDay.seed(into: store) }
             let long = CommandLine.arguments.contains(E2EFixture.longAppFlag)
-            try E2EFixture(now: fixtureNow(), mail: long ? E2EFixture.longMail : E2EFixture.mail)
-                .seed(into: store, scratch: root.appending(path: "seed"))
+            try E2EFixture(
+                now: fixtureNow(), mail: long ? E2EFixture.longMail : E2EFixture.mail,
+                asksNames: CommandLine.arguments.contains(E2EFixture.asksNamesFlag)
+            )
+            .seed(into: store, scratch: root.appending(path: "seed"))
             Logger.app.notice("E2E fixture seeded")
         } catch {
             Logger.app.error("E2E fixture failed: \(error)")

@@ -116,16 +116,19 @@ nonisolated enum MeetingFixture {
     ]
 
     static func calendar(arguments: [String] = CommandLine.arguments) -> Schedule {
+        Schedule(access: calendarAccess(arguments: arguments) ?? .denied)
+    }
+
+    static func calendarAccess(arguments: [String] = CommandLine.arguments) -> CalendarAccess? {
         let named = arguments.firstIndex(of: calendarFlag).flatMap { index in
             arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
         }
-        let access: CalendarAccess =
-            switch named {
-            case "undecided": .undecided
-            case "granted": .granted
-            default: .denied
-            }
-        return Schedule(access: access)
+        return switch named {
+        case "undecided": .undecided
+        case "granted": .granted
+        case "denied": .denied
+        default: nil
+        }
     }
 
     final class Schedule: MeetingCalendar {

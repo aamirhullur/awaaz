@@ -626,6 +626,8 @@ final class MeetingCoordinator {
         let callIsBrowser = live?.callIsBrowser == true
         // ADR 0017 D55
         let invited = live?.event?.invited
+        // ADR 0017 D72
+        let invites = live?.event?.invites
         takes.dictating = nil
         live = nil
         callHearing = .waiting
@@ -654,8 +656,8 @@ final class MeetingCoordinator {
                 // ADR 0016 D16
                 if speaker != nil || marks?.isEmpty == false || invitee != nil {
                     try await sort(
-                        recording, with: speaker, marks: marks, invited: invitee, ending: ending,
-                        in: store)
+                        recording, with: speaker, marks: marks, invited: invitee, invites: invites,
+                        ending: ending, in: store)
                 } else {
                     try await Self.end(
                         recording.id, at: AppClock.now, state: .ready, ending: ending, in: store)
@@ -677,7 +679,7 @@ final class MeetingCoordinator {
     // ADR 0016 D16
     private func sort(
         _ recording: Recording, with speaker: SpeakerWorker?, marks: MeetMarks?,
-        invited: String?, ending: MeetingRecord.Ending?, in store: TakeStore
+        invited: String?, invites: InviteList?, ending: MeetingRecord.Ending?, in store: TakeStore
     ) async throws {
         let deadline = clock.deadline(after: SpeakerWorker.finishBudget)
         let endedAt = AppClock.now
@@ -700,7 +702,8 @@ final class MeetingCoordinator {
             unsorted(recording.id, speaker.unsorted ?? .failed)
         }
         await Self.completeSorting(
-            of: recording.id, with: sorting, marks: marks, invited: invited, in: store)
+            of: recording.id, with: sorting, marks: marks, invited: invited, invites: invites,
+            in: store)
     }
 
     // ADR 0016 D29
@@ -910,7 +913,7 @@ final class MeetingCoordinator {
     // ADR 0011 D408
     func events(from start: Date, to end: Date) async -> [CalendarEvent] {
         guard await calendar.access() == .granted else { return [] }
-        return await calendar.events(from: start, to: end)
+        return await calendar.events(from: start, to: end, off: settings.calendarsOff)
     }
 
     // ADR 0017 D30

@@ -99,7 +99,10 @@ extension E2E {
 
         static func shootMenu(_ app: AppSession, _ name: String) async throws {
             let menu = try #require(app.statusItem?.children.first { $0.role == "AXMenu" })
-            let frame = try #require(menu.frame)
+            try await shoot(try #require(menu.frame), name, for: app)
+        }
+
+        static func shoot(_ frame: CGRect, _ name: String, for app: AppSession) async throws {
             let image = try await SCScreenshotManager.captureImage(in: frame)
             let url = app.artifacts.appending(path: "\(name)-\(app.appearance.rawValue).png")
             let destination = try #require(

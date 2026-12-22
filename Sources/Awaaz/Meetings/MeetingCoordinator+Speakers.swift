@@ -9,7 +9,7 @@ extension MeetingCoordinator {
     @concurrent
     nonisolated static func completeSorting(
         of meeting: UUID, with sorting: SpeakerSorting?, marks: MeetMarks? = nil,
-        invited: String? = nil, in store: TakeStore
+        invited: String? = nil, invites: InviteList? = nil, in store: TakeStore
     ) async {
         let logger = Logger.app
         // ADR 0017 D55
@@ -31,9 +31,13 @@ extension MeetingCoordinator {
                         lines, keeping: speakers, marks: marks, invited: invited)
                     : SpeakerAssignment(
                         lines, by: sorting, marks: marks, invited: invited, voiceprints: prints)
+                // ADR 0017 D72
+                let offered = await namesFromTalk(
+                    of: meeting, lines, assignment, invites: invites, in: store)
+                let sorted = assignment.speakers(asking: offered)
                 try await store.onQueue { [assignment] store in
                     try store.completeSpeakerSorting(
-                        of: meeting, speakers: assignment.speakers, lines: assignment.lines)
+                        of: meeting, speakers: sorted, lines: assignment.lines)
                 }
                 let named = { (source: MeetingSpeakerRecord.NameSource) in
                     assignment.speakers.filter { $0.nameSource == source }.count
@@ -54,6 +58,26 @@ extension MeetingCoordinator {
         } catch {
             logger.error("meeting \(meeting, privacy: .public) ready not stored: \(error)")
         }
+    }
+
+    // ADR 0017 D72
+    private nonisolated static func namesFromTalk(
+        of meeting: UUID, _ lines: [MeetingLineRecord], _ assignment: SpeakerAssignment,
+        invites: InviteList?, in store: TakeStore
+    ) async -> [UUID: [NameSuggestion]] {
+        let unnamed = assignment.speakers.filter { $0.name == nil }.count
+        guard let invites, unnamed > 0 else { return [:] }
+        // ADR 0012 D75
+        let vocabulary = try? await store.onQueue { store in try store.vocabulary() }
+        let offered = assignment.suggestedNames(
+            in: lines, invites: invites, dictionary: vocabulary?.replacements ?? [])
+        let clear = offered.values.filter { $0.count == 1 }.count
+        let last = offered.values.filter { $0.contains { $0.clue.kind == .last } }.count
+        // ADR 0017 D31
+        Logger.app.notice(
+            "meeting \(meeting, privacy: .public) talk suggests a name for \(offered.count, privacy: .public) of \(unnamed, privacy: .public) unnamed speakers, \(clear, privacy: .public) of them one name and \(last, privacy: .public) as the last one left"
+        )
+        return offered
     }
 
     // ADR 0016 D26

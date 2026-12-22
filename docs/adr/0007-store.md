@@ -721,3 +721,19 @@ Where: `Sources/AwaazStore/TakeStore+Finding.swift` (SearchPlace, SearchStretch,
 A search for several words that asked the store for one of them, with a limit, could say that nothing was found while the line that held them all lay past the limit. A search now goes back through the history in stretches: each call reads the next so many rows by start and id, the order D104 pages by, returns those that may hold every word, and says where the next one begins, or nil once the oldest row was read. The rows are counted before they are judged, so a stretch costs the same whether or not it finds anything, the database is free for a take in between, and the caller can show what it has and stop.
 
 The store leaves out only what cannot match. A word is looked for anywhere in the text without regard to case, and a word of a call in its lines or in its speakers' names. SQLite folds the case of plain letters only and no accents, so text with a character outside plain ASCII is also compared with every letter that can carry a mark left open: "cafe" is found in text that writes it with an accent. The caller judges what comes back by its own rule. A full-text index would answer faster, but it is a second copy of every word to keep, seal and delete, and reading the rows is fast enough for one person's years.
+||||||| base
+
+
+### D119. The name the talk points at is kept with the voice until the voice has a name
+
+Where: `Sources/AwaazStore/SpeakerClue.swift` (SpeakerClue), `Sources/AwaazStore/MeetingSpeakerRecord.swift` (MeetingSpeakerRecord.clue), `Sources/AwaazStore/MeetingSpeakerRow.swift` (MeetingSpeakerRow), `Sources/AwaazStore/Migrations.swift` (v18), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.renameSpeaker(id:to:source:), TakeStore.nameUnsortedLines(of:track:speaker:to:)), `Tests/AwaazStoreTests/SpeakerClueStoreTests.swift`
+
+The end sort can point at a name for a voice that has none (ADR 0017 D72), and it reads the invite list to do so, which is gone once the call is over (ADR 0017 D31). So the answer is kept, and only the answer: migration v18 adds four columns to `meeting_speakers`, the name, the kind of clue, the line the words are in and the words. Who said them is not a column, since the line already says it, and a name given to that voice later then shows in the reason too. Of everyone invited, only the one person offered for that voice is written down.
+
+They are columns of the speaker rather than a table of their own because the clue has the speaker's life: it goes with the meeting by the same cascade (delete, Delete All, meeting keeping), it is in `StoredMeeting` and so comes back when a deleted meeting is put back, and the Undo of a rename, which puts whole speakers back (ADR 0011 D373), brings the question back with the old name. A table that followed the speaker would lose its row whenever a changed speaker is deleted and written again.
+
+A voice with a name has no clue: a rename clears the four columns in the same statement, and a speaker written with a name stores none, so an answered question is not on the disk either. A build from before v18 that names the voice leaves the columns filled; they read as no clue, since the voice has a name. A kind this build does not know reads as no clue, as D117 does for a name's source.
+
+Export All and `awaaz meetings show` leave the clue out. They write the names a meeting's speakers have, and this is a question nobody has answered; the words themselves are in the exported lines.
+
+The migration only adds columns with no foreign key, so it is registered with `foreignKeyChecks: .immediate`, for the reason in D118.

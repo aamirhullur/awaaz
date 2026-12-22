@@ -306,7 +306,9 @@ enum LineDemo {
 
         func access() async -> CalendarAccess { .granted }
         func requestAccess() async -> CalendarAccess { .granted }
-        func events(from start: Date, to end: Date) async -> [CalendarEvent] {
+        func accounts() async -> [CalendarAccount] { [] }
+        func changes() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+        func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
             events.filter { $0.start >= start && $0.start < end }
         }
     }

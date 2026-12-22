@@ -30,11 +30,15 @@ public struct MeetingSpeakerRecord: Sendable, Equatable, Codable, Identifiable {
     public var voice: [Float]?
     /// Seconds of speech the pass heard from the voice; nil with no voice.
     public var speech: TimeInterval?
+    // ADR 0007 D119
+    /// The name the talk points at while the voice has none; stored only for a speaker with no name. Never exported.
+    public var clue: SpeakerClue?
 
     /// Creates a record.
     public init(
         id: UUID = UUID(), label: Int, name: String? = nil, nameSource: NameSource? = nil,
-        voiceprintID: UUID? = nil, voice: [Float]? = nil, speech: TimeInterval? = nil
+        voiceprintID: UUID? = nil, voice: [Float]? = nil, speech: TimeInterval? = nil,
+        clue: SpeakerClue? = nil
     ) {
         self.id = id
         self.label = label
@@ -43,6 +47,7 @@ public struct MeetingSpeakerRecord: Sendable, Equatable, Codable, Identifiable {
         self.voiceprintID = voiceprintID
         self.voice = voice
         self.speech = speech
+        self.clue = clue
     }
 
     // ADR 0007 D114

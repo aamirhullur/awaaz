@@ -12,8 +12,10 @@ struct MeetingPeopleLine: View {
     let canRename: Bool
     let rename: (MeetingConversation.Voice, String) -> Void
     // ADR 0011 D402
-    var suggestions: [UUID: String] = [:]
+    var suggestions: [UUID: SuggestedName] = [:]
     let accept: (UUID) -> Void
+    // ADR 0011 D414
+    var show: ((Int64) -> Void)?
     @State private var renaming: MeetingConversation.Voice?
 
     var body: some View {
@@ -28,7 +30,7 @@ struct MeetingPeopleLine: View {
                         let person = people[index]
                         let offered = SpeakerSuggestion(
                             for: person.voice, in: suggestions, canRename: canRename,
-                            accept: accept)
+                            accept: accept, show: show)
                         SpeakerNameButton(
                             name: person.name, trailing: offered == nil ? item.after : "",
                             isEveryoneElse: person.voice == .them,
