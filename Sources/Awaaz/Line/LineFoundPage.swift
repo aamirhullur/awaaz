@@ -27,8 +27,11 @@ struct LineFoundPage: View {
 
     private var lead: String {
         if line.hits.isEmpty { return "Try fewer words." }
-        return line.hits.contains { line.week.contains($0.at) }
-            ? "The dots on the line show when." : "Before the week on the line."
+        return switch line.hits.count(where: { line.week.contains($0.at) }) {
+        case 0: "Before the week on the line."
+        case 1: "The dot on the line shows when."
+        default: "The dots on the line show when."
+        }
     }
 }
 
