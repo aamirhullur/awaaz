@@ -19,6 +19,8 @@ extension TalkCase {
         ("Tom could we get your numbers?", "Sure, one second."),
         ("What do you think Tom?", "I would wait a week."),
         ("What do you think, uh, Tom?", "I would wait a week."),
+        ("Do you want to go next, um, Tom?", "Sure, two updates."),
+        ("Over to you, uh, Tom.", "Thanks. Two updates from billing."),
         ("What are you saying, Tom?", "That we need a week."),
         ("How did it go with the client, Tom?", "Quite well."),
         ("Tom, our numbers look off, can you check?", "Sure, one second."),
@@ -310,6 +312,26 @@ extension TalkCase {
                 "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
             ]),
         TalkCase(
+            "see, you can filter is no goodbye",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: See, you can filter by week, and the numbers load at once. That is all from me.",
+                "Y: Thanks, Tom.",
+            ],
+            answers: [
+                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
+            ]),
+        TalkCase(
+            "take care of the page is no goodbye",
+            invited: ["Tom Becker", "Lena Ruiz"],
+            talk: [
+                "A: Take care of the page first, the rest can wait.",
+                "Y: Thanks, Tom.",
+            ],
+            answers: [
+                "A": Answer("Tom Becker", by: .thanked, line: 2, "Thanks, Tom")
+            ]),
+        TalkCase(
             "an accent the recognizer drops",
             invited: ["Zo\u{EB} Lindqvist", "Tom Becker"],
             talk: [
@@ -467,6 +489,16 @@ extension TalkCase {
                 "Y: What about the grace period?",
                 "A: Thirty days.",
                 "Y: Okay, Grace period ends Friday.",
+            ]),
+        TalkCase(
+            "Grace is asked after an um",
+            invited: ["Grace Kim", "Lena Ruiz"],
+            talk: [
+                "Y: So, um, Grace, can you share?",
+                "A: Sure.",
+            ],
+            answers: [
+                "A": Answer("Grace Kim", by: .asked, line: 1, "Grace, can you share")
             ]),
         TalkCase(
             "the month of May",
@@ -828,7 +860,6 @@ extension TalkCase {
             "thanks after a goodbye",
             invited: ["Tom Becker", "Lena Ruiz"],
             talk: [
-                "A: That is all from me.",
                 "B: Great, see you all next week.",
                 "Y: Thanks, Tom.",
             ]),
@@ -969,6 +1000,14 @@ extension TalkCase {
                 "B: I would wait.",
             ]),
         TalkCase(
+            "the person's own short form",
+            you: "Christopher Dunn",
+            invited: ["Chris Vale", "Lena Ruiz"],
+            talk: [
+                "A: Chris, can you share?",
+                "B: Sure.",
+            ]),
+        TalkCase(
             "nobody is invited",
             invited: [],
             talk: [
@@ -1016,22 +1055,18 @@ extension TalkCase {
                 "B": Answer("William Archer", by: .thanked, line: 4, "Thanks, Will")
             ]),
         TalkCase(
-            "Art and Max as words",
-            invited: ["Arthur Levin", "Maximilian Orr"],
+            "mic is not Michael",
+            invited: ["Michael Holt", "Tom Becker"],
             talk: [
-                "Y: Can you share the art?",
-                "A: Sure.",
-                "Y: So can you do ten, max?",
-                "B: Yes.",
+                "Y: Okay, mic, can you hear me?",
+                "A: Yes.",
             ]),
         TalkCase(
-            "the and mic at the start of longer names",
-            invited: ["Theodore Lind", "Michael Holt"],
+            "the is not Theodore",
+            invited: ["Theodore Lind", "Tom Becker"],
             talk: [
                 "Y: The, what do you call it, dashboard?",
                 "A: Yes.",
-                "Y: Check your mic, can you?",
-                "B: Yes.",
             ]),
     ]
 

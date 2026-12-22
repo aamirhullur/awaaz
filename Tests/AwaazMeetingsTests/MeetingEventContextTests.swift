@@ -199,6 +199,8 @@ import Testing
         #expect(Self.invited([you, jonah, declinedGroup]) == "Jonah Abernathy")
         let list = Attendee(name: "All Staff", email: "all-staff@kestrel.example")
         #expect(Self.invited([you, list]) == nil, "a mailing list the calendar gives as a person")
+        let titled = Attendee(name: "Product Design - All", email: "product@kestrel.example")
+        #expect(Self.invited([you, titled]) == nil, "the word after the dash says it is a list")
     }
 
     static func address(on host: String) -> String { "c_1a2b3c@\(host)" }

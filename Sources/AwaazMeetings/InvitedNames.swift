@@ -136,7 +136,10 @@ struct InvitedNames: Sendable {
 
     // ADR 0017 D57
     static func isGroup(_ name: String) -> Bool {
-        whole(name).contains { TalkWords.groups.contains($0) }
+        let sides = words(of: name).split(whereSeparator: isBreak)
+        let title: Form = (sides.last ?? []).flatMap { TalkSentence.split($0).flatMap(\.keys) }
+        return whole(name).contains { TalkWords.groups.contains($0) }
+            || (!title.isEmpty && title.allSatisfy { TalkWords.groups.contains($0) })
     }
 
     private static func isHeard(_ form: Form) -> Bool {
@@ -154,9 +157,8 @@ struct InvitedNames: Sendable {
 
     // ADR 0017 D59
     static func parts(of name: String) -> [Form] {
-        var words = name.replacing(#/\([^)]*\)|\[[^\]]*\]/#, with: " ")
-            .split(whereSeparator: \.isWhitespace).map(String.init)
-        if let title = words.dropFirst(2).firstIndex(where: { TalkSentence.split($0).isEmpty }) {
+        var words = Self.words(of: name)
+        if let title = words.dropFirst(2).firstIndex(where: isBreak) {
             words.removeSubrange(title...)
         }
         var sides: [[Form]] = []
@@ -176,6 +178,15 @@ struct InvitedNames: Sendable {
             parts.removeFirst()
         }
         return parts
+    }
+
+    private static func words(of name: String) -> [String] {
+        name.replacing(#/\([^)]*\)|\[[^\]]*\]/#, with: " ")
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    private static func isBreak(_ word: String) -> Bool {
+        word != "&" && word != "+" && TalkSentence.split(word).isEmpty
     }
 
     static func whole(_ name: String) -> Form { parts(of: name).flatMap(\.self) }

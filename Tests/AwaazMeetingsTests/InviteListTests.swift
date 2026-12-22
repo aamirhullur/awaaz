@@ -105,6 +105,9 @@ import Testing
             Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
             Attendee(name: "Design Team", email: "design@kestrel.example"),
             Attendee(name: "Kestrel - Data Team", email: "data@kestrel.example"),
+            Attendee(name: "Product Design - All", email: "product@kestrel.example"),
+            Attendee(name: "Customer Success | Team", email: "success@kestrel.example"),
+            Attendee(name: "Product Design & Research Team", email: "research@kestrel.example"),
             Attendee(name: nil, email: "all-staff@kestrel.example"),
             Attendee(name: nil, email: "all-staff@kestrel.example", kind: .unknown),
         ])
