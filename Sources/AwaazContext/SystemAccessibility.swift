@@ -25,7 +25,7 @@ public struct SystemAccessibility: AccessibilityReading {
 
     public func focusedText() -> FocusedText {
         // ADR 0005 D255
-        guard let app = AccessibilityStart.focusedApp(),
+        guard let app = AccessibilityStart.focusedApp() ?? appInFront(),
             let element = Self.element(app, kAXFocusedUIElementAttribute)
         else { return FocusedText() }
         AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
@@ -36,6 +36,12 @@ public struct SystemAccessibility: AccessibilityReading {
         return FocusedText(
             selection: Self.string(element, kAXSelectedTextAttribute),
             value: Self.string(element, kAXValueAttribute))
+    }
+
+    // ADR 0005 D257
+    private func appInFront() -> AXUIElement? {
+        guard #available(macOS 27.3, *) else { return nil }
+        return frontmostApp().flatMap { AccessibilityStart.app($0.pid) }
     }
 
     // ADR 0006 D13
