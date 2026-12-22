@@ -92,8 +92,10 @@ for bundle in "$BIN_DIR"/*.bundle; do
 done
 
 FRAMEWORKS=()
+# ADR 0020 D2
+LINKED="$(otool -L "$BIN_DIR/$PRODUCT" "$BIN_DIR/$HELPER" "$BIN_DIR/$COMMAND")"
 for framework in "$BIN_DIR"/*.framework; do
-  [ -d "$framework" ] || continue
+  [[ "$LINKED" == *"/${framework##*/}/"* ]] || continue
   mkdir -p "$CONTENTS/Frameworks"
   cp -R "$framework" "$CONTENTS/Frameworks/"
   FRAMEWORKS+=("$CONTENTS/Frameworks/$(basename "$framework")")
