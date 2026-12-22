@@ -24,6 +24,9 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=script/person-only.sh
+source "$ROOT_DIR/script/person-only.sh"
+may_build
 # shellcheck source=script/e2e-paths.sh
 source "$ROOT_DIR/script/e2e-paths.sh"
 export AWAAZ_SCRATCH_PATH="${AWAAZ_SCRATCH_PATH:-.build}"
