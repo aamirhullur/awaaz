@@ -161,6 +161,12 @@ final class MeetingCoordinator {
         var acrossPause = false
     }
 
+    // ADR 0017 D60
+    private struct MatchedEvent {
+        let context: MeetingEventContext
+        let calendarID: String?
+    }
+
     private struct Live {
         let id: UUID
         // ADR 0017 D50
@@ -214,7 +220,7 @@ final class MeetingCoordinator {
         var windowRead: WindowRead?
         var dictionary: LineDictionary?
         var naming: Task<Void, Never>?
-        var event: MeetingEventContext?
+        var event: MatchedEvent?
 
         // ADR 0017 D2
         var closing: Closing {
@@ -279,7 +285,12 @@ final class MeetingCoordinator {
     var callUnheard: Bool { callHearing == .unheard }
     // ADR 0017 D45
     private(set) var people: [String] = []
-    var settings: Settings
+    var settings: Settings {
+        didSet {
+            // ADR 0017 D60
+            if settings.calendarsOff != oldValue.calendarsOff { useEvent() }
+        }
+    }
     // ADR 0017 D12
     private(set) var store: TakeStore?
     @ObservationIgnored let meet = MeetCalls()
@@ -625,9 +636,9 @@ final class MeetingCoordinator {
         guard live?.id == recording.id else { return }
         let callIsBrowser = live?.callIsBrowser == true
         // ADR 0017 D55
-        let invited = live?.event?.invited
+        let invited = eventContext?.invited
         // ADR 0017 D72
-        let invites = live?.event?.invites
+        let invites = eventContext?.invites
         takes.dictating = nil
         live = nil
         callHearing = .waiting
@@ -719,7 +730,7 @@ final class MeetingCoordinator {
         let call =
             live.callIsBrowser ? meet.record(from: recording.startedAt, to: AppClock.now) : nil
         var invited = excerpt
-        if invited.invite(SpeakerNameOrder.invited(live.event?.invited, meet: call)) {
+        if invited.invite(SpeakerNameOrder.invited(eventContext?.invited, meet: call)) {
             excerpt = invited
         }
     }
@@ -903,7 +914,20 @@ final class MeetingCoordinator {
         }
     }
 
-    var eventContext: MeetingEventContext? { live?.event }
+    // ADR 0017 D60
+    var eventContext: MeetingEventContext? {
+        guard let event = live?.event,
+            event.calendarID.map({ settings.calendarsOff.contains($0) }) != true
+        else { return nil }
+        return event.context
+    }
+
+    // ADR 0017 D60
+    private func useEvent() {
+        guard let recording, live?.event != nil else { return }
+        know(eventContext?.knownNames ?? [])
+        offerCalendar(of: recording)
+    }
 
     // ADR 0017 D29
     func calendarAccess() async -> CalendarAccess {
@@ -968,9 +992,8 @@ final class MeetingCoordinator {
             event, callApp: recording.appBundleID, isBrowser: inBrowser)
         // ADR 0017 D28
         if live?.id == recording.id {
-            live?.event = context
-            know(context.knownNames)
-            offerCalendar(of: recording)
+            live?.event = MatchedEvent(context: context, calendarID: event.calendarID)
+            useEvent()
         }
         // ADR 0017 D31
         logger.notice(

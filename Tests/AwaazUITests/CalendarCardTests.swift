@@ -131,6 +131,11 @@ extension OffscreenUI {
                 ListStage(model: list, query: query), size: Self.listSize, appearance: .light
             ) { host in
                 #expect(list.said.isEmpty)
+                if !query.isEmpty {
+                    let all = CGFloat(rooms) * Brand.CalendarCard.rowHeight
+                    let hides = Self.pump(host) { (1..<all).contains(Self.listHeight(in: host)) }
+                    #expect(hides, "the search hides rows before the account arrives")
+                }
                 list.add(CalendarStage.iCloud)
                 #expect(
                     Self.pump(host) { Self.showsTheLast(of: rooms + 1, in: host) },
@@ -158,6 +163,31 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0017 D64
+        @Test func aNewAccountHiddenAndShownAgainIsNotTintedAgain() {
+            let list = ListModel([CalendarStage.iCloud])
+            list.isActive = false
+            Offscreen.host(ListStage(model: list), size: Self.listSize, appearance: .light) {
+                host in
+                func run(for seconds: TimeInterval) {
+                    RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+                    host.layoutSubtreeIfNeeded()
+                }
+                let plain = Self.edge(of: host)
+                list.add(CalendarStage.google)
+                #expect(Self.pump(host) { Self.edge(of: host) != plain }, "it arrives tinted")
+                list.isActive = true
+                #expect(Self.pump(host) { Self.edge(of: host) == plain })
+                run(for: 1)
+                list.isActive = false
+                list.accounts = [CalendarStage.iCloud]
+                run(for: 0.5)
+                list.accounts = [CalendarStage.google, CalendarStage.iCloud]
+                run(for: 0.5)
+                #expect(Self.edge(of: host) == plain, "its tint has faded once")
+            }
+        }
+
         private static let listSize = Offscreen.Size.fixed(CGSize(width: 480, height: 400))
 
         private static func pump(_ host: NSView, until done: () -> Bool) -> Bool {
@@ -175,9 +205,13 @@ extension OffscreenUI {
             return view.subviews.lazy.compactMap(scrollView(in:)).first
         }
 
+        private static func listHeight(in host: NSView) -> CGFloat {
+            scrollView(in: host)?.documentView?.frame.height ?? 0
+        }
+
         private static func showsTheLast(of calendars: Int, in host: NSView) -> Bool {
             guard let scroll = scrollView(in: host) else { return false }
-            let height = scroll.documentView?.frame.height ?? 0
+            let height = listHeight(in: host)
             return height > CGFloat(calendars) * Brand.CalendarCard.rowHeight
                 && scroll.contentView.bounds.maxY >= height - 1
         }

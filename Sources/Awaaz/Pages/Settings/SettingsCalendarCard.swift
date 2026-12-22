@@ -65,7 +65,7 @@ struct SettingsCalendarCard: View {
                     AwaazCardDivider()
                     CalendarList(
                         accounts: model.accounts, arrived: model.arrived, counts: week?.counts,
-                        off: off, turn: { turn($0, on: $1) })
+                        off: off, turn: { turn($0, on: $1) }, query: "")
                     Self.note(Self.leftOut)
                         .padding(.top, Brand.Spacing.xs)
                 }
