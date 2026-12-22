@@ -304,6 +304,22 @@ extension OffscreenUI {
                 size: .width(Brand.Meeting.width + 24), named: "panel-long-line")
         }
 
+        // ADR 0011 D423
+        @Test(arguments: [
+            ("panel-titled", "Kestrel weekly sync"),
+            ("panel-titled-long", "Planning the spring release with design, support and partners"),
+        ])
+        func aPanelNamedByTheCalendar(name: String, title: String) {
+            Snapshots.assertScreens(
+                MeetingPanelContent(
+                    appName: "Parley", appIcon: nil, minute: 31, isPaused: false,
+                    excerpt: Self.excerpt, title: title
+                )
+                .meetingSurface(radius: Brand.Meeting.radius)
+                .padding(12),
+                size: .width(Brand.Meeting.width + 24), named: name)
+        }
+
         // ADR 0011 D397
         static var namedExcerpt: MeetingExcerpt {
             var excerpt = Self.excerpt

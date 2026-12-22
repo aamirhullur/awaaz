@@ -6,9 +6,15 @@ public protocol FocusReading: Sendable {
     func snapshot() -> FocusSnapshot?
     /// The characters around the focused element's caret right now, or nil when it cannot say.
     func surroundings() -> CaretSurroundings?
+    // ADR 0005 D258
+    /// The web class names on the focused element and its nearest ancestors, empty for a native one; nil when it cannot say.
+    func classNames() -> [String]?
 }
 
 extension FocusReading {
     /// A reader that knows nothing of the text: the paste is spaced as if it could not be read.
     public func surroundings() -> CaretSurroundings? { nil }
+
+    /// A reader that knows nothing of the element: a list stays on one line.
+    public func classNames() -> [String]? { nil }
 }

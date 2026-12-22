@@ -3,6 +3,9 @@ import SwiftUI
 extension Brand {
     nonisolated enum Meetings {
         static let previewLines = 2
+        // ADR 0011 D423
+        static let rowTitle: SwiftUI.Font = .system(size: 15, weight: .medium)
+        static let rowLine: SwiftUI.Font = .system(size: 13)
         static let liveDot: CGFloat = 6
         static let liveLabel: SwiftUI.Font = .system(size: 10.5, weight: .medium)
         static let speaker: SwiftUI.Font = .system(size: 12, weight: .semibold)

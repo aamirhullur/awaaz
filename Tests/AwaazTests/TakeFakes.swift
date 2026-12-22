@@ -563,6 +563,7 @@ struct FakeFocus: FocusReading {
         pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
 
     var around: CaretSurroundings?
+    var classes: [String]? = []
     let asks = Asks()
     let gate = Gate(open: true)
 
@@ -575,6 +576,11 @@ struct FakeFocus: FocusReading {
     func surroundings() -> CaretSurroundings? {
         asks.note()
         return around
+    }
+
+    func classNames() -> [String]? {
+        asks.note()
+        return classes
     }
 }
 
@@ -1037,6 +1043,7 @@ final class FakeCarryEvents: CarryEvents {
 
 final class MovableFocus: FocusReading, @unchecked Sendable {
     private let state = Mutex<FocusSnapshot?>(nil)
+    private let classed = Mutex<[String]?>([])
     private let gated = Mutex<Gate?>(nil)
     let asks = Asks()
 
@@ -1048,6 +1055,16 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
     var now: FocusSnapshot? {
         get { state.withLock { $0 } }
         set { state.withLock { $0 = newValue } }
+    }
+
+    var classes: [String]? {
+        get { classed.withLock { $0 } }
+        set { classed.withLock { $0 = newValue } }
+    }
+
+    func classNames() -> [String]? {
+        asks.note()
+        return classes
     }
 
     func snapshot() -> FocusSnapshot? {

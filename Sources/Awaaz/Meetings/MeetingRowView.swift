@@ -22,15 +22,16 @@ struct MeetingRowView: View {
                 .frame(width: Brand.Journal.timeColumnWidth, alignment: .leading)
                 .padding(.top, Brand.Spacing.xs)
                 VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
-                    Text(row.preview ?? row.emptyLine)
-                        .font(Brand.Font.takeText)
-                        .lineSpacing(Brand.Journal.textLineSpacing)
-                        .foregroundStyle(
-                            row.preview == nil ? Brand.Color.textTertiary : Brand.Color.textPrimary
-                        )
-                        .lineLimit(Brand.Meetings.previewLines)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, Brand.Journal.textInset)
+                    if let title = row.title {
+                        titled(title)
+                    } else {
+                        said(in: Brand.Color.textPrimary)
+                            .font(Brand.Font.takeText)
+                            .lineSpacing(Brand.Journal.textLineSpacing)
+                            .lineLimit(Brand.Meetings.previewLines)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, Brand.Journal.textInset)
+                    }
                     meta
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,6 +51,24 @@ struct MeetingRowView: View {
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the meeting")
         .accessibilityIdentifier("meetings.row")
+    }
+
+    // ADR 0011 D423
+    private func titled(_ title: String) -> some View {
+        VStack(alignment: .leading, spacing: Brand.Journal.textLineSpacing) {
+            Text(title)
+                .font(Brand.Meetings.rowTitle)
+                .foregroundStyle(Brand.Color.textPrimary)
+            said(in: Brand.Color.textSecondary)
+                .font(Brand.Meetings.rowLine)
+        }
+        .lineLimit(1)
+        .padding(.vertical, Brand.Journal.textInset)
+    }
+
+    private func said(in color: Color) -> some View {
+        Text(row.preview ?? row.emptyLine)
+            .foregroundStyle(row.preview == nil ? Brand.Color.textTertiary : color)
     }
 
     private var meta: some View {

@@ -174,9 +174,10 @@ extension CalendarEvent {
             isAllDay: event.isAllDay,
             isCanceled: event.status == .canceled, isFree: event.availability == .free,
             location: event.location, url: event.url, notes: event.notes,
-            attendees: (invited + [organizer].compactMap(\.self)).map {
-                Attendee($0, organizes: $0.url == event.organizer?.url)
-            },
+            attendees: Attendee.inOrder(
+                (invited + [organizer].compactMap(\.self)).map {
+                    Attendee($0, organizes: $0.url == event.organizer?.url)
+                }),
             externalID: event.calendarItemExternalIdentifier,
             calendarID: event.calendar?.calendarIdentifier
         )
@@ -215,6 +216,16 @@ extension CalendarEvent.Attendee {
         self.init(
             name: participant.name, email: email, kind: kind, isYou: participant.isCurrentUser,
             response: Response(participant.participantStatus, organizes: organizes))
+    }
+
+    // ADR 0017 D61
+    nonisolated static func inOrder(_ guests: [Self]) -> [Self] {
+        guests.sorted { one, other in
+            let names = (one.name ?? one.email ?? "").localizedStandardCompare(
+                other.name ?? other.email ?? "")
+            guard names == .orderedSame else { return names == .orderedAscending }
+            return (one.email ?? "") < (other.email ?? "")
+        }
     }
 }
 

@@ -89,6 +89,28 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D423
+        @Test func meetingsTitled() async throws {
+            try await UIWorld.run { world in
+                for (id, title) in [
+                    (E2EFixture.namedMeetingID, "Kestrel weekly sync"),
+                    (
+                        E2EFixture.interruptedMeetingID,
+                        "Planning the spring release with design, support and the two partner teams in Lisbon and Osaka"
+                    ),
+                ] {
+                    let titled = try world.store.titleUntitledMeeting(id: id, title)
+                    #expect(titled)
+                }
+                let live = try MeetingsSnapshotCall.start(in: world)
+                let titled = try world.store.titleUntitledMeeting(id: live, "Launch check")
+                #expect(titled)
+                world.appState.transcripts.reload()
+                world.appState.page = .meetings
+                Snapshots.assertWindow(world, named: "meetings-titled")
+            }
+        }
+
         @Test func meetingsEmpty() async throws {
             try await UIWorld.run(seeded: false) { world in
                 world.appState.page = .meetings

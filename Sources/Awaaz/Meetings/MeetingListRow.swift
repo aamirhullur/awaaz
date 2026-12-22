@@ -4,7 +4,8 @@ import Foundation
 nonisolated struct MeetingListRow: Identifiable, Equatable {
     let id: UUID
     let startedAt: Date
-    let title: String
+    // ADR 0011 D423
+    let title: String?
     let appName: String
     let appBundleID: String?
     let state: MeetingRecord.State
@@ -17,7 +18,7 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
         let meeting = summary.meeting
         id = meeting.id
         startedAt = meeting.startedAt
-        title = Self.title(of: meeting)
+        title = meeting.title
         appName = meeting.appName ?? "Call"
         appBundleID = meeting.appBundleID
         state = meeting.state
