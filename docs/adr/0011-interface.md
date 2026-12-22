@@ -1438,7 +1438,7 @@ The panel never takes focus, so VoiceOver hears state changes as announcements.
 
 Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice)
 
-What the pill says when learning from fixes has something to tell: the words it added, what an undo of them did, or a rule whose output the person corrected; and the words a take took out for good (D403). A value the pill draws; `FixLearning` makes it and handles its one button.
+What the pill says when learning from fixes has something to tell: the words it added, what an undo of them did, or a rule whose output the person corrected; and the words a take took out for good (D420). A value the pill draws; `FixLearning` makes it and handles its one button.
 
 ### D253. VoiceOver notices with a button stay 10s
 
@@ -2372,7 +2372,7 @@ The offer sits in the people line because that line lists each speaker once: it 
 
 `SpeakerSuggestionTests` checks the offers through the page's model on a real store: an unsure voice is offered the name and a far or short one is not; taking it stores the name as typed, teaches the voiceprint, says so to VoiceOver, and Undo forgets it and brings the offer back; taking one for a name only Meet taught relearns that voiceprint from the taken voice alone, and Undo puts Meet's back; the offer the people line and the turns build takes the name through the model; two voices offering one person lose it once one takes it; a voice within 0.20 that a nearer voice kept from the name is offered it once that voice is renamed; typing another name ends the offer; an answer read for a meeting no longer open, or for a meeting renamed since, is dropped; a newer read cancels the ones it replaces, so a rename and its Undo before any read runs scan once; voices with under 30 s of speech read no voiceprints; no voiceprints, a name the meeting has, or a call still recording offer nothing; and twenty voices with long and accented names are each offered theirs. Three snapshot tests in `SpeakerRenameSnapshotTests` show the chip beside two voices offering one name and a long and an accented name at the narrow width, twenty voices, and the popover; CI leaves out the UI tests, whose references match only the Mac that recorded them, so they are recorded and checked on a Mac.
 
-### D403. Words taken out are shown crossed out, with Put it back beside them
+### D420. Words taken out are shown crossed out, with Put it back beside them
 
 Where: `Sources/Awaaz/Preview/PreviewNotice.swift` (PreviewNotice.tookOut, PreviewNotice.wordsBack, PreviewNotice.crossesOutCaption, PreviewNotice.others); `Sources/Awaaz/Preview/PreviewNoticeView.swift` (PreviewNoticeView); `Sources/Awaaz/Preview/PreviewDemo.swift` (PreviewDemo.tookOut); `Tests/AwaazUITests/NoticeSnapshotTests.swift`; `Tests/AwaazUITests/LayoutCollisionTests.swift`
 

@@ -76,7 +76,7 @@ extension OffscreenUI {
             notice(
                 "misfire", shows: ["topLine", "button"],
                 .misfire(written: "Aetme", rule: "a etme to Aetme")),
-            // ADR 0011 D403
+            // ADR 0011 D420
             notice(
                 "took out", shows: ["keys", "keys.cap", "button"],
                 .tookOut(["on Monday, no wait,"], ownsKeys: true)),

@@ -5,7 +5,7 @@ struct PreviewNotice: Equatable {
     enum Symbol: Equatable {
         case dictionary
         case done
-        // ADR 0011 D403
+        // ADR 0011 D420
         case tookOut
     }
 
@@ -17,7 +17,7 @@ struct PreviewNotice: Equatable {
     var changes: [Change] = []
     var question: String?
     var caption: String
-    // ADR 0011 D403
+    // ADR 0011 D420
     var crossesOutCaption = false
     var others = 0
     var symbol: Symbol
@@ -81,7 +81,7 @@ struct PreviewNotice: Equatable {
             hold: addedHold, announcement: "\(question) \(rule).")
     }
 
-    // ADR 0011 D403
+    // ADR 0011 D420
     static func tookOut(_ words: [String], ownsKeys: Bool) -> PreviewNotice {
         let longest = words.max { $0.count < $1.count } ?? ""
         let others = max(0, words.count - 1)

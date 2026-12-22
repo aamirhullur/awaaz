@@ -4,7 +4,7 @@ import Testing
 @testable import Awaaz
 
 extension OffscreenUI {
-    // ADR 0011 D403
+    // ADR 0011 D420
     @MainActor
     @Suite("Notice snapshots")
     struct NoticeSnapshots {

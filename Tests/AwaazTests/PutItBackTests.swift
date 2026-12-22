@@ -1,4 +1,6 @@
 import AwaazCore
+import AwaazHotkey
+import AwaazInsert
 import AwaazStore
 import AwaazTestSupport
 import CoreGraphics
@@ -333,7 +335,7 @@ import Testing
         }
     }
 
-    // ADR 0011 D403
+    // ADR 0011 D420
     @Test func theLongestStretchIsNamedAndTheOthersAreCounted() {
         let notice = PreviewNotice.tookOut(
             ["the red, no,", "on Monday, no wait,", "or rather"], ownsKeys: true)
