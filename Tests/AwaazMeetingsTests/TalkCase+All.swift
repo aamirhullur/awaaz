@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazMeetings
 
 // ADR 0017 D57
 extension TalkCase {
