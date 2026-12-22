@@ -66,9 +66,18 @@ struct PreviewNoticeView: View {
             Text(notice.caption)
                 .font(Brand.Font.panelCaption)
                 .tracking(Brand.Font.Tracking.panelCaption)
-                .foregroundStyle(Brand.Color.textSecondary)
+                .strikethrough(notice.crossesOutCaption)
+                .foregroundStyle(captionColor)
                 .lineLimit(1)
                 .layoutProbe("caption")
+            if notice.others > 0 {
+                Text("+\(notice.others) more")
+                    .font(Brand.Font.panelCaption)
+                    .tracking(Brand.Font.Tracking.panelCaption)
+                    .foregroundStyle(Brand.Color.textSecondary)
+                    .fixedSize()
+                    .layoutProbe("others")
+            }
             if notice.action != nil || notice.showsKeys {
                 Spacer(minLength: Self.actionGap)
             }
@@ -85,12 +94,9 @@ struct PreviewNoticeView: View {
     @ViewBuilder private var symbol: some View {
         switch notice.symbol {
         case .dictionary:
-            Image(systemName: "book.closed.fill")
-                .font(.system(size: Brand.Panel.indicatorSymbolSize - 2))
-                .foregroundStyle(Brand.Color.textSecondary)
-                .frame(
-                    width: Brand.Panel.indicatorSymbolSize,
-                    height: Brand.Panel.indicatorSymbolSize)
+            quiet("book.closed.fill")
+        case .tookOut:
+            quiet(Brand.Symbol.undoLastTake)
         case .done:
             Image(systemName: Brand.Symbol.granted)
                 .symbolRenderingMode(.palette)
@@ -100,6 +106,15 @@ struct PreviewNoticeView: View {
                     width: Brand.Panel.indicatorSymbolSize,
                     height: Brand.Panel.indicatorSymbolSize)
         }
+    }
+
+    private func quiet(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: Brand.Panel.indicatorSymbolSize - 2))
+            .foregroundStyle(Brand.Color.textSecondary)
+            .frame(
+                width: Brand.Panel.indicatorSymbolSize,
+                height: Brand.Panel.indicatorSymbolSize)
     }
 
     private var keys: some View {
@@ -143,6 +158,10 @@ struct PreviewNoticeView: View {
                 model.noticeActionFrame = frame
             }
             .accessibilityAddTraits(.isButton)
+    }
+
+    private var captionColor: Color {
+        notice.crossesOutCaption ? Brand.Color.accent : Brand.Color.textSecondary
     }
 
     private var hintColor: Color {

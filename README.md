@@ -68,7 +68,7 @@ This app leaves out its English speech model. The first time it opens, it downlo
 |---|---|
 | Tap Fn | starts a take; tap again to paste |
 | Escape | cancels the take |
-| Control Option Z | undoes the last take |
+| Control Option Z | undoes the last take; if it took out words, the first press puts them back |
 | Control Option C | copies the last take |
 
 These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hold Fn while you speak and paste when you let go. The dictation key, Undo, Copy and the raw-mode shortcut, which has no default, can all be changed in Settings, Keys.

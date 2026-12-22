@@ -119,3 +119,37 @@ A few things are still said out loud because they look like a correction and are
 A fourth person tried the new rule on 160 fresh sentences: 4 lost words instead of 21, three of them where a cut took only part of a slip or read "the thing I mean" as a cue. A fifth wrote 200: again 4 lost words, one here ("I will not, I repeat, will not") and three in the repeats the first cleanup removes (ADR 0008 D144), none of them among the 60 ordinary sentences and none in the 20 long takes. The rule above includes what both showed.
 
 Measured on the same saved scores of the same model, so only the rule differs. On the 908 sentences of the blind sets so far, all of them seen by now, 4 come out changed and still wrong instead of 74, each with one of its two slips left in and no meant word lost, and 306 corrections come out right instead of 326. On 1,000 hand-written sentences with nothing to take out it harms none instead of 49; on 1,000 hard ones with a correction it gets 171 instead of 239 right and spoils 59 instead of 319. On recordings of real talk it wrongly cuts 0.3% of clean clips instead of 2.4%, as few as with no model at all, finds 71% of the slips instead of 75%, and 97% of what it cuts is right instead of 91%. The price is in public dictation, where it finds 62% of the slips instead of 83%: the rest are swaps with no cue, which read the same as a list or a second thought, and whole sentences said twice.
+
+### D18. Words are lost when they do not come again right after
+
+Where: `Sources/AwaazWriting/LostWords.swift` (ShapedText.lostWords); `Tests/AwaazWritingTests/LostWordsTests.swift`
+
+A wrong cut loses words without a trace, and people who tried the cut would keep it only if every cut were shown. Showing every word that goes would be noise: most takes lose an "um" or a stutter, and nothing is lost with those. So a stretch of removed words counts only when its words are gone from the text. Sound fillers at its edges are left out of it, and a stretch of only fillers is nothing. A stretch that is said again right after, once or several times over ("the the the box", "I think I think we"), is nothing either. A stretch that comes again only in part, or later, is lost: "So what next? What do you think" loses "what next?".
+
+It is worked out from what the take already keeps, the transcript and the ranges the passes removed from it (`ShapedText.heard`, `ShapedText.removed`), so nothing new is stored and it cannot disagree with what was cut. Words are shown as heard, not as the dictionary would write them. It does not ask which pass removed a stretch. The spoken cleanup takes out only fillers and repeats, so on its own it loses none. A broken-off start the recognizer wrote as a word of its own ("proj project") is taken out only by the model, and is offered, since it does not come again.
+
+### D19. A take that lost words offers them back
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.tookOut, TakeCoordinator.CutPaste, TakeCoordinator.Session.asHeard, TakeCoordinator.shape, TakeCoordinator.insert); `Tests/AwaazTests/PutItBackTests.swift`
+
+Right after the paste, never before it, the coordinator looks at what the take lost. If anything, the pill offers it back once Inserted has left (ADR 0009 D201, ADR 0011 D420), and the coordinator keeps what putting back needs: the paste's receipt, the mode, what stood around the caret, and how to write the take as heard. That last one is the same shaping the take had, with the same dictionary and the same rules, over the transcript instead of the text after the cleanup and the cut, so names, commands and capitals come out as they would have. It is worked out only when asked for. Every word said comes back, fillers and stutters too: the pill promises "word for word", and a person who distrusts one cut should not have to wonder about another.
+
+One take is kept, the newest paste, in memory only. Nothing is offered for a take that was not pasted by Awaaz into a field (left on the clipboard, carried, dropped, refused by a password field), since there is no paste to replace, nor for one that joined a carried take, whose paste holds more than its own words. Only a count of stretches is logged.
+
+A take with an offer does not fly to its field (ADR 0011 D392): the pill would leave and come back in the same place half a second later.
+
+### D20. The key puts the words back first, then removes the take
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.undoLastTake, TakeCoordinator.putWordsBack, TakeCoordinator.isPuttingBack); `Sources/Awaaz/Preview/PreviewPhase.swift` (PreviewPhase.putBackRefusedCaption, PreviewPhase.putBackWaitsCaption); `Tests/AwaazTests/PutItBackTests.swift`
+
+Control Option Z already undoes the last thing Awaaz did, so it takes the newest step back each time. While a dictionary notice is on screen the press is the notice's, as before (ADR 0009 D33): it is what the person is looking at, and it came after the cut. Otherwise, while the newest paste is a take that lost words, the press puts them back. The next press removes the paste, as it does today for any take. A take that lost nothing is untouched by this: its first press removes it. The key works after the offer has left the pill, for as long as that take is the newest paste; the button only while it is shown.
+
+The words go back by replacing the paste (ADR 0005 D270), so they stand where they were said, in the same field. The field's text around the paste may have changed; the paste itself may not. When it has, or the app or the field is another, nothing is touched and the pill says "Not put back, the text has changed. Your words are in Takes." A refusal keeps the offer for the key, so going back to the field and pressing again works. When the focus leaves between the removal and the paste, the whole take is on the clipboard and the pill says that, as it does for a take. While a take is still on its way the press is refused, as every undo is (ADR 0001 D78), with "Not put back. A take is still running."
+
+Putting back waits on the field's app, so a second press can come meanwhile. It does nothing: it was meant for the same offer, and removing the take under it would undo what the first press is doing. The offer leaves the queue as putting back starts, so it is never shown for words already on their way.
+
+### D21. The take in Takes says what is in the field
+
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.wentBack, TakeCoordinator.keep, TakeCoordinator.PutBack, TakeCoordinator.store); `Tests/AwaazTests/PutItBackTests.swift`
+
+Once the words are back, the stored take's final text and receipt are replaced with the ones now in the field, so Takes, Copy Last Take and a later undo speak of the same text. The columns are the ones a take has; nothing is added. When the take is still being saved, the change waits on its session and is written right after the save. If the text ended on the clipboard instead, the final text is still the one with the words, and the take has no paste left to undo. The list of dictionary corrections stays as the take was first written: a name inside the words put back is corrected in the text but not added to that list.

@@ -13,6 +13,7 @@ enum PreviewDemo: String, CaseIterable {
     case learned
     case unlearned
     case misfire
+    case tookOut = "took-out"
     case take
 
     private static let committed =
@@ -84,6 +85,9 @@ enum PreviewDemo: String, CaseIterable {
         case .misfire:
             model.phase = .notice(
                 .misfire(written: "Aetme", rule: "Etme to Aetme, learned in Slack, 2 Oct"))
+        case .tookOut:
+            model.phase = .notice(
+                .tookOut(["on Wednesday, no wait,", "or rather"], ownsKeys: true))
         }
     }
 }

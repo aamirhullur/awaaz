@@ -25,6 +25,10 @@ enum PreviewPhase: Equatable {
     static let undoRefusedCaption = "Could not undo. The text has changed."
     // ADR 0001 D78
     static let undoWaitsCaption = "Not undone. A take is still running."
+    // ADR 0019 D20
+    static let putBackRefusedCaption =
+        "Not put back, the text has changed. Your words are in Takes."
+    static let putBackWaitsCaption = "Not put back. A take is still running."
     static let carryingCaption = "Copied. Click a text box, or press Cmd-V."
     static let carryMissedCaption = "That was not a text box. Still copied."
     static let carryMissedHold: Duration = .milliseconds(1500)

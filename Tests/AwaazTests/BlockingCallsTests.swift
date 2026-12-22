@@ -73,10 +73,6 @@ import Testing
 
     // ADR 0012 D72
     static let reviewedHelperCalls: [String: (count: Int, why: String)] = [
-        "Awaaz/FixAWord/FixLearning.swift": (
-            1,
-            "the put back's focus read, a closure called only inside its AccessibilityRequests.ask"
-        ),
         "Awaaz/Take/TakeCoordinator.swift": (
             5,
             "the take's context at hotkey down, read before the take arms (#4); the landing's two "

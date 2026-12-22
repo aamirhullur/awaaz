@@ -70,6 +70,11 @@ final class TakeCoordinator {
         var clock: any Clock<Duration> = ContinuousClock()
         // ADR 0019 D12
         var cutter: (any WordCutting)?
+        // ADR 0009 D202
+        var undoKeyIsDrawn: @MainActor () -> Bool = {
+            KeyboardShortcuts.getShortcut(for: .undoLastTake)
+                == KeyboardShortcuts.Shortcut(.z, modifiers: [.control, .option])
+        }
         var hotkey: @MainActor (Hotkey, PersonKeys) -> (any HotkeyWatching)? = {
             AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0, keys: $1) : nil
         }
@@ -178,13 +183,32 @@ final class TakeCoordinator {
         var tasks = SessionTasks()
         var words: [String] = []
         var shaped: ShapedText?
+        // ADR 0019 D19
+        var asHeard: (() -> String)?
         var delivery = Delivery.pasted
         // ADR 0001 D18
         var latePaste: (receipt: Receipt, landing: Landing?)?
+        // ADR 0019 D21
+        var putBack: PutBack?
         // ADR 0001 D19
         var levels: [UInt8] = []
         var machine: TakeMachine
         let turns: Turns
+    }
+
+    // ADR 0019 D19
+    private struct CutPaste {
+        let take: UUID
+        let receipt: Receipt
+        let mode: TakeMode
+        let around: CaretSurroundings?
+        let asHeard: () -> String
+    }
+
+    // ADR 0019 D21
+    private struct PutBack {
+        let text: String
+        let receipt: Receipt?
     }
 
     // ADR 0001 D22
@@ -273,6 +297,10 @@ final class TakeCoordinator {
     private(set) var lastReceipt: Receipt?
     // ADR 0009 D72
     @ObservationIgnored private var latestPaste: UUID?
+    // ADR 0019 D19
+    @ObservationIgnored private var cutPaste: CutPaste?
+    // ADR 0019 D20
+    @ObservationIgnored private var isPuttingBack = false
     // ADR 0001 D26
     var pastes = true
 
@@ -320,6 +348,7 @@ final class TakeCoordinator {
     @ObservationIgnored private let windowReader: any AccessibilityReading
     @ObservationIgnored private let paster: Paster
     @ObservationIgnored private let undoer: Undoer
+    @ObservationIgnored private let replacer: PasteReplacer
     @ObservationIgnored private let focusReturn: any FocusReturning
     @ObservationIgnored private let landing: any LandingFinding
     @ObservationIgnored private let frontApp: @MainActor () -> FrontApp?
@@ -367,6 +396,9 @@ final class TakeCoordinator {
         let undoer = parts.undoer(writes)
         self.paster = paster
         self.undoer = undoer
+        let replacer = PasteReplacer(
+            paster: paster, undoer: undoer, fieldEditor: parts.fieldEditor, focus: parts.focus)
+        self.replacer = replacer
         focusReturn = parts.focusReturn
         landing = parts.landing
         frontApp = parts.frontApp
@@ -380,8 +412,8 @@ final class TakeCoordinator {
         carrier = Carrier(events: parts.carryEvents(), duration: parts.carryDuration)
         outline = parts.carryOutline()
         learning = FixLearning(
-            preview: preview, vocabulary: vocabulary, writes: writes, paster: paster,
-            undoer: undoer, keys: keys, parts: parts)
+            preview: preview, vocabulary: vocabulary, writes: writes, replacer: replacer,
+            keys: keys, parts: parts)
         let focus = parts.focus
         self.focus = focus
         let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)
@@ -392,6 +424,7 @@ final class TakeCoordinator {
         learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }
         learning.latestPaste = { [weak self] in self?.latestPaste }
         learning.outcomesChanged = { [weak history] in history?.reload() }
+        learning.putWordsBack = { [weak self] in await self?.putWordsBack() }
         preview.wentIdle = { [weak learning] in learning?.showWhenFree() }
         history.pasteAgainAction = { [weak self] id in
             await self?.pasteAgain(take: id) ?? .failed("awaaz is not ready to paste")
@@ -531,13 +564,25 @@ final class TakeCoordinator {
 
     // ADR 0001 D29
     func undoLastTake() async {
+        // ADR 0019 D20
+        guard !isPuttingBack else {
+            logger.info("undo key kept: the words are still going back")
+            return
+        }
         let undo = UUID()
         undoing = undo
         if await learning.undoKeyPressed() { return }
+        let hasWordsOut = cutPaste.map { $0.receipt == lastReceipt } ?? false
         // ADR 0001 D78
         guard !hasTakeOnItsWay else {
             logger.notice("undo refused: a take is still on its way to its field")
-            preview.showAlone(.error(PreviewPhase.undoWaitsCaption))
+            preview.showAlone(
+                .error(
+                    hasWordsOut ? PreviewPhase.putBackWaitsCaption : PreviewPhase.undoWaitsCaption))
+            return
+        }
+        if hasWordsOut {
+            await putWordsBack()
             return
         }
         let receipt = lastReceipt
@@ -557,6 +602,61 @@ final class TakeCoordinator {
             return
         }
         preview.showAlone(PreviewPhase.afterUndo(outcome))
+    }
+
+    // ADR 0019 D20
+    private func putWordsBack() async {
+        guard !isPuttingBack, let cut = cutPaste else { return }
+        let undo = UUID()
+        undoing = undo
+        isPuttingBack = true
+        defer { isPuttingBack = false }
+        learning.tookOut([], from: cut.take)
+        let text = cut.asHeard()
+        let outcome = await replacer.replace(
+            cut.receipt, with: PastedText.of(text, mode: cut.mode, around: cut.around))
+        let pill: PreviewPhase
+        switch outcome {
+        case .pasted(let receipt):
+            wentBack(cut, as: PutBack(text: text, receipt: receipt))
+            pill = .notice(.wordsBack)
+        case .copied:
+            wentBack(cut, as: PutBack(text: text, receipt: nil))
+            pill = .clipboardFallback
+        case .lost:
+            wentBack(cut, as: PutBack(text: text, receipt: nil))
+            pill = .error(PreviewPhase.notCopiedCaption)
+        case .refused:
+            pill = .error(PreviewPhase.putBackRefusedCaption)
+        }
+        // ADR 0005 D253
+        guard undoing == undo else {
+            logger.info("put back outcome not shown: a newer take started")
+            return
+        }
+        preview.showAlone(pill)
+    }
+
+    // ADR 0019 D21
+    private func wentBack(_ cut: CutPaste, as back: PutBack) {
+        logger.info("take \(cut.take, privacy: .public) has its words back")
+        if lastReceipt == cut.receipt { lastReceipt = back.receipt }
+        if cutPaste?.take == cut.take { cutPaste = nil }
+        guard sessions[cut.take] == nil else {
+            sessions[cut.take]?.putBack = back
+            return
+        }
+        keep(back, take: cut.take)
+        history.reload()
+    }
+
+    private func keep(_ back: PutBack, take id: UUID) {
+        do {
+            try store?.update(id: id, finalText: back.text)
+            if let receipt = back.receipt { try store?.update(id: id, receipt: receipt) }
+        } catch {
+            logger.error("take \(id, privacy: .public) words back not stored: \(error)")
+        }
     }
 
     func startCopyShortcut() {
@@ -1440,6 +1540,12 @@ final class TakeCoordinator {
         guard sessions[id] != nil else { return handle(.shaped(transcript), take: id) }
         let shaped = rules.take(cleaned: cleaned, mode: mode, dictionary: dictionary)
         sessions[id]?.shaped = shaped
+        // ADR 0019 D19
+        sessions[id]?.asHeard = { [dictionary] in
+            rules.take(
+                cleaned: ShapedText(heard: transcript), mode: mode, dictionary: dictionary
+            ).text
+        }
         handle(.shaped(shaped.text), take: id)
     }
 
@@ -1598,7 +1704,10 @@ final class TakeCoordinator {
                 if joined.isEmpty {
                     watch(receipt, text: text, take: id)
                 }
-                if id == currentID {
+                let hasWordsOut = tookOut(
+                    receipt, mode: mode, around: around, joined: !joined.isEmpty, take: id)
+                // ADR 0019 D19
+                if id == currentID, !hasWordsOut {
                     preview.dispatchTarget = now?.insertionPoint
                 }
                 rememberBox(in: front)
@@ -1649,6 +1758,25 @@ final class TakeCoordinator {
         }
         sessions[id]?.delivery = .clipboard
         handle(.inserted(nil), take: id)
+    }
+
+    // ADR 0019 D19
+    private func tookOut(
+        _ receipt: Receipt, mode: TakeMode, around: CaretSurroundings?, joined: Bool,
+        take id: UUID
+    ) -> Bool {
+        let session = sessions[id]
+        let lost = joined ? [] : session?.shaped?.lostWords ?? []
+        learning.tookOut(lost, from: id)
+        guard !lost.isEmpty, let asHeard = session?.asHeard else {
+            cutPaste = nil
+            return false
+        }
+        cutPaste = CutPaste(
+            take: id, receipt: receipt, mode: mode, around: around, asHeard: asHeard)
+        logger.notice(
+            "take \(id, privacy: .public) offers \(lost.count, privacy: .public) stretches back")
+        return true
     }
 
     private enum Found {
@@ -1992,6 +2120,8 @@ final class TakeCoordinator {
             if let late = sessions[id]?.latePaste, record.receipt == nil {
                 try? store.update(id: id, receipt: late.receipt, landing: late.landing)
             }
+            // ADR 0019 D21
+            if let back = sessions[id]?.putBack { keep(back, take: id) }
             history.reload()
             if let shaped = session.shaped {
                 learning.recordFirings(in: shaped)

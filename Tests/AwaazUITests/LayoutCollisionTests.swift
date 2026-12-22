@@ -76,6 +76,19 @@ extension OffscreenUI {
             notice(
                 "misfire", shows: ["topLine", "button"],
                 .misfire(written: "Aetme", rule: "a etme to Aetme")),
+            // ADR 0011 D420
+            notice(
+                "took out", shows: ["keys", "keys.cap", "button"],
+                .tookOut(["on Monday, no wait,"], ownsKeys: true)),
+            notice(
+                "took out, several", shows: ["others", "keys", "keys.cap", "button"],
+                .tookOut(manyWords, ownsKeys: true)),
+            notice("words back", .wordsBack),
+        ]
+
+        static let manyWords = [
+            "the red one from the shelf by the window, no, sorry, I meant to say, I think,",
+            "on Monday, no wait,",
         ]
 
         @Test func noDrawnElementTouchesAnotherOrTheCardsEdge() async throws {
