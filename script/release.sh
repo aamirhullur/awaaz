@@ -9,8 +9,8 @@ TARGET="/Applications/Awaaz.app"
 # shellcheck source=script/person-only.sh
 source "$ROOT_DIR/script/person-only.sh"
 person_only "quits Awaaz and replaces $TARGET with a new build"
-# ADR 0014 D121
-"$ROOT_DIR/script/address-run.py" "$(git -C "$ROOT_DIR" rev-parse HEAD)" || true
+# ADR 0014 D139
+MISSING="$("$ROOT_DIR/script/github-checks.py" --missing)" || MISSING="tests thread address"
 # ADR 0014 D119
 read -r -p "This quits Awaaz and replaces $TARGET with a new build. Type yes to go on: " answer
 if [ "$answer" != "yes" ]; then
@@ -21,12 +21,18 @@ fi
 # ADR 0013 D426
 echo "==> AwaazUITests draws every screen here and checks its text, but compares the drawings only on GitHub's runner, which records the references"
 # ADR 0014 D74
-if [ "${AWAAZ_SKIP_SANITIZERS:-0}" = "1" ]; then
+if [ "${AWAAZ_SKIP_SANITIZERS:-0}" = "1" ] && [[ "$MISSING" == *thread* || "$MISSING" == *address* ]]; then
   echo "warning: AWAAZ_SKIP_SANITIZERS=1, shipping without the sanitized checks" >&2
-  "$ROOT_DIR/script/verify.py" tests --from-release
-else
-  "$ROOT_DIR/script/verify.py" tests thread address --from-release
 fi
+case " $MISSING " in
+  *" tests "*) "$ROOT_DIR/script/verify.py" tests --from-release ;;
+  *) "$ROOT_DIR/script/verify.py" tests --only AwaazUITests --from-release ;;
+esac
+for check in thread address; do
+  if [ "${AWAAZ_SKIP_SANITIZERS:-0}" != "1" ] && [[ " $MISSING " == *" $check "* ]]; then
+    "$ROOT_DIR/script/verify.py" "$check" --from-release
+  fi
+done
 
 AWAAZ_FLAVOR=prod "$ROOT_DIR/script/build.sh"
 
@@ -47,4 +53,6 @@ echo "==> prewarm the English models"
 "$TARGET/Contents/MacOS/Awaaz" --prewarm \
   || echo "warning: prewarm failed, the app will prepare the models itself" >&2
 open "$TARGET"
+# ADR 0014 D140
+rm -rf "$ROOT_DIR/.build" "$ROOT_DIR/.build-verify" "$ROOT_DIR/.build-tsan" "$ROOT_DIR/.build-asan"
 echo "==> Awaaz $(plutil -extract AwaazCommit raw "$TARGET/Contents/Info.plist") is running"

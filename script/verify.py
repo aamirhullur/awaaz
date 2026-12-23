@@ -14,11 +14,12 @@ cost minutes and can find no race. Every bundle runs at most TEST_WIDTH tests at
 (ADR 0013 D395).
 
 Usage: script/verify.py [tests] [thread] [address] [--jobs N] [--force] [--dry-run]
-                        [--skip TARGET] [--self-test] [--from-release]
+                        [--skip TARGET] [--only TARGET] [--self-test] [--from-release]
   (all three checks when none is named)
   --force       runs every target, cached or not.
   --dry-run     says which targets would run, and runs nothing.
   --skip T      leaves the test target T out.
+  --only T      runs the test target T and no other.
   --self-test   checks the failure report against the logs in script/tests/fixtures, and
                 runs nothing else.
   --from-release  runs off GitHub CI; only script/release.sh passes it (script/ci_only.py).
@@ -869,7 +870,7 @@ def verify(check, args, root_tree, targets, toolchain):
     config = CHECKS[check]
     tests = sorted(name for name, target in targets.items()
                    if target["type"] == "test" and name not in SKIPPED[check]
-                   and name not in args.skip)
+                   and name not in args.skip and (not args.only or name in args.only))
     digests = {name: key(check, name, root_tree, targets, toolchain) for name in tests}
     pending = [name for name in tests if args.force or not passed(check, digests[name])]
     if not pending:
@@ -987,6 +988,7 @@ def main():
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
+    parser.add_argument("--only", action="append", default=[], metavar="TARGET")
     parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--from-release", action="store_true")
@@ -1021,9 +1023,9 @@ def main():
     toolchain += SYSTEM_VERSION.read_text() if SYSTEM_VERSION.exists() else ""
     root_tree = tree()
     targets = graph(root_tree)
-    unknown = [name for name in args.skip if name not in targets]
+    unknown = [name for name in [*args.skip, *args.only] if name not in targets]
     if unknown:
-        say(f"error: --skip names no target: {', '.join(unknown)}")
+        say(f"error: --skip or --only names no target: {', '.join(unknown)}")
         return 2
     ok = all([verify(check, args, root_tree, targets, toolchain) for check in checks])
     return 0 if ok else 1

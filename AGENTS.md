@@ -37,7 +37,7 @@ Never record references on a Mac, the maintainer's included: a Mac draws a pixel
 
 Some checks need the maintainer's own Mac, data, grants or display. They run only when the maintainer runs them at a terminal, so a pull request's CI proof does not include them:
 
-- `script/release.sh`, the one local build of the app. It refuses without a terminal, and before it installs it runs every test suite and both sanitizers. It draws AwaazUITests' screenshots but does not compare them, since they match only the runner's drawing.
+- `script/release.sh`, the one local build of the app. It refuses without a terminal. Before it installs it runs the UI tests, and any of the other tests and the two sanitizers that GitHub has not passed on the same code. After it installs it deletes the build folders. It draws AwaazUITests' screenshots but does not compare them, since they match only the runner's drawing.
 - `script/dictionary-replay.py`, `script/motion-strip.sh`, `script/probe-system-audio.sh` and `script/profile-probe.sh`, and the opt-in `swift test` runs that some ADR records describe: the benchmarks, the check over real transcripts, and the speaker models.
 
 The reasons behind the code are in [docs/adr](docs/adr/).

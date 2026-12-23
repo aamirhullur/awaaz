@@ -13,6 +13,7 @@ a here-document, a substitution, eval or bash -c is caught the same.
 
 import json
 import os
+import pty
 import re
 import shlex
 import subprocess
@@ -64,18 +65,29 @@ ALLOWED = [
 COPIED = ("release.sh", "run.sh", "dev-sync.sh", "person-only.sh")
 APPS = ("Applications/Awaaz.app/Contents/MacOS/Awaaz", "dist/Awaaz Dev.app/Contents/MacOS/Awaaz Dev")
 FAKED = ("bin/pkill", "bin/pgrep", "bin/rm", "bin/ditto", "bin/open", "bin/plutil", "bin/mktemp",
-         "script/verify.py", "script/build.sh") + APPS
+         "script/verify.py", "script/build.sh", "script/github-checks.py") + APPS
 REFUSED = "for a person at a terminal"
+TIDIED = "/.build "
+UI_ONLY = "verify.py tests --only AwaazUITests --from-release"
+# ADR 0014 D139
 RUNS = [
     ("release.sh", False, []),
     ("run.sh", False, []),
     ("dev-sync.sh", False, []),
+    ("release.sh", True, [UI_ONLY, "build.sh", "pkill -x Awaaz", "ditto", TIDIED],
+     {"typed": "yes", "missing": "", "never": ["verify.py thread", "verify.py address"]}),
+    ("release.sh", True, ["verify.py tests --from-release", "verify.py thread", "verify.py address", "ditto", TIDIED],
+     {"typed": "yes", "missing": "tests thread address", "never": [UI_ONLY]}),
+    ("release.sh", True, [UI_ONLY, "verify.py address", "ditto", TIDIED],
+     {"typed": "yes", "missing": "address", "never": ["verify.py thread"]}),
+    ("release.sh", True, ["verify.py tests --from-release", "ditto"],
+     {"typed": "yes", "missing": None, "skip": "1", "never": ["verify.py thread", "verify.py address"]}),
     ("run.sh", True, ["pkill -x Awaaz Dev", "Awaaz Dev --prewarm", "open --env"]),
     ("dev-sync.sh", True, ["--export-vocabulary", "--import-vocabulary", "pkill -x Awaaz Dev", "open --env"]),
 ]
 
 
-def sandboxed(root, name, terminal):
+def sandboxed(root, name, terminal, typed=None, missing="", skip="0"):
     with tempfile.TemporaryDirectory() as folder:
         record = os.path.join(folder, "ran")
         for copied in COPIED:
@@ -89,29 +101,42 @@ def sandboxed(root, name, terminal):
             path = os.path.join(folder, fake)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             printed = 'echo "$HOME/made"\n' if fake == "bin/mktemp" else ""
+            if fake == "script/github-checks.py":
+                printed = "exit 1\n" if missing is None else f"echo {shlex.quote(missing)}\n"
             with open(path, "w") as handle:
                 handle.write(f'#!/bin/sh\necho "$(basename "$0") $*" >> "{record}"\n{printed}')
             os.chmod(path, 0o755)
         command = ["bash", os.path.join(folder, "script", name)]
-        if terminal:
+        stdin = subprocess.DEVNULL
+        if typed:
+            master, stdin = pty.openpty()
+            os.write(master, f"{typed}\n".encode())
+        elif terminal:
             command = (["script", "-q", "/dev/null", *command] if sys.platform == "darwin"
                        else ["script", "-qec", shlex.join(command), "/dev/null"])
         result = subprocess.run(
-            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+            command, stdin=stdin, capture_output=True, text=True, timeout=60,
             env={"PATH": os.path.join(folder, "bin") + os.pathsep + os.environ["PATH"],
-                 "HOME": folder})
+                 "HOME": folder, "AWAAZ_SKIP_SANITIZERS": skip})
+        if typed:
+            os.close(master)
+            os.close(stdin)
         ran = open(record).read() if os.path.exists(record) else ""
         return result, ran
 
 
-def run_failure(root, name, terminal, expected):
-    result, ran = sandboxed(root, name, terminal)
+def run_failure(root, name, terminal, expected, given=None):
+    given = dict(given or {})
+    never = given.pop("never", [])
+    result, ran = sandboxed(root, name, terminal, **given)
     output = (result.stdout + result.stderr).strip()
     if terminal:
         missing = [step for step in expected if step not in ran]
-        if result.returncode == 0 and not missing:
+        extra = [step for step in never if step in ran]
+        if result.returncode == 0 and not missing and not extra:
             return None
-        return f"{name} at a terminal: exit {result.returncode}, missing {missing}, output {output!r}"
+        return (f"{name} at a terminal, given {given}: exit {result.returncode}, missing {missing}, "
+                f"ran but should not have {extra}, output {output!r}")
     if result.returncode != 0 and REFUSED in result.stderr and not ran:
         return None
     return f"{name} without a terminal: exit {result.returncode}, output {output!r}, ran {ran.strip()!r}"
