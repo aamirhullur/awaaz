@@ -442,6 +442,32 @@ import Testing
         #expect(matcher.correct("post it on up marsh") == "post it on Upmarsh")
     }
 
+    // ADR 0008 D158
+    @Test(
+        "small words that spell a dictionary word together stay as said",
+        arguments: [
+            "I want this to be ready", "To be fair, it was late", "What did I say?",
+            "Bring tea and or coffee", "I have a lot to do", "a to-do for later",
+        ])
+    func smallWordsStay(text: String) {
+        let matcher = DictionaryMatcher(words: ["Tobe", "Didi", "Andor", "Todo", "To-Do"])
+        #expect(matcher.correct(text) == text)
+    }
+
+    // ADR 0008 D158
+    @Test(
+        "a name split into small words and others, or into its letters, is still joined",
+        arguments: [
+            ("open it in on shape", "open it in Onshape"),
+            ("my with ings scale", "my Withings scale"),
+            ("send the A I A contract", "send the AIA contract"),
+            ("ask tobe about it", "ask Tobe about it"),
+        ])
+    func splitNamesStillJoin(text: String, expected: String) {
+        let matcher = DictionaryMatcher(words: ["Onshape", "Withings", "AIA", "Tobe"])
+        #expect(matcher.correct(text) == expected)
+    }
+
     @Test("an empty dictionary changes nothing")
     func emptyDictionary() {
         #expect(DictionaryMatcher(words: []).correct("see vix in Q7 desk") == "see vix in Q7 desk")

@@ -1042,4 +1042,16 @@ Where: `Sources/AwaazWriting/ScreenWords.swift` (ScreenWords.standing), `Sources
 
 An uncommon word on screen counts wherever it stands, so a label does too. A board with a "Todo" column wrote "today" as "Todo", and a build page with "Queued" on it wrote "quite" as "Queued". An everyday heard word is most likely what was said, so it takes more than a label: the screen has to write the word with a capital inside a sentence twice (D70), or it has to be a given name or a dictionary word. The same goes for a run of everyday words that spell the label together: "to do" is not "Todo". A label with a capital inside it, as GoodStep has, is a product's name and still joins "good step"; one without, as Goodstep, needs the two sentences, a given name or the dictionary, since nothing sets it apart from "Todo". A heard word that is not everyday is still fixed from a label, which is how a call's name tiles fix a misheard name. That has a price too: beside the same board "tidy" becomes "Todo".
 
-A page that writes "Todo" inside sentences twice still reaches "today" and "to do" in a take. So does a rarer word such as "Jest" or "Pause" for "just" or "pass". Eight replacements in the takes above are of that kind, too few to draw a rule from.
+A page that writes "Todo" inside sentences twice still reaches "today" in a take, but no longer "to do" (D158). So does a rarer word such as "Jest" or "Pause" for "just" or "pass". Eight replacements in the takes above are of that kind, too few to draw a rule from.
+
+### D158. Small words said together are never a name
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.matches(for:source:range:startsSentence:followsName:), DictionaryMatcher.Run.isSmallWords), `Tests/AwaazWritingTests/DictionaryMatcherTests.swift` (DictionaryMatcherTests), `Tests/AwaazWritingTests/ScreenWordsTests.swift` (ScreenWordsTests)
+
+The matcher joins up to three heard words, so that "on shape" becomes "Onshape". With the first name Tobe in the dictionary, or on a call with a Tobe, it also wrote every "to be" as "Tobe". A dictionary of 200 brands and 100 first names, both drawn at random from public lists, changed "to be" 119 times in 9,086 sentences that were already right (2026-12-23), more than all its other changes together.
+
+Two or three small words (`SmallWords`, D144) in a row are what a person says all day, and the recognizer spells each of them right. So such a run stays as heard, whether the name comes from the dictionary, the screen or a guest list. A name split into a small word and any other word is still joined.
+
+The rule was chosen by counting which runs in the same sentences spell any of 10,768 public first names and brands. Runs of small words only: "to be" 119 times, "did I" (Didi) 28, "will I" (Willi) 10 and one more, none of them the name. A small word followed by common ones: 9 times, 4 of them the name itself, as in "news from the guardian" and "I heart radio". The other 5, such as "a line" (Aline), are few for 79,000 words with every one of those names in the dictionary at once, so such runs are still joined.
+
+Letters said one by one are no small words: "A I A" is still "AIA". The price: when the recognizer hears the name Tobe itself as "to be", that stays too. The same goes for any dictionary word made of small words only: "to do" no longer becomes "Todo" from the word alone, since "I have a lot to do" is said far more often. A replacement with "to do list" as its heard side still writes it.

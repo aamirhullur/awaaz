@@ -117,11 +117,11 @@ nonisolated struct TextRulesTests {
     // ADR 0017 D25
     @Test func aWindowWordNeverReplacesARunOfEverydayWordsInALine() {
         let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
-        let window = ScreenWords(text: "add a Todo here, then open the Todo again")
-        let heard = "I have a lot to do"
+        let window = ScreenWords(text: "add a Goodstep here, then open the Goodstep again")
+        let heard = "that is a good step"
         #expect(
             rules.dictionary(for: Self.english, screen: window, expandsSnippets: false)?
-                .correct(heard) == "I have a lot Todo")
+                .correct(heard) == "that is a Goodstep")
         let dictionary = rules.lineDictionary(locale: Self.english, screen: window, reusing: nil)
         #expect(rules.line(heard, dictionary: dictionary, meeting: UUID()) == heard)
     }
