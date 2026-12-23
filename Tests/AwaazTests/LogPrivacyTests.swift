@@ -175,6 +175,7 @@ import Testing
                 "self.latency.rawValue", "end - windowStart, format: .fixed(precision: 1)",
                 "(ContinuousClock.now - began).seconds * 1000, format: .fixed(precision: 0)",
                 "rolling.commit.until, format: .fixed(precision: 2)",
+                "(ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0)",
                 "AudioLevel.loudestWindow(of: current.samples, sampleRate: SpeechAudio.sampleRate), format: .fixed(precision: 1)",
                 "Double(current.samples.count - early.heard) / SpeechAudio.sampleRate * 1000, format: .fixed(precision: 0)",
                 "(ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0)",

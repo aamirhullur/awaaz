@@ -85,10 +85,19 @@ actor RoutedRecognizer: SpeechRecognizing, PieceHearing {
         get async { await finished?.lastFinishWords }
     }
 
+    // ADR 0002 D194
+    func untilPutAway() async {
+        await finished?.untilPutAway()
+    }
+
     func cancel() async {
-        let target = active ?? finishing?.engine
+        guard let target = active ?? finishing?.engine else {
+            // ADR 0002 D194
+            await untilPutAway()
+            return
+        }
         active = nil
         finishing = nil
-        await target?.cancel()
+        await target.cancel()
     }
 }

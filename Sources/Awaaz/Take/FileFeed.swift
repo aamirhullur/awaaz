@@ -133,6 +133,8 @@ nonisolated enum FileFeed {
         }
         // ADR 0001 D68
         await cancelling.withLock { $0 }?.value
+        // ADR 0002 D194
+        await recognizer.untilPutAway()
         guard !Task.isCancelled else { return .failure(.cancelled) }
         guard case .success(let text) = finished else {
             Logger.app.error("remote request recognition failed: \(String(describing: finished))")
