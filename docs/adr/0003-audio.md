@@ -326,9 +326,9 @@ Captures one input device straight from the HAL in 20 ms buffers, with no `AVAud
 
 ### D54. Input format is Float32 deinterleaved
 
-Where: `Sources/AwaazAudio/DeviceInput.swift` (format)
+Where: `Sources/AwaazAudio/DeviceInput.swift` (DeviceInput.format, DeviceInput.format(for:)), `Tests/AwaazAudioTests/DeviceInputTests.swift` (DeviceInputTests.aDeviceWithManyInputsIsHeardOnItsFirstTwo)
 
-The format buffers go out in: Float32, deinterleaved, at the device's rate.
+The format buffers go out in: Float32, deinterleaved, at the device's rate, with at most two channels. `AVAudioFormat(standardFormatWithSampleRate:channels:)` returns nil for more than two (its header), so until 2026-12-22 a take on an audio interface with four or more inputs failed at every press with "input format unavailable"; it was found on a virtual microphone with 16 channels. Such a device is heard on its first two inputs, where a microphone is normally plugged in, and mixed to mono as a two-input one is. The ring still holds every channel the device sends, and the assembler picks the first two (D52).
 
 ### D55. Latency is mic to I/O proc ticks
 

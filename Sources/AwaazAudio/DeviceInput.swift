@@ -28,12 +28,7 @@ final class DeviceInput: Sendable {
     }
 
     init(device: AudioDeviceID, splitOnHostClockBreak: Bool = false) throws(CaptureError) {
-        guard let stream = Self.inputFormat(of: device), stream.mSampleRate > 0,
-            stream.mChannelsPerFrame > 0, stream.mFormatID == kAudioFormatLinearPCM,
-            stream.mFormatFlags & kAudioFormatFlagIsFloat != 0, stream.mBitsPerChannel == 32,
-            let format = AVAudioFormat(
-                standardFormatWithSampleRate: stream.mSampleRate,
-                channels: stream.mChannelsPerFrame)
+        guard let stream = Self.inputFormat(of: device), let format = Self.format(for: stream)
         else {
             throw .engineFailed("input format of device \(device) unavailable")
         }
@@ -49,6 +44,17 @@ final class DeviceInput: Sendable {
 
     deinit {
         stop()
+    }
+
+    // ADR 0003 D54
+    static func format(for stream: AudioStreamBasicDescription) -> AVAudioFormat? {
+        guard stream.mSampleRate > 0, stream.mChannelsPerFrame > 0,
+            stream.mFormatID == kAudioFormatLinearPCM,
+            stream.mFormatFlags & kAudioFormatFlagIsFloat != 0, stream.mBitsPerChannel == 32
+        else { return nil }
+        return AVAudioFormat(
+            standardFormatWithSampleRate: stream.mSampleRate,
+            channels: min(stream.mChannelsPerFrame, 2))
     }
 
     // ADR 0003 D58
