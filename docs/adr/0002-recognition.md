@@ -846,11 +846,11 @@ Where: `Tests/AwaazTests/TakeFakes.swift` (refusals)
 
 How many starts are refused with `modelsPreparing` before the first take, as Unified refuses takes while its models load.
 
-### D142. Refused take's audio is dropped
+### D142. Only a take the recognizer started is fed to it
 
-Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.start)
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.run), `Tests/AwaazTests/AudioPumpTests.swift` (AudioPumpTests.aTakeTheRecognizerRefusedNeverReachesIt, AudioPumpTests.aCancelledTakeStopsFeedingTheRecognizer)
 
-The pump may still feed the refused take's audio; it is dropped, as Unified drops audio without a session.
+The microphone opens before the recognizer says whether it starts the take, so a take it refuses (its models are loading, D18, or it is stuck, ADR 0001 D76) and one cancelled part way still have buffers waiting in the stream. The pump passed those on too, and they were dropped only because no session was open. Such a take's turn ends without waiting for its pump, so on a loaded Mac the next take's session could already be open and would hear them. The pump now asks `ready` whether the recognizer started, and gives it nothing when it did not or once the take is cancelled; the samples and the recording are kept as before. `FakeRecognizer` calls any buffer fed outside a session a violation, a refused take's included, which it used to excuse. The flake gate found it in a take refused by a stuck recognizer that came back before the pump ran (2026-12-23).
 
 ### D143. Slow finish never ends next session
 

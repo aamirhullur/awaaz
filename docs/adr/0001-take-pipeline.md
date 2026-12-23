@@ -28,7 +28,7 @@ Receives the RMS of every 80 ms bucket as it completes, oldest first.
 
 Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.run)
 
-Consumes the stream until capture stops and returns the take's samples and the recording, if there is one. The first buffer waits for `ready`, the live recognizer's start, so it hears the take from its first word; the stream holds what comes meanwhile.
+Consumes the stream until capture stops and returns the take's samples and the recording, if there is one. The first buffer waits for `ready`, the live recognizer's start, so it hears the take from its first word; the stream holds what comes meanwhile. `ready` also says whether it started (ADR 0002 D142).
 
 ### D5. Dev lab holds takes without pasting
 

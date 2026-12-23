@@ -17,11 +17,12 @@ nonisolated struct AudioPump {
     // ADR 0001 D4
     @concurrent
     func run(
-        _ stream: AsyncStream<CapturedBuffer>, after ready: Task<Void, Never>? = nil
+        _ stream: AsyncStream<CapturedBuffer>, after ready: Task<Bool, Never>? = nil
     ) async
         -> TakeAudio
     {
-        await ready?.value
+        // ADR 0002 D142
+        let started = await ready?.value ?? true
         var recorder: TakeRecorder?
         var recordingFailed = false
         var samples = TakeSamples(takeID: takeID)
@@ -35,7 +36,7 @@ nonisolated struct AudioPump {
                     "take \(takeID, privacy: .public) first audio \((ContinuousClock.now - pressedAt).milliseconds, privacy: .public) ms after the press"
                 )
             }
-            await recognizer.feed(captured)
+            if started, !Task.isCancelled { await recognizer.feed(captured) }
             samples.append(captured.buffer)
             if let audioURL, !recordingFailed {
                 do {

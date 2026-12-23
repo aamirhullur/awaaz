@@ -1205,7 +1205,7 @@ final class TakeCoordinator {
             // ADR 0001 D46
             let recognizing = sessions[id]?.recognition.start
             let audio = await pump.run(
-                stream, after: recognizing.map { start in Task { _ = await start.value } })
+                stream, after: Task { await recognizing?.value != nil })
             if let failure = await capture.failure {
                 logger.error("take \(id, privacy: .public) capture ended: \(failure)")
                 handle(.failed(.captureFailed(failure.description)), take: id)
