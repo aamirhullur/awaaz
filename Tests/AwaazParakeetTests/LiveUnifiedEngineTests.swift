@@ -50,6 +50,22 @@ final class HeldEncoder: WindowEncoding {
     }
 }
 
+// ADR 0002 D194
+final class FailingEncoder: WindowEncoding {
+    struct Broken: Error {}
+
+    let gate: Gate
+
+    init(gate: Gate) {
+        self.gate = gate
+    }
+
+    func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider {
+        await gate.enter()
+        throw Broken()
+    }
+}
+
 enum RunLabel {
     @TaskLocal static var current = ""
 }

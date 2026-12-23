@@ -98,6 +98,8 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         var cancelling = false
         var cancelsHeld = false
         var heldCancels: [CheckedContinuation<Void, Never>] = []
+        var putAwaysHeld = false
+        var heldPutAways: [CheckedContinuation<Void, Never>] = []
         var piecesInEngine = 0
         var piecesHeard = 0
         var piecesHeld = false
@@ -137,7 +139,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
 
     init(
         takes: [String], finishHangs: Bool = false, fallback: Bool = false, refusals: Int = 0,
-        slowFinishes: Int = .max, holdsCancels: Bool = false,
+        slowFinishes: Int = .max, holdsCancels: Bool = false, holdsPutAways: Bool = false,
         hears: @escaping @Sendable ([Float]) -> String = { _ in "" }, heard: String? = nil
     ) {
         self.takes = takes
@@ -148,7 +150,11 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         self.holdsCancels = holdsCancels
         self.hears = hears
         self.heard = heard
-        state.withLock { $0.cancelsHeld = holdsCancels }
+        state.withLock {
+            $0.cancelsHeld = holdsCancels
+            // ADR 0002 D194
+            $0.putAwaysHeld = holdsPutAways
+        }
     }
 
     var lastFinishUsedFallback: Bool {
@@ -176,6 +182,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     var engine: [String] { state.withLock { $0.engine } }
     var violations: [String] { state.withLock { $0.violations } }
     var cancelsWaiting: Int { state.withLock { $0.heldCancels.count } }
+    var putAwaysWaiting: Int { state.withLock { $0.heldPutAways.count } }
     var finishesWaiting: Int { state.withLock { $0.slowFinishWaiters.count } }
 
     func start(
@@ -282,9 +289,31 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         return state.withLock {
             guard let own, let output = $0.output, own == output else { return text }
             output.finish()
-            $0.output = nil
+            if !$0.putAwaysHeld { $0.output = nil }
             return text
         }
+    }
+
+    // ADR 0002 D194
+    func untilPutAway() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let held = state.withLock { state -> Bool in
+                guard state.putAwaysHeld, state.output != nil else { return false }
+                state.heldPutAways.append(waiter)
+                return true
+            }
+            if !held { waiter.resume() }
+        }
+    }
+
+    func endPutAways() {
+        let held = state.withLock { state in
+            if state.putAwaysHeld { state.output = nil }
+            state.putAwaysHeld = false
+            defer { state.heldPutAways.removeAll() }
+            return state.heldPutAways
+        }
+        for waiter in held { waiter.resume() }
     }
 
     private func slowFinish() async {

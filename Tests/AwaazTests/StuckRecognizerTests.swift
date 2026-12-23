@@ -57,6 +57,92 @@ extension HotkeyTakeTests {
             }, "the put-away passed its deadline")
     }
 
+    // ADR 0002 D194
+    func typeATakeWhoseEngineIsStillBusy(_ rig: Rig) async throws {
+        rig.key.press(at: 0)
+        try #require(await eventually { rig.recognizer.sessionsStarted == 1 })
+        rig.key.release(at: 1)
+        try #require(
+            await eventually {
+                (try? rig.store.takes(limit: 1).first?.finalText.contains("hello there")) == true
+            }, "the take is typed and saved")
+        try #require(
+            await eventually {
+                rig.recognizer.putAwaysWaiting == 1
+                    && rig.coordinator.line.recognizerHolder == .nobody
+            }, "the engine it used is still busy")
+    }
+
+    // ADR 0002 D194
+    @Test
+    func aTakeIsTypedBeforeItsEngineIsFreeAndTheNextOneWaitsForIt() async throws {
+        let recognizer = FakeRecognizer(takes: ["hello there", "and again"], holdsPutAways: true)
+        try await withRig(recognizer: recognizer) { rig in
+            defer { recognizer.endPutAways() }
+            try await typeATakeWhoseEngineIsStillBusy(rig)
+            rig.key.press(at: 10)
+            try #require(
+                await eventually { rig.coordinator.line.turnsWaitingForRecognizer == 1 },
+                "the next take waits in line")
+            #expect(recognizer.sessionsStarted == 1)
+            recognizer.endPutAways()
+            try #require(await eventually { recognizer.sessionsStarted == 2 })
+            rig.key.release(at: 11)
+            #expect(
+                await eventually {
+                    (try? rig.store.takes(limit: 1).first?.finalText.contains("and again")) == true
+                }, "the next take is heard once the engine is free")
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0002 D194
+    @Test
+    func anEngineNeverFreeAfterItsTakeIsTypedIsFoundStuck() async throws {
+        let recognizer = FakeRecognizer(takes: ["hello there", "and again"], holdsPutAways: true)
+        try await withRig(recognizer: recognizer) { rig in
+            defer { recognizer.endPutAways() }
+            try await typeATakeWhoseEngineIsStillBusy(rig)
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.stuckAfter + .seconds(1)) {
+                    rig.coordinator.line.recognizerStuck
+                }, "the put-away passed its deadline")
+            rig.key.press(at: 10)
+            rig.key.release(at: 11)
+            #expect(await eventually { rig.announcements.said.contains(Self.stuckCaption) })
+            #expect(recognizer.sessionsStarted == 1, "the take never reached the stuck recognizer")
+            recognizer.endPutAways()
+            #expect(await eventually { !rig.coordinator.line.recognizerStuck })
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
+    // ADR 0002 D194
+    @Test
+    func aRequestIsAnsweredOnceItsEngineIsFree() async throws {
+        let tone = try Self.toneFile(seconds: 1)
+        let file = try Self.opened(tone)
+        defer {
+            close(file)
+            try? FileManager.default.removeItem(at: tone)
+        }
+        let recognizer = FakeRecognizer(takes: ["from the file"], holdsPutAways: true)
+        try await withRig(recognizer: recognizer) { rig in
+            let answer = Answered()
+            Task {
+                answer.value = await rig.coordinator.hear(
+                    audio: file, locale: Self.english, shaped: false
+                ) { _ in }
+            }
+            let waited = await eventually { recognizer.putAwaysWaiting == 1 }
+            #expect(waited, "the request's turn waits for the engine")
+            #expect(answer.value == nil)
+            recognizer.endPutAways()
+            #expect(await eventually { answer.value != nil })
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
     // ADR 0001 D76
     @Test
     func aTakeWhileTheRecognizerIsStuckSaysSoAtOnce() async throws {

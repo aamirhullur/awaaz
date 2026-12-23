@@ -15,6 +15,9 @@ public protocol SpeechRecognizing: Sendable {
     func released() async
     /// Ends the input, waits for the recognizer to flush, and returns the full committed transcript.
     func finish() async throws -> String
+    // ADR 0002 D194
+    /// Returns once the engine the last `finish` used is free again; `finish` may give its text before that.
+    func untilPutAway() async
     /// Abandons the session without waiting for results.
     func cancel() async
     // ADR 0009 D175
@@ -28,6 +31,9 @@ public protocol SpeechRecognizing: Sendable {
 extension SpeechRecognizing {
     /// A recognizer with nothing to begin early waits for `finish`.
     public func released() async {}
+
+    /// A recognizer whose `finish` returns with its engine free has nothing to wait for.
+    public func untilPutAway() async {}
 
     /// A recognizer without a fallback engine never uses one.
     public var lastFinishUsedFallback: Bool {
