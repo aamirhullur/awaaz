@@ -306,17 +306,14 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         if session?.audioZero == nil {
             session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
         }
-        let fed = ContinuousClock.now
         let previous = session?.work
         session?.work = Task {
             try await previous?.value
             // ADR 0002 D179
             try self.stillHears(take)
             guard let audio = Self.buffer(of: chunk) else { return }
-            let began = ContinuousClock.now
             try await manager.appendAudio(audio)
             try await manager.processBufferedAudio()
-            let processed = ContinuousClock.now
             let timings = await manager.consumeTokenTimings()
             // ADR 0002 D192
             self.keep(timings, of: take)
@@ -325,10 +322,6 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             let spoken = timings.filter { $0.token.hasPrefix(" ") }
             let none: (text: String, wordStarts: [Double], confidence: [Float]) = ("", [], [])
             let peeked = await self.showsTail ? (try? await manager.peek()) ?? none : none
-            let done = ContinuousClock.now
-            Log.parakeet.notice(
-                "probe feed late \((began - fed).seconds, format: .fixed(precision: 3), privacy: .public) s, windows \((processed - began).seconds, format: .fixed(precision: 3), privacy: .public) s, peek \((done - processed).seconds, format: .fixed(precision: 3), privacy: .public) s"
-            )
             await self.publish(
                 await manager.getPartialTranscript(), tail: peeked.text,
                 confidence: peeked.confidence,
@@ -429,8 +422,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             // ADR 0002 D191
             if early == nil { current.headStart?.pass.cancel() }
             // ADR 0002 D194
-            if !CommandLine.arguments.contains("--probe-old-finish"),
-                voice == .clear || !current.shownWords.isEmpty,
+            if voice == .clear || !current.shownWords.isEmpty,
                 let pass = early?.pass ?? wholeTakePass(over: current.samples)
             {
                 wholeTake = pass

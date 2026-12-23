@@ -65,6 +65,55 @@ extension E2E {
         nonisolated static let escaped =
             ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "5"
 
+        nonisolated static let smallWords =
+            ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "6"
+
+        @Test(.enabled(if: probe != nil && smallWords))
+        func aNameInTheDictionaryLeavesTheSmallWordsThatSpellIt() async throws {
+            let lines = try JSONDecoder().decode(
+                [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
+            for kind in ["old", "new"] {
+                try await withApp(
+                    arguments: { _ in
+                        [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag]
+                            + (kind == "old" ? ["--probe-old-join"] : [])
+                    }
+                ) { app in
+                    try await app.show(.dictionary)
+                    for word in ["Tobe", "Didi", "Onshape"] {
+                        let sheet = try await Dictionary.openAddWord(app)
+                        try app.enter(
+                            word,
+                            into: try await app.element(
+                                .id("dictionary.addWord.written"), in: sheet))
+                        try await app.confirmSheet(
+                            "dictionary.addWord.sheet", button: "dictionary.addWord.confirm")
+                        _ = try await Dictionary.row(app, "word:\(word)")
+                    }
+                    try await app.screenshot(
+                        "dictionary-\(kind)", window: try await app.mainWindow(),
+                        comparesWithReference: false)
+                    try await Task.sleep(for: .seconds(45))
+                    for index in 0..<(lines.count * 3) {
+                        let line = index % lines.count
+                        let length = lines[line][1] - lines[line][0]
+                        let before = app.landings.count
+                        app.keys(.press)
+                        let voice = try await Self.speak(line)
+                        try await Self.sleep(until: voice + length + 0.5)
+                        app.keys(.release)
+                        try? await Wait.until("take \(index) to land", timeout: .seconds(20)) {
+                            app.landings.count > before
+                        }
+                        let typed =
+                            app.landings.count > before ? app.landings.last ?? "" : "(nothing)"
+                        Self.add("\(kind) take \(index) line\(line): \(typed)", to: "typed.txt")
+                        try await Task.sleep(for: .seconds(1.5))
+                    }
+                }
+            }
+        }
+
         static func speak(_ line: Int) async throws -> Double {
             let log = "Voice-\(UUID().uuidString.prefix(4)).txt"
             _ = try start(
@@ -232,7 +281,7 @@ extension E2E {
             }
         }
 
-        @Test(.enabled(if: probe != nil && !many && !idle && !versus && !escaped))
+        @Test(.enabled(if: probe != nil && !many && !idle && !versus && !escaped && !smallWords))
         func aVideoInHeadphonesGoesQuietDuringATakeAndACallDoesNot() async throws {
             let lines = try JSONDecoder().decode(
                 [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
