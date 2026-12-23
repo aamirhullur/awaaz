@@ -55,11 +55,14 @@ echo "== the permission question, answered like a person would"
 "$O/bin/Video.app/Contents/MacOS/Video" $O/video.wav --loop --seconds 25 > /dev/null & 
 sleep 1; for m in MuteOld MuteNew; do open -W -g "$O/bin/$m.app" --args 8; done; wait $!
 echo "== Chrome's first launch"
+sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
 open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-warm" --no-first-run --no-default-browser-check --use-mock-keychain about:blank &
-sleep 40; pkill -f chrome-warm; sleep 2
+sleep 40; screencapture -x $O/chrome-warm.png & sleep 2; pkill -f chrome-warm; sleep 2
+if [ -z "${CHROME_ONLY:-}" ]; then
 case_ old-video MuteOld video
 case_ new-video MuteNew video
 case_ new-video-call MuteNew video call
+fi
 case_ old-chrome MuteOld chrome
 case_ new-chrome MuteNew chrome
 case_ new-chrome-call MuteNew chrome call
