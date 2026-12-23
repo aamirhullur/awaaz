@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import AwaazAudio
 import AwaazCore
@@ -241,6 +242,14 @@ final class AppState {
         previewPanel?.allowCapture(pillInScreenshots)
         coordinator.startHotkey()
         // ADR 0013 D14
+        if E2EMode.realSound {
+            Task {
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                Logger.app.notice("E2E microphone allowed: \(granted, privacy: .public)")
+                coordinator.startMicrophoneReadiness()
+                coordinator.startMutingOtherAudio()
+            }
+        }
         guard !E2EMode.isActive else { return }
         coordinator.startMicrophoneReadiness()
         coordinator.startMutingOtherAudio()

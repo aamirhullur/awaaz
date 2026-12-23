@@ -62,15 +62,26 @@ extension E2E {
                 arguments: { _ in [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag] }
             ) { app in
                 let voice = "out/take/voice.wav --device \"$MIC_UID\""
-                app.keys(.press)
-                try await Task.sleep(for: .seconds(4))
-                app.keys(.release)
-                try await Task.sleep(for: .seconds(20))
+                try await Task.sleep(for: .seconds(40))
+                var heard = false
+                var tries = 0
                 var speaker = try Self.player("Voice", voice)
-                var began = Date.now.timeIntervalSince1970 + 0.3
-                try await Self.take(
-                    "warmup", app, from: began + lines[0][0] - 0.4, to: began + lines[0][1] + 0.4,
-                    timeout: .seconds(400))
+                while !heard, tries < 6 {
+                    tries += 1
+                    speaker.terminate()
+                    speaker.waitUntilExit()
+                    speaker = try Self.player("Voice", voice)
+                    let start = Date.now.timeIntervalSince1970 + 0.3
+                    do {
+                        try await Self.take(
+                            "warmup\(tries)", app, from: start + lines[0][0] - 0.4,
+                            to: start + lines[0][1] + 0.4, timeout: .seconds(45))
+                        heard = true
+                    } catch {
+                        Self.add("warmup \(tries): \(error)", to: "warmup.txt")
+                    }
+                }
+                try #require(heard)
                 speaker.terminate()
                 speaker.waitUntilExit()
 
@@ -83,7 +94,7 @@ extension E2E {
                 try await Task.sleep(for: .seconds(1))
                 let video = try Self.player("Video", "out/video.wav --loop --seconds 31")
                 speaker = try Self.player("Voice", voice)
-                began = Date.now.timeIntervalSince1970 + 0.3
+                let began = Date.now.timeIntervalSince1970 + 0.3
                 Self.mark("video-starts")
                 try await Self.take(
                     "first", app, from: began + lines[0][0] - 0.4, to: began + lines[0][1] + 0.4,
