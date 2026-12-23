@@ -9,7 +9,7 @@ out/bin/rec > out/take/devices.txt; cat out/take/devices.txt
 export MIC_UID="$(awk -v mic="$AWAAZ_PROBE_MIC" '$0 ~ mic{for(i=1;i<=NF;i++) if($i ~ /_UID$/) print $i}' out/take/devices.txt)"; echo "mic uid $MIC_UID"
 python3 probe/tcc.py com.razah.awaaz.e2e.dev com.example.voice > /dev/null
 probe/allow.sh & allow=$!; trap 'kill $allow' EXIT
-iostat -C -n 0 -w 1 > out/take/cpu.txt 2>&1 & cpu=$!; date +%s > out/take/cpu-start.txt; trap 'kill $allow $cpu' EXIT
+iostat -C -n 0 -w 1 > out/take/cpu.txt 2>&1 & cpu=$!; date +%s > out/take/cpu-start.txt; (while :; do date +%s; vm_stat; sleep 1; done) > out/take/vm.txt 2>&1 & vm=$!; trap 'kill $allow $cpu $vm' EXIT
 if [ -n "${BUSY:-}" ]; then # as many busy loops as the Mac has cores, begun once the takes begin
   (until [ -e out/take/headphones.txt ]; do sleep 1; done; sysctl -n hw.ncpu > out/take/busy.txt; for i in $(seq $(sysctl -n hw.ncpu)); do perl -e 'alarm 420; 1 while 1' & done; wait) &
 fi

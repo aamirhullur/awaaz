@@ -56,7 +56,7 @@ jobs:
       - name: Take proof
         if: startsWith(inputs.what, 'take')
         timeout-minutes: 35
-        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}", AWAAZ_PROBE_MANY: "${{ startsWith(inputs.what, 'takes') && '1' || '' }}", BUSY: "${{ inputs.what == 'takes-busy' && '1' || '' }}" }
+        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}", AWAAZ_PROBE_MANY: "${{ inputs.what == 'takes-idle' && '2' || startsWith(inputs.what, 'takes') && '1' || '' }}", BUSY: "${{ inputs.what == 'takes-busy' && '1' || '' }}" }
         run: |
           touch started
           ONLY_TOOLS=1 probe/quick.sh
