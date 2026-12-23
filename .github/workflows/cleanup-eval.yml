@@ -3,7 +3,7 @@ name: Cleanup eval
 on:
   workflow_dispatch:
     inputs:
-      what: { type: choice, options: [words, metal, noise], default: words }
+      what: { type: choice, options: [words, metal, noise, nano], default: words }
 
 concurrency:
   group: cleanup-eval-${{ github.run_id }}
@@ -54,7 +54,7 @@ jobs:
         with: { name: "gguf-${{ matrix.quant }}-${{ matrix.shard }}", path: "gguf-*.jsonl", retention-days: 14 }
 
   nano:
-    if: inputs.what == 'words'
+    if: inputs.what == 'nano'
     runs-on: xcode-27
     timeout-minutes: 100
     steps:
@@ -69,12 +69,12 @@ jobs:
           cp probe/nano/manifest.txt probe/nano/Package.swift
           swift build -c release --package-path probe/nano 2>&1 | tail -15
           mkdir -p out && cp probe/nano/.build/release/nano out/
-          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet huggingface_hub==1.2.3
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet huggingface_hub==1.2.3 click
           "$RUNNER_TEMP/venv/bin/hf" download FluidInference/cohere-transcribe-2.0-nano-coreml --revision e7abe35295a4d6e7cea3d8c81655f7223f10b31f --local-dir "$RUNNER_TEMP/model" \
             --include "q8/cohere_encoder_v3.mlmodelc/*" --include "q8/cohere_cross_kv.mlmodelc/*" \
             --include "q8/cohere_decoder_cache_external_v5_int8.mlmodelc/*" --include "q8/vocab.json"
           du -sh "$RUNNER_TEMP"/model/q8/*
-          /usr/bin/time -l out/nano "$RUNNER_TEMP/model/q8" cpu 3600 short accents > out/nano.jsonl 2> out/nano.log || true
+          /usr/bin/time -l out/nano "$RUNNER_TEMP/model/q8" cpu 900 short accents > out/nano.jsonl 2> out/nano.log || true
           tail -25 out/nano.log; wc -l out/nano.jsonl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
