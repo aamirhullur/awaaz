@@ -19,6 +19,7 @@ app Video com.example.video probe/player.swift
 app Call com.example.call probe/player.swift
 app Voice com.example.voice probe/player.swift
 xcrun swiftc -O -o $O/bin/rec probe/rec.swift
+xcrun swiftc -O -o $O/bin/ax probe/ax.swift
 python3 probe/tcc.py com.example.mute.new com.example.mute.old com.example.call com.example.video com.example.voice /bin/bash
 ps -o pid,ppid,comm -p $$ ; P=$$; while [ "${P:-1}" -gt 1 ]; do P=$(ps -o ppid= -p $P | tr -d ' '); ps -o pid=,comm= -p $P; done
 sox -n -r 48000 -c 2 $O/video.wav synth 2 sine 440 gain -12
@@ -26,6 +27,7 @@ sox -n -r 48000 -c 2 $O/call.wav synth 2 sine 1000 gain -12
 SwitchAudioSource -t output -s "BlackHole 2ch"; SwitchAudioSource -t input -s "BlackHole 16ch"
 $O/bin/rec > $O/devices.txt; cat $O/devices.txt
 [ -z "${ONLY_TOOLS:-}" ] || exit 0
+probe/allow.sh & allow=$!; trap 'kill $allow' EXIT
 case_() { # name muter players...
   local n=$1 m=$2 wait=3.5 len=13; shift 2; echo "== $n"
   [[ " $* " == *" chrome"* ]] && { wait=14; len=24; }
@@ -35,10 +37,10 @@ case_() { # name muter players...
     case $p in
       video) $O/bin/Video.app/Contents/MacOS/Video $O/video.wav --loop --seconds $((len-2)) > $O/$n.video.txt 2>&1 & ;;
       call) $O/bin/Call.app/Contents/MacOS/Call $O/call.wav --loop --mic --seconds $((len-2)) > $O/$n.call.txt 2>&1 & ;;
-      chrome) open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-$n" --no-first-run --no-default-browser-check --use-mock-keychain --autoplay-policy=no-user-gesture-required "file://$PWD/$O/video.html" ;;
+      chrome) open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-$n" --no-first-run --no-default-browser-check --use-mock-keychain --autoplay-policy=no-user-gesture-required "file://$PWD/$O/video.html" & ;;
     esac
   done
-  sleep $wait; screencapture -x $O/$n.png || true
+  sleep $wait; screencapture -x $O/$n.png & sleep 1
   open -W -g --stdout "$PWD/$O/$n.mute.txt" --stderr "$PWD/$O/$n.mute.err" "$O/bin/$m.app" --args 3 us.zoom.xos
   wait $rec; pkill -f "user-data-dir=$PWD/$O/chrome-$n" 2>/dev/null; sleep 1
   cat $O/$n.*.txt | cut -c1-900
@@ -49,6 +51,12 @@ case_() { # name muter players...
 }
 echo '<title>A video</title><body><video id=v autoplay loop controls src="video.mp4"></video>' > $O/video.html
 ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=30 -i $O/video.wav -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac -t 2 $O/video.mp4 || echo "no ffmpeg"
+echo "== the permission question, answered like a person would"
+"$O/bin/Video.app/Contents/MacOS/Video" $O/video.wav --loop --seconds 25 > /dev/null & 
+sleep 1; for m in MuteOld MuteNew; do open -W -g "$O/bin/$m.app" --args 8; done; wait $!
+echo "== Chrome's first launch"
+open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-warm" --no-first-run --no-default-browser-check --use-mock-keychain about:blank &
+sleep 40; pkill -f chrome-warm; sleep 2
 case_ old-video MuteOld video
 case_ new-video MuteNew video
 case_ new-video-call MuteNew video call
