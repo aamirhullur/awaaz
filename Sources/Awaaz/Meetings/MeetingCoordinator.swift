@@ -485,6 +485,7 @@ final class MeetingCoordinator {
         people = []
         eventTitle = nil
         takes.dictating = { [weak self] in self?.dictation($0) }
+        takes.meetingApp = live.callApp
         phase = .recording(recording)
         logger.notice("meeting \(meeting.id, privacy: .public) recording")
         // ADR 0017 D53
@@ -646,6 +647,7 @@ final class MeetingCoordinator {
         // ADR 0017 D72
         let invites = eventContext?.invites
         takes.dictating = nil
+        takes.meetingApp = nil
         live = nil
         callHearing = .waiting
         people = []
@@ -891,6 +893,7 @@ final class MeetingCoordinator {
         let left = unheard
         self.live = nil
         takes.dictating = nil
+        takes.meetingApp = nil
         isPaused = false
         callHearing = .waiting
         markedMinute = nil

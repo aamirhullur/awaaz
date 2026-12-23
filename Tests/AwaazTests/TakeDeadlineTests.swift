@@ -39,7 +39,7 @@ import Testing
             var parts = TakeCoordinator.Parts()
             parts.quietLanding()
             // ADR 0013 D233
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.capture = capture
             // ADR 0013 D238
             parts.recognizer =

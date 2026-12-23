@@ -137,8 +137,7 @@ import Testing
             ], "the track's name, timings and a fixed phrase"),
         "AwaazAudio/OtherAudioMuter.swift": .init(
             [
-                "route == .speakers ? \"nothing playing\" : \"headphones\"",
-                "String(describing: decision)",
+                "String(describing: decision)", "String(describing: route)",
                 "Int((ContinuousClock.now - began) / .milliseconds(1))", "sparing.count", "status",
                 "status",
             ], "the output route, the decision, counts and statuses"),

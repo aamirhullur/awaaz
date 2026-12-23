@@ -66,11 +66,11 @@ Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown)
 
 At the press, before the microphone opens: the mute takes about 100 ms to hold.
 
-### D11. No pre-roll after a muting press
+### D11. No pre-roll after a press that muted the speakers
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startCapture)
 
-What the ready microphone heard before a muting press is the video that was playing.
+What the ready microphone heard before a press that muted the speakers is the video that was playing. After one that muted headphones it is the person (D223).
 
 ### D12. Microphone opens off the main actor
 
@@ -540,11 +540,11 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.start)
 
 A consumer that goes away ends the take, but never inside this handler: a cancel runs it holding the cancelled task's status lock, and stopping waits for the input thread's last buffer, whose yield resumes that task and needs the same lock. Awaaz Dev hung on it for good on 2026-10-02 when a failed locked take was cancelled mid-capture. The id keeps a late end from stopping a take that started since.
 
-### D90. Ready mic pre-roll skipped when audio was muted
+### D90. Ready mic pre-roll skipped when the speakers were muted
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.readyTake)
 
-A take on the ready microphone, when it is open on `device` and still hearing: it feeds the take from now on, starting with the ring's audio from `preRoll` before `pressed` (from `pressed` itself without `preRoll`, when other audio was muted at the press). Nil otherwise, closing a ready microphone that went quiet or is on another device, so the take opens its own.
+A take on the ready microphone, when it is open on `device` and still hearing: it feeds the take from now on, starting with the ring's audio from `preRoll` before `pressed` (from `pressed` itself without `preRoll`, when the press muted other audio on the speakers). Nil otherwise, closing a ready microphone that went quiet or is on another device, so the take opens its own.
 
 ### D91. Backlog drains without feeding under the lock
 
@@ -616,7 +616,7 @@ Makes and tears down the tap in order, off the caller's thread.
 
 Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter)
 
-Only awaaz, VoiceOver or a never-mute app is playing: nothing to silence.
+Only awaaz, VoiceOver, a never-mute app or, in headphones, an app on a call is playing: nothing to silence. The log says `onlyKeptPlaying` then and `nothingPlaying` when no other app plays, so a video that stayed audible in the browser of a call can be told from no video at all.
 
 ### D103. A mute still being made tears itself down
 
@@ -810,11 +810,11 @@ Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (MicrophoneCaptureTe
 
 The point of the ready microphone: a take on it begins with the audio from just before its press, hears on live, and leaves the microphone open when it ends.
 
-### D135. Muting takes skip the pre-roll
+### D135. Takes that muted the speakers skip the pre-roll
 
 Where: `Tests/AwaazAudioTests/MicrophoneCaptureTests.swift` (MicrophoneCaptureTests.aTakeWithoutPreRollHearsOnlyFromItsPress())
 
-A take that muted other audio at its press hears nothing from before it: that audio is the video that was playing.
+A take that muted other audio on the speakers at its press hears nothing from before it: that audio is the video that was playing. In headphones the microphone did not hear the video, so the take keeps what came before the press (D223).
 
 ### D136. Next take hears only audio after last
 
@@ -874,7 +874,7 @@ The resampler carries the voice's last few milliseconds into the first silence.
 
 Where: `Tests/AwaazAudioTests/MuteDecisionTests.swift` (MuteDecisionTests)
 
-A press mutes other audio only when the room can hear it and something worth muting plays, never mutes awaaz itself or VoiceOver, and leaves the person's chosen apps playing, helpers and all.
+A press mutes other audio only when something worth muting plays, never mutes awaaz itself or VoiceOver, and leaves the person's chosen apps playing, helpers and all. On the speakers it mutes a call too, since the take would type it; in headphones it leaves one playing (D223).
 
 ### D146. Excepted app alone mutes nothing
 
@@ -922,7 +922,7 @@ Why the stream stamps every buffer with the exact frames before it: the analyzer
 
 Where: `Tests/AwaazTests/OtherAudioTakeTests.swift` (OtherAudioTakeTests)
 
-With other audio muted (the default), a press over playing audio mutes it, the take skips the ready microphone's audio from before the press (that audio is the video), and the audio comes back once the take's capture ends, on a release or an Escape alike.
+With other audio muted (the default), a press over playing audio mutes it, the take skips the ready microphone's audio from before the press when the speakers were playing (that audio is the video), and the audio comes back once the take's capture ends, on a release or an Escape alike.
 
 ### D154. Muting asks for grant at once
 
@@ -930,11 +930,11 @@ Where: `Tests/AwaazTests/OtherAudioTakeTests.swift` (OtherAudioTakeTests.turning
 
 Turning muting on asks for the grant then, not at the next press.
 
-### D155. No pre-roll when the press muted audio
+### D155. No pre-roll when the press muted the speakers
 
 Where: `Sources/AwaazAudio/AudioCapturing.swift` (AudioCapturing.start(device:pressed:preRoll:))
 
-a take that muted other audio at its press, where that audio is what was playing.
+a take that muted other audio on the speakers at its press, where that audio is what was playing.
 
 ### D156. Ready microphone starts a take before press
 
@@ -1028,7 +1028,7 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture)
 
 ### D171. Press reads the route, the scan runs queued
 
-Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter.muteIfAudible(sparing:))
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuter.muteIfAudible(sparing:calls:))
 
 Decides at the press from two quick reads, the output's route and whether anything is using it (about 1 ms), and leaves the per-process scan to the queue: asking the HAL about every process took 40 to 220 ms, too long on the main actor at a press.
 
@@ -1048,13 +1048,13 @@ Safari plays through WebKit's shared GPU process, which runs from no app, so Saf
 
 Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OutputRoute.headphones)
 
-since AirPods and USB headsets are the common case and a wrong mute is worse than a miss.
+since AirPods and USB headsets are the common case. The route no longer decides whether other audio is muted, only what the take may do with the sound from before its press and whether a call keeps playing (D223).
 
 ### D175. Mute returns at once, holds 100 ms later
 
-Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuting.muteIfAudible(sparing:))
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (OtherAudioMuting.muteIfAudible(sparing:calls:))
 
-Mutes the other apps' audio when the speakers are playing some, and says whether it did; the apps in `exceptions` (main bundle ids) keep playing. Returns at once: the mute itself takes hold about 100 ms later. Every true needs one `unmute`.
+Mutes the other apps' audio when some is playing, and says where it played, or nil when nothing was; the apps in `exceptions` (main bundle ids) keep playing. Returns at once: the mute itself takes hold about 100 ms later. Every route it returns needs one `unmute`.
 
 ### D176. Muting beat echo cancelling on the bleed bench
 
@@ -1078,7 +1078,7 @@ Built on ExtAudioFile rather than AVAudioFile because only the former exposes th
 
 Where: `Sources/AwaazCore/Settings.swift` (Settings.mutesOtherAudio)
 
-A video or music on the speakers reaches the microphone as loud as a voice and is typed as the take, so it is on by default (2026-10-26).
+A video or music on the speakers reaches the microphone as loud as a voice and is typed as the take, so it is on by default (2026-10-26). In headphones it talks over the person instead (D223).
 
 ### D180. Ready microphone off by default, key renamed
 
@@ -1353,3 +1353,13 @@ Any running input device arms it, Awaaz's own dictation takes included, and so d
 Where: `Sources/AwaazAudio/CallTap.swift` (CallTap.everyApp(), CallTap.everyAppMatches), `Sources/AwaazAudio/OtherAudioMuter.swift` (AudioProcess.isSpared, MuteDecision.spared), `Tests/AwaazAudioTests/CallTapTests.swift` (CallTapTests.aTapOfEveryAppLeavesOutVoiceOverAndSpokenContent)
 
 A meeting started by hand with no call app in front records all the sound the Mac plays (ADR 0017 D50). The call track already taps a set of process objects chosen by a predicate and rebuilds the tap when the HAL's process list changes (D188, D190), so every app is the same tap with a predicate that takes every process; Awaaz's own process is left out as for any call tap, so the grant check's tone (D214) and anything Awaaz plays is never heard as the call. The predicate also leaves out VoiceOver and spoken content, the processes the muter never mutes (`MuteDecision.spared`): what VoiceOver reads aloud is the screen, not the call, and a person relying on it would find the Mac's own speech in every meeting. Both read the one list through `AudioProcess.isSpared`, so a service added to it is spared by both. A global tap (`CATapDescription(monoGlobalTapButExcludeProcesses:)`) would hear the same without rebuilds, but it is a second kind of tap with its own exclusion list to keep current, while this one reuses the tested path: the mute exceptions, the splice of D184 and the 30 s stream. The cost is a rebuild, 29 to 32 ms spliced without a gap (D190), whenever any process joins or leaves the HAL's list during such a meeting, not only the call app's. It needs the same System Audio Recording grant as one app's tap, and without it reads zeros that ADR 0017 D46 catches. Everything any app plays is the call track then, so music or a video playing during the meeting is written down as the other side; the menu item says Record Meeting, All Sound, not a call app's name, and Record Meeting in <App> records one app when one can hold the call.
+
+### D223. Headphones go quiet too, but not a call
+
+Where: `Sources/AwaazAudio/OtherAudioMuter.swift` (MuteDecision.decide(route:processes:ownPID:exceptions:calls:), MuteDecision.callServices, AudioProcess.isSameApp(as:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.meetingApp), `Tests/AwaazAudioTests/MuteDecisionTests.swift`, `Tests/AwaazTests/OtherAudioTakeTests.swift` (OtherAudioTakeTests.aVideoInHeadphonesIsMutedAndTheFirstWordIsKept)
+
+Until 2026-12-22 a press left other audio alone whenever the default output was headphones, because the microphone does not hear them. But the person does: a video went on talking over the sentence they were trying to say, with "Mute other audio while dictating" on. A Bluetooth speaker counts as headphones as well (D105), so its video was never muted and did reach the microphone.
+
+So what plays is muted on every route. Two things still depend on the route. A call: on the speakers it would be typed as the take, so it is muted as before, but in headphones the only thing a mute would do is make the person miss what is said to them. There an app stays audible when it runs a microphone (a call in a browser tab, whose helper plays and records under the same app), and, since an app can let go of the microphone while the person is muted in the call, also when it is one of the call apps (`CallApps.calls`), the app of the meeting awaaz is recording (`meetingApp`), or `com.apple.avconferenced`, the service outside any app that has its own audio process for FaceTime and iPhone calls. A process outside any app keeps only itself playing, so a listening service such as `corespeechd` does not keep Safari's player going. And the sound from before the press: it is dropped on the speakers, where it is the video (D155), and kept in headphones, where it is the person's first word.
+
+What it does not cover: a call that awaaz is not recording, in a browser tab or in an app outside `CallApps.calls`, that lets go of the microphone when the person mutes themselves is muted for the take, and so is a webinar the person only listens to. A video in the same browser as a call keeps playing, since both come from one process. What to keep is read once, at the press, so a call joined during a take is quiet until it ends. A Bluetooth or USB speaker still counts as headphones: its video is now muted, but a call on it keeps playing and reaches the microphone, and a ready microphone keeps the video from before the press. An app a person wants to hear all the time, such as a music player, goes in Never mute.

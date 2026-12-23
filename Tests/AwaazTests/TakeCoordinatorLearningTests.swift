@@ -63,7 +63,7 @@ import Testing
             parts.clock = clock
             parts.quietLanding()
             // ADR 0013 D233
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.capture = FakeCapture()
             parts.recognizer = recognizer
             parts.focus = focus

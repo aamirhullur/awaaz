@@ -59,7 +59,7 @@ nonisolated final class FakeCutter: WordCutting {
             parts.quietLanding()
             parts.capture = FakeCapture()
             parts.recognizer = recognizer
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.focus = FakeFocus()
             parts.accessibility = FakeAccessibility()
             parts.pasteboard = QuietPasteboard()
