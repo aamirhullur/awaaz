@@ -201,7 +201,7 @@ nonisolated enum Replay {
             if CommandLine.arguments.contains("--probe-ways"),
                 let samples = try? FileFeed.samples(of: URL(filePath: path))
             {
-                row["level"] = Double(UnifiedRecognizer.probeLevel(samples))
+                row["level"] = max(-200, Double(UnifiedRecognizer.probeLevel(samples)))
                 var ways: [String: Any] = [:]
                 for way in await recognizer.probeWays(samples) {
                     ways[way.name] = [

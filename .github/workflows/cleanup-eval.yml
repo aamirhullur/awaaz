@@ -3,7 +3,7 @@ name: Cleanup eval
 on:
   workflow_dispatch:
     inputs:
-      what: { type: choice, options: [words, metal, noise, nano], default: words }
+      what: { type: choice, options: [words, metal, noise, noise-today, nano], default: words }
 
 concurrency:
   group: cleanup-eval-${{ github.run_id }}
@@ -112,7 +112,7 @@ jobs:
         with: { name: metal, path: out, retention-days: 14 }
 
   noise:
-    if: inputs.what == 'noise'
+    if: startsWith(inputs.what, 'noise')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -129,6 +129,7 @@ jobs:
         with: { name: noise, path: noise, retention-days: 14 }
 
   noise-full:
+    if: inputs.what == 'noise'
     needs: noise
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -162,6 +163,7 @@ jobs:
         with: { name: noise-full, path: noise-full.jsonl, retention-days: 14 }
 
   noise-nano:
+    if: inputs.what == 'noise'
     needs: noise
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -181,7 +183,7 @@ jobs:
         with: { name: noise-nano, path: noise-nano.jsonl, retention-days: 14 }
 
   noise-hear:
-    if: inputs.what == 'noise'
+    if: startsWith(inputs.what, 'noise')
     needs: noise
     runs-on: xcode-27
     timeout-minutes: 110
@@ -231,10 +233,11 @@ jobs:
           aa extract -d "$dest" -i "$RUNNER_TEMP/model.aar"
           printf '%s' "$PIN" > "$dest/.archive-sha256"
       - name: Hear
-        timeout-minutes: 85
+        timeout-minutes: 35
         run: |
           mkdir -p shard
           find "$PWD/clips" -name '*.wav' | sort | awk -v n="$SHARDS" -v k="$SHARD" '(NR - 1) % n == k' > list.txt
+          { grep -v silence list.txt; grep silence list.txt; } > ordered.txt && mv ordered.txt list.txt
           wc -l list.txt
           .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US --streaming-only --probe-ways \
             > shard/heard-$SHARD.jsonl 2> shard/log-$SHARD.txt || tail -20 shard/log-$SHARD.txt
