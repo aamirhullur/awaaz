@@ -101,8 +101,9 @@ private final class LiveLoads: Sendable {
         defer { try? FileManager.default.removeItem(at: folder) }
         let gate = Gate()
         let loads = LiveLoads()
+        let whole = FakeWhole(holdsFirst: true)
         let recognizer = try await recognizer(
-            encoder: gate, whole: FakeWhole(), loads: loads, in: folder)
+            encoder: gate, whole: whole, loads: loads, in: folder)
         #expect(await recognizer.currentReadiness == .ready)
 
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
@@ -120,6 +121,7 @@ private final class LiveLoads: Sendable {
         }
         await recognizer.feed(audio(amplitude: 0.2))
         await gate.release()
+        await whole.gate.release()
         await #expect(throws: (any Error).self) { try await abandoned.value }
 
         #expect(try await recognizer.finish() == "bravo")
@@ -216,7 +218,39 @@ private final class LiveLoads: Sendable {
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         await recognizer.feed(audio(amplitude: 0.2))
         #expect(try await recognizer.finish() == "bravo")
+        await recognizer.cancel()
         #expect(await resets.windows == 2)
+    }
+
+    // ADR 0002 D194
+    @Test(arguments: [true, false])
+    func aSlowLiveModelNeverHoldsBackTheAnswer(startsAtTheRelease: Bool) async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let encoder = Gate()
+        let resets = Gate()
+        await resets.release()
+        let recognizer = try await recognizer(
+            encoder: encoder, whole: FakeWhole(), loads: LiveLoads(), in: folder, resets: resets)
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        for _ in 0..<12 { await recognizer.feed(audio(amplitude: 0.3)) }
+        for await _ in encoder.firstEntered { break }
+        if startsAtTheRelease { await recognizer.released() }
+        let finishing = Task<String?, Never> { try? await recognizer.finish() }
+        let text = await UnifiedRecognizer.value(of: finishing, within: .seconds(20))
+        #expect(text?.hasPrefix("alpha") == true, "the answer waited for the live model")
+        #expect(await resets.windows == 0, "the live model is still at its first window")
+
+        let next = Task {
+            try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        }
+        await encoder.release()
+        _ = try await next.value
+        #expect(await encoder.windows == 1, "the live model heard on for nobody")
+        #expect(await resets.windows == 1)
+        await recognizer.feed(audio(amplitude: 0.2))
+        #expect(try await recognizer.finish() == "bravo")
     }
 
     // ADR 0002 D117
