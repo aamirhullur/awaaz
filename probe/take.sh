@@ -9,8 +9,10 @@ out/bin/rec > out/take/devices.txt; cat out/take/devices.txt
 export MIC_UID="$(awk -v mic="$AWAAZ_PROBE_MIC" '$0 ~ mic{for(i=1;i<=NF;i++) if($i ~ /_UID$/) print $i}' out/take/devices.txt)"; echo "mic uid $MIC_UID"
 python3 probe/tcc.py com.razah.awaaz.e2e.dev com.example.voice > /dev/null
 probe/allow.sh & allow=$!; trap 'kill $allow' EXIT
+iostat -C -n 0 -w 1 > out/take/cpu.txt 2>&1 & cpu=$!; date +%s > out/take/cpu-start.txt; trap 'kill $allow $cpu' EXIT
 AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealSound; status=$?
-cat out/take/typed.txt out/take/marks.txt
+cat out/take/typed.txt out/take/marks.txt out/take/calls.txt
+if [ -n "${AWAAZ_PROBE_MANY:-}" ]; then exit $status; fi
 for d in headphones microphone; do
   start=$(awk '/^start/{print $2}' out/take/$d.txt); rate=$(awk '/rate/{print $NF}' out/take/$d.txt)
   python3 -I probe/sound.py out/take/$d.f32 "$rate" "$start" out/take/$d.levels.txt video=440 call=1000 -- $(grep -v warmup out/take/marks.txt) | tee out/take/$d.summary.txt

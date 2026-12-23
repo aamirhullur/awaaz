@@ -56,7 +56,7 @@ jobs:
       - name: Take proof
         if: startsWith(inputs.what, 'take')
         timeout-minutes: 35
-        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}" }
+        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}", AWAAZ_PROBE_MANY: "${{ inputs.what == 'takes' && '1' || '' }}" }
         run: |
           touch started
           ONLY_TOOLS=1 probe/quick.sh
@@ -66,6 +66,7 @@ jobs:
           mkdir -p out
           [ -e started ] && find .build-e2e/artifacts -mindepth 1 -maxdepth 1 -newer started -exec cp -R {} out/ \; || true
           log show --last 25m --style compact --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > out/app.log || true
+          log show --last 14m --style compact --info --predicate '(process == "Call" OR process == "Video" OR process == "coreaudiod" OR process == "Awaaz E2E") AND (eventMessage CONTAINS[c] "overload" OR eventMessage CONTAINS[c] "skipping" OR eventMessage CONTAINS[c] "mute" OR eventMessage CONTAINS[c] "tap")' | cut -c1-400 | head -4000 > out/coreaudio.log || true
           rm -rf out/*/roots
           tar czf proof.tgz out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

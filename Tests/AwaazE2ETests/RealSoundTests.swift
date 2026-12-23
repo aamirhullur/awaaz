@@ -53,7 +53,72 @@ extension E2E {
             add("\(name): \(app.landings.last ?? "")", to: "typed.txt")
         }
 
-        @Test(.enabled(if: probe != nil))
+        nonisolated static let many = ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "1"
+
+        static func speak(_ line: Int) async throws -> Double {
+            let log = "Voice-\(UUID().uuidString.prefix(4)).txt"
+            _ = try start(
+                "out/bin/Voice.app/Contents/MacOS/Voice out/take/line\(line).wav --device \"$MIC_UID\" > out/take/\(log) 2>&1"
+            )
+            return try await Wait.value("the voice to start", timeout: .seconds(10)) {
+                let text = try String(contentsOf: out.appending(path: log), encoding: .utf8)
+                return text.split(separator: "\n").first { $0.hasPrefix("play true at ") }
+                    .flatMap { Double($0.dropFirst("play true at ".count)) }
+            }
+        }
+
+        @Test(.enabled(if: probe != nil && many))
+        func aCallPlaysThroughManyTakes() async throws {
+            let lines = try JSONDecoder().decode(
+                [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
+            try await withApp(
+                opensWindow: false,
+                arguments: { _ in [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag] }
+            ) { app in
+                try await Task.sleep(for: .seconds(45))
+                let phones = try Self.start(
+                    "out/bin/rec \"$AWAAZ_PROBE_OUT\" 420 out/take/headphones.f32 > out/take/headphones.txt"
+                )
+                let microphone = try Self.start(
+                    "out/bin/rec \"$AWAAZ_PROBE_MIC\" 420 out/take/microphone.f32 > out/take/microphone.txt"
+                )
+                let call = try Self.player("Call", "out/call.wav --loop --mic --seconds 415")
+                try await Task.sleep(for: .seconds(4))
+                var order = ["none", "none"]
+                for _ in 0..<12 {
+                    order += Bool.random() ? ["mute", "none"] : ["none", "mute"]
+                }
+                for (index, kind) in order.enumerated() {
+                    let video =
+                        kind == "mute"
+                        ? try Self.player("Video", "out/video.wav --loop --seconds 60") : nil
+                    try await Task.sleep(for: .seconds(1.5))
+                    let line = index % 3
+                    let length = lines[line][1] - lines[line][0]
+                    let before = app.landings.count
+                    let voice = try await Self.speak(line)
+                    try await Self.sleep(until: voice + 0.35)
+                    let press = Date.now.timeIntervalSince1970
+                    app.keys(.press)
+                    try await Self.sleep(until: voice + length + 0.5)
+                    let release = Date.now.timeIntervalSince1970
+                    app.keys(.release)
+                    try? await Wait.until("take \(index) to land", timeout: .seconds(20)) {
+                        app.landings.count > before
+                    }
+                    let typed = app.landings.count > before ? app.landings.last ?? "" : "(nothing)"
+                    Self.add(
+                        "voice \(kind) \(voice)\npress \(kind) \(press)\nrelease \(kind) \(release)",
+                        to: "calls.txt")
+                    Self.add("\(index) \(kind) line\(line): \(typed)", to: "typed.txt")
+                    try await Task.sleep(for: .seconds(1.5))
+                    video?.terminate()
+                }
+                for process in [call, phones, microphone] { process.terminate() }
+            }
+        }
+
+        @Test(.enabled(if: probe != nil && !many))
         func aVideoInHeadphonesGoesQuietDuringATakeAndACallDoesNot() async throws {
             let lines = try JSONDecoder().decode(
                 [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
