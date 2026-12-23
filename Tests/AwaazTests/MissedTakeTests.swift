@@ -168,7 +168,7 @@ import Testing
             parts.quietLanding()
             parts.frontApp = { front }
             // ADR 0013 D233
-            parts.otherAudio = FakeOtherAudio(audible: false)
+            parts.otherAudio = FakeOtherAudio(playing: nil)
             parts.capture = FakeCapture()
             let recognizer = FakeRecognizer(live: "hello world")
             parts.recognizer = recognizer

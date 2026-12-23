@@ -1,3 +1,4 @@
+import AwaazAudio
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
@@ -20,7 +21,7 @@ import Testing
 
     func withRig(
         mutes: Bool = true, neverMute: [AwaazCore.Settings.MuteException] = [],
-        audible: Bool = true,
+        playing: OutputRoute? = .speakers,
         recognizer: FakeRecognizer = FakeRecognizer(takes: ["hello there", "and again"]),
         _ body: (Rig) async throws -> Void
     ) async throws {
@@ -33,7 +34,7 @@ import Testing
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             let pastes = PasteLog()
             let capture = FakeCapture()
-            let fakeOtherAudio = FakeOtherAudio(audible: audible)
+            let fakeOtherAudio = FakeOtherAudio(playing: playing)
             var parts = TakeCoordinator.Parts()
             parts.quietLanding()
             parts.capture = capture
@@ -140,8 +141,32 @@ import Testing
         }
     }
 
+    // ADR 0003 D223
+    @Test func aVideoInHeadphonesIsMutedAndTheFirstWordIsKept() async throws {
+        try await withRig(playing: .headphones) { rig in
+            await press(rig)
+            #expect(rig.otherAudio.mutes == 1)
+            #expect(rig.capture.preRolls == [true])
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.otherAudio.unmutes == 1)
+            #expect(rig.otherAudio.calls.first?.contains("us.zoom.xos") == true)
+        }
+    }
+
+    // ADR 0003 D223
+    @Test func theAppOfTheMeetingBeingRecordedCountsAsACall() async throws {
+        try await withRig(playing: .headphones) { rig in
+            rig.coordinator.meetingApp = "com.example.browser"
+            await press(rig)
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { rig.otherAudio.unmutes == 1 })
+            #expect(rig.otherAudio.calls.first?.contains("com.example.browser") == true)
+        }
+    }
+
     @Test func nothingPlayingKeepsThePreRollAndNeedsNoUnmute() async throws {
-        try await withRig(audible: false) { rig in
+        try await withRig(playing: nil) { rig in
             await press(rig)
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })

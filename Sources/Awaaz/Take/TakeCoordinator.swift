@@ -14,6 +14,7 @@ import KeyboardShortcuts
 import Observation
 import os
 
+import enum AwaazMeetings.CallApps
 import enum AwaazRemote.TranscribeFailure
 
 // ADR 0001 D12
@@ -170,7 +171,7 @@ final class TakeCoordinator {
         let interval: OSSignpostIntervalState
         let pressedAt: ContinuousClock.Instant
         // ADR 0003 D6
-        var mutedOthers = false
+        var mutedOthers: OutputRoute?
         var releasedAt: Date?
         var releasedClock: ContinuousClock.Instant?
         var capture = CaptureRun()
@@ -297,6 +298,8 @@ final class TakeCoordinator {
     @ObservationIgnored let line: RecognizerLine
     // ADR 0001 D73
     @ObservationIgnored var dictating: ((Dictation) -> Void)?
+    // ADR 0003 D223
+    @ObservationIgnored var meetingApp: String?
     @ObservationIgnored private var insertLine: Task<Void, Never>?
     @ObservationIgnored private let rawShortcutHeld: @MainActor () -> Bool
     @ObservationIgnored private var hotkey: (any HotkeyWatching)?
@@ -835,9 +838,11 @@ final class TakeCoordinator {
             machine: TakeMachine(vocabulary: vocabulary.vocabulary.words), turns: turns)
         // ADR 0003 D10
         if settings.mutesOtherAudio,
-            otherAudio.muteIfAudible(sparing: Set(settings.neverMute.map(\.bundleID)))
+            let route = otherAudio.muteIfAudible(
+                sparing: Set(settings.neverMute.map(\.bundleID)),
+                calls: Set(CallApps.calls.keys).union([meetingApp].compactMap(\.self)))
         {
-            session.mutedOthers = true
+            session.mutedOthers = route
             logger.notice("take \(id, privacy: .public) muted other audio")
         }
         if locked {
@@ -1160,7 +1165,7 @@ final class TakeCoordinator {
         let microphone = session.turns.capture.previous
         let pressedAt = session.pressedAt
         // ADR 0003 D11
-        let preRoll = !session.mutedOthers
+        let preRoll = session.mutedOthers != .speakers
         // ADR 0003 D12
         let opening = Task.detached(priority: .userInitiated) {
             [capture] () -> Result<AsyncStream<CapturedBuffer>, any Error>? in
@@ -1263,7 +1268,7 @@ final class TakeCoordinator {
                 sessions[id]?.capture.microphone = summary
             }
             // ADR 0003 D17
-            if mutedOthers { otherAudio.unmute() }
+            if mutedOthers != nil { otherAudio.unmute() }
             dictating?(.ended(.now))
             done.finish()
             // ADR 0003 D18
