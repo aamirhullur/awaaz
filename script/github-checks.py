@@ -11,6 +11,7 @@ Usage: script/github-checks.py [--missing] [COMMIT]   (HEAD when unset)
   --missing   prints the checks still to run on standard output, and the rest on standard error.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,10 @@ LOOK_BACK = 20
 
 
 def output(*args, root=ROOT):
-    result = subprocess.run(args, cwd=root, text=True, capture_output=True, timeout=60)
+    """What the command prints in `root`. A git hook sets GIT_DIR and its kin, which would point
+    git at the hook's repository instead."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    result = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True, timeout=60)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f"{args[0]} exited {result.returncode}")
     return result.stdout
