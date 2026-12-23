@@ -907,13 +907,13 @@ On the three commits that failed (d86cd23f, 02fd99e0 and the parent of d74ea92a)
 
 ### D139. An install runs only the checks GitHub has not passed on the same app code
 
-Where: `script/github-checks.py` (same_app, verdict, self_test), `script/release.sh` (checks step), `script/verify.py` (--only), `script/agent-guard.py` (RUNS), `.github/workflows/lint.yml` (GitHub checks self-test)
+Where: `script/github-checks.py` (READS, same_code, verdict, self_test), `script/release.sh` (checks step), `script/verify.py` (--only), `script/agent-guard.py` (RUNS), `.github/workflows/lint.yml` (GitHub checks self-test)
 
 `script/release.sh` ran every test and both sanitizers on the maintainer's Mac, though GitHub had run the same ones on the same commit. The sanitized builds alone took up to 20 minutes, so they were being skipped by hand, and on 2026-12-23 an install stopped because one timing test failed on the busy Mac after passing on GitHub. The Mac was in use each time, and hot.
 
 So the script now asks GitHub first. `github-checks.py --missing` prints which of `tests` (the CI workflow's test job), `thread` and `address` (the Sanitizers workflow) have not passed on this code, and release.sh runs those here as it did before. A check that failed on GitHub counts as missing, so it gets its second opinion here. When GitHub cannot be reached, everything is missing.
 
-GitHub skips a commit that changes only docs, and a pull request like this one changes only scripts, so asking for the exact commit would often find nothing. The script therefore also takes a result from an earlier commit on the same branch while `Package.swift`, `Package.resolved`, `Sources`, `Tests`, `Resources` and `Extensions` are the same files in both, and stops at the first commit where they differ. Changed files that are not committed are code GitHub never saw, so with any of those nothing counts.
+GitHub skips a commit that changes only docs, and it runs the sanitizers once a night and not on each commit, so asking for the exact commit would often find nothing. The script therefore also takes a result from an earlier commit on the same branch while the files the check reads are the same in both, and stops at the first commit where they differ. Those files are `Package.swift`, `Package.resolved`, `Sources`, `Tests`, `Resources` and `Extensions`, and for the tests also `script`, `.github` and `.claude`, since suites such as ModelScriptTests run the scripts that build.sh then runs. When one of them is changed and not committed, GitHub never saw that code, so the check does not count.
 
 The UI tests still run here, through `verify.py tests --only AwaazUITests`: six of them read the text of a rendered screen to find a label cut short, which GitHub's runner cannot do (ADR 0013 D427).
 

@@ -2,9 +2,9 @@
 """Says which of the checks an install needs GitHub has already passed on this code: the tests,
 Thread Sanitizer and Address Sanitizer. script/release.sh runs only the ones it has not.
 
-GitHub skips a commit that changes only docs, and a commit may change only scripts, so a check
-also counts when it passed on an earlier commit of the branch whose app files are the same as
-this one's. Files changed and not committed are code GitHub never saw, so then nothing counts.
+GitHub skips a commit that changes only docs, so a check also counts when it passed on an
+earlier commit of the branch that holds the same files the check reads. Of those files, any
+changed and not committed is code GitHub never saw, so then the check does not count.
 
 Usage: script/github-checks.py [--missing] [COMMIT]   (HEAD when unset)
        script/github-checks.py --self-test
@@ -13,37 +13,39 @@ Usage: script/github-checks.py [--missing] [COMMIT]   (HEAD when unset)
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKS = {"tests": ("ci.yml", "test"), "thread": ("sanitizers.yml", "thread"),
           "address": ("sanitizers.yml", "address")}
-APP_FILES = ("Package.swift", "Package.resolved", "Sources", "Tests", "Resources", "Extensions")
+APP = ("Package.swift", "Package.resolved", "Sources", "Tests", "Resources", "Extensions")
+# ADR 0014 D139
+READS = {"tests": (*APP, "script", ".github", ".claude"), "thread": APP, "address": APP}
 LOOK_BACK = 20
 
 
-def output(*args):
-    result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True, timeout=60)
+def output(*args, root=ROOT):
+    result = subprocess.run(args, cwd=root, text=True, capture_output=True, timeout=60)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f"{args[0]} exited {result.returncode}")
     return result.stdout
 
 
-def app_files(sha):
-    """What git holds for the app's files at `sha`: the same text means the same files."""
-    return output("git", "ls-tree", sha, "--", *APP_FILES)
-
-
 # ADR 0014 D139
-def same_app(commit):
-    """`commit` and the commits before it that hold the same app files, newest first; none when
-    files changed on disk differ from the commit."""
-    if output("git", "status", "--porcelain", "--", *APP_FILES).strip():
+def same_code(commit, reads, root=ROOT):
+    """`commit` and the commits before it that hold the same `reads`, newest first; none when one
+    of them is changed on disk. Two commits git lists the same trees for hold the same files."""
+    def held(sha):
+        return output("git", "ls-tree", sha, "--", *reads, root=root)
+
+    if output("git", "status", "--porcelain", "--", *reads, root=root).strip():
         return []
-    commits = output("git", "rev-list", "--first-parent", f"--max-count={LOOK_BACK}", commit).split()
-    wanted, found = app_files(commits[0]), []
+    commits = output("git", "rev-list", "--first-parent", f"--max-count={LOOK_BACK}", commit,
+                     root=root).split()
+    wanted, found = held(commits[0]), []
     for sha in commits:
-        if app_files(sha) != wanted:
+        if held(sha) != wanted:
             break
         found.append(sha)
     return found
@@ -79,6 +81,41 @@ def verdict(check, commits, runs_of, jobs_of):
     return False, f"{check}: no result for this code (gh workflow run {workflow} --ref main)"
 
 
+def history_problems():
+    """same_code in a small repository: a commit each to Sources, docs and script, newest last."""
+    def names(check):
+        return [commits.index(sha) for sha in same_code("HEAD", READS[check], root)]
+
+    with tempfile.TemporaryDirectory() as folder:
+        root, commits, seen = Path(folder), [], []
+        git = ("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+               "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+        output(*git, "init", "-q", root=root)
+
+        def commit(path):
+            (root / path).parent.mkdir(exist_ok=True)
+            (root / path).write_text(str(len(commits)))
+            output(*git, "add", "-A", root=root)
+            output(*git, "commit", "-qm", path, root=root)
+            commits.append(output("git", "rev-parse", "HEAD", root=root).strip())
+
+        commit("Sources/a.swift")
+        commit("docs/a.txt")
+        seen.append(("docs keep every result", names("tests"), names("address"), [1, 0], [1, 0]))
+        commit("script/a.sh")
+        seen.append(("a script keeps the sanitizers' only", names("tests"), names("address"), [2], [2, 1, 0]))
+        (root / "script/a.sh").write_text("changed")
+        seen.append(("a script changed on disk", names("tests"), names("address"), [], [2, 1, 0]))
+        (root / "Sources/new.swift").write_text("new")
+        seen.append(("a new source file on disk", names("tests"), names("address"), [], []))
+        output("git", "clean", "-qfd", root=root)
+        output("git", "checkout", "-q", "--", ".", root=root)
+        commit("Sources/a.swift")
+        seen.append(("a source keeps none", names("tests"), names("address"), [3], [3]))
+    return [f"self-test: {label}: tests {tests}, address {address}, wanted {a} and {b}"
+            for label, tests, address, a, b in seen if (tests, address) != (a, b)]
+
+
 def self_test():
     new, old = "a" * 40, "b" * 40
 
@@ -112,6 +149,7 @@ def self_test():
                 if got[0] != passed or wanted not in got[1]]
     if verdict("address", [], *asked({new: [[job("success")]]}))[0]:
         problems.append("self-test: a commit whose app files are not on GitHub counted as passed")
+    problems += history_problems()
     for problem in problems:
         print(problem)
     print(f"self-test: {'FAILED' if problems else 'passed'}")
@@ -126,12 +164,10 @@ def main():
     commit = next((arg for arg in args if not arg.startswith("-")), "HEAD")
     missing = list(CHECKS)
     try:
-        commits = same_app(commit)
-        if not commits:
-            print("==> GitHub: app files here are changed and not committed, so its results do not "
-                  "count", file=sys.stderr)
-        for check in CHECKS if commits else ():
-            passed, line = verdict(check, commits, runs_of, jobs_of)
+        for check in CHECKS:
+            commits = same_code(commit, READS[check])
+            passed, line = verdict(check, commits, runs_of, jobs_of) if commits else (
+                False, f"{check}: files it reads are changed here and not committed, so no result counts")
             if passed:
                 missing.remove(check)
             print(f"==> GitHub: {line}", file=sys.stderr if quiet else sys.stdout, flush=True)
