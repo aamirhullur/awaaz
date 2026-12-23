@@ -10,7 +10,6 @@ public enum SmallWords {
     ]
 
     // ADR 0008 D144
-    /// Whether `word`, in lowercase, is one of these, alone or with an ending such as the one in "it's".
     static func contains(_ word: String) -> Bool {
         word == "let's" || all.contains(String(word.prefix { $0 != "'" }))
     }
