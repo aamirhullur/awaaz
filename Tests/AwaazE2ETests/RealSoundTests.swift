@@ -62,6 +62,9 @@ extension E2E {
         nonisolated static let versus =
             ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "4"
 
+        nonisolated static let escaped =
+            ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "5"
+
         static func speak(_ line: Int) async throws -> Double {
             let log = "Voice-\(UUID().uuidString.prefix(4)).txt"
             _ = try start(
@@ -122,6 +125,41 @@ extension E2E {
                     video?.terminate()
                 }
                 for process in [call, phones, microphone] { process.terminate() }
+            }
+        }
+
+        @Test(.enabled(if: probe != nil && escaped))
+        func aTakeAfterACancelledOneHasOnlyItsOwnWords() async throws {
+            let lines = try JSONDecoder().decode(
+                [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
+            try await withApp(
+                opensWindow: false,
+                arguments: { _ in [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag] }
+            ) { app in
+                try await Task.sleep(for: .seconds(45))
+                Self.add("busy from here", to: "headphones.txt")
+                for index in 0..<12 {
+                    let dropped = index % 3
+                    let line = (index + 1) % 3
+                    let before = app.landings.count
+                    app.keys(.press)
+                    let first = try await Self.speak(dropped)
+                    try await Self.sleep(until: first + lines[dropped][1] - lines[dropped][0])
+                    app.keys(.escape, .release)
+                    try await Task.sleep(for: .seconds(0.6))
+                    app.keys(.press)
+                    let voice = try await Self.speak(line)
+                    try await Self.sleep(until: voice + lines[line][1] - lines[line][0] + 0.5)
+                    app.keys(.release)
+                    try? await Wait.until("take \(index) to land", timeout: .seconds(20)) {
+                        app.landings.count > before
+                    }
+                    try await Task.sleep(for: .seconds(1))
+                    let typed = app.landings.dropFirst(before).joined(separator: " | ")
+                    Self.add(
+                        "\(index): said line\(dropped) and pressed Escape, then said line\(line), typed: \(typed.isEmpty ? "(nothing)" : typed)",
+                        to: "typed.txt")
+                }
             }
         }
 
@@ -194,7 +232,7 @@ extension E2E {
             }
         }
 
-        @Test(.enabled(if: probe != nil && !many && !idle && !versus))
+        @Test(.enabled(if: probe != nil && !many && !idle && !versus && !escaped))
         func aVideoInHeadphonesGoesQuietDuringATakeAndACallDoesNot() async throws {
             let lines = try JSONDecoder().decode(
                 [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
