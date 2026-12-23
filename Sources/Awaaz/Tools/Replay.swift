@@ -124,10 +124,53 @@ nonisolated enum Replay {
         return 0
     }
 
+    private static func probeHarm(_ file: URL) -> Int32 {
+        guard let data = try? Data(contentsOf: file),
+            let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let rows = all["rows"] as? [[String: String]],
+            let dictionaries = all["dictionaries"] as? [String: [String]],
+            let screens = all["screens"] as? [String: String]
+        else { return 1 }
+        let locale = Locale(identifier: "en_US")
+        var ways: [(name: String, rules: TextRules, matcher: DictionaryMatcher?)] = []
+        for (name, words) in dictionaries.sorted(by: { $0.key < $1.key }) {
+            let vocabulary = Vocabulary(
+                words: words, replacements: [], snippets: [], learned: [])
+            let rules = TextRules(vocabulary: vocabulary, reach: [])
+            ways.append((name, rules, rules.dictionary(for: locale, expandsSnippets: true)))
+            guard name != "tools" else { continue }
+            for (screen, text) in screens.sorted(by: { $0.key < $1.key }) {
+                let seen = ScreenWords(text: text)
+                let matcher = rules.dictionary(for: locale, screen: seen, expandsSnippets: true)
+                ways.append((name + "+" + screen, rules, matcher))
+            }
+        }
+        let environment = ProcessInfo.processInfo.environment
+        let shard = Int(environment["HARM_SHARD"] ?? "0") ?? 0
+        let shards = Int(environment["HARM_SHARDS"] ?? "1") ?? 1
+        for (index, row) in rows.enumerated() where index % shards == shard {
+            guard let text = row["text"] else { continue }
+            let cleaned = Shaper.cleaned(text, mode: .dictate, locale: locale)
+            var changed: [String: String] = [:]
+            if cleaned.text != text { changed["cleaned"] = cleaned.text }
+            for way in ways {
+                let typed = way.rules.take(
+                    cleaned: cleaned, mode: .dictate, dictionary: way.matcher)
+                if typed.text != cleaned.text { changed[way.name] = typed.text }
+            }
+            let answer: [String: Any] = ["index": index, "changed": changed]
+            if let data = try? JSONSerialization.data(withJSONObject: answer) {
+                print(String(decoding: data, as: UTF8.self))
+            }
+        }
+        return 0
+    }
+
     // ADR 0013 D88
     static func transcribeUnifiedList(
         list: URL, locale: Locale, realtime: Bool, latency: UnifiedLatency?
     ) async -> Int32 {
+        if CommandLine.arguments.contains("--probe-harm") { return probeHarm(list) }
         guard let recognizer = EnglishModels.recognizer,
             let paths = try? String(contentsOf: list, encoding: .utf8)
         else {
