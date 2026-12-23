@@ -93,7 +93,7 @@ nonisolated struct TextRules: Sendable {
             // ADR 0017 D25
             let screened = withScreen.correct(heard) { heard, screen in
                 !dictionary.given.contains(screen.lowercased())
-                    && EverydayWords.contains(heard.lowercased())
+                    && EverydayWords.makeUp(heard)
             }
             let changed = Self.changedWords(corrected, screened)
             if changed > 0 {

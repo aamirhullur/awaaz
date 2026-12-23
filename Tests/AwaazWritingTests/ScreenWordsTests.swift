@@ -91,17 +91,10 @@ import Testing
         #expect(corrected("open dresc's reply", screen: screen) == "open Dresk's reply")
     }
 
-    @Test func aContractionIsNeverAScreenWord() {
-        let screen = "across surfaces (Leads, Greenfield, People)\nopen the new Leads page"
-        #expect(ScreenWords(text: screen).names.contains("Leads"))
-        #expect(
-            corrected("Let's message her about this", screen: screen)
-                == "Let's message her about this")
-    }
-
     @Test(
         "a contraction stays though a name on screen sounds like it",
         arguments: [
+            ("Let's message her", "ask Letts about it, then ping Letts"),
             ("I don't know yet", "ask Dundee about it, then ping Dundee"),
             ("we'll see tomorrow", "ask Weil about it, then ping Weil"),
             ("what's up", "ask Watt about it, then ping Watt"),
@@ -111,6 +104,74 @@ import Testing
         ])
     func aContractionStays(heard: String, screen: String) {
         #expect(corrected(heard, screen: screen) == heard)
+    }
+
+    // ADR 0008 D156
+    @Test(
+        "an everyday word on screen replaces nothing the person said",
+        arguments: [
+            (
+                "What time is it? I know what they want",
+                "a task named Wait for it, then Wait for me"
+            ),
+            ("She asked \"What time is it?\"", "a task named Wait for it, then Wait for me"),
+            ("it will whet your appetite", "a task named Wait for it, then Wait for me"),
+            ("slow down a bit", "click it and then Done shows, so pause until Done appears"),
+            ("send it over", "it says Sent there, then Sent again"),
+            ("a lot of stuff to do", "a badge that says Staff, beside another Staff badge"),
+            ("make it smaller", "I asked Mike about it, then Mike left"),
+            ("I told Luke about it", "it says Like there, then Like again"),
+            ("I told Maeve about it", "press Move here, then press Move there"),
+        ])
+    func anEverydayWordOnScreenIsNoName(heard: String, screen: String) {
+        #expect(ScreenWords(text: screen).names.isEmpty)
+        #expect(corrected(heard, screen: screen) == heard)
+    }
+
+    // ADR 0008 D156
+    @Test func anEverydayNameInTheDictionaryOrGivenStillFixesAWord() {
+        let screen = "ask Stephen about it, then ping Stephen"
+        let heard = "I told Steven he can do it"
+        #expect(corrected(heard, screen: screen) == heard)
+        #expect(
+            corrected(heard, screen: screen, words: ["Stephen"]) == "I told Stephen he can do it")
+        let given = ScreenWords(known: ["Stephen Okonji"], adding: ScreenWords(text: screen))
+        #expect(given.names == ["Stephen", "Okonji"])
+        #expect(
+            DictionaryMatcher(words: [], screen: given).correct(heard)
+                == "I told Stephen he can do it")
+    }
+
+    // ADR 0008 D156
+    @Test func aGuestWithAnEverydayNameLeavesOrdinaryWords() {
+        let screen = ScreenWords(
+            known: ["Mike Okonji", "Will Okonji"],
+            adding: ScreenWords(text: "ask Mike and tell Mike, then ask Will and tell Will"))
+        #expect(screen.names == ["Mike", "Okonji", "Will"])
+        let heard = "Well, make it smaller. Make it well"
+        #expect(DictionaryMatcher(words: [], screen: screen).correct(heard) == heard)
+    }
+
+    // ADR 0008 D157
+    @Test(
+        "a label never replaces an everyday word",
+        arguments: [
+            ("What is on for today", "Todo\nIn Progress\nDone"),
+            ("I have a lot to do, so what is left to do?", "Todo\nIn Progress\nDone"),
+            ("it is quite good", "Queued\nIn progress\nSuccess"),
+        ])
+    func aLabelLeavesAnEverydayWord(heard: String, screen: String) {
+        #expect(!ScreenWords(text: screen).isEmpty)
+        #expect(corrected(heard, screen: screen) == heard)
+    }
+
+    // ADR 0008 D157
+    @Test func aLabelStillFixesAWordThatIsNotEveryday() {
+        #expect(corrected("ask vilsar today", screen: "Velsar\nOkonji") == "ask Velsar today")
+        #expect(corrected("open the dres kit", screen: "Dreskit\nHome") == "open the Dreskit")
+        #expect(
+            corrected("put it in good step", screen: "GoodStep\nHome") == "put it in GoodStep",
+            "a capital inside a word marks a name, a label or not")
     }
 
     @Test func aWordThatSoundsDifferentStays() {
@@ -130,9 +191,9 @@ import Testing
     }
 
     @Test func aCommonWordIsNeverOnlyRecased() {
-        let screen = "click it and then Done shows, so wait until Done appears"
-        #expect(ScreenWords(text: screen).names == ["Done"])
-        #expect(corrected("I am done now", screen: screen) == "I am done now")
+        let screen = "run it with Jest here, then with Jest again"
+        #expect(ScreenWords(text: screen).names == ["Jest"])
+        #expect(corrected("it was a jest", screen: screen) == "it was a jest")
     }
 
     @Test func aDictionaryWordOnScreenReachesTheHeardWordToo() {
@@ -189,7 +250,7 @@ import Testing
     }
 
     @Test func aWordWrittenBothWaysAboutAsOftenIsNoName() {
-        let screen = "ask Mark, tell Mark, then mark this and mark that"
+        let screen = "open Stack, see Stack, then stack this and stack that"
         #expect(ScreenWords(text: screen).isEmpty)
     }
 

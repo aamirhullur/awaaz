@@ -70,6 +70,15 @@ import Testing
         #expect(record?.rawText.contains("cloud code") == true)
     }
 
+    // ADR 0008 D156
+    @Test func aListOfTasksOnScreenLeavesAnEverydayWordAsHeard() async throws {
+        let record = try await take(
+            hearing: "What time is it? I know what they asked for",
+            screen: "a task named Wait for the build, then Wait for the tests")
+        #expect(record?.finalText == record?.rawText)
+        #expect(record?.finalText.contains("Wait") == false)
+    }
+
     @Test func offLeavesTheHeardWord() async throws {
         let record = try await take(
             hearing: "open cloud code now", screen: "I asked Claude to fix the bug and Claude did",
