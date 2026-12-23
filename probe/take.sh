@@ -10,6 +10,9 @@ export MIC_UID="$(awk -v mic="$AWAAZ_PROBE_MIC" '$0 ~ mic{for(i=1;i<=NF;i++) if(
 python3 probe/tcc.py com.razah.awaaz.e2e.dev com.example.voice > /dev/null
 probe/allow.sh & allow=$!; trap 'kill $allow' EXIT
 iostat -C -n 0 -w 1 > out/take/cpu.txt 2>&1 & cpu=$!; date +%s > out/take/cpu-start.txt; trap 'kill $allow $cpu' EXIT
+if [ -n "${BUSY:-}" ]; then # as many busy loops as the Mac has cores, begun once the takes begin
+  (until [ -e out/take/headphones.txt ]; do sleep 1; done; sysctl -n hw.ncpu > out/take/busy.txt; for i in $(seq $(sysctl -n hw.ncpu)); do perl -e 'alarm 420; 1 while 1' & done; wait) &
+fi
 AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealSound; status=$?
 cat out/take/typed.txt out/take/marks.txt out/take/calls.txt
 if [ -n "${AWAAZ_PROBE_MANY:-}" ]; then exit $status; fi
