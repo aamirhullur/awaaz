@@ -956,6 +956,14 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         return manager
     }
 
+    // ADR 0002 D194
+    static func warm(_ engine: LiveUnifiedEngine) async throws {
+        guard let silence = silence(seconds: 1) else { return }
+        try await engine.appendAudio(silence)
+        _ = try await engine.finish()
+        try await engine.reset()
+    }
+
     // ADR 0002 D99
     @concurrent
     private static func load(
@@ -977,8 +985,14 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 try await manager.loadModels(from: await ModelHome.settled(bundled))
                 return manager
             }
+            let loaded = ContinuousClock.now
+            do {
+                try await warm(manager)
+            } catch {
+                Log.parakeet.error("unified warm-up failed: \(error)")
+            }
             Log.parakeet.notice(
-                "unified \(latency.rawValue, privacy: .public) loaded in \((ContinuousClock.now - started).seconds, format: .fixed(precision: 1), privacy: .public) s"
+                "unified \(latency.rawValue, privacy: .public) loaded in \((loaded - started).seconds, format: .fixed(precision: 1), privacy: .public) s, warm in \((ContinuousClock.now - loaded).seconds, format: .fixed(precision: 1), privacy: .public) s"
             )
             return manager
         } catch {
