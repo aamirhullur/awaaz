@@ -56,7 +56,7 @@ jobs:
       - name: Take proof
         if: startsWith(inputs.what, 'take')
         timeout-minutes: 35
-        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}", AWAAZ_PROBE_MANY: "${{ inputs.what == 'takes-words' && '6' || inputs.what == 'takes-escape' && '5' || inputs.what == 'takes-versus' && '4' || inputs.what == 'takes-rapid' && '3' || inputs.what == 'takes-idle' && '2' || startsWith(inputs.what, 'takes') && '1' || '' }}", BUSY: "${{ (inputs.what == 'takes-busy' || inputs.what == 'takes-escape') && '1' || '' }}" }
+        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}", NAMES: "${{ inputs.what == 'takes-names' && '1' || '' }}", AWAAZ_PROBE_MANY: "${{ (inputs.what == 'takes-words' || inputs.what == 'takes-names') && '6' || inputs.what == 'takes-escape' && '5' || inputs.what == 'takes-versus' && '4' || inputs.what == 'takes-rapid' && '3' || inputs.what == 'takes-idle' && '2' || startsWith(inputs.what, 'takes') && '1' || '' }}", BUSY: "${{ (inputs.what == 'takes-busy' || inputs.what == 'takes-escape') && '1' || '' }}" }
         run: |
           touch started
           ONLY_TOOLS=1 probe/quick.sh

@@ -4,6 +4,8 @@ out, rate = sys.argv[1], 48000
 LINES = ["This is the first sentence of the test.", "Purple kites are flying over the harbour tonight.", "Seven green bottles are standing on the kitchen shelf."]
 if os.environ.get("AWAAZ_PROBE_MANY") == "6":
     LINES = ["The report has to be ready before lunch.", "What did I say about the garden?", "We keep the drawings in Onshape."]
+if os.environ.get("NAMES"):
+    LINES = ["Please ask Tobe to call me.", "I met Didi at the market.", "Tobe and Didi will be there."]
 AT = [3.0, 11.0, 21.0]
 track = array.array("h", [0]) * (rate * 28); spans = []
 for i, (line, at) in enumerate(zip(LINES, AT)):
