@@ -54,7 +54,10 @@ extension E2E {
         }
 
         nonisolated static let many = ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "1"
-        nonisolated static let idle = ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "2"
+        nonisolated static let rapid =
+            ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "3"
+        nonisolated static let idle =
+            rapid || ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "2"
 
         static func speak(_ line: Int) async throws -> Double {
             let log = "Voice-\(UUID().uuidString.prefix(4)).txt"
@@ -128,13 +131,17 @@ extension E2E {
                 arguments: { _ in [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag] }
             ) { app in
                 try await Task.sleep(for: .seconds(45))
-                for (index, pause) in [0, 3, 3, 40, 3, 90, 3, 180, 3, 20, 3].enumerated() {
+                let pauses =
+                    Self.rapid
+                    ? [Int](repeating: 0, count: 12) : [0, 3, 3, 40, 3, 90, 3, 180, 3, 20, 3]
+                for (index, pause) in pauses.enumerated() {
                     try await Task.sleep(for: .seconds(pause))
                     let line = index % 3
                     let length = lines[line][1] - lines[line][0]
                     let before = app.landings.count
+                    if Self.rapid { app.keys(.press) }
                     let voice = try await Self.speak(line)
-                    app.keys(.press)
+                    if !Self.rapid { app.keys(.press) }
                     try await Self.sleep(until: voice + length + 0.5)
                     app.keys(.release)
                     try? await Wait.until("take \(index) to land", timeout: .seconds(20)) {
