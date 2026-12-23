@@ -100,13 +100,13 @@ extension E2E {
                     "first", app, from: began + lines[0][0] - 0.4, to: began + lines[0][1] + 0.4,
                     timeout: .seconds(60))
                 try await Self.take(
-                    "late-press", app, from: began + lines[1][0] + 0.25,
+                    "late-press", app, from: began + lines[1][0] + 0.35,
                     to: began + lines[1][1] + 0.4, timeout: .seconds(60))
                 try await Self.sleep(until: began + lines[2][0] - 2.5)
                 let call = try Self.player("Call", "out/call.wav --loop --mic --seconds 12")
                 Self.mark("call-starts")
                 try await Self.take(
-                    "on-a-call", app, from: began + lines[2][0] + 0.25,
+                    "on-a-call", app, from: began + lines[2][0] + 0.35,
                     to: began + lines[2][1] + 0.4, timeout: .seconds(60))
                 microphone.waitUntilExit()
                 phones.waitUntilExit()

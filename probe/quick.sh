@@ -58,6 +58,14 @@ echo "== Chrome's first launch"
 sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
 open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-warm" --no-first-run --no-default-browser-check --use-mock-keychain about:blank &
 sleep 40; screencapture -x $O/chrome-warm.png & sleep 2; pkill -f chrome-warm; sleep 2
+if [ -n "${GAPS:-}" ]; then
+  $O/bin/rec "BlackHole 2ch" 325 $O/gaps.f32 > $O/gaps.rec.txt & rec=$!
+  $O/bin/Call.app/Contents/MacOS/Call $O/call.wav --loop --mic --seconds 322 > $O/gaps.call.txt 2>&1 &
+  open -g -na "Google Chrome" --args --user-data-dir="$PWD/$O/chrome-gaps" --no-first-run --no-default-browser-check --use-mock-keychain --autoplay-policy=no-user-gesture-required "file://$PWD/$O/video.html" &
+  sleep 20; screencapture -x $O/gaps.png; top -l 2 -n 8 -o cpu | tail -12 > $O/gaps.top.txt
+  open -W -g --stdout "$PWD/$O/gaps.mute.txt" --stderr "$PWD/$O/gaps.mute.err" "$O/bin/MuteNew.app" --args 3 --many 22
+  wait $rec; pkill -f chrome-gaps; sleep 1; cat $O/gaps.*.txt | cut -c1-200; rm -rf $O/chrome-*; exit 0
+fi
 if [ -z "${CHROME_ONLY:-}" ]; then
 case_ old-video MuteOld video
 case_ new-video MuteNew video

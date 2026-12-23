@@ -26,9 +26,9 @@ jobs:
           for c in blackhole-2ch blackhole-16ch; do ls /Library/Audio/Plug-Ins/HAL | grep -qi "${c/blackhole-/BlackHole}" || brew install --cask $c; done
           sudo killall coreaudiod; sleep 4; SwitchAudioSource -a
       - name: Quick proof
-        if: inputs.what == 'quick' || inputs.what == 'chrome'
+        if: inputs.what == 'quick' || inputs.what == 'chrome' || inputs.what == 'gaps'
         timeout-minutes: 14
-        env: { CHROME_ONLY: "${{ inputs.what == 'chrome' && '1' || '' }}" }
+        env: { CHROME_ONLY: "${{ inputs.what == 'chrome' && '1' || '' }}", GAPS: "${{ inputs.what == 'gaps' && '1' || '' }}" }
         run: probe/quick.sh
       - if: startsWith(inputs.what, 'take')
         id: toolchain
