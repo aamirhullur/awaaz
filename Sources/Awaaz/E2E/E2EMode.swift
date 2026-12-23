@@ -154,7 +154,7 @@ nonisolated enum E2EMode {
                 if CommandLine.arguments.contains(realSoundFlag) {
                     settings.keepsMicrophoneReadyAfterTakes = true
                     settings.neverMute = [
-                        MuteException(bundleID: "com.example.voice", name: "Voice")
+                        .init(bundleID: "com.example.voice", name: "Voice")
                     ]
                 }
                 settings.save(to: .standard)

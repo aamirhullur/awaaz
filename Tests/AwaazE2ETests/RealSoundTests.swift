@@ -62,6 +62,10 @@ extension E2E {
                 arguments: { _ in [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag] }
             ) { app in
                 let voice = "out/take/voice.wav --device \"$MIC_UID\""
+                app.keys(.press)
+                try await Task.sleep(for: .seconds(4))
+                app.keys(.release)
+                try await Task.sleep(for: .seconds(20))
                 var speaker = try Self.player("Voice", voice)
                 var began = Date.now.timeIntervalSince1970 + 0.3
                 try await Self.take(
