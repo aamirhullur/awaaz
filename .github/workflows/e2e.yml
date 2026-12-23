@@ -30,10 +30,10 @@ jobs:
         timeout-minutes: 14
         env: { CHROME_ONLY: "${{ inputs.what == 'chrome' && '1' || '' }}" }
         run: probe/quick.sh
-      - if: inputs.what == 'take'
+      - if: startsWith(inputs.what, 'take')
         id: toolchain
         run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - if: inputs.what == 'take'
+      - if: startsWith(inputs.what, 'take')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -42,10 +42,10 @@ jobs:
           key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
-      - if: inputs.what == 'take'
+      - if: startsWith(inputs.what, 'take')
         run: script/restore-mtimes.py .build-e2e/file-times.json || true
       - name: Speech model
-        if: inputs.what == 'take'
+        if: startsWith(inputs.what, 'take')
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           N=parakeet-unified-en-0.6b; mkdir -p "$AWAAZ_MODELS_DIR/$N"
@@ -54,8 +54,9 @@ jobs:
           mv "$AWAAZ_MODELS_DIR/$N/parakeet_unified_encoder_int8.mlmodelc" "$AWAAZ_MODELS_DIR/$N-shared"
           ls -la "$AWAAZ_MODELS_DIR"/*
       - name: Take proof
-        if: inputs.what == 'take'
+        if: startsWith(inputs.what, 'take')
         timeout-minutes: 35
+        env: { PROBE_OUT: "${{ inputs.what == 'take16' && 'BlackHole 2ch' || 'BlackHole 16ch' }}", PROBE_MIC: "${{ inputs.what == 'take16' && 'BlackHole 16ch' || 'BlackHole 2ch' }}" }
         run: |
           touch started
           ONLY_TOOLS=1 probe/quick.sh
