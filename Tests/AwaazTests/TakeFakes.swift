@@ -196,8 +196,6 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
             }
             if state.refused < refusals {
                 state.refused += 1
-                // ADR 0002 D142
-                state.cancelled = true
                 throw RecognitionError.modelsPreparing
             }
             state.text = takes[min(state.started, takes.count - 1)]

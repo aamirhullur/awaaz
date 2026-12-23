@@ -846,11 +846,11 @@ Where: `Tests/AwaazTests/TakeFakes.swift` (refusals)
 
 How many starts are refused with `modelsPreparing` before the first take, as Unified refuses takes while its models load.
 
-### D142. Refused take's audio is dropped
+### D142. Only a take the recognizer started is fed to it
 
-Where: `Tests/AwaazTests/TakeFakes.swift` (FakeRecognizer.start)
+Where: `Sources/Awaaz/Take/AudioPump.swift` (AudioPump.run), `Tests/AwaazTests/AudioPumpTests.swift` (AudioPumpTests.aTakeTheRecognizerRefusedNeverReachesIt, AudioPumpTests.aCancelledTakeStopsFeedingTheRecognizer)
 
-The pump may still feed the refused take's audio; it is dropped, as Unified drops audio without a session.
+The microphone opens before the recognizer says whether it starts the take, so a take it refuses (its models are loading, D18, or it is stuck, ADR 0001 D76) and one cancelled part way still have buffers waiting in the stream. The pump passed those on too, and they were dropped only because no session was open. Such a take's turn ends without waiting for its pump, so on a loaded Mac the next take's session could already be open and would hear them. The pump now asks `ready` whether the recognizer started, and gives it nothing when it did not or once the take is cancelled; the samples and the recording are kept as before. `FakeRecognizer` calls any buffer fed outside a session a violation, a refused take's included, which it used to excuse. The flake gate found it in a take refused by a stuck recognizer that came back before the pump ran (2026-12-23).
 
 ### D143. Slow finish never ends next session
 
@@ -1180,7 +1180,7 @@ So once the take is known to hold a voice (it is clear, or live words were shown
 
 The answer does not wait for that last window either: the session is put away behind it. A turn on the recognizer still ends only once its session is put away (ADR 0001 D74 and D76), so `finish` giving its text no longer says the turn is over, and `untilPutAway` does. The take is typed on the text and ends its turn on the put-away, under the put-away deadline the line already keeps, so the next take, a remote request and a meeting's phrases wait in line as before, and an engine that never comes back is found stuck. Without that a phrase due in those seconds was refused as busy by an engine nobody on the line held, and the meeting asked again at once, over and over, until the window ended. A remote request is answered after the put-away, as it was. `start` waits for the put-away too, for a caller with no line, so two takes never share the models (D82).
 
-The answer needs nothing from the live model, so a live model that fails does not cost the take its words: the finish waits for the pass alone, and the put-away loads the failed engine again. A take with no pass to give, or whose pass heard nothing, fails on the live model's error as before.
+The answer needs nothing from the live model, so a live model that fails does not cost the take its words: the finish waits for the pass alone, and the put-away loads the failed engine again. A take with no pass to give, whose pass heard nothing, or not known to hold a voice fails on the live model's error as before, and its pass is stopped (D180).
 
 The release pass also starts at once when there is no head start to use, rather than after the live words, so it is more often ready inside its 1.5 s budget.
 
