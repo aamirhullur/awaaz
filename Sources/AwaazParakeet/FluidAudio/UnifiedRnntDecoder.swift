@@ -22,9 +22,14 @@ final class UnifiedRnntDecoder {
         let frame: Int
         /// Softmax probability of the emitted token.
         let prob: Float
+        // Awaaz: how spread the joint's top-k was at this step, read only for the listen probe. ADR 0013 D452
+        var entropy: Float? = nil
         // Awaaz: the tokens the joint ranked next at this step, with their probabilities. ADR 0002 D193
         var alternatives: [(token: Int, prob: Float)] = []
     }
+
+    // Awaaz: whether `decode` reads the joint's top-k spread for each emission. ADR 0013 D452
+    var readsTopK = false
 
     // ADR 0002 D193
     static let alternativesKept = 3
@@ -128,6 +133,7 @@ final class UnifiedRnntDecoder {
                 emissions.append(
                     Emission(
                         token: Int(tokenId), frame: globalFrameOffset + t, prob: prob,
+                        entropy: readsTopK ? Self.entropy(in: jointOutput) : nil,
                         alternatives: alternatives(in: jointOutput, after: tokenId, prob: prob))
                 )
                 currentToken = tokenId
@@ -142,6 +148,14 @@ final class UnifiedRnntDecoder {
         hState = currentH
         cState = currentC
         return emissions
+    }
+
+    // Awaaz: the spread of the top-k logits the joint computes on every step. ADR 0013 D452
+    private static func entropy(in output: any MLFeatureProvider) -> Float? {
+        guard let logits = output.featureValue(for: "top_k_logits")?.multiArrayValue else {
+            return nil
+        }
+        return ListenWindow.entropy(ofLogits: (0..<logits.count).map { logits[$0].floatValue })
     }
 
     // Awaaz: the runners-up from the joint's own top-k, which it computes on every step. ADR 0002 D193
