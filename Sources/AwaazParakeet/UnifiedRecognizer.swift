@@ -766,6 +766,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         if samples.count < 6 * 16_000 {
             ways.append(("twice", samples + floor(8_000), floor(4_800), false))
         }
+        ways = ways.filter { ["zeros3", "none"].contains($0.name) }
         var heard: [ProbeWay] = []
         for way in ways {
             let began = ContinuousClock.now
