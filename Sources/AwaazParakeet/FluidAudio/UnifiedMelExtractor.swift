@@ -96,19 +96,22 @@ struct UnifiedMelExtractor {
     /// NeMo `normalize_batch(..., normalize_type="per_feature")`: for each mel bin,
     /// subtract the mean and divide by the unbiased std (`+1e-5`) computed over the
     /// valid frames, applied to all valid frames; pad frames are zeroed.
+    nonisolated(unsafe) static var probeStats: Range<Int>?
+
     private func normalizePerFeature(_ x: inout [Float], frames: Int, validFrames: Int) {
         guard validFrames > 0 else {
             for i in x.indices { x[i] = 0 }
             return
         }
-        let denom = Float(validFrames > 1 ? validFrames - 1 : 1)
+        let stats = (Self.probeStats ?? 0..<validFrames).clamped(to: 0..<validFrames)
+        let denom = Float(stats.count > 1 ? stats.count - 1 : 1)
         for m in 0..<nMels {
             var mean: Float = 0
-            for t in 0..<validFrames { mean += x[t * nMels + m] }
-            mean /= Float(validFrames)
+            for t in stats { mean += x[t * nMels + m] }
+            mean /= Float(max(stats.count, 1))
 
             var varSum: Float = 0
-            for t in 0..<validFrames {
+            for t in stats {
                 let d = x[t * nMels + m] - mean
                 varSum += d * d
             }

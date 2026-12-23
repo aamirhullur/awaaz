@@ -665,6 +665,84 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         }
     }
 
+    public struct ProbeWay: Sendable {
+        public let name: String
+        public let text: String
+        public let least: Float
+        public let mean: Float
+        public let ms: Int
+    }
+
+    public static func probeLevel(_ samples: [Float]) -> Float {
+        AudioLevel.loudestWindow(of: samples, sampleRate: SpeechAudio.sampleRate)
+    }
+
+    static func probeFloor(_ samples: [Float], count: Int) -> [Float] {
+        let size = min(2_400, samples.count)
+        var best = 0
+        var least = Float.infinity
+        var start = 0
+        while start + size <= samples.count {
+            let power = samples[start..<(start + size)].reduce(Float(0)) { $0 + $1 * $1 }
+            if power < least { (best, least) = (start, power) }
+            start += 160
+        }
+        let quiet = Array(samples[best..<(best + size)])
+        var tiled: [Float] = []
+        var forward = true
+        while tiled.count < count, !quiet.isEmpty {
+            tiled += forward ? quiet : quiet.reversed()
+            forward.toggle()
+        }
+        return Array(tiled.prefix(count))
+    }
+
+    /// Hears `samples` with different sound around it.
+    public func probeWays(_ samples: [Float]) async -> [ProbeWay] {
+        beginWholeLoad()
+        if let wholeLoading, let loaded = try? await wholeLoading.value { whole = loaded }
+        guard let whole else { return [] }
+        let zeros = { (count: Int) in [Float](repeating: 0, count: count) }
+        let floor = { (count: Int) in Self.probeFloor(samples, count: count) }
+        var ways: [(name: String, lead: [Float], tail: [Float], real: Bool)] = [
+            ("zeros3", [], zeros(4_800), false),
+            ("none", [], [], false),
+            ("zeros6", [], zeros(9_600), false),
+            ("zeros10", [], zeros(16_000), false),
+            ("zerosB3", zeros(4_800), zeros(4_800), false),
+            ("floor3", [], floor(4_800), false),
+            ("floorB3", floor(4_800), floor(4_800), false),
+            ("floorB6", floor(9_600), floor(9_600), false),
+            ("zeros3real", [], zeros(4_800), true),
+            ("floorB3real", floor(4_800), floor(4_800), true),
+        ]
+        if samples.count < 6 * 16_000 {
+            ways.append(("twice", samples + floor(8_000), floor(4_800), false))
+        }
+        var heard: [ProbeWay] = []
+        for way in ways {
+            let began = ContinuousClock.now
+            UnifiedMelExtractor.probeStats =
+                way.real ? (way.lead.count / 160)..<((way.lead.count + samples.count) / 160) : nil
+            let result = try? await whole.transcribeWithTimings(way.lead + samples + way.tail)
+            UnifiedMelExtractor.probeStats = nil
+            var tokens = result?.tokenTimings ?? []
+            if way.name == "twice" {
+                let from = Double(way.lead.count) / 16_000 - 0.1
+                tokens = tokens.filter { $0.startTime >= from }
+            }
+            let sure = tokens.map(\.confidence)
+            heard.append(
+                ProbeWay(
+                    name: way.name,
+                    text: tokens.map(\.token).joined().trimmingCharacters(in: .whitespaces),
+                    least: sure.min() ?? 0,
+                    mean: sure.isEmpty ? 0 : sure.reduce(0, +) / Float(sure.count),
+                    ms: Int((ContinuousClock.now - began).seconds * 1000)))
+        }
+        return heard
+    }
+
     // ADR 0002 D181
     /// Waits for the whole-take engine's load when one runs, never starting one, and returns whether a piece can be heard.
     public func piecesReady() async -> Bool {

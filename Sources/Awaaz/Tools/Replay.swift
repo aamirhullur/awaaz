@@ -155,6 +155,19 @@ nonisolated enum Replay {
             if let lag = heard.medianWordLag {
                 row["word_lag_ms"] = Int(lag * 1000)
             }
+            if CommandLine.arguments.contains("--probe-ways"),
+                let samples = try? FileFeed.samples(of: URL(filePath: path))
+            {
+                row["level"] = Double(UnifiedRecognizer.probeLevel(samples))
+                var ways: [String: Any] = [:]
+                for way in await recognizer.probeWays(samples) {
+                    ways[way.name] = [
+                        "text": way.text, "least": Double(way.least), "mean": Double(way.mean),
+                        "ms": way.ms,
+                    ]
+                }
+                row["ways"] = ways
+            }
             if let data = try? JSONSerialization.data(withJSONObject: row) {
                 print(String(decoding: data, as: UTF8.self))
                 // ADR 0013 D89
