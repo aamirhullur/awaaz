@@ -1180,7 +1180,7 @@ So once the take is known to hold a voice (it is clear, or live words were shown
 
 The answer does not wait for that last window either: the session is put away behind it. A turn on the recognizer still ends only once its session is put away (ADR 0001 D74 and D76), so `finish` giving its text no longer says the turn is over, and `untilPutAway` does. The take is typed on the text and ends its turn on the put-away, under the put-away deadline the line already keeps, so the next take, a remote request and a meeting's phrases wait in line as before, and an engine that never comes back is found stuck. Without that a phrase due in those seconds was refused as busy by an engine nobody on the line held, and the meeting asked again at once, over and over, until the window ended. A remote request is answered after the put-away, as it was. `start` waits for the put-away too, for a caller with no line, so two takes never share the models (D82).
 
-The answer needs nothing from the live model, so a live model that fails does not cost the take its words: the finish waits for the pass alone, and the put-away loads the failed engine again. A take with no pass to give, or whose pass heard nothing, fails on the live model's error as before.
+The answer needs nothing from the live model, so a live model that fails does not cost the take its words: the finish waits for the pass alone, and the put-away loads the failed engine again. A take with no pass to give, whose pass heard nothing, or not known to hold a voice fails on the live model's error as before, and its pass is stopped (D180).
 
 The release pass also starts at once when there is no head start to use, rather than after the live words, so it is more often ready inside its 1.5 s budget.
 
