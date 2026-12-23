@@ -11,5 +11,6 @@ for i, (line, at) in enumerate(zip(LINES, AT)):
     loud = [k for k in range(0, len(s), 48) if abs(s[k]) > 300]
     s = s[loud[0]:loud[-1] + 480]; a = int(at * rate)
     track[a:a + len(s)] = s; spans.append([at, at + len(s) / rate])
-w = wave.open(f"{out}/voice.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(track.tobytes()); w.close()
+w = wave.open(f"{out}/voice.wav", "wb"); both = array.array("h", [0]) * (2 * len(track)); both[0::2] = track; both[1::2] = track
+w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate); w.writeframes(both.tobytes()); w.close()
 json.dump(spans, open(f"{out}/lines.json", "w")); print(spans)
