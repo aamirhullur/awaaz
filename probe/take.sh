@@ -3,8 +3,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."; mkdir -p out/take
 python3 probe/voice.py out/take
+SwitchAudioSource -t output -s "BlackHole 16ch"; SwitchAudioSource -t input -s "BlackHole 2ch"
 out/bin/rec > out/take/devices.txt; cat out/take/devices.txt
-export MIC_UID="$(awk '/BlackHole 16ch/{for(i=1;i<=NF;i++) if($i ~ /_UID$/) print $i}' out/take/devices.txt)"; echo "mic uid $MIC_UID"
+export MIC_UID="$(awk '/BlackHole 2ch/{for(i=1;i<=NF;i++) if($i ~ /_UID$/) print $i}' out/take/devices.txt)"; echo "mic uid $MIC_UID"
 python3 probe/tcc.py com.razah.awaaz.e2e.dev com.example.voice > /dev/null
 probe/allow.sh & allow=$!; trap 'kill $allow' EXIT
 AWAAZ_PROBE="$PWD" script/e2e.sh --i-am-away --allow-skips --filter RealSound; status=$?

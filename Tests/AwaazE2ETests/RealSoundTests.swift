@@ -86,10 +86,10 @@ extension E2E {
                 speaker.waitUntilExit()
 
                 let phones = try Self.start(
-                    "out/bin/rec 'BlackHole 2ch' 34 out/take/headphones.f32 > out/take/headphones.txt"
+                    "out/bin/rec 'BlackHole 16ch' 34 out/take/headphones.f32 > out/take/headphones.txt"
                 )
                 let microphone = try Self.start(
-                    "out/bin/rec 'BlackHole 16ch' 34 out/take/microphone.f32 > out/take/microphone.txt"
+                    "out/bin/rec 'BlackHole 2ch' 34 out/take/microphone.f32 > out/take/microphone.txt"
                 )
                 try await Task.sleep(for: .seconds(1))
                 let video = try Self.player("Video", "out/video.wav --loop --seconds 31")
