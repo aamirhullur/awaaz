@@ -907,7 +907,7 @@ On the three commits that failed (d86cd23f, 02fd99e0 and the parent of d74ea92a)
 
 ### D139. An install runs only the checks GitHub has not passed on the same app code
 
-Where: `script/github-checks.py` (READS, same_code, verdict, self_test), `script/release.sh` (checks step), `script/verify.py` (--only), `script/agent-guard.py` (RUNS), `.github/workflows/lint.yml` (GitHub checks self-test)
+Where: `script/github-checks.py` (READS, same_code, verdict, self_test), `script/release.sh` (checks step), `script/verify.py` (--only), `script/agent-guard.py` (RUNS), `Tests/AwaazTests/VerifyScriptTests.swift` (onlyAndSkipChooseTheTargets), `.github/workflows/lint.yml` (GitHub checks self-test)
 
 `script/release.sh` ran every test and both sanitizers on the maintainer's Mac, though GitHub had run the same ones on the same commit. The sanitized builds alone took up to 20 minutes, so they were being skipped by hand, and on 2026-12-23 an install stopped because one timing test failed on the busy Mac after passing on GitHub. The Mac was in use each time, and hot.
 

@@ -981,18 +981,22 @@ def verify(check, args, root_tree, targets, toolchain):
     return ok
 
 
+def parser():
+    made = argparse.ArgumentParser(description=__doc__,
+                                   formatter_class=argparse.RawDescriptionHelpFormatter)
+    made.add_argument("checks", nargs="*", default=[])
+    made.add_argument("--force", action="store_true")
+    made.add_argument("--dry-run", action="store_true")
+    made.add_argument("--skip", action="append", default=[], metavar="TARGET")
+    made.add_argument("--only", action="append", default=[], metavar="TARGET")
+    made.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
+    made.add_argument("--self-test", action="store_true")
+    made.add_argument("--from-release", action="store_true")
+    return made
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("checks", nargs="*", default=[])
-    parser.add_argument("--force", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--skip", action="append", default=[], metavar="TARGET")
-    parser.add_argument("--only", action="append", default=[], metavar="TARGET")
-    parser.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
-    parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--from-release", action="store_true")
-    args = parser.parse_args()
+    args = parser().parse_args()
     if args.self_test:
         problems = self_test()
         for problem in problems:
@@ -1007,7 +1011,7 @@ def main():
     checks = args.checks or list(CHECKS)
     unknown = [check for check in checks if check not in CHECKS]
     if unknown:
-        parser.error(f"the checks are {', '.join(CHECKS)}, not {', '.join(unknown)}")
+        parser().error(f"the checks are {', '.join(CHECKS)}, not {', '.join(unknown)}")
     CACHE.mkdir(parents=True, exist_ok=True)
     lock = open(CACHE / "lock", "w")
     try:
