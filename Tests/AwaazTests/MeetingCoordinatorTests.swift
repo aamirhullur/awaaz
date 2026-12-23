@@ -1122,6 +1122,38 @@ nonisolated final class HeardOrder: Sendable {
         }
     }
 
+    // ADR 0002 D194
+    @Test
+    func aPhraseWaitsForTheEngineOfATakeAlreadyTyped() async throws {
+        let recognizer = FakeRecognizer(
+            takes: ["hello there"], holdsPutAways: true, hears: { Self.heard($0) })
+        try await withCall(recognizer: recognizer) { call in
+            defer { recognizer.endPutAways() }
+            call.them.pause(0.5)
+            call.them.say(2, loudness: 0.3)
+            call.them.pause(3)
+            call.you.pause(5.5)
+            try await call.start()
+            call.rig.key.press(at: 0)
+            try #require(await eventually { recognizer.sessionsStarted == 1 })
+            call.rig.key.release(at: 1)
+            try #require(
+                await eventually {
+                    recognizer.putAwaysWaiting == 1
+                        && call.rig.coordinator.line.recognizerHolder == .nobody
+                }, "the take is over and its engine is still busy")
+            call.play(through: 5.5)
+            try #require(
+                await eventually { call.rig.coordinator.line.piecesAwaitingPutAway == 1 },
+                "the phrase waits for the engine")
+            #expect(recognizer.violations.isEmpty, "the phrase never asks the busy engine")
+            recognizer.endPutAways()
+            #expect(await eventually { call.lines.count == 1 })
+            #expect(call.heard == ["welcome to awaz"])
+            #expect(recognizer.violations.isEmpty)
+        }
+    }
+
     // ADR 0001 D74
     @Test
     func phrasesWaitOutAStuckRecognizerAndAreHeardOnceItComesBack() async throws {

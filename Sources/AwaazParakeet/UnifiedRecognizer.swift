@@ -156,7 +156,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         locale: Locale, vocabulary: [String]
     ) async throws -> AsyncThrowingStream<TranscriptUpdate, any Error> {
         // ADR 0002 D194
-        if session?.isHeard == true { await puttingAway?.done.value }
+        if session?.isHeard == true { await untilPutAway() }
         guard session == nil else { throw RecognitionError.alreadyRunning }
         guard Self.hears(locale) else { throw RecognitionError.localeUnsupported(locale) }
         if loadedLatency != latency {
@@ -437,7 +437,10 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 // ADR 0002 D180
                 session?.finishPass = pass
                 let live = current.work
-                if let heard = await Self.value(of: pass, until: { _ = try? await live?.value }) {
+                let heard = await Self.value(of: pass) {
+                    if case .failure? = await live?.result { false } else { true }
+                }
+                if let heard {
                     try stillOwn(current.id)
                     Log.parakeet.notice(
                         "unified whole take: used before the live words caught up, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
@@ -574,12 +577,25 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         await putAway(current).value
     }
 
+    // ADR 0002 D194
+    /// Waits for the engine of a take whose text `finish` gave before the live words caught up.
+    public func untilPutAway() async {
+        await puttingAway?.done.value
+    }
+
     // ADR 0002 D82
     private func putAway(_ take: Session) -> Task<Void, Never> {
         if let putting = puttingAway, putting.take == take.id { return putting.done }
         let done = Task {
-            _ = try? await take.work?.value
-            await recycle(take.engine)
+            let live = await take.work?.result
+            // ADR 0002 D194
+            if owns(take.id), case .failure(let error)? = live, !(error is CancellationError) {
+                Log.parakeet.error("unified live words failed after the answer: \(error)")
+                release()
+                beginLoad(latency)
+            } else {
+                await recycle(take.engine)
+            }
             if puttingAway?.take == take.id { puttingAway = nil }
             if session?.id == take.id { session = nil }
         }
@@ -787,12 +803,15 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     ) async -> Value? {
         // ADR 0013 D453
         guard let budget else { return await task.value }
-        return await value(of: task, until: { try? await clock.sleep(for: budget) })
+        return await value(of: task) {
+            try? await clock.sleep(for: budget)
+            return true
+        }
     }
 
     // ADR 0002 D194
     static func value<Value: Sendable>(
-        of task: Task<Value?, Never>, until end: @escaping @Sendable () async -> Void
+        of task: Task<Value?, Never>, orUntil ends: @escaping @Sendable () async -> Bool
     ) async -> Value? {
         await withCheckedContinuation { continuation in
             let pending = OSAllocatedUnfairLock<CheckedContinuation<Value?, Never>?>(
@@ -805,8 +824,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             }
             Task { resume(await task.value) }
             Task {
-                await end()
-                resume(nil)
+                if await ends() { resume(nil) }
             }
         }
     }

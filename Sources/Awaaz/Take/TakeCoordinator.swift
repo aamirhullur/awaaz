@@ -1348,7 +1348,7 @@ final class TakeCoordinator {
                 return .failure(error)
             }
         }
-        sessions[id]?.recognition.end = Task {
+        sessions[id]?.recognition.end = Task { [recognizer] in
             if case .success = await finishing.value {
                 logRelease("live transcript finished", take: id)
             }
@@ -1356,6 +1356,8 @@ final class TakeCoordinator {
             guard sessions[id] != nil else { return }
             sessions[id]?.recognition.liveEnded = true
             sessions[id]?.recognition.liveChanged?.yield()
+            // ADR 0002 D194
+            await recognizer.untilPutAway()
             done.finish()
         }
         guard let result = await liveFinish(take: id, finishing: finishing), sessions[id] != nil

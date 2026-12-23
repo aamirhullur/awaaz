@@ -67,7 +67,7 @@ private final class LiveLoads: Sendable {
     // ADR 0002 D111
     private func recognizer(
         encoder gate: Gate, whole: FakeWhole, loads: LiveLoads, in folder: URL,
-        resets: Gate? = nil
+        resets: Gate? = nil, failsFirst: Bool = false
     ) async throws -> UnifiedRecognizer {
         let vocab = folder.appending(path: "vocab.json")
         try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
@@ -79,8 +79,11 @@ private final class LiveLoads: Sendable {
             modelsDirectory: folder,
             loadLive: { @concurrent _, latency in
                 loads.add()
+                let encoder: any WindowEncoding =
+                    failsFirst && loads.value == 1
+                    ? FailingEncoder(gate: gate) : HeldEncoder(gate: gate)
                 return try LiveUnifiedEngine(
-                    config: latency.config, encoder: HeldEncoder(gate: gate), vocab: vocab,
+                    config: latency.config, encoder: encoder, vocab: vocab,
                     onReset: resets.map { resets in { @Sendable in await resets.enter() } })
             },
             loadWhole: { @concurrent _ in whole })
@@ -249,6 +252,38 @@ private final class LiveLoads: Sendable {
         _ = try await next.value
         #expect(await encoder.windows == 1, "the live model heard on for nobody")
         #expect(await resets.windows == 1)
+        await recognizer.feed(audio(amplitude: 0.2))
+        #expect(try await recognizer.finish() == "bravo")
+    }
+
+    // ADR 0002 D194
+    @Test(arguments: [true, false])
+    func aLiveModelThatFailsCostsNoWordsAndIsLoadedAgain(beforeTheAnswer: Bool) async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let encoder = Gate()
+        let loads = LiveLoads()
+        let whole = FakeWhole(holdsFirst: beforeTheAnswer)
+        let recognizer = try await recognizer(
+            encoder: encoder, whole: whole, loads: loads, in: folder, failsFirst: true)
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
+        await recognizer.feed(audio(amplitude: 0.3, seconds: 3))
+        for await _ in encoder.firstEntered { break }
+        let finishing = Task { try await recognizer.finish() }
+        if beforeTheAnswer {
+            for await _ in whole.gate.firstEntered { break }
+            await encoder.release()
+            for _ in 0..<1_000 { await Task.yield() }
+            await whole.gate.release()
+        }
+        #expect(try await finishing.value.hasPrefix("alpha"))
+        await encoder.release()
+        await recognizer.untilPutAway()
+        await recognizer.warmUp()
+        #expect(loads.value == 2, "the broken engine is loaded again")
+
+        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         await recognizer.feed(audio(amplitude: 0.2))
         #expect(try await recognizer.finish() == "bravo")
     }
