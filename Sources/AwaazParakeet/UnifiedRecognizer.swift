@@ -52,6 +52,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         let id = UUID()
         // ADR 0002 D40
         var isCancelled = false
+        // ADR 0002 D194
+        var isHeard = false
         let continuation: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation
         let interval: OSSignpostIntervalState
         // ADR 0002 D41
@@ -153,6 +155,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     public func start(
         locale: Locale, vocabulary: [String]
     ) async throws -> AsyncThrowingStream<TranscriptUpdate, any Error> {
+        // ADR 0002 D194
+        if session?.isHeard == true { await untilPutAway() }
         guard session == nil else { throw RecognitionError.alreadyRunning }
         guard Self.hears(locale) else { throw RecognitionError.localeUnsupported(locale) }
         if loadedLatency != latency {
@@ -306,13 +310,15 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         session?.work = Task {
             try await previous?.value
             // ADR 0002 D179
-            try self.stillOwn(take)
+            try self.stillHears(take)
             guard let audio = Self.buffer(of: chunk) else { return }
             try await manager.appendAudio(audio)
             try await manager.processBufferedAudio()
             let timings = await manager.consumeTokenTimings()
             // ADR 0002 D192
             self.keep(timings, of: take)
+            // ADR 0002 D194
+            try self.stillHears(take)
             let spoken = timings.filter { $0.token.hasPrefix(" ") }
             let none: (text: String, wordStarts: [Double], confidence: [Float]) = ("", [], [])
             let peeked = await self.showsTail ? (try? await manager.peek()) ?? none : none
@@ -386,6 +392,11 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         guard owns(take) else { throw CancellationError() }
     }
 
+    // ADR 0002 D194
+    private func stillHears(_ take: UUID) throws {
+        guard owns(take), session?.isHeard == false else { throw CancellationError() }
+    }
+
     public func finish() async throws -> String {
         guard let current = session, !current.isCancelled else {
             throw RecognitionError.notStarted
@@ -410,6 +421,30 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             }
             // ADR 0002 D191
             if early == nil { current.headStart?.pass.cancel() }
+            // ADR 0002 D194
+            if voice == .clear || !current.shownWords.isEmpty,
+                let pass = early?.pass ?? wholeTakePass(over: current.samples)
+            {
+                wholeTake = pass
+                // ADR 0002 D180
+                session?.finishPass = pass
+                let live = current.work
+                let heard = await Self.value(of: pass) {
+                    if case .failure? = await live?.result { false } else { true }
+                }
+                if let heard {
+                    try stillOwn(current.id)
+                    Log.parakeet.notice(
+                        "unified whole take: used before the live words caught up, ready \((ContinuousClock.now - called).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms after capture ended"
+                    )
+                    lastWordLags = session?.wordLags ?? current.wordLags
+                    Self.logLags(session?.wordLags ?? current.wordLags, latency: loadedLatency)
+                    logDrift(heard.text, source: "whole take")
+                    lastPasted = early == nil ? .wholeTake : .headStart
+                    session?.isHeard = true
+                    return await end(heard.text, of: current, words: heard.words)
+                }
+            }
             try await current.work?.value
             try stillOwn(current.id)
             // ADR 0002 D75
@@ -417,7 +452,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             let trusted = voice == .clear || shownLive
             wholeTake =
                 voice == .faint && !shownLive
-                ? nil : early?.pass ?? wholeTakePass(over: current.samples)
+                ? nil : wholeTake ?? early?.pass ?? wholeTakePass(over: current.samples)
             // ADR 0002 D180
             session?.finishPass = wholeTake
             let manager = current.engine
@@ -507,7 +542,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             "unified finish words: \(words.map { String($0.count) } ?? "none", privacy: .public)")
         publish(text)
         session?.continuation.finish()
-        await putAway(take)
+        let away = putAway(take)
+        // ADR 0002 D194
+        if session?.isHeard == false { await away.value }
         return text
     }
 
@@ -529,23 +566,33 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 Log.takes.endInterval("unified", current.interval)
             }
         }
-        await putAway(current)
+        await putAway(current).value
+    }
+
+    // ADR 0002 D194
+    /// Waits for the engine of a take whose text `finish` gave before the live words caught up.
+    public func untilPutAway() async {
+        await puttingAway?.done.value
     }
 
     // ADR 0002 D82
-    private func putAway(_ take: Session) async {
-        if let putting = puttingAway, putting.take == take.id {
-            await putting.done.value
-        } else {
-            let done = Task {
-                _ = try? await take.work?.value
+    private func putAway(_ take: Session) -> Task<Void, Never> {
+        if let putting = puttingAway, putting.take == take.id { return putting.done }
+        let done = Task {
+            let live = await take.work?.result
+            // ADR 0002 D194
+            if owns(take.id), case .failure(let error)? = live, !(error is CancellationError) {
+                Log.parakeet.error("unified live words failed after the answer: \(error)")
+                release()
+                beginLoad(latency)
+            } else {
                 await recycle(take.engine)
             }
-            puttingAway = (take.id, done)
-            await done.value
             if puttingAway?.take == take.id { puttingAway = nil }
+            if session?.id == take.id { session = nil }
         }
-        if session?.id == take.id { session = nil }
+        puttingAway = (take.id, done)
+        return done
     }
 
     // ADR 0002 D167
@@ -824,6 +871,18 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         of task: Task<Value?, Never>, within budget: Duration?,
         clock: any Clock<Duration> = ContinuousClock()
     ) async -> Value? {
+        // ADR 0013 D453
+        guard let budget else { return await task.value }
+        return await value(of: task) {
+            try? await clock.sleep(for: budget)
+            return true
+        }
+    }
+
+    // ADR 0002 D194
+    static func value<Value: Sendable>(
+        of task: Task<Value?, Never>, orUntil ends: @escaping @Sendable () async -> Bool
+    ) async -> Value? {
         await withCheckedContinuation { continuation in
             let pending = OSAllocatedUnfairLock<CheckedContinuation<Value?, Never>?>(
                 initialState: continuation)
@@ -834,12 +893,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 }
             }
             Task { resume(await task.value) }
-            // ADR 0013 D453
-            if let budget {
-                Task {
-                    try? await clock.sleep(for: budget)
-                    resume(nil)
-                }
+            Task {
+                if await ends() { resume(nil) }
             }
         }
     }

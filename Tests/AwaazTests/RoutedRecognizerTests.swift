@@ -53,9 +53,13 @@ nonisolated final class GatedEncoder: WindowEncoding {
 }
 
 nonisolated private struct LoudnessWhole: WholeTakeHearing {
+    // ADR 0002 D194
+    var gate: EncoderGate?
+
     func transcribeWithTimings(
         _ samples: [Float]
     ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        await gate?.enter()
         let word = (samples.max() ?? 0) > 0.25 ? " alpha" : " bravo"
         return WholeUnifiedEngine.TranscriptionWithTimings(
             text: word,
@@ -80,28 +84,65 @@ nonisolated private struct LoudnessWhole: WholeTakeHearing {
             level: AudioLevel(measuring: buffer))
     }
 
-    // ADR 0002 D136
-    @Test func aCancelDuringTheFinishReachesUnified() async throws {
+    private let english = Locale(identifier: "en_US")
+
+    private func folder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-routed-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: folder.appending(
                 path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
             withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    private func unified(
+        encoder gate: EncoderGate, whole: LoudnessWhole, in folder: URL
+    ) async throws -> UnifiedRecognizer {
         let vocab = folder.appending(path: "vocab.json")
         try Data(#"{"0": "a"}"#.utf8).write(to: vocab)
-        let gate = EncoderGate()
         let unified = UnifiedRecognizer(
             modelsDirectory: folder,
             loadLive: { @concurrent _, latency in
                 try LiveUnifiedEngine(
                     config: latency.config, encoder: GatedEncoder(gate: gate), vocab: vocab)
             },
-            loadWhole: { @concurrent _ in LoudnessWhole() })
+            loadWhole: { @concurrent _ in whole })
         await unified.warmUp()
+        return unified
+    }
+
+    // ADR 0002 D194
+    @Test func aCancelAfterTheAnswerWaitsForTheEngine() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = EncoderGate()
+        let unified = try await unified(encoder: gate, whole: LoudnessWhole(), in: folder)
         let router = RoutedRecognizer(apple: FakeRecognizer(live: "apple"), unified: unified)
-        let english = Locale(identifier: "en_US")
+
+        _ = try await router.start(locale: english, vocabulary: [])
+        for _ in 0..<12 { await router.feed(audio(amplitude: 0.3)) }
+        for await _ in gate.firstEntered { break }
+        #expect(try await router.finish().hasPrefix("alpha"))
+        await #expect(throws: RecognitionError.self, "the engine still hears the take") {
+            _ = try await router.hear(piece: [0.1])
+        }
+        let cancelling = Task { await router.cancel() }
+        await gate.release()
+        await cancelling.value
+        _ = try await router.hear(piece: [0.1])
+        await router.untilPutAway()
+    }
+
+    // ADR 0002 D136
+    @Test func aCancelDuringTheFinishReachesUnified() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = EncoderGate()
+        let whole = EncoderGate()
+        let unified = try await unified(
+            encoder: gate, whole: LoudnessWhole(gate: whole), in: folder)
+        let router = RoutedRecognizer(apple: FakeRecognizer(live: "apple"), unified: unified)
 
         _ = try await router.start(locale: english, vocabulary: [])
         await router.feed(audio(amplitude: 0.3))
@@ -112,6 +153,7 @@ nonisolated private struct LoudnessWhole: WholeTakeHearing {
         _ = try await router.start(locale: english, vocabulary: [])
         await router.feed(audio(amplitude: 0.2))
         await gate.release()
+        await whole.release()
         await #expect(throws: (any Error).self) { try await abandoned.value }
         let text = try await router.finish()
         #expect(text == "bravo")

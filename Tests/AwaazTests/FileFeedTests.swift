@@ -177,6 +177,7 @@ nonisolated private struct BrokenEncoder: WindowEncoding {
         #expect(await recognizer.cancelCalls == 0)
     }
 
+    // ADR 0002 D194
     @Test func aFinishThatFailsStopsTheWholeTakePassItsTakeStarted() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-file-feed-\(UUID().uuidString)")
@@ -186,7 +187,8 @@ nonisolated private struct BrokenEncoder: WindowEncoding {
             encoding: { BrokenEncoder() }, whole: whole, in: folder)
         let tone = try HotkeyTakeTests.toneFile(seconds: 5)
         defer { try? FileManager.default.removeItem(at: tone) }
-        let samples = try FileFeed.samples(of: tone)
+        let samples = try FileFeed.samples(of: tone).map { $0 * 0.0355 }
+        #expect(UnifiedRecognizer.voice(in: samples) == .unsure)
         _ = try await recognizer.start(locale: HotkeyTakeTests.english, vocabulary: [])
         for start in FileFeed.starts(in: samples) {
             await recognizer.feed(try #require(FileFeed.buffer(of: samples, from: start)))
