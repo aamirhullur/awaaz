@@ -402,7 +402,7 @@ public struct DictionaryMatcher: Sendable {
         for run: Run, source: Substring, range: ClosedRange<Int>, startsSentence: Bool,
         followsName: Bool
     ) -> [Match] {
-        guard !run.isAllNumbers else { return [] }
+        guard !run.isAllNumbers, !run.isSmallWords else { return [] }
         var found: [Match] = []
         // ADR 0008 D36
         var spelled = byForm[run.joined] ?? []
@@ -687,6 +687,7 @@ public struct DictionaryMatcher: Sendable {
         let spoken: String
         let isNumber: Bool
         let isCommon: Bool
+        let isSmall: Bool
         // ADR 0008 D55
         let isPossessive: Bool
         let isCapitals: Bool
@@ -702,6 +703,7 @@ public struct DictionaryMatcher: Sendable {
             spoken = Self.spoken(letters)
             isNumber = lowered.allSatisfy(\.isNumber)
             isCommon = CommonWords.contains(lowered)
+            isSmall = SmallWords.contains(lowered)
         }
 
         private static func spoken(_ letters: String) -> String {
@@ -737,6 +739,7 @@ public struct DictionaryMatcher: Sendable {
         var joined = ""
         var spoken = ""
         var isAllCommon = true
+        private var isAllSmall = true
         var isAllNumbers = true
         var hasNumber = false
         var isPossessive = false
@@ -747,12 +750,16 @@ public struct DictionaryMatcher: Sendable {
                 && (count == 1 || count == joined.count)
         }
 
+        // ADR 0008 D158
+        var isSmallWords: Bool { count > 1 && isAllSmall && !spellsLetters }
+
         mutating func append(_ word: Word) {
             count += 1
             isPossessive = word.isPossessive
             joined += word.letters
             spoken += word.spoken
             isAllCommon = isAllCommon && word.isCommon
+            isAllSmall = isAllSmall && word.isSmall
             isAllNumbers = isAllNumbers && word.isNumber
             hasNumber = hasNumber || word.isNumber
             isCapitals = isCapitals && word.isCapitals

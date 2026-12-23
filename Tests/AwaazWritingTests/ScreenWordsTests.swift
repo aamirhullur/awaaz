@@ -174,6 +174,15 @@ import Testing
             "a capital inside a word marks a name, a label or not")
     }
 
+    // ADR 0008 D158
+    @Test func aGuestsNameLeavesTheSmallWordsThatSpellIt() {
+        let screen = ScreenWords(
+            known: ["Tobe Okonji"], adding: ScreenWords(text: "ask Tobe, then ping Tobe"))
+        let matcher = DictionaryMatcher(words: [], screen: screen)
+        #expect(matcher.correct("it has to be today") == "it has to be today")
+        #expect(matcher.correct("I told tobe today") == "I told Tobe today")
+    }
+
     @Test func aWordThatSoundsDifferentStays() {
         let screen = "I asked Claude to fix it, then Claude did"
         #expect(corrected("the crowd was loud", screen: screen) == "the crowd was loud")
