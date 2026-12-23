@@ -957,7 +957,7 @@ import Testing
     }
 
     static let verifyDriver = #"""
-        import argparse, importlib.util, json, subprocess, sys
+        import importlib.util, json, subprocess, sys
         from pathlib import Path
         spec = importlib.util.spec_from_file_location("verify", sys.argv[1])
         verify = importlib.util.module_from_spec(spec)
@@ -980,7 +980,7 @@ import Testing
         verify.Bundles = StandIn
         targets = {name: {"type": "test", "path": f"Tests/{name}", "dependencies": []}
                    for name in ["AwaazTests", "AwaazUITests"]}
-        args = argparse.Namespace(skip=[], force=True, dry_run=False, jobs=2)
+        args = verify.parser().parse_args(["tests", "--force", "--jobs", "2", *sys.argv[5:]])
         ok = verify.verify("tests", args, {}, targets, "toolchain")
         print(json.dumps({"ok": ok, "ran": sorted(ran), "said": said}))
         """#
@@ -991,9 +991,7 @@ import Testing
         let said: [String]
     }
 
-    // ADR 0013 D399
-    @Test(.timeLimit(.minutes(1)))
-    func aWarmUpThatReadsNothingFailsOnlyTheUITestsAndTheOtherTargetsRun() async throws {
+    static func verified(_ reader: String, _ arguments: [String] = []) async throws -> Verified {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-verify-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1002,14 +1000,34 @@ import Testing
             "warm-up": Self.compileFailed.log,
             "passed": "\u{2714} Test run with 1 test in 1 suite passed after 0.100 seconds.\n",
         ]
-        let ran = try await Self.python([
-            "-c", Self.verifyDriver, Self.scripts + "/verify.py",
-            folder.path(percentEncoded: false),
-            String(decoding: try JSONEncoder().encode(logs), as: UTF8.self), "reads",
-        ])
+        let ran = try await Self.python(
+            [
+                "-c", Self.verifyDriver, Self.scripts + "/verify.py",
+                folder.path(percentEncoded: false),
+                String(decoding: try JSONEncoder().encode(logs), as: UTF8.self), reader,
+            ] + arguments)
         try #require(ran.status == 0, "\(ran.output)")
         let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
-        let verified = try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+        return try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+    }
+
+    // ADR 0014 D139
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [
+            (["--only", "AwaazUITests"], ["AwaazUITests"]),
+            (["--skip", "AwaazUITests"], ["AwaazTests"]),
+        ])
+    func onlyAndSkipChooseTheTargets(arguments: [String], targets: [String]) async throws {
+        let verified = try await Self.verified("runner", arguments)
+        #expect(verified.ok, "\(verified.said)")
+        #expect(verified.ran == targets, "\(verified.ran)")
+    }
+
+    // ADR 0013 D399
+    @Test(.timeLimit(.minutes(1)))
+    func aWarmUpThatReadsNothingFailsOnlyTheUITestsAndTheOtherTargetsRun() async throws {
+        let verified = try await Self.verified("reads")
         #expect(!verified.ok)
         #expect(verified.ran == ["AwaazTests", "warm-up", "warm-up"], "\(verified.ran)")
         #expect(
@@ -1023,22 +1041,7 @@ import Testing
     // ADR 0013 D427
     @Test(.timeLimit(.minutes(1)))
     func onTheRunnerTheUIShardsStartWithNoWarmUp() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-verify-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let logs = [
-            "warm-up": Self.compileFailed.log,
-            "passed": "\u{2714} Test run with 1 test in 1 suite passed after 0.100 seconds.\n",
-        ]
-        let ran = try await Self.python([
-            "-c", Self.verifyDriver, Self.scripts + "/verify.py",
-            folder.path(percentEncoded: false),
-            String(decoding: try JSONEncoder().encode(logs), as: UTF8.self), "runner",
-        ])
-        try #require(ran.status == 0, "\(ran.output)")
-        let last = try #require(ran.output.split(separator: "\n").last, "\(ran.output)")
-        let verified = try JSONDecoder().decode(Verified.self, from: Data(last.utf8))
+        let verified = try await Self.verified("runner")
         #expect(verified.ok, "\(verified.said)")
         #expect(verified.ran == ["AwaazTests", "AwaazUITests"], "\(verified.ran)")
         #expect(
