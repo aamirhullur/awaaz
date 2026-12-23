@@ -60,7 +60,7 @@ nonisolated struct TextRulesTests {
             let given = Set(screen.known.map { $0.lowercased() })
             corrected = oldMatcher(screen: screen, holdsSnippets: false).correct(heard) {
                 heard, screen in
-                !given.contains(screen.lowercased()) && EverydayWords.contains(heard.lowercased())
+                !given.contains(screen.lowercased()) && EverydayWords.makeUp(heard)
             }
         }
         return Shaper(replacements: vocabulary.replacements, snippets: [])
@@ -97,6 +97,33 @@ nonisolated struct TextRulesTests {
                 rules.line(heard, dictionary: dictionary, meeting: UUID())
                     == Self.oldLine(heard, screen: screen))
         }
+    }
+
+    // ADR 0008 D156
+    @Test func aGuestWithAnEverydayNameStillFixesALine() {
+        let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
+        let window = ScreenWords(text: "ask Stephen about it, then ping Stephen")
+        let heard = "I told Steven he can do it"
+        for (screen, wanted) in [
+            (window, heard),
+            (ScreenWords(known: ["Stephen Okonji"], adding: window), "I told Stephen he can do it"),
+        ] {
+            let dictionary = rules.lineDictionary(
+                locale: Self.english, screen: screen, reusing: nil)
+            #expect(rules.line(heard, dictionary: dictionary, meeting: UUID()) == wanted)
+        }
+    }
+
+    // ADR 0017 D25
+    @Test func aWindowWordNeverReplacesARunOfEverydayWordsInALine() {
+        let rules = TextRules(vocabulary: Self.vocabulary, reach: Self.reach)
+        let window = ScreenWords(text: "add a Todo here, then open the Todo again")
+        let heard = "I have a lot to do"
+        #expect(
+            rules.dictionary(for: Self.english, screen: window, expandsSnippets: false)?
+                .correct(heard) == "I have a lot Todo")
+        let dictionary = rules.lineDictionary(locale: Self.english, screen: window, reusing: nil)
+        #expect(rules.line(heard, dictionary: dictionary, meeting: UUID()) == heard)
     }
 
     @Test func onlyATakeExpandsSnippets() {
