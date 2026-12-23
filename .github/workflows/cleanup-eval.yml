@@ -11,97 +11,67 @@ permissions:
   actions: read
 
 jobs:
-  clips:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow==22.0.0 numpy==2.3.5 soundfile==0.13.1 soxr==1.0.0 huggingface_hub
-          "$RUNNER_TEMP/venv/bin/python" probe/accents.py clips
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: clips, path: clips, retention-days: 7 }
-
-  hear:
-    needs: clips
-    runs-on: xcode-27
-    timeout-minutes: 110
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0]
-    env:
-      SHARD: ${{ matrix.shard }}
-      SHARDS: ${{ strategy.job-total }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: clips, path: clips }
-      - id: keys
-        run: |
-          echo "pin=$(sed -nE 's/.*sha256: "([0-9a-f]{64})".*/\1/p' Sources/AwaazParakeet/Download/PinnedModel.swift)" >> "$GITHUB_OUTPUT"
-          echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .build-verify
-          key: tests-v2-${{ steps.keys.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            tests-v2-${{ steps.keys.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
-      - run: script/restore-mtimes.py .build-verify/file-times.json || true
-      - name: Build
-        run: |
-          set -o pipefail
-          swift build --product Awaaz --scratch-path .build-verify 2>&1 | tail -30
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: model
-        with:
-          path: ~/Library/Application Support/Awaaz-dev/models
-          key: cleanup-eval-model-${{ steps.keys.outputs.pin }}
-      - name: Fetch model
-        if: steps.model.outputs.cache-hit != 'true'
-        env:
-          PIN: ${{ steps.keys.outputs.pin }}
-        run: |
-          set -euo pipefail
-          url=$(sed -nE 's#.*"(https://[^"]+\.aar)".*#\1#p' Sources/AwaazParakeet/Download/PinnedModel.swift)
-          curl -fL --retry 3 --silent --show-error "$url" -o "$RUNNER_TEMP/model.aar"
-          [ "$(shasum -a 256 "$RUNNER_TEMP/model.aar" | cut -d ' ' -f 1)" = "$PIN" ]
-          dest="$HOME/Library/Application Support/Awaaz-dev/models/parakeet-unified-en-0.6b-${PIN:0:12}"
-          mkdir -p "$dest"
-          aa extract -d "$dest" -i "$RUNNER_TEMP/model.aar"
-          printf '%s' "$PIN" > "$dest/.archive-sha256"
-      - name: Hear
-        timeout-minutes: 85
-        run: |
-          mkdir -p shard
-          find "$PWD/clips" -name '*.wav' | sort | awk -v n="$SHARDS" -v k="$SHARD" '(NR - 1) % n == k' > list.txt
-          wc -l list.txt
-          .build-verify/debug/Awaaz --transcribe-list list.txt --locale en_US --streaming-only --probe-ways \
-            > shard/heard-$SHARD.jsonl 2> shard/log-$SHARD.txt || tail -20 shard/log-$SHARD.txt
-          wc -l shard/heard-$SHARD.jsonl
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: "heard-${{ matrix.shard }}", path: shard, retention-days: 7 }
-
-  cohere:
-    needs: clips
+  gguf:
     runs-on: ubuntu-latest
     timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        size: [cohere-transcribe-2.0-nano, cohere-transcribe-2.0]
+        quant: [Q4_K_M, Q5_K_M]
         shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: clips, path: clips }
-      - run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet "transformers[audio]>=5.27.0" soundfile accelerate sentencepiece librosa
-          "$RUNNER_TEMP/venv/bin/python" probe/cohere.py clips "cohere-${{ matrix.shard }}.jsonl" "CohereLabs/${{ matrix.size }}" ${{ matrix.shard }} 6
+        with: { name: clips, path: short, run-id: 51261237584, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: clips, path: accents, run-id: 51301508140, github-token: "${{ github.token }}" }
+      - env:
+          BASE: https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0
+          QUANT: ${{ matrix.quant }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          get() { curl -fL --retry 3 --silent --show-error -o "$2" "$1" && echo "$3  $2" | sha256sum -c; }
+          case "$QUANT" in
+            Q4_K_M) sum=27ce7f9d9a69bf00353e8d69a17a4a79f070fad993a3e836ab76514589da8890 ;;
+            Q5_K_M) sum=dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72 ;;
+          esac
+          get "$BASE/transcribe_cpp-0.6.0-py3-none-any.whl" transcribe_cpp-0.6.0-py3-none-any.whl ff3d52a1ae704163a5340ff19c92842b8a9906ca44e1d87e4c5c2178b596d85f
+          get "$BASE/transcribe-native-0.6.0-linux-x86_64-cpu-vulkan.tar.gz" native.tar.gz 6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d
+          get "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-$QUANT.gguf" model.gguf "$sum"
+          mkdir native && tar -xzf native.tar.gz -C native
+          python3 -m venv venv && venv/bin/pip install --quiet soundfile==0.13.1 numpy==2.3.5 ./transcribe_cpp-0.6.0-py3-none-any.whl
+          export TRANSCRIBE_LIBRARY="$(find "$PWD/native" -name 'libtranscribe.so*' | head -1)"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/venv/bin/python" probe/gguf.py "gguf-$SHARD.jsonl" "$RUNNER_TEMP/model.gguf" cpu "$SHARD" 6 5000 short accents
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: "${{ matrix.size }}-${{ matrix.shard }}", path: "cohere-*.jsonl", retention-days: 14 }
+        with: { name: "gguf-${{ matrix.quant }}-${{ matrix.shard }}", path: "gguf-*.jsonl", retention-days: 14 }
+
+  nano:
+    runs-on: xcode-27
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: clips, path: short, run-id: 51261237584, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: clips, path: accents, run-id: 51301508140, github-token: "${{ github.token }}" }
+      - run: |
+          set -o pipefail
+          cp probe/nano/manifest.txt probe/nano/Package.swift
+          swift build -c release --package-path probe/nano 2>&1 | tail -15
+          mkdir -p out && cp probe/nano/.build/release/nano out/
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" install --quiet huggingface_hub==1.2.3
+          "$RUNNER_TEMP/venv/bin/hf" download FluidInference/cohere-transcribe-2.0-nano-coreml --revision e7abe35295a4d6e7cea3d8c81655f7223f10b31f --local-dir "$RUNNER_TEMP/model" \
+            --include "q8/cohere_encoder_v3.mlmodelc/*" --include "q8/cohere_cross_kv.mlmodelc/*" \
+            --include "q8/cohere_decoder_cache_external_v5_int8.mlmodelc/*" --include "q8/vocab.json"
+          du -sh "$RUNNER_TEMP"/model/q8/*
+          /usr/bin/time -l out/nano "$RUNNER_TEMP/model/q8" cpu 3600 short accents > out/nano.jsonl 2> out/nano.log || true
+          tail -25 out/nano.log; wc -l out/nano.jsonl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: nano-mac, path: out, retention-days: 14 }

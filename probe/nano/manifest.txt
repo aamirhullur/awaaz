@@ -1,0 +1,12 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "nano", platforms: [.macOS(.v15)],
+    dependencies: [
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8")
+    ],
+    targets: [
+        .executableTarget(
+            name: "nano", dependencies: [.product(name: "FluidAudio", package: "FluidAudio")])
+    ])
