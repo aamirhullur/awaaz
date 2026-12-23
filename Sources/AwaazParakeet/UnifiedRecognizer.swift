@@ -429,7 +429,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
             // ADR 0002 D191
             if early == nil { current.headStart?.pass.cancel() }
             // ADR 0002 D194
-            if voice == .clear || !current.shownWords.isEmpty,
+            if !CommandLine.arguments.contains("--probe-old-finish"),
+                voice == .clear || !current.shownWords.isEmpty,
                 let pass = early?.pass ?? wholeTakePass(over: current.samples)
             {
                 wholeTake = pass

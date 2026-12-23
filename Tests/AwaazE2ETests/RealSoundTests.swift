@@ -59,6 +59,9 @@ extension E2E {
         nonisolated static let idle =
             rapid || ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "2"
 
+        nonisolated static let versus =
+            ProcessInfo.processInfo.environment["AWAAZ_PROBE_MANY"] == "4"
+
         static func speak(_ line: Int) async throws -> Double {
             let log = "Voice-\(UUID().uuidString.prefix(4)).txt"
             _ = try start(
@@ -122,6 +125,43 @@ extension E2E {
             }
         }
 
+        @Test(.enabled(if: probe != nil && versus))
+        func theNewFinishBesideTheOldOne() async throws {
+            let lines = try JSONDecoder().decode(
+                [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
+            for (round, kind) in ["old", "new", "new", "old", "old", "new"].enumerated() {
+                try await withApp(
+                    opensWindow: false,
+                    arguments: { _ in
+                        [E2EMode.realSoundFlag, E2EMode.holdToTalkFlag]
+                            + (kind == "old" ? ["--probe-old-finish"] : [])
+                    }
+                ) { app in
+                    try await Task.sleep(for: .seconds(45))
+                    for index in 0..<10 {
+                        let line = index % 3
+                        let length = lines[line][1] - lines[line][0]
+                        let before = app.landings.count
+                        let voice = try await Self.speak(line)
+                        app.keys(.press)
+                        try await Self.sleep(until: voice + length + 0.5)
+                        app.keys(.release)
+                        let released = Date.now.timeIntervalSince1970
+                        try? await Wait.until("take \(index) to land", timeout: .seconds(20)) {
+                            app.landings.count > before
+                        }
+                        let took = Int((Date.now.timeIntervalSince1970 - released) * 1000)
+                        let typed =
+                            app.landings.count > before ? app.landings.last ?? "" : "(nothing)"
+                        Self.add(
+                            "round \(round) \(kind) take \(index) \(took) ms line\(line): \(typed)",
+                            to: "typed.txt")
+                        try await Task.sleep(for: .seconds(2))
+                    }
+                }
+            }
+        }
+
         @Test(.enabled(if: probe != nil && idle))
         func aTakeAfterAPause() async throws {
             let lines = try JSONDecoder().decode(
@@ -154,7 +194,7 @@ extension E2E {
             }
         }
 
-        @Test(.enabled(if: probe != nil && !many && !idle))
+        @Test(.enabled(if: probe != nil && !many && !idle && !versus))
         func aVideoInHeadphonesGoesQuietDuringATakeAndACallDoesNot() async throws {
             let lines = try JSONDecoder().decode(
                 [[Double]].self, from: Data(contentsOf: Self.out.appending(path: "lines.json")))
