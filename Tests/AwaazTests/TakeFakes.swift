@@ -43,6 +43,7 @@ final class FakeCapture: AudioCapturing {
     }
 
     var overlaps: Int { state.withLock { $0.overlaps } }
+    var proofOnly: Int { 0 }
     var preRolls: [Bool] { state.withLock { $0.preRolls } }
 
     func start(
