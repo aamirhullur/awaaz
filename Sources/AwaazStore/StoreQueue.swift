@@ -12,11 +12,9 @@ final class StoreQueue: Sendable {
     // ADR 0007 D122
     private let accesses = DispatchGroup()
 
-    /// Whether `close()` was asked for, so long work off the queue can end.
     var isClosing: Bool { closing.load(ordering: .relaxed) }
 
     // ADR 0007 D122
-    /// Returns once no access runs or waits its turn, so work done in many short accesses never keeps a longer waiting one out. Never call it inside an access.
     func waitForOthers() {
         accesses.wait()
     }

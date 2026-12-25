@@ -3,7 +3,6 @@ import Foundation
 import os
 
 // ADR 0007 D122
-/// A point the housekeeping has reached, with the store free for any other access.
 enum HousekeepingPoint: Hashable {
     case listed, readingClaims, removing
 }
