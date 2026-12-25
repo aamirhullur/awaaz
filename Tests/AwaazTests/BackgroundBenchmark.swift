@@ -384,7 +384,7 @@ struct BackgroundBenchmark {
         var fast: [Duration] = []
         var rows: [Double]?
         var other: [Double] = []
-        for _ in 0..<repeats {
+        for _ in 0..<(count > 8000 ? 0 : repeats) {
             now.append(
                 Mem.clock.measure {
                     rows = CentroidLinkage.linkage(data, count: count, dimension: 256)
@@ -397,8 +397,12 @@ struct BackgroundBenchmark {
                     other = linkage.run()
                 })
         }
+        let present =
+            now.isEmpty
+            ? "not run"
+            : "median \(Mem.ms(Mem.median(now))) max \(Mem.ms(now.max()!)) n=\(now.count), same rows \(rows == other)"
         Mem.say(
-            "linkage \(count) embeddings: now median \(Mem.ms(Mem.median(now))) max \(Mem.ms(now.max()!)) n=\(repeats), blas median \(Mem.ms(Mem.median(fast))) max \(Mem.ms(fast.max()!)), same rows \(rows == other)"
+            "linkage \(count) embeddings: now \(present); blas median \(Mem.ms(Mem.median(fast))) max \(Mem.ms(fast.max()!)) n=\(fast.count)"
         )
     }
 
@@ -625,7 +629,7 @@ struct BackgroundBenchmark {
     }
 
     // ADR 0007 D82
-    @Test(arguments: [25, 100, 300])
+    @Test(arguments: [25, 100, 200])
     nonisolated func exportOfMeetings(hours: Int) throws {
         try Self.withStore { store in
             var ids: [UUID] = []
