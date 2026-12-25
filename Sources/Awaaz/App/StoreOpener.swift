@@ -44,12 +44,12 @@ nonisolated enum StoreOpener {
         directory: URL = directory, sweepsScratch: Bool = true
     ) async throws -> Opened {
         // ADR 0012 D65
-        var opened = try await Blocking.run(on: .global(qos: .userInitiated)) {
-            try openNow(directory: directory, sweepsScratch: sweepsScratch)
+        try await Blocking.run(on: .global(qos: .userInitiated)) {
+            var opened = try openNow(directory: directory, sweepsScratch: sweepsScratch)
+            // ADR 0007 D122
+            opened.housekeeping = opened.store.startHousekeeping()
+            return opened
         }
-        // ADR 0007 D122
-        opened.housekeeping = opened.store.startHousekeeping()
-        return opened
     }
 
     private nonisolated static func openNow(directory: URL, sweepsScratch: Bool) throws -> Opened {

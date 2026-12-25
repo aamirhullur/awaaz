@@ -60,7 +60,6 @@ extension TakeStore {
     }
 
     // ADR 0007 D101
-    /// Removes each file of `listed`, names in the takes folder read before this call, that no take claims: under the write lock, a few milliseconds of files at a time. `givingWay` waits before each access until nobody else uses the store.
     func sweepUnclaimedAudio(
         among listed: [String], givingWay: Bool = false,
         reached: (HousekeepingPoint) -> Void = { _ in }
@@ -158,7 +157,6 @@ extension TakeStore {
 
     static func isSealedAudio(_ name: String) -> Bool { name.hasSuffix(sealedAudioSuffix) }
 
-    /// The names of the sealed audio files in the takes folder.
     func sealedAudioFiles() throws -> [String] {
         let folder = directory.appending(path: Self.takesDirectoryName)
         do {

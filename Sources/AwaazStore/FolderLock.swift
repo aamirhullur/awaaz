@@ -11,14 +11,12 @@ public enum FolderLock {
     public static let fileMode: mode_t = 0o600
 
     // ADR 0007 D122
-    /// Sets `directory` and what lies directly in it to owner only, and returns how many items it changed: past a 0700 folder no other user reaches what lies deeper.
     @discardableResult
     static func applyToTop(of directory: URL) -> Int {
         walk(directory, descends: false, while: { true }, file: { _, _ in })
     }
 
     // ADR 0007 D83
-    /// Sets `directory` and everything under it to owner only wherever the mode differs, and returns how many items it changed. `file` hears each file's folder, as a path from `directory`, and name; the walk ends early once `goesOn` is false.
     @discardableResult
     static func apply(
         to directory: URL, while goesOn: () -> Bool = { true },
