@@ -101,7 +101,8 @@ struct CutTokenizer: Sendable {
     private let merges: [UInt64: Merged]
     private let byteIDs: [Int32?]
     private let space: Int32?
-    private let addedTokens: [(content: String, id: Int32)]
+    let addedTokens: [(content: String, id: Int32)]
+    private let addedStarts: Set<UInt8>
     let cls: Int32
     let sep: Int32
 
@@ -150,6 +151,8 @@ struct CutTokenizer: Sendable {
             .filter { $0.content.contains { !$0.isWhitespace } }
             .map { (content: $0.content, id: $0.id) }
             .sorted { $0.content.utf8.count > $1.content.utf8.count }
+        addedStarts = Set(
+            addedTokens.compactMap { $0.content.precomposedStringWithCanonicalMapping.utf8.first })
         self.merges = merges
         self.byteIDs = byteIDs
         space = byteIDs[0x20]
@@ -177,7 +180,7 @@ struct CutTokenizer: Sendable {
     func encode(_ word: String, spaced: Bool) -> [Int32] {
         var rest = Substring((spaced ? " " : "") + word.precomposedStringWithCanonicalMapping)
         var ids: [Int32] = []
-        while !rest.isEmpty {
+        while rest.utf8.contains(where: addedStarts.contains) {
             var best: (range: Range<Substring.Index>, id: Int32)?
             for (content, id) in addedTokens {
                 guard let range = rest.range(of: content) else { continue }
@@ -185,27 +188,71 @@ struct CutTokenizer: Sendable {
                     best = (range, id)
                 }
             }
-            guard let match = best else {
-                encodeText(rest, into: &ids)
-                break
-            }
+            guard let match = best else { break }
             encodeText(rest[..<match.range.lowerBound], into: &ids)
             ids.append(match.id)
             rest = rest[match.range.upperBound...]
         }
+        encodeText(rest, into: &ids)
         return ids
     }
 
     private func encodeText(_ text: Substring, into ids: inout [Int32]) {
-        // ADR 0019 D3
-        let pieces = #/'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/#
-            .matchingSemantics(.unicodeScalar)
-        for match in text.matches(of: pieces) {
-            encodePiece(text[match.range], into: &ids)
+        for piece in Self.pieces(of: text) { encodePiece(piece, into: &ids) }
+    }
+
+    private enum Kind {
+        case blank, letter, number, other
+
+        init(_ scalar: Unicode.Scalar) {
+            switch scalar {
+            case "a"..."z", "A"..."Z": self = .letter
+            case "0"..."9": self = .number
+            case _ where scalar.properties.isWhitespace: self = .blank
+            default:
+                switch scalar.properties.generalCategory {
+                case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter,
+                    .otherLetter:
+                    self = .letter
+                case .decimalNumber, .letterNumber, .otherNumber: self = .number
+                default: self = .other
+                }
+            }
         }
     }
 
-    private func encodePiece(_ piece: Substring, into ids: inout [Int32]) {
+    private static let contractions = ["s", "t", "re", "ve", "m", "ll", "d"].map(\.unicodeScalars)
+
+    // ADR 0019 D3
+    static func pieces(of text: Substring) -> [Substring] {
+        var pieces: [Substring] = []
+        var rest = text.unicodeScalars
+        while !rest.isEmpty {
+            let end = firstPieceEnd(in: rest)
+            pieces.append(Substring(rest[..<end]))
+            rest = rest[end...]
+        }
+        return pieces
+    }
+
+    private static func firstPieceEnd(
+        in text: Substring.UnicodeScalarView
+    ) -> Substring.UnicodeScalarView.Index {
+        let second = text.index(after: text.startIndex)
+        if text.first == "'",
+            let ending = contractions.first(where: { text[second...].starts(with: $0) })
+        {
+            return text.index(second, offsetBy: ending.count)
+        }
+        let isLed = text.first == " " && second < text.endIndex && Kind(text[second]) != .blank
+        let body = text[(isLed ? second : text.startIndex)...]
+        let kind = Kind(body[body.startIndex])
+        let end = body.firstIndex { Kind($0) != kind } ?? body.endIndex
+        guard kind == .blank, end < text.endIndex, end > second else { return end }
+        return text.index(before: end)
+    }
+
+    func encodePiece(_ piece: Substring, into ids: inout [Int32]) {
         var symbols = piece.utf8.compactMap { byteIDs[Int($0)] }
         while symbols.count >= 2 {
             var best: (index: Int, merged: Merged)?
