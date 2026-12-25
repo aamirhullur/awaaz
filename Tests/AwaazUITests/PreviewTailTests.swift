@@ -1,0 +1,267 @@
+import AppKit
+import Observation
+import SwiftUI
+import Testing
+
+@testable import Awaaz
+
+extension OffscreenUI {
+    // ADR 0011 D425
+    @MainActor
+    @Suite("Preview tail")
+    struct PreviewTailTests {
+        enum Speech: String, CaseIterable, Sendable, CustomTestStringConvertible {
+            case english
+            case shortWords
+            case longWords
+            case newLines
+            case rightToLeft
+            case turnsRightToLeft
+            case turnsLeftToRight
+            case mixed
+            case noSpaces
+            case picturesAndScripts
+
+            var testDescription: String { rawValue }
+        }
+
+        // ADR 0011 D429
+        @Test func aTakeOfAnyLengthDraws() async {
+            await #expect(processExitsWith: .success) {
+                await MainActor.run {
+                    for count in [6000, 9000] {
+                        let model = PreviewModel()
+                        model.autoHides = false
+                        model.phase = .listening
+                        model.setTranscript(
+                            committed: PreviewSpeech.said(.english, count), volatile: "")
+                        model.isPresented = true
+                        Offscreen.host(
+                            PreviewView(model: model).padding(24),
+                            size: .fixed(CGSize(width: Brand.Panel.cardWidth + 48, height: 260)),
+                            appearance: .dark
+                        ) { host in
+                            Offscreen.draw(host)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ADR 0011 D427
+        @Test(arguments: Speech.allCases, [1, 2])
+        func everyFrameIsTheWholeTextsLastLines(_ speech: Speech, scale: Int) throws {
+            for calm in [false, true] {
+                let stage = PreviewStage()
+                try Offscreen.host(
+                    PreviewPair(stage: stage).environment(\.displayScale, CGFloat(scale))
+                        .environment(\._accessibilityReduceMotion, calm)
+                        .environment(\._colorSchemeContrast, calm ? .increased : .standard),
+                    size: .fixed(PreviewPair.size), appearance: calm ? .light : .dark
+                ) { host in
+                    var longest = 0
+                    for frame in PreviewSpeech.take(speech) {
+                        stage.show(frame.text, at: frame.now)
+                        RunLoop.main.run(until: Date())
+                        host.layoutSubtreeIfNeeded()
+                        let image = try #require(
+                            Offscreen.draw(host, scale: scale)
+                                .cgImage(forProposedRect: nil, context: nil, hints: nil))
+                        let half = image.height / 2
+                        func pixels(_ y: Int) throws -> Sheet.Pixels {
+                            let part = CGRect(x: 0, y: y, width: image.width, height: half)
+                            return Sheet.Pixels(try #require(image.cropping(to: part)))
+                        }
+                        let whole = try pixels(0)
+                        let tail = try pixels(half)
+                        #expect(Set(whole.bytes).count > 2, "\(frame.name) drew nothing")
+                        #expect(
+                            whole.bytes == tail.bytes,
+                            "\(frame.name), \(Sheet.difference(whole, tail).changed) px differ")
+                        longest = max(longest, stage.tail.dropped)
+                    }
+                    #expect(longest > 0, "the take never grew past the lines that are kept")
+                }
+            }
+        }
+    }
+}
+
+// ADR 0011 D427
+@MainActor
+@Observable
+private final class PreviewStage {
+    private(set) var whole = PreviewTail(words: [], dropped: 0)
+    private(set) var tail = PreviewTail(words: [], dropped: 0)
+    private(set) var now = Date.distantPast
+    @ObservationIgnored private var lines = PreviewLines()
+    @ObservationIgnored private var leaving = PreviewLines()
+
+    func show(_ text: PreviewText, at now: Date) {
+        let words = text.isLeaving(at: now) ? text.leaving : text.words
+        self.now = now
+        whole = PreviewTail(words: words, dropped: 0)
+        tail =
+            text.isLeaving(at: now)
+            ? leaving.tail(of: words, width: PreviewPair.size.width)
+            : lines.tail(of: words, width: PreviewPair.size.width)
+    }
+}
+
+private struct PreviewPair: View {
+    static let size = CGSize(
+        width: Brand.Panel.cardWidth - 2 * Brand.Panel.paddingHorizontal,
+        height: 2 * PreviewTextBlock.maxHeight)
+
+    let stage: PreviewStage
+
+    var body: some View {
+        VStack(spacing: 0) {
+            shown(WholeWords(words: stage.whole.words, now: stage.now))
+            shown(PreviewDrawnWords(tail: stage.tail, now: stage.tail.moment(at: stage.now)))
+        }
+    }
+
+    private func shown(_ words: some View) -> some View {
+        words.frame(height: PreviewTextBlock.maxHeight, alignment: .bottom).clipped()
+    }
+}
+
+// ADR 0011 D427
+private struct WholeWords: View {
+    let words: [PreviewText.Word]
+    let now: Date
+    @Environment(\.self) private var environment
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        words.enumerated().reduce(Text(verbatim: "")) { text, item in
+            let word = Text(verbatim: item.element.text)
+                .customAttribute(PreviewWordIndex(index: item.offset))
+            return Text("\(text)\(word)")
+        }
+        .font(Brand.Font.previewText)
+        .lineSpacing(PreviewDrawnWords.lineSpacing)
+        .foregroundStyle(Color.white)
+        .textRenderer(
+            PreviewWordRenderer(
+                words: words, now: now,
+                primary: Brand.Color.textPrimary.resolve(in: environment),
+                volatile: (contrast == .increased
+                    ? Brand.Color.textSecondary : Brand.Color.volatileText)
+                    .resolve(in: environment),
+                firm: reduceMotion ? Brand.Motion.Reduced.textFirm : Brand.Motion.textFirm,
+                arrive: reduceMotion ? Brand.Motion.Reduced.textArrive : Brand.Motion.textArrive,
+                settleOut: reduceMotion
+                    ? Brand.Motion.Reduced.textSettleOut : Brand.Motion.textSettleOut,
+                settleIn: reduceMotion
+                    ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn,
+                dropped: 0, lineSpacing: 0, displayScale: 1)
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor
+private enum PreviewSpeech {
+    typealias Speech = OffscreenUI.PreviewTailTests.Speech
+    typealias Frame = (name: String, text: PreviewText, now: Date)
+
+    private static let english = [
+        "please", "move", "the", "garden", "meeting", "to", "friday", "and", "tell", "marlow",
+        "that", "our", "draft", "needs", "another", "careful", "review", "before", "lunch.",
+        "We", "could", "TV", "AV", "well-known", "3,400", "kettle", "near", "(maybe)", "window",
+    ]
+    private static let rightToLeft = [
+        "\u{645}\u{646}", "\u{641}\u{636}\u{644}\u{643}", "\u{627}\u{644}\u{62D}\u{62F}\u{64A}",
+        "\u{627}\u{62C}\u{62A}\u{645}\u{627}\u{639}\u{60C}", "25", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}",
+        "\u{5D2}\u{5DF}.", "(\u{64A}\u{648}\u{645})",
+    ]
+    private static let han = [
+        "\u{8BF7}", "\u{628A}", "\u{82B1}", "\u{56ED}", "\u{4F1A}", "\u{8BAE}", "\u{6539}",
+        "\u{3002}", "\u{5230}", "\u{5BB6}",
+    ]
+    private static let scripts = [
+        "\u{1F389}", "\u{915}\u{943}\u{92A}\u{92F}\u{93E}", "\u{1F44D}\u{1F3FD}", "ok",
+        "\u{E01}\u{E23}\u{E38}\u{E13}\u{E32}", "caf\u{E9}", "\u{4F1A}\u{8BAE}",
+        "\u{1F469}\u{200D}\u{1F52C}",
+    ]
+
+    static func said(_ speech: Speech, _ count: Int) -> String {
+        (0..<count).map { word(speech, $0) }.joined()
+    }
+
+    private static func word(_ speech: Speech, _ index: Int) -> String {
+        func one(of list: [String]) -> String { list[(index * 7 + index / 11) % list.count] }
+        let gap = index == 0 ? "" : " "
+        switch speech {
+        case .english: return gap + one(of: english)
+        case .shortWords: return gap + one(of: ["a", "I", "o", "i", "x"])
+        case .longWords:
+            return gap
+                + (index % 9 == 4 ? String(repeating: "abcdeffi", count: 20) : one(of: english))
+        case .newLines:
+            return (index % 13 == 12 ? "\n" : index % 29 == 28 ? "\n\n- " : gap) + one(of: english)
+        case .rightToLeft: return gap + one(of: rightToLeft)
+        case .turnsRightToLeft: return gap + one(of: index < 12 ? english : rightToLeft)
+        case .turnsLeftToRight: return gap + one(of: index < 12 ? rightToLeft : english)
+        case .mixed: return gap + one(of: index % 5 < 3 ? english : rightToLeft)
+        case .noSpaces:
+            return gap + (0..<60).map { han[($0 * 7 + $0 / 11 + index) % han.count] }.joined()
+        case .picturesAndScripts: return gap + one(of: scripts)
+        }
+    }
+
+    // ADR 0011 D427
+    static func take(_ speech: Speech) -> [Frame] {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let step =
+            switch speech {
+            case .noSpaces: 2
+            case .shortWords: 60
+            default: 16
+            }
+        var text = PreviewText()
+        var frames: [Frame] = []
+        var now = start
+        func film(_ name: String, _ delays: [Double] = [0, 0.05, 0.13, 0.6]) {
+            for delay in delays {
+                frames.append(
+                    (
+                        "\(name) at \(Int(delay * 1000)) ms", text, now.addingTimeInterval(delay)
+                    ))
+            }
+            now = now.addingTimeInterval(1)
+        }
+        func show(_ committed: String, _ volatile: String) {
+            text.show(
+                committed: committed, volatile: volatile, at: now, firm: Brand.Motion.textFirm,
+                arrive: Brand.Motion.textArrive)
+        }
+        for grown in 1...9 {
+            show(said(speech, grown * step), (0..<3).map { word(speech, 500 + $0) }.joined())
+            film("\(grown * step) words")
+        }
+        let all = said(speech, 9 * step)
+        show("Well then " + all, "")
+        film("two words put first")
+        show(all.replacingOccurrences(of: "e", with: "ee"), "so on")
+        film("words changed throughout")
+        show(said(speech, 5 * step), "")
+        film("most of the end taken back")
+        show(all, "and more words")
+        film("the end said again")
+        text.firmAll(at: now, firm: Brand.Motion.textFirm)
+        film("released")
+        let written = said(speech, 8 * step) + " Written, not said."
+        for isFinal in [false, true] {
+            text.write(
+                written, isFinal: isFinal, at: now, out: Brand.Motion.textSettleOut,
+                in: Brand.Motion.textSettleIn)
+            film(isFinal ? "written" : "being written", [0, 0.05, 0.13, 0.35, 0.6, 0.9, 2, 9])
+        }
+        return frames
+    }
+}

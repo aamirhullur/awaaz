@@ -1,0 +1,98 @@
+import AppKit
+import SwiftUI
+
+// ADR 0011 D425
+struct PreviewLines {
+    private struct Start {
+        let word: Int
+        let offset: Int
+        // ADR 0011 D426
+        let direction: Character?
+    }
+
+    // ADR 0011 D425
+    static let kept = Brand.Panel.maxVisibleLines + 2
+
+    private var words: [PreviewText.Word] = []
+    private var width: CGFloat = 0
+    private var starts: [Start] = []
+
+    mutating func tail(of words: [PreviewText.Word], width: CGFloat) -> PreviewTail {
+        follow(words, width: width)
+        let dropped = max(0, starts.count - Self.kept)
+        guard dropped > 0 else { return PreviewTail(words: words, dropped: 0) }
+        return PreviewTail(words: Self.words(words, from: starts[dropped]), dropped: dropped)
+    }
+
+    private mutating func follow(_ words: [PreviewText.Word], width: CGFloat) {
+        guard words != self.words || width != self.width else { return }
+        let shared = width == self.width ? min(self.words.count, words.count) : 0
+        let same = (0..<shared).first { self.words[$0].text != words[$0].text } ?? shared
+        let changed = same < max(self.words.count, words.count)
+        self.words = words
+        self.width = width
+        guard changed else { return }
+        // ADR 0011 D425
+        starts = Array(starts.prefix { $0.word < same }.dropLast(2))
+        let from = starts.popLast() ?? Start(word: 0, offset: 0, direction: nil)
+        starts += Self.starts(of: words, from: from, width: width)
+    }
+
+    private static func words(
+        _ words: [PreviewText.Word], from start: Start
+    ) -> [PreviewText.Word] {
+        var rest = Array(words[start.word...])
+        guard let first = rest.first?.text else { return [] }
+        rest[0].text = String(first[first.utf16.index(first.startIndex, offsetBy: start.offset)...])
+        // ADR 0011 D426
+        if let direction = start.direction, rest.contains(where: \.holdsRightToLeft) {
+            rest[0].text.insert(direction, at: rest[0].text.startIndex)
+        }
+        return rest
+    }
+
+    private static func starts(
+        of words: [PreviewText.Word], from start: Start, width: CGFloat
+    ) -> [Start] {
+        let rest = Self.words(words, from: start)
+        guard !rest.isEmpty else { return [] }
+        let storage = NSTextContentStorage()
+        let manager = NSTextLayoutManager()
+        storage.addTextLayoutManager(manager)
+        let container = NSTextContainer(size: CGSize(width: width, height: 0))
+        container.lineFragmentPadding = 0
+        manager.textContainer = container
+        storage.attributedString = NSAttributedString(
+            string: rest.map(\.text).joined(),
+            attributes: [.font: NSFont.systemFont(ofSize: Brand.Font.Size.previewText)])
+
+        let origin = storage.documentRange.location
+        let cut = words[start.word].text.utf16.count - rest[0].text.utf16.count
+        var found: [Start] = []
+        var index = 0
+        var begins = 0
+        manager.enumerateTextLayoutFragments(from: origin, options: .ensuresLayout) { paragraph in
+            let location = paragraph.rangeInElement.location
+            let at = storage.offset(from: origin, to: location)
+            let isRightToLeft = manager.baseWritingDirection(at: location) == .rightToLeft
+            for (line, fragment) in paragraph.textLineFragments.enumerated() {
+                let position = at + fragment.characterRange.location
+                guard position > 0 else {
+                    found.append(start)
+                    continue
+                }
+                while index < rest.count - 1, begins + rest[index].text.utf16.count <= position {
+                    begins += rest[index].text.utf16.count
+                    index += 1
+                }
+                found.append(
+                    Start(
+                        word: start.word + index,
+                        offset: position - begins + (index == 0 ? cut : 0),
+                        direction: line == 0 ? nil : isRightToLeft ? "\u{200F}" : "\u{200E}"))
+            }
+            return true
+        }
+        return found
+    }
+}
