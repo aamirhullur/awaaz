@@ -10,6 +10,9 @@ public struct Exporter: Sendable {
         var outcomes: [FixOutcome]
     }
 
+    // ADR 0007 D123
+    private static let takesAtOnce = 100
+
     private let store: TakeStore
 
     /// An exporter reading from `store`.
@@ -38,7 +41,9 @@ public struct Exporter: Sendable {
         ids: [UUID], to folder: URL, includingDictionary: Bool = false,
         includingMeetings: Bool = false, date: Date = .now
     ) throws -> URL {
-        if let missing = try store.missingTake(in: ids) { throw TakeStoreError.notFound(missing) }
+        if let missing = try store.missingTakes(in: ids).first {
+            throw TakeStoreError.notFound(missing)
+        }
         return try export(
             ids: ids, from: store, to: folder, includingDictionary: includingDictionary,
             includingMeetings: includingMeetings, everything: false, date: date)
@@ -92,24 +97,28 @@ public struct Exporter: Sendable {
             creating: staging.appending(path: "takes.json"), encoder: Self.encoder)
         var written: [UUID] = []
         written.reserveCapacity(ids.count)
-        for id in ids {
+        for start in stride(from: 0, to: ids.count, by: Self.takesAtOnce) {
             try autoreleasepool {
-                if leavingOutGone, try store.missingTake(in: [id]) != nil { return }
-                guard let record = try source.take(id: id) else {
-                    throw TakeStoreError.notFound(id)
-                }
-                if record.audioPath != nil {
-                    let audio: Data
-                    do {
-                        audio = try source.audio(for: id)
-                    } catch  where leavingOutGone && (try? store.missingTake(in: [id])) == id {
-                        return
+                let some = Array(ids[start..<min(start + Self.takesAtOnce, ids.count)])
+                let gone = leavingOutGone ? Set(try store.missingTakes(in: some)) : []
+                for record in try source.takes(ids: some.filter { !gone.contains($0) }) {
+                    if record.audioPath != nil {
+                        let audio: Data
+                        do {
+                            audio = try source.audio(for: record.id)
+                        } catch
+                            where leavingOutGone
+                            && (try? store.missingTakes(in: [record.id])) == [record.id]
+                        {
+                            continue
+                        }
+                        try audio.write(
+                            to: staging.appending(path: "\(record.id.uuidString).m4a"),
+                            options: .atomic)
                     }
-                    try audio.write(
-                        to: staging.appending(path: "\(id.uuidString).m4a"), options: .atomic)
+                    try takes.append(record)
+                    written.append(record.id)
                 }
-                try takes.append(record)
-                written.append(id)
             }
         }
         try takes.finish()

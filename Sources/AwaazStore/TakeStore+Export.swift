@@ -35,10 +35,22 @@ extension TakeStore {
         try ids("SELECT id FROM meetings ORDER BY startedAt DESC, id DESC")
     }
 
-    /// The first of `ids` that no take has, or nil.
-    func missingTake(in ids: [UUID]) throws -> UUID? {
+    /// Those of `ids` that no take has, in their order.
+    func missingTakes(in ids: [UUID]) throws -> [UUID] {
         try queue.read { db in
-            try ids.first { try !TakeRow.exists(db, key: $0.uuidString) }
+            try ids.filter { try !TakeRow.exists(db, key: $0.uuidString) }
+        }
+    }
+
+    /// The takes `ids` with their words, in that order; an unknown id throws `notFound`.
+    func takes(ids: [UUID]) throws -> [TakeRecord] {
+        try queue.read { db in
+            try ids.map { id in
+                guard let row = try TakeRow.fetchOne(db, key: id.uuidString) else {
+                    throw TakeStoreError.notFound(id)
+                }
+                return try row.record()
+            }
         }
     }
 
