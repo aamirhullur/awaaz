@@ -921,8 +921,10 @@ A build folder is kept so the next build is quicker, but `.build`, `.build-verif
 
 ### D143. AwaazTests runs in three processes, and the long bundles start first
 
-Where: `script/verify.py` (SHARDS, shards, in_order, self_test)
+Where: `script/verify.py` (SHARDS, FEWEST_AT_ONCE, shards, at_once, in_order, self_test)
 
-AwaazTests holds about 1,450 tests, nearly all on the main actor, so in one process they wait for each other on one thread while the runner's other cores have little to do. Over the 73 CI runs in the 30 days before 2026-12-24 that ran every bundle, it took a median 180 s of a 281 s test phase. The bundles also started in the order of their names, so AwaazTests began only after ten small ones and ran on past most of the rest.
+AwaazTests holds about 1,400 tests, nearly all on the main actor, so in one process they wait for each other on one thread while the runner's other cores have little to do. Over the 73 CI runs in the 30 days before 2026-12-24 that ran every bundle, it took a median 180 s of a 281 s test phase. The bundles also started in the order of their names, so AwaazTests began only after the twelve whose names sort before it.
 
 verify.py now deals AwaazTests into three filters by suite, as it already dealt AwaazUITests into four, and starts the bundles it splits first. A suite that lands whole in a shard is one filter, not one per test, since the bundle tries every filter on every test. The self-test deals a made-up list and checks that every test is run by exactly one shard. A target still passes only when every shard ran and passed, so the results cache and the FAIL line work as before.
+
+The tests check also runs three bundles at once on the 3-core runner, where it ran two. Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with six cores or more runs half as many bundles as it has cores, as before.

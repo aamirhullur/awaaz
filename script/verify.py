@@ -63,6 +63,7 @@ EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude"
 EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
 # ADR 0014 D143
 SHARDS = {"AwaazTests": 3, "AwaazUITests": 4}
+FEWEST_AT_ONCE = {"tests": 3, "thread": 2, "address": 2}
 # ADR 0014 D86
 # ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
@@ -895,6 +896,12 @@ def shards(tests, count):
 
 
 # ADR 0014 D143
+def at_once(check, cores):
+    """How many bundles of the check run at once on a machine with that many cores."""
+    return max(FEWEST_AT_ONCE[check], (cores or 4) // 2)
+
+
+# ADR 0014 D143
 def in_order(names):
     """The bundles in the order they start: the ones split into shards first, in SHARDS' order,
     since a long bundle started last runs on alone after every other has ended."""
@@ -956,7 +963,8 @@ def verify(check, args, root_tree, targets, toolchain):
             jobs.append((name, [], logs / f"{name}.log"))
     results = {}
     began = time.time()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    width = args.jobs or at_once(check, os.cpu_count())
+    with concurrent.futures.ThreadPoolExecutor(max_workers=width) as pool:
         futures = {pool.submit(bundles.run, name, filters, log, TIME_LIMITS[check]): (name, log)
                    for name, filters, log in jobs}
         for future in concurrent.futures.as_completed(futures):
@@ -1024,7 +1032,7 @@ def parser():
     made.add_argument("--dry-run", action="store_true")
     made.add_argument("--skip", action="append", default=[], metavar="TARGET")
     made.add_argument("--only", action="append", default=[], metavar="TARGET")
-    made.add_argument("--jobs", type=int, default=max(2, (os.cpu_count() or 4) // 2))
+    made.add_argument("--jobs", type=int)
     made.add_argument("--self-test", action="store_true")
     made.add_argument("--from-release", action="store_true")
     return made
