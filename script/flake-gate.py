@@ -6,10 +6,11 @@ declares, and every one it extends with something of its own, a test or a helper
 that only nests suites asks for those, not for every suite in the outer one. The suites of other
 test files that name a changed suite run too, since they use its helpers. The UI snapshots, whose
 references match only the Mac that recorded them, and the end-to-end tests, which need the built
-app, are left out. When the pull request changes a shared test file (anything in
-`Tests/AwaazTestSupport`, a changed test file that declares no suite: a fake, a rig, a fixture,
-or one whose braces the gate cannot balance), every test target but the UI snapshots runs three
-times instead. The machine is kept busy with two processes per core for every round, the load
+app, are left out. When the pull request changes a shared test file (one that declares no suite: a
+fake, a rig, a fixture), the suites that can reach what it declares run three times (ADR 0013
+D456). When the gate cannot tell which those are (anything in `Tests/AwaazTestSupport`, a file
+whose braces it cannot balance, or a declaration used without being named), every test target but
+the UI snapshots runs three times instead. The machine is kept busy with two processes per core for every round, the load
 main passes ten times out of ten, and each round runs at most as many tests at once as
 script/verify.py asks of every bundle (ADR 0013 D395), so a test that assumes how fast the
 machine is fails here, before it lands. A suite whose own files can only read source, naming
@@ -256,6 +257,99 @@ def users(suites, files, changed):
     return found
 
 
+# ADR 0013 D456
+SHARED_ROUNDS = 3
+UNTRACED = re.compile(
+    r"\boperator\b|\bprecedencegroup\b|\bmacro\b|@_\w+|\bfunc\s+[^\w\s`]|@objc\b"
+    r"|\b(?:ExpressibleBy|TestScoping|TestTrait|SuiteTrait|XCTestObservation)\w*|\bimport\s+XCTest\b")
+DECLARATION = re.compile(
+    r"\b(struct|class|enum|actor|protocol|extension|typealias|func|var|let|case|init|subscript"
+    r"|associatedtype)\b[ \t]*(`?[A-Za-z_][\w.]*`?)?|([{}()\[\]])")
+TYPES = {"struct", "class", "enum", "actor", "protocol"}
+WORD = re.compile(r"\w+")
+
+
+# ADR 0013 D456
+def declared_names(text, own):
+    """The names through which code in another file can first reach what a shared test file
+    declares: its outermost types, functions and values, and the members it adds in an extension
+    of a type outside own, the types the shared files declare. A member of its own type is reached
+    through a value of that type, which some file on the way had to name. None when a use need not
+    name anything: an operator, a macro, a conformance or an initializer added to another type,
+    several values bound in one declaration, or a declaration the reader cannot place."""
+    code = code_only(text)
+    if UNTRACED.search(code):
+        return None
+    names, stack, pending = set(), [], None
+    for token in DECLARATION.finditer(code):
+        keyword, name, bracket = token.groups()
+        if bracket:
+            if bracket == "{":
+                stack.append(pending or "body")
+                pending = None
+            elif bracket in "([":
+                stack.append(bracket)
+            elif not stack or (stack.pop() in "([") != (bracket in ")]"):
+                return None
+            continue
+        if any(each != "foreign" for each in stack):
+            continue
+        before = code[code.rfind("\n", 0, token.start()) + 1:token.start()]
+        if keyword == "class" and name in ("func", "var", "let", "subscript"):
+            continue
+        head = code[token.end():code.find("{", token.end()) if "{" in code[token.end():] else None]
+        if keyword == "extension":
+            if name is None or ":" in head:
+                return None
+            pending = "own" if name.split(".")[0] in own else "foreign"
+            if pending == "own":
+                names.add(name.split(".")[0])
+            continue
+        if keyword in ("init", "subscript") or name in (None, "callAsFunction"):
+            return None
+        line = code[token.end():].split("\n", 1)[0]
+        if keyword in ("var", "let") and "," in re.sub(r"\([^()]*\)|\[[^][]*\]", "", line):
+            return None
+        if keyword in TYPES:
+            pending = "own"
+        if re.search(r"\b(?:private|fileprivate)\b(?!\s*\()", before):
+            continue
+        names.add(name.strip("`"))
+    return None if stack else names
+
+
+# ADR 0013 D456
+def reached(shared, files):
+    """The suites that can reach what the shared test files declare, or None when that cannot be
+    told. A test file of the same target that names one of the declared names reaches it; a test
+    target cannot see another's files. What each file on the way declares is followed in turn, a
+    suite's file included, since other suites use its helpers, until no file is added. Names are
+    matched as words, so a chance match adds a suite and never drops one."""
+    if any(name.startswith("Tests/AwaazTestSupport/") for name in shared):
+        return None
+    code = {path: code_only(text) for path, text in files.items()}
+    words = {path: set(WORD.findall(with_interpolations(text))) for path, text in files.items()}
+    own = {name for text in code.values()
+           for name in re.findall(r"\b(?:struct|class|enum|actor|protocol)\s+([A-Z]\w*)", text)}
+    found, pending, suites = set(shared), list(shared), set()
+    while pending:
+        path = pending.pop()
+        mine, names = suites_of(files[path]), declared_names(files[path], own)
+        if mine is None or names is None:
+            return None
+        if TESTS.search(code[path]):
+            suites |= mine
+            names = names | mine
+        elif not names:
+            return None
+        target = path.split("/")[1]
+        for other in files:
+            if other not in found and other.split("/")[1] == target and names & words[other]:
+                found.add(other)
+                pending.append(other)
+    return suites
+
+
 SCAN_IMPORTS = {"Foundation", "Testing"}
 IMPORT = re.compile(
     r"^[ \t]*(?:@\w+[ \t]+)*import[ \t]+(?:(?:struct|class|enum|protocol|typealias|func|var|let)[ \t]+)?"
@@ -376,8 +470,9 @@ def changed_suites(base):
 
 
 def suites_asked(names, files):
-    """The suites the changed files ask for, the shared files among them, and the suites
-    asked for that are source scans (ADR 0013 D419)."""
+    """The suites the changed files ask for, the shared files among them that cannot be traced to
+    suites, the suites asked for that are source scans (ADR 0013 D419), and those asked for only
+    because a changed shared file reaches them (ADR 0013 D456)."""
     changed = [name for name in names if name in files]
     suites = set()
     shared = []
@@ -388,11 +483,18 @@ def suites_asked(names, files):
             shared.append(name)
         else:
             suites |= found
+    traced = reached(shared, files) if shared else set()
+    if traced:
+        print(f"flake gate: shared test files changed ({', '.join(shared)}), which reach "
+              f"{len(traced)} suites")
+        shared = []
     using = users(suites, files, changed) - suites
     if using and not shared:
         print(f"flake gate: also {', '.join(sorted(using))}, which name a changed suite")
     asked = suites | using
-    return sorted(asked), shared, sorted(asked & scan_suites(files))
+    few = (traced or set()) - asked
+    asked |= few
+    return sorted(asked), shared, sorted(asked & scan_suites(files)), sorted(few)
 
 
 # ADR 0013 D393
@@ -479,7 +581,7 @@ def round_verdict(code, output, suites):
 
 
 # ADR 0014 D95
-def gate(changed, listing, rounds, run, crashes=None, once=()):
+def gate(changed, listing, rounds, run, crashes=None, once=(), few=()):
     """Runs the changed names that `swift test list` shows as a suite, rounds times, each round
     through run(pattern, target) for every test target that holds one, which returns the bundle's
     exit status, negative for a signal, its output and whether it hung, and returns the gate's
@@ -489,7 +591,8 @@ def gate(changed, listing, rounds, run, crashes=None, once=()):
     ended. It fails when no name is left, since nothing would run. When every suite asked for
     skips itself here, it stops after the first round and passes, saying it ran nothing. The
     suites in once, source scans (ADR 0013 D419), run in the first round only; the rest run every
-    round, and when none is left the gate stops after the first round."""
+    round, and when none is left the gate stops after the first round. The suites in few, those a
+    changed shared file reaches (ADR 0013 D456), run in the first SHARED_ROUNDS rounds."""
     suites, dropped = requested(changed, suites_in(listing))
     if dropped:
         print(f"flake gate: not a suite in `swift test list`, left out: {', '.join(dropped)}")
@@ -502,14 +605,19 @@ def gate(changed, listing, rounds, run, crashes=None, once=()):
     if len(timed) < len(suites):
         print(f"    source scans, 1 round (ADR 0013 D419): "
               f"{', '.join(suite for suite in suites if suite in once)}")
-    every = (targets_of(listing, suites), suite_filter(suites), suites)
-    later = (targets_of(listing, timed), suite_filter(timed), timed)
+    lasts = {suite: 1 if suite in once else min(rounds, SHARED_ROUNDS) if suite in few else rounds
+             for suite in suites}
+    reach = [suite for suite in timed if suite in few]
+    if reach:
+        print(f"    reached from a shared file, {min(rounds, SHARED_ROUNDS)} rounds (ADR 0013 "
+              f"D456): {', '.join(reach)}")
     nothing = verify_script().NO_TESTS
     started = time.monotonic()
     failed, died, killed = [], [], []
     done = 0
-    for round in range(1, rounds + 1 if timed else 2):
-        targets, pattern, asked = every if round == 1 else later
+    for round in range(1, max(lasts.values()) + 1):
+        asked = [suite for suite in suites if lasts[suite] >= round]
+        targets, pattern = targets_of(listing, asked), suite_filter(asked)
         done = round
         began = time.time()
         ran = [(target, 0 if status == nothing else status, each, stuck)
@@ -640,6 +748,76 @@ def suites_self_test():
     return problems
 
 
+# ADR 0013 D456
+def reached_self_test(both):
+    """Which suites a changed shared file reaches, when the gate must not guess, and how many
+    rounds each suite gets."""
+    problems = []
+    fake = "final class FakeClock {\n    func tick() {}\n    struct State { var at = 0 }\n}\n"
+    files = {
+        "Tests/R/FakeClock.swift": fake,
+        "Tests/R/FakeClock+More.swift": "extension FakeClock {\n    func tock() {}\n}\n",
+        "Tests/R/Rig.swift": "struct Rig {\n    let time = FakeClock()\n}\n",
+        "Tests/R/Devices.swift": "extension AudioDevice {\n    static let desk = AudioDevice()\n}\n",
+        "Tests/R/DirectTests.swift": "struct DirectTests {\n    @Test func a() { FakeClock().tick() }\n}\n",
+        "Tests/R/RigTests.swift": "struct RigTests {\n    struct Kit {}\n    @Test func b() { _ = Rig() }\n}\n",
+        "Tests/R/HelperTests.swift": "struct HelperTests {\n    @Test func c() { _ = RigTests.Kit() }\n}\n",
+        "Tests/R/DeviceTests.swift": "struct DeviceTests {\n    @Test func d() { pick(.desk) }\n}\n",
+        "Tests/R/QuietTests.swift": "struct QuietTests {\n    // FakeClock\n    let s = \"FakeClock\"\n    @Test func e() {}\n}\n",
+        "Tests/Other/FarTests.swift": "struct FarTests {\n    @Test func f() { FakeClock().tick() }\n}\n",
+    }
+    clock = {"DirectTests", "RigTests", "HelperTests"}
+    for label, changed, extra, wanted in [
+        ("a fake reaches suites directly, through a rig, and through a suite's helper",
+         "Tests/R/FakeClock.swift", {}, clock),
+        ("an extension of a shared type reaches that type's suites",
+         "Tests/R/FakeClock+More.swift", {}, clock),
+        ("a member added to an app type reaches the suites that name it",
+         "Tests/R/Devices.swift", {}, {"DeviceTests"}),
+        ("a file nothing names reaches no suite", "Tests/R/Lost.swift",
+         {"Tests/R/Lost.swift": "struct Lost {}\n"}, set()),
+        ("a file in AwaazTestSupport is not traced", "Tests/AwaazTestSupport/Wait.swift",
+         {"Tests/AwaazTestSupport/Wait.swift": "func wait() {}\n"}, None),
+        ("a conformance added to an app type is not traced", "Tests/R/Same.swift",
+         {"Tests/R/Same.swift": "extension AudioDevice: Marked {}\n"}, None),
+        ("an initializer added to an app type is not traced", "Tests/R/Made.swift",
+         {"Tests/R/Made.swift": "extension AudioDevice {\n    init(a: Int) { self.init() }\n}\n"}, None),
+        ("an operator is not traced", "Tests/R/Plus.swift",
+         {"Tests/R/Plus.swift": "func + (a: Lost, b: Lost) -> Lost { a }\n"}, None),
+        ("values bound together are not traced", "Tests/R/Two.swift",
+         {"Tests/R/Two.swift": "let one = 1, two = 2\n"}, None),
+        ("a suite trait is not traced", "Tests/R/Turn.swift",
+         {"Tests/R/Turn.swift": "struct Turn: SuiteTrait {}\n"}, None),
+        ("braces that do not balance are not traced", "Tests/R/Half.swift",
+         {"Tests/R/Half.swift": "struct Half {\n"}, None),
+        ("a file with nothing another file can name is not traced", "Tests/R/None.swift",
+         {"Tests/R/None.swift": "private struct Hidden {}\n"}, None),
+        ("a file on the way that cannot be traced stops the trace", "Tests/R/FakeClock.swift",
+         {"Tests/R/Bad.swift": "extension FakeClock: Marked {}\nextension Int: Marked {}\n"}, None),
+    ]:
+        found = reached([changed], {**files, **extra})
+        if found != wanted:
+            problems.append(f"reached: {label}: {found}, not {wanted}")
+    with contextlib.redirect_stdout(io.StringIO()):
+        asked = suites_asked(["Tests/R/FakeClock.swift", "Tests/R/DirectTests.swift"], files)
+        lost = suites_asked(["Tests/R/Lost.swift"], {**files, "Tests/R/Lost.swift": "struct Lost {}\n"})
+    if asked[:2] != (sorted(clock), []) or asked[3] != ["HelperTests", "RigTests"]:
+        problems.append(f"reached: a changed suite beside a changed fake: {asked}")
+    if lost[1] != ["Tests/R/Lost.swift"]:
+        problems.append(f"reached: a shared file that reaches no suite was let through: {lost}")
+    listing = ("AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n")
+    ran = []
+
+    def run(pattern, target):
+        ran.append([suite for suite in ("LinesFollowTests", "ModalLoopTests") if suite in pattern])
+        return 0, both, False
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = gate(["LinesFollowTests", "ModalLoopTests"], listing, 5, run, few=["ModalLoopTests"])
+    if code or ran != [["LinesFollowTests", "ModalLoopTests"]] * 3 + [["LinesFollowTests"]] * 2:
+        problems.append(f"reached: rounds: exit {code}, {ran}")
+    return problems
+
+
 # ADR 0013 D419
 def scans_self_test():
     """Which suites run once as source scans, and that the gate runs them in the first round only
@@ -723,7 +901,8 @@ def scans_self_test():
                         f"it: {sorted(scan_suites(files))}")
     with contextlib.redirect_stdout(io.StringIO()):
         asked = suites_asked(["Tests/A/OtherTests.swift", "Tests/A/ScanTests+Wait.swift"], files)
-    if asked != (["FriendTests", "OtherTests", "ScanTests", "UserTests"], [], ["FriendTests", "OtherTests"]):
+    if asked != (["FriendTests", "OtherTests", "ScanTests", "UserTests"], [],
+                 ["FriendTests", "OtherTests"], []):
         problems.append(f"scans: the changed suites' scans are those asked for that are scans: {asked}")
     listing = ("AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n")
     suites = ["LinesFollowTests", "ModalLoopTests"]
@@ -1113,6 +1292,7 @@ def self_test():
     problems += failed_round_self_test()
     problems += whole_logs_self_test()
     problems += suites_self_test()
+    problems += reached_self_test(both)
     problems += runner_self_test()
     for problem in problems:
         print(f"self-test: {problem}")
@@ -1235,14 +1415,14 @@ def main():
         ci_only.gate("flake-gate.py")
     if not args.base:
         parser.error("BASE is needed unless --self-test")
-    suites, shared, once = changed_suites(args.base)
+    suites, shared, once, few = changed_suites(args.base)
     if shared:
-        print(f"flake gate: shared test files changed ({', '.join(shared)}); every test target, "
-              "3 rounds")
+        print(f"flake gate: shared test files changed ({', '.join(shared)}) that cannot be traced "
+              f"to suites; every test target, {SHARED_ROUNDS} rounds")
         if not args.dry_run:
             shutil.rmtree(LOGS, ignore_errors=True)
             os.makedirs(LOGS)
-        return whole(3, args.dry_run)
+        return whole(SHARED_ROUNDS, args.dry_run)
     if not suites:
         print("flake gate: the pull request adds or changes no test suite")
         return 0
@@ -1251,6 +1431,9 @@ def main():
               "(not yet checked against `swift test list`)")
         if once:
             print(f"    source scans, 1 round (ADR 0013 D419): {', '.join(once)}")
+        if few:
+            print(f"    reached from a shared file, {SHARED_ROUNDS} rounds (ADR 0013 D456): "
+                  f"{', '.join(few)}")
         return 0
     started = time.monotonic()
     subprocess.run(["swift", "build", "--build-tests", "--scratch-path", SCRATCH], check=True)
@@ -1263,7 +1446,7 @@ def main():
     hogs = loaded()
     rounds = Rounds(bundles, LOGS)
     try:
-        return gate(suites, listing, args.rounds, rounds, rounds.crashes, once)
+        return gate(suites, listing, args.rounds, rounds, rounds.crashes, once, few)
     finally:
         for hog in hogs:
             hog.kill()
