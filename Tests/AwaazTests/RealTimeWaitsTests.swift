@@ -56,7 +56,8 @@ import Testing
         ),
         "AwaazTests/TakeSearchBenchmark.swift": .init(
             [
-                "usleep(1500)", "try await Task.sleep(for: .milliseconds(20))", "usleep(1500)",
+                "try await Task.sleep(for: .milliseconds(120))", "usleep(1500)",
+                "try await Task.sleep(for: .milliseconds(20))", "usleep(1500)",
                 "usleep(2000)",
             ],
             "spaces out timed reads and lets a search start before them, only when the bench is asked for; nothing else waits on it"

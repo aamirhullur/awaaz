@@ -94,6 +94,56 @@ struct TakeSearchBenchmark {
         }
         history.query = ""
 
+        for word in ["quzzt", "drellick", "rare 777", "grask the"] {
+            let prefixes = (1...word.count).map { String(word.prefix($0)) }
+            var old: [Double] = []
+            for prefix in prefixes {
+                let start = Self.now()
+                _ = try Self.wholeScan(
+                    store, prefix.trimmingCharacters(in: .whitespaces), limit: 201, before: before
+                ).map(HistoryRow.init)
+                old.append(Self.now() - start)
+            }
+            history.reload()
+            var held: [Double] = []
+            var reads = 0
+            for prefix in prefixes {
+                let probe = Probe()
+                let watch = Task {
+                    while !probe.done {
+                        let at = Self.now()
+                        await Task.yield()
+                        probe.worst = max(probe.worst, Self.now() - at)
+                    }
+                }
+                await Task.yield()
+                let start = Self.now()
+                history.query = prefix
+                let key = Self.now() - start
+                if history.search != nil { reads += 1 }
+                await Task.yield()
+                probe.worst = 0
+                try await Task.sleep(for: .milliseconds(120))
+                probe.done = true
+                await watch.value
+                held.append(max(key, probe.worst))
+            }
+            let start = Self.now()
+            await history.search?.value
+            let left = Self.now() - start
+            for (name, times) in [("BEFORE", old), ("AFTER", held)] {
+                print(
+                    "BENCH \(tag) word '\(word)' \(name) main thread: "
+                        + String(
+                            format: "total %.1f ms, worst key %.1f ms", times.reduce(0, +),
+                            times.max() ?? 0))
+            }
+            print(
+                "BENCH \(tag) word '\(word)' AFTER: \(reads) of \(prefixes.count) keys read the store, last answer \(String(format: "%.1f", left)) ms after the pause"
+            )
+            history.query = ""
+        }
+
         let taken = ids[0]
         let read = { @Sendable in _ = try store.take(id: taken) }
         let save = { @Sendable in
