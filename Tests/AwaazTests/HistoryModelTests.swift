@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import Foundation
 import GRDB
 import Testing
@@ -16,6 +17,17 @@ import Testing
         let history = HistoryModel()
         history.store = store
         try body(history, store)
+    }
+
+    func withHistory(_ body: (HistoryModel, TakeStore) async throws -> Void) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let history = HistoryModel()
+        history.store = store
+        try await body(history, store)
     }
 
     func save(_ count: Int, endingAt newest: Date, in store: TakeStore) throws {
@@ -153,8 +165,8 @@ import Testing
         }
     }
 
-    @Test func aSearchReachesTakesOlderThanTheList() throws {
-        try withHistory { history, store in
+    @Test func aSearchReachesTakesOlderThanTheList() async throws {
+        try await withHistory { history, store in
             let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
                 .addingTimeInterval(-3600)
             try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
@@ -167,6 +179,7 @@ import Testing
             #expect(history.rows.count == HistoryModel.limit)
 
             history.query = "marrakesh"
+            await history.search?.value
             #expect(history.filteredRows.map(\.id) == [old.id])
             history.select(old.id, scroll: false)
             #expect(history.selected?.id == old.id)
@@ -174,8 +187,10 @@ import Testing
             #expect(history.selected?.id == old.id)
 
             history.query = "100%"
+            await history.search?.value
             #expect(history.filteredRows.map(\.id) == [old.id])
             history.query = "1%d"
+            await history.search?.value
             #expect(history.filteredRows.isEmpty)
 
             history.query = ""
@@ -185,19 +200,136 @@ import Testing
         }
     }
 
-    @Test func aSearchReadsItsOlderMatchesAPageAtATime() throws {
-        try withHistory { history, store in
+    @Test func aSearchReadsItsOlderMatchesAPageAtATime() async throws {
+        try await withHistory { history, store in
             let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
                 .addingTimeInterval(-3600)
             try save(2 * HistoryModel.limit + 30, endingAt: yesterday, in: store)
             history.reload()
             history.query = "take"
+            await history.search?.value
             #expect(history.filteredRows.count == 2 * HistoryModel.limit)
             #expect(history.foundHasOlder)
             history.loadOlder()
+            #expect(history.filteredRows.count == 2 * HistoryModel.limit)
+            await history.search?.value
             #expect(history.filteredRows.count == 2 * HistoryModel.limit + 30)
             #expect(!history.foundHasOlder)
             #expect(history.rows.count == HistoryModel.limit)
+        }
+    }
+
+    func saveTrips(in store: TakeStore) throws -> [TakeRecord] {
+        let yesterday = AppClock.calendar.startOfDay(for: AppClock.now).addingTimeInterval(-3600)
+        try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
+        let trips = ["Marrakesh in May", "Lisbon in May", "Marrakesh and Lisbon"].enumerated().map {
+            TakeRecord(
+                startedAt: yesterday.addingTimeInterval(-Double(90 + $0) * 86_400),
+                durationMs: 2000, rawText: $1, finalText: $1, mode: .dictate, appBundleID: nil,
+                appName: "Notes")
+        }
+        for trip in trips { try store.save(trip, audioData: nil) }
+        return trips
+    }
+
+    // ADR 0011 D144
+    @Test func aKeyFiltersTheListedTakesWithoutWaitingForTheStore() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            history.query = "take 19"
+            #expect(history.filteredRows.count == 11)
+            #expect(await eventually { history.searchIsSlow })
+            history.query = "marrakesh"
+            #expect(history.filteredRows.isEmpty)
+            #expect(!history.searchIsSlow)
+            write.release()
+            #expect(await write.failure() == nil)
+            await history.search?.value
+            #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
+            #expect(!history.searchIsSlow)
+            #expect(history.error == nil)
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aSearchTypedOverNeverShowsItsAnswer() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            history.query = "marrakesh"
+            let first = try #require(history.search)
+            history.query = "lisbon"
+            let second = try #require(history.search)
+            history.query = ""
+            #expect(history.search == nil)
+            write.release()
+            await first.value
+            await second.value
+            #expect(history.found.isEmpty)
+            #expect(!history.searchIsSlow)
+
+            history.query = "marrakesh"
+            let third = try #require(history.search)
+            history.query = "lisbon"
+            await third.value
+            #expect(!history.found.contains { $0.id == trips[0].id })
+            await history.search?.value
+            #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
+            history.query = "marrakesh"
+            #expect(history.found.map(\.id) == [trips[2].id])
+            await history.search?.value
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aChangeToAFoundTakeShowsAtOnce() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            history.query = "marrakesh"
+            await history.search?.value
+            history.select(trips[0].id, scroll: false)
+
+            history.setFinalText(id: trips[0].id, text: "Marrakesh in June")
+            #expect(history.found.map(\.finalText) == ["Marrakesh in June", trips[2].finalText])
+            #expect(history.selected?.id == trips[0].id)
+
+            let removed = history.delete(ids: [trips[0].id])
+            #expect(history.filteredRows.map(\.id) == [trips[2].id])
+            history.restore(removed)
+            #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
+            #expect(history.selected?.id == trips[0].id)
+            await history.search?.value
+            #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
+            #expect(history.selected?.id == trips[0].id)
+
+            history.deleteAll()
+            #expect(history.search == nil)
+            #expect(history.filteredRows.isEmpty)
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aTakeSavedDuringASearchLosesNoMatch() async throws {
+        try await withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
+            history.reload()
+            history.query = "take"
+            await history.search?.value
+            #expect(history.filteredRows.count == HistoryModel.limit + 30)
+            try save(1, endingAt: yesterday.addingTimeInterval(60), in: store)
+            history.reload()
+            #expect(history.filteredRows.count == HistoryModel.limit + 31)
+            await history.search?.value
+            #expect(history.filteredRows.count == HistoryModel.limit + 31)
+            #expect(Set(history.filteredRows.map(\.id)).count == HistoryModel.limit + 31)
         }
     }
 

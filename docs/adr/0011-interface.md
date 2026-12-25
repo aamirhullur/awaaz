@@ -830,9 +830,13 @@ How far back the list has been taken, by its end or by the header's day; nil whi
 
 ### D144. Search reads older matches from the store
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found, HistoryModel.find, HistoryModel.stillFound), `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.meta), `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.searchIsSlow), `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(_:matching:before:)), `Tests/AwaazTests/HistoryModelTests.swift` (aKeyFiltersTheListedTakesWithoutWaitingForTheStore, aSearchTypedOverNeverShowsItsAnswer, aChangeToAFoundTakeShowsAtOnce, aTakeSavedDuringASearchLosesNoMatch)
 
 While a search is on, the takes older than `rows` that match it, newest first, read from the store so the search covers every take and not only the listed ones.
+
+The read runs off the main thread, in slices (ADR 0007 D99, ADR 0012 D75). Until 2026-12-24 every key waited for it on the main thread, 110 ms with 20,000 takes and 961 ms with 100,000 for a word no take holds. A key now filters what is on the page, the listed takes and the older ones already found, and asks the store; a search typed over is cancelled, and its answer is never shown. When the older takes are not all read after 150 ms (`searchIsSlow`) the count says "so far", so "0 results" is not said for good before it is known.
+
+A reload during a search, after a take is saved, fixed, deleted or put back, reads the takes on the page again by id (`stillFound`), which needs no search, so a fix shows and a deleted take goes at once, and then searches again in the background.
 
 ### D145. Filter chips busiest first, forced chip stays
 
