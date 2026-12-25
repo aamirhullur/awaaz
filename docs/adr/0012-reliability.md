@@ -380,7 +380,7 @@ Awaaz is idle-free: nothing wakes on a timer or polls while nothing happens. A r
 
 ### D63. Sleeps found inside loops by their braces
 
-Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
+Where: `script/registries.py` (sleeps_in_loops, loop_keyword, condition), `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
 
 Reads the code with comments and strings blanked, and keeps a stack of open braces, each marked a loop when the text before it holds `while`, `repeat` or `for`: a sleep counts when any open brace is a loop, or when it sits in a loop's condition: after the loop's keyword and before its brace, or after a `repeat` block's closing brace. A `for` loop's sequence is evaluated once, so only its `where` clause is a condition. Each brace starts a fresh header and parenthesis depth, so the statements in a closure read like those in any block; at the brace that closes a closure opened inside parentheses, the header before it comes back with `{}` in place of the closure's body, so a closure in a loop's condition keeps the loop's header and a loop inside a closure argument ends with the closure. The lexer leaves an interpolation's closing parenthesis in the code, so the depth never goes below zero, and the condition after a `repeat` block ends with its statement, at a semicolon or the end of its line.
 
@@ -388,7 +388,7 @@ A `for` is not a loop when it is an argument label: right after `for` comes `:` 
 
 ### D64. A call that schedules its own function again is a timer
 
-Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.selfReschedulingCalls)
+Where: `script/registries.py` (self_rescheduling_calls)
 
 A function that hands itself to `asyncAfter`, or to a task that sleeps first, runs again and again on a clock like a repeating timer, and neither the timer scan nor the sleep scan sees it (the #72 review). Each `asyncAfter` call with its trailing closure, and each task closure that sleeps, counts when it names the function it sits in. A call that runs once more and stops, as Presence's Dock hop does, is reviewed and listed with why.
 

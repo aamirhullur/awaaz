@@ -16,23 +16,6 @@ import Testing
         ),
     ]
 
-    static func found() throws -> [String: Int] {
-        try SourceScan.count(SourceScan.regex(SourceScan.name("_?exit|abort") + #"\s*\("#))
-    }
-
-    @Test func everyExitGoesThroughQuit() throws {
-        let found = try Self.found()
-        for (file, count) in found {
-            #expect(
-                Self.reviewed[file]?.count == count,
-                "\(file) has \(count) calls that end the process; end it through Quit, which closes the store first, or review them in ProcessEndTests.reviewed"
-            )
-        }
-        for file in Self.reviewed.keys where found[file] == nil {
-            Issue.record("\(file) ends the process nowhere now; remove it from ProcessEndTests")
-        }
-    }
-
     @Test func everyStoreIsOpenedWhereQuitClosesIt() throws {
         let found = try SourceScan.count(SourceScan.regex(#"StoreOpener\.open\("#))
         #expect(found == ["Awaaz/App/AppState.swift": 1, "Awaaz/App/HeadlessStore.swift": 1])

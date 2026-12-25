@@ -1,8 +1,7 @@
 import Foundation
-import Testing
 
 // ADR 0012 D68
-@Suite(.scan) nonisolated struct LocalOnlyTests {
+nonisolated struct LocalOnlyTests {
     static let reviewed: [String: SourceScan.Review] = [
         "AwaazParakeet/Download/ModelDownloader.swift": .init(
             [
@@ -35,64 +34,4 @@ import Testing
             "a link inside a log message of copied code, never fetched"
         ),
     ]
-
-    static var network: Regex<AnyRegexOutput> {
-        SourceScan.regex(
-            #"\bURLSession|\bNWConnection\b|\bNWListener\b|\bNWBrowser\b|\bCFSocket|\bCFStream|\b(https?|wss?)://|\bURLRequest\s*\(\s*url:\s*URL\s*\(\s*string:"#
-        )
-    }
-
-    static func reaches(in text: String) -> [String] {
-        SourceScan.statements(of: text).filter { $0.text.contains(network) }.map(\.text)
-    }
-
-    @Test func everyFormOfTheNetworkIsFoundWithItsAddress() {
-        let code = """
-            let session = URLSession(configuration: .default)
-            let connection = NWConnection(host: host, port: 443, using: .tls)
-            let listener = try NWListener(using: .tcp)
-            let url = URL(string: "https://example.com/a")!
-            let other = Foundation.URLSession.shared
-            // URLSession.shared.data(from: url)
-            let socket = UnixSocket(path: path)
-            """
-        #expect(
-            Self.reaches(in: code) == [
-                "let session = URLSession(configuration: .default)",
-                "let connection = NWConnection(host: host, port: 443, using: .tls)",
-                "let listener = try NWListener(using: .tcp)",
-                #"let url = URL(string: "https://example.com/a")!"#,
-                "let other = Foundation.URLSession.shared",
-            ])
-    }
-
-    @Test func aChangedAddressIsNotTheReviewedOne() {
-        let reviewed = [
-            "A.swift": SourceScan.Review([#"let url = URL(string: "https://example.com/a")!"#], "x")
-        ]
-        let found = [
-            "A.swift": Self.reaches(in: #"let url = URL(string: "https://example.net/a")!"#)
-        ]
-        #expect(SourceScan.differences(found, reviewed, rule: "r", list: "l").count == 2)
-    }
-
-    static func found() throws -> [String: [String]] {
-        var found: [String: [String]] = [:]
-        for file in SourceScan.files() {
-            let reaches = Self.reaches(in: try SourceScan.text(of: file))
-            if !reaches.isEmpty { found[file] = reaches }
-        }
-        return found
-    }
-
-    @Test func nothingButTheModelDownloadReachesTheNetwork() throws {
-        for difference in SourceScan.differences(
-            try Self.found(), Self.reviewed,
-            rule:
-                "it reaches the network; Awaaz is local-only and only the model download leaves the Mac (ADR 0012 D68)",
-            list: "LocalOnlyTests")
-        {
-            Issue.record(Comment(rawValue: difference))
-        }
-    }
 }
