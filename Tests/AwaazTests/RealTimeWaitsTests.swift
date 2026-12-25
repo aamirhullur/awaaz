@@ -4,6 +4,17 @@ import Testing
 // ADR 0013 D318
 @Suite(.scan) nonisolated struct RealTimeWaitsTests {
     static let reviewed: [String: SourceScan.Review] = [
+        "AwaazParakeetTests/NetworkDownloadBenchmark.swift": .init(
+            ["let clock = ContinuousClock()"],
+            "times a benchmark, run only with AWAAZ_BENCH=1; nothing waits on it"),
+        "AwaazRemoteTests/NetworkSocketBenchmark.swift": .init(
+            [
+                "let clock = ContinuousClock()", "let clock = ContinuousClock()",
+                "let clock = ContinuousClock()",
+            ], "times a benchmark, run only with AWAAZ_BENCH=1; nothing waits on it"),
+        "AwaazTests/NetworkMeetingReadBenchmark.swift": .init(
+            ["let clock = ContinuousClock()"],
+            "times a benchmark, run only with AWAAZ_BENCH=1; nothing waits on it"),
         "AwaazTestSupport/TestClock.swift": .init(
             ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(2))"],
             "run waits on real time only while the awaited work is real, up to its timeout"),

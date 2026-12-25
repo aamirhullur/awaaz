@@ -40,6 +40,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Machine
         run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; uptime
+      - name: Meet page
+        run: node bench/meet-page.mjs
+        continue-on-error: true
       - name: Build
         run: |
           set -o pipefail
