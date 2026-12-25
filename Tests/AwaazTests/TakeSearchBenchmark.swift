@@ -61,6 +61,7 @@ struct TakeSearchBenchmark {
                 old.append(Self.now() - start)
 
                 history.query = ""
+                history.reload()
                 let probe = Probe()
                 let watch = Task {
                     while !probe.done {
@@ -190,89 +191,7 @@ struct TakeSearchBenchmark {
                     waits, 0)
             }
         }
-        try Self.index(store, tag: tag, folder: folder, ids: ids, before: before)
         try store.close()
-    }
-
-    static func size(_ store: TakeStore) throws -> Double {
-        try store.queue.read { db in
-            Double(try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0) * 4096 / 1e6
-        }
-    }
-
-    static func writes(_ store: TakeStore, _ name: String, _ ids: ArraySlice<UUID>) throws {
-        var index = 0
-        try Kit.measure("\(name) save", 300) {
-            index += 1
-            try store.save(Kit.take(at: AppClock.now, index: index), audio: nil)
-        }
-        var left = ids
-        try Kit.measure("\(name) edit", 100) {
-            index += 1
-            try store.update(id: left.removeFirst(), finalText: Kit.text(index, words: 40))
-        }
-        try Kit.measure("\(name) delete", 100) { try store.delete(id: left.removeFirst()) }
-    }
-
-    static func index(
-        _ store: TakeStore, tag: String, folder: URL, ids: [UUID], before: Date
-    ) throws {
-        try writes(store, "\(tag) NO INDEX", ids[300..<500])
-        let was = try size(store)
-        try Kit.measure("\(tag) INDEX build in one go", 1) {
-            try store.queue.write { db in
-                try db.execute(
-                    sql: """
-                        CREATE VIRTUAL TABLE bench_find USING fts5(
-                            finalText, rawText, appName,
-                            content='takes', content_rowid='rowid', tokenize='trigram');
-                        INSERT INTO bench_find(bench_find, rank) VALUES ('secure-delete', 1);
-                        INSERT INTO bench_find(bench_find) VALUES ('rebuild');
-                        CREATE TRIGGER bench_i AFTER INSERT ON takes BEGIN
-                            INSERT INTO bench_find(rowid, finalText, rawText, appName)
-                            VALUES (new.rowid, new.finalText, new.rawText, new.appName);
-                        END;
-                        CREATE TRIGGER bench_d AFTER DELETE ON takes BEGIN
-                            INSERT INTO bench_find(bench_find, rowid, finalText, rawText, appName)
-                            VALUES ('delete', old.rowid, old.finalText, old.rawText, old.appName);
-                        END;
-                        CREATE TRIGGER bench_u
-                        AFTER UPDATE OF finalText, rawText, appName ON takes BEGIN
-                            INSERT INTO bench_find(bench_find, rowid, finalText, rawText, appName)
-                            VALUES ('delete', old.rowid, old.finalText, old.rawText, old.appName);
-                            INSERT INTO bench_find(rowid, finalText, rawText, appName)
-                            VALUES (new.rowid, new.finalText, new.rawText, new.appName);
-                        END;
-                        """)
-            }
-        }
-        let grown = try size(store)
-        print("BENCH \(tag) INDEX file \(Int(was)) MB, with the index \(Int(grown)) MB")
-        try writes(store, "\(tag) INDEX", ids[500..<700])
-        for text in ["quzzt", "rare 7", "grask the", "vorrel"] {
-            let like = TakeStore.likePattern(text)
-            var found: [String] = []
-            try Kit.measure("\(tag) INDEX store search '\(text)', exact order", 5) {
-                found = try store.queue.read { db in
-                    try TakeRow.listed.filter(
-                        sql: """
-                            rowid IN (SELECT rowid FROM bench_find WHERE bench_find MATCH ?)
-                            AND startedAt < ? AND (finalText LIKE ? ESCAPE '\\'
-                            OR rawText LIKE ? ESCAPE '\\' OR appName LIKE ? ESCAPE '\\')
-                            """,
-                        arguments: [
-                            "\"\(text)\"", before.timeIntervalSinceReferenceDate, like, like, like,
-                        ]
-                    )
-                    .order(sql: "startedAt DESC, createdAt DESC").limit(201).fetchAll(db)
-                    .map { try $0.record().id.uuidString }
-                }
-            }
-            let scan = try wholeScan(store, text, limit: 201, before: before)
-            print(
-                "BENCH \(tag) INDEX '\(text)' equals the scan: \(found == scan.map(\.id.uuidString))"
-            )
-        }
     }
 
     nonisolated final class Stop: Sendable {
