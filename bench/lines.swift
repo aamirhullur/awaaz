@@ -16,6 +16,8 @@ struct Line: Equatable {
 
 struct Capture: TextRenderer {
     let box: Box
+    var dropped = 0
+    var scale: CGFloat = 1
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         box.draws += 1
         var first: Text.Layout.CharacterIndex?
@@ -32,6 +34,17 @@ struct Capture: TextRenderer {
                 for i in run.characterIndices { char = min(char, first!.distance(to: i)) }
             }
             return Line(word: word, char: char, rect: line.typographicBounds.rect)
+        }
+        if dropped > 0, layout.count > 1, let top = layout.first, let low = layout.last {
+            let pitch =
+                (low.typographicBounds.rect.minY - top.typographicBounds.rect.minY)
+                / CGFloat(layout.count - 1)
+            func height(_ lines: Int) -> CGFloat {
+                ((CGFloat(lines) * pitch - spacing) * scale).rounded(.up) / scale
+            }
+            context.translateBy(
+                x: 0,
+                y: height(layout.count) - height(layout.count + dropped) + CGFloat(dropped) * pitch)
         }
         for line in layout { for run in line { context.draw(run) } }
     }
@@ -64,12 +77,14 @@ struct Out {
     var ms: Double
 }
 
-@MainActor func lay(_ text: Text, _ width: CGFloat, rtlEnv: Bool = false) -> Out {
+@MainActor func lay(
+    _ text: Text, _ width: CGFloat, rtlEnv: Bool = false, dropped: Int = 0, scale: CGFloat = 1
+) -> Out {
     let box = Box()
     var size = CGSize.zero
     let view = text.font(.system(size: 15, weight: .regular)).lineSpacing(spacing)
         .foregroundStyle(Color.white)
-        .textRenderer(Capture(box: box))
+        .textRenderer(Capture(box: box, dropped: dropped, scale: scale))
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGSize.self) {
@@ -80,6 +95,7 @@ struct Out {
         .frame(height: 100, alignment: .bottom).clipped()
         .frame(width: width)
         .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.displayScale, scale)
         .environment(\.layoutDirection, rtlEnv ? .rightToLeft : .leftToRight)
         .background(Color.black)
     let host = NSHostingView(rootView: view)
@@ -278,106 +294,98 @@ func say(_ s: String) {
     fflush(stdout)
 }
 
+func holdsRTL(_ s: String) -> Bool {
+    s.unicodeScalars.contains {
+        switch $0.value {
+        case 0x590...0x8FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF:
+            true
+        default: false
+        }
+    }
+}
+
+func directed(_ s: NSAttributedString, _ width: CGFloat) -> [(at: Int, rtl: Bool)] {
+    let storage = NSTextContentStorage()
+    let manager = NSTextLayoutManager()
+    storage.addTextLayoutManager(manager)
+    let container = NSTextContainer(size: CGSize(width: width, height: 0))
+    container.lineFragmentPadding = 0
+    manager.textContainer = container
+    storage.attributedString = s
+    var starts: [(at: Int, rtl: Bool)] = []
+    manager.enumerateTextLayoutFragments(
+        from: storage.documentRange.location, options: [.ensuresLayout]
+    ) { f in
+        let at = storage.offset(
+            from: storage.documentRange.location, to: f.rangeInElement.location)
+        let rtl = manager.baseWritingDirection(at: f.rangeInElement.location) == .rightToLeft
+        for l in f.textLineFragments { starts.append((at + l.characterRange.location, rtl)) }
+        return true
+    }
+    return starts
+}
+
 @MainActor func compare(_ name: String) {
     var bad: [String: Int] = [:]
     var sample: [String: String] = [:]
-    var total = 0
     var cuts = 0
     func miss(_ k: String, _ s: @autoclosure () -> String) {
         bad[k, default: 0] += 1
         if sample[k] == nil { sample[k] = s() }
     }
-    for seed in 0..<16 {
+    for seed in 0..<12 {
         var r = Rng(s: UInt64(seed) &* 7919 &+ 13)
         let few = ["chinese", "japanese", "thai"].contains(name)
         let span = few ? 3...8 : name == "letters" ? 300...600 : 60...220
         let words = corpus(name, Int.random(in: span, using: &r), &r)
         let width: CGFloat = seed % 4 == 3 ? 333 : 452
-        let rtl = seed % 5 == 4
-        let full = lay(nested(words, 0), width, rtlEnv: rtl)
-        total += 1
-        let bal = lay(balanced(words[...], 0), width, rtlEnv: rtl)
-        if bal.lines != full.lines { miss("balanced lines", "") }
-        if bal.pixels != full.pixels { miss("balanced pixels", "") }
-        let starts = full.lines.map(\.char)
-        var offsets: [Int] = []
-        var at = 0
-        for w in words {
-            offsets.append(at)
-            at += w.utf16.count
-        }
-        let split = attributed(words, [], split: true)
-        let found: [(String, [Int])] = [
-            ("tk2", tk2(attributed(words, [], split: false), width)),
-            ("tk2 split", tk2(split, width)),
-            ("tk2 pushOut", tk2(attributed(words, .pushOut, split: true), width)),
-            ("tk2 standard", tk2(attributed(words, .standard, split: true), width)),
-            ("tk1", tk1(split, width)),
-            ("ct", ct(split, width)),
-            ("ctframe", ctFrame(split, width)),
-        ]
-        for (label, s) in found where s != starts {
-            let d = zip(s, starts).enumerated().first { $0.element.0 != $0.element.1 }
-            miss(
-                label,
-                "seed \(seed) lines \(s.count) vs \(starts.count) first diff \(String(describing: d))"
-            )
-        }
+        let rtlEnv = seed % 5 == 4
+        let starts = directed(attributed(words, [], split: false), width)
         let string = words.joined() as NSString
-        for keep in [6, 8, 11] where full.lines.count > keep + 1 {
-            let line = full.lines[full.lines.count - keep]
-            guard line.char < string.length else {
-                miss("odd char", "\(line)")
+        for scale in [CGFloat(1), 2] {
+            let full = lay(nested(words, 0), width, rtlEnv: rtlEnv, scale: scale)
+            if full.lines.count != starts.count {
+                miss("line count", "seed \(seed) \(starts.count) vs \(full.lines.count)")
                 continue
             }
-            let word = offsets.lastIndex { $0 <= line.char }!
-            let end = offsets[word] + words[word].utf16.count
-            var piece =
-                [string.substring(with: NSRange(location: line.char, length: end - line.char))]
-                + words[(word + 1)...]
-            if piece[0].allSatisfy(\.isWhitespace) {
-                miss("empty first", "")
-                piece.removeFirst()
-            }
-            cuts += 1
-            let cut = lay(balanced(piece[...], word), width, rtlEnv: rtl)
-            let a = full.lines.suffix(5).map(\.word)
-            let b = cut.lines.suffix(5).map(\.word)
-            if cut.lines.count != keep {
-                miss("cut\(keep) count", "seed \(seed) \(cut.lines.count)")
-            }
-            if a != b { miss("cut\(keep) words", "seed \(seed) \(a) \(b)") }
-            func low(_ out: Out) -> [CGRect] {
-                out.lines.suffix(5).map {
-                    CGRect(
-                        x: $0.rect.minX, y: $0.rect.minY - out.size.height, width: $0.rect.width,
-                        height: $0.rect.height)
+            for keep in [6, 7, 9] where full.lines.count > keep {
+                for marked in [true, false] {
+                    let dropped = starts.count - keep
+                    let start = starts[dropped]
+                    var at = 0
+                    var piece: [String] = []
+                    for w in words {
+                        let end = at + w.utf16.count
+                        if end > start.at {
+                            let from = max(at, start.at)
+                            piece.append(
+                                string.substring(with: NSRange(location: from, length: end - from)))
+                        }
+                        at = end
+                    }
+                    if marked, holdsRTL(piece.joined()) {
+                        piece[0] = (start.rtl ? "\u{200F}" : "\u{200E}") + piece[0]
+                    }
+                    cuts += 1
+                    let cut = lay(
+                        balanced(piece[...], 0), width, rtlEnv: rtlEnv, dropped: dropped,
+                        scale: scale)
+                    let k = "keep\(keep) scale\(Int(scale)) \(marked ? "marked" : "bare")"
+                    if cut.lines.count != keep {
+                        miss(k + " count", "seed \(seed) \(cut.lines.count)")
+                    }
+                    if cut.pixels != full.pixels {
+                        let off = zip(cut.pixels, full.pixels).map { abs(Int($0) - Int($1)) }
+                        miss(
+                            k + " pixels",
+                            "seed \(seed) env \(rtlEnv) \(off.filter { $0 > 0 }.count) bytes, max \(off.max()!) full \(full.size) \(full.lines.last!.rect) cut \(cut.size) \(cut.lines.last!.rect)"
+                        )
+                    }
                 }
-            }
-            let ra = low(full)
-            let rb = low(cut)
-            let far =
-                zip(ra, rb).map {
-                    max(
-                        abs($0.minX - $1.minX),
-                        max(abs($0.minY - $1.minY), abs($0.width - $1.width)))
-                }.max() ?? 0
-            if far > 0.001 {
-                miss(
-                    "cut\(keep) rects",
-                    "seed \(seed) rtl \(rtl) far \(far) full \(ra[0]) \(full.size) cut \(rb[0]) \(cut.size)"
-                )
-            }
-            if cut.pixels != full.pixels {
-                let differing = zip(cut.pixels, full.pixels).map { abs(Int($0) - Int($1)) }
-                miss(
-                    "cut\(keep) pixels",
-                    "seed \(seed) \(differing.filter { $0 > 0 }.count) bytes, max \(differing.max()!)"
-                )
             }
         }
     }
-    say("== \(name): \(total) texts, \(cuts) cuts")
+    say("== \(name): \(cuts) cuts")
     for k in bad.keys.sorted() { say("   \(name) MISS \(k): \(bad[k]!) \(sample[k]!)") }
 }
 
