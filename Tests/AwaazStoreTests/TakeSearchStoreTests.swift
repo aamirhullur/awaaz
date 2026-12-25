@@ -30,7 +30,7 @@ import Testing
             (0..<Int.random(in: 0...5, using: &random))
                 .map { _ in pieces.randomElement(using: &random)! }.joined(separator: " ")
         }
-        let rows = try (0..<count).map { _ in
+        let rows = try (0..<count).map { index in
             let take = TakeRecord(
                 startedAt: Date(
                     timeIntervalSinceReferenceDate: start
@@ -38,10 +38,7 @@ import Testing
                 durationMs: 1500, rawText: text(), finalText: text(), mode: .dictate,
                 appName: [nil, "Notes", "caf\u{E9}"].randomElement(using: &random)!)
             return try TakeRow(
-                take,
-                createdAt: Date(
-                    timeIntervalSinceReferenceDate: start
-                        + Double(Int.random(in: 0..<count, using: &random))))
+                take, createdAt: Date(timeIntervalSinceReferenceDate: start + Double(index)))
         }
         try store.queue.write { db in for row in rows { try row.insert(db) } }
     }
