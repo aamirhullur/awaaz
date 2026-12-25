@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   retry:
-    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 }}
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 6 }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
