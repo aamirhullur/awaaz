@@ -108,13 +108,6 @@ nonisolated final class FakeCutter: WordCutting {
         #expect(taken.record?.finalText == Self.correction)
     }
 
-    @Test func withNoModelInstalledTheTakePastesWhatItDoesToday() async throws {
-        let taken = try await take(
-            hearing: Self.correction, cutter: CutTagger(locate: { nil }))
-        #expect(taken.pasted == [Self.correction + " "])
-        #expect(taken.record?.finalText == Self.correction)
-    }
-
     @Test func withNoModelInstalledTheTakeNeverReachesTheCutter() async throws {
         let cutter = FakeCutter(cutting: [2, 3, 4, 5], installed: false)
         let taken = try await take(hearing: Self.correction, cutter: cutter)

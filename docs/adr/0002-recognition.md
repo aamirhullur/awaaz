@@ -692,7 +692,7 @@ A second cancel of a take whose models are still being put away waits for that, 
 
 ### D116. Cancel during finish reset adds none
 
-Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aCancelDuringTheFinishsResetLeavesTheNextTakeAlone)
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aSecondCancelWaitsForTheFirstAndResetsNothing)
 
 A cancel while a finished take's models are being reset waits for that reset and adds none: before, it reset them again, and the next take, started once the finish let the session go, could lose its audio to that second reset.
 

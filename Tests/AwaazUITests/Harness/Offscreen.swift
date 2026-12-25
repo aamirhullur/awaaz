@@ -269,6 +269,7 @@ enum Offscreen {
 }
 
 // ADR 0013 D272
+// ADR 0013 D295
 private final class ActiveWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }

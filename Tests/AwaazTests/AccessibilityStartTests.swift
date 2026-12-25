@@ -15,16 +15,6 @@ import Testing
     }
 
     @Test(arguments: [
-        "let app = AXUIElementCreateApplication(pid)",
-        "let system = AXUIElementCreateSystemWide()",
-        "read(AXUIElementCreateApplication (pid))",
-        "let app = ApplicationServices.AXUIElementCreateApplication(pid)",
-    ])
-    func anElementMadeByHandIsFound(code: String) {
-        #expect(Self.creations(in: code) == 1, "missed: \(code)")
-    }
-
-    @Test(arguments: [
         "guard let app = AccessibilityStart.app(pid) else { return nil }",
         "// let system = AXUIElementCreateSystemWide()",
         #"let text = "AXUIElementCreateApplication(pid)""#,

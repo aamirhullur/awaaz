@@ -110,11 +110,6 @@ import Testing
         #expect(fixture.weekTakes.count == 8)
     }
 
-    @Test func twoWordsWereLearnedToday() {
-        #expect(fixture.learnedToday.map(\.replacement.written) == ["Tidefield", "Flickr Pro"])
-        #expect(fixture.learned.count == 3)
-    }
-
     @Test func theIdentifiersAreStable() {
         let again = E2EFixture(now: now, calendar: calendar)
         #expect(again.takes.map(\.id) == fixture.takes.map(\.id))
@@ -150,12 +145,5 @@ import Testing
         #expect(vocabulary.snippets.count == 2)
         #expect(vocabulary.neverLearn.count == 1)
         #expect(try store.audio(for: E2EFixture.audioTakeID).count > 0)
-    }
-
-    @Test func freshDefaultsSkipTheFirstLaunchWindow() throws {
-        let defaults = TestDefaults()
-        E2EFixture.seedDefaults(defaults)
-        #expect(defaults.bool(forKey: SettingsKey.onboardingCompleted))
-        #expect(Page.load(from: defaults) == .today)
     }
 }

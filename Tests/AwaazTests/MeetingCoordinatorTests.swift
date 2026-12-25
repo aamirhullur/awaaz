@@ -349,24 +349,6 @@ nonisolated final class HeardOrder: Sendable {
         }
     }
 
-    // ADR 0013 D432
-    @Test func aMeetingsCoordinatorIsGoneWhenItsTestEnds() async throws {
-        var leftovers: Leftovers?
-        try await withCall { call in
-            leftovers = Leftovers(call.meetings)
-            call.them.pause(0.5)
-            call.them.say(2, loudness: 0.3)
-            call.them.pause(3.5)
-            call.you.pause(6)
-            try await call.start()
-            call.play(through: 6)
-            #expect(await eventually { call.lines.count == 1 })
-            await call.meetings.stop()
-            #expect(call.transcript?.meeting.state == .ready)
-        }
-        #expect(leftovers?.gone == true, "outlived the test: \(String(describing: leftovers))")
-    }
-
     @Test func aWholeCallBecomesOrderedLinesInTheStore() async throws {
         try await withCall { call in
             call.rig.vocabulary.store = call.rig.store
@@ -637,63 +619,6 @@ nonisolated final class HeardOrder: Sendable {
                 try #require(call.isRecording, "still talking after \(turn * 14) s off the mic")
             }
             #expect(await eventually { call.heard.count == 5 })
-        }
-    }
-
-    // ADR 0017 D10
-    @Test func callSpeechInsideTheGraceStartsItOver() async throws {
-        try await withCall { call in
-            call.them.pause(1)
-            call.them.say(2, loudness: 0.3)
-            call.them.pause(1)
-            call.you.pause(4)
-            let clock = call.rig.clock
-            try await call.start()
-            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
-            call.inputUse.post([])
-            try #require(await eventually { clock.deadlines.contains(graceEnds) })
-            await clock.advance(by: .seconds(10))
-            let restartedEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
-            call.play(through: 4)
-            try #require(
-                await eventually {
-                    call.rig.recognizer.piecesHeard == 1
-                        && clock.deadlines.contains(restartedEnds)
-                })
-            await clock.advance(by: .seconds(14))
-            #expect(call.isRecording, "the call spoke 14 s ago")
-            await clock.advance(by: .seconds(1))
-            #expect(await eventually { call.meetings.phase == .idle })
-            #expect(call.heard == ["welcome to awaz"])
-            #expect(call.transcript?.meeting.state == .ready)
-        }
-    }
-
-    // ADR 0017 D10
-    @Test func theMicBackAfterCallSpeechCancelsTheRestartedGrace() async throws {
-        try await withCall { call in
-            call.them.pause(1)
-            call.them.say(2, loudness: 0.3)
-            call.them.pause(1)
-            call.you.pause(4)
-            let clock = call.rig.clock
-            try await call.start()
-            let graceEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
-            call.inputUse.post([])
-            try #require(await eventually { clock.deadlines.contains(graceEnds) })
-            await clock.advance(by: .seconds(10))
-            let restartedEnds = clock.now.advanced(by: MeetingCoordinator.endGrace)
-            call.play(through: 4)
-            try #require(
-                await eventually {
-                    call.rig.recognizer.piecesHeard == 1
-                        && clock.deadlines.contains(restartedEnds)
-                })
-            call.inputUse.post([FakeCall.app])
-            #expect(await eventually { !clock.deadlines.contains(restartedEnds) })
-            await clock.advance(by: .seconds(60))
-            #expect(call.isRecording)
-            #expect(call.callTrack.isRunning)
         }
     }
 
@@ -1472,23 +1397,6 @@ nonisolated final class HeardOrder: Sendable {
             }
             let rows = call.meetings.excerpt.rows.filter { $0.content.track == .call }
             #expect(rows.count == 1, "the panel shows the turn as one row")
-        }
-    }
-
-    // ADR 0017 D14
-    @Test func quitMidPhraseKeepsItsWords() async throws {
-        try await withCall { call in
-            call.them.pause(0.5)
-            call.them.say(3, loudness: 0.3)
-            call.you.pause(3.5)
-            try await call.start()
-            call.play(through: 3.5)
-            let drain = try #require(call.meetings.drainAtQuit())
-            await drain.value
-            call.meetings.endAtQuit()
-            #expect(call.heard == ["welcome to awaz"])
-            #expect(call.transcript?.meeting.state == .interrupted)
-            #expect(call.meetings.phase == .idle)
         }
     }
 

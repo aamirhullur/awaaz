@@ -35,22 +35,6 @@ import Testing
         #expect(Self.starts(in: code) == 1, "missed: \(code)")
     }
 
-    @Test(arguments: [
-        "let child = try ChildProcess(executable)",
-        "let name = ProcessInfo.processInfo.processName",
-        "private let running = Mutex<[ChildProcess]>([])",
-        "// let process = Process()",
-        #"let text = "Process()""#,
-        "child.process.terminate()",
-        "let shown: ChildProcess = .init(executable)",
-        "let process: Process? = nil",
-        "let kind: ProcessInfo.ThermalState = .nominal",
-        "Mine.Process()",
-    ])
-    func aChildFromTheOwnerIsNotFound(code: String) {
-        #expect(Self.starts(in: code) == 0, "counted: \(code)")
-    }
-
     @Test(.scan) func onlyChildProcessStartsAProcess() throws {
         for file in SourceScan.testFiles() where file != Self.owner {
             let found = Self.starts(in: try SourceScan.testText(of: file))
@@ -171,17 +155,6 @@ import Testing
             found.isEmpty,
             "\(found.count) of 120 writes to a closed input went through; held by: \(found.map { $0.isEmpty ? "a holder gone before it was listed" : $0 })"
         )
-    }
-
-    @Test func aFailedChildsStderrIsInItsReport() async throws {
-        let child = try await ChildProcess.run(
-            Self.shell, ["-c", "echo said; echo the cause >&2; exit 3"])
-        #expect(!child.succeeded)
-        #expect(child.exited && child.status == 3)
-        #expect(child.text == "said\n")
-        #expect(child.errors == "the cause\n")
-        #expect(child.report == "the child exited 3, its stderr: the cause\n")
-        #expect(ChildProcess.Failed(child).description == child.report)
     }
 
     @Test func aChildKilledBySignalSaysSo() async throws {

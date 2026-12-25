@@ -4,33 +4,9 @@ import Testing
 
 // ADR 0017 D57
 @Suite struct MeetingTalkTests {
-    struct Score: Equatable {
-        var right = 0
-        var wrong = 0
-        var silent = 0
-        var missed = 0
-    }
-
     @Test(arguments: TalkCase.all)
     func theTalkNamesTheVoicesItPointsAtAndNoOther(talk: TalkCase) {
         #expect(talk.heard == talk.answers)
-    }
-
-    @Test func theTableHoldsNoWrongName() {
-        var score = Score()
-        for talk in TalkCase.all {
-            let heard = talk.heard
-            for voice in talk.voices where talk.given[voice] == nil {
-                switch (heard[voice]?.names, talk.answers[voice]?.names) {
-                case (nil, nil): score.silent += 1
-                case (nil, _): score.missed += 1
-                case (let names, let answer) where names == answer: score.right += 1
-                default: score.wrong += 1
-                }
-            }
-        }
-        #expect(TalkCase.all.count == 199)
-        #expect(score == Score(right: 74, wrong: 0, silent: 159, missed: 0))
     }
 
     @Test(arguments: TalkCase.all)

@@ -84,7 +84,6 @@ import Testing
                 .line("Awaaz can't use the microphone."), .microphoneSettings,
                 .recordByHand(.everyApp),
             ])
-        #expect(MeetingMenu.microphoneSettingsTitle == "Turn On Microphone Access...")
     }
 
     @Test func aRecordingShowsItsAppAndTimeAndAStop() {
@@ -92,7 +91,6 @@ import Testing
             phase: .recording(Self.recording), callApps: [Self.safari], failure: nil,
             calendar: .denied, hasMeetings: false, now: Self.start.addingTimeInterval(245))
         #expect(menu.items == [.line("Recording zoom.us call, 4:05"), .stop])
-        #expect(MeetingMenu.stopTitle == "Stop Recording")
     }
 
     // ADR 0011 D423

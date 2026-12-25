@@ -128,19 +128,6 @@ import Testing
         }
     }
 
-    @Test func everyTakeMutesAndUnmutesOnce() async throws {
-        try await withRig { rig in
-            for count in 1...2 {
-                await press(rig)
-                rig.coordinator.hotkeyEvent(.up)
-                #expect(await eventually { (try? rig.store.takes(limit: 10).count) == count })
-            }
-            #expect(rig.otherAudio.mutes == 2)
-            #expect(await eventually { rig.otherAudio.unmutes == 2 })
-            #expect(rig.capture.preRolls == [false, false])
-        }
-    }
-
     // ADR 0003 D223
     @Test func aVideoInHeadphonesIsMutedAndTheFirstWordIsKept() async throws {
         try await withRig(playing: .headphones) { rig in

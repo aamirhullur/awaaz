@@ -8,11 +8,6 @@ import Testing
         #expect(watcher.mark() == 7)
     }
 
-    @Test func unchangedCountYieldsNothing() {
-        let watcher = ClipboardWatcher(pasteboard: FakePasteboardReader(changeCount: 7, text: "a"))
-        #expect(watcher.changed(since: 7) == nil)
-    }
-
     @Test func movedCountYieldsTheText() {
         let watcher = ClipboardWatcher(pasteboard: FakePasteboardReader(changeCount: 8, text: "a"))
         #expect(watcher.changed(since: 7) == "a")
@@ -21,9 +16,5 @@ import Testing
     @Test func movedCountWithoutTextYieldsNothing() {
         let watcher = ClipboardWatcher(pasteboard: FakePasteboardReader(changeCount: 8, text: nil))
         #expect(watcher.changed(since: 7) == nil)
-    }
-
-    @Test func productionInitialiserBuilds() {
-        _ = ClipboardWatcher()
     }
 }

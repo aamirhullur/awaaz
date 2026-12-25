@@ -310,10 +310,6 @@ nonisolated struct E2EFixture: Sendable {
         todayTakes.reduce(0) { $0 + $1.finalText.split(whereSeparator: \.isWhitespace).count }
     }
 
-    var learnedToday: [Learned] {
-        learned.filter { calendar.isDate($0.at, inSameDayAs: now) }
-    }
-
     var weekTakes: [TakeRecord] {
         guard let week = calendar.dateInterval(of: .weekOfYear, for: now) else { return [] }
         return takes.filter { $0.startedAt >= week.start && $0.startedAt < week.end }

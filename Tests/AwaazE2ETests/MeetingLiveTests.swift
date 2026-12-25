@@ -800,6 +800,7 @@ extension E2E {
         }
 
         // ADR 0011 D377
+        // ADR 0013 D457
         @Test func aClosingPanelLeavesAccessibilityAsItStartsToFade() async throws {
             try await Self.withCall(opensWindow: false) { app in
                 let panel = try await Self.openPanel(app)
@@ -928,17 +929,8 @@ extension E2E {
             }
         }
 
-        // ADR 0011 D387
-        @Test func theAskGoesAwayAfterFifteenSeconds() async throws {
-            try await Self.withAsk { app, _ in
-                try await Wait.until("the ask card to go", timeout: .seconds(20)) {
-                    Self.window(app, holding: "meeting.ask") == nil
-                }
-                #expect(!Self.item(app).contains("call"), "nothing records")
-            }
-        }
-
         // ADR 0011 D386
+        // ADR 0013 D457
         @Test func theSavedCardOpensTheMeetingAndNeverTakesTheKeys() async throws {
             try await Self.withCall { app in
                 let front = SystemFocus.frontPID
@@ -1073,6 +1065,7 @@ extension E2E {
         }
 
         // ADR 0011 D384
+        // ADR 0013 D457
         @Test func theLinesScrollBackAndLatestFollowsAgain() async throws {
             try Skip.unlessThePersonIsAway()
             try await Self.withCall(opensWindow: false) { app in

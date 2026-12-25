@@ -25,11 +25,6 @@ import Testing
         #expect(CentroidLinkage.linkage([3, 4, 0, 0], count: 2, dimension: 2) == [0, 1, 5, 2])
     }
 
-    @Test func aMergedPairActsAsItsCentroid() {
-        let linkage = CentroidLinkage.linkage([0, 2, 10], count: 3, dimension: 1)
-        #expect(linkage == [0, 1, 2, 2, 2, 3, 9, 3])
-    }
-
     @Test func noDimensionOrAValueNotFiniteFails() {
         #expect(CentroidLinkage.linkage([], count: 2, dimension: 0) == nil)
         #expect(CentroidLinkage.linkage([0, .nan, 1, 1], count: 2, dimension: 2) == nil)

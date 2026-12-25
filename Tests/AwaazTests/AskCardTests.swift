@@ -160,6 +160,7 @@ import Testing
         #expect(card.windows.count == 1 && asked.announced.isEmpty)
     }
 
+    // ADR 0013 D457
     @Test func theNextAskWaitsForTheMenuItsAnswerOpenedToClose() async throws {
         let rig = Rig()
         let card = CardRig()

@@ -878,7 +878,7 @@ A press mutes other audio only when something worth muting plays, never mutes aw
 
 ### D146. Excepted app alone mutes nothing
 
-Where: `Tests/AwaazAudioTests/MuteDecisionTests.swift` (onlyAnExceptedAppPlayingMutesNothing)
+Where: `Tests/AwaazAudioTests/MuteDecisionTests.swift` (MuteDecisionTests.onlyACallInHeadphonesMutesNothing)
 
 An excepted app alone is what is playing: muting everything else would silence nothing.
 

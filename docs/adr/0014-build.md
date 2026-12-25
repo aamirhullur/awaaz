@@ -250,7 +250,7 @@ A model converted again to the same size, as a requantized encoder is, must repl
 
 ### D41. A changed byte anywhere replaces the copy
 
-Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.aChangedByteAnywhereReplacesTheSettledCopy, aChangedByteDeepInABigFileReplacesTheSettledCopy)
+Where: `Tests/AwaazParakeetTests/ModelHomeTests.swift` (ModelHomeTests.aChangedByteDeepInABigFileReplacesTheSettledCopy)
 
 A 192 KiB weights file with only the byte at offset 65,536 changed must replace the settled copy. The fingerprint used to sample a file's first and last 64 KB, saw no change there, and kept the old weights (2026-12-04). So must one changed byte in a file a little over one 16 MB piece, at the last byte of the first piece and just inside the second: every other test file fits in one piece and one 1 MB read (D107), so a piece count rounded down, or a piece that stopped after its first read, would leave most of the 400 MB encoder unhashed and still pass them all.
 

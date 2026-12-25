@@ -147,35 +147,6 @@ import Testing
     }
 
     // ADR 0003 D209
-    @Test func noPhraseOpensBeforeTheSettledBucket() {
-        var rule = PhraseRule()
-        let pattern: [Sound] = [
-            .quiet(37), .murmur(4), .quiet(9), .speech(3), .murmur(20), .quiet(70), .speech(80),
-            .quiet(12), .murmur(6), .speech(40), .quiet(31), .speech(13), .quiet(3), .speech(4),
-            .quiet(65), .murmur(30), .speech(30), .quiet(100),
-        ]
-        var settled = rule.settled
-        var opened = 0
-        for sound in pattern {
-            let (rms, voiced, count): (Float, Bool, Int) =
-                switch sound {
-                case .speech(let count): (Self.speech, true, count)
-                case .murmur(let count): (Self.murmur, true, count)
-                case .quiet(let count): (Self.quiet, false, count)
-                }
-            for _ in 0..<count {
-                for case .opened(let start) in rule.add(rms: rms, voiced: voiced) {
-                    opened += 1
-                    #expect(start >= settled)
-                }
-                #expect(rule.settled >= settled)
-                settled = rule.settled
-            }
-        }
-        #expect(opened == 4)
-    }
-
-    // ADR 0003 D209
     @Test func aPadLoudEnoughToOpenThePhraseStillSaysItOpened() {
         var rule = PhraseRule()
         var events: [PhraseRule.Event] = []

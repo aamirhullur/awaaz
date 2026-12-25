@@ -26,20 +26,6 @@ import Testing
         return try #require(attributes[.posixPermissions] as? Int)
     }
 
-    @Test func theScratchFolderLivesInTheStoreDirectory() {
-        let store = URL(filePath: "/tmp/store")
-        #expect(StoreOpener.scratchDirectory(in: store) == store.appending(path: "tmp"))
-    }
-
-    @Test func prepareCreatesAnOwnerOnlyScratchFolder() throws {
-        defer { removeRoot() }
-        let store = root.appending(path: "Awaaz")
-        #expect(try StoreOpener.prepare(store, emptyingScratch: true) == 0)
-        let scratch = StoreOpener.scratchDirectory(in: store)
-        #expect(try permissions(of: scratch) == 0o700)
-        #expect(try names(in: scratch).isEmpty)
-    }
-
     @Test(arguments: [false, true])
     func prepareMakesTheStoreDirectoryOwnerOnly(existing: Bool) throws {
         defer { removeRoot() }

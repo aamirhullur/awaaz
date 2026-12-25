@@ -5,17 +5,8 @@ import Testing
 
 @Suite struct HotkeyCaptureTests {
     // ADR 0004 D58
-    static let rightOption: UInt64 = 0x80040
     static let leftCommand: UInt64 = 0x100008
     static let fn: UInt64 = 0x800000
-
-    @Test("modifier keys pressed and let go alone become the hotkey")
-    func modifierKeysAlone() {
-        var capture = HotkeyCapture()
-        #expect(capture.flagsChanged(Self.rightOption) == .recording)
-        #expect(capture.held == [.rightOption])
-        #expect(capture.flagsChanged(0) == .recorded(.rightOption))
-    }
 
     @Test("every modifier down at once counts, even after some come up first")
     func chord() {

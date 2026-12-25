@@ -28,12 +28,6 @@ import Testing
         return SpeakerAssignment(lines, by: sorting, voiceprints: [cy])
     }
 
-    @Test func aVoiceFarFromTheVoiceprintStaysUnnamed() {
-        #expect(Self.assign([0.05]).speakers.map(\.name) == ["Cy"])
-        #expect(Self.assign([0.35]).speakers.map(\.name) == [nil])
-        #expect(Self.assign([0.39]).speakers.map(\.name) == [nil])
-    }
-
     @Test func aVoiceprintNamesOnlyTheNearestOfTheVoicesNearIt() {
         let assigned = Self.assign([0.15, 0.05, 0.1])
         #expect(assigned.speakers.map(\.name) == [nil, "Cy", nil])

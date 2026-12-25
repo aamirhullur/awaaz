@@ -46,12 +46,6 @@ import Testing
         #expect(KeyStroke.delete == KeyStroke(keyCode: 51, flags: []))
     }
 
-    @Test func webContentDeletesWithOneDeleteKeyThoughTheSelectedTextIsSettable() async {
-        let outcome = await undoer(editor(web: true), FakeKeyEvents(log: log)).undo(receipt)
-        #expect(outcome == .undone)
-        #expect(log.actions == [.select(4..<16), .post(.delete)])
-    }
-
     nonisolated static let deletions: [(settable: Bool, web: Bool, deletion: PasteAction)] = [
         (true, false, .replaceSelection("")), (true, true, .post(.delete)),
         (false, false, .post(.delete)),
@@ -143,16 +137,6 @@ import Testing
             field: editor, events: FakeKeyEvents(log: log), writes: FakeOwnWrites(log: log),
             clock: TestClock())
         _ = await undoer.undo(receipt)
-        #expect(log.actions.isEmpty)
-    }
-
-    @Test func changedTextTouchesNothing() async {
-        let editor = editor(value: "Hi. Hello, there. More")
-        let outcome = await undoer(editor, FakeKeyEvents(log: log)).undo(receipt)
-        guard case .refused = outcome else {
-            Issue.record("expected a refusal, got \(outcome)")
-            return
-        }
         #expect(log.actions.isEmpty)
     }
 

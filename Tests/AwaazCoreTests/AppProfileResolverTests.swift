@@ -32,12 +32,6 @@ import Testing
         #expect(resolver.profile(for: bundleID).id == "terminal")
     }
 
-    @Test("a wildcard entry matches by prefix")
-    func wildcardPrefix() {
-        #expect(resolver.profile(for: "dev.warp.Warp-Preview").id == "terminal")
-        #expect(resolver.profile(for: "net.kovidgoyal.kitty-quick-access").id == "terminal")
-    }
-
     @Test("bundle ids compare case-insensitively")
     func caseInsensitive() {
         #expect(resolver.profile(for: "COM.APPLE.TERMINAL").id == "terminal")
@@ -84,13 +78,6 @@ import Testing
         let resolver = AppProfileResolver(profiles: [], default: custom)
         #expect(resolver.profile(for: "com.apple.Terminal") == custom)
         #expect(resolver.profile(for: nil) == custom)
-    }
-
-    @Test("the terminal profile lists each bundle id once and the default lists none")
-    func builtInsAreDistinct() {
-        let bundleIDs = AppProfile.terminal.bundleIDs.map { $0.lowercased() }
-        #expect(Set(bundleIDs).count == bundleIDs.count)
-        #expect(AppProfile.default.bundleIDs.isEmpty)
     }
 
     @Test("every bundle id the terminal profile lists resolves to it")

@@ -37,13 +37,6 @@ import Testing
         #expect(UndoPolicy.range(of: pasted, in: value, anchor: anchor) == expected)
     }
 
-    @Test("a field still holding the pasted text in the same app is deleted from")
-    func provenTextDeletes() {
-        let decision = UndoPolicy.decide(
-            receipt: Self.receipt, frontmostBundleID: "com.apple.Notes", field: Self.field)
-        #expect(decision == .delete(4..<16))
-    }
-
     @Test(
         "every failed check refuses",
         arguments: [

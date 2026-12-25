@@ -185,6 +185,7 @@ nonisolated final class CallWindow: AccessibilityReading {
         }
     }
 
+    // ADR 0013 D457
     @Test func theWindowReadIsOffTheMainActorAndNeverHoldsUpAPress() async throws {
         let window = CallWindow(Self.tiles, held: true)
         try await MeetingCoordinatorTests().withCall(

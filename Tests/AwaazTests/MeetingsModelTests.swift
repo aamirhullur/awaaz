@@ -81,7 +81,6 @@ import Testing
             let conversation = try #require(model.conversation)
             #expect(conversation.title == "Safari call")
             #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
-            #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
             #expect(
                 conversation.turns.map(\.speaker) == [
                     "You", "Priya", "You", "Speaker 3", "Priya", "Speaker 3", "You",

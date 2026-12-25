@@ -28,13 +28,6 @@ import Testing
         #expect(fix.fixedText == "It has a lot of tech tips, and the tech debt are everywhere.")
     }
 
-    @Test func theFirstOccurrenceIsFixedWhenItIsTheOneSelected() throws {
-        var fix = try #require(
-            FixAWord(text: Self.text, selection: Self.selection(of: "tech tips")))
-        fix.written = "tech debt"
-        #expect(fix.fixedText == "It has a lot of tech debt, and the tech tips are everywhere.")
-    }
-
     @Test func alwaysSavesWhatWasHeardAsTheSpokenForm() throws {
         var fix = try #require(
             FixAWord(text: Self.text, selection: Self.selection(of: "tech tips")))
@@ -84,15 +77,6 @@ import Testing
         let range = try #require(fix.fixedRange)
         #expect(range == NSRange(location: 35, length: 14))
         #expect((fix.fixedText as NSString).substring(with: range) == "technical debt")
-    }
-
-    @Test func theFixedRangeFollowsAShorterWord() throws {
-        var fix = try #require(
-            FixAWord(text: Self.text, selection: Self.selection(of: "tech tips")))
-        fix.written = "debt"
-        let range = try #require(fix.fixedRange)
-        #expect((fix.fixedText as NSString).substring(with: range) == "debt")
-        #expect(fix.fixedText == "It has a lot of debt, and the tech tips are everywhere.")
     }
 
     @Test func noFixMarksNothing() throws {

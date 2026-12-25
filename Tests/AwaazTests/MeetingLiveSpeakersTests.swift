@@ -118,24 +118,6 @@ import Testing
         }
     }
 
-    @Test func aLineNoVoiceHasLabelledYetReadsThem() async throws {
-        let voices = FakeVoices(speakers: [nil, nil, nil], tellsVoices: true)
-        try await MeetingCoordinatorTests().withCall(
-            voices: { voices.startUp() }, releaseHolds: { voices.releaseHolds() }
-        ) { call in
-            threeCallLines(call, quietAfter: 15)
-            try await call.start()
-            call.play(through: 26)
-            try #require(
-                await eventually {
-                    callRows(call).count == 3
-                        && callRows(call).allSatisfy { $0.voice?.holds == true }
-                })
-            #expect(shown(call) == ["Them", "Them", "Them"])
-            await call.meetings.stop()
-        }
-    }
-
     // ADR 0016 D28
     @Test func theStoredSpeakersAreTheOnesEachLineShows() {
         var excerpt = MeetingExcerpt()

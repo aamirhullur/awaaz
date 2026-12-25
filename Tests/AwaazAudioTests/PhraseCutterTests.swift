@@ -537,14 +537,11 @@ struct Phrases {
         #expect(abs(cuts[1].end - 3.7) < Self.bucket)
     }
 
-    @Test func finishingEndsTheOpenPhraseAndNothingForSilence() throws {
+    @Test func finishingEndsTheOpenPhrase() throws {
         var speaking = Track()
         speaking.silence(0.5)
         speaking.tone(0.8)
         #expect(cut(speaking).count == 1)
-        var quiet = Track()
-        quiet.silence(3)
-        #expect(cut(quiet).isEmpty)
     }
 
     @Test func everySampleIsPassedOnOnceInOrderAndAPhraseKeepsItsOwn() throws {

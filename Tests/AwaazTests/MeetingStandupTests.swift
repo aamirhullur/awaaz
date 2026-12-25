@@ -86,6 +86,7 @@ struct MeetingStandupTests {
         return total > 0 ? best(0, []) / total : 0
     }
 
+    // ADR 0013 D457
     @Test func aRealCallsLinesTakeTheReferenceSpeakers() async throws {
         let folder = try #require(CallRecording.folder)
         let audio = try CallRecording.samples(in: folder)

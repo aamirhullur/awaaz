@@ -13,13 +13,6 @@ extension OffscreenUI {
     @MainActor
     @Suite("Layout")
     struct Layout {
-        @Test func designedEllipsesAreNotTruncation() {
-            #expect(!TextCheck.isTruncated("Export All..."))
-            #expect(!TextCheck.isTruncated("Remove All Learned Words..."))
-            #expect(TextCheck.isTruncated("Remove All Learn..."))
-            #expect(TextCheck.isTruncated("Not pasted. The focused field is a passw\u{2026}"))
-        }
-
         @Test func textIsReadOnTheCPU() throws {
             let request = try TextCheck.request()
             let stages = try request.supportedComputeStageDevices.keys

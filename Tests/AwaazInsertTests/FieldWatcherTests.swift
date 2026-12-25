@@ -82,6 +82,7 @@ import Testing
         #expect(result.ending == .fieldEmptied)
     }
 
+    // ADR 0013 D457
     @Test @MainActor func anOwnWriteMovesTheWatchAcrossThreads() async throws {
         let delivered = DeliveredResults()
         let watcher = watcher(delivered)
@@ -109,10 +110,5 @@ import Testing
         try #require(await eventually { watcher.isFinished })
         await mainQueueRan()
         #expect(delivered.all.isEmpty)
-    }
-
-    @Test func productionInitialiserBuildsWithoutWatchingAnything() {
-        let watcher = FieldWatcher(keys: PersonKeys()) { _ in }
-        watcher.stop()
     }
 }

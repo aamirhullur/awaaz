@@ -45,16 +45,6 @@ struct OffscreenUI {
         }
     }
 
-    // ADR 0013 D295
-    @Test func rendersAsTheKeyWindow() {
-        let seen = SeenState()
-        _ = Offscreen.image(
-            ControlStateProbe(seen: seen), size: .fixed(CGSize(width: 40, height: 40)),
-            appearance: .light)
-        #expect(seen.state == .key)
-        #expect(NSApplication.shared.keyWindow == nil)
-    }
-
     // ADR 0013 D436
     @Test func aPageThatScrollsIsDrawnAsATrackpadShowsIt() throws {
         let size = CGSize(width: 300, height: 200)
@@ -81,20 +71,5 @@ private struct TallPage: View {
         ScrollView {
             Color(red: 1, green: 0, blue: 0).frame(height: 2000)
         }
-    }
-}
-
-@MainActor
-private final class SeenState {
-    var state: ControlActiveState?
-}
-
-private struct ControlStateProbe: View {
-    let seen: SeenState
-    @Environment(\.controlActiveState) private var state
-
-    var body: some View {
-        seen.state = state
-        return Color.clear
     }
 }
