@@ -101,6 +101,7 @@ nonisolated struct StartupStoreBenchmark {
         var alone: [Double] = []
         var beside: [Double] = []
         var naiveReads: [Double] = []
+        var holds: [Double] = []
         var reads: [Double] = []
         var naiveSaves: [Double] = []
         var saves: [Double] = []
@@ -139,7 +140,9 @@ nonisolated struct StartupStoreBenchmark {
 
             try await prepare()
             let probed = try TakeStore(directory: directory, custody: custody)
+            _ = HoldLog.take()
             let now = try await probe(probed) { _ = await probed.startHousekeeping().value }
+            holds += HoldLog.take().map(milliseconds)
             reads += now.reads
             saves += now.saves
             beside.append(now.took)
@@ -156,6 +159,7 @@ nonisolated struct StartupStoreBenchmark {
         show("\(name): main read, idle store", size, quiet.reads)
         show("\(name): main read, old sweep moved to background", size, naiveReads)
         show("\(name): main read, during housekeeping", size, reads)
+        if !holds.isEmpty { show("\(name): housekeeping holds the store", size, holds) }
         show("\(name): save, idle store", size, quiet.saves)
         show("\(name): save, old sweep moved to background", size, naiveSaves)
         show("\(name): save, during housekeeping", size, saves)
@@ -428,8 +432,16 @@ nonisolated struct StartupStoreBenchmark {
     }
 
     func goCold() async throws {
-        try await Self.run(
-            "/usr/bin/hdiutil", ["detach", "-force", mount.path(percentEncoded: false)])
+        for attempt in 1...10 {
+            do {
+                try await Self.run(
+                    "/usr/bin/hdiutil", ["detach", "-force", mount.path(percentEncoded: false)])
+                break
+            } catch {
+                guard attempt < 10 else { throw error }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
         try await Self.run("/usr/bin/sudo", ["-n", "/usr/sbin/purge"])
         try await attach()
     }

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 import os
 
 extension TakeStore {
@@ -73,6 +74,8 @@ extension TakeStore {
             reached(.removing)
             if givingWay { queue.waitForOthers() }
             try queue.inTransaction(.immediate) { db in
+                let holdStart = ContinuousClock.now
+                defer { HoldLog.note(holdStart) }
                 let end = ContinuousClock.now + Self.longestHold
                 repeat {
                     let name = left[next]
@@ -109,7 +112,9 @@ extension TakeStore {
             reached(.readingClaims)
             if givingWay { queue.waitForOthers() }
             let ids = try queue.read { db in
-                try String.fetchAll(
+                let holdStart = ContinuousClock.now
+                defer { HoldLog.note(holdStart) }
+                return try String.fetchAll(
                     db, sql: "SELECT id FROM takes WHERE id > ? ORDER BY id LIMIT ?",
                     arguments: [lastID, Self.rowsPerRead])
             }
@@ -123,7 +128,9 @@ extension TakeStore {
             reached(.readingClaims)
             if givingWay { queue.waitForOthers() }
             let rows = try queue.read { db in
-                try Row.fetchAll(
+                let holdStart = ContinuousClock.now
+                defer { HoldLog.note(holdStart) }
+                return try Row.fetchAll(
                     db,
                     sql: """
                         SELECT rowid AS at, audioPath FROM takes
@@ -175,6 +182,20 @@ extension TakeStore {
         try queue.read { db in
             try Double.fetchOne(db, sql: "SELECT MIN(startedAt) FROM takes")
                 .map(Date.init(timeIntervalSinceReferenceDate:))
+        }
+    }
+}
+
+package enum HoldLog {
+    private static let times = Mutex<[Duration]>([])
+    static func note(_ start: ContinuousClock.Instant) {
+        let took = ContinuousClock.now - start
+        times.withLock { $0.append(took) }
+    }
+    package static func take() -> [Duration] {
+        times.withLock { all in
+            defer { all = [] }
+            return all
         }
     }
 }

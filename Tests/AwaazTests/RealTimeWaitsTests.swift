@@ -60,7 +60,7 @@ import Testing
         ),
         "AwaazTests/StartupStoreBenchmark.swift": .init(
             [
-                "static let clock = ContinuousClock()", "try await Task.sleep(for: .seconds(2))",
+                "static let clock = ContinuousClock()", "try await Task.sleep(for: .seconds(2))", "try await Task.sleep(for: .seconds(1))",
                 "let quiet = try await probe(idle) { try? await Task.sleep(for: .milliseconds(500)) }",
                 "try await Task.sleep(for: .milliseconds(20))",
                 "try await Task.sleep(for: .milliseconds(1))",
