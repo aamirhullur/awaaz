@@ -171,12 +171,72 @@ import Testing
         }
     }
 
-    @Test func closingTheStoreMidwayEndsTheExportAndLeavesNothing() throws {
+    static func whenTheFirstTakeIsRead(
+        from moment: TakeStore, _ act: @escaping () throws -> Void
+    ) throws {
+        var acted = false
+        try moment.queue.read { db in
+            db.trace { event in
+                guard !acted, "\(event)".contains("FROM \"takes\" WHERE") else { return }
+                acted = true
+                do { try act() } catch { Issue.record(error) }
+            }
+        }
+    }
+
+    static func saveTakes(_ count: Int, in store: TakeStore) throws -> [UUID] {
+        try (0..<count).map { index in
+            let record = take(index, at: day.addingTimeInterval(-Double(index)))
+            try store.save(record, audioData: index == count - 1 ? Data([1]) : nil)
+            return record.id
+        }
+    }
+
+    @Test func deletesDuringTheExportLeaveOutTheTakeAndKeepTheMeeting() throws {
         try Self.withStore { store, out in
-            try store.save(Self.take(1, at: Self.day), audioData: Data([1]))
+            let ids = try Self.saveTakes(120, in: store)
+            let call = Self.meeting(4, at: Self.day)
+            try store.restore(call)
             let moment = try store.moment()
-            try store.close()
+            try Self.whenTheFirstTakeIsRead(from: moment) {
+                #expect(try Self.files(in: out).count == 1, "the export is running")
+                try store.delete(id: ids[119])
+                try store.deleteMeeting(id: call.meeting.id)
+            }
+            let folder = try Exporter(store: store).exportAll(to: out, from: moment)
+            let takes = try Exporter.decoder.decode(
+                [TakeRecord].self, from: Self.read("takes.json", in: folder))
+            #expect(takes.map(\.id) == Array(ids.dropLast()))
+            let meetings = try Exporter.decoder.decode(
+                [StoredMeeting].self, from: Self.read("meetings.json", in: folder))
+            #expect(meetings == [call])
+            #expect(try store.takes(limit: 1000).count == 119)
+        }
+    }
+
+    @Test func closingTheStoreDuringTheExportEndsItAndLeavesNothing() throws {
+        try Self.withStore { store, out in
+            _ = try Self.saveTakes(120, in: store)
+            let moment = try store.moment()
+            try Self.whenTheFirstTakeIsRead(from: moment) { try store.close() }
             #expect(throws: TakeStoreError.closed) {
+                try Exporter(store: store).exportAll(to: out, from: moment)
+            }
+            #expect(try Self.files(in: out).isEmpty)
+        }
+    }
+
+    @Test func aWriteThatFailsDuringTheExportLeavesNothing() throws {
+        try Self.withStore { store, out in
+            let ids = try Self.saveTakes(120, in: store)
+            let moment = try store.moment()
+            try Self.whenTheFirstTakeIsRead(from: moment) {
+                let staging = try #require(try Self.files(in: out).first)
+                try FileManager.default.createDirectory(
+                    at: out.appending(path: "\(staging)/\(ids[119].uuidString).m4a/in the way"),
+                    withIntermediateDirectories: true)
+            }
+            #expect(throws: CocoaError.self) {
                 try Exporter(store: store).exportAll(to: out, from: moment)
             }
             #expect(try Self.files(in: out).isEmpty)
