@@ -97,7 +97,7 @@ import Testing
         try await withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             let count = TakeStore.searchSlice * 2 + 10
-            try store.queue.write { db in
+            try await store.queue.write { db in
                 for index in 0..<count {
                     let take = TakeRecord(
                         startedAt: Date(
