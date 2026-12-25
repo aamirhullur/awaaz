@@ -727,3 +727,13 @@ A voice with a name has no clue: a rename clears the four columns in the same st
 Export All and `awaaz meetings show` leave the clue out. They write the names a meeting's speakers have, and this is a question nobody has answered; the words themselves are in the exported lines.
 
 The migration only adds columns with no foreign key, so it is registered with `foreignKeyChecks: .immediate`, for the reason in D118.
+
+### D121. The meetings list reads a finished meeting's lines once
+
+Where: `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(limit:before:beforeID:known:), TakeStore.summary(of:speakers:_:), TakeStore.meeting(id:words:)), `Sources/AwaazStore/MeetingLineRow.swift` (MeetingLineRow.wordless), `Sources/AwaazStore/MeetingSpeakerRow.swift` (MeetingSpeakerRow.voiceless), `Tests/AwaazStoreTests/MeetingStoreTests.swift`
+
+A row of the list needs the end of the last line, for a meeting with no end time, and which speaker the You track points at. No index holds either, so each reads every line row of the meeting, and for 201 meetings of 600 lines that was most of a 280 to 420 ms read (2026-12-24, on CI's runner). Three things make it cheap. The last line's end is read only for a meeting with no end time, and the You speaker only for one with speakers. The voices, 1 KB each, are not read for the list, which shows none. And the caller hands back the summaries it already has: the records and speakers of every listed meeting are read each time, but a settled meeting's lines only when its record or its speakers differ from the summary's. That is safe because nothing changes the lines of a settled meeting alone: its lines are stored while it records, sorting changes its state, and naming a voice changes its speakers. A new write to a settled meeting's lines that leaves both as they were has to change this.
+
+Two indexes, on a meeting's line ends and on its You lines with a speaker, would make the first read cheap as well. They took 1.3 s to build at 500 meetings and 8.5 s at 3,000, during which the store is not open, and slow every stored line, for a read that now happens once a launch and off the main thread (ADR 0011 D364), so there are none.
+
+`meeting(id:words:)` can leave the lines' word times (D103) unread, as the list reads of takes do (D118): decoding them took most of the time to open a meeting, and the page shows none. A transcript read that way is never stored or exported.

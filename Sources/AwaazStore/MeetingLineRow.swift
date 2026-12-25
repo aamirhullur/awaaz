@@ -3,6 +3,9 @@ import GRDB
 
 struct MeetingLineRow: Codable, FetchableRecord {
     static let databaseTableName = "meeting_lines"
+    // ADR 0007 D121
+    static let wordless =
+        "id, meetingID, track, speakerID, startSeconds, endSeconds, heard, text, edited"
 
     var id: Int64
     var meetingID: String

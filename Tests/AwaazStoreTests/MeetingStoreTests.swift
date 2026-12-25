@@ -1121,6 +1121,122 @@ import Testing
         }
     }
 
+    private func summary(_ id: UUID, in store: TakeStore) throws -> MeetingSummary {
+        let read = try #require(try store.meeting(id: id))
+        let speakers = read.speakers.map { speaker in
+            var speaker = speaker
+            speaker.voice = nil
+            speaker.speech = nil
+            return speaker
+        }
+        return MeetingSummary(
+            meeting: read.meeting,
+            duration: read.meeting.endedAt.map { $0.timeIntervalSince(read.meeting.startedAt) }
+                ?? read.lines.map(\.end).max() ?? 0,
+            lineCount: read.lines.count, speakers: speakers, firstLine: read.lines.first?.text,
+            lastLine: read.lines.last?.text,
+            you: read.lines.first { $0.track == .you && $0.speakerID != nil }?.speakerID)
+    }
+
+    // ADR 0007 D121
+    @Test func theListSaysWhatEachMeetingsLinesSay() throws {
+        try withStore { store in
+            let states: [MeetingRecord.State] = [.recording, .sorting, .ready, .interrupted]
+            for (place, state) in states.enumerated() {
+                for lines in [0, 1, 7] {
+                    for hasSpeakers in [false, true] {
+                        var meeting = Self.meeting(
+                            startedAt: Self.day.addingTimeInterval(Double(place * 10 + lines)),
+                            state: state)
+                        if state == .ready || state == .sorting {
+                            meeting.endedAt = meeting.startedAt.addingTimeInterval(500)
+                        }
+                        let speakers =
+                            hasSpeakers
+                            ? [
+                                MeetingSpeakerRecord(
+                                    label: 1, name: "Wren", nameSource: .person, voice: [1, 0],
+                                    speech: 40),
+                                MeetingSpeakerRecord(label: 2, voice: [0, 1], speech: 9),
+                            ] : []
+                        try store.createMeeting(meeting, speakers: speakers)
+                        for line in 0..<lines {
+                            try store.appendLine(
+                                to: meeting.id, track: line % 3 == 1 ? .you : .call,
+                                speakerID: line > 3 ? speakers.first?.id : nil,
+                                start: Double(line * 5 % 11 / 2), end: Double(30 - line),
+                                heard: "h\(line)", text: "Line \(line)")
+                        }
+                    }
+                }
+            }
+            let all = try store.meetings(limit: 100)
+            #expect(all.count == 24)
+            #expect(all == (try all.map { try summary($0.meeting.id, in: store) }))
+            #expect(all == (try store.meetings(limit: 100, known: all)))
+        }
+    }
+
+    // ADR 0007 D121
+    @Test func onlyASettledMeetingThatReadsTheSameIsTakenFromTheLastList() throws {
+        try withStore { store in
+            let speaker = MeetingSpeakerRecord(label: 1)
+            var meetings: [UUID] = []
+            for index in 0..<6 {
+                let meeting = Self.meeting(
+                    startedAt: Self.day.addingTimeInterval(Double(-index)),
+                    state: index == 0 ? .recording : index == 1 ? .sorting : .ready, title: nil)
+                try store.createMeeting(meeting, speakers: index == 3 ? [speaker] : [])
+                try store.appendLine(
+                    to: meeting.id, track: .you, start: 0, end: 1, heard: "a", text: "A")
+                meetings.append(meeting.id)
+            }
+            let marked = try store.meetings(limit: 10).map { summary in
+                var summary = summary
+                summary.firstLine = "from the last list"
+                return summary
+            }
+            func kept() throws -> [UUID] {
+                try store.meetings(limit: 10, known: marked)
+                    .filter { $0.firstLine == "from the last list" }.map(\.meeting.id)
+            }
+            #expect(try kept() == Array(meetings[2...]))
+
+            try store.titleUntitledMeeting(id: meetings[2], "Plan")
+            #expect(try kept() == Array(meetings[3...]), "a new title is read")
+            try store.renameSpeaker(id: speaker.id, to: "Wren")
+            #expect(try kept() == Array(meetings[4...]), "a new name is read")
+            try store.nameUnsortedLines(of: meetings[4], track: .you, to: "Juno")
+            #expect(try kept() == [meetings[5]], "a new speaker is read")
+            try store.deleteMeeting(id: meetings[5])
+            let left = try store.meetings(limit: 10, known: marked)
+            #expect(left.map(\.meeting.id) == Array(meetings[..<5]))
+            #expect(left == (try store.meetings(limit: 10)))
+        }
+    }
+
+    // ADR 0007 D121
+    @Test func aMeetingReadWithoutItsWordsHasEverythingElse() throws {
+        try withStore { store in
+            let speaker = MeetingSpeakerRecord(label: 1, voice: [1, 0], speech: 40)
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting, speakers: [speaker])
+            let line = try store.appendLine(
+                to: meeting.id, track: .call, speakerID: speaker.id, start: 1, end: 2,
+                heard: "a b", text: "A b.",
+                words: [
+                    MeetingWord(text: "a", start: 1, end: 1.5),
+                    MeetingWord(text: "b", start: 1.5, end: 2),
+                ])
+            try store.updateLine(id: line, text: "A, b.")
+            var whole = try #require(try store.meeting(id: meeting.id))
+            #expect(whole.lines.first?.words.count == 2)
+            whole.lines[0].words = []
+            #expect(try store.meeting(id: meeting.id, words: false) == whole)
+            #expect(try store.meeting(id: UUID(), words: false) == nil)
+        }
+    }
+
     @Test func meetingTextIsNotReadableInTheDatabaseFile() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
