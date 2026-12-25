@@ -24,11 +24,11 @@ struct DatabaseBenchmark {
             let tag = "takes=\(count)"
             print("BENCH \(tag) file \(Kit.megabytes(of: folder)) MB")
 
-            try Kit.measure("\(tag) open store", 5) {
+            try Kit.measure("\(tag) open store", 3) {
                 let opened = try TakeStore(directory: folder, custody: custody)
                 try opened.close()
             }
-            try Kit.measure("\(tag) open store, no audio sweep", 5) {
+            try Kit.measure("\(tag) open store, no audio sweep", 3) {
                 let opened = try TakeStore(
                     directory: folder, custody: custody, sweepsAudio: false)
                 try opened.close()
@@ -38,7 +38,7 @@ struct DatabaseBenchmark {
             history.store = store
             #expect(history.error == nil)
             Kit.measure("\(tag) HistoryModel.reload (main, each take)", 20) { history.reload() }
-            for typed in ["q", "qu", "quz", "quzzt", "vorrel", "grask the"] {
+            for typed in ["quz", "vorrel", "grask the"] {
                 history.query = ""
                 Kit.measure("\(tag) HistoryModel search '\(typed)' (main, each key)", 1) {
                     history.query = typed
@@ -73,13 +73,13 @@ struct DatabaseBenchmark {
                 ),
             ]
             for (name, body) in parts { try Kit.measure("\(tag) \(name)", 15, body) }
-            try Kit.measure("\(tag) search none", 5) {
+            try Kit.measure("\(tag) search none", 3) {
                 _ = try store.takes(matching: "quzzt", limit: 201, before: before)
             }
-            try Kit.measure("\(tag) search common", 5) {
+            try Kit.measure("\(tag) search common", 3) {
                 _ = try store.takes(matching: "vorrel", limit: 201, before: before)
             }
-            try Kit.measure("\(tag) heardTranscripts (each fix)", 5) {
+            try Kit.measure("\(tag) heardTranscripts (each fix)", 3) {
                 _ = try store.heardTranscripts()
             }
             try Kit.waitBehind("\(tag) take(id) behind heardTranscripts", store) {
@@ -118,7 +118,7 @@ struct DatabaseBenchmark {
         _ store: TakeStore, tag: String, before: Date, ids: [UUID]
     ) throws {
         try store.queue.write { try $0.execute(sql: "PRAGMA cache_size = -65536") }
-        try Kit.measure("\(tag) CANDIDATE 64 MB cache, search none", 4) {
+        try Kit.measure("\(tag) CANDIDATE 64 MB cache, search none", 3) {
             _ = try store.takes(matching: "quzzt", limit: 201, before: before)
         }
         try store.queue.write { try $0.execute(sql: "PRAGMA cache_size = -2000") }
@@ -225,7 +225,7 @@ struct DatabaseBenchmark {
                 }
             }
             for limit in [1, 25, 50, 100, 201] {
-                try Kit.measure("\(tag) meetings(limit \(limit))", 10) {
+                try Kit.measure("\(tag) meetings(limit \(limit))", 5) {
                     _ = try store.meetings(limit: limit)
                 }
             }
@@ -510,6 +510,7 @@ nonisolated enum DatabaseBenchKit {
     ) throws -> [UUID] {
         let ids = (0..<count).map { _ in UUID() }
         let words = try (0..<100).map { try MeetingLineRow.data(meetingWords($0, at: 1000)) }
+        let texts = (0..<lines).map { text($0) }
         let voice = (0..<256).map { Float(($0 * 37) % 100) / 100 - 0.5 }
         try store.queue.write { db in
             let insert = try db.makeStatement(sql: insertLine)
@@ -530,12 +531,14 @@ nonisolated enum DatabaseBenchKit {
                 for speaker in speakers {
                     try MeetingSpeakerRow(speaker, meetingID: id).insert(db)
                 }
+                let key = id.uuidString
+                let voices = speakers.map(\.id.uuidString)
                 for line in 0..<lines {
                     let you = line % 3 == 0
                     try insert.execute(arguments: [
-                        id.uuidString, you ? "you" : "call",
-                        you ? nil : speakers[line % 5].id.uuidString, Double(line) * 5,
-                        Double(line) * 5 + 4.5, text(line), text(line), words[line % 100],
+                        key, you ? "you" : "call",
+                        you ? nil : voices[line % 5], Double(line) * 5,
+                        Double(line) * 5 + 4.5, texts[line], texts[line], words[line % 100],
                     ])
                 }
             }
@@ -568,7 +571,7 @@ nonisolated enum DatabaseBenchKit {
         small: () throws -> Void
     ) throws {
         var waits: [Double] = []
-        for _ in 0..<5 {
+        for _ in 0..<3 {
             let begun = DispatchSemaphore(value: 0)
             let ended = DispatchSemaphore(value: 0)
             Thread.detachNewThread {

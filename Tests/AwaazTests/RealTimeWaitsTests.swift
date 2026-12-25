@@ -54,6 +54,10 @@ import Testing
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
+        "AwaazTests/DatabaseBenchmark.swift": .init(
+            ["usleep(2000)"],
+            "lets a big read take the store's lock before a small one is timed, only when the bench is asked for; nothing else waits on it"
+        ),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
