@@ -121,7 +121,7 @@ struct StartupStoreBenchmark {
         let size = meetings * lines
         var expected: [String] = []
         var found: [String] = []
-        try Self.report(
+        try Self.reportTimes(
             "meetings list, first read of a fresh open", size, rounds: 7,
             timing: {
                 let store = try TakeStore(directory: directory, custody: custody)
@@ -131,7 +131,7 @@ struct StartupStoreBenchmark {
                     }
                 }
             })
-        try Self.report(
+        try Self.reportTimes(
             "candidate list, first read of a fresh open", size, rounds: 7,
             timing: {
                 let store = try TakeStore(directory: directory, custody: custody)
@@ -354,10 +354,10 @@ struct StartupStoreBenchmark {
     static func report(
         _ name: String, _ size: Int, rounds: Int, _ body: () throws -> Void
     ) rethrows {
-        try report(name, size, rounds: rounds, timing: { try timed(body) })
+        try reportTimes(name, size, rounds: rounds, timing: { try timed(body) })
     }
 
-    static func report(
+    static func reportTimes(
         _ name: String, _ size: Int, rounds: Int, timing body: () throws -> Duration
     ) rethrows {
         var times: [Double] = []
