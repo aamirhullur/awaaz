@@ -1,7 +1,6 @@
 import Foundation
 
 // ADR 0007 D123
-/// A JSON array written to a file one element at a time, so only the element being written is in memory; the bytes are the ones `encoder`, which must pretty print, gives for the whole array.
 struct JSONArrayFile<Element: Encodable> {
     private let file: FileHandle
     private let encoder: JSONEncoder
