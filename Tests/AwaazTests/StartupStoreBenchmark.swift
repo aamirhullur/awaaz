@@ -15,7 +15,7 @@ import Testing
 @testable import AwaazStore
 
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
-struct StartupStoreBenchmark {
+nonisolated struct StartupStoreBenchmark {
     static let clock = ContinuousClock()
     static let spacing: TimeInterval = 15 * 60
 
@@ -149,13 +149,13 @@ struct StartupStoreBenchmark {
         show("\(name): save, during housekeeping", size, saves)
     }
 
-    struct Probe {
+    nonisolated struct Probe {
         var reads: [Double]
         var saves: [Double]
         var took: Double
     }
 
-    final class Done: Sendable {
+    nonisolated final class Done: Sendable {
         let value = Mutex(false)
         var isSet: Bool { value.withLock { $0 } }
     }
