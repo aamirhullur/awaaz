@@ -1,26 +1,33 @@
-import AppKit
 import SwiftUI
 
 // ADR 0011 D281
-struct PreviewTextBlock: View {
+struct PreviewTextBlock: View, Equatable {
+    // ADR 0011 D425
+    private final class Lines {
+        var words = PreviewLines()
+        var leaving = PreviewLines()
+    }
+
     let text: PreviewText
     let isRunning: Bool
+    let width: CGFloat
     let height: CGFloat
     let onNaturalHeight: (CGFloat) -> Void
-    @Environment(\.self) private var environment
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lines = Lines()
+
+    // ADR 0011 D428
+    static func == (lhs: PreviewTextBlock, rhs: PreviewTextBlock) -> Bool {
+        lhs.text == rhs.text && lhs.isRunning == rhs.isRunning && lhs.width == rhs.width
+            && lhs.height == rhs.height
+    }
 
     var body: some View {
+        let leaving = leavingTail
+        let words = lines.words.tail(of: text.words, width: width)
         TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
-            let words = text.visible(at: timeline.date)
-            Self.composed(words)
-                .font(Brand.Font.previewText)
-                .lineSpacing(Self.lineSpacing)
-                .foregroundStyle(Color.white)
-                .textRenderer(renderer(words: words, now: timeline.date))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            let tail = text.isLeaving(at: timeline.date) ? leaving : words
+            PreviewDrawnWords(tail: tail, now: tail.moment(at: timeline.date))
+                .equatable()
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { natural in
@@ -33,33 +40,14 @@ struct PreviewTextBlock: View {
         .accessibilityLabel(text.words.map(\.text).joined())
     }
 
-    private func renderer(words: [PreviewText.Word], now: Date) -> PreviewWordRenderer {
-        let volatile = contrast == .increased ? Brand.Color.textSecondary : Brand.Color.volatileText
-        return PreviewWordRenderer(
-            words: words, now: now,
-            primary: Brand.Color.textPrimary.resolve(in: environment),
-            volatile: volatile.resolve(in: environment),
-            firm: reduceMotion ? Brand.Motion.Reduced.textFirm : Brand.Motion.textFirm,
-            arrive: reduceMotion ? Brand.Motion.Reduced.textArrive : Brand.Motion.textArrive,
-            settleOut: reduceMotion
-                ? Brand.Motion.Reduced.textSettleOut : Brand.Motion.textSettleOut,
-            settleIn: reduceMotion ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn)
-    }
-
-    private static func composed(_ words: [PreviewText.Word]) -> Text {
-        words.enumerated().reduce(Text(verbatim: "")) { text, item in
-            let word = Text(verbatim: item.element.text)
-                .customAttribute(PreviewWordIndex(index: item.offset))
-            return Text("\(text)\(word)")
+    // ADR 0011 D425
+    private var leavingTail: PreviewTail {
+        if text.leaving.isEmpty {
+            lines.leaving = lines.words
+            return PreviewTail(words: [], dropped: 0)
         }
+        return lines.leaving.tail(of: text.leaving, width: width)
     }
-
-    // ADR 0011 D282
-    private static let lineSpacing: CGFloat = {
-        let font = NSFont.systemFont(ofSize: Brand.Font.Size.previewText)
-        let natural = font.ascender - font.descender + font.leading
-        return max(0, Brand.Font.Leading.previewText - natural)
-    }()
 
     static let maxHeight = CGFloat(Brand.Panel.maxVisibleLines) * Brand.Font.Leading.previewText
 }

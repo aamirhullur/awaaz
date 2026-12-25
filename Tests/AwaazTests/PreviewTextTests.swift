@@ -81,8 +81,8 @@ import Testing
         #expect(text.words.map(\.text) == ["Can", " you", " send", " it?"])
         #expect(text.words[0].appearStart == gone)
         #expect(text.words[1].appearStart == gone.addingTimeInterval(arrival.stagger))
-        #expect(text.visible(at: now).count == 5)
-        #expect(text.visible(at: gone).count == 4)
+        #expect(text.isLeaving(at: now))
+        #expect(!text.isLeaving(at: gone))
     }
 
     @Test func wordsBeforeTheFirstChangeStayPut() {
