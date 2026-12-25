@@ -162,9 +162,9 @@ struct TakeSearchBenchmark {
             }
             Kit.report("\(tag) main \(name), no search", alone, 0)
             for sliced in [false, true] {
-                let stop = Mutex(false)
+                let stop = Stop()
                 let busy = Task { @concurrent in
-                    while !stop.withLock({ $0 }) {
+                    while !stop.asked.withLock({ $0 }) {
                         if sliced {
                             _ = try? await store.takes(
                                 matching: "quzzt", limit: 201, before: before)
@@ -183,7 +183,7 @@ struct TakeSearchBenchmark {
                     waits.append(Self.now() - start)
                     usleep(1500)
                 }
-                stop.withLock { $0 = true }
+                stop.asked.withLock { $0 = true }
                 await busy.value
                 Kit.report(
                     "\(tag) main \(name) behind \(sliced ? "the sliced search" : "one scan off the main thread")",
@@ -273,6 +273,10 @@ struct TakeSearchBenchmark {
                 "BENCH \(tag) INDEX '\(text)' equals the scan: \(found == scan.map(\.id.uuidString))"
             )
         }
+    }
+
+    nonisolated final class Stop: Sendable {
+        let asked = Mutex(false)
     }
 
     final class Probe {
