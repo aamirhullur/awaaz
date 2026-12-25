@@ -12,7 +12,7 @@ extension OffscreenUI {
     @MainActor
     @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
     struct LiveDrawingBenchmark {
-        static let takes = [25, 750, 1500, 4500]
+        static let takes = [25, 750, 1500]
         static let calls = [900, 2700, 7200]
         static let tail = 96
 
@@ -113,14 +113,19 @@ extension OffscreenUI {
                             .cgImage(forProposedRect: nil, context: nil, hints: nil)))
             }
             let whole = try image(all[...])
-            let cuts = try (0..<16).filter { cut in
-                let part = try image(all.suffix(Self.tail + cut))
-                return Sheet.difference(whole, part).changed == 0
+            let again = Sheet.difference(whole, try image(all[...])).changed
+            let cuts = try (0..<30).map { cut in
+                (
+                    words: Self.tail + cut,
+                    result: Sheet.difference(whole, try image(all.suffix(Self.tail + cut)))
+                )
+            }.sorted { $0.result.changed < $1.result.changed }
+            for cut in cuts.prefix(4) {
+                Self.say(
+                    "tail of 1500 words, last \(cut.words): \(cut.result.changed) px differ, "
+                        + "box \(cut.result.box.map { "\($0)" } ?? "none")")
             }
-            let blank = Sheet.difference(whole, try image(all.prefix(1))).changed
-            Self.say(
-                "tail of 1500 words: identical pixels when cut to the last "
-                    + "\(cuts.map { Self.tail + $0 }) words (another text differs in \(blank) px)")
+            Self.say("the whole text drawn twice: \(again) px differ")
         }
 
         @Test func e_theCardOnScreen() async throws {
@@ -134,33 +139,54 @@ extension OffscreenUI {
             }
         }
 
-        @Test func f_theTextAloneOnScreen() async throws {
+        @Test func d2_theTextAloneOnScreen() {
+            Self.alone("nothing but the ticker", Color.clear)
             for count in Self.takes {
                 let text = Self.settled(Self.words(count))
-                for running in [true, false] {
-                    let ticks = Ticks()
-                    let window = NSPanel(
-                        contentRect: CGRect(x: 100, y: 100, width: Self.textWidth, height: 120),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-                        defer: false)
-                    window.isReleasedWhenClosed = false
-                    window.contentView = NSHostingView(
-                        rootView: VStack(spacing: 0) {
-                            PreviewTextBlock(
-                                text: text, isRunning: running,
-                                height: PreviewTextBlock.maxHeight, onNaturalHeight: { _ in })
-                            Ticker(ticks: ticks)
-                        })
-                    window.orderFrontRegardless()
-                    Self.measure(
-                        "text \(count) words, \(running ? "running" : "paused")", ticks: ticks,
-                        window: window, seconds: 1)
-                    window.close()
-                }
+                Self.alone("text \(count) words, running", Self.block(text, running: true))
+                Self.alone("text \(count) words, paused", Self.block(text, running: false))
+                Self.alone(
+                    "text \(count) words, running, nested evenly", EvenBlock(words: text.words))
+            }
+            let text = Self.settled(Self.words(4500))
+            Self.alone("text 4500 words, running, nested evenly", EvenBlock(words: text.words))
+        }
+
+        @Test func z_howLongATakeTheCardSurvives() async throws {
+            for count in stride(from: 2000, through: 5000, by: 250) {
+                Self.say("card \(count) words: about to draw")
+                let start = CACurrentMediaTime()
+                try await Self.card("", text: Self.words(count), measured: false)
+                Self.say(
+                    "card \(count) words: drew, \(Int((CACurrentMediaTime() - start) * 1000)) ms")
             }
         }
 
-        private static func card(_ name: String, text: String) async throws {
+        private static func block(_ text: PreviewText, running: Bool) -> some View {
+            PreviewTextBlock(
+                text: text, isRunning: running, height: PreviewTextBlock.maxHeight,
+                onNaturalHeight: { _ in })
+        }
+
+        private static func alone(_ name: String, _ view: some View) {
+            let ticks = Ticks()
+            let window = NSPanel(
+                contentRect: CGRect(x: 100, y: 100, width: textWidth, height: 120),
+                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(
+                rootView: VStack(spacing: 0) {
+                    view
+                    Ticker(ticks: ticks)
+                })
+            window.orderFrontRegardless()
+            measure(name, ticks: ticks, window: window, seconds: 1)
+            window.close()
+        }
+
+        private static func card(
+            _ name: String, text: String, measured: Bool = true
+        ) async throws {
             let model = PreviewModel()
             model.autoHides = false
             let panel = PreviewPanel(model: model)
@@ -172,6 +198,12 @@ extension OffscreenUI {
             model.setTranscript(committed: text, volatile: "")
             for _ in 0..<200 where !(panel.isVisible && model.isPresented) {
                 try await Task.sleep(for: .milliseconds(10))
+            }
+            guard measured else {
+                spin(0.3)
+                panel.orderOut(nil)
+                panel.close()
+                return
             }
             spin(1)
             measure(name + ", still", ticks: ticks, window: panel, seconds: 1.5)
@@ -198,7 +230,6 @@ extension OffscreenUI {
             let start = CACurrentMediaTime()
             let ticked = ticks.count
             let cpu = threadSeconds()
-            let work = instructions()
             var held: [Double] = []
             while CACurrentMediaTime() - start < seconds {
                 held.append(
@@ -210,13 +241,12 @@ extension OffscreenUI {
             let wall = CACurrentMediaTime() - start
             let frames = ticks.count - ticked
             let busy = (threadSeconds() - cpu) / wall * 100
-            let used = Double(instructions() - work) / 1e6
             say(
                 "\(name): \(String(format: "%.1f", Double(frames) / wall)) frames/s, "
                     + "main thread \(String(format: "%.1f", busy))% busy, "
-                    + "\(String(format: "%.1f", used / Double(max(frames, 1)))) M instructions a frame, "
+                    + "\(String(format: "%.2f", busy / 100 * wall * 1000 / Double(max(frames, 1)))) ms of main thread a frame, "
                     + "longest hold \(String(format: "%.1f", held.max() ?? 0)) ms, "
-                    + "visible \(window.isVisible && window.occlusionState.contains(.visible))")
+                    + "ordered in \(window.isVisible)")
         }
 
         private static func spin(_ seconds: Double) {
@@ -304,6 +334,43 @@ private struct Ticker: View {
             )
             .frame(width: 2, height: 2)
         }
+    }
+}
+
+private struct EvenBlock: View {
+    let words: [PreviewText.Word]
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            Self.joined(words.indices, of: words)
+                .font(Brand.Font.previewText)
+                .foregroundStyle(Color.white)
+                .textRenderer(
+                    PreviewWordRenderer(
+                        words: words, now: timeline.date,
+                        primary: Brand.Color.textPrimary.resolve(in: environment),
+                        volatile: Brand.Color.volatileText.resolve(in: environment),
+                        firm: Brand.Motion.textFirm, arrive: Brand.Motion.textArrive,
+                        settleOut: Brand.Motion.textSettleOut, settleIn: Brand.Motion.textSettleIn)
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: PreviewTextBlock.maxHeight, alignment: .bottom)
+        .clipped()
+    }
+
+    private static func joined(_ range: Range<Int>, of words: [PreviewText.Word]) -> Text {
+        guard range.count > 1 else {
+            return range.first.map {
+                Text(verbatim: words[$0].text).customAttribute(PreviewWordIndex(index: $0))
+            } ?? Text(verbatim: "")
+        }
+        let middle = range.lowerBound + range.count / 2
+        let left = joined(range.lowerBound..<middle, of: words)
+        let right = joined(middle..<range.upperBound, of: words)
+        return Text("\(left)\(right)")
     }
 }
 
