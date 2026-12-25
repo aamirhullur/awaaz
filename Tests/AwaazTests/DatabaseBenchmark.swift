@@ -7,6 +7,7 @@ import Testing
 
 @testable import Awaaz
 @testable import AwaazStore
+@testable import AwaazWriting
 
 @MainActor
 @Suite(
@@ -388,16 +389,183 @@ struct DatabaseBenchmark {
             try store.queue.read { db in
                 db.trace(nil)
                 for sql in log.all {
-                    let steps = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql.expanded)
-                        .map { $0["detail"] as String }.joined(separator: " | ")
+                    let steps = try Row.fetchAll(
+                        db,
+                        sql: "EXPLAIN QUERY PLAN " + sql.expanded.replacing("Inf", with: "9e999")
+                    )
+                    .map { $0["detail"] as String }.joined(separator: " | ")
                     print("BENCH PLAN \(sql.short) => \(steps)")
                 }
+            }
+        }
+    }
+
+    @Test(arguments: [20_000, 100_000]) func followTakes(count: Int) throws {
+        try Kit.withFolder { folder in
+            let now = AppClock.now
+            let custody = InMemoryKeyCustody()
+            let store = try TakeStore(directory: folder, custody: custody)
+            _ = try Kit.seedTakes(count, into: store, now: now)
+            FolderLock.apply(to: folder)
+            let tag = "follow takes=\(count)"
+            let takes = folder.appending(path: TakeStore.takesDirectoryName)
+                .path(percentEncoded: false)
+            for round in 1...2 {
+                Kit.measure("\(tag) open split \(round): FolderLock.apply", 3) {
+                    _ = FolderLock.apply(to: folder)
+                }
+                try Kit.measure("\(tag) open split \(round): sealedAudioFiles", 3) {
+                    _ = try store.sealedAudioFiles()
+                }
+                try Kit.measure("\(tag) open split \(round): claimed paths read", 3) {
+                    _ = try store.queue.read { db in
+                        try String.fetchAll(
+                            db, sql: "SELECT audioPath FROM takes WHERE audioPath IS NOT NULL")
+                    }
+                }
+                try Kit.measure("\(tag) open split \(round): connect and migrate", 3) {
+                    let path = folder.appending(path: TakeStore.databaseName)
+                        .path(percentEncoded: false)
+                    let database = try DatabaseQueue(
+                        path: path,
+                        configuration: TakeStore.configuration(key: custody.loadOrCreate()))
+                    try Migrations.migrator.migrate(database)
+                    try database.close()
+                }
+                var loose = 0
+                Kit.measure("\(tag) CANDIDATE \(round): readdir and fstatat, no URLs", 3) {
+                    loose = Kit.looseFiles(in: takes)
+                }
+                print("BENCH \(tag) readdir finds \(loose) loose files")
+            }
+
+            let heard = try store.heardTranscripts()
+            let rule = Shaper(
+                replacements: [Replacement(spoken: "sollow tarn", written: "Sollotarn")],
+                snippets: [])
+            Kit.measure("\(tag) learner replay of one rule over every transcript", 1) {
+                _ = heard.filter { rule.expand($0.text) != $0.text }.count
+            }
+
+            try store.queue.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE VIRTUAL TABLE bench_find USING fts5(
+                            finalText, rawText, appName,
+                            content='takes', content_rowid='rowid', tokenize='trigram');
+                        INSERT INTO bench_find(bench_find) VALUES ('rebuild');
+                        """)
+            }
+            for text in ["vorrel", "grask the", "quzzt"] {
+                let like = TakeStore.likePattern(text)
+                try Kit.measure("\(tag) CANDIDATE trigram newest rowid first '\(text)'", 5) {
+                    _ = try store.queue.read { db in
+                        try TakeRow.listed.filter(
+                            sql: """
+                                rowid IN (SELECT rowid FROM bench_find WHERE bench_find MATCH ?
+                                ORDER BY rowid DESC LIMIT 400) AND (finalText LIKE ? ESCAPE '\\'
+                                OR rawText LIKE ? ESCAPE '\\' OR appName LIKE ? ESCAPE '\\')
+                                """, arguments: ["\"\(text)\"", like, like, like]
+                        )
+                        .order(sql: "startedAt DESC, createdAt DESC").limit(201).fetchAll(db)
+                        .map { try $0.record() }.count
+                    }
+                }
+            }
+            try Kit.measure("\(tag) CANDIDATE transcripts holding 'sollow tarn', trigram", 5) {
+                _ = try store.queue.read { db in
+                    try Row.fetchAll(
+                        db,
+                        sql: """
+                            SELECT id, startedAt, rawText FROM takes WHERE rowid IN
+                            (SELECT rowid FROM bench_find WHERE bench_find MATCH ?)
+                            """, arguments: ["rawText : \"sollow tarn\""])
+                }
+            }
+        }
+    }
+
+    @Test func followMeetings() throws {
+        try Kit.withFolder { folder in
+            let store = try TakeStore(directory: folder, custody: InMemoryKeyCustody())
+            let ids = try Kit.seedMeetings(500, lines: 600, into: store, now: AppClock.now)
+            let tag = "follow meetings=500"
+            let model = MeetingsModel()
+            Kit.measure("\(tag) store given to MeetingsModel at launch (main)", 1) {
+                model.store = store
+            }
+            model.open(ids[0])
+            Kit.measure("\(tag) MeetingsModel.reload, live call open", 10) { model.reload() }
+            Kit.measure("\(tag) click a meeting: MeetingsModel.open", 10) { model.open(ids[4]) }
+            try Kit.measure("\(tag) the live row alone: meetings(limit 1)", 10) {
+                _ = try store.meetings(limit: 1)
+            }
+            try Kit.measure("\(tag) the live row alone and lines after the last seen", 10) {
+                _ = try store.meetings(limit: 1)
+                _ = try store.queue.read { db in
+                    try MeetingLineRow.fetchAll(
+                        db, sql: "SELECT * FROM meeting_lines WHERE meetingID = ? AND id > ?",
+                        arguments: [ids[0].uuidString, Int64.max - 1]
+                    ).map { try $0.record() }
+                }
+            }
+            try store.queue.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE INDEX bench_end ON meeting_lines(meetingID, endSeconds);
+                        CREATE INDEX bench_you ON meeting_lines(meetingID, startSeconds)
+                            WHERE track = 'you' AND speakerID IS NOT NULL;
+                        """)
+            }
+            Kit.measure("\(tag) CANDIDATE two indexes, click a meeting", 10) {
+                model.open(ids[4])
+            }
+            try Kit.measure("\(tag) two indexes, meetings(limit 201)", 10) {
+                _ = try store.meetings(limit: 201)
+            }
+            for (name, columns) in [
+                ("with voice", "*"), ("without voice", "id, meetingID, label, name, nameSource"),
+            ] {
+                try Kit.measure("\(tag) speakers of 201 meetings, \(name)", 10) {
+                    _ = try store.queue.read { db in
+                        try MeetingSpeakerRow.fetchAll(
+                            db,
+                            sql: """
+                                SELECT \(columns) FROM meeting_speakers WHERE meetingID IN
+                                (SELECT id FROM meetings ORDER BY startedAt DESC LIMIT 201)
+                                """
+                        ).map { try $0.record() }
+                    }
+                }
+            }
+            try Kit.waitBehind("\(tag) meetingRecord behind exportSnapshot", store) {
+                _ = try store.exportSnapshot()
+            } small: {
+                _ = try store.meetingRecord(id: ids[0])
             }
         }
     }
 }
 
 nonisolated enum DatabaseBenchKit {
+    static func looseFiles(in folder: String) -> Int {
+        guard let directory = opendir(folder) else { return -1 }
+        defer { closedir(directory) }
+        var loose = 0
+        while let entry = readdir(directory) {
+            var info = stat()
+            let found = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) {
+                    fstatat(dirfd(directory), $0, &info, AT_SYMLINK_NOFOLLOW)
+                }
+            }
+            if found == 0, info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o7777 != 0o600 {
+                loose += 1
+            }
+        }
+        return loose
+    }
+
     final class Statements: Sendable {
         private let seen = Mutex<[(short: String, expanded: String)]>([])
 
