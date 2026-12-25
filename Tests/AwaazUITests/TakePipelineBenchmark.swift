@@ -1,9 +1,11 @@
 import AVFAudio
+import Accelerate
 import AppKit
 import AwaazAudio
 import AwaazCore
 import AwaazSpeech
 @preconcurrency import CoreML
+import Darwin
 import Foundation
 import SwiftUI
 import Synchronization
@@ -13,13 +15,13 @@ import Testing
 @testable import AwaazParakeet
 @testable import AwaazWriting
 
-private final class BenchCount: Sendable {
+nonisolated private final class BenchCount: Sendable {
     private let count = Mutex(0)
     var value: Int { count.withLock { $0 } }
     func add() { count.withLock { $0 += 1 } }
 }
 
-private final class BenchEncoder: WindowEncoding {
+nonisolated private final class BenchEncoder: WindowEncoding {
     let runs: BenchCount
 
     init(runs: BenchCount) { self.runs = runs }
@@ -36,7 +38,7 @@ private final class BenchEncoder: WindowEncoding {
     }
 }
 
-private final class BenchDecoder: WindowDecoding {
+nonisolated private final class BenchDecoder: WindowDecoding {
     func decode(
         encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
     ) throws -> [UnifiedRnntDecoder.Emission] {
@@ -72,7 +74,7 @@ extension OffscreenUI {
     @MainActor
     @Suite(.enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
     struct TakePipelineBenchmark {
-        static let clock = ContinuousClock()
+        nonisolated static let clock = ContinuousClock()
         static let locale = Locale(identifier: "en_US")
         static let lexicon = [
             "please", "move", "the", "garden", "meeting", "to", "friday", "and", "tell", "marlow",
@@ -84,9 +86,9 @@ extension OffscreenUI {
             (0..<count).map { lexicon[($0 * 7 + $0 / 28) % lexicon.count] }.joined(separator: " ")
         }
 
-        static func ms(_ duration: Duration) -> Double { duration / .milliseconds(1) }
+        nonisolated static func ms(_ duration: Duration) -> Double { duration / .milliseconds(1) }
 
-        static func say(_ name: String, _ times: [Duration]) {
+        nonisolated static func say(_ name: String, _ times: [Duration]) {
             let sorted = times.sorted()
             guard let last = sorted.last else { return }
             print(
@@ -105,7 +107,7 @@ extension OffscreenUI {
                 + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000
         }
 
-        static func voice(_ seconds: Double) -> [Float] {
+        nonisolated static func voice(_ seconds: Double) -> [Float] {
             (0..<Int(seconds * 16_000)).map { index in
                 let quiet = (index / 1600) % 8 == 7
                 return (quiet ? 0.0005 : 0.2) * sin(Float(index % 16_000) * 0.0785)
@@ -211,6 +213,20 @@ extension OffscreenUI {
             }
         }
 
+        static func fastLoudest(_ samples: [Float]) -> Float {
+            samples.withUnsafeBufferPointer { all in
+                guard let base = all.baseAddress else { return -.infinity }
+                var loudest: Float = 0
+                for start in stride(from: 0, to: all.count, by: 1600) {
+                    var power: Float = 0
+                    vDSP_measqv(
+                        base + start, 1, &power, vDSP_Length(min(1600, all.count - start)))
+                    loudest = max(loudest, power)
+                }
+                return loudest > 0 ? 10 * log10(loudest) : -.infinity
+            }
+        }
+
         @Test func scansAtRelease() {
             for seconds in [3.0, 60, 600, 3600] {
                 let samples = Self.voice(seconds)
@@ -220,6 +236,9 @@ extension OffscreenUI {
                     Self.repeated(count) {
                         _ = AudioLevel.loudestWindow(of: samples, sampleRate: 16_000)
                     })
+                Self.say(
+                    "candidate vDSP loudest scan, \(Int(seconds)) s",
+                    Self.repeated(count) { _ = Self.fastLoudest(samples) })
                 Self.say(
                     "release quiet tail check, \(Int(seconds)) s",
                     Self.repeated(count) {
@@ -361,7 +380,7 @@ extension OffscreenUI {
             }
         }
 
-        private static func split(_ directory: URL, _ speech: [Float]) async throws {
+        private nonisolated static func split(_ directory: URL, _ speech: [Float]) async throws {
             let names = ModelNames.ParakeetUnified.self
             let neural = MLModelConfiguration()
             neural.computeUnits = .cpuAndNeuralEngine
