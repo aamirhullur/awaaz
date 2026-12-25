@@ -44,7 +44,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/lines" && cp bench/lines.swift "$RUNNER_TEMP/lines/main.swift"
           xcrun swiftc -O -swift-version 5 "$RUNNER_TEMP/lines/main.swift" -o "$RUNNER_TEMP/lines/run"
-          "$RUNNER_TEMP/lines/run"
+          "$RUNNER_TEMP/lines/run" times
+          for part in 0 1 2; do "$RUNNER_TEMP/lines/run" $part > "$RUNNER_TEMP/part$part" 2>&1 & done
+          wait
+          cat "$RUNNER_TEMP"/part?
   test:
     # ADR 0014 D1
     if: false

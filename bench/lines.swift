@@ -190,17 +190,29 @@ let en =
     "please move the garden meeting to friday and tell marlow that our draft needs another careful review before lunch. We could also paint a small kettle near the window, TV AV To Yo. half-finished well-known 3,400 it's (maybe) and/or https://example.com/a/long/path"
     .split(separator: " ").map(String.init)
 let ar =
-    "من فضلك انقل اجتماع الحديقة إلى يوم الجمعة وأخبر الفريق أن المسودة تحتاج مراجعة أخرى، قبل الغداء 25"
+    "\u{645}\u{646} \u{641}\u{636}\u{644}\u{643} \u{627}\u{646}\u{642}\u{644} \u{627}\u{62C}\u{62A}\u{645}\u{627}\u{639} \u{627}\u{644}\u{62D}\u{62F}\u{64A}\u{642}\u{629} \u{625}\u{644}\u{649} \u{64A}\u{648}\u{645} \u{627}\u{644}\u{62C}\u{645}\u{639}\u{629} \u{648}\u{623}\u{62E}\u{628}\u{631} \u{627}\u{644}\u{641}\u{631}\u{64A}\u{642} \u{623}\u{646} \u{627}\u{644}\u{645}\u{633}\u{648}\u{62F}\u{629} \u{62A}\u{62D}\u{62A}\u{627}\u{62C} \u{645}\u{631}\u{627}\u{62C}\u{639}\u{629} \u{623}\u{62E}\u{631}\u{649}\u{60C} \u{642}\u{628}\u{644} \u{627}\u{644}\u{63A}\u{62F}\u{627}\u{621} 25"
     .split(separator: " ").map(String.init)
-let he = "בבקשה להעביר את פגישת הגן ליום שישי ולספר לכולם שהטיוטה צריכה עוד בדיקה.".split(
-    separator: " "
-).map(String.init)
-let hi = "कृपया बगीचे की बैठक शुक्रवार को ले जाएँ और सबको बताएँ कि मसौदे को एक और समीक्षा चाहिए।".split(separator: " ").map(
-    String.init)
-let zh = Array("请把花园会议改到星期五,告诉大家我们的草稿在午饭前还需要再仔细检查一遍。我们也可以在窗边画一个小水壶")
-let ja = Array("庭の会議を金曜日に移してください。みんなに原稿は昼食の前にもう一度見直しが必要だと伝えてください、カーテンも")
-let th = "กรุณาย้ายการประชุมสวนไปวันศุกร์และบอกทุกคนว่าร่างของเราต้องตรวจทานอีกครั้งก่อนอาหารกลางวัน"
-let em = ["🎉", "👩‍👩‍👧", "🇮🇳", "ok", "👍🏽", "fine", "now"]
+let he =
+    "\u{5D1}\u{5D1}\u{5E7}\u{5E9}\u{5D4} \u{5DC}\u{5D4}\u{5E2}\u{5D1}\u{5D9}\u{5E8} \u{5D0}\u{5EA} \u{5E4}\u{5D2}\u{5D9}\u{5E9}\u{5EA} \u{5D4}\u{5D2}\u{5DF} \u{5DC}\u{5D9}\u{5D5}\u{5DD} \u{5E9}\u{5D9}\u{5E9}\u{5D9} \u{5D5}\u{5DC}\u{5E1}\u{5E4}\u{5E8} \u{5DC}\u{5DB}\u{5D5}\u{5DC}\u{5DD} \u{5E9}\u{5D4}\u{5D8}\u{5D9}\u{5D5}\u{5D8}\u{5D4} \u{5E6}\u{5E8}\u{5D9}\u{5DB}\u{5D4} \u{5E2}\u{5D5}\u{5D3} \u{5D1}\u{5D3}\u{5D9}\u{5E7}\u{5D4}."
+    .split(
+        separator: " "
+    ).map(String.init)
+let hi =
+    "\u{915}\u{943}\u{92A}\u{92F}\u{93E} \u{92C}\u{917}\u{940}\u{91A}\u{947} \u{915}\u{940} \u{92C}\u{948}\u{920}\u{915} \u{936}\u{941}\u{915}\u{94D}\u{930}\u{935}\u{93E}\u{930} \u{915}\u{94B} \u{932}\u{947} \u{91C}\u{93E}\u{90F}\u{901} \u{914}\u{930} \u{938}\u{92C}\u{915}\u{94B} \u{92C}\u{924}\u{93E}\u{90F}\u{901} \u{915}\u{93F} \u{92E}\u{938}\u{94C}\u{926}\u{947} \u{915}\u{94B} \u{90F}\u{915} \u{914}\u{930} \u{938}\u{92E}\u{940}\u{915}\u{94D}\u{937}\u{93E} \u{91A}\u{93E}\u{939}\u{93F}\u{90F}\u{964}"
+    .split(separator: " ").map(
+        String.init)
+let zh = Array(
+    "\u{8BF7}\u{628A}\u{82B1}\u{56ED}\u{4F1A}\u{8BAE}\u{6539}\u{5230}\u{661F}\u{671F}\u{4E94},\u{544A}\u{8BC9}\u{5927}\u{5BB6}\u{6211}\u{4EEC}\u{7684}\u{8349}\u{7A3F}\u{5728}\u{5348}\u{996D}\u{524D}\u{8FD8}\u{9700}\u{8981}\u{518D}\u{4ED4}\u{7EC6}\u{68C0}\u{67E5}\u{4E00}\u{904D}\u{3002}\u{6211}\u{4EEC}\u{4E5F}\u{53EF}\u{4EE5}\u{5728}\u{7A97}\u{8FB9}\u{753B}\u{4E00}\u{4E2A}\u{5C0F}\u{6C34}\u{58F6}"
+)
+let ja = Array(
+    "\u{5EAD}\u{306E}\u{4F1A}\u{8B70}\u{3092}\u{91D1}\u{66DC}\u{65E5}\u{306B}\u{79FB}\u{3057}\u{3066}\u{304F}\u{3060}\u{3055}\u{3044}\u{3002}\u{307F}\u{3093}\u{306A}\u{306B}\u{539F}\u{7A3F}\u{306F}\u{663C}\u{98DF}\u{306E}\u{524D}\u{306B}\u{3082}\u{3046}\u{4E00}\u{5EA6}\u{898B}\u{76F4}\u{3057}\u{304C}\u{5FC5}\u{8981}\u{3060}\u{3068}\u{4F1D}\u{3048}\u{3066}\u{304F}\u{3060}\u{3055}\u{3044}\u{3001}\u{30AB}\u{30FC}\u{30C6}\u{30F3}\u{3082}"
+)
+let th =
+    "\u{E01}\u{E23}\u{E38}\u{E13}\u{E32}\u{E22}\u{E49}\u{E32}\u{E22}\u{E01}\u{E32}\u{E23}\u{E1B}\u{E23}\u{E30}\u{E0A}\u{E38}\u{E21}\u{E2A}\u{E27}\u{E19}\u{E44}\u{E1B}\u{E27}\u{E31}\u{E19}\u{E28}\u{E38}\u{E01}\u{E23}\u{E4C}\u{E41}\u{E25}\u{E30}\u{E1A}\u{E2D}\u{E01}\u{E17}\u{E38}\u{E01}\u{E04}\u{E19}\u{E27}\u{E48}\u{E32}\u{E23}\u{E48}\u{E32}\u{E07}\u{E02}\u{E2D}\u{E07}\u{E40}\u{E23}\u{E32}\u{E15}\u{E49}\u{E2D}\u{E07}\u{E15}\u{E23}\u{E27}\u{E08}\u{E17}\u{E32}\u{E19}\u{E2D}\u{E35}\u{E01}\u{E04}\u{E23}\u{E31}\u{E49}\u{E07}\u{E01}\u{E48}\u{E2D}\u{E19}\u{E2D}\u{E32}\u{E2B}\u{E32}\u{E23}\u{E01}\u{E25}\u{E32}\u{E07}\u{E27}\u{E31}\u{E19}"
+let em = [
+    "\u{1F389}", "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{1F1EE}\u{1F1F3}", "ok",
+    "\u{1F44D}\u{1F3FD}", "fine", "now",
+]
 
 func corpus(_ name: String, _ n: Int, _ r: inout Rng) -> [String] {
     func pick(_ list: [String], _ i: Int, _ r: inout Rng) -> String {
@@ -389,11 +401,15 @@ func say(_ s: String) {
 }
 
 MainActor.assumeIsolated {
+    if CommandLine.arguments.last == "times" {
+        times()
+        return
+    }
     NSApplication.shared.setActivationPolicy(.prohibited)
     let font = NSFont.systemFont(ofSize: 15)
     say("spacing \(spacing) font \(font.ascender) \(font.descender) \(font.leading)")
     let one = lay(nested(["hello", " there"], 0), 452)
     say("one line \(one.size) \(one.lines)")
-    for name in names { compare(name) }
-    times()
+    let part = Int(CommandLine.arguments.last ?? "") ?? 0
+    for (at, name) in names.enumerated() where at % 3 == part { compare(name) }
 }
