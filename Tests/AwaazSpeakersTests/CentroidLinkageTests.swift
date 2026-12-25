@@ -160,16 +160,23 @@ struct OddPoints: CustomTestStringConvertible, Sendable {
         }
         all.append(OddPoints("almost one distance from the first", 64, shells(120, 64, &random)))
         let few = spread(40, 16, &random)
-        let copies = (0..<120).shuffled(using: &random).flatMap {
-            few[$0 % 40 * 16..<$0 % 40 * 16 + 16]
+        var copies: [Double] = []
+        for place in (0..<120).shuffled(using: &random) {
+            let from = place % 40 * 16
+            copies += few[from..<from + 16]
         }
         all.append(OddPoints("three of each", 16, copies))
-        all.append(OddPoints("all the same", 16, (0..<70).flatMap { _ in few[..<16] }))
-        let lattice = (0..<125).shuffled(using: &random)
-            .flatMap { [Double($0 % 5), Double($0 / 5 % 5), Double($0 / 25)] }
+        var same: [Double] = []
+        for _ in 0..<70 { same += few[..<16] }
+        all.append(OddPoints("all the same", 16, same))
+        var lattice: [Double] = []
+        for place in (0..<125).shuffled(using: &random) {
+            lattice += [Double(place % 5), Double(place / 5 % 5), Double(place / 25)]
+        }
         all.append(OddPoints("a lattice", 3, lattice))
         all.append(OddPoints("a far lattice", 3, lattice.map { $0 + 1000 }))
-        let corners = (0..<64).flatMap { row in (0..<64).map { $0 == row ? 1.0 : 0 } }
+        var corners = [Double](repeating: 0, count: 64 * 64)
+        for row in 0..<64 { corners[row * 65] = 1 }
         all.append(OddPoints("one distance apart", 64, corners))
         let plain = spread(80, 32, &random)
         for (name, scale, bounded) in [
@@ -182,7 +189,8 @@ struct OddPoints: CustomTestStringConvertible, Sendable {
         ] {
             all.append(OddPoints(name, 32, bounded: bounded, plain.map { $0 * scale }))
         }
-        let mixed = plain.enumerated().map { $1 * pow(10, Double($0 / 32 % 12) - 6) }
+        var mixed = plain
+        for place in mixed.indices { mixed[place] *= pow(10, Double(place / 32 % 12) - 6) }
         all.append(OddPoints("norms from 1e-6 to 1e5", 32, mixed))
         all.append(OddPoints("one far away", 32, plain + spread(1, 32, &random).map { $0 * 1e9 }))
         all.append(OddPoints("one at zero", 32, plain + [Double](repeating: 0, count: 32)))
