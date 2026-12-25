@@ -123,7 +123,7 @@ def main():
         with tempfile.TemporaryDirectory() as fetched:
             gh("run", "download", str(runs[0]), "--name", ARTIFACT, "--dir", fetched)
             print(f"==> {keep(fetched, folder)} results from pull request run {runs[0]}")
-    except (OSError, RuntimeError, LookupError, TypeError, ValueError,
+    except (AttributeError, OSError, RuntimeError, LookupError, TypeError, ValueError,
             subprocess.SubprocessError) as error:
         print(f"==> no pull request results ({error}); every changed target runs")
     return 0
