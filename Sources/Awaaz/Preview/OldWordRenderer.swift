@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 // ADR 0011 D288
 nonisolated struct OldWordRenderer: TextRenderer {
@@ -12,6 +13,7 @@ nonisolated struct OldWordRenderer: TextRenderer {
     let settleIn: Brand.Motion.WordMotion
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        PreviewView.draws.add(1, ordering: .relaxed)
         for line in layout {
             for run in line {
                 guard let index = run[PreviewWordIndex.self]?.index, words.indices.contains(index)

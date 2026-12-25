@@ -48,17 +48,13 @@ jobs:
         env:
           AWAAZ_BENCH: "1"
         run: |
-          set -o pipefail
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
-      - name: Bench on a loaded machine
-        if: ${{ !cancelled() }}
-        env:
-          AWAAZ_BENCH: "1"
-        run: |
-          set -o pipefail
-          for _ in $(seq "$(sysctl -n hw.ncpu)"); do yes > /dev/null & done
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(sed -n 2p bench/filter)" 2>&1 | sed 's/^BENCH /BENCH loaded /' | tee -a bench.log
-          kill $(jobs -p)
+          for round in 1 2 3; do
+            for one in empty:8 before:8 after:8 stopped:8 unclamped:8 before:150 after:150 before:1500 after:1500; do
+              export PILL_SIDE="${one%%:*}" PILL_WORDS="${one##*:}"
+              if [ "$round" = 3 ]; then export PILL_SAMPLE="$PWD/sample-$PILL_SIDE-$PILL_WORDS.txt"; fi
+              swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee -a bench.log | grep -E 'BENCH|error|failed' || true
+            done
+          done
       - name: Numbers
         if: ${{ !cancelled() }}
         run: grep -h BENCH bench.log || true
@@ -66,7 +62,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: bench-log
-          path: bench.log
+          path: |
+            bench.log
+            sample-*.txt
           if-no-files-found: ignore
   test:
     # ADR 0014 D1

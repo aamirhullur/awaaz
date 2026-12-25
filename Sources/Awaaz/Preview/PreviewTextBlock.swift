@@ -25,6 +25,7 @@ struct PreviewTextBlock: View, Equatable {
         let leaving = leavingTail
         let words = lines.words.tail(of: text.words, width: width)
         TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
+            let _ = PreviewView.ticks += 1
             let tail = text.isLeaving(at: timeline.date) ? leaving : words
             PreviewDrawnWords(tail: tail, now: tail.moment(at: timeline.date))
                 .equatable()

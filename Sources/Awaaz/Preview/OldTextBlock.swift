@@ -13,6 +13,7 @@ struct OldTextBlock: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
+            let _ = PreviewView.ticks += 1
             let words = (text.isLeaving(at: timeline.date) ? text.leaving : text.words)
             Self.composed(words)
                 .font(Brand.Font.previewText)

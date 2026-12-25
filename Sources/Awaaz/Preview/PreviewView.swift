@@ -1,9 +1,13 @@
 import AppKit
 import SwiftUI
+import Synchronization
 
 // ADR 0011 D283
 struct PreviewView: View {
     static var old = false
+    static var stopsTextClock = false
+    static var ticks = 0
+    nonisolated static let draws = Atomic<Int>(0)
     let model: PreviewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -99,7 +103,8 @@ struct PreviewView: View {
                     }
                 } else {
                     PreviewTextBlock(
-                        text: model.text, isRunning: isRunning, width: rowWidth,
+                        text: model.text, isRunning: isRunning && !Self.stopsTextClock,
+                        width: rowWidth,
                         height: model.textHeight
                     ) { natural in
                         if natural != model.textHeight {

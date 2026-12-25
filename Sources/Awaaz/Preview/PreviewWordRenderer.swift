@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 // ADR 0011 D288
 nonisolated struct PreviewWordRenderer: TextRenderer {
@@ -15,6 +16,7 @@ nonisolated struct PreviewWordRenderer: TextRenderer {
     let displayScale: CGFloat
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        PreviewView.draws.add(1, ordering: .relaxed)
         context.translateBy(x: 0, y: offset(of: layout))
         for line in layout {
             for run in line {

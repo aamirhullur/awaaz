@@ -22,9 +22,11 @@ struct PreviewTail: Equatable {
         lhs.words == rhs.words && lhs.dropped == rhs.dropped
     }
 
+    static var asksEveryMoment = false
+
     // ADR 0011 D428
     func moment(at now: Date) -> Date {
-        now < stillAt ? now : .distantFuture
+        now < stillAt || Self.asksEveryMoment ? now : .distantFuture
     }
 
     // ADR 0011 D429
