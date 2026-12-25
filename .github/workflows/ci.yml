@@ -43,13 +43,36 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
+          url=$(sed -nE 's#.*"(https://[^"]+\.aar)".*#\1#p' Sources/AwaazParakeet/Download/PinnedModel.swift)
+          curl -fL --retry 3 --silent --show-error "$url" -o "$RUNNER_TEMP/model.aar" &
+          fetching=$!
           swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tail -80
+          wait "$fetching"
       - name: Bench
         env:
           AWAAZ_BENCH: "1"
         run: |
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
+      - name: Model
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          pin=$(sed -nE 's#.*sha256: "([0-9a-f]+)".*#\1#p' Sources/AwaazParakeet/Download/PinnedModel.swift)
+          [ "$(shasum -a 256 "$RUNNER_TEMP/model.aar" | cut -d ' ' -f 1)" = "$pin" ]
+          mkdir -p "$RUNNER_TEMP/unified"
+          aa extract -d "$RUNNER_TEMP/unified" -i "$RUNNER_TEMP/model.aar"
+          ls "$RUNNER_TEMP/unified"
+      - name: Model bench
+        if: ${{ !cancelled() }}
+        env:
+          AWAAZ_BENCH_UNIFIED: ${{ runner.temp }}/unified
+        run: |
+          set -o pipefail
+          for process in 1 2; do
+            echo "BENCH model process $process" | tee -a bench.log
+            swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter StartupModelBenchmark 2>&1 | tee -a bench.log
+          done
       - name: Numbers
         if: ${{ !cancelled() }}
         run: grep -h BENCH bench.log || true
