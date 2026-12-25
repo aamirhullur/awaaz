@@ -10,14 +10,60 @@ permissions:
   contents: read
 
 jobs:
-  tests:
-    if: ${{ !startsWith(github.ref_name, 'sweep/ui') }}
+  suite:
     runs-on: xcode-27
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        run: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-verify
+            ~/Library/Caches/awaaz-verify
+          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        run: script/restore-mtimes.py .build-verify/file-times.json
+      - name: Two plain rounds, then two under load
+        run: |
+          failed=0
+          round() {
+            folder=".build-verify/sweep-logs/$1"; shift
+            mkdir -p "$folder"
+            "$@" 2>&1 | tee "$folder/verify.txt"
+            [ "${PIPESTATUS[0]}" = 0 ] || failed=1
+            cp .build-verify/verify-logs/* "$folder/" 2>/dev/null || true
+          }
+          for n in 1 2; do round "plain-$n" script/verify.py tests --force; done
+          for _ in $(seq $(( $(sysctl -n hw.ncpu) * 2 ))); do yes > /dev/null & done
+          trap 'kill $(jobs -p) 2>/dev/null' EXIT
+          export AWAAZ_TESTS_LIMIT=900
+          for n in 1 2; do round "loaded-$n" script/verify.py tests --force --skip AwaazUITests; done
+          exit "$failed"
+      - name: Logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suite-logs-${{ matrix.run }}
+          path: .build-verify/sweep-logs
+          include-hidden-files: true
+
+  profile:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
@@ -36,69 +82,58 @@ jobs:
         run: script/restore-mtimes.py .build-verify/file-times.json
       - name: Build
         run: swift build --build-tests --scratch-path .build-verify
-      - name: Tests under load
-        env:
-          AWAAZ_TESTS_LIMIT: "900"
+      - name: Each suite alone
+        run: python3 -I script/profile-suites.py ${{ matrix.run }} 3
+      - name: Logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: profile-${{ matrix.run }}
+          path: .build-verify/profile
+          include-hidden-files: true
+
+  e2e:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      AWAAZ_SIGN_IDENTITY: "-"
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        id: toolchain
+        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build-e2e
+            !.build-e2e/artifacts
+          key: e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            e2e-v1-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+      - name: Restore file times
+        run: script/restore-mtimes.py .build-e2e/file-times.json
+      - name: Two rounds
         run: |
-          cores=$(sysctl -n hw.ncpu)
-          hogs=$((cores * 2))
-          echo "loading $cores cores with $hogs busy processes"
-          for _ in $(seq "$hogs"); do yes > /dev/null & done
-          trap 'kill $(jobs -p) 2>/dev/null' EXIT
           failed=0
-          for round in 1 2 3; do
-            echo "== round $round"
-            script/verify.py tests --force --skip AwaazUITests || failed=1
-            mkdir -p ".build-verify/sweep-logs/round-$round"
-            cp .build-verify/verify-logs/* ".build-verify/sweep-logs/round-$round/" 2>/dev/null || true
+          for n in 1 2; do
+            mkdir -p "$RUNNER_TEMP/e2e/$n"
+            script/e2e.sh --i-am-away --expected-skips .github/e2e-expected-skips.tsv > "$RUNNER_TEMP/e2e/$n/out.txt" 2>&1 || failed=1
+            tail -60 "$RUNNER_TEMP/e2e/$n/out.txt"
+          done
+          for run in .build-e2e/artifacts/2*; do
+            mkdir -p "$RUNNER_TEMP/e2e/${run##*/}"
+            cp "$run"/*.log "$run"/*.jsonl "$RUNNER_TEMP/e2e/${run##*/}/" 2>/dev/null || true
           done
           exit "$failed"
       - name: Logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sweep-logs-${{ matrix.run }}
-          path: .build-verify/sweep-logs
-
-  # ADR 0013 D392
-  ui:
-    if: ${{ startsWith(github.ref_name, 'sweep/ui') || github.event_name == 'workflow_dispatch' }}
-    runs-on: xcode-27
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Toolchain
-        id: toolchain
-        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Restore build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build-verify
-            ~/Library/Caches/awaaz-verify
-          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
-      - name: Restore file times
-        run: script/restore-mtimes.py .build-verify/file-times.json
-      - name: Build
-        run: swift build --build-tests --scratch-path .build-verify
-      - name: UI tests under load
-        env:
-          AWAAZ_TESTS_LIMIT: "1800"
-        run: |
-          hogs=$(( $(sysctl -n hw.ncpu) * 2 ))
-          for _ in $(seq "$hogs"); do yes > /dev/null & done
-          trap 'kill $(jobs -p) 2>/dev/null' EXIT
-          script/verify.py tests --force --skip AwaazAudioTests --skip AwaazContextTests --skip AwaazCoreTests --skip AwaazHotkeyTests --skip AwaazInsertTests --skip AwaazMeetingsTests --skip AwaazParakeetTests --skip AwaazRelaunchTests --skip AwaazRemoteTests --skip AwaazSpeakersTests --skip AwaazStoreTests --skip AwaazTests --skip AwaazWritingTests
-      - name: Logs
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sweep-ui-logs-${{ matrix.run }}
-          path: .build-verify/verify-logs
-
+          name: e2e-logs-${{ matrix.run }}
+          path: ${{ runner.temp }}/e2e
+          include-hidden-files: true
