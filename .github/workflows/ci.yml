@@ -49,6 +49,9 @@ jobs:
           AWAAZ_BENCH: "1"
         run: |
           set -o pipefail
+          export AWAAZ_BENCH_TOKENIZER="$RUNNER_TEMP/tokenizer.json"
+          curl -fsSL -o "$AWAAZ_BENCH_TOKENIZER" https://huggingface.co/jhu-clsp/ettin-encoder-68m/resolve/main/tokenizer.json
+          echo "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1  $AWAAZ_BENCH_TOKENIZER" | shasum -a 256 -c
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
       - name: Numbers
         if: ${{ !cancelled() }}

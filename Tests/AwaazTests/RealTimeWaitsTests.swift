@@ -54,6 +54,10 @@ import Testing
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
+        "AwaazCutsTests/CutsBenchmark.swift": .init(
+            ["let clock = ContinuousClock()"],
+            "times the cut tagger's own work on made-up text and prints it, only when the bench is asked for; nothing waits on it"
+        ),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
