@@ -8,6 +8,9 @@ struct PreviewLines {
         let offset: Int
         // ADR 0011 D426
         let direction: Character?
+
+        static let leftToRight: Character = "\u{200E}"
+        static let fromTheRight: Character = "\u{200F}"
     }
 
     // ADR 0011 D425
@@ -45,7 +48,9 @@ struct PreviewLines {
         guard let first = rest.first?.text else { return [] }
         rest[0].text = String(first[first.utf16.index(first.startIndex, offsetBy: start.offset)...])
         // ADR 0011 D426
-        if let direction = start.direction, rest.contains(where: \.holdsRightToLeft) {
+        if let direction = start.direction,
+            direction == Start.fromTheRight || rest.contains(where: \.holdsRightToLeft)
+        {
             rest[0].text.insert(direction, at: rest[0].text.startIndex)
         }
         return rest
@@ -89,7 +94,8 @@ struct PreviewLines {
                     Start(
                         word: start.word + index,
                         offset: position - begins + (index == 0 ? cut : 0),
-                        direction: line == 0 ? nil : isRightToLeft ? "\u{200F}" : "\u{200E}"))
+                        direction: line == 0
+                            ? nil : isRightToLeft ? Start.fromTheRight : Start.leftToRight))
             }
             return true
         }
