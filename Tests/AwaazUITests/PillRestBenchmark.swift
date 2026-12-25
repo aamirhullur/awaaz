@@ -21,7 +21,7 @@ extension OffscreenUI {
             NSApplication.shared.setActivationPolicy(.prohibited)
             let model = PreviewModel()
             model.autoHides = false
-            var window: NSWindow
+            let window: NSWindow
             if side == "empty" {
                 window = NSPanel(
                     contentRect: CGRect(x: 100, y: 100, width: 480, height: 200),
@@ -37,6 +37,10 @@ extension OffscreenUI {
                     try await Task.sleep(for: .milliseconds(10))
                 }
             }
+            try Self.measure(window, side: side, count: count)
+        }
+
+        static func measure(_ window: NSWindow, side: String, count: Int) throws {
             RunLoop.main.run(until: Date().addingTimeInterval(1.5))
             var turns = 0
             let observer = CFRunLoopObserverCreateWithHandler(
@@ -51,7 +55,7 @@ extension OffscreenUI {
                     + "process \(Int(used.process)), text ticks \(PreviewView.ticks / 3) a second, "
                     + "text draws \(PreviewView.draws.load(ordering: .relaxed) / 3), run loop waits \(turns / 3)"
             )
-            if let path = environment["PILL_SAMPLE"] {
+            if let path = ProcessInfo.processInfo.environment["PILL_SAMPLE"] {
                 let sampler = Process()
                 sampler.executableURL = URL(filePath: "/usr/bin/sample")
                 sampler.arguments = ["\(getpid())", "1", "-file", path]
