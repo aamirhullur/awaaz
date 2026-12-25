@@ -918,3 +918,11 @@ What this gives up: the other tests no longer run on the maintainer's own macOS 
 Where: `script/release.sh` (last step)
 
 A build folder is kept so the next build is quicker, but `.build`, `.build-verify`, `.build-tsan` and `.build-asan` had grown to 7.7 GB in the main checkout on a Mac with 10 GB free, and nothing deleted them. The script now deletes all four once the new app is running. An install that fails keeps them, since the logs are inside, and the next one that works clears them. The price is that each install compiles the app and the UI tests from nothing, and that review sheets left in the main checkout's `.build` (snapshot-review, motion-strip) go too; pull requests make theirs in a worktree, which this does not touch.
+
+### D143. AwaazTests runs in three processes, and the long bundles start first
+
+Where: `script/verify.py` (SHARDS, shards, in_order, self_test)
+
+AwaazTests holds about 1,450 tests, nearly all on the main actor, so in one process they wait for each other on one thread while the runner's other cores have little to do. Over the 73 CI runs in the 30 days before 2026-12-24 that ran every bundle, it took a median 180 s of a 281 s test phase. The bundles also started in the order of their names, so AwaazTests began only after ten small ones and ran on past most of the rest.
+
+verify.py now deals AwaazTests into three filters by suite, as it already dealt AwaazUITests into four, and starts the bundles it splits first. A suite that lands whole in a shard is one filter, not one per test, since the bundle tries every filter on every test. The self-test deals a made-up list and checks that every test is run by exactly one shard. A target still passes only when every shard ran and passed, so the results cache and the FAIL line work as before.

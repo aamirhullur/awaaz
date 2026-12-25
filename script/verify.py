@@ -61,7 +61,8 @@ SKIPPED = {"tests": {"AwaazE2ETests"}, "thread": {"AwaazE2ETests", "AwaazUITests
 EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude", "Extensions",
                               "docs/adr"]}
 EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
-UI_SHARDS = 4
+# ADR 0014 D143
+SHARDS = {"AwaazTests": 3, "AwaazUITests": 4}
 # ADR 0014 D86
 # ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
@@ -837,6 +838,24 @@ def self_test():
             problems.append(f"self-test: FAIL line: {label}: {what_failed(runs, 0, 300)!r}, "
                             f"not {wanted!r}")
 
+    listed = [f"T.Suite{n}/t{i}()" for n in range(5) for i in range(n + 1)]
+    listed += ["T.alone()", "T.Outer/a()", "T.Outer/Inner/a()", "T.Outer/Inner/b()"]
+    listed += [f"T.Large/t{i}()" for i in range(12)]
+    dealt = shards(listed, 3)
+    taken = {test: [n for n, group in enumerate(dealt) if any(re.search(f, test) for f in group)]
+             for test in listed}
+    wrong = [test for test, where in taken.items() if len(where) != 1]
+    if wrong:
+        problems.append(f"self-test: shards: run by no shard or by two: {wrong}")
+    if any(len({n for test, where in taken.items() if test.startswith(f"T.Suite{suite}/")
+                for n in where}) != 1 for suite in range(5)):
+        problems.append(f"self-test: shards: a suite that fits one shard was split: {dealt}")
+    if max(map(len, dealt)) > 9:
+        problems.append(f"self-test: shards: a whole suite took a filter per test: {dealt}")
+    order = in_order(["AwaazAudioTests", "AwaazTests", "AwaazUITests", "AwaazWritingTests"])
+    if order != ["AwaazTests", "AwaazUITests", "AwaazAudioTests", "AwaazWritingTests"]:
+        problems.append(f"self-test: the sharded bundles do not start first: {order}")
+
     for label, text, wanted in [
         ("tests ran", "\u2714 Test run with 12 tests in 2 suites passed after 0.1 seconds.\n", True),
         ("one test ran", "\u2714 Test run with 1 test in 1 suite passed after 0.1 seconds.\n", True),
@@ -850,20 +869,36 @@ def self_test():
 
 
 def shards(tests, count):
-    """The UI suite's tests dealt into `count` filters, one regex per test, by suite so a
-    suite's setup is shared, the largest suites first onto the emptiest shard."""
+    """A bundle's tests dealt into `count` lists of filters by suite, so a suite's setup is
+    shared, the largest suites first onto the emptiest shard. A suite that lands whole is one
+    filter, since the bundle tries every filter on every test; one larger than a shard, or with
+    a suite inside it, is one filter per test."""
     suites = {}
     for test in tests:
-        suites.setdefault(test.rsplit("/", 1)[0], []).append(test)
+        suites.setdefault(test.rsplit("/", 1)[0] if "/" in test else "", []).append(test)
     groups = [[] for _ in range(count)]
+    sizes = [0] * count
     share = max(1, len(tests) // count)
     pieces = []
     for suite, members in suites.items():
-        pieces += [[member] for member in members] if len(members) > share else [members]
-    for piece in sorted(pieces, key=len, reverse=True):
-        min(groups, key=len).extend(piece)
+        whole = suite and not any(other.startswith(suite + "/") for other in suites)
+        if len(members) > share:
+            pieces += [([member], 1) for member in members]
+        else:
+            pieces.append(([suite + "/"] if whole else members, len(members)))
+    for piece, size in sorted(pieces, key=lambda each: each[1], reverse=True):
+        emptiest = sizes.index(min(sizes))
+        groups[emptiest] += piece
+        sizes[emptiest] += size
     # ADR 0014 D93
-    return [["^" + re.escape(test) for test in group] for group in groups if group]
+    return [["^" + re.escape(each) for each in group] for group in groups if group]
+
+
+# ADR 0014 D143
+def in_order(names):
+    """The bundles in the order they start: the ones split into shards first, in SHARDS' order,
+    since a long bundle started last runs on alone after every other has ended."""
+    return [name for name in SHARDS if name in names] + [n for n in names if n not in SHARDS]
 
 
 def verify(check, args, root_tree, targets, toolchain):
@@ -911,11 +946,11 @@ def verify(check, args, root_tree, targets, toolchain):
         say("    no text reader warm-up: GitHub's runner cannot read text, so the UI tests that"
             " read it are skipped here and run in script/release.sh")
     jobs = []
-    for name in pending:
+    for name in in_order(pending):
         if name == "AwaazUITests" and unwarmed:
             continue
-        if name == "AwaazUITests":
-            for index, filters in enumerate(shards(bundles.tests(name), UI_SHARDS)):
+        if name in SHARDS:
+            for index, filters in enumerate(shards(bundles.tests(name), SHARDS[name])):
                 jobs.append((name, filters, logs / f"{name}-{index}.log"))
         else:
             jobs.append((name, [], logs / f"{name}.log"))
