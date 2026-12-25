@@ -144,7 +144,7 @@ public final class TakeStore: Sendable {
     }
 
     // ADR 0007 D99
-    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and leaves the store alone for `searchGap` after each, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
     @concurrent public func takes(
         matching query: String, limit: Int, before: Date
     ) async throws -> [TakeRecord] {
@@ -158,11 +158,13 @@ public final class TakeStore: Sendable {
             }
             found += slice.takes
             end = slice.start
+            if end != nil, found.count < limit { try await Task.sleep(for: Self.searchGap) }
         }
         return found
     }
 
     static let searchSlice = 500
+    private static let searchGap: Duration = .microseconds(500)
 
     private func slice(
         matching query: String, limit: Int, before: Double
@@ -317,7 +319,15 @@ public final class TakeStore: Sendable {
         func folded(_ text: String) -> [UInt8] {
             text.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
         }
-        return folded(text).contains(folded(query))
+        let text = folded(text)
+        let query = folded(query)
+        guard query.count <= text.count else { return false }
+        for start in 0...(text.count - query.count) {
+            var length = 0
+            while length < query.count, text[start + length] == query[length] { length += 1 }
+            if length == query.count { return true }
+        }
+        return false
     }
 
     static func audioPath(for id: UUID) -> String {
