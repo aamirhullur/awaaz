@@ -98,8 +98,7 @@ extension TakeStore {
 
     // ADR 0007 D122
     private static let longestHold: Duration = .milliseconds(4)
-    private static let idsPerRead = 5_000
-    private static let pathsPerRead = 500
+    private static let rowsPerRead = 500
 
     private func unclaimed(
         among listed: [String], givingWay: Bool, reached: (HousekeepingPoint) -> Void
@@ -112,10 +111,10 @@ extension TakeStore {
             let ids = try queue.read { db in
                 try String.fetchAll(
                     db, sql: "SELECT id FROM takes WHERE id > ? ORDER BY id LIMIT ?",
-                    arguments: [lastID, Self.idsPerRead])
+                    arguments: [lastID, Self.rowsPerRead])
             }
             for id in ids { left.remove(id + Self.sealedAudioSuffix) }
-            guard ids.count == Self.idsPerRead, let last = ids.last else { break }
+            guard ids.count == Self.rowsPerRead, let last = ids.last else { break }
             lastID = last
         }
         // ADR 0007 D101
@@ -130,14 +129,14 @@ extension TakeStore {
                         SELECT rowid AS at, audioPath FROM takes
                         WHERE rowid > ? ORDER BY rowid LIMIT ?
                         """,
-                    arguments: [lastRow, Self.pathsPerRead]
+                    arguments: [lastRow, Self.rowsPerRead]
                 ).map { (at: $0["at"] as Int64, path: $0["audioPath"] as String?) }
             }
             for row in rows {
                 guard let path = row.path, path.hasPrefix(Self.takesPrefix) else { continue }
                 left.remove(String(path.dropFirst(Self.takesPrefix.count)))
             }
-            guard rows.count == Self.pathsPerRead, let last = rows.last else { break }
+            guard rows.count == Self.rowsPerRead, let last = rows.last else { break }
             lastRow = last.at
         }
         return left.sorted()

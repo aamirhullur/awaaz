@@ -211,7 +211,7 @@ import Testing
     }
 
     // ADR 0007 D101
-    @Test(arguments: [0, 1, 5_000, 5_001])
+    @Test(arguments: [0, 1, 500, 501, 1_250])
     func removesWhatASweepUnderOneLockRemoved(takes: Int) throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(
