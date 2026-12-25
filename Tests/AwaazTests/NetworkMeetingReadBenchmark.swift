@@ -78,4 +78,45 @@ struct NetworkMeetingReadBenchmark {
             }
         }
     }
+
+    @Test func oneVoiceTalkingOn() throws {
+        for count in [900, 1800, 3600, 7200, 14400] {
+            for ending in ["", "."] {
+                let lines = (0..<count).map { line in
+                    MeetingLineRecord(
+                        id: Int64(line) + 1, track: .call, start: Double(line) * 4,
+                        end: Double(line) * 4 + 3.5, heard: Self.words,
+                        text: Self.words + ending)
+                }
+                let transcript = MeetingTranscript(
+                    meeting: Self.meeting(0, lines: 1).meeting, speakers: [], lines: lines)
+                let name =
+                    "\(count) lines of one voice, \(ending.isEmpty ? "no" : "with") full stops"
+                var turns = 0
+                Self.say("\(name), turns today", 5) {
+                    turns = MeetingConversation(transcript).turns.count
+                }
+                var joined = 0
+                Self.say("\(name), candidate: lines appended in place", 5) {
+                    joined = Self.appended(lines)
+                }
+                #expect(joined == turns)
+            }
+        }
+    }
+
+    static func appended(_ lines: [MeetingLineRecord]) -> Int {
+        var turns: [[MeetingLineRecord]] = []
+        for line in lines {
+            if let last = turns.last?.last, let start = turns.last?.first?.start,
+                last.end - start < MeetingConversation.paragraphLength
+                    || !MeetingConversation.endsASentence(last.text)
+            {
+                turns[turns.count - 1].append(line)
+            } else {
+                turns.append([line])
+            }
+        }
+        return turns.count
+    }
 }

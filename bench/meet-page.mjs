@@ -9,7 +9,15 @@ const dir = new URL("../Extensions/meet/extension/", import.meta.url);
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const file = (name) => readFileSync(new URL(name, dir), "utf8");
 
-const page = (tiles, filler) => `<!doctype html><meta charset=utf-8><style>.t{display:inline-block;width:120px;height:90px}.a{height:4px}.a.on{height:8px}</style>
+// Candidate: audio-level flicker inside a tile waits for the 250 ms read, which checks the phase itself.
+const now = "function changed() {\n    if (stopped) return;\n    step();";
+const lazy = `function changed(records) {
+    if (stopped) return;
+    const flicker = call.inCall && Array.isArray(records) && records.every((r) => r.type === "attributes" && (r.attributeName === "class" || r.attributeName === "data-audio-level") && r.target.closest("[data-participant-id]"));
+    if (!flicker) step();`;
+if (!file("content.js").includes(now)) throw new Error("content.js changed");
+
+const page = (tiles, filler, candidate) => `<!doctype html><meta charset=utf-8><style>.t{display:inline-block;width:120px;height:90px}.a{height:4px}.a.on{height:8px}</style>
 <body><div id=root><h1>Ready to join</h1></div>
 <div id=filler>${Array.from({ length: filler }, (_, i) => `<div><button aria-label="Item ${i}"><i>icon</i><span>Row ${i}</span></button><p>chat text ${i}</p></div>`).join("")}</div>
 <button aria-label="Turn off microphone" data-is-muted="false"></button>
@@ -20,7 +28,7 @@ const spent = { phase: [], read: [] };
 const keep = (name, into) => { const real = window[name]; window[name] = (...a) => { const t = performance.now(); try { return real(...a); } finally { into.push(performance.now() - t); } }; };
 keep("pagePhase", spent.phase); keep("readCall", spent.read);
 </script>
-<script>${file("content.js")}</script>
+<script>${candidate ? file("content.js").replace(now, lazy) : file("content.js")}</script>
 <script>
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
@@ -38,11 +46,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   }
   const wall = performance.now() - began;
   const stat = (list) => { const s = [...list].sort((a, b) => a - b); return { calls: s.length, medianMs: s[s.length >> 1], worstMs: s.at(-1), msPerSecond: s.reduce((a, b) => a + b, 0) / wall * 1000 }; };
-  await fetch("/result", { method: "POST", body: JSON.stringify({ tiles: ${tiles}, filler: ${filler}, elements: document.querySelectorAll("*").length, frames, sent: [...new Set(sent)], phase: stat(spent.phase), read: stat(spent.read) }) });
+  await fetch("/result", { method: "POST", body: JSON.stringify({ candidate: ${candidate}, tiles: ${tiles}, filler: ${filler}, elements: document.querySelectorAll("*").length, frames, sent: [...new Set(sent)], phase: stat(spent.phase), read: stat(spent.read) }) });
 })();
 </script>`;
 
-for (const [tiles, filler] of [[6, 100], [16, 100], [49, 100], [16, 1000], [49, 1000], [49, 2000]]) {
+for (const [tiles, filler, candidate] of [[16, 100], [49, 100], [49, 1000]].flatMap((size) => [[...size, false], [...size, true]])) {
   await new Promise((resolve) => {
     let child;
     const end = () => {
@@ -58,7 +66,7 @@ for (const [tiles, filler] of [[6, 100], [16, 100], [49, 100], [16, 1000], [49, 
     const server = createServer((request, response) => {
       if (request.url !== "/result") {
         response.setHeader("content-type", "text/html");
-        return response.end(page(tiles, filler));
+        return response.end(page(tiles, filler, candidate));
       }
       let body = "";
       request.on("data", (piece) => (body += piece));

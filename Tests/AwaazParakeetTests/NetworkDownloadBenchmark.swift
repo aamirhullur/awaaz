@@ -6,7 +6,7 @@ import Testing
 
 @testable import AwaazParakeet
 
-private final class FileServer: Sendable {
+final class FileServer: Sendable {
     enum Cut: Sendable {
         case whole
         case drop(after: Int)
@@ -32,7 +32,8 @@ private final class FileServer: Sendable {
         file = open(path, O_RDONLY)
         size = Int(lseek(file, 0, SEEK_END))
         self.plan = plan
-        listener = socket(AF_INET, SOCK_STREAM, 0)
+        let opened = socket(AF_INET, SOCK_STREAM, 0)
+        listener = opened
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -40,8 +41,8 @@ private final class FileServer: Sendable {
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let made = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(listener, $0, length) == 0 && Darwin.listen(listener, 8) == 0
-                    && getsockname(listener, $0, &length) == 0
+                Darwin.bind(opened, $0, length) == 0 && Darwin.listen(opened, 8) == 0
+                    && getsockname(opened, $0, &length) == 0
             }
         }
         try #require(made)
