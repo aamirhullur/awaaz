@@ -590,7 +590,7 @@ final class AppState {
                 await meetings.open(opened.store)
                 callWatcher.startsAllowed()
                 // ADR 0017 D12
-                transcripts.store = opened.store
+                await transcripts.take(opened.store)
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
