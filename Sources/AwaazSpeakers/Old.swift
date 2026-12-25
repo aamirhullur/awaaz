@@ -1,10 +1,31 @@
-import Foundation
+import Synchronization
 
 enum Old {
-    nonisolated(unsafe) static var linkage = false
-    nonisolated(unsafe) static var reconstruction = false
-    nonisolated(unsafe) static var slackScale: Float = 1
-    nonisolated(unsafe) static var times: [String: Duration] = [:]
+    struct Setting {
+        var linkage = false
+        var reconstruction = false
+        var slackScale: Float = 1
+        var times: [String: Duration] = [:]
+    }
+
+    static let setting = Mutex(Setting())
+
+    static var linkage: Bool {
+        get { setting.withLock { $0.linkage } }
+        set { setting.withLock { $0.linkage = newValue } }
+    }
+    static var reconstruction: Bool {
+        get { setting.withLock { $0.reconstruction } }
+        set { setting.withLock { $0.reconstruction = newValue } }
+    }
+    static var slackScale: Float {
+        get { setting.withLock { $0.slackScale } }
+        set { setting.withLock { $0.slackScale = newValue } }
+    }
+    static var times: [String: Duration] {
+        get { setting.withLock { $0.times } }
+        set { setting.withLock { $0.times = newValue } }
+    }
 
     static func time<T>(_ stage: String, _ work: () throws -> T) rethrows -> T {
         let began = ContinuousClock.now

@@ -55,12 +55,13 @@ import Testing
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
         "AwaazSpeakersTests/LongMeetingBenchmark.swift": .init(
-            ["static let clock = ContinuousClock()"],
-            "times sorting the voices of long made-up calls, stage by stage, and prints it; nothing waits on it"
-        ),
-        "AwaazTests/LongMeetingBenchmark.swift": .init(
-            ["static let clock = ContinuousClock()"],
-            "times what each line and the end of a long made-up call cost and prints it; nothing waits on it"
+            [
+                "let clock = ContinuousClock()", "let began = ContinuousClock.now",
+                "walls.append(ContinuousClock.now - began)", "usleep(2000)",
+                "let began = ContinuousClock().now",
+                "times.append((ContinuousClock().now - began) / batch.count)",
+            ],
+            "times sorting the voices of long made-up calls and prints it; nothing waits on it"
         ),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
