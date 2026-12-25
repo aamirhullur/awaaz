@@ -263,7 +263,8 @@ UNTRACED = re.compile(
     r"\boperator\b|\bprecedencegroup\b|\bmacro\b|@_\w+|\bfunc\s+[^\w\s`]|@objc\b"
     r"|\b(?:ExpressibleBy|TestScoping|TestTrait|SuiteTrait|XCTestObservation)\w*|\bimport\s+XCTest\b")
 DECLARATION = re.compile(
-    r"\b(struct|class|enum|actor|protocol|extension|typealias|func|var|let|case|init|subscript"
+    r"\b(struct|class(?!\s+(?:func|var|let|subscript)\b)|enum|actor|protocol|extension|typealias"
+    r"|func|var|let|case|init|subscript"
     r"|associatedtype)\b[ \t]*(`?[A-Za-z_][\w.]*`?)?|([{}()\[\],])")
 TYPES = {"struct", "class", "enum", "actor", "protocol"}
 WORD = re.compile(r"\w+")
@@ -321,8 +322,6 @@ def declared_names(text, own, concrete):
             continue
         last = keyword
         before = re.split(r"[\n;}]", code[:token.start()])[-1]
-        if keyword == "class" and name in ("func", "var", "let", "subscript"):
-            continue
         head = code[token.end():code.find("{", token.end()) if "{" in code[token.end():] else None]
         if keyword == "extension":
             if name is None or ":" in head:
@@ -342,6 +341,25 @@ def declared_names(text, own, concrete):
             continue
         names.add(name.strip("`"))
     return None if stack else names
+
+
+# ADR 0013 D456
+def unfiltered_test(text):
+    """Whether a test in the file is in no type named `...Tests`, so that no filter the gate
+    writes from suites_of's names would run it."""
+    stack, pending = [], None
+    for keyword, name, test, member, brace in TOKEN.findall(code_only(text)):
+        if test:
+            if not any(each and each.endswith("Tests") for each in stack):
+                return True
+        elif keyword and not name[0].islower():
+            pending = name.split(".")[-1]
+        elif brace == "{":
+            stack.append(pending)
+            pending = None
+        elif brace and stack:
+            stack.pop()
+    return False
 
 
 # ADR 0013 D456
@@ -380,7 +398,7 @@ def reached_from(start, files, concrete):
         if mine is None or names is None:
             return None
         if TESTS.search(code[path]):
-            if not mine or re.search(r"^@Test\b", code[path], re.M):
+            if not mine or unfiltered_test(files[path]):
                 return None
             suites |= mine
             names = names | mine
@@ -838,6 +856,17 @@ def reached_self_test(both):
          {"Tests/R/Bench.swift": "struct Bench {\n    @Test func h() { FakeClock() }\n}\n"}, None),
         ("a test outside any suite is not traced", "Tests/R/FakeClock.swift",
          {"Tests/R/LooseTests.swift": "struct LooseTests {}\n@Test func i() { FakeClock() }\n"}, None),
+        ("a suite not named Tests beside one that is, is not traced", "Tests/R/FakeClock.swift",
+         {"Tests/R/MixedTests.swift": "struct MixedTests {\n    @Test func l() {}\n}\n"
+          "@Suite struct Bench {\n    @Test func m() { FakeClock() }\n}\n"}, None),
+        ("a suite inside one named Tests is traced to the outer one", "Tests/R/FakeClock.swift",
+         {"Tests/R/OuterTests.swift": "struct OuterTests {\n    struct Inner {\n"
+          "        @Test func n() { FakeClock() }\n    }\n}\n"}, clock | {"OuterTests"}),
+        ("a class member added to an app type reaches the suites that name it", "Tests/R/Desk.swift",
+         {"Tests/R/Desk.swift": "extension AudioDevice {\n    class var desk: Int { 1 }\n"
+          "    class func shelf() {}\n}\n",
+          "Tests/R/ShelfTests.swift": "struct ShelfTests {\n    @Test func o() { pick(.shelf()) }\n}\n"},
+         {"DeviceTests", "ShelfTests"}),
         ("a value bound on the next line is not traced", "Tests/R/Two.swift",
          {"Tests/R/Two.swift": "let one = make(\n    1), two = 2\n"}, None),
         ("a private type does not hide the one after it", "Tests/R/Pair.swift",
