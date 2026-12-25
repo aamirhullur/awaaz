@@ -7,6 +7,7 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "takes"
 
     enum Columns {
+        static let id = Column(CodingKeys.id)
         static let startedAt = Column(CodingKeys.startedAt)
         static let createdAt = Column(CodingKeys.createdAt)
     }

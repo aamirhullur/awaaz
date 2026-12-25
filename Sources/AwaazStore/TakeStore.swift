@@ -144,23 +144,71 @@ public final class TakeStore: Sendable {
     }
 
     // ADR 0007 D99
-    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
-    public func takes(matching query: String, limit: Int, before: Date) throws -> [TakeRecord] {
-        let pattern = Self.likePattern(query)
-        return try queue.read { db in
-            try TakeRow.listed
-                .filter(
-                    sql: """
-                        startedAt < ?
-                          AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
-                               OR appName LIKE ? ESCAPE '\\')
-                        """,
-                    arguments: [before.timeIntervalSinceReferenceDate, pattern, pattern, pattern]
-                )
-                .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
-                .limit(limit)
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
+    @concurrent public func takes(
+        matching query: String, limit: Int, before: Date
+    ) async throws -> [TakeRecord] {
+        var found: [TakeRecord] = []
+        var end: Double? = before.timeIntervalSinceReferenceDate
+        while let before = end, found.count < limit {
+            try Task.checkCancellation()
+            let left = limit - found.count
+            let slice = try await onQueue { store in
+                try store.slice(matching: query, limit: left, before: before)
+            }
+            found += slice.takes
+            end = slice.start
+        }
+        return found
+    }
+
+    static let searchSlice = 500
+
+    private func slice(
+        matching query: String, limit: Int, before: Double
+    ) throws -> (takes: [TakeRecord], start: Double?) {
+        try queue.read { db in
+            let start = try Double.fetchOne(
+                db,
+                sql: """
+                    SELECT startedAt FROM takes WHERE startedAt < ?
+                    ORDER BY startedAt DESC LIMIT 1 OFFSET ?
+                    """,
+                arguments: [before, Self.searchSlice - 1])
+            var request = Self.holding(query, before: before)
+            if let start {
+                request = request.filter(TakeRow.Columns.startedAt >= start)
+            }
+            return (try request.limit(limit).fetchAll(db).map { try $0.record() }, start)
+        }
+    }
+
+    // ADR 0011 D144
+    /// Those of the takes `ids` that `takes(matching:limit:before:)` finds, in the same order, read by id and so without a search.
+    public func takes(
+        _ ids: [UUID], matching query: String, before: Date
+    ) throws -> [TakeRecord] {
+        try queue.read { db in
+            try Self.holding(query, before: before.timeIntervalSinceReferenceDate)
+                .filter(ids.map(\.uuidString).contains(TakeRow.Columns.id))
                 .fetchAll(db).map { try $0.record() }
         }
+    }
+
+    private static func holding(
+        _ query: String, before: Double
+    ) -> QueryInterfaceRequest<TakeRow> {
+        let pattern = likePattern(query)
+        return TakeRow.listed
+            .filter(
+                sql: """
+                    startedAt < ?
+                      AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
+                           OR appName LIKE ? ESCAPE '\\')
+                    """,
+                arguments: [before, pattern, pattern, pattern]
+            )
+            .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
     }
 
     /// One take by id with its words, or nil.

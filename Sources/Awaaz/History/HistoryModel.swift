@@ -24,6 +24,9 @@ final class HistoryModel {
     private(set) var found: [HistoryRow] = []
     private(set) var foundHasOlder = false
     @ObservationIgnored private var foundLimit = HistoryModel.limit
+    @ObservationIgnored private(set) var search: Task<Void, Never>?
+    @ObservationIgnored private var slowSearch: Task<Void, Never>?
+    private(set) var searchIsSlow = false
     private(set) var todayStats: TakeStats?
     private(set) var weekStats: TakeStats?
     private(set) var outcomes: [HistoryRow.ID: [FixOutcome]] = [:]
@@ -45,6 +48,9 @@ final class HistoryModel {
         didSet {
             guard query != oldValue else { return }
             foundLimit = Self.limit
+            let query = searched
+            found = found.filter { Self.matches($0, query) }
+            foundHasOlder = false
             find()
             derive()
             leaveADayOnlyTheSearchReached()
@@ -79,11 +85,14 @@ final class HistoryModel {
     }
 
     func reload() {
+        reload(restoring: [])
+    }
+
+    private func reload(restoring restored: [HistoryRow.ID]) {
         guard let store else {
             hasStoredHistory = false
-            found = []
-            foundHasOlder = false
             hasOlder = false
+            find()
             rows = []
             outcomes = [:]
             todayStats = nil
@@ -99,8 +108,10 @@ final class HistoryModel {
                 try records.last.map {
                     try !store.takes(limit: 1, before: $0.startedAt).isEmpty
                 } ?? false
-            try readFound(from: store, before: records.last?.startedAt)
+            found = try stillFound(
+                in: store, before: records.last?.startedAt, restored: restored)
             rows = records.map(HistoryRow.init)
+            find()
             try readStats(from: store)
             outcomes = Dictionary(
                 grouping: try store.fixOutcomes(takes: (rows + found).map(\.id)), by: \.takeID)
@@ -126,8 +137,8 @@ final class HistoryModel {
         if isSearching {
             guard foundHasOlder else { return }
             foundLimit += Self.limit
+            foundHasOlder = false
             find()
-            derive()
             return
         }
         guard hasOlder, let store, let oldest = rows.last else { return }
@@ -222,7 +233,11 @@ final class HistoryModel {
     }
 
     var isSearching: Bool {
-        !query.trimmingCharacters(in: .whitespaces).isEmpty
+        !searched.isEmpty
+    }
+
+    private var searched: String {
+        query.trimmingCharacters(in: .whitespaces)
     }
 
     func entries(of section: HistorySection) -> [HistoryEntry] {
@@ -322,7 +337,7 @@ final class HistoryModel {
         } catch {
             fail("A take could not be restored", error)
         }
-        reload()
+        reload(restoring: removed.map(\.record.id))
         selection = Set(removed.map(\.record.id))
     }
 
@@ -344,8 +359,7 @@ final class HistoryModel {
             hasStoredHistory = false
             depth = nil
             hasOlder = false
-            found = []
-            foundHasOlder = false
+            find()
             rows = []
             outcomes = [:]
             selection = []
@@ -445,7 +459,7 @@ final class HistoryModel {
     }
 
     private func derive() {
-        let query = query.trimmingCharacters(in: .whitespaces)
+        let query = searched
         let filtered =
             rows.filter { filter.admits($0) && Self.matches($0, query) }
             + found.filter(filter.admits)
@@ -481,29 +495,52 @@ final class HistoryModel {
         }
     }
 
+    // ADR 0011 D144
     private func find() {
-        guard let store else { return }
-        do {
-            try readFound(from: store, before: hasOlder ? rows.last?.startedAt : nil)
-            outcomes.merge(
-                Dictionary(
-                    grouping: try store.fixOutcomes(takes: found.map(\.id)), by: \.takeID)
-            ) { _, new in new }
-        } catch {
-            fail("History could not be read", error)
-        }
-    }
-
-    private func readFound(from store: TakeStore, before oldest: Date?) throws {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty, hasOlder, let oldest else {
+        search?.cancel()
+        search = nil
+        slowSearch?.cancel()
+        searchIsSlow = false
+        guard isSearching, hasOlder, let store, let oldest = rows.last?.startedAt else {
             found = []
             foundHasOlder = false
             return
         }
-        let matches = try store.takes(matching: query, limit: foundLimit + 1, before: oldest)
-        foundHasOlder = matches.count > foundLimit
-        found = matches.prefix(foundLimit).map(HistoryRow.init)
+        let query = searched
+        let limit = foundLimit
+        search = Task {
+            do {
+                let matches = try await store.takes(
+                    matching: query, limit: limit + 1, before: oldest)
+                let ids = matches.prefix(limit).map(\.id)
+                let read = try await store.onQueue { store in try store.fixOutcomes(takes: ids) }
+                guard !Task.isCancelled else { return }
+                foundHasOlder = matches.count > limit
+                found = matches.prefix(limit).map(HistoryRow.init)
+                outcomes.merge(Dictionary(grouping: read, by: \.takeID)) { _, new in new }
+                derive()
+            } catch {
+                guard !Task.isCancelled else { return }
+                fail("History could not be read", error)
+            }
+            slowSearch?.cancel()
+            searchIsSlow = false
+        }
+        slowSearch = Task {
+            try? await Task.sleep(for: Brand.Timing.searchIsSlow)
+            guard !Task.isCancelled else { return }
+            searchIsSlow = true
+        }
+    }
+
+    // ADR 0011 D144
+    private func stillFound(
+        in store: TakeStore, before oldest: Date?, restored: [HistoryRow.ID]
+    ) throws -> [HistoryRow] {
+        guard isSearching, hasOlder, let oldest else { return [] }
+        return try store.takes(
+            (rows + found).map(\.id) + restored, matching: searched, before: oldest
+        ).map(HistoryRow.init)
     }
 
     // ADR 0011 D151
