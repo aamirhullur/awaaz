@@ -15,7 +15,7 @@ extension OffscreenUI {
             case shortWords
             case longWords
             case newLines
-            case rightToLeft
+            case fromTheRight
             case turnsRightToLeft
             case turnsLeftToRight
             case mixed
@@ -174,7 +174,7 @@ private enum PreviewSpeech {
         "that", "our", "draft", "needs", "another", "careful", "review", "before", "lunch.",
         "We", "could", "TV", "AV", "well-known", "3,400", "kettle", "near", "(maybe)", "window",
     ]
-    private static let rightToLeft = [
+    private static let fromTheRight = [
         "\u{645}\u{646}", "\u{641}\u{636}\u{644}\u{643}", "\u{627}\u{644}\u{62D}\u{62F}\u{64A}",
         "\u{627}\u{62C}\u{62A}\u{645}\u{627}\u{639}\u{60C}", "25", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}",
         "\u{5D2}\u{5DF}.", "(\u{64A}\u{648}\u{645})",
@@ -204,10 +204,10 @@ private enum PreviewSpeech {
                 + (index % 9 == 4 ? String(repeating: "abcdeffi", count: 20) : one(of: english))
         case .newLines:
             return (index % 13 == 12 ? "\n" : index % 29 == 28 ? "\n\n- " : gap) + one(of: english)
-        case .rightToLeft: return gap + one(of: rightToLeft)
-        case .turnsRightToLeft: return gap + one(of: index < 12 ? english : rightToLeft)
-        case .turnsLeftToRight: return gap + one(of: index < 12 ? rightToLeft : english)
-        case .mixed: return gap + one(of: index % 5 < 3 ? english : rightToLeft)
+        case .fromTheRight: return gap + one(of: fromTheRight)
+        case .turnsRightToLeft: return gap + one(of: index < 12 ? english : fromTheRight)
+        case .turnsLeftToRight: return gap + one(of: index < 12 ? fromTheRight : english)
+        case .mixed: return gap + one(of: index % 5 < 3 ? english : fromTheRight)
         case .noSpaces:
             return gap + (0..<60).map { han[($0 * 7 + $0 / 11 + index) % han.count] }.joined()
         case .picturesAndScripts: return gap + one(of: scripts)
