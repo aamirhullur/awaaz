@@ -2442,13 +2442,13 @@ TextKit is not asked for the whole take each time. The starts found are kept, an
 
 Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.Start.direction, PreviewLines.words(_:from:)), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.Word.holdsRightToLeft)
 
-A paragraph runs left to right or right to left by its first letter, which the cut can leave out: a take that begins in English and goes on in Arabic would turn around. So text cut inside a paragraph gets an invisible mark of the paragraph's direction in front. Only text that holds right to left letters needs it.
+A paragraph runs left to right or right to left by its first letter, which the cut can leave out: a take that begins in English and goes on in Arabic would turn around, and so would one that begins in Arabic and goes on in English. So text cut inside a paragraph gets an invisible mark of the paragraph's direction in front. Text with no right to left letters, in a paragraph that runs left to right, does not need it.
 
 ### D427. The tail is drawn where the whole text would be
 
 Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer.offset(of:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyFrameIsTheWholeTextsLastLines(_:scale:))
 
-Lines are 21.334 pt apart, and SwiftUI rounds a text's height up to a pixel before the block lines its bottom up. How much that adds depends on the number of lines, so the same line sat up to 0.67 pt higher or lower with older lines left out, and its letters were drawn differently. The renderer moves the tail by the difference between the two roundings. The test holds each frame of a scripted take against the whole text, pixel for pixel.
+Lines are 21.334 pt apart, and SwiftUI rounds a text's height up to a pixel before the block lines its bottom up. How much that adds depends on the number of lines, so the same line sat up to 0.67 pt higher or lower with older lines left out, and its letters were drawn differently. The renderer moves the tail by the difference between the two roundings. The test holds frames of a scripted take against the whole text, pixel for pixel; with `AWAAZ_BENCH=1` it films every step of each motion, at both display scales, with and without reduced motion and increased contrast.
 
 ### D428. Nothing is drawn again while no word moves
 
