@@ -50,6 +50,13 @@ import Testing
                 "print( words.count) ContinuousClock.now - started) )",
                 "let clock = ContinuousClock.now", "let elapsed = ContinuousClock.now - clock",
             ], "times the matcher for a person's export and prints it; nothing waits on it"),
+        "AwaazStoreTests/ExportBenchmark.swift": .init(
+            [
+                "static let clock = ContinuousClock()",
+                "while let self, self.sample() { usleep(2000) }", "usleep(2000)",
+                "usleep(5000)", "usleep(300_000)",
+            ],
+            "times exports and prints them, only when the bench is asked for; nothing waits on it"),
         "AwaazTests/MeetingStandupTests.swift": .init(
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
