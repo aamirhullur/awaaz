@@ -28,6 +28,7 @@ final class HistoryModel {
     private(set) var foundHasOlder = false
     @ObservationIgnored private var everyMatch: (query: String, found: [HistoryRow])?
     @ObservationIgnored private var foundLimit = HistoryModel.limit
+    @ObservationIgnored private var endReached: HistoryRow.ID?
     @ObservationIgnored private(set) var search: Task<Void, Never>?
     @ObservationIgnored private var slowSearch: Task<Void, Never>?
     private(set) var searchIsSlow = false
@@ -55,6 +56,7 @@ final class HistoryModel {
             let query = searched
             found = found.filter { Self.holds($0, query) }
             foundHasOlder = false
+            endReached = nil
             find()
             derive()
             leaveADayOnlyTheSearchReached()
@@ -139,7 +141,10 @@ final class HistoryModel {
 
     func loadOlder() {
         if isSearching {
-            guard foundHasOlder else { return }
+            guard foundHasOlder else {
+                endReached = filteredRows.last?.id
+                return
+            }
             foundLimit += Self.limit
             foundHasOlder = false
             find()
@@ -530,6 +535,13 @@ final class HistoryModel {
                 if !foundHasOlder { everyMatch = (query, found) }
                 outcomes.merge(Dictionary(grouping: read, by: \.takeID)) { _, new in new }
                 derive()
+                // ADR 0011 D144
+                let waits = endReached != nil && endReached == filteredRows.last?.id
+                endReached = nil
+                if waits, foundHasOlder {
+                    loadOlder()
+                    return
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 fail("History could not be read", error)

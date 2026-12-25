@@ -332,6 +332,35 @@ import Testing
     }
 
     // ADR 0011 D144
+    @Test func theEndReachedDuringASearchStillReadsTheNextPage() async throws {
+        try await withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            func take(_ app: String, minutesAgo: Double) -> TakeRecord {
+                TakeRecord(
+                    startedAt: yesterday.addingTimeInterval(-minutesAgo * 60), durationMs: 2000,
+                    rawText: "take", finalText: "take", mode: .dictate, appBundleID: nil,
+                    appName: app)
+            }
+            let listed = take("Notes", minutesAgo: 0)
+            let old = take("Notes", minutesAgo: 1000)
+            for record in [listed, old] { try store.save(record, audioData: nil) }
+            for index in 1...(2 * HistoryModel.limit + 10) {
+                try store.save(take("Mail", minutesAgo: Double(index)), audioData: nil)
+            }
+            history.reload()
+            history.filter = .app("Notes")
+            history.query = "take"
+            #expect(history.filteredRows.map(\.id) == [listed.id])
+            let first = try #require(history.search)
+            history.loadOlder()
+            await first.value
+            await history.search?.value
+            #expect(history.filteredRows.map(\.id) == [listed.id, old.id])
+        }
+    }
+
+    // ADR 0011 D144
     @Test func aChangeToAFoundTakeShowsAtOnce() async throws {
         try await withHistory { history, store in
             let trips = try saveTrips(in: store)
