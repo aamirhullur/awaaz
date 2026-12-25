@@ -264,25 +264,50 @@ UNTRACED = re.compile(
     r"|\b(?:ExpressibleBy|TestScoping|TestTrait|SuiteTrait|XCTestObservation)\w*|\bimport\s+XCTest\b")
 DECLARATION = re.compile(
     r"\b(struct|class|enum|actor|protocol|extension|typealias|func|var|let|case|init|subscript"
-    r"|associatedtype)\b[ \t]*(`?[A-Za-z_][\w.]*`?)?|([{}()\[\]])")
+    r"|associatedtype)\b[ \t]*(`?[A-Za-z_][\w.]*`?)?|([{}()\[\],])")
 TYPES = {"struct", "class", "enum", "actor", "protocol"}
 WORD = re.compile(r"\w+")
+CALLED_UNNAMED = re.compile(r"callAsFunction|appendInterpolation|build[A-Z]\w*|make\w*Iterator"
+                            r"|wrappedValue|projectedValue|hash|encode|description|next")
 
 
 # ADR 0013 D456
-def declared_names(text, own):
+@functools.cache
+def app_types():
+    """The types Sources declares that are not protocols, and the two of Swift's own that the
+    tests extend. A protocol's extension can give a type
+    a method that nothing using it names."""
+    kinds = {"AsyncStream": {"struct"}, "UInt8": {"struct"}}
+    for folder, _, files in os.walk("Sources"):
+        for file in files:
+            if file.endswith(".swift"):
+                with open(os.path.join(folder, file), encoding="utf-8") as source:
+                    for kind, name in re.findall(
+                            r"\b(struct|class|enum|actor|protocol)\s+([A-Z]\w*)", source.read()):
+                        kinds.setdefault(name, set()).add(kind)
+    return {name for name, found in kinds.items() if "protocol" not in found}
+
+
+# ADR 0013 D456
+def declared_names(text, own, concrete):
     """The names through which code in another file can first reach what a shared test file
     declares: its outermost types, functions and values, and the members it adds in an extension
-    of a type outside own, the types the shared files declare. A member of its own type is reached
-    through a value of that type, which some file on the way had to name. None when a use need not
-    name anything: an operator, a macro, a conformance or an initializer added to another type,
-    several values bound in one declaration, or a declaration the reader cannot place."""
+    of a type outside own, the outermost types its test target declares, with that type's name. A
+    member of its own type is reached through a value of that type, which some file on the way had
+    to name. None when a use need not name anything: an operator, a macro, a member Swift calls by
+    itself, a conformance or an initializer added to another type, any extension of a type not in
+    concrete, which may be a protocol, several values bound in one declaration, or a declaration
+    the reader cannot place."""
     code = code_only(text)
     if UNTRACED.search(code):
         return None
-    names, stack, pending = set(), [], None
+    names, stack, pending, last = set(), [], None, None
     for token in DECLARATION.finditer(code):
         keyword, name, bracket = token.groups()
+        if bracket == ",":
+            if last in ("var", "let") and all(each == "foreign" for each in stack):
+                return None
+            continue
         if bracket:
             if bracket == "{":
                 stack.append(pending or "body")
@@ -294,7 +319,8 @@ def declared_names(text, own):
             continue
         if any(each != "foreign" for each in stack):
             continue
-        before = code[code.rfind("\n", 0, token.start()) + 1:token.start()]
+        last = keyword
+        before = re.split(r"[\n;}]", code[:token.start()])[-1]
         if keyword == "class" and name in ("func", "var", "let", "subscript"):
             continue
         head = code[token.end():code.find("{", token.end()) if "{" in code[token.end():] else None]
@@ -302,13 +328,13 @@ def declared_names(text, own):
             if name is None or ":" in head:
                 return None
             pending = "own" if name.split(".")[0] in own else "foreign"
-            if pending == "own":
-                names.add(name.split(".")[0])
+            if pending == "foreign" and name.split(".")[-1] not in concrete:
+                return None
+            names.add(name.split(".")[0 if pending == "own" else -1])
             continue
-        if keyword in ("init", "subscript") or name in (None, "callAsFunction"):
+        if keyword in ("init", "subscript") or name is None:
             return None
-        line = code[token.end():].split("\n", 1)[0]
-        if keyword in ("var", "let") and "," in re.sub(r"\([^()]*\)|\[[^][]*\]", "", line):
+        if stack and CALLED_UNNAMED.fullmatch(name):
             return None
         if keyword in TYPES:
             pending = "own"
@@ -319,32 +345,49 @@ def declared_names(text, own):
 
 
 # ADR 0013 D456
-def reached(shared, files):
+def reached(shared, files, concrete=None):
     """The suites that can reach what the shared test files declare, or None when that cannot be
     told. A test file of the same target that names one of the declared names reaches it; a test
     target cannot see another's files. What each file on the way declares is followed in turn, a
     suite's file included, since other suites use its helpers, until no file is added. Names are
-    matched as words, so a chance match adds a suite and never drops one."""
-    if any(name.startswith("Tests/AwaazTestSupport/") for name in shared):
+    matched as words, so a chance match adds a suite and never drops one. Each shared file must
+    reach a suite of its own, so one that reaches none is not hidden by another."""
+    suites = set()
+    for path in shared:
+        found = reached_from(path, files, app_types() if concrete is None else concrete)
+        if not found:
+            return None
+        suites |= found
+    return suites
+
+
+# ADR 0013 D456
+def reached_from(start, files, concrete):
+    """reached for one shared file; an empty set when no suite names what it declares."""
+    if start.startswith("Tests/AwaazTestSupport/"):
         return None
+    target = start.split("/")[1]
+    files = {path: text for path, text in files.items() if path.split("/")[1] == target}
     code = {path: code_only(text) for path, text in files.items()}
-    words = {path: set(WORD.findall(with_interpolations(text))) for path, text in files.items()}
-    own = {name for text in code.values()
-           for name in re.findall(r"\b(?:struct|class|enum|actor|protocol)\s+([A-Z]\w*)", text)}
-    found, pending, suites = set(shared), list(shared), set()
+    words = {path: set(WORD.findall(with_interpolations(text))) | set(re.findall(r"`(\w+)`", text))
+             for path, text in files.items()}
+    own = {name for text in code.values() for name in re.findall(
+        r"^(?:\S[^\n{]*?\b)?(?:struct|class|enum|actor|protocol)[ \t]+([A-Z]\w*)", text, re.M)}
+    found, pending, suites = {start}, [start], set()
     while pending:
         path = pending.pop()
-        mine, names = suites_of(files[path]), declared_names(files[path], own)
+        mine, names = suites_of(files[path]), declared_names(files[path], own, concrete)
         if mine is None or names is None:
             return None
         if TESTS.search(code[path]):
+            if not mine or re.search(r"^@Test\b", code[path], re.M):
+                return None
             suites |= mine
             names = names | mine
         elif not names:
             return None
-        target = path.split("/")[1]
         for other in files:
-            if other not in found and other.split("/")[1] == target and names & words[other]:
+            if other not in found and names & words[other]:
                 found.add(other)
                 pending.append(other)
     return suites
@@ -469,7 +512,7 @@ def changed_suites(base):
     return suites_asked(names, test_files())
 
 
-def suites_asked(names, files):
+def suites_asked(names, files, concrete=None):
     """The suites the changed files ask for, the shared files among them that cannot be traced to
     suites, the suites asked for that are source scans (ADR 0013 D419), and those asked for only
     because a changed shared file reaches them (ADR 0013 D456)."""
@@ -483,7 +526,7 @@ def suites_asked(names, files):
             shared.append(name)
         else:
             suites |= found
-    traced = reached(shared, files) if shared else set()
+    traced = reached(shared, files, concrete) if shared else set()
     if traced:
         print(f"flake gate: shared test files changed ({', '.join(shared)}), which reach "
               f"{len(traced)} suites")
@@ -774,8 +817,33 @@ def reached_self_test(both):
          "Tests/R/FakeClock+More.swift", {}, clock),
         ("a member added to an app type reaches the suites that name it",
          "Tests/R/Devices.swift", {}, {"DeviceTests"}),
-        ("a file nothing names reaches no suite", "Tests/R/Lost.swift",
-         {"Tests/R/Lost.swift": "struct Lost {}\n"}, set()),
+        ("a file nothing names is not traced", "Tests/R/Lost.swift",
+         {"Tests/R/Lost.swift": "struct Lost {}\n"}, None),
+        ("a default method added to an app protocol is not traced", "Tests/R/Read.swift",
+         {"Tests/R/Read.swift": "extension Reader {\n    func read() -> Int { 1 }\n}\n"}, None),
+        ("a member Swift calls by itself is not traced", "Tests/R/Call.swift",
+         {"Tests/R/Call.swift": "extension AudioDevice {\n    func callAsFunction() {}\n}\n"}, None),
+        ("an app type sharing a nested test type's name is still an app type", "Tests/R/Desk.swift",
+         {"Tests/R/Desk.swift": "extension State {\n    static let desk = State()\n}\n"},
+         clock | {"DeviceTests"}),
+        ("an extension of a suite with traits is the target's own", "Tests/R/FakeClock.swift",
+         {"Tests/R/BaseTests.swift": "@Suite(.serialized, .timeLimit(.minutes(1))) struct BaseTests {}\n",
+          "Tests/R/MoreTests.swift": "extension BaseTests {\n    struct MoreTests {\n"
+          "        @Test func k() { FakeClock() }\n    }\n}\n"}, clock | {"BaseTests", "MoreTests"}),
+        ("a member of an app type reaches a suite that names only the type", "Tests/R/Read.swift",
+         {"Tests/R/Read.swift": "extension AudioDevice {\n    func read() {}\n}\n",
+          "Tests/R/KindTests.swift": "struct KindTests {\n    @Test func g() { go(AudioDevice()) }\n}\n"},
+         {"DeviceTests", "KindTests"}),
+        ("a suite not named Tests is not traced", "Tests/R/FakeClock.swift",
+         {"Tests/R/Bench.swift": "struct Bench {\n    @Test func h() { FakeClock() }\n}\n"}, None),
+        ("a test outside any suite is not traced", "Tests/R/FakeClock.swift",
+         {"Tests/R/LooseTests.swift": "struct LooseTests {}\n@Test func i() { FakeClock() }\n"}, None),
+        ("a value bound on the next line is not traced", "Tests/R/Two.swift",
+         {"Tests/R/Two.swift": "let one = make(\n    1), two = 2\n"}, None),
+        ("a private type does not hide the one after it", "Tests/R/Pair.swift",
+         {"Tests/R/Pair.swift": "private struct A {}; struct Desk {}\n",
+          "Tests/R/PairTests.swift": "struct PairTests {\n    @Test func j() { `Desk`() }\n}\n"},
+         {"PairTests"}),
         ("a file in AwaazTestSupport is not traced", "Tests/AwaazTestSupport/Wait.swift",
          {"Tests/AwaazTestSupport/Wait.swift": "func wait() {}\n"}, None),
         ("a conformance added to an app type is not traced", "Tests/R/Same.swift",
@@ -795,15 +863,16 @@ def reached_self_test(both):
         ("a file on the way that cannot be traced stops the trace", "Tests/R/FakeClock.swift",
          {"Tests/R/Bad.swift": "extension FakeClock: Marked {}\nextension Int: Marked {}\n"}, None),
     ]:
-        found = reached([changed], {**files, **extra})
+        found = reached([changed], {**files, **extra}, {"AudioDevice", "State"})
         if found != wanted:
             problems.append(f"reached: {label}: {found}, not {wanted}")
     with contextlib.redirect_stdout(io.StringIO()):
         asked = suites_asked(["Tests/R/FakeClock.swift", "Tests/R/DirectTests.swift"], files)
-        lost = suites_asked(["Tests/R/Lost.swift"], {**files, "Tests/R/Lost.swift": "struct Lost {}\n"})
+        lost = suites_asked(["Tests/R/FakeClock.swift", "Tests/R/Lost.swift"],
+                            {**files, "Tests/R/Lost.swift": "struct Lost {}\n"})
     if asked[:2] != (sorted(clock), []) or asked[3] != ["HelperTests", "RigTests"]:
         problems.append(f"reached: a changed suite beside a changed fake: {asked}")
-    if lost[1] != ["Tests/R/Lost.swift"]:
+    if lost[1] != ["Tests/R/FakeClock.swift", "Tests/R/Lost.swift"]:
         problems.append(f"reached: a shared file that reaches no suite was let through: {lost}")
     listing = ("AwaazTests.LinesFollowTests/a()\nAwaazTests.ModalLoopTests/b()\n")
     ran = []
