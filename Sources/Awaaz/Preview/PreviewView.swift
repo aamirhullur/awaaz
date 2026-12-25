@@ -3,6 +3,7 @@ import SwiftUI
 
 // ADR 0011 D283
 struct PreviewView: View {
+    static var old = false
     let model: PreviewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -87,14 +88,27 @@ struct PreviewView: View {
     // ADR 0011 D393
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PreviewTextBlock(
-                text: model.text, isRunning: isRunning, width: rowWidth, height: model.textHeight
-            ) { natural in
-                if natural != model.textHeight {
-                    model.textHeight = natural
+            Group {
+                if Self.old {
+                    OldTextBlock(
+                        text: model.text, isRunning: isRunning, height: model.textHeight
+                    ) { natural in
+                        if natural != model.textHeight {
+                            model.textHeight = natural
+                        }
+                    }
+                } else {
+                    PreviewTextBlock(
+                        text: model.text, isRunning: isRunning, width: rowWidth,
+                        height: model.textHeight
+                    ) { natural in
+                        if natural != model.textHeight {
+                            model.textHeight = natural
+                        }
+                    }
+                    .equatable()
                 }
             }
-            .equatable()
             // ADR 0011 D395
             .transaction { $0.animation = $0.panelGrowth?.height ?? $0.animation }
             .transaction {
