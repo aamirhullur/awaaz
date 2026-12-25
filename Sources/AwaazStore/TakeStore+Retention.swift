@@ -45,38 +45,51 @@ extension TakeStore {
 
     // ADR 0007 D101
     @discardableResult
-    func removeUnclaimedAudio() throws -> Int {
+    func removeUnclaimedAudio(
+        among listed: [String]? = nil, reached: (HousekeepingPoint) -> Void = { _ in }
+    ) throws -> Int {
         guard sweepsAudio else { return 0 }
         do {
-            return try sweepUnclaimedAudio().removed
+            return try sweepUnclaimedAudio(
+                among: listed ?? sealedAudioFiles(), givingWay: true, reached: reached
+            ).removed
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("sealed audio sweep skipped while another connection writes")
             return 0
         }
     }
 
-    func sweepUnclaimedAudio() throws -> (removed: Int, failure: POSIXError?) {
+    // ADR 0007 D101
+    /// Removes each file of `listed`, names in the takes folder read before this call, that no take claims: under the write lock, a few milliseconds of files at a time. `givingWay` waits before each access until nobody else uses the store.
+    func sweepUnclaimedAudio(
+        among listed: [String], givingWay: Bool = false,
+        reached: (HousekeepingPoint) -> Void = { _ in }
+    ) throws -> (removed: Int, failure: POSIXError?) {
+        guard !queue.isClosing else { throw TakeStoreError.closed }
+        let left = try unclaimed(among: listed, givingWay: givingWay, reached: reached)
+        var next = left.startIndex
         var removed = 0
         var firstFailure: POSIXError?
-        try queue.inTransaction(.immediate) { db in
-            let claimed = Set(
-                try String.fetchAll(
-                    db, sql: "SELECT audioPath FROM takes WHERE audioPath IS NOT NULL"))
-            for file in try sealedAudioFiles()
-            where !claimed.contains("\(Self.takesDirectoryName)/\(file.lastPathComponent)") {
-                if unlink(file.path(percentEncoded: false)) == 0 {
-                    removed += 1
-                    continue
-                }
-                let code = errno
-                guard code != ENOENT else { continue }
-                let error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-                firstFailure = firstFailure ?? error
-                Log.store.error(
-                    "sealed audio \(file.lastPathComponent, privacy: .public) not removed: \(error)"
-                )
+        while next < left.endIndex {
+            reached(.removing)
+            if givingWay { queue.waitForOthers() }
+            try queue.inTransaction(.immediate) { db in
+                let end = ContinuousClock.now + Self.longestHold
+                repeat {
+                    let name = left[next]
+                    next += 1
+                    guard try !Self.isClaimed(name, db) else { continue }
+                    switch removeSealedAudio(name) {
+                    case nil: removed += 1
+                    case .some(let error) where error.code == .ENOENT: break
+                    case .some(let error):
+                        firstFailure = firstFailure ?? error
+                        Log.store.error(
+                            "sealed audio \(name, privacy: .public) not removed: \(error)")
+                    }
+                } while next < left.endIndex && ContinuousClock.now < end
+                return .commit
             }
-            return .commit
         }
         if removed > 0 {
             Log.store.notice("removed \(removed) sealed audio files no take names")
@@ -84,14 +97,74 @@ extension TakeStore {
         return (removed, firstFailure)
     }
 
-    func sealedAudioFiles() throws -> [URL] {
+    // ADR 0007 D122
+    private static let longestHold: Duration = .milliseconds(4)
+    private static let idsPerRead = 5_000
+    private static let pathsPerRead = 500
+
+    private func unclaimed(
+        among listed: [String], givingWay: Bool, reached: (HousekeepingPoint) -> Void
+    ) throws -> [String] {
+        var left = Set(listed)
+        var lastID = ""
+        while !left.isEmpty {
+            reached(.readingClaims)
+            if givingWay { queue.waitForOthers() }
+            let ids = try queue.read { db in
+                try String.fetchAll(
+                    db, sql: "SELECT id FROM takes WHERE id > ? ORDER BY id LIMIT ?",
+                    arguments: [lastID, Self.idsPerRead])
+            }
+            for id in ids { left.remove(id + Self.sealedAudioSuffix) }
+            guard ids.count == Self.idsPerRead, let last = ids.last else { break }
+            lastID = last
+        }
+        // ADR 0007 D101
+        var lastRow: Int64 = 0
+        while !left.isEmpty {
+            reached(.readingClaims)
+            if givingWay { queue.waitForOthers() }
+            let rows = try queue.read { db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT rowid AS at, audioPath FROM takes
+                        WHERE rowid > ? ORDER BY rowid LIMIT ?
+                        """,
+                    arguments: [lastRow, Self.pathsPerRead]
+                ).map { (at: $0["at"] as Int64, path: $0["audioPath"] as String?) }
+            }
+            for row in rows {
+                guard let path = row.path, path.hasPrefix(Self.takesPrefix) else { continue }
+                left.remove(String(path.dropFirst(Self.takesPrefix.count)))
+            }
+            guard rows.count == Self.pathsPerRead, let last = rows.last else { break }
+            lastRow = last.at
+        }
+        return left.sorted()
+    }
+
+    private static func isClaimed(_ name: String, _ db: Database) throws -> Bool {
+        try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM takes WHERE id = ?)",
+            arguments: [String(name.dropLast(sealedAudioSuffix.count))]) ?? true
+    }
+
+    private func removeSealedAudio(_ name: String) -> POSIXError? {
+        let file = directory.appending(path: Self.takesPrefix + name)
+        guard unlink(file.path(percentEncoded: false)) != 0 else { return nil }
+        return POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    static func isSealedAudio(_ name: String) -> Bool { name.hasSuffix(sealedAudioSuffix) }
+
+    /// The names of the sealed audio files in the takes folder.
+    func sealedAudioFiles() throws -> [String] {
         let folder = directory.appending(path: Self.takesDirectoryName)
         do {
             return try FileManager.default.contentsOfDirectory(
                 atPath: folder.path(percentEncoded: false)
-            )
-            .filter { $0.hasSuffix(".m4a.enc") }
-            .map { folder.appending(path: $0) }
+            ).filter(Self.isSealedAudio)
         } catch let error as CocoaError
             where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
         {
