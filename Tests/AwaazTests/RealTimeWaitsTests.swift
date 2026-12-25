@@ -58,6 +58,14 @@ import Testing
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
         ),
+        "AwaazTests/StartupStoreBenchmark.swift": .init(
+            [
+                "static let clock = ContinuousClock()", "try await Task.sleep(for: .seconds(2))",
+                "let quiet = try await probe(idle) { try? await Task.sleep(for: .milliseconds(500)) }",
+                "try await Task.sleep(for: .milliseconds(20))",
+                "try await Task.sleep(for: .milliseconds(1))",
+                "try await Task.sleep(until: launch + .seconds(1), clock: .continuous)",
+            ], "times opening a large invented store and prints it"),
         "AwaazStoreTests/TakeWordsStoreTests.swift": .init(
             ["let clock = ContinuousClock()"],
             "times saving and reading takes with and without their heard words and prints it; nothing waits on it"
