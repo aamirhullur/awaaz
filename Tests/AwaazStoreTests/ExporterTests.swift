@@ -148,7 +148,7 @@ import Testing
         }
     }
 
-    @Test func exportAllLeavesOutATakeDeletedAfterItsSnapshot() throws {
+    @Test func exportAllLeavesOutATakeDeletedAfterItStarted() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(
                 directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
@@ -159,11 +159,11 @@ import Testing
                 finalText: "b", mode: .dictate)
             try store.save(kept, audio: nil)
             try store.save(gone, audioData: Data([1, 2, 3]))
-            let snapshot = try store.exportSnapshot()
+            let moment = try store.moment()
             try store.delete(id: gone.id)
 
             let folder = try Exporter(store: store).exportAll(
-                to: directory.appending(path: "out"), snapshot: snapshot)
+                to: directory.appending(path: "out"), from: moment)
 
             let files = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path()))
             #expect(files == ["takes.json", "dictionary.json", "fixes.json", "meetings.json"])

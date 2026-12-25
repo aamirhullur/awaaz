@@ -17,17 +17,18 @@ public struct Exporter: Sendable {
         self.store = store
     }
 
-    /// Exports every take, the dictionary and fixes, and all meeting transcripts.
+    // ADR 0007 D123
+    /// Exports every take, the dictionary and fixes, and all meeting transcripts, as they are when it starts.
     public func exportAll(to folder: URL) throws -> URL {
-        try exportAll(to: folder, snapshot: store.exportSnapshot())
+        let moment = try store.moment()
+        defer { try? moment.queue.close() }
+        return try exportAll(to: folder, from: moment)
     }
 
-    func exportAll(
-        to folder: URL, snapshot: (ids: [UUID], meetings: [StoredMeeting], pending: [PendingFix])
-    ) throws -> URL {
+    func exportAll(to folder: URL, from moment: TakeStore) throws -> URL {
         try export(
-            ids: snapshot.ids, to: folder, includingDictionary: true, meetings: snapshot.meetings,
-            pending: snapshot.pending, skippingGone: true, date: .now)
+            ids: moment.takeIDs(), from: moment, to: folder, includingDictionary: true,
+            includingMeetings: true, everything: true, date: .now)
     }
 
     // ADR 0007 D82
@@ -37,24 +38,16 @@ public struct Exporter: Sendable {
         ids: [UUID], to folder: URL, includingDictionary: Bool = false,
         includingMeetings: Bool = false, date: Date = .now
     ) throws -> URL {
-        try export(
-            ids: ids, to: folder, includingDictionary: includingDictionary,
-            meetings: includingMeetings ? store.exportedMeetings() : nil, date: date)
+        if let missing = try store.missingTake(in: ids) { throw TakeStoreError.notFound(missing) }
+        return try export(
+            ids: ids, from: store, to: folder, includingDictionary: includingDictionary,
+            includingMeetings: includingMeetings, everything: false, date: date)
     }
 
     private func export(
-        ids: [UUID], to folder: URL, includingDictionary: Bool, meetings: [StoredMeeting]?,
-        pending: [PendingFix]? = nil, skippingGone: Bool = false, date: Date
+        ids: [UUID], from source: TakeStore, to folder: URL, includingDictionary: Bool,
+        includingMeetings: Bool, everything: Bool, date: Date
     ) throws -> URL {
-        var records: [TakeRecord] = []
-        records.reserveCapacity(ids.count)
-        for id in ids {
-            guard let record = try store.take(id: id) else {
-                if skippingGone { continue }
-                throw TakeStoreError.notFound(id)
-            }
-            records.append(record)
-        }
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let staging = folder.appending(path: ".awaaz-export-\(UUID().uuidString)")
@@ -71,42 +64,72 @@ public struct Exporter: Sendable {
                 }
             }
         }
-        var gone: Set<UUID> = []
-        for record in records where record.audioPath != nil {
-            let audio: Data
-            do {
-                audio = try store.audio(for: record.id)
-            } catch  where skippingGone && (try? store.take(id: record.id)) == .some(nil) {
-                gone.insert(record.id)
-                continue
-            }
-            try audio.write(
-                to: staging.appending(path: "\(record.id.uuidString).m4a"), options: .atomic)
-        }
-        records.removeAll { gone.contains($0.id) }
-        try Self.encoder.encode(records).write(
-            to: staging.appending(path: "takes.json"), options: .atomic)
+        let written = try writeTakes(ids, from: source, to: staging, leavingOutGone: everything)
         if includingDictionary {
-            try Self.encoder.encode(try store.vocabulary()).write(
+            try Self.encoder.encode(try source.vocabulary()).write(
                 to: staging.appending(path: "dictionary.json"), options: .atomic)
-            let exportedIDs = Set(ids)
+            let exported = Set(written)
             let fixes = Fixes(
-                replacements: try store.replacementRecords(),
-                pending: try pending
-                    ?? store.pendingFixes().filter { exportedIDs.contains($0.takeID) },
-                outcomes: try store.fixOutcomes(takes: ids))
+                replacements: try source.replacementRecords(),
+                pending: try source.pendingFixes().filter {
+                    everything || exported.contains($0.takeID)
+                },
+                outcomes: try source.fixOutcomes(takes: written))
             try Self.encoder.encode(fixes).write(
                 to: staging.appending(path: "fixes.json"), options: .atomic)
         }
-        if let meetings {
-            try Self.encoder.encode(meetings).write(
-                to: staging.appending(path: "meetings.json"), options: .atomic)
-            Log.store.info("Exported \(meetings.count) meetings")
-        }
+        if includingMeetings { try writeMeetings(from: source, to: staging) }
         let target = try Self.publish(staging, in: folder, date: date)
         published = true
-        Log.store.info("Exported \(records.count) takes")
+        Log.store.info("Exported \(written.count) takes")
         return target
+    }
+
+    private func writeTakes(
+        _ ids: [UUID], from source: TakeStore, to staging: URL, leavingOutGone: Bool
+    ) throws -> [UUID] {
+        var takes = try JSONArrayFile<TakeRecord>(
+            creating: staging.appending(path: "takes.json"), encoder: Self.encoder)
+        var written: [UUID] = []
+        written.reserveCapacity(ids.count)
+        for id in ids {
+            try autoreleasepool {
+                if leavingOutGone, try store.missingTake(in: [id]) != nil { return }
+                guard let record = try source.take(id: id) else {
+                    throw TakeStoreError.notFound(id)
+                }
+                if record.audioPath != nil {
+                    let audio: Data
+                    do {
+                        audio = try source.audio(for: id)
+                    } catch  where leavingOutGone && (try? store.missingTake(in: [id])) == id {
+                        return
+                    }
+                    try audio.write(
+                        to: staging.appending(path: "\(id.uuidString).m4a"), options: .atomic)
+                }
+                try takes.append(record)
+                written.append(id)
+            }
+        }
+        try takes.finish()
+        return written
+    }
+
+    private func writeMeetings(from source: TakeStore, to staging: URL) throws {
+        var meetings = try JSONArrayFile<StoredMeeting>(
+            creating: staging.appending(path: "meetings.json"), encoder: Self.encoder)
+        let ids = try source.meetingIDs()
+        for id in ids {
+            try autoreleasepool {
+                guard let meeting = try source.storedMeeting(id: id) else {
+                    throw TakeStoreError.meetingNotFound(id)
+                }
+                try meetings.append(meeting)
+            }
+        }
+        try meetings.finish()
+        Log.store.info("Exported \(ids.count) meetings")
     }
 
     private static func publish(_ staging: URL, in folder: URL, date: Date) throws -> URL {
