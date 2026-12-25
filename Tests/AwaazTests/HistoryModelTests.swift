@@ -287,6 +287,51 @@ import Testing
     }
 
     // ADR 0011 D144
+    @Test func aLongerWordNarrowsACompleteAnswerWithoutTheStore() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            history.query = "marrakesh"
+            await history.search?.value
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            history.query = "MARRAKESH and"
+            #expect(history.search == nil)
+            #expect(history.found.map(\.id) == [trips[2].id])
+            history.query = "marrakesh and x"
+            #expect(history.found.isEmpty)
+            history.query = "marrakesh"
+            #expect(history.search == nil)
+            #expect(history.found.map(\.id) == [trips[0].id, trips[2].id])
+            write.release()
+            #expect(await write.failure() == nil)
+
+            try store.update(id: trips[1].id, finalText: "Marrakesh and Rabat")
+            history.reload()
+            history.query = "marrakesh and"
+            await history.search?.value
+            #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aPageOfMatchesIsNotTakenForAllOfThem() async throws {
+        try await withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(3 * HistoryModel.limit, endingAt: yesterday, in: store)
+            history.reload()
+            history.query = "take"
+            await history.search?.value
+            #expect(history.foundHasOlder)
+            history.query = "take 59"
+            #expect(history.found.isEmpty)
+            await history.search?.value
+            #expect(history.found.count == 10)
+        }
+    }
+
+    // ADR 0011 D144
     @Test func aChangeToAFoundTakeShowsAtOnce() async throws {
         try await withHistory { history, store in
             let trips = try saveTrips(in: store)

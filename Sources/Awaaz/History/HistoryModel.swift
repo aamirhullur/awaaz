@@ -10,7 +10,10 @@ final class HistoryModel {
     static let limit = 200
 
     private(set) var rows: [HistoryRow] = [] {
-        didSet { derive() }
+        didSet {
+            everyMatch = nil
+            derive()
+        }
     }
     // ADR 0011 D141
     private(set) var filteredRows: [HistoryRow] = []
@@ -23,6 +26,7 @@ final class HistoryModel {
     // ADR 0011 D144
     private(set) var found: [HistoryRow] = []
     private(set) var foundHasOlder = false
+    @ObservationIgnored private var everyMatch: (query: String, found: [HistoryRow])?
     @ObservationIgnored private var foundLimit = HistoryModel.limit
     @ObservationIgnored private(set) var search: Task<Void, Never>?
     @ObservationIgnored private var slowSearch: Task<Void, Never>?
@@ -49,7 +53,7 @@ final class HistoryModel {
             guard query != oldValue else { return }
             foundLimit = Self.limit
             let query = searched
-            found = found.filter { Self.matches($0, query) }
+            found = found.filter { Self.holds($0, query) }
             foundHasOlder = false
             find()
             derive()
@@ -507,6 +511,12 @@ final class HistoryModel {
             return
         }
         let query = searched
+        // ADR 0011 D144
+        if let everyMatch, TakeStore.holds(query, everyMatch.query) {
+            found = everyMatch.found.filter { Self.holds($0, query) }
+            foundHasOlder = false
+            return
+        }
         let limit = foundLimit
         search = Task {
             do {
@@ -517,6 +527,7 @@ final class HistoryModel {
                 guard !Task.isCancelled else { return }
                 foundHasOlder = matches.count > limit
                 found = matches.prefix(limit).map(HistoryRow.init)
+                if !foundHasOlder { everyMatch = (query, found) }
                 outcomes.merge(Dictionary(grouping: read, by: \.takeID)) { _, new in new }
                 derive()
             } catch {
@@ -575,6 +586,11 @@ final class HistoryModel {
         return row.finalText.localizedCaseInsensitiveContains(query)
             || row.rawText.localizedCaseInsensitiveContains(query)
             || row.appLabel.localizedCaseInsensitiveContains(query)
+    }
+
+    // ADR 0007 D99
+    private static func holds(_ row: HistoryRow, _ query: String) -> Bool {
+        [row.finalText, row.rawText, row.appName ?? ""].contains { TakeStore.holds($0, query) }
     }
 
     private func fail(_ what: String, _ error: any Error) {
