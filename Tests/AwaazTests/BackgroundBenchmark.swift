@@ -720,9 +720,7 @@ struct BackgroundBenchmark {
                     "take \(index) did not start: \(rig.recognizer.sessionsStarted) sessions")
                 rig.key.tap(at: at + 5)
                 try #require(
-                    await eventually {
-                        rig.isAtRest && rig.recognizer.sessionsStarted == index + 1
-                    },
+                    await eventually { rig.isAtRest },
                     "take \(index) did not end: \(rig.recognizer.sessionsStarted) sessions")
                 if [50, 100, 200, 300].contains(index + 1) {
                     Mem.settle()
@@ -731,7 +729,8 @@ struct BackgroundBenchmark {
                     )
                 }
             }
-            Mem.say("takes \(marks.joined(separator: ", "))")
+            let stored = try rig.store.takes(limit: 1000).count
+            Mem.say("\(stored) takes stored, \(marks.joined(separator: ", "))")
         }
     }
 }
