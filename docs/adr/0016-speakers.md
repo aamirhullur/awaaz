@@ -312,3 +312,11 @@ The derivation fails in three cases, and each takes the ordered sums over every 
 `matchesTheOrderedSumsToTheBit` compares every row's bits with `OrderedLinkage`, D4's code as it was, kept in the tests: points far closer to each other than the bound, copies, lattices full of ties, norms from too small to square to too large to square, both sides of each limit, and mixed norms.
 
 The linkage also checks for cancellation before every search and throws `CancellationError`. Before, a sort past its deadline (D16) ran to its end and held the worker's slot, so the next meeting got no pass (D14).
+
+### D33. Reconstruction adds its votes up in flat arrays
+
+Where: `Sources/AwaazSpeakers/FluidAudio/OfflineReconstruction.swift` (buildSegments), `Tests/AwaazSpeakersTests/ReconstructionTests.swift`, `NestedReconstruction.swift`
+
+After the clustering, reconstruction walks every 17 ms frame of the call and gives it the voices that most of the windows over it heard. Upstream makes several arrays per frame to do it: the votes, how many windows voted, their averages, a sorted list and a set, and one more for every frame of every window. Awaaz keeps the votes and their counts in one array each, a row of voices per frame, and one scratch row. The additions and the one division per voice and frame are upstream's, in upstream's order, so nothing is assumed about the weights or the number of voices, and re-embedding still works though Awaaz keeps it off (D2). The most voted voice is picked by a scan that keeps the first on a tie, which is what upstream's stable sort gave.
+
+`ReconstructionTests` compares every segment, bit for bit, with `NestedReconstruction`, upstream's code kept in the tests: weights of 0 and 1 and weights between them, 1 to 80 voices, windows with no voice given, two speakers of one window given the same voice, windows out of order and missing, and re-embedding that succeeds and that fails.

@@ -53,14 +53,11 @@ struct OfflineReconstruction {
         }
 
         let totalFrames = max(1, Int(ceil(maxTime / frameDuration)))
-        var activationSums = Array(
-            repeating: Array(repeating: 0.0, count: clusterCount),
-            count: totalFrames
-        )
-        var activationCounts = Array(
-            repeating: Array(repeating: 0.0, count: clusterCount),
-            count: totalFrames
-        )
+        // Awaaz: one array for all frames, a row of clusters each, not an array per frame.
+        // ADR 0016 D33
+        var activationSums = [Double](repeating: 0, count: totalFrames * clusterCount)
+        var activationCounts = [Int32](repeating: 0, count: totalFrames * clusterCount)
+        var frameActivations = [Double](repeating: 0, count: clusterCount)
         var expectedCountSums = [Double](repeating: 0, count: totalFrames)
         var expectedCountWeights = [Double](repeating: 0, count: totalFrames)
 
@@ -84,9 +81,9 @@ struct OfflineReconstruction {
                 }
 
                 let weights = chunkWeights[frameIndex]
-                var frameActivations = [Double](repeating: 0, count: clusterCount)
+                let speakers = min(weights.count, chunkAssignments.count)
 
-                for speakerIndex in 0..<min(weights.count, chunkAssignments.count) {
+                for speakerIndex in 0..<speakers {
                     let cluster = chunkAssignments[speakerIndex]
                     guard cluster >= 0, cluster < clusterCount else { continue }
                     let value = Double(weights[speakerIndex])
@@ -101,53 +98,18 @@ struct OfflineReconstruction {
                 expectedCountSums[globalFrame] += expectedCount
                 expectedCountWeights[globalFrame] += 1
 
-                for cluster in 0..<clusterCount {
+                let row = globalFrame * clusterCount
+                for speakerIndex in 0..<speakers {
+                    let cluster = chunkAssignments[speakerIndex]
+                    guard cluster >= 0, cluster < clusterCount else { continue }
                     let value = frameActivations[cluster]
                     if value > 0 {
-                        activationSums[globalFrame][cluster] += value
-                        activationCounts[globalFrame][cluster] += 1
+                        activationSums[row + cluster] += value
+                        activationCounts[row + cluster] += 1
+                        frameActivations[cluster] = 0
                     }
                 }
             }
-        }
-
-        var activationAverages = Array(
-            repeating: Array(repeating: 0.0, count: clusterCount),
-            count: totalFrames
-        )
-        for frame in 0..<totalFrames {
-            let sums = activationSums[frame]
-            let counts = activationCounts[frame]
-            var averages = [Double](repeating: 0, count: clusterCount)
-
-            // Vectorized division: averages = sums / counts (where counts > 0)
-            sums.withUnsafeBufferPointer { sumsPtr in
-                counts.withUnsafeBufferPointer { countsPtr in
-                    averages.withUnsafeMutableBufferPointer { averagesPtr in
-                        guard let sumsBase = sumsPtr.baseAddress,
-                            let countsBase = countsPtr.baseAddress,
-                            let averagesBase = averagesPtr.baseAddress
-                        else { return }
-
-                        vDSP_vdivD(
-                            countsBase,
-                            1,
-                            sumsBase,
-                            1,
-                            averagesBase,
-                            1,
-                            vDSP_Length(clusterCount)
-                        )
-                    }
-                }
-            }
-
-            // Zero out results where count was 0 (to avoid division by zero artifacts)
-            for cluster in 0..<clusterCount where counts[cluster] == 0 {
-                averages[cluster] = 0
-            }
-
-            activationAverages[frame] = averages
         }
 
         var speakerCountPerFrame = [Int](repeating: 0, count: totalFrames)
@@ -172,53 +134,66 @@ struct OfflineReconstruction {
             logger.debug("Speaker-count histogram \(histogramString)")
         }
 
-        var perFrameClusters = [[Int]](repeating: [], count: totalFrames)
-        for frame in 0..<totalFrames {
-            let required = speakerCountPerFrame[frame]
-            guard required > 0 else { continue }
-            let ranked = activationSums[frame].enumerated().sorted { $0.element > $1.element }
-            // Take as many clusters as the frame has speakers, as pyannote does, even when a
-            // second one has no votes (its local speaker had too little clean speech for an
-            // embedding). In a real overlap a guess never scores worse than leaving the
-            // speaker out: wrong turns a miss into confusion, right removes it. Requiring votes
-            // raised DER on the AMI test set from 20.3% to 21.2% (#1049).
-            let selected = ranked.prefix(required).map { $0.offset }
-            perFrameClusters[frame] = selected
-        }
-
+        // Awaaz: the cluster a re-embedded frame takes, by frame, in place of a list per frame.
+        var reembedded: [Int: Int] = [:]
         if config.zeroVoteReembed.enabled, let spanEmbedder, !centroids.isEmpty {
-            applyZeroVoteReembed(
-                perFrameClusters: &perFrameClusters,
+            reembedded = applyZeroVoteReembed(
                 speakerCountPerFrame: speakerCountPerFrame,
-                activationSums: activationSums,
+                activationSums: (0..<totalFrames).map { frame in
+                    Array(activationSums[frame * clusterCount..<(frame + 1) * clusterCount])
+                },
                 frameDuration: frameDuration,
                 centroids: centroids,
                 spanEmbedder: spanEmbedder
             )
         }
 
-        var activeSegments: [Int: Accumulator] = [:]
+        var isActive = [Bool](repeating: false, count: clusterCount)
+        var activeSegments = [Accumulator?](repeating: nil, count: clusterCount)
         var rawSegments: [TimedSpeakerSegment] = []
 
         for frameIndex in 0..<totalFrames {
             let frameStart = Double(frameIndex) * frameDuration
             let frameEnd = frameStart + frameDuration
-            let activeClusters = Set(perFrameClusters[frameIndex])
-            let averageScores = activationAverages[frameIndex]
+            let row = frameIndex * clusterCount
 
-            for (cluster, accumulator) in activeSegments where !activeClusters.contains(cluster) {
-                appendSegment(
-                    cluster: cluster,
-                    accumulator: accumulator,
-                    endTime: frameStart,
-                    centroids: centroids,
-                    output: &rawSegments
-                )
+            for cluster in 0..<clusterCount { isActive[cluster] = false }
+            if let cluster = reembedded[frameIndex] {
+                isActive[cluster] = true
+            } else {
+                // Take as many clusters as the frame has speakers, as pyannote does, even when a
+                // second one has no votes (its local speaker had too little clean speech for an
+                // embedding). In a real overlap a guess never scores worse than leaving the
+                // speaker out: wrong turns a miss into confusion, right removes it. Requiring votes
+                // raised DER on the AMI test set from 20.3% to 21.2% (#1049).
+                // Awaaz: picks the most voted, the first on a tie, as upstream's stable sort did.
+                for _ in 0..<speakerCountPerFrame[frameIndex] {
+                    var most = -1
+                    for cluster in 0..<clusterCount where !isActive[cluster] {
+                        if most < 0 || activationSums[row + cluster] > activationSums[row + most] {
+                            most = cluster
+                        }
+                    }
+                    isActive[most] = true
+                }
             }
-            activeSegments = activeSegments.filter { activeClusters.contains($0.key) }
 
-            for cluster in activeClusters {
-                let score = averageScores.indices.contains(cluster) ? averageScores[cluster] : 0
+            for cluster in 0..<clusterCount {
+                guard isActive[cluster] else {
+                    if let accumulator = activeSegments[cluster] {
+                        appendSegment(
+                            cluster: cluster,
+                            accumulator: accumulator,
+                            endTime: frameStart,
+                            centroids: centroids,
+                            output: &rawSegments
+                        )
+                        activeSegments[cluster] = nil
+                    }
+                    continue
+                }
+                let votes = activationCounts[row + cluster]
+                let score = votes > 0 ? activationSums[row + cluster] / Double(votes) : 0
                 if var existing = activeSegments[cluster] {
                     existing.end = frameEnd
                     existing.scoreSum += score
@@ -235,7 +210,8 @@ struct OfflineReconstruction {
             }
         }
 
-        for (cluster, accumulator) in activeSegments {
+        for (cluster, accumulator) in activeSegments.enumerated() {
+            guard let accumulator else { continue }
             appendSegment(
                 cluster: cluster,
                 accumulator: accumulator,
@@ -260,20 +236,19 @@ struct OfflineReconstruction {
     /// Segment boundaries then follow the run boundaries via the normal accumulator
     /// machinery. A failed/NaN embedding keeps the tie-break behavior for that run.
     private func applyZeroVoteReembed(
-        perFrameClusters: inout [[Int]],
         speakerCountPerFrame: [Int],
         activationSums: [[Double]],
         frameDuration: Double,
         centroids: [[Double]],
         spanEmbedder: (_ startSeconds: Double, _ endSeconds: Double) -> [Float]?
-    ) {
+    ) -> [Int: Int] {
         let runs = ZeroVoteReembedder.detectRuns(
             speakerCountPerFrame: speakerCountPerFrame,
             activationSums: activationSums,
             frameDuration: frameDuration,
             minDurationSeconds: config.zeroVoteReembed.minDurationSeconds
         )
-        guard !runs.isEmpty else { return }
+        var reembedded: [Int: Int] = [:]
 
         for run in runs {
             let startSeconds = Double(run.lowerBound) * frameDuration
@@ -295,7 +270,7 @@ struct OfflineReconstruction {
             }
 
             for frame in run {
-                perFrameClusters[frame] = [assignment.cluster]
+                reembedded[frame] = assignment.cluster
             }
 
             let cosineString = assignment.cosines
@@ -305,6 +280,7 @@ struct OfflineReconstruction {
                 "Zero-vote re-embed [\(startString)s–\(endString)s]: assigned S\(assignment.cluster + 1) (cosines [\(cosineString)])"
             )
         }
+        return reembedded
     }
 
     /// Debug-only dump of the aggregated global frame timeline (post-window-aggregation,
