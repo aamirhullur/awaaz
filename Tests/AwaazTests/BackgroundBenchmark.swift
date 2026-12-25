@@ -54,12 +54,14 @@ nonisolated enum Mem {
 }
 
 nonisolated final class Peak: Sendable {
-    private let state = Mutex((most: 0.0, stop: false))
+    private let state = Mutex((most: 0.0, live: 0.0, stop: false))
     let base: Double
+    let start: Double
 
     init() {
         Mem.settle()
         base = Mem.footprint()
+        start = Mem.heap()
         Thread.detachNewThread { [weak self] in
             while let self, self.sample() { usleep(1000) }
         }
@@ -67,17 +69,19 @@ nonisolated final class Peak: Sendable {
 
     private func sample() -> Bool {
         let now = Mem.footprint()
+        let heap = Mem.heap()
         return state.withLock {
             $0.most = max($0.most, now)
+            $0.live = max($0.live, heap)
             return !$0.stop
         }
     }
 
-    func end() -> Double {
+    func end() -> String {
         _ = sample()
         return state.withLock {
             $0.stop = true
-            return $0.most - base
+            return "heap +\(Mem.mb($0.live - start)) footprint +\(Mem.mb($0.most - base))"
         }
     }
 }
@@ -376,9 +380,9 @@ struct BackgroundBenchmark {
     }
 
     // ADR 0016 D4
-    @Test(arguments: [1170, 2340, 4680, 7020, 18_720])
-    nonisolated func endSortLinkage(count: Int) {
-        let data = Self.voices(count, noise: 0.6)
+    @Test(arguments: [1170, 2340, 4680], [0.6, 2.0])
+    nonisolated func endSortLinkage(count: Int, noise: Double) {
+        let data = Self.voices(count, noise: noise)
         let repeats = count <= 2340 ? 5 : count <= 4680 ? 3 : 1
         var now: [Duration] = []
         var fast: [Duration] = []
@@ -402,7 +406,7 @@ struct BackgroundBenchmark {
             ? "not run"
             : "median \(Mem.ms(Mem.median(now))) max \(Mem.ms(now.max()!)) n=\(now.count), same rows \(rows == other)"
         Mem.say(
-            "linkage \(count) embeddings: now \(present); blas median \(Mem.ms(Mem.median(fast))) max \(Mem.ms(fast.max()!)) n=\(fast.count)"
+            "linkage \(count) embeddings noise \(noise): now \(present); blas median \(Mem.ms(Mem.median(fast))) max \(Mem.ms(fast.max()!)) n=\(fast.count)"
         )
     }
 
@@ -451,7 +455,7 @@ struct BackgroundBenchmark {
         let fed = Mem.clock.now
         let audio = await pump.run(stream)
         let feeding = Mem.clock.now - fed
-        let held = Mem.footprint() - peak.base
+        let held = Mem.heap() - peak.start
         let released = Mem.clock.now
         await unified.released()
         let text = try await unified.finish()
@@ -459,7 +463,7 @@ struct BackgroundBenchmark {
         await unified.untilPutAway()
         let most = peak.end()
         Mem.say(
-            "take \(seconds) s: held at release \(Mem.mb(held)), peak \(Mem.mb(most)), feed \(Mem.ms(feeding)), release to text with instant engines \(Mem.ms(answer)), \(audio.samples.count / 16_000) s kept, \(text.count) characters"
+            "take \(seconds) s: heap held at release \(Mem.mb(held)), peak \(most), feed \(Mem.ms(feeding)), release to text with instant engines \(Mem.ms(answer)), \(audio.samples.count / 16_000) s kept, \(text.count) characters"
         )
     }
 
@@ -519,11 +523,11 @@ struct BackgroundBenchmark {
             let done = index + 1
             if done == 3600 * 50 || done == 3 * 3600 * 50 || done == 8 * 3600 * 50 {
                 Mem.say(
-                    "meeting track \(done / 180_000) h: footprint grew \(Mem.mb(Mem.footprint() - peak.base)), most audio held \(String(format: "%.1f", most)) s, \(segments) segments, wall \(Mem.ms(Mem.clock.now - began))"
+                    "meeting track \(done / 180_000) h: heap grew \(Mem.mb(Mem.heap() - peak.start)), most audio held \(String(format: "%.1f", most)) s, \(segments) segments, wall \(Mem.ms(Mem.clock.now - began))"
                 )
             }
         }
-        Mem.say("meeting track 8 h: peak growth \(Mem.mb(peak.end()))")
+        Mem.say("meeting track 8 h: peak growth \(peak.end())")
     }
 
     // ADR 0017 D22
@@ -641,20 +645,9 @@ struct BackgroundBenchmark {
             let folder = FileManager.default.temporaryDirectory.appending(
                 path: "awaaz-export-bench-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
-            let peak = Peak()
-            var target = folder
-            let took = try Mem.clock.measure {
-                try autoreleasepool {
-                    target = try Exporter(store: store).exportAll(to: folder)
-                }
-            }
-            let most = peak.end()
-            let file = target.appending(path: "meetings.json")
-            let size =
-                try FileManager.default.attributesOfItem(
-                    atPath: file.path(percentEncoded: false))[.size] as? Int ?? 0
-
             let streamed = Peak()
+            try FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true)
             let output = folder.appending(path: "streamed.json")
             let fast = try Mem.clock.measure {
                 FileManager.default.createFile(
@@ -672,8 +665,21 @@ struct BackgroundBenchmark {
                 try handle.close()
             }
             let least = streamed.end()
+
+            let peak = Peak()
+            var target = folder
+            let took = try Mem.clock.measure {
+                try autoreleasepool {
+                    target = try Exporter(store: store).exportAll(to: folder)
+                }
+            }
+            let most = peak.end()
+            let file = target.appending(path: "meetings.json")
+            let size =
+                try FileManager.default.attributesOfItem(
+                    atPath: file.path(percentEncoded: false))[.size] as? Int ?? 0
             Mem.say(
-                "export \(hours) h of meetings: peak \(Mem.mb(most)) in \(Mem.ms(took)), meetings.json \(Mem.mb(Double(size) / 1e6)); one at a time peak \(Mem.mb(least)) in \(Mem.ms(fast))"
+                "export \(hours) h of meetings: peak \(most) in \(Mem.ms(took)), meetings.json \(Mem.mb(Double(size) / 1e6)); one at a time peak \(least) in \(Mem.ms(fast))"
             )
         }
     }
@@ -693,7 +699,7 @@ struct BackgroundBenchmark {
             let reading = Peak()
             let read = try Mem.clock.measure { _ = try store.audio(for: take.id) }
             Mem.say(
-                "16 MB take audio: save peak +\(Mem.mb(savePeak)) in \(Mem.ms(saved)), read peak +\(Mem.mb(reading.end())) in \(Mem.ms(read))"
+                "16 MB take audio: save peak \(savePeak) in \(Mem.ms(saved)), read peak \(reading.end()) in \(Mem.ms(read))"
             )
         }
     }
@@ -707,13 +713,17 @@ struct BackgroundBenchmark {
             var marks: [String] = []
             for index in 0..<takes {
                 let at = Double(index) * 20
+                let fed = rig.recognizer.fed
                 HotkeyTakeTests().doubleTap(rig.key, at: at)
-                try #require(await eventually { rig.showsLockedTake })
+                try #require(
+                    await eventually { rig.showsLockedTake && rig.recognizer.fed >= fed + 10 },
+                    "take \(index) did not start: \(rig.recognizer.sessionsStarted) sessions")
                 rig.key.tap(at: at + 5)
                 try #require(
                     await eventually {
                         rig.isAtRest && rig.recognizer.sessionsStarted == index + 1
-                    })
+                    },
+                    "take \(index) did not end: \(rig.recognizer.sessionsStarted) sessions")
                 if [50, 100, 200, 300].contains(index + 1) {
                     Mem.settle()
                     marks.append(
