@@ -54,7 +54,7 @@ struct TakeSearchBenchmark {
             var answer: [Double] = []
             var stall: [Double] = []
             var sliced: [Double] = []
-            for _ in 0..<9 {
+            for _ in 0..<5 {
                 var start = Self.now()
                 let rows = try Self.wholeScan(store, typed, limit: 201, before: before)
                     .map(HistoryRow.init)
@@ -127,7 +127,7 @@ struct TakeSearchBenchmark {
                 }
                 try await Task.sleep(for: .milliseconds(20))
                 var waits: [Double] = []
-                for _ in 0..<60 {
+                for _ in 0..<(sliced ? 60 : 5) {
                     let start = Self.now()
                     try small()
                     waits.append(Self.now() - start)
