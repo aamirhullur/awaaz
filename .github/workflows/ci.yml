@@ -44,11 +44,14 @@ jobs:
         run: |
           set -o pipefail
           swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tail -80
+      - name: Models
+        run: AWAAZ_MODELS_DIR="$HOME/awaaz-models" script/fetch-models.sh speakers
       - name: Bench
         env:
           AWAAZ_BENCH: "1"
         run: |
           set -o pipefail
+          export AWAAZ_SPEAKER_MODELS="$HOME/awaaz-models/speaker-diarization"
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
       - name: Numbers
         if: ${{ !cancelled() }}
