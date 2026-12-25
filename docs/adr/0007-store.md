@@ -590,7 +590,7 @@ as Paste again on the Takes page does for a take that did not land, and a carrie
 
 ### D99. Search is ASCII case-blind, wildcards literal
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(matching:limit:before:), TakeStore.likePattern(_:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(matching:limit:before:beforeID:)), `Tests/AwaazStoreTests/TakeSearchStoreTests.swift`
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(matching:limit:before:), TakeStore.likePattern(_:), TakeStore.holds(_:_:)), `Sources/AwaazStore/TakeStore+Meetings.swift` (TakeStore.meetings(matching:limit:before:beforeID:)), `Tests/AwaazStoreTests/TakeSearchStoreTests.swift`
 
 ASCII letters match in either case; `%` and `_` in the query stand for themselves. Meeting lines are searched with the same pattern.
 

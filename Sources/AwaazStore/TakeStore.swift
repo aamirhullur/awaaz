@@ -311,6 +311,15 @@ public final class TakeStore: Sendable {
         return "%\(escaped)%"
     }
 
+    // ADR 0007 D99
+    /// Whether `text` holds `query` by the rule the search uses, for takes already read.
+    public static func holds(_ text: String, _ query: String) -> Bool {
+        func folded(_ text: String) -> [UInt8] {
+            text.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
+        }
+        return folded(text).contains(folded(query))
+    }
+
     static func audioPath(for id: UUID) -> String {
         "\(takesDirectoryName)/\(id.uuidString).m4a.enc"
     }

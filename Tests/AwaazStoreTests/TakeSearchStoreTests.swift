@@ -82,6 +82,12 @@ import Testing
                     guard limit > count else { continue }
                     let byID = try store.takes(all, matching: query, before: before)
                     #expect(byID == expected, "\(query), by id")
+                    let inMemory = try store.takes(limit: count + 1, before: before).filter {
+                        [$0.finalText, $0.rawText, $0.appName ?? ""].contains {
+                            TakeStore.holds($0, query)
+                        }
+                    }
+                    #expect(inMemory == expected, "\(query), in memory")
                 }
             }
         }
