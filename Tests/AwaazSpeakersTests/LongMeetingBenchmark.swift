@@ -26,7 +26,9 @@ struct LongMeetingBenchmark {
                     points.values, count: points.count, dimension: points.dimension)
                 return ordered?.map(\.bitPattern) != linkage?.map(\.bitPattern)
             }
-            Self.say("bound times \(scale): \(wrong.count) of \(OddPoints.all.count) inputs differ \(wrong.map(\.testDescription))")
+            Self.say(
+                "bound times \(scale): \(wrong.count) of \(OddPoints.all.count) inputs differ \(wrong.map(\.testDescription))"
+            )
         }
     }
 
@@ -35,7 +37,8 @@ struct LongMeetingBenchmark {
         let plda = PLDATransform(pldaRhoModel: models.pldaRhoModel, psi: models.pldaPsi)
         for size in Self.sizes {
             let (findings, _) = try await MadeUpCall.make(size.hours, size.voices, plda)
-            let name = "\(size.hours) h, \(size.voices) voices, \(findings.embeddings.count) embeddings"
+            let name =
+                "\(size.hours) h, \(size.voices) voices, \(findings.embeddings.count) embeddings"
             let end = size.hours * 3600
             var kept: [String] = []
             for (kind, linkage, reconstruction) in [
@@ -109,7 +112,9 @@ struct LongMeetingBenchmark {
             tails.append(tail)
             var threw = false
             if case .failure = result { threw = true }
-            say("\(name) | cancelled at \(ms(after)) of \(ms(whole)): stopped \(ms(tail)) later, threw \(threw)")
+            say(
+                "\(name) | cancelled at \(ms(after)) of \(ms(whole)): stopped \(ms(tail)) later, threw \(threw)"
+            )
         }
         say("\(name) | cancel to stop: \(spread(tails))")
     }
@@ -132,7 +137,9 @@ struct LongMeetingBenchmark {
             for (stage, spent) in Old.times { stages[stage, default: []].append(spent) }
         }
         let parts = stages.sorted { $0.key < $1.key }.map { "\($0.key) \(ms(median($0.value)))" }
-        say("\(name) | wall \(spread(walls)) | cpu median \(String(format: "%.0f", cores.sorted()[runs / 2] * 1000)) ms | peak added \(peak / 1_000_000) MB | \(parts.joined(separator: ", "))")
+        say(
+            "\(name) | wall \(spread(walls)) | cpu median \(String(format: "%.0f", cores.sorted()[runs / 2] * 1000)) ms | peak added \(peak / 1_000_000) MB | \(parts.joined(separator: ", "))"
+        )
     }
 
     static func say(_ line: String) {
@@ -311,4 +318,3 @@ enum MadeUpCall {
         return (findings, (live, times))
     }
 }
-

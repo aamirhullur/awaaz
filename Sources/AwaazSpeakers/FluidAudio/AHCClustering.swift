@@ -39,11 +39,13 @@ struct AHCClustering {
         // Awaaz: fastcluster's centroid linkage as a Swift port, not the C++ wrapper; a value that is
         // not finite falls back as the wrapper's error does. ADR 0016 D4
         guard
-            let dendrogram = try Old.time("linkage", {
-                try Old.linkage
-                    ? OrderedLinkage.linkage(normalized, count: count, dimension: dimension)
-                    : CentroidLinkage.linkage(normalized, count: count, dimension: dimension)
-            })
+            let dendrogram = try Old.time(
+                "linkage",
+                {
+                    try Old.linkage
+                        ? OrderedLinkage.linkage(normalized, count: count, dimension: dimension)
+                        : CentroidLinkage.linkage(normalized, count: count, dimension: dimension)
+                })
         else {
             logger.error("centroid linkage failed: an embedding value is not finite")
             signposter.endInterval("Agglomerative Hierarchical Clustering", ahcState)

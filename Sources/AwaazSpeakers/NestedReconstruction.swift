@@ -1,7 +1,6 @@
 import Accelerate
 import Foundation
 
-
 // ADR 0016 D33
 struct NestedReconstruction {
     private let config: OfflineDiarizerConfig
