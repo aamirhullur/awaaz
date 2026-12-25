@@ -235,6 +235,11 @@ struct ExportBenchmark {
     static func during(
         _ tag: String, _ store: TakeStore, _ export: @escaping @Sendable () throws -> Void
     ) throws {
+        let probe = UUID()
+        try store.save(
+            TakeRecord(
+                id: probe, startedAt: .now, durationMs: 1, rawText: "plim", finalText: "Plim",
+                mode: .dictate), audioData: nil)
         let began = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         let ended = Ended()
@@ -250,7 +255,7 @@ struct ExportBenchmark {
         var saves: [Duration] = []
         var index = 1_000_000
         while !ended.isOver {
-            reads.append(try clock.measure { _ = try store.takes(limit: 1) })
+            reads.append(try clock.measure { _ = try store.take(id: probe) })
             let fresh = take(index)
             let audio = Data(repeating: 9, count: 100_000)
             saves.append(try clock.measure { try store.save(fresh, audioData: audio) })
@@ -261,6 +266,12 @@ struct ExportBenchmark {
         say(
             "\(tag) while exporting: read \(spread(reads)); save \(spread(saves)); export \(ended.failure ?? "ended well")"
         )
+    }
+
+    static func idle(_ tag: String, _ store: TakeStore) throws {
+        try during("\(tag) IDLE (no export, 2 s)", store) {
+            usleep(2_000_000)
+        }
     }
 
     nonisolated final class Ended: Sendable {
@@ -320,6 +331,7 @@ struct ExportBenchmark {
         }
         try FileManager.default.removeItem(at: streamed)
 
+        try idle(tag, store)
         try during("\(tag) NEW", store) {
             _ = try Exporter(store: store).exportAll(to: streamed)
         }

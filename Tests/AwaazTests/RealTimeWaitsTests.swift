@@ -54,7 +54,7 @@ import Testing
             [
                 "static let clock = ContinuousClock()",
                 "while let self, self.sample() { usleep(2000) }", "usleep(2000)",
-                "usleep(5000)", "usleep(300_000)",
+                "usleep(5000)", "usleep(300_000)", "usleep(2_000_000)",
             ],
             "times exports and prints them, only when the bench is asked for; nothing waits on it"),
         "AwaazTests/MeetingStandupTests.swift": .init(
