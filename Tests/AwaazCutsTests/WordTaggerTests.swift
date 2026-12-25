@@ -13,7 +13,7 @@ import Testing
     @Test func chunksEndAtSentenceEndsAndFitTheLine() throws {
         let tagger = try Fixture.tagger(maxTokens: 12) { _ in [] }
         let segment = try #require(text.segments.first)
-        let chunks = tagger.chunks(of: segment, in: text)
+        let chunks = try tagger.chunks(of: segment, in: text, by: .now + .seconds(60))
         #expect(chunks.map(\.words) == [0..<5, 5..<14, 14..<15])
         for chunk in chunks {
             #expect(text.endsSentence[chunk.words.upperBound - 1])
@@ -24,7 +24,7 @@ import Testing
     @Test func sentencesShareALineWhileTheyFit() throws {
         let tagger = try Fixture.tagger(maxTokens: 512) { _ in [] }
         let segment = try #require(text.segments.first)
-        let chunks = tagger.chunks(of: segment, in: text)
+        let chunks = try tagger.chunks(of: segment, in: text, by: .now + .seconds(60))
         #expect(chunks.map(\.words) == [0..<15])
         #expect(
             tagger.tokenizer.line(encoded: chunks[0].tokens) == tagger.tokenizer.line(text.words))
@@ -33,7 +33,7 @@ import Testing
     @Test func aSentenceTooLongForOneLineIsSplitBetweenWords() throws {
         let tagger = try Fixture.tagger(maxTokens: 8) { _ in [] }
         let long = CutWords("one two three four five six seven eight nine ten.")
-        let chunks = tagger.chunks(of: 0..<10, in: long)
+        let chunks = try tagger.chunks(of: 0..<10, in: long, by: .now + .seconds(60))
         #expect(chunks.map(\.words) == [0..<6, 6..<10])
         #expect(chunks.allSatisfy { tagger.tokenizer.line(encoded: $0.tokens).ids.count <= 8 })
     }
@@ -290,8 +290,36 @@ import Testing
             return ids.map { _ in seen.all.count == 1 ? 1 : 0 }
         }
         let text = CutWords("The first part is here. The second part is here.")
-        #expect(tagger.chunks(of: 0..<10, in: text).map(\.words) == [0..<5, 5..<10])
+        let chunks = try tagger.chunks(of: 0..<10, in: text, by: .now + .seconds(60))
+        #expect(chunks.map(\.words) == [0..<5, 5..<10])
         #expect(try tagger.cuts(in: text, by: .now + .seconds(60)).isEmpty)
+    }
+}
+
+// ADR 0019 D9
+@Suite struct LateSplittingTests {
+    @Test(
+        "splitting stops at the first word past the deadline, before the model runs",
+        arguments: [("word", 150), ("word", 1_500), ("word.", 2_500)])
+    func splittingStopsAtTheDeadline(word: String, budget: Int) throws {
+        let start = ContinuousClock.Instant.now
+        let clock = FakeNow(start)
+        let seen = SeenLines()
+        let tagger = try Fixture.tagger(
+            now: {
+                clock.advance(by: .milliseconds(1))
+                return clock.now
+            }
+        ) { ids in
+            seen.record(ids)
+            return ids.map { _ in 0 }
+        }
+        let text = CutWords(Array(repeating: word, count: 2_000).joined(separator: " "))
+        #expect(throws: WordTagger.Stop.deadline) {
+            try tagger.cuts(in: text, by: start + .milliseconds(budget))
+        }
+        #expect(seen.all.isEmpty)
+        #expect(clock.now == start + .milliseconds(budget))
     }
 }
 
