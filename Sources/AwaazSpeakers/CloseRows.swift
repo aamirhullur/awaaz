@@ -24,7 +24,7 @@ struct CloseRows {
         for row in 0..<count { norms.append(Self.norm(rows, row, dimension)) }
         let longest = norms.max() ?? 0
         guard longest >= 0x1p-60, longest <= 0x1p120 else { return nil }
-        slack = 4 * Float(dimension + 8) * Float.ulpOfOne * longest
+        slack = 4 * Float(dimension + 8) * Float.ulpOfOne * longest * Old.slackScale
         self.dimension = dimension
         nodes = []
         nodes.reserveCapacity(room)

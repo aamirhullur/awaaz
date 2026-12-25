@@ -1,7 +1,6 @@
 import Accelerate
 import Foundation
 
-@testable import AwaazSpeakers
 
 // ADR 0016 D33
 struct NestedReconstruction {

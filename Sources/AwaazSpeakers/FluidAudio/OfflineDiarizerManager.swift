@@ -306,13 +306,13 @@ public final class OfflineDiarizerManager {
                 )
                 : nil
 
-            vbxOutput = VBxClustering(config: config, pldaTransform: pldaTransform)
+            vbxOutput = Old.time("VBx") { VBxClustering(config: config, pldaTransform: pldaTransform)
                 .refineWithConstraints(
                     rhoFeatures: trainingRho,
                     trainingEmbeddings: trainingEmbeddings,
                     initialClusters: initialClusters,
                     constraints: constraints
-                )
+                ) }
         } else {
             vbxOutput = VBxOutput(
                 gamma: [],
@@ -374,12 +374,12 @@ public final class OfflineDiarizerManager {
         }
 
         let reconstruction = OfflineReconstruction(config: config)
-        let segments = reconstruction.buildSegments(
+        let segments = Old.time("reconstruct") { Old.reconstruction ? NestedReconstruction(config: config).buildSegments(segmentation: segmentation, hardClusters: chunkAssignments, centroids: centroids) : reconstruction.buildSegments(
             segmentation: segmentation,
             hardClusters: chunkAssignments,
             centroids: centroids,
             spanEmbedder: spanEmbedder
-        )
+        ) }
 
         let speakerDatabase = reconstruction.buildSpeakerDatabase(segments: segments)
 
