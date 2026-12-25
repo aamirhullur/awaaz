@@ -62,6 +62,15 @@ jobs:
         run: |
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
+      - name: Pill bench
+        if: ${{ !cancelled() }}
+        env:
+          AWAAZ_BENCH: "1"
+        run: |
+          ulimit -s
+          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter LongPillBenchmark 2>&1 | tee -a bench.log
+          sleep 30
+          python3 -I bench/crash.py 2>&1 | tee -a bench.log
       - name: Numbers
         if: ${{ !cancelled() }}
         run: grep -h BENCH bench.log || true

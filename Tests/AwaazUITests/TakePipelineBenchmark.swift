@@ -7,7 +7,6 @@ import AwaazSpeech
 @preconcurrency import CoreML
 import Darwin
 import Foundation
-import SwiftUI
 import Synchronization
 import Testing
 
@@ -167,49 +166,6 @@ extension OffscreenUI {
                     Self.repeated(5) {
                         _ = SpokenLists.laidOut(shaped, mode: .dictate, locale: Self.locale)
                     })
-            }
-        }
-
-        @Test func thePillWithALongTake() async throws {
-            try await UIWorld.run(seeded: false) { _ in
-                for count in [8, 90, 150, 750, 1500, 3000] {
-                    let model = PreviewModel()
-                    model.autoHides = false
-                    model.phase = .listening
-                    model.setTranscript(committed: Self.transcript(count), volatile: "")
-                    model.isPresented = true
-                    let size = Offscreen.Size.fixed(
-                        CGSize(width: Brand.Panel.cardWidth + 48, height: 260))
-                    Offscreen.host(
-                        PreviewView(model: model).padding(24), size: size, appearance: .dark
-                    ) { host in
-                        var updates: [Duration] = []
-                        for step in 1...6 {
-                            let text = Self.transcript(count + step * 2)
-                            updates.append(
-                                Self.clock.measure {
-                                    model.setTranscript(committed: text, volatile: "")
-                                    RunLoop.main.run(until: Date())
-                                    host.layoutSubtreeIfNeeded()
-                                    host.displayIfNeeded()
-                                })
-                        }
-                        Self.say("pill new words, \(count) words", updates)
-                        let before = Self.cpu()
-                        let started = Self.clock.now
-                        var turns = 0
-                        while Self.clock.now - started < .seconds(1) {
-                            RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 60))
-                            host.layoutSubtreeIfNeeded()
-                            host.displayIfNeeded()
-                            turns += 1
-                        }
-                        let wall = Self.ms(Self.clock.now - started)
-                        print(
-                            "BENCH pill at rest, \(count) words: \(Int(Self.cpu() - before)) ms CPU in \(Int(wall)) ms, \(turns) turns"
-                        )
-                    }
-                }
             }
         }
 
