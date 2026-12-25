@@ -1,5 +1,3 @@
-import Foundation
-
 // ADR 0012 D62
 nonisolated struct IdleFreeTests {
     typealias Reviewed = [String: (count: Int, why: String)]
@@ -83,18 +81,4 @@ nonisolated struct IdleFreeTests {
             "the carry countdown ring, drawn only while a carried take counts down (ADR 0011 D233)"
         ),
     ]
-
-    static func closing(_ code: [UInt8], from open: Int) -> Int {
-        let pairs: [UInt8: UInt8] = [
-            UInt8(ascii: "("): UInt8(ascii: ")"), UInt8(ascii: "{"): UInt8(ascii: "}"),
-        ]
-        guard let close = pairs[code[open]] else { return open }
-        var depth = 0
-        for position in open..<code.count {
-            if code[position] == code[open] { depth += 1 }
-            if code[position] == close { depth -= 1 }
-            if depth == 0 { return position }
-        }
-        return code.count - 1
-    }
 }

@@ -56,6 +56,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_only  # noqa: E402
+import registries  # noqa: E402
 
 TESTS = re.compile(r"@Test\b|@Suite\b|\bXCTestCase\b")
 LEFT_OUT = ("Tests/AwaazUITests/", "Tests/AwaazE2ETests/")
@@ -368,11 +369,21 @@ def scan_suites(files):
         scans -= timed
 
 
+# ADR 0014 D125
+def lint_list(path, text):
+    """Whether a test file holds nothing but the lint's reviewed lists, which no test reads."""
+    lists = {registry.path for registry in registries.REGISTRIES}
+    return path in lists and not re.search(r"@Test\b|\bfunc\b|(?<!\.)\binit\b|#expect|#require",
+                                           code_only(text))
+
+
 def changed_suites(base):
     names = subprocess.run(
         ["git", "diff", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "Tests/"],
         capture_output=True, text=True, check=True).stdout.split()
-    return suites_asked(names, test_files())
+    files = test_files()
+    names = [name for name in names if not lint_list(name, files.get(name, ""))]
+    return suites_asked(names, files)
 
 
 def suites_asked(names, files):
@@ -591,6 +602,16 @@ def failed_round(ran, output, why, crashes, began):
 def suites_self_test():
     """Which suites a changed file asks for, on Swift shaped like the repo's tests."""
     problems = []
+    listed = "nonisolated struct IdleFreeTests {\n    static let loops = [\"func a()\": .init([], \"b\")]\n}\n"
+    path = "Tests/AwaazTests/IdleFreeTests.swift"
+    for label, name, text, wanted in [
+        ("a file with only the lint's lists runs nothing", path, listed, True),
+        ("a list beside a helper runs", path, listed.replace("}\n", "    static func b() {}\n}\n"), False),
+        ("a list beside a test runs", path, listed.replace("}\n", "    @Test(arguments: x) }\n"), False),
+        ("a file the lint reads no list from runs", "Tests/AwaazTests/Fake.swift", listed, False),
+    ]:
+        if lint_list(name, text) != wanted:
+            problems.append(f"lint lists: {label}: {not wanted}, not {wanted}")
     nested = ("extension SocketTests {\n    @Suite(.timeLimit(.minutes(1))) struct CommandTests {\n"
               "        final class Marker {}\n        @Test func a() {}\n    }\n}\n")
     for label, text, wanted in [

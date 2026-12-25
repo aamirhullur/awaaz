@@ -177,6 +177,20 @@ nonisolated enum SourceScan {
         return messages
     }
 
+    static func closing(_ code: [UInt8], from open: Int) -> Int {
+        let pairs: [UInt8: UInt8] = [
+            UInt8(ascii: "("): UInt8(ascii: ")"), UInt8(ascii: "{"): UInt8(ascii: "}"),
+        ]
+        guard let close = pairs[code[open]] else { return open }
+        var depth = 0
+        for position in open..<code.count {
+            if code[position] == code[open] { depth += 1 }
+            if code[position] == close { depth -= 1 }
+            if depth == 0 { return position }
+        }
+        return code.count - 1
+    }
+
     static func openBraces(at offset: Int, in code: String) -> [Int] {
         let bytes = Array(code.utf8)
         var open: [Int] = []
