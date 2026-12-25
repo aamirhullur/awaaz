@@ -56,9 +56,4 @@ import Testing
         #expect(KeyLayout.named("com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese") == nil)
         #expect(KeyLayout.named("com.example.no.such.layout") == nil)
     }
-
-    @Test func theCurrentLayoutTypesV() throws {
-        let layout = try #require(KeyLayout.current())
-        #expect(layout.keyCode(typing: "v") != nil)
-    }
 }

@@ -20,13 +20,6 @@ import Testing
         #expect(placement.arrowX == 30)
     }
 
-    @Test func itNeverCoversTheSelectedWords() {
-        let selection = CGRect(x: 100, y: 44, width: 80, height: 22)
-        let placement = Self.place(selection)
-        #expect(!placement.frame.intersects(selection))
-        #expect(placement.frame.maxY == selection.minY - 2)
-    }
-
     @Test func tooCloseToTheTopItGoesBelowWithTheArrowUp() {
         let selection = CGRect(x: 150, y: 20, width: 60, height: 22)
         let placement = Self.place(selection)

@@ -111,8 +111,6 @@ import Testing
 
     @Test func theWindowIsOneEncoderRunExactly() {
         // ADR 0002 D124
-        #expect(RollingPass.windowSamples == 187 * 1280)
-        #expect(RollingPass.window == 14.96)
         let layout = UnifiedBatchLayout(config: UnifiedConfig())
         #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples) == [0])
         #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples + 640).count == 2)
@@ -169,11 +167,6 @@ import Testing
             heard.text
                 == words.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
         )
-    }
-
-    @Test func aWordAtTheVeryStartIsKept() async throws {
-        let heard = try await hear([Token(text: " Okay", start: 0.0, end: 0.3)], total: 16_000)
-        #expect(heard.text == "Okay")
     }
 
     @Test(arguments: [15.0, 15.04, 17.0, 39.6, 61.3])

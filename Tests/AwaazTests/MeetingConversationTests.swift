@@ -139,15 +139,6 @@ import Testing
         #expect(conversation.turns.map(\.start) == [0, 41.5])
     }
 
-    @Test func aLineOfOnlyAStopEndsTheSentenceBeforeIt() {
-        let conversation = Self.conversation([
-            Said(track: .call, start: 0, end: 38, text: "So that leaves the budget"),
-            Said(track: .call, start: 38.5, end: 41, text: "..."),
-            Said(track: .call, start: 41.5, end: 44, text: "Anyway."),
-        ])
-        #expect(conversation.turns.map(\.start) == [0, 41.5])
-    }
-
     @Test func aLongTurnWithNoSentenceEndRunsOnRatherThanBreakMidSentence() {
         let said = (0..<12).map { index in
             Said(

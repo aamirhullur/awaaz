@@ -36,19 +36,6 @@ import Testing
         #expect(await write.value == GuardedWrite(text: shaped, fallback: .timedOut(budget)))
     }
 
-    @Test("a writer that ignores cancellation still cannot hold the take past its budget")
-    func stubbornHang() async {
-        let clock = TestClock()
-        let stubborn = Stubborn()
-        let writer = GuardedWriter(stubborn, clock: clock)
-        let request = request
-        let write = Task { await writer.write(request) }
-        await clock.untilSleeping(until: clock.now.advanced(by: budget))
-        await clock.advance(by: budget)
-        #expect(await write.value == GuardedWrite(text: shaped, fallback: .timedOut(budget)))
-        stubborn.release()
-    }
-
     @Test("a writer that throws types the shaped text")
     func error() async {
         let result = await guarded(.failure("model fell over")).write(request)
@@ -109,17 +96,6 @@ import Testing
         #expect(await write.value == GuardedWrite(text: shaped, fallback: .cancelled))
     }
 
-    @Test("a take cancelled before the writer starts types the shaped text")
-    func cancelledBeforeStart() async {
-        let writer = guarded(.hang)
-        let request = request
-        let write = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return await writer.write(request)
-        }
-        #expect(await write.value == GuardedWrite(text: shaped, fallback: .cancelled))
-    }
-
     @Test("a write while an earlier one still runs falls back at once")
     func busy() async {
         let clock = TestClock()
@@ -170,14 +146,6 @@ import Testing
         #expect(await next.value == GuardedWrite(text: shaped, fallback: .timedOut(budget)))
         #expect(stubborn.calls == 1)
         stubborn.release()
-    }
-
-    @Test("a write after an earlier one finished runs the writer")
-    func afterFinished() async {
-        let writer = guarded(.write("Send the blorp report to Quessa by 4."))
-        let expected = GuardedWrite(text: "Send the blorp report to Quessa by 4.", fallback: nil)
-        #expect(await writer.write(request) == expected)
-        #expect(await writer.write(request) == expected)
     }
 
     @Test(

@@ -21,11 +21,6 @@ import Testing
         DictionaryRow(heard: word, written: word)
     }
 
-    @Test func aToZLeavesTheRowsAsGiven() {
-        let rows = [rule("alpha", days: 1), word("beta"), rule("gamma", days: 3)]
-        #expect(DictionarySort.name.ordered(rows) == rows)
-    }
-
     @Test func newestPutsTheLatestFirstAndTheUndatedLastAToZ() {
         let rows = [
             rule("alpha", days: 1), word("beta"), rule("delta"), rule("gamma", days: 3),

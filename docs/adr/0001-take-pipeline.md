@@ -378,12 +378,6 @@ Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRight
 
 A quiet tap ends with nothing heard once its slow finish passes the quiet budget. The next press must neither start over that finish nor wait for it: the finish is abandoned.
 
-### D64. Abandoned finish engine hears cancel
-
-Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapRecordsBehindTheRouter)
-
-The same through the router: the abandoned finish's engine must still hear the cancel.
-
 ### D65. Next take waits for cancel
 
 Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)
@@ -479,4 +473,3 @@ A take's capture and recognition each have several tasks and flags that live and
 Where: `Sources/Awaaz/Take/RecognizerLine.swift` (RecognizerLine), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.line, TakeCoordinator.hear(audio:locale:shaped:updates:)), `Sources/Awaaz/Take/Turn.swift` (Turn)
 
 Takes, other apps' requests and meeting pieces share one recognizer (D66), and the code that hands it between them lived in TakeCoordinator beside the take pipeline, so meetings and remote requests reached into the take coordinator for it. `RecognizerLine` owns who holds the recognizer, the turns waiting for it, putting it away and noticing it is stuck (D74, D76), remote requests (D75, D77) and meeting pieces (D71, D72). The take coordinator creates one line from its parts and tells it when takes hold the recognizer; meetings, the remote door and the menu use that same line. A remote request's text is still shaped by the coordinator, which owns cleanup (0008 D141), after the line has heard it.
-

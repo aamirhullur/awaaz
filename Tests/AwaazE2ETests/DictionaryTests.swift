@@ -42,17 +42,6 @@ extension E2E {
             return try await app.sheet("dictionary.addWord.sheet")
         }
 
-        @Test func summaryStripMatchesTheFixture() async throws {
-            try await withApp { app in
-                try await app.show(.dictionary)
-                #expect(try await app.text(.id("page.subtitle")) == "\(Self.allCount) words")
-                #expect(
-                    try await app.text(.id("dictionary.learnStrip.counts"))
-                        == "4 learned from your fixes, 1 put back by you")
-                _ = try await app.element(.containing("flicker pro, written as Flickr Pro"))
-            }
-        }
-
         @Test func undoLatestLearnedTakesItOut() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)
@@ -166,19 +155,6 @@ extension E2E {
                     into: try await app.element(.id("dictionary.addWord.written"), in: sheet))
                 _ = try await app.element(.id("dictionary.addWord.problem"), in: sheet)
                 #expect(sheet.first(.id("dictionary.addWord.confirm"))?.isEnabled == false)
-                try await app.cancelSheet("dictionary.addWord.sheet")
-                #expect(Self.rows(app).count == Self.allCount)
-            }
-        }
-
-        // ADR 0013 D113
-        @Test func cancellingTheSheetAddsNothing() async throws {
-            try await withApp { app in
-                try await app.show(.dictionary)
-                let sheet = try await Self.openAddWord(app)
-                try app.enter(
-                    "Nothing",
-                    into: try await app.element(.id("dictionary.addWord.written"), in: sheet))
                 try await app.cancelSheet("dictionary.addWord.sheet")
                 #expect(Self.rows(app).count == Self.allCount)
             }

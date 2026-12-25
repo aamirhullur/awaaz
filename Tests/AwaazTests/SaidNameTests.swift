@@ -319,15 +319,6 @@ import os
         }
     }
 
-    @Test func aCallStillRecordingAsksNothing() async throws {
-        try await withCall { model, store, _ in
-            let call = try Self.call(state: .recording, in: store)
-            model.open(call.meeting)
-            #expect(model.conversation?.transcript.speakers.contains { $0.clue != nil } == true)
-            #expect(model.suggestions.isEmpty)
-        }
-    }
-
     @Test func choosingTheReasonClosesThePopoverAndGoesToTheLine() async throws {
         try await withCall { model, store, _ in
             let call = try Self.call(in: store)

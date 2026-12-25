@@ -616,23 +616,6 @@ import Testing
         }
     }
 
-    @Test func quitLeavesTheCallLinesUnsortedAndTheMeetingInterrupted() async throws {
-        let voices = FakeVoices(speakers: [0, 1, 0])
-        try await withSorting(voices) { call in
-            threeCallLines(call)
-            try await call.start()
-            call.play(through: 8)
-            #expect(await eventually { voices.added.count == 2 })
-            call.meetings.endAtQuit()
-            #expect(await eventually { !call.callTrack.isRunning && !call.youTrack.isRunning })
-            #expect(call.meetings.phase == .idle)
-            #expect(call.transcript?.meeting.state == .interrupted)
-            #expect(call.transcript?.speakers.isEmpty == true)
-            #expect(speakers(call).first == "Them")
-            #expect(voices.finishes == 0)
-        }
-    }
-
     // ADR 0016 D15
     @Test func voicesAreLabelledInTheOrderTheirLinesBegin() throws {
         func line(

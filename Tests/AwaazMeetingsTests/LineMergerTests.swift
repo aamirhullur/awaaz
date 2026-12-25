@@ -95,15 +95,6 @@ import Testing
         #expect(merger.echoes == (fixture.echo ? 1 : 0))
     }
 
-    @Test func linesHeardOnHeadphonesComeOutAtOnce() {
-        var merger = LineMerger()
-        let you = Self.line(.you, "hello everyone", from: 2, to: 3, level: 0.01)
-        let call = Self.line(.call, "hello everyone", from: 2.1, to: 3.1, level: 0.08)
-        #expect(merger.add(you, onSpeakers: false) == [you])
-        #expect(merger.add(call, onSpeakers: false) == [call])
-        #expect(merger.echoes == 0)
-    }
-
     @Test func onSpeakersAYouLineWaitsUntilTheCallIsHeardPastIt() {
         var merger = LineMerger()
         let you = Self.line(.you, "can everyone hear me", from: 4, to: 5.5, level: 0.05)

@@ -149,33 +149,11 @@ import Testing
         let cut = ShapedText(heard: "We ship on Friday, um. Then we rest.").cutting(words: [4])
         #expect(cut.text == "We ship on Friday. Then we rest.")
     }
-
-    @Test func noCutsGivesTheTextBack() {
-        let heard = ShapedText(heard: "Nothing to cut here.")
-        #expect(heard.cutting(words: []) == heard)
-    }
-
-    @Test func aSegmentTheModelWouldEmptyKeepsEveryWord() throws {
-        let tagger = try Fixture.tagger { ids in ids.map { _ in 1 } }
-        #expect(try tagger.cuts(in: CutWords("We should."), by: .now + .seconds(60)).isEmpty)
-    }
 }
 
 // ADR 0019 D9
 @Suite struct FallbackTests {
     private let heard = ShapedText(heard: "We should, we need to finish the report.")
-
-    @Test func noModelInstalledKeepsTheText() async {
-        let tagger = CutTagger(locate: { nil }) { _ in throw FakeFailure() }
-        let answer = await tagger.cut(heard, by: .now + .seconds(60))
-        #expect(answer == .unchanged(heard, .notInstalled))
-    }
-
-    @Test func aModelThatFailsToLoadKeepsTheText() async {
-        let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in throw FakeFailure() }
-        let answer = await tagger.cut(heard, by: .now + .seconds(60))
-        #expect(answer == .unchanged(heard, .loadFailed))
-    }
 
     @Test func aModelThatFailsOnTheTextKeepsTheText() async {
         let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in

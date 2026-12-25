@@ -1153,7 +1153,6 @@ TEST_ONLY_ALLOWED = {
     "Sources/Awaaz/App/AppClock.swift: freeze": "test seam: pins the app's clock and calendar for one test's body",
     "Sources/Awaaz/E2E/E2EFixture.swift: missedTodayID": "fixture data the E2E app loads; tests find the missed take by it",
     "Sources/Awaaz/E2E/E2EFixture.swift: todayWords": "fixture data the E2E app loads; tests derive the Today page's expected count from it",
-    "Sources/Awaaz/E2E/E2EFixture.swift: learnedToday": "fixture data the E2E app loads; tests derive the expected learned words from it",
     "Sources/Awaaz/E2E/E2EFixture.swift: weekTakes": "fixture data the E2E app loads; tests derive the expected week from it",
     "Sources/Awaaz/E2E/PostedHotkey.swift: appReadEveryPress": "test seam: a test waits until the app has read every posted key press",
     "Sources/Awaaz/FixAWord/FixLearning.swift: weighed": "test seam: a test waits for the fix weighing in flight to finish",
@@ -1175,7 +1174,6 @@ TEST_ONLY_ALLOWED = {
     "Sources/AwaazSpeakers/SpeakerPass.swift: skippedWindows": "test seam: tests count the windows a pass skipped",
     "Sources/AwaazWriting/PromptBuilder.swift: PromptBuilder": "unwired by decision until a writer exists (2026-12-11, ADR 0006 D48): the only reader of a profile's edit level, tone, lists and instruction, which no screen sets since the Apps page was removed",
     "Sources/AwaazWriting/ScriptedWriter.swift: ScriptedWriter": "unwired until the writer step lands: the stand-in writer the E2E app will run in place of a model (ADR 0008 D138)",
-    "Sources/Awaaz/History/HistoryDayDirection.swift: sign": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
     "Sources/Awaaz/History/HistoryModel.swift: dayDirection": "unwired, owner decision pending: no view slides the new day in from its arrow's side (ADR 0011 D126)",
     "Sources/AwaazStore/TakeStore+Meetings.swift: updateLine": "unwired, owner decision pending: no screen lets a person fix a meeting line's text",
 }

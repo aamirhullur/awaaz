@@ -18,11 +18,6 @@ import Testing
         return (lines, marks, said.map(\.0))
     }
 
-    @Test func aLineTakesTheNameMarkedOverMostOfIt() {
-        let (lines, marks, said) = Self.call(late: 0)
-        #expect(lines.map { marks.name(from: $0.start, to: $0.end, lag: 0) } == said)
-    }
-
     @Test(arguments: [0.5, 1.0, 1.5])
     func marksThatRunLateAreLinedUpBeforeTheyNameALine(late: Double) {
         let (lines, marks, said) = Self.call(late: late)

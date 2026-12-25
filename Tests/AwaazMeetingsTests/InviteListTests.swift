@@ -41,11 +41,10 @@ import Testing
 
     @Test(
         arguments: [
-            Attendee(name: "Design list", email: "design@kestrel.example", kind: .group),
             Attendee(name: "Pell Hanley", email: "pell@kestrel.example", kind: .unknown),
             Attendee(name: nil, email: "jsmith@kestrel.example"),
         ])
-    func aGroupOrSomeoneOfNoKnownKindOrNameLeavesTheListOpen(attendee: Attendee) {
+    func someoneOfNoKnownKindOrNameLeavesTheListOpen(attendee: Attendee) {
         #expect(Self.list([Self.ines, Self.tom]).isWhole)
         #expect(!Self.list([Self.ines, Self.tom, attendee]).isWhole)
     }

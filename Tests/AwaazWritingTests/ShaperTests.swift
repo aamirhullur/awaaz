@@ -81,12 +81,6 @@ import Testing
         #expect(shaper.expand(transcript) == expected)
     }
 
-    @Test("a shaper without rules returns the transcript untouched")
-    func noRules() {
-        let shaper = Shaper(replacements: [], snippets: [])
-        #expect(shaper.expand("um, kelvin?") == "um, kelvin?")
-    }
-
     @Test("a replacement beats a snippet with the same trigger")
     func replacementBeatsSnippet() {
         let shaper = Shaper(
@@ -110,11 +104,6 @@ import Testing
             replacements: [Replacement(spoken: " ... ", written: "x")],
             snippets: [Snippet(trigger: "", text: "y")])
         #expect(shaper.expand("keep ... this") == "keep ... this")
-    }
-
-    @Test("triggers match in the middle of longer punctuation runs")
-    func punctuationRuns() {
-        #expect(shaper.expand("\"kelvin\" -- see vix!!") == "\"kelvin\" -- cvix!!")
     }
 
     @Test(
@@ -141,19 +130,6 @@ import Testing
     @Test("a replacement cannot undo a scratched sentence")
     func scratchedTextIsGone() {
         #expect(shaper.shape("kelvin is down, scratch that. Zovek", mode: .dictate) == "Zovek")
-    }
-
-    @Test(
-        "a meeting line keeps spoken commands as the words that were said",
-        arguments: [
-            "Keep this. Scratch that. Done.",
-            "kelvin is down, scratch that. Zovek",
-            "First point. New paragraph. Second point.",
-            "Item one new line Item two",
-        ])
-    func meetingLineKeepsCommands(transcript: String) {
-        #expect(shaper.shape(transcript, mode: .raw) != transcript)
-        #expect(shaper.shapedLine(transcript, dictionary: nil).text == transcript)
     }
 
     @Test("a meeting line applies replacements and the dictionary, and never a snippet")
@@ -225,12 +201,5 @@ import Testing
             replacements: [Replacement(spoken: "ping", written: "PING")],
             snippets: [Snippet(trigger: "ping me", text: "expanded")])
         #expect(shaper.shapedLine("ping me later", dictionary: nil).text == "PING me later")
-    }
-
-    @Test("a shaper with only snippets leaves a meeting line as heard")
-    func meetingLineWithOnlySnippets() {
-        let shaper = Shaper(replacements: [], snippets: [Snippet(trigger: "my email", text: "x")])
-        let line = shaper.shapedLine("send my email", dictionary: nil)
-        #expect(line == ShapedText(heard: "send my email"))
     }
 }

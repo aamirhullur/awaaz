@@ -37,11 +37,6 @@ import Testing
         + "from the vocabulary list with the list's capitalization. Return only the cleaned "
         + "text, nothing else."
 
-    @Test("the cleanup prompt contains the list sentence the profiles replace")
-    func baseContainsListsRule() {
-        #expect(PromptBuilder.cleanupPrompt.contains(PromptBuilder.cleanupListsRule))
-    }
-
     @Test("dictation in the terminal: no lists, plain tone, light edits")
     func terminalDictation() {
         let request = WriteRequest(

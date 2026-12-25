@@ -75,6 +75,7 @@ import Testing
         var testDescription: String { rawValue }
     }
 
+    // ADR 0013 D457
     @Test(arguments: Case.allCases)
     func onlyAnAppThatCanHoldACallIsOffered(_ scene: Case) throws {
         let mac = try Mac()

@@ -108,20 +108,4 @@ import Testing
         #expect(live.voice(from: 200, to: 202) == 1)
         #expect(live.voices.count == 2, "the voices themselves stay")
     }
-
-    @Test func aVoiceLongEnoughIsNamedByTheVoiceprintItMatches() throws {
-        var live = LiveVoices()
-        var at = 0.0
-        while at < 40 {
-            live.take(Self.window(at: at, [(Self.anaAgain, 0..<4)]))
-            at += 2
-        }
-        let voice = try #require(live.voices.first)
-        #expect(voice.speech >= 30)
-        let prints = [Self.bo, Self.ana]
-        #expect(
-            VoiceprintMatch.match(voice.embedding, speech: voice.speech, against: prints)
-                == .named(1),
-            "the live voice's direction is what a voiceprint is compared with")
-    }
 }

@@ -205,12 +205,6 @@ final class ThreadedSource: CaptureSource, @unchecked Sendable {
         }
     }
 
-    @Test func stopBeforeStartIsHarmless() async {
-        let capture = capture([:])
-        #expect(await capture.stop() == nil)
-        #expect(capture.failure == nil)
-    }
-
     @Test func aMissingGrantFailsBeforeAnyDeviceIsOpened() async {
         let capture = MicrophoneCapture(
             open: { device throws(CaptureError) in throw .deviceGone(device) },

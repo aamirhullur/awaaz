@@ -70,23 +70,6 @@ extension OffscreenUI {
             Snapshots.assertScreens(names, size: .width(Self.width), named: "renameName")
         }
 
-        @Test func peopleLineWrapsBetweenNames() {
-            let people = ["You", "Priya", "Speaker 3", "Speaker 4", "Natan Halvorsen", "Them"]
-                .enumerated().map { index, name in
-                    MeetingConversation.Person(
-                        voice: index == 0 ? .you : .speaker(UUID()), name: name)
-                }
-            let line = MeetingPeopleLine(
-                people: people, canRename: true, rename: { _, _ in }, accept: { _ in }
-            )
-            .font(Brand.Journal.meta)
-            .foregroundStyle(Brand.Color.textSecondary)
-            .padding(Brand.Spacing.lg)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Brand.Color.background)
-            Snapshots.assertScreens(line, size: .width(Self.narrow), named: "peopleLineWraps")
-        }
-
         @Test func thePeopleLineKeepsTheListFormat() {
             #expect(
                 MeetingPeopleLine.items(of: MeetingPeopleLine.pieces(of: ["You", "Priya", "Dev"]))

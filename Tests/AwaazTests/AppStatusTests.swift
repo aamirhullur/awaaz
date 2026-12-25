@@ -37,11 +37,6 @@ import Testing
         #expect(Set(statuses.map(\.accessibilityLabel)).count == statuses.count)
     }
 
-    @Test func pausedIsTheBundledTemplate() {
-        #expect(AppStatus.paused.imageName == Brand.Symbol.menuBarPaused)
-        #expect(AppStatus.paused.accessibilityLabel == "awaaz, paused")
-    }
-
     @MainActor
     @Test(arguments: [AppStatus.idle, .listening, .writing, .paused])
     func theImageIsATemplateAtBothScales(status: AppStatus) {

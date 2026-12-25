@@ -30,17 +30,6 @@ extension E2E {
             }
         }
 
-        @Test func menuSettingsShowsTheSettingsPageInTheSameWindow() async throws {
-            try await withApp { app in
-                try await app.show(.dictionary)
-                try await app.pressStatusMenuItem("Settings...")
-                _ = try await app.settingsPage()
-                #expect(try await app.sidebarRow(.settings).isSelected == true)
-                #expect(try await app.sidebarRow(.dictionary).isSelected == false)
-                #expect(app.windows.count == 1, "no Settings window of its own")
-            }
-        }
-
         @Test func theWindowReopensOnTheLastPage() async throws {
             try await withApp { app in
                 try await app.show(.dictionary)

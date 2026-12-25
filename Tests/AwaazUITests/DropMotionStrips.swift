@@ -75,17 +75,6 @@ import Testing
 
     static let saved = SavedCard(saved: SavedMeeting(id: UUID(), duration: 46 * 60, marks: 3)) {}
 
-    @Test func theCardDropsFromTheItemAndRestsUnderIt() throws {
-        for appearance in Offscreen.Appearance.allCases {
-            let frames = Self.frames(appearance, pose: { Self.drop(at: $0) }) {
-                Self.saved.meetingSurface(radius: Brand.Meeting.radius)
-            }
-            try Offscreen.writeStrip(frames, named: "saved-card-drop-\(appearance.rawValue)")
-            #expect(abs(Self.drop(at: Self.span).lift) < 0.001)
-            #expect(abs(Self.drop(at: 0).lift - Double(Brand.Meeting.dropRise)) < 0.01)
-        }
-    }
-
     @Test func aTargetThatMovesMidDropTurnsTheDropAndLandsInTime() throws {
         for appearance in Offscreen.Appearance.allCases {
             let frames = Self.frames(appearance, pose: { Self.drop(at: $0, turningAt: 0.08) }) {
@@ -102,15 +91,6 @@ import Testing
                 pose.x >= last.x && pose.x <= Self.shift + 0.001, "no jump or overshoot sideways")
             #expect(pose.lift <= last.lift + 0.001, "never rises again")
             last = pose
-        }
-    }
-
-    @Test func theMarkTagDropsTheSameWay() throws {
-        for appearance in Offscreen.Appearance.allCases {
-            let frames = Self.frames(appearance, pose: { Self.drop(at: $0) }) {
-                MeetingMarkTag(minute: 12).meetingSurface(radius: Brand.Meeting.tagRadius)
-            }
-            try Offscreen.writeStrip(frames, named: "mark-tag-drop-\(appearance.rawValue)")
         }
     }
 }

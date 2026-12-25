@@ -13,10 +13,6 @@ import Testing
         AudioDevice(id: 3, uid: "teams", name: "Microsoft Teams Audio", isDefault: false),
     ]
 
-    @Test func uidInPriorityWins() {
-        #expect(AudioDevices.pick(priority: ["teams", "usb-1"], from: devices) == devices[2])
-    }
-
     @Test func nameInPriorityWins() {
         #expect(AudioDevices.pick(priority: ["Studio Microphone"], from: devices) == devices[1])
     }

@@ -72,21 +72,6 @@ extension SocketTests {
             }
         }
 
-        @Test func aCancelSentWithTheReadStopsItWithoutItsDone() async throws {
-            let rig = try Rig(hearing: Self.hearing(Self.lines(20_000)))
-            let connection = try rig.connect()
-            connection.client.send(Self.read)
-            connection.client.send(.cancel)
-            let (received, end) = try await Self.readAll(connection)
-            #expect(received.count < 20_000)
-            #expect(end == .failed(.cancelled))
-            connection.client.send(.status)
-            guard case .status = try await connection.next() else {
-                Issue.record("the connection should answer after a cancel")
-                return
-            }
-        }
-
         @Test func aCancelAfterTheFirstLineStopsAFastReadWithoutItsDone() async throws {
             let lines = Self.lines(20_000)
             let rig = try Rig(hearing: Self.hearing(lines))

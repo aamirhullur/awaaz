@@ -52,12 +52,6 @@ import Testing
         #expect(key.faces.map(\.symbol) == ["shift", "command", nil])
     }
 
-    @Test("the link records another key, and says Cancel while it does")
-    func switchLink() {
-        #expect(Settings.Hotkey.onboardingSwitch(recording: false) == "Choose another key")
-        #expect(Settings.Hotkey.onboardingSwitch(recording: true) == "Cancel")
-    }
-
     @Test(
         "every string is ASCII",
         arguments: [

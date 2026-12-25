@@ -2,25 +2,20 @@
 """The source-scan registries of Tests/AwaazTests, checked without building anything (ADR 0014
 D125). Each registry is a Swift dictionary literal in its test file that lists, by file, the calls
 a rule allows: IdleFreeTests.sleepsInLoops, ConcurrencyEscapesTests.assumeIsolated and the rest in
-REGISTRIES. The Swift tests stay the rule: this script reads their dictionaries, never a copy, and
-scans Sources and Tests as each test does, ported line for line (its lexer, statement split, word
-bounds and per-registry scan), so that script/lint-repo.py, in the lint job and before a push,
-fails where the Swift test would, minutes before CI's Mac job reaches it. `RegistryLintTests` on
-CI runs `--found` and fails on any registry whose findings differ from the Swift scan's, so the two
-cannot drift apart unseen.
+REGISTRIES. This script reads those literals, never a copy, scans Sources and Tests and fails when
+what it finds differs from what is listed. script/lint-repo.py runs it, in the lint job and before a
+push; no Swift test repeats the scans.
 
 Usage: script/registries.py            check the working tree's tracked files
-       script/registries.py --found    print every registry's findings as JSON, for the parity test
        script/registries.py --self-test
 """
 
-import json
 import os
 import re
 import subprocess
 import sys
 
-USAGE = "usage: registries.py [--found] [--self-test]"
+USAGE = "usage: registries.py [--self-test]"
 SUITES = "Tests/AwaazTests/"
 
 WHITESPACE = "\t \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
@@ -426,15 +421,6 @@ class Tree:
         paths = [p for p in out.decode("utf-8").split("\0") if p]
         return cls(paths, lambda path: read_blob(root, revision, path))
 
-    @classmethod
-    def from_disk(cls, root):
-        paths = []
-        for top in ("Sources", "Tests"):
-            for folder, _, files in os.walk(os.path.join(root, top)):
-                for file in files:
-                    paths.append(os.path.relpath(os.path.join(folder, file), root).replace(os.sep, "/"))
-        return cls(paths, lambda path: read_file(root, path))
-
     def text(self, path):
         if path not in self.texts:
             self.texts[path] = self.read(path)
@@ -561,6 +547,7 @@ def sleeps_in_loops(text):
     return found
 
 
+# ADR 0012 D64
 def self_rescheduling_calls(text):
     if not DEFERRED.search(text):
         return 0
@@ -831,7 +818,7 @@ SPACE = re.compile(r"\s+|//[^\n]*")
 
 
 class Wrong(ValueError):
-    """A registry that reads but that its Swift test could not run as written; the message says what to fix."""
+    """A registry that reads but that does not compile or would trap as written; the message says what to fix."""
 
     def __init__(self, message, line):
         super().__init__(message)
@@ -1219,11 +1206,6 @@ def constants_of(tree):
     return constant
 
 
-def found_all(tree):
-    constants = constants_of(tree)
-    return {registry.name: registry.scan(tree, constants) for registry in REGISTRIES}
-
-
 def compare(tree, registry, found, listed, line_of):
     problems = []
     at = f"{registry.path}:{line_of.get('', 1)}"
@@ -1591,7 +1573,7 @@ def self_test():
 
 def main(argv):
     args = argv[1:]
-    if args not in ([], ["--found"], ["--self-test"]):
+    if args not in ([], ["--self-test"]):
         print(USAGE, file=sys.stderr)
         return 2
     if args == ["--self-test"]:
@@ -1600,9 +1582,6 @@ def main(argv):
             print(failure)
         return 1 if failures else 0
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if args == ["--found"]:
-        print(json.dumps(found_all(Tree.from_disk(root)), sort_keys=True))
-        return 0
     problems = check(Tree.from_git(root))
     for line in problems:
         print(line)

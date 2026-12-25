@@ -1,8 +1,7 @@
 import Foundation
-import Testing
 
 // ADR 0013 D318
-@Suite(.scan) nonisolated struct RealTimeWaitsTests {
+nonisolated struct RealTimeWaitsTests {
     static let reviewed: [String: SourceScan.Review] = [
         "AwaazTestSupport/TestClock.swift": .init(
             ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(2))"],
@@ -76,56 +75,6 @@ import Testing
 
     static let unsanitized = ["AwaazUITests/", "AwaazE2ETests/"]
 
-    static var forms: [Regex<AnyRegexOutput>] {
-        [
-            #"Task\s*(<[^>]*>)?\s*\.\s*sleep\b"#,
-            #"Thread\s*\.\s*sleep\b"#,
-            SourceScan.name("u?sleep") + #"\s*\("#,
-            #"\.\s*asyncAfter\s*\("#,
-            #"(Continuous|Suspending)Clock\s*(\(\)|\.\s*now\b)"#,
-            #"DispatchTime\s*\.\s*now\b"#,
-            #"Date\s*(\(\)|\.\s*now\b)\s*\.\s*(addingTimeInterval|timeIntervalSince)\b"#,
-            #"\bwhile\s+Date\s*(\(\)|\.\s*now\b)"#,
-            #"\bwait\s*\(\s*(timeout|until)\s*:"#,
-        ].map { SourceScan.regex($0) }
-    }
-
-    static func sanitizedTestFiles() -> [String] {
-        let root = SourceScan.tests.path(percentEncoded: false)
-        guard
-            let files = FileManager.default.enumerator(
-                at: SourceScan.tests, includingPropertiesForKeys: nil)
-        else { return [] }
-        return files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map {
-            String(String($0.path(percentEncoded: false).dropFirst(root.count)).trimmingPrefix("/"))
-        }.filter { file in !unsanitized.contains { file.hasPrefix($0) } }
-    }
-
-    @Test(arguments: [
-        "try await Task<Never, Never>.sleep(nanoseconds: 1_000_000)",
-        "DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { done() }",
-        "let deadline = Date().addingTimeInterval(1)",
-        "while Date() < deadline { poll() }",
-        "try await Task\n    .sleep(for: .milliseconds(30))",
-        "Thread.sleep(forTimeInterval: 0.01)",
-        "let started = ContinuousClock.now",
-        "_ = gate.wait(timeout: .now() + 4)",
-    ])
-    func everyFormOfARealTimeWaitIsFound(code: String) {
-        #expect(Self.waitStatements(in: code).count == 1, "missed: \(code)")
-    }
-
-    @Test(arguments: [
-        "try await clock.sleep(for: .seconds(1))",
-        "// try await Task.sleep(for: .seconds(1))",
-        #"let fixture = "Thread.sleep(forTimeInterval: 1)""#,
-        "#expect(receipt.insertedAt <= Date.now)",
-        "public func sleep(until deadline: Instant, tolerance: Duration? = nil) async throws {}",
-    ])
-    func aTestClockSleepACommentOrAStringIsNoWait(code: String) {
-        #expect(Self.waitStatements(in: code).isEmpty, "counted: \(code)")
-    }
-
     // ADR 0013 D175
     static let e2eReviewed: [String: SourceScan.Review] = [
         "AwaazE2ETests/Harness/Wait.swift": .init(
@@ -167,64 +116,4 @@ import Testing
             "a screenshot is taken again 150 ms later, 6 times at most, until two frames match, so a window still animating is not compared"
         ),
     ]
-
-    static func waitStatements(in text: String) -> [String] {
-        SourceScan.statements(of: text).flatMap { statement in
-            let declared = statement.code.matches(of: #/func\s+u?sleep\s*\(/#).count
-            let count = forms.reduce(0) { $0 + statement.code.matches(of: $1).count } - declared
-            return Array(repeating: statement.code, count: count)
-        }
-    }
-
-    static func found(in files: [String]) throws -> [String: [String]] {
-        var found: [String: [String]] = [:]
-        for file in files {
-            let waits = Self.waitStatements(in: try SourceScan.testText(of: file))
-            if !waits.isEmpty { found[file] = waits }
-        }
-        return found
-    }
-
-    static func foundSanitized() throws -> [String: [String]] {
-        try found(in: sanitizedTestFiles())
-    }
-
-    static func foundEndToEnd() throws -> [String: [String]] {
-        try found(in: SourceScan.testFiles(under: "AwaazE2ETests"))
-    }
-
-    // ADR 0013 D318
-    @Test func everyRealTimeWaitInASanitizedTargetIsReviewed() throws {
-        for difference in SourceScan.differences(
-            try Self.foundSanitized(), Self.reviewed,
-            rule:
-                "move each wait to a TestClock or to the event it waits for (ADR 0013 D318)",
-            list: "RealTimeWaitsTests.reviewed")
-        {
-            Issue.record(Comment(rawValue: difference))
-        }
-    }
-
-    @Test func everyRealTimeWaitInEndToEndTestsIsInTheWaitHelperOrReviewed() throws {
-        for difference in SourceScan.differences(
-            try Self.foundEndToEnd(), Self.e2eReviewed,
-            rule: "wait on a condition through Wait.until or Wait.value instead (ADR 0013 D175)",
-            list: "RealTimeWaitsTests.e2eReviewed")
-        {
-            Issue.record(Comment(rawValue: difference))
-        }
-    }
-
-    @Test func aWaitSplitAcrossLinesOrUnderAModuleIsFound() {
-        let code = """
-            try await Task
-                .sleep(for: .seconds(1))
-            Darwin.usleep(5)
-            try await clock.sleep(for: .seconds(1))
-            """
-        #expect(
-            Self.waitStatements(in: code) == [
-                "try await Task.sleep(for: .seconds(1))", "Darwin.usleep(5)",
-            ])
-    }
 }

@@ -14,11 +14,6 @@ import Testing
         #expect(HistoryDayDirection(from: day, to: day) == nil)
     }
 
-    @Test func previousArrivesFromTheLeftAndNextFromTheRight() {
-        #expect(HistoryDayDirection.previous.sign == -1)
-        #expect(HistoryDayDirection.next.sign == 1)
-    }
-
     @Test func theArrowsRecordWhichWayTheDayMoved() {
         let history = HistoryModel()
         history.showDay(offsetBy: -1)

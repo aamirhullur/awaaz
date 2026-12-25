@@ -132,6 +132,7 @@ import Testing
     }
 
     // ADR 0014 D114
+    // ADR 0013 D457
     @Test(.timeLimit(.minutes(1)))
     func aStoppedRunLetsTheLockGoOnlyOnceItsCommandHasEnded() async throws {
         let said = try await Self.driven(

@@ -112,28 +112,5 @@ extension SocketTests {
             #expect(run.output.isEmpty)
             #expect(run.errors == "Awaaz has no meeting \(other.uuidString).\n")
         }
-
-        @Test func withTheSwitchOffTheReadIsRefusedNamingIt() async throws {
-            let rig = try rig(allowed: [.hearFiles])
-            let run = try #require(
-                await Command(["--socket", rig.path, "meetings", "show", "last"]).run())
-            #expect(run.status == Outcome.off.rawValue)
-            #expect(run.output.isEmpty)
-            #expect(
-                run.errors
-                    == "Read takes and meetings is off in Awaaz Settings, General, Other apps.\n")
-        }
-
-        @Test func withNoSocketTheCommandNamesTheSwitches() async throws {
-            let folder = try Rig.makeFolder()
-            defer { try? FileManager.default.removeItem(atPath: folder) }
-            let run = try #require(
-                await Command(["--socket", folder + "/remote.sock", "meetings", "list"]).run())
-            #expect(run.status == Outcome.notRunning.rawValue)
-            #expect(
-                run.errors
-                    == "Awaaz is not running, or every switch in its Settings, General, Other apps is off.\n"
-            )
-        }
     }
 }

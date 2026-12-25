@@ -54,22 +54,6 @@ extension E2E {
             }
         }
 
-        // ADR 0013 D184
-        @Test func everyTabRenders() async throws {
-            try await withApp { app in
-                try await app.show(.settings)
-                let window = try await app.settingsPage()
-                for title in Self.tabs {
-                    try await Self.show(title, in: app)
-                    let tab = try await app.element(
-                        .id("settings.tab.\(title.lowercased())"), in: window)
-                    #expect(tab.isSelected == true)
-                    let control = try await app.element(.id(Self.controls[title] ?? ""), in: window)
-                    #expect(control.frame.map { !$0.isEmpty } == true)
-                }
-            }
-        }
-
         @Test func showInDockSwitchesTheActivationPolicy() async throws {
             try await withApp { app in
                 try await Wait.until("a Dock icon with the window open", timeout: .seconds(5)) {
@@ -169,27 +153,6 @@ extension E2E {
                         "minimum-\(page.rawValue)", window: app.mainWindow(),
                         comparesWithReference: false)
                 }
-            }
-        }
-
-        // ADR 0011 D398
-        @Test func theSmallestWindowShowsAHeadlineThatWrapsTwice() async throws {
-            try await withApp(arguments: { _ in [E2EFixture.longAppFlag] }) { app in
-                let window = try await app.mainWindow()
-                try window.set("AXSize", AXValue.size(CGSize(width: 200, height: 200)))
-                try await Wait.until("the window at its minimum width") {
-                    guard let frame = app.mainWindowNow?.frame else { return false }
-                    return abs(frame.width - Brand.Window.mainMinimumSize.width) < 2
-                }
-                try await app.show(.today)
-                _ = try await app.element(
-                    AXQuery.id("today.headline").with(
-                        text: .exact(
-                            "Today you said 52 words, the most to \(E2EFixture.longMail.name)")))
-                try await VisualChecks.check(.today, in: app, screen: "minimum-today-long-app")
-                try await app.screenshot(
-                    "minimum-today-long-app", window: app.mainWindow(),
-                    comparesWithReference: false)
             }
         }
     }

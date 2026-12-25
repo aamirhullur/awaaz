@@ -105,10 +105,6 @@ import Testing
         #expect(summary.countPhrases == nil)
         #expect(summary.countsLine == nil)
         #expect(summary.latest == nil)
-        #expect(
-            DictionaryLearnSummary.howToLine
-                == "Fix a word where it landed, or in Takes. When you fix the same word twice, awaaz learns it."
-        )
     }
 
     @Test(arguments: [

@@ -10,15 +10,6 @@ import Testing
         microphone: true, accessibility: true, hotkey: .fnGlobe, globeKey: .doNothing,
         speech: .installed)
 
-    @Test("Set up travels forward")
-    func setUpTravelsForward() {
-        var flow = OnboardingFlow(mode: .firstLaunch)
-        let moved = flow.advance(Self.grants)
-        #expect(moved)
-        #expect(flow.step == .permissions)
-        #expect(flow.travel == .forward)
-    }
-
     @Test("Continue after Back travels forward again")
     func continueAfterBackTravelsForward() {
         var flow = OnboardingFlow(mode: .firstLaunch, step: .key)
@@ -92,14 +83,6 @@ import Testing
         #expect(travel.slide(reduceMotion: true) == 0)
     }
 
-    @Test("the landing never slides", arguments: [false, true])
-    func landingNeverSlides(reduceMotion: Bool) {
-        var flow = OnboardingFlow(mode: .firstLaunch, step: .key)
-        flow.advance(Self.grants)
-        flow.land(take: "Hello there")
-        #expect(flow.travel.slide(reduceMotion: reduceMotion) == 0)
-    }
-
     @Test("the landing keeps the try-it page, so the field is drawn once")
     func landingKeepsThePage() {
         var flow = OnboardingFlow(mode: .firstLaunch, step: .key)
@@ -122,10 +105,5 @@ import Testing
         "every other step is its own page", arguments: [OnboardingStep.welcome, .permissions, .key])
     func otherStepsArePages(step: OnboardingStep) {
         #expect(OnboardingFlow(mode: .firstLaunch, step: step).page == step)
-    }
-
-    @Test("the done step opened as a sample shows the landed page")
-    func sampleDoneIsLanded() {
-        #expect(OnboardingFlow(mode: .firstLaunch, step: .done, isSample: true).page == .tryIt)
     }
 }

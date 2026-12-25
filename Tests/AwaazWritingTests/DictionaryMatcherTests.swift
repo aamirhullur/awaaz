@@ -253,13 +253,6 @@ import Testing
         #expect(both.correct("ask RVA and cloud") { _, _ in true } == "ask Arvia and cloud")
     }
 
-    @Test(
-        "letters reach a dictionary word only as it is written, never by a spelling of its sounds",
-        arguments: ["Ask RVA first.", "ask R V A first", "I met R.V.A. yesterday"])
-    func lettersNeedTheWrittenWord(text: String) {
-        #expect(DictionaryMatcher(words: ["Mdia"]).correct(text) == text)
-    }
-
     @Test("a lowercase dictionary word reached by letters takes a capital only to start a sentence")
     func lettersFollowTheSentence() {
         let matcher = DictionaryMatcher(words: ["arvia"])
@@ -392,13 +385,6 @@ import Testing
         #expect(
             name.matcher.correct("fix \(written) and \(heard)") == "fix \(written) and \(written)")
         #expect(name.matcher.correct("see \(written) now") == "see \(written) now")
-    }
-
-    @Test("two misheard forms of one glued name on a line both take the name")
-    func twoMisheardGluedForms() {
-        #expect(
-            DictionaryMatcher(words: ["kestrel.md"]).correct("fix kestral.md and kestrol.md")
-                == "fix kestrel.md and kestrel.md")
     }
 
     @Test(

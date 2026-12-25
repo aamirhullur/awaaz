@@ -380,7 +380,7 @@ Awaaz is idle-free: nothing wakes on a timer or polls while nothing happens. A r
 
 ### D63. Sleeps found inside loops by their braces
 
-Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
+Where: `script/registries.py` (sleeps_in_loops, loop_keyword, condition), `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.sleepsInLoops)
 
 Reads the code with comments and strings blanked, and keeps a stack of open braces, each marked a loop when the text before it holds `while`, `repeat` or `for`: a sleep counts when any open brace is a loop, or when it sits in a loop's condition: after the loop's keyword and before its brace, or after a `repeat` block's closing brace. A `for` loop's sequence is evaluated once, so only its `where` clause is a condition. Each brace starts a fresh header and parenthesis depth, so the statements in a closure read like those in any block; at the brace that closes a closure opened inside parentheses, the header before it comes back with `{}` in place of the closure's body, so a closure in a loop's condition keeps the loop's header and a loop inside a closure argument ends with the closure. The lexer leaves an interpolation's closing parenthesis in the code, so the depth never goes below zero, and the condition after a `repeat` block ends with its statement, at a semicolon or the end of its line.
 
@@ -388,7 +388,7 @@ A `for` is not a loop when it is an argument label: right after `for` comes `:` 
 
 ### D64. A call that schedules its own function again is a timer
 
-Where: `Tests/AwaazTests/IdleFreeTests.swift` (IdleFreeTests.selfReschedulingCalls)
+Where: `script/registries.py` (self_rescheduling_calls)
 
 A function that hands itself to `asyncAfter`, or to a task that sleeps first, runs again and again on a clock like a repeating timer, and neither the timer scan nor the sleep scan sees it (the #72 review). Each `asyncAfter` call with its trailing closure, and each task closure that sleeps, counts when it names the function it sits in. A call that runs once more and stops, as Presence's Dock hop does, is reviewed and listed with why.
 
@@ -442,7 +442,7 @@ A request to another app's Accessibility waits for that app's answer, up to the 
 
 ### D73. Quit closes the store before the process exits
 
-Where: `Sources/Awaaz/App/Quit.swift` (Quit.answer, Quit.close, Quit.storeClose, Quit.exitNow), `Sources/Awaaz/App/AppState.swift` (AppState.quit, AppState.openStore), `Sources/Awaaz/App/AwaazApp.swift` (AppDelegate.quit, AppDelegate.applicationShouldTerminate(_:)), `Sources/AwaazStore/TakeStore.swift` (TakeStore.close), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue), `Sources/AwaazStore/TakeStoreError.swift` (TakeStoreError.closed), `Tests/AwaazTests/QuitTests.swift` (QuitTests), `Tests/AwaazStoreTests/TakeStoreTests.swift` (TakeStoreTests.everyAccessAfterCloseThrowsClosedInsteadOfReachingTheDatabase, TakeStoreTests.anAsyncWriteAfterCloseThrowsClosed)
+Where: `Sources/Awaaz/App/Quit.swift` (Quit.answer, Quit.close, Quit.storeClose, Quit.exitNow), `Sources/Awaaz/App/AppState.swift` (AppState.quit, AppState.openStore), `Sources/Awaaz/App/AwaazApp.swift` (AppDelegate.quit, AppDelegate.applicationShouldTerminate(_:)), `Sources/AwaazStore/TakeStore.swift` (TakeStore.close), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue), `Sources/AwaazStore/TakeStoreError.swift` (TakeStoreError.closed), `Tests/AwaazTests/QuitTests.swift` (QuitTests), `Tests/AwaazStoreTests/TakeStoreTests.swift` (TakeStoreTests.everyAccessAfterCloseThrowsClosedInsteadOfReachingTheDatabase)
 
 The GRDB build the app uses (DuckDuckGo GRDB.swift 3.0.0, SQLCipher 4.7.0) registers `sqlcipher_atexit` with `atexit` and `sqlcipher_fini` as a module terminator, and both tear SQLCipher's own state down while `exit` runs, so a database that is used or closed then touches freed memory; the test process crashed that way (ADR 0013 D430). Nothing in the app kept store work from overlapping `exit`: AppKit calls `exit` right after `applicationWillTerminate`, the store stayed open, and work on it runs on other threads: a take's save, learned fixes, a prune after a stored take or a change of setting, a meeting's lines and its sorting, Delete All, the history and Meetings reads, a remote request, and the store's own opening at launch. Only a meeting's drain (ADR 0017 D14) and Export All (ADR 0007 D108) were waited for. An access that ran as the person quit, logged out or restarted could crash inside SQLCipher on the way out, which the person would see as a crash report after Quit, or be cut off, which SQLite rolls back at the next open, so the last write is lost rather than half written. That is inferred from D430's crash and the code; no crash of the app at quit has been seen.
 

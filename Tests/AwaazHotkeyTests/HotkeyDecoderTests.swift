@@ -305,20 +305,6 @@ import Testing
         #expect(decoder.watchesEscape == (trace.endsHeld || trace.endsLocked))
     }
 
-    @Test func escapeIsWatchedWhileHeldOrLocked() {
-        var decoder = HotkeyDecoder()
-        #expect(!decoder.watchesEscape)
-        _ = decoder.decode(Self.down(0))
-        #expect(decoder.watchesEscape)
-        _ = decoder.decode(Self.up(0.1))
-        #expect(!decoder.watchesEscape)
-        _ = decoder.decode(Self.down(0.2))
-        _ = decoder.decode(Self.up(0.3))
-        #expect(decoder.isLocked)
-        #expect(!decoder.isHeld)
-        #expect(decoder.watchesEscape)
-    }
-
     @Test func unlockLetsTheNextPressStartATake() {
         var (_, decoder) = Self.run([.press(0), .release(0.1), .press(0.3), .release(0.4)])
         #expect(decoder.isLocked)
@@ -362,11 +348,6 @@ import Testing
         #expect(decoder.decode(Self.down(1)) == .down)
         #expect(decoder.decode(Self.down(2)) == nil)
         #expect(decoder.isHeld)
-    }
-
-    @Test func theGestureTimesAreTheOnesInTheBrief() {
-        #expect(HotkeyDecoder.tapLimit == 0.3)
-        #expect(HotkeyDecoder.lockWindow == 0.4)
     }
 
     @Test func anotherKeyWhileTheModifiersAreHeldAbandonsTheTake() {

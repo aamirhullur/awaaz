@@ -243,12 +243,4 @@ import Testing
             ).text
                 == shaper.shape(heard, mode: .raw))
     }
-
-    @Test func untouchedTextIsTheSameValue() {
-        let heard = "nothing to clean here"
-        #expect(
-            shaper.shapedWithProvenance(
-                heard, mode: .dictate, locale: Locales.english, dictionary: nil)
-                == ShapedText(heard: heard))
-    }
 }

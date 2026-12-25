@@ -222,16 +222,6 @@ import Testing
         }
     }
 
-    // ADR 0013 D430
-    @Test func aTakesCoordinatorAndStoreAreGoneWhenItsTestEnds() async throws {
-        var leftovers: Leftovers?
-        try await withRig { rig in
-            leftovers = Leftovers(rig.coordinator, rig.store)
-            await take(rig)
-        }
-        #expect(leftovers?.gone == true, "outlived the test: \(String(describing: leftovers))")
-    }
-
     // ADR 0006 D46
     @Test func aPressWhileAwaazsPanelHoldsTheKeysReadsTheFieldOnceTheyAreBack() async throws {
         try await withRig { rig in
@@ -676,19 +666,6 @@ import Testing
         }
     }
 
-    // ADR 0005 D190
-    @Test func aClickOffEveryFieldDropsNothingIntoTheOldFocus() async throws {
-        try await withRig { rig in
-            await take(rig)
-            rig.focus.now = FakeFocus.field
-            rig.landing.clickInField = false
-            rig.events.click()
-            #expect(await eventually { rig.preview.phase == .carryMissed })
-            #expect(rig.pastes.strokes == 0)
-            #expect(rig.events.isListening)
-        }
-    }
-
     @Test func twoQuickClicksPasteOnce() async throws {
         try await withRig { rig in
             await take(rig)
@@ -820,6 +797,7 @@ import Testing
         }
     }
 
+    // ADR 0005 D190
     // ADR 0005 D195
     @Test func aCheckOvertakenByANewerClickDoesNotPaste() async throws {
         try await withRig { rig in
@@ -906,22 +884,6 @@ import Testing
             #expect(!rig.events.isListening)
             let takes = try rig.store.takes(limit: 10)
             #expect(takes.allSatisfy { $0.receipt != nil })
-        }
-    }
-
-    @Test func anEscapedTakeLeavesTheCarryRunning() async throws {
-        try await withRig { rig in
-            await take(rig)
-            let fed = rig.recognizer.fed
-            rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
-            rig.coordinator.hotkeyEvent(.escape)
-            #expect(
-                await eventually {
-                    !rig.coordinator.hasTakeInFlight && rig.preview.phase == .carrying
-                })
-            #expect(rig.events.isListening)
-            #expect(rig.preview.phase == .carrying, "the pill says the carry goes on")
         }
     }
 

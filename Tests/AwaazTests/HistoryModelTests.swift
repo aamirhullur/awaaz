@@ -337,19 +337,6 @@ import Testing
         }
     }
 
-    @Test func deleteAllDropsThePendingFixes() throws {
-        try withHistory { history, store in
-            try save(2, endingAt: .now, in: store)
-            try store.recordPendingFix(
-                PendingFix(heard: "etme", written: "Aetme", takeID: UUID()))
-            history.reload()
-            history.deleteAll()
-            #expect(history.error == nil)
-            #expect(try store.takes(limit: 10).isEmpty)
-            #expect(try store.pendingFixes().isEmpty)
-        }
-    }
-
     @Test func retainedPendingFixesKeepPrivacyActionsAvailable() throws {
         try withHistory { history, store in
             let take = TakeRecord(

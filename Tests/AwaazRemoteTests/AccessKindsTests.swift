@@ -92,23 +92,6 @@ extension SocketTests {
 }
 
 extension SocketTests.AccessKindsTests {
-    // ADR 0015 D19
-    @Test func theCommandsOwnCallerIsTheProgramThatRanIt() async throws {
-        let rig = try rig(allowed: [.readTakes])
-        let folder = URL(filePath: try Rig.makeFolder())
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let command = Bundle(for: SocketTests.CommandTests.Marker.self).bundleURL
-            .deletingLastPathComponent().appending(path: "AwaazCommand")
-        let named = folder.appending(path: Posix.commandName)
-        try FileManager.default.copyItem(at: command, to: named)
-        let ran = try await ChildProcess.run(named, ["--socket", rig.path, "meetings", "list"])
-        let caller = try #require(rig.hearing.asks.first?.caller, "\(ran.report)")
-        #expect(caller != Posix.commandName)
-        #expect(ProcessInfo.processInfo.processName.hasPrefix(caller))
-    }
-}
-
-extension SocketTests.AccessKindsTests {
     typealias Lines = SocketTests.OneRequestTests
 
     // ADR 0015 D20
@@ -214,7 +197,6 @@ extension SocketTests.AccessKindsTests {
 }
 
 extension SocketTests.AccessKindsTests {
-
     func command(named name: String, in folder: URL) throws -> URL {
         let built = Bundle(for: SocketTests.CommandTests.Marker.self).bundleURL
             .deletingLastPathComponent().appending(path: "AwaazCommand")

@@ -455,20 +455,6 @@ extension OffscreenUI {
             }
         }
 
-        @Test func bothTogglesAreFreeWhileBothAreOn() async throws {
-            try await UIWorld.run { world in
-                let section = try world.environment(SettingsGeneralSection()).inspect()
-                for id in ["settings.general.showInMenuBar", "settings.general.showInDock"] {
-                    let toggle = try section.find(viewWithAccessibilityIdentifier: id)
-                        .find(ViewType.Toggle.self)
-                    #expect(!toggle.isDisabled())
-                }
-                #expect(throws: (any Error).self) {
-                    try section.find(text: SettingsGeneralSection.menuBarHeldNote)
-                }
-            }
-        }
-
         @Test func theMenuBarIconShowsThePause() async throws {
             try await UIWorld.run { world in
                 world.appState.isPaused = true

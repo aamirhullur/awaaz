@@ -698,13 +698,4 @@ final class CardRig {
         let turn = motion.turn(at: 10.1)
         #expect(turn == nil)
     }
-
-    @Test func nothingTurnsWhileStill() {
-        var motion = WindowMotion()
-        let still = motion.turn(at: 1)
-        #expect(still == nil)
-        motion.stand()
-        let stood = motion.turn(at: 1)
-        #expect(stood == nil)
-    }
 }

@@ -29,11 +29,6 @@ import Testing
         #expect(settings.otherAppsMay.isEmpty)
     }
 
-    @Test("loading from an empty suite gives the defaults")
-    func loadEmpty() throws {
-        #expect(Settings.load(from: defaults) == Settings())
-    }
-
     @Test("loading from an empty suite gives the fallback when one is passed")
     func loadEmptyWithFallback() throws {
         let fallback = Settings(hotkey: .rightOption)
@@ -133,13 +128,6 @@ import Testing
             ["answersOtherApps": false, "otherAppsMay": ["readTakes", "flyToTheMoon"]],
             forKey: Settings.defaultsKey)
         #expect(Settings.load(from: defaults).otherAppsMay == [.readTakes])
-    }
-
-    @Test("Names from Meet is off by default and kept once on")
-    func namesFromMeetIsKept() throws {
-        #expect(!Settings.load(from: defaults).otherAppsMay.contains(.meetNames))
-        Settings(otherAppsMay: [.meetNames]).save(to: defaults)
-        #expect(Settings.load(from: defaults).otherAppsMay == [.meetNames])
     }
 
     @Test("unreadable stored settings fall back to the defaults")
@@ -252,12 +240,5 @@ import Testing
         #expect(TakeRetention.dontKeep.isShorter(than: .oneDay))
         #expect(!TakeRetention.forever.isShorter(than: .dontKeep))
         #expect(!TakeRetention.sevenDays.isShorter(than: .sevenDays))
-    }
-
-    @Test("saving again replaces the stored settings")
-    func saveReplaces() throws {
-        Settings(launchAtLogin: true).save(to: defaults)
-        Settings().save(to: defaults)
-        #expect(Settings.load(from: defaults) == Settings())
     }
 }

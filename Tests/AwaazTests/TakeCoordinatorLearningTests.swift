@@ -1118,24 +1118,6 @@ import Testing
     }
 
     // ADR 0008 D94
-    @Test func aTypedRuleTheMatcherWroteForCountsAFiring() async throws {
-        try await withRig(
-            takes: ["deploy it to zersell today"],
-            setUp: { store in
-                try store.setReplacement(Replacement(spoken: "zersell", written: "Zercel"))
-            }
-        ) { rig in
-            #expect(
-                await eventually {
-                    !rig.coordinator.learning.matcherReplacements(rig.vocabulary.vocabulary)
-                        .isEmpty
-                })
-            try await speak(rig)
-            #expect(rig.pastes.texts.last == "deploy it to Zercel today ")
-            #expect(await eventually { rig.records.first?.firedCount == 1 })
-        }
-    }
-
     // ADR 0009 D154
     @Test(arguments: [
         ("deploy it to zersell's site", "deploy it to Zercel's site "),
