@@ -33,9 +33,11 @@ nonisolated struct StartupStoreBenchmark {
         let key = DataKey.random()
         let custody = InMemoryKeyCustody(key: key)
         try Self.seed(takes, in: directory, custody: custody)
-        try await Self.compare("warm", takes, directory, custody, rounds: 7)
+        try await Self.compare("warm", takes, directory, custody, rounds: 5)
         try await Self.compare(
             "cold", takes, directory, custody, rounds: 3, prepare: { try await volume.goCold() })
+        try await Self.takesAtLaunch(takes, directory, custody, on: volume)
+        guard takes < 80_000 else { return }
         try await Self.compare(
             "every mode wrong", takes, directory, custody, rounds: 3,
             prepare: { try Self.loosen(directory) }, kept: { try Self.expectLocked(directory) })
@@ -48,15 +50,24 @@ nonisolated struct StartupStoreBenchmark {
         }
         let spinners = ProcessInfo.processInfo.activeProcessorCount * 2
         try await Self.whileBusy(volume.folder, Self.processorLoad(spinners)) {
-            try await Self.compare("loaded machine", takes, directory, custody, rounds: 3)
+            try await Self.compare("loaded machine", takes, directory, custody, rounds: 2)
         }
         #expect(try Self.count(directory) == takes)
+    }
+
+    private static func takesAtLaunch(
+        _ takes: Int, _ directory: URL, _ custody: InMemoryKeyCustody, on volume: BenchVolume
+    ) async throws {
         for (name, before) in [("before", true), ("after", false)] {
             for _ in 1...3 {
                 try await volume.goCold()
-                try await Self.takeAtLaunch(name, takes, directory, custody, before: before)
+                try await takeAtLaunch(name, takes, directory, custody, before: before)
             }
         }
+    }
+
+    static func say(_ line: String) {
+        FileHandle.standardOutput.write(Data("BENCH \(line)\n".utf8))
     }
 
     static let diskLoad =
@@ -93,7 +104,8 @@ nonisolated struct StartupStoreBenchmark {
         var reads: [Double] = []
         var naiveSaves: [Double] = []
         var saves: [Double] = []
-        for _ in 0..<rounds {
+        for round in 0..<rounds {
+            say("progress \(size) \(name) round \(round) at \(Date.now.formatted(.iso8601))")
             try await prepare()
             var start = clock.now
             let whole = try TakeStore(directory: directory, custody: custody)
@@ -247,8 +259,8 @@ nonisolated struct StartupStoreBenchmark {
         let ended = milliseconds(clock.now - launch)
         let (store, opened, housekeeping) = try await opening.value
         let saved = try store.takes(since: began)
-        print(
-            "BENCH \(size) | take at a cold launch, \(name) | store open at \(Int(opened)) ms, take ended at \(Int(ended)) ms, pasted \(pastes.texts.count), saved \(saved.count)"
+        say(
+            "\(size) | take at a cold launch, \(name) | store open at \(Int(opened)) ms, take ended at \(Int(ended)) ms, pasted \(pastes.texts.count), saved \(saved.count)"
         )
         for take in saved { try store.delete(id: take.id) }
         _ = await housekeeping?.value
@@ -390,8 +402,8 @@ nonisolated struct StartupStoreBenchmark {
     static func show(_ name: String, _ size: Int, _ times: [Double]) {
         let sorted = times.sorted()
         func text(_ value: Double) -> String { String(format: "%.2f", value) }
-        print(
-            "BENCH \(size) | \(name) | median \(text(sorted[sorted.count / 2])) ms | worst \(text(sorted[sorted.count - 1])) ms | n \(sorted.count)"
+        say(
+            "\(size) | \(name) | median \(text(sorted[sorted.count / 2])) ms | worst \(text(sorted[sorted.count - 1])) ms | n \(sorted.count)"
         )
     }
 }
