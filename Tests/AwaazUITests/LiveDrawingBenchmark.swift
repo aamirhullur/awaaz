@@ -154,7 +154,7 @@ extension OffscreenUI {
                     window.orderFrontRegardless()
                     Self.measure(
                         "text \(count) words, \(running ? "running" : "paused")", ticks: ticks,
-                        window: window, seconds: 2)
+                        window: window, seconds: 1)
                     window.close()
                 }
             }
@@ -173,11 +173,11 @@ extension OffscreenUI {
             for _ in 0..<200 where !(panel.isVisible && model.isPresented) {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            spin(1.5)
-            measure(name + ", still", ticks: ticks, window: panel, seconds: 2)
+            spin(1)
+            measure(name + ", still", ticks: ticks, window: panel, seconds: 1.5)
             var said = text
             var pushed = 0
-            measure(name + ", talking", ticks: ticks, window: panel, seconds: 3) { elapsed in
+            measure(name + ", talking", ticks: ticks, window: panel, seconds: 2) { elapsed in
                 while Double(pushed) * 0.08 < elapsed {
                     pushed += 1
                     model.push([0.2 + 0.6 * Double(pushed % 5) / 5])
