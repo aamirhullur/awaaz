@@ -65,6 +65,39 @@ enum Offscreen {
         return try body(host)
     }
 
+    static func hostAsync<V: View, Result>(
+        _ view: V, size: Size, appearance: Appearance,
+        _ body: (NSHostingView<AnyView>) async throws -> Result
+    ) async throws -> Result {
+        trackpadScrollers()
+        let root = AnyView(
+            view
+                .environment(\.locale, locale)
+                .environment(\.calendar, AppClock.calendar)
+                .environment(\.timeZone, AppClock.calendar.timeZone)
+                .environment(\.colorScheme, appearance.colorScheme)
+                // ADR 0013 D266
+                .background(Brand.Color.background))
+        let host = NSHostingView(rootView: root)
+        host.appearance = appearance.appearance
+        let frame = CGRect(origin: .zero, size: initialSize(size))
+        let window = ActiveWindow(
+            contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance.appearance
+        window.animationBehavior = .none
+        window.contentView = host
+        host.frame = frame
+        window.drawAsKey()
+        settle(host, size: size, window: window)
+        defer {
+            window.contentView = nil
+            window.close()
+            assertNoVisibleWindow()
+        }
+        return try await body(host)
+    }
+
     static func image<V: View>(_ view: V, size: Size, appearance: Appearance) -> NSImage {
         host(view, size: size, appearance: appearance) { host in
             draw(host)

@@ -41,6 +41,16 @@ import Testing
             ],
             "plays a recorded call at its own pace and times the real engine, the lines stored during Stop and a quit's drain, only when pointed at both; nothing waits on the times"
         ),
+        "AwaazTests/MeetingsRefreshBenchmark.swift": .init(
+            [
+                "try? await Task.sleep(for: .microseconds(500))",
+                "try await Task.sleep(for: .milliseconds(5))",
+                "try await Task.sleep(for: .milliseconds(1))",
+                "try await Task.sleep(for: .milliseconds(100))",
+                "held.append(try await Self.gap { if isNew { new.loadOlder() } else { old.loadOlder() } while (isNew ? new.rows : old.rows).count < page * 200 { try await Task.sleep(for: .milliseconds(1)) } })",
+            ],
+            "times the meetings page before and after and prints it, only when the bench is asked for"
+        ),
         "AwaazTests/PreviewModelHoldTests.swift": .init(
             ["try await Task.sleep(for: .milliseconds(5))"],
             "lets the wall clock tick so a restarted ring has a later start; nothing waits on it"),
