@@ -225,12 +225,12 @@ struct EndSortBenchTests {
     static func stages(
         _ findings: Findings, setting: Setting, models: OfflineDiarizerModels
     )
-        -> String
+        throws -> String
     {
         let embeddings = findings.embeddings.map { $0.embedding256.map(Double.init) }
         let rho = findings.embeddings.map(\.rho128)
         guard embeddings.count >= 2 else { return "fewer than 2 embeddings" }
-        let initial = AHCClustering().cluster(
+        let initial = try AHCClustering().cluster(
             embeddingFeatures: embeddings, threshold: setting.config.clusteringThreshold)
         let vbx = VBxClustering(
             config: setting.config,
@@ -283,8 +283,9 @@ struct EndSortBenchTests {
                     let labels = lines.map { sorting.speaker(from: $0.start, to: $0.end) }
                     let perVoice = Dictionary(grouping: labels.compactMap { $0 }, by: { $0 })
                         .values.map(\.count).sorted(by: >)
+                    let stages = try Self.stages(findings, setting: setting, models: models)
                     Self.show(
-                        "BENCH | \(call.name) | \(channel.rawValue) | \(setting.name) | \(sorting.speakers) voices | \(Bench.right(lines, labels)) | \(perVoice.map(String.init).joined(separator: " ")) | \(Self.stages(findings, setting: setting, models: models))"
+                        "BENCH | \(call.name) | \(channel.rawValue) | \(setting.name) | \(sorting.speakers) voices | \(Bench.right(lines, labels)) | \(perVoice.map(String.init).joined(separator: " ")) | \(stages)"
                     )
                 }
             }

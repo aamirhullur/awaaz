@@ -4,27 +4,32 @@
 // THIRD_PARTY_LICENSES.md).
 // Awaaz ports to Swift the one path AHCClustering runs, fastcluster's
 // `generic_linkage_vector_alternative` for the centroid method with its SciPy output, so the
-// package has no C++ target. The sums run in the C++ order, so the rows match to the bit.
+// package has no C++ target. The sums run in the C++ order, so the rows match to the bit. Awaaz
+// adds `CloseRows`, which picks the few points each sum has to run for, and stops when its task is
+// cancelled.
 
 // ADR 0016 D4
 enum CentroidLinkage {
     /// SciPy linkage rows (left, right, distance, size) for `count` points of `dimension` values,
     /// row-major. Nil where the wrapper fails: no dimension, or a value that is not finite (on the
-    /// unit rows AHCClustering passes, that is where the C++ throws its NaN error).
-    static func linkage(_ data: [Double], count n: Int, dimension d: Int) -> [Double]? {
+    /// unit rows AHCClustering passes, that is where the C++ throws its NaN error). Throws
+    /// `CancellationError` soon after its task is cancelled.
+    static func linkage(_ data: [Double], count n: Int, dimension d: Int) throws -> [Double]? {
         precondition(data.count == n * d, "data holds count rows of dimension values")
         guard n > 0 else { return [] }
         guard d > 0 else { return nil }
         guard n > 1 else { return [] }
         guard data.allSatisfy(\.isFinite) else { return nil }
         var state = State(data: data, count: n, dimension: d)
-        return state.run()
+        return try state.run()
     }
 
     private struct State {
         let data: [Double]
         let n: Int
         let d: Int
+        // ADR 0016 D32
+        var close: CloseRows?
         var centroids: [Double]
         var members: [Double]
         var succ: [Int]
@@ -40,6 +45,7 @@ enum CentroidLinkage {
             self.data = data
             self.n = n
             self.d = d
+            close = CloseRows(data, count: n, dimension: d)
             let nodes = 2 * n - 1
             centroids = [Double](repeating: 0, count: (n - 1) * d)
             members = [Double](repeating: 1, count: nodes)
@@ -70,6 +76,49 @@ enum CentroidLinkage {
                     }
                     return sum
                 }
+            }
+        }
+
+        /// The nearest of `others`, the first of them on a tie.
+        func nearest(_ node: Int, of others: [Int]) -> (node: Int, distance: Double) {
+            var nearest = others[0]
+            var best = squaredDistance(node, nearest)
+            for other in others.dropFirst() {
+                let distance = squaredDistance(node, other)
+                if distance < best {
+                    best = distance
+                    nearest = other
+                }
+            }
+            return (nearest, best)
+        }
+
+        // ADR 0016 D32
+        mutating func nearestBefore(_ node: Int) throws -> (node: Int, distance: Double) {
+            try Task.checkCancellation()
+            let others = close?.candidates(before: node)
+            return nearest(node, of: others ?? active(before: node))
+        }
+
+        func active(before node: Int) -> [Int] {
+            var found: [Int] = []
+            var j = start
+            while j < node {
+                found.append(j)
+                j = succ[j]
+            }
+            return found
+        }
+
+        mutating func findFirstNeighbors() throws {
+            func keep(_ node: Int, _ others: [Int]) throws {
+                try Task.checkCancellation()
+                (neighbor[node], minDistance[node]) = nearest(node, of: others)
+            }
+            if let close {
+                try close.firstCandidates(keep)
+            } else {
+                for i in 1..<n { try keep(i, Array(0..<i)) }
             }
         }
 
@@ -148,20 +197,8 @@ enum CentroidLinkage {
             }
         }
 
-        mutating func run() -> [Double] {
-            for i in 1..<n {
-                var best = Double.infinity
-                var nearest = 0
-                for j in 0..<i {
-                    let distance = squaredDistance(i, j)
-                    if distance < best {
-                        best = distance
-                        nearest = j
-                    }
-                }
-                minDistance[i] = best
-                neighbor[i] = nearest
-            }
+        mutating func run() throws -> [Double] {
+            try findFirstNeighbors()
             var slot = heapSize >> 1
             while slot > 0 {
                 slot -= 1
@@ -173,18 +210,8 @@ enum CentroidLinkage {
             for i in n..<(2 * n - 1) {
                 var first = heap[0]
                 while succ[neighbor[first]] == 0 {
-                    var j = start
-                    neighbor[first] = j
-                    var best = squaredDistance(first, j)
-                    j = succ[j]
-                    while j < first {
-                        let distance = squaredDistance(first, j)
-                        if distance < best {
-                            best = distance
-                            neighbor[first] = j
-                        }
-                        j = succ[j]
-                    }
+                    let (nearest, best) = try nearestBefore(first)
+                    neighbor[first] = nearest
                     raise(first, to: best)
                     first = heap[0]
                 }
@@ -202,17 +229,10 @@ enum CentroidLinkage {
                             value(first, k), firstMembers) / (firstMembers + secondMembers)
                 }
                 members[i] = firstMembers + secondMembers
-                neighbor[i] = start
-                var best = squaredDistance(start, i)
-                var j = succ[start]
-                while j < i {
-                    let distance = squaredDistance(j, i)
-                    if distance < best {
-                        best = distance
-                        neighbor[i] = j
-                    }
-                    j = succ[j]
-                }
+                close?.merge(
+                    first, second, into: i, at: centroids[(i - n) * d..<(i - n + 1) * d])
+                let (nearest, best) = try nearestBefore(i)
+                neighbor[i] = nearest
                 removeFromHeap(second < start ? start : second)
                 replaceInHeap(first, with: i, distance: best)
             }
