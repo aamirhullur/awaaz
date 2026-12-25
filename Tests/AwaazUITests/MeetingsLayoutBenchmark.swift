@@ -32,7 +32,7 @@ extension OffscreenUI {
                 ) { host in
                     Self.turn(host)
                     var next = lines
-                    func say(_ screen: String) async throws {
+                    @MainActor func say(_ screen: String) async throws {
                         var layouts: [BenchCost] = []
                         var whole: [BenchCost] = []
                         for _ in 0..<20 {
