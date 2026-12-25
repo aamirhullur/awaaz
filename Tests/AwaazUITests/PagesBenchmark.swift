@@ -110,7 +110,7 @@ extension OffscreenUI {
             }
         }
 
-        struct Shelf: Sendable, CustomTestStringConvertible {
+        nonisolated struct Shelf: Sendable, CustomTestStringConvertible {
             let meetings: Int
             let lines: Int
             var testDescription: String { "\(meetings) meetings of \(lines) lines" }
@@ -468,6 +468,11 @@ private nonisolated struct BenchCost {
 }
 
 private nonisolated enum BenchSeed {
+    static let now: Date = {
+        let components = DateComponents(year: 2026, month: 10, day: 6, hour: 18, minute: 30)
+        return Calendar.current.date(from: components) ?? .distantPast
+    }()
+
     static let vocabulary = [
         "the", "and", "we", "should", "look", "at", "this", "again", "before", "Friday", "because",
         "report", "draft", "table", "number", "window", "list", "change", "small", "first", "then",
@@ -497,7 +502,7 @@ private nonisolated enum BenchSeed {
             }
             return try TakeRow(
                 TakeRecord(
-                    startedAt: UIWorld.now, durationMs: words * 500, rawText: text.lowercased(),
+                    startedAt: now, durationMs: words * 500, rawText: text.lowercased(),
                     finalText: text, mode: .dictate, appBundleID: "com.example.notes",
                     appName: index % 2 == 0 ? "Notes" : "Letters",
                     receipt: index % 9 == 4
@@ -506,10 +511,10 @@ private nonisolated enum BenchSeed {
                     levels: (0..<(words * 6)).map { UInt8($0 * 37 % 200) },
                     microphone: "MacBook Pro Microphone", microphoneTransport: "builtIn",
                     words: heard),
-                createdAt: UIWorld.now)
+                createdAt: now)
         }
         let rare = Set([count * 4 / 10, count * 7 / 10, count * 95 / 100])
-        let newest = UIWorld.now.timeIntervalSinceReferenceDate
+        let newest = now.timeIntervalSinceReferenceDate
         try store.queue.write { db in
             for age in (0..<count).reversed() {
                 var row = templates[age % templates.count]
@@ -524,7 +529,7 @@ private nonisolated enum BenchSeed {
 
     static func meetings(_ count: Int, lines: Int, into store: TakeStore) throws {
         for age in (0..<count).reversed() {
-            let start = UIWorld.now.addingTimeInterval(-86400 - Double(age) * 14400)
+            let start = now.addingTimeInterval(-86400 - Double(age) * 14400)
             _ = try meeting(lines: lines, start: start, live: false, into: store)
         }
     }
