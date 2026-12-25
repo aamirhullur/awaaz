@@ -43,9 +43,6 @@ import Testing
         "AwaazAudioTests/CallTapTests.swift": (
             1, "a test process that does not link the app, so no ModalLoop block can be waiting"
         ),
-        "AwaazStoreTests/ExportBenchmark.swift": (
-            1, "a benchmark process that does not link the app waits for its disk image tool"
-        ),
         "AwaazTests/BlockingCallsTests.swift": (1, "the blocking-call scan's own pattern"),
         "AwaazTests/ModalLoopTests.swift": (
             19,

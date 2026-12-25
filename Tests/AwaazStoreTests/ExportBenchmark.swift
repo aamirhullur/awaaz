@@ -381,36 +381,20 @@ struct ExportBenchmark {
         }
     }
 
-    static func run(_ tool: String, _ arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(filePath: tool)
-        process.arguments = arguments
-        try process.run()
-        process.waitUntilExit()
-        try #require(process.terminationStatus == 0, "\(tool) \(arguments)")
+    static func volume(_ name: String) throws -> URL {
+        URL(filePath: try #require(ProcessInfo.processInfo.environment[name]))
     }
 
-    static func withVolume(_ megabytes: Int, in folder: URL, _ body: (URL) throws -> Void) throws {
-        let image = folder.appending(path: "\(megabytes).dmg").path(percentEncoded: false)
-        let mount = folder.appending(path: "volume-\(megabytes)")
-        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        let at = mount.path(percentEncoded: false)
-        try run(
-            "/usr/bin/hdiutil",
-            ["create", "-size", "\(megabytes)m", "-fs", "HFS+", "-volname", "bench", image])
-        try run("/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-mountpoint", at])
-        defer { try? run("/usr/bin/hdiutil", ["detach", "-force", at]) }
-        try body(mount)
-    }
-
-    @Test func aFullDiskAndAVolumeThatCannotClone() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BENCH_HFS"] != nil))
+    func aFullDiskAndAVolumeThatCannotClone() throws {
         try Self.withFolder { folder in
             let store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
             for number in 0..<20 { try store.restore(Self.hour(number)) }
             let whole = try Exporter(store: store).exportAll(to: folder.appending(path: "whole"))
             let needs = Self.size(whole.appending(path: "meetings.json"))
-            try Self.withVolume(8, in: folder) { volume in
+            do {
+                let volume = try Self.volume("BENCH_SMALL")
                 let out = volume.appending(path: "out")
                 var failure = "none"
                 do { _ = try Exporter(store: store).exportAll(to: out) } catch {
@@ -422,7 +406,8 @@ struct ExportBenchmark {
                 Self.say(
                     "full disk: 8 MB volume, \(needs) MB export, error \(failure), left \(left)")
             }
-            try Self.withVolume(200, in: folder) { volume in
+            do {
+                let volume = try Self.volume("BENCH_HFS")
                 let custody = InMemoryKeyCustody()
                 let there = try TakeStore(
                     directory: volume.appending(path: "store"), custody: custody)
