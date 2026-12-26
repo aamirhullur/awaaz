@@ -45,6 +45,7 @@ jobs:
           set -o pipefail
           swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tail -80
       - name: Bench
+        timeout-minutes: 10
         env:
           AWAAZ_BENCH: "1"
         run: |

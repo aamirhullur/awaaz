@@ -27,7 +27,7 @@ struct OtherAppsBenchmark {
             harness.field.reset()
             harness.engine.takeWillStart()
             let atPress = harness.field.requests
-            print(
+            say(
                 "BENCH watch requests, \(takes) takes in one field: per key \(perKey), "
                     + "per idle second \(perSecond), at the next press \(atPress), "
                     + "alive \(harness.engine.watchCount)")
@@ -72,7 +72,7 @@ struct OtherAppsBenchmark {
     }
 
     @Test func realTextEdit() async throws {
-        print("BENCH accessibility trusted: \(AXIsProcessTrusted())")
+        say("BENCH accessibility trusted: \(AXIsProcessTrusted())")
         for size in [1_000, 10_000, 100_000, 1_000_000] {
             let file = try Self.file("note-\(size).txt", Self.text(size))
             guard
@@ -86,8 +86,23 @@ struct OtherAppsBenchmark {
         }
     }
 
-    @Test func realPages() async throws {
-        for bundle in ["com.apple.Safari", "com.google.Chrome"] {
+    @Test @MainActor func realClipboard() async throws {
+        let sizes = [(1280, 800), (2560, 1440), (3840, 2160), (5120, 2880)]
+        let writer = GeneralPasteboardWriter()
+        try await Self.copy("pb.setStringForType('a short line', 'public.utf8-plain-text')")
+        await Self.measurePaste("short text", writer)
+        for (width, height) in sizes {
+            let file = Self.folder.appending(path: "picture-\(width).tiff")
+            try Self.picture(width, height).write(to: file)
+            try await Self.copy(
+                "pb.writeObjects($([$.NSImage.alloc.initWithContentsOfFile('\(file.path)')]))")
+            await Self.measurePaste("picture \(width)x\(height)", writer)
+        }
+    }
+
+    @Test(arguments: ["com.apple.Safari", "com.google.Chrome"])
+    func realPages(bundle: String) async throws {
+        do {
             for size in [1_000, 10_000, 100_000, 1_000_000] {
                 let page = """
                     <!doctype html><title>Field</title><body><div id=f contenteditable
@@ -106,31 +121,18 @@ struct OtherAppsBenchmark {
                 try Self.file("tab-\($0).html", "<!doctype html><title>Tab \($0)</title><p>Tab")
             }
             guard let app = await Self.open(tabs, bundle: bundle, arguments: Self.chrome) else {
-                continue
+                return
             }
             await Self.measureSite("\(bundle) 60 tabs", app)
             await Self.close(app)
-        }
-    }
-
-    @Test @MainActor func realClipboard() async throws {
-        let sizes = [(1280, 800), (2560, 1440), (3840, 2160), (5120, 2880)]
-        let writer = GeneralPasteboardWriter()
-        try await Self.copy("pb.setStringForType('a short line', 'public.utf8-plain-text')")
-        await Self.measurePaste("short text", writer)
-        for (width, height) in sizes {
-            let file = Self.folder.appending(path: "picture-\(width).tiff")
-            try Self.picture(width, height).write(to: file)
-            try await Self.copy(
-                "pb.writeObjects($([$.NSImage.alloc.initWithContentsOfFile('\(file.path)')]))")
-            await Self.measurePaste("picture \(width)x\(height)", writer)
         }
     }
 }
 
 extension OtherAppsBenchmark {
     static let chrome = [
-        "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility",
+        "--use-mock-keychain", "--password-store=basic", "--no-first-run",
+        "--no-default-browser-check", "--force-renderer-accessibility",
         "--user-data-dir=\(folder.appending(path: "chrome").path)",
     ]
 
@@ -158,12 +160,16 @@ extension OtherAppsBenchmark {
     }
 
     static func times(_ count: Int, _ work: () -> Void) -> [Double] {
-        (0..<count).map { _ in time(work) }
+        var times: [Double] = []
+        while times.count < count, times.count < 3 || times.reduce(0, +) < 1500 {
+            times.append(time(work))
+        }
+        return times
     }
 
     static func report(_ name: String, _ times: [Double]) {
         let sorted = times.sorted()
-        print(
+        say(
             "BENCH \(name): median \(String(format: "%.3f", sorted[sorted.count / 2])) ms, "
                 + "worst \(String(format: "%.3f", sorted[sorted.count - 1])) ms, n \(sorted.count)")
     }
@@ -172,7 +178,7 @@ extension OtherAppsBenchmark {
         _ files: [URL], bundle: String, arguments: [String]
     ) async -> NSRunningApplication? {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {
-            print("BENCH \(bundle): not installed")
+            say("BENCH \(bundle): not installed")
             return nil
         }
         let how = NSWorkspace.OpenConfiguration()
@@ -186,7 +192,7 @@ extension OtherAppsBenchmark {
             try await Task.sleep(for: .seconds(1))
             return app
         } catch {
-            print("BENCH \(bundle): did not open: \(error)")
+            say("BENCH \(bundle): did not open: \(error)")
             return nil
         }
     }
@@ -210,12 +216,16 @@ extension OtherAppsBenchmark {
             guard let element = AccessibilityFocusReader.focusedUIElement(),
                 let field = AccessibilityWatchedField(element)
             else {
-                print("BENCH \(name): nothing focused, in front \(front)")
+                say("BENCH \(name): nothing focused, in front \(front)")
                 return
             }
             let role = AccessibilityFocusReader.string(element, kAXRoleAttribute) ?? "none"
             let length = (try? field.value().utf16.count) ?? -1
-            print("BENCH \(name): role \(role), value \(length) units, in front \(front)")
+            guard time({ _ = reader.snapshot() }) < 1000 else {
+                say("BENCH \(name): answers too slowly to measure")
+                return
+            }
+            say("BENCH \(name): role \(role), value \(length) units, in front \(front)")
             let system = SystemAccessibility()
             let capture = Self.capture(pid, reader)
             report(
@@ -252,7 +262,7 @@ extension OtherAppsBenchmark {
         let pid = app.processIdentifier
         await on(pid) {
             let finder = AccessibilityLandingFinder()
-            print("BENCH \(name): site \(finder.site(in: pid) == nil ? "none" : "found")")
+            say("BENCH \(name): site \(finder.site(in: pid) == nil ? "none" : "found")")
             report("\(name), site", times(5) { _ = finder.site(in: pid) })
             report("\(name), print of the box", times(10) { _ = finder.focusedPrint() })
         }
@@ -334,7 +344,7 @@ extension OtherAppsBenchmark {
         report("clipboard \(name), first save after the copy", times(1) { _ = writer.contents() })
         let saved = writer.contents()
         let types = saved.items.first?.map { "\($0.key) \($0.value.count)" }.sorted() ?? []
-        print(
+        say(
             "BENCH clipboard \(name): \(saved.items.count) items, \(types.joined(separator: ", "))")
         report("clipboard \(name), saved before the paste", times(7) { _ = writer.contents() })
         report("clipboard \(name), put back", times(7) { _ = try? writer.write(saved) })
@@ -356,6 +366,11 @@ extension OtherAppsBenchmark {
                 _ = try? writer.write(.text("A line to paste."))
             })
     }
+}
+
+private func say(_ line: String) {
+    print(line)
+    fflush(nil)
 }
 
 private struct OneApp: AccessibilityReading {
