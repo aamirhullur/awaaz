@@ -51,11 +51,15 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
     static let drainGrace: Duration = .seconds(3)
 
     private let preferredFormat: AVAudioFormat?
+    private let options: SpeechAnalyzer.Options?
     private var session: Session?
 
     /// `preferredFormat` is the capture format the analyzer should stay close to, typically the input node's; nil lets the analyzer choose.
-    public init(preferredFormat: AVAudioFormat? = nil) {
+    public init(
+        preferredFormat: AVAudioFormat? = nil, options: SpeechAnalyzer.Options? = nil
+    ) {
         self.preferredFormat = preferredFormat
+        self.options = options
     }
 
     public func start(
@@ -75,7 +79,7 @@ public actor AppleSpeechRecognizer: SpeechRecognizing {
             throw RecognitionError.assetsMissing(resolved, status)
         }
         try await SpeechAssets.ensureReserved(resolved)
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let analyzer = SpeechAnalyzer(modules: [transcriber], options: options)
         if !vocabulary.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = vocabulary

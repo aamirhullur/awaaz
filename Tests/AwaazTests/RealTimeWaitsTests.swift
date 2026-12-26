@@ -54,6 +54,28 @@ import Testing
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
+        "AwaazParakeetTests/ModelLifeBenchmark.swift": .init(
+            [
+                "static let clock = ContinuousClock()",
+                "try await Task.sleep(for: .milliseconds(5))", "first = ContinuousClock.now",
+                "try await Task.sleep(until: began + .seconds(Double(end) / 16_000), clock: .continuous)",
+                "try await Task.sleep(for: .milliseconds(100))",
+                "try await Task.sleep(for: .seconds(60))",
+            ],
+            "a benchmark, off unless AWAAZ_BENCH_LIFE is set, feeds takes at speaking pace and times them"
+        ),
+        "AwaazSpeakersTests/SpeakerLifeBenchmark.swift": .init(
+            ["static let clock = ContinuousClock()"],
+            "a benchmark, off unless AWAAZ_BENCH_LIFE is set, times the speaker models; nothing waits on it"
+        ),
+        "AwaazTests/AppleLifeBenchmark.swift": .init(
+            [
+                "static let clock = ContinuousClock()", "first = ContinuousClock.now",
+                "try await Task.sleep(until: pressed + .seconds(Double(end) / 16_000), clock: .continuous)",
+                "try await Task.sleep(for: .seconds(20))",
+            ],
+            "a benchmark, off unless AWAAZ_BENCH_LIFE is set, feeds takes at speaking pace and times them"
+        ),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
