@@ -18,6 +18,8 @@ public final class TakeStore: Sendable {
     private let fileKey: SymmetricKey
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
+    // ADR 0007 D121
+    let listed = Mutex(ListedMeetings())
 
     /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
     public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
@@ -35,6 +37,7 @@ public final class TakeStore: Sendable {
             let database = try DatabaseQueue(
                 path: path, configuration: Self.configuration(key: key))
             try Migrations.migrator.migrate(database)
+            try database.writeWithoutTransaction(ListedMeetings.watch)
             queue = StoreQueue(database)
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)

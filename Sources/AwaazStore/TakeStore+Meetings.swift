@@ -103,15 +103,15 @@ extension TakeStore {
     }
 
     // ADR 0007 D121
-    /// The newest `limit` meetings with counts and speakers, the speakers' voices left unread: `voice` and `speech` are nil whether or not a speaker has them. Pass the last start and id to continue through ties. A settled meeting whose record and speakers are as in `known`, summaries an earlier call returned, is given back from there without reading its lines.
+    /// The newest `limit` meetings with counts and speakers, the speakers' voices left unread: `voice` and `speech` are nil whether or not a speaker has them. Pass the last start and id to continue through ties.
     public func meetings(
-        limit: Int, before: Date? = nil, beforeID: UUID? = nil, known: [MeetingSummary] = []
+        limit: Int, before: Date? = nil, beforeID: UUID? = nil
     ) throws
         -> [MeetingSummary]
     {
-        let known = Dictionary(
-            known.map { ($0.meeting.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return try queue.read { db in
+        try queue.read { db in
+            var listed = self.listed.withLock { $0 }
+            try listed.forgetChanged(db)
             let meetings = try MeetingRow.fetchAll(
                 db,
                 sql: """
@@ -123,16 +123,14 @@ extension TakeStore {
                     beforeID?.uuidString ?? "", limit,
                 ]
             ).map { try $0.record() }
-            let speakers = try Self.speakers(of: meetings.map(\.id), voices: false, db)
-            return try meetings.map { meeting in
-                let speakers = speakers[meeting.id] ?? []
-                if let known = known[meeting.id], meeting.state.isSettled,
-                    known.meeting == meeting, known.speakers == speakers
-                {
-                    return known
-                }
-                return try Self.summary(of: meeting, speakers: speakers, db)
+            let unread = meetings.filter { listed.summaries[$0.id] == nil }
+            let speakers = try Self.speakers(of: unread.map(\.id), voices: false, db)
+            for meeting in unread {
+                listed.summaries[meeting.id] = try Self.summary(
+                    of: meeting, speakers: speakers[meeting.id] ?? [], db)
             }
+            self.listed.withLock { $0 = listed }
+            return meetings.compactMap { listed.summaries[$0.id] }
         }
     }
 

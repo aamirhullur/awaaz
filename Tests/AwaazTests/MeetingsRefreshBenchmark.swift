@@ -73,7 +73,7 @@ struct MeetingsRefreshBenchmark {
         return worst
     }
 
-    @Test(arguments: [50, 500, 3_000]) func meetings(count: Int) async throws {
+    @Test(arguments: [500, 3_000]) func meetings(count: Int) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-bench-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -89,7 +89,10 @@ struct MeetingsRefreshBenchmark {
             let model = OldMeetingsModel()
             model.store = store
         }
-        try await Self.run("\(tag) first list NEW", 3) {
+        try await Self.run(
+            "\(tag) first list NEW", 3,
+            before: { store.listed.withLock { $0 = ListedMeetings() } }
+        ) {
             let model = MeetingsModel()
             await model.take(store)
         }
@@ -259,8 +262,48 @@ struct MeetingsRefreshBenchmark {
         print("BENCH \(tag) done, file \(Kit.megabytes(of: folder)) MB")
     }
 
-    @Test func oneVoiceForEightHours() throws {
-        let lines = (0..<5_760).map {
+    @Test func writesWithAndWithoutTheTriggers() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-bench-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try TakeStore(directory: folder, custody: InMemoryKeyCustody())
+        defer { try? store.close() }
+        let ids = try Kit.seedMeetings(500, lines: 600, into: store, now: AppClock.now)
+        let long = try #require(try store.storedMeeting(id: ids[5]))
+        var next = 600
+        for kind in ["with", "without", "with again"] {
+            if kind == "without" {
+                try store.queue.write { db in
+                    let names = try String.fetchAll(
+                        db, sql: "SELECT name FROM temp.sqlite_master WHERE type = 'trigger'")
+                    #expect(names.count == 9)
+                    for name in names { try db.execute(sql: "DROP TRIGGER temp.\(name)") }
+                }
+            }
+            if kind == "with again" {
+                try store.queue.write { try $0.execute(sql: "DROP TABLE temp.changed_meetings") }
+                try store.queue.write(ListedMeetings.watch)
+            }
+            try Kit.measure("a line stored, \(kind) triggers", 100) {
+                try Kit.addLines(1, to: ids[0], in: store, from: next)
+                next += 1
+            }
+            try Kit.measure("600-line meeting deleted and restored, \(kind) triggers", 5) {
+                try store.deleteMeeting(id: ids[5])
+                try store.restore(long)
+            }
+            try Kit.measure("Delete All of 300,000 lines, \(kind) triggers", 3) {
+                try store.queue.inTransaction { db in
+                    try db.execute(sql: "DELETE FROM meetings")
+                    return .rollback
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [3_600, 5_760]) func oneVoiceWithNoFullStops(count: Int) throws {
+        let lines = (0..<count).map {
             MeetingLineRecord(
                 id: Int64($0 + 1), track: .call, start: Double($0) * 5, end: Double($0) * 5 + 4.5,
                 heard: "", text: Kit.text($0))
@@ -268,7 +311,7 @@ struct MeetingsRefreshBenchmark {
         let transcript = MeetingTranscript(
             meeting: MeetingRecord(startedAt: .now, locale: "en-US"), speakers: [], lines: lines)
         #expect(MeetingConversation(transcript).turns.count == 1)
-        Kit.measure("turns of one 8 h voice with no sentence ends NEW", 5) {
+        Kit.measure("turns of one voice of \(count) lines with no sentence ends NEW", 5) {
             _ = MeetingConversation(transcript)
         }
     }

@@ -19,7 +19,6 @@ final class MeetingsModel {
     // ADR 0011 D424
     nonisolated private struct Shown: Sendable {
         let limit: Int
-        let summaries: [MeetingSummary]
         let open: UUID?
         let conversation: MeetingConversation?
         let calendar: Calendar
@@ -28,7 +27,6 @@ final class MeetingsModel {
 
     // ADR 0011 D424
     nonisolated private struct Page: Sendable {
-        let summaries: [MeetingSummary]
         let rows: [MeetingListRow]
         let sections: [MeetingSection]
         let hasOlder: Bool
@@ -36,8 +34,7 @@ final class MeetingsModel {
         let isConversationNew: Bool
 
         init(_ shown: Shown, from store: TakeStore) throws {
-            let summaries = try store.meetings(limit: shown.limit + 1, known: shown.summaries)
-            self.summaries = summaries
+            let summaries = try store.meetings(limit: shown.limit + 1)
             hasOlder = summaries.count > shown.limit
             rows = summaries.prefix(shown.limit).map(MeetingListRow.init)
             sections = MeetingsModel.sections(
@@ -78,7 +75,6 @@ final class MeetingsModel {
     var scrollRequest: Int64?
     private(set) var error: String?
     @ObservationIgnored private var shown = MeetingsModel.limit
-    @ObservationIgnored private var summaries: [MeetingSummary] = []
     // ADR 0011 D424
     @ObservationIgnored private var version = 0
 
@@ -124,14 +120,13 @@ final class MeetingsModel {
     // ADR 0011 D364
     func take(_ store: TakeStore) async {
         let limit = shown + 1
-        summaries = (try? await store.onQueue { try $0.meetings(limit: limit) }) ?? []
+        _ = try? await store.onQueue { try $0.meetings(limit: limit) }
         self.store = store
     }
 
     func reload() {
         guard let store else {
             version += 1
-            summaries = []
             rows = []
             sections = []
             hasOlder = false
@@ -168,13 +163,12 @@ final class MeetingsModel {
 
     private var asked: Shown {
         Shown(
-            limit: shown, summaries: summaries, open: openID, conversation: conversation,
+            limit: shown, open: openID, conversation: conversation,
             calendar: calendar, today: AppClock.now)
     }
 
     private func show(_ page: Page, from store: TakeStore) {
         version += 1
-        summaries = page.summaries
         hasOlder = page.hasOlder
         if page.rows != rows { rows = page.rows }
         if page.sections != sections { sections = page.sections }
@@ -343,11 +337,15 @@ final class MeetingsModel {
 
     // ADR 0011 D367
     func follow(_ meetings: MeetingCoordinator) async {
-        let changes = Observations {
+        await follow {
             Progress(
                 phase: meetings.phase, lines: meetings.linesStored,
                 speakers: meetings.speakersKept, title: meetings.eventTitle)
         }
+    }
+
+    func follow(_ progress: @escaping @MainActor @Sendable () -> Progress) async {
+        let changes = Observations { progress() }
         var last: Progress?
         for await progress in changes where progress != last {
             last = progress
