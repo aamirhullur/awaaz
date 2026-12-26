@@ -22,11 +22,6 @@ import Testing
     ]
 
     static let sleepsInLoops: Reviewed = [
-        "AwaazStore/TakeStore.swift": (
-            1,
-            "a search over takes pauses between slices, only while a save or a read waits for the"
-                + " store, so that goes first (ADR 0007 D99)"
-        ),
         "Awaaz/Take/TakeCoordinator.swift": (
             1, "the live finish starts one deadline per budget, each sleeping once"
         ),

@@ -19,6 +19,11 @@ import Testing
         "Awaaz/App/AwaazApp.swift": (
             1, "the freeze drill, Dev only, blocks the main thread on purpose"
         ),
+        "AwaazStore/TakeStore.swift": (
+            1,
+            "a search over takes stands back for 50 microseconds when a save or a read waits for the "
+                + "store, on a Dispatch queue, never on the main thread or the pool (ADR 0007 D99)"
+        ),
         "AwaazRelaunch/RelaunchWatch.swift": (
             3,
             "the relaunch helper's own process, with no main thread or handler to keep free: it "
