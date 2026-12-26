@@ -58,6 +58,10 @@ import Testing
             ],
             "lets a real microphone run while the reads it sets off are counted, only when the bench is asked for; nothing waits on the times"
         ),
+        "AwaazTests/PressOrderBenchmark.swift": .init(
+            ["try await Task.sleep(for: .milliseconds(100))"],
+            "gives a real stand-in app time to come to the front, only when the bench is asked for; no result waits on it"
+        ),
         "AwaazTests/MeetingStandupTests.swift": .init(
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"

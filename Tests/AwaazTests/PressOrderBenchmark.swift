@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AwaazAudio
 import AwaazContext
 import AwaazCore
@@ -70,6 +71,11 @@ struct PressOrderBenchmark {
         defer { try? FileManager.default.removeItem(at: directory) }
         let bundle = try PressContextBenchmark.buildStandIn(in: directory)
 
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let panel = PreviewPanel(model: PreviewModel())
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+
         let capture = StampedCapture()
         let key = PostedHotkey(hotkey: HotkeyTakeTests.hotkey)
         let way = Way()
@@ -108,7 +114,15 @@ struct PressOrderBenchmark {
                 ready =
                     AccessibilityStart.lookUpFocusedPID() == front.processIdentifier
                     && PressContextBenchmark.characters() >= chars
-                await Task.yield()
+                if !ready {
+                    front.activate()
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            if !ready {
+                print(
+                    "BENCH \(name): trusted \(AXIsProcessTrusted()), ended \(front.isTerminated), active \(front.isActive), front is it \(NSWorkspace.shared.frontmostApplication == front), focused is it \(AccessibilityStart.lookUpFocusedPID() == front.processIdentifier), characters \(PressContextBenchmark.characters())"
+                )
             }
             print("BENCH \(name): stand-in in front \(ready)")
             guard ready else { continue }
