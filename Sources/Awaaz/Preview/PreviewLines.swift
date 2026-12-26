@@ -17,16 +17,41 @@ struct PreviewLines {
 
     // ADR 0011 D425
     static let kept = Brand.Panel.maxVisibleLines + 2
+    // ADR 0011 D430
+    static let whole = 3 * Brand.Panel.maxVisibleLines
 
     private var words: [PreviewText.Word] = []
     private var width: CGFloat = 0
     private var starts: [Start] = []
+    private(set) var check = PreviewLineCheck()
 
     mutating func tail(of words: [PreviewText.Word], width: CGFloat) -> PreviewTail {
+        // ADR 0011 D430
+        if words.isEmpty { check = PreviewLineCheck() }
+        guard !check.hasDiffered else {
+            return PreviewTail(words: words, dropped: 0, starts: [], check: check)
+        }
         follow(words, width: width)
-        let dropped = max(0, starts.count - Self.kept)
-        guard dropped > 0 else { return PreviewTail(words: words, dropped: 0) }
-        return PreviewTail(words: Self.words(words, from: starts[dropped]), dropped: dropped)
+        let dropped = starts.count > Self.whole ? starts.count - Self.kept : 0
+        let kept = dropped > 0 ? Self.words(words, from: starts[dropped]) : words
+        return PreviewTail(
+            words: kept, dropped: dropped, starts: positions(from: dropped, in: kept), check: check)
+    }
+
+    // ADR 0011 D430
+    private func positions(from dropped: Int, in kept: [PreviewText.Word]) -> [Int] {
+        guard let first = starts.dropFirst(dropped).first else { return [] }
+        let cut = words[first.word].text.utf16.count - (kept.first?.text.utf16.count ?? 0)
+        var index = first.word
+        var begins = -cut
+        return starts[dropped...].map { start in
+            guard start.word > first.word || start.offset > first.offset else { return 0 }
+            while index < start.word {
+                begins += words[index].text.utf16.count
+                index += 1
+            }
+            return begins + start.offset
+        }
     }
 
     private mutating func follow(_ words: [PreviewText.Word], width: CGFloat) {

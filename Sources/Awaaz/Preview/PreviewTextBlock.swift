@@ -44,7 +44,7 @@ struct PreviewTextBlock: View, Equatable {
     private var leavingTail: PreviewTail {
         if text.leaving.isEmpty {
             lines.leaving = lines.words
-            return PreviewTail(words: [], dropped: 0)
+            return PreviewTail(words: [], dropped: 0, starts: [], check: lines.words.check)
         }
         return lines.leaving.tail(of: text.leaving, width: width)
     }

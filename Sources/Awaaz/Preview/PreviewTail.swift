@@ -4,11 +4,16 @@ import SwiftUI
 struct PreviewTail {
     let words: [PreviewText.Word]
     let dropped: Int
+    // ADR 0011 D430
+    let starts: [Int]
+    let check: PreviewLineCheck
     let text: Text
 
-    init(words: [PreviewText.Word], dropped: Int) {
+    init(words: [PreviewText.Word], dropped: Int, starts: [Int], check: PreviewLineCheck) {
         self.words = words
         self.dropped = dropped
+        self.starts = starts
+        self.check = check
         text = Self.composed(words[...])
     }
 

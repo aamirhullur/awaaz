@@ -6,6 +6,7 @@ import Synchronization
 struct PreviewView: View {
     static var old = false
     static var stopsTextClock = false
+    static var misjudges = false
     static var ticks = 0
     nonisolated static let draws = Atomic<Int>(0)
     let model: PreviewModel
@@ -104,7 +105,7 @@ struct PreviewView: View {
                 } else {
                     PreviewTextBlock(
                         text: model.text, isRunning: isRunning && !Self.stopsTextClock,
-                        width: rowWidth,
+                        width: Self.misjudges ? rowWidth - 60 : rowWidth,
                         height: model.textHeight
                     ) { natural in
                         if natural != model.textHeight {

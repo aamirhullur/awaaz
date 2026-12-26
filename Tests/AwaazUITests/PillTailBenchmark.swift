@@ -9,7 +9,7 @@ extension OffscreenUI {
     @MainActor
     @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
     struct PillTailBenchmark {
-        static let sizes = [8, 150, 750, 1500, 9000]
+        static let sizes = [8, 120, 150, 750, 1500, 9000]
         static let size = Offscreen.Size.fixed(
             CGSize(width: Brand.Panel.cardWidth + 48, height: 260))
         static let width = Brand.Panel.cardWidth - 2 * Brand.Panel.paddingHorizontal
@@ -33,6 +33,11 @@ extension OffscreenUI {
                 }
             }
             PreviewView.old = false
+            PreviewView.misjudges = true
+            for count in [150, 1500, 9000] {
+                try await body("fallback", count)
+            }
+            PreviewView.misjudges = false
         }
 
         static func ms(_ body: () -> Void) -> Double {
