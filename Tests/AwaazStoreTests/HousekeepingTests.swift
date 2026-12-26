@@ -109,10 +109,27 @@ import Testing
     func neverTakesTheAudioOfATakeWhateverHappensMeanwhile(
         point: HousekeepingPoint, action: Meanwhile
     ) throws {
+        try expectEveryTakeKept(at: point, action) { $0.keepHouse(reached: $1) }
+    }
+
+    // ADR 0007 D122
+    @Test(arguments: [HousekeepingPoint.readingClaims, .removing], Meanwhile.allCases)
+    func theClaimCheckAloneNeverTakesTheAudioOfATake(
+        point: HousekeepingPoint, action: Meanwhile
+    ) throws {
+        try expectEveryTakeKept(at: point, action) { store, reached in
+            do { try store.removeUnclaimedAudio(reached: reached) } catch TakeStoreError.closed {}
+        }
+    }
+
+    func expectEveryTakeKept(
+        at point: HousekeepingPoint, _ action: Meanwhile,
+        whenSwept sweep: (TakeStore, (HousekeepingPoint) -> Void) throws -> Void
+    ) throws {
         try withTemporaryDirectory { directory in
             var seeded = try Seeded(in: directory)
             var acted = false
-            seeded.store.keepHouse { reached in
+            try sweep(seeded.store) { reached in
                 guard reached == point, !acted else { return }
                 acted = true
                 do { try seeded.run(action) } catch {

@@ -61,15 +61,44 @@ import Testing
         }
     }
 
-    static func sweep(_ store: TakeStore) throws {
-        _ = try unlessBusy { _ = try store.sweepUnclaimedAudio(among: store.sealedAudioFiles()) }
+    static func sweep(_ store: TakeStore, beforeRemoving: () -> Void = {}) throws {
+        _ = try unlessBusy {
+            _ = try store.sweepUnclaimedAudio(among: store.sealedAudioFiles()) { reached in
+                if reached == .removing { beforeRemoving() }
+            }
+        }
     }
 
-    static func work(_ seed: UInt64, steps: Int, in store: TakeStore) throws -> [UUID] {
+    final class Steps: Sendable {
+        private let state = Mutex((taken: 0, isOver: false))
+        private let changed = DispatchSemaphore(value: 0)
+
+        var isOver: Bool { state.withLock { $0.isOver } }
+
+        func take() {
+            state.withLock { $0.taken += 1 }
+            changed.signal()
+        }
+
+        func end() {
+            state.withLock { $0.isOver = true }
+            changed.signal()
+        }
+
+        func waitForMore(_ count: Int) {
+            let wanted = state.withLock { $0.taken } + count
+            while state.withLock({ !$0.isOver && $0.taken < wanted }) { changed.wait() }
+        }
+    }
+
+    static func work(
+        _ seed: UInt64, steps: Int, in store: TakeStore, onStep: () -> Void
+    ) throws -> [UUID] {
         var dice = Dice(state: seed)
         var kept: [UUID] = []
         var gone: [UUID] = []
         for _ in 0..<steps {
+            defer { onStep() }
             switch Int.random(in: 0..<10, using: &dice) {
             case 0..<3:
                 let id = UUID()
@@ -82,7 +111,7 @@ import Testing
                 let at = Int.random(in: 0..<kept.count, using: &dice)
                 if try loseRow(kept[at], in: store) { gone.append(kept.remove(at: at)) }
             case 6..<8 where !gone.isEmpty:
-                let at = Int.random(in: 0..<gone.count, using: &dice)
+                let at = Int.random(in: max(0, gone.count - 2)..<gone.count, using: &dice)
                 if try save(gone[at], in: store) { kept.append(gone.remove(at: at)) }
             case 8:
                 _ = try save(UUID(), daysAgo: 9_000, in: store)
@@ -106,7 +135,7 @@ import Testing
             let beside = try seeded.beside()
             let kept = Mutex<[UUID]>([])
             let failures = Mutex<[String]>([])
-            let done = Mutex(false)
+            let steps = Steps()
             let workers = DispatchGroup()
             let sweepers = DispatchGroup()
             for worker in 0..<4 {
@@ -114,7 +143,8 @@ import Testing
                 Self.onAThread(workers) {
                     do {
                         let mine = try Self.work(
-                            seed &* 1_000 &+ UInt64(worker), steps: 60, in: used)
+                            seed &* 1_000 &+ UInt64(worker), steps: 60, in: used, onStep: steps.take
+                        )
                         kept.withLock { $0 += mine }
                     } catch { failures.withLock { $0.append("worker \(worker): \(error)") } }
                 }
@@ -123,13 +153,17 @@ import Testing
                 Self.onAThread(sweepers) {
                     repeat {
                         do {
-                            if housekeeping { store.keepHouse() } else { try Self.sweep(store) }
+                            if housekeeping {
+                                store.keepHouse()
+                            } else {
+                                try Self.sweep(store) { steps.waitForMore(12) }
+                            }
                         } catch { failures.withLock { $0.append("sweep: \(error)") } }
-                    } while !done.withLock { $0 }
+                    } while !steps.isOver
                 }
             }
             workers.wait()
-            done.withLock { $0 = true }
+            steps.end()
             sweepers.wait()
 
             #expect(failures.withLock { $0 } == [])
