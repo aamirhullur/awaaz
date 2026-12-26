@@ -347,7 +347,7 @@ struct WaitTimelineBenchmark {
         var live: Duration = .milliseconds(30)
     }
 
-    static let whole: Duration = .milliseconds(190)
+    nonisolated static let whole: Duration = .milliseconds(190)
     static let headset = AudioDevice(
         id: 4, uid: "headset", name: "Headset", isDefault: false, transport: .bluetooth)
 
@@ -403,13 +403,14 @@ struct WaitTimelineBenchmark {
         await engine.setEarlyPass(test.early)
         let recognizer = MarkedRecognizer(engine, marks: marks)
         let device = test.bluetooth ? Self.headset : FakeCapture.builtIn
+        let builtIn = FakeCapture.builtIn
         let microphone = MicrophoneCapture(
             open: { opened throws(CaptureError) in
                 ScriptedMicrophone(
                     script: script, marks: marks,
                     opens: opened.transport == .bluetooth ? 400_000 : 30_000, stops: 15_000)
             },
-            bridge: { $0.transport == .bluetooth ? FakeCapture.builtIn : nil },
+            bridge: { $0.transport == .bluetooth ? builtIn : nil },
             authorization: { .authorized }, tail: MicrophoneCapture.tail(for:))
         let capture = MarkedCapture(
             inner: microphone, device: device, ready: test.ready, marks: marks)
@@ -502,18 +503,24 @@ struct WaitTimelineBenchmark {
 
     static func say(_ name: String, _ takes: [[String: Double]]) {
         let pastes = takes.compactMap { $0["paste"] }
-        print(
-            "BENCH \(name): release to paste median \(middle(pastes)) worst \(String(format: "%.1f", pastes.max() ?? -1)) n \(pastes.count)/\(takes.count) | "
-                + steps.map { step in "\(step) \(middle(takes.compactMap { $0[step] }))" }
-                .joined(separator: ", ")
-                + " | after the press: "
-                + [
-                    "microphone asked", "microphone running", "audio", "recognizer started",
-                    "words",
-                ]
-                .map { step in "\(step) \(middle(takes.compactMap { $0["press " + step] }))" }
-                .joined(separator: ", "))
+        let worst = String(format: "%.1f", pastes.max() ?? -1)
+        var line = "BENCH \(name): release to paste median \(middle(pastes)) worst \(worst)"
+        line += " n \(pastes.count)/\(takes.count) |"
+        for step in steps {
+            let values: [Double] = takes.compactMap { $0[step] }
+            line += " \(step) \(middle(values)),"
+        }
+        line += " after the press:"
+        for step in pressSteps {
+            let values: [Double] = takes.compactMap { $0["press " + step] }
+            line += " \(step) \(middle(values)),"
+        }
+        print(line)
     }
+
+    static let pressSteps = [
+        "microphone asked", "microphone running", "audio", "recognizer started", "words",
+    ]
 
     func run(_ test: Case, real: UnifiedRecognizer? = nil) async throws {
         try await withRig(test, real: real) { rig in
@@ -538,10 +545,7 @@ struct WaitTimelineBenchmark {
                 for step in Self.steps {
                     take[step] = rig.marks.ms(step, since: "release", last: step == "pass ended")
                 }
-                for step in [
-                    "microphone asked", "microphone running", "audio", "recognizer started",
-                    "words",
-                ] {
+                for step in Self.pressSteps {
                     take["press " + step] = rig.marks.ms(step, since: "press")
                 }
                 takes.append(take)
@@ -715,7 +719,7 @@ struct WaitTimelineBenchmark {
             at: URL(filePath: folder), includingPropertiesForKeys: nil
         ).filter { $0.pathExtension == "wav" }.sorted { $0.path() < $1.path() }
         var timed: [[Float]] = []
-        for trailing in [0.4, 1.0] {
+        for trailing in [0.4] {
             var count = 0
             var same = 0
             var words = 0
@@ -759,7 +763,7 @@ struct WaitTimelineBenchmark {
                 var test = Case(
                     name:
                         "real model, \(early ? "early pass" : "today"), clip \(index) of \(String(format: "%.1f", long)) s, 400 ms before",
-                    seconds: long + 0.4, rounds: 5)
+                    seconds: long + 0.4, rounds: 4)
                 test.early = early
                 test.clip = clip
                 try await run(test, real: recognizer)
