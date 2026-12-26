@@ -26,6 +26,16 @@ import Testing
         #expect(tail.dropped == 0)
     }
 
+    // ADR 0011 D430
+    @Test(arguments: [(14, 0), (15, 0), (16, 9), (17, 10)])
+    func nothingIsCutUpToFifteenLines(count: Int, dropped: Int) {
+        var lines = PreviewLines()
+        let words = (0..<count).map {
+            PreviewText.Word(text: $0 == 0 ? "one" : "\nmore", isVolatile: false)
+        }
+        #expect(lines.tail(of: words, width: width).dropped == dropped)
+    }
+
     @Test func theWordsComposedDoNotGrowWithTheTake() {
         var counts: [Int] = []
         for count in [600, 9000] {

@@ -108,6 +108,9 @@ extension OffscreenUI {
                     cuts.append(stage.tail.dropped > 0)
                 }
                 #expect(cuts.count { $0 } == 3, "the third cut is the last one: \(cuts)")
+                stage.show(PreviewText(), at: .now)
+                stage.show(PreviewSpeech.shown(.english, 300), at: .now)
+                #expect(stage.tail.dropped > 0, "the next take is cut again")
             }
         }
 
