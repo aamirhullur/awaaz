@@ -21,6 +21,7 @@ extension OffscreenUI {
             case mixed
             case noSpaces
             case picturesAndScripts
+            case numbersThenRightToLeft
 
             var testDescription: String { rawValue }
         }
@@ -219,6 +220,9 @@ private enum PreviewSpeech {
         case .noSpaces:
             return gap + (0..<60).map { han[($0 * 7 + $0 / 11 + index) % han.count] }.joined()
         case .picturesAndScripts: return gap + one(of: scripts)
+        case .numbersThenRightToLeft:
+            return gap
+                + ((104..<500).contains(index) ? one(of: fromTheRight) : "\(index * 377 % 10000)")
         }
     }
 
