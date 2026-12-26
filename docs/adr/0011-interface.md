@@ -1612,7 +1612,7 @@ The index of the first word of `target` that is not the transcript's word at the
 
 Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock)
 
-The live words, wrapped plainly at the card's width and drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top. Only the last lines are given to SwiftUI (D425), and each new text is composed once, not once a frame (D428).
+The live words, wrapped plainly at the card's width and drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top. Only the last lines are given to SwiftUI (D425), and a new text is composed once, not once a frame (D428).
 
 ### D282. Preview text uses 20 pt leading
 
@@ -2450,11 +2450,13 @@ Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer.of
 
 Lines are 21.334 pt apart, and SwiftUI rounds a text's height up to a pixel before the block lines its bottom up. How much that adds depends on the number of lines, so the same line sat up to 0.67 pt higher or lower with older lines left out, and its letters were drawn differently. The renderer moves the tail by the difference between the two roundings. The test holds frames of a scripted take against the whole text, pixel for pixel; with `AWAAZ_BENCH=1` it films every step of each motion, at both display scales, with and without reduced motion and increased contrast.
 
-### D428. Nothing is drawn again while no word moves
+### D428. Only new words reach the text block, and its clock goes on drawing
 
-Where: `Sources/Awaaz/Preview/PreviewTail.swift` (PreviewTail.moment(at:)), `Sources/Awaaz/Preview/PreviewDrawnWords.swift` (PreviewDrawnWords), `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.==)
+Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.==, PreviewTextBlock.body), `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content)
 
-The clock ticks on every frame while the pill is up, and each tick drew the text again though most change nothing. Once the last word shown has finished arriving, firming or leaving, every tick asks for the same moment, so the words compare equal and SwiftUI leaves them alone. The clock itself keeps running: a clock that is stopped and started again has to be started in time for the next word, and one that ticks and finds nothing to do costs little. The block compares its text too, so a redraw of the pill for another reason, such as a microphone level, does not reach it, and the accessibility label, which holds the whole text, is joined only when the words or the height change.
+The block compares its text, width and height, so a redraw of the pill for another reason does not reach it. The lines are found, the text composed and the accessibility label, which holds the whole text, joined when one of those changes, and not on each tick of the clock.
+
+Each tick still draws the words again, moving or not. Not drawing them while none moves was tried and cost more: the trace beside them has a clock of its own, and a tick of it that changes nothing makes SwiftUI ask for the next one at once. On a GitHub runner the main thread then worked about 800 ms a second at 8 words, with levels coming in and words being said, against 550 to 660 with the whole text drawn each tick and 290 to 570 with the last lines drawn each tick (2026-12-26). Stopping the block's clock did the same. The words can rest once the trace does.
 
 ### D429. The preview's text is a balanced tree
 

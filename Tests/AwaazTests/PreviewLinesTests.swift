@@ -65,25 +65,11 @@ import Testing
         for (step, words) in edits.enumerated() {
             for width in [width, step.isMultiple(of: 7) ? 300 : width] {
                 var fresh = PreviewLines()
-                #expect(
-                    following.tail(of: words, width: width) == fresh.tail(of: words, width: width),
-                    "edit \(step)")
+                let followed = following.tail(of: words, width: width)
+                let found = fresh.tail(of: words, width: width)
+                #expect(followed.words == found.words, "edit \(step)")
+                #expect(followed.dropped == found.dropped, "edit \(step)")
             }
         }
-    }
-
-    @Test func aStillTextAsksForTheSameMoment() {
-        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        var word = PreviewText.Word(text: "can", isVolatile: false)
-        word.arriveStart = start
-        let tail = PreviewTail(words: [word], dropped: 0)
-        let moving = start.addingTimeInterval(0.05)
-        #expect(tail.moment(at: start) == start)
-        #expect(tail.moment(at: moving) == moving)
-        let still = [0.2, 1, 60].map { tail.moment(at: start.addingTimeInterval($0)) }
-        #expect(Set(still).count == 1)
-        #expect(
-            Brand.Motion.textArrive.progress(elapsed: still[0].timeIntervalSince(start)) == 1)
-        #expect(PreviewTail(words: [], dropped: 0).moment(at: start) == .distantFuture)
     }
 }

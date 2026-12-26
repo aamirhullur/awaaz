@@ -126,7 +126,7 @@ private struct PreviewPair: View {
     var body: some View {
         VStack(spacing: 0) {
             shown(WholeWords(words: stage.whole.words, now: stage.now))
-            shown(PreviewDrawnWords(tail: stage.tail, now: stage.tail.moment(at: stage.now)))
+            shown(PreviewDrawnWords(tail: stage.tail, now: stage.now))
         }
     }
 
