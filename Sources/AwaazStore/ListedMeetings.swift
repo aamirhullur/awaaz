@@ -11,6 +11,7 @@ struct ListedMeetings: Sendable {
     static func watch(_ db: Database) throws {
         try db.execute(
             sql: """
+                PRAGMA recursive_triggers = ON;
                 CREATE TEMP TABLE changed_meetings (
                     place INTEGER PRIMARY KEY AUTOINCREMENT, meetingID TEXT NOT NULL UNIQUE)
                 """)

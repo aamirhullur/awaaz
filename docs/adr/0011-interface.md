@@ -2434,6 +2434,6 @@ Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.refresh(), Me
 
 Each stored line and each change of a live speaker used to read the whole list and the whole open meeting on the main thread, about 0.3 s a time with 500 meetings of 600 lines, so the window froze at every line of a call. Now `refresh()` does that work on a Dispatch queue (ADR 0012 D75): it reads the list and the open meeting, joins the lines into turns, compares them with what the page shows, and the main actor only puts the result on the page. The list's read is cheap because a meeting nothing was written to is not read again (ADR 0007 D121). While the store is busy with something long, such as Export All, the wait is off the main thread too. Changes that come while a refresh runs are answered by one more refresh after it, not one each.
 
-A refresh starts from what the page shows. When that changed while it ran, because a meeting was opened, left, renamed or deleted, its result is dropped and it reads again, so an old answer never replaces a newer one.
+A refresh starts from what the page shows. When that changed while it ran, because a meeting was opened, left, renamed or deleted, or the day turned, its result is dropped and it reads again, so an old answer never replaces a newer one.
 
 A click reads only the meeting it opens, and the list comes with the page's next refresh. Opening, renaming, deleting and Undo still read on the main thread, since what they show has to be there when they return, so they still wait while the store is busy.

@@ -139,6 +139,7 @@ final class MeetingsModel {
         }
         do {
             show(try Page(asked, from: store), from: store)
+            error = nil
         } catch {
             fail("Meetings could not be read", error)
         }
@@ -146,6 +147,7 @@ final class MeetingsModel {
 
     // ADR 0011 D424
     func refresh() async {
+        let shownError = error
         while !Task.isCancelled {
             guard let store else { return reload() }
             let asked = asked
@@ -153,7 +155,9 @@ final class MeetingsModel {
             do {
                 let page = try await store.onQueue { try Page(asked, from: $0) }
                 guard version == self.version else { continue }
-                return show(page, from: store)
+                show(page, from: store)
+                if error == shownError { error = nil }
+                return
             } catch {
                 guard version == self.version else { continue }
                 return fail("Meetings could not be read", error)
@@ -179,7 +183,6 @@ final class MeetingsModel {
                 show(conversation, from: store)
             }
         }
-        error = nil
     }
 
     func loadOlder() {
@@ -354,6 +357,7 @@ final class MeetingsModel {
     }
 
     private func dayChanged() {
+        version += 1
         sections = Self.sections(of: rows, calendar: calendar, today: AppClock.now)
     }
 

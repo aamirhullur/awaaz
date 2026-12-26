@@ -195,6 +195,26 @@ import Testing
         }
     }
 
+    @Test func anErrorShownWhileARefreshIsUnderWayStays() async throws {
+        try await withMeetings { model, store in
+            model.open(E2EFixture.namedMeetingID)
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            let refreshing = Task { await model.refresh() }
+            for _ in 0..<20 { await Task.yield() }
+            write.release()
+            try store.deleteMeeting(id: E2EFixture.namedMeetingID)
+            model.rename(.you, to: "Robin", undo: nil)
+            #expect(model.error != nil)
+            await refreshing.value
+            #expect(await write.failure() == nil)
+            #expect(model.error != nil)
+            await model.refresh()
+            #expect(model.error == nil)
+            #expect(model.openID == nil)
+        }
+    }
+
     nonisolated enum Change: CaseIterable {
         case line, reword, end, rename, undoRename, delete, undoDelete, open, close, deleteAll
     }

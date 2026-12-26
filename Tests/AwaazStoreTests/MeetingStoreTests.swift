@@ -1223,23 +1223,40 @@ import Testing
                 return meeting.id.uuidString
             }
             try expectTheListIsRead(in: store, "the first list")
-            for sql in [
-                "UPDATE meeting_lines SET text = 'Reworded' WHERE meetingID = ?",
-                "UPDATE meeting_lines SET text = 'Reworded again' WHERE meetingID = ?",
-                "UPDATE meeting_lines SET endSeconds = 90, startSeconds = 9 - startSeconds WHERE meetingID = ?",
-                "UPDATE meeting_lines SET track = 'call' WHERE meetingID = ?",
-                "UPDATE meeting_lines SET track = 'you' WHERE meetingID = ?",
-                "UPDATE meetings SET endedAt = startedAt + 60 WHERE id = ?",
-                "UPDATE meetings SET endedAt = NULL, title = 'Plan' WHERE id = ?",
-                "UPDATE meeting_speakers SET name = 'Wren' WHERE meetingID = ?",
-                "UPDATE meeting_speakers SET label = label + 5 WHERE meetingID = ?",
-                "INSERT OR IGNORE INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES (?, 'call', 20, 21, 'z', 'Z')",
-                "DELETE FROM meeting_speakers WHERE label = 6 AND meetingID = ?",
-                "UPDATE meeting_lines SET meetingID = (SELECT MIN(id) FROM meetings) WHERE startSeconds = 9 AND meetingID = ?",
-                "DELETE FROM meeting_lines WHERE meetingID = ?",
-                "DELETE FROM meetings WHERE id = ?",
-            ] {
-                try store.queue.write { try $0.execute(sql: sql, arguments: [ids[1]]) }
+            let triggers = try store.queue.read { db in
+                try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM temp.sqlite_master WHERE type = 'trigger'")
+            }
+            #expect(triggers == 9, "insert, update and delete of three tables")
+            let (one, other) = ("'\(ids[1])'", "'\(ids[3])'")
+            let writes: [String] = [
+                "UPDATE meeting_lines SET text = 'Reworded' WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET text = 'Reworded again' WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET endSeconds = 90, startSeconds = 9 - startSeconds WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET track = 'call' WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET track = 'you' WHERE meetingID = \(one)",
+                "UPDATE meetings SET endedAt = startedAt + 60 WHERE id = \(one)",
+                "UPDATE meetings SET endedAt = NULL, title = 'Plan' WHERE id = \(one)",
+                "UPDATE meeting_speakers SET name = 'Wren' WHERE meetingID = \(one)",
+                "UPDATE meeting_speakers SET label = label + 5 WHERE meetingID = \(one)",
+                "INSERT INTO meeting_speakers (id, meetingID, label) VALUES ('\(UUID().uuidString)', \(one), 9)",
+                "UPDATE meeting_speakers SET meetingID = \(other) WHERE label = 9",
+                "DELETE FROM meeting_speakers WHERE label = 9",
+                "INSERT OR IGNORE INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES (\(one), 'call', 20, 21, 'z', 'Z')",
+                "DELETE FROM meeting_speakers WHERE label = 6 AND meetingID = \(one)",
+                "UPDATE meeting_lines SET meetingID = \(other) WHERE startSeconds = 9 AND meetingID = \(one)",
+                "INSERT OR REPLACE INTO meeting_lines (id, meetingID, track, startSeconds, endSeconds, heard, text) SELECT MIN(id), \(other), 'call', 0, 1, 'r', 'R' FROM meeting_lines WHERE meetingID = \(one)",
+                "UPDATE OR REPLACE meeting_lines SET id = (SELECT MIN(id) FROM meeting_lines WHERE meetingID = \(one)) WHERE id = (SELECT MIN(id) FROM meeting_lines WHERE meetingID = \(other))",
+                "INSERT INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES (\(one), 'call', 30, 31, 'l', 'L')",
+                "DELETE FROM meeting_lines WHERE meetingID = \(one)",
+                "DELETE FROM meetings WHERE id = \(one)",
+            ]
+            for sql in writes {
+                let changed = try store.queue.write { db in
+                    try db.execute(sql: sql)
+                    return db.changesCount
+                }
+                #expect(changed > 0, "\(sql)")
                 try expectTheListIsRead(in: store, "\(sql)")
             }
             #expect(throws: DatabaseError.self) {
