@@ -1,6 +1,7 @@
 import AwaazCore
 import Darwin
 import Foundation
+import GRDB
 import Synchronization
 import Testing
 
@@ -31,6 +32,103 @@ struct TakeSliceBench {
         ) { store in
             if store.queue.isWanted { usleep(plan.pause) }
         }
+    }
+
+    nonisolated enum Way: String, CaseIterable, Sendable {
+        case whole, asShipped, cached, oneHop, oneHopCached, oneHopCachedThousand
+    }
+
+    nonisolated static func slice(
+        _ store: TakeStore, _ query: String, limit: Int, before: Double, size: Int, cached: Bool
+    ) throws -> (takes: [TakeRecord], start: Double?) {
+        try store.queue.read { db in
+            let edge = """
+                SELECT startedAt FROM takes WHERE startedAt < ?
+                ORDER BY startedAt DESC LIMIT 1 OFFSET ?
+                """
+            let start =
+                cached
+                ? try Double.fetchOne(
+                    db.cachedStatement(sql: edge), arguments: [before, size - 1])
+                : try Double.fetchOne(db, sql: edge, arguments: [before, size - 1])
+            let like = TakeStore.likePattern(query)
+            let listed = TakeRow.listed.filter(
+                sql: """
+                    startedAt < ? AND startedAt >= ? AND (finalText LIKE ? ESCAPE '\\'
+                    OR rawText LIKE ? ESCAPE '\\' OR appName LIKE ? ESCAPE '\\')
+                    """, arguments: [before, start ?? -1e18, like, like, like]
+            ).order(sql: "startedAt DESC, createdAt DESC").limit(limit)
+            guard cached else { return (try listed.fetchAll(db).map { try $0.record() }, start) }
+            let statement = try db.cachedStatement(
+                sql: text.withLock { text in
+                    if text.isEmpty { text = try listed.makePreparedRequest(db).statement.sql }
+                    return text
+                })
+            return (
+                try TakeRow.fetchAll(
+                    statement, arguments: [before, start ?? -1e18, like, like, like, limit]
+                ).map { try $0.record() }, start
+            )
+        }
+    }
+
+    nonisolated static let text = Mutex("")
+
+    nonisolated static func run(
+        _ way: Way, _ store: TakeStore, before: Date
+    ) async throws -> [TakeRecord] {
+        let query = "quzzt"
+        switch way {
+        case .whole:
+            return try await store.onQueue {
+                try TakeSearchBenchmark.wholeScan($0, query, limit: 201, before: before)
+            }
+        case .asShipped:
+            return try await store.takes(matching: query, limit: 201, before: before)
+        case .cached:
+            var end: Double? = before.timeIntervalSinceReferenceDate
+            while let before = end {
+                end = try await store.onQueue {
+                    try slice($0, query, limit: 201, before: before, size: 500, cached: true).start
+                }
+            }
+            return []
+        case .oneHop, .oneHopCached, .oneHopCachedThousand:
+            let size = way == .oneHopCachedThousand ? 1000 : 500
+            return try await store.onQueue { store in
+                var end: Double? = before.timeIntervalSinceReferenceDate
+                while let before = end {
+                    end = try slice(
+                        store, query, limit: 201, before: before, size: size,
+                        cached: way != .oneHop
+                    ).start
+                }
+                return []
+            }
+        }
+    }
+
+    @Test(arguments: [20_000]) func overhead(count: Int) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-bench-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try TakeStore(directory: folder, custody: InMemoryKeyCustody())
+        _ = try Kit.seedTakes(count, into: store, now: AppClock.now)
+        let before = AppClock.now
+        var times = Way.allCases.map { _ in [Double]() }
+        for round in 0..<60 {
+            for step in Way.allCases.indices {
+                let index = (step + round) % Way.allCases.count
+                let start = TakeSearchBenchmark.now()
+                _ = try await Self.run(Way.allCases[index], store, before: before)
+                times[index].append(TakeSearchBenchmark.now() - start)
+            }
+        }
+        for (way, times) in zip(Way.allCases, times) {
+            Self.say(count, way.rawValue, "answer", times)
+        }
+        try store.close()
     }
 
     @Test(arguments: [20_000, 100_000]) func slices(count: Int) async throws {
