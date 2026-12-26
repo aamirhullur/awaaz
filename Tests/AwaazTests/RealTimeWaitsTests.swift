@@ -4,6 +4,31 @@ import Testing
 // ADR 0013 D318
 @Suite(.scan) nonisolated struct RealTimeWaitsTests {
     static let reviewed: [String: SourceScan.Review] = [
+        "AwaazTests/WaitTimelineBenchmark.swift": .init(
+            [
+                "let now = ContinuousClock.now",
+                "usleep(opens)",
+                "usleep(stops)",
+                "try? await Task.sleep(for: cost)",
+                "try? await Task.sleep(for: cost)",
+                "if pthread_main_np() == 0 { usleep(cost) }",
+                "if pthread_main_np() == 0 { usleep(cost) }",
+                "try? await Task.sleep(until: min(deadline, ContinuousClock.now + cost), clock: .continuous)",
+                "try? await Task.sleep(until: min(deadline, ContinuousClock.now + cost), clock: .continuous)",
+                "try await Task.sleep(until: pressed + .seconds(wall), clock: .continuous)",
+                "let started = ContinuousClock.now",
+                "while ContinuousClock.now - started < .seconds(10), !rig.marks.has(name) || rig.coordinator.hasTakeInFlight",
+                "try await Task.sleep(for: .milliseconds(2))",
+                "try await Task.sleep(for: .milliseconds(350))",
+                "let started = ContinuousClock.now",
+                "while ContinuousClock.now - started < .seconds(5), !rig.carry.isListening {",
+                "try await Task.sleep(for: .milliseconds(1))",
+                "try await Task.sleep(for: .milliseconds(500))",
+                "try await Task.sleep(for: .milliseconds(gap))",
+                "try await Task.sleep(for: .milliseconds(1400))",
+                "let asked = ContinuousClock.now",
+                "let waited = (ContinuousClock.now - asked) / .milliseconds(1)",
+            ], "times a take against a microphone stand-in in real time and prints it"),
         "AwaazTestSupport/TestClock.swift": .init(
             ["let real = ContinuousClock()", "try? await Task.sleep(for: .milliseconds(2))"],
             "run waits on real time only while the awaited work is real, up to its timeout"),

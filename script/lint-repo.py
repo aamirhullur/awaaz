@@ -1150,6 +1150,7 @@ def check_try_in_expect(repo):
 
 
 TEST_ONLY_ALLOWED = {
+    "Sources/AwaazParakeet/UnifiedRecognizer.swift: setEarlyPass": "bench only, on a branch that is never merged",
     "Sources/Awaaz/App/AppClock.swift: freeze": "test seam: pins the app's clock and calendar for one test's body",
     "Sources/Awaaz/E2E/E2EFixture.swift: missedTodayID": "fixture data the E2E app loads; tests find the missed take by it",
     "Sources/Awaaz/E2E/E2EFixture.swift: todayWords": "fixture data the E2E app loads; tests derive the Today page's expected count from it",

@@ -327,13 +327,56 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 confidence: peeked.confidence,
                 words: spoken.map(\.startTime) + peeked.wordStarts)
         }
+        if earlyPass { checkForPause() }
         if session?.rolling != nil {
             checkForCut()
         }
     }
 
+    private(set) var earlyPass = false
+    private(set) var earlyQuiet = 0.2
+    private(set) var earlyPasses = 0
+    private(set) var earlyDropped = 0
+    private var pauseCheckedAt = 0
+
+    func setEarlyPass(_ on: Bool, quiet: Double = 0.2) {
+        earlyPass = on
+        earlyQuiet = quiet
+        earlyPasses = 0
+        earlyDropped = 0
+    }
+
+    private func checkForPause(now: Bool = false) {
+        guard var current = session, finishing != current.id else { return }
+        let count = current.samples.count
+        if count < pauseCheckedAt { pauseCheckedAt = 0 }
+        guard now || count - pauseCheckedAt >= 800 else { return }
+        pauseCheckedAt = count
+        let recent = max(0, count - 160_000)
+        if let early = current.headStart {
+            let from = max(recent, early.heard)
+            guard !Self.isQuiet(current.samples[from...], after: current.samples[recent..<from])
+            else { return }
+            early.pass.cancel()
+            current.headStart = nil
+            session = current
+            earlyDropped += 1
+            return
+        }
+        let tail = count - Int(earlyQuiet * SpeechAudio.sampleRate)
+        guard tail > recent + 3200,
+            Self.isQuiet(current.samples[tail...], after: current.samples[recent..<tail]),
+            Self.voice(in: Array(current.samples[recent...])) == .clear,
+            let pass = wholeTakePass(over: current.samples)
+        else { return }
+        current.headStart = (count, pass)
+        session = current
+        earlyPasses += 1
+    }
+
     // ADR 0002 D68
     public func released() async {
+        if earlyPass { checkForPause(now: true) }
         guard var current = session, current.headStart == nil,
             Self.voice(in: current.samples) != .faint || !current.shownWords.isEmpty,
             let pass = wholeTakePass(over: current.samples)
