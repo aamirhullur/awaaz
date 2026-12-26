@@ -68,6 +68,7 @@ import Testing
         settings: AwaazCore.Settings = AwaazCore.Settings(
             locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
         front: FrontApp = LandingTakeTests.app, landingSettle: Duration = .milliseconds(1),
+        saves: HeldSaves? = nil,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -110,6 +111,7 @@ import Testing
             let outline = FakeOutline()
             parts.carryOutline = { outline }
             parts.landingSettle = landingSettle
+            if let saves { parts.save = { try await saves.save($0, audio: $1, to: $2) } }
             // ADR 0013 D410
             parts.carryDuration = .seconds(3600)
             let ownWindow = OwnWindowCover()
