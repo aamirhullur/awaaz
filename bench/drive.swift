@@ -387,15 +387,18 @@ func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talki
             )
         }
         if state == "window never opened" {
-            for mode in modes.prefix(2) {
+            for mode in modes {
                 send("fix \(mode)")
                 rest(1.5)
                 let slug = "\(script)-\(mode)".replacingOccurrences(of: " ", with: "-")
                 shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug).png'")
+                for frame in 1...3 where script == "talk 25" {
+                    shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug)-\(frame).png'")
+                }
             }
         }
         if script == "words 25" {
-            for mode in [modes[0], modes.last ?? ""] {
+            for mode in modes {
                 send("fix \(mode)")
                 rest(1)
                 run.sample("\(state) \(mode)", 3)
@@ -411,46 +414,18 @@ if environment["BENCH_STAGE"] == "compare" {
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()
-    for index in 1...3 {
-        run.launch(["--e2e-paced"], sampling: false)
-        rest(3)
-        if index == 3 {
-            let sampler = Process()
-            sampler.executableURL = URL(filePath: "/usr/bin/sample")
-            sampler.arguments = [
-                "\(run.pid)", "8", "1", "-mayDie", "-file",
-                out.appending(path: "first-takes.sample.txt").path,
-            ]
-            do { try sampler.run() } catch { say("no sampler: \(error)") }
-            rest(1)
-            run.releases("first takes after launch, sampled", [1, 1])
-            sampler.waitUntilExit()
-        } else {
-            run.releases("first takes after launch", [1, 1, 1, 1])
-        }
-        if index < 3 { run.quit() }
-    }
-    run.quit()
     run.launch(["--e2e-paced"], sampling: false)
-    let minute = Process()
-    minute.executableURL = URL(filePath: "/usr/bin/sample")
-    minute.arguments = [
-        "\(run.pid)", "60", "5", "-mayDie", "-file",
-        out.appending(path: "first-minute.sample.txt").path,
-    ]
-    do { try minute.run() } catch { say("no sampler: \(error)") }
-    for step in 1...12 { run.phase("minute \(step)", seconds: 4.5, sampling: 0) }
-    minute.waitUntilExit()
+    rest(25)
     compare(
-        run, "window never opened", ["none", "still", "still+floor"], words: [25, 150, 750],
+        run, "window never opened", ["none", "still", "still+layer"], words: [25, 150, 750],
         talking: true)
     send("page today")
     rest(2)
-    compare(run, "window open", ["none", "still+hidden"], words: [25], talking: false)
+    compare(run, "window open", ["none", "still+layer"], words: [25], talking: false)
     send("close")
     rest(2)
     compare(
-        run, "window closed", ["none", "hidden", "still", "still+hidden", "still+hidden+floor"],
+        run, "window closed", ["none", "still+hidden", "still+layer", "still+hidden+layer"],
         words: [25, 150, 750], talking: true)
     run.quit()
 } else {

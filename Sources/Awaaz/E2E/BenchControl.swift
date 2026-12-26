@@ -17,6 +17,7 @@ final class BenchSwitch {
     var hidden = false
     var still = false
     var floor = false
+    var layer = false
     var mainSeen = false
 }
 
@@ -87,6 +88,7 @@ final class BenchControl: NSObject {
             BenchSwitch.shared.hidden = on.contains("hidden")
             BenchSwitch.shared.still = on.contains("still")
             BenchSwitch.shared.floor = on.contains("floor")
+            BenchSwitch.shared.layer = on.contains("layer")
         case "words": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, false) }
         case "talk": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, true) }
         case "mini": main?.miniaturize(nil)
