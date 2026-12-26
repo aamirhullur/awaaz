@@ -3,6 +3,7 @@ import Metal
 import QuartzCore
 import SwiftUI
 import Testing
+import ViewInspector
 
 @testable import Awaaz
 
@@ -90,7 +91,8 @@ extension OffscreenUI {
                                 Offscreen.draw($0, scale: scale)
                                     .cgImage(forProposedRect: nil, context: nil, hints: nil)
                             })
-                        let new = try #require(film.frame(at: clock + moment))
+                        let new = try #require(
+                            film.frame(at: clock + moment + TraceLineView.handOver))
                         let gap = Self.gap(old, new)
                         worst.pixel = max(worst.pixel, gap.pixel)
                         worst.ink = max(worst.ink, gap.ink)
@@ -109,6 +111,66 @@ extension OffscreenUI {
                 #expect(worst.center <= (scale == 1 ? 0.4 : 0.25), "\(name)")
                 #expect(worst.ink <= (scale == 1 ? 0.08 : 0.05), "\(name)")
             }
+        }
+
+        @Test(arguments: [true, false])
+        func theLevelIsSaidInPercent(isRunning: Bool) throws {
+            for (height, percent) in [(LevelHistory.silence, 0), (0.5, 40), (1, 100)] {
+                let view = TraceView(
+                    levels: LevelHistory(settled: [1, 0.2, height]),
+                    style: isRunning ? .live : .resting,
+                    slotWidth: 40,
+                    isRunning: isRunning)
+                let said = try view.inspect().find { (try? $0.accessibilityLabel()) != nil }
+                #expect(try said.accessibilityLabel().string() == "Microphone level")
+                #expect(try said.accessibilityValue().string() == "\(percent) percent")
+            }
+            #expect(!TraceLineView(frame: .zero).isAccessibilityElement())
+        }
+
+        @Test func aPathThatComesLateMovesTheSame() throws {
+            let onTime = try Self.take(late: 0)
+            let late = try Self.take(late: TraceLineView.handOver - 0.001)
+            let tooLate = try Self.take(late: TraceLineView.handOver + 0.03)
+            #expect(Self.farthest(onTime, late) <= 2)
+            #expect(Self.farthest(onTime, tooLate) > 16, "the check sees a line that waits")
+            #expect(Set(onTime.map(\.bytes)).count > onTime.count * 9 / 10, "the line moves")
+        }
+
+        private static func take(late: Double) throws -> [Sheet.Pixels] {
+            let film = try #require(Film(size: size, scale: 2))
+            film.background = resolved(Brand.Color.surfaceElevated, .light)
+            let clock = CACurrentMediaTime()
+            var levels = LevelHistory()
+            var arrivals = (0..<16).map { index in
+                (
+                    at: Double(index) * 0.08 + (index % 3 == 1 ? 0.012 : 0),
+                    height: 0.17 + 0.8 * abs(sin(Double(index) * 0.9))
+                )
+            }
+            var frames: [Sheet.Pixels] = []
+            for moment in stride(from: 0.1, to: 1.2, by: 1.0 / 60) {
+                while let next = arrivals.first, next.at + late <= moment {
+                    arrivals.removeFirst()
+                    let now = start.addingTimeInterval(next.at)
+                    levels.push([next.height], at: now)
+                    film.show(
+                        levels, color: resolved(Brand.Color.listening, .light), width: 40,
+                        at: now, clock: clock + next.at)
+                }
+                frames.append(Sheet.Pixels(try #require(film.frame(at: clock + moment))))
+            }
+            return frames
+        }
+
+        private static func farthest(_ one: [Sheet.Pixels], _ two: [Sheet.Pixels]) -> Int {
+            var farthest = 0
+            for (one, two) in zip(one, two) {
+                for index in one.bytes.indices {
+                    farthest = max(farthest, abs(Int(one.bytes[index]) - Int(two.bytes[index])))
+                }
+            }
+            return farthest
         }
 
         @Test(arguments: [4, 11.3, 17.5, 23.75, 40], [0, 0.3, 0.5, 0.75])
@@ -210,6 +272,7 @@ extension OffscreenUI {
         // ADR 0011 D442
         private final class Film {
             private let root = CALayer()
+            private let slot = CALayer()
             private let view = TraceLineView(frame: .zero)
             private let texture: any MTLTexture
             private let queue: any MTLCommandQueue
@@ -241,6 +304,8 @@ extension OffscreenUI {
                         kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue,
                     ])
                 root.anchorPoint = .zero
+                slot.position = CGPoint(x: 4, y: 4)
+                root.addSublayer(slot)
                 root.bounds = CGRect(origin: .zero, size: size)
                 root.transform = CATransform3DMakeScale(CGFloat(scale), CGFloat(scale), 1)
                 renderer.layer = root
@@ -256,10 +321,8 @@ extension OffscreenUI {
                 view.slotWidth = width
                 view.show(levels, color: color, springs: true, at: now, clock: clock)
                 for layer in view.layer?.sublayers ?? [] {
-                    layer.position.x += 4
-                    layer.position.y += 4
                     for line in layer.sublayers ?? [] { line.contentsScale = CGFloat(scale) }
-                    root.addSublayer(layer)
+                    slot.addSublayer(layer)
                 }
                 CATransaction.flush()
             }

@@ -29,6 +29,8 @@ final class TraceLineView: NSView {
     private let clip = CALayer()
     private let line = CAShapeLayer()
     private var shown: Shown?
+    private var runs: [(key: String, begins: CFTimeInterval)] = []
+    private var count = 0
 
     var slotWidth: CGFloat = 0 {
         didSet { if slotWidth != oldValue { still { place() } } }
@@ -83,19 +85,27 @@ final class TraceLineView: NSView {
             place()
             line.strokeColor = color
             line.path = paths.last
-            line.removeAnimation(forKey: Self.glide)
-            guard glide.duration > 0 else { return }
+            let now = line.convertTime(clock, from: nil)
+            while runs.count > 1, runs[1].begins <= now {
+                line.removeAnimation(forKey: runs.removeFirst().key)
+            }
+            let rests = glide.duration == 0
             let animation = CAKeyframeAnimation(keyPath: #keyPath(CAShapeLayer.path))
-            animation.values = paths
-            animation.keyTimes = glide.moments.map { NSNumber(value: $0 / glide.duration) }
-            animation.duration = glide.duration
-            animation.beginTime = line.convertTime(clock, from: nil)
-            animation.fillMode = .backwards
-            line.add(animation, forKey: Self.glide)
+            animation.values = rests ? paths + paths : paths
+            animation.keyTimes =
+                rests ? [0, 1] : glide.moments.map { NSNumber(value: $0 / glide.duration) }
+            animation.duration = rests ? 0.001 : glide.duration
+            animation.beginTime = now + Self.handOver
+            animation.fillMode = runs.isEmpty ? .both : .forwards
+            animation.isRemovedOnCompletion = false
+            count += 1
+            runs.append((key: "glide \(count)", begins: animation.beginTime))
+            line.add(animation, forKey: runs[runs.count - 1].key)
         }
     }
 
-    private static let glide = "glide"
+    // ADR 0011 D442
+    static let handOver = 0.034
 
     private func place() {
         let scale = window?.backingScaleFactor ?? 1
