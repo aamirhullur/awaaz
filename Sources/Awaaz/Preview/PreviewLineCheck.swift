@@ -28,7 +28,7 @@ nonisolated final class PreviewLineCheck: Sendable {
                 }.joined(separator: " ")
             }
             print(
-                "DIFF lines \(drawn.count) expected \(starts)\n"
+                "DIFF lines \(drawn.count) tops \(layout.map { $0.typographicBounds.rect.minY }) expected \(starts)\n"
                     + seen.map { "DIFF  [\($0)]" }.joined(separator: "\n"))
         }
         if !matches {

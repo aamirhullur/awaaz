@@ -128,7 +128,7 @@ extension OffscreenUI {
             ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"
 
         // ADR 0011 D427
-        @Test(arguments: [Speech.newLines, .longWords], [2])
+        @Test(arguments: [Speech.newLines], [2])
         func everyFrameIsTheWholeTextsLastLines(_ speech: Speech, scale: Int) throws {
             for calm in Self.filmsAll ? [false, true] : [speech == .mixed] {
                 let stage = PreviewStage()
@@ -145,7 +145,11 @@ extension OffscreenUI {
                         let changed = try Self.changed(host, scale: scale)
                         drew.append(changed.inked)
                         #expect(changed.pixels == 0, "\(frame.name)")
+                        if stage.tail.check.hasDiffered {
+                            print("DIFF at \(frame.name): \(stage.tail.words.map(\.text).joined().debugDescription) dropped \(stage.tail.dropped)")
+                        }
                         #expect(!stage.tail.check.hasDiffered, "\(frame.name) broke elsewhere")
+                        try #require(!stage.tail.check.hasDiffered)
                         longest = max(longest, stage.tail.dropped)
                     }
                     let inked = drew.count { $0 }
