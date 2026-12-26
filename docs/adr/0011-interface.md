@@ -2491,3 +2491,23 @@ Where: `Sources/Awaaz/Preview/PreviewSettlingWords.swift` (PreviewSettlingWords)
 The words were drawn again on every display frame of a take, though they change only while a word fades in, turns firm or is replaced. The text knows when the last of those ends, so a task waits for that moment once and pauses the clock; new words change the moment and start it again.
 
 An earlier try, recorded in D428, found that this costs more while the trace beside the words has a clock of its own. In the whole app it did not: on a GitHub runner at 60 Hz the main thread worked 107, 97 and 100 ms a second at 8, 25 and 750 words, against 157, 174 and 207 with the clock running, and 178 against 233 with words arriving (2026-12-26).
+
+### D441. The mini pill's trace moves only while its window can be seen
+
+Where: `Sources/Awaaz/Preview/MiniPillTrace.swift` (MiniPillTrace), `Tests/AwaazUITests/MiniPillTraceTests.swift`
+
+A closed main window keeps its views, so once it had been opened the mini pill in it went on drawing every display frame of every take. In the optimized app on a GitHub runner at 60 Hz that was about half the main thread's work while a take was on screen (356 ms a second with 25 words said, against 167 before the window was first opened). macOS says when a window can be seen: not when it is closed, minimized, hidden with the app or fully covered. While it cannot, the trace's clock stops.
+
+The levels still reach the trace, about 12 times a second, and each draws it once, because macOS tells the app that a window is back only after it is on screen: the line that shows first is at most one level old. After release no levels come and the line drains by the clock alone, so while awaaz writes, for a second or so, the clock runs whether or not the window can be seen. A window that has not said anything yet counts as seen.
+
+### D442. Core Animation moves the trace's line between levels
+
+Where: `Sources/Awaaz/Trace/TraceLine.swift` (TraceLine, TraceLineView), `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.glide(from:springs:)), `Sources/Awaaz/Trace/TraceView.swift` (TraceView.line), `Tests/AwaazTests/TraceGlideTests.swift`, `Tests/AwaazUITests/TraceDrawingTests.swift`
+
+The line was drawn again by SwiftUI on every display frame of a take. Its whole path until the next level is known the moment a level arrives, so the app now hands that path to Core Animation once per level, about 12 times a second, and draws nothing in between. With the words at rest (D443) that takes the main thread from about 100 ms to 28 ms a second. Without that it saves nothing, because the words' clock still redraws every frame, so it goes in after D443 (measured on a GitHub runner at 60 Hz, 2026-12-26). The window server's work falls by about a tenth at most.
+
+`LevelHistory.glide(from:springs:)` samples the same function that drew each frame before: 240 times a second for the 0.25 s spring, and straight lines after it, since the scroll has a constant speed. A point enters at the right and leaves at the left when the scroll passes a whole bucket, so there are two samples around each such moment. Every sample has the same number of points, as Core Animation needs to go from one path to the next; points that are not shown lie on the last one that is. The line is laid out from the slot's right edge, so a slot that grows moves it without a new path. While it grows its width is between two pixels: SwiftUI rounds a Canvas up and an AppKit view down, so the line asks for the width rounded up, or it would sit a pixel to the left.
+
+A level that comes late finds the line at rest at the end of its path, as it was before.
+
+Over ten made-up takes (a start, talk, silence, loud, late, missing and bunched levels, a stalled main thread, a release and a short take) no point of the new line is more than 0.07 pt from the old one. The two are not the same pixel for pixel, because Core Animation smooths edges in its own way: at 1x a dense zigzag comes out about 5% fuller, at 2x about 1%.
