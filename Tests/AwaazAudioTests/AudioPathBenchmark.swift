@@ -1,4 +1,4 @@
-import AVFAudio
+import AVFoundation
 import AwaazTestSupport
 import CoreAudio
 import Foundation
