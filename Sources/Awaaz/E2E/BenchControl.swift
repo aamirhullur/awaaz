@@ -61,6 +61,19 @@ final class BenchControl: NSObject {
             self, selector: #selector(seen(_:)),
             name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         Self.note("control")
+        let watch = Thread {
+            while true {
+                let asked = CACurrentMediaTime()
+                let answer = DispatchSemaphore(value: 0)
+                DispatchQueue.main.async { answer.signal() }
+                answer.wait()
+                let late = Int((CACurrentMediaTime() - asked) * 1000)
+                if late > 100 { Self.note("main answered \(late) ms late") }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+        }
+        watch.name = "bench.ping"
+        watch.start()
     }
 
     @objc private func seen(_ notification: Notification) {
@@ -97,6 +110,7 @@ final class BenchControl: NSObject {
         case "record":
             Task { await app.record(CallApp(bundleID: MeetingFixture.bundleID, name: "Parley")) }
         case "stop": Task { await app.stopRecording() }
+        case "audio": app.settings.saveAudio = rest == "on"
         case "trim":
             if let store = app.coordinator.store {
                 Task { @concurrent in

@@ -4,7 +4,7 @@ import Darwin
 setvbuf(stdout, nil, _IOLBF, 0)
 let bundleID = "com.razah.awaaz.e2e.dev"
 let environment = ProcessInfo.processInfo.environment
-let bundle = URL(filePath: environment["BENCH_APP"]!)
+var bundle = URL(filePath: environment["BENCH_APP"]!)
 let out = URL(filePath: environment["BENCH_OUT"]!)
 let speech = environment["BENCH_SPEECH"]!
 
@@ -554,7 +554,218 @@ func growth() {
     run.quit()
 }
 
-if environment["BENCH_STAGE"] == "growth" {
+func diskWritten(_ pid: pid_t) -> Double {
+    var info = rusage_info_v4()
+    let read = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+            proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+        }
+    }
+    return read == 0 ? Double(info.ri_diskio_byteswritten) / 1024 : 0
+}
+
+struct Pressed {
+    let index: Int
+    let at: Double
+    let released: Double
+    let written: Double
+    var pasted: Double?
+    var escaped = false
+}
+
+let cache = "$HOME/Library/Caches/\(bundleID)"
+
+func timed(_ line: String) -> (at: Double, text: String)? {
+    let parts = line.split(separator: " ", maxSplits: 1)
+    guard parts.count == 2, let at = Double(parts[0]) else { return nil }
+    return (at, String(parts[1]))
+}
+
+func firstTakes(
+    _ name: String, store: String, arguments: [String] = ["--e2e-paced"], count: Int,
+    human: Bool = false, setUp: (() -> Void)? = nil
+) {
+    let run = Run(store)
+    let slug = name.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+    let trace = "\(out.path)/\(slug)-files.txt"
+    let stamp = "\(out.path)/stamp"
+    shell("touch '\(stamp)'; sleep 1")
+    let tracer = Process()
+    tracer.executableURL = URL(filePath: "/bin/bash")
+    tracer.arguments = [
+        "-c",
+        "sudo -n /usr/bin/fs_usage -w -f filesys -f diskio 2>/dev/null | grep --line-buffered -iE 'Awaaz E2E|ane|espresso|coreml|mlcompute' | grep --line-buffered -E 'WrData|WrMeta|PgOut|sync|FULLFSYNC' > '\(trace)'",
+    ]
+    do { try tracer.run() } catch { say("no tracer \(error)") }
+    rest(2)
+    let asked = CACurrentMediaTime() * 1000
+    run.launch(arguments, sampling: false)
+    let ready = CACurrentMediaTime() * 1000
+    rest(human ? 2 : 5)
+    send("words 8")
+    setUp?()
+    rest(1)
+    let opening = diskWritten(run.pid)
+    var takes: [Pressed] = []
+    for index in 1...count {
+        let written = diskWritten(run.pid)
+        let seen = run.pastes.count
+        let at = CACurrentMediaTime() * 1000
+        key(true)
+        rest(human ? 2 : 0.35)
+        if !human, index % 10 == 3 {
+            stroke(["escape"])
+            rest(0.05)
+            key(false)
+            rest(0.1)
+            takes.append(
+                Pressed(index: index, at: at, released: at, written: written, escaped: true))
+            continue
+        }
+        let released = CACurrentMediaTime() * 1000
+        key(false)
+        takes.append(Pressed(index: index, at: at, released: released, written: written))
+        if !human, index % 10 == 6 {
+            rest(0.02)
+            continue
+        }
+        let end = Date().addingTimeInterval(human ? 3 : 10)
+        while run.pastes.count == seen, Date() < end { rest(0.005) }
+        rest(human ? 3 : 0.1)
+    }
+    rest(2)
+    let closing = diskWritten(run.pid)
+    let last = CACurrentMediaTime() * 1000
+    let hasModel = run.notes.contains { $0.contains("model preparing") }
+    if hasModel { run.wait("model ready", 240) }
+    rest(3)
+    let settled = diskWritten(run.pid)
+    let notes = run.notes.compactMap(timed)
+    let pastes = notes.filter { $0.text == "pasted" }.map(\.at)
+    var used = 0
+    for index in takes.indices where !takes[index].escaped {
+        let until = index + 1 < takes.count ? takes[index + 1].released : .infinity
+        while used < pastes.count, pastes[used] < takes[index].released { used += 1 }
+        if used < pastes.count, pastes[used] < until {
+            takes[index].pasted = pastes[used]
+            used += 1
+        }
+    }
+    func bytes(_ from: Int, _ to: Int) -> Int {
+        guard from <= takes.count else { return 0 }
+        let end = to < takes.count ? takes[to].written : closing
+        return Int(end - takes[from - 1].written)
+    }
+    let kept = takes.filter { !$0.escaped }
+    let waits = kept.compactMap { take in take.pasted.map { $0 - take.released } }.sorted()
+    let none = kept.filter { $0.pasted == nil }.map { "\($0.index)" }
+    let model = notes.filter { $0.text.hasPrefix("model") }.map {
+        "\($0.text.prefix(40)) \(Int($0.at - asked)) ms"
+    }.joined(separator: ", ")
+    let middle = waits.isEmpty ? -1 : Int(waits[waits.count / 2])
+    let slow = waits.isEmpty ? -1 : Int(waits[waits.count * 95 / 100])
+    say(
+        "first | \(name) | KB written: launch to first press \(Int(opening)), take 1 \(bytes(1, 1)), "
+            + "takes 2-10 \(bytes(2, 10)), takes 11-\(count) \(bytes(11, count)) "
+            + "(\(bytes(11, count) / max(count - 10, 1)) each), after the last take \(Int(settled - closing))"
+    )
+    say(
+        "first | \(name) | release to paste median \(middle), p95 \(slow), worst \(Int(waits.last ?? -1)) ms | "
+            + "pasted \(waits.count) of \(kept.count), nothing from takes [\(none.joined(separator: " "))]"
+    )
+    say(
+        "first | \(name) | after launch: store ready \(Int(ready - asked)) ms, "
+            + "first press \(Int(takes[0].at - asked)), last take over \(Int(last - asked)) | "
+            + (model.isEmpty ? "no model" : model))
+    let odd = kept.filter { take in
+        guard let pasted = take.pasted else { return true }
+        return pasted - take.released > 200
+    }
+    let listed = odd.map { take in
+        let wait = take.pasted.map { "\(Int($0 - take.released))" } ?? "none"
+        return "\(take.index)@\(Int(take.at - asked))ms=\(wait)"
+    }
+    say("first | \(name) | slow or empty: \(listed.joined(separator: " "))")
+    for take in odd.prefix(6) {
+        let until = max(take.released, take.pasted ?? 0) + 1200
+        let lines = notes.filter { $0.at >= take.at - 30 && $0.at <= until }
+        let shown = lines.prefix(34).map { "\(Int($0.at - take.at)) \($0.text)" }
+        say("timeline | \(name) | take \(take.index): \(shown.joined(separator: "; "))")
+    }
+    let late = notes.filter { $0.text.hasPrefix("main answered") }
+    let stalls = late.prefix(12).map {
+        "\(Int($0.at - asked)): \($0.text.split(separator: " ")[2])"
+    }
+    say(
+        "first | \(name) | main thread late over 100 ms \(late.count) times: "
+            + stalls.joined(separator: ", "))
+    run.quit()
+    try? FileManager.default.copyItem(
+        at: run.root.appending(path: "bench.txt"), to: out.appending(path: "\(slug)-notes.txt"))
+    shell("sudo -n pkill -INT fs_usage")
+    tracer.waitUntilExit()
+    say(shell("python3 -I bench/writes.py '\(trace)' '\(name)'"))
+    let big = shell(
+        "sudo -n find \"$HOME/Library\" /Library/Caches /private/var/db /private/var/folders '\(run.root.path)' -newer '\(stamp)' -type f -size +2M -exec stat -f '%z %N' {} + 2>/dev/null | sort -rn | head -12"
+    )
+    for line in big.split(separator: "\n") { say("big file | \(name) | \(line)") }
+    shell("gzip -f '\(trace)'")
+}
+
+func seed(_ store: String, takes: Int) {
+    let run = Run(store)
+    run.launch(["--e2e-paced", "--e2e-heavy", "\(takes),0,0"], sampling: false)
+    run.quit()
+}
+
+func clearCache() {
+    say(shell("du -sh \(cache) 2>&1; ls \(cache) 2>&1 | head"))
+    shell("rm -rf \(cache)")
+}
+
+func firstLeg(_ leg: String) {
+    switch leg {
+    case "paced":
+        firstTakes("model, first launch on machine, fast", store: "a", count: 100)
+        firstTakes("model, second launch, fast", store: "b", count: 100)
+        clearCache()
+        firstTakes("model, cache deleted, fast", store: "c", count: 100)
+        clearCache()
+        let cut = Run("d")
+        cut.launch(["--e2e-paced"], sampling: false)
+        cut.quit()
+        firstTakes("model, cache deleted, launch cut short, fast", store: "d", count: 100)
+        let moved = out.appending(path: "moved")
+        shell("mkdir -p '\(moved.path)'; cp -R '\(bundle.path)' '\(moved.path)/'")
+        bundle = moved.appending(path: bundle.lastPathComponent)
+        firstTakes("model, same app at a new path, fast", store: "e", count: 40)
+    case "human":
+        let real = ["--e2e-real", "--e2e-speech", speech]
+        firstTakes(
+            "real model, first launch on machine, human", store: "a", arguments: real, count: 40,
+            human: true)
+        firstTakes(
+            "real model, second launch, human", store: "b", arguments: real, count: 15, human: true)
+        clearCache()
+        firstTakes("bench recognizer, cache deleted, human", store: "c", count: 100, human: true)
+    default:
+        firstTakes("no model, new store, fast", store: "a", count: 100)
+        firstTakes(
+            "no model, new store, no recording, fast", store: "b", count: 100,
+            setUp: { send("audio off") })
+        firstTakes(
+            "no model, new store, window open, fast", store: "c", count: 100,
+            setUp: { send("page today") })
+        seed("d", takes: 1500)
+        firstTakes("no model, 1500 stored, fast", store: "d", count: 100)
+        seed("e", takes: 40000)
+        firstTakes("no model, 40000 stored, fast", store: "e", count: 100)
+    }
+}
+
+if environment["BENCH_STAGE"] == "first" {
+    firstLeg(environment["BENCH_LEG"] ?? "")
+} else if environment["BENCH_STAGE"] == "growth" {
     growth()
 } else if environment["BENCH_STAGE"] == "compare" {
     let run = Run("compare")

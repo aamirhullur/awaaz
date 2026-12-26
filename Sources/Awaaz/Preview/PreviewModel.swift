@@ -12,7 +12,10 @@ final class PreviewModel {
     var lockHint = ""
     var isRawMode = false
     var phase: PreviewPhase = .idle {
-        didSet { phaseChanged(from: oldValue) }
+        didSet {
+            if phase != oldValue { BenchControl.note("phase \(phase)") }
+            phaseChanged(from: oldValue)
+        }
     }
     // ADR 0011 D236
     private(set) var shownPhase: PreviewPhase = .armed

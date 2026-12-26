@@ -110,6 +110,11 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
             Logger.app.error("E2E keys notification without a whole burst, ignored")
             return
         }
+        if let sent = keys.strokes.last?.time {
+            let late = Int((ProcessInfo.processInfo.systemUptime - sent) * 1000)
+            let names = keys.strokes.map(\.key.rawValue).joined(separator: "+")
+            BenchControl.note("keys \(names) \(late) ms late")
+        }
         post(keys)
     }
 

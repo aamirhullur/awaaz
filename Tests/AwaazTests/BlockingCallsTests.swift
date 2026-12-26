@@ -4,6 +4,7 @@ import Testing
 // ADR 0012 D43
 @Suite(.scan) nonisolated struct BlockingCallsTests {
     static let reviewed: [String: (count: Int, why: String)] = [
+        "Awaaz/E2E/BenchControl.swift": (2, "a thread that times the main one, bench branch only"),
         "AwaazAudio/DeviceInput.swift": (
             3,
             "stop waits for the consumer thread's last buffer and is never called on the main "

@@ -34,6 +34,10 @@ jobs:
   # Throwaway branch, never merged: builds the app as script/build.sh does for a release, runs it
   # through bench/drive.swift and keeps the numbers and the samples.
   bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [paced, human, none]
     runs-on: xcode-27
     timeout-minutes: 75
     env:
@@ -60,6 +64,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/out"
+          if [ "${{ matrix.leg }}" = none ]; then unset AWAAZ_BENCH_MODEL; fi
           AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=release AWAAZ_SCRATCH_PATH="$PWD/.build-bench" \
             AWAAZ_DIST_DIR="$PWD/.build-bench/dist" script/build.sh > "$RUNNER_TEMP/out/build.log" 2>&1 || { grep -E "error" "$RUNNER_TEMP/out/build.log" | head -40; tail -40 "$RUNNER_TEMP/out/build.log"; exit 1; }
       - name: Settings
@@ -69,8 +74,8 @@ jobs:
           ls -la ".build-bench/dist/Awaaz E2E.app/Contents/MacOS"
       - name: Drive
         env:
-          BENCH_STAGE: growth
-          BENCH_MINUTES: "25"
+          BENCH_STAGE: first
+          BENCH_LEG: ${{ matrix.leg }}
         run: |
           set -o pipefail
           export BENCH_APP="$PWD/.build-bench/dist/Awaaz E2E.app" BENCH_OUT="$RUNNER_TEMP/out"
@@ -78,16 +83,17 @@ jobs:
       - name: Keep
         if: ${{ !cancelled() }}
         run: |
-          rm -rf "$RUNNER_TEMP"/out/root-*
+          rm -rf "$RUNNER_TEMP"/out/root-* "$RUNNER_TEMP"/out/moved
           cp ~/Library/Logs/DiagnosticReports/*Awaaz* "$RUNNER_TEMP/out/" 2>/dev/null || true
           tar -czf "$RUNNER_TEMP/profile.tgz" -C "$RUNNER_TEMP" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: profile
+          name: profile-${{ matrix.leg }}
           path: ${{ runner.temp }}/profile.tgz
           if-no-files-found: ignore
   suite:
+    if: false
     runs-on: xcode-27
     timeout-minutes: 60
     steps:

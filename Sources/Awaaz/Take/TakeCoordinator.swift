@@ -1250,6 +1250,7 @@ final class TakeCoordinator {
 
     private func logRelease(_ step: String, take id: UUID) {
         guard let released = sessions[id]?.releasedClock else { return }
+        BenchControl.note("step \(id.uuidString.prefix(4)) \(step)")
         logger.notice(
             "take \(id, privacy: .public) \(step, privacy: .public) \((ContinuousClock.now - released).milliseconds, privacy: .public) ms after the release"
         )
