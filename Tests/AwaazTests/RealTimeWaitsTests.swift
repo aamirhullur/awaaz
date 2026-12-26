@@ -149,6 +149,7 @@ import Testing
                 "try await Task.sleep(for: .milliseconds(400))",
                 "try await Task.sleep(for: .milliseconds(16))",
                 "try await Task.sleep(for: .milliseconds(900))",
+                "try await Task.sleep(for: .milliseconds(wait))",
                 "usleep(4000)",
             ],
             "paces invented typing and scrolling as a person would, on a throwaway branch"

@@ -162,11 +162,13 @@ extension E2E {
                 try await d.settled("tangerine")
             }
             try await d.scene("11-filter-while-the-answer-comes") {
-                try await d.clear()
-                try await d.choose(chip: "Mail", rightAfterTyping: "marmalade")
-                try await d.settled("marmalade", app: "Mail")
-                try await d.choose(chip: "All apps")
-                try await d.settled("marmalade")
+                for wait in [0, 150, 300, 400, 500, 600] {
+                    try await d.clear()
+                    try await d.choose(chip: "Mail", thenTyping: "marmalade", after: wait)
+                    try await d.settled("marmalade", app: "Mail")
+                    try await d.choose(chip: "All apps")
+                    try await d.settled("marmalade")
+                }
             }
             for (name, text) in [
                 ("12-no-match", "quzzt"), ("13-one-match", "xylophone"),
@@ -506,12 +508,17 @@ extension E2E {
             try await settled(query)
         }
 
+        private func waitForListening() async throws {
+            try await Wait.until("the pill") { self.app.pillWindow != nil }
+            try await Task.sleep(for: .milliseconds(900))
+        }
+
         func dictate(_ take: TakeRecord) async throws {
             let stored = app.storedTakes ?? 0
-            note("dictate", "holding the key")
-            app.keys(.press)
-            try await Task.sleep(for: .milliseconds(900))
-            app.keys(.release)
+            note("dictate", "a tap starts it")
+            app.keys(.tap)
+            try await waitForListening()
+            app.keys(.tap)
             try await Wait.until("the take stored", timeout: .seconds(10)) {
                 (self.app.storedTakes ?? 0) > stored
             }
@@ -519,7 +526,9 @@ extension E2E {
             takes.insert(take, at: 0)
         }
 
-        func choose(chip title: String, rightAfterTyping text: String? = nil) async throws {
+        func choose(
+            chip title: String, thenTyping text: String? = nil, after wait: Int = 0
+        ) async throws {
             let button = try await app.element(.id("takes.filter"))
             note("chip", "opening the menu")
             Task.detached { try? button.press() }
@@ -529,12 +538,13 @@ extension E2E {
                         && ($0.identifier?.hasPrefix("takes.chip.") ?? false)
                 }
             }
-            if let text, let field {
-                note("key", "\(text) at once")
-                insert(text, in: field)
-            }
             note("chip", "choosing \(title)")
             try item.press()
+            if let text, let field {
+                try await Task.sleep(for: .milliseconds(wait))
+                note("key", "\(text) at once, \(wait) ms after the chip")
+                insert(text, in: field)
+            }
         }
 
         func end() async {
