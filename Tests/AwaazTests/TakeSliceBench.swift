@@ -1,7 +1,6 @@
 import AwaazCore
 import Darwin
 import Foundation
-import GRDB
 import Synchronization
 import Testing
 
@@ -14,127 +13,25 @@ import Testing
 struct TakeSliceBench {
     typealias Kit = DatabaseBenchKit
 
-    nonisolated enum Gap: Sendable {
-        case none, whenWaited
-        case block(UInt32)
-    }
-
     nonisolated struct Plan: Sendable {
-        var name: String
-        var first: Int
-        var most: Int
-        var gap: Gap
-        var hops: Bool
-        var target: Double?
+        var size: Int
+        var pause: UInt32
+        var name: String { "\(size) takes, \(pause) us when wanted" }
     }
 
-    nonisolated static let plans: [Plan] = {
-        var plans: [Plan] = []
-        for size in [500, 1000, 2000, 4000] {
-            plans.append(
-                Plan(name: "\(size) hop none", first: size, most: size, gap: .none, hops: true))
-        }
-        for size in [500, 1000, 2000] {
-            for gap in [20, 50, 100, 200] as [UInt32] {
-                plans.append(
-                    Plan(
-                        name: "\(size) hop usleep\(gap)", first: size, most: size, gap: .block(gap),
-                        hops: true))
-            }
-        }
-        plans.append(
-            Plan(name: "500 hop waiter", first: 500, most: 500, gap: .whenWaited, hops: true))
-        plans.append(
-            Plan(name: "1000 hop waiter", first: 1000, most: 1000, gap: .whenWaited, hops: true))
-        plans.append(
-            Plan(
-                name: "500 one thread usleep50", first: 500, most: 500, gap: .block(50), hops: false
-            ))
-        plans.append(
-            Plan(
-                name: "1000 one thread usleep50", first: 1000, most: 1000, gap: .block(50),
-                hops: false))
-        plans.append(
-            Plan(
-                name: "500 to 4000 hop usleep50", first: 500, most: 4000, gap: .block(50),
-                hops: true))
-        plans.append(
-            Plan(
-                name: "500 to 5 ms hop usleep50", first: 500, most: 16000, gap: .block(50),
-                hops: true, target: 5))
-        return plans
-    }()
+    nonisolated static let plans = [
+        Plan(size: 500, pause: 50), Plan(size: 750, pause: 50), Plan(size: 1000, pause: 50),
+        Plan(size: 2000, pause: 50), Plan(size: 500, pause: 100), Plan(size: 1000, pause: 100),
+    ]
 
-    nonisolated static func slice(
-        _ store: TakeStore, _ query: String, limit: Int, before: Double, size: Int,
-        holds: Holds
-    ) throws -> (takes: [TakeRecord], start: Double?) {
-        try store.queue.read { db in
-            let began = TakeSearchBenchmark.now()
-            defer { holds.add(TakeSearchBenchmark.now() - began) }
-            let start = try Double.fetchOne(
-                db,
-                sql: """
-                    SELECT startedAt FROM takes WHERE startedAt < ?
-                    ORDER BY startedAt DESC LIMIT 1 OFFSET ?
-                    """, arguments: [before, size - 1])
-            let like = TakeStore.likePattern(query)
-            var request = TakeRow.listed.filter(
-                sql: """
-                    startedAt < ? AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
-                    OR appName LIKE ? ESCAPE '\\')
-                    """, arguments: [before, like, like, like]
-            ).order(sql: "startedAt DESC, createdAt DESC")
-            if let start { request = request.filter(sql: "startedAt >= ?", arguments: [start]) }
-            return (try request.limit(limit).fetchAll(db).map { try $0.record() }, start)
-        }
-    }
-
-    @concurrent nonisolated static func search(
-        _ store: TakeStore, _ query: String, limit: Int, before: Date, _ plan: Plan,
-        holds: Holds
+    nonisolated static func search(
+        _ store: TakeStore, _ query: String, before: Date, _ plan: Plan
     ) async throws -> [TakeRecord] {
-        var found: [TakeRecord] = []
-        var end: Double? = before.timeIntervalSinceReferenceDate
-        var size = plan.first
-        if !plan.hops {
-            return try await store.onQueue { store in
-                var found: [TakeRecord] = []
-                var end: Double? = before.timeIntervalSinceReferenceDate
-                while let before = end, found.count < limit {
-                    let next = try slice(
-                        store, query, limit: limit - found.count, before: before, size: plan.first,
-                        holds: holds)
-                    found += next.takes
-                    end = next.start
-                    if case .block(let gap) = plan.gap { usleep(gap) }
-                }
-                return found
-            }
+        try await store.takes(
+            matching: query, limit: 201, before: before, inSlicesOf: plan.size
+        ) { store in
+            if store.queue.isWanted { usleep(plan.pause) }
         }
-        while let before = end, found.count < limit {
-            let left = limit - found.count
-            let now = size
-            let (next, took) = try await store.onQueue { store in
-                let began = TakeSearchBenchmark.now()
-                let next = try slice(
-                    store, query, limit: left, before: before, size: now, holds: holds)
-                let took = TakeSearchBenchmark.now() - began
-                if case .block(let gap) = plan.gap { usleep(gap) }
-                return (next, took)
-            }
-            found += next.takes
-            end = next.start
-            if let target = plan.target {
-                size = min(plan.most, max(plan.first, Int(Double(size) * min(2, target / took))))
-            } else {
-                size = min(plan.most, size * 2)
-            }
-            if case .whenWaited = plan.gap, store.queue.hasWaiter {
-                try await Task.sleep(for: .microseconds(500))
-            }
-        }
-        return found
     }
 
     @Test(arguments: [20_000, 100_000]) func slices(count: Int) async throws {
@@ -142,17 +39,36 @@ struct TakeSliceBench {
             path: "awaaz-bench-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let store = try TakeStore(
-            directory: folder, custody: InMemoryKeyCustody(), sweepsAudio: false)
+        let store = try TakeStore(directory: folder, custody: InMemoryKeyCustody())
         let ids = try Kit.seedTakes(count, into: store, now: AppClock.now)
-        let before = AppClock.now
-        let rounds = count > 50_000 ? 5 : 15
-        let expected = try TakeSearchBenchmark.wholeScan(
-            store, "rare 77", limit: 201, before: before)
+        let history = HistoryModel()
+        history.store = store
+        let before = try #require(history.rows.last?.startedAt)
+        let rounds = count > 50_000 ? 7 : 25
+
+        for typed in ["quzzt", "grask the", "vorrel"] {
+            var old: [Double] = []
+            var new: [Double] = []
+            for _ in 0..<rounds {
+                var start = TakeSearchBenchmark.now()
+                let rows = try TakeSearchBenchmark.wholeScan(
+                    store, typed, limit: 201, before: before
+                ).map(HistoryRow.init)
+                old.append(TakeSearchBenchmark.now() - start)
+                history.query = ""
+                history.reload()
+                start = TakeSearchBenchmark.now()
+                history.query = typed
+                await history.search?.value
+                new.append(TakeSearchBenchmark.now() - start)
+                #expect(history.found == Array(rows.prefix(200)))
+            }
+            Self.say(count, "'\(typed)' whole scan and rows", "key to answer", old)
+            Self.say(count, "'\(typed)' this branch", "key to answer", new)
+        }
 
         var whole: [Double] = []
         var quiet = Self.plans.map { _ in [Double]() }
-        let holds = Self.plans.map { _ in Holds() }
         for round in 0..<rounds {
             let start = TakeSearchBenchmark.now()
             _ = try await store.onQueue {
@@ -160,43 +76,27 @@ struct TakeSliceBench {
             }
             whole.append(TakeSearchBenchmark.now() - start)
             for step in Self.plans.indices {
-                let index = (step + round * 7) % Self.plans.count
+                let index = (step + round) % Self.plans.count
                 let start = TakeSearchBenchmark.now()
-                _ = try await Self.search(
-                    store, "quzzt", limit: 201, before: before, Self.plans[index],
-                    holds: holds[index])
+                _ = try await Self.search(store, "quzzt", before: before, Self.plans[index])
                 quiet[index].append(TakeSearchBenchmark.now() - start)
             }
         }
         Self.say(count, "one whole scan", "answer", whole)
         for (index, plan) in Self.plans.enumerated() {
-            let same = try await Self.search(
-                store, "rare 77", limit: 201, before: before, plan, holds: Holds())
-            #expect(same == expected)
             Self.say(count, plan.name, "answer", quiet[index])
-            Self.say(count, plan.name, "hold", holds[index].times.withLock { $0 })
-
             let stop = TakeSearchBenchmark.Stop()
-            let busy = Task { @concurrent in
-                var answers: [Double] = []
-                while !stop.asked.withLock({ $0 }) {
-                    let start = TakeSearchBenchmark.now()
-                    _ = try? await Self.search(
-                        store, "quzzt", limit: 201, before: before, plan, holds: Holds())
-                    answers.append(TakeSearchBenchmark.now() - start)
-                }
-                return answers
-            }
+            let busy = Self.searches(store, before: before, plan, until: stop)
             usleep(20_000)
             var reads: [Double] = []
-            for _ in 0..<150 {
+            for _ in 0..<400 {
                 let start = TakeSearchBenchmark.now()
                 _ = try store.take(id: ids[0])
                 reads.append(TakeSearchBenchmark.now() - start)
                 usleep(1500)
             }
             var saves: [Double] = []
-            for _ in 0..<60 {
+            for _ in 0..<150 {
                 let take = Kit.take(at: AppClock.now, index: 3)
                 let start = TakeSearchBenchmark.now()
                 try store.save(take, audio: nil)
@@ -208,17 +108,48 @@ struct TakeSliceBench {
             Self.say(count, plan.name, "main read behind", reads)
             Self.say(count, plan.name, "main save behind", saves)
         }
-        for asked in [20, 50, 100, 200] as [UInt32] {
-            let slept = try await store.onQueue { _ in
-                (0..<200).map { _ in
-                    let start = TakeSearchBenchmark.now()
-                    usleep(asked)
-                    return TakeSearchBenchmark.now() - start
-                }
+
+        for searching in [false, true] {
+            let stop = TakeSearchBenchmark.Stop()
+            let busy =
+                searching
+                ? Self.searches(store, before: before, Self.plans[0], until: stop) : nil
+            var times: [Double] = []
+            for _ in 0..<5 {
+                try Self.leave(200, in: store)
+                let start = TakeSearchBenchmark.now()
+                let removed = try await store.onQueue { $0.keepHouse() }
+                times.append(TakeSearchBenchmark.now() - start)
+                #expect(removed == 200)
             }
-            Self.say(count, "usleep \(asked)", "lasts", slept)
+            stop.asked.withLock { $0 = true }
+            Self.say(count, "housekeeping", searching ? "behind searches" : "alone", times)
+            if let busy {
+                Self.say(count, "housekeeping", "search answer during it", await busy.value)
+            }
         }
         try store.close()
+    }
+
+    static func searches(
+        _ store: TakeStore, before: Date, _ plan: Plan, until stop: TakeSearchBenchmark.Stop
+    ) -> Task<[Double], Never> {
+        Task { @concurrent in
+            var answers: [Double] = []
+            while !stop.asked.withLock({ $0 }) {
+                let start = TakeSearchBenchmark.now()
+                _ = try? await Self.search(store, "quzzt", before: before, plan)
+                answers.append(TakeSearchBenchmark.now() - start)
+            }
+            return answers
+        }
+    }
+
+    static func leave(_ count: Int, in store: TakeStore) throws {
+        for _ in 0..<count {
+            try Data([1]).write(
+                to: store.directory.appending(path: TakeStore.audioPath(for: UUID())))
+        }
     }
 
     static func say(_ count: Int, _ plan: String, _ what: String, _ times: [Double]) {
@@ -229,10 +160,5 @@ struct TakeSliceBench {
                 + String(
                     format: "%.2f|%.2f|%.2f", sorted[sorted.count / 2],
                     sorted[sorted.count * 95 / 100], worst) + "|n=\(sorted.count)")
-    }
-
-    nonisolated final class Holds: Sendable {
-        let times = Mutex<[Double]>([])
-        func add(_ time: Double) { times.withLock { $0.append(time) } }
     }
 }
