@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pill, window]
+        part: [pill, loaded, window]
     runs-on: xcode-27
     timeout-minutes: 75
     env:

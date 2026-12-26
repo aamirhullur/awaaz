@@ -439,7 +439,7 @@ func films(_ part: String) {
     run.quit()
     run.launch(["--e2e-paced", "--e2e-speech", speech], sampling: false)
     rest(8)
-    for mode in part == "pill" ? ["none", "layer"] : [] {
+    for mode in part == "pill" ? ["none", "still+layer"] : [] {
         send("fix \(mode)")
         send("talk 0")
         film("take-\(mode)", 9) {
@@ -453,7 +453,7 @@ func films(_ part: String) {
         send("page today")
         rest(2)
     }
-    for mode in part == "window" ? ["none", "hidden", "layer"] : [] {
+    for mode in part == "window" ? ["none", "still+layer"] : [] {
         send("fix \(mode)")
         send("close")
         rest(1)
@@ -471,27 +471,27 @@ func films(_ part: String) {
 
 if environment["BENCH_STAGE"] == "compare" {
     let part = environment["BENCH_PART"] ?? "pill"
-    films(part)
+    if part != "loaded" { films(part) }
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()
     run.launch(["--e2e-paced"], sampling: false)
     rest(20)
-    let pill = ["none", "still", "layer", "still+layer"]
-    if part == "pill" {
-        compare(run, "window never opened", pill, words: [8, 25, 150], talk: 8)
+    let modes = ["none", "still", "layer", "still+layer"]
+    switch part {
+    case "pill":
+        compare(run, "window never opened", modes, words: [8, 25, 750], talk: 8)
+    case "loaded":
         burdened {
-            compare(run, "window never opened, loaded", pill, words: [8, 25], talk: 8)
+            compare(run, "window never opened, loaded", modes, words: [8, 25], talk: 8)
         }
-    } else {
+    default:
         send("page today")
         rest(2)
-        compare(run, "window open", ["none", "hidden", "still", "layer"], words: [25], talk: 8)
+        compare(run, "window open", modes, words: [25], talk: 8)
         send("close")
         rest(2)
-        compare(
-            run, "window closed", ["none", "hidden", "still", "layer", "hidden+layer"],
-            words: [25, 750], talk: 8)
+        compare(run, "window closed", modes, words: [25], talk: 8)
     }
     run.quit()
 } else {
