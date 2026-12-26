@@ -176,6 +176,7 @@ private final class PreviewStage {
     func show(_ text: PreviewText, at now: Date) {
         let words = text.isLeaving(at: now) ? text.leaving : text.words
         self.now = now
+        if text.leaving.isEmpty { leaving = lines }
         whole = Self.uncut(words)
         tail =
             text.isLeaving(at: now)
@@ -334,6 +335,7 @@ private enum PreviewSpeech {
             switch speech {
             case .noSpaces: 2
             case .shortWords: 90
+            case .longWords: 16
             default: 28
             }
         var text = PreviewText()

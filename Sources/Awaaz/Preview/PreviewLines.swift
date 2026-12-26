@@ -44,13 +44,16 @@ struct PreviewLines {
         let cut = words[first.word].text.utf16.count - (kept.first?.text.utf16.count ?? 0)
         var index = first.word
         var begins = -cut
+        var paragraph = 0
         return starts[dropped...].map { start in
             guard start.word > first.word || start.offset > first.offset else { return 0 }
             while index < start.word {
                 begins += words[index].text.utf16.count
                 index += 1
             }
-            return begins + start.offset
+            let position = begins + start.offset
+            if start.direction == nil { paragraph = position }
+            return position - paragraph
         }
     }
 
