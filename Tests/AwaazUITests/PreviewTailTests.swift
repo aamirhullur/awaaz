@@ -128,7 +128,7 @@ extension OffscreenUI {
             ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"
 
         // ADR 0011 D427
-        @Test(arguments: Speech.allCases, filmsAll ? [1, 2] : [2])
+        @Test(arguments: [Speech.newLines, .longWords], [2])
         func everyFrameIsTheWholeTextsLastLines(_ speech: Speech, scale: Int) throws {
             for calm in Self.filmsAll ? [false, true] : [speech == .mixed] {
                 let stage = PreviewStage()

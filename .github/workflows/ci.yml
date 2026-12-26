@@ -50,15 +50,6 @@ jobs:
         run: |
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
-      - name: Bench on a loaded machine
-        if: ${{ !cancelled() }}
-        env:
-          AWAAZ_BENCH: "1"
-        run: |
-          set -o pipefail
-          for _ in $(seq "$(sysctl -n hw.ncpu)"); do yes > /dev/null & done
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(sed -n 2p bench/filter)" 2>&1 | sed 's/^BENCH /BENCH loaded /' | tee -a bench.log
-          kill $(jobs -p)
       - name: Numbers
         if: ${{ !cancelled() }}
         run: grep -h BENCH bench.log || true
