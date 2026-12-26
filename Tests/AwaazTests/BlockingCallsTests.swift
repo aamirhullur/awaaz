@@ -43,7 +43,7 @@ import Testing
             2, "the undo's select and delete, asked through AccessibilityRequests"
         ),
         "AwaazInsert/AccessibilityFocusReader.swift": (
-            4,
+            5,
             "the reads every reader shares, asked through AccessibilityRequests or on the "
                 + "watcher thread; the take's context at hotkey down on the main actor (#4)"
         ),
@@ -175,7 +175,8 @@ import Testing
         "AwaazInsert/AccessibilityFocusReader.swift": .init(
             [
                 "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
-                "AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &value)",
+                "let result = AXUIElementCopyMultipleAttributeValues(element, names, [], &answers)",
+                "let result = AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &value)",
             ],
             "the focus reader's reads, each bounded by its 0.2 s messaging timeout (ADR 0005 D213)"),
         "AwaazInsert/AccessibilityWatchedField.swift": .init(
