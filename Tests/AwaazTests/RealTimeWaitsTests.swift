@@ -50,6 +50,14 @@ import Testing
                 "print( words.count) ContinuousClock.now - started) )",
                 "let clock = ContinuousClock.now", "let elapsed = ContinuousClock.now - clock",
             ], "times the matcher for a person's export and prints it; nothing waits on it"),
+        "AwaazAudioTests/AudioPathBenchmark.swift": .init(
+            [
+                "let heard = first.wait(timeout: .now() + 3) == .success",
+                "usleep(2_500_000)", "usleep(1_500_000)", "usleep(1_000_000)",
+                "told.resume(returning: done.wait(timeout: .now() + 60) == .success)",
+            ],
+            "lets a real microphone run while the reads it sets off are counted, only when the bench is asked for; nothing waits on the times"
+        ),
         "AwaazTests/MeetingStandupTests.swift": .init(
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
