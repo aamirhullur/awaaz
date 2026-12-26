@@ -36,6 +36,16 @@ final class TraceLineView: NSView {
         didSet { if slotWidth != oldValue { still { place() } } }
     }
 
+    // ADR 0011 D442
+    var scale: CGFloat = 1 {
+        didSet {
+            still {
+                line.rasterizationScale = 2 * scale
+                place()
+            }
+        }
+    }
+
     override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
@@ -45,6 +55,8 @@ final class TraceLineView: NSView {
         clip.anchorPoint = .zero
         line.anchorPoint = .zero
         line.fillColor = nil
+        line.shouldRasterize = true
+        line.rasterizationScale = 2 * scale
         line.lineWidth = Brand.Panel.traceStroke
         line.lineCap = .round
         line.lineJoin = .round
@@ -65,10 +77,7 @@ final class TraceLineView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        still {
-            line.contentsScale = window?.backingScaleFactor ?? line.contentsScale
-            place()
-        }
+        if let scale = window?.backingScaleFactor { self.scale = scale }
     }
 
     func show(
@@ -108,7 +117,6 @@ final class TraceLineView: NSView {
     static let handOver = 0.034
 
     private func place() {
-        let scale = window?.backingScaleFactor ?? 1
         let width = (slotWidth * scale).rounded() / scale
         clip.frame = CGRect(
             x: bounds.width - width, y: -1, width: width, height: bounds.height + 2)

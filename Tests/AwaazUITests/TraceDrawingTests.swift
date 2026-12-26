@@ -108,8 +108,9 @@ extension OffscreenUI {
                     try Offscreen.write(sheet, named: name)
                 }
                 print("trace drawing \(name): \(worst.label)")
-                #expect(worst.center <= (scale == 1 ? 0.4 : 0.25), "\(name)")
-                #expect(worst.ink <= (scale == 1 ? 0.08 : 0.05), "\(name)")
+                #expect(worst.center <= (scale == 1 ? 0.25 : 0.15), "\(name)")
+                #expect(worst.ink <= 0.03, "\(name)")
+                #expect(worst.pixel <= 48, "\(name)")
             }
         }
 
@@ -317,10 +318,10 @@ extension OffscreenUI {
                 clock: CFTimeInterval
             ) {
                 view.setFrameSize(CGSize(width: width, height: Brand.Panel.traceHeight))
+                view.scale = CGFloat(scale)
                 view.slotWidth = width
                 view.show(levels, color: color, springs: true, at: now, clock: clock)
                 for layer in view.layer?.sublayers ?? [] {
-                    for line in layer.sublayers ?? [] { line.contentsScale = CGFloat(scale) }
                     slot.addSublayer(layer)
                 }
                 CATransaction.flush()
