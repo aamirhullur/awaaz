@@ -7,6 +7,7 @@ import Testing
 
     // ADR 0012 D45
     static let assumeIsolated: Reviewed = [
+        "Awaaz/E2E/BenchControl.swift": (2, "main run loop callbacks, bench branch only"),
         "Awaaz/App/AppState.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/CarryOutline.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"
@@ -68,6 +69,7 @@ import Testing
 
     // ADR 0012 D47
     static let detachedInApp: Reviewed = [
+        "Awaaz/E2E/BenchControl.swift": (1, "plays a file in real time, bench branch only"),
         "Awaaz/App/Browsers+Running.swift": (
             1, "reads a running app's bundle to tell a Chromium browser, on a Dispatch thread"
         ),

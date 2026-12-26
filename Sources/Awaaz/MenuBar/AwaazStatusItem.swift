@@ -161,6 +161,10 @@ final class AwaazStatusItem: NSObject {
         }
     }
 
+    func benchPanel() {
+        if panel == nil { openPanel() } else { closePanel() }
+    }
+
     private func openPanel() {
         // ADR 0011 D382
         guard case .recording(let recording) = appState.meetings.phase,

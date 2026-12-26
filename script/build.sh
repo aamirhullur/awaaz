@@ -143,6 +143,11 @@ if [ "${AWAAZ_NO_MODELS:-0}" != "1" ] && [ "$BUNDLE_MODELS" = "1" ]; then
   stage_speakers "$MODELS_DIR" "$CONTENTS/Resources/Models/$SPEAKERS"
 fi
 
+if [ -n "${AWAAZ_BENCH_MODEL:-}" ]; then
+  mkdir -p "$CONTENTS/Resources/Models"
+  cp -R "$AWAAZ_BENCH_MODEL" "$CONTENTS/Resources/Models/$UNIFIED"
+fi
+
 BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" \
   -e "s/__BUNDLE_ID__/$BUNDLE_ID/" -e "s/__NAME__/$APP_NAME/" -e "s/__EXECUTABLE__/$APP_NAME/" \

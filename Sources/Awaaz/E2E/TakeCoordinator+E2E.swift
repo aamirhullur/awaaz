@@ -17,7 +17,9 @@ extension TakeCoordinator.Parts {
             carries ? PrivateClipboard() : GeneralPasteboardWriter()
         hotkey = { hotkey, _ in PostedHotkey(hotkey: hotkey, listens: true) }
         capture = ToneCapture()
-        recognizer = FixedRecognizer(words: heard)
+        if !BenchControl.real { recognizer = FixedRecognizer(words: heard) }
+        if BenchControl.paced || BenchControl.real { capture = PacedAudio() }
+        if BenchControl.paced { recognizer = PacedRecognizer() }
         focus = outside
         accessibility = outside
         pasteboard = outside

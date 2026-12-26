@@ -31,6 +31,7 @@ nonisolated final class LandingLog: PasteboardWriting, KeyEventPosting {
 
     func post(_ stroke: KeyStroke) throws {
         guard stroke == .commandV else { return }
+        BenchControl.note("pasted")
         let data = state.withLock { $0.contents.items.first?[PasteboardContents.stringType] }
         let text = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
         let line = Data((text.replacing("\n", with: "\\n") + "\n").utf8)

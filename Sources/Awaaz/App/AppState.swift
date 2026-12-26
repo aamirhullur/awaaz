@@ -138,6 +138,7 @@ final class AppState {
             for await state in await unified.readinessUpdates() {
                 guard let self else { return }
                 englishModel = state
+                BenchControl.note("model \(state)")
             }
         }
     }
@@ -179,7 +180,7 @@ final class AppState {
         }
         // ADR 0013 D327
         if MeetingFixture.enabled {
-            parts.pieces = MeetingFixture.Speech()
+            if !BenchControl.real { parts.pieces = MeetingFixture.Speech() }
             meetingParts.inputUse = MeetingFixture.Input()
             let unheard = MeetingFixture.unheard
             meetingParts.callTrack = { _ in MeetingFixture.Audio(loudness: unheard ? 0 : 0.3) }
@@ -189,6 +190,12 @@ final class AppState {
             meetingParts.youTrack = { _ in
                 if refused { return MeetingFixture.Refused() }
                 return MeetingFixture.Audio(loudness: 0.2)
+            }
+            if BenchControl.paced || BenchControl.real {
+                meetingParts.callTrack = { _ in PacedTrack(audio: PacedAudio()) }
+                meetingParts.youTrack = { _ in
+                    PacedTrack(audio: PacedAudio(offset: 17, loudness: 0.2))
+                }
             }
             meetingParts.route = { .headphones }
             // ADR 0013 D358
@@ -240,6 +247,7 @@ final class AppState {
         // ADR 0010 D15
         previewPanel?.allowCapture(pillInScreenshots)
         coordinator.startHotkey()
+        BenchControl.start(self)
         // ADR 0013 D14
         guard !E2EMode.isActive else { return }
         coordinator.startMicrophoneReadiness()
@@ -581,7 +589,10 @@ final class AppState {
         opening = Task {
             do {
                 let opened = try await StoreOpener.open()
+                BenchControl.note("store open")
+                let fresh = E2EMode.seedsFixture
                 E2EMode.seedIfFresh(opened.store)
+                if fresh { BenchControl.seedHeavy(opened.store) }
                 storeError = nil
                 custody = opened.custody
                 coordinator.store = opened.store
@@ -594,6 +605,7 @@ final class AppState {
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
+                BenchControl.note("store ready")
                 return opened.store
             } catch {
                 storeError = "History is unavailable: \(error)"
@@ -785,6 +797,13 @@ final class AppState {
 
     static var historyDayOffsetAtLaunch: Int? {
         argument(after: "--history-day").flatMap { Int($0) }
+    }
+
+    nonisolated static func benchArgument(after flag: String) -> String? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1)
+        else { return nil }
+        return arguments[index + 1]
     }
 
     static func argument(after flag: String) -> String? {

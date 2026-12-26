@@ -7,6 +7,7 @@ import os
 enum AwaazMain {
     @MainActor static func main() {
         ProbeLaunch.runIfAsked()
+        BenchControl.note("main")
         E2EMode.prepareLaunch()
         if AppState.isHeadlessLaunch {
             runHeadless()
@@ -67,6 +68,8 @@ struct AwaazApp: App {
     // ADR 0010 D57
     private func launch() {
         statusItem = AwaazStatusItem(appState: appState)
+        BenchControl.item = statusItem
+        BenchControl.note("status item")
         WindowFront.openWindow = openWindow
         appState.openMainWindow = { [openWindow] in
             WindowFront.open(WindowID.main, with: openWindow)
@@ -89,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var quit: (@MainActor () async -> Bool)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        BenchControl.note("did finish launching")
         E2EMode.applyAppearance()
         Presence.shared.start()
         // ADR 0012 D2
