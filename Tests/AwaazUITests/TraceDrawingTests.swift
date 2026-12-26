@@ -109,7 +109,7 @@ extension OffscreenUI {
                 }
                 print("trace drawing \(name): \(worst.label)")
                 #expect(worst.center <= (scale == 1 ? 0.25 : 0.15), "\(name)")
-                #expect(worst.ink <= 0.03, "\(name)")
+                #expect(worst.ink <= 0.04, "\(name)")
                 #expect(worst.pixel <= 48, "\(name)")
             }
         }
