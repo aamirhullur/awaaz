@@ -94,7 +94,6 @@ public struct Shaper: Sendable, Equatable {
     }
 
     // ADR 0009 D203
-    /// Pieces that every text a rule for `spoken` changes holds, each in either case of its ASCII letters; none when no piece is certain.
     static func pieces(heardBy spoken: String) -> [String] {
         guard let rule = Rule(trigger: spoken, text: "", adaptsCase: false, origin: .heard)
         else { return [] }
