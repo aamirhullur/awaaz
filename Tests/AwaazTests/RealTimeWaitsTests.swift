@@ -54,6 +54,20 @@ import Testing
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
+        "AwaazInsertTests/OtherAppsBenchmark.swift": .init(
+            [
+                "let start = DispatchTime.now().uptimeNanoseconds",
+                "return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6",
+                "try await Task.sleep(for: .seconds(6))",
+                "try await Task.sleep(for: .seconds(1))",
+                "try? await Task.sleep(for: .seconds(2))",
+                "usleep(500_000)",
+                "try? await Task.sleep(for: .seconds(1))",
+                "try? await Task.sleep(for: .milliseconds(600))",
+                "if delay > 0 { usleep(UInt32(Double(count) * delay * 1_000_000)) }",
+            ],
+            "times real requests to other apps on the bench runner; nothing waits on the times"
+        ),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
