@@ -18,7 +18,8 @@ final class BenchSwitch {
     var hidden = false
     var still = false
     var floor = false
-    var layer = true
+    var layer = false
+    var plain = false
     var mainSeen = false
     var calm: Bool?
     var contrast: Bool?
@@ -133,6 +134,7 @@ final class BenchControl: NSObject {
             BenchSwitch.shared.still = on.contains("still")
             BenchSwitch.shared.floor = on.contains("floor")
             BenchSwitch.shared.layer = on.contains("layer")
+            BenchSwitch.shared.plain = on.contains("plain")
         case "words": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, false) }
         case "talk": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, true) }
         case "look":

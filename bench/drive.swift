@@ -536,7 +536,7 @@ if environment["BENCH_PART"] == "looks" {
     run.quit()
     run.launch(["--e2e-paced"], sampling: false)
     rest(20)
-    let modes = ["none", "still", "layer", "still+layer"]
+    let modes = ["none", "still", "layer", "still+layer", "still+layer+plain"]
     switch part {
     case "pill":
         compare(run, "window never opened", modes, words: [8, 25, 750], talk: 8)

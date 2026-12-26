@@ -14,6 +14,7 @@ struct TraceLine: NSViewRepresentable {
 
     func updateNSView(_ view: TraceLineView, context: Context) {
         view.slotWidth = slotWidth
+        view.smooth(!BenchSwitch.shared.plain)
         view.handOver = benchGlide ?? TraceLineView.handOver
         view.show(
             levels, color: color.resolve(in: context.environment).cgColor, springs: springs)
@@ -48,6 +49,8 @@ final class TraceLineView: NSView {
             }
         }
     }
+
+    func smooth(_ on: Bool) { if line.shouldRasterize != on { line.shouldRasterize = on } }
 
     override var isFlipped: Bool { true }
 

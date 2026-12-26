@@ -34,13 +34,12 @@ jobs:
   # Throwaway branch, never merged: builds the app as script/build.sh does for a release, runs it
   # through bench/drive.swift and keeps the numbers and the samples.
   bench:
-    if: false
     strategy:
       fail-fast: false
       matrix:
-        part: [looks]
+        part: [looks, pill, window]
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: 100
     env:
       AWAAZ_SIGN_IDENTITY: "-"
     steps:
