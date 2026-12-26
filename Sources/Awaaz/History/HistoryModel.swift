@@ -529,6 +529,7 @@ final class HistoryModel {
                     matching: query, limit: limit + 1, before: oldest)
                 let ids = matches.prefix(limit).map(\.id)
                 let read = try await store.onQueue { store in try store.fixOutcomes(takes: ids) }
+                guard !Task.isCancelled else { return }
                 foundHasOlder = matches.count > limit
                 found = matches.prefix(limit).map(HistoryRow.init)
                 if !foundHasOlder { everyMatch = (query, found) }

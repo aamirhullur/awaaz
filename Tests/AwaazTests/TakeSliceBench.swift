@@ -20,8 +20,7 @@ struct TakeSliceBench {
     }
 
     nonisolated static let plans = [
-        Plan(size: 500, pause: 50), Plan(size: 750, pause: 50), Plan(size: 1000, pause: 50),
-        Plan(size: 2000, pause: 50), Plan(size: 500, pause: 100), Plan(size: 1000, pause: 100),
+        Plan(size: 500, pause: 100), Plan(size: 1000, pause: 100), Plan(size: 2000, pause: 100),
     ]
 
     nonisolated static func search(
@@ -46,7 +45,7 @@ struct TakeSliceBench {
         let before = try #require(history.rows.last?.startedAt)
         let rounds = count > 50_000 ? 7 : 25
 
-        for typed in ["quzzt", "grask the", "vorrel"] {
+        for typed in ["quzzt", "grask the", "drellick"] {
             var old: [Double] = []
             var new: [Double] = []
             for _ in 0..<rounds {
@@ -115,10 +114,10 @@ struct TakeSliceBench {
                 searching
                 ? Self.searches(store, before: before, Self.plans[0], until: stop) : nil
             var times: [Double] = []
-            for _ in 0..<5 {
+            for _ in 0..<(count > 50_000 ? 9 : 25) {
                 try Self.leave(200, in: store)
                 let start = TakeSearchBenchmark.now()
-                let removed = try await store.onQueue { $0.keepHouse() }
+                let removed = await store.startHousekeeping().value
                 times.append(TakeSearchBenchmark.now() - start)
                 #expect(removed == 200)
             }

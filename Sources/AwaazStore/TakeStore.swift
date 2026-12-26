@@ -153,7 +153,7 @@ public final class TakeStore: Sendable {
     }
 
     // ADR 0007 D99
-    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, standing back for `searchPause` when something else wants it, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, standing back for at least `searchPause` when something else wants it, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
     @concurrent public func takes(
         matching query: String, limit: Int, before: Date
     ) async throws -> [TakeRecord] {
@@ -199,7 +199,7 @@ public final class TakeStore: Sendable {
                 arguments: [before, size - 1])
             var request = Self.holding(query, before: before)
             if let start {
-                request = request.filter(TakeRow.Columns.startedAt > start)
+                request = request.filter(TakeRow.Columns.startedAt >= start)
             }
             return (try request.limit(limit).fetchAll(db).map { try $0.record() }, start)
         }
@@ -210,9 +210,10 @@ public final class TakeStore: Sendable {
     public func takes(
         _ ids: [UUID], matching query: String, before: Date
     ) throws -> [TakeRecord] {
-        try queue.read { db in
+        let list = try TakeRow.json(ids.map(\.uuidString))
+        return try queue.read { db in
             try Self.holding(query, before: before.timeIntervalSinceReferenceDate)
-                .filter(ids.map(\.uuidString).contains(TakeRow.Columns.id))
+                .filter(sql: "id IN (SELECT value FROM json_each(?))", arguments: [list])
                 .fetchAll(db).map { try $0.record() }
         }
     }
