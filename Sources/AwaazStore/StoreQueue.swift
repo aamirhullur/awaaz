@@ -14,7 +14,6 @@ final class StoreQueue: Sendable {
     }
 
     // ADR 0007 D99
-    /// Whether an access is running or waits for the one that is.
     var isWanted: Bool { wanted.load(ordering: .relaxed) > 0 }
 
     private func queued<T>(_ access: () throws -> T) throws -> T {
