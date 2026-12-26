@@ -2477,3 +2477,9 @@ The cut is right only while TextKit 2 and SwiftUI break lines in the same places
 A person does not see the change. While words are added, a cut falls on a line that was drawn, and compared, as one of the last lines before it: the words after it already sat on the lines they keep. Only text that changes by more than the kept lines at once, such as a rewrite at release, can be cut at a break not yet drawn; there the words are new, and at worst its oldest lines wrap again at the next change.
 
 Drawn whole, a long take is as slow as it was before D425, and does not overflow the stack (D429).
+
+### D431. TextKit is told to avoid a word left alone
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.breaking), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyWordAddedBreaksWhereItWasExpected(_:))
+
+SwiftUI breaks with the standard strategy: a paragraph whose last line would hold one word takes a second one from the line before. TextKit's default strategy does not, so the two differed at the end of such a paragraph, and once more words followed a new line the cut could fall on a break that was not drawn. The first comparison of the two (D425) had no such ending in it; the check of D430 found it. The test adds a word at a time, so every ending comes up.

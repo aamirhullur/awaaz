@@ -23,6 +23,7 @@ extension OffscreenUI {
             case noSpaces
             case picturesAndScripts
             case numbersThenRightToLeft
+            case korean
 
             var testDescription: String { rawValue }
         }
@@ -68,6 +69,26 @@ extension OffscreenUI {
                         Offscreen.draw(host)
                         precondition(stage.natural > 10_000, "a wrong guess draws every word")
                     }
+                }
+            }
+        }
+
+        // ADR 0011 D431
+        @Test(arguments: Speech.allCases) func everyWordAddedBreaksWhereItWasExpected(
+            _ speech: Speech
+        ) {
+            let stage = PreviewStage()
+            Offscreen.host(
+                PreviewPair(stage: stage), size: .fixed(PreviewPair.size), appearance: .dark
+            ) { host in
+                for count in 1...(Self.filmsAll ? 240 : 60) {
+                    stage.show(PreviewSpeech.shown(speech, count), at: .now)
+                    RunLoop.main.run(until: Date())
+                    host.layoutSubtreeIfNeeded()
+                    Offscreen.draw(host)
+                    guard stage.tail.check.hasDiffered else { continue }
+                    Issue.record("\(count) words broke elsewhere")
+                    return
                 }
             }
         }
@@ -286,6 +307,12 @@ private enum PreviewSpeech {
         "\u{8BF7}", "\u{628A}", "\u{82B1}", "\u{56ED}", "\u{4F1A}", "\u{8BAE}", "\u{6539}",
         "\u{3002}", "\u{5230}", "\u{5BB6}",
     ]
+    private static let korean = [
+        "\u{C815}\u{C6D0}", "\u{D68C}\u{C758}\u{B97C}",
+        "\u{AE08}\u{C694}\u{C77C}\u{B85C}", "\u{C62E}\u{ACA8}",
+        "\u{C8FC}\u{C138}\u{C694}.", "\u{ADF8}\u{B9AC}\u{ACE0}", "\u{B098}",
+        "\u{C810}\u{C2EC}\u{C2DC}\u{AC04}\u{C804}\u{C5D0}\u{B294}",
+    ]
     private static let scripts = [
         "\u{1F389}", "\u{915}\u{943}\u{92A}\u{92F}\u{93E}", "\u{1F44D}\u{1F3FD}", "ok",
         "\u{E01}\u{E23}\u{E38}\u{E13}\u{E32}", "caf\u{E9}", "\u{4F1A}\u{8BAE}",
@@ -322,6 +349,7 @@ private enum PreviewSpeech {
         case .noSpaces:
             return gap + (0..<60).map { han[($0 * 7 + $0 / 11 + index) % han.count] }.joined()
         case .picturesAndScripts: return gap + one(of: scripts)
+        case .korean: return gap + one(of: korean)
         case .numbersThenRightToLeft:
             return gap
                 + ((200..<500).contains(index) ? one(of: fromTheRight) : "\(index * 377 % 10000)")
