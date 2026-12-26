@@ -24,7 +24,7 @@ final class HistoryModel {
     // ADR 0011 D143
     @ObservationIgnored private var depth: Date?
     // ADR 0011 D144
-    private var listed = ""
+    private var listedQuery = ""
     private(set) var found: [HistoryRow] = []
     private(set) var foundHasOlder = false
     @ObservationIgnored private var everyMatch: (query: String, found: [HistoryRow])?
@@ -240,7 +240,7 @@ final class HistoryModel {
     }
 
     var isSearching: Bool {
-        !listed.isEmpty
+        !listedQuery.isEmpty
     }
 
     private var searched: String {
@@ -466,7 +466,7 @@ final class HistoryModel {
     }
 
     private func derive() {
-        let query = listed
+        let query = listedQuery
         let filtered =
             rows.filter { filter.admits($0) && Self.matches($0, query) }
             + found.filter(filter.admits)
@@ -557,8 +557,8 @@ final class HistoryModel {
     // ADR 0011 D144
     private func list(_ matches: [HistoryRow], for query: String, hasOlder: Bool = false) {
         foundHasOlder = hasOlder
-        guard query != listed || matches != found else { return }
-        listed = query
+        guard query != listedQuery || matches != found else { return }
+        listedQuery = query
         found = matches
         derive()
     }
@@ -569,7 +569,7 @@ final class HistoryModel {
     ) throws -> [HistoryRow] {
         guard isSearching, hasOlder, let oldest else { return [] }
         return try store.takes(
-            (rows + found).map(\.id) + restored, matching: listed, before: oldest
+            (rows + found).map(\.id) + restored, matching: listedQuery, before: oldest
         ).map(HistoryRow.init)
     }
 
