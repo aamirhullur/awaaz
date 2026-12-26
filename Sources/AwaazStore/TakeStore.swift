@@ -10,6 +10,8 @@ import os
 public final class TakeStore: Sendable {
     static let databaseName = "awaaz.sqlite"
     static let takesDirectoryName = "takes"
+    static let takesPrefix = "\(takesDirectoryName)/"
+    static let sealedAudioSuffix = ".m4a.enc"
 
     /// The store's root directory.
     public let directory: URL
@@ -19,7 +21,7 @@ public final class TakeStore: Sendable {
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
 
-    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
+    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `startHousekeeping()` then checks the files in it. `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
     public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
         self.directory = directory
         self.sweepsAudio = sweepsAudio
@@ -40,8 +42,7 @@ public final class TakeStore: Sendable {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
         // ADR 0007 D65
-        FolderLock.apply(to: directory)
-        try removeUnclaimedAudio()
+        FolderLock.applyToTop(of: directory)
         Log.store.info("Opened the store at \(path)")
     }
 
@@ -276,7 +277,8 @@ public final class TakeStore: Sendable {
             try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID IN (SELECT id FROM takes)")
             try db.execute(sql: "DELETE FROM takes")
         }
-        if let failure = try sweepUnclaimedAudio().failure { throw failure }
+        let listed = try sealedAudioFiles()
+        if let failure = try sweepUnclaimedAudio(among: listed).failure { throw failure }
     }
 
     private func delete(rowID: String) throws {
@@ -343,7 +345,7 @@ public final class TakeStore: Sendable {
     }
 
     static func audioPath(for id: UUID) -> String {
-        "\(takesDirectoryName)/\(id.uuidString).m4a.enc"
+        "\(takesPrefix)\(id.uuidString)\(sealedAudioSuffix)"
     }
 
     // ADR 0007 D101
@@ -364,9 +366,7 @@ public final class TakeStore: Sendable {
     }
 
     func removeIfPresent(_ url: URL) throws {
-        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
-            return
-        }
-        try FileManager.default.removeItem(at: url)
+        // ADR 0007 D122
+        do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
     }
 }
