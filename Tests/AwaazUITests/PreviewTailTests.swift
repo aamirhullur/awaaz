@@ -146,7 +146,9 @@ extension OffscreenUI {
                         drew.append(changed.inked)
                         #expect(changed.pixels == 0, "\(frame.name)")
                         if stage.tail.check.hasDiffered {
-                            print("DIFF at \(frame.name): \(stage.tail.words.map(\.text).joined().debugDescription) dropped \(stage.tail.dropped)")
+                            print(
+                                "DIFF at \(frame.name): \(stage.tail.words.map(\.text).joined().debugDescription) dropped \(stage.tail.dropped)"
+                            )
                         }
                         #expect(!stage.tail.check.hasDiffered, "\(frame.name) broke elsewhere")
                         try #require(!stage.tail.check.hasDiffered)
