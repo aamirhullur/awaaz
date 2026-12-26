@@ -56,7 +56,10 @@ final class StoreQueue: Sendable {
     private func open<T>(_ access: () throws -> T) throws -> T {
         accesses.enter()
         defer { accesses.leave() }
+        let asked = ContinuousClock.now
         return try closed.withLockUnchecked { closed in
+            let got = ContinuousClock.now
+            defer { StoreTrace.note(asked: asked, got: got) }
             guard !closed else { throw TakeStoreError.closed }
             return try access()
         }

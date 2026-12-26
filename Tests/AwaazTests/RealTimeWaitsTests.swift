@@ -62,7 +62,7 @@ import Testing
             [
                 "static let clock = ContinuousClock()", "try await Task.sleep(for: .seconds(2))",
                 "try await Task.sleep(for: .seconds(1))",
-                "let quiet = try await probe(idle) { try? await Task.sleep(for: .milliseconds(500)) }",
+                "try? await Task.sleep(for: wait)",
                 "try await Task.sleep(for: .milliseconds(20))",
                 "try await Task.sleep(for: .milliseconds(1))",
                 "try await Task.sleep(until: launch + .seconds(1), clock: .continuous)",

@@ -17,6 +17,8 @@ public final class TakeStore: Sendable {
     public let directory: URL
     let queue: StoreQueue
     let sweepsAudio: Bool
+    // ADR 0007 D122
+    let openedAt = Date.now
     private let fileKey: SymmetricKey
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
@@ -79,15 +81,25 @@ public final class TakeStore: Sendable {
         let row = try TakeRow(stored, createdAt: .now)
         // ADR 0007 D101
         var sealing = false
+        let asked = ContinuousClock.now
+        var began = asked
+        var inserted = asked
+        var wrote = asked
         do {
             try queue.write { db in
+                began = .now
                 try row.insert(db)
+                inserted = .now
                 if let sealed {
                     sealing = true
                     try removeIfPresent(sealed.url)
                     try Self.writeOwnerOnly(sealed.data, to: sealed.url)
                 }
+                wrote = .now
             }
+            StoreTrace.note(
+                StoreTrace.Save(
+                    asked: asked, began: began, inserted: inserted, wrote: wrote, ended: .now))
         } catch {
             if sealing, let sealed {
                 do {
