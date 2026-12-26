@@ -1,7 +1,6 @@
 import Foundation
 
 // ADR 0007 D123
-/// A JSON array written to a file one element at a time, so only the element being written is in memory; the bytes are the ones `encoder`, which must pretty print, gives for the whole array.
 struct JSONArrayFile<Element: Encodable> {
     private let file: FileHandle
     private let encoder: JSONEncoder
@@ -17,8 +16,9 @@ struct JSONArrayFile<Element: Encodable> {
         self.init(writingTo: try FileHandle(forWritingTo: url), encoder: encoder)
     }
 
-    mutating func append(_ element: Element) throws {
-        let alone = try encoder.encode([element])
+    mutating func append(_ elements: [Element]) throws {
+        guard !elements.isEmpty else { return }
+        let alone = try encoder.encode(elements)
         var piece = Data((isEmpty ? "[\n" : ",\n").utf8)
         piece.append(alone.dropFirst(2).dropLast(2))
         try file.write(contentsOf: piece)

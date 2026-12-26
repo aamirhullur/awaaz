@@ -101,6 +101,7 @@ public struct Exporter: Sendable {
             try autoreleasepool {
                 let some = Array(ids[start..<min(start + Self.takesAtOnce, ids.count)])
                 let gone = leavingOutGone ? Set(try store.missingTakes(in: some)) : []
+                var kept: [TakeRecord] = []
                 for record in try source.takes(ids: some.filter { !gone.contains($0) }) {
                     if record.audioPath != nil {
                         let audio: Data
@@ -116,9 +117,10 @@ public struct Exporter: Sendable {
                             to: staging.appending(path: "\(record.id.uuidString).m4a"),
                             options: .atomic)
                     }
-                    try takes.append(record)
-                    written.append(record.id)
+                    kept.append(record)
                 }
+                try takes.append(kept)
+                written += kept.map(\.id)
             }
         }
         try takes.finish()
@@ -134,7 +136,7 @@ public struct Exporter: Sendable {
                 guard let meeting = try source.storedMeeting(id: id) else {
                     throw TakeStoreError.meetingNotFound(id)
                 }
-                try meetings.append(meeting)
+                try meetings.append([meeting])
             }
         }
         try meetings.finish()

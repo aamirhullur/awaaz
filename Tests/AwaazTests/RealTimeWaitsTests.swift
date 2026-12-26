@@ -50,6 +50,9 @@ import Testing
                 "print( words.count) ContinuousClock.now - started) )",
                 "let clock = ContinuousClock.now", "let elapsed = ContinuousClock.now - clock",
             ], "times the matcher for a person's export and prints it; nothing waits on it"),
+        "AwaazStoreTests/ExportCauseBenchmark.swift": .init(
+            ["usleep(12_000_000)"],
+            "a long idle control, only when the bench is asked for; nothing waits on it"),
         "AwaazStoreTests/ExportBenchmark.swift": .init(
             [
                 "static let clock = ContinuousClock()",

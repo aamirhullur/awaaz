@@ -32,7 +32,8 @@ struct ExportCauseBenchmark {
         let ids = try store.takeIDs()
         var times: [String: [Duration]] = [:]
         func time(_ name: String, _ body: () throws -> Void) rethrows {
-            times[name, default: []].append(try Kit.clock.measure { try autoreleasepool(invoking: body) })
+            times[name, default: []].append(
+                try Kit.clock.measure { try autoreleasepool(invoking: body) })
         }
         func hundreds(_ body: ([UUID]) throws -> Void) rethrows {
             for start in stride(from: 0, to: ids.count, by: 100) {
@@ -91,8 +92,12 @@ struct ExportCauseBenchmark {
     }
 
     static func rounds(_ tag: String, _ count: Int, _ store: TakeStore, in folder: URL) throws {
-        let old: @Sendable (URL) throws -> Void = { _ = try OldExport(store: store).exportAll(to: $0) }
-        let new: @Sendable (URL) throws -> Void = { _ = try Exporter(store: store).exportAll(to: $0) }
+        let old: @Sendable (URL) throws -> Void = {
+            _ = try OldExport(store: store).exportAll(to: $0)
+        }
+        let new: @Sendable (URL) throws -> Void = {
+            _ = try Exporter(store: store).exportAll(to: $0)
+        }
         let polite: @Sendable (URL) throws -> Void = { url in
             try politely { _ = try Exporter(store: store).exportAll(to: url) }
         }
@@ -114,10 +119,13 @@ struct ExportCauseBenchmark {
         for (name, all) in times.sorted(by: { $0.key < $1.key }) {
             Kit.say("\(tag) TIME \(name): \(all.map(Kit.ms).joined(separator: ", "))")
         }
+        let idle: @Sendable (URL) throws -> Void = { _ in
+            usleep(12_000_000)
+        }
         var saves: [String: [Duration]] = [:]
         var reads: [String: [Duration]] = [:]
         for round in order.dropLast() {
-            for (name, export) in [("IDLE", { (_: URL) in usleep(12_000_000) })] + round {
+            for (name, export) in [("IDLE", idle)] + round {
                 let out = folder.appending(path: "waited")
                 let (read, save) = try Kit.waits(store) { try export(out) }
                 reads[name, default: []] += read

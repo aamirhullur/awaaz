@@ -7,7 +7,6 @@ extension TakeStore {
     public static let scratchDirectoryName = "tmp"
 
     // ADR 0007 D123
-    /// The store as it is now, for reading only, on a copy of the database that later writes to this store do not reach and that keeps none of them waiting; the audio stays this store's own.
     func moment() throws -> TakeStore {
         let scratch = directory.appending(path: Self.scratchDirectoryName)
         try FileManager.default.createDirectory(
@@ -21,28 +20,27 @@ extension TakeStore {
                 Log.store.error("Could not remove the export's copy of the store: \(error)")
             }
         }
+        let database = directory.appending(path: Self.databaseName)
         return TakeStore(
-            self, reading: try queue.copy(to: copy.path(percentEncoded: false)))
+            self,
+            reading: try queue.copy(
+                database.path(percentEncoded: false), to: copy.path(percentEncoded: false)))
     }
 
-    /// Every take's id, newest first.
     func takeIDs() throws -> [UUID] {
         try ids("SELECT id FROM takes ORDER BY startedAt DESC, createdAt DESC")
     }
 
-    /// Every meeting's id, newest first.
     func meetingIDs() throws -> [UUID] {
         try ids("SELECT id FROM meetings ORDER BY startedAt DESC, id DESC")
     }
 
-    /// Those of `ids` that no take has, in their order.
     func missingTakes(in ids: [UUID]) throws -> [UUID] {
         try queue.read { db in
             try ids.filter { try !TakeRow.exists(db, key: $0.uuidString) }
         }
     }
 
-    /// The takes `ids` with their words, in that order; an unknown id throws `notFound`.
     func takes(ids: [UUID]) throws -> [TakeRecord] {
         try queue.read { db in
             try ids.map { id in
