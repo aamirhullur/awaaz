@@ -20,7 +20,7 @@ import Testing
                 "id",
                 "Self.name(of: event)", "Self.name(of: before)", "Self.name(of: after)",
                 "id == self.currentID ? \"\" : \", in the background\"", "id", "id",
-                "(ContinuousClock.now - session.pressedAt).milliseconds", "id", "id", "id", "id",
+                "(ContinuousClock.now - pressedAt).milliseconds", "id", "id", "id", "id",
                 "step", "(ContinuousClock.now - released).milliseconds", "id", "id", "id", "id",
                 "id", "screen.names.count", "(ContinuousClock.now - started).milliseconds", "id",
                 "changed", "before", "after", "id", "changed", "id", "id", "id", "id", "id", "id",
