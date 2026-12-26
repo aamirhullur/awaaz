@@ -111,26 +111,32 @@ extension OffscreenUI {
             }
         }
 
-        @Test(arguments: [4, 11.3, 17.5, 23.75, 40])
-        func theLineFillsTheClocksSlot(_ width: Double) throws {
+        @Test(arguments: [4, 11.3, 17.5, 23.75, 40], [0, 0.3, 0.5, 0.75])
+        func theLineFillsTheClocksSlot(_ width: Double, at x: Double) throws {
             let (levels, _) = Self.levels(released: false)
-            final class Seen { var size = CGSize.zero }
-            let seen = Seen()
-            let clocked = Canvas { _, size in seen.size = size }
-                .frame(width: width, height: Brand.Panel.traceHeight)
-                .frame(width: 48, height: 20)
-            Offscreen.host(clocked, size: .fixed(Self.size), appearance: .light) {
-                _ = Offscreen.draw($0)
+            func slot(_ view: some View) -> some View {
+                view.padding(.leading, x)
+                    .frame(width: 48, height: 20, alignment: .leading)
             }
-            let running = TraceView(
-                levels: levels, style: .live, slotWidth: width, isRunning: true
-            )
-            .frame(width: 48, height: 20)
-            let line = try #require(
-                Offscreen.host(running, size: .fixed(Self.size), appearance: .light) {
-                    Self.line(in: $0)?.frame.size
+            let drawn = slot(
+                Canvas { context, size in
+                    context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+                }
+                .frame(width: width, height: Brand.Panel.traceHeight))
+            let image = try #require(
+                Offscreen.host(drawn, size: .fixed(Self.size), appearance: .light) {
+                    Offscreen.draw($0).cgImage(forProposedRect: nil, context: nil, hints: nil)
                 })
-            #expect(line == seen.size)
+            let pixels = Sheet.Pixels(image)
+            let filled = (0..<pixels.width).filter { pixels.pixel($0, 10).0 < 128 }
+            let running = slot(
+                TraceView(levels: levels, style: .live, slotWidth: width, isRunning: true))
+            let line = try #require(
+                Offscreen.host(running, size: .fixed(Self.size), appearance: .light) { host in
+                    Self.line(in: host).map { $0.convert($0.bounds, to: host) }
+                })
+            #expect(line.minX == filled.first.map { CGFloat($0) })
+            #expect(line.maxX == filled.last.map { CGFloat($0 + 1) })
         }
 
         private static func line(in view: NSView) -> TraceLineView? {

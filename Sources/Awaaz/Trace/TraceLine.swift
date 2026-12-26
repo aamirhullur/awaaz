@@ -14,6 +14,15 @@ struct TraceLine: NSViewRepresentable {
         view.show(
             levels, color: color.resolve(in: context.environment).cgColor, springs: springs)
     }
+
+    // ADR 0011 D442
+    func sizeThatFits(
+        _ proposal: ProposedViewSize, nsView: TraceLineView, context: Context
+    ) -> CGSize? {
+        let size = proposal.replacingUnspecifiedDimensions()
+        let scale = context.environment.displayScale
+        return CGSize(width: (size.width * scale).rounded(.up) / scale, height: size.height)
+    }
 }
 
 // ADR 0011 D442
