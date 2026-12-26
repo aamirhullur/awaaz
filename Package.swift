@@ -134,7 +134,7 @@ let package = Package(
         .testTarget(
             name: "AwaazContextTests", dependencies: ["AwaazContext"], swiftSettings: library),
         .testTarget(
-            name: "AwaazStoreTests", dependencies: ["AwaazStore"],
+            name: "AwaazStoreTests", dependencies: ["AwaazStore", "AwaazTestSupport"],
             swiftSettings: library + grdbQuiet
         ),
         .testTarget(

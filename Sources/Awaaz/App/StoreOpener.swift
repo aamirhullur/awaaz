@@ -36,7 +36,7 @@ nonisolated enum StoreOpener {
 
     // ADR 0007 D9
     static func scratchDirectory(in directory: URL) -> URL {
-        directory.appending(path: "tmp")
+        directory.appending(path: TakeStore.scratchDirectoryName)
     }
 
     // ADR 0007 D10
