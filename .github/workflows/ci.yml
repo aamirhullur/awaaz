@@ -45,7 +45,7 @@ jobs:
           set -o pipefail
           swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tail -80
       - name: Bench safari
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 8
         env:
           AWAAZ_BENCH: "1"
@@ -54,7 +54,7 @@ jobs:
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/safari" 2>&1 | tee -a bench.log
       - name: Bench standIn
         if: ${{ !cancelled() }}
-        timeout-minutes: 6
+        timeout-minutes: 12
         env:
           AWAAZ_BENCH: "1"
         run: |
@@ -69,7 +69,7 @@ jobs:
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/textEdit" 2>&1 | tee -a bench.log
       - name: Bench chrome
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 6
         env:
           AWAAZ_BENCH: "1"

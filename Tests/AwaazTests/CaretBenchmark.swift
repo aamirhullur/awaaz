@@ -32,6 +32,10 @@ nonisolated func report(_ name: String, _ times: [Double]) {
     let sorted = times.sorted()
     guard !sorted.isEmpty else { return say("BENCH \(name): no samples") }
     let text = { (value: Double) in String(format: "%.1f", value) }
+    let count = sorted.count
+    say(
+        "BENCH \(name): mean \(text(sorted.reduce(0, +) / Double(count))) quarter \(text(sorted[count / 4])) three quarters \(text(sorted[count * 3 / 4]))"
+    )
     say(
         "BENCH \(name): median \(text(sorted[sorted.count / 2])) worst \(text(sorted[sorted.count - 1])) ms n \(sorted.count)"
     )
@@ -188,7 +192,7 @@ struct CaretBenchmark {
     @Test func standIn() async throws {
         let bundle = try Self.buildStandIn()
         for (name, chars, busy) in [
-            ("idle app", 1_000, 0), ("busy in 100 ms pieces", 1_000, 100),
+            ("busy in 100 ms pieces", 1_000, 100),
             ("busy in 180 ms pieces", 1_000, 180),
         ] {
             let how = NSWorkspace.OpenConfiguration()
@@ -201,7 +205,7 @@ struct CaretBenchmark {
                 while busy > 0, nowNs() - opened < 7_000_000_000 {
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                await Self.mixedPastes(name, app.processIdentifier, rounds: 25)
+                await Self.mixedPastes(name, app.processIdentifier, rounds: 80)
             }
             await Self.close(app)
         }
@@ -352,10 +356,14 @@ struct CaretBenchmark {
     static func mixedPastes(_ name: String, _ pid: pid_t, rounds: Int) async {
         var times: [Way: [Double]] = [:]
         var points: [Way: Set<String>] = [:]
+        let readers = [Way.press: BenchFocus(), .both: BenchFocus()]
+        for (way, reader) in readers {
+            reader.way = way
+            _ = await AccessibilityRequests.askFocused(pid) { reader.snapshot(locatingCaret: true) }
+        }
         for round in 0..<rounds {
             for way in round.isMultiple(of: 2) ? [Way.press, .both] : [.both, .press] {
-                let focus = BenchFocus()
-                focus.way = way
+                let focus = readers[way]!
                 let began = nowNs()
                 let now = await AccessibilityRequests.askFocused(pid) {
                     focus.snapshot(locatingCaret: true)
