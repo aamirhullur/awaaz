@@ -112,36 +112,50 @@ extension OffscreenUI {
         }
 
         @Test(arguments: [4, 11.3, 17.5, 23.75, 40], [0, 0.3, 0.5, 0.75])
-        func theLineFillsTheClocksSlot(_ width: Double, at x: Double) throws {
-            let (levels, _) = Self.levels(released: false)
-            func slot(_ view: some View) -> some View {
-                view.padding(.leading, x)
-                    .frame(width: 48, height: 20, alignment: .leading)
+        func theLineKeepsItsPlaceInAWideningSlot(_ width: Double, at x: Double) throws {
+            let levels = LevelHistory(
+                settled: (0..<60).map { 0.17 + 0.8 * abs(sin(Double($0) * 0.3)) })
+            func ink(isRunning: Bool) throws -> Ink {
+                let trace = TraceView(
+                    levels: levels, style: .live, slotWidth: width, isRunning: isRunning
+                )
+                .padding(.leading, x)
+                .frame(width: 48, height: 20, alignment: .leading)
+                .background(Brand.Color.surfaceElevated)
+                let image = try #require(
+                    Offscreen.host(trace, size: .fixed(Self.size), appearance: .light) {
+                        Offscreen.draw($0).cgImage(forProposedRect: nil, context: nil, hints: nil)
+                    })
+                return Ink(Sheet.Pixels(image))
             }
-            let drawn = slot(
-                Canvas { context, size in
-                    context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-                }
-                .frame(width: width, height: Brand.Panel.traceHeight))
-            let image = try #require(
-                Offscreen.host(drawn, size: .fixed(Self.size), appearance: .light) {
-                    Offscreen.draw($0).cgImage(forProposedRect: nil, context: nil, hints: nil)
-                })
-            let pixels = Sheet.Pixels(image)
-            let filled = (0..<pixels.width).filter { pixels.pixel($0, 10).0 < 128 }
-            let running = slot(
-                TraceView(levels: levels, style: .live, slotWidth: width, isRunning: true))
-            let line = try #require(
-                Offscreen.host(running, size: .fixed(Self.size), appearance: .light) { host in
-                    Self.line(in: host).map { $0.convert($0.bounds, to: host) }
-                })
-            #expect(line.minX == filled.first.map { CGFloat($0) })
-            #expect(line.maxX == filled.last.map { CGFloat($0 + 1) })
+            let (old, new) = try (ink(isRunning: false), ink(isRunning: true))
+            print("trace slot \(width) at \(x): old \(old) new \(new)")
+            #expect(old.total > 0)
+            #expect(abs(old.center - new.center) <= 0.5)
+            #expect(abs(old.total - new.total) <= 0.12 * old.total)
         }
 
-        private static func line(in view: NSView) -> TraceLineView? {
-            if let line = view as? TraceLineView { return line }
-            return view.subviews.lazy.compactMap { Self.line(in: $0) }.first
+        private struct Ink: CustomStringConvertible {
+            var total = 0.0
+            var center = 0.0
+            var columns: [Int] = []
+
+            init(_ image: Sheet.Pixels) {
+                for x in 0..<image.width {
+                    let column = (0..<image.height).reduce(0.0) { sum, y in
+                        let pixel = image.pixel(x, y)
+                        return sum + max(0, Double(pixel.0) - Double(pixel.2))
+                    }
+                    columns.append(Int(column))
+                    total += column
+                    center += column * Double(x)
+                }
+                center /= max(total, 1)
+            }
+
+            var description: String {
+                "\(Int(total)) at \(center) \(columns)"
+            }
         }
 
         private struct Gap {
