@@ -31,6 +31,7 @@ import Testing
             words.folding(options: .diacriticInsensitive, locale: nil),
             words.applyingTransform(.fullwidthToHalfwidth, reverse: true) ?? words,
             words + "'s", words.uppercased() + "'S", words + "s", "un" + words, words + "\0",
+            "note\0 " + words,
             "\(words) \(words)", words.split(separator: " ").reversed().joined(separator: " "),
         ] + spaces.map { words.replacing(" ", with: $0) }
             + letters.map { words.lowercased().replacing($0.0, with: $0.1) }
