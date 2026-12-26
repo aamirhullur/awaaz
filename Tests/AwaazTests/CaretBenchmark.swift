@@ -329,8 +329,8 @@ struct CaretBenchmark {
         let coordinator = TakeCoordinator(
             preview: PreviewModel(), history: HistoryModel(), vocabulary: VocabularyModel(),
             settings: Settings(
-                usesScreenWords: false, locale: Locale(identifier: "en_US"), saveAudio: false,
-                learnFromFixes: false),
+                locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false,
+                usesScreenWords: false),
             parts: parts)
         defer { TakeCoordinator.opensFirst = true }
         let quiet = name.contains("busy") || name.contains("hung") || name.contains("stopped")
