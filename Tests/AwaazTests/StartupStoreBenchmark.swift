@@ -48,8 +48,12 @@ nonisolated struct StartupStoreBenchmark {
         guard takes > 5_000 else { return }
         try await Self.takesAtLaunch(takes, directory, custody, on: volume)
         try await Self.trace("warm", takes, directory, custody, rounds: 20)
+        let onDisk = volume.folder.appending(path: "store")
+        let diskCustody = InMemoryKeyCustody(key: DataKey.random())
+        try Self.seed(takes, in: onDisk, custody: diskCustody)
+        try await Self.trace("warm on the runner's disk", takes, onDisk, diskCustody, rounds: 20)
         try await Self.trace(
-            "cold", takes, directory, custody, rounds: takes == 40_000 ? 5 : 2,
+            "cold", takes, directory, custody, rounds: takes == 40_000 ? 5 : 3,
             prepare: { try await volume.goCold() })
         #expect(try Self.count(directory) == takes)
     }
@@ -95,7 +99,8 @@ nonisolated struct StartupStoreBenchmark {
         case idle = "no housekeeping"
         case plain = "walk never pauses"
         case pausing = "walk pauses"
-        case paced = "walk pauses and rests"
+        case bulk = "bulk walk"
+        case bulkPausing = "bulk walk pauses"
     }
 
     static func trace(
@@ -112,7 +117,8 @@ nonisolated struct StartupStoreBenchmark {
                 StoreTrace.trial =
                     switch kind {
                     case .plain: .plain
-                    case .paced: .paced
+                    case .bulk: .bulk
+                    case .bulkPausing: .bulkPausing
                     default: .pausing
                     }
                 let store = try TakeStore(directory: directory, custody: custody)
@@ -222,7 +228,7 @@ nonisolated struct StartupStoreBenchmark {
         var before: [Double] = []
         var after: [Double] = []
         var alone: [Double] = []
-        StoreTrace.trial = .pausing
+        StoreTrace.trial = .bulk
         for _ in 0..<rounds {
             try await prepare()
             var start = clock.now

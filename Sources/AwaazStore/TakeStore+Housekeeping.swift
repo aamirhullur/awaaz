@@ -20,11 +20,8 @@ extension TakeStore {
     func keepHouse(reached: (HousekeepingPoint) -> Void = { _ in }) -> Int {
         var sealed: [String] = []
         // ADR 0007 D122
-        var steps = 0
         let goesOn = {
-            steps += 1
-            if StoreTrace.trial == .paced, steps.isMultiple(of: 32) { usleep(1_000) }
-            if StoreTrace.trial != .plain { self.queue.waitForOthers() }
+            if [.pausing, .bulkPausing].contains(StoreTrace.trial) { self.queue.waitForOthers() }
             return !self.queue.isClosing
         }
         FolderLock.apply(to: directory, while: goesOn) { folder, name in

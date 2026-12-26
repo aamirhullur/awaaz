@@ -152,12 +152,17 @@ import Testing
             directory: URL(filePath: path), custody: InMemoryKeyCustody(key: DataKey(data: bytes)))
     }
 
+    static func end() -> Never {
+        kill(getpid(), SIGKILL)
+        while true {}
+    }
+
     static func dieKeepingHouse(in path: String, key: String, at point: String, hit: Int) throws {
         var hits = 0
         try reopened(path, key: key).keepHouse { reached in
             guard reached.rawValue == point else { return }
             hits += 1
-            if hits == hit { kill(getpid(), SIGKILL) }
+            if hits == hit { end() }
         }
     }
 
@@ -236,7 +241,7 @@ import Testing
                         total += 1
                         return total
                     }
-                    if count == saves { kill(getpid(), SIGKILL) }
+                    if count == saves { end() }
                     if count.isMultiple(of: 3), let last {
                         note("-", last, in: log)
                         if count.isMultiple(of: 2) {

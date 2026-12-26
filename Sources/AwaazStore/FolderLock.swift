@@ -45,6 +45,33 @@ public enum FolderLock {
                 continue
             }
             defer { closedir(items) }
+            if descends, StoreTrace.trial == .bulk || StoreTrace.trial == .bulkPausing {
+                let buffer = UnsafeMutableRawBufferPointer.allocate(
+                    byteCount: 65_536, alignment: 8)
+                defer { buffer.deallocate() }
+                reading: while goesOn() {
+                    guard let items = nextItems(in: descriptor, buffer) else {
+                        report(errno, "list", path)
+                        break
+                    }
+                    guard !items.isEmpty else { break }
+                    for item in items {
+                        guard goesOn() else { break reading }
+                        let type =
+                            item.isLocked
+                            ? (item.type == VREG.rawValue ? S_IFREG : S_IFDIR)
+                            : lock(
+                                item.name, in: descriptor, path: "\(path)/\(item.name)",
+                                changed: &changed)
+                        if type == S_IFREG {
+                            file(folder, item.name)
+                        } else if type == S_IFDIR {
+                            folders.append(folder.isEmpty ? item.name : "\(folder)/\(item.name)")
+                        }
+                    }
+                }
+                continue
+            }
             while goesOn() {
                 errno = 0
                 guard let item = readdir(items) else {
@@ -66,6 +93,52 @@ public enum FolderLock {
         }
         return changed
     }
+
+    // ADR 0007 D122
+    private struct Item {
+        let name: String
+        let type: UInt32
+        let isLocked: Bool
+    }
+
+    // ADR 0007 D122
+    private static func nextItems(
+        in folder: Int32, _ buffer: UnsafeMutableRawBufferPointer
+    ) -> [Item]? {
+        var wanted = attrlist()
+        wanted.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        wanted.commonattr =
+            attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_ERROR)
+            | attrgroup_t(ATTR_CMN_NAME) | known
+        let count = getattrlistbulk(
+            folder, &wanted, buffer.baseAddress!, buffer.count, UInt64(FSOPT_PACK_INVAL_ATTRS))
+        guard count >= 0 else { return nil }
+        var items: [Item] = []
+        var start = 0
+        for _ in 0..<count {
+            let entry = UnsafeRawBufferPointer(rebasing: buffer[start...])
+            let length = Int(entry.load(as: UInt32.self))
+            let returned = entry.loadUnaligned(fromByteOffset: 4, as: attribute_set_t.self)
+            let error = entry.loadUnaligned(fromByteOffset: 24, as: UInt32.self)
+            let name = entry.loadUnaligned(fromByteOffset: 28, as: attrreference_t.self)
+            let type = entry.loadUnaligned(fromByteOffset: 36, as: UInt32.self)
+            let mode = entry.loadUnaligned(fromByteOffset: 40, as: UInt32.self) & 0o7777
+            let isKnown = error == 0 && returned.commonattr & known == known
+            let isLocked =
+                type == VREG.rawValue && mode == UInt32(fileMode)
+                || type == VDIR.rawValue && mode == UInt32(directoryMode)
+            items.append(
+                Item(
+                    name: String(
+                        cString: entry.baseAddress!.advanced(by: 28 + Int(name.attr_dataoffset))
+                            .assumingMemoryBound(to: CChar.self)),
+                    type: type, isLocked: isKnown && isLocked))
+            start += length
+        }
+        return items
+    }
+
+    private static let known = attrgroup_t(ATTR_CMN_OBJTYPE) | attrgroup_t(ATTR_CMN_ACCESSMASK)
 
     private static func name(of item: UnsafeMutablePointer<dirent>) -> String {
         let offset = MemoryLayout<dirent>.offset(of: \.d_name)!

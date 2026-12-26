@@ -3,7 +3,7 @@ import Synchronization
 
 package enum StoreTrace {
     package enum Trial: Int, Sendable {
-        case plain, pausing, paced
+        case plain, pausing, bulk, bulkPausing
     }
 
     package struct Span: Sendable {
@@ -22,13 +22,13 @@ package enum StoreTrace {
         package let ended: ContinuousClock.Instant
     }
 
-    private static let trialValue = Atomic(Trial.pausing.rawValue)
+    private static let trialValue = Atomic(Trial.bulk.rawValue)
     private static let isOn = Atomic(false)
     private static let spans = Mutex<[Span]>([])
     private static let saves = Mutex<[Save]>([])
 
     package static var trial: Trial {
-        get { Trial(rawValue: trialValue.load(ordering: .relaxed)) ?? .pausing }
+        get { Trial(rawValue: trialValue.load(ordering: .relaxed)) ?? .bulk }
         set { trialValue.store(newValue.rawValue, ordering: .relaxed) }
     }
 
