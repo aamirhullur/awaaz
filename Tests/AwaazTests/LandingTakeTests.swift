@@ -23,6 +23,7 @@ import Testing
         let pastes: PasteLog
         let recognizer: FakeRecognizer
         let store: TakeStore
+        let history: HistoryModel
         let ownWindow: OwnWindowCover
         let front: FrontCover
         let accessibility: MovableAccessibility
@@ -129,8 +130,9 @@ import Testing
             // ADR 0013 D410
             let preview = PreviewModel(clock: clock)
             preview.announce = { _ in }
+            let history = HistoryModel()
             let coordinator = TakeCoordinator(
-                preview: preview, history: HistoryModel(),
+                preview: preview, history: history,
                 vocabulary: VocabularyModel(), settings: settings, parts: parts)
             coordinator.store = store
             leftovers = Leftovers(coordinator, store)
@@ -138,7 +140,7 @@ import Testing
                 Rig(
                     coordinator: coordinator, preview: preview, focus: focus, landing: landing,
                     events: events, outline: outline, pastes: pastes, recognizer: recognizer,
-                    store: store,
+                    store: store, history: history,
                     ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
                     panel: panel, fronts: fronts, pressNotes: pressNotes))
         }
