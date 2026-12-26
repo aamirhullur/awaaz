@@ -10,7 +10,9 @@ struct TraceView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
+        TimelineView(
+            .animation(minimumInterval: nil, paused: !isRunning || BenchSwitch.shared.floor)
+        ) { timeline in
             HStack(spacing: Brand.Panel.caretGap) {
                 trace(at: timeline.date)
                     .frame(width: slotWidth, height: Brand.Panel.traceHeight)

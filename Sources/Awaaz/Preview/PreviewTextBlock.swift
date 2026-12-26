@@ -11,14 +11,18 @@ struct PreviewTextBlock: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var settledText: PreviewText?
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
-            let words = text.visible(at: timeline.date)
+        let settled = BenchSwitch.shared.still && settledText == text
+        TimelineView(.animation(minimumInterval: nil, paused: !isRunning || settled)) { timeline in
+            let now = settled ? Date.distantFuture : timeline.date
+            let words = text.visible(at: now)
             Self.composed(words)
                 .font(Brand.Font.previewText)
                 .lineSpacing(Self.lineSpacing)
                 .foregroundStyle(Color.white)
-                .textRenderer(renderer(words: words, now: timeline.date))
+                .textRenderer(renderer(words: words, now: now))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { proxy in
@@ -26,6 +30,19 @@ struct PreviewTextBlock: View {
                 } action: { natural in
                     onNaturalHeight(natural)
                 }
+        }
+        .task(id: text) {
+            let shown = text
+            let arrive = reduceMotion ? Brand.Motion.Reduced.textArrive : Brand.Motion.textArrive
+            let ends = shown.words.reduce(
+                shown.settlesAt(
+                    firm: reduceMotion ? Brand.Motion.Reduced.textFirm : Brand.Motion.textFirm,
+                    in: reduceMotion
+                        ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn)
+            ) { max($0, ($1.arriveStart ?? .distantPast).addingTimeInterval(arrive.duration)) }
+            let left = ends.timeIntervalSinceNow
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            if !Task.isCancelled { settledText = shown }
         }
         .frame(height: min(height, Self.maxHeight), alignment: .bottom)
         .clipped()

@@ -6,8 +6,19 @@ import AwaazSpeech
 import AwaazStore
 import Darwin
 import Foundation
+import Observation
 import QuartzCore
 import Synchronization
+
+@MainActor
+@Observable
+final class BenchSwitch {
+    static let shared = BenchSwitch()
+    var hidden = false
+    var still = false
+    var floor = false
+    var mainSeen = false
+}
 
 @MainActor
 final class BenchControl: NSObject {
@@ -45,7 +56,18 @@ final class BenchControl: NSObject {
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(heard(_:)), name: Self.name, object: nil,
             suspensionBehavior: .deliverImmediately)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(seen(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         Self.note("control")
+    }
+
+    @objc private func seen(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+            window.identifier?.rawValue == WindowID.main
+        else { return }
+        let seen = window.occlusionState.contains(.visible)
+        if BenchSwitch.shared.mainSeen != seen { BenchSwitch.shared.mainSeen = seen }
     }
 
     @objc nonisolated private func heard(_ notification: Notification) {
@@ -60,6 +82,13 @@ final class BenchControl: NSObject {
         case "mark": mark(rest)
         case "page": app.openWindow(on: Page(rawValue: rest) ?? .today)
         case "close": main?.close()
+        case "fix":
+            let on = Set(rest.split(separator: "+"))
+            BenchSwitch.shared.hidden = on.contains("hidden")
+            BenchSwitch.shared.still = on.contains("still")
+            BenchSwitch.shared.floor = on.contains("floor")
+        case "words": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, false) }
+        case "talk": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, true) }
         case "mini": main?.miniaturize(nil)
         case "hide": NSApplication.shared.hide(nil)
         case "unhide": NSApplication.shared.unhideWithoutActivation()
@@ -272,6 +301,7 @@ nonisolated final class PacedRecognizer: SpeechRecognizing {
         "that", "our", "draft", "needs", "another", "careful", "review", "before", "lunch.",
     ]
     private let state = Mutex(State())
+    static let script = Mutex<(words: Int, talks: Bool)?>(nil)
 
     func start(
         locale: Locale, vocabulary: [String]
@@ -284,8 +314,16 @@ nonisolated final class PacedRecognizer: SpeechRecognizing {
     func feed(_ buffer: CapturedBuffer) async {
         state.withLock { state in
             state.fed += 1
-            guard state.fed % 17 == 0, state.fed < 1000 else { return }
-            state.said.append(Self.words[state.said.count % Self.words.count])
+            if let script = Self.script.withLock({ $0 }) {
+                let missing = script.words - state.said.count
+                guard missing > 0 || (script.talks && state.fed % 17 == 0) else { return }
+                for _ in 0..<max(missing, 1) {
+                    state.said.append(Self.words[state.said.count % Self.words.count])
+                }
+            } else {
+                guard state.fed % 17 == 0, state.fed < 1000 else { return }
+                state.said.append(Self.words[state.said.count % Self.words.count])
+            }
             state.updates?.yield(
                 TranscriptUpdate(
                     committed: state.said.dropLast(2).joined(separator: " "),

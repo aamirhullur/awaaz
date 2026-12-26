@@ -60,7 +60,9 @@ struct MiniPill: View {
     }
 
     private func trace(_ status: MiniPillStatus) -> some View {
-        let live = status == .listening || status == .writing
+        let bench = BenchSwitch.shared
+        let live =
+            (status == .listening || status == .writing) && (!bench.hidden || bench.mainSeen)
         let levels =
             live
             ? appState.preview.levels

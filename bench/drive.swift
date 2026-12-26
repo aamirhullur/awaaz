@@ -282,66 +282,178 @@ func meeting(_ run: Run, pages: [String]) {
     run.phase("idle after the meeting", seconds: 8, sampling: 2)
 }
 
-let small = Run("small")
-small.launch(["--e2e-paced"])
-small.quit()
-for _ in 0..<3 {
-    small.launch(["--e2e-paced"], sampling: false)
+func profile() {
+    let small = Run("small")
+    small.launch(["--e2e-paced"])
     small.quit()
-}
-small.launch(["--e2e-paced"], sampling: false)
-light(small)
-meeting(small, pages: pages)
-small.quit()
+    for _ in 0..<3 {
+        small.launch(["--e2e-paced"], sampling: false)
+        small.quit()
+    }
+    small.launch(["--e2e-paced"], sampling: false)
+    light(small)
+    meeting(small, pages: pages)
+    small.quit()
 
-let heavy = Run("heavy")
-heavy.launch(["--e2e-paced", "--e2e-heavy", "6000,100,500"], sampling: false)
-heavy.quit()
-heavy.launch(["--e2e-paced"])
-heavy.quit()
-for _ in 0..<2 {
-    heavy.launch(["--e2e-paced"], sampling: false)
+    let heavy = Run("heavy")
+    heavy.launch(["--e2e-paced", "--e2e-heavy", "6000,100,500"], sampling: false)
     heavy.quit()
-}
-heavy.launch(["--e2e-paced"], sampling: false)
-rest(3)
-heavy.phase("idle, no window", seconds: 6, sampling: 0)
-heavy.releases("takes on fake speech", [1, 1, 1, 1, 1])
-for page in ["today", "takes"] {
-    send("page \(page)")
-    rest(2)
-    key(true)
-    rest(2)
-    heavy.phase("take, window on \(page)", seconds: 5, sampling: 3)
-    key(false)
-    heavy.phase("release, window on \(page)", seconds: 3, sampling: 0)
-    heavy.releases("takes, window on \(page)", [1, 1, 1])
-}
-send("close")
-rest(1)
-meeting(heavy, pages: ["meetings"])
-heavy.quit()
-
-if environment["BENCH_REAL"] == "1" {
-    let real = Run("real")
-    real.launch(["--e2e-real", "--e2e-speech", speech], sampling: false, until: "model ready")
-    rest(2)
-    real.quit()
-    real.launch(["--e2e-real", "--e2e-speech", speech], until: "model ready")
-    rest(2)
-    real.phase("idle, no window", seconds: 6, sampling: 0)
-    real.releases("takes on the real model", [3, 3, 3, 3, 3])
-    key(true)
+    heavy.launch(["--e2e-paced"])
+    heavy.quit()
+    for _ in 0..<2 {
+        heavy.launch(["--e2e-paced"], sampling: false)
+        heavy.quit()
+    }
+    heavy.launch(["--e2e-paced"], sampling: false)
     rest(3)
-    real.phase("take, real words", seconds: 12, sampling: 6)
-    key(false)
-    rest(4)
-    send("record")
-    rest(6)
-    real.phase("meeting, no window", seconds: 20, sampling: 8)
-    send("stop")
-    rest(4)
-    real.phase("idle after the meeting", seconds: 6, sampling: 0)
-    real.quit()
+    heavy.phase("idle, no window", seconds: 6, sampling: 0)
+    heavy.releases("takes on fake speech", [1, 1, 1, 1, 1])
+    for page in ["today", "takes"] {
+        send("page \(page)")
+        rest(2)
+        key(true)
+        rest(2)
+        heavy.phase("take, window on \(page)", seconds: 5, sampling: 3)
+        key(false)
+        heavy.phase("release, window on \(page)", seconds: 3, sampling: 0)
+        heavy.releases("takes, window on \(page)", [1, 1, 1])
+    }
+    send("close")
+    rest(1)
+    meeting(heavy, pages: ["meetings"])
+    heavy.quit()
+
+    if environment["BENCH_REAL"] == "1" {
+        let real = Run("real")
+        real.launch(["--e2e-real", "--e2e-speech", speech], sampling: false, until: "model ready")
+        rest(2)
+        real.quit()
+        real.launch(["--e2e-real", "--e2e-speech", speech], until: "model ready")
+        rest(2)
+        real.phase("idle, no window", seconds: 6, sampling: 0)
+        real.releases("takes on the real model", [3, 3, 3, 3, 3])
+        key(true)
+        rest(3)
+        real.phase("take, real words", seconds: 12, sampling: 6)
+        key(false)
+        rest(4)
+        send("record")
+        rest(6)
+        real.phase("meeting, no window", seconds: 20, sampling: 8)
+        send("stop")
+        rest(4)
+        real.phase("idle after the meeting", seconds: 6, sampling: 0)
+        real.quit()
+    }
+}
+
+func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talking: Bool) {
+    let kinds =
+        words.map { ("words \($0)", "\($0) words still") }
+        + (talking ? [("talk 25", "words coming")] : [])
+    for (script, name) in kinds {
+        send("fix none")
+        send(script)
+        key(true)
+        rest(4)
+        var seen: [String: [[Double]]] = [:]
+        for round in 0..<3 {
+            for mode in round % 2 == 0 ? modes : modes.reversed() {
+                send("fix \(mode)")
+                rest(0.8)
+                run.count += 1
+                let server = serverCPU()
+                let before = run.mark("b\(run.count)")
+                rest(4)
+                let after = run.mark("e\(run.count)")
+                let served = serverCPU() - server
+                let wall = max(((after["at"] ?? 0) - (before["at"] ?? 0)) / 1000, 0.001)
+                func rate(_ key: String) -> Double {
+                    ((after[key] ?? 0) - (before[key] ?? 0)) / wall
+                }
+                seen[mode, default: []].append(
+                    [rate("main"), rate("cpu"), rate("turns"), served * 1000 / wall])
+            }
+        }
+        for mode in modes {
+            let rows = seen[mode] ?? []
+            func shown(_ column: Int) -> String {
+                let values = rows.map { $0[column] }.sorted()
+                return "\(Int(values[values.count / 2])) (worst \(Int(values.last ?? 0)))"
+            }
+            say(
+                "compare | \(state) | \(name) | \(mode) | main \(shown(0)) ms/s, "
+                    + "process \(shown(1)) ms/s, turns \(shown(2))/s, WindowServer \(shown(3)) ms/s"
+            )
+        }
+        if state == "window never opened" {
+            for mode in modes.prefix(2) {
+                send("fix \(mode)")
+                rest(1.5)
+                let slug = "\(script)-\(mode)".replacingOccurrences(of: " ", with: "-")
+                shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug).png'")
+            }
+        }
+        if script == "words 25" {
+            for mode in [modes[0], modes.last ?? ""] {
+                send("fix \(mode)")
+                rest(1)
+                run.sample("\(state) \(mode)", 3)
+            }
+        }
+        key(false)
+        rest(3)
+    }
+    send("fix none")
+}
+
+if environment["BENCH_STAGE"] == "compare" {
+    let run = Run("compare")
+    run.launch(["--e2e-paced"], sampling: false)
+    run.quit()
+    for index in 1...3 {
+        run.launch(["--e2e-paced"], sampling: false)
+        rest(3)
+        if index == 3 {
+            let sampler = Process()
+            sampler.executableURL = URL(filePath: "/usr/bin/sample")
+            sampler.arguments = [
+                "\(run.pid)", "8", "1", "-mayDie", "-file",
+                out.appending(path: "first-takes.sample.txt").path,
+            ]
+            do { try sampler.run() } catch { say("no sampler: \(error)") }
+            rest(1)
+            run.releases("first takes after launch, sampled", [1, 1])
+            sampler.waitUntilExit()
+        } else {
+            run.releases("first takes after launch", [1, 1, 1, 1])
+        }
+        if index < 3 { run.quit() }
+    }
+    run.quit()
+    run.launch(["--e2e-paced"], sampling: false)
+    let minute = Process()
+    minute.executableURL = URL(filePath: "/usr/bin/sample")
+    minute.arguments = [
+        "\(run.pid)", "60", "5", "-mayDie", "-file",
+        out.appending(path: "first-minute.sample.txt").path,
+    ]
+    do { try minute.run() } catch { say("no sampler: \(error)") }
+    for step in 1...12 { run.phase("minute \(step)", seconds: 4.5, sampling: 0) }
+    minute.waitUntilExit()
+    compare(
+        run, "window never opened", ["none", "still", "still+floor"], words: [25, 150, 750],
+        talking: true)
+    send("page today")
+    rest(2)
+    compare(run, "window open", ["none", "still+hidden"], words: [25], talking: false)
+    send("close")
+    rest(2)
+    compare(
+        run, "window closed", ["none", "hidden", "still", "still+hidden", "still+hidden+floor"],
+        words: [25, 150, 750], talking: true)
+    run.quit()
+} else {
+    profile()
 }
 say("done")
