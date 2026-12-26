@@ -18,6 +18,14 @@ private struct FakeSpellChecker: SpellChecking {
     }
 }
 
+extension FixLearner {
+    fileprivate func decide(
+        _ fix: ObservedFix, knowing knowledge: FixKnowledge
+    ) -> [FixCandidate] {
+        decide(fix, knowing: knowledge) { _ in [] }
+    }
+}
+
 @Suite struct FixLearnerTests {
     private static let now = Date(timeIntervalSinceReferenceDate: 780_000_000)
     private static let take = UUID()
@@ -35,6 +43,7 @@ private struct FakeSpellChecker: SpellChecking {
 
     private func decide(
         _ heard: String, _ after: String, knowing knowledge: FixKnowledge = FixKnowledge(),
+        over transcripts: [HeardTranscript] = [],
         locale: Locale = english, fromFallback: Bool = false, fromWritingMode: Bool = false,
         spelling: FakeSpellChecker = FakeSpellChecker()
     ) -> [FixDecision] {
@@ -42,7 +51,9 @@ private struct FakeSpellChecker: SpellChecking {
         let fix = ObservedFix(
             before: shaped.text, after: after, shaped: shaped, takeID: Self.take, locale: locale,
             fromFallback: fromFallback, fromWritingMode: fromWritingMode, at: Self.now)
-        return FixLearner(spellChecker: spelling).decide(fix, knowing: knowledge).map(\.decision)
+        return FixLearner(spellChecker: spelling).decide(fix, knowing: knowledge) { _ in
+            transcripts
+        }.map(\.decision)
     }
 
     private static func transcript(_ text: String, daysAgo: Double) -> HeardTranscript {
@@ -412,29 +423,30 @@ private struct FakeSpellChecker: SpellChecking {
         let fixes = (1...3).map {
             Self.pending("squash march", "squash merge", daysAgo: Double($0))
         }
-        let left = FixKnowledge(
-            pending: Array(fixes.prefix(2)),
-            transcripts: [Self.transcript("then squash march it", daysAgo: 5)])
+        let said = [Self.transcript("then squash march it", daysAgo: 5)]
+        let left = FixKnowledge(pending: Array(fixes.prefix(2)))
         #expect(
-            decide("you can squash march now", "you can squash merge now", knowing: left)
+            decide(
+                "you can squash march now", "you can squash merge now", knowing: left, over: said)
                 == [.pending(heard: "squash march", written: "squash merge", reason: .fixRatio)])
         var many = left
         many.pending += (4...8).map {
             Self.pending("squash march", "squash merge", daysAgo: Double($0))
         }
         #expect(
-            decide("you can squash march now", "you can squash merge now", knowing: many)
+            decide(
+                "you can squash march now", "you can squash merge now", knowing: many, over: said)
                 == [.learn(heard: "squash march", written: "squash merge", kind: .repeatedFix)])
         let old = (0..<3).map { Self.transcript("squash march it", daysAgo: 40 + Double($0)) }
         #expect(
             decide(
                 "you can squash march now", "you can squash merge now",
-                knowing: FixKnowledge(pending: fixes, transcripts: Array(old.prefix(2))))
+                knowing: FixKnowledge(pending: fixes), over: Array(old.prefix(2)))
                 == [.learn(heard: "squash march", written: "squash merge", kind: .repeatedFix)])
         #expect(
             decide(
                 "you can squash march now", "you can squash merge now",
-                knowing: FixKnowledge(pending: fixes, transcripts: old))
+                knowing: FixKnowledge(pending: fixes), over: old)
                 == [.reject(.blastRadius(3))])
     }
 
@@ -445,7 +457,7 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "I want to read the review today", "I want to reed the review today",
-                knowing: FixKnowledge(pending: fixes, transcripts: said))
+                knowing: FixKnowledge(pending: fixes), over: said)
                 == [.reject(.blastRadius(4))])
         let elsewhere = [
             Self.transcript("I read it already", daysAgo: 2),
@@ -454,12 +466,12 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "I want to read the review today", "I want to reed the review today",
-                knowing: FixKnowledge(pending: fixes, transcripts: elsewhere))
+                knowing: FixKnowledge(pending: fixes), over: elsewhere)
                 == [.pending(heard: "to read", written: "to reed", reason: .fixRatio)])
         #expect(
             decide(
                 "I want to read the review today", "I want to reed the review today",
-                knowing: FixKnowledge(pending: fixes, transcripts: Array(elsewhere.prefix(1))))
+                knowing: FixKnowledge(pending: fixes), over: Array(elsewhere.prefix(1)))
                 == [.learn(heard: "to read", written: "to reed", kind: .repeatedFix)])
     }
 
@@ -614,24 +626,23 @@ private struct FakeSpellChecker: SpellChecking {
 
     @Test func untouchedExposuresHoldBackASecondFix() {
         let fixed = Self.pending("claude md", "Claude MD")
-        let knowledge = FixKnowledge(
-            pending: [fixed],
-            transcripts: [
-                HeardTranscript(takeID: fixed.takeID, startedAt: fixed.at, text: "the claude md"),
-                Self.transcript("edit claude md again", daysAgo: 3),
-                Self.transcript("the claude md file", daysAgo: 60),
-            ])
+        let knowledge = FixKnowledge(pending: [fixed])
+        let said = [
+            HeardTranscript(takeID: fixed.takeID, startedAt: fixed.at, text: "the claude md"),
+            Self.transcript("edit claude md again", daysAgo: 3),
+            Self.transcript("the claude md file", daysAgo: 60),
+        ]
         #expect(
             decide(
                 "open the claude md file in the repo", "open the Claude MD file in the repo",
-                knowing: knowledge)
+                knowing: knowledge, over: said)
                 == [.pending(heard: "claude md", written: "Claude MD", reason: .fixRatio)])
         var more = knowledge
         more.pending += (0..<3).map { _ in Self.pending("claude md", "Claude MD", daysAgo: 2) }
         #expect(
             decide(
                 "open the claude md file in the repo", "open the Claude MD file in the repo",
-                knowing: more)
+                knowing: more, over: said)
                 == [.learn(heard: "claude md", written: "Claude MD", kind: .secondFix)])
     }
 
@@ -701,11 +712,11 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide(
                 "log into Etme and check the claim", "log into Aetme and check the claim",
-                knowing: FixKnowledge(transcripts: past)) == [.reject(.blastRadius(11))])
+                over: past) == [.reject(.blastRadius(11))])
         #expect(
             decide(
                 "log into Etme and check the claim", "log into Aetme and check the claim",
-                knowing: FixKnowledge(transcripts: Array(past.prefix(10))))
+                over: Array(past.prefix(10)))
                 == [.learn(heard: "etme", written: "Aetme", kind: .oneFix)])
     }
 

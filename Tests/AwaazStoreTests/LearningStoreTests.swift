@@ -571,15 +571,44 @@ import Testing
             try store.save(first, audio: nil)
             try store.save(second, audio: nil)
             #expect(
-                try store.heardTranscripts() == [
+                try store.heardTranscripts(holding: []) == [
                     HeardTranscript(
                         takeID: second.id, startedAt: second.startedAt, text: "um hello world"),
                     HeardTranscript(
                         takeID: first.id, startedAt: first.startedAt, text: "um hello world"),
                 ])
             #expect(
-                try store.heardTranscripts(since: Self.day.addingTimeInterval(1)).map(\.takeID)
+                try store.heardTranscripts(
+                    holding: [], since: Self.day.addingTimeInterval(1)
+                ).map(\.takeID)
                     == [second.id])
+        }
+    }
+
+    // ADR 0009 D203
+    @Test func heardTranscriptsHoldEveryPieceAsItIsWritten() throws {
+        try withStore { store in
+            let texts = [
+                "ask Etme about 100% of it", "ask etme about 1000 of it", "ETME ask",
+                "ask about it", "a_b", "acb", "a\\b", "note\0 etme",
+            ]
+            for (index, text) in texts.enumerated() {
+                var take = TakeStoreTests.record(
+                    startedAt: Self.day.addingTimeInterval(-Double(index)))
+                take.rawText = text
+                try store.save(take, audio: nil)
+            }
+            func held(_ pieces: String...) throws -> [String] {
+                try store.heardTranscripts(holding: pieces).map(\.text)
+            }
+            #expect(try held("etme") == Array(texts.prefix(3)))
+            #expect(try held("ask", "etme") == Array(texts.prefix(3)))
+            #expect(try held("etme", "about") == Array(texts.prefix(2)))
+            #expect(try held("100%") == [texts[0]])
+            #expect(try held("a_b") == ["a_b"])
+            #expect(try held("a\\b") == ["a\\b"])
+            #expect(try held("nowhere").isEmpty)
+            #expect(try held("note") == ["note"])
         }
     }
 
