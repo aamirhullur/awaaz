@@ -129,7 +129,7 @@ import Testing
             }
             let reopened = try TakeStore(directory: directory, custody: custody)
             #expect(try reopened.bookmarks(of: old.id) == [12.5, 62])
-            #expect(try reopened.exportedMeetings().first?.bookmarks == [12.5, 62])
+            #expect(try reopened.storedMeeting(id: old.id)?.bookmarks == [12.5, 62])
             let single = Self.meeting(state: .ready)
             let all = Self.meeting(startedAt: Self.day.addingTimeInterval(100), state: .ready)
             for meeting in [single, all] {
