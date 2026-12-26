@@ -63,9 +63,11 @@ import Testing
 
     static func sweep(_ store: TakeStore, beforeRemoving: () -> Void = {}) throws {
         _ = try unlessBusy {
-            _ = try store.sweepUnclaimedAudio(among: store.sealedAudioFiles()) { reached in
-                if reached == .removing { beforeRemoving() }
-            }
+            _ = try store.sweepUnclaimedAudio(
+                among: store.sealedAudioFiles(),
+                reached: { reached in
+                    if reached == .removing { beforeRemoving() }
+                })
         }
     }
 
@@ -193,11 +195,11 @@ import Testing
 
     static func dieKeepingHouse(in path: String, key: String, at point: String, hit: Int) throws {
         var hits = 0
-        try reopened(path, key: key).keepHouse { reached in
+        try reopened(path, key: key).keepHouse(reached: { reached in
             guard reached.rawValue == point else { return }
             hits += 1
             if hits == hit { end() }
-        }
+        })
     }
 
     static func withDirectory(_ body: (URL) async throws -> Void) async throws {

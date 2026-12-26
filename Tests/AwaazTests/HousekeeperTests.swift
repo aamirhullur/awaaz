@@ -67,17 +67,16 @@ import Testing
         }
     }
 
-    @Test(arguments: [\Use.takes, \Use.app])
-    func useStartsTheWaitAgain(use: ReferenceWritableKeyPath<Use, Bool>) async throws {
+    @Test(arguments: [true, false]) func useStartsTheWaitAgain(byATake: Bool) async throws {
         try await withRig { rig in
             rig.housekeeper.keep(rig.store)
             #expect(await Self.quietEnds(rig))
             await rig.advance(.seconds(20))
-            rig.use[keyPath: use] = true
+            if byATake { rig.use.takes = true } else { rig.use.app = true }
             #expect(await eventually { rig.clock.sleeping == 1 })
             await rig.advance(Housekeeper.quiet * 3)
             #expect(rig.housekeeper.work == nil)
-            rig.use[keyPath: use] = false
+            if byATake { rig.use.takes = false } else { rig.use.app = false }
             #expect(await Self.quietEnds(rig))
             await rig.advance(Housekeeper.quiet)
             #expect(await eventually { rig.isDone })

@@ -24,10 +24,10 @@ extension TakeStore {
     ) -> Int {
         var sealed: [String] = []
         // ADR 0007 D122
-        let goesOn = {
+        func goesOn() -> Bool {
             guard passing() else { return false }
-            if [.pausing, .bulkPausing].contains(StoreTrace.trial) { self.queue.waitForOthers() }
-            return !self.queue.isClosing
+            if [.pausing, .bulkPausing].contains(StoreTrace.trial) { queue.waitForOthers() }
+            return !queue.isClosing
         }
         FolderLock.apply(to: directory, while: goesOn) { folder, name in
             guard sweepsAudio, folder == Self.takesDirectoryName, Self.isSealedAudio(name) else {
