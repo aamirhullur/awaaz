@@ -17,7 +17,7 @@ final class BenchSwitch {
     var hidden = false
     var still = false
     var floor = false
-    var layer = false
+    var layer = true
     var mainSeen = false
 }
 
