@@ -24,6 +24,7 @@ final class HistoryModel {
     // ADR 0011 D143
     @ObservationIgnored private var depth: Date?
     // ADR 0011 D144
+    private var listed = ""
     private(set) var found: [HistoryRow] = []
     private(set) var foundHasOlder = false
     @ObservationIgnored private var everyMatch: (query: String, found: [HistoryRow])?
@@ -53,12 +54,9 @@ final class HistoryModel {
         didSet {
             guard query != oldValue else { return }
             foundLimit = Self.limit
-            let query = searched
-            found = found.filter { Self.holds($0, query) }
             foundHasOlder = false
             endReached = nil
             find()
-            derive()
             leaveADayOnlyTheSearchReached()
         }
     }
@@ -242,7 +240,7 @@ final class HistoryModel {
     }
 
     var isSearching: Bool {
-        !searched.isEmpty
+        !listed.isEmpty
     }
 
     private var searched: String {
@@ -468,7 +466,7 @@ final class HistoryModel {
     }
 
     private func derive() {
-        let query = searched
+        let query = listed
         let filtered =
             rows.filter { filter.admits($0) && Self.matches($0, query) }
             + found.filter(filter.admits)
@@ -510,16 +508,14 @@ final class HistoryModel {
         search = nil
         slowSearch?.cancel()
         searchIsSlow = false
-        guard isSearching, hasOlder, let store, let oldest = rows.last?.startedAt else {
-            found = []
-            foundHasOlder = false
+        let query = searched
+        guard !query.isEmpty, hasOlder, let store, let oldest = rows.last?.startedAt else {
+            list([], for: query)
             return
         }
-        let query = searched
         // ADR 0011 D144
         if let everyMatch, TakeStore.holds(query, everyMatch.query) {
-            found = everyMatch.found.filter { Self.holds($0, query) }
-            foundHasOlder = false
+            list(everyMatch.found.filter { Self.holds($0, query) }, for: query)
             return
         }
         let limit = foundLimit
@@ -530,11 +526,11 @@ final class HistoryModel {
                 let ids = matches.prefix(limit).map(\.id)
                 let read = try await store.onQueue { store in try store.fixOutcomes(takes: ids) }
                 guard !Task.isCancelled else { return }
-                foundHasOlder = matches.count > limit
-                found = matches.prefix(limit).map(HistoryRow.init)
-                if !foundHasOlder { everyMatch = (query, found) }
                 outcomes.merge(Dictionary(grouping: read, by: \.takeID)) { _, new in new }
-                derive()
+                list(
+                    matches.prefix(limit).map(HistoryRow.init), for: query,
+                    hasOlder: matches.count > limit)
+                if !foundHasOlder { everyMatch = (query, found) }
                 // ADR 0011 D144
                 let waits = endReached != nil && endReached == filteredRows.last?.id
                 endReached = nil
@@ -544,6 +540,7 @@ final class HistoryModel {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                list(found.filter { Self.holds($0, query) }, for: query)
                 fail("History could not be read", error)
             }
             slowSearch?.cancel()
@@ -552,8 +549,18 @@ final class HistoryModel {
         slowSearch = Task {
             try? await Task.sleep(for: Brand.Timing.searchIsSlow)
             guard !Task.isCancelled else { return }
+            list(found.filter { Self.holds($0, query) }, for: query)
             searchIsSlow = true
         }
+    }
+
+    // ADR 0011 D144
+    private func list(_ matches: [HistoryRow], for query: String, hasOlder: Bool = false) {
+        foundHasOlder = hasOlder
+        guard query != listed || matches != found else { return }
+        listed = query
+        found = matches
+        derive()
     }
 
     // ADR 0011 D144
@@ -562,7 +569,7 @@ final class HistoryModel {
     ) throws -> [HistoryRow] {
         guard isSearching, hasOlder, let oldest else { return [] }
         return try store.takes(
-            (rows + found).map(\.id) + restored, matching: searched, before: oldest
+            (rows + found).map(\.id) + restored, matching: listed, before: oldest
         ).map(HistoryRow.init)
     }
 

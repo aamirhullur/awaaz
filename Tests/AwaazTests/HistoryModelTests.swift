@@ -233,17 +233,21 @@ import Testing
     }
 
     // ADR 0011 D144
-    @Test func aKeyFiltersTheListedTakesWithoutWaitingForTheStore() async throws {
+    @Test func thePageKeepsTheLastAnswerUntilTheNextOneOrASlowSearch() async throws {
         try await withHistory { history, store in
             let trips = try saveTrips(in: store)
             history.reload()
             let write = QuitTests.HeldWrite(in: store)
             await write.started()
+            let sections = history.sections
             history.query = "take 19"
-            #expect(history.filteredRows.count == 11)
+            #expect(history.sections == sections)
+            #expect(!history.isSearching)
             #expect(await eventually { history.searchIsSlow })
+            #expect(history.isSearching)
+            #expect(history.filteredRows.count == 11)
             history.query = "marrakesh"
-            #expect(history.filteredRows.isEmpty)
+            #expect(history.filteredRows.count == 11)
             #expect(!history.searchIsSlow)
             write.release()
             #expect(await write.failure() == nil)
@@ -281,8 +285,9 @@ import Testing
             await history.search?.value
             #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
             history.query = "marrakesh"
-            #expect(history.found.map(\.id) == [trips[2].id])
+            #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
             await history.search?.value
+            #expect(history.found.map(\.id) == [trips[0].id, trips[2].id])
         }
     }
 
@@ -325,7 +330,7 @@ import Testing
             await history.search?.value
             #expect(history.foundHasOlder)
             history.query = "take 59"
-            #expect(history.found.isEmpty)
+            #expect(history.search != nil)
             await history.search?.value
             #expect(history.found.count == 10)
         }
@@ -350,10 +355,15 @@ import Testing
             }
             history.reload()
             history.filter = .app("Notes")
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
             history.query = "take"
+            #expect(await eventually { history.searchIsSlow })
             #expect(history.filteredRows.map(\.id) == [listed.id])
             let first = try #require(history.search)
             history.loadOlder()
+            write.release()
+            #expect(await write.failure() == nil)
             await first.value
             await history.search?.value
             #expect(history.filteredRows.map(\.id) == [listed.id, old.id])

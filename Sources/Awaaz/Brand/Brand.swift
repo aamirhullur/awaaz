@@ -203,7 +203,7 @@ public enum Brand {
         // ADR 0011 D84
         public static let copiedHold: Duration = .milliseconds(1000)
         // ADR 0011 D144
-        public static let searchIsSlow: Duration = .milliseconds(150)
+        public static let searchIsSlow: Duration = .milliseconds(400)
         // ADR 0011 D85
         public static let caretBlink: Duration = .milliseconds(500)
         public static let meterBucket: Duration = .milliseconds(80)

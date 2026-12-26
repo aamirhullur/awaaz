@@ -1,3 +1,3 @@
 ### Fixed
 
-- Searching your takes no longer stutters as you type when you have months of them. The newest takes filter at once and older matches follow, and the count says "so far" while older takes are still being searched.
+- Searching your takes no longer stutters as you type when you have months of them. The search runs in the background, and when it takes longer than a moment the takes found so far show, with "so far" beside the count.
