@@ -271,10 +271,18 @@ import Testing
 
     @Test func fixesOfMoreTakesThanAQueryHasVariablesKeepTheirOrder() throws {
         try Self.withStore { store, _ in
-            let ids = (0..<40_000).map { _ in UUID() }
+            let ids = (0..<100_000).map { _ in UUID() }
+            let marks = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+            let refusal = #expect(throws: DatabaseError.self) {
+                try store.queue.read { db in
+                    _ = try db.makeStatement(
+                        sql: "SELECT * FROM fix_outcomes WHERE takeID IN (\(marks))")
+                }
+            }
+            #expect(refusal?.message == "too many SQL variables")
             var outcomes: [FixOutcome] = []
             var pending: [PendingFix] = []
-            for (place, index) in [39_999, 0, 33_000, 5, 20_000, 0].enumerated() {
+            for (place, index) in [99_999, 0, 33_000, 5, 20_000, 0].enumerated() {
                 let at = Self.day.addingTimeInterval(Double(place / 2))
                 outcomes.append(
                     FixOutcome(

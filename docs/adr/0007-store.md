@@ -738,4 +738,4 @@ The archive must still show one moment, and reading one record at a time from th
 
 Sealed audio is not in the database and is read from the store's own folder. Before each hundred takes are written the export asks the live store, in one query, which are gone (one query for each take took about 2 s of an export of 30,000, run 51889136986), and again for a take whose audio cannot be read, which keeps D108's rule for deleted takes, and which also ends the export with `TakeStoreError.closed`, its staging folder removed, if the store was closed (ADR 0012 D73).
 
-The fixes of a list of takes are looked up by one JSON list of ids. One variable for each id failed with "too many SQL variables" past 32,766 takes, and Export All with it.
+The fixes of a list of takes are looked up by one JSON list of ids. One variable for each id failed with "too many SQL variables" past 99,999 takes, the limit of the SQLCipher build the store uses, and Export All with it.
