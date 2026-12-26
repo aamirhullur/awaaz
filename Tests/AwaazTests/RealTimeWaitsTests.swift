@@ -55,6 +55,8 @@ import Testing
                 "try? await Task.sleep(for: .milliseconds(200))",
                 "try await Task.sleep(for: .milliseconds(100))",
                 "if quick == 0 { usleep(50_000) }", "usleep(60_000)",
+                "usleep(UInt32.random(in: 0..<180_000))",
+                "usleep(UInt32.random(in: 0..<180_000))",
                 "try? await Task.sleep(for: .milliseconds(300))",
                 "try? await Task.sleep(for: .milliseconds(500))",
                 "try? await Task.sleep(for: .milliseconds(50))",

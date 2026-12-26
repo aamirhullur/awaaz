@@ -75,15 +75,15 @@ nonisolated final class BenchFocus: FocusReading {
             default: .other
             }
         let caret = AccessibilityFocusReader.caret(element)
+        let bounds =
+            locatingCaret
+            ? caret.flatMap { AccessibilityFocusReader.bounds(element, at: $0) } : nil
         let height = CGDisplayBounds(CGMainDisplayID()).height
         let role = AccessibilityFocusReader.string(element, kAXRoleAttribute)
         let subrole = AccessibilityFocusReader.string(element, kAXSubroleAttribute)
         let settable = AccessibilityFocusReader.isSettable(element, kAXValueAttribute)
         let selectable = AccessibilityFocusReader.isSettable(element, kAXSelectedTextAttribute)
         let frame = AccessibilityFocusReader.frame(element)
-        let bounds =
-            locatingCaret
-            ? caret.flatMap { AccessibilityFocusReader.bounds(element, at: $0) } : nil
         return FocusedElement(
             pid: pid, role: role, subrole: subrole, value: value, isValueSettable: settable,
             isSelectedTextSettable: selectable, caret: caret,
@@ -192,8 +192,7 @@ struct CaretBenchmark {
     @Test func standIn() async throws {
         let bundle = try Self.buildStandIn()
         for (name, chars, busy) in [
-            ("busy in 100 ms pieces", 1_000, 100),
-            ("busy in 180 ms pieces", 1_000, 180),
+            ("busy in 180 ms pieces", 1_000, 180)
         ] {
             let how = NSWorkspace.OpenConfiguration()
             how.activates = true
@@ -205,7 +204,7 @@ struct CaretBenchmark {
                 while busy > 0, nowNs() - opened < 7_000_000_000 {
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                await Self.mixedPastes(name, app.processIdentifier, rounds: 80)
+                await Self.arms(name, app.processIdentifier, rounds: 130)
             }
             await Self.close(app)
         }
@@ -350,6 +349,67 @@ struct CaretBenchmark {
                 report("\(label): press to microphone asked", asked)
                 report("\(label): main thread held", held)
             }
+        }
+    }
+
+    static func arms(_ name: String, _ pid: pid_t, rounds: Int) async {
+        let names = ["before", "before again", "after"]
+        let readers = [BenchFocus(), BenchFocus(), BenchFocus()]
+        readers[2].way = .both
+        for reader in readers {
+            _ = await AccessibilityRequests.askFocused(pid) { reader.snapshot(locatingCaret: true) }
+        }
+        var times: [[Double]] = [[], [], []]
+        for _ in 0..<rounds {
+            for arm in [0, 1, 2].shuffled() {
+                let reader = readers[arm]
+                usleep(UInt32.random(in: 0..<180_000))
+                let began = nowNs()
+                _ = await AccessibilityRequests.askFocused(pid) {
+                    reader.snapshot(locatingCaret: true)
+                }
+                _ = await AccessibilityRequests.askFocused(pid) { reader.surroundings() }
+                times[arm].append(Double(nowNs() - began) / 1e6)
+            }
+        }
+        for arm in 0..<3 { report("\(name): \(names[arm])", times[arm]) }
+        for arm in 0..<2 {
+            let gaps = zip(times[2], times[arm]).map { $0 - $1 }
+            let mean = gaps.reduce(0, +) / Double(gaps.count)
+            let spread = gaps.reduce(0) { $0 + ($1 - mean) * ($1 - mean) }
+            let error = (spread / Double(gaps.count - 1) / Double(gaps.count)).squareRoot()
+            say("BENCH \(name): after minus \(names[arm]) \(mean) standard error \(error)")
+        }
+        await AccessibilityRequests.askFocused(pid) {
+            guard let element = AccessibilityFocusReader.focusedUIElement() else { return }
+            var single: [Int32: [Double]] = [:]
+            var batch: [Int32: [Double]] = [:]
+            let list =
+                [
+                    kAXSelectedTextRangeAttribute, AccessibilityFocusReader.selectedMarkerRange,
+                    AccessibilityFocusReader.chromiumNode,
+                ] as CFArray
+            for _ in 0..<120 {
+                for isBatch in [true, false].shuffled() {
+                    usleep(UInt32.random(in: 0..<180_000))
+                    let began = nowNs()
+                    var one: CFTypeRef?
+                    var many: CFArray?
+                    let code =
+                        isBatch
+                        ? AXUIElementCopyMultipleAttributeValues(element, list, [], &many)
+                        : AXUIElementCopyAttributeValue(
+                            element, kAXSelectedTextRangeAttribute as CFString, &one)
+                    let took = Double(nowNs() - began) / 1e6
+                    if isBatch {
+                        batch[code.rawValue, default: []].append(took)
+                    } else {
+                        single[code.rawValue, default: []].append(took)
+                    }
+                }
+            }
+            for (code, took) in single { report("\(name): range alone, code \(code)", took) }
+            for (code, took) in batch { report("\(name): three in one, code \(code)", took) }
         }
     }
 
