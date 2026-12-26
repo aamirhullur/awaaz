@@ -1804,7 +1804,7 @@ A height fraction as a y coordinate: silence sits one point above the bottom of 
 
 Where: `Sources/Awaaz/Trace/TraceView.swift` (TraceView)
 
-The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing from the display clock while `isRunning`.
+The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing while `isRunning`, moved by Core Animation (D442). The caret blinks from a clock of its own, which runs only while the take is being written.
 
 ### D314. App icon falls back when unbundled
 
@@ -2427,3 +2427,19 @@ So a titled call's row has its title first, in the size of an untitled row's tex
 The panel's header says the title in place of "Zoom call" once the calendar has answered, and keeps the app's icon beside it, so which call it is stays plain; VoiceOver says both. The menu behind the panel's button says it too. A menu grows with its text, so the title is cut to the width the last take's line may have (D23, ADR 0010 D53); with Recording and the time around it, that line can be the widest in the menu while a titled call records. They say the title only once the meeting has taken it, so they never show one the saved meeting does not have, and keep saying it until the call has been saved and sorted. The page observes it as it does the lines (D367), so the row and the open call are named as the calendar answers, before a word is said. A calendar turned off during the call takes back the event's names (ADR 0017 D60) and leaves the title, on the screen as on the saved meeting. The line beside the page's Stop button and the sidebar's pill still say Zoom call: they say what is being listened to, in a few words.
 
 A calendar's title can be of any length, where "Zoom call" never was. The open call's header gave the title its full width, so one past about 60 characters pushed the back button and the search field out of the window. It now shrinks and then ends in "..." at the page's width, on a row of its own (D135). In the list, the open call and the panel, resting the pointer on the title shows all of it. The panel is used while the call's app is in front, and macOS shows no such help in the windows of an app that is not, so the panel's window asks for it.
+
+### D442. Core Animation moves the trace's line between levels
+
+Where: `Sources/Awaaz/Trace/TraceLine.swift` (TraceLine, TraceLineView), `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.glide(from:springs:)), `Sources/Awaaz/Trace/TraceView.swift` (TraceView.line), `Tests/AwaazTests/TraceGlideTests.swift`, `Tests/AwaazUITests/TraceDrawingTests.swift`
+
+The line was drawn again by SwiftUI on every display frame of a take. Its whole path until the next level is known the moment a level arrives, so the app now hands that path to Core Animation once per level, about 12 times a second, and draws nothing in between. With the words at rest (D443) that takes the main thread from about 90 ms to 25 ms a second. Without that it saves nothing, because the words' clock still redraws every frame, so it goes in after D443 (measured on a GitHub runner at 60 Hz, 2026-12-26). The window server's own work, 230 to 330 ms a second on that runner, stays about the same.
+
+`LevelHistory.glide(from:springs:)` samples the same function that drew each frame before: 240 times a second for the 0.25 s spring, and straight lines after it, since the scroll has a constant speed. A point enters at the right and leaves at the left when the scroll passes a whole bucket, so there are two samples around each such moment. Every sample has the same number of points, as Core Animation needs to go from one path to the next; points that are not shown lie on the last one that is. The line is laid out from the slot's right edge, so a slot that grows moves it without a new path. While it grows its right edge falls between two pixels, and SwiftUI rounds a Canvas's edge to the nearer one but cuts an AppKit view's width down. So the view is always as wide as the widest slot, which is whole, and is held at the slot's right edge: the line then lands on the same pixel as a Canvas does. The test compares the two drawings at widths and places between pixels.
+
+A level that comes late finds the line at rest at the end of its path, as it was before.
+
+A new path takes a frame or so to reach the window server, and by then the old one has ended, so the line rested between two levels and then caught up. Each path therefore starts `handOver` (34 ms, two frames at 60 Hz) after its level, on top of the old path, which goes on until then. The line is that much behind the sound and never has to jump. In nine films with the old and new line on the same levels, the line stood nearly still for 75 frame steps when drawn from the display clock, 153 without the hand over and 26 with it. Delays from 17 to 50 ms did equally well.
+
+Core Animation smooths a path's edges in its own way, and a dense zigzag came out about 5% fuller at 1x. The line is therefore drawn at twice the screen's scale and scaled down (`rasterizationScale`), which came closest to the old line of the 13 settings tried, at 1x and at 2x, for no measurable work. No pixel is now more than 39 of 255 from the old line, against 95 before.
+
+Over ten made-up takes (a start, talk, silence, loud, late, missing and bunched levels, a stalled main thread, a release and a short take) no point of the new path is more than 0.07 pt from the old one at the same moment of the take.
