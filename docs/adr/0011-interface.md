@@ -1608,15 +1608,15 @@ Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.divergence)
 
 The index of the first word of `target` that is not the transcript's word at the same place, or nil while the target only repeats the transcript. Unless final, the target's last word may be a prefix of the transcript's, since a token can end mid-word.
 
-### D281. Preview text laid out once, drawn per word
+### D281. Preview text is its last lines, drawn per word
 
 Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock)
 
-The live words, one text laid out once at the card's width with plain wrapping, drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top.
+The live words, wrapped plainly at the card's width and drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top. Only the last lines are given to SwiftUI (D425), and a new text is composed once, not once a frame (D428).
 
 ### D282. Preview text uses 20 pt leading
 
-Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.lineSpacing)
+Where: `Sources/Awaaz/Preview/PreviewDrawnWords.swift` (PreviewDrawnWords.lineSpacing)
 
 The extra spacing that lifts the system line height to the 20 pt leading.
 
@@ -1648,7 +1648,7 @@ Done at the end of a carried take's caption row, with esc inside it. Drawn, not 
 
 Where: `Sources/Awaaz/Preview/PreviewWordIndex.swift` (PreviewWordIndex)
 
-Marks each word's run in the preview text with its index, so the renderer can give every word its own opacity and color while the text is laid out once.
+Marks each word's run in the preview text with its index, so the renderer can give every word its own opacity and color in one text.
 
 ### D288. Words tinted by color multiply over white
 
@@ -2427,3 +2427,59 @@ So a titled call's row has its title first, in the size of an untitled row's tex
 The panel's header says the title in place of "Zoom call" once the calendar has answered, and keeps the app's icon beside it, so which call it is stays plain; VoiceOver says both. The menu behind the panel's button says it too. A menu grows with its text, so the title is cut to the width the last take's line may have (D23, ADR 0010 D53); with Recording and the time around it, that line can be the widest in the menu while a titled call records. They say the title only once the meeting has taken it, so they never show one the saved meeting does not have, and keep saying it until the call has been saved and sorted. The page observes it as it does the lines (D367), so the row and the open call are named as the calendar answers, before a word is said. A calendar turned off during the call takes back the event's names (ADR 0017 D60) and leaves the title, on the screen as on the saved meeting. The line beside the page's Stop button and the sidebar's pill still say Zoom call: they say what is being listened to, in a few words.
 
 A calendar's title can be of any length, where "Zoom call" never was. The open call's header gave the title its full width, so one past about 60 characters pushed the back button and the search field out of the window. It now shrinks and then ends in "..." at the page's width, on a row of its own (D135). In the list, the open call and the panel, resting the pointer on the title shows all of it. The panel is used while the call's app is in front, and macOS shows no such help in the windows of an app that is not, so the panel's window asks for it.
+
+### D425. The preview composes the lines that show and two more
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines, PreviewLines.kept, PreviewLines.follow(_:width:)), `Sources/Awaaz/Preview/PreviewTail.swift` (PreviewTail), `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.Lines, PreviewTextBlock.leavingTail), `Tests/AwaazTests/PreviewLinesTests.swift`, `Tests/AwaazUITests/PreviewTailTests.swift`
+
+The block gave SwiftUI every word of the take and showed the last five lines. On a GitHub runner a change of words took 5.7 ms of the main thread at 8 words, 25 ms at 150 and 196 ms at 1,500, and at 2,400 words, about 16 minutes of speech, the test process ran out of stack (D429). So the words before the last seven lines are left out: five that show, and two to spare.
+
+Where the cut falls decides whether the lines that stay keep their words. It has to be a line break of the whole text: cut anywhere else, 28 of 30 tries drew something else. SwiftUI does not say where it breaks a text it was not given, so TextKit 2 lays the words out in the same font at the same width. Compared with SwiftUI on the runner for 17 kinds of text (English, Arabic, Hebrew, Hindi, Chinese, Japanese, Thai, emoji, mixed directions, long words, new lines), it broke every line in the same place, where Core Text's typesetter did not. A line can start inside a word, for a word longer than a line and for languages that use no spaces, so a start is a word and an offset into it.
+
+TextKit is not asked for the whole take each time. The starts found are kept, and the next words are laid out from a line or two before the first word that changed: a word that changes can move the break before it, and nothing earlier. Growth at the end costs a few lines however long the take is; a change near the start costs one layout of the words after it, as does growth inside one endless word, which is what a language with no spaces gives. The leaving words of a settle begin with the starts the live words had, since they are the same words.
+
+Nothing is cut while the take has fifteen lines or fewer, about 160 words: until then the whole text is drawn, as it always was, and its breaks are checked before the first cut (D430).
+
+### D426. A cut paragraph keeps its direction
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.Start.direction, PreviewLines.words(_:from:)), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.Word.holdsRightToLeft)
+
+A paragraph runs left to right or right to left by its first letter, which the cut can leave out: a take that begins in English and goes on in Arabic would turn around, and so would one that begins in Arabic and goes on in English. So text cut inside a paragraph gets an invisible mark of the paragraph's direction in front. Text with no right to left letters, in a paragraph that runs left to right, does not need it.
+
+The first letter can come late: a take that opens with a few lines of numbers has no direction of its own until a word follows, and that word turns the lines before it too. So a line with no letter before it in its paragraph is not a place to go on from (D425), and the paragraph is laid out again from its start.
+
+### D427. The tail is drawn where the whole text would be
+
+Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer.offset(of:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyFrameIsTheWholeTextsLastLines(_:scale:))
+
+Lines are 21.334 pt apart, and SwiftUI rounds a text's height up to a pixel before the block lines its bottom up. How much that adds depends on the number of lines, so the same line sat up to 0.67 pt higher or lower with older lines left out, and its letters were drawn differently. The renderer moves the tail by the difference between the two roundings. The test holds frames of a scripted take against the whole text, pixel for pixel; with `AWAAZ_BENCH=1` it films every step of each motion, at both display scales, with and without reduced motion and increased contrast.
+
+### D428. Only new words reach the text block, and its clock goes on drawing
+
+Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.==, PreviewTextBlock.body), `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content)
+
+The block compares its text, width and height, so a redraw of the pill for another reason does not reach it. The lines are found, the text composed and the accessibility label, which holds the whole text, joined when one of those changes, and not on each tick of the clock.
+
+Each tick still draws the words again, moving or not. Not drawing them while none moves was tried and cost more: the trace beside them has a clock of its own, and a tick of it that changes nothing makes SwiftUI ask for the next one at once. On a GitHub runner the main thread then worked about 800 ms a second at 8 words, with levels coming in and words being said, against 550 to 660 with the whole text drawn each tick and 290 to 570 with the last lines drawn each tick (2026-12-26). Stopping the block's clock did the same. The words can rest once the trace does.
+
+### D429. The preview's text is a balanced tree
+
+Where: `Sources/Awaaz/Preview/PreviewTail.swift` (PreviewTail.composed(_:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aTakeOfAnyLengthDraws())
+
+A `Text` made of two others is resolved by calling itself for each, so adding one word at a time to the text before it went one call deeper per word, and overflowed the stack at 2,400 words. Joining halves goes as deep as the logarithm of the count, and draws the same pixels. The cut already keeps the count small; this makes the depth safe whatever the words are.
+
+### D430. A line that breaks elsewhere ends the cutting
+
+Where: `Sources/Awaaz/Preview/PreviewLineCheck.swift` (PreviewLineCheck), `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.whole, PreviewLines.tail(of:width:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aBreakGuessedWrongNeverShows(), PreviewTailTests.aLongTakeDrawnWholeDoesNotCrash())
+
+The cut is right only while TextKit 2 and SwiftUI break lines in the same places (D425), and a macOS update could change either. So each time the text is drawn, the renderer compares where SwiftUI's lines start with where they were expected, counted from the start of each paragraph as SwiftUI counts them. After one difference every word is given to SwiftUI again until the text is next empty, which is the next take.
+
+A person does not see the change. While words are added, a cut falls on a line that was drawn, and compared, as one of the last lines before it: the words after it already sat on the lines they keep. Only text that changes by more than the kept lines at once, such as a rewrite at release, can be cut at a break not yet drawn; there the words are new, and at worst its oldest lines wrap again at the next change.
+
+Drawn whole, a long take is as slow as it was before D425, and does not overflow the stack (D429).
+
+### D431. TextKit is told to avoid a word left alone
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.breaking), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyWordAddedBreaksWhereItWasExpected(_:))
+
+SwiftUI breaks with the standard strategy: a paragraph whose last line would hold one word takes a second one from the line before. TextKit's default strategy does not, so the two differed at the end of such a paragraph, and once more words followed a new line the cut could fall on a break that was not drawn. The first comparison of the two (D425) had no such ending in it; the check of D430 found it. The test adds a word at a time, so every ending comes up.
