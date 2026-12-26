@@ -423,12 +423,57 @@ func burdened(_ work: () -> Void) {
     for burner in burners { burner.terminate() }
 }
 
+func film(_ name: String, _ seconds: Int, _ work: () -> Void) {
+    let camera = Process()
+    camera.executableURL = URL(filePath: "/usr/sbin/screencapture")
+    camera.arguments = ["-v", "-x", "-V", "\(seconds)", "\(out.path)/film-\(name).mov"]
+    do { try camera.run() } catch { return say("no camera: \(error)") }
+    rest(2)
+    work()
+    camera.waitUntilExit()
+}
+
+func films() {
+    let run = Run("films")
+    run.launch(["--e2e-paced", "--e2e-speech", speech], sampling: false)
+    run.quit()
+    run.launch(["--e2e-paced", "--e2e-speech", speech], sampling: false)
+    rest(8)
+    for mode in ["none", "layer"] {
+        send("fix \(mode)")
+        send("talk 0")
+        film("take-\(mode)", 9) {
+            key(true)
+            rest(3)
+            key(false)
+        }
+        rest(2)
+    }
+    send("page today")
+    rest(2)
+    for mode in ["none", "hidden", "layer"] {
+        send("fix \(mode)")
+        send("close")
+        rest(1)
+        key(true)
+        rest(2)
+        film("reopen-\(mode)", 7) {
+            send("page today")
+            rest(2)
+        }
+        key(false)
+        rest(3)
+    }
+    run.quit()
+}
+
 if environment["BENCH_STAGE"] == "compare" {
+    films()
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()
     run.launch(["--e2e-paced"], sampling: false)
-    rest(25)
+    rest(20)
     let pill = ["none", "still", "layer", "still+layer"]
     compare(run, "window never opened", pill, words: [8, 25, 150], talk: 8)
     burdened {

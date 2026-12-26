@@ -2435,3 +2435,9 @@ Where: `Sources/Awaaz/Preview/MiniPillTrace.swift` (MiniPillTrace), `Tests/Awaaz
 A closed main window keeps its views, so once it had been opened the mini pill in it went on drawing every display frame of every take. In the optimized app on a GitHub runner at 60 Hz that was about half the main thread's work while a take was on screen (356 ms a second with 25 words said, against 167 before the window was first opened). macOS says when a window can be seen: not when it is closed, minimized, hidden with the app or fully covered. While it cannot, the trace's clock stops.
 
 The levels still reach the trace, about 12 times a second, and each draws it once, because macOS tells the app that a window is back only after it is on screen: the line that shows first is at most one level old. After release no levels come and the line drains by the clock alone, so while awaaz writes, for a second or so, the clock runs whether or not the window can be seen. A window that has not said anything yet counts as seen.
+
+### D442. Core Animation moves the trace's line between levels
+
+Where: `Sources/Awaaz/Trace/TraceLine.swift` (TraceLine, TraceLineView), `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.glide(from:springs:)), `Sources/Awaaz/Trace/TraceView.swift` (TraceView.line), `Tests/AwaazTests/TraceGlideTests.swift`, `Tests/AwaazUITests/TraceDrawingTests.swift`
+
+A draft: the numbers are being measured.
