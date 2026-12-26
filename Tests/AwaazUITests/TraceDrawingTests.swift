@@ -131,13 +131,14 @@ extension OffscreenUI {
             let (old, new) = try (ink(isRunning: false), ink(isRunning: true))
             print("trace slot \(width) at \(x): old \(old) new \(new)")
             #expect(old.total > 0)
-            #expect(abs(old.center - new.center) <= 0.5)
-            #expect(abs(old.total - new.total) <= 0.12 * old.total)
+            let changed = old.columns.indices.filter { old.columns[$0] != new.columns[$0] }
+            let left = old.columns.firstIndex { $0 > 0 } ?? 0
+            #expect(changed.allSatisfy { abs($0 - left) <= 1 }, "columns \(changed)")
+            #expect(changed.count <= 1, "columns \(changed)")
         }
 
         private struct Ink: CustomStringConvertible {
             var total = 0.0
-            var center = 0.0
             var columns: [Int] = []
 
             init(_ image: Sheet.Pixels) {
@@ -148,13 +149,11 @@ extension OffscreenUI {
                     }
                     columns.append(Int(column))
                     total += column
-                    center += column * Double(x)
                 }
-                center /= max(total, 1)
             }
 
             var description: String {
-                "\(Int(total)) at \(center) \(columns)"
+                "\(Int(total)) \(columns)"
             }
         }
 
@@ -254,6 +253,7 @@ extension OffscreenUI {
                 clock: CFTimeInterval
             ) {
                 view.setFrameSize(CGSize(width: width, height: Brand.Panel.traceHeight))
+                view.slotWidth = width
                 view.show(levels, color: color, springs: true, at: now, clock: clock)
                 for layer in view.layer?.sublayers ?? [] {
                     layer.position.x += 4

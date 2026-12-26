@@ -7,21 +7,14 @@ struct TraceLine: NSViewRepresentable {
     let levels: LevelHistory
     let color: Color
     let springs: Bool
+    let slotWidth: CGFloat
 
     func makeNSView(context: Context) -> TraceLineView { TraceLineView() }
 
     func updateNSView(_ view: TraceLineView, context: Context) {
+        view.slotWidth = slotWidth
         view.show(
             levels, color: color.resolve(in: context.environment).cgColor, springs: springs)
-    }
-
-    // ADR 0011 D442
-    func sizeThatFits(
-        _ proposal: ProposedViewSize, nsView: TraceLineView, context: Context
-    ) -> CGSize? {
-        let size = proposal.replacingUnspecifiedDimensions()
-        let scale = context.environment.displayScale
-        return CGSize(width: (size.width * scale).rounded(.up) / scale, height: size.height)
     }
 }
 
@@ -36,6 +29,10 @@ final class TraceLineView: NSView {
     private let clip = CALayer()
     private let line = CAShapeLayer()
     private var shown: Shown?
+
+    var slotWidth: CGFloat = 0 {
+        didSet { if slotWidth != oldValue { still { place() } } }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -66,7 +63,10 @@ final class TraceLineView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        still { line.contentsScale = window?.backingScaleFactor ?? line.contentsScale }
+        still {
+            line.contentsScale = window?.backingScaleFactor ?? line.contentsScale
+            place()
+        }
     }
 
     func show(
@@ -98,8 +98,11 @@ final class TraceLineView: NSView {
     private static let glide = "glide"
 
     private func place() {
-        clip.frame = CGRect(x: 0, y: -1, width: bounds.width, height: bounds.height + 2)
-        line.position = CGPoint(x: bounds.width, y: 1)
+        let scale = window?.backingScaleFactor ?? 1
+        let width = (slotWidth * scale).rounded() / scale
+        clip.frame = CGRect(
+            x: bounds.width - width, y: -1, width: width, height: bounds.height + 2)
+        line.position = CGPoint(x: width, y: 1)
     }
 
     private func still(_ change: () -> Void) {
