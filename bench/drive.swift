@@ -433,13 +433,13 @@ func film(_ name: String, _ seconds: Int, _ work: () -> Void) {
     camera.waitUntilExit()
 }
 
-func films() {
+func films(_ part: String) {
     let run = Run("films")
     run.launch(["--e2e-paced", "--e2e-speech", speech], sampling: false)
     run.quit()
     run.launch(["--e2e-paced", "--e2e-speech", speech], sampling: false)
     rest(8)
-    for mode in ["none", "layer"] {
+    for mode in part == "pill" ? ["none", "layer"] : [] {
         send("fix \(mode)")
         send("talk 0")
         film("take-\(mode)", 9) {
@@ -449,9 +449,11 @@ func films() {
         }
         rest(2)
     }
-    send("page today")
-    rest(2)
-    for mode in ["none", "hidden", "layer"] {
+    if part == "window" {
+        send("page today")
+        rest(2)
+    }
+    for mode in part == "window" ? ["none", "hidden", "layer"] : [] {
         send("fix \(mode)")
         send("close")
         rest(1)
@@ -468,25 +470,29 @@ func films() {
 }
 
 if environment["BENCH_STAGE"] == "compare" {
-    films()
+    let part = environment["BENCH_PART"] ?? "pill"
+    films(part)
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()
     run.launch(["--e2e-paced"], sampling: false)
     rest(20)
     let pill = ["none", "still", "layer", "still+layer"]
-    compare(run, "window never opened", pill, words: [8, 25, 150], talk: 8)
-    burdened {
-        compare(run, "window never opened, loaded", pill, words: [8, 25], talk: 8)
+    if part == "pill" {
+        compare(run, "window never opened", pill, words: [8, 25, 150], talk: 8)
+        burdened {
+            compare(run, "window never opened, loaded", pill, words: [8, 25], talk: 8)
+        }
+    } else {
+        send("page today")
+        rest(2)
+        compare(run, "window open", ["none", "hidden", "still", "layer"], words: [25], talk: 8)
+        send("close")
+        rest(2)
+        compare(
+            run, "window closed", ["none", "hidden", "still", "layer", "hidden+layer"],
+            words: [25, 750], talk: 8)
     }
-    send("page today")
-    rest(2)
-    compare(run, "window open", ["none", "hidden", "still", "layer"], words: [25], talk: 8)
-    send("close")
-    rest(2)
-    compare(
-        run, "window closed", ["none", "hidden", "still", "layer", "hidden+layer"],
-        words: [25, 750], talk: 8)
     run.quit()
 } else {
     profile()

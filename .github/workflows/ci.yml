@@ -34,6 +34,10 @@ jobs:
   # Throwaway branch, never merged: builds the app as script/build.sh does for a release, runs it
   # through bench/drive.swift and keeps the numbers and the samples.
   bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pill, window]
     runs-on: xcode-27
     timeout-minutes: 75
     env:
@@ -71,6 +75,7 @@ jobs:
         env:
           BENCH_REAL: "1"
           BENCH_STAGE: compare
+          BENCH_PART: ${{ matrix.part }}
         run: |
           set -o pipefail
           export BENCH_APP="$PWD/.build-bench/dist/Awaaz E2E.app" BENCH_OUT="$RUNNER_TEMP/out"
@@ -84,7 +89,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: profile
+          name: profile-${{ matrix.part }}
           path: ${{ runner.temp }}/profile.tgz
           if-no-files-found: ignore
   look:
