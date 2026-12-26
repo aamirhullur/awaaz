@@ -20,8 +20,11 @@ extension TakeStore {
                 Log.store.error("Could not remove the export's copy of the store: \(error)")
             }
         }
+        let database = directory.appending(path: Self.databaseName)
         return TakeStore(
-            self, reading: try queue.copy(to: copy.path(percentEncoded: false)))
+            self,
+            reading: try queue.copy(
+                database.path(percentEncoded: false), to: copy.path(percentEncoded: false)))
     }
 
     func takeIDs() throws -> [UUID] {

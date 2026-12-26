@@ -141,7 +141,7 @@ import Testing
                     .path(percentEncoded: false)
                 moment = TakeStore(
                     store,
-                    reading: try store.queue.copy(to: path) { _, _ in
+                    reading: try store.queue.copy("", to: path) { _, _ in
                         errno = ENOTSUP
                         return -1
                     })
@@ -264,7 +264,7 @@ import Testing
             try Data().write(to: url)
             var array = JSONArrayFile<Int>(
                 writingTo: try FileHandle(forReadingFrom: url), encoder: Exporter.encoder)
-            #expect(throws: (any Error).self) { try array.append(1) }
+            #expect(throws: (any Error).self) { try array.append([1]) }
             #expect(throws: (any Error).self) { try array.finish() }
         }
     }

@@ -16,8 +16,9 @@ struct JSONArrayFile<Element: Encodable> {
         self.init(writingTo: try FileHandle(forWritingTo: url), encoder: encoder)
     }
 
-    mutating func append(_ element: Element) throws {
-        let alone = try encoder.encode([element])
+    mutating func append(_ elements: [Element]) throws {
+        guard !elements.isEmpty else { return }
+        let alone = try encoder.encode(elements)
         var piece = Data((isEmpty ? "[\n" : ",\n").utf8)
         piece.append(alone.dropFirst(2).dropLast(2))
         try file.write(contentsOf: piece)
