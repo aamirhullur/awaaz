@@ -236,29 +236,84 @@ private final class PairDecoder: WindowDecoding {
 
     func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) {
         loop.last = snapshot.token
-        loop.before.h.baseAddress!.update(
-            from: snapshot.h.dataPointer.assumingMemoryBound(to: Float.self), count: 1280)
-        loop.before.c.baseAddress!.update(
-            from: snapshot.c.dataPointer.assumingMemoryBound(to: Float.self), count: 1280)
+        for index in 0..<1280 {
+            loop.before.h[index] = snapshot.h[index].floatValue
+            loop.before.c[index] = snapshot.c[index].floatValue
+        }
     }
 
     func reset() throws { loop.reset() }
+}
+
+private final class Heard: Sendable {
+    struct Sum {
+        var windows: [Int] = []
+        var seconds: [Double] = []
+        var live = 0
+        var differing: [String] = []
+    }
+    private let held = Mutex(Sum())
+    var sum: Sum { held.withLock { $0 } }
+    func add(_ change: (inout Sum) -> Void) { held.withLock { change(&$0) } }
+    func clear() { held.withLock { $0 = Sum() } }
+}
+
+private final class BothLive: WindowDecoding {
+    let main: any WindowDecoding
+    let other: any WindowDecoding
+    let heard: Heard
+
+    init(_ main: any WindowDecoding, _ other: any WindowDecoding, _ heard: Heard) {
+        self.main = main
+        self.other = other
+        self.heard = heard
+    }
+
+    func decode(
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
+    ) throws -> [UnifiedRnntDecoder.Emission] {
+        other.restore(main.snapshot())
+        let said = try main.decode(
+            encoded: encoded, frameRange: frameRange, globalFrameOffset: globalFrameOffset)
+        let also = try other.decode(
+            encoded: encoded, frameRange: frameRange, globalFrameOffset: globalFrameOffset)
+        let difference = Identity.difference(said, also)
+        heard.add {
+            $0.live += 1
+            if let difference { $0.differing.append("live: \(difference)") }
+        }
+        return said
+    }
+
+    func snapshot() -> UnifiedRnntDecoder.Snapshot { main.snapshot() }
+    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) { main.restore(snapshot) }
+    func reset() throws { try main.reset() }
 }
 
 private actor SplitWhole: WholeTakeHearing {
     let encoder: MLModel
     let extractor = UnifiedMelExtractor(windowSamples: 240_000)
     let loop: any Greedy
+    let other: (any Greedy)?
+    let heard: Heard?
     let tokenizer: Tokenizer
     private var encodeMs = 0.0
     private var decodeMs = 0.0
 
-    init(_ directory: URL, pair: Bool) async throws {
+    init(_ directory: URL, pair: Bool, heard: Heard? = nil) async throws {
         encoder = try await ModelWorkBenchmark.whole(directory)
+        self.heard = heard
         if pair {
             loop = try pairLoop(directory)
         } else {
             loop = PresentLoop(try await ModelWorkBenchmark.present(directory))
+        }
+        if heard == nil {
+            other = nil
+        } else if pair {
+            other = PresentLoop(try await ModelWorkBenchmark.present(directory))
+        } else {
+            other = try pairLoop(directory)
         }
         tokenizer = try Tokenizer(
             vocabPath: directory.appending(path: ModelNames.ParakeetUnified.vocab))
@@ -280,6 +335,17 @@ private actor SplitWhole: WholeTakeHearing {
             encoded, 0..<min(frames.intValue, encoded.shape[2].intValue))
         encodeMs = ms(encodedAt - began)
         decodeMs = ms(ModelWorkBenchmark.clock.now - encodedAt)
+        if let other, let heard {
+            other.reset()
+            let also = try other.decode(
+                encoded, 0..<min(frames.intValue, encoded.shape[2].intValue))
+            let difference = Identity.difference(emissions, also)
+            heard.add {
+                $0.windows.append(samples.hashValue)
+                $0.seconds.append(Double(samples.count) / 16_000)
+                if let difference { $0.differing.append("whole: \(difference)") }
+            }
+        }
         var windows: [ChunkProcessor.TokenWindow] = emissions.map {
             (
                 token: $0.token, timestamp: $0.frame, confidence: $0.prob, duration: 0,
@@ -513,29 +579,26 @@ struct ModelWorkBenchmark {
 
     @Test func aGraphsCost() async throws {
         let directory = try #require(Self.model())
-        var builds: [Double] = []
-        for _ in 0..<12 {
-            let started = Self.clock.now
-            let loop = try pairLoop(directory)
-            builds.append(ms(Self.clock.now - started))
-            loop.reset()
-        }
-        print("BENCH build both graphs: first \(fixed(builds[0])) ms, all \(spread(builds))")
         let before = footprint()
+        let building = Self.clock.now
         let pair = try pairLoop(directory)
+        let first = ms(Self.clock.now - building)
         let built = footprint()
         pair.reset()
-        try pair.predict()
-        try pair.joint.run()
-        let ran = footprint()
-        let sizes = [pair.predictor.graph.size, pair.joint.graph.size].map {
-            fixed(Double($0) / 1_048_576)
+        for _ in 0..<100 {
+            try pair.predict()
+            try pair.joint.run()
         }
-        let work = [pair.predictor.workspaceBytes, pair.joint.workspaceBytes].map { $0 / 1024 }
+        let ran = footprint()
         print(
-            "BENCH memory of the pair: graphs \(sizes) MB, workspaces \(work) KB, footprint grew \(fixed(built - before)) MB built and \(fixed(ran - before)) MB after a run"
+            "BENCH memory of the pair, nothing built before: footprint \(fixed(before)) MB, grew \(fixed(built - before)) MB built and \(fixed(ran - before)) MB after 100 runs; first build \(fixed(first)) ms"
         )
+        let second = try pairLoop(directory)
+        second.reset()
+        try second.predict()
+        try second.joint.run()
         let start = footprint()
+        print("BENCH memory of a second pair beside it: \(fixed(start - ran)) MB")
         let loading = Self.clock.now
         let present = PresentLoop(try await Self.present(directory))
         let took = ms(Self.clock.now - loading)
@@ -544,10 +607,14 @@ struct ModelWorkBenchmark {
         encoded.withUnsafeMutableBytes { bytes, _ in
             _ = memset(bytes.baseAddress!, 0, bytes.count)
         }
-        _ = try present.decode(encoded, 0..<20)
+        _ = try present.decode(encoded, 0..<100)
+        let used = footprint()
+        let again = PresentLoop(try await Self.present(directory))
+        _ = try again.decode(encoded, 0..<100)
         print(
-            "BENCH Core ML pair: loaded in \(fixed(took)) ms, footprint grew \(fixed(held - start)) MB loaded and \(fixed(footprint() - start)) MB after 20 frames"
+            "BENCH Core ML pair: loaded in \(fixed(took)) ms, footprint grew \(fixed(held - start)) MB loaded and \(fixed(used - start)) MB after 100 frames; a second one \(fixed(footprint() - used)) MB"
         )
+        withExtendedLifetime((pair, second, present, again)) {}
     }
 
     @Test func bLoopsInRandomOrder() async throws {
@@ -584,7 +651,7 @@ struct ModelWorkBenchmark {
     }
 
     private static func recognizer(
-        _ directory: URL, _ split: SplitWhole, pair: Bool
+        _ directory: URL, _ split: SplitWhole, pair: Bool, heard: Heard? = nil
     ) -> UnifiedRecognizer {
         UnifiedRecognizer(
             modelsDirectory: directory,
@@ -597,6 +664,14 @@ struct ModelWorkBenchmark {
                 let model = try await MLModel.load(
                     contentsOf: found.url, configuration: configuration)
                 let vocab = directory.appending(path: ModelNames.ParakeetUnified.vocab)
+                if let heard {
+                    let now = try await ModelWorkBenchmark.present(directory)
+                    let graphs = try PairDecoder(directory)
+                    return try LiveUnifiedEngine(
+                        config: latency.config, encoder: model,
+                        decoder: pair ? BothLive(graphs, now, heard) : BothLive(now, graphs, heard),
+                        vocab: vocab)
+                }
                 if pair {
                     return try LiveUnifiedEngine(
                         config: latency.config, encoder: model,
@@ -711,6 +786,72 @@ struct ModelWorkBenchmark {
             )
         }
         print("BENCH release to text: \(same) of \(takes.count) takes with the same text")
+    }
+
+    @Test func eTexts() async throws {
+        let directory = try #require(Self.model())
+        let names = ["Core ML", "Core ML again", "pair"]
+        let logs = names.map { _ in Heard() }
+        var recognizers: [UnifiedRecognizer] = []
+        for (arm, log) in logs.enumerated() {
+            let split = try await SplitWhole(directory, pair: arm == 2, heard: log)
+            recognizers.append(Self.recognizer(directory, split, pair: arm == 2, heard: log))
+        }
+        let files = try Self.speechFiles().filter { $0.contains("-180") }
+        let first = try Self.speech(try #require(files.first))
+        for recognizer in recognizers {
+            await recognizer.setRollingPass(true)
+            await recognizer.warmUp()
+            _ = try await Self.take(recognizer, Array(first.prefix(48_000)))
+        }
+        var takes: [(seconds: Int, file: String)] = []
+        for seconds in [3, 10, 20] {
+            for index in 0..<12 { takes.append((seconds, files[index % files.count])) }
+        }
+        var whole = 0
+        var live = 0
+        var differing: [String] = []
+        var counts: [String: [Int]] = [:]
+        for take in takes.shuffled() {
+            let samples = Array(try Self.speech(take.file).prefix(take.seconds * 16_000))
+            var texts = ["", "", ""]
+            var pasted = ["", "", ""]
+            for arm in names.indices.shuffled() {
+                logs[arm].clear()
+                let result = try await Self.take(recognizers[arm], samples)
+                texts[arm] = result.text
+                pasted[arm] = result.pasted
+                let sum = logs[arm].sum
+                whole += sum.windows.count
+                live += sum.live
+                differing += sum.differing.map { "\(names[arm]), \(take): \($0)" }
+            }
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                let sameWindows = logs[a].sum.windows == logs[b].sum.windows
+                let sameText = texts[a] == texts[b]
+                var row = counts["\(names[a]) and \(names[b])"] ?? [0, 0, 0, 0]
+                row[(sameText ? 0 : 2) + (sameWindows ? 0 : 1)] += 1
+                counts["\(names[a]) and \(names[b])"] = row
+                guard !sameText else { continue }
+                let left = texts[a].split(separator: " ")
+                let right = texts[b].split(separator: " ")
+                let at = zip(left, right).enumerated().first { $0.element.0 != $0.element.1 }?
+                    .offset
+                let from = max(0, (at ?? min(left.count, right.count)) - 2)
+                print(
+                    "BENCH other text, \(names[a]) and \(names[b]), \(take.file) \(take.seconds) s: [\(left.dropFirst(from).prefix(7).joined(separator: " "))] [\(right.dropFirst(from).prefix(7).joined(separator: " "))], pasted \(pasted[a]) \(pasted[b]), windows \(logs[a].sum.seconds.map { fixed($0) }) \(logs[b].sum.seconds.map { fixed($0) })"
+                )
+            }
+        }
+        for (name, row) in counts.sorted(by: { $0.key < $1.key }) {
+            print(
+                "BENCH texts, \(name): same text \(row[0]) with the same windows and \(row[1]) with other windows; other text \(row[2]) with the same windows and \(row[3]) with other windows"
+            )
+        }
+        print(
+            "BENCH both loops on every window of those takes: \(whole) whole windows, \(live) live decodes, \(differing.count) differing"
+        )
+        for line in differing.prefix(10) { print("BENCH differs in a take, \(line)") }
     }
 
     @Test func dIdentity() async throws {
