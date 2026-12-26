@@ -1577,3 +1577,13 @@ A field keeps lines when all of this holds: it is a text area or an editable pag
 A chat box where Return sends is no reason against lines. Awaaz never presses Return: it pastes, and a paste puts the line breaks in the box as text.
 
 The class names are asked for only when a take says a list or a stored list is pasted again, off the main thread like every read of the focused field (D254).
+
+### D259. A web view's caret is found by its text marker
+
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.locatedCaret, AccessibilityFocusReader.selectionAndMarker, AccessibilityFocusReader.caretBounds), `Tests/AwaazInsertTests/CaretBoundsTests.swift` (CaretBoundsTests)
+
+The read before a paste aims the pill's exit flight (D210), and in Safari its request by text offset (D46) holds the paste: WebKit walks the text from its start to find the offset, once more for each request, and works on past the 0.2 s timeout. WebKit names the same caret with a text marker, `AXSelectedTextMarkerRange`, and answers `AXBoundsForTextMarkerRange` for it at once, with the same rectangle.
+
+The marker is asked for in the same message as the selected range, so an app without markers gets no request more than before. The marker's rectangle counts when nothing is selected, it has a height and its middle is on a display. Otherwise the request by offset is made as before. When the app does not answer the marker request in time, the request by offset would wait as long again, so there is no caret and the element's frame stands in, as after a timeout before.
+
+From about 10,000 characters of unbroken text the request by offset timed out and the pill flew to the frame's stand-in point; it now flies to the caret.
