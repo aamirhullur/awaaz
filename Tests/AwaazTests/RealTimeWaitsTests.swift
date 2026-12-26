@@ -61,7 +61,7 @@ import Testing
                 "try await Task.sleep(for: .seconds(6))",
                 "try await Task.sleep(for: .seconds(1))",
                 "try? await Task.sleep(for: .seconds(2))",
-                "usleep(500_000)",
+                "usleep(500_000)", "usleep(500_000)", "usleep(100_000)",
                 "try? await Task.sleep(for: .seconds(1))",
                 "try? await Task.sleep(for: .milliseconds(600))",
                 "if delay > 0 { usleep(UInt32(Double(count) * delay * 1_000_000)) }",

@@ -100,6 +100,27 @@ struct OtherAppsBenchmark {
         }
     }
 
+    @Test(arguments: ["com.apple.TextEdit", "com.apple.Safari", "com.google.Chrome"])
+    func caretRequests(bundle: String) async throws {
+        let native = bundle == "com.apple.TextEdit"
+        for shape in native ? ["plain"] : ["one text", "paragraphs", "text area"] {
+            for size in native ? [10_000, 1_000_000] : [1_000, 5_000, 10_000, 20_000, 50_000] {
+                let name = shape.replacing(" ", with: "-") + "-\(size)"
+                let file =
+                    native
+                    ? try Self.file("\(name).txt", Self.text(size))
+                    : try Self.file("\(name).html", Self.page(shape, size))
+                guard
+                    let app = await Self.open(
+                        [file], bundle: bundle,
+                        arguments: native ? ["-ApplePersistenceIgnoreState", "YES"] : Self.chrome)
+                else { return }
+                await Self.measureCaret("\(bundle) \(shape) \(size)", app)
+                await Self.close(app)
+            }
+        }
+    }
+
     @Test(arguments: ["com.apple.Safari", "com.google.Chrome"])
     func realPages(bundle: String) async throws {
         do {
@@ -250,6 +271,157 @@ extension OtherAppsBenchmark {
             report("\(name), window text", times(5) { _ = system.windowText(pid: pid) })
         }
         await measureSite(name, app)
+    }
+
+    static func page(_ shape: String, _ size: Int) -> String {
+        let text = Self.text(size)
+        let lines = text.split(separator: "\n").map { "<div>\($0)</div>" }.joined()
+        let style = "style=\"width:600px;height:300px;overflow:auto\""
+        let field =
+            switch shape {
+            case "text area": "<textarea id=f \(style)>\(text)</textarea>"
+            case "paragraphs": "<div id=f contenteditable \(style)>\(lines)</div>"
+            default: "<div id=f contenteditable \(style)>\(text)</div>"
+            }
+        return """
+            <!doctype html><title>Field</title><body>\(field)<script>
+            const f=document.getElementById('f');function g(){f.focus();
+            if(f.value!==undefined){f.setSelectionRange(f.value.length,f.value.length);return}
+            const s=getSelection();s.selectAllChildren(f);s.collapseToEnd()}
+            g();addEventListener('focus',g)</script>
+            """
+    }
+
+    static func measureCaret(_ name: String, _ app: NSRunningApplication) async {
+        let pid = app.processIdentifier
+        await on(pid) {
+            let reader = AccessibilityFocusReader()
+            _ = reader.snapshot()
+            usleep(500_000)
+            guard let element = AccessibilityFocusReader.focusedUIElement(),
+                let field = AccessibilityWatchedField(element)
+            else {
+                say("BENCH \(name): nothing focused")
+                return
+            }
+            let length = (try? field.value().utf16.count) ?? 0
+            var end = CFRange(location: length, length: 0)
+            if let value = AXValueCreate(.cfRange, &end), field.selection()?.lowerBound == 0 {
+                AXUIElementSetAttributeValue(
+                    element, kAXSelectedTextRangeAttribute as CFString, value)
+            }
+            let caret = field.selection()?.lowerBound ?? -1
+            let role = AccessibilityFocusReader.string(element, kAXRoleAttribute) ?? "none"
+            say("BENCH \(name): role \(role), \(length) units, caret \(caret)")
+            func rested(_ work: () -> Void) -> [Double] {
+                var times: [Double] = []
+                while times.count < 7, times.count < 3 || times.reduce(0, +) < 1000 {
+                    var waits = 0
+                    while time({ _ = field.isSecure() }) > 20, waits < 40 {
+                        usleep(100_000)
+                        waits += 1
+                    }
+                    if waits == 40 {
+                        say("BENCH \(name): the app stayed busy")
+                        break
+                    }
+                    times.append(time(work))
+                }
+                return times.isEmpty ? [-1] : times
+            }
+            for request in [
+                kAXValueAttribute, kAXSelectedTextRangeAttribute, kAXRoleAttribute,
+                kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute,
+                kAXSelectedTextAttribute,
+            ] {
+                report(
+                    "\(name), \(request)",
+                    rested { _ = AccessibilityFocusReader.attribute(element, request) })
+            }
+            report(
+                "\(name), settable value",
+                rested { _ = AccessibilityFocusReader.isSettable(element, kAXValueAttribute) })
+            report(
+                "\(name), settable selected text",
+                rested {
+                    _ = AccessibilityFocusReader.isSettable(element, kAXSelectedTextAttribute)
+                }
+            )
+            for (place, offset) in [("start", 0), ("middle", caret / 2), ("caret", caret)] {
+                var found: CGRect?
+                report(
+                    "\(name), caret bounds at the \(place)",
+                    rested { found = AccessibilityFocusReader.bounds(element, at: offset) })
+                say("BENCH \(name), caret bounds at the \(place): \(String(describing: found))")
+            }
+            var patient: CGRect?
+            AXUIElementSetMessagingTimeout(element, 8)
+            report(
+                "\(name), caret bounds at the caret, waited out",
+                [time { patient = AccessibilityFocusReader.bounds(element, at: caret) }])
+            AXUIElementSetMessagingTimeout(element, AccessibilityFocusReader.messagingTimeout)
+            say("BENCH \(name), waited out: \(String(describing: patient))")
+            var marked: CGRect?
+            report("\(name), caret bounds by marker", rested { marked = markerBounds(element) })
+            say("BENCH \(name), by marker: \(String(describing: marked))")
+            let capture = Self.capture(pid, reader)
+            report(
+                "\(name), the read at the press",
+                rested { _ = capture.snapshot(clipboardSince: nil) })
+            report(
+                "\(name), the reads before the paste",
+                rested {
+                    _ = reader.snapshot()
+                    _ = reader.surroundings()
+                })
+            let boundless = ContextCapture(
+                focus: { withoutBounds() }, reader: OneApp(pid: pid),
+                clipboard: ClipboardWatcher(pasteboard: NoPasteboard()))
+            report(
+                "\(name), candidate press read, same but no caret bounds",
+                rested { _ = boundless.snapshot(clipboardSince: nil) })
+            report(
+                "\(name), candidate reads before the paste, same but no caret bounds",
+                rested {
+                    _ = withoutBounds()
+                    _ = reader.surroundings()
+                })
+        }
+    }
+
+    static func withoutBounds() -> FocusSnapshot? {
+        guard let element = AccessibilityFocusReader.focusedUIElement() else { return nil }
+        let value: FocusedElement.Value =
+            switch AccessibilityFocusReader.attribute(element, kAXValueAttribute) {
+            case nil: .none
+            case is String: .text
+            default: .other
+            }
+        return FocusedElement(
+            pid: AccessibilityLandingFinder.owner(of: element) ?? 0,
+            role: AccessibilityFocusReader.string(element, kAXRoleAttribute),
+            subrole: AccessibilityFocusReader.string(element, kAXSubroleAttribute), value: value,
+            isValueSettable: AccessibilityFocusReader.isSettable(element, kAXValueAttribute),
+            isSelectedTextSettable: AccessibilityFocusReader.isSettable(
+                element, kAXSelectedTextAttribute),
+            caret: AccessibilityFocusReader.caret(element),
+            frame: AccessibilityFocusReader.frame(element), caretFrame: nil
+        ).snapshot
+    }
+
+    static func markerBounds(_ element: AXUIElement) -> CGRect? {
+        guard
+            let range = AccessibilityFocusReader.attribute(element, "AXSelectedTextMarkerRange")
+        else { return nil }
+        var value: CFTypeRef?
+        guard
+            AXUIElementCopyParameterizedAttributeValue(
+                element, "AXBoundsForTextMarkerRange" as CFString, range, &value) == .success,
+            let value, CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        var rect = CGRect.zero
+        AXValueGetValue(unsafeDowncast(value, to: AXValue.self), .cgRect, &rect)
+        return rect
     }
 
     static func capture(_ pid: pid_t, _ reader: AccessibilityFocusReader) -> ContextCapture {
