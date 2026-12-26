@@ -420,7 +420,7 @@ nonisolated final class PacedRecognizer: SpeechRecognizing {
     private struct State {
         var said: [String] = []
         var fed = 0
-        var updates: AsyncThrowingStream<TranscriptUpdate, any Error>.Continuation?
+        var updates: AsyncThrowingStream<AwaazSpeech.TranscriptUpdate, any Error>.Continuation?
     }
 
     private static let words = [
@@ -432,8 +432,9 @@ nonisolated final class PacedRecognizer: SpeechRecognizing {
 
     func start(
         locale: Locale, vocabulary: [String]
-    ) async throws -> AsyncThrowingStream<TranscriptUpdate, any Error> {
-        let (updates, sink) = AsyncThrowingStream<TranscriptUpdate, any Error>.makeStream()
+    ) async throws -> AsyncThrowingStream<AwaazSpeech.TranscriptUpdate, any Error> {
+        let (updates, sink) = AsyncThrowingStream<AwaazSpeech.TranscriptUpdate, any Error>
+            .makeStream()
         state.withLock { $0 = State(updates: sink) }
         return updates
     }
@@ -452,7 +453,7 @@ nonisolated final class PacedRecognizer: SpeechRecognizing {
                 state.said.append(Self.words[state.said.count % Self.words.count])
             }
             state.updates?.yield(
-                TranscriptUpdate(
+                AwaazSpeech.TranscriptUpdate(
                     committed: state.said.dropLast(2).joined(separator: " "),
                     volatile: state.said.suffix(2).joined(separator: " ")))
         }
