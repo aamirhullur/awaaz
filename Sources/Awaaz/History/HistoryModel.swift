@@ -118,20 +118,20 @@ final class HistoryModel {
     }
 
     // ADR 0011 D143
-    func reloadAfterTake() {
-        if (try? readNewest()) != true { reload() }
+    func reloadAfterTake(_ id: HistoryRow.ID) {
+        if (try? readNewest(with: id)) != true { reload() }
     }
 
-    private func readNewest() throws -> Bool {
+    private func readNewest(with id: HistoryRow.ID) throws -> Bool {
         guard let store, !isSearching, rows.count > Self.limit,
             wholeReadDay == calendar.startOfDay(for: AppClock.now),
             let newest = rows.first?.startedAt, let oldest = rows.last?.startedAt
         else { return false }
         let records = try store.takes(since: newest)
         let known = rows.prefix { $0.startedAt >= newest }.count
-        guard try store.countTakes(since: oldest) == rows.count - known + records.count else {
-            return false
-        }
+        guard records.contains(where: { $0.id == id }),
+            try store.countTakes(since: oldest) == rows.count - known + records.count
+        else { return false }
         let fixes = Dictionary(
             grouping: try store.fixOutcomes(takes: records.map(\.id)), by: \.takeID)
         hasOlder = try !store.takes(limit: 1, before: oldest).isEmpty

@@ -36,8 +36,13 @@ import Testing
             act(whole)
         }
 
-        func takeStored() {
-            short.reloadAfterTake()
+        func save(_ take: TakeRecord) throws {
+            try store.save(take, audioData: nil)
+            takeStored(take)
+        }
+
+        func takeStored(_ take: TakeRecord) {
+            short.reloadAfterTake(take.id)
             whole.reload()
         }
 
@@ -103,7 +108,7 @@ import Testing
             for index in 1...3 {
                 let take = Self.take(index, at: Self.noon.addingTimeInterval(Double(index)))
                 try pair.store.save(take, audioData: nil)
-                pair.short.reloadAfterTake()
+                pair.short.reloadAfterTake(take.id)
                 #expect(pair.short.rows.first?.id == take.id)
                 #expect(pair.short.rows.count == 260 + index)
                 #expect(pair.short.rows.last == old, "the oldest row was read again")
@@ -118,13 +123,9 @@ import Testing
             pair.both { $0.loadOlder() }
             let old = pair.short.rows[200]
             try pair.store.delete(id: old.id)
-            try pair.store.save(
-                Self.take(1, at: Self.noon.addingTimeInterval(1)), audioData: nil)
-            pair.takeStored()
+            try pair.save(Self.take(1, at: Self.noon.addingTimeInterval(1)))
             pair.expectSame("a take deleted unreported")
-            try pair.store.save(
-                Self.take(2, at: old.startedAt.addingTimeInterval(7)), audioData: nil)
-            pair.takeStored()
+            try pair.save(Self.take(2, at: old.startedAt.addingTimeInterval(7)))
             pair.expectSame("a take stored out of order")
         }
     }
@@ -133,11 +134,25 @@ import Testing
         try await withPair(takes: 260, spacing: 3600) { pair in
             pair.both { $0.loadOlder() }
             #expect(!pair.short.hasOlder)
-            try pair.store.save(
-                Self.take(1, at: Self.noon.addingTimeInterval(-400 * 3600)), audioData: nil)
-            pair.takeStored()
+            try pair.save(Self.take(1, at: Self.noon.addingTimeInterval(-400 * 3600)))
             pair.expectSame("a take older than the list")
             #expect(pair.short.hasOlder)
+        }
+    }
+
+    @Test func aLateReceiptOnTheOlderOfTwoTakesShows() async throws {
+        try await withPair(takes: 260, spacing: 3600) { pair in
+            pair.both { $0.loadOlder() }
+            let older = Self.take(1, at: Self.noon.addingTimeInterval(1), landed: false)
+            let newer = Self.take(2, at: Self.noon.addingTimeInterval(2))
+            for take in [older, newer] { try pair.store.save(take, audioData: nil) }
+            pair.takeStored(newer)
+            #expect(pair.short.rows[1].id == older.id)
+            #expect(pair.short.rows[1].didNotLand)
+            try pair.store.update(id: older.id, receipt: Receipt(appName: "Mail", text: "late"))
+            pair.takeStored(older)
+            pair.expectSame("the older of two takes")
+            #expect(!pair.short.rows[1].didNotLand)
         }
     }
 
@@ -146,9 +161,11 @@ import Testing
             pair.both { $0.loadOlder() }
             let start = Self.noon.addingTimeInterval(5)
             for index in 0..<4 {
-                try pair.store.save(Self.take(index, at: start), audioData: nil)
-                if index != 1 { pair.takeStored() }
-                if index != 1 { pair.expectSame("take \(index) at one start time") }
+                let take = Self.take(index, at: start)
+                try pair.store.save(take, audioData: nil)
+                guard index != 1 else { continue }
+                pair.takeStored(take)
+                pair.expectSame("take \(index) at one start time")
             }
             #expect(pair.short.rows.prefix(4).allSatisfy { $0.startedAt == start })
         }
@@ -159,8 +176,7 @@ import Testing
             #expect(pair.short.rows.count == 260)
             let morning = Self.noon.addingTimeInterval(18 * 3600)
             try await AppClock.freeze(at: morning, calendar: Self.calendar) {
-                try pair.store.save(Self.take(1, at: morning), audioData: nil)
-                pair.takeStored()
+                try pair.save(Self.take(1, at: morning))
                 pair.expectSame("the first take of a day")
                 #expect(pair.short.rows.count == HistoryModel.limit)
             }
@@ -172,10 +188,7 @@ import Testing
     ) async throws {
         try await withPair(takes: count, spacing: 60) { pair in
             for index in 1...3 {
-                try pair.store.save(
-                    Self.take(index, at: Self.noon.addingTimeInterval(Double(index))),
-                    audioData: nil)
-                pair.takeStored()
+                try pair.save(Self.take(index, at: Self.noon.addingTimeInterval(Double(index))))
                 pair.expectSame("take \(index) over \(count)")
             }
         }
@@ -199,8 +212,7 @@ import Testing
                     did = "store out of order"
                     let start = clock.addingTimeInterval(
                         -Double.random(in: 1...90_000, using: &dice))
-                    try store.save(Self.take(step, at: start), audioData: nil)
-                    pair.takeStored()
+                    try pair.save(Self.take(step, at: start))
                 case 1:
                     did = "fix"
                     guard let picked else { continue }
@@ -252,13 +264,19 @@ import Testing
                     did = "older"
                     pair.both { $0.loadOlder() }
                 case 11:
-                    did = "store twice, then hear of it"
-                    for index in 0..<2 {
-                        clock.addTimeInterval(1)
-                        try store.save(Self.take(step + index, at: clock), audioData: nil)
+                    did = "store two, hear of the newer first"
+                    let takes = (1...2).map {
+                        Self.take(
+                            step, at: clock.addingTimeInterval(Double($0)), landed: false,
+                            text: "Said while the other was saved.")
                     }
-                    pair.takeStored()
-                    pair.takeStored()
+                    clock.addTimeInterval(2)
+                    for take in takes { try store.save(take, audioData: nil) }
+                    pair.takeStored(takes[1])
+                    pair.expectSame("seed \(seed), step \(step), the newer of two")
+                    try store.update(
+                        id: takes[0].id, receipt: Receipt(appName: "Mail", text: "late"))
+                    pair.takeStored(takes[0])
                 default:
                     clock.addTimeInterval([0, 1, 40, 4000].randomElement(using: &dice) ?? 1)
                     let take = Self.take(step, at: clock, landed: step % 4 != 0)
@@ -268,14 +286,13 @@ import Testing
                             FixOutcome(
                                 takeID: take.id, kind: .learned, pasted: "a", typed: "b"))
                     }
-                    pair.takeStored()
+                    pair.takeStored(take)
                 }
                 pair.expectSame("seed \(seed), step \(step), \(did)")
             }
             pair.both { $0.deleteAll() }
             pair.expectSame("seed \(seed), delete all")
-            try store.save(Self.take(1, at: clock), audioData: nil)
-            pair.takeStored()
+            try pair.save(Self.take(1, at: clock))
             pair.expectSame("seed \(seed), a take after delete all")
         }
     }

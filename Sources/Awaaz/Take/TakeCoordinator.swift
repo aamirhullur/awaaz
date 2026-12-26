@@ -2044,7 +2044,7 @@ final class TakeCoordinator {
             if let late = sessions[id]?.latePaste, record.receipt == nil {
                 try? store.update(id: id, receipt: late.receipt, landing: late.landing)
             }
-            history.reloadAfterTake()
+            history.reloadAfterTake(id)
             if let shaped = session.shaped {
                 learning.recordFirings(in: shaped)
             }
