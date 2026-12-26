@@ -22,6 +22,15 @@ private struct Tally {
     var wholeSeconds = 0.0
     var wholeJoint = 0
     var wholePredict = 0
+    var fed = 0.0
+    var windows: [WindowRun] = []
+}
+
+private struct WindowRun {
+    let began: ContinuousClock.Instant
+    let took: Double
+    let seconds: Double
+    let fed: Double
 }
 
 private final class Counter: Sendable {
@@ -113,7 +122,7 @@ private final class CountedDecoder: WindowDecoding {
 }
 
 private struct CountedWhole: WholeTakeHearing {
-    let engine: WholeUnifiedEngine
+    let engine: any WholeTakeHearing
     let counter: Counter
 
     func transcribeWithTimings(
@@ -128,6 +137,10 @@ private struct CountedWhole: WholeTakeHearing {
             $0.wholeSeconds += Double(samples.count) / 16_000
             $0.wholeJoint += samples.count / 1280 + heard.tokenTimings.count
             $0.wholePredict += 1 + heard.tokenTimings.count
+            $0.windows.append(
+                WindowRun(
+                    began: started, took: took, seconds: Double(samples.count) / 16_000,
+                    fed: $0.fed))
         }
         return heard
     }
@@ -144,13 +157,16 @@ private final class GraphRunner {
         let options = BNNSGraphCompileOptionsMakeDefault()
         defer { BNNSGraphCompileOptionsDestroy(options) }
         BNNSGraphCompileOptionsSetTargetSingleThread(options, oneThread)
-        graph = BNNSGraphCompileFromFile(url.path(percentEncoded: false), nil, options)
+        let graph = BNNSGraphCompileFromFile(url.path(percentEncoded: false), nil, options)
+        self.graph = graph
         guard graph.data != nil else { throw CocoaError(.fileReadCorruptFile) }
-        context = BNNSGraphContextMake(graph)
+        let context = BNNSGraphContextMake(graph)
+        self.context = context
         guard context.data != nil else { throw CocoaError(.fileReadCorruptFile) }
         let size = BNNSGraphContextGetWorkspaceSize(context, nil)
         let page = Int(getpagesize())
-        workspaceBytes = size > 1 << 40 ? 0 : (size + page - 1) / page * page
+        let workspaceBytes = size > 1 << 40 ? 0 : (size + page - 1) / page * page
+        self.workspaceBytes = workspaceBytes
         workspace =
             workspaceBytes > 0
             ? UnsafeMutableRawPointer.allocate(byteCount: workspaceBytes, alignment: page) : nil
@@ -521,6 +537,67 @@ private final class PlainLoop: Greedy {
     }
 }
 
+private enum LoopKind: String {
+    case present = "present loop"
+    case graph = "BNNS loop"
+    case plain = "BLAS loop"
+}
+
+private actor SplitWhole: WholeTakeHearing {
+    let encoder: MLModel
+    let extractor = UnifiedMelExtractor(windowSamples: 240_000)
+    let loop: any Greedy
+    let tokenizer: Tokenizer
+    private(set) var encodeMs: [Double] = []
+    private(set) var decodeMs: [Double] = []
+
+    init(_ directory: URL, _ kind: LoopKind) async throws {
+        encoder = try await ModelWorkBenchmark.whole(directory)
+        switch kind {
+        case .present: loop = PresentLoop(try await ModelWorkBenchmark.present(directory))
+        case .graph: loop = try GraphLoop(directory, oneThread: true)
+        case .plain: loop = try PlainLoop(directory, ahead: 8, predictor: nil)
+        }
+        tokenizer = try Tokenizer(
+            vocabPath: directory.appending(path: ModelNames.ParakeetUnified.vocab))
+    }
+
+    func transcribeWithTimings(
+        _ samples: [Float]
+    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
+        let began = ModelWorkBenchmark.clock.now
+        let padded = samples + [Float](repeating: 0, count: 240_000 - samples.count)
+        let (mel, length) = try extractor.features(window: padded, validCount: samples.count)
+        let output = try await encoder.prediction(
+            from: UnifiedEncoderFeatureProvider(mel: mel, melLength: length))
+        let encoded = try #require(output.featureValue(for: "encoder")?.multiArrayValue)
+        let frames = try #require(output.featureValue(for: "encoder_length")?.multiArrayValue)[0]
+        let encodedAt = ModelWorkBenchmark.clock.now
+        loop.reset()
+        let emissions = try loop.decode(
+            encoded, 0..<min(frames.intValue, encoded.shape[2].intValue))
+        encodeMs.append(ms(encodedAt - began))
+        decodeMs.append(ms(ModelWorkBenchmark.clock.now - encodedAt))
+        var windows: [ChunkProcessor.TokenWindow] = emissions.map {
+            (
+                token: $0.token, timestamp: $0.frame, confidence: $0.prob, duration: 0,
+                alternatives: $0.alternatives
+            )
+        }
+        windows = ChunkProcessor().collapseSeamWordDuplicates(
+            windows, vocabulary: tokenizer.vocabulary)
+        let timings = WholeUnifiedEngine.tokenTimings(
+            from: windows, secondsPerFrame: 0.08, vocabulary: tokenizer.vocabulary,
+            clipDuration: Double(samples.count) / 16_000)
+        return WholeUnifiedEngine.TranscriptionWithTimings(
+            text: tokenizer.decode(ids: windows.map(\.token)), tokenTimings: timings)
+    }
+
+    func last() -> (encode: Double, decode: Double) {
+        (encodeMs.last ?? 0, decodeMs.last ?? 0)
+    }
+}
+
 @Suite(
     .serialized, .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
 struct ModelWorkBenchmark {
@@ -633,6 +710,14 @@ struct ModelWorkBenchmark {
         for seconds in [3.0, 14.9] {
             let (encoded, frames) = try await Self.encode(
                 encoder, extractor, Array(first[..<Int(seconds * 16_000)]))
+            let clip = Array(first[..<Int(seconds * 16_000)])
+            var encodes: [Double] = []
+            for _ in 0..<8 {
+                let started = Self.clock.now
+                _ = try await Self.encode(encoder, extractor, clip)
+                encodes.append(ms(Self.clock.now - started))
+            }
+            Self.say("mel and encoder \(seconds) s", encodes)
             for (name, loop) in loops {
                 var times: [Double] = []
                 var tokens = 0
@@ -755,7 +840,7 @@ struct ModelWorkBenchmark {
     }
 
     private static func recognizer(
-        _ directory: URL, _ counter: Counter, live: Bool
+        _ directory: URL, _ counter: Counter, live: Bool, split: SplitWhole? = nil
     ) -> UnifiedRecognizer {
         UnifiedRecognizer(
             modelsDirectory: directory,
@@ -778,6 +863,11 @@ struct ModelWorkBenchmark {
                     vocab: directory.appending(path: ModelNames.ParakeetUnified.vocab))
             },
             loadWhole: { @concurrent _ in
+                if let split {
+                    _ = try await split.transcribeWithTimings(
+                        [Float](repeating: 0, count: 16_000))
+                    return CountedWhole(engine: split, counter: counter)
+                }
                 let engine = WholeUnifiedEngine()
                 try await engine.loadModels(from: directory)
                 _ = try await engine.transcribe([Float](repeating: 0, count: 16_000))
@@ -794,6 +884,7 @@ struct ModelWorkBenchmark {
             locale: Locale(identifier: "en_US"), vocabulary: [])
         let shown = Task.detached { for try await _ in updates {} }
         let began = clock.now
+        var released = began
         let used = cpuMs()
         let chunk = paced ? 320 : 1600
         for start in stride(from: 0, to: samples.count, by: chunk) {
@@ -801,7 +892,11 @@ struct ModelWorkBenchmark {
                 try await Task.sleep(
                     until: began + .seconds(Double(start) / 16_000), clock: .continuous)
             }
-            if start + chunk >= samples.count { await recognizer.released() }
+            counter.add { $0.fed = Double(start + chunk) / 16_000 }
+            if start + chunk >= samples.count {
+                released = clock.now
+                await recognizer.released()
+            }
             let part = samples[start..<min(start + chunk, samples.count)]
             let buffer = try #require(
                 AVAudioPCMBuffer(
@@ -828,6 +923,13 @@ struct ModelWorkBenchmark {
         print(
             "BENCH \(name): fed in \(Int(ms(ended - began))) ms, end to text \(Int(ms(answered - ended))) ms, \(pasted?.rawValue ?? "none"), \(text.count) characters, CPU \(Int(cpu)) ms; live encoder \(sum.liveRuns) runs \(Int(sum.liveMs)) ms, live joint \(sum.liveJoint) predictor \(sum.livePredict) calls \(Int(sum.liveDecodeMs)) ms; whole \(sum.wholeRuns) windows over \(fixed(sum.wholeSeconds, 1)) s \(Int(sum.wholeMs)) ms, joint \(sum.wholeJoint) predictor \(sum.wholePredict) calls; per second of audio: encoder \(fixed(Double(sum.liveRuns + sum.wholeRuns) / seconds)), small calls \(fixed(Double(sum.liveJoint + sum.livePredict + sum.wholeJoint + sum.wholePredict) / seconds, 1))"
         )
+        if paced, let last = sum.windows.last {
+            let earlier = sum.windows.dropLast()
+            let new = min(last.seconds, seconds - (earlier.last?.fed ?? 0))
+            print(
+                "BENCH \(name) release: release to text \(fixed(ms(answered - released), 0)) ms, last window began \(fixed(ms(last.began - released), 0)) ms after it and took \(fixed(last.took, 0)) ms over \(fixed(last.seconds, 1)) s, of which \(fixed(last.seconds - new, 1)) s an earlier rolling window heard; \(sum.windows.filter { $0.began >= released }.count) windows began after the release"
+            )
+        }
         return text
     }
 
@@ -839,10 +941,32 @@ struct ModelWorkBenchmark {
         await recognizer.setRollingPass(true)
         await recognizer.warmUp()
         let quiet = [Float](repeating: 0, count: 8000)
+        var texts: [Int: String] = [:]
         for seconds in [3, 3, 20, 40] {
-            _ = try await Self.take(
+            texts[seconds] = try await Self.take(
                 recognizer, counter, Array(speech.prefix(seconds * 16_000)) + quiet, paced: true,
                 "take \(seconds) s")
+        }
+        for kind in [LoopKind.present, .graph, .plain] {
+            let split: SplitWhole
+            do {
+                split = try await SplitWhole(directory, kind)
+            } catch {
+                print("BENCH \(kind.rawValue) did not load: \(error)")
+                continue
+            }
+            let candidate = Self.recognizer(directory, counter, live: true, split: split)
+            await candidate.setRollingPass(true)
+            await candidate.warmUp()
+            for seconds in [3, 3, 20] {
+                let text = try await Self.take(
+                    candidate, counter, Array(speech.prefix(seconds * 16_000)) + quiet,
+                    paced: true, "\(kind.rawValue) take \(seconds) s")
+                let last = await split.last()
+                print(
+                    "BENCH \(kind.rawValue) take \(seconds) s: release window mel and encoder \(fixed(last.encode, 0)) ms, decode \(fixed(last.decode)) ms, text as today \(text == texts[seconds])"
+                )
+            }
         }
         _ = try await Self.take(
             recognizer, counter, (0..<160_000).map { _ in Float.random(in: -0.0005...0.0005) },
