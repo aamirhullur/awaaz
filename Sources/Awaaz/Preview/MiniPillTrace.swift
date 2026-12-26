@@ -11,7 +11,7 @@ struct MiniPillTrace: View {
     var body: some View {
         TraceView(
             levels: levels, style: style, slotWidth: Brand.MiniPill.traceWidth,
-            isRunning: isLive && (isSeen || style == .draining)
+            isRunning: isLive && (!BenchSwitch.shared.hidden || isSeen || style == .draining)
         )
         .onReceive(
             NotificationCenter.default.publisher(
