@@ -2472,7 +2472,7 @@ A `Text` made of two others is resolved by calling itself for each, so adding on
 
 Where: `Sources/Awaaz/Preview/PreviewLineCheck.swift` (PreviewLineCheck), `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.whole, PreviewLines.tail(of:width:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aBreakGuessedWrongNeverShows(), PreviewTailTests.aLongTakeDrawnWholeDoesNotCrash())
 
-The cut is right only while TextKit 2 and SwiftUI break lines in the same places (D425), and a macOS update could change either. So each time the text is drawn, the renderer compares where SwiftUI's lines start with where they were expected. After one difference every word is given to SwiftUI again until the text is next empty, which is the next take.
+The cut is right only while TextKit 2 and SwiftUI break lines in the same places (D425), and a macOS update could change either. So each time the text is drawn, the renderer compares where SwiftUI's lines start with where they were expected, counted from the start of each paragraph as SwiftUI counts them. After one difference every word is given to SwiftUI again until the text is next empty, which is the next take.
 
 A person does not see the change. While words are added, a cut falls on a line that was drawn, and compared, as one of the last lines before it: the words after it already sat on the lines they keep. Only text that changes by more than the kept lines at once, such as a rewrite at release, can be cut at a break not yet drawn; there the words are new, and at worst its oldest lines wrap again at the next change.
 
