@@ -2,6 +2,7 @@ import AwaazCore
 import AwaazTestSupport
 import Foundation
 import Observation
+import Synchronization
 import Testing
 
 @testable import Awaaz
