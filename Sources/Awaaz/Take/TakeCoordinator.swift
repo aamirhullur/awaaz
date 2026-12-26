@@ -74,6 +74,10 @@ final class TakeCoordinator {
         var hotkey: @MainActor (Hotkey, PersonKeys) -> (any HotkeyWatching)? = {
             AXIsProcessTrusted() ? HotkeyMonitor(hotkey: $0, keys: $1) : nil
         }
+        // ADR 0011 D143
+        var save: @Sendable (TakeRecord, URL?, TakeStore) async throws -> Void = {
+            try await TakeCoordinator.save($0, audio: $1, to: $2)
+        }
     }
 
     // ADR 0001 D14
@@ -332,6 +336,8 @@ final class TakeCoordinator {
     @ObservationIgnored private let frontChanges: @MainActor () -> AsyncStream<Void>
     @ObservationIgnored private let notePressRead: @MainActor (String) -> Void
     @ObservationIgnored private let landingSettle: Duration
+    @ObservationIgnored private let save:
+        @Sendable (TakeRecord, URL?, TakeStore) async throws -> Void
     @ObservationIgnored let boxes: BoxesModel
     @ObservationIgnored private let carrier: Carrier
     var carryCheck: Task<Void, Never>? { carrier.currentCheck }
@@ -379,6 +385,7 @@ final class TakeCoordinator {
         frontChanges = parts.frontChanges
         notePressRead = parts.notePressRead
         landingSettle = parts.landingSettle
+        save = parts.save
         boxes = BoxesModel(defaults: parts.defaults)
         carrier = Carrier(events: parts.carryEvents(), duration: parts.carryDuration)
         outline = parts.carryOutline()
@@ -2038,7 +2045,7 @@ final class TakeCoordinator {
             return
         }
         do {
-            try await Self.save(record, audio: audio?.url, to: store)
+            try await save(record, audio?.url, store)
             logger.info("take \(id, privacy: .public) stored, \(record.durationMs) ms of audio")
             // ADR 0007 D28
             if let late = sessions[id]?.latePaste, record.receipt == nil {

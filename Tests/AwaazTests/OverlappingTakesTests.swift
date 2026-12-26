@@ -2,7 +2,6 @@ import AwaazCore
 import AwaazHotkey
 import AwaazStore
 import AwaazTestSupport
-import Darwin
 import Foundation
 import Testing
 
@@ -11,32 +10,46 @@ import Testing
 // ADR 0011 D143
 extension LandingTakeTests {
     // ADR 0011 D143
-    struct HeldSave {
-        let path: String
+    @MainActor
+    final class HeldSaves {
+        enum Point { case beforeSaving, afterSaving }
 
-        init(replacingAudioIn folder: URL, besides others: [HeldSave] = []) throws {
-            let files = try FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: nil
-            ).filter { $0.pathExtension == "m4a" }.map { $0.path(percentEncoded: false) }
-            path = try #require(files.first { file in !others.contains { $0.path == file } })
-            try FileManager.default.removeItem(atPath: path)
-            try #require(mkfifo(path, 0o600) == 0)
+        private var next: Point?
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        var isHolding: Bool { waiter != nil }
+
+        func holdNext(_ point: Point) {
+            next = point
         }
 
-        func release() -> Bool {
-            let descriptor = open(path, O_WRONLY | O_NONBLOCK)
-            guard descriptor >= 0 else { return false }
-            close(descriptor)
-            return true
+        func release() {
+            next = nil
+            waiter?.resume()
+            waiter = nil
+        }
+
+        func save(_ record: TakeRecord, audio: URL?, to store: TakeStore) async throws {
+            let point = next
+            next = nil
+            if point == .beforeSaving { await hold() }
+            try await store.onQueue { store in try store.save(record, audio: audio) }
+            if point == .afterSaving { await hold() }
+        }
+
+        private func hold() async {
+            await withCheckedContinuation { waiter = $0 }
         }
     }
 
     private static let listed = 230
 
     private func withOverlap(
-        _ body: (Rig, HeldSave, _ hold: (Bool) async throws -> HeldSave?) async throws -> Void
+        holdingOlder point: HeldSaves.Point, _ body: (Rig, HeldSaves) async throws -> Void
     ) async throws {
-        try await withRig(settings: Self.savesAudio) { rig in
+        let saves = HeldSaves()
+        try await withRig(saves: saves) { rig in
+            defer { saves.release() }
             for index in 0..<Self.listed {
                 try rig.store.save(
                     TakeRecord(
@@ -48,30 +61,22 @@ extension LandingTakeTests {
             rig.history.store = rig.store
             rig.history.loadOlder()
             #expect(rig.history.rows.count == Self.listed)
-            let scratch = StoreOpener.scratchDirectory(in: rig.store.directory)
-            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-            let older = try #require(try await say(rig) { try HeldSave(replacingAudioIn: scratch) })
-            defer { _ = older.release() }
-            #expect(await eventually { rig.coordinator.takePhases == ["storing"] })
+            saves.holdNext(point)
+            await say(rig)
+            #expect(await eventually { saves.isHolding })
+            #expect(rig.coordinator.takePhases == ["storing"])
             #expect(rig.preview.phase == .carrying)
-            try await body(rig, older) { holds in
-                try await say(rig) {
-                    holds ? try HeldSave(replacingAudioIn: scratch, besides: [older]) : nil
-                }
-            }
+            #expect(rig.history.rows.count == Self.listed)
+            try await body(rig, saves)
             #expect(await eventually { !rig.coordinator.hasTakeInFlight })
         }
     }
 
-    private func say(
-        _ rig: Rig, whileHeard: () throws -> HeldSave?
-    ) async throws -> HeldSave? {
+    private func say(_ rig: Rig) async {
         let fed = rig.recognizer.fed
         rig.coordinator.hotkeyEvent(.down)
         #expect(await eventually { rig.recognizer.fed >= fed + 10 })
-        let held = try whileHeard()
         rig.coordinator.hotkeyEvent(.up)
-        return held
     }
 
     private func expectWhole(_ rig: Rig, _ step: String) {
@@ -97,17 +102,17 @@ extension LandingTakeTests {
     }
 
     @Test func aReceiptBeforeTheOlderTakeIsStoredShows() async throws {
-        try await withOverlap { rig, older, sayNewer in
+        try await withOverlap(holdingOlder: .beforeSaving) { rig, saves in
             rig.focus.now = FakeFocus.field
             try await expectShortRead(rig) {
-                _ = try await sayNewer(false)
+                await say(rig)
                 #expect(await eventually { rig.history.rows.count == Self.listed + 1 })
             }
             #expect(rig.pastes.strokes == 1)
             #expect(rig.history.rows.first?.didNotLand == false)
             expectWhole(rig, "the newer take is stored")
 
-            #expect(await eventually { older.release() })
+            saves.release()
             #expect(await eventually { rig.history.rows.count == Self.listed + 2 })
             #expect(rig.history.rows[1].finalText == "hello there")
             #expect(!rig.history.rows[1].didNotLand)
@@ -116,15 +121,15 @@ extension LandingTakeTests {
     }
 
     @Test func aReceiptAfterTheOlderTakeIsStoredShows() async throws {
-        try await withOverlap { rig, older, sayNewer in
+        try await withOverlap(holdingOlder: .beforeSaving) { rig, saves in
             try await expectShortRead(rig) {
-                _ = try await sayNewer(false)
+                await say(rig)
                 #expect(await eventually { rig.history.rows.count == Self.listed + 1 })
             }
             #expect(rig.history.rows.first?.didNotLand == true)
             expectWhole(rig, "the newer take is stored")
 
-            #expect(await eventually { older.release() })
+            saves.release()
             #expect(await eventually { rig.history.rows.count == Self.listed + 2 })
             #expect(await eventually { !rig.coordinator.hasTakeInFlight })
             #expect(rig.history.rows[1].didNotLand)
@@ -140,29 +145,21 @@ extension LandingTakeTests {
     }
 
     @Test func aReceiptOnAnOlderTakeAlreadyListedShows() async throws {
-        try await withOverlap { rig, older, sayNewer in
+        try await withOverlap(holdingOlder: .afterSaving) { rig, saves in
             rig.focus.now = FakeFocus.field
-            let newer = try #require(try await sayNewer(true))
-            defer { _ = newer.release() }
-            #expect(await eventually { rig.coordinator.takePhases == ["storing", "storing"] })
-            #expect(rig.pastes.strokes == 1)
-            #expect(rig.history.rows.count == Self.listed)
-
-            // ADR 0011 D143
-            for (count, save) in [(1, newer), (2, older)] {
-                var tries = 0
-                while !save.release(), tries < 1_000_000 { tries += 1 }
-                while try rig.store.countTakes(since: .distantPast) < Self.listed + count,
-                    tries < 1_000_000
-                { tries += 1 }
+            try await expectShortRead(rig) {
+                await say(rig)
+                #expect(await eventually { rig.history.rows.count == Self.listed + 2 })
             }
-            #expect(rig.history.rows.count == Self.listed)
-
-            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
-            #expect(rig.history.rows.count == Self.listed + 2)
+            #expect(rig.pastes.strokes == 1)
             #expect(rig.history.rows[1].finalText == "hello there")
+            #expect(rig.history.rows[1].didNotLand)
+            expectWhole(rig, "the newer take is stored and lists the older one")
+
+            saves.release()
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
             #expect(!rig.history.rows[1].didNotLand)
-            expectWhole(rig, "both takes are stored")
+            expectWhole(rig, "the older take's receipt is stored")
         }
     }
 }
