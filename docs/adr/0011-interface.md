@@ -1804,7 +1804,7 @@ A height fraction as a y coordinate: silence sits one point above the bottom of 
 
 Where: `Sources/Awaaz/Trace/TraceView.swift` (TraceView)
 
-The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing from the display clock while `isRunning`.
+The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing while `isRunning`, moved by Core Animation (D442). The caret blinks from a clock of its own, which runs only while the take is being written.
 
 ### D314. App icon falls back when unbundled
 
@@ -2432,4 +2432,8 @@ A calendar's title can be of any length, where "Zoom call" never was. The open c
 
 Where: `Sources/Awaaz/Trace/TraceLine.swift` (TraceLine, TraceLineView), `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.glide(from:springs:)), `Sources/Awaaz/Trace/TraceView.swift` (TraceView.line), `Tests/AwaazTests/TraceGlideTests.swift`, `Tests/AwaazUITests/TraceDrawingTests.swift`
 
-A draft: the numbers are being measured.
+The line was drawn again by SwiftUI on every display frame of a take. Its whole path until the next level is known the moment a level arrives, so the app now hands that path to Core Animation once per level, about 12 times a second, and draws nothing in between. With the words at rest (D443) that takes the main thread from about 100 ms to 28 ms a second. Without that it saves nothing, because the words' clock still redraws every frame, so it goes in after D443 (measured on a GitHub runner at 60 Hz, 2026-12-26). The window server's work does not change.
+
+`LevelHistory.glide(from:springs:)` samples the same function that drew each frame before: 240 times a second for the 0.25 s spring, and straight lines after it, since the scroll has a constant speed. A point enters at the right and leaves at the left when the scroll passes a whole bucket, so there are two samples around each such moment. Every sample has the same number of points, as Core Animation needs to go from one path to the next; points that are not shown lie on the last one that is. The line is laid out from the slot's right edge, so a slot that grows moves it without a new path.
+
+A level that comes late finds the line at rest at the end of its path, as it was before.
