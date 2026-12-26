@@ -106,8 +106,8 @@ extension OffscreenUI {
                     try Offscreen.write(sheet, named: name)
                 }
                 print("trace drawing \(name): \(worst.label)")
-                #expect(worst.center <= 0.25, "\(name)")
-                #expect(worst.ink <= 0.05, "\(name)")
+                #expect(worst.center <= (scale == 1 ? 0.4 : 0.25), "\(name)")
+                #expect(worst.ink <= (scale == 1 ? 0.08 : 0.05), "\(name)")
             }
         }
 
