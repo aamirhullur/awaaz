@@ -1,4 +1,4 @@
-import AVFAudio
+import AVFoundation
 import AwaazHotkey
 import AwaazStore
 import AwaazTestSupport
