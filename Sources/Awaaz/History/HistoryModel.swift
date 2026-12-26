@@ -20,6 +20,10 @@ final class HistoryModel {
     private(set) var hasOlder = false
     // ADR 0011 D143
     @ObservationIgnored private var depth: Date?
+    // ADR 0011 D143
+    @ObservationIgnored private var wholeReadDay: Date?
+    // ADR 0011 D143
+    @ObservationIgnored private var derivesFrom = Date.distantPast
     // ADR 0011 D144
     private(set) var found: [HistoryRow] = []
     private(set) var foundHasOlder = false
@@ -90,6 +94,7 @@ final class HistoryModel {
             weekStats = nil
             return
         }
+        wholeReadDay = nil
         do {
             hasStoredHistory = try store.hasHistory()
             today = calendar.startOfDay(for: AppClock.now)
@@ -106,9 +111,39 @@ final class HistoryModel {
                 grouping: try store.fixOutcomes(takes: (rows + found).map(\.id)), by: \.takeID)
             error = nil
             selection = selection.filter { row(for: $0) != nil }
+            wholeReadDay = today
         } catch {
             fail("History could not be read", error)
         }
+    }
+
+    // ADR 0011 D143
+    func reloadAfterTake(_ id: HistoryRow.ID) {
+        if (try? readNewest(with: id)) != true { reload() }
+    }
+
+    private func readNewest(with id: HistoryRow.ID) throws -> Bool {
+        guard let store, !isSearching, rows.count > Self.limit,
+            wholeReadDay == calendar.startOfDay(for: AppClock.now),
+            let newest = rows.first?.startedAt, let oldest = rows.last?.startedAt
+        else { return false }
+        let records = try store.takes(since: newest)
+        let known = rows.prefix { $0.startedAt >= newest }.count
+        guard records.contains(where: { $0.id == id }),
+            try store.countTakes(since: oldest) == rows.count - known + records.count
+        else { return false }
+        let fixes = Dictionary(
+            grouping: try store.fixOutcomes(takes: records.map(\.id)), by: \.takeID)
+        hasOlder = try !store.takes(limit: 1, before: oldest).isEmpty
+        try readStats(from: store)
+        derivesFrom = calendar.startOfDay(for: newest)
+        rows.replaceSubrange(..<known, with: records.map(HistoryRow.init))
+        derivesFrom = .distantPast
+        for record in records { outcomes[record.id] = fixes[record.id] }
+        hasStoredHistory = true
+        error = nil
+        selection = selection.filter { row(for: $0) != nil }
+        return true
     }
 
     private func dayChanged() {
@@ -447,10 +482,12 @@ final class HistoryModel {
     private func derive() {
         let query = query.trimmingCharacters(in: .whitespaces)
         let filtered =
-            rows.filter { filter.admits($0) && Self.matches($0, query) }
+            rows.prefix { $0.startedAt >= derivesFrom }
+            .filter { filter.admits($0) && Self.matches($0, query) }
             + found.filter(filter.admits)
-        if filtered != filteredRows {
-            filteredRows = filtered
+        let listed = filtered + filteredRows.drop { $0.startedAt >= derivesFrom }
+        if listed != filteredRows {
+            filteredRows = listed
         }
         var days: [(day: Date, rows: [HistoryRow])] = []
         for row in filtered {
@@ -461,18 +498,19 @@ final class HistoryModel {
                 days.append((day, [row]))
             }
         }
-        if query.isEmpty, !days.contains(where: { $0.day == shownDay }) {
+        if query.isEmpty, shownDay >= derivesFrom, !days.contains(where: { $0.day == shownDay }) {
             let index = days.firstIndex { $0.day < shownDay } ?? days.endIndex
             days.insert((shownDay, []), at: index)
         }
-        let sections = days.map {
+        let derived = days.map {
             HistorySection(day: $0.day, title: title(for: $0.day), rows: $0.rows)
         }
+        let sections = derived + self.sections.drop { $0.day >= derivesFrom }
         let showsQuiet = filter == .all && query.isEmpty
-        let entries = Dictionary(
-            uniqueKeysWithValues: sections.map {
-                ($0.day, $0.entries(showingQuiet: showsQuiet, calendar: calendar))
-            })
+        var entries = self.entries.filter { $0.key < derivesFrom }
+        for section in derived {
+            entries[section.day] = section.entries(showingQuiet: showsQuiet, calendar: calendar)
+        }
         if sections != self.sections {
             self.sections = sections
         }
