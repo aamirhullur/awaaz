@@ -12,7 +12,7 @@ import Testing
 @testable import Awaaz
 
 nonisolated final class PressLog: Sendable {
-    enum Step: Equatable {
+    nonisolated enum Step: Equatable {
         case gaveWay
         case muted
         case otherAudioBack
