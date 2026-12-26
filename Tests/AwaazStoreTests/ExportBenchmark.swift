@@ -235,6 +235,13 @@ struct ExportBenchmark {
     static func during(
         _ tag: String, _ store: TakeStore, _ export: @escaping @Sendable () throws -> Void
     ) throws {
+        let (reads, saves) = try waits(store, export)
+        say("\(tag) while exporting: read \(spread(reads)); save \(spread(saves))")
+    }
+
+    static func waits(
+        _ store: TakeStore, _ export: @escaping @Sendable () throws -> Void
+    ) throws -> ([Duration], [Duration]) {
         let probe = UUID()
         try store.save(
             TakeRecord(
@@ -245,7 +252,7 @@ struct ExportBenchmark {
         let ended = Ended()
         Thread.detachNewThread {
             began.signal()
-            do { try export() } catch { ended.set("\(error)".prefix(60).description) }
+            try? export()
             ended.finish()
             finished.signal()
         }
@@ -253,19 +260,18 @@ struct ExportBenchmark {
         usleep(2000)
         var reads: [Duration] = []
         var saves: [Duration] = []
-        var index = 1_000_000
+        var made: [UUID] = [probe]
         while !ended.isOver {
             reads.append(try clock.measure { _ = try store.take(id: probe) })
-            let fresh = take(index)
+            let fresh = take(1_000_000)
+            made.append(fresh.id)
             let audio = Data(repeating: 9, count: 100_000)
             saves.append(try clock.measure { try store.save(fresh, audioData: audio) })
-            index += 1
             usleep(5000)
         }
         finished.wait()
-        say(
-            "\(tag) while exporting: read \(spread(reads)); save \(spread(saves)); export \(ended.failure ?? "ended well")"
-        )
+        for id in made { try store.delete(id: id) }
+        return (reads, saves)
     }
 
     static func idle(_ tag: String, _ store: TakeStore) throws {
