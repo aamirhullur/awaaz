@@ -12,6 +12,11 @@ public struct MeetingRecord: Sendable, Equatable, Codable, Identifiable {
         case ready
         /// The app stopped while it was recording or sorting; the lines it had are kept.
         case interrupted
+
+        /// Whether it is over: no line or speaker is still being written to it.
+        public var isSettled: Bool {
+            self != .recording && self != .sorting
+        }
     }
 
     // ADR 0007 D115

@@ -11,7 +11,7 @@ nonisolated struct MeetingConversation: Equatable {
     struct Turn: Identifiable, Equatable {
         let voice: Voice
         let speaker: String
-        let lines: [MeetingLineRecord]
+        fileprivate(set) var lines: [MeetingLineRecord]
         let start: TimeInterval
 
         init(
@@ -73,11 +73,10 @@ nonisolated struct MeetingConversation: Equatable {
         var turns: [Turn] = []
         for line in transcript.lines {
             let voice = voice(of: line)
-            if let last = turns.last, !starts.contains(line.id),
-                last.continues(with: line, from: voice)
-            {
-                turns[turns.count - 1] = Turn(
-                    voice: voice, speaker: last.speaker, lines: last.lines + [line])
+            let continues =
+                !starts.contains(line.id) && turns.last?.continues(with: line, from: voice) == true
+            if continues {
+                turns[turns.count - 1].lines.append(line)
             } else {
                 turns.append(Turn(voice: voice, speaker: name(of: voice), lines: [line]))
             }

@@ -3,6 +3,10 @@ import GRDB
 
 struct MeetingSpeakerRow: Codable, Equatable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "meeting_speakers"
+    // ADR 0007 D121
+    static let voiceless = """
+        id, meetingID, label, name, nameSource, voiceprintID, clueName, clueKind, clueLine, clueWords
+        """
 
     var id: String
     var meetingID: String
