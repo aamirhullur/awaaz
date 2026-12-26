@@ -95,7 +95,6 @@ struct HistoryView: View {
                 if row.id == model.filteredRows.last?.id { model.loadOlder() }
             }
             .onDisappear { rowVisibility(row.id, isVisible: false) }
-            .contextMenu { menu(for: row) }
         case .quiet(let gap):
             HistoryQuietRow(gap: gap)
         }
@@ -117,6 +116,7 @@ struct HistoryView: View {
                 VStack(spacing: 0) { plain(entry, at: index, in: entries) }
                     .tag(entry.row?.id ?? Self.nobody)
                     .selectionDisabled(entry.row == nil)
+                    .contextMenu { if let row = entry.row { menu(for: row) } }
             }
         }
     }

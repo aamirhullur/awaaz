@@ -32,9 +32,7 @@ extension OffscreenUI {
                 model.show(day: UIWorld.now.addingTimeInterval(-Double(rows) * 864), scroll: true)
 
                 var next = 0.0
-                for (page, variant) in [
-                    (Page.takes, 0), (.takes, 1), (.takes, 2), (.takes, 3), (.today, 0),
-                ] {
+                for (page, variant) in [(Page.takes, 2), (.takes, 0), (.takes, 2), (.takes, 0)] {
                     HistoryView.variant = variant
                     world.appState.page = page
                     var opened = 0.0
