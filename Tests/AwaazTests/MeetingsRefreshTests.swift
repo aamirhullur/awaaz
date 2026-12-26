@@ -1,10 +1,11 @@
 import AwaazCore
-import AwaazStore
 import AwaazTestSupport
 import Foundation
+import Observation
 import Testing
 
 @testable import Awaaz
+@testable import AwaazStore
 
 // ADR 0011 D424
 @MainActor @Suite struct MeetingsRefreshTests {
@@ -36,6 +37,11 @@ import Testing
         _ model: MeetingsModel, in store: TakeStore, _ step: Comment,
         at location: SourceLocation = #_sourceLocation
     ) {
+        let listed = store.listed.withLock { listed in
+            defer { listed = ListedMeetings() }
+            return listed
+        }
+        defer { store.listed.withLock { $0 = listed } }
         let fresh = MeetingsModel(center: NotificationCenter())
         fresh.store = store
         if let open = model.openID { fresh.open(open) }
@@ -64,6 +70,10 @@ import Testing
             expectWhatAFreshPageReads(model, in: store, "a burst with a late line")
             #expect(model.conversation?.transcript.lines.map(\.id)[1] == late)
             #expect(model.rows.first?.preview == "Point 4.")
+            try store.updateLine(id: first, text: "The beta ships on Tuesday.")
+            await model.refresh()
+            expectWhatAFreshPageReads(model, in: store, "a line of the open call reworded")
+            #expect(model.conversation?.turns.first?.text == "The beta ships on Tuesday.")
 
             let one = MeetingSpeakerRecord(label: 1)
             try store.keepLiveSpeakers(
@@ -81,6 +91,12 @@ import Testing
             expectWhatAFreshPageReads(model, in: store, "titles and a name given elsewhere")
             #expect(model.rows.contains { $0.people.contains("Juno") })
             #expect(model.rows.contains { $0.title == "Dinner" })
+
+            let opening = try #require(named.lines.first)
+            try store.updateLine(id: opening.id, text: "Can you both hear me?")
+            await model.refresh()
+            expectWhatAFreshPageReads(model, in: store, "a line of a finished meeting reworded")
+            #expect(model.rows.contains { $0.preview == "Can you both hear me?" })
 
             let kept = try #require(named.speakers.first { $0.name == "Priya" })
             let merged = named.speakers.filter { $0.id != voice.id }
@@ -120,10 +136,25 @@ import Testing
             #expect(!model.rows.contains { $0.id == E2EFixture.unsortedMeetingID })
             #expect(model.openID == live)
 
-            try store.deleteMeetings(startedBefore: .distantFuture)
+            let undo = UndoManager()
+            model.deleteOpen(undo: undo)
+            expectWhatAFreshPageReads(model, in: store, "a delete on the page")
+            #expect(!model.rows.contains { $0.id == live })
+            undo.undo()
+            expectWhatAFreshPageReads(model, in: store, "undo of a delete")
+            #expect(model.rows.first?.id == live)
+            #expect(model.openID == live)
+
+            try store.deleteMeetings(
+                startedBefore: MeetingsModelTests.now.addingTimeInterval(-10))
             await model.refresh()
-            #expect(model.openID == nil, "the open meeting was pruned")
-            expectWhatAFreshPageReads(model, in: store, "everything pruned")
+            expectWhatAFreshPageReads(model, in: store, "retention")
+            #expect(model.rows.map(\.id) == [live])
+
+            try store.deleteAllMeetings()
+            await model.refresh()
+            #expect(model.openID == nil, "the open meeting was deleted")
+            expectWhatAFreshPageReads(model, in: store, "Delete All")
             #expect(!model.hasMeetings)
         }
     }
@@ -160,6 +191,82 @@ import Testing
             #expect(model.openID == nil)
             #expect(model.conversation == nil)
             expectWhatAFreshPageReads(model, in: store, "the list")
+        }
+    }
+
+    nonisolated enum Change: CaseIterable {
+        case line, reword, end, rename, undoRename, delete, undoDelete, open, close, deleteAll
+    }
+
+    @Test(arguments: Change.allCases)
+    func aChangeMadeWhileARefreshIsUnderWayIsWhatThePageEndsOn(change: Change) async throws {
+        try await withMeetings { model, store in
+            let live = try live(in: store)
+            let first = try say("The beta ships on Monday.", at: 0, in: live, store)
+            model.reload()
+            model.open(change == .line || change == .end ? live : E2EFixture.namedMeetingID)
+            let undo = UndoManager()
+            undo.groupsByEvent = false
+            func grouped(_ body: () -> Void) {
+                undo.beginUndoGrouping()
+                body()
+                undo.endUndoGrouping()
+            }
+            let voice = MeetingConversation.Voice.you
+            if change == .undoRename { grouped { model.rename(voice, to: "Robin", undo: undo) } }
+            if change == .undoDelete { grouped { model.deleteOpen(undo: undo) } }
+
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            let refreshing = Task { await model.refresh() }
+            for _ in 0..<20 { await Task.yield() }
+            write.release()
+            switch change {
+            case .line: _ = try say("So does the site.", at: 5, in: live, store)
+            case .reword: try store.updateLine(id: first, text: "The beta ships on Tuesday.")
+            case .end:
+                try store.endMeeting(
+                    id: live, at: MeetingsModelTests.now.addingTimeInterval(9), state: .ready)
+            case .rename: grouped { model.rename(voice, to: "Robin", undo: undo) }
+            case .undoRename, .undoDelete: undo.undo()
+            case .delete: grouped { model.deleteOpen(undo: undo) }
+            case .open: model.open(live)
+            case .close: model.close()
+            case .deleteAll: try store.deleteAllMeetings()
+            }
+            await refreshing.value
+            #expect(await write.failure() == nil)
+            if [.line, .reword, .end, .deleteAll].contains(change) { await model.refresh() }
+            expectWhatAFreshPageReads(model, in: store, "\(change)")
+            #expect((model.openID == nil) == [.delete, .close, .deleteAll].contains(change))
+        }
+    }
+
+    @MainActor @Observable final class Stored { var lines = 0 }
+
+    // ADR 0011 D367
+    @Test func noLineIsMissedWhileThePageFollowsABurst() async throws {
+        try await withMeetings { model, store in
+            let live = try live(in: store)
+            model.open(live)
+            let stored = Stored()
+            let following = Task {
+                await model.follow {
+                    MeetingsModel.Progress(
+                        phase: .idle, lines: stored.lines, speakers: 0, title: nil)
+                }
+            }
+            defer { following.cancel() }
+            for index in 0..<60 {
+                try await store.onQueue { store in
+                    _ = try store.appendLine(
+                        to: live, track: .call, start: Double(index), end: Double(index) + 0.9,
+                        heard: "a", text: "Point \(index).")
+                }
+                stored.lines += 1
+            }
+            #expect(await eventually { model.conversation?.transcript.lines.count == 60 })
+            #expect(await eventually { model.rows.first?.preview == "Point 59." })
         }
     }
 
