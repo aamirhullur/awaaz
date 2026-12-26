@@ -1,6 +1,7 @@
 import AwaazCore
 import AwaazSpeakers
 import Foundation
+import GRDB
 import Testing
 
 @testable import Awaaz
@@ -12,7 +13,7 @@ import Testing
 @Suite(
     .serialized, .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
 struct ScalingBenchmark {
-    struct Row {
+    struct Case {
         let name: String
         let sizes: [Int]
         let make: (Int) -> () -> Any
@@ -39,7 +40,7 @@ struct ScalingBenchmark {
         return times.sorted()
     }
 
-    static func run(_ row: Row) {
+    static func run(_ row: Case) {
         var last: Double?
         for size in row.sizes {
             let times = times(row.make(size))
@@ -101,10 +102,163 @@ struct ScalingBenchmark {
         }.joined(separator: " ")
     }
 
+    @Test func firstLookAndDrift() {
+        let first = Self.clock.measure { Self.keep(CommonWords.contains("plan")) }
+        print("BENCH CommonWords first lookup | \(String(format: "%.2f ms", Self.ms(first)))")
+        let repeated = { (word: String) in
+            Case(name: "matcher, 9600 words of one term, \(word)", sizes: [9_600]) { size in
+                let matcher = DictionaryMatcher(words: ["Keldrun"], replacements: [])
+                let text = Array(repeating: word, count: size).joined(separator: " ")
+                return { matcher.correct(text) }
+            }
+        }
+        Self.run(repeated("Keldrun"))
+        Self.run(repeated("keldrin"))
+        Self.run(
+            Case(name: "WordChanges candidate, nothing changed", sizes: [40] + Self.takeSizes) {
+                size in
+                let said = Self.prose(size)
+                return { Self.quickSegments(said: said, written: said) }
+            })
+    }
+
+    @MainActor static func seed(
+        _ range: Range<Int>, into store: TakeStore, now: Date
+    ) throws {
+        for index in range {
+            let text =
+                prose(40, seed: UInt64(index + 1)) + (index % 5_000 == 7 ? " keldrin" : "")
+            let start = now.addingTimeInterval(-Double(index) * 864)
+            try store.save(
+                TakeRecord(
+                    startedAt: start, durationMs: 15_000, rawText: text.lowercased(),
+                    finalText: text, mode: .dictate, appBundleID: "com.example.editor",
+                    appName: "Editor",
+                    receipt: Receipt(
+                        appName: "Editor", bundleID: "com.example.editor", text: text,
+                        insertedAt: start), levels: Array(repeating: 9, count: 180)),
+                audioData: nil)
+        }
+    }
+
+    @Test @MainActor func bothLeadsEndToEnd() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-scaling-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let now = AppClock.now
+        let pasted = "please ask keldrin about the plan for next week and then move on"
+        let fix = ObservedFix(
+            before: pasted, after: pasted.replacing("keldrin", with: "Keldrun"),
+            shaped: ShapedText(heard: pasted), takeID: UUID(), locale: Locale(identifier: "en_US"))
+        let learner = FixLearner(spellChecker: KnowingSpellChecker())
+        var saved = 0
+        for size in [2_500, 5_000, 10_000, 20_000, 40_000] {
+            try Self.seed(saved..<size, into: store, now: now)
+            saved = size
+            let present = {
+                learner.decide(
+                    fix,
+                    knowing: FixKnowledge(transcripts: (try? store.heardTranscripts()) ?? []))
+            }
+            let filtered = {
+                learner.decide(
+                    fix,
+                    knowing: FixKnowledge(
+                        transcripts: (try? Self.transcripts(holding: "keldrin", in: store)) ?? []))
+            }
+            #expect(present().map(\.decision) == filtered().map(\.decision))
+            Self.run(Case(name: "learning, read and decide", sizes: [size]) { _ in present })
+            Self.run(
+                Case(name: "learning candidate, SQL looks first", sizes: [size]) { _ in filtered })
+        }
+        for deep in [180, 700, 3_200, 12_800, 38_000] {
+            let model = HistoryModel()
+            model.store = store
+            model.show(day: now.addingTimeInterval(-Double(deep) * 864), scroll: true)
+            let count = model.rows.count
+            let take = TakeRecord(
+                startedAt: now.addingTimeInterval(1), durationMs: 9_000, rawText: "one more",
+                finalText: "One more.", mode: .dictate, appName: "Editor")
+            let rows = model.rows
+            let sections = model.sections
+            let days = Dictionary(
+                uniqueKeysWithValues: sections.map { ($0.day, model.entries(of: $0)) })
+            let outcomes = model.outcomes
+            try store.save(take, audioData: nil)
+            var after: (rows: [HistoryRow], sections: [HistorySection])?
+            Self.run(
+                Case(name: "reload candidate, new takes only, rows \(count)", sizes: [deep]) { _ in
+                    {
+                        after = try? Self.added(
+                            to: rows, sections, days, outcomes, from: store, now: now)
+                        return after as Any
+                    }
+                })
+            Self.run(
+                Case(name: "reload today, one new take, rows \(count)", sizes: [deep]) { _ in
+                    { model.reload() }
+                })
+            print(
+                "BENCH reload error: \(model.error ?? "none"), same: \(after?.rows == model.rows)")
+            #expect(after?.rows == model.rows)
+            #expect(after?.sections == model.sections)
+            try store.delete(id: take.id)
+        }
+    }
+
+    static func transcripts(
+        holding word: String, in store: TakeStore
+    ) throws -> [HeardTranscript] {
+        try store.queue.read { db in
+            try GRDB.Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, startedAt, rawText FROM takes WHERE rawText LIKE ?
+                    ORDER BY startedAt DESC
+                    """, arguments: ["%\(word)%"]
+            ).compactMap { row in
+                UUID(uuidString: row["id"]).map {
+                    HeardTranscript(
+                        takeID: $0,
+                        startedAt: Date(timeIntervalSinceReferenceDate: row["startedAt"]),
+                        text: row["rawText"])
+                }
+            }
+        }
+    }
+
+    @MainActor static func added(
+        to rows: [HistoryRow], _ sections: [HistorySection],
+        _ days: [Date: [HistoryEntry]], _ outcomes: [HistoryRow.ID: [FixOutcome]],
+        from store: TakeStore, now: Date
+    ) throws -> (rows: [HistoryRow], sections: [HistorySection]) {
+        let calendar = AppClock.calendar
+        _ = try store.hasHistory()
+        let known = Set(rows.prefix(HistoryModel.limit).map(\.id))
+        let fresh = try store.takes(since: rows[0].startedAt).filter { !known.contains($0.id) }
+            .map(HistoryRow.init)
+        var outcomes = outcomes
+        for outcome in try store.fixOutcomes(takes: fresh.map(\.id)) {
+            outcomes[outcome.takeID, default: []].append(outcome)
+        }
+        for unit in [Calendar.Component.day, .weekOfYear] {
+            guard let span = calendar.dateInterval(of: unit, for: now) else { continue }
+            _ = try store.stats(from: span.start, to: span.end, calendar: calendar)
+        }
+        let first = sections[0]
+        let grown = HistorySection(day: first.day, title: first.title, rows: fresh + first.rows)
+        var days = days
+        days[first.day] = grown.entries(showingQuiet: true, calendar: calendar)
+        keep((days, outcomes))
+        return (fresh + rows, [grown] + sections.dropFirst())
+    }
+
     @Test func textOfOneTake() {
         let locale = Locale(identifier: "en_US")
-        func list(_ name: String, _ make: @escaping (Int) -> String) -> Row {
-            Row(name: "SpokenLists.laidOut, \(name)", sizes: Self.takeSizes) { size in
+        func list(_ name: String, _ make: @escaping (Int) -> String) -> Case {
+            Case(name: "SpokenLists.laidOut, \(name)", sizes: Self.takeSizes) { size in
                 let text = ShapedText(heard: make(size))
                 return { SpokenLists.laidOut(text, mode: .dictate, locale: locale) as Any }
             }
@@ -116,16 +270,16 @@ struct ScalingBenchmark {
                 }, snippets: [])
         }
         let rows = [
-            Row(name: "WordChanges, 1 word in 20 changed", sizes: [40] + Self.takeSizes) { size in
+            Case(name: "WordChanges, 1 word in 20 changed", sizes: [40] + Self.takeSizes) { size in
                 let said = Self.prose(size)
                 let written = Self.rewritten(said)
                 return { WordChanges(said: said, written: written) }
             },
-            Row(name: "WordChanges, nothing changed", sizes: [40] + Self.takeSizes) { size in
+            Case(name: "WordChanges, nothing changed", sizes: [40] + Self.takeSizes) { size in
                 let said = Self.prose(size)
                 return { WordChanges(said: said, written: said) }
             },
-            Row(name: "WordChanges candidate, 1 in 20 changed", sizes: [40] + Self.takeSizes) {
+            Case(name: "WordChanges candidate, 1 in 20 changed", sizes: [40] + Self.takeSizes) {
                 size in
                 let said = Self.prose(size)
                 let written = Self.rewritten(said)
@@ -140,49 +294,50 @@ struct ScalingBenchmark {
                 (0..<(size / 8)).map { "Number \($0 % 9 + 1), look at the plan for this week." }
                     .joined(separator: " ")
             },
-            Row(name: "SpokenCleanup, prose", sizes: Self.takeSizes) { size in
+            Case(name: "SpokenCleanup, prose", sizes: Self.takeSizes) { size in
                 let text = ShapedText(heard: Self.prose(size))
                 return { SpokenCleanup.apply(text) }
             },
-            Row(name: "SpokenCleanup, every word doubled", sizes: Self.takeSizes) { size in
+            Case(name: "SpokenCleanup, every word doubled", sizes: Self.takeSizes) { size in
                 let text = ShapedText(
                     heard: Self.words(size / 2).map { "\($0) \($0)" }.joined(separator: " "))
                 return { SpokenCleanup.apply(text) }
             },
-            Row(name: "SpokenCleanup, very repeated", sizes: Self.takeSizes) { size in
+            Case(name: "SpokenCleanup, very repeated", sizes: Self.takeSizes) { size in
                 let text = ShapedText(heard: Self.repeated("very", words: size))
                 return { SpokenCleanup.apply(text) }
             },
-            Row(name: "SpokenCommands, prose", sizes: Self.takeSizes) { size in
+            Case(name: "SpokenCommands, prose", sizes: Self.takeSizes) { size in
                 let text = ShapedText(heard: Self.prose(size))
                 return { SpokenCommands.apply(text) }
             },
-            Row(name: "SpokenCommands, new line repeated", sizes: Self.takeSizes) { size in
+            Case(name: "SpokenCommands, new line repeated", sizes: Self.takeSizes) { size in
                 let text = ShapedText(heard: Self.repeated("plan new line", words: size))
                 return { SpokenCommands.apply(text) }
             },
-            Row(name: "Shaper, 1500 words, n rules", sizes: [50, 100, 200, 400]) { size in
+            Case(name: "Shaper, 1500 words, n rules", sizes: [50, 100, 200, 400]) { size in
                 let shaper = rules(size)
                 let text = ShapedText(heard: Self.prose(1500))
                 return { shaper.shape(text, mode: .dictate) }
             },
-            Row(name: "Shaper, n words, 200 rules", sizes: Self.takeSizes) { size in
+            Case(name: "Shaper, n words, 200 rules", sizes: Self.takeSizes) { size in
                 let shaper = rules(200)
                 let text = ShapedText(heard: Self.prose(size))
                 return { shaper.shape(text, mode: .dictate) }
             },
-            Row(name: "DictionaryMatcher built, n words", sizes: [50, 100, 200, 400]) { size in
+            Case(name: "DictionaryMatcher built, n words", sizes: [50, 100, 200, 400]) { size in
                 let words = (0..<size).map(Self.coined)
                 return { DictionaryMatcher(words: words, replacements: []) }
             },
-            Row(name: "DictionaryMatcher corrects 1500 words, n known", sizes: [50, 100, 200, 400])
-            { size in
+            Case(
+                name: "DictionaryMatcher corrects 1500 words, n known", sizes: [50, 100, 200, 400]
+            ) { size in
                 let matcher = DictionaryMatcher(
                     words: (0..<size).map(Self.coined), replacements: [])
                 let text = ShapedText(heard: Self.rewritten(Self.prose(1500)))
                 return { matcher.correct(text) }
             },
-            Row(name: "FixAlignment.hunks, first and last word fixed", sizes: Self.takeSizes) {
+            Case(name: "FixAlignment.hunks, first and last word fixed", sizes: Self.takeSizes) {
                 size in
                 let before = Self.words(size)
                 var after = before
@@ -314,11 +469,11 @@ struct ScalingBenchmark {
             "BENCH learning decides: \(learner.decide(fix, knowing: FixKnowledge(transcripts: Self.transcripts(100))).map(\.decision))"
         )
         let rows = [
-            Row(name: "FixLearner.decide, n stored takes of 40 words", sizes: sizes) { size in
+            Case(name: "FixLearner.decide, n stored takes of 40 words", sizes: sizes) { size in
                 let knowledge = FixKnowledge(transcripts: Self.transcripts(size))
                 return { learner.decide(fix, knowing: knowledge) }
             },
-            Row(name: "FixLearner replay candidate, first word looked for", sizes: sizes) { size in
+            Case(name: "FixLearner replay candidate, first word looked for", sizes: sizes) { size in
                 let transcripts = Self.transcripts(size)
                 let word = Array("keldrin".utf8)
                 return {
@@ -368,14 +523,15 @@ struct ScalingBenchmark {
             model.store = store
             let week = now.addingTimeInterval(-7 * 86_400)
             Self.run(
-                Row(name: "history.reload at a take's end", sizes: [size]) { _ in { model.reload() }
+                Case(name: "history.reload at a take's end", sizes: [size]) { _ in
+                    { model.reload() }
                 })
             Self.run(
-                Row(name: "store.stats for a week", sizes: [size]) { _ in
+                Case(name: "store.stats for a week", sizes: [size]) { _ in
                     { (try? store.stats(from: week, to: now)) as Any }
                 })
             Self.run(
-                Row(name: "store.heardTranscripts", sizes: [size]) { _ in
+                Case(name: "store.heardTranscripts", sizes: [size]) { _ in
                     { (try? store.heardTranscripts()) as Any }
                 })
         }
@@ -387,12 +543,12 @@ struct ScalingBenchmark {
                 (try? store.takes(since: now.addingTimeInterval(-Double(deep) * 864))) as Any
             }
             Self.run(
-                Row(
+                Case(
                     name: "history.reload after going back, rows \(model.rows.count)", sizes: [deep]
                 ) {
                     _ in { model.reload() }
                 })
-            Self.run(Row(name: "of it the store's read", sizes: [deep]) { _ in read })
+            Self.run(Case(name: "of it the store's read", sizes: [deep]) { _ in read })
         }
         let paged = HistoryModel()
         paged.store = store
@@ -438,8 +594,8 @@ struct ScalingBenchmark {
     }
 
     @Test @MainActor func aCallAsItRuns() {
-        func naming(_ name: String, openMicrophone: Bool) -> Row {
-            Row(name: name, sizes: [300, 600, 1_200, 2_400, 4_800, 19_000]) { turns in
+        func naming(_ name: String, openMicrophone: Bool) -> Case {
+            Case(name: name, sizes: [300, 600, 1_200, 2_400, 4_800, 19_000]) { turns in
                 let signals = Self.signals(turns, openMicrophone: openMicrophone)
                 let excerpt = Self.excerpt(turns * 3 / 5, every: 5)
                 let now = Self.callStart.addingTimeInterval(Double(turns) * 3)
@@ -453,12 +609,13 @@ struct ScalingBenchmark {
         let rows = [
             naming("live Meet names, one signal, n turns", openMicrophone: false),
             naming("live Meet names, one signal, n turns, open mic", openMicrophone: true),
-            Row(name: "MeetMarks built, n turns", sizes: [300, 600, 1_200, 2_400, 4_800]) { turns in
+            Case(name: "MeetMarks built, n turns", sizes: [300, 600, 1_200, 2_400, 4_800]) {
+                turns in
                 let signals = Self.signals(turns, openMicrophone: false)
                 let now = Self.callStart.addingTimeInterval(Double(turns) * 3)
                 return { MeetMarks(signals, since: Self.callStart, now: now) }
             },
-            Row(name: "MeetingExcerpt adds a line, n rows", sizes: lines) { size in
+            Case(name: "MeetingExcerpt adds a line, n rows", sizes: lines) { size in
                 let excerpt = Self.excerpt(size, every: 5)
                 let line = HeardLine(
                     track: .call, start: Double(size) * 5, end: Double(size) * 5 + 3, words: [],
@@ -469,18 +626,18 @@ struct ScalingBenchmark {
                     return more
                 }
             },
-            Row(name: "MeetingExcerpt.label, n rows", sizes: lines) { size in
+            Case(name: "MeetingExcerpt.label, n rows", sizes: lines) { size in
                 let excerpt = Self.excerpt(size, every: 5)
                 return {
                     var more = excerpt
                     return more.label(by: LiveVoices())
                 }
             },
-            Row(name: "MeetingExcerpt.shown, n rows", sizes: lines) { size in
+            Case(name: "MeetingExcerpt.shown, n rows", sizes: lines) { size in
                 let excerpt = Self.excerpt(size, every: 5)
                 return { excerpt.shown }
             },
-            Row(name: "LineMerger, a call of n lines", sizes: lines) { size in
+            Case(name: "LineMerger, a call of n lines", sizes: lines) { size in
                 let heard = (0..<size).map { index in
                     HeardLine(
                         track: index % 2 == 0 ? .you : .call, start: Double(index) * 3,
@@ -541,28 +698,28 @@ struct ScalingBenchmark {
             }.joined(separator: " ")
         }
         let rows = [
-            Row(name: "MeetingTalk, n lines, 10 invited", sizes: [250, 500, 1_000, 2_000]) {
+            Case(name: "MeetingTalk, n lines, 10 invited", sizes: [250, 500, 1_000, 2_000]) {
                 talk($0, people: 10)
             },
-            Row(name: "MeetingTalk, 1000 lines, n invited", sizes: [10, 20, 40, 80, 300]) {
+            Case(name: "MeetingTalk, 1000 lines, n invited", sizes: [10, 20, 40, 80, 300]) {
                 talk(1_000, people: $0)
             },
-            Row(name: "NextCall.first, n events in a week", sizes: [25, 50, 100, 200]) { size in
+            Case(name: "NextCall.first, n events in a week", sizes: [25, 50, 100, 200]) { size in
                 let events = events(size)
                 return { NextCall.first(from: Self.callStart, until: end, among: events) as Any }
             },
-            Row(
+            Case(
                 name: "ScreenWords, n characters of window",
                 sizes: [25_000, 50_000, 100_000, 200_000]
             ) { size in
                 let text = screen(size)
                 return { ScreenWords(text: text) }
             },
-            Row(name: "ScreenWords, n names given", sizes: [25, 50, 100, 200]) { size in
+            Case(name: "ScreenWords, n names given", sizes: [25, 50, 100, 200]) { size in
                 let names = (0..<size).map(Self.coined)
                 return { ScreenWords(known: names) }
             },
-            Row(name: "TodaySummary, n takes today", sizes: [50, 100, 200, 400]) { size in
+            Case(name: "TodaySummary, n takes today", sizes: [50, 100, 200, 400]) { size in
                 let now = AppClock.now
                 let rows = (0..<size).map { index in
                     let text = Self.prose(40, seed: UInt64(index + 1))

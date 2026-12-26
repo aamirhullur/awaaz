@@ -72,6 +72,51 @@ extension OffscreenUI {
             }
         }
 
+        @Test(arguments: [180, 3_200, 12_800]) func aTakeEndsAfterGoingBack(rows: Int) async throws
+        {
+            try await UIWorld.run(seeded: false) { world in
+                for index in 0..<rows + 200 {
+                    let text = (0..<40).map { Self.word($0 + index) }.joined(separator: " ")
+                    try world.store.save(
+                        TakeRecord(
+                            startedAt: UIWorld.now.addingTimeInterval(-Double(index) * 864),
+                            durationMs: 9_000, rawText: text, finalText: text, mode: .dictate,
+                            appName: "Editor"),
+                        audioData: nil)
+                }
+                let model = world.appState.history
+                model.reload()
+                model.show(
+                    day: UIWorld.now.addingTimeInterval(-Double(rows) * 864), scroll: true)
+                for page in [Page.takes, .today] {
+                    world.appState.page = page
+                    Offscreen.host(
+                        world.environment(MainWindow()),
+                        size: .fixed(CGSize(width: 1340, height: 780)), appearance: .dark
+                    ) { host in
+                        Self.turn(host)
+                        var times: [Double] = []
+                        for index in 0..<5 {
+                            try? world.store.save(
+                                TakeRecord(
+                                    startedAt: UIWorld.now.addingTimeInterval(Double(index)),
+                                    durationMs: 900, rawText: "one more", finalText: "One more.",
+                                    mode: .dictate, appName: "Editor"),
+                                audioData: nil)
+                            times.append(
+                                Self.ms {
+                                    model.reload()
+                                    Self.turn(host)
+                                })
+                        }
+                        print(
+                            "BENCH a take ends, window on \(page), \(model.rows.count) rows | \(Self.shown(times))"
+                        )
+                    }
+                }
+            }
+        }
+
         private static func word(_ index: Int) -> String {
             let words = [
                 "the", "plan", "is", "to", "move", "this", "over", "and", "then", "we", "can",
