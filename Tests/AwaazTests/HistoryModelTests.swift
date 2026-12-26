@@ -249,6 +249,8 @@ import Testing
             history.query = "marrakesh"
             #expect(history.filteredRows.count == 11)
             #expect(!history.searchIsSlow)
+            history.filter = .app("Notes")
+            #expect(history.filteredRows.isEmpty)
             write.release()
             #expect(await write.failure() == nil)
             await history.search?.value
