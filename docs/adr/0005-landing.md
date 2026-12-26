@@ -278,9 +278,11 @@ The element's position and size, in Accessibility coordinates.
 
 ### D46. Caret bounds fall back to the element frame
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.bounds)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.bounds, AccessibilityFocusReader.describe), `Sources/AwaazInsert/FocusReading.swift` (FocusReading.snapshot(locatingCaret:)), `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.theMicrophoneNeverWaitsForTheCaretsPlaceOnScreen)
 
 The bounds of the empty range at `caret`, in Accessibility coordinates. Many text views answer with the insertion point's rectangle; the rest fail and the frame stands in.
+
+Only the pill's exit flight uses that rectangle (D210), so only the reads that aim it ask for it: the read before a paste, a landing's and a drop's. Every caller of `FocusReading.snapshot(locatingCaret:)` says which it is, with no default. The press, the read after the meeting panel gives the keys back, a paste again, an undo and a put back do not ask. They used to, and the press asks on the main thread before the microphone opens: in Safari the answer takes longer the further the caret is into one unbroken text, and Safari goes on working on it after the 0.2 s timeout (D213), so the requests after it wait too. On GitHub's runner (2026-12-26) the read at the press took a median of 113 ms with the caret at the end of 5,000 characters, 371 ms at 10,000 and 1,463 ms at 20,000, and under 6 ms at every size up to 50,000 without that request.
 
 ### D47. Field watch observers live on the watcher thread
 

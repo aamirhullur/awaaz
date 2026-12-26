@@ -699,7 +699,7 @@ ACCESSIBILITY_REQUEST = default(
     r"|AXObserver(Add|Remove)Notification\(")
 ACCESSIBILITY_HELPER = simple(
     r"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)(\(\))?\.(?!owner\()[a-z]\w*\("
-    r"|\.(snapshot\(\)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"
+    r"|\.(snapshot\(locatingCaret:|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"
     r"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"
     r"|focusChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"
     r"|focusedText\(\)|windowText\(pid:)")
@@ -1438,7 +1438,7 @@ def self_test():
         "RunLoop.main.acceptInput(forMode: .default, before: .distantFuture)\nlet loop = RunLoop.current\n"
         "loop.run(until: .distantFuture)\ntry child.run()\noverride func accessibilityPerformPress() -> Bool { true }\n"
         "level = .popUpMenu\n")), 12)
-    pool = ("func paste() async {\n    let now = focus.snapshot()\n"
+    pool = ("func paste() async {\n    let now = focus.snapshot(locatingCaret: true)\n"
             "    let around = await AccessibilityRequests.ask(pid) { focus.surroundings() }\n"
             "    let field = await Blocking.run { fieldEditor.focusedField() }\n"
             "    let changes = AccessibilityLandingFinder().focusChanges(in: pid)\n"
@@ -1446,8 +1446,8 @@ def self_test():
             "    let owner = AccessibilityLandingFinder.owner(of: element)\n"
             "    guard await AccessibilityRequests.ask(pid, { landing.focus(field) }) else { return }\n"
             "    history.select(id, scroll: true)\n    let value = await MainActor.run { fieldEditor.focusedField() }\n}\n"
-            "nonisolated struct Reader {\n    func read() -> FocusSnapshot? { focus.snapshot() }\n}\n"
-            "// let x = focus.snapshot()\n")
+            "nonisolated struct Reader {\n    func read() -> FocusSnapshot? { focus.snapshot(locatingCaret: true) }\n}\n"
+            "// let x = focus.snapshot(locatingCaret: true)\n")
     expect("a helper call in main actor code is found", helper_calls_on_the_main_actor(pool, "Awaaz/Sample.swift"), 4)
     expect("a helper call in a library's main actor code is found", helper_calls_on_the_main_actor(
         "struct Undo {\n    @MainActor func undo() async {\n        _ = field.select(range, in: target)\n    }\n"

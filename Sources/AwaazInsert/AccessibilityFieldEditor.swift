@@ -12,7 +12,7 @@ public struct AccessibilityFieldEditor: FieldEditing {
 
     public func focusedField() -> EditableField? {
         guard let element = AccessibilityFocusReader.focusedUIElement(),
-            let focused = AccessibilityFocusReader.describe(element)
+            let focused = AccessibilityFocusReader.describe(element, locatingCaret: false)
         else { return nil }
         return EditableField(
             isEditable: focused.isEditable,
