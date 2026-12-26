@@ -917,6 +917,12 @@ struct OfflineEmbeddingExtractor {
     private func runFbankBatch(
         audioArrays: [MLMultiArray]
     ) throws -> [MLMultiArray] {
+        try pooled { try runFbankBatchNow(audioArrays: audioArrays) }
+    }
+
+    private func runFbankBatchNow(
+        audioArrays: [MLMultiArray]
+    ) throws -> [MLMultiArray] {
         guard !audioArrays.isEmpty else { return [] }
         var providers: [MLFeatureProvider] = []
         providers.reserveCapacity(audioArrays.count)
@@ -1066,6 +1072,15 @@ struct OfflineEmbeddingExtractor {
 
     /// Runs the embedding model once per FBANK feature array, with the same frame weights for all.
     private func runEmbeddingBatch(
+        fbankFeatures: [MLMultiArray],
+        weightsArray: MLMultiArray
+    ) throws -> [[Float]] {
+        try pooled {
+            try runEmbeddingBatchNow(fbankFeatures: fbankFeatures, weightsArray: weightsArray)
+        }
+    }
+
+    private func runEmbeddingBatchNow(
         fbankFeatures: [MLMultiArray],
         weightsArray: MLMultiArray
     ) throws -> [[Float]] {

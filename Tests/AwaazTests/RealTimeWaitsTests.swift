@@ -65,7 +65,12 @@ import Testing
             "a benchmark, off unless AWAAZ_BENCH_LIFE is set, feeds takes at speaking pace and times them"
         ),
         "AwaazSpeakersTests/SpeakerLifeBenchmark.swift": .init(
-            ["static let clock = ContinuousClock()"],
+            [
+                "static let clock = ContinuousClock()",
+                "if let gap { try await Task.sleep(for: gap) }",
+                "try await Task.sleep(for: .seconds(4))", "try await Task.sleep(for: .seconds(1))",
+                "try await Task.sleep(for: .milliseconds(100))",
+            ],
             "a benchmark, off unless AWAAZ_BENCH_LIFE is set, times the speaker models; nothing waits on it"
         ),
         "AwaazTests/AppleLifeBenchmark.swift": .init(

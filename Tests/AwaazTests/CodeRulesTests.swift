@@ -18,7 +18,7 @@ import Testing
     static var asynchronous: Regex<AnyRegexOutput> { SourceScan.regex(#"\b(await|async)\b"#) }
     static let allowedPredictions: [String: SourceScan.Review] = [
         "AwaazSpeakers/MLModel+Now.swift": .init(
-            ["try prediction(from: input, options: options)"],
+            ["try pooled { try prediction(from: input, options: options) }"],
             "predictionNow itself, the synchronous call every speaker model goes through"
         )
     ]

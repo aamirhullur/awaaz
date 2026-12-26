@@ -1,27 +1,21 @@
 #!/usr/bin/env bash
 # Throwaway, on GitHub's runner only: each case in a process of its own, so what one process keeps
-# loaded never helps the next.
+# loaded never helps the next. The first run's cases are in this file's history.
 set -uo pipefail
 
 export AWAAZ_BENCH_SPEECH="$RUNNER_TEMP/speech/en.wav"
-export AWAAZ_BENCH_SPEECH_DE="$RUNNER_TEMP/speech/de.wav"
-export AWAAZ_BENCH_PURGE="$RUNNER_TEMP/purge"
+export AWAAZ_BENCH_HEAP="$RUNNER_TEMP/heap"
 
 (
-  while sleep 0.2; do
-    if [ -e "$AWAAZ_BENCH_PURGE" ]; then
-      sudo purge
-      rm -f "$AWAAZ_BENCH_PURGE"
+  while [ ! -e "$RUNNER_TEMP/benched" ]; do
+    sleep 0.2
+    if [ -s "$AWAAZ_BENCH_HEAP" ]; then
+      sudo heap --sortBySize "$(cat "$AWAAZ_BENCH_HEAP")" 2>&1 | head -45 | sed 's/^/BENCH heap /' |
+        tee -a bench.log
+      rm -f "$AWAAZ_BENCH_HEAP"
     fi
   done
 ) &
-purger=$!
-trap 'kill "$purger"' EXIT
-
-forget() {
-  find "$HOME/Library/Caches" "$(getconf DARWIN_USER_CACHE_DIR)" -name '*e5bundlecache*' -prune \
-    -print -exec rm -rf {} + 2>/dev/null | sed 's#.*/#BENCH forgot #' | tee -a bench.log
-}
 
 run() {
   echo "BENCH life $1 | begins, $(uptime | sed 's/.*load/load/')" | tee -a bench.log
@@ -30,18 +24,8 @@ run() {
     --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee -a bench.log
 }
 
-for case in apple-present apple-present-2 apple-lingering apple-process apple-ready; do
+for case in memory-parts memory-paced memory-paced-pooled memory-long memory-long-pooled; do
   run "$case" 300
 done
-forget
-run engines-cold 240
-run engines-warm 240
-forget
-run engines-together-cold 240
-run engines-together-warm 240
-forget
-run speakers-cold 240
-run speakers-warm 240
-run takes-1 420
-run takes-2 420
+touch "$RUNNER_TEMP/benched"
 exit 0
