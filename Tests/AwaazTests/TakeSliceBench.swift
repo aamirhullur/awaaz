@@ -66,7 +66,7 @@ struct TakeSliceBench {
                 })
             return (
                 try TakeRow.fetchAll(
-                    statement, arguments: [before, start ?? -1e18, like, like, like, limit]
+                    statement, arguments: [before, start ?? -1e18, like, like, like]
                 ).map { try $0.record() }, start
             )
         }
