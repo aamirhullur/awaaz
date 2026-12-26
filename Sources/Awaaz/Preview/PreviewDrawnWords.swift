@@ -30,7 +30,8 @@ struct PreviewDrawnWords: View {
             settleOut: reduceMotion
                 ? Brand.Motion.Reduced.textSettleOut : Brand.Motion.textSettleOut,
             settleIn: reduceMotion ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn,
-            dropped: tail.dropped, lineSpacing: Self.lineSpacing,
+            dropped: tail.dropped, starts: tail.starts, check: tail.check,
+            lineSpacing: Self.lineSpacing,
             displayScale: environment.displayScale)
     }
 

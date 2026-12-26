@@ -18,7 +18,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [0, 1, 12, 40]) func aShortTextIsKeptWhole(count: Int) {
+    @Test(arguments: [0, 1, 12, 40, 120]) func aShortTextIsKeptWhole(count: Int) {
         var lines = PreviewLines()
         let words = words(count)
         let tail = lines.tail(of: words, width: width)

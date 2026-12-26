@@ -2438,6 +2438,8 @@ Where the cut falls decides whether the lines that stay keep their words. It has
 
 TextKit is not asked for the whole take each time. The starts found are kept, and the next words are laid out from a line or two before the first word that changed: a word that changes can move the break before it, and nothing earlier. Growth at the end costs a few lines however long the take is; a change near the start costs one layout of the words after it, as does growth inside one endless word, which is what a language with no spaces gives. The leaving words of a settle begin with the starts the live words had, since they are the same words.
 
+Nothing is cut while the take has fifteen lines or fewer, about 160 words: until then the whole text is drawn, as it always was, and its breaks are checked before the first cut (D430).
+
 ### D426. A cut paragraph keeps its direction
 
 Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.Start.direction, PreviewLines.words(_:from:)), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.Word.holdsRightToLeft)
@@ -2465,3 +2467,13 @@ Each tick still draws the words again, moving or not. Not drawing them while non
 Where: `Sources/Awaaz/Preview/PreviewTail.swift` (PreviewTail.composed(_:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aTakeOfAnyLengthDraws())
 
 A `Text` made of two others is resolved by calling itself for each, so adding one word at a time to the text before it went one call deeper per word, and overflowed the stack at 2,400 words. Joining halves goes as deep as the logarithm of the count, and draws the same pixels. The cut already keeps the count small; this makes the depth safe whatever the words are.
+
+### D430. A line that breaks elsewhere ends the cutting
+
+Where: `Sources/Awaaz/Preview/PreviewLineCheck.swift` (PreviewLineCheck), `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.whole, PreviewLines.tail(of:width:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aBreakGuessedWrongNeverShows(), PreviewTailTests.aLongTakeDrawnWholeDoesNotCrash())
+
+The cut is right only while TextKit 2 and SwiftUI break lines in the same places (D425), and a macOS update could change either. So each time the text is drawn, the renderer compares where SwiftUI's lines start with where they were expected. After one difference every word is given to SwiftUI again until the text is next empty, which is the next take.
+
+A person does not see the change. While words are added, a cut falls on a line that was drawn, and compared, as one of the last lines before it: the words after it already sat on the lines they keep. Only text that changes by more than the kept lines at once, such as a rewrite at release, can be cut at a break not yet drawn; there the words are new, and at worst its oldest lines wrap again at the next change.
+
+Drawn whole, a long take is as slow as it was before D425, and does not overflow the stack (D429).

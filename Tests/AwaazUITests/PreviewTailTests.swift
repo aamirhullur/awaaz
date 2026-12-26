@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 import Testing
+import ViewInspector
 
 @testable import Awaaz
 
@@ -49,6 +50,79 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D430
+        @Test func aLongTakeDrawnWholeDoesNotCrash() async {
+            await #expect(processExitsWith: .success) {
+                await MainActor.run {
+                    let stage = BlockStage()
+                    stage.text = PreviewSpeech.shown(.english, 9000)
+                    Offscreen.host(
+                        MisjudgedBlock(stage: stage), size: .fixed(PreviewPair.size),
+                        appearance: .dark
+                    ) { host in
+                        Offscreen.draw(host)
+                        precondition(stage.natural < 1000, "the first look is cut")
+                        stage.text = PreviewSpeech.shown(.english, 9002)
+                        RunLoop.main.run(until: Date())
+                        host.layoutSubtreeIfNeeded()
+                        Offscreen.draw(host)
+                        precondition(stage.natural > 10_000, "a wrong guess draws every word")
+                    }
+                }
+            }
+        }
+
+        // ADR 0011 D430
+        @Test func aBreakGuessedWrongNeverShows() throws {
+            let stage = PreviewStage()
+            try Offscreen.host(
+                PreviewPair(stage: stage), size: .fixed(PreviewPair.size), appearance: .dark
+            ) { host in
+                var cuts: [Bool] = []
+                for frame in PreviewSpeech.take(.english) {
+                    stage.guessesWrong = cuts.count { $0 } == 2
+                    stage.show(frame.text, at: frame.now)
+                    let changed = try Self.changed(host, scale: 2)
+                    #expect(changed.pixels == 0, "\(frame.name)")
+                    cuts.append(stage.tail.dropped > 0)
+                }
+                #expect(cuts.count { $0 } == 3, "the third cut is the last one: \(cuts)")
+            }
+        }
+
+        // ADR 0011 D428
+        @Test func theLabelHoldsTheWholeTake() throws {
+            let text = PreviewSpeech.shown(.english, 600)
+            var lines = PreviewLines()
+            #expect(lines.tail(of: text.words, width: PreviewPair.size.width).dropped > 0)
+            let block = PreviewTextBlock(
+                text: text, isRunning: true, width: PreviewPair.size.width,
+                height: PreviewTextBlock.maxHeight, onNaturalHeight: { _ in })
+            let label = try block.inspect()
+                .find { (try? $0.accessibilityLabel()) != nil }.accessibilityLabel().string()
+            #expect(label == PreviewSpeech.said(.english, 600))
+        }
+
+        private static func changed(
+            _ host: NSView, scale: Int
+        ) throws -> (pixels: Int, inked: Bool) {
+            RunLoop.main.run(until: Date())
+            host.layoutSubtreeIfNeeded()
+            let image = try #require(
+                Offscreen.draw(host, scale: scale)
+                    .cgImage(forProposedRect: nil, context: nil, hints: nil))
+            let half = image.height / 2
+            func pixels(_ y: Int) throws -> Sheet.Pixels {
+                let part = CGRect(x: 0, y: y, width: image.width, height: half)
+                return Sheet.Pixels(try #require(image.cropping(to: part)))
+            }
+            let whole = try pixels(0)
+            let tail = try pixels(half)
+            let changed =
+                whole.bytes == tail.bytes ? 0 : Sheet.difference(whole, tail).changed
+            return (changed, Set(whole.bytes).count > 16)
+        }
+
         // ADR 0011 D427
         nonisolated static let filmsAll =
             ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"
@@ -68,23 +142,10 @@ extension OffscreenUI {
                     var drew: [Bool] = []
                     for frame in PreviewSpeech.take(speech) {
                         stage.show(frame.text, at: frame.now)
-                        RunLoop.main.run(until: Date())
-                        host.layoutSubtreeIfNeeded()
-                        let image = try #require(
-                            Offscreen.draw(host, scale: scale)
-                                .cgImage(forProposedRect: nil, context: nil, hints: nil))
-                        let half = image.height / 2
-                        func pixels(_ y: Int) throws -> Sheet.Pixels {
-                            let part = CGRect(x: 0, y: y, width: image.width, height: half)
-                            return Sheet.Pixels(try #require(image.cropping(to: part)))
-                        }
-                        let whole = try pixels(0)
-                        let tail = try pixels(half)
-                        drew.append(Set(whole.bytes).count > 16)
-                        let changed =
-                            whole.bytes == tail.bytes
-                            ? 0 : Sheet.difference(whole, tail).changed
-                        #expect(changed == 0, "\(frame.name)")
+                        let changed = try Self.changed(host, scale: scale)
+                        drew.append(changed.inked)
+                        #expect(changed.pixels == 0, "\(frame.name)")
+                        #expect(!stage.tail.check.hasDiffered, "\(frame.name) broke elsewhere")
                         longest = max(longest, stage.tail.dropped)
                     }
                     let inked = drew.count { $0 }
@@ -100,20 +161,51 @@ extension OffscreenUI {
 @MainActor
 @Observable
 private final class PreviewStage {
-    private(set) var whole = PreviewTail(words: [], dropped: 0)
-    private(set) var tail = PreviewTail(words: [], dropped: 0)
+    private(set) var whole = PreviewStage.uncut([])
+    private(set) var tail = PreviewStage.uncut([])
     private(set) var now = Date.distantPast
     @ObservationIgnored private var lines = PreviewLines()
     @ObservationIgnored private var leaving = PreviewLines()
+    // ADR 0011 D430
+    @ObservationIgnored var guessesWrong = false
+
+    private static func uncut(_ words: [PreviewText.Word]) -> PreviewTail {
+        PreviewTail(words: words, dropped: 0, starts: [], check: PreviewLineCheck())
+    }
 
     func show(_ text: PreviewText, at now: Date) {
         let words = text.isLeaving(at: now) ? text.leaving : text.words
         self.now = now
-        whole = PreviewTail(words: words, dropped: 0)
+        whole = Self.uncut(words)
         tail =
             text.isLeaving(at: now)
             ? leaving.tail(of: words, width: PreviewPair.size.width)
             : lines.tail(of: words, width: PreviewPair.size.width)
+        if guessesWrong {
+            tail = PreviewTail(
+                words: tail.words, dropped: tail.dropped, starts: tail.starts.map { $0 + 1 },
+                check: tail.check)
+        }
+    }
+}
+
+// ADR 0011 D430
+@MainActor
+@Observable
+private final class BlockStage {
+    var text = PreviewText()
+    @ObservationIgnored var natural: CGFloat = 0
+}
+
+// ADR 0011 D430
+private struct MisjudgedBlock: View {
+    let stage: BlockStage
+
+    var body: some View {
+        PreviewTextBlock(
+            text: stage.text, isRunning: false, width: PreviewPair.size.width - 60,
+            height: PreviewTextBlock.maxHeight
+        ) { stage.natural = $0 }
     }
 }
 
@@ -166,7 +258,8 @@ private struct WholeWords: View {
                     ? Brand.Motion.Reduced.textSettleOut : Brand.Motion.textSettleOut,
                 settleIn: reduceMotion
                     ? Brand.Motion.Reduced.textSettleIn : Brand.Motion.textSettleIn,
-                dropped: 0, lineSpacing: 0, displayScale: 1)
+                dropped: 0, starts: [], check: PreviewLineCheck(), lineSpacing: 0,
+                displayScale: 1)
         )
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -198,6 +291,14 @@ private enum PreviewSpeech {
         "\u{1F469}\u{200D}\u{1F52C}",
     ]
 
+    static func shown(_ speech: Speech, _ count: Int) -> PreviewText {
+        var text = PreviewText()
+        text.show(
+            committed: said(speech, count), volatile: "", at: .distantPast,
+            firm: Brand.Motion.textFirm, arrive: Brand.Motion.textArrive)
+        return text
+    }
+
     static func said(_ speech: Speech, _ count: Int) -> String {
         (0..<count).map { word(speech, $0) }.joined()
     }
@@ -222,7 +323,7 @@ private enum PreviewSpeech {
         case .picturesAndScripts: return gap + one(of: scripts)
         case .numbersThenRightToLeft:
             return gap
-                + ((104..<500).contains(index) ? one(of: fromTheRight) : "\(index * 377 % 10000)")
+                + ((200..<500).contains(index) ? one(of: fromTheRight) : "\(index * 377 % 10000)")
         }
     }
 
@@ -232,8 +333,8 @@ private enum PreviewSpeech {
         let step =
             switch speech {
             case .noSpaces: 2
-            case .shortWords: 60
-            default: 16
+            case .shortWords: 90
+            default: 28
             }
         var text = PreviewText()
         var frames: [Frame] = []

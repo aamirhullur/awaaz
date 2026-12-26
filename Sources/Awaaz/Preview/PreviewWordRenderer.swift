@@ -11,10 +11,13 @@ nonisolated struct PreviewWordRenderer: TextRenderer {
     let settleOut: Brand.Motion.WordMotion
     let settleIn: Brand.Motion.WordMotion
     let dropped: Int
+    let starts: [Int]
+    let check: PreviewLineCheck
     let lineSpacing: CGFloat
     let displayScale: CGFloat
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        check.compare(layout, with: starts)
         context.translateBy(x: 0, y: offset(of: layout))
         for line in layout {
             for run in line {
