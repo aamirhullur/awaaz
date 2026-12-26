@@ -56,7 +56,9 @@ import Testing
         ),
         "AwaazTests/TakeSliceBench.swift": .init(
             [
-                "usleep(gap)", "usleep(gap)", "try await Task.sleep(for: .microseconds(500))",
+                "if case .block(let gap) = plan.gap { usleep(gap) }",
+                "if case .block(let gap) = plan.gap { usleep(gap) }",
+                "try await Task.sleep(for: .microseconds(500))",
                 "usleep(20_000)", "usleep(1500)", "usleep(1500)", "usleep(asked)",
             ],
             "times searches by slice size and pause, only when the bench is asked for; nothing waits on it"

@@ -15,7 +15,7 @@ struct TakeSliceBench {
     typealias Kit = DatabaseBenchKit
 
     nonisolated enum Gap: Sendable {
-        case none, waiter
+        case none, whenWaited
         case block(UInt32)
     }
 
@@ -42,9 +42,10 @@ struct TakeSliceBench {
                         hops: true))
             }
         }
-        plans.append(Plan(name: "500 hop waiter", first: 500, most: 500, gap: .waiter, hops: true))
         plans.append(
-            Plan(name: "1000 hop waiter", first: 1000, most: 1000, gap: .waiter, hops: true))
+            Plan(name: "500 hop waiter", first: 500, most: 500, gap: .whenWaited, hops: true))
+        plans.append(
+            Plan(name: "1000 hop waiter", first: 1000, most: 1000, gap: .whenWaited, hops: true))
         plans.append(
             Plan(
                 name: "500 one thread usleep50", first: 500, most: 500, gap: .block(50), hops: false
@@ -129,7 +130,7 @@ struct TakeSliceBench {
             } else {
                 size = min(plan.most, size * 2)
             }
-            if case .waiter = plan.gap, store.queue.hasWaiter {
+            if case .whenWaited = plan.gap, store.queue.hasWaiter {
                 try await Task.sleep(for: .microseconds(500))
             }
         }
