@@ -71,11 +71,8 @@ struct MiniPill: View {
                     ? Brand.MiniPill.readyLevels
                     : Array(
                         repeating: LevelHistory.silence, count: Brand.MiniPill.readyLevels.count))
-        return TraceView(
-            levels: levels, style: status.traceStyle, slotWidth: Brand.MiniPill.traceWidth,
-            isRunning: live
-        )
-        .accessibilityHidden(true)
+        return MiniPillTrace(levels: levels, style: status.traceStyle, isLive: live)
+            .accessibilityHidden(true)
     }
 
     private func click(_ click: MiniPillStatus.Click) {
