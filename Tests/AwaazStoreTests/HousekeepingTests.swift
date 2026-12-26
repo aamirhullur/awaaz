@@ -338,6 +338,41 @@ import Testing
         }
     }
 
+    // ADR 0007 D124
+    @Test(arguments: [HousekeepingPoint.walking, .readingClaims, .removing], [true, false])
+    func aGateHoldsTheWorkAndLetsItGoOnOrEnd(point: HousekeepingPoint, goesOn: Bool) throws {
+        try withTemporaryDirectory { directory in
+            var seeded = try Seeded(in: directory)
+            let store = seeded.store
+            let gate = HousekeepingGate()
+            gate.open()
+            let removed = Mutex<Int?>(nil)
+            let held = DispatchSemaphore(value: 0)
+            let ended = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .utility).async {
+                var isFirst = true
+                let count = store.keepHouse(passing: gate.pass) { reached in
+                    guard reached == point, isFirst else { return }
+                    isFirst = false
+                    gate.hold()
+                    held.signal()
+                }
+                removed.withLock { $0 = count }
+                ended.signal()
+            }
+            held.wait()
+            try seeded.run(.undoOfALeftover)
+            try seeded.run(.save)
+            #expect(try Self.names(in: store).isSuperset(of: seeded.strays))
+            #expect(removed.withLock { $0 } == nil)
+            if goesOn { gate.open() } else { gate.stop() }
+            ended.wait()
+            #expect(removed.withLock { $0 } == (goesOn ? seeded.strays.count : 0))
+            for (id, data) in seeded.audio { #expect(try store.audio(for: id) == data) }
+            #expect(store.keepHouse() == (goesOn ? 0 : seeded.strays.count))
+        }
+    }
+
     private func loosen(_ url: URL, to mode: Int) throws {
         try FileManager.default.setAttributes(
             [.posixPermissions: mode], ofItemAtPath: url.path(percentEncoded: false))

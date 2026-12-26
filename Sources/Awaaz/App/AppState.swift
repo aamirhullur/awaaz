@@ -104,6 +104,8 @@ final class AppState {
     // ADR 0017 D50
     let frontApp: FrontCallApp
     @ObservationIgnored let pruner = TakePruner()
+    // ADR 0007 D124
+    @ObservationIgnored let housekeeper = Housekeeper()
     @ObservationIgnored private let previewPanel: PreviewPanel?
     @ObservationIgnored private var onboardingWindow: OnboardingWindow?
     @ObservationIgnored private var demo: PreviewDemo?
@@ -209,6 +211,7 @@ final class AppState {
             parts: E2EMode.isActive ? MeetingFixture.frontParts : FrontCallApp.Parts())
         coordinator.pastes = pastesTakes
         wirePruner()
+        wireHousekeeper()
         apply(settings)
         watchMenuOpenings()
         watchCalendarAccess()
@@ -279,6 +282,7 @@ final class AppState {
         shownStoreDirectory = storeDirectory
         self.custody = custody
         wirePruner()
+        wireHousekeeper()
         if let remoteFolder {
             remoteDoor = RemoteDoor(folder: remoteFolder, hearing: AppHearing(app: self))
         }
@@ -528,10 +532,20 @@ final class AppState {
         // ADR 0007 D108
         await ExportPanel.archive?.value
         meetings.endAtQuit()
+        housekeeper.stop()
         pruner.pruneAtQuit()
         let opening = opening
         return await Quit.close(
             { [weak self] in await opening?.value ?? self?.history.store }, clock: clock)
+    }
+
+    // ADR 0007 D124
+    private func wireHousekeeper() {
+        housekeeper.takesHold = { [line = coordinator.line] in line.recognizerHolder != .nobody }
+        housekeeper.appInUse = { [weak meetings, weak presence] in
+            (meetings?.phase ?? .idle) != .idle || presence?.hasOpenWindow == true
+        }
+        housekeeper.removed = { [weak history] in history?.reload() }
     }
 
     private func wirePruner() {
@@ -594,20 +608,13 @@ final class AppState {
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
-                reloadHistory(after: opened.housekeeping)
+                housekeeper.keep(opened.store)
                 return opened.store
             } catch {
                 storeError = "History is unavailable: \(error)"
                 Logger.app.error("store failed to open: \(error)")
                 return nil
             }
-        }
-    }
-
-    // ADR 0007 D122
-    private func reloadHistory(after housekeeping: Task<Int, Never>?) {
-        Task { [history] in
-            if let removed = await housekeeping?.value, removed > 0 { history.reload() }
         }
     }
 

@@ -502,7 +502,7 @@ nonisolated struct StartupStoreBenchmark {
     }
 }
 
-@MainActor private final class BenchVolume {
+@MainActor final class BenchVolume {
     let folder: URL
     let mount: URL
     private var image: URL { folder.appending(path: "bench.sparseimage") }

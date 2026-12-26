@@ -47,13 +47,13 @@ extension TakeStore {
     @discardableResult
     func removeUnclaimedAudio(
         among listed: [String]? = nil, changedBefore limit: Date? = nil,
-        reached: (HousekeepingPoint) -> Void = { _ in }
+        passing: () -> Bool = { true }, reached: (HousekeepingPoint) -> Void = { _ in }
     ) throws -> Int {
         guard sweepsAudio else { return 0 }
         do {
             return try sweepUnclaimedAudio(
                 among: listed ?? sealedAudioFiles(), changedBefore: limit, givingWay: true,
-                reached: reached
+                passing: passing, reached: reached
             ).removed
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("sealed audio sweep skipped while another connection writes")
@@ -64,22 +64,23 @@ extension TakeStore {
     // ADR 0007 D101
     func sweepUnclaimedAudio(
         among listed: [String], changedBefore limit: Date? = nil, givingWay: Bool = false,
-        reached: (HousekeepingPoint) -> Void = { _ in }
+        passing: () -> Bool = { true }, reached: (HousekeepingPoint) -> Void = { _ in }
     ) throws -> (removed: Int, failure: POSIXError?) {
         guard !queue.isClosing else { throw TakeStoreError.closed }
-        let left = try unclaimed(among: listed, givingWay: givingWay, reached: reached)
+        let left = try unclaimed(
+            among: listed, givingWay: givingWay, passing: passing, reached: reached)
         var next = left.startIndex
         var removed = 0
         var firstFailure: POSIXError?
         while next < left.endIndex {
             reached(.removing)
-            if givingWay { queue.waitForOthers() }
+            if givingWay { try giveWay(passing) }
             try queue.inTransaction(.immediate) { db in
                 let end = ContinuousClock.now + Self.longestHold
                 repeat {
                     let name = left[next]
                     next += 1
-                    _ = try Self.isClaimed(name, db)
+                    guard try !Self.isClaimed(name, db) else { continue }
                     if let limit, !wasChanged(name, before: limit) { continue }
                     switch removeSealedAudio(name) {
                     case nil:
@@ -105,14 +106,21 @@ extension TakeStore {
     private static let longestHold: Duration = .milliseconds(4)
     private static let rowsPerRead = 500
 
+    // ADR 0007 D124
+    private func giveWay(_ passing: () -> Bool) throws {
+        guard passing() else { throw TakeStoreError.closed }
+        queue.waitForOthers()
+    }
+
     private func unclaimed(
-        among listed: [String], givingWay: Bool, reached: (HousekeepingPoint) -> Void
+        among listed: [String], givingWay: Bool, passing: () -> Bool,
+        reached: (HousekeepingPoint) -> Void
     ) throws -> [String] {
         var left = Set(listed)
         var lastID = ""
         while !left.isEmpty {
             reached(.readingClaims)
-            if givingWay { queue.waitForOthers() }
+            if givingWay { try giveWay(passing) }
             let ids = try queue.read { db in
                 try String.fetchAll(
                     db, sql: "SELECT id FROM takes WHERE id > ? ORDER BY id LIMIT ?",
@@ -126,7 +134,7 @@ extension TakeStore {
         var lastRow: Int64 = 0
         while !left.isEmpty {
             reached(.readingClaims)
-            if givingWay { queue.waitForOthers() }
+            if givingWay { try giveWay(passing) }
             let rows = try queue.read { db in
                 try Row.fetchAll(
                     db,

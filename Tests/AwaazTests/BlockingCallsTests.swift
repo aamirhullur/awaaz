@@ -9,6 +9,11 @@ import Testing
             "stop waits for the consumer thread's last buffer and is never called on the main "
                 + "thread or in a handler; the consumer and watcher threads wait for their own work"
         ),
+        "AwaazStore/HousekeepingGate.swift": (
+            1,
+            "the housekeeping's own Dispatch thread, at utility, while a take, a meeting or an "
+                + "open window holds it (ADR 0007 D124)"
+        ),
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),

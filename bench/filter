@@ -1,1 +1,1 @@
-HousekeepingTests|HousekeepingStressTests
+HousekeepingScheduleBenchmark|HousekeeperTests|HousekeepingTests|HousekeepingStressTests|TakeRetentionStoreTests|TakeStoreTests|FolderLockTests|StoreOpenerTests|BlockingCallsTests|IdleFreeTests
