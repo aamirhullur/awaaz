@@ -23,10 +23,10 @@ import Testing
 
         init(in directory: URL) throws {
             key = .random()
-            store = try TakeStore(
+            let store = try TakeStore(
                 directory: directory.appending(path: "store"), custody: InMemoryKeyCustody(key: key)
             )
-            audio = [:]
+            var audio: [UUID: Data] = [:]
             for days in 1...4 {
                 let (record, data) = TakeRetentionStoreTests.take(
                     daysAgo: Double(days), audio: true)
@@ -45,6 +45,10 @@ import Testing
                 try TakeStore.writeOwnerOnly(
                     Data("left".utf8), to: store.directory.appending(path: "takes/\(name)"))
             }
+            try store.close()
+            self.audio = audio
+            self.store = try TakeStore(
+                directory: store.directory, custody: InMemoryKeyCustody(key: key))
         }
 
         func beside(sweepsAudio: Bool = false) throws -> TakeStore {
@@ -214,10 +218,11 @@ import Testing
     @Test(arguments: [0, 1, 500, 501, 1_250])
     func removesWhatASweepUnderOneLockRemoved(takes: Int) throws {
         try withTemporaryDirectory { directory in
-            let store = try TakeStore(
-                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            let custody = InMemoryKeyCustody()
+            let earlier = try TakeStore(
+                directory: directory.appending(path: "store"), custody: custody)
             let ids = (0..<takes).map { _ in UUID() }
-            try store.queue.write { db in
+            try earlier.queue.write { db in
                 for (index, id) in ids.enumerated() {
                     var record = TakeStoreTests.record(id: id)
                     record.audioPath =
@@ -233,8 +238,11 @@ import Testing
                 "caf\u{e9}.m4a.enc",
             ]
             for name in claimed + others {
-                try Data("sealed".utf8).write(to: store.directory.appending(path: "takes/\(name)"))
+                try Data("sealed".utf8).write(
+                    to: earlier.directory.appending(path: "takes/\(name)"))
             }
+            try earlier.close()
+            let store = try TakeStore(directory: earlier.directory, custody: custody)
 
             let named = Set(
                 try store.queue.read { db in
@@ -247,6 +255,23 @@ import Testing
             store.keepHouse()
             #expect(try Self.names(in: store) == expected)
             #expect(expected.count == claimed.count + (takes == 0 ? 2 : 3))
+        }
+    }
+
+    @Test func aFileMadeSinceTheStoreOpenedStaysEvenWithNoTake() throws {
+        try withTemporaryDirectory { directory in
+            let seeded = try Seeded(in: directory)
+            let (fresh, data) = TakeRetentionStoreTests.take(daysAgo: 0, audio: true)
+            try seeded.store.save(fresh, audioData: data)
+            try seeded.store.queue.write { db in
+                try db.execute(
+                    sql: "DELETE FROM takes WHERE id = ?", arguments: [fresh.id.uuidString])
+            }
+            #expect(seeded.store.keepHouse() == seeded.strays.count + 1)
+            let name = "\(fresh.id.uuidString).m4a.enc"
+            #expect(try Self.names(in: seeded.store).contains(name))
+            #expect(try seeded.beside(sweepsAudio: true).keepHouse() == 1)
+            #expect(try !Self.names(in: seeded.store).contains(name))
         }
     }
 

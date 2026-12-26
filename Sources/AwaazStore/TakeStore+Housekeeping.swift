@@ -3,8 +3,8 @@ import Foundation
 import os
 
 // ADR 0007 D122
-enum HousekeepingPoint: Hashable {
-    case listed, readingClaims, removing
+enum HousekeepingPoint: String {
+    case walking, listed, readingClaims, removing, removed
 }
 
 extension TakeStore {
@@ -18,17 +18,23 @@ extension TakeStore {
     @discardableResult
     func keepHouse(reached: (HousekeepingPoint) -> Void = { _ in }) -> Int {
         var sealed: [String] = []
-        FolderLock.apply(to: directory, while: { !queue.isClosing }) { folder, name in
+        // ADR 0007 D122
+        let goesOn = {
+            self.queue.waitForOthers()
+            return !self.queue.isClosing
+        }
+        FolderLock.apply(to: directory, while: goesOn) { folder, name in
             guard sweepsAudio, folder == Self.takesDirectoryName, Self.isSealedAudio(name) else {
                 return
             }
+            reached(.walking)
             sealed.append(name)
         }
         reached(.listed)
         do {
             // ADR 0007 D122
             return try removeUnclaimedAudio(
-                among: sealed.isEmpty ? nil : sealed, reached: reached)
+                among: sealed.isEmpty ? nil : sealed, changedBefore: openedAt, reached: reached)
         } catch TakeStoreError.closed {
             Log.store.info("housekeeping ended early: the store closed")
         } catch {

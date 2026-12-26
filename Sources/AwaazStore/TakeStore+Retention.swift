@@ -46,12 +46,14 @@ extension TakeStore {
     // ADR 0007 D101
     @discardableResult
     func removeUnclaimedAudio(
-        among listed: [String]? = nil, reached: (HousekeepingPoint) -> Void = { _ in }
+        among listed: [String]? = nil, changedBefore limit: Date? = nil,
+        reached: (HousekeepingPoint) -> Void = { _ in }
     ) throws -> Int {
         guard sweepsAudio else { return 0 }
         do {
             return try sweepUnclaimedAudio(
-                among: listed ?? sealedAudioFiles(), givingWay: true, reached: reached
+                among: listed ?? sealedAudioFiles(), changedBefore: limit, givingWay: true,
+                reached: reached
             ).removed
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("sealed audio sweep skipped while another connection writes")
@@ -61,7 +63,7 @@ extension TakeStore {
 
     // ADR 0007 D101
     func sweepUnclaimedAudio(
-        among listed: [String], givingWay: Bool = false,
+        among listed: [String], changedBefore limit: Date? = nil, givingWay: Bool = false,
         reached: (HousekeepingPoint) -> Void = { _ in }
     ) throws -> (removed: Int, failure: POSIXError?) {
         guard !queue.isClosing else { throw TakeStoreError.closed }
@@ -78,8 +80,11 @@ extension TakeStore {
                     let name = left[next]
                     next += 1
                     guard try !Self.isClaimed(name, db) else { continue }
+                    if let limit, !wasChanged(name, before: limit) { continue }
                     switch removeSealedAudio(name) {
-                    case nil: removed += 1
+                    case nil:
+                        removed += 1
+                        reached(.removed)
                     case .some(let error) where error.code == .ENOENT: break
                     case .some(let error):
                         firstFailure = firstFailure ?? error
@@ -146,6 +151,16 @@ extension TakeStore {
         try Bool.fetchOne(
             db, sql: "SELECT EXISTS (SELECT 1 FROM takes WHERE id = ?)",
             arguments: [String(name.dropLast(sealedAudioSuffix.count))]) ?? true
+    }
+
+    // ADR 0007 D122
+    private func wasChanged(_ name: String, before limit: Date) -> Bool {
+        let file = directory.appending(path: Self.takesPrefix + name)
+        var info = stat()
+        guard lstat(file.path(percentEncoded: false), &info) == 0 else { return false }
+        return [info.st_birthtimespec, info.st_mtimespec].allSatisfy { time in
+            Double(time.tv_sec) + Double(time.tv_nsec) / 1e9 < limit.timeIntervalSince1970
+        }
     }
 
     private func removeSealedAudio(_ name: String) -> POSIXError? {

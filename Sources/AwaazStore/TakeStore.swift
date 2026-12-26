@@ -17,6 +17,8 @@ public final class TakeStore: Sendable {
     public let directory: URL
     let queue: StoreQueue
     let sweepsAudio: Bool
+    // ADR 0007 D122
+    let openedAt = Date.now
     private let fileKey: SymmetricKey
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
