@@ -23,6 +23,13 @@ import Testing
                 "let deadline = Date.now.addingTimeInterval(seconds)",
                 "while Date.now < deadline {", "try? await Task.sleep(for: .milliseconds(20))",
             ], "the installed speech model's finish, raced against a 30 s hang deadline"),
+        "AwaazTests/FixTranscriptsBenchmark.swift": .init(
+            [
+                "nonisolated static let clock = ContinuousClock()",
+                "Thread.sleep(forTimeInterval: 0.037)",
+            ],
+            "times weighing fixes and prints it, only when the bench is asked for; the sleep spaces the saves it times"
+        ),
         "AwaazTests/MeetingSoakTests.swift": .init(
             [
                 "let started = ContinuousClock.now",
