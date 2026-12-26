@@ -347,10 +347,10 @@ func profile() {
     }
 }
 
-func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talking: Bool) {
+func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talk: Int) {
     let kinds =
         words.map { ("words \($0)", "\($0) words still") }
-        + (talking ? [("talk 25", "words coming")] : [])
+        + [("talk \(talk)", "words coming from \(talk)")]
     for (script, name) in kinds {
         send("fix none")
         send(script)
@@ -392,7 +392,7 @@ func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talki
                 rest(1.5)
                 let slug = "\(script)-\(mode)".replacingOccurrences(of: " ", with: "-")
                 shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug).png'")
-                for frame in 1...3 where script == "talk 25" {
+                for frame in 1...3 where script.hasPrefix("talk") {
                     shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug)-\(frame).png'")
                 }
             }
@@ -410,23 +410,38 @@ func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talki
     send("fix none")
 }
 
+func burdened(_ work: () -> Void) {
+    let burners = (0..<ProcessInfo.processInfo.activeProcessorCount).compactMap { _ -> Process? in
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/yes")
+        process.standardOutput = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        return process
+    }
+    say("burdened by \(burners.count) busy processes")
+    work()
+    for burner in burners { burner.terminate() }
+}
+
 if environment["BENCH_STAGE"] == "compare" {
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()
     run.launch(["--e2e-paced"], sampling: false)
     rest(25)
-    compare(
-        run, "window never opened", ["none", "still", "still+layer"], words: [25, 150, 750],
-        talking: true)
+    let pill = ["none", "still", "layer", "still+layer"]
+    compare(run, "window never opened", pill, words: [8, 25, 150], talk: 8)
+    burdened {
+        compare(run, "window never opened, loaded", pill, words: [8, 25], talk: 8)
+    }
     send("page today")
     rest(2)
-    compare(run, "window open", ["none", "still+layer"], words: [25], talking: false)
+    compare(run, "window open", ["none", "hidden", "still", "layer"], words: [25], talk: 8)
     send("close")
     rest(2)
     compare(
-        run, "window closed", ["none", "still+hidden", "still+layer", "still+hidden+layer"],
-        words: [25, 150, 750], talking: true)
+        run, "window closed", ["none", "hidden", "still", "layer", "hidden+layer"],
+        words: [25, 750], talk: 8)
     run.quit()
 } else {
     profile()
