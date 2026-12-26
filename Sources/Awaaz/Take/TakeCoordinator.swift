@@ -389,7 +389,8 @@ final class TakeCoordinator {
         self.focus = focus
         let clipboard = ClipboardWatcher(pasteboard: parts.pasteboard)
         context = ContextCapture(
-            focus: { focus.snapshot() }, reader: parts.accessibility, clipboard: clipboard)
+            focus: { focus.snapshot(locatingCaret: false) }, reader: parts.accessibility,
+            clipboard: clipboard)
         windowReader = parts.accessibility
         learning.isOn = settings.learnFromFixes
         learning.isTakeRunning = { [weak self] in !(self?.sessions.isEmpty ?? true) }
@@ -608,7 +609,7 @@ final class TakeCoordinator {
         let text = record.finalText
         let focusReturned = sessions.isEmpty && pastes ? await focusReturn.returnFocus() : false
         let front = focusReturned ? frontApp() : nil
-        let read = focusReturned ? await readTarget(in: front) : nil
+        let read = focusReturned ? await readTarget(in: front, locatingCaret: false) : nil
         // ADR 0008 D155
         var fitted = record.mode == .dictate ? SpokenLists.onOneLine(text) : text
         var opensLine = false
@@ -901,9 +902,9 @@ final class TakeCoordinator {
                 let changes = await AccessibilityRequests.ask(front) {
                     landing.focusChanges(in: front)
                 }
-                back = await settledFocus(in: front, hearing: changes, within: Self.keysBackLimit) {
-                    _ in true
-                }
+                back = await settledFocus(
+                    in: front, hearing: changes, within: Self.keysBackLimit, locatingCaret: false
+                ) { _ in true }
             }
             // ADR 0006 D49
             if readStopped("press read") { return }
@@ -1556,7 +1557,9 @@ final class TakeCoordinator {
         let front = frontApp()
         let focus = focus
         // ADR 0005 D254
-        var now = await AccessibilityRequests.askFocused(front?.pid) { focus.snapshot() }
+        var now = await AccessibilityRequests.askFocused(front?.pid) {
+            focus.snapshot(locatingCaret: true)
+        }
         guard sessions[id] != nil else {
             logger.notice(
                 "take \(id, privacy: .public) not inserted: it ended while the field was read")
@@ -1759,7 +1762,9 @@ final class TakeCoordinator {
                 logger.info("landed with nothing focused: \(way.caption, privacy: .public)")
                 return .landed(way, now)
             }
-            let stayed = await AccessibilityRequests.askFocused(pid) { focus.snapshot()?.role }
+            let stayed = await AccessibilityRequests.askFocused(pid) {
+                focus.snapshot(locatingCaret: false)?.role
+            }
             logger.notice(
                 "landing: \(way.caption, privacy: .public): asked to focus \(field.print.role, privacy: .public), the focus stayed on \(stayed ?? "nothing", privacy: .public)"
             )
@@ -1771,20 +1776,22 @@ final class TakeCoordinator {
     private func editableFocus(
         in pid: pid_t, hearing changes: AsyncStream<Void>
     ) async -> FocusSnapshot? {
-        await settledFocus(in: pid, hearing: changes, within: landingSettle * Self.landingChecks) {
-            $0.isEditable
-        }
+        await settledFocus(
+            in: pid, hearing: changes, within: landingSettle * Self.landingChecks,
+            locatingCaret: true
+        ) { $0.isEditable }
     }
 
     // ADR 0005 D32
     private func settledFocus(
         in pid: pid_t, hearing changes: AsyncStream<Void>, within deadline: Duration,
-        where accepts: @escaping @Sendable (FocusSnapshot) -> Bool
+        locatingCaret: Bool, where accepts: @escaping @Sendable (FocusSnapshot) -> Bool
     ) async -> FocusSnapshot? {
         await settled(hearing: changes, within: deadline) { [focus] () async -> FocusSnapshot? in
-            guard let now = await AccessibilityRequests.askFocused(pid, { focus.snapshot() }),
-                now.pid == pid, accepts(now)
-            else { return nil }
+            let now = await AccessibilityRequests.askFocused(pid) {
+                focus.snapshot(locatingCaret: locatingCaret)
+            }
+            guard let now, now.pid == pid, accepts(now) else { return nil }
             return now
         }
     }
@@ -1921,7 +1928,7 @@ final class TakeCoordinator {
             return false
         }
         let front = frontApp()
-        let read = await readTarget(in: front)
+        let read = await readTarget(in: front, locatingCaret: true)
         // ADR 0001 D53
         guard isCurrent() else { return false }
         // ADR 0005 D254
@@ -1962,14 +1969,17 @@ final class TakeCoordinator {
 
     // ADR 0005 D254
     private func readTarget(
-        in front: FrontApp?
+        in front: FrontApp?, locatingCaret: Bool
     ) async -> (focus: FocusSnapshot?, context: TakeContext, around: CaretSurroundings?) {
         guard let front else {
-            return (focus.snapshot(), context.snapshot(clipboardSince: nil), focus.surroundings())
+            return (
+                focus.snapshot(locatingCaret: locatingCaret),
+                context.snapshot(clipboardSince: nil), focus.surroundings()
+            )
         }
         let focus = focus
         let read = await AccessibilityRequests.askFocused(front.pid) {
-            (focus: focus.snapshot(), around: focus.surroundings())
+            (focus: focus.snapshot(locatingCaret: locatingCaret), around: focus.surroundings())
         }
         let context = TakeContext(
             appBundleID: front.bundleID, appName: front.name, focus: read.focus)

@@ -594,7 +594,7 @@ struct FakeFocus: FocusReading {
     let asks = Asks()
     let gate = Gate(open: true)
 
-    func snapshot() -> FocusSnapshot? {
+    func snapshot(locatingCaret: Bool) -> FocusSnapshot? {
         asks.note()
         if pthread_main_np() == 0 { gate.hold() }
         return Self.field
@@ -1074,11 +1074,18 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
     private let state = Mutex<FocusSnapshot?>(nil)
     private let classed = Mutex<[String]?>([])
     private let gated = Mutex<Gate?>(nil)
+    private let caretGated = Mutex<Gate?>(nil)
     let asks = Asks()
+    let caretAsks = Asks()
 
     var gate: Gate? {
         get { gated.withLock { $0 } }
         set { gated.withLock { $0 = newValue } }
+    }
+
+    var caretGate: Gate? {
+        get { caretGated.withLock { $0 } }
+        set { caretGated.withLock { $0 = newValue } }
     }
 
     var now: FocusSnapshot? {
@@ -1096,9 +1103,15 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
         return classes
     }
 
-    func snapshot() -> FocusSnapshot? {
+    func snapshot(locatingCaret: Bool) -> FocusSnapshot? {
         asks.note()
-        let answer = now
+        var answer = now
+        if locatingCaret {
+            caretAsks.note()
+            if pthread_main_np() == 0 { caretGate?.hold() }
+        } else {
+            answer?.caretFrame = nil
+        }
         if pthread_main_np() == 0, let gate { gate.hold() }
         return answer
     }

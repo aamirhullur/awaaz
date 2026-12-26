@@ -12,8 +12,8 @@ public struct AccessibilityFocusReader: FocusReading {
 
     public init() {}
 
-    public func snapshot() -> FocusSnapshot? {
-        focusedElement()?.snapshot
+    public func snapshot(locatingCaret: Bool) -> FocusSnapshot? {
+        focusedElement(locatingCaret: locatingCaret)?.snapshot
     }
 
     public func surroundings() -> CaretSurroundings? {
@@ -25,10 +25,12 @@ public struct AccessibilityFocusReader: FocusReading {
         Self.focusedUIElement().flatMap(AccessibilityWatchedField.init)?.classNames()
     }
 
-    func focusedElement() -> FocusedElement? {
+    func focusedElement(locatingCaret: Bool) -> FocusedElement? {
         guard let app = AccessibilityStart.focusedApp() else { return nil }
         enableTreeIfFirstSeen(app)
-        return Self.focusedUIElement(in: app).flatMap(Self.describe)
+        return Self.focusedUIElement(in: app).flatMap {
+            Self.describe($0, locatingCaret: locatingCaret)
+        }
     }
 
     // ADR 0005 D255
@@ -43,7 +45,7 @@ public struct AccessibilityFocusReader: FocusReading {
     }
 
     // ADR 0005 D43
-    static func describe(_ element: AXUIElement) -> FocusedElement? {
+    static func describe(_ element: AXUIElement, locatingCaret: Bool) -> FocusedElement? {
         var pid: pid_t = 0
         guard AXUIElementGetPid(element, &pid) == .success else { return nil }
         let value: FocusedElement.Value =
@@ -53,6 +55,7 @@ public struct AccessibilityFocusReader: FocusReading {
             default: .other
             }
         let caret = Self.caret(element)
+        let caretBounds = locatingCaret ? caret.flatMap { Self.bounds(element, at: $0) } : nil
         let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
         return FocusedElement(
             pid: pid,
@@ -65,7 +68,7 @@ public struct AccessibilityFocusReader: FocusReading {
             frame: Self.frame(element).map {
                 FocusedElement.appKitRect(fromAccessibility: $0, primaryHeight: primaryHeight)
             },
-            caretFrame: caret.flatMap { Self.bounds(element, at: $0) }.map {
+            caretFrame: caretBounds.map {
                 FocusedElement.appKitRect(fromAccessibility: $0, primaryHeight: primaryHeight)
             })
     }

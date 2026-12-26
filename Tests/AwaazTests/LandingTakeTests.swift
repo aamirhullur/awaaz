@@ -365,6 +365,58 @@ import Testing
         }
     }
 
+    static let located = FocusSnapshot(
+        pid: 42, role: "AXTextArea", isEditable: true, isSecure: false, caret: 9,
+        frame: CGRect(x: 100, y: 200, width: 400, height: 300),
+        caretFrame: CGRect(x: 180, y: 420, width: 2, height: 20))
+    static let caretPoint = CGPoint(x: 181, y: 430)
+
+    // ADR 0005 D46
+    @Test func theMicrophoneNeverWaitsForTheCaretsPlaceOnScreen() async throws {
+        try await withRig { rig in
+            rig.focus.now = Self.located
+            let caret = Gate()
+            rig.focus.caretGate = caret
+            defer { caret.release() }
+            let fed = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.down)
+            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
+            #expect(rig.focus.caretAsks.all == 0, "the press asked where the caret is")
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { caret.isHolding })
+            #expect(rig.pastes.strokes == 0)
+            caret.release()
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
+            #expect(rig.pastes.strokes == 1)
+            #expect(rig.preview.dispatchTarget == Self.caretPoint)
+        }
+    }
+
+    // ADR 0005 D46
+    @Test func aLandedTakeLeavesTowardTheCaret() async throws {
+        try await withRig { rig in
+            rig.landing.pointed = Self.field
+            rig.landing.onFocus = { [focus = rig.focus, located = Self.located] _ in
+                focus.now = located
+            }
+            await take(rig)
+            #expect(rig.preview.phase == .landed(.pointed))
+            #expect(rig.preview.dispatchTarget == Self.caretPoint)
+        }
+    }
+
+    // ADR 0005 D46
+    @Test func aDroppedTakeLeavesTowardTheCaret() async throws {
+        try await withRig { rig in
+            await take(rig)
+            #expect(rig.preview.phase == .carrying)
+            rig.focus.now = Self.located
+            rig.events.click()
+            #expect(await eventually { rig.pastes.strokes == 1 })
+            #expect(rig.preview.dispatchTarget == Self.caretPoint)
+        }
+    }
+
     @Test func aTakeLandsInTheFieldUnderThePointer() async throws {
         try await withRig { rig in
             rig.landing.pointed = Self.field

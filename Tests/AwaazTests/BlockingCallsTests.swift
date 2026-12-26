@@ -66,7 +66,7 @@ import Testing
     // ADR 0012 D72
     static let accessibilityHelper =
         #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)(\(\))?\.(?!owner\()[a-z]\w*\("#
-        + #"|\.(snapshot\(\)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
+        + #"|\.(snapshot\(locatingCaret:|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
         + #"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"#
         + #"|focusChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"#
         + #"|focusedText\(\)|windowText\(pid:)"#
@@ -486,7 +486,7 @@ import Testing
     @Test func aHelperCallInMainActorCodeIsFound() {
         let app = """
             func paste() async {
-                let now = focus.snapshot()
+                let now = focus.snapshot(locatingCaret: true)
                 let around = await AccessibilityRequests.ask(pid) { focus.surroundings() }
                 let field = await Blocking.run { fieldEditor.focusedField() }
                 let changes = AccessibilityLandingFinder().focusChanges(in: pid)
@@ -497,9 +497,9 @@ import Testing
                 let value = await MainActor.run { fieldEditor.focusedField() }
             }
             nonisolated struct Reader {
-                func read() -> FocusSnapshot? { focus.snapshot() }
+                func read() -> FocusSnapshot? { focus.snapshot(locatingCaret: true) }
             }
-            // let x = focus.snapshot()
+            // let x = focus.snapshot(locatingCaret: true)
             """
         #expect(Self.helperCallsOnTheMainActor(in: app, file: "Awaaz/Sample.swift") == 4)
         let library = """
