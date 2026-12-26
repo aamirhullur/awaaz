@@ -36,9 +36,16 @@ extension TakeStore {
     }
 
     func missingTakes(in ids: [UUID]) throws -> [UUID] {
-        try queue.read { db in
-            try ids.filter { try !TakeRow.exists(db, key: $0.uuidString) }
-        }
+        let list = try TakeRow.json(ids.map(\.uuidString))
+        return try queue.read { db in
+            try String.fetchAll(
+                db,
+                sql: """
+                    SELECT value FROM json_each(?) AS asked
+                    WHERE NOT EXISTS (SELECT 1 FROM takes WHERE id = asked.value)
+                    ORDER BY asked.key
+                    """, arguments: [list])
+        }.compactMap(UUID.init(uuidString:))
     }
 
     func takes(ids: [UUID]) throws -> [TakeRecord] {
