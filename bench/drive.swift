@@ -7,7 +7,7 @@ let bundleID = "com.razah.awaaz.e2e.dev"
 let environment = ProcessInfo.processInfo.environment
 let bundle = URL(filePath: environment["BENCH_APP"]!)
 let out = URL(filePath: environment["BENCH_OUT"]!)
-let speech = environment["BENCH_SPEECH"]!
+let speech = environment["BENCH_SPEECH"] ?? ""
 
 func say(_ line: String) { print("BENCH \(line)") }
 
@@ -473,20 +473,28 @@ func record(_ seconds: Double) -> Never {
     exit(0)
 }
 
-func atRest() {
-    let size = ["--e2e-paced", "--e2e-calendar", "granted", "--e2e-calendar-size", "12,200"]
-    let heavy = Run("heavy")
-    heavy.launch(size + ["--e2e-heavy", "6000,100,500"], sampling: false)
-    heavy.quit()
+let sizes = ["--e2e-paced", "--e2e-calendar", "granted", "--e2e-calendar-size", "12,200"]
 
-    heavy.launch(size + ["--e2e-live-watch"], sampling: false)
+func seeded() -> Run {
+    let heavy = Run("heavy")
+    heavy.launch(sizes + ["--e2e-heavy", "6000,100,500"], sampling: false)
+    heavy.quit()
+    return heavy
+}
+
+func behind() {
+    let heavy = seeded()
+    heavy.launch(sizes + ["--e2e-live-watch"], sampling: false)
     rest(20)
     background(heavy)
     lastTake(heavy)
     heavy.relay()
     heavy.quit()
+}
 
-    heavy.launch(size, sampling: false)
+func surfacesAtRest() {
+    let heavy = seeded()
+    heavy.launch(sizes, sampling: false)
     rest(20)
     heavy.still("menu bar item only")
     heavy.menu("menu open", 12)
@@ -512,7 +520,16 @@ func atRest() {
     send("page settings")
     rest(2)
     heavy.still("settings meetings in front, minute", 62)
+    heavy.quit()
+}
 
+func actions() {
+    let heavy = seeded()
+    heavy.launch(sizes, sampling: false)
+    rest(10)
+    send("page today")
+    send("front")
+    rest(2)
     heavy.act("switching pages", times: 12) { send("page \(pages[$0 % pages.count])") }
     heavy.act("switching settings tabs", times: 14) { index in
         if index == 0 { send("page settings") }
@@ -588,7 +605,9 @@ func atRest() {
     heavy.still("after the saved card")
     heavy.relay()
     heavy.quit()
+}
 
+func firstLaunchAndCards() {
     let asks = Run("asks")
     asks.launch(["--e2e-paced", "--e2e-ask-call"], sampling: false)
     rest(4)
@@ -619,5 +638,11 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--record" {
     record(Double(CommandLine.arguments[2]) ?? 2)
 }
 say("may post events \(CGPreflightPostEventAccess())")
-atRest()
+switch environment["BENCH_PART"] ?? "" {
+case "background":
+    behind()
+    firstLaunchAndCards()
+case "surfaces": surfacesAtRest()
+default: actions()
+}
 say("done")
