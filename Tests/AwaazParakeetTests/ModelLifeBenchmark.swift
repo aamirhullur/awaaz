@@ -214,7 +214,8 @@ struct ModelLifeBenchmark {
     static func readAhead() {
         let encoder = folder.appending(
             path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8))
-        guard let files = FileManager.default.enumerator(atPath: encoder.path(percentEncoded: false))
+        guard
+            let files = FileManager.default.enumerator(atPath: encoder.path(percentEncoded: false))
         else { return }
         for case let file as String in files where file.hasSuffix("weight.bin") {
             let path = encoder.appending(path: file).path(percentEncoded: false)
@@ -250,7 +251,8 @@ struct ModelLifeBenchmark {
             try await Self.report("file cache purged, take, round \(round)", recognizer, samples)
             Self.squeeze()
             try await Self.report("memory squeezed, take, round \(round)", recognizer, samples)
-            try await Self.report("memory squeezed, take after, round \(round)", recognizer, samples)
+            try await Self.report(
+                "memory squeezed, take after, round \(round)", recognizer, samples)
             Self.squeeze()
             let reading = Task.detached { Self.readAhead() }
             try await Self.report(
