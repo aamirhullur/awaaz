@@ -560,7 +560,7 @@ The change with the first unchanged neighbour heard together with it, as heard a
 
 ### D93. Repeated rules weigh against every take
 
-Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.weigh(heard:written:oneFixEnough:repeated:in:knowing:))
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.weigh(heard:written:oneFixEnough:repeated:in:knowing:transcripts:))
 
 The conflicts, the blast radius and the evidence, for a candidate that passed every gate about its words. `oneFixEnough` says one fix is enough when nothing conflicts. `repeated` is the change alone when the candidate is common heard words with a word beside them, which need more fixes, a smaller radius, and their share against every take with the common words in it, in any phrase: "read" left as heard most of the time is never learned.
 
@@ -1204,4 +1204,12 @@ a mishearing spans a word or a short phrase ("a carrot" for "Acare"), never a cl
 
 Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner)
 
-When in doubt it learns nothing: a wrong rule rewrites the person's text in every app from then on, while a missed one only costs another fix. It is pure: the field watcher supplies the text before and after, the take its provenance, and the store the dictionary and the evidence; the spell checker is the one outside party.
+When in doubt it learns nothing: a wrong rule rewrites the person's text in every app from then on, while a missed one only costs another fix. It keeps nothing and writes nothing: the field watcher supplies the text before and after, the take its provenance, and the store the dictionary and the evidence, the transcripts when a rule comes to need them (D203); the spell checker is the one outside party.
+
+### D203. Only the transcripts a rule can change are read
+
+Where: `Sources/AwaazWriting/FixLearner.swift` (FixLearner.decide(_:knowing:transcripts:), FixLearner.changed), `Sources/AwaazWriting/Shaper.swift` (Shaper.pieces(heardBy:)), `Sources/AwaazStore/TakeStore+Learning.swift` (TakeStore.heardTranscripts(holding:since:)), `Sources/Awaaz/FixAWord/FixLearning.swift` (FixLearning.weigh), `Tests/AwaazTests/FixTranscriptsTests.swift`, `Tests/AwaazWritingTests/ShaperTests.swift` (onlyTheKelvinSignReadsAsAnASCIILetter)
+
+Every fix used to load every stored transcript and run the new rule over each, though a rule from a misheard word changes almost none. The learner now asks for transcripts only once a rule has passed every other check, so a fix turned down before that reads none, and SQL passes over the transcripts without the rule's words. The rule still runs over each one that is left, so the count in the log and the decision are the ones a read of every transcript gives.
+
+A rule changes a text only where the lowercase of whole words of the text equals the rule's words. Swift compares strings by what they mean, not by their bytes, and SQL's LIKE by bytes with the case of ASCII letters folded, so only what must be in the text byte for byte is looked for. Of the characters outside ASCII one reads as an ASCII letter or digit, the Kelvin sign, whose lowercase is `k`; a test goes over all of Unicode for that. So a word is looked for as its pieces between the letters `k`, a word with any letter outside ASCII, which may be stored composed or not, is not looked for, and a rule with nothing left to look for reads every transcript as before. What stands between the words is not looked for either, since the shaper takes a line break or a run of spaces for a space. The search does not stop at the limit, because the count is part of the rejection.

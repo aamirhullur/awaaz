@@ -219,6 +219,29 @@ import Testing
         #expect(shaper.shapedLine(text, dictionary: matcher).text == expected)
     }
 
+    // ADR 0009 D203
+    @Test func onlyTheKelvinSignReadsAsAnASCIILetter() {
+        let alike = (UInt32(0x80)...0x10FFFF).compactMap { Unicode.Scalar($0) }.filter { scalar in
+            let read = String(scalar).lowercased().decomposedStringWithCanonicalMapping
+            return read.unicodeScalars.contains { $0.isASCII && $0.properties.isAlphabetic }
+                && read.unicodeScalars.allSatisfy(\.isASCII)
+                || read.unicodeScalars.contains { "0"..."9" ~= $0 || $0 == "'" }
+        }
+        #expect(alike == ["\u{212A}"])
+    }
+
+    // ADR 0009 D203
+    @Test(
+        "a rule looks only for what a text it changes must hold",
+        arguments: [
+            ("etme", ["etme"]), ("Claud  Coad", ["claud", "coad"]), ("kubectl", ["ubectl"]),
+            ("back up", ["bac", "up"]), ("don't", ["don't"]), ("node.js", ["node", "js"]),
+            ("the caf\u{E9}", ["the"]), ("cafe\u{301}", []), ("k", []), ("...", []), ("", []),
+        ])
+    func piecesOfARule(spoken: String, pieces: [String]) {
+        #expect(Shaper.pieces(heardBy: spoken) == pieces)
+    }
+
     @Test("a longer snippet never takes a meeting line from a replacement")
     func meetingLineSkipsLongerSnippets() {
         let shaper = Shaper(

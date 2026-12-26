@@ -450,17 +450,24 @@ extension TakeStore {
         }
     }
 
-    /// Every stored take's transcript as heard, newest first; with `since`, only the takes that started then or later.
-    public func heardTranscripts(since date: Date? = nil) throws -> [HeardTranscript] {
-        try queue.read { db in
+    // ADR 0009 D203
+    /// The stored takes' transcripts as heard that hold every one of `pieces`, in either case of their ASCII letters, newest first; with none, every transcript. With `since`, only the takes that started then or later.
+    public func heardTranscripts(
+        holding pieces: [String], since date: Date? = nil
+    ) throws -> [HeardTranscript] {
+        let holds = pieces.map { _ in " AND rawText LIKE ? ESCAPE '\\'" }.joined()
+        var arguments: StatementArguments = [
+            date?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude
+        ]
+        arguments += StatementArguments(pieces.map(Self.likePattern))
+        return try queue.read { db in
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT id, startedAt, rawText FROM takes WHERE startedAt >= ?
+                    SELECT id, startedAt, rawText FROM takes WHERE startedAt >= ?\(holds)
                     ORDER BY startedAt DESC
                     """,
-                arguments: [date?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude]
-            )
+                arguments: arguments)
             return rows.compactMap { row in
                 UUID(uuidString: row["id"]).map {
                     HeardTranscript(
