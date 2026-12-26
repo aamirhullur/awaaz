@@ -23,20 +23,31 @@ import Testing
         var takes = false
     }
 
-    @Test func schedule() async throws {
+    @Test func launches() async throws { try await onAVolume(timeLaunches) }
+
+    @Test func walks() async throws { try await onAVolume(timeWalks) }
+
+    private func onAVolume(
+        _ measure: (Int, BenchVolume, URL, InMemoryKeyCustody) async throws -> Void
+    ) async throws {
         let takes = Int(ProcessInfo.processInfo.environment["AWAAZ_BENCH_TAKES"] ?? "") ?? 40_000
         let volume = try await BenchVolume()
-        do { try await measure(takes, on: volume) } catch {
+        do {
+            let directory = volume.mount.appending(path: "store")
+            let custody = InMemoryKeyCustody(key: DataKey.random())
+            try Base.seed(takes, in: directory, custody: custody)
+            try await measure(takes, volume, directory, custody)
+            #expect(try Base.count(directory) == takes)
+        } catch {
             await volume.remove()
             throw error
         }
         await volume.remove()
     }
 
-    private func measure(_ takes: Int, on volume: BenchVolume) async throws {
-        let directory = volume.mount.appending(path: "store")
-        let custody = InMemoryKeyCustody(key: DataKey.random())
-        try Base.seed(takes, in: directory, custody: custody)
+    private func timeLaunches(
+        _ takes: Int, _ volume: BenchVolume, _ directory: URL, _ custody: InMemoryKeyCustody
+    ) async throws {
         StoreTrace.trial = .pausing
         for round in 0..<10 {
             for moments in [[1.0, 10, 60], [33.0]] {
@@ -46,6 +57,11 @@ import Testing
                 }
             }
         }
+    }
+
+    private func timeWalks(
+        _ takes: Int, _ volume: BenchVolume, _ directory: URL, _ custody: InMemoryKeyCustody
+    ) async throws {
         var length = Duration.seconds(8)
         for round in 0..<(takes > 40_000 ? 14 : 20) {
             for walk in Walk.allCases.shuffled() {
@@ -68,7 +84,6 @@ import Testing
                 try store.close()
             }
         }
-        #expect(try Base.count(directory) == takes)
     }
 
     private func launch(

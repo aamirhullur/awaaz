@@ -40,6 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         takes: [40000, 80000]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Machine
@@ -54,14 +55,14 @@ jobs:
           AWAAZ_BENCH_TAKES: ${{ matrix.takes }}
         run: |
           set -o pipefail
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
+          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(sed -n "${{ matrix.part }}p" bench/filter)" 2>&1 | tee bench.log
       - name: Numbers
         if: ${{ always() }}
         run: grep -h BENCH bench.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: bench-log-${{ matrix.takes }}
+          name: bench-log-${{ matrix.takes }}-${{ matrix.part }}
           path: bench.log
           if-no-files-found: ignore
   test:
