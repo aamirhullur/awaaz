@@ -72,4 +72,24 @@ import Testing
             }
         }
     }
+
+    // ADR 0011 D426
+    @Test func theFirstLetterDecidesTheDirectionHoweverLateItComes() {
+        var following = PreviewLines()
+        let numbers = (0..<400).map {
+            PreviewText.Word(text: ($0 == 0 ? "" : " ") + "\($0 * 37 % 1000)", isVolatile: false)
+        }
+        let hebrew = PreviewText.Word(text: " \u{5E9}\u{5DC}\u{5D5}\u{5DD}", isVolatile: false)
+        let english = PreviewText.Word(text: " garden", isVolatile: false)
+        for words in [
+            numbers, numbers + [hebrew], numbers + [english], numbers + [english, hebrew],
+            numbers + [hebrew, english], numbers,
+        ] {
+            var fresh = PreviewLines()
+            let followed = following.tail(of: words, width: width)
+            let found = fresh.tail(of: words, width: width)
+            #expect(found.dropped > 7)
+            #expect(followed.words.map(\.text) == found.words.map(\.text))
+        }
+    }
 }
