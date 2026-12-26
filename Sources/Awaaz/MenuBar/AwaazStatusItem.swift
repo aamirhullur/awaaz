@@ -174,8 +174,8 @@ final class AwaazStatusItem: NSObject {
                 self?.benchOpened = (CACurrentMediaTime() - asked) * 1000
             }
         }
-        let timer = Timer(timeInterval: seconds, repeats: false) { [menu] _ in
-            MainActor.assumeIsolated { menu.cancelTracking() }
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menu.cancelTracking() }
         }
         RunLoop.main.add(timer, forMode: .common)
         ModalLoop.click { [weak self] in
