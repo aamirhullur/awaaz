@@ -11,25 +11,19 @@ extension OffscreenUI {
     @MainActor
     @Suite("Trace drawing")
     struct TraceDrawing {
-        struct Look: Sendable, CustomTestStringConvertible {
-            let name: String
-            let color: Color
-            let appearance: Offscreen.Appearance
+        enum Look: String, CaseIterable, Sendable, CustomTestStringConvertible {
+            case live
+            case draining
+            case drainingContrast
 
-            var testDescription: String { name }
+            var testDescription: String { rawValue }
+        }
 
-            static let all = Offscreen.Appearance.allCases.flatMap { appearance in
-                [
-                    Look(
-                        name: "live-\(appearance)", color: Brand.Color.listening,
-                        appearance: appearance),
-                    Look(
-                        name: "draining-\(appearance)", color: Brand.Color.textTertiary,
-                        appearance: appearance),
-                    Look(
-                        name: "draining-contrast-\(appearance)", color: Brand.Color.textSecondary,
-                        appearance: appearance),
-                ]
+        private static func color(_ look: Look) -> Color {
+            switch look {
+            case .live: Brand.Color.listening
+            case .draining: Brand.Color.textTertiary
+            case .drainingContrast: Brand.Color.textSecondary
             }
         }
 
@@ -68,47 +62,52 @@ extension OffscreenUI {
             return (levels, now)
         }
 
-        @Test(arguments: Look.all, [1, 2])
+        @Test(arguments: Look.allCases, [1, 2])
         func theLayerDrawsTheClocksLine(_ look: Look, scale: Int) throws {
-            let released = look.name.hasPrefix("draining")
+            let released = look != .live
             let (levels, now) = Self.levels(released: released)
             let moments =
                 released ? [0, 0.021, 0.5, 1.63, 4] : [0, 0.004, 0.013, 0.031, 0.05, 0.079, 0.2]
-            var frames: [(label: String, image: CGImage)] = []
-            var worst = 0
-            var strong = 0
-            for width in [Brand.Panel.traceSlotMaxWidth, Brand.MiniPill.traceWidth, 17.5] {
-                let color = Self.resolved(look.color, look.appearance)
-                let film = try #require(Film(size: Self.size, scale: scale))
-                film.background = Self.resolved(Brand.Color.surfaceElevated, look.appearance)
-                let clock = CACurrentMediaTime()
-                film.show(levels, color: color, width: width, at: now, clock: clock)
-                for moment in moments {
-                    let clocked = Clocked(
-                        points: levels.points(at: now.addingTimeInterval(moment), springs: true),
-                        color: look.color, width: width)
-                    let old = try #require(
-                        Offscreen.host(
-                            clocked, size: .fixed(Self.size), appearance: look.appearance
-                        ) {
-                            Offscreen.draw($0, scale: scale)
-                                .cgImage(forProposedRect: nil, context: nil, hints: nil)
-                        })
-                    let new = try #require(film.frame(at: clock + moment))
-                    let (peak, count) = Self.apart(Sheet.Pixels(old), Sheet.Pixels(new))
-                    worst = max(worst, peak)
-                    strong = max(strong, count)
-                    let label = "\(Int(moment * 1000)) ms w\(width)"
-                    frames += [("clock \(label)", old), ("layer \(peak)/\(count)", new)]
+            for appearance in Offscreen.Appearance.allCases {
+                var frames: [(label: String, image: CGImage)] = []
+                var worst = 0
+                var strong = 0
+                for width in [Brand.Panel.traceSlotMaxWidth, Brand.MiniPill.traceWidth, 17.5] {
+                    let film = try #require(Film(size: Self.size, scale: scale))
+                    film.background = Self.resolved(Brand.Color.surfaceElevated, appearance)
+                    let clock = CACurrentMediaTime()
+                    film.show(
+                        levels, color: Self.resolved(Self.color(look), appearance), width: width,
+                        at: now, clock: clock)
+                    for moment in moments {
+                        let clocked = Clocked(
+                            points: levels.points(
+                                at: now.addingTimeInterval(moment), springs: true),
+                            color: Self.color(look), width: width)
+                        let old = try #require(
+                            Offscreen.host(
+                                clocked, size: .fixed(Self.size), appearance: appearance
+                            ) {
+                                Offscreen.draw($0, scale: scale)
+                                    .cgImage(forProposedRect: nil, context: nil, hints: nil)
+                            })
+                        let new = try #require(film.frame(at: clock + moment))
+                        let (peak, count) = Self.apart(Sheet.Pixels(old), Sheet.Pixels(new))
+                        worst = max(worst, peak)
+                        strong = max(strong, count)
+                        frames += [
+                            ("clock \(Int(moment * 1000)) ms w\(width)", old),
+                            ("layer \(peak)/\(count)", new),
+                        ]
+                    }
                 }
+                let name = "trace-\(look)-\(appearance)-\(scale)x"
+                if let sheet = Sheet.strip(title: name, frames: frames, scale: 8 / scale) {
+                    try Offscreen.write(sheet, named: name)
+                }
+                print("trace drawing \(name): peak \(worst), over 16: \(strong) px")
+                #expect(worst <= 24, "\(name)")
             }
-            if let sheet = Sheet.strip(
-                title: "trace \(look.name) \(scale)x", frames: frames, scale: 8 / scale)
-            {
-                try Offscreen.write(sheet, named: "trace-\(look.name)-\(scale)x")
-            }
-            print("trace drawing \(look.name) \(scale)x: peak \(worst), over 16: \(strong) px")
-            #expect(worst <= 24)
         }
 
         private static func apart(_ one: Sheet.Pixels, _ two: Sheet.Pixels) -> (Int, Int) {
