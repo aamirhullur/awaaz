@@ -128,6 +128,27 @@ import Testing
 
     // ADR 0013 D175
     static let e2eReviewed: [String: SourceScan.Review] = [
+        "AwaazE2ETests/SearchLiveTests.swift": .init(
+            [
+                "try await Task.sleep(for: .milliseconds(35))",
+                "try await Task.sleep(for: .milliseconds(700))",
+                "try await Task.sleep(for: .seconds(2))",
+                "try await Task.sleep(for: .milliseconds(500))",
+                "try await Task.sleep(for: .seconds(1))",
+                "try await Task.sleep(for: .seconds(1))",
+                "try await Task.sleep(for: .milliseconds(300))",
+                "try await Task.sleep(for: .seconds(1))",
+                "try await Task.sleep(for: .milliseconds(500))",
+                "let clock = ContinuousClock()",
+                "try await Task.sleep(for: .milliseconds(5))",
+                "try await Task.sleep(until: next, clock: clock)",
+                "try await Task.sleep(for: .milliseconds(300))",
+                "try await Task.sleep(for: .milliseconds(400))",
+                "try await Task.sleep(for: .milliseconds(16))",
+                "usleep(4000)",
+            ],
+            "paces invented typing and scrolling as a person would, on a throwaway branch"
+        ),
         "AwaazE2ETests/Harness/Wait.swift": .init(
             Array(repeating: "let clock = ContinuousClock()", count: 2)
                 + Array(repeating: "try await Task.sleep(for: poll)", count: 2),
