@@ -462,10 +462,21 @@ func growth() {
     var releases: [Double] = []
     var missed = 0
     var pasted = 0
+    var overlapped: Int?
+    let calls = Process()
     for index in 1...5000 {
-        let seen = run.pastes.count
+        if index == 211 {
+            calls.executableURL = URL(filePath: "/bin/bash")
+            calls.arguments = [
+                "-c",
+                "sudo -n /usr/bin/fs_usage -w -t 15 -f filesys \(run.pid) > '\(out.path)/growth-files.txt' 2>&1",
+            ]
+            do { try calls.run() } catch { say("no fs_usage: \(error)") }
+        }
+        let seen = overlapped.map { $0 + 1 } ?? run.pastes.count
+        overlapped = nil
         key(true)
-        rest(0.12)
+        rest(0.35)
         if index % 10 == 3 {
             stroke(["escape"])
             rest(0.05)
@@ -476,6 +487,7 @@ func growth() {
             key(false)
             if index % 10 == 6 {
                 rest(0.02)
+                overlapped = seen
                 continue
             }
             let end = Date().addingTimeInterval(10)
@@ -486,6 +498,7 @@ func growth() {
                 pasted += 1
             } else {
                 missed += 1
+                if missed < 6 { say("growth app take \(index) pasted nothing") }
             }
             rest(0.1)
         }
@@ -496,6 +509,8 @@ func growth() {
             rest(3)
         }
         guard index % 100 == 0 else { continue }
+        let ended = run.mark("t\(index)")
+        let written = ((ended["written"] ?? 0) - (before["written"] ?? 0)) / 100 / 1024
         send("trim")
         run.wait("trimmed")
         rest(6)
@@ -515,11 +530,12 @@ func growth() {
         say(
             "growth app takes \(index) | per take main \(per("main")) ms, process \(per("cpu")) ms | "
                 + "release to paste \(middle) ms, p95 \(late) | footprint \(foot) MB | "
-                + "threads \(threads), open files \(files) | no paste \(missed)")
+                + "threads \(threads), open files \(files) | no paste \(missed) | "
+                + "written per take \(Int(written)) KB")
         releases = []
         let over = Date().timeIntervalSince(began) > limit
         if index == 100 { early = heap(run.pid, "100") }
-        if index == 1000 || index == 3000 { compareHeaps(run, early, "\(index)") }
+        if index == 1000 || index == 2000 { compareHeaps(run, early, "\(index)") }
         if index == 5000 || over { compareHeaps(run, early, "end") }
         try? FileManager.default.removeItem(at: run.root.appending(path: "bench.txt"))
         before = run.mark("h\(index)")

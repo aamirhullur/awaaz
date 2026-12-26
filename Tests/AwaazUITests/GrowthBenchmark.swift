@@ -283,6 +283,17 @@ nonisolated private struct Usage {
     var bytes = 0.0
     var threads = 0
     var files = 0
+    var written = 0.0
+
+    static func disk() -> Double {
+        var info = rusage_info_v4()
+        _ = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
+            }
+        }
+        return Double(info.ri_diskio_byteswritten) / 1024
+    }
 
     static func footprint() -> Double {
         var info = rusage_info_v4()
@@ -303,6 +314,7 @@ nonisolated private struct Usage {
             + Double(times.ru_utime.tv_usec + times.ru_stime.tv_usec) / 1000
         usage.main = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
         usage.foot = footprint()
+        usage.written = disk()
         var heap = malloc_statistics_t()
         malloc_zone_statistics(nil, &heap)
         usage.blocks = Int(heap.blocks_in_use)
@@ -314,27 +326,6 @@ nonisolated private struct Usage {
         }
         usage.files = (0..<4096).count { fcntl(Int32($0), F_GETFD) != -1 }
         return usage
-    }
-}
-
-nonisolated private final class Peak: Sendable {
-    private let highest = Mutex(0.0)
-    private let watching = Mutex<Task<Void, Never>?>(nil)
-
-    func start() {
-        let task = Task.detached(priority: .high) { [self] in
-            while !Task.isCancelled {
-                let now = Usage.footprint()
-                highest.withLock { $0 = max($0, now) }
-                try? await Task.sleep(for: .milliseconds(3))
-            }
-        }
-        watching.withLock { $0 = task }
-    }
-
-    func stop() -> Double {
-        watching.withLock { $0?.cancel() }
-        return highest.withLock { $0 }
     }
 }
 
@@ -538,7 +529,7 @@ struct GrowthBenchmark {
             var paste: [Double] = []
             var store: [Double] = []
             var pasted = 0
-            for index in 1...5000 {
+            for index in 1...1000 {
                 switch index % 25 {
                 case 7: rig.capture.set(.failing)
                 case 17: rig.capture.set(.quiet)
@@ -599,13 +590,13 @@ struct GrowthBenchmark {
                 await rig.quiet()
                 let now = Usage.now()
                 print(
-                    "BENCH growth takes \(index) | per take: main \(Self.shown((spent.main - before.main) / 100)) ms, process \(Self.shown((spent.cpu - before.cpu) / 100)) ms | press to words \(Self.middle(press)) ms | release to paste \(Self.middle(paste)) ms | paste to stored \(Self.middle(store)) ms | footprint \(Self.shown(now.foot, 1)) MB, heap \(Self.shown(now.bytes)) MB in \(now.blocks) blocks, threads \(now.threads), files \(now.files), stored \(rig.stored)"
+                    "BENCH growth takes \(index) | per take: main \(Self.shown((spent.main - before.main) / 100)) ms, process \(Self.shown((spent.cpu - before.cpu) / 100)) ms | press to words \(Self.middle(press)) ms | release to paste \(Self.middle(paste)) ms | paste to stored \(Self.middle(store)) ms | footprint \(Self.shown(now.foot, 1)) MB, heap \(Self.shown(now.bytes)) MB in \(now.blocks) blocks, threads \(now.threads), files \(now.files), stored \(rig.stored), written per take \(Self.shown((spent.written - before.written) / 100, 0)) KB"
                 )
                 press = []
                 paste = []
                 store = []
                 if index == 300 { early = Self.heap() }
-                if index == 1000 || index == 5000 {
+                if index == 1000 {
                     Self.compare("take 300 to \(index)", early, Self.heap())
                 }
                 try await rig.store.queue.write { db in
@@ -615,60 +606,102 @@ struct GrowthBenchmark {
                 before = Usage.now()
             }
             print("BENCH growth pasted \(pasted), stored \(rig.stored)")
+            var waited = 0
+            for seconds in [20, 70, 330, 660] {
+                try await Task.sleep(for: .seconds(seconds - waited))
+                waited = seconds
+                let now = Usage.now()
+                let kept = Self.heap().filter {
+                    $0.key.hasPrefix("Task stack") || $0.key.hasPrefix("dispatch_source_t")
+                }.map { "\($0.value.count) \($0.key.prefix(18))" }.joined(separator: ", ")
+                print(
+                    "BENCH idle \(seconds) s after 1000 takes | \(kept) | footprint \(Self.shown(now.foot, 1)) MB, heap \(Self.shown(now.bytes)) MB in \(now.blocks) blocks"
+                )
+            }
         }
     }
 
-    @Test func oneLongTake() async throws {
-        for minutes in [1, 10, 20, 30, 60] {
-            try await Self.withRig { rig in
-                for _ in 0..<3 {
-                    let stored = rig.stored
-                    rig.press()
-                    _ = await rig.until("words") { !rig.preview.text.isEmpty }
-                    rig.release()
-                    _ = await rig.until("stored") { rig.stored > stored }
-                    await rig.rest()
-                }
-                let speed = 50.0
-                rig.capture.set(.paced(seconds: Double(minutes) * 60 + 0.5, speed: speed))
-                let start = Usage.now()
-                var last = start
-                let pastes = rig.pasteboard.pastes
+    private static func sampling(_ name: String, _ seconds: Int) -> Process? {
+        let process = Process()
+        process.executableURL = URL(filePath: "/usr/bin/sudo")
+        process.arguments = [
+            "-n", "/usr/bin/sample", "\(getpid())", "\(seconds)", "1", "-mayDie", "-file",
+            FileManager.default.currentDirectoryPath + "/sample-\(name).txt",
+        ]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        return (try? process.run()) == nil ? nil : process
+    }
+
+    private static func long(
+        _ rig: Rig, minutes: Double, speed: Double, name: String, sampled: Bool
+    ) async throws {
+        rig.capture.set(.paced(seconds: minutes * 60 + 0.5, speed: speed))
+        let start = Usage.now()
+        var last = start
+        let pastes = rig.pasteboard.pastes
+        let stored = rig.stored
+        rig.press()
+        for minute in 1...Int(minutes) {
+            while rig.capture.delivered < Double(minute) * 60 {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let now = Usage.now()
+            print(
+                "BENCH \(name), minute \(minute) | main \(shown(now.main - last.main, 0)) ms, process \(shown(now.cpu - last.cpu, 0)) ms for this minute of audio | \(rig.preview.text.words.count) words shown, footprint +\(shown(now.foot - start.foot, 1)) MB, heap +\(shown(now.bytes - start.bytes, 1)) MB"
+            )
+            last = now
+        }
+        var words = -1
+        while words != rig.preview.text.words.count {
+            words = rig.preview.text.words.count
+            try await Task.sleep(for: .seconds(1))
+        }
+        let sampler = sampled ? sampling(name, 4) : nil
+        if sampled { try await Task.sleep(for: .seconds(2)) }
+        let mark = Usage.now()
+        let released = clock.now
+        rig.release()
+        _ = await rig.until("paste", 120) { rig.pasteboard.pastes > pastes }
+        _ = await rig.until("stored", 120) { rig.stored > stored }
+        await rig.rest()
+        let after = Usage.now()
+        print(
+            "BENCH \(name), release\(sampled ? " (sampled)" : "") | \(words) words | to paste \(shown(ms(rig.pasteboard.pastedAt - released), 1)) ms, to stored \(shown(ms(rig.storedAt - released), 1)) ms | main \(shown(after.main - mark.main, 1)) ms, process \(shown(after.cpu - mark.cpu, 1)) ms | footprint before the take \(shown(start.foot, 1)), at release \(shown(mark.foot, 1)), after \(shown(after.foot, 1)) MB"
+        )
+        sampler?.waitUntilExit()
+    }
+
+    @Test func aLongTakeAsItGrows() async throws {
+        try await Self.withRig { rig in
+            for _ in 0..<3 {
                 let stored = rig.stored
                 rig.press()
-                for minute in 1...minutes {
-                    _ = await rig.until("minute \(minute)", 120) {
-                        rig.capture.delivered >= Double(minute) * 60
-                    }
-                    let now = Usage.now()
-                    if [1, 2, 5, 10, 20, 30, 45, 60].contains(minute) {
-                        print(
-                            "BENCH long \(minutes) min, minute \(minute) | main \(Self.shown(now.main - last.main)) ms, process \(Self.shown(now.cpu - last.cpu)) ms for this minute of audio | \(rig.preview.text.words.count) words shown, footprint +\(Self.shown(now.foot - start.foot, 1)) MB, heap +\(Self.shown(now.bytes - start.bytes, 1)) MB"
-                        )
-                    }
-                    last = Usage.now()
-                }
-                var shown = -1
-                while shown != rig.preview.text.words.count {
-                    shown = rig.preview.text.words.count
-                    try await Task.sleep(for: .seconds(1))
-                }
-                let peak = Peak()
-                peak.start()
-                let mark = Usage.now()
-                let released = Self.clock.now
+                _ = await rig.until("words") { !rig.preview.text.isEmpty }
                 rig.release()
-                _ = await rig.until("paste", 120) { rig.pasteboard.pastes > pastes }
-                _ = await rig.until("stored", 120) { rig.stored > stored }
+                _ = await rig.until("stored") { rig.stored > stored }
                 await rig.rest()
-                let after = Usage.now()
-                let highest = peak.stop()
-                await rig.quiet()
-                let end = Usage.now()
-                print(
-                    "BENCH long \(minutes) min, end | release to paste \(Self.shown(Self.ms(rig.pasteboard.pastedAt - released), 1)) ms, to stored \(Self.shown(Self.ms(rig.storedAt - released), 1)) ms | main \(Self.shown(after.main - mark.main, 1)) ms, process \(Self.shown(after.cpu - mark.cpu, 1)) ms | footprint before the take \(Self.shown(start.foot, 1)), at release \(Self.shown(mark.foot, 1)), highest \(Self.shown(highest, 1)), after \(Self.shown(end.foot, 1)) MB | heap before \(Self.shown(start.bytes, 1)), after \(Self.shown(end.bytes, 1)) MB"
-                )
             }
+            for minutes in [1.0, 5, 10] {
+                try await Self.long(
+                    rig, minutes: minutes, speed: 10, name: "slow \(Int(minutes)) min",
+                    sampled: false)
+                var waited = 0
+                for seconds in minutes == 10 ? [1, 5, 15, 30, 60] : [1, 5, 15] {
+                    try await Task.sleep(for: .seconds(seconds - waited))
+                    waited = seconds
+                    let now = Usage.now()
+                    print(
+                        "BENCH kept \(seconds) s after a \(Int(minutes)) min take: footprint \(Self.shown(now.foot, 1)) MB, heap \(Self.shown(now.bytes, 1)) MB"
+                    )
+                }
+            }
+            let freed = malloc_zone_pressure_relief(nil, 0)
+            print(
+                "BENCH kept after asking malloc to let go of \(freed) bytes: footprint \(Self.shown(Usage.footprint(), 1)) MB"
+            )
+            try await Self.long(
+                rig, minutes: 10, speed: 20, name: "sampled-10-min", sampled: true)
         }
     }
 }
