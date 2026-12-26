@@ -1366,10 +1366,12 @@ What it does not cover: a call that awaaz is not recording, in a browser tab or 
 
 ### D224. The microphone is asked for before the app in front is read
 
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown, TakeCoordinator.openMicrophone, TakeCoordinator.startCapture), `Tests/AwaazTests/MicrophoneFirstTests.swift` (MicrophoneFirstTests)
+Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown, TakeCoordinator.openMicrophone, TakeCoordinator.startCapture), `Tests/AwaazTests/MicrophoneFirstTests.swift`, `Tests/AwaazTests/LongestReadTests.swift` (MicrophoneFirstTests)
 
 A press reads the app in front on the main thread, one request after another, each up to 0.2 s (ADR 0005 D213), and only then asked for the microphone, which needs none of the answers. On GitHub's runner (2026-12-26) the microphone was asked for a median of 10 ms after the press over an idle app, 536 ms over one busy in 100 ms pieces and 935 ms over a hung one.
 
 So the press mutes other audio (D10), starts the opening off the main actor (D12) and then does the same read, in the same place. No answer of that read could stop a recording before: a password field or a selection changes what becomes of the words, not whether they are heard, and every check that refuses a press runs before the microphone is asked for. The take takes its place in the microphone's line (D13) before the opening starts.
 
 The press holds the main actor until the take is armed, so the take machine sees the press before anything the opening reports, and Escape, a release or a lock is handled after it. The opening belongs to the take from the start: a take that ends before its capture effect ran still cancels the opening, waits for it and stops the microphone. The system's microphone indicator can show earlier by as long as the read takes.
+
+The audio heard during the read waits in the capture's stream, which holds 6.4 s (D86). The read makes at most about 19 requests of 0.2 s, 3.8 s in all, so a read alone cannot fill it. If a slow recognizer start fills it, the oldest audio goes first, and that audio was not recorded at all when the read came first.

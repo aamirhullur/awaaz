@@ -41,17 +41,21 @@ nonisolated final class LoggedCapture: AudioCapturing {
     private let fake = FakeCapture()
     private let log: PressLog
     private let refuses: Bool
+    private let dies: Bool
     private let running = Mutex(false)
+    private let ended = Mutex<CaptureError?>(nil)
     let asked = DispatchSemaphore(value: 0)
     let stopping = Gate(open: true)
 
-    init(log: PressLog, refuses: Bool) {
+    init(log: PressLog, refuses: Bool, dies: Bool) {
         self.log = log
         self.refuses = refuses
+        self.dies = dies
     }
 
     var isRunning: Bool { running.withLock { $0 } }
     var overlaps: Int { fake.overlaps }
+    var failure: CaptureError? { ended.withLock { $0 } }
 
     func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
         try await start(device: device, pressed: .now, preRoll: true)
@@ -65,6 +69,10 @@ nonisolated final class LoggedCapture: AudioCapturing {
         if refuses { throw CaptureError.engineFailed("no input device") }
         let stream = try await fake.start(device: device)
         running.withLock { $0 = true }
+        if dies {
+            ended.withLock { $0 = .deviceGone(FakeCapture.builtIn) }
+            _ = await fake.stop()
+        }
         return stream
     }
 
@@ -95,13 +103,18 @@ nonisolated final class HeldRead: AccessibilityReading {
     private let log: PressLog
     private let until: DispatchSemaphore
     private let holds = Mutex(false)
+    private static let gaveUp = Mutex(false)
+    private let work = Mutex<(@Sendable () -> Void)?>(nil)
 
     init(log: PressLog, until: DispatchSemaphore) {
         self.log = log
         self.until = until
     }
 
-    func hold() { holds.withLock { $0 = true } }
+    func hold(meanwhile: (@Sendable () -> Void)? = nil) {
+        holds.withLock { $0 = true }
+        work.withLock { $0 = meanwhile }
+    }
 
     func frontmostApp() -> FrontmostApp? {
         log.note(.readBegan)
@@ -109,8 +122,15 @@ nonisolated final class HeldRead: AccessibilityReading {
             defer { holds = false }
             return holds
         }
-        if held, !until.waitForRealWork() {
+        if held, Self.gaveUp.withLock({ $0 }) || !until.waitForRealWork() {
+            Self.gaveUp.withLock { $0 = true }
             Issue.record("the read at the press ended before the microphone was asked for")
+        }
+        if held {
+            work.withLock { work in
+                defer { work = nil }
+                return work
+            }?()
         }
         log.note(.readEnded)
         return FrontmostApp(bundleID: "com.example.notes", name: "Notes", pid: 42)
@@ -149,7 +169,8 @@ nonisolated final class HeldRead: AccessibilityReading {
     }
 
     func withRig(
-        playing: OutputRoute? = nil, refuses: Bool = false, focus: any FocusReading = FakeFocus(),
+        playing: OutputRoute? = nil, refuses: Bool = false, dies: Bool = false,
+        real: NumberedCapture? = nil, focus: any FocusReading = FakeFocus(),
         recognizer: FakeRecognizer = FakeRecognizer(takes: ["hello there", "and again"]),
         _ body: (Rig) async throws -> Void
     ) async throws {
@@ -161,14 +182,14 @@ nonisolated final class HeldRead: AccessibilityReading {
         do {
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             let log = PressLog()
-            let capture = LoggedCapture(log: log, refuses: refuses)
+            let capture = LoggedCapture(log: log, refuses: refuses, dies: dies)
             defer { capture.stopping.release() }
-            let read = HeldRead(log: log, until: capture.asked)
+            let read = HeldRead(log: log, until: real?.started ?? capture.asked)
             let pastes = PasteLog()
             let panel = Panel()
             var parts = TakeCoordinator.Parts()
             parts.quietLanding()
-            parts.capture = capture
+            parts.capture = real ?? capture
             parts.recognizer = recognizer
             parts.otherAudio = LoggedOtherAudio(log: log, playing: playing)
             parts.focus = focus
@@ -188,7 +209,8 @@ nonisolated final class HeldRead: AccessibilityReading {
             let coordinator = TakeCoordinator(
                 preview: preview, history: HistoryModel(), vocabulary: VocabularyModel(),
                 settings: Settings(
-                    mutesOtherAudio: true, locale: Locale(identifier: "en_US"), saveAudio: false,
+                    mutesOtherAudio: true, locale: Locale(identifier: "en_US"),
+                    saveAudio: real != nil,
                     learnFromFixes: false),
                 parts: parts)
             coordinator.store = store
