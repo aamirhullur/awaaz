@@ -1076,6 +1076,7 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
     private let gated = Mutex<Gate?>(nil)
     private let caretGated = Mutex<Gate?>(nil)
     let asks = Asks()
+    let caretAsks = Asks()
 
     var gate: Gate? {
         get { gated.withLock { $0 } }
@@ -1106,7 +1107,8 @@ final class MovableFocus: FocusReading, @unchecked Sendable {
         asks.note()
         var answer = now
         if locatingCaret {
-            caretGate?.hold()
+            caretAsks.note()
+            if pthread_main_np() == 0 { caretGate?.hold() }
         } else {
             answer?.caretFrame = nil
         }

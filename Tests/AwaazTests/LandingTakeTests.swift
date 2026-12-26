@@ -381,7 +381,7 @@ import Testing
             let fed = rig.recognizer.fed
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.fed >= fed + 10 })
-            #expect(!caret.isHolding, "the press asked where the caret is")
+            #expect(rig.focus.caretAsks.all == 0, "the press asked where the caret is")
             rig.coordinator.hotkeyEvent(.up)
             #expect(await eventually { caret.isHolding })
             #expect(rig.pastes.strokes == 0)
