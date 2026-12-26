@@ -21,74 +21,31 @@ struct ExportCauseBenchmark {
             "median \(Kit.ms(sorted[sorted.count / 2])) p99 \(Kit.ms(sorted[sorted.count * 99 / 100])) worst \(Kit.ms(last)) over30ms \(slow) of \(sorted.count)"
     }
 
-    nonisolated static func politely(_ body: () throws -> Void) rethrows {
-        let before = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD)
-        setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_UTILITY)
-        defer { setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, before) }
-        try body()
-    }
-
-    static func parts(_ count: Int, _ store: TakeStore, in folder: URL) throws {
+    static func parts(_ count: Int, _ store: TakeStore) throws {
         let ids = try store.takeIDs()
-        var times: [String: [Duration]] = [:]
-        func time(_ name: String, _ body: () throws -> Void) rethrows {
-            times[name, default: []].append(
-                try Kit.clock.measure { try autoreleasepool(invoking: body) })
-        }
-        func hundreds(_ body: ([UUID]) throws -> Void) rethrows {
-            for start in stride(from: 0, to: ids.count, by: 100) {
-                try autoreleasepool {
-                    try body(Array(ids[start..<min(start + 100, ids.count)]))
-                }
-            }
-        }
-        for _ in 0..<3 {
-            try time("read each from the live store") {
-                for id in ids { try autoreleasepool { _ = try store.take(id: id) } }
-            }
-            let moment = try store.moment()
-            try time("read each from a fresh clone") {
-                for id in ids { try autoreleasepool { _ = try moment.take(id: id) } }
-            }
-            try time("read each from the same clone again") {
-                for id in ids { try autoreleasepool { _ = try moment.take(id: id) } }
-            }
-            let other = try store.moment()
-            try time("read hundreds from a fresh clone") {
-                try hundreds { _ = try other.takes(ids: $0) }
-            }
-            try time("ask the live store in hundreds") {
-                try hundreds { _ = try store.missingTakes(in: $0) }
-            }
-            var records: [TakeRecord] = []
-            try hundreds { records += try moment.takes(ids: $0) }
-            let one = folder.appending(path: "parts.json")
-            for size in [1, 100] {
-                var pieces: [Data] = []
-                try time("encode by \(size)") {
-                    let encoder = Exporter.encoder
-                    for start in stride(from: 0, to: records.count, by: size) {
-                        try autoreleasepool {
-                            pieces.append(
-                                try encoder.encode(
-                                    Array(records[start..<min(start + size, records.count)])))
+        var each: [Duration] = []
+        var once: [Duration] = []
+        for _ in 0..<5 {
+            each.append(
+                try Kit.clock.measure {
+                    for start in stride(from: 0, to: ids.count, by: 100) {
+                        let some = ids[start..<min(start + 100, ids.count)]
+                        _ = try store.queue.read { db in
+                            try some.filter { try !TakeRow.exists(db, key: $0.uuidString) }
                         }
                     }
-                }
-                try time("write by \(size)") {
-                    try Data().write(to: one)
-                    let file = try FileHandle(forWritingTo: one)
-                    for piece in pieces { try file.write(contentsOf: piece) }
-                    try file.close()
-                }
-            }
-            var whole = Data()
-            try time("encode whole") { whole = try Exporter.encoder.encode(records) }
-            try time("write whole, atomic") { try whole.write(to: one, options: .atomic) }
+                })
+            once.append(
+                try Kit.clock.measure {
+                    for start in stride(from: 0, to: ids.count, by: 100) {
+                        _ = try store.missingTakes(
+                            in: Array(ids[start..<min(start + 100, ids.count)]))
+                    }
+                })
         }
-        for (name, all) in times.sorted(by: { $0.key < $1.key }) {
-            Kit.say("\(count) takes PART \(name): \(all.map(Kit.ms).joined(separator: ", "))")
-        }
+        Kit.say(
+            "\(count) takes PART ask the live store: one by one \(each.map(Kit.ms).joined(separator: ", ")); one query for each hundred \(once.map(Kit.ms).joined(separator: ", "))"
+        )
     }
 
     static func rounds(_ tag: String, _ count: Int, _ store: TakeStore, in folder: URL) throws {
@@ -98,15 +55,10 @@ struct ExportCauseBenchmark {
         let new: @Sendable (URL) throws -> Void = {
             _ = try Exporter(store: store).exportAll(to: $0)
         }
-        let polite: @Sendable (URL) throws -> Void = { url in
-            try politely { _ = try Exporter(store: store).exportAll(to: url) }
+        typealias Run = (String, @Sendable (URL) throws -> Void)
+        let order: [[Run]] = (0..<(count > 30_000 ? 4 : 8)).map {
+            $0.isMultiple(of: 2) ? [("OLD", old), ("NEW", new)] : [("NEW", new), ("OLD", old)]
         }
-        let order: [[(String, @Sendable (URL) throws -> Void)]] = [
-            [("OLD", old), ("NEW", new), ("POLITE", polite)],
-            [("NEW", new), ("POLITE", polite), ("OLD", old)],
-            [("POLITE", polite), ("OLD", old), ("NEW", new)],
-            [("NEW", new), ("OLD", old), ("POLITE", polite)],
-        ]
         var times: [String: [Duration]] = [:]
         for round in order {
             for (name, export) in round {
@@ -124,7 +76,7 @@ struct ExportCauseBenchmark {
         }
         var saves: [String: [Duration]] = [:]
         var reads: [String: [Duration]] = [:]
-        for round in order.dropLast() {
+        for round in order.prefix(count > 30_000 ? 2 : 4) {
             for (name, export) in [("IDLE", idle)] + round {
                 let out = folder.appending(path: "waited")
                 let (read, save) = try Kit.waits(store) { try export(out) }
@@ -140,12 +92,12 @@ struct ExportCauseBenchmark {
         }
     }
 
-    @Test(arguments: [30_000, 100_000]) func takes(count: Int) throws {
+    @Test(arguments: [5_000, 30_000, 100_000]) func takes(count: Int) throws {
         try Kit.withFolder { folder in
             let store = try TakeStore(
                 directory: folder.appending(path: "store"), custody: InMemoryKeyCustody())
             try Kit.seedTakes(count, in: store)
-            if count == 30_000 { try Self.parts(count, store, in: folder) }
+            try Self.parts(count, store)
             try Self.rounds("\(count) takes", count, store, in: folder)
         }
     }
