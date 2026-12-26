@@ -208,7 +208,7 @@ import Testing
             model.open(change == .line || change == .end ? live : E2EFixture.namedMeetingID)
             let undo = UndoManager()
             undo.groupsByEvent = false
-            func grouped(_ body: () -> Void) {
+            @MainActor func grouped(_ body: () -> Void) {
                 undo.beginUndoGrouping()
                 body()
                 undo.endUndoGrouping()
@@ -257,7 +257,6 @@ import Testing
                         phase: .idle, lines: stored.lines, speakers: 0, title: nil)
                 }
             }
-            defer { following.cancel() }
             for index in 0..<60 {
                 try await store.onQueue { store in
                     _ = try store.appendLine(
@@ -268,6 +267,8 @@ import Testing
             }
             #expect(await eventually { model.conversation?.transcript.lines.count == 60 })
             #expect(await eventually { model.rows.first?.preview == "Point 59." })
+            following.cancel()
+            await following.value
         }
     }
 
