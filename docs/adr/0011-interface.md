@@ -920,9 +920,11 @@ The page goes whenever another is shown; its undo stays until the window closes.
 
 ### D157. Takes journal is a restyled List
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal, HistoryView.rows, HistoryView.noTake), `Tests/AwaazUITests/TakesScrollTests.swift`
 
 A List for its selection, keys, row motion and accessibility, drawn as the journal: no separators, no highlight of its own, each row washing itself.
+
+Each take or quiet line is one stack with the selection tag outside it, and has no `id` of its own, so a scroll asks for the entry's id. With a bare `switch` SwiftUI cannot tell how many rows an entry makes, and it built every listed row again for every change: with 12,900 rows, over 1 s after each stored take on a GitHub runner, and about 155 ms with the stack, which builds about 430 (2026-12-26). Taking the `id` away alone changed nothing. A quiet line needs a tag for that too; it has one no take has (`noTake`) and cannot be selected.
 
 ### D158. Day headings are rows, not section headers
 
