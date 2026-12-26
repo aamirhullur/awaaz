@@ -2488,4 +2488,6 @@ SwiftUI breaks with the standard strategy: a paragraph whose last line would hol
 
 Where: `Sources/Awaaz/Preview/PreviewSettlingWords.swift` (PreviewSettlingWords), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.settlesAt(firm:arrive:in:)), `Tests/AwaazTests/PreviewTextTests.swift` (PreviewTextTests.theTextSettlesWhenItsLastWordStopsChanging()), `Tests/AwaazUITests/PreviewSettlingTests.swift`
 
-A draft: the numbers are being measured.
+The words were drawn again on every display frame of a take, though they change only while a word fades in, turns firm or is replaced. The text knows when the last of those ends, so a task waits for that moment once and pauses the clock; new words change the moment and start it again.
+
+An earlier try, recorded in D428, found that this costs more while the trace beside the words has a clock of its own. In the whole app it did not: on a GitHub runner at 60 Hz the main thread worked 107, 97 and 100 ms a second at 8, 25 and 750 words, against 157, 174 and 207 with the clock running, and 178 against 233 with words arriving (2026-12-26).
