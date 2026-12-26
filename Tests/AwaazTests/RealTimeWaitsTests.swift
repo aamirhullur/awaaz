@@ -54,6 +54,16 @@ import Testing
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
+        "AwaazParakeetTests/ModelWorkBenchmark.swift": .init(
+            [
+                "let started = ContinuousClock.now", "let took = ms(ContinuousClock.now - started)",
+                "let started = ContinuousClock.now", "let took = ms(ContinuousClock.now - started)",
+                "let started = ContinuousClock.now", "let took = ms(ContinuousClock.now - started)",
+                "static let clock = ContinuousClock()",
+                "try await Task.sleep(until: began + .seconds(Double(start) / 16_000), clock: .continuous)",
+            ],
+            "a benchmark, off unless AWAAZ_BENCH is set, times real model work and feeds takes at speaking pace"
+        ),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
