@@ -3,6 +3,7 @@ import AwaazTestSupport
 import Darwin
 import Foundation
 import GRDB
+import Synchronization
 
 @testable import Awaaz
 @testable import AwaazStore

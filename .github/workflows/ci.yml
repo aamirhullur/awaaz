@@ -47,7 +47,7 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tail -80
+          swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tee build.log | tail -80 || { grep -E "error:" build.log; exit 1; }
       - name: Bench
         env:
           AWAAZ_BENCH: "1"
