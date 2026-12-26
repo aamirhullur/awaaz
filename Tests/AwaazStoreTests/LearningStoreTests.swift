@@ -590,7 +590,7 @@ import Testing
         try withStore { store in
             let texts = [
                 "ask Etme about 100% of it", "ask etme about 1000 of it", "ETME ask",
-                "ask about it", "a_b", "acb", "a\\b",
+                "ask about it", "a_b", "acb", "a\\b", "note\0 etme",
             ]
             for (index, text) in texts.enumerated() {
                 var take = TakeStoreTests.record(
@@ -608,6 +608,7 @@ import Testing
             #expect(try held("a_b") == ["a_b"])
             #expect(try held("a\\b") == ["a\\b"])
             #expect(try held("nowhere").isEmpty)
+            #expect(try held("note") == ["note"])
         }
     }
 
