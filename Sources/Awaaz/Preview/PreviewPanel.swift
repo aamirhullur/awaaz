@@ -76,7 +76,7 @@ final class PreviewPanel: NSPanel, NSWindowDelegate {
         sharingType = capturable || Self.capturableForRecording ? .readOnly : .none
         // ADR 0011 D262
         let container = NSView(frame: CGRect(origin: .zero, size: initial))
-        let host = NSHostingView(rootView: PreviewRoot(model: model))
+        let host = NSHostingView(rootView: PreviewRoot(model: model).modifier(BenchLook()))
         host.sizingOptions = []
         host.frame = container.bounds
         host.autoresizingMask = [.width, .height]

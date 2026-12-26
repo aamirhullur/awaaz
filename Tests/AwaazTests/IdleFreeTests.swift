@@ -22,7 +22,7 @@ import Testing
     ]
 
     static let sleepsInLoops: Reviewed = [
-        "Awaaz/E2E/BenchControl.swift": (1, "plays a file in real time, bench branch only"),
+        "Awaaz/E2E/BenchControl.swift": (2, "plays a file and a clip, bench branch only"),
         "Awaaz/Take/TakeCoordinator.swift": (
             1, "the live finish starts one deadline per budget, each sleeping once"
         ),

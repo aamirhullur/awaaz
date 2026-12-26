@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pill]
+        part: [looks]
     runs-on: xcode-27
     timeout-minutes: 75
     env:
@@ -45,7 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Driver
-        run: swiftc -O -o "$RUNNER_TEMP/drive" bench/drive.swift
+        run: |
+          swiftc -O -o "$RUNNER_TEMP/drive" bench/drive.swift
+          clang -fobjc-arc -framework Cocoa -o "$RUNNER_TEMP/display" bench/display.m && echo "BENCH_DISPLAY=$RUNNER_TEMP/display" >> "$GITHUB_ENV" || echo "no display tool"
       - name: Machine
         run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; uptime
       - name: Model
@@ -93,7 +95,6 @@ jobs:
           path: ${{ runner.temp }}/profile.tgz
           if-no-files-found: ignore
   look:
-    if: false
     runs-on: xcode-27
     timeout-minutes: 45
     steps:

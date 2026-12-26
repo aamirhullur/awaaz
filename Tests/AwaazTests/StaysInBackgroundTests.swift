@@ -11,6 +11,10 @@ import Testing
             ],
             "applyPolicy only takes the Dock icon, with no activation, and only in an app that applies its policy, which an E2E run's does not; activateAsRegular takes it without activation when the flag is set (ADR 0013 D22)"
         ),
+        "Awaaz/E2E/BenchControl.swift": .init(
+            ["panel.orderFrontRegardless()"],
+            "a panel that never takes the keys, on the runner, bench branch only"
+        ),
         "Awaaz/MenuBar/AwaazStatusItem.swift": .init(
             ["window.makeKeyAndOrderFront(nil)", "window.orderFrontRegardless()"],
             "the meeting panel takes the keys without activating the app, and its mark tag never takes them; an E2E test that opens the panel waits for it to close before it ends (ADR 0013 D415)"

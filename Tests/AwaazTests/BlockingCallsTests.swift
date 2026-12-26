@@ -16,6 +16,9 @@ import Testing
             3,
             "the watchdog's own thread, outside Swift concurrency: its sleep, sample and footprint"
         ),
+        "Awaaz/E2E/BenchControl.swift": (
+            1, "stalls the main thread on purpose for a film, bench branch only"
+        ),
         "Awaaz/App/AwaazApp.swift": (
             1, "the freeze drill, Dev only, blocks the main thread on purpose"
         ),

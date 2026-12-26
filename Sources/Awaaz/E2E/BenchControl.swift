@@ -8,6 +8,7 @@ import Darwin
 import Foundation
 import Observation
 import QuartzCore
+import SwiftUI
 import Synchronization
 
 @MainActor
@@ -19,6 +20,48 @@ final class BenchSwitch {
     var floor = false
     var layer = false
     var mainSeen = false
+    var calm: Bool?
+    var contrast: Bool?
+}
+
+extension EnvironmentValues {
+    @Entry var benchGlide: Double?
+    @Entry var benchClocked = false
+}
+
+struct BenchLook: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\._accessibilityReduceMotion, BenchSwitch.shared.calm ?? calm)
+            .environment(
+                \._colorSchemeContrast,
+                BenchSwitch.shared.contrast.map { $0 ? .increased : .standard } ?? contrast)
+    }
+}
+
+struct BenchPair: View {
+    let model: PreviewModel
+    static let delays: [Double?] = [nil, 0, 0.017, 0.025, 0.034, 0.05]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(Self.delays.indices, id: \.self) { index in
+                TraceView(
+                    levels: model.levels,
+                    style: model.levels.releasedAt == nil ? .live : .draining, slotWidth: 40,
+                    isRunning: true
+                )
+                .environment(\.benchGlide, Self.delays[index])
+                .environment(\.benchClocked, Self.delays[index] == nil)
+            }
+        }
+        .padding(12)
+        .background(Brand.Color.surfaceElevated)
+        .modifier(BenchLook())
+    }
 }
 
 @MainActor
@@ -39,6 +82,7 @@ final class BenchControl: NSObject {
 
     private let app: AppState
     private var turns = 0
+    private var pair: NSPanel?
 
     static func start(_ app: AppState) {
         guard E2EMode.isActive, shared == nil else { return }
@@ -91,6 +135,14 @@ final class BenchControl: NSObject {
             BenchSwitch.shared.layer = on.contains("layer")
         case "words": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, false) }
         case "talk": PacedRecognizer.script.withLock { $0 = (Int(rest) ?? 0, true) }
+        case "look":
+            let on = Set(rest.split(separator: "+"))
+            NSApplication.shared.appearance = NSAppearance(
+                named: on.contains("dark") ? .darkAqua : .aqua)
+            BenchSwitch.shared.calm = on.contains("calm")
+            BenchSwitch.shared.contrast = on.contains("contrast")
+        case "pair": showPair(rest)
+        case "clip": Task { await clip(stalls: rest == "stall") }
         case "mini": main?.miniaturize(nil)
         case "hide": NSApplication.shared.hide(nil)
         case "unhide": NSApplication.shared.unhideWithoutActivation()
@@ -106,6 +158,59 @@ final class BenchControl: NSObject {
         default: Self.note("unknown \(text)")
         }
     }
+
+    private func showPair(_ place: String) {
+        pair?.orderOut(nil)
+        pair = nil
+        guard place != "off" else { return }
+        let screens = NSScreen.screens
+        let screen =
+            place == "second" ? (screens.first { $0 != NSScreen.main } ?? screens[0]) : screens[0]
+        let panel = NSPanel(
+            contentRect: CGRect(
+                x: screen.frame.minX + 100, y: screen.frame.minY + 400, width: 71, height: 136),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .screenSaver
+        panel.hidesOnDeactivate = false
+        panel.contentView = NSHostingView(rootView: BenchPair(model: app.preview))
+        panel.orderFrontRegardless()
+        pair = panel
+        Self.note("pair on \(screen.frame) scale \(panel.backingScaleFactor)")
+    }
+
+    private func clip(stalls: Bool) async {
+        let clock = ContinuousClock()
+        let model = app.preview
+        let level = PreviewDemoTake.Level(seed: 7)
+        let words = ["please", "move", "the", "garden", "meeting", "to", "Friday", "and", "tell"]
+        model.autoHides = true
+        model.deviceName = "Desk microphone"
+        let start = clock.now
+        model.phase = .armed
+        for bucket in 1...50 {
+            try? await clock.sleep(until: start + .seconds(Double(bucket) * 0.08))
+            let at = Double(bucket) * 0.08
+            model.push([Brand.Panel.tracePoint(rms: level.rms(at: at))])
+            let said = max(0, min(words.count, Int((at - 0.7) / 0.3)))
+            if said > 0, bucket % 4 == 0 {
+                model.setTranscript(
+                    committed: words[..<max(0, said - 2)].joined(separator: " "),
+                    volatile: words[max(0, said - 2)..<said].joined(separator: " "))
+                model.phase = .listening
+            }
+            if stalls, bucket == 25 { stall() }
+        }
+        model.phase = .finalizing
+        try? await clock.sleep(for: .milliseconds(300))
+        model.phase = .writing
+        try? await clock.sleep(for: .milliseconds(3400))
+        model.write("Please move the garden meeting to Friday and tell", isFinal: true)
+        try? await clock.sleep(for: .milliseconds(300))
+        model.phase = .inserted
+        Self.note("clip done")
+    }
+
+    private func stall() { usleep(400_000) }
 
     private var main: NSWindow? {
         NSApplication.shared.windows.first { $0.identifier?.rawValue == WindowID.main }

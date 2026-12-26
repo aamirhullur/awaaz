@@ -8,11 +8,13 @@ struct TraceLine: NSViewRepresentable {
     let color: Color
     let springs: Bool
     let slotWidth: CGFloat
+    @Environment(\.benchGlide) private var benchGlide
 
     func makeNSView(context: Context) -> TraceLineView { TraceLineView() }
 
     func updateNSView(_ view: TraceLineView, context: Context) {
         view.slotWidth = slotWidth
+        view.handOver = benchGlide ?? TraceLineView.handOver
         view.show(
             levels, color: color.resolve(in: context.environment).cgColor, springs: springs)
     }
@@ -31,6 +33,7 @@ final class TraceLineView: NSView {
     private var shown: Shown?
     private var runs: [(key: String, begins: CFTimeInterval)] = []
     private var count = 0
+    var handOver = TraceLineView.handOver
 
     var slotWidth: CGFloat = 0 {
         didSet { if slotWidth != oldValue { still { place() } } }
@@ -95,7 +98,7 @@ final class TraceLineView: NSView {
             animation.keyTimes =
                 rests ? [0, 1] : glide.moments.map { NSNumber(value: $0 / glide.duration) }
             animation.duration = rests ? 0.001 : glide.duration
-            animation.beginTime = now + Self.handOver
+            animation.beginTime = now + handOver
             animation.fillMode = runs.isEmpty ? .both : .forwards
             animation.isRemovedOnCompletion = false
             count += 1

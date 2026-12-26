@@ -423,10 +423,12 @@ func burdened(_ work: () -> Void) {
     for burner in burners { burner.terminate() }
 }
 
-func film(_ name: String, _ seconds: Int, _ work: () -> Void) {
+func film(_ name: String, _ seconds: Int, display: Int = 1, _ work: () -> Void) {
     let camera = Process()
     camera.executableURL = URL(filePath: "/usr/sbin/screencapture")
-    camera.arguments = ["-v", "-x", "-V", "\(seconds)", "\(out.path)/film-\(name).mov"]
+    camera.arguments = [
+        "-v", "-x", "-D", "\(display)", "-V", "\(seconds)", "\(out.path)/film-\(name).mov",
+    ]
     do { try camera.run() } catch { return say("no camera: \(error)") }
     rest(2)
     work()
@@ -469,7 +471,64 @@ func films(_ part: String) {
     run.quit()
 }
 
-if environment["BENCH_STAGE"] == "compare" {
+func looks() {
+    let run = Run("looks")
+    run.launch(["--e2e-paced", "--e2e-speech", speech], sampling: false)
+    rest(8)
+    for look in ["light", "dark", "contrast", "dark+contrast", "calm", "stall"] {
+        send("look \(look)")
+        for mode in ["none", "still+layer"] {
+            send("fix \(mode)")
+            film("clip-\(look)-\(mode)", 12) { send(look == "stall" ? "clip stall" : "clip") }
+            rest(1)
+        }
+    }
+    send("fix still+layer")
+    send("pair first")
+    for look in ["light", "dark", "contrast", "calm", "stall"] {
+        send("look \(look)")
+        film("pair-\(look)", 12) { send(look == "stall" ? "clip stall" : "clip") }
+        rest(1)
+    }
+    send("look light")
+    send("talk 0")
+    film("pair-take", 14) {
+        key(true)
+        rest(10)
+        key(false)
+    }
+    burdened {
+        film("pair-loaded", 14) {
+            key(true)
+            rest(10)
+            key(false)
+        }
+    }
+    send("pair off")
+    let display = Process()
+    display.executableURL = URL(filePath: environment["BENCH_DISPLAY"] ?? "/usr/bin/false")
+    try? display.run()
+    rest(4)
+    let screens = NSScreen.screens.map {
+        "\($0.frame) x\($0.backingScaleFactor) at \($0.maximumFramesPerSecond) Hz"
+    }
+    say("screens \(screens)")
+    if display.isRunning {
+        for look in ["light", "dark"] {
+            send("look \(look)")
+            send("pair second")
+            rest(1)
+            film("second-\(look)", 12, display: 2) { send("clip") }
+            rest(1)
+        }
+        display.terminate()
+    }
+    run.quit()
+}
+
+if environment["BENCH_PART"] == "looks" {
+    looks()
+} else if environment["BENCH_STAGE"] == "compare" {
     let part = environment["BENCH_PART"] ?? "pill"
     if part != "loaded" { films(part) }
     let run = Run("compare")

@@ -8,9 +8,15 @@ struct TraceView: View {
     let isRunning: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.benchGlide) private var benchGlide
+    @Environment(\.benchClocked) private var benchClocked
 
     var body: some View {
-        if BenchSwitch.shared.layer { glided } else { clocked }
+        if benchGlide != nil || (!benchClocked && BenchSwitch.shared.layer) {
+            glided
+        } else {
+            clocked
+        }
     }
 
     private var clocked: some View {
