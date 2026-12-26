@@ -118,18 +118,22 @@ final class HistoryModel {
     }
 
     // ADR 0011 D143
+    static let mutant = ProcessInfo.processInfo.environment["AWAAZ_MUTANT"] ?? ""
+
     func reloadAfterTake() {
+        if Self.mutant == "always" { return reload() }
         if (try? readNewest()) != true { reload() }
     }
 
     private func readNewest() throws -> Bool {
         guard let store, !isSearching, rows.count > Self.limit,
-            wholeReadDay == calendar.startOfDay(for: AppClock.now),
+            Self.mutant == "day" || wholeReadDay == calendar.startOfDay(for: AppClock.now),
             let newest = rows.first?.startedAt, let oldest = rows.last?.startedAt
         else { return false }
         let records = try store.takes(since: newest)
         let known = rows.prefix { $0.startedAt >= newest }.count
-        guard try store.countTakes(since: oldest) == rows.count - known + records.count else {
+        let counted = try store.countTakes(since: oldest)
+        guard Self.mutant == "count" || counted == rows.count - known + records.count else {
             return false
         }
         let fixes = Dictionary(

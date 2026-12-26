@@ -50,6 +50,13 @@ jobs:
         run: |
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
+      - name: Broken on purpose
+        if: ${{ !cancelled() }}
+        run: |
+          for mutant in none always count day; do
+            AWAAZ_MUTANT=$mutant swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter HistoryStoredTakeTests > mutant.log 2>&1 || true
+            grep -E "Test .*(passed|failed) after|Test run with" mutant.log | sed "s/^/MUTANT $mutant /"
+          done
       - name: Numbers
         if: ${{ !cancelled() }}
         run: grep -h BENCH bench.log || true

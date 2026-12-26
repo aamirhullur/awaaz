@@ -23,6 +23,104 @@ struct HistoryView: View {
             initialValue: deletingSelection ? DeleteQuestion(ids: model.selection) : nil)
     }
 
+    static var variant = 0
+    static var built = 0
+
+    enum Item: Identifiable {
+        case heading(HistorySection)
+        case empty(HistorySection)
+        case entry(HistoryEntry, Int, [HistoryEntry])
+
+        var id: String {
+            switch self {
+            case .heading(let section): "day.\(section.day.timeIntervalSinceReferenceDate)"
+            case .empty(let section): "empty.\(section.day.timeIntervalSinceReferenceDate)"
+            case .entry(let entry, _, _): entry.id
+            }
+        }
+
+        var row: HistoryRow? {
+            if case .entry(let entry, _, _) = self { entry.row } else { nil }
+        }
+    }
+
+    private static let nobody = UUID()
+
+    private var items: [Item] {
+        var items: [Item] = []
+        for section in model.sections {
+            if section.day != model.sections.first?.day { items.append(.heading(section)) }
+            if section.rows.isEmpty { items.append(.empty(section)) }
+            let entries = model.entries(of: section)
+            for (index, entry) in entries.enumerated() {
+                items.append(.entry(entry, index, entries))
+            }
+        }
+        return items
+    }
+
+    private var flat: some View {
+        ForEach(items) { item in
+            let _ = Self.built += 1
+            VStack(spacing: 0) {
+                switch item {
+                case .heading(let section): dayHeading(section)
+                case .empty: HistoryEmptyDayRow(model: model)
+                case .entry(let entry, let index, let entries):
+                    plain(entry, at: index, in: entries)
+                }
+            }
+            .tag(item.row?.id ?? Self.nobody)
+            .selectionDisabled(item.row == nil)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(
+                EdgeInsets(top: 0, leading: Self.inset, bottom: 0, trailing: Self.inset))
+        }
+    }
+
+    @ViewBuilder private func plain(
+        _ entry: HistoryEntry, at index: Int, in entries: [HistoryEntry]
+    ) -> some View {
+        switch entry {
+        case .take(let row):
+            HistoryRowView(
+                row: row, model: model, playback: playback,
+                display: display(of: row, at: index, in: entries),
+                showsCopied: copiedTake == row.id,
+                copy: { copy(row.finalText, of: row.id) }, delete: { delete([row.id]) }
+            )
+            .onAppear {
+                rowVisibility(row.id, isVisible: true)
+                if row.id == model.filteredRows.last?.id { model.loadOlder() }
+            }
+            .onDisappear { rowVisibility(row.id, isVisible: false) }
+            .contextMenu { menu(for: row) }
+        case .quiet(let gap):
+            HistoryQuietRow(gap: gap)
+        }
+    }
+
+    @ViewBuilder private func variedRows(of section: HistorySection) -> some View {
+        let entries = model.entries(of: section)
+        if Self.variant == 1 {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                let _ = Self.built += 1
+                switch entry {
+                case .take(let row): plain(entry, at: index, in: entries).tag(row.id)
+                case .quiet: plain(entry, at: index, in: entries).selectionDisabled()
+                }
+            }
+        } else {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                let _ = Self.built += 1
+                VStack(spacing: 0) { plain(entry, at: index, in: entries) }
+                    .tag(entry.row?.id ?? Self.nobody)
+                    .selectionDisabled(entry.row == nil)
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HistoryJournalHeader(model: model)
@@ -49,15 +147,20 @@ struct HistoryView: View {
     private var journal: some View {
         ScrollViewReader { proxy in
             List(selection: $model.selection) {
+                if Self.variant == 3 { flat }
                 // ADR 0011 D158
-                ForEach(model.sections) { section in
+                ForEach(Self.variant == 3 ? [] : model.sections) { section in
                     Group {
                         if section.day != model.sections.first?.day {
                             dayHeading(section)
                                 .id(section.day)
                                 .selectionDisabled()
                         }
-                        rows(of: section)
+                        if Self.variant == 0 {
+                            rows(of: section)
+                        } else {
+                            variedRows(of: section)
+                        }
                     }
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -128,6 +231,7 @@ struct HistoryView: View {
         }
         let entries = model.entries(of: section)
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+            let _ = Self.built += 1
             switch entry {
             case .take(let row):
                 HistoryRowView(
