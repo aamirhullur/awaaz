@@ -70,9 +70,8 @@ extension OffscreenUI {
                 released ? [0, 0.021, 0.5, 1.63, 4] : [0, 0.004, 0.013, 0.031, 0.05, 0.079, 0.2]
             for appearance in Offscreen.Appearance.allCases {
                 var frames: [(label: String, image: CGImage)] = []
-                var worst = 0
-                var strong = 0
-                for width in [Brand.Panel.traceSlotMaxWidth, Brand.MiniPill.traceWidth, 17.5] {
+                var worst = Gap()
+                for width in [Brand.Panel.traceSlotMaxWidth, Brand.MiniPill.traceWidth, 18] {
                     let film = try #require(Film(size: Self.size, scale: scale))
                     film.background = Self.resolved(Brand.Color.surfaceElevated, appearance)
                     let clock = CACurrentMediaTime()
@@ -92,12 +91,13 @@ extension OffscreenUI {
                                     .cgImage(forProposedRect: nil, context: nil, hints: nil)
                             })
                         let new = try #require(film.frame(at: clock + moment))
-                        let (peak, count) = Self.apart(Sheet.Pixels(old), Sheet.Pixels(new))
-                        worst = max(worst, peak)
-                        strong = max(strong, count)
+                        let gap = Self.gap(old, new)
+                        worst.pixel = max(worst.pixel, gap.pixel)
+                        worst.ink = max(worst.ink, gap.ink)
+                        worst.center = max(worst.center, gap.center)
                         frames += [
                             ("clock \(Int(moment * 1000)) ms w\(width)", old),
-                            ("layer \(peak)/\(count)", new),
+                            ("layer \(gap.label)", new),
                         ]
                     }
                 }
@@ -105,15 +105,79 @@ extension OffscreenUI {
                 if let sheet = Sheet.strip(title: name, frames: frames, scale: 8 / scale) {
                     try Offscreen.write(sheet, named: name)
                 }
-                print("trace drawing \(name): peak \(worst), over 16: \(strong) px")
-                #expect(worst <= 24, "\(name)")
+                print("trace drawing \(name): \(worst.label)")
+                #expect(worst.center <= 0.25, "\(name)")
+                #expect(worst.ink <= 0.05, "\(name)")
             }
         }
 
-        private static func apart(_ one: Sheet.Pixels, _ two: Sheet.Pixels) -> (Int, Int) {
-            guard one.bytes.count == two.bytes.count else { return (255, one.bytes.count) }
-            let gaps = zip(one.bytes, two.bytes).map { abs(Int($0) - Int($1)) }
-            return (gaps.max() ?? 0, gaps.filter { $0 > 16 }.count)
+        @Test(arguments: [4, 11.3, 17.5, 23.75, 40])
+        func theLineFillsTheClocksSlot(_ width: Double) throws {
+            let (levels, _) = Self.levels(released: false)
+            final class Seen { var size = CGSize.zero }
+            let seen = Seen()
+            let clocked = Canvas { _, size in seen.size = size }
+                .frame(width: width, height: Brand.Panel.traceHeight)
+                .frame(width: 48, height: 20)
+            Offscreen.host(clocked, size: .fixed(Self.size), appearance: .light) {
+                _ = Offscreen.draw($0)
+            }
+            let running = TraceView(
+                levels: levels, style: .live, slotWidth: width, isRunning: true
+            )
+            .frame(width: 48, height: 20)
+            let line = try #require(
+                Offscreen.host(running, size: .fixed(Self.size), appearance: .light) {
+                    Self.line(in: $0)?.frame.size
+                })
+            #expect(line == seen.size)
+        }
+
+        private static func line(in view: NSView) -> TraceLineView? {
+            if let line = view as? TraceLineView { return line }
+            return view.subviews.lazy.compactMap { Self.line(in: $0) }.first
+        }
+
+        private struct Gap {
+            var pixel = 0
+            var ink = 0.0
+            var center = 0.0
+
+            var label: String {
+                String(format: "pixel %d ink %.3f center %.2f pt", pixel, ink, center)
+            }
+        }
+
+        private static func gap(_ old: CGImage, _ new: CGImage) -> Gap {
+            let (one, two) = (Sheet.Pixels(old), Sheet.Pixels(new))
+            guard one.bytes.count == two.bytes.count else {
+                return Gap(pixel: 255, ink: 1, center: .infinity)
+            }
+            let scale = Double(one.width) / size.width
+            func ink(_ image: Sheet.Pixels, _ x: Int, _ y: Int) -> Double {
+                (0..<3).reduce(0) {
+                    let at = (y * image.width + x) * 4 + $1
+                    return $0 + abs(Double(image.bytes[at]) - Double(image.bytes[$1]))
+                }
+            }
+            var gap = Gap(
+                pixel: zip(one.bytes, two.bytes).map { abs(Int($0) - Int($1)) }.max() ?? 0)
+            var totals = (0.0, 0.0)
+            for x in 0..<one.width {
+                var sums = (0.0, 0.0)
+                var means = (0.0, 0.0)
+                for y in 0..<one.height {
+                    let (a, b) = (ink(one, x, y), ink(two, x, y))
+                    sums = (sums.0 + a, sums.1 + b)
+                    means = (means.0 + a * Double(y), means.1 + b * Double(y))
+                }
+                totals = (totals.0 + sums.0, totals.1 + sums.1)
+                guard sums.0 > 200, sums.1 > 200 else { continue }
+                gap.center = max(
+                    gap.center, abs(means.0 / sums.0 - means.1 / sums.1) / scale)
+            }
+            gap.ink = abs(totals.0 - totals.1) / max(totals.0, 1)
+            return gap
         }
 
         private static func resolved(
@@ -157,7 +221,6 @@ extension OffscreenUI {
                     options: [
                         kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue,
                     ])
-                root.isGeometryFlipped = true
                 root.anchorPoint = .zero
                 root.bounds = CGRect(origin: .zero, size: size)
                 root.transform = CATransform3DMakeScale(CGFloat(scale), CGFloat(scale), 1)

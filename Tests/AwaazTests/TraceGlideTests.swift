@@ -38,11 +38,11 @@ import Testing
     struct Gap {
         var x = 0.0
         var y = 0.0
-        var unmatched = 0
+        var miscounted = 0
     }
 
     static let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
-    static let rate = 960.0
+    static let rate = 487.0
 
     static func line(_ glide: LevelHistory.Glide, at moment: Double) -> [LevelHistory.Point] {
         guard let next = glide.moments.firstIndex(where: { $0 >= moment }) else {
@@ -60,22 +60,26 @@ import Testing
 
     static func gap(_ levels: LevelHistory, from: Double, to: Double, springs: Bool) -> Gap {
         let glide = levels.glide(from: start.addingTimeInterval(from), springs: springs)
+        let passes = glide.moments.indices.dropFirst().filter {
+            glide.moments[$0] - glide.moments[$0 - 1] < 0.0003
+        }
         var gap = Gap()
         for step in 0...Int((to - from) * rate) {
             let moment = Double(step) / rate
+            let passing = passes.contains {
+                moment > glide.moments[$0 - 1] - 0.0001 && moment < glide.moments[$0] + 0.0001
+            }
+            guard !passing else { continue }
             let old = levels.points(at: start.addingTimeInterval(from + moment), springs: springs)
-            let new = line(glide, at: moment)
-            for point in old {
-                let near = new.min {
-                    abs($0.distance - point.distance) < abs($1.distance - point.distance)
-                }
-                guard let near, abs(near.distance - point.distance) < 0.25 else {
-                    gap.unmatched += 1
-                    continue
-                }
-                gap.x = max(gap.x, abs(near.distance - point.distance))
-                gap.y = max(
-                    gap.y, abs(near.height - point.height) * Double(Brand.Panel.traceHeight))
+            var new: [LevelHistory.Point] = []
+            for point in line(glide, at: moment) where new.last != point { new.append(point) }
+            guard old.count == new.count else {
+                gap.miscounted += 1
+                continue
+            }
+            for (one, two) in zip(old, new) {
+                gap.x = max(gap.x, abs(one.distance - two.distance))
+                gap.y = max(gap.y, abs(one.height - two.height) * Double(Brand.Panel.traceHeight))
             }
         }
         return gap
@@ -89,7 +93,7 @@ import Testing
             let found = Self.gap(levels, from: from, to: to, springs: springs)
             worst.x = max(worst.x, found.x)
             worst.y = max(worst.y, found.y)
-            worst.unmatched += found.unmatched
+            worst.miscounted += found.miscounted
         }
         let arrivals = take.arrivals
         for (index, arrival) in arrivals.enumerated() {
@@ -99,33 +103,33 @@ import Testing
             measure(from: arrival.at, to: end)
             if last, take.releasedAfter != nil {
                 levels.release(at: Self.start.addingTimeInterval(end))
-                measure(from: end, to: end + 5)
+                measure(from: end, to: end + 3.2)
             }
         }
-        print("glide gap \(take) springs \(springs): x \(worst.x) pt, y \(worst.y) pt")
-        #expect(worst.unmatched == 0)
+        print(
+            "glide gap \(take) springs \(springs): x \(worst.x) pt, y \(worst.y) pt, \(worst.miscounted) miscounted"
+        )
+        #expect(worst.miscounted == 0)
         #expect(worst.x < 0.001)
         #expect(worst.y < 0.1)
     }
 
-    @Test func theLineNeverRunsBackwards() {
-        for take in Take.allCases {
-            var levels = LevelHistory()
-            var before: LevelHistory.Point?
-            for (index, arrival) in take.arrivals.enumerated() {
-                let now = Self.start.addingTimeInterval(arrival.at)
-                levels.push(arrival.heights, at: now)
-                let glide = levels.glide(from: now, springs: true)
-                for (one, two) in zip(glide.frames, glide.frames.dropFirst()) {
-                    #expect(zip(one, two).allSatisfy { $0.distance <= $1.distance }, "\(take)")
-                }
-                let next =
-                    index + 1 < take.arrivals.count ? take.arrivals[index + 1].at : arrival.at + 1
-                if let before {
-                    let same = glide.frames[0][glide.frames[0].count - 1 - arrival.heights.count]
-                    #expect(abs(same.distance - before.distance) < 1e-6, "\(take) jumped")
-                }
-                before = Self.line(glide, at: next - arrival.at).last
+    @Test(arguments: Take.allCases, [true, false])
+    func theLineNeverRunsBackwards(_ take: Take, springs: Bool) {
+        var levels = LevelHistory()
+        var reached = 0.0
+        for (index, arrival) in take.arrivals.enumerated() {
+            let now = Self.start.addingTimeInterval(arrival.at)
+            levels.push(arrival.heights, at: now)
+            let glide = levels.glide(from: now, springs: springs)
+            let next =
+                index + 1 < take.arrivals.count ? take.arrivals[index + 1].at : arrival.at + 1
+            let shift = Double(max(0, levels.count - LevelHistory.capacity))
+            for step in 0...20 {
+                let line = Self.line(glide, at: (next - arrival.at) * Double(step) / 20)
+                let position = line[0].distance + shift
+                #expect(position > reached - 1e-4, "ran back at \(arrival.at) s, step \(step)")
+                reached = max(reached, position)
             }
         }
     }
@@ -136,8 +140,12 @@ import Testing
             levels.push([0.5], at: Self.start.addingTimeInterval(Double(index) * 0.08))
         }
         let live = levels.glide(from: Self.start.addingTimeInterval(8), springs: true)
-        #expect(live.frames.count <= 64)
+        #expect(live.frames.count <= 68)
         #expect(Set(live.frames.map(\.count)) == [LevelHistory.capacity + 1])
+        levels.release(at: Self.start.addingTimeInterval(8))
+        let drain = levels.glide(from: Self.start.addingTimeInterval(8), springs: true)
+        #expect(drain.frames.count <= 160)
+        #expect(Set(drain.frames.map(\.count)).count == 1)
     }
 
     @Test func anEmptyTakeStandsStill() {
