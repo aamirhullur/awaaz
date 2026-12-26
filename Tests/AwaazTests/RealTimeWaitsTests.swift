@@ -58,6 +58,10 @@ import Testing
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"
         ),
+        "AwaazTests/ScalingBenchmark.swift": .init(
+            ["static let clock = ContinuousClock()"],
+            "times text, history and call code at growing sizes and prints it, only when the bench is asked for; nothing waits on it"
+        ),
         "AwaazStoreTests/TakeWordsStoreTests.swift": .init(
             ["let clock = ContinuousClock()"],
             "times saving and reading takes with and without their heard words and prints it; nothing waits on it"
