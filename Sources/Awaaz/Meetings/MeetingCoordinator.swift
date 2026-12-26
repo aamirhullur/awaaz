@@ -393,7 +393,7 @@ final class MeetingCoordinator {
         let call = callTrack(bundleID)
         let you = youTrack(settings.microphonePriority)
         let anchor = hostTime(.now)
-        let startedAt = AppClock.now
+        let startedAt = AppClock.now.addingTimeInterval(-BenchControl.age)
         let audio: (call: AsyncStream<CapturedBuffer>, you: AsyncStream<CapturedBuffer>)
         do {
             let callAudio = try await call.start()
@@ -1392,6 +1392,11 @@ final class MeetingCoordinator {
         return self.live?.merger.add(line, onSpeakers: onSpeakers) ?? []
     }
 
+    func benchStore(_ lines: [HeardLine]) async {
+        guard let id = live?.id else { return }
+        await store(lines, in: id)
+    }
+
     private func store(_ lines: [HeardLine], in meeting: UUID) async {
         guard let store, !lines.isEmpty else { return }
         do {
@@ -1477,6 +1482,7 @@ extension MeetingCoordinator {
 
     nonisolated static func seconds(_ hostTime: UInt64, since anchor: UInt64) -> Double {
         AVAudioTime.seconds(forHostTime: hostTime) - AVAudioTime.seconds(forHostTime: anchor)
+            + BenchControl.age
     }
 
     // ADR 0012 D75

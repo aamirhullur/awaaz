@@ -191,7 +191,7 @@ final class AppState {
                 if refused { return MeetingFixture.Refused() }
                 return MeetingFixture.Audio(loudness: 0.2)
             }
-            if BenchControl.paced || BenchControl.real {
+            if BenchControl.real || (BenchControl.paced && !BenchControl.aged) {
                 meetingParts.callTrack = { _ in PacedTrack(audio: PacedAudio()) }
                 meetingParts.youTrack = { _ in
                     PacedTrack(audio: PacedAudio(offset: 17, loudness: 0.2))

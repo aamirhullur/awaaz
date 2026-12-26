@@ -7,7 +7,7 @@ import Testing
 
     // ADR 0012 D45
     static let assumeIsolated: Reviewed = [
-        "Awaaz/E2E/BenchControl.swift": (2, "main run loop callbacks, bench branch only"),
+        "Awaaz/E2E/BenchControl.swift": (3, "main run loop callbacks, bench branch only"),
         "Awaaz/App/AppState.swift": (1, "a notification observer on queue .main"),
         "Awaaz/Take/CarryOutline.swift": (
             1, "an NSEvent global monitor, whose handler AppKit calls on the main thread"

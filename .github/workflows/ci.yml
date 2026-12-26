@@ -34,28 +34,26 @@ jobs:
   # Throwaway branch, never merged: builds the app as script/build.sh does for a release, runs it
   # through bench/drive.swift and keeps the numbers and the samples.
   bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [native, meet, meet-pr45]
     runs-on: xcode-27
     timeout-minutes: 75
     env:
       AWAAZ_SIGN_IDENTITY: "-"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The call page as open pull request 45 leaves it.
+      - name: With 45
+        if: matrix.part == 'meet-pr45'
+        run: git -c user.name=bench -c user.email=bench@example.com merge --no-edit origin/perf/meetings-live-refresh
       - name: Driver
         run: swiftc -O -o "$RUNNER_TEMP/drive" bench/drive.swift
       - name: Machine
         run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; uptime
-      - name: Model
-        run: |
-          mkdir -p "$RUNNER_TEMP/model/files"
-          curl -sSfL -o "$RUNNER_TEMP/model/model.aar" https://github.com/aamirhullur/awaaz/releases/download/model-parakeet-unified-en-0.6b-823a752d315c/parakeet-unified-en-0.6b.aar
-          echo "823a752d315c9d01cc9b7f17bb200081aedd2e1626e7f835eb3bc87ec346f9e3  $RUNNER_TEMP/model/model.aar" | shasum -a 256 -c
-          aa extract -i "$RUNNER_TEMP/model/model.aar" -d "$RUNNER_TEMP/model/files"
-          found="$(dirname "$(find "$RUNNER_TEMP/model/files" -name vocab.json | head -1)")"
-          ls -la "$found"
-          echo "AWAAZ_BENCH_MODEL=$found" >> "$GITHUB_ENV"
-          line="Please move the garden meeting to Friday and tell the group that our draft needs another careful review before lunch. [[slnc 900]] We could also paint a small kettle near the window, then walk to the lake if the weather stays dry. [[slnc 1200]] "
-          say -o "$RUNNER_TEMP/speech.wav" --data-format=LEF32@16000 "$line$line$line$line"
-          echo "BENCH_SPEECH=$RUNNER_TEMP/speech.wav" >> "$GITHUB_ENV"
       - name: Build
         run: |
           set -o pipefail
@@ -69,8 +67,8 @@ jobs:
           ls -la ".build-bench/dist/Awaaz E2E.app/Contents/MacOS"
       - name: Drive
         env:
-          BENCH_REAL: "1"
-          BENCH_STAGE: compare
+          BENCH_STAGE: call
+          BENCH_PART: ${{ matrix.part }}
         run: |
           set -o pipefail
           export BENCH_APP="$PWD/.build-bench/dist/Awaaz E2E.app" BENCH_OUT="$RUNNER_TEMP/out"
@@ -84,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: profile
+          name: call-${{ matrix.part }}
           path: ${{ runner.temp }}/profile.tgz
           if-no-files-found: ignore
   test:

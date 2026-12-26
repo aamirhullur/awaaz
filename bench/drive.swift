@@ -6,7 +6,7 @@ let bundleID = "com.razah.awaaz.e2e.dev"
 let environment = ProcessInfo.processInfo.environment
 let bundle = URL(filePath: environment["BENCH_APP"]!)
 let out = URL(filePath: environment["BENCH_OUT"]!)
-let speech = environment["BENCH_SPEECH"]!
+let speech = environment["BENCH_SPEECH"] ?? ""
 
 func say(_ line: String) { print("BENCH \(line)") }
 
@@ -147,19 +147,48 @@ final class Run {
         func delta(_ key: String) -> Double { (after[key] ?? 0) - (before[key] ?? 0) }
         let wall = max(delta("at") / 1000, 0.001)
         func number(_ value: Double) -> String { String(format: "%.1f", value) }
-        say(
-            "\(name) | \(label) | \(Int(wall)) s: main \(number(delta("main") / wall)) ms/s, "
-                + "process \(number(delta("cpu") / wall)) ms/s, "
-                + "main turns \(number(delta("turns") / wall))/s, "
-                + "wakeups \(number(delta("wakes") / wall))/s, "
-                + "idle wakes \(number(delta("idlewakes") / wall))/s, "
-                + "\(number(delta("instr") / wall / 1e6)) M instructions/s, "
-                + "WindowServer \(number(served * 1000 / wall)) ms/s, "
-                + "footprint \(Int((after["foot"] ?? 0) / 1_048_576)) MB, "
-                + "written \(number(delta("written") / wall / 1024)) KB/s, "
-                + "lines +\(Int(delta("lines")))")
+        let parts: [String] = [
+            "\(name) | \(label) | \(Int(wall)) s: main \(number(delta("main") / wall)) ms/s, ",
+            "process \(number(delta("cpu") / wall)) ms/s, ",
+            "main turns \(number(delta("turns") / wall))/s, ",
+            "wakeups \(number(delta("wakes") / wall))/s, ",
+            "idle wakes \(number(delta("idlewakes") / wall))/s, ",
+            "\(number(delta("instr") / wall / 1e6)) M instructions/s, ",
+            "WindowServer \(number(served * 1000 / wall)) ms/s, ",
+            "footprint \(Int((after["foot"] ?? 0) / 1_048_576)) MB, ",
+            "written \(number(delta("written") / wall / 1024)) KB/s, ",
+            "lines +\(Int(delta("lines"))), ",
+            "main per line \(number(delta("main") / max(delta("lines"), 1))) ms, ",
+            "longest main turn \(number(after["worst"] ?? 0)) ms, ",
+            "over a frame \(Int(after["long"] ?? 0)), rows \(Int(after["rows"] ?? 0)), ",
+            "speakers kept +\(Int(delta("kept")))",
+        ]
+        say(parts.joined())
         send("windows \(count)")
         if sampling > 0 { sample(label, sampling) }
+    }
+
+    func act(_ label: String, _ commands: [String], seconds: Double = 2) {
+        count += 1
+        let server = serverCPU()
+        let before = mark("b\(count)")
+        for command in commands { send(command) }
+        rest(seconds)
+        let after = mark("e\(count)")
+        func delta(_ key: String) -> Double { (after[key] ?? 0) - (before[key] ?? 0) }
+        let parts: [String] = [
+            "\(name) | act: \(label) | main \(Int(delta("main"))) ms, process ",
+            "\(Int(delta("cpu"))) ms, WindowServer \(Int((serverCPU() - server) * 1000)) ms, ",
+            "longest main turn \(Int(after["worst"] ?? 0)) ms, ",
+            "over a frame \(Int(after["long"] ?? 0)), lines +\(Int(delta("lines"))), ",
+            "rows \(Int(after["rows"] ?? 0)), footprint \(Int((after["foot"] ?? 0) / 1_048_576)) MB",
+        ]
+        say(parts.joined())
+    }
+
+    func shot(_ label: String) {
+        let slug = label.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+        shell("/usr/sbin/screencapture -x '\(out.path)/\(name)-\(slug).png'")
     }
 
     func sample(_ label: String, _ seconds: Double) {
@@ -410,7 +439,67 @@ func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talki
     send("fix none")
 }
 
-if environment["BENCH_STAGE"] == "compare" {
+func call(_ run: Run, age: Double, meet: Bool) {
+    let deep = age == 10_800
+    let sampling = deep ? 5.0 : 0
+    rest(3)
+    run.phase("idle, no call", seconds: 5, sampling: 0)
+    send("record")
+    rest(2)
+    send("fill \(meet ? "meet" : "none")")
+    run.wait("filled", 300)
+    rest(4)
+    run.phase("menu bar only", seconds: 12, sampling: sampling)
+    run.act("open the panel", ["panel"])
+    run.phase("panel open, following", seconds: 12, sampling: sampling)
+    run.shot("panel")
+    run.act("scroll the panel up", ["scrollup"])
+    run.phase("panel open, scrolled up", seconds: 12, sampling: sampling)
+    run.act("close the panel", ["panel"])
+    run.phase("panel closed again", seconds: 9, sampling: 0)
+    key(true)
+    rest(1)
+    run.phase("dictating, no window", seconds: 6, sampling: sampling)
+    key(false)
+    rest(3)
+    run.act("open today", ["page today"], seconds: 3)
+    run.phase("window on today", seconds: 12, sampling: sampling)
+    run.act("open Meetings", ["page meetings"], seconds: 3)
+    run.phase("window on Meetings", seconds: 12, sampling: sampling)
+    run.act("open this call's page", ["call"], seconds: 3)
+    run.phase("window on this call", seconds: 12, sampling: sampling)
+    run.shot("call")
+    covered(true)
+    run.phase("window on this call, covered", seconds: 9, sampling: 0)
+    covered(false)
+    key(true)
+    rest(1)
+    run.phase("dictating, window on this call", seconds: 6, sampling: sampling)
+    key(false)
+    rest(3)
+    run.act("away to today", ["page today"], seconds: 3)
+    run.phase("window on today after this call", seconds: 9, sampling: 0)
+    run.act("back to this call", ["page meetings"], seconds: 3)
+    run.act("close the window", ["close"])
+    run.phase("window closed after this call", seconds: 9, sampling: sampling)
+    run.act("stop", ["stop"], seconds: 6)
+    run.phase("idle after the call", seconds: 6, sampling: 0)
+}
+
+if environment["BENCH_STAGE"] == "call" {
+    let meet = environment["BENCH_PART"] != "native"
+    let flags = ["--e2e-paced"] + (meet ? ["--e2e-ask-call"] : [])
+    let ages = (environment["BENCH_AGES"] ?? "60,3600,10800,21600").split(separator: ",")
+        .compactMap { Double($0) }
+    for age in ages {
+        let run = Run("age-\(Int(age))")
+        run.launch(flags + ["--e2e-heavy", "1500,60,200"], sampling: false)
+        run.quit()
+        run.launch(flags + ["--e2e-age", "\(Int(age))"], sampling: false)
+        call(run, age: age, meet: meet)
+        run.quit()
+    }
+} else if environment["BENCH_STAGE"] == "compare" {
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()

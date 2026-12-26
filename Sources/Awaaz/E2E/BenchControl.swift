@@ -2,6 +2,8 @@ import AVFAudio
 import AppKit
 import AwaazAudio
 import AwaazCore
+import AwaazMeetings
+import AwaazRemote
 import AwaazSpeech
 import AwaazStore
 import Darwin
@@ -34,11 +36,19 @@ final class BenchControl: NSObject {
         AppState.benchArgument(after: "--e2e-speech").map { URL(filePath: $0) }
     }
 
+    nonisolated static let age: Double =
+        AppState.benchArgument(after: "--e2e-age").flatMap(Double.init) ?? 0
+    nonisolated static var aged: Bool { age > 0 }
+
     static var shared: BenchControl?
     static weak var item: AwaazStatusItem?
 
     private let app: AppState
     private var turns = 0
+    private var woke = 0.0
+    private var worst = 0.0
+    private var long = 0
+    private var talking: Task<Void, Never>?
 
     static func start(_ app: AppState) {
         guard E2EMode.isActive, shared == nil else { return }
@@ -51,9 +61,18 @@ final class BenchControl: NSObject {
         let observer = CFRunLoopObserverCreateWithHandler(
             nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0
         ) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.turns += 1 }
+            MainActor.assumeIsolated {
+                self?.turns += 1
+                self?.woke = CACurrentMediaTime()
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let resting = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 4_000_000
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.rests() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), resting, .commonModes)
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(heard(_:)), name: Self.name, object: nil,
             suspensionBehavior: .deliverImmediately)
@@ -61,6 +80,106 @@ final class BenchControl: NSObject {
             self, selector: #selector(seen(_:)),
             name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         Self.note("control")
+    }
+
+    private func rests() {
+        guard woke > 0 else { return }
+        let busy = (CACurrentMediaTime() - woke) * 1000
+        woke = 0
+        worst = max(worst, busy)
+        if busy > 16.7 { long += 1 }
+    }
+
+    private static let people = [
+        "Tamsin Halloway", "Odile Marchetti", "Bram Okonjo", "Wren Castellan", "Ivo Lindqvist",
+        "Juno Abernathy",
+    ]
+    private static let said = [
+        "We should ship the panel before the end of the week, because the notes depend on it.",
+        "That works for me.",
+        "The garden map still needs a legend, and nobody has checked the scale since spring.",
+        "Can you send the draft before lunch?",
+        "I will move the kettle order to the second list and tell the shed about it today.",
+    ]
+
+    private func fill(meet: Bool) async {
+        let began = Date.now.addingTimeInterval(-Self.age)
+        let count = Int(Self.age / 4.5)
+        let signals = app.meetings.meet
+        if meet {
+            signals.receive(.roster(names: Self.people, code: "abc-defg-hij"), call: 1)
+        }
+        for first in stride(from: 0, to: count, by: 20) {
+            let changed = signals.changed
+            signals.changed = nil
+            var lines: [HeardLine] = []
+            for index in first..<min(first + 20, count) {
+                let start = Double(index) * 4.5
+                let isYou = index % 5 == 3
+                let name = Self.people[(index / 2) % Self.people.count]
+                if meet, !isYou {
+                    let ms = Int64((began.timeIntervalSince1970 + start) * 1000)
+                    signals.receive(.speaking(name: name, start: ms + 200), call: 1)
+                    signals.receive(.stopped(name: name, end: ms + 1900), call: 1)
+                    signals.receive(.speaking(name: name, start: ms + 2300), call: 1)
+                    signals.receive(.stopped(name: name, end: ms + 4200), call: 1)
+                }
+                let text = Self.said[index % Self.said.count]
+                let words = text.split(separator: " ")
+                lines.append(
+                    HeardLine(
+                        track: isYou ? .you : .call, start: start, end: start + 4,
+                        words: words.enumerated().map {
+                            HeardLine.Word(
+                                text: String($1), start: start + Double($0) * 0.25,
+                                end: start + Double($0) * 0.25 + 0.2)
+                        }, text: text, level: 0.3, phrase: 1_000_000 + index))
+            }
+            signals.changed = changed
+            await app.meetings.benchStore(lines)
+        }
+        Self.note("filled \(count) rows \(app.meetings.excerpt.rows.count)")
+        if meet { talk() }
+    }
+
+    private func talk() {
+        talking?.cancel()
+        talking = Task { [weak self] in
+            var turn = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard let self, case .recording = app.meetings.phase else { return }
+                let now = Int64(Date.now.timeIntervalSince1970 * 1000)
+                let name = Self.people[(turn / 2) % Self.people.count]
+                app.meetings.meet.receive(
+                    turn % 2 == 0
+                        ? .speaking(name: name, start: now) : .stopped(name: name, end: now),
+                    call: 1)
+                turn += 1
+            }
+        }
+    }
+
+    private func scrollUp() {
+        for window in NSApplication.shared.windows where window is MeetingWindow {
+            guard let view = window.contentView, let scroll = Self.scroll(in: view),
+                let pin = Self.pin(in: scroll)
+            else { continue }
+            pin.wheeled(by: 120)
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: 0, y: max(clip.bounds.origin.y - 300, 0)))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    private static func scroll(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap(scroll(in:)).first
+    }
+
+    private static func pin(in view: NSView) -> OverlayScroller.Pin? {
+        if let pin = view as? OverlayScroller.Pin { return pin }
+        return view.subviews.lazy.compactMap(pin(in:)).first
     }
 
     @objc private func seen(_ notification: Notification) {
@@ -98,6 +217,10 @@ final class BenchControl: NSObject {
             Task { await app.record(CallApp(bundleID: MeetingFixture.bundleID, name: "Parley")) }
         case "stop": Task { await app.stopRecording() }
         case "panel": Self.item?.benchPanel()
+        case "fill": Task { await fill(meet: rest == "meet") }
+        case "scrollup": scrollUp()
+        case "call":
+            if let id = app.meetings.recording?.id { app.openMeeting(id) }
         case "windows":
             let list = NSApplication.shared.windows.filter(\.isVisible).map {
                 "\(type(of: $0)) \(Int($0.frame.width))x\(Int($0.frame.height)) seen \($0.occlusionState.contains(.visible))"
@@ -125,8 +248,10 @@ final class BenchControl: NSObject {
             / Double(base.denom) / 1e6
         let main = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
         Self.note(
-            "mark \(label) cpu=\(cpu) main=\(main) turns=\(turns) idlewakes=\(info.ri_pkg_idle_wkups) wakes=\(info.ri_interrupt_wkups) instr=\(info.ri_instructions) foot=\(info.ri_phys_footprint) written=\(info.ri_diskio_byteswritten) lines=\(app.meetings.linesStored)"
+            "mark \(label) cpu=\(cpu) main=\(main) turns=\(turns) idlewakes=\(info.ri_pkg_idle_wkups) wakes=\(info.ri_interrupt_wkups) instr=\(info.ri_instructions) foot=\(info.ri_phys_footprint) written=\(info.ri_diskio_byteswritten) lines=\(app.meetings.linesStored) worst=\(worst) long=\(long) rows=\(app.meetings.excerpt.rows.count) kept=\(app.meetings.speakersKept)"
         )
+        worst = 0
+        long = 0
     }
 
     nonisolated static func note(_ line: String) {
