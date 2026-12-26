@@ -537,6 +537,102 @@ private final class PlainLoop: Greedy {
     }
 }
 
+private final class MixedLoop: Greedy {
+    let graphs: GraphLoop
+    let predictor: MLModel
+    let joint: MLModel
+    let graphJoint: Bool
+
+    init(_ directory: URL, graphJoint: Bool) throws {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = .cpuOnly
+        let names = ModelNames.ParakeetUnified.self
+        predictor = try MLModel(
+            contentsOf: directory.appending(path: names.decoderFile), configuration: configuration)
+        joint = try MLModel(
+            contentsOf: directory.appending(path: names.jointDecisionFile),
+            configuration: configuration)
+        graphs = try GraphLoop(directory, oneThread: true)
+        self.graphJoint = graphJoint
+    }
+
+    func reset() { graphs.reset() }
+
+    private func array(
+        _ shape: [NSNumber], _ from: UnsafeMutableBufferPointer<Float>
+    ) throws -> MLMultiArray {
+        let array = try MLMultiArray(shape: shape, dataType: .float32)
+        array.dataPointer.assumingMemoryBound(to: Float.self).update(
+            from: from.baseAddress!, count: from.count)
+        return array
+    }
+
+    private func take(
+        _ name: String, _ output: any MLFeatureProvider, _ into: UnsafeMutableBufferPointer<Float>
+    ) throws {
+        let array = try #require(output.featureValue(for: name)?.multiArrayValue)
+        for index in 0..<into.count { into[index] = array[index].floatValue }
+    }
+
+    private func predict() throws {
+        guard graphJoint else { return try graphs.predict() }
+        let token = try MLMultiArray(shape: [1, 1], dataType: .int32)
+        token[0] = NSNumber(value: graphs.last)
+        let one = try MLMultiArray(shape: [1], dataType: .int32)
+        one[0] = 1
+        let output = try predictor.prediction(
+            from: UnifiedDecoderFeatureProvider(
+                targets: token, targetLength: one, hIn: try array([2, 1, 640], graphs.before.h),
+                cIn: try array([2, 1, 640], graphs.before.c)))
+        try take("decoder", output, graphs.output)
+        try take("h_out", output, graphs.after.h)
+        try take("c_out", output, graphs.after.c)
+    }
+
+    private func score() throws {
+        guard !graphJoint else { return try graphs.joint.run() }
+        let output = try joint.prediction(
+            from: UnifiedJointDecisionFeatureProvider(
+                encoderStep: try array([1, 1024, 1], graphs.step),
+                decoderStep: try array([1, 640, 1], graphs.output)))
+        try take("token_prob", output, graphs.prob)
+        try take("top_k_logits", output, graphs.topLogits)
+        let ids = try #require(output.featureValue(for: "top_k_ids")?.multiArrayValue)
+        for index in 0..<64 { graphs.topIDs[index] = ids[index].int32Value }
+        graphs.id[0] = try #require(output.featureValue(for: "token_id")?.multiArrayValue)[0]
+            .int32Value
+    }
+
+    func decode(
+        _ encoded: MLMultiArray, _ range: Range<Int>
+    ) throws -> [UnifiedRnntDecoder.Emission] {
+        var emissions: [UnifiedRnntDecoder.Emission] = []
+        try predict()
+        for frame in range {
+            for index in 0..<1024 {
+                graphs.step[index] =
+                    encoded.dataPointer.assumingMemoryBound(to: Float.self)[
+                        index * encoded.strides[1].intValue + frame * encoded.strides[2].intValue]
+            }
+            for _ in 0..<10 {
+                try score()
+                guard graphs.id[0] != 1024 else { break }
+                emissions.append(
+                    UnifiedRnntDecoder.Emission(
+                        token: Int(graphs.id[0]), frame: frame, prob: graphs.prob[0],
+                        alternatives: UnifiedRnntDecoder.alternatives(
+                            ids: (0..<8).map { Int(graphs.topIDs[$0]) },
+                            logits: (0..<8).map { graphs.topLogits[$0] },
+                            emitted: Int(graphs.id[0]), prob: graphs.prob[0], blank: 1024)))
+                graphs.last = graphs.id[0]
+                swap(&graphs.before, &graphs.after)
+                try predict()
+            }
+        }
+        return emissions
+    }
+}
+
 private enum LoopKind: String {
     case present = "present loop"
     case graph = "BNNS loop"
@@ -673,76 +769,46 @@ struct ModelWorkBenchmark {
         return (encoded, min(frames.intValue, encoded.shape[2].intValue))
     }
 
-    @Test func decodeLoops() async throws {
-        guard let directory = Self.model() else {
-            print("BENCH no model given")
-            return
+    static func seeded(_ count: Int, _ seed: UInt64) -> [Float] {
+        var state = seed
+        return (0..<count).map { _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(state >> 40) / Float(1 << 23) - 1
         }
+    }
+
+    @Test func decodeLoops() async throws {
+        let directory = try #require(Self.model())
         let encoder = try await Self.whole(directory)
         let extractor = UnifiedMelExtractor(windowSamples: 240_000)
         let present = PresentLoop(try await Self.present(directory))
-        var loops: [(String, any Greedy)] = [("present Core ML", present)]
-        let compiled = Self.clock.now
-        do {
-            loops.append(("BNNS graph, one thread", try GraphLoop(directory, oneThread: true)))
-            print("BENCH BNNS graphs compiled in \(fixed(ms(Self.clock.now - compiled))) ms")
-            loops.append(("BNNS graph, threads", try GraphLoop(directory, oneThread: false)))
-            loops.append(
-                (
-                    "BLAS joint, BNNS predictor",
-                    try PlainLoop(
-                        directory, ahead: 1, predictor: try GraphLoop(directory, oneThread: true))
-                ))
-        } catch {
-            print("BENCH BNNS graph failed: \(error)")
-        }
-        for ahead in [1, 4, 8] {
-            loops.append(
-                (
-                    "BLAS both, \(ahead) ahead",
-                    try PlainLoop(directory, ahead: ahead, predictor: nil)
-                )
-            )
-        }
-
+        let loops: [(String, any Greedy)] = [
+            ("present Core ML", present),
+            ("Core ML loaded again", PresentLoop(try await Self.present(directory))),
+            ("BNNS joint and Core ML predictor", try MixedLoop(directory, graphJoint: true)),
+            ("Core ML joint and BNNS predictor", try MixedLoop(directory, graphJoint: false)),
+            ("BNNS graph, one thread", try GraphLoop(directory, oneThread: true)),
+            ("BNNS graph, threads", try GraphLoop(directory, oneThread: false)),
+        ]
         let files = try Self.speechFiles()
         let first = try Self.speech(try #require(files.first))
         for seconds in [3.0, 14.9] {
             let (encoded, frames) = try await Self.encode(
                 encoder, extractor, Array(first[..<Int(seconds * 16_000)]))
-            let clip = Array(first[..<Int(seconds * 16_000)])
-            var encodes: [Double] = []
-            for _ in 0..<8 {
-                let started = Self.clock.now
-                _ = try await Self.encode(encoder, extractor, clip)
-                encodes.append(ms(Self.clock.now - started))
-            }
-            Self.say("mel and encoder \(seconds) s", encodes)
             for (name, loop) in loops {
                 var times: [Double] = []
-                var tokens = 0
-                var cpu = 0.0
                 for round in 0..<13 {
                     loop.reset()
-                    let used = cpuMs()
                     let started = Self.clock.now
-                    tokens = try loop.decode(encoded, 0..<frames).count
-                    guard round > 1 else { continue }
-                    times.append(ms(Self.clock.now - started))
-                    cpu += cpuMs() - used
+                    _ = try loop.decode(encoded, 0..<frames)
+                    if round > 1 { times.append(ms(Self.clock.now - started)) }
                 }
-                Self.say("decode \(seconds) s, \(frames) frames, \(tokens) tokens, \(name)", times)
-                print(
-                    "BENCH decode \(seconds) s, \(name): CPU \(fixed(cpu / Double(times.count))) ms"
-                )
+                Self.say("decode \(seconds) s, \(name)", times)
             }
         }
-        try Self.split(directory, first)
-        try await Self.compare(
-            encoder, extractor, present,
-            loops.filter {
-                ["present Core ML", "BNNS graph, one thread", "BLAS both, 8 ahead"].contains($0.0)
-            }, files)
+        let tokenizer = try Tokenizer(
+            vocabPath: directory.appending(path: ModelNames.ParakeetUnified.vocab))
+        try await Self.compare(encoder, extractor, present, loops, files, tokenizer)
     }
 
     static func split(_ directory: URL, _ speech: [Float]) throws {
@@ -784,47 +850,62 @@ struct ModelWorkBenchmark {
 
     private static func compare(
         _ encoder: MLModel, _ extractor: UnifiedMelExtractor, _ present: PresentLoop,
-        _ loops: [(String, any Greedy)], _ files: [String]
+        _ loops: [(String, any Greedy)], _ files: [String], _ tokenizer: Tokenizer
     ) async throws {
         struct Sum {
             var windows = 0
             var tokens = 0
-            var differing = 0
+            var otherText = 0
+            var otherFrame = 0
             var worst = Float(0)
             var runnersUp = 0
         }
         var sums = [Sum](repeating: Sum(), count: loops.count)
-        var noise = SystemRandomNumberGenerator()
         for file in files {
             let speech = try speech(file)
-            for loudness in [Float(0), 0.01, 0.05] {
-                for carries in [false, true] where !carries || loudness == 0.01 {
-                    for (_, loop) in loops { loop.reset() }
-                    for start in stride(from: 0, to: speech.count - 48_000, by: 200_000) {
-                        let end = min(start + 238_400, speech.count)
-                        let samples = speech[start..<end].map {
-                            $0 + loudness * Float.random(in: -1...1, using: &noise)
-                        }
-                        let (encoded, frames) = try await encode(encoder, extractor, samples)
-                        if !carries { present.reset() }
-                        let expected = try present.decode(encoded, 0..<frames)
-                        for (index, (_, loop)) in loops.enumerated() where index > 0 {
-                            if !carries { loop.reset() }
-                            let heard = try loop.decode(encoded, 0..<frames)
-                            sums[index].windows += 1
-                            sums[index].tokens += expected.count
-                            guard
-                                heard.map(\.token) == expected.map(\.token),
-                                heard.map(\.frame) == expected.map(\.frame)
-                            else {
-                                sums[index].differing += 1
-                                continue
+            for (loudness, carries) in [
+                (Float(0), false), (0.01, false), (0.01, true), (0.05, false),
+            ] {
+                for (_, loop) in loops { loop.reset() }
+                for start in stride(from: 0, to: speech.count - 48_000, by: 200_000) {
+                    let end = min(start + 238_400, speech.count)
+                    let noise = seeded(end - start, UInt64(start + 1))
+                    let samples = zip(speech[start..<end], noise).map { $0 + loudness * $1 }
+                    let (encoded, frames) = try await encode(encoder, extractor, samples)
+                    if !carries { present.reset() }
+                    let expected = try present.decode(encoded, 0..<frames)
+                    for (index, (name, loop)) in loops.enumerated() where index > 0 {
+                        if !carries { loop.reset() }
+                        let heard = try loop.decode(encoded, 0..<frames)
+                        sums[index].windows += 1
+                        sums[index].tokens += expected.count
+                        let sameText = heard.map(\.token) == expected.map(\.token)
+                        if !sameText || heard.map(\.frame) != expected.map(\.frame) {
+                            if sameText {
+                                sums[index].otherFrame += 1
+                            } else {
+                                sums[index].otherText += 1
                             }
-                            for (new, old) in zip(heard, expected) {
-                                sums[index].worst = max(sums[index].worst, abs(new.prob - old.prob))
-                                if new.alternatives.map(\.token) != old.alternatives.map(\.token) {
-                                    sums[index].runnersUp += 1
-                                }
+                            let at =
+                                zip(heard, expected).enumerated().first {
+                                    $0.element.0.token != $0.element.1.token
+                                        || $0.element.0.frame != $0.element.1.frame
+                                }?.offset ?? min(heard.count, expected.count)
+                            let around = max(0, at - 3)
+                            func words(_ said: [UnifiedRnntDecoder.Emission]) -> String {
+                                said.dropFirst(around).prefix(8).map {
+                                    "\(tokenizer.piece(forId: $0.token) ?? "?")@\($0.frame):\(fixed(Double($0.prob), 3))"
+                                }.joined(separator: " ")
+                            }
+                            print(
+                                "BENCH differs, \(name), \(file) at \(start / 16_000) s, noise \(loudness), state carried \(carries), same tokens \(sameText): now [\(words(expected))] candidate [\(words(heard))]"
+                            )
+                            continue
+                        }
+                        for (new, old) in zip(heard, expected) {
+                            sums[index].worst = max(sums[index].worst, abs(new.prob - old.prob))
+                            if new.alternatives.map(\.token) != old.alternatives.map(\.token) {
+                                sums[index].runnersUp += 1
                             }
                         }
                     }
@@ -834,7 +915,7 @@ struct ModelWorkBenchmark {
         for (index, (name, _)) in loops.enumerated() where index > 0 {
             let sum = sums[index]
             print(
-                "BENCH same as present, \(name): \(sum.windows) windows, \(sum.tokens) tokens, \(sum.differing) windows with another token or frame, worst probability change \(sum.worst), \(sum.runnersUp) tokens with other runners-up"
+                "BENCH same as present, \(name): \(sum.windows) windows, \(sum.tokens) tokens, \(sum.otherText) windows with other tokens, \(sum.otherFrame) with only another frame, worst probability change \(sum.worst), \(sum.runnersUp) tokens with other runners-up"
             )
         }
     }
@@ -940,105 +1021,18 @@ struct ModelWorkBenchmark {
         let recognizer = Self.recognizer(directory, counter, live: true)
         await recognizer.setRollingPass(true)
         await recognizer.warmUp()
-        let quiet = [Float](repeating: 0, count: 8000)
-        var texts: [Int: String] = [:]
-        for seconds in [3, 3, 20, 40] {
-            texts[seconds] = try await Self.take(
-                recognizer, counter, Array(speech.prefix(seconds * 16_000)) + quiet, paced: true,
-                "take \(seconds) s")
-        }
-        for kind in [LoopKind.present, .graph, .plain] {
-            let split: SplitWhole
-            do {
-                split = try await SplitWhole(directory, kind)
-            } catch {
-                print("BENCH \(kind.rawValue) did not load: \(error)")
-                continue
-            }
-            let candidate = Self.recognizer(directory, counter, live: true, split: split)
-            await candidate.setRollingPass(true)
-            await candidate.warmUp()
-            for seconds in [3, 3, 20] {
-                let text = try await Self.take(
-                    candidate, counter, Array(speech.prefix(seconds * 16_000)) + quiet,
-                    paced: true, "\(kind.rawValue) take \(seconds) s")
-                let last = await split.last()
-                print(
-                    "BENCH \(kind.rawValue) take \(seconds) s: release window mel and encoder \(fixed(last.encode, 0)) ms, decode \(fixed(last.decode)) ms, text as today \(text == texts[seconds])"
-                )
-            }
-        }
-        _ = try await Self.take(
-            recognizer, counter, (0..<160_000).map { _ in Float.random(in: -0.0005...0.0005) },
-            paced: true, "take 10 s of silence")
+        await recognizer.waitForWholeTake()
         let file = Array(speech[..<min(speech.count, 70 * 16_000)])
         let without = Self.recognizer(directory, counter, live: false)
         await without.setRollingPass(true)
         await without.warmUp()
-        for _ in 0..<2 {
+        await without.waitForWholeTake()
+        for _ in 0..<3 {
             let with = try await Self.take(
                 recognizer, counter, file, paced: false, "file 70 s, as today")
             let alone = try await Self.take(
                 without, counter, file, paced: false, "file 70 s, no live pass")
             print("BENCH file text same without the live pass: \(with == alone)")
         }
-    }
-
-    @Test func meetingWindows() {
-        let minutes = 30.0
-        for (name, talk, pause) in [
-            ("one side, 60 s turns", 60.0, 1.0), ("one side, 8 s phrases", 8.0, 1.0),
-            ("4 s phrases", 4.0, 0.8), ("1 s replies every 6 s", 1.0, 5.0),
-        ] {
-            var track = TrackTake()
-            var windows = 0
-            var heard = 0.0
-            var spoken = 0.0
-            func run() {
-                while let window = track.next {
-                    windows += 1
-                    heard += Double(window.samples.count) / 16_000
-                    let first = Int((window.start / 0.4).rounded(.up))
-                    let last = Int((window.end / 0.4).rounded(.down))
-                    let words = (first..<max(first, last)).compactMap { index -> HeardPiece.Word? in
-                        let at = Double(index) * 0.4
-                        guard at.truncatingRemainder(dividingBy: talk + pause) < talk - 0.3 else {
-                            return nil
-                        }
-                        return HeardPiece.Word(
-                            text: "word", start: at - window.start, end: at - window.start + 0.08,
-                            confidence: 1)
-                    }
-                    _ = track.heard(HeardPiece(words: words), in: window)
-                }
-            }
-            var at = 0.0
-            var open = false
-            while at < minutes * 60 {
-                let place = at.truncatingRemainder(dividingBy: talk + pause)
-                track.add([Float](repeating: 0.1, count: 1600), at: at)
-                if place < talk, !open {
-                    track.open(at: at)
-                    open = true
-                }
-                if place < talk { spoken += 0.1 }
-                if place >= talk + 0.6, open {
-                    track.end(at: at - place + talk + 0.2)
-                    open = false
-                }
-                run()
-                at = (at * 10 + 1).rounded() / 10
-            }
-            print(
-                "BENCH meeting track, \(name): \(windows) windows in \(Int(minutes)) min, \(fixed(Double(windows) / minutes)) a minute, \(fixed(heard / Double(max(windows, 1)))) s of audio in each 15 s run, \(fixed(heard / spoken)) s heard for each second spoken"
-            )
-        }
-        var silent = TrackTake()
-        var windows = 0
-        for step in 0..<18_000 {
-            silent.add([Float](repeating: 0, count: 1600), at: Double(step) / 10)
-            if silent.next != nil { windows += 1 }
-        }
-        print("BENCH meeting track, silent for 30 min: \(windows) windows")
     }
 }
