@@ -1,4 +1,5 @@
 import AwaazCore
+import Dispatch
 import GRDB
 import Synchronization
 import os
@@ -8,6 +9,16 @@ final class StoreQueue: Sendable {
     private let wanted = Atomic(0)
     private let database: DatabaseQueue
     private let closed = OSAllocatedUnfairLock(initialState: false)
+    private let closing = Atomic(false)
+    // ADR 0007 D122
+    private let accesses = DispatchGroup()
+
+    var isClosing: Bool { closing.load(ordering: .relaxed) }
+
+    // ADR 0007 D122
+    func waitForOthers() {
+        accesses.wait()
+    }
 
     init(_ database: DatabaseQueue) {
         self.database = database
@@ -45,6 +56,7 @@ final class StoreQueue: Sendable {
     }
 
     func close() throws {
+        closing.store(true, ordering: .relaxed)
         try closed.withLockUnchecked { closed in
             guard !closed else { return }
             try database.close()
@@ -53,7 +65,9 @@ final class StoreQueue: Sendable {
     }
 
     private func open<T>(_ access: () throws -> T) throws -> T {
-        try closed.withLockUnchecked { closed in
+        accesses.enter()
+        defer { accesses.leave() }
+        return try closed.withLockUnchecked { closed in
             guard !closed else { throw TakeStoreError.closed }
             return try access()
         }
