@@ -4,6 +4,7 @@ struct OnboardingCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingCard")
         VStack(spacing: 0) {
             content
         }

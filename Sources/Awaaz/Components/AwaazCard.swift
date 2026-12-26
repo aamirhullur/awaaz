@@ -17,6 +17,7 @@ struct AwaazCard<Content: View, Accessory: View>: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazCard")
         VStack(alignment: .leading, spacing: Brand.Window.cardHeadingGap) {
             if let heading {
                 HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
@@ -55,6 +56,7 @@ struct AwaazCardDivider: View {
     var inset: CGFloat = Brand.Card.rowPadding
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazCardDivider")
         Rectangle()
             .fill(Brand.Color.separator)
             .frame(height: Brand.Panel.edgeWidth / 2)
@@ -96,6 +98,7 @@ struct SettingRow<Leading: View, Trailing: View>: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("SettingRow")
         HStack(spacing: Brand.Spacing.md) {
             leading
             VStack(alignment: .leading, spacing: Brand.Spacing.xxs) {
@@ -153,6 +156,7 @@ struct SettingToggle: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("SettingToggle")
         SettingRow(title, detail: detail.map(Text.init)) {
             Toggle(title, isOn: $isOn)
                 .toggleStyle(.switch)
@@ -167,6 +171,7 @@ struct AwaazRowBackground: View {
     let isHovered: Bool
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazRowBackground")
         Rectangle()
             .fill(isSelected ? Brand.Color.selection : isHovered ? Brand.Color.hover : .clear)
     }

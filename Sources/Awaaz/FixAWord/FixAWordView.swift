@@ -6,6 +6,7 @@ struct FixAWordView: View {
     @FocusState private var isFieldFocused: Bool
 
     var body: some View {
+        let _ = BenchCount.hit("FixAWordView")
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             row("Heard") {
                 DictionaryMark(text: fix.heard, side: .heard)

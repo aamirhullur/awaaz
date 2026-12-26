@@ -116,6 +116,7 @@ final class FrontCallApp {
     }
 
     func activated(_ front: Front) {
+        BenchCount.hit("FrontCallApp.activated")
         guard !AppFlavor.isAwaaz(front.bundleID) else { return }
         reading?.cancel()
         reading = nil

@@ -5,6 +5,7 @@ struct TakeLineView: View {
     let perform: (TakeLine.Action) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("TakeLineView")
         HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
             Group {
                 Image(systemName: Brand.Symbol.settingsVocabulary)

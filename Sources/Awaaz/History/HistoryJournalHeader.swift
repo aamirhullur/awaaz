@@ -8,6 +8,7 @@ struct HistoryJournalHeader: View {
     @State private var searchIsNarrow = false
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryJournalHeader")
         content
             .flavorTitle(model.hasTakes ? model.shownDayTitle : Page.takes.title)
             .onDisappear { swipe.stop() }

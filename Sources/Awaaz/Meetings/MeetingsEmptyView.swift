@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MeetingsEmptyView: View {
     var body: some View {
+        let _ = BenchCount.hit("MeetingsEmptyView")
         VStack(spacing: Brand.Spacing.sm - Brand.Spacing.xxs) {
             Image(nsImage: MenuBarIcon.idle)
                 .renderingMode(.template)

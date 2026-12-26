@@ -12,6 +12,7 @@ struct TraceView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let _ = BenchCount.hit("TraceView")
         Group {
             if BenchSwitch.shared.layer && isRunning && style == .live {
                 HStack(spacing: Brand.Panel.caretGap) {

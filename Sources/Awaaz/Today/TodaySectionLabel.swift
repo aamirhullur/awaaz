@@ -6,6 +6,7 @@ struct TodaySectionLabel: View {
     var follow: () -> Void = {}
 
     var body: some View {
+        let _ = BenchCount.hit("TodaySectionLabel")
         HStack(alignment: .firstTextBaseline) {
             Text(title.uppercased())
                 .font(Brand.Today.label)

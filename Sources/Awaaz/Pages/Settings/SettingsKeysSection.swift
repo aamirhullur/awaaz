@@ -7,6 +7,7 @@ struct SettingsKeysSection: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsKeysSection")
         @Bindable var appState = appState
         AwaazCard {
             SettingRow(

@@ -5,6 +5,7 @@ struct Fingerprint: View {
     let isQuiet: Bool
 
     var body: some View {
+        let _ = BenchCount.hit("Fingerprint")
         let levels = levels
         let color = isQuiet ? Brand.Color.textTertiary : Brand.Color.listening
         Canvas { context, size in

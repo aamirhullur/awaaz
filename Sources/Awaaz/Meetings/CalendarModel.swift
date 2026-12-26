@@ -70,6 +70,7 @@ final class CalendarModel {
     }
 
     func read() async {
+        BenchCount.hit("CalendarModel.read")
         // ADR 0017 D63
         guard await calendar.access() == .granted else {
             forget()
@@ -109,6 +110,7 @@ final class CalendarModel {
 
     // ADR 0017 D61
     func week(at now: Date, off: Set<String>) -> Week? {
+        BenchCount.hit("CalendarModel.week")
         guard let events else { return nil }
         let end = now.addingTimeInterval(Self.ahead)
         let listed = accounts.flatMap(\.calendars).map(\.id)

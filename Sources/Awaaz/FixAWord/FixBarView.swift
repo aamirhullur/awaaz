@@ -17,6 +17,7 @@ struct FixBarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = BenchCount.hit("FixBarView")
         label
             .padding(model.edge == .above ? .bottom : .top, Brand.FixBar.arrowHeight)
             .background { surface }

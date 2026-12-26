@@ -6,6 +6,7 @@ struct SettingsHistorySection: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsHistorySection")
         @Bindable var appState = appState
         AwaazCard {
             // ADR 0011 D218

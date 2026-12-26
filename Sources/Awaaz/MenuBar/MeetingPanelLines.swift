@@ -17,6 +17,7 @@ struct MeetingPanelLines: View {
     @Environment(\.latestPresses) private var latestPresses
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingPanelLines")
         let flagged = excerpt.flagged
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Brand.Meeting.rowGap) {

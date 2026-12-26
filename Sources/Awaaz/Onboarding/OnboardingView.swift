@@ -6,6 +6,7 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingView")
         ZStack(alignment: .topLeading) {
             page
                 .id(model.flow.page)

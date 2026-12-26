@@ -5,6 +5,7 @@ struct OnboardingKeyStep: View {
     let model: OnboardingModel
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingKeyStep")
         let hotkey = model.hotkey
         let grants = model.grants
         let recording = model.recorder.isRecording

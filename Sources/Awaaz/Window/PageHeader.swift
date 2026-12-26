@@ -15,6 +15,7 @@ struct PageHeader<Title: View, Actions: View>: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("PageHeader")
         // ADR 0011 D398
         TitleFirst(spacing: Brand.Spacing.lg) {
             VStack(alignment: .leading, spacing: 0) {

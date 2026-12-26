@@ -50,6 +50,7 @@ struct AwaazLabeledField<Field: View>: View {
     @ViewBuilder let field: Field
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazLabeledField")
         VStack(alignment: .leading, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
             Text(label)
                 .font(Brand.Field.label)

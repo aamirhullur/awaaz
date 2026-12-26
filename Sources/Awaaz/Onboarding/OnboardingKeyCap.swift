@@ -6,6 +6,7 @@ struct OnboardingKeyCaps: View {
     let recorder: HotkeyRecorderModel
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingKeyCaps")
         let faces = recorder.isRecording ? recorder.held.sorted().map(\.face) : hotkey.faces
         HStack(spacing: Brand.Spacing.md) {
             if faces.isEmpty {
@@ -28,6 +29,7 @@ struct OnboardingKeyCap: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingKeyCap")
         let shape = RoundedRectangle(
             cornerRadius: Brand.Window.onboardingKeyCapRadius, style: .continuous)
         VStack(spacing: Brand.Spacing.xs - 1) {

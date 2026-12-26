@@ -7,6 +7,7 @@ struct HistoryMissedMarker: View {
     var showsButton = true
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryMissedMarker")
         HStack(spacing: Brand.Spacing.sm) {
             HStack(spacing: Brand.Spacing.xs) {
                 Image(systemName: Brand.Symbol.notLanded)
@@ -35,6 +36,7 @@ struct HistoryMissedNote: View {
     let model: HistoryModel
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryMissedNote")
         Group {
             if let note = model.pasteAgainNote, note.take == row.id {
                 Text(note.caption)

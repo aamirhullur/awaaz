@@ -24,6 +24,7 @@ struct HistoryView: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryView")
         VStack(spacing: 0) {
             HistoryJournalHeader(model: model)
             if model.hasTakes {

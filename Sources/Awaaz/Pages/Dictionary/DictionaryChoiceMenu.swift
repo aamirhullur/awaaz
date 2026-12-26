@@ -17,6 +17,7 @@ struct DictionaryChoiceMenu: View {
     @State private var anchor = MenuAnchor.Holder()
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryChoiceMenu")
         Button(action: show) {
             HStack(spacing: Brand.Spacing.sm) {
                 Text(title)

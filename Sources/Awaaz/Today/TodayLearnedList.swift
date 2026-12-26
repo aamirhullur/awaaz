@@ -6,6 +6,7 @@ struct TodayLearnedList: View {
     let undo: (TodaySummary.LearnedWord) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("TodayLearnedList")
         VStack(alignment: .leading, spacing: 0) {
             TodaySectionLabel(
                 title: "Learned on its own", link: "Dictionary", follow: openDictionary)

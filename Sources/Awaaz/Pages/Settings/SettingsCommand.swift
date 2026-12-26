@@ -5,6 +5,7 @@ struct SettingsCommand: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsCommand")
         Button("Settings...") {
             WindowFront.show(.settings, in: appState, with: openWindow)
         }

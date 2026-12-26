@@ -191,6 +191,15 @@ public final class HotkeyMonitor: Sendable {
         }
     }
 
+    public func benchEvents(_ count: Int) {
+        for index in 0..<count {
+            let key = TapEvent(
+                type: .flagsChanged, keyCode: 56, flags: index % 2 == 0 ? .maskShift : [],
+                timestamp: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+            handle(key)
+        }
+    }
+
     private func recordKeyDown(_ event: TapEvent) -> Bool {
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let time = Self.uptime(of: event.timestamp, at: now)

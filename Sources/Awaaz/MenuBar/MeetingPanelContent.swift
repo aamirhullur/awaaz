@@ -29,6 +29,7 @@ struct MeetingPanelContent: View {
     @State private var hoveringUnheard = false
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingPanelContent")
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.bottom, people.isEmpty ? Brand.Meeting.sectionGap - 1 : 0)
@@ -227,6 +228,7 @@ struct MeetingPanelPeople: View {
     let names: ShortNames
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingPanelPeople")
         let shown = people.map { names[$0] }
         ViewThatFits(in: .horizontal) {
             ForEach(Self.counts(of: shown.count), id: \.self) { count in
@@ -275,6 +277,7 @@ struct MeetingMarkTag: View {
     let minute: Int
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingMarkTag")
         HStack(spacing: Brand.Meeting.tagGap) {
             Image(systemName: Brand.Symbol.meetingMark)
                 .imageScale(.small)

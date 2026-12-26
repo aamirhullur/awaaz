@@ -4,6 +4,7 @@ struct TodayWeekList: View {
     let facts: [TodaySummary.Fact]
 
     var body: some View {
+        let _ = BenchCount.hit("TodayWeekList")
         VStack(alignment: .leading, spacing: 0) {
             TodaySectionLabel(title: "This week")
             ForEach(facts) { fact in

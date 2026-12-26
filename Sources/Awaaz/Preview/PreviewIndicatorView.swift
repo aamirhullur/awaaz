@@ -9,6 +9,7 @@ struct PreviewIndicatorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewIndicatorView")
         switch indicator {
         case .trace(let style):
             TraceView(levels: levels, style: style, slotWidth: slotWidth, isRunning: isRunning)
@@ -44,6 +45,7 @@ struct CarryCountdown: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("CarryCountdown")
         TimelineView(.periodic(from: start, by: reduceMotion ? 1 : 1.0 / 30)) { context in
             let left = min(1, max(0, 1 - context.date.timeIntervalSince(start) / duration))
             ZStack {

@@ -8,6 +8,7 @@ struct OnboardingHeading: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingHeading")
         VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)

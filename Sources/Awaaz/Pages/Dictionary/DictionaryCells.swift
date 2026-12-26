@@ -9,6 +9,7 @@ struct DictionaryCells<Heard: View, Written: View, Trailing: View, Actions: View
     @ViewBuilder let actions: Actions
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryCells")
         HStack(spacing: Brand.Spacing.sm + Brand.Spacing.xxs) {
             heard
                 .frame(maxWidth: .infinity, alignment: .leading)

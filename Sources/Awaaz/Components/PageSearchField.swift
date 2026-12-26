@@ -10,6 +10,7 @@ struct PageSearchField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        let _ = BenchCount.hit("PageSearchField")
         HStack(spacing: Brand.Spacing.sm) {
             // ADR 0011 D108
             Button {

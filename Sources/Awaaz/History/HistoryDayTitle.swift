@@ -5,6 +5,7 @@ struct HistoryDayTitle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryDayTitle")
         // ADR 0011 D127
         HStack(spacing: Brand.Spacing.xxs) {
             arrow("Previous day", Brand.Symbol.previousDay, enabled: true) {

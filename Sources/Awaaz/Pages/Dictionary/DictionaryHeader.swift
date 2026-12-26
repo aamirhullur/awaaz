@@ -7,6 +7,7 @@ struct DictionaryHeader: View {
     let add: () -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryHeader")
         DictionaryHeaderLayout(
             fullSearch: Brand.Window.searchFieldWidth,
             narrowSearch: Brand.Window.searchFieldNarrowWidth

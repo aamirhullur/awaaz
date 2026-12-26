@@ -5,6 +5,7 @@ struct MiniPill: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("MiniPill")
         let status = MiniPillStatus(
             isPaused: appState.isPaused, permissionsMissing: appState.permissionsMissing,
             activity: appState.coordinator.activity,

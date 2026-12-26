@@ -12,6 +12,7 @@ struct NeverMuteList: View {
     @State private var browsers: Set<String> = []
 
     var body: some View {
+        let _ = BenchCount.hit("NeverMuteList")
         VStack(spacing: 0) {
             SettingRow(
                 "Never mute",

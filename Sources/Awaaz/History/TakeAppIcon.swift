@@ -5,6 +5,7 @@ struct TakeAppIcon: View {
     @Environment(\.appIcons) private var icons
 
     var body: some View {
+        let _ = BenchCount.hit("TakeAppIcon")
         SmallAppIcon(image: icons.icon(for: bundleID))
     }
 }

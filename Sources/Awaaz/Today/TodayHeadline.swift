@@ -4,6 +4,7 @@ struct TodayHeadline: View {
     let summary: TodaySummary
 
     var body: some View {
+        let _ = BenchCount.hit("TodayHeadline")
         PageHeader(subtitle: summary.figures.isEmpty ? nil : figures) {
             heading
         }

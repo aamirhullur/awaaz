@@ -5,6 +5,7 @@ struct OnboardingWelcomeStep: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingWelcomeStep")
         VStack(spacing: 0) {
             Image(nsImage: AppIcon.image)
                 .resizable()

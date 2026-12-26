@@ -69,8 +69,7 @@ jobs:
           ls -la ".build-bench/dist/Awaaz E2E.app/Contents/MacOS"
       - name: Drive
         env:
-          BENCH_REAL: "1"
-          BENCH_STAGE: compare
+          BENCH_REAL: "0"
         run: |
           set -o pipefail
           export BENCH_APP="$PWD/.build-bench/dist/Awaaz E2E.app" BENCH_OUT="$RUNNER_TEMP/out"

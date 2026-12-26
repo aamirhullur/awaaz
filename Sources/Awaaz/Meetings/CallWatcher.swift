@@ -308,6 +308,7 @@ final class CallWatcher {
     }
 
     private func evaluate() {
+        BenchCount.hit("CallWatcher.evaluate")
         let users = CallApp.users(
             of: apps.subtracting(quitting), open: parts.open(), name: parts.name)
         for user in users {

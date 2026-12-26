@@ -147,6 +147,15 @@ nonisolated enum MeetingFixture {
         // ADR 0017 D60
         func accounts() async -> [CalendarAccount] {
             guard granted.withLock({ $0 }) == .granted else { return [] }
+            if let size = BenchControl.calendarSize {
+                return [
+                    CalendarAccount(
+                        id: "kestrel", name: "Kestrel", kind: .other,
+                        calendars: (0..<size.calendars).map {
+                            .init(id: "cal\($0)", name: "Calendar \($0)", color: .blue)
+                        })
+                ]
+            }
             return [
                 CalendarAccount(
                     id: "kestrel", name: "Kestrel", kind: .other,
@@ -165,6 +174,16 @@ nonisolated enum MeetingFixture {
         func events(from start: Date, to end: Date, off: Set<String>) async -> [CalendarEvent] {
             guard granted.withLock({ $0 }) == .granted, !off.contains(calendarID) else {
                 return []
+            }
+            if let size = BenchControl.calendarSize {
+                return (0..<size.events).map { index in
+                    let begins = start.addingTimeInterval(
+                        Double(index) * 8 * 86_400 / Double(size.events))
+                    return CalendarEvent(
+                        title: "Sync \(index)", start: begins, end: begins.addingTimeInterval(1800),
+                        origin: .own, attendees: invited,
+                        calendarID: "cal\(index % size.calendars)")
+                }
             }
             return [
                 CalendarEvent(

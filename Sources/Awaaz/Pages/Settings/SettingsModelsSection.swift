@@ -6,6 +6,7 @@ struct SettingsModelsSection: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsModelsSection")
         @Bindable var appState = appState
         AwaazCard(
             note: Text(

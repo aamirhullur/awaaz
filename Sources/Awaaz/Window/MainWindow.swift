@@ -6,6 +6,7 @@ struct MainWindow: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
+        let _ = BenchCount.hit("MainWindow")
         HStack(spacing: 0) {
             Sidebar()
                 .frame(width: Brand.Sidebar.width)

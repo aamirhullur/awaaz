@@ -7,6 +7,7 @@ struct LandingSettings: View {
     @Environment(\.appIcons) private var icons
 
     var body: some View {
+        let _ = BenchCount.hit("LandingSettings")
         @Bindable var appState = appState
         AwaazCard(
             "When no text field is focused",

@@ -15,6 +15,7 @@ struct MeetingDetailView: View {
     @State private var atBottom = true
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingDetailView")
         VStack(spacing: 0) {
             header
             if let conversation = model.conversation {

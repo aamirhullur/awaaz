@@ -7,6 +7,7 @@ struct SuggestionReason: View {
     @State private var isHovered = false
 
     var body: some View {
+        let _ = BenchCount.hit("SuggestionReason")
         VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.sm) {
                 question

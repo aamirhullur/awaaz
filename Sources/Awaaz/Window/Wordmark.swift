@@ -5,6 +5,7 @@ struct Wordmark: View {
     @Environment(\.appFlavor) private var flavor
 
     var body: some View {
+        let _ = BenchCount.hit("Wordmark")
         HStack(spacing: Brand.Sidebar.markGap) {
             ZStack {
                 MarkWave()

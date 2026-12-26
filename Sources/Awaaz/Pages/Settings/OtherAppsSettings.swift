@@ -8,6 +8,7 @@ struct OtherAppsSettings: View {
     static let shown: [Access] = [.hearFiles, .readTakes]
 
     var body: some View {
+        let _ = BenchCount.hit("OtherAppsSettings")
         AwaazCard(
             "Other apps",
             note: Text(

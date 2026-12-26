@@ -122,6 +122,7 @@ final class CarryOutline: CarryOutlining {
 // ADR 0011 D289
 private struct CarryRing: View {
     var body: some View {
+        let _ = BenchCount.hit("CarryRing")
         RoundedRectangle(cornerRadius: Brand.Panel.carryRingRadius, style: .continuous)
             .strokeBorder(Color.accentColor, lineWidth: Brand.Panel.carryRingWidth)
     }

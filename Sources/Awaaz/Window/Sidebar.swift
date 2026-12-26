@@ -7,6 +7,7 @@ struct Sidebar: View {
     @State private var hovered: Page?
 
     var body: some View {
+        let _ = BenchCount.hit("Sidebar")
         VStack(alignment: .leading, spacing: 0) {
             Wordmark()
                 .padding(Brand.Sidebar.wordmarkPadding)

@@ -15,6 +15,7 @@ struct TodayTakeRow: View {
     @State private var copiedReset: Task<Void, Never>?
 
     var body: some View {
+        let _ = BenchCount.hit("TodayTakeRow")
         HStack(alignment: .top, spacing: Brand.Spacing.md) {
             Text(row.time)
                 .font(Brand.Today.eyebrow)

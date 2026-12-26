@@ -7,6 +7,7 @@ struct SettingsMicrophoneSection: View {
     @State private var devices: [AudioDevice] = []
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsMicrophoneSection")
         AwaazCard {
             SettingToggle(
                 "Use the system default",

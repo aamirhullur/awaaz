@@ -55,6 +55,7 @@ struct TodaySummary: Equatable {
         weekStats: TakeStats? = nil, now: Date = AppClock.now,
         calendar: Calendar = AppClock.calendar, locale: Locale = .autoupdatingCurrent
     ) {
+        BenchCount.hit("TodaySummary.init")
         let today = rows.filter { calendar.isDate($0.startedAt, inSameDayAs: now) }
         takes = today
         if let stats = todayStats, stats.covers(now) {

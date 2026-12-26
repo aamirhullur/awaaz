@@ -10,6 +10,7 @@ struct DictionaryMark: View {
     let side: Side
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryMark")
         Text(text)
             .strikethrough(side == .heard, color: color)
             .foregroundStyle(color)
@@ -31,6 +32,7 @@ struct DictionaryMark: View {
 
 struct DictionaryArrow: View {
     var body: some View {
+        let _ = BenchCount.hit("DictionaryArrow")
         Image(systemName: Brand.Symbol.pairArrow)
             .font(.system(size: Brand.Window.pairArrowSize, weight: .medium))
             .foregroundStyle(Brand.Color.textTertiary)
@@ -43,6 +45,7 @@ struct DictionaryPair: View {
     let written: String
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryPair")
         HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
             DictionaryMark(text: heard, side: .heard)
             DictionaryArrow()

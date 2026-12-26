@@ -33,6 +33,7 @@ struct AskCard: View {
     var notNow: () -> Void = {}
 
     var body: some View {
+        let _ = BenchCount.hit("AskCard")
         CallCard(id: "meeting.ask", icon: icon, title: ask.title, detail: ask.detail) {
             Button("Keep", action: keep)
                 .buttonStyle(AwaazButtonStyle(kind: .primary, size: .small))
@@ -70,6 +71,7 @@ struct KeepingNotice: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("KeepingNotice")
         CallCard(id: "meeting.keeping", icon: icon, title: title, detail: AskCard.promise) {
             Button("Stop", action: stop)
                 .buttonStyle(AwaazButtonStyle(kind: .secondary, size: .small))
@@ -91,6 +93,7 @@ struct CallCard<Controls: View>: View {
     @ViewBuilder let controls: Controls
 
     var body: some View {
+        let _ = BenchCount.hit("CallCard")
         HStack(spacing: Brand.Meeting.cardGap) {
             Group {
                 if let icon {

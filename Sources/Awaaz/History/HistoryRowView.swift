@@ -17,6 +17,7 @@ struct HistoryRowView: View {
     @State private var isHovered = false
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryRowView")
         HStack(alignment: .top, spacing: Brand.Journal.columnGap) {
             VStack(alignment: .leading, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
                 Text(row.time)

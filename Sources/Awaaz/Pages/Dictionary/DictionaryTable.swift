@@ -15,6 +15,7 @@ struct DictionaryTable: View {
     let remove: (DictionaryRow) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryTable")
         DictionaryList(
             title: title, footnote: footnote,
             columns: .init(

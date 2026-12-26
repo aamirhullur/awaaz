@@ -26,6 +26,7 @@ struct DictionaryList<Item: Identifiable>: View {
     @State private var isWide = true
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryList")
         AwaazCard(title, note: footnote.map(Text.init)) {
             if items.isEmpty {
                 AwaazEmptyState(title: emptyTitle, message: emptyMessage)

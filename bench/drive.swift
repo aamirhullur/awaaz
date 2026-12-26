@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import Darwin
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -124,15 +125,25 @@ final class Run {
         if sampling { sampler.waitUntilExit() }
     }
 
-    func mark(_ label: String) -> [String: Double] {
+    var hits: [String: Int] = [:]
+
+    func mark(_ label: String, asks: Bool = true) -> [String: Double] {
         let found = "mark \(label) "
-        send("mark \(label)")
+        if asks { send("mark \(label)") }
         wait(found, 20)
         guard let line = notes.last(where: { $0.contains(found) }) else { return [:] }
         var values: [String: Double] = ["at": Double(line.split(separator: " ")[0]) ?? 0]
         for part in line.split(separator: " ") {
             let pair = part.split(separator: "=")
             if pair.count == 2 { values[String(pair[0])] = Double(pair[1]) }
+            if pair.count == 2, pair[0] == "hits" {
+                hits = Dictionary(
+                    pair[1].split(separator: ",").compactMap { one in
+                        let parts = one.split(separator: ":")
+                        guard parts.count == 2, let count = Int(parts[1]) else { return nil }
+                        return (String(parts[0]), count)
+                    }, uniquingKeysWith: +)
+            }
         }
         return values
     }
@@ -218,217 +229,395 @@ func covered(_ on: Bool) {
 
 let pages = ["today", "takes", "meetings", "dictionary", "privacy", "settings"]
 
-func light(_ run: Run) {
-    rest(3)
-    run.phase("idle, no window", seconds: 60, sampling: 3)
-    key(true)
-    rest(2)
-    run.phase("take, words coming", seconds: 6)
-    rest(8)
-    run.phase("take, quiet, pill still up", seconds: 6)
-    key(false)
-    rest(2)
-    run.phase("idle after a take", seconds: 6, sampling: 3)
-    run.releases("takes on fake speech", [1, 1, 1, 1, 1])
-    for page in pages {
-        send("page \(page)")
-        rest(2)
-        run.phase("idle, window on \(page)", seconds: 4, sampling: 0)
+extension Run {
+    var shownHits: String {
+        let all = hits.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+        guard !all.isEmpty else { return "nothing worked out" }
+        return all.prefix(14).map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+            + (all.count > 14 ? ", and \(all.count - 14) more kinds" : "")
     }
-    send("page today")
-    rest(1)
-    key(true)
-    rest(2)
-    run.phase("take, window on today", seconds: 6)
-    covered(true)
-    run.phase("take, window covered", seconds: 6, sampling: 3)
-    covered(false)
-    send("close")
-    rest(1)
-    run.phase("take, window closed", seconds: 6, sampling: 3)
-    key(false)
-    rest(2)
-    run.phase("idle, window closed", seconds: 6, sampling: 3)
+
+    @discardableResult
+    func still(_ label: String, _ seconds: Double = 10, sampling: Bool = true) -> Double {
+        count += 1
+        let server = serverCPU()
+        let before = mark("b\(count)")
+        rest(seconds)
+        let after = mark("e\(count)")
+        let served = (serverCPU() - server) * 1000
+        func delta(_ key: String) -> Double { (after[key] ?? 0) - (before[key] ?? 0) }
+        let wall = max(delta("at") / 1000, 0.001)
+        func rate(_ value: Double) -> String { String(format: "%.2f", value / wall) }
+        say(
+            "rest | \(name) | \(label) | \(Int(wall)) s: main \(rate(delta("main"))) ms/s, "
+                + "process \(rate(delta("cpu"))) ms/s, WindowServer \(rate(served)) ms/s, "
+                + "turns \(rate(delta("turns")))/s, wakeups \(rate(delta("wakes")))/s, "
+                + "longest turn \(String(format: "%.1f", after["longest"] ?? 0)) ms, "
+                + "footprint \(Int((after["foot"] ?? 0) / 1_048_576)) MB | \(shownHits)")
+        send("windows \(label)")
+        let busy = delta("main") / wall
+        if sampling, busy > 3 { sample(label, 3) }
+        return busy
+    }
+
+    func act(
+        _ label: String, times: Int = 8, gap: Double = 0.7, sampling: Bool = false,
+        _ work: (Int) -> Void
+    ) {
+        count += 1
+        rest(0.5)
+        let server = serverCPU()
+        let before = mark("b\(count)")
+        for index in 0..<times {
+            work(index)
+            rest(gap)
+        }
+        let after = mark("e\(count)")
+        let served = (serverCPU() - server) * 1000
+        func each(_ key: String) -> String {
+            String(format: "%.1f", ((after[key] ?? 0) - (before[key] ?? 0)) / Double(times))
+        }
+        say(
+            "act | \(name) | \(label) | \(times) times, each: main \(each("main")) ms, "
+                + "process \(each("cpu")) ms, WindowServer "
+                + "\(String(format: "%.1f", served / Double(times))) ms, longest turn "
+                + "\(String(format: "%.1f", after["longest"] ?? 0)) ms | in all: \(shownHits)")
+        guard sampling else { return }
+        let sampler = Process()
+        sampler.executableURL = URL(filePath: "/usr/bin/sample")
+        sampler.arguments = [
+            "\(pid)", "4", "1", "-mayDie", "-file",
+            "\(out.path)/\(name)-\(slug(label)).sample.txt",
+        ]
+        sampler.standardOutput = FileHandle.nullDevice
+        sampler.standardError = FileHandle.nullDevice
+        do { try sampler.run() } catch { return say("no sampler: \(error)") }
+        for index in 0..<6 {
+            work(index)
+            rest(0.6)
+        }
+        sampler.waitUntilExit()
+    }
+
+    func menu(_ label: String, _ seconds: Double) {
+        let title = slug(label)
+        send("menu \(seconds) \(title)")
+        if seconds > 3 {
+            let before = mark("\(title)-b", asks: false)
+            wait("mark \(title)-e ", seconds + 5)
+            let after = mark("\(title)-e", asks: false)
+            let wall = max(((after["at"] ?? 0) - (before["at"] ?? 0)) / 1000, 0.001)
+            let main = ((after["main"] ?? 0) - (before["main"] ?? 0)) / wall
+            let process = ((after["cpu"] ?? 0) - (before["cpu"] ?? 0)) / wall
+            let rates = String(format: "main %.2f ms/s, process %.2f ms/s", main, process)
+            say("rest | \(name) | \(label) | \(Int(wall)) s: \(rates) | \(shownHits)")
+        }
+        wait("menu \(title) opened", seconds + 8)
+        if let line = notes.last(where: { $0.contains("menu \(title) opened") }) {
+            say("act | \(name) | \(label) | \(line)")
+        }
+    }
+
+    func relay() {
+        for line in notes {
+            guard let at = line.range(of: "BENCH ") else { continue }
+            say("\(name) | \(line[at.upperBound...])")
+        }
+    }
 }
 
-func meeting(_ run: Run, pages: [String]) {
-    send("record")
+func slug(_ label: String) -> String {
+    label.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+}
+
+let tabs = ["general", "keys", "microphone", "models", "dictionary", "meetings", "history"]
+
+func surfaces(_ run: Run, _ list: [(name: String, show: () -> Void)]) {
+    for (name, show) in list {
+        show()
+        send("front")
+        rest(2)
+        run.still("\(name), in front")
+        shell("/usr/sbin/screencapture -x '\(out.path)/\(run.name)-\(slug(name)).png'")
+        covered(true)
+        run.still("\(name), behind a window")
+        covered(false)
+        send("mini")
+        rest(2)
+        run.still("\(name), minimized")
+        send("unmini")
+        rest(1)
+        send("close")
+        rest(2)
+        run.still("\(name), closed after being open")
+    }
+}
+
+func move(_ x: Double, _ y: Double) {
+    let point = CGPoint(x: x, y: y)
+    CGWarpMouseCursorPosition(point)
+    CGEvent(
+        mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+        mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+
+func hover(_ run: Run, _ label: String) {
+    run.act("\(label), pointer over 20 places", times: 20, gap: 0.15) { index in
+        move(420, 260 + Double(index) * 18)
+    }
+    move(5, 760)
+}
+
+func typing(_ run: Run, _ label: String, _ command: String, _ word: String) {
+    run.act("\(label), typing \"\(word)\"", times: word.count, gap: 0.5) { index in
+        send("\(command) \(word.prefix(index + 1))")
+    }
+    send(command)
+    rest(1)
+}
+
+func switchApps(_ index: Int) {
+    shell("open -b \(index % 2 == 0 ? "com.apple.TextEdit" : "com.apple.finder")")
+}
+
+func lastTake(_ run: Run) {
+    send("summary")
+    run.wait("summarised", 300)
+    for words in [30, 150, 600, 1500] {
+        send("long \(words)")
+        run.wait("long \(words) stored")
+        rest(4)
+        run.act(
+            "switching apps, last take of \(words) words", times: 12, sampling: words == 1500,
+            switchApps)
+        run.act("pausing and resuming, last take of \(words) words", times: 6) { _ in
+            send("toggle pause")
+        }
+        run.act("changing a setting, last take of \(words) words", times: 6) { _ in
+            send("toggle fixes")
+        }
+        run.menu("menu, last take of \(words) words", 2)
+        run.menu("menu again, last take of \(words) words", 2)
+        run.act("storing a take of \(words) words", times: 3, gap: 4) { _ in
+            send("long \(words)")
+        }
+        send("words \(words)")
+        run.act("a whole take of \(words) words", times: 3, gap: 4) { _ in
+            key(true)
+            rest(1)
+            key(false)
+        }
+    }
+}
+
+func background(_ run: Run) {
+    run.still("menu bar item, minute", 62)
+    send("keys 10000")
+    run.wait("keyed")
+    send("audio")
+    run.wait("heard audio")
+    run.act("switching apps", times: 12, switchApps)
+    run.act("sleep and wake", times: 4) { _ in send("sleep") }
+    run.act("another app starts and quits", times: 6, gap: 2) { index in
+        if index % 2 == 0 {
+            shell("open -g -b com.apple.calculator")
+        } else {
+            NSRunningApplication.runningApplications(
+                withBundleIdentifier: "com.apple.calculator"
+            ).first?.terminate()
+        }
+    }
+    run.act("a sound device comes and goes", times: 6, gap: 1.5) { index in
+        if index % 2 == 0 {
+            var made = AudioObjectID(0)
+            let status = AudioHardwareCreateAggregateDevice(
+                [
+                    kAudioAggregateDeviceNameKey: "Bench device",
+                    kAudioAggregateDeviceUIDKey: "bench.device",
+                ] as CFDictionary, &made)
+            device = made
+            if status != 0 { say("no device: \(status)") }
+        } else {
+            AudioHardwareDestroyAggregateDevice(device)
+        }
+    }
+    listener(26)
+    rest(3)
+    run.still("another program on the microphone", 20)
     rest(5)
-    run.phase("meeting, no window", seconds: 12)
-    send("panel")
+    run.act("a program takes and leaves the microphone", times: 3, gap: 5) { _ in listener(2) }
+}
+
+func listener(_ seconds: Int) {
+    let next = Process()
+    next.executableURL = URL(filePath: CommandLine.arguments[0])
+    next.arguments = ["--record", "\(seconds)"]
+    do { try next.run() } catch { say("no recorder: \(error)") }
+}
+
+var device = AudioObjectID(0)
+
+func record(_ seconds: Double) -> Never {
+    var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var input = AudioObjectID(0)
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    AudioObjectGetPropertyData(
+        AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &input)
+    var io: AudioDeviceIOProcID?
+    let made = AudioDeviceCreateIOProcIDWithBlock(&io, input, nil) { _, _, _, _, _ in }
+    let started = AudioDeviceStart(input, io)
+    say("recorder on input \(input): made \(made), started \(started)")
+    Thread.sleep(forTimeInterval: seconds)
+    exit(0)
+}
+
+func atRest() {
+    let size = ["--e2e-paced", "--e2e-calendar", "granted", "--e2e-calendar-size", "12,200"]
+    let heavy = Run("heavy")
+    heavy.launch(size + ["--e2e-heavy", "6000,100,500"], sampling: false)
+    heavy.quit()
+
+    heavy.launch(size + ["--e2e-live-watch"], sampling: false)
+    rest(20)
+    background(heavy)
+    lastTake(heavy)
+    heavy.relay()
+    heavy.quit()
+
+    heavy.launch(size, sampling: false)
+    rest(20)
+    heavy.still("menu bar item only")
+    heavy.menu("menu open", 12)
+    heavy.menu("menu opened again", 2)
+    surfaces(
+        heavy,
+        pages.map { page in (page, { send("page \(page)") }) }
+            + [("a meeting", { send("meeting") })]
+            + tabs.map { tab in
+                (
+                    "settings \(tab)",
+                    {
+                        send("tab \(tab)")
+                        send("page settings")
+                    }
+                )
+            })
+    send("page today")
+    send("front")
     rest(2)
-    run.phase("meeting, panel shown", seconds: 12)
-    send("panel")
-    rest(1)
-    run.phase("meeting, panel closed again", seconds: 9, sampling: 0)
+    heavy.still("today in front, minute", 62)
+    send("tab meetings")
+    send("page settings")
+    rest(2)
+    heavy.still("settings meetings in front, minute", 62)
+
+    heavy.act("switching pages", times: 12) { send("page \(pages[$0 % pages.count])") }
+    heavy.act("switching settings tabs", times: 14) { index in
+        if index == 0 { send("page settings") }
+        send("tab \(tabs[index % tabs.count])")
+    }
+    for tab in tabs {
+        send("tab \(tab)")
+        rest(1)
+        heavy.act(
+            "a switch turned, settings \(tab) in front", times: 6, sampling: tab == "meetings"
+        ) { _ in send("toggle fixes") }
+    }
+    send("tab meetings")
+    heavy.act("a call rule changed, settings meetings", times: 6) { _ in send("toggle rule") }
+    heavy.act("a calendar change, settings meetings", times: 6) { _ in send("calendar") }
     for page in pages {
         send("page \(page)")
-        rest(2)
-        run.phase("meeting, window on \(page)", seconds: 9, sampling: 4)
-    }
-    send("page meetings")
-    covered(true)
-    run.phase("meeting, window covered on meetings", seconds: 9, sampling: 4)
-    covered(false)
-    send("hide")
-    rest(1)
-    run.phase("meeting, app hidden on meetings", seconds: 9, sampling: 4)
-    send("unhide")
-    send("close")
-    rest(1)
-    run.phase("meeting, window closed", seconds: 9, sampling: 0)
-    send("stop")
-    run.phase("just after the meeting", seconds: 4, sampling: 0)
-    run.phase("idle after the meeting", seconds: 8, sampling: 2)
-}
-
-func profile() {
-    let small = Run("small")
-    small.launch(["--e2e-paced"])
-    small.quit()
-    for _ in 0..<3 {
-        small.launch(["--e2e-paced"], sampling: false)
-        small.quit()
-    }
-    small.launch(["--e2e-paced"], sampling: false)
-    light(small)
-    meeting(small, pages: pages)
-    small.quit()
-
-    let heavy = Run("heavy")
-    heavy.launch(["--e2e-paced", "--e2e-heavy", "6000,100,500"], sampling: false)
-    heavy.quit()
-    heavy.launch(["--e2e-paced"])
-    heavy.quit()
-    for _ in 0..<2 {
-        heavy.launch(["--e2e-paced"], sampling: false)
-        heavy.quit()
-    }
-    heavy.launch(["--e2e-paced"], sampling: false)
-    rest(3)
-    heavy.phase("idle, no window", seconds: 6, sampling: 0)
-    heavy.releases("takes on fake speech", [1, 1, 1, 1, 1])
-    for page in ["today", "takes"] {
-        send("page \(page)")
-        rest(2)
-        key(true)
-        rest(2)
-        heavy.phase("take, window on \(page)", seconds: 5, sampling: 3)
-        key(false)
-        heavy.phase("release, window on \(page)", seconds: 3, sampling: 0)
-        heavy.releases("takes, window on \(page)", [1, 1, 1])
-    }
-    send("close")
-    rest(1)
-    meeting(heavy, pages: ["meetings"])
-    heavy.quit()
-
-    if environment["BENCH_REAL"] == "1" {
-        let real = Run("real")
-        real.launch(["--e2e-real", "--e2e-speech", speech], sampling: false, until: "model ready")
-        rest(2)
-        real.quit()
-        real.launch(["--e2e-real", "--e2e-speech", speech], until: "model ready")
-        rest(2)
-        real.phase("idle, no window", seconds: 6, sampling: 0)
-        real.releases("takes on the real model", [3, 3, 3, 3, 3])
-        key(true)
+        rest(1)
+        hover(heavy, page)
+        send("resize 40")
+        heavy.wait("resized", 60)
         rest(3)
-        real.phase("take, real words", seconds: 12, sampling: 6)
-        key(false)
-        rest(4)
-        send("record")
+        heavy.act("a row clicked, \(page)", times: 6) { index in
+            send("click 0.6 \(0.4 + Double(index % 3) * 0.12)")
+        }
+    }
+    send("meeting")
+    rest(1)
+    typing(heavy, "a meeting", "mquery", "review")
+    send("page takes")
+    rest(1)
+    typing(heavy, "takes", "tquery", "review")
+    for entries in [100, 1000, 10_000] {
+        send("page dictionary")
+        send("dict \(entries)")
+        heavy.wait("grown \(entries)", 300)
+        rest(3)
+        typing(heavy, "dictionary of \(entries)", "dquery", "word 12")
+        hover(heavy, "dictionary of \(entries)")
+        heavy.act(
+            "a row clicked, dictionary of \(entries)", times: 6, sampling: entries > 1000
+        ) { send("click 0.6 \(0.5 + Double($0 % 4) * 0.1)") }
+        heavy.act(
+            "a filter chosen, dictionary of \(entries)", times: 6, sampling: entries > 1000
+        ) { send("dsort \($0 % 2 == 0 ? "words" : "all")") }
+        send("resize 40")
         rest(6)
-        real.phase("meeting, no window", seconds: 20, sampling: 8)
-        send("stop")
-        rest(4)
-        real.phase("idle after the meeting", seconds: 6, sampling: 0)
-        real.quit()
+        heavy.act("page left and opened, dictionary of \(entries)", times: 6) {
+            send("page \($0 % 2 == 0 ? "privacy" : "dictionary")")
+        }
+        heavy.still("dictionary of \(entries), in front")
+        heavy.act("a setting changed, dictionary of \(entries)", times: 6) { _ in
+            send("toggle fixes")
+        }
     }
-}
-
-func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talking: Bool) {
-    let kinds =
-        words.map { ("words \($0)", "\($0) words still") }
-        + (talking ? [("talk 25", "words coming")] : [])
-    for (script, name) in kinds {
-        send("fix none")
-        send(script)
-        key(true)
-        rest(4)
-        var seen: [String: [[Double]]] = [:]
-        for round in 0..<3 {
-            for mode in round % 2 == 0 ? modes : modes.reversed() {
-                send("fix \(mode)")
-                rest(0.8)
-                run.count += 1
-                let server = serverCPU()
-                let before = run.mark("b\(run.count)")
-                rest(4)
-                let after = run.mark("e\(run.count)")
-                let served = serverCPU() - server
-                let wall = max(((after["at"] ?? 0) - (before["at"] ?? 0)) / 1000, 0.001)
-                func rate(_ key: String) -> Double {
-                    ((after[key] ?? 0) - (before[key] ?? 0)) / wall
-                }
-                seen[mode, default: []].append(
-                    [rate("main"), rate("cpu"), rate("turns"), served * 1000 / wall])
-            }
-        }
-        for mode in modes {
-            let rows = seen[mode] ?? []
-            func shown(_ column: Int) -> String {
-                let values = rows.map { $0[column] }.sorted()
-                return "\(Int(values[values.count / 2])) (worst \(Int(values.last ?? 0)))"
-            }
-            say(
-                "compare | \(state) | \(name) | \(mode) | main \(shown(0)) ms/s, "
-                    + "process \(shown(1)) ms/s, turns \(shown(2))/s, WindowServer \(shown(3)) ms/s"
-            )
-        }
-        if state == "window never opened" {
-            for mode in modes {
-                send("fix \(mode)")
-                rest(1.5)
-                let slug = "\(script)-\(mode)".replacingOccurrences(of: " ", with: "-")
-                shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug).png'")
-                for frame in 1...3 where script == "talk 25" {
-                    shell("/usr/sbin/screencapture -x '\(out.path)/pill-\(slug)-\(frame).png'")
-                }
-            }
-        }
-        if script == "words 25" {
-            for mode in modes {
-                send("fix \(mode)")
-                rest(1)
-                run.sample("\(state) \(mode)", 3)
-            }
-        }
-        key(false)
-        rest(3)
-    }
-    send("fix none")
-}
-
-if environment["BENCH_STAGE"] == "compare" {
-    let run = Run("compare")
-    run.launch(["--e2e-paced"], sampling: false)
-    run.quit()
-    run.launch(["--e2e-paced"], sampling: false)
-    rest(25)
-    compare(
-        run, "window never opened", ["none", "still", "still+layer"], words: [25, 150, 750],
-        talking: true)
-    send("page today")
-    rest(2)
-    compare(run, "window open", ["none", "still+layer"], words: [25], talking: false)
     send("close")
-    rest(2)
-    compare(
-        run, "window closed", ["none", "still+hidden", "still+layer", "still+hidden+layer"],
-        words: [25, 150, 750], talking: true)
-    run.quit()
-} else {
-    profile()
+    rest(1)
+    for demo in [
+        "armed", "listening", "writing", "inserted", "clipboard", "nothing-heard", "error",
+        "learned", "misfire",
+    ] {
+        send("demo \(demo)")
+        rest(2)
+        heavy.still("pill, \(demo)", 5, sampling: false)
+        send("demo none")
+        rest(1.5)
+    }
+    heavy.still("after every pill")
+    send("saved")
+    rest(1.5)
+    heavy.still("card, call saved", 5)
+    rest(4)
+    heavy.still("after the saved card")
+    heavy.relay()
+    heavy.quit()
+
+    let asks = Run("asks")
+    asks.launch(["--e2e-paced", "--e2e-ask-call"], sampling: false)
+    rest(4)
+    asks.still("card, keep this call", 9)
+    rest(6)
+    asks.still("after the ask card")
+    send("watchdog")
+    rest(70)
+    asks.still("menu bar item with the hang watchdog", 20)
+    asks.quit()
+
+    for step in 1...5 {
+        let first = Run("first-\(step)")
+        first.launch(["--e2e-paced", "--onboarding-step", "\(step)"], sampling: false)
+        rest(8)
+        send("onboarding")
+        rest(3)
+        shell("/usr/sbin/screencapture -x '\(out.path)/onboarding-\(step).png'")
+        first.still("onboarding step \(step)")
+        send("onboarded")
+        rest(1)
+        first.still("onboarding step \(step), closed")
+        first.quit()
+    }
 }
+
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--record" {
+    record(Double(CommandLine.arguments[2]) ?? 2)
+}
+say("may post events \(CGPreflightPostEventAccess())")
+atRest()
 say("done")

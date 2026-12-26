@@ -6,6 +6,7 @@ struct HistoryMetaLine: View {
     var isOpen = false
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryMetaLine")
         HStack(spacing: Brand.Spacing.sm - Brand.Spacing.xxs) {
             TakeAppIcon(bundleID: row.appBundleID)
             Text(row.appLabel)

@@ -4,6 +4,10 @@ import Testing
 // ADR 0013 D35
 @Suite(.scan) nonisolated struct StaysInBackgroundTests {
     static let reviewed: [String: SourceScan.Review] = [
+        "Awaaz/E2E/BenchControl.swift": .init(
+            ["NSApplication.shared.activate()", "main?.makeKeyAndOrderFront(nil)"],
+            "bench branch only: a window in front is measured on a runner nobody uses"
+        ),
         "Awaaz/App/Presence.swift": .init(
             [
                 "application.setActivationPolicy(.regular)",

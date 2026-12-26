@@ -201,7 +201,7 @@ final class AppState {
             // ADR 0013 D358
             let isBrowser = MeetingFixture.isBrowser
             meetingParts.isBrowser = { _, _ in isBrowser }
-            callParts = MeetingFixture.callParts
+            callParts = BenchControl.live ? CallWatcher.Parts() : MeetingFixture.callParts
         }
         // ADR 0017 D54
         callParts.calendar = meetingParts.calendar
@@ -213,7 +213,8 @@ final class AppState {
         calendars = CalendarModel(calendar: meetingParts.calendar, open: meetingParts.open)
         // ADR 0017 D50
         frontApp = FrontCallApp(
-            parts: E2EMode.isActive ? MeetingFixture.frontParts : FrontCallApp.Parts())
+            parts: E2EMode.isActive && !BenchControl.live
+                ? MeetingFixture.frontParts : FrontCallApp.Parts())
         coordinator.pastes = pastesTakes
         wirePruner()
         apply(settings)
@@ -248,6 +249,7 @@ final class AppState {
         previewPanel?.allowCapture(pillInScreenshots)
         coordinator.startHotkey()
         BenchControl.start(self)
+        if BenchControl.live { coordinator.startMicrophoneReadiness() }
         // ADR 0013 D14
         guard !E2EMode.isActive else { return }
         coordinator.startMicrophoneReadiness()
@@ -355,6 +357,7 @@ final class AppState {
     }
 
     func refreshPermissions() async {
+        BenchCount.hit("AppState.refreshPermissions")
         // ADR 0013 D16
         guard !isOffscreen else { return }
         await permissions.refresh()
@@ -566,6 +569,7 @@ final class AppState {
     }
 
     private func apply(_ settings: Settings) {
+        BenchCount.hit("AppState.apply settings")
         pruner.retention = settings.keepTakes
         pruner.meetingRetention = settings.keepMeetings
         coordinator.settings = settings

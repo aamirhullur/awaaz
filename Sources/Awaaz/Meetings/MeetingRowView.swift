@@ -7,6 +7,7 @@ struct MeetingRowView: View {
     @State private var isHovered = false
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingRowView")
         Button(action: open) {
             HStack(alignment: .top, spacing: Brand.Journal.columnGap) {
                 VStack(alignment: .leading, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
@@ -97,6 +98,7 @@ struct MeetingRowView: View {
 
 struct MeetingLiveMark: View {
     var body: some View {
+        let _ = BenchCount.hit("MeetingLiveMark")
         HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs / 2) {
             Circle()
                 .fill(Brand.Color.listening)

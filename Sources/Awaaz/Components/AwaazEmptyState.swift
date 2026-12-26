@@ -6,6 +6,7 @@ struct AwaazEmptyState: View {
     var symbol: String = Brand.Symbol.emptyList
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazEmptyState")
         VStack(spacing: Brand.Spacing.sm) {
             Image(systemName: symbol)
                 .font(.system(size: Brand.EmptyState.symbolSize, weight: .light))

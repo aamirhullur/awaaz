@@ -14,6 +14,7 @@ struct PreviewNoticeView: View {
     private static let linesBottom: CGFloat = 10
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewNoticeView")
         VStack(alignment: .leading, spacing: 0) {
             if !notice.changes.isEmpty || notice.question != nil {
                 topLine

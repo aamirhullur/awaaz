@@ -4,6 +4,7 @@ struct SettingsEnglishModelRow: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsEnglishModelRow")
         SettingRow("English", detail: Text(detail)) {
             status
         }

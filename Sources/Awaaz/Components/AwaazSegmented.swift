@@ -8,6 +8,7 @@ struct AwaazSegmented<Value: Hashable>: View {
     let label: (Value) -> String
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazSegmented")
         HStack(spacing: Brand.Segmented.inset) {
             ForEach(options, id: \.self) { option in
                 segment(option)

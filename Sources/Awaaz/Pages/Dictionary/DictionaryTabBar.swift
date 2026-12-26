@@ -6,6 +6,7 @@ struct DictionaryTabBar<Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryTabBar")
         HStack(alignment: .bottom, spacing: Brand.Window.tabGap) {
             ForEach(DictionaryRows.Tab.allCases, id: \.self) { tab in
                 button(tab)

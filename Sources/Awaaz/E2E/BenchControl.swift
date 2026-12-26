@@ -2,13 +2,34 @@ import AVFAudio
 import AppKit
 import AwaazAudio
 import AwaazCore
+import AwaazHotkey
+import AwaazMeetings
 import AwaazSpeech
 import AwaazStore
+import CoreAudio
 import Darwin
 import Foundation
 import Observation
 import QuartzCore
 import Synchronization
+
+nonisolated enum BenchCount {
+    private static let hits = Mutex<[String: Int]>([:])
+
+    static func hit(_ name: String) {
+        guard E2EMode.isActive else { return }
+        hits.withLock { $0[name, default: 0] += 1 }
+    }
+
+    static func take() -> String {
+        let all = hits.withLock { hits in
+            defer { hits = [:] }
+            return hits
+        }
+        return all.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+            .map { "\($0.key.replacing(" ", with: "_")):\($0.value)" }.joined(separator: ",")
+    }
+}
 
 @MainActor
 @Observable
@@ -27,6 +48,15 @@ final class BenchControl: NSObject {
     nonisolated static let pacedFlag = "--e2e-paced"
     nonisolated static let realFlag = "--e2e-real"
     nonisolated static let heavyFlag = "--e2e-heavy"
+    nonisolated static let liveFlag = "--e2e-live-watch"
+
+    nonisolated static var live: Bool { CommandLine.arguments.contains(liveFlag) }
+    nonisolated static var calendarSize: (calendars: Int, events: Int)? {
+        let sizes = AppState.benchArgument(after: "--e2e-calendar-size")?.split(separator: ",")
+            .compactMap { Int($0) }
+        guard let sizes, sizes.count == 2 else { return nil }
+        return (sizes[0], sizes[1])
+    }
 
     nonisolated static var paced: Bool { CommandLine.arguments.contains(pacedFlag) }
     nonisolated static var real: Bool { CommandLine.arguments.contains(realFlag) }
@@ -39,6 +69,8 @@ final class BenchControl: NSObject {
 
     private let app: AppState
     private var turns = 0
+    private var turnBegan = CACurrentMediaTime()
+    private var longest = 0.0
 
     static func start(_ app: AppState) {
         guard E2EMode.isActive, shared == nil else { return }
@@ -51,9 +83,21 @@ final class BenchControl: NSObject {
         let observer = CFRunLoopObserverCreateWithHandler(
             nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0
         ) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.turns += 1 }
+            MainActor.assumeIsolated {
+                self?.turns += 1
+                self?.turnBegan = CACurrentMediaTime()
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let sleeps = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.longest = max(self.longest, CACurrentMediaTime() - self.turnBegan)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), sleeps, .commonModes)
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(heard(_:)), name: Self.name, object: nil,
             suspensionBehavior: .deliverImmediately)
@@ -103,8 +147,265 @@ final class BenchControl: NSObject {
                 "\(type(of: $0)) \(Int($0.frame.width))x\(Int($0.frame.height)) seen \($0.occlusionState.contains(.visible))"
             }
             Self.note("windows \(rest): \(list.joined(separator: " | "))")
-        default: Self.note("unknown \(text)")
+        default: more(parts.first ?? "", rest)
         }
+    }
+
+    private func more(_ name: String, _ rest: String) {
+        switch name {
+        case "front":
+            NSApplication.shared.activate()
+            main?.makeKeyAndOrderFront(nil)
+        case "back": NSApplication.shared.deactivate()
+        case "unmini": main?.deminiaturize(nil)
+        case "tab": app.defaults.set(rest, forKey: SettingsKey.settingsTab)
+        case "meeting": if let id = app.transcripts.rows.first?.id { app.openMeeting(id) }
+        case "dict": growDictionary(to: Int(rest) ?? 0)
+        case "dquery": app.vocabulary.query = rest
+        case "dsort": app.vocabulary.filter = rest == "all" ? .all : .words
+        case "mquery": app.transcripts.query = rest
+        case "tquery": app.history.query = rest
+        case "long": long(Int(rest) ?? 0)
+        case "summary": summaries()
+        case "toggle": toggle(rest)
+        case "resize": resize(Int(rest) ?? 20)
+        case "click": click(rest)
+        case "demo": demo(rest)
+        case "onboarding": app.showPermissions()
+        case "onboarded":
+            NSApplication.shared.windows.first { $0 is OnboardingWindow }?.close()
+        case "saved":
+            app.meetings.saved?(SavedMeeting(id: UUID(), duration: 1860, marks: 2))
+        case "calendar": app.calendars.readAgain()
+        case "sleep":
+            for name in [
+                NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification,
+            ] {
+                NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
+            }
+        case "watchdog": HangWatchdog.shared.start()
+        case "keys": keys(Int(rest) ?? 0)
+        case "audio": audio()
+        case "menu":
+            let parts = rest.split(separator: " ").map(String.init)
+            let seconds = Double(parts.first ?? "1") ?? 1
+            let label = parts.last ?? "m"
+            let half = Timer(timeInterval: 1, repeats: false) { _ in
+                MainActor.assumeIsolated { self.mark("\(label)-b") }
+            }
+            let close = Timer(timeInterval: seconds - 0.5, repeats: false) { _ in
+                MainActor.assumeIsolated { self.mark("\(label)-e") }
+            }
+            if seconds > 3 {
+                RunLoop.main.add(half, forMode: .common)
+                RunLoop.main.add(close, forMode: .common)
+            }
+            Self.item?.benchMenu(seconds) { opened in
+                Self.note("menu \(label) opened in \(opened) ms")
+            }
+        default: Self.note("unknown \(name)")
+        }
+    }
+
+    private func timed(_ work: () -> Void) -> Double {
+        let began = CACurrentMediaTime()
+        work()
+        return (CACurrentMediaTime() - began) * 1000
+    }
+
+    private static func spread(_ all: [Double]) -> String {
+        let sorted = all.sorted()
+        return String(
+            format: "median %.3f ms, worst %.3f ms", sorted[sorted.count / 2], sorted.last ?? 0)
+    }
+
+    private func growDictionary(to count: Int) {
+        guard let store = app.vocabulary.store else { return }
+        let have = app.vocabulary.wordCount
+        do {
+            for index in have..<max(count, have) {
+                if index % 3 == 0 {
+                    try store.addWord("Name\(index)")
+                } else {
+                    try store.setReplacement(
+                        Replacement(spoken: "word \(index)", written: "Word \(index)"))
+                }
+            }
+        } catch {
+            Self.note("dictionary failed \(error)")
+        }
+        let reloads = (0..<5).map { _ in timed { app.vocabulary.reload() } }
+        Self.note("BENCH dictionary of \(app.vocabulary.wordCount): reload \(Self.spread(reloads))")
+        Self.note("grown \(count)")
+    }
+
+    private static func said(_ count: Int, _ seed: Int = 0) -> String {
+        let words = [
+            "please", "move", "the", "garden", "meeting", "to", "Friday", "and", "tell", "them",
+            "that", "our", "draft", "needs", "another", "careful", "review", "before", "lunch.",
+            "Well,", "I", "(maybe)", "said", "so,", "twice",
+        ]
+        return (0..<count).map { words[($0 * 7 + seed * 3 + $0 / 19) % words.count] }
+            .joined(separator: " ")
+    }
+
+    private func long(_ count: Int) {
+        guard let store = app.history.store else { return }
+        let text = Self.said(count)
+        try? store.save(
+            TakeRecord(
+                id: UUID(), startedAt: .now, durationMs: count * 400, rawText: text,
+                finalText: text, mode: .dictate, appBundleID: E2EFixture.notes.bundleID,
+                appName: E2EFixture.notes.name, windowTitle: nil,
+                receipt: Receipt(
+                    appName: E2EFixture.notes.name, bundleID: E2EFixture.notes.bundleID,
+                    text: text, insertedAt: .now),
+                levels: E2EFixture.levels(seconds: 9, seed: count), microphone: "Desk microphone",
+                microphoneTransport: "usb"),
+            audioData: nil)
+        app.history.reload()
+        Self.note("long \(count) stored")
+    }
+
+    private func summaries() {
+        for count in [8, 30, 75, 150, 300, 600, 1500, 3000, 6000] {
+            let text = Self.said(count)
+            var now = ""
+            var then = ""
+            let rounds = count > 1000 ? 3 : 7
+            let present = (0..<rounds).map { _ in
+                timed {
+                    now = LastTakeSummary.firstLine(of: text, fits: LastTakeSummary.fitsTheMenu)
+                }
+            }
+            let forward = (0..<rounds).map { _ in timed { then = Self.forward(text) } }
+            Self.note(
+                "BENCH menu's last take line, \(count) words, \(text.count) letters: present "
+                    + "\(Self.spread(present)); candidate \(Self.spread(forward)); same \(now == then)"
+            )
+        }
+        var same = 0
+        for seed in 0..<400 {
+            let text = Self.said(1 + seed % 40, seed)
+            if LastTakeSummary.firstLine(of: text, fits: LastTakeSummary.fitsTheMenu)
+                == Self.forward(text)
+            {
+                same += 1
+            }
+        }
+        Self.note("BENCH menu's last take line, candidate equal on \(same) of 400 texts")
+        Self.note("summarised")
+    }
+
+    private static func forward(_ text: String) -> String {
+        func trimmed(_ cut: Substring) -> String {
+            var cut = cut
+            while let last = cut.last, last.isWhitespace || last.isPunctuation { cut.removeLast() }
+            return String(cut)
+        }
+        let line =
+            text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        let fits = LastTakeSummary.fitsTheMenu
+        if line.utf8.count < 400, fits(line) { return line }
+        let words = line.split(separator: " ")
+        var best: String?
+        for count in 1..<max(words.count, 2) {
+            let cut = trimmed(words.prefix(count).joined(separator: " ")[...]) + "..."
+            guard fits(cut) else { break }
+            best = cut
+        }
+        if let best { return best }
+        var cut = String(words.first ?? "")
+        while !cut.isEmpty {
+            cut.removeLast()
+            if fits(trimmed(cut[...]) + "...") { return trimmed(cut[...]) + "..." }
+        }
+        return "..."
+    }
+
+    private func toggle(_ name: String) {
+        switch name {
+        case "microphone": app.settings.keepsMicrophoneReadyAfterTakes.toggle()
+        case "fixes": app.settings.learnFromFixes.toggle()
+        case "screen": app.settings.usesScreenWords.toggle()
+        case "rule":
+            let key = "us.zoom.xos"
+            app.settings.callRules[key] = app.settings.callRules[key] == .never ? .ask : .never
+        case "day": app.settings.saveAudio.toggle()
+        default: app.isPaused.toggle()
+        }
+    }
+
+    private func resize(_ steps: Int) {
+        guard let main else { return Self.note("no window to resize") }
+        let first = main.frame
+        let costs = (0..<steps).map { step in
+            timed {
+                var frame = first
+                frame.size.width -= CGFloat(step % 20) * 6
+                main.setFrame(frame, display: true)
+                main.contentView?.layoutSubtreeIfNeeded()
+                main.displayIfNeeded()
+                CATransaction.flush()
+            }
+        }
+        main.setFrame(first, display: true)
+        Self.note("BENCH resize step on \(app.page.rawValue): \(Self.spread(costs))")
+        Self.note("resized")
+    }
+
+    private func click(_ place: String) {
+        let parts = place.split(separator: " ").compactMap { Double($0) }
+        guard let main, parts.count == 2 else { return }
+        let point = NSPoint(
+            x: main.frame.width * parts[0], y: main.frame.height * (1 - parts[1]))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard
+                let event = NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: main.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: 1)
+            else { continue }
+            NSApplication.shared.postEvent(event, atStart: false)
+        }
+    }
+
+    private func demo(_ name: String) {
+        guard let demo = PreviewDemo(rawValue: name) else {
+            app.preview.phase = .idle
+            app.preview.autoHides = true
+            return
+        }
+        app.preview.autoHides = false
+        demo.apply(to: app.preview)
+    }
+
+    private func keys(_ count: Int) {
+        let monitor = HotkeyMonitor(hotkey: .fnGlobe, keys: PersonKeys())
+        let cost = (0..<5).map { _ in timed { monitor.benchEvents(count) } }
+        Self.note(
+            "BENCH the tap's own work on \(count) modifier changes: \(Self.spread(cost)), "
+                + "event access \(CGPreflightListenEventAccess()), trusted \(AXIsProcessTrusted())")
+        Self.note("keyed")
+    }
+
+    private func audio() {
+        let reads = (0..<20).map { _ in timed { _ = OtherAudioMuter.playingApps() } }
+        let lists = (0..<20).map { _ in timed { _ = AudioDevices.inputs() } }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size)
+        Self.note(
+            "BENCH audio, \(size / 4) audio processes, \(AudioDevices.inputs().count) inputs: "
+                + "process list \(Self.spread(reads)); inputs \(Self.spread(lists))")
+        Self.note("heard audio")
     }
 
     private var main: NSWindow? {
@@ -125,8 +426,9 @@ final class BenchControl: NSObject {
             / Double(base.denom) / 1e6
         let main = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
         Self.note(
-            "mark \(label) cpu=\(cpu) main=\(main) turns=\(turns) idlewakes=\(info.ri_pkg_idle_wkups) wakes=\(info.ri_interrupt_wkups) instr=\(info.ri_instructions) foot=\(info.ri_phys_footprint) written=\(info.ri_diskio_byteswritten) lines=\(app.meetings.linesStored)"
+            "mark \(label) cpu=\(cpu) main=\(main) turns=\(turns) idlewakes=\(info.ri_pkg_idle_wkups) wakes=\(info.ri_interrupt_wkups) instr=\(info.ri_instructions) foot=\(info.ri_phys_footprint) written=\(info.ri_diskio_byteswritten) lines=\(app.meetings.linesStored) longest=\(longest * 1000) hits=\(BenchCount.take())"
         )
+        longest = 0
     }
 
     nonisolated static func note(_ line: String) {

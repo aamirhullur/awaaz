@@ -30,6 +30,7 @@ struct DictionaryListRow: View, Equatable {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryListRow")
         let shows = isSelected || isHovered
         VStack(spacing: 0) {
             AwaazCardDivider(inset: 0)

@@ -6,6 +6,7 @@ struct HotkeyField: View {
     @State private var recorder = HotkeyRecorderModel()
 
     var body: some View {
+        let _ = BenchCount.hit("HotkeyField")
         let defaultKey = AppFlavor.current.defaultSettings.hotkey
         VStack(alignment: .trailing, spacing: Brand.Spacing.xs) {
             HStack(spacing: Brand.Spacing.xs) {
@@ -87,6 +88,7 @@ struct SmallKeyCap: View {
     let face: KeyCapFace
 
     var body: some View {
+        let _ = BenchCount.hit("SmallKeyCap")
         let shape = RoundedRectangle(cornerRadius: Brand.Radius.xs, style: .continuous)
         HStack(spacing: Brand.Spacing.xxs) {
             if let symbol = face.symbol {

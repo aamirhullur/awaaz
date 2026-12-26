@@ -11,6 +11,7 @@ struct MeetingTurnView: View {
     @State private var isRenaming = false
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingTurnView")
         HStack(alignment: .firstTextBaseline, spacing: Brand.Journal.columnGap) {
             Text(MeetingConversation.clock(turn.start))
                 .font(Brand.Journal.time)

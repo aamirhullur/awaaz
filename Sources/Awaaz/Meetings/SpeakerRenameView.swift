@@ -26,6 +26,7 @@ struct SpeakerRenameView: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("SpeakerRenameView")
         VStack(alignment: .leading, spacing: Brand.Spacing.sm) {
             // ADR 0011 D402
             if let suggestion {

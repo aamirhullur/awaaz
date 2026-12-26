@@ -5,6 +5,7 @@ struct HistoryEmptyView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryEmptyView")
         VStack(spacing: Brand.Spacing.sm - Brand.Spacing.xxs) {
             Image(nsImage: MenuBarIcon.idle)
                 .renderingMode(.template)

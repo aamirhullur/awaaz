@@ -8,6 +8,7 @@ struct MeetingsPage: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingsPage")
         Group {
             if model.openID != nil {
                 MeetingDetailView(

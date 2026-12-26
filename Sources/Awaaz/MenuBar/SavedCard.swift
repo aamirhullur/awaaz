@@ -6,6 +6,7 @@ struct SavedCard: View {
     var open: () -> Void = {}
 
     var body: some View {
+        let _ = BenchCount.hit("SavedCard")
         HStack(spacing: Brand.Meeting.cardGap) {
             Image(systemName: Brand.Symbol.meetingSaved)
                 .resizable()

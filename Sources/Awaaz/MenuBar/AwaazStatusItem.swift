@@ -2,6 +2,7 @@ import AppKit
 import AwaazCore
 import AwaazHotkey
 import KeyboardShortcuts
+import QuartzCore
 import SwiftUI
 
 // ADR 0010 D25
@@ -41,6 +42,7 @@ final class AwaazStatusItem: NSObject {
     private let anchor: CardAnchor
     private var tagMinute: Int?
     private var menuDuringCall = false
+    private var benchOpened = 0.0
     private var marks = false
     private var settlingEdge: CGFloat?
 
@@ -82,6 +84,7 @@ final class AwaazStatusItem: NSObject {
     }
 
     private func apply() {
+        BenchCount.hit("StatusItem.apply")
         let meetings = appState.meetings
         let look = Look(appState, isOpen: panel != nil)
         show(look)
@@ -158,6 +161,29 @@ final class AwaazStatusItem: NSObject {
             if case .recording = appState.meetings.phase {
                 item.menu = nil
             }
+        }
+    }
+
+    func benchMenu(_ seconds: Double, _ done: @escaping @MainActor (_ opened: Double) -> Void) {
+        let asked = CACurrentMediaTime()
+        benchOpened = 0
+        let token = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification, object: menu, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.benchOpened = (CACurrentMediaTime() - asked) * 1000
+            }
+        }
+        let timer = Timer(timeInterval: seconds, repeats: false) { [menu] _ in
+            MainActor.assumeIsolated { menu.cancelTracking() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        ModalLoop.click { [weak self] in
+            self?.item.button
+        } then: { [weak self] in
+            NotificationCenter.default.removeObserver(token)
+            timer.invalidate()
+            done(self?.benchOpened ?? 0)
         }
     }
 
@@ -366,6 +392,7 @@ private struct LivePanel: View {
     let resized: () -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("LivePanel")
         MeetingPanelContent(
             appName: recording.appName, appIcon: appIcon, minute: meetings.minute,
             isPaused: meetings.isPaused, excerpt: meetings.excerpt, title: meetings.eventTitle,

@@ -5,6 +5,7 @@ struct DictionaryLearnStrip: View {
     let undo: (DictionaryLearnSummary.Latest) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryLearnStrip")
         content
             .font(Brand.Font.settingsBody)
             .foregroundStyle(Brand.Color.textSecondary)

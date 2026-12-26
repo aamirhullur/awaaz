@@ -19,6 +19,7 @@ struct MeetingPeopleLine: View {
     @State private var renaming: MeetingConversation.Voice?
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingPeopleLine")
         let pieces = Self.pieces(of: people.map(\.name))
         WrappingLine {
             ForEach(Array(Self.items(of: pieces).enumerated()), id: \.offset) { _, item in

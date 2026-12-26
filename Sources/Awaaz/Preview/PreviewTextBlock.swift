@@ -14,6 +14,7 @@ struct PreviewTextBlock: View {
     @State private var settledText: PreviewText?
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewTextBlock")
         let settled = BenchSwitch.shared.still && settledText == text
         TimelineView(.animation(minimumInterval: nil, paused: !isRunning || settled)) { timeline in
             let now = settled ? Date.distantFuture : timeline.date

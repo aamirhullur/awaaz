@@ -7,6 +7,7 @@ struct HistoryFilterMenu: View {
     @State private var anchor = MenuAnchor.Holder()
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryFilterMenu")
         Button(action: show) {
             HStack(spacing: Brand.Spacing.sm) {
                 Text(title)

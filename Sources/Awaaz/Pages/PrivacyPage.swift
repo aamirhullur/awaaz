@@ -7,6 +7,7 @@ struct PrivacyPage: View {
     @State private var confirmingDeleteAll = false
 
     var body: some View {
+        let _ = BenchCount.hit("PrivacyPage")
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader(

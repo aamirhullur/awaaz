@@ -4,6 +4,7 @@ struct OnboardingProgress: View {
     let step: OnboardingStep
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingProgress")
         HStack(spacing: Brand.Window.onboardingProgressGap) {
             ForEach(OnboardingStep.allCases, id: \.self) { segment in
                 RoundedRectangle(

@@ -4,6 +4,7 @@ struct DownloadProgress: View {
     let fraction: Double
 
     var body: some View {
+        let _ = BenchCount.hit("DownloadProgress")
         HStack(spacing: Brand.Spacing.xs) {
             ProgressView(value: fraction)
                 .progressViewStyle(.linear)

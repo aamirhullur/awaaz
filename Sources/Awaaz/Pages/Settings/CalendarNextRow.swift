@@ -8,6 +8,7 @@ struct CalendarNextRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("CalendarNextRow")
         ZStack(alignment: .topLeading) {
             content
                 .id(next)
@@ -130,6 +131,7 @@ struct CalendarSquare: View {
     let color: Color
 
     var body: some View {
+        let _ = BenchCount.hit("CalendarSquare")
         RoundedRectangle(cornerRadius: Brand.CalendarCard.squareRadius, style: .continuous)
             .fill(color)
             .frame(width: Brand.CalendarCard.square, height: Brand.CalendarCard.square)

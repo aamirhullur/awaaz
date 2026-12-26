@@ -6,6 +6,7 @@ struct PreviewRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewRoot")
         let growth = growth
         PreviewView(model: model)
             .padding(PreviewPanel.inset)

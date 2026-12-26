@@ -4,6 +4,7 @@ struct HistoryEmptyDayRow: View {
     let model: HistoryModel
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryEmptyDayRow")
         HStack(spacing: Brand.Spacing.sm) {
             Text("No takes on this day")
                 .font(Brand.Font.historyRow)

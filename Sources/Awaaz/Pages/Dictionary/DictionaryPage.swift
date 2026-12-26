@@ -16,6 +16,7 @@ struct DictionaryPage: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryPage")
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 DictionaryHeader(model: model, defaults: appState.defaults, add: add)

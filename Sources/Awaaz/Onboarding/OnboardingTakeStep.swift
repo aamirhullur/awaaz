@@ -11,6 +11,7 @@ struct OnboardingTakeStep: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingTakeStep")
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 if isTryIt {

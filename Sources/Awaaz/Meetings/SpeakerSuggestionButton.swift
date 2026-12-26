@@ -47,6 +47,7 @@ struct SpeakerSuggestionButton: View {
     @State private var isHovered = false
 
     var body: some View {
+        let _ = BenchCount.hit("SpeakerSuggestionButton")
         let wash = Brand.Meetings.nameWash
         Button(action: suggestion.accept) {
             HStack(spacing: 0) {
@@ -110,6 +111,7 @@ struct SpeakerSuggestionStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
+            let _ = BenchCount.hit("Styled")
             let reach = Brand.Meetings.nameReach
             configuration.label
                 .padding(.vertical, reach)

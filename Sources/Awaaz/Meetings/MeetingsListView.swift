@@ -4,6 +4,7 @@ struct MeetingsListView: View {
     let model: MeetingsModel
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingsListView")
         VStack(spacing: 0) {
             header
             if model.hasMeetings {

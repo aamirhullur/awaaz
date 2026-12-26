@@ -29,6 +29,7 @@ struct MeetingStatusLabel: View {
     var flavor = AppFlavor.current
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingStatusLabel")
         HStack(spacing: Brand.Meeting.devGap) {
             face
             if flavor == .dev {

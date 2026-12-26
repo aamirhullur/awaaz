@@ -15,6 +15,7 @@ struct CalendarList: View {
     @State private var faded: Set<String> = []
 
     var body: some View {
+        let _ = BenchCount.hit("CalendarList")
         let total = Self.total(accounts)
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
@@ -128,6 +129,7 @@ private struct CalendarSwitchRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
+        let _ = BenchCount.hit("CalendarSwitchRow")
         HStack(spacing: Brand.CalendarCard.squareGap) {
             CalendarSquare(color: calendar.color)
                 .opacity(isOn ? 1 : Brand.CalendarCard.offSquare)

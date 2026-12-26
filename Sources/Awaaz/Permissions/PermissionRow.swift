@@ -8,6 +8,7 @@ struct PermissionRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("PermissionRow")
         HStack(spacing: Brand.Spacing.md) {
             Image(systemName: symbol)
                 .symbolRenderingMode(.hierarchical)

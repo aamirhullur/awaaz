@@ -20,6 +20,7 @@ struct TodayPage: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("TodayPage")
         // ADR 0011 D299
         TimelineView(.everyMinute) { timeline in
             let now = AppClock.now(or: timeline.date)

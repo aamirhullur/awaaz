@@ -4,6 +4,7 @@ struct OnboardingPermissionsStep: View {
     let model: OnboardingModel
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingPermissionsStep")
         let grants = model.grants
         VStack(alignment: .leading, spacing: 0) {
             OnboardingHeading(

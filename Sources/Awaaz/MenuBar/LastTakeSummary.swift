@@ -5,6 +5,7 @@ struct LastTakeSummary: Equatable {
     let firstLine: String
 
     init(_ row: HistoryRow) {
+        BenchCount.hit("LastTakeSummary.init")
         self.init(time: row.time, app: row.appName, text: row.finalText)
     }
 

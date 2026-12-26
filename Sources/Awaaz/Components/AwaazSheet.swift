@@ -20,6 +20,7 @@ struct AwaazSheet<Content: View, Leading: View>: View {
     @ViewBuilder let leading: Leading
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazSheet")
         VStack(alignment: .leading, spacing: Brand.Sheet.gap) {
             VStack(alignment: .leading, spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
                 Text(title)
@@ -92,6 +93,7 @@ struct AwaazConfirmSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let _ = BenchCount.hit("AwaazConfirmSheet")
         AwaazSheet(
             title: confirmation.title, message: Text(confirmation.message),
             identifier: confirmation.identifier,

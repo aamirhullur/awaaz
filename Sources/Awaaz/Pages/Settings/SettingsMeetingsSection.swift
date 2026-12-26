@@ -19,6 +19,7 @@ struct SettingsMeetingsSection: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsMeetingsSection")
         let calendars = appState.calendars
         VStack(alignment: .leading, spacing: Brand.SettingsPane.cardGap) {
             SettingsCalendarCard()
@@ -74,7 +75,8 @@ struct SettingsMeetingsSection: View {
     }
 
     static func appName(_ bundleID: String) -> String? {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map(AppName.of)
+        BenchCount.hit("appName lookup")
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map(AppName.of)
     }
 
     private func addMenu(_ rules: [String: CallRule]) -> some View {

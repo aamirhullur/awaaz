@@ -10,6 +10,7 @@ struct MenuContent: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("MenuContent")
         Text(statusLine)
 
         if appState.permissionsMissing {

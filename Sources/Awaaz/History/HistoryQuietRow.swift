@@ -4,6 +4,7 @@ struct HistoryQuietRow: View {
     let gap: HistoryQuietGap
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryQuietRow")
         HStack(spacing: Brand.Spacing.md) {
             Text(gap.label)
                 .font(Brand.Journal.quiet)

@@ -5,6 +5,7 @@ struct SmallAppIcon: View {
     let image: NSImage?
 
     var body: some View {
+        let _ = BenchCount.hit("SmallAppIcon")
         Group {
             if let image {
                 Image(nsImage: image)

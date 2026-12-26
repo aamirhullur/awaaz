@@ -6,6 +6,8 @@ import Testing
     typealias Reviewed = [String: (count: Int, why: String)]
 
     static let repeatingTimers: Reviewed = [
+        "Awaaz/E2E/BenchControl.swift": (2, "one shot each, bench branch only"),
+        "Awaaz/MenuBar/AwaazStatusItem.swift": (1, "one shot, bench branch only"),
         "AwaazInsert/FieldWatcher.swift": (
             1, "the watcher thread's poll, which runs only while a paste is read back or watched"
         ),

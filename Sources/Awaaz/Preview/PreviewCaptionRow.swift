@@ -11,6 +11,7 @@ struct PreviewCaptionRow: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewCaptionRow")
         HStack(spacing: 0) {
             HStack(spacing: Brand.Panel.indicatorGap) {
                 ZStack(alignment: .leading) {

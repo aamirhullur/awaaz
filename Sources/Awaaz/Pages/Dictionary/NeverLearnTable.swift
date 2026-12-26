@@ -13,6 +13,7 @@ struct NeverLearnTable: View {
     let remove: (NeverLearnPair) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("NeverLearnTable")
         DictionaryList(
             title: "Never learn",
             footnote: "Adding the pair yourself, here or with Always write as, takes it off.",

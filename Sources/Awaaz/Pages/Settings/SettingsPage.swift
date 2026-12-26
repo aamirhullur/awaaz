@@ -6,6 +6,7 @@ struct SettingsPage: View {
     @AppStorage(SettingsKey.settingsTab) private var tab = SettingsTab.general
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsPage")
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader(Page.settings.title)
@@ -49,6 +50,7 @@ struct SettingsTabBar: View {
     @Binding var selection: SettingsTab
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsTabBar")
         // ADR 0011 D388
         ViewThatFits(in: .horizontal) {
             bar(gap: Brand.Window.tabGap)

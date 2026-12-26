@@ -13,6 +13,7 @@ struct MeetingStartButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingStartButton")
         let control = MeetingStartControl(
             phase: appState.meetings.phase, callApps: appState.callApps,
             byHand: appState.frontApp.start, failed: appState.meetings.failed,

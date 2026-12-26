@@ -9,6 +9,7 @@ struct PreviewView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewView")
         let dark = colorScheme == .dark
         surfaced
             .overlay {
@@ -183,6 +184,7 @@ struct CarryActions: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let _ = BenchCount.hit("CarryActions")
         HStack(spacing: Brand.Spacing.xs + Brand.Spacing.xxs) {
             Text("Done")
                 .font(.system(size: 12, weight: .medium))

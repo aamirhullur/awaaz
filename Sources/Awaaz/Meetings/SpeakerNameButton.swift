@@ -12,6 +12,7 @@ struct SpeakerNameButton: View {
     let rename: (String) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("SpeakerNameButton")
         Button {
             isRenaming = true
         } label: {
@@ -53,6 +54,7 @@ struct SpeakerNameButtonStyle: ButtonStyle {
         @State private var isHovered = false
 
         var body: some View {
+            let _ = BenchCount.hit("Styled")
             let wash = Brand.Meetings.nameWash
             let reach = Brand.Meetings.nameReach
             configuration.label

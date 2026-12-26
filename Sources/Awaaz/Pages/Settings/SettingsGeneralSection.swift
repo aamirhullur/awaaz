@@ -6,6 +6,7 @@ struct SettingsGeneralSection: View {
     @State private var loginItemError: String?
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsGeneralSection")
         @Bindable var appState = appState
         @Bindable var presence = appState.presence
         AwaazCard {

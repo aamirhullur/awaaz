@@ -29,6 +29,7 @@ struct AwaazButtonStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
+            let _ = BenchCount.hit("Styled")
             let shape = RoundedRectangle(
                 cornerRadius: Brand.Control.radius, style: .continuous)
             configuration.label
@@ -105,6 +106,7 @@ struct AwaazIconButtonStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
+            let _ = BenchCount.hit("Styled")
             let shape = RoundedRectangle(cornerRadius: Brand.Control.radius, style: .continuous)
             configuration.label
                 .labelStyle(.iconOnly)

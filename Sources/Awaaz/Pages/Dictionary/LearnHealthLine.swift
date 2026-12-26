@@ -6,6 +6,7 @@ struct LearnHealthLine: View {
     let counts: [DictionaryRows.HealthCount]
 
     var body: some View {
+        let _ = BenchCount.hit("LearnHealthLine")
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: Brand.Spacing.lg) {
                 Text(lead)

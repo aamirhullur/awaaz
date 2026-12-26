@@ -5,6 +5,7 @@ struct PreviewLockBadge: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let _ = BenchCount.hit("PreviewLockBadge")
         Image(systemName: Brand.Symbol.lock)
             .font(.system(size: Brand.Panel.lockBadgeGlyphSize, weight: .bold))
             .foregroundStyle(Brand.Color.onAccent)

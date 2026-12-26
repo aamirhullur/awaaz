@@ -6,6 +6,7 @@ struct TodayDayTrace: View {
     let pick: (HistoryRow.ID) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("TodayDayTrace")
         VStack(alignment: .leading, spacing: Brand.Today.hoursGap) {
             GeometryReader { proxy in
                 trace(width: proxy.size.width)

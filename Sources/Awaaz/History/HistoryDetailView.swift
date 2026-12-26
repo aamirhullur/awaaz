@@ -17,6 +17,7 @@ struct HistoryDetailView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryDetailView")
         VStack(alignment: .leading, spacing: Brand.Journal.partGap) {
             VStack(alignment: .leading, spacing: Brand.Spacing.xs) {
                 TakeTextView(

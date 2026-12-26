@@ -5,6 +5,7 @@ struct CalendarAddRows: View {
     let model: CalendarModel
 
     var body: some View {
+        let _ = BenchCount.hit("CalendarAddRows")
         if model.adding == nil {
             let offer = Self.offer(Set(model.accounts.map(\.kind)))
             SettingRow(offer.title, detail: SettingsCalendarCard.detail(offer.detail)) {
@@ -101,6 +102,7 @@ struct WaitingWave: View {
     @State private var hasRested = false
 
     var body: some View {
+        let _ = BenchCount.hit("WaitingWave")
         let isStill = reduceMotion || hasRested
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isStill)) { timeline in
             let time = AppClock.now(or: timeline.date).timeIntervalSinceReferenceDate

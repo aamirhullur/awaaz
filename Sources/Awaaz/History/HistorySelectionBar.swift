@@ -7,6 +7,7 @@ struct HistorySelectionBar: View {
     let delete: () -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("HistorySelectionBar")
         let shape = RoundedRectangle(
             cornerRadius: Brand.Journal.selectionBarRadius, style: .continuous)
         HStack(spacing: Brand.Spacing.sm) {

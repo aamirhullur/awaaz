@@ -9,6 +9,7 @@ struct SuccessLabel: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("SuccessLabel")
         Label(title, systemImage: Brand.Symbol.granted)
             .foregroundStyle(Brand.Color.success)
             .fixedSize()

@@ -7,6 +7,7 @@ struct TakeWaveform: View {
     let seek: (Double) -> Void
 
     var body: some View {
+        let _ = BenchCount.hit("TakeWaveform")
         GeometryReader { proxy in
             let levels = levels
             let progress = progress

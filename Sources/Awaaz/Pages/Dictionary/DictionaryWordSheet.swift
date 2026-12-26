@@ -37,6 +37,7 @@ struct DictionaryWordSheet: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("DictionaryWordSheet")
         AwaazSheet(
             title: title, message: Text(message), identifier: "\(prefix).sheet",
             action: .init(

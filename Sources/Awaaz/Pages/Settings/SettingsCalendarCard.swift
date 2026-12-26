@@ -15,6 +15,7 @@ struct SettingsCalendarCard: View {
         "Birthdays, holidays and calendars you can only view are left out, since a call is never named from them."
 
     var body: some View {
+        let _ = BenchCount.hit("SettingsCalendarCard")
         AwaazCard {
             switch appState.calendarAccess {
             case .undecided:
@@ -96,6 +97,7 @@ private struct CalendarAskRows: View {
         "Works with every account in your Mac's Calendar app: Google, iCloud, Microsoft 365 and most others. If yours is not there yet, you can add it in the next step. macOS asks once and calls it full access. Awaaz never changes an event."
 
     var body: some View {
+        let _ = BenchCount.hit("CalendarAskRows")
         SettingRow(
             "Calendar", detail: SettingsCalendarCard.detail(SettingsCalendarCard.reads)
         ) {

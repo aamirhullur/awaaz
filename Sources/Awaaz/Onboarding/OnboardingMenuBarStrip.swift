@@ -5,6 +5,7 @@ struct OnboardingMenuBarStrip: View {
     private static let menuTitles = ["File", "Edit", "View", "Help"]
 
     var body: some View {
+        let _ = BenchCount.hit("OnboardingMenuBarStrip")
         VStack(alignment: .statusItem, spacing: 0) {
             HStack(spacing: Brand.Window.onboardingMenuBarItemGap) {
                 menus

@@ -11,6 +11,7 @@ struct HistoryHeard: View {
     }
 
     var body: some View {
+        let _ = BenchCount.hit("HistoryHeard")
         VStack(alignment: .leading, spacing: Brand.Spacing.sm - Brand.Spacing.xxs) {
             Text("What it heard")
                 .font(Brand.Card.rowDetail)

@@ -10,6 +10,7 @@ struct MeetingPanelRow: View {
     var names = ShortNames([])
 
     var body: some View {
+        let _ = BenchCount.hit("MeetingPanelRow")
         switch row.content {
         case .line(let track, let text):
             line(track: track, text: text)
