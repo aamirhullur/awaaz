@@ -19,7 +19,7 @@ nonisolated struct StartupStoreBenchmark {
     static let clock = ContinuousClock()
     static let spacing: TimeInterval = 15 * 60
 
-    @Test(arguments: [40_000, 80_000]) func opening(takes: Int) async throws {
+    @Test(arguments: [5_000, 40_000, 80_000]) func opening(takes: Int) async throws {
         let volume = try await BenchVolume()
         do { try await measure(takes, on: volume) } catch {
             await volume.remove()
@@ -33,23 +33,24 @@ nonisolated struct StartupStoreBenchmark {
         let key = DataKey.random()
         let custody = InMemoryKeyCustody(key: key)
         try Self.seed(takes, in: directory, custody: custody)
-        let small = takes < 80_000
-        try await Self.trace("warm", takes, directory, custody, rounds: small ? 6 : 3)
-        try await Self.trace(
-            "cold", takes, directory, custody, rounds: small ? 3 : 2,
-            prepare: { try await volume.goCold() })
         try await Self.usable("warm", takes, directory, custody, rounds: 5)
         try await Self.usable(
             "cold", takes, directory, custody, rounds: 3, prepare: { try await volume.goCold() })
-        guard small else { return }
-        try await Self.trace(
-            "every mode wrong", takes, directory, custody, rounds: 2,
-            prepare: { try Self.loosen(directory) })
-        try await Self.usable(
-            "5,000 leftovers", takes, directory, custody, rounds: 2,
-            prepare: { try Self.leave(5_000, in: directory) },
-            kept: { try Self.expect(takes, in: directory) })
+        if takes == 40_000 {
+            try await Self.usable(
+                "every mode wrong", takes, directory, custody, rounds: 2,
+                prepare: { try Self.loosen(directory) }, kept: { try Self.expectLocked(directory) })
+            try await Self.usable(
+                "5,000 leftovers", takes, directory, custody, rounds: 2,
+                prepare: { try Self.leave(5_000, in: directory) },
+                kept: { try Self.expect(takes, in: directory) })
+        }
+        guard takes > 5_000 else { return }
         try await Self.takesAtLaunch(takes, directory, custody, on: volume)
+        try await Self.trace("warm", takes, directory, custody, rounds: 20)
+        try await Self.trace(
+            "cold", takes, directory, custody, rounds: takes == 40_000 ? 5 : 2,
+            prepare: { try await volume.goCold() })
         #expect(try Self.count(directory) == takes)
     }
 
@@ -94,8 +95,7 @@ nonisolated struct StartupStoreBenchmark {
         case idle = "no housekeeping"
         case plain = "walk never pauses"
         case pausing = "walk pauses"
-        case throttled = "walk pauses, throttled"
-        case readsOnly = "walk pauses, reads only"
+        case paced = "walk pauses and rests"
     }
 
     static func trace(
@@ -112,13 +112,14 @@ nonisolated struct StartupStoreBenchmark {
                 StoreTrace.trial =
                     switch kind {
                     case .plain: .plain
-                    case .throttled: .throttled
+                    case .paced: .paced
                     default: .pausing
                     }
                 let store = try TakeStore(directory: directory, custody: custody)
                 let wait = length
                 StoreTrace.start()
-                let probe = try await probe(store, saves: kind != .readsOnly) {
+                let start = clock.now
+                let probe = try await probe(store, saves: true) {
                     if kind == .idle {
                         try? await Task.sleep(for: wait)
                     } else {
@@ -128,7 +129,9 @@ nonisolated struct StartupStoreBenchmark {
                 let log = StoreTrace.stop()
                 if kind == .pausing { length = .milliseconds(Int(probe.took)) }
                 results[kind, default: []].append(
-                    Traced(took: probe.took, spans: log.spans, saves: log.saves))
+                    Traced(
+                        start: start, walked: log.walked, took: probe.took,
+                        spans: log.spans, saves: log.saves))
                 try store.close()
             }
         }
@@ -138,6 +141,8 @@ nonisolated struct StartupStoreBenchmark {
     }
 
     struct Traced {
+        let start: ContinuousClock.Instant
+        let walked: ContinuousClock.Instant?
         let took: Double
         let spans: [StoreTrace.Span]
         let saves: [StoreTrace.Save]
@@ -167,7 +172,9 @@ nonisolated struct StartupStoreBenchmark {
         show("\(name): main read", size, totals)
         show("\(name): main read waits for the lock", size, waits)
         say("\(size) | \(name): reads over 16 ms, by cause | \(blamed)")
-        let kept = rounds.flatMap(\.spans).filter { $0.qos == QOS_CLASS_UTILITY.rawValue }
+        let kept = rounds.flatMap(\.spans).filter {
+            !$0.isMain && $0.qos == QOS_CLASS_UTILITY.rawValue
+        }
         show(
             "\(name): housekeeping holds the lock", size,
             kept.map { milliseconds($0.ended - $0.got) })
@@ -177,17 +184,31 @@ nonisolated struct StartupStoreBenchmark {
         show("\(name): save inserts", size, saves.map { milliseconds($0.inserted - $0.began) })
         show("\(name): save writes audio", size, saves.map { milliseconds($0.wrote - $0.inserted) })
         show("\(name): save commits", size, saves.map { milliseconds($0.ended - $0.wrote) })
-        for save in saves.prefix(3) {
+        let slowRounds = rounds.count { round in
+            round.saves.contains { milliseconds($0.ended - $0.asked) > 50 }
+        }
+        let slow = saves.count { milliseconds($0.ended - $0.asked) > 50 }
+        say(
+            "\(size) | \(name): saves over 50 ms | \(slow) of \(saves.count), in \(slowRounds) of \(rounds.count) rounds"
+        )
+        let firsts = rounds.compactMap { $0.saves.min { $0.asked < $1.asked } }
+        show("\(name): first save", size, firsts.map { milliseconds($0.ended - $0.asked) })
+        for save in saves.prefix(8) {
+            let round = rounds.first { $0.saves.contains { $0.asked == save.asked } }
+            let at = round.map { milliseconds(save.asked - $0.start) } ?? -1
+            let phase = round.flatMap(\.walked).map { save.asked < $0 ? "walk" : "sweep" } ?? "none"
             let parts = [
                 save.began - save.asked, save.inserted - save.began, save.wrote - save.inserted,
                 save.ended - save.wrote,
             ].map { String(format: "%.1f", milliseconds($0)) }
-            say("\(size) | \(name): slowest save, begin/insert/audio/commit | \(parts)")
+            say(
+                "\(size) | \(name): slowest save, begin/insert/audio/commit | \(parts) at \(Int(at)) ms, \(phase)"
+            )
         }
     }
 
     static func isRead(_ span: StoreTrace.Span) -> Bool {
-        ![QOS_CLASS_USER_INITIATED.rawValue, QOS_CLASS_UTILITY.rawValue].contains(span.qos)
+        span.isMain
     }
 
     static func overlap(_ hold: StoreTrace.Span, _ read: StoreTrace.Span) -> Duration {
@@ -501,12 +522,20 @@ nonisolated struct StartupStoreBenchmark {
                     "/usr/bin/hdiutil", ["detach", "-force", mount.path(percentEncoded: false)])
                 break
             } catch {
+                if !isMounted { break }
                 guard attempt < 10 else { throw error }
                 try await Task.sleep(for: .seconds(1))
             }
         }
         try await Self.run("/usr/bin/sudo", ["-n", "/usr/sbin/purge"])
         try await attach()
+    }
+
+    private var isMounted: Bool {
+        var inner = stat()
+        var outer = stat()
+        return stat(mount.path(percentEncoded: false), &inner) == 0
+            && stat(folder.path(percentEncoded: false), &outer) == 0 && inner.st_dev != outer.st_dev
     }
 
     func remove() async {

@@ -12,6 +12,9 @@ import Testing
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),
+        "AwaazStore/TakeStore+Housekeeping.swift": (
+            1, "bench only: rests between files on the housekeeping thread"
+        ),
         "AwaazStore/StoreQueue.swift": (
             1,
             "work done in many short accesses lets the access in flight and those waiting go "

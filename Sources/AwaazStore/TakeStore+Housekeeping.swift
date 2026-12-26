@@ -20,13 +20,12 @@ extension TakeStore {
     func keepHouse(reached: (HousekeepingPoint) -> Void = { _ in }) -> Int {
         var sealed: [String] = []
         // ADR 0007 D122
+        var steps = 0
         let goesOn = {
+            steps += 1
+            if StoreTrace.trial == .paced, steps.isMultiple(of: 32) { usleep(1_000) }
             if StoreTrace.trial != .plain { self.queue.waitForOthers() }
             return !self.queue.isClosing
-        }
-        let policy = getiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD)
-        if StoreTrace.trial == .throttled {
-            setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE)
         }
         FolderLock.apply(to: directory, while: goesOn) { folder, name in
             guard sweepsAudio, folder == Self.takesDirectoryName, Self.isSealedAudio(name) else {
@@ -35,7 +34,7 @@ extension TakeStore {
             reached(.walking)
             sealed.append(name)
         }
-        setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, policy)
+        StoreTrace.walked()
         reached(.listed)
         do {
             // ADR 0007 D122

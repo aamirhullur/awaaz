@@ -3,10 +3,11 @@ import Synchronization
 
 package enum StoreTrace {
     package enum Trial: Int, Sendable {
-        case plain, pausing, throttled
+        case plain, pausing, paced
     }
 
     package struct Span: Sendable {
+        package let isMain: Bool
         package let qos: UInt32
         package let asked: ContinuousClock.Instant
         package let got: ContinuousClock.Instant
@@ -33,23 +34,33 @@ package enum StoreTrace {
 
     package static func start() {
         spans.withLock { $0 = [] }
+        walkEnd.withLock { $0 = nil }
         saves.withLock { $0 = [] }
         isOn.store(true, ordering: .relaxed)
+    }
+
+    private static let walkEnd = Mutex<ContinuousClock.Instant?>(nil)
+
+    static func walked() {
+        walkEnd.withLock { $0 = .now }
     }
 
     package static func pause() {
         isOn.store(false, ordering: .relaxed)
     }
 
-    package static func stop() -> (spans: [Span], saves: [Save]) {
+    package static func stop() -> (
+        spans: [Span], saves: [Save], walked: ContinuousClock.Instant?
+    ) {
         isOn.store(false, ordering: .relaxed)
-        return (spans.withLock { $0 }, saves.withLock { $0 })
+        return (spans.withLock { $0 }, saves.withLock { $0 }, walkEnd.withLock { $0 })
     }
 
     static func note(asked: ContinuousClock.Instant, got: ContinuousClock.Instant) {
         guard isOn.load(ordering: .relaxed) else { return }
         let span = Span(
-            qos: qos_class_self().rawValue, asked: asked, got: got, ended: ContinuousClock.now)
+            isMain: pthread_main_np() == 1, qos: qos_class_self().rawValue, asked: asked, got: got,
+            ended: ContinuousClock.now)
         spans.withLock { $0.append(span) }
     }
 
