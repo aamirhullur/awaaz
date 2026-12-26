@@ -11,140 +11,31 @@ import Testing
 
 @testable import AwaazParakeet
 
-private struct Tally {
-    var liveRuns = 0
-    var liveMs = 0.0
-    var liveJoint = 0
-    var livePredict = 0
-    var liveDecodeMs = 0.0
-    var wholeRuns = 0
-    var wholeMs = 0.0
-    var wholeSeconds = 0.0
-    var wholeJoint = 0
-    var wholePredict = 0
-    var fed = 0.0
-    var windows: [WindowRun] = []
-}
-
-private struct WindowRun {
-    let began: ContinuousClock.Instant
-    let took: Double
-    let seconds: Double
-    let fed: Double
-}
-
-private final class Counter: Sendable {
-    private let held = Mutex(Tally())
-    var tally: Tally { held.withLock { $0 } }
-    func add(_ change: (inout Tally) -> Void) { held.withLock { change(&$0) } }
-    func clear() { held.withLock { $0 = Tally() } }
-}
-
 private func ms(_ duration: Duration) -> Double { duration / .milliseconds(1) }
 
 private func fixed(_ value: Double, _ digits: Int = 2) -> String {
     String(format: "%.\(digits)f", value)
 }
 
-private func cpuMs() -> Double {
-    var usage = rusage()
-    getrusage(RUSAGE_SELF, &usage)
-    return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000
-        + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000
+private func spread(_ times: [Double]) -> String {
+    let sorted = times.sorted()
+    guard let last = sorted.last else { return "none" }
+    let high = sorted[max(0, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)]
+    let middle = sorted[sorted.count / 2]
+    return
+        "median \(fixed(middle, 1)) ms, p95 \(fixed(high, 1)) ms, worst \(fixed(last, 1)) ms, n \(sorted.count)"
 }
 
-private final class CountedEncoder: WindowEncoding, @unchecked Sendable {
-    let model: MLModel?
-    let counter: Counter
-
-    init(_ model: MLModel?, _ counter: Counter) {
-        self.model = model
-        self.counter = counter
-    }
-
-    func prediction(from input: any MLFeatureProvider) async throws -> any MLFeatureProvider {
-        guard let model else {
-            let encoded = try MLMultiArray(shape: [1, 1024, 84], dataType: .float32)
-            encoded.withUnsafeMutableBytes { bytes, _ in
-                _ = memset(bytes.baseAddress!, 0, bytes.count)
-            }
-            let length = try MLMultiArray(shape: [1], dataType: .int32)
-            length[0] = 84
-            return try MLDictionaryFeatureProvider(dictionary: [
-                "encoder": MLFeatureValue(multiArray: encoded),
-                "encoder_length": MLFeatureValue(multiArray: length),
-            ])
+private func footprint() -> Double {
+    var info = rusage_info_v4()
+    let failed = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+            proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
         }
-        let started = ContinuousClock.now
-        let output = try await model.prediction(from: input)
-        let took = ms(ContinuousClock.now - started)
-        counter.add {
-            $0.liveRuns += 1
-            $0.liveMs += took
-        }
-        return output
     }
+    return failed == 0 ? Double(info.ri_phys_footprint) / 1_048_576 : -1
 }
 
-private final class CountedDecoder: WindowDecoding {
-    let real: UnifiedRnntDecoder?
-    let counter: Counter
-    let empty: MLMultiArray
-
-    init(_ real: UnifiedRnntDecoder?, _ counter: Counter) throws {
-        self.real = real
-        self.counter = counter
-        self.empty = try MLMultiArray(shape: [1], dataType: .float32)
-    }
-
-    func decode(
-        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
-    ) throws -> [UnifiedRnntDecoder.Emission] {
-        guard let real else { return [] }
-        let started = ContinuousClock.now
-        let emissions = try real.decode(
-            encoded: encoded, frameRange: frameRange, globalFrameOffset: globalFrameOffset)
-        let took = ms(ContinuousClock.now - started)
-        counter.add {
-            $0.liveJoint += frameRange.count + emissions.count
-            $0.livePredict += 1 + emissions.count
-            $0.liveDecodeMs += took
-        }
-        return emissions
-    }
-
-    func snapshot() -> UnifiedRnntDecoder.Snapshot {
-        real?.snapshot() ?? UnifiedRnntDecoder.Snapshot(token: 0, h: empty, c: empty)
-    }
-
-    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) { real?.restore(snapshot) }
-    func reset() throws { try real?.reset() }
-}
-
-private struct CountedWhole: WholeTakeHearing {
-    let engine: any WholeTakeHearing
-    let counter: Counter
-
-    func transcribeWithTimings(
-        _ samples: [Float]
-    ) async throws -> WholeUnifiedEngine.TranscriptionWithTimings {
-        let started = ContinuousClock.now
-        let heard = try await engine.transcribeWithTimings(samples)
-        let took = ms(ContinuousClock.now - started)
-        counter.add {
-            $0.wholeRuns += 1
-            $0.wholeMs += took
-            $0.wholeSeconds += Double(samples.count) / 16_000
-            $0.wholeJoint += samples.count / 1280 + heard.tokenTimings.count
-            $0.wholePredict += 1 + heard.tokenTimings.count
-            $0.windows.append(
-                WindowRun(
-                    began: started, took: took, seconds: Double(samples.count) / 16_000,
-                    fed: $0.fed))
-        }
-        return heard
-    }
-}
 private final class GraphRunner {
     let graph: bnns_graph_t
     let context: bnns_graph_context_t
@@ -181,6 +72,12 @@ private final class GraphRunner {
         }
         self.places = places
         arguments = [bnns_graph_argument_t](repeating: bnns_graph_argument_t(), count: count)
+    }
+
+    deinit {
+        BNNSGraphContextDestroy(context)
+        workspace?.deallocate()
+        free(graph.data)
     }
 
     func bind<Element>(_ name: String, _ buffer: UnsafeMutableBufferPointer<Element>) {
@@ -242,12 +139,12 @@ private final class GraphLoop: Greedy {
     var after = (h: floats(1280), c: floats(1280))
     var last = Int32(1024)
 
-    init(_ directory: URL, oneThread: Bool) throws {
+    init(_ directory: URL, predictorOneThread: Bool, jointOneThread: Bool) throws {
         let names = ModelNames.ParakeetUnified.self
         predictor = try GraphRunner(
-            directory.appending(path: names.decoderFile), oneThread: oneThread)
+            directory.appending(path: names.decoderFile), oneThread: predictorOneThread)
         joint = try GraphRunner(
-            directory.appending(path: names.jointDecisionFile), oneThread: oneThread)
+            directory.appending(path: names.jointDecisionFile), oneThread: jointOneThread)
         one[0] = 1
         predictor.bind("targets", token)
         predictor.bind("target_length", one)
@@ -305,338 +202,47 @@ private final class GraphLoop: Greedy {
         return emissions
     }
 }
-private final class PlainLoop: Greedy {
-    let embed: UnsafeMutableBufferPointer<Float>
-    var gates:
-        [(weight: UnsafeMutableBufferPointer<Float>, bias: UnsafeMutableBufferPointer<Float>)]
-    let encoderWeight: UnsafeMutableBufferPointer<Float>
-    let encoderBias: UnsafeMutableBufferPointer<Float>
-    let predictorWeight: UnsafeMutableBufferPointer<Float>
-    let predictorBias: UnsafeMutableBufferPointer<Float>
-    let outWeight: UnsafeMutableBufferPointer<Float>
-    let outBias: UnsafeMutableBufferPointer<Float>
-    let ahead: Int
-    let kept: GraphLoop?
 
-    var before = (h: floats(1280), c: floats(1280))
-    var after = (h: floats(1280), c: floats(1280))
-    let joined = floats(1280)
-    let gate = floats(2560)
-    let predicted = floats(640)
-    let frames = floats(1024 * 188)
-    let projected = floats(640 * 188)
-    let hidden = floats(640 * 16)
-    let logits = floats(1025 * 16)
-    var last = 1024
-
-    static func weights(
-        _ model: URL, at offset: Int, count: Int
-    ) throws
-        -> UnsafeMutableBufferPointer<Float>
-    {
-        let data = try Data(contentsOf: model.appending(path: "weights/weight.bin"))
-        let start = data.withUnsafeBytes {
-            Int($0.loadUnaligned(fromByteOffset: offset + 16, as: UInt64.self))
-        }
-        let result = floats(count)
-        data.withUnsafeBytes { bytes in
-            for index in 0..<count {
-                result[index] = Float(
-                    bytes.loadUnaligned(fromByteOffset: start + index * 2, as: Float16.self))
-            }
-        }
-        return result
-    }
-
-    init(_ directory: URL, ahead: Int, predictor: GraphLoop?) throws {
-        let names = ModelNames.ParakeetUnified.self
-        let decoder = directory.appending(path: names.decoderFile)
-        let joint = directory.appending(path: names.jointDecisionFile)
-        self.ahead = ahead
-        kept = predictor
-        embed = try Self.weights(decoder, at: 64, count: 1025 * 640)
-        gates = []
-        for (input, state, bias) in [
-            (1_312_128, 4_588_992, 7_865_856), (7_871_040, 11_147_904, 14_424_768),
-        ] {
-            let fromInput = try Self.weights(decoder, at: input, count: 2560 * 640)
-            let fromState = try Self.weights(decoder, at: state, count: 2560 * 640)
-            let both = floats(2560 * 1280)
-            for row in 0..<2560 {
-                for column in 0..<640 {
-                    both[row * 1280 + column] = fromInput[row * 640 + column]
-                    both[row * 1280 + 640 + column] = fromState[row * 640 + column]
-                }
-            }
-            fromInput.deallocate()
-            fromState.deallocate()
-            gates.append((both, try Self.weights(decoder, at: bias, count: 2560)))
-        }
-        encoderWeight = try Self.weights(joint, at: 64, count: 640 * 1024)
-        encoderBias = try Self.weights(joint, at: 1_310_848, count: 640)
-        predictorWeight = try Self.weights(joint, at: 1_312_192, count: 640 * 640)
-        predictorBias = try Self.weights(joint, at: 2_131_456, count: 640)
-        outWeight = try Self.weights(joint, at: 2_132_800, count: 1025 * 640)
-        outBias = try Self.weights(joint, at: 3_444_864, count: 1025)
-    }
-
-    func reset() {
-        for buffer in [before.h, before.c] { buffer.update(repeating: 0) }
-        last = 1024
-    }
-
-    private func layer(_ index: Int) {
-        let h = before.h.baseAddress! + index * 640
-        let c = before.c.baseAddress! + index * 640
-        let nextH = after.h.baseAddress! + index * 640
-        let nextC = after.c.baseAddress! + index * 640
-        (joined.baseAddress! + 640).update(from: h, count: 640)
-        let gate = self.gate.baseAddress!
-        gate.update(from: gates[index].bias.baseAddress!, count: 2560)
-        cblas_sgemv(
-            CblasRowMajor, CblasNoTrans, 2560, 1280, 1, gates[index].weight.baseAddress!, 1280,
-            joined.baseAddress!, 1, 1, gate, 1)
-        var sigmoids = Int32(1920)
-        var negative = Float(-1)
-        var one = Float(1)
-        vDSP_vsmul(gate, 1, &negative, gate, 1, 1920)
-        vvexpf(gate, gate, &sigmoids)
-        vDSP_vsadd(gate, 1, &one, gate, 1, 1920)
-        vvrecf(gate, gate, &sigmoids)
-        var cells = Int32(640)
-        vvtanhf(gate + 1920, gate + 1920, &cells)
-        for unit in 0..<640 {
-            nextC[unit] = gate[640 + unit] * c[unit] + gate[unit] * gate[1920 + unit]
-        }
-        vvtanhf(nextH, nextC, &cells)
-        vDSP_vmul(nextH, 1, gate + 1280, 1, nextH, 1, 640)
-    }
-
-    func predict() throws {
-        let output: UnsafeMutablePointer<Float>
-        if let kept {
-            kept.last = Int32(last)
-            kept.before.h.baseAddress!.update(from: before.h.baseAddress!, count: 1280)
-            kept.before.c.baseAddress!.update(from: before.c.baseAddress!, count: 1280)
-            try kept.predict()
-            after.h.baseAddress!.update(from: kept.after.h.baseAddress!, count: 1280)
-            after.c.baseAddress!.update(from: kept.after.c.baseAddress!, count: 1280)
-            output = kept.output.baseAddress!
-        } else {
-            joined.baseAddress!.update(from: embed.baseAddress! + last * 640, count: 640)
-            layer(0)
-            joined.baseAddress!.update(from: after.h.baseAddress!, count: 640)
-            layer(1)
-            output = after.h.baseAddress! + 640
-        }
-        predicted.baseAddress!.update(from: predictorBias.baseAddress!, count: 640)
-        cblas_sgemv(
-            CblasRowMajor, CblasNoTrans, 640, 640, 1, predictorWeight.baseAddress!, 640, output, 1,
-            1, predicted.baseAddress!, 1)
-    }
-    private func score(_ first: Int, _ count: Int) {
-        var zero = Float(0)
-        for row in 0..<count {
-            let into = hidden.baseAddress! + row * 640
-            vDSP_vadd(
-                projected.baseAddress! + (first + row) * 640, 1, predicted.baseAddress!, 1, into, 1,
-                640)
-            vDSP_vthres(into, 1, &zero, into, 1, 640)
-            (logits.baseAddress! + row * 1025).update(from: outBias.baseAddress!, count: 1025)
-        }
-        if count == 1 {
-            cblas_sgemv(
-                CblasRowMajor, CblasNoTrans, 1025, 640, 1, outWeight.baseAddress!, 640,
-                hidden.baseAddress!, 1, 1, logits.baseAddress!, 1)
-        } else {
-            cblas_sgemm(
-                CblasRowMajor, CblasNoTrans, CblasTrans, Int32(count), 1025, 640, 1,
-                hidden.baseAddress!, 640, outWeight.baseAddress!, 640, 1, logits.baseAddress!, 1025)
-        }
-    }
-
-    private func emission(
-        _ row: Int, token: Int, top: Float, frame: Int
-    )
-        -> UnifiedRnntDecoder.Emission
-    {
-        let line = logits.baseAddress! + row * 1025
-        var sum = Float(0)
-        for index in 0..<1025 { sum += exp(line[index] - top) }
-        var ids: [Int] = []
-        var values: [Float] = []
-        for index in 0..<1025 {
-            let value = line[index]
-            if values.count == 8, value <= values[7] { continue }
-            let place = values.firstIndex { $0 < value } ?? values.count
-            values.insert(value, at: place)
-            ids.insert(index, at: place)
-            if values.count > 8 {
-                values.removeLast()
-                ids.removeLast()
-            }
-        }
-        return UnifiedRnntDecoder.Emission(
-            token: token, frame: frame, prob: 1 / sum,
-            alternatives: UnifiedRnntDecoder.alternatives(
-                ids: ids, logits: values, emitted: token, prob: 1 / sum, blank: 1024))
-    }
-
-    func decode(
-        _ encoded: MLMultiArray, _ range: Range<Int>
-    ) throws
-        -> [UnifiedRnntDecoder.Emission]
-    {
-        let source = encoded.dataPointer.assumingMemoryBound(to: Float.self)
-        let across = encoded.strides[1].intValue
-        let along = encoded.strides[2].intValue
-        let count = range.count
-        for (row, frame) in range.enumerated() {
-            cblas_scopy(
-                1024, source + frame * along, Int32(across), frames.baseAddress! + row * 1024, 1)
-            (projected.baseAddress! + row * 640).update(
-                from: encoderBias.baseAddress!, count: 640)
-        }
-        cblas_sgemm(
-            CblasRowMajor, CblasNoTrans, CblasTrans, Int32(count), 640, 1024, 1,
-            frames.baseAddress!, 1024, encoderWeight.baseAddress!, 1024, 1, projected.baseAddress!,
-            640)
-        var emissions: [UnifiedRnntDecoder.Emission] = []
-        try predict()
-        var row = 0
-        var said = 0
-        while row < count {
-            let scored = min(ahead, count - row)
-            score(row, scored)
-            var line = 0
-            while line < scored {
-                var top = Float(0)
-                var token = vDSP_Length(0)
-                vDSP_maxvi(logits.baseAddress! + line * 1025, 1, &top, &token, 1025)
-                if token != 1024 {
-                    emissions.append(
-                        emission(
-                            line, token: Int(token), top: top, frame: range.lowerBound + row + line)
-                    )
-                    said += 1
-                    last = Int(token)
-                    swap(&before, &after)
-                    try predict()
-                    if said == 10 {
-                        said = 0
-                        line += 1
-                    }
-                    break
-                }
-                said = 0
-                line += 1
-            }
-            row += line
-        }
-        return emissions
-    }
+private func pairLoop(_ directory: URL) throws -> GraphLoop {
+    try GraphLoop(directory, predictorOneThread: false, jointOneThread: true)
 }
 
-private final class MixedLoop: Greedy {
-    let graphs: GraphLoop
-    let predictor: MLModel
-    let joint: MLModel
-    let graphJoint: Bool
+private final class PairDecoder: WindowDecoding {
+    let loop: GraphLoop
 
-    init(_ directory: URL, graphJoint: Bool) throws {
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .cpuOnly
-        let names = ModelNames.ParakeetUnified.self
-        predictor = try MLModel(
-            contentsOf: directory.appending(path: names.decoderFile), configuration: configuration)
-        joint = try MLModel(
-            contentsOf: directory.appending(path: names.jointDecisionFile),
-            configuration: configuration)
-        graphs = try GraphLoop(directory, oneThread: true)
-        self.graphJoint = graphJoint
+    init(_ directory: URL) throws { loop = try pairLoop(directory) }
+
+    func decode(
+        encoded: MLMultiArray, frameRange: Range<Int>, globalFrameOffset: Int
+    ) throws -> [UnifiedRnntDecoder.Emission] {
+        try loop.decode(encoded, frameRange).map {
+            UnifiedRnntDecoder.Emission(
+                token: $0.token, frame: $0.frame + globalFrameOffset, prob: $0.prob,
+                alternatives: $0.alternatives)
+        }
     }
 
-    func reset() { graphs.reset() }
-
-    private func array(
-        _ shape: [NSNumber], _ from: UnsafeMutableBufferPointer<Float>
-    ) throws -> MLMultiArray {
-        let array = try MLMultiArray(shape: shape, dataType: .float32)
+    private func array(_ from: UnsafeMutableBufferPointer<Float>) -> MLMultiArray {
+        let array = try! MLMultiArray(shape: [2, 1, 640], dataType: .float32)
         array.dataPointer.assumingMemoryBound(to: Float.self).update(
-            from: from.baseAddress!, count: from.count)
+            from: from.baseAddress!, count: 1280)
         return array
     }
 
-    private func take(
-        _ name: String, _ output: any MLFeatureProvider, _ into: UnsafeMutableBufferPointer<Float>
-    ) throws {
-        let array = try #require(output.featureValue(for: name)?.multiArrayValue)
-        for index in 0..<into.count { into[index] = array[index].floatValue }
+    func snapshot() -> UnifiedRnntDecoder.Snapshot {
+        UnifiedRnntDecoder.Snapshot(
+            token: loop.last, h: array(loop.before.h), c: array(loop.before.c))
     }
 
-    private func predict() throws {
-        guard graphJoint else { return try graphs.predict() }
-        let token = try MLMultiArray(shape: [1, 1], dataType: .int32)
-        token[0] = NSNumber(value: graphs.last)
-        let one = try MLMultiArray(shape: [1], dataType: .int32)
-        one[0] = 1
-        let output = try predictor.prediction(
-            from: UnifiedDecoderFeatureProvider(
-                targets: token, targetLength: one, hIn: try array([2, 1, 640], graphs.before.h),
-                cIn: try array([2, 1, 640], graphs.before.c)))
-        try take("decoder", output, graphs.output)
-        try take("h_out", output, graphs.after.h)
-        try take("c_out", output, graphs.after.c)
+    func restore(_ snapshot: UnifiedRnntDecoder.Snapshot) {
+        loop.last = snapshot.token
+        loop.before.h.baseAddress!.update(
+            from: snapshot.h.dataPointer.assumingMemoryBound(to: Float.self), count: 1280)
+        loop.before.c.baseAddress!.update(
+            from: snapshot.c.dataPointer.assumingMemoryBound(to: Float.self), count: 1280)
     }
 
-    private func score() throws {
-        guard !graphJoint else { return try graphs.joint.run() }
-        let output = try joint.prediction(
-            from: UnifiedJointDecisionFeatureProvider(
-                encoderStep: try array([1, 1024, 1], graphs.step),
-                decoderStep: try array([1, 640, 1], graphs.output)))
-        try take("token_prob", output, graphs.prob)
-        try take("top_k_logits", output, graphs.topLogits)
-        let ids = try #require(output.featureValue(for: "top_k_ids")?.multiArrayValue)
-        for index in 0..<64 { graphs.topIDs[index] = ids[index].int32Value }
-        graphs.id[0] = try #require(output.featureValue(for: "token_id")?.multiArrayValue)[0]
-            .int32Value
-    }
-
-    func decode(
-        _ encoded: MLMultiArray, _ range: Range<Int>
-    ) throws -> [UnifiedRnntDecoder.Emission] {
-        var emissions: [UnifiedRnntDecoder.Emission] = []
-        try predict()
-        for frame in range {
-            for index in 0..<1024 {
-                graphs.step[index] =
-                    encoded.dataPointer.assumingMemoryBound(to: Float.self)[
-                        index * encoded.strides[1].intValue + frame * encoded.strides[2].intValue]
-            }
-            for _ in 0..<10 {
-                try score()
-                guard graphs.id[0] != 1024 else { break }
-                emissions.append(
-                    UnifiedRnntDecoder.Emission(
-                        token: Int(graphs.id[0]), frame: frame, prob: graphs.prob[0],
-                        alternatives: UnifiedRnntDecoder.alternatives(
-                            ids: (0..<8).map { Int(graphs.topIDs[$0]) },
-                            logits: (0..<8).map { graphs.topLogits[$0] },
-                            emitted: Int(graphs.id[0]), prob: graphs.prob[0], blank: 1024)))
-                graphs.last = graphs.id[0]
-                swap(&graphs.before, &graphs.after)
-                try predict()
-            }
-        }
-        return emissions
-    }
-}
-
-private enum LoopKind: String {
-    case present = "present loop"
-    case graph = "BNNS loop"
-    case plain = "BLAS loop"
+    func reset() throws { loop.reset() }
 }
 
 private actor SplitWhole: WholeTakeHearing {
@@ -644,15 +250,15 @@ private actor SplitWhole: WholeTakeHearing {
     let extractor = UnifiedMelExtractor(windowSamples: 240_000)
     let loop: any Greedy
     let tokenizer: Tokenizer
-    private(set) var encodeMs: [Double] = []
-    private(set) var decodeMs: [Double] = []
+    private var encodeMs = 0.0
+    private var decodeMs = 0.0
 
-    init(_ directory: URL, _ kind: LoopKind) async throws {
+    init(_ directory: URL, pair: Bool) async throws {
         encoder = try await ModelWorkBenchmark.whole(directory)
-        switch kind {
-        case .present: loop = PresentLoop(try await ModelWorkBenchmark.present(directory))
-        case .graph: loop = try GraphLoop(directory, oneThread: true)
-        case .plain: loop = try PlainLoop(directory, ahead: 8, predictor: nil)
+        if pair {
+            loop = try pairLoop(directory)
+        } else {
+            loop = PresentLoop(try await ModelWorkBenchmark.present(directory))
         }
         tokenizer = try Tokenizer(
             vocabPath: directory.appending(path: ModelNames.ParakeetUnified.vocab))
@@ -672,8 +278,8 @@ private actor SplitWhole: WholeTakeHearing {
         loop.reset()
         let emissions = try loop.decode(
             encoded, 0..<min(frames.intValue, encoded.shape[2].intValue))
-        encodeMs.append(ms(encodedAt - began))
-        decodeMs.append(ms(ModelWorkBenchmark.clock.now - encodedAt))
+        encodeMs = ms(encodedAt - began)
+        decodeMs = ms(ModelWorkBenchmark.clock.now - encodedAt)
         var windows: [ChunkProcessor.TokenWindow] = emissions.map {
             (
                 token: $0.token, timestamp: $0.frame, confidence: $0.prob, duration: 0,
@@ -689,23 +295,155 @@ private actor SplitWhole: WholeTakeHearing {
             text: tokenizer.decode(ids: windows.map(\.token)), tokenTimings: timings)
     }
 
-    func last() -> (encode: Double, decode: Double) {
-        (encodeMs.last ?? 0, decodeMs.last ?? 0)
+    func last() -> (encode: Double, decode: Double) { (encodeMs, decodeMs) }
+}
+
+private final class Burners: Sendable {
+    private let stopped = Atomic(false)
+
+    init(_ count: Int) {
+        for _ in 0..<count {
+            let thread = Thread { [self] in
+                var value = 1.0001
+                while !stopped.load(ordering: .relaxed) {
+                    for _ in 0..<10_000 { value = (value * 1.0001).squareRoot() + 0.5 }
+                }
+                if value == 0 { print("") }
+            }
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+
+    func stop() { stopped.store(true, ordering: .relaxed) }
+}
+
+private struct Piece {
+    var samples: [Float]
+    var label: String
+    var kind: String
+    var carries = false
+    var stepped = false
+}
+
+private struct Dice {
+    var state: UInt64
+
+    mutating func next() -> Float {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Float(state >> 40) / Float(1 << 24)
+    }
+
+    mutating func pick(_ count: Int) -> Int { min(count - 1, Int(next() * Float(count))) }
+}
+
+private enum Identity {
+    static func hear(
+        _ loop: any Greedy, _ encoded: MLMultiArray, _ frames: Int, _ piece: Piece
+    ) throws -> [UnifiedRnntDecoder.Emission] {
+        if !piece.carries { loop.reset() }
+        guard piece.stepped else { return try loop.decode(encoded, 0..<frames) }
+        var heard: [UnifiedRnntDecoder.Emission] = []
+        for start in stride(from: 0, to: frames, by: 7) {
+            heard += try loop.decode(encoded, start..<min(start + 7, frames))
+        }
+        return heard
+    }
+
+    static func difference(
+        _ now: [UnifiedRnntDecoder.Emission], _ other: [UnifiedRnntDecoder.Emission]
+    ) -> String? {
+        for (index, (a, b)) in zip(now, other).enumerated() {
+            if a.token != b.token { return "token \(index): \(a.token) \(b.token)" }
+            if a.frame != b.frame { return "frame of token \(index): \(a.frame) \(b.frame)" }
+            if a.prob.bitPattern != b.prob.bitPattern {
+                return "probability of token \(index): \(a.prob) \(b.prob)"
+            }
+            if a.alternatives.map(\.token) != b.alternatives.map(\.token) {
+                return "runners-up of token \(index)"
+            }
+            if a.alternatives.map(\.prob.bitPattern) != b.alternatives.map(\.prob.bitPattern) {
+                return "runners-up probability of token \(index)"
+            }
+        }
+        return now.count == other.count ? nil : "count: \(now.count) \(other.count)"
+    }
+
+    static func pieces(of speech: [Float], _ name: String, count: Int, seed: UInt64) -> [Piece] {
+        var dice = Dice(state: seed)
+        let lengths = [0.6, 1.5, 3, 6, 10, 14.9]
+        let noises: [Float] = [0, 0.003, 0.01, 0.03, 0.1]
+        let gains: [(name: String, by: Float)] = [
+            ("normal", 1), ("quiet", 0.01), ("soft", 0.1), ("clipped", 12),
+        ]
+        var pieces: [Piece] = []
+        for index in 0..<count {
+            let seconds = lengths[index % lengths.count]
+            let length = Int(seconds * 16_000)
+            let start = dice.pick(max(1, speech.count - length))
+            let noise = noises[dice.pick(noises.count)]
+            let gain = gains[(index / lengths.count + index) % gains.count]
+            var samples = Array(speech[start..<min(speech.count, start + length)])
+            for at in samples.indices {
+                let hiss = noise * (dice.next() * 2 - 1)
+                let loud = (samples[at] + hiss) * gain.by
+                samples[at] = max(-1, min(1, loud))
+            }
+            let label = "\(name) from \(start), \(seconds) s, noise \(noise), \(gain.name)"
+            pieces.append(
+                Piece(
+                    samples: samples, label: label, kind: gain.name, carries: dice.pick(3) == 0,
+                    stepped: dice.pick(4) == 0))
+        }
+        return pieces
+    }
+
+    private static func sound(_ kind: String, _ at: Int, _ dice: inout Dice) -> Float {
+        let time = Float(at) / 16_000
+        switch kind {
+        case "noise": return dice.next() * 2 - 1
+        case "tone": return sin(time * 2764)
+        case "hum":
+            let low: Float = sin(time * 314)
+            let high: Float = sin(time * 942)
+            return low + 0.3 * high
+        case "clicks": return at % 5000 < 8 ? 1 : 0
+        case "knocks":
+            let fall: Float = exp(-Float(at % 9000) / 400)
+            let ring: Float = sin(time * 1200)
+            return fall * ring
+        case "sweep":
+            let pitch: Float = 400 + 200 * time
+            return sin(time * pitch)
+        case "steps": return at % 16_000 < 8000 ? 1 : -1
+        default: return 0
+        }
+    }
+
+    static func speechless() -> [Piece] {
+        var dice = Dice(state: 77)
+        let kinds = ["zeros", "noise", "tone", "hum", "clicks", "knocks", "sweep", "steps"]
+        let levels: [Float] = [0.0005, 0.01, 0.2]
+        var pieces: [Piece] = []
+        for index in 0..<72 {
+            let count = Int([1.0, 5, 14.9][index % 3] * 16_000)
+            let level = levels[(index / 3) % 3]
+            let kind = kinds[index / 9]
+            var samples = [Float](repeating: 0, count: count)
+            for at in samples.indices { samples[at] = level * sound(kind, at, &dice) }
+            pieces.append(
+                Piece(samples: samples, label: "no speech, \(kind) \(level)", kind: "no speech"))
+        }
+        return pieces
     }
 }
 
-@Suite(
-    .serialized, .enabled(if: ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"))
+private let benches = ProcessInfo.processInfo.environment["AWAAZ_BENCH"] == "1"
+private let checks = ProcessInfo.processInfo.environment["AWAAZ_DECODE_CHECK"] == "1"
+
+@Suite(.serialized, .enabled(if: benches))
 struct ModelWorkBenchmark {
     static let clock = ContinuousClock()
-
-    static func say(_ name: String, _ times: [Double]) {
-        let sorted = times.sorted()
-        guard let last = sorted.last else { return }
-        print(
-            "BENCH \(name): median \(fixed(sorted[sorted.count / 2], 3)) ms, worst \(fixed(last, 3)) ms, n \(times.count)"
-        )
-    }
 
     static func model() -> URL? {
         ProcessInfo.processInfo.environment["AWAAZ_BENCH_MODEL"].map { URL(filePath: $0) }
@@ -713,7 +451,11 @@ struct ModelWorkBenchmark {
 
     static func speech(_ name: String) throws -> [Float] {
         let folder = try #require(ProcessInfo.processInfo.environment["AWAAZ_BENCH_SPEECH"])
-        let file = try AVAudioFile(forReading: URL(filePath: folder).appending(path: name))
+        return try samples(of: URL(filePath: folder).appending(path: name))
+    }
+
+    static func samples(of url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
         let buffer = try #require(
             AVAudioPCMBuffer(
                 pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
@@ -769,159 +511,80 @@ struct ModelWorkBenchmark {
         return (encoded, min(frames.intValue, encoded.shape[2].intValue))
     }
 
-    static func seeded(_ count: Int, _ seed: UInt64) -> [Float] {
-        var state = seed
-        return (0..<count).map { _ in
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Float(state >> 40) / Float(1 << 23) - 1
+    @Test func aGraphsCost() async throws {
+        let directory = try #require(Self.model())
+        var builds: [Double] = []
+        for _ in 0..<12 {
+            let started = Self.clock.now
+            let loop = try pairLoop(directory)
+            builds.append(ms(Self.clock.now - started))
+            loop.reset()
         }
+        print("BENCH build both graphs: first \(fixed(builds[0])) ms, all \(spread(builds))")
+        let before = footprint()
+        let pair = try pairLoop(directory)
+        let built = footprint()
+        pair.reset()
+        try pair.predict()
+        try pair.joint.run()
+        let ran = footprint()
+        let sizes = [pair.predictor.graph.size, pair.joint.graph.size].map {
+            fixed(Double($0) / 1_048_576)
+        }
+        let work = [pair.predictor.workspaceBytes, pair.joint.workspaceBytes].map { $0 / 1024 }
+        print(
+            "BENCH memory of the pair: graphs \(sizes) MB, workspaces \(work) KB, footprint grew \(fixed(built - before)) MB built and \(fixed(ran - before)) MB after a run"
+        )
+        let start = footprint()
+        let loading = Self.clock.now
+        let present = PresentLoop(try await Self.present(directory))
+        let took = ms(Self.clock.now - loading)
+        let held = footprint()
+        let encoded = try MLMultiArray(shape: [1, 1024, 188], dataType: .float32)
+        encoded.withUnsafeMutableBytes { bytes, _ in
+            _ = memset(bytes.baseAddress!, 0, bytes.count)
+        }
+        _ = try present.decode(encoded, 0..<20)
+        print(
+            "BENCH Core ML pair: loaded in \(fixed(took)) ms, footprint grew \(fixed(held - start)) MB loaded and \(fixed(footprint() - start)) MB after 20 frames"
+        )
     }
 
-    @Test func decodeLoops() async throws {
+    @Test func bLoopsInRandomOrder() async throws {
         let directory = try #require(Self.model())
         let encoder = try await Self.whole(directory)
         let extractor = UnifiedMelExtractor(windowSamples: 240_000)
-        let present = PresentLoop(try await Self.present(directory))
         let loops: [(String, any Greedy)] = [
-            ("present Core ML", present),
-            ("Core ML loaded again", PresentLoop(try await Self.present(directory))),
-            ("BNNS joint and Core ML predictor", try MixedLoop(directory, graphJoint: true)),
-            ("Core ML joint and BNNS predictor", try MixedLoop(directory, graphJoint: false)),
-            ("BNNS graph, one thread", try GraphLoop(directory, oneThread: true)),
-            ("BNNS graph, threads", try GraphLoop(directory, oneThread: false)),
+            ("Core ML", PresentLoop(try await Self.present(directory))),
+            (
+                "both threaded",
+                try GraphLoop(directory, predictorOneThread: false, jointOneThread: false)
+            ),
+            ("pair", try pairLoop(directory)),
         ]
-        let files = try Self.speechFiles()
-        let first = try Self.speech(try #require(files.first))
+        let speech = try Self.speech(try #require(try Self.speechFiles().first))
         for seconds in [3.0, 14.9] {
             let (encoded, frames) = try await Self.encode(
-                encoder, extractor, Array(first[..<Int(seconds * 16_000)]))
-            for (name, loop) in loops {
-                var times: [Double] = []
-                for round in 0..<13 {
-                    loop.reset()
-                    let started = Self.clock.now
-                    _ = try loop.decode(encoded, 0..<frames)
-                    if round > 1 { times.append(ms(Self.clock.now - started)) }
-                }
-                Self.say("decode \(seconds) s, \(name)", times)
-            }
-        }
-        let tokenizer = try Tokenizer(
-            vocabPath: directory.appending(path: ModelNames.ParakeetUnified.vocab))
-        try await Self.compare(encoder, extractor, present, loops, files, tokenizer)
-    }
-
-    static func split(_ directory: URL, _ speech: [Float]) throws {
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .cpuOnly
-        let names = ModelNames.ParakeetUnified.self
-        let predictor = try MLModel(
-            contentsOf: directory.appending(path: names.decoderFile), configuration: configuration)
-        let joint = try MLModel(
-            contentsOf: directory.appending(path: names.jointDecisionFile),
-            configuration: configuration)
-        func array(_ shape: [NSNumber], _ type: MLMultiArrayDataType) throws -> MLMultiArray {
-            let array = try MLMultiArray(shape: shape, dataType: type)
-            array.withUnsafeMutableBytes { bytes, _ in
-                _ = memset(bytes.baseAddress!, 0, bytes.count)
-            }
-            return array
-        }
-        let state = UnifiedDecoderFeatureProvider(
-            targets: try array([1, 1], .int32), targetLength: try array([1], .int32),
-            hIn: try array([2, 1, 640], .float32), cIn: try array([2, 1, 640], .float32))
-        let step = UnifiedJointDecisionFeatureProvider(
-            encoderStep: try array([1, 1024, 1], .float32),
-            decoderStep: try array([1, 640, 1], .float32))
-        let graphs = try? GraphLoop(directory, oneThread: true)
-        for (name, run) in [
-            ("one Core ML predictor call", { _ = try predictor.prediction(from: state) }),
-            ("one Core ML joint call", { _ = try joint.prediction(from: step) }),
-            ("one BNNS predictor call", { _ = try graphs?.predictor.run() }),
-            ("one BNNS joint call", { _ = try graphs?.joint.run() }),
-        ] as [(String, () throws -> Void)] {
-            graphs?.reset()
-            try graphs?.predict()
-            for _ in 0..<50 { try run() }
-            let times = try (0..<400).map { _ in ms(try clock.measure(run)) }
-            say(name, times)
-        }
-    }
-
-    private static func compare(
-        _ encoder: MLModel, _ extractor: UnifiedMelExtractor, _ present: PresentLoop,
-        _ loops: [(String, any Greedy)], _ files: [String], _ tokenizer: Tokenizer
-    ) async throws {
-        struct Sum {
-            var windows = 0
+                encoder, extractor, Array(speech[..<Int(seconds * 16_000)]))
+            var times = [[Double]](repeating: [], count: loops.count)
             var tokens = 0
-            var otherText = 0
-            var otherFrame = 0
-            var worst = Float(0)
-            var runnersUp = 0
-        }
-        var sums = [Sum](repeating: Sum(), count: loops.count)
-        for file in files {
-            let speech = try speech(file)
-            for (loudness, carries) in [
-                (Float(0), false), (0.01, false), (0.01, true), (0.05, false),
-            ] {
-                for (_, loop) in loops { loop.reset() }
-                for start in stride(from: 0, to: speech.count - 48_000, by: 200_000) {
-                    let end = min(start + 238_400, speech.count)
-                    let noise = seeded(end - start, UInt64(start + 1))
-                    let samples = zip(speech[start..<end], noise).map { $0 + loudness * $1 }
-                    let (encoded, frames) = try await encode(encoder, extractor, samples)
-                    if !carries { present.reset() }
-                    let expected = try present.decode(encoded, 0..<frames)
-                    for (index, (name, loop)) in loops.enumerated() where index > 0 {
-                        if !carries { loop.reset() }
-                        let heard = try loop.decode(encoded, 0..<frames)
-                        sums[index].windows += 1
-                        sums[index].tokens += expected.count
-                        let sameText = heard.map(\.token) == expected.map(\.token)
-                        if !sameText || heard.map(\.frame) != expected.map(\.frame) {
-                            if sameText {
-                                sums[index].otherFrame += 1
-                            } else {
-                                sums[index].otherText += 1
-                            }
-                            let at =
-                                zip(heard, expected).enumerated().first {
-                                    $0.element.0.token != $0.element.1.token
-                                        || $0.element.0.frame != $0.element.1.frame
-                                }?.offset ?? min(heard.count, expected.count)
-                            let around = max(0, at - 3)
-                            func words(_ said: [UnifiedRnntDecoder.Emission]) -> String {
-                                said.dropFirst(around).prefix(8).map {
-                                    "\(tokenizer.piece(forId: $0.token) ?? "?")@\($0.frame):\(fixed(Double($0.prob), 3))"
-                                }.joined(separator: " ")
-                            }
-                            print(
-                                "BENCH differs, \(name), \(file) at \(start / 16_000) s, noise \(loudness), state carried \(carries), same tokens \(sameText): now [\(words(expected))] candidate [\(words(heard))]"
-                            )
-                            continue
-                        }
-                        for (new, old) in zip(heard, expected) {
-                            sums[index].worst = max(sums[index].worst, abs(new.prob - old.prob))
-                            if new.alternatives.map(\.token) != old.alternatives.map(\.token) {
-                                sums[index].runnersUp += 1
-                            }
-                        }
-                    }
+            for round in 0..<105 {
+                for index in loops.indices.shuffled() {
+                    loops[index].1.reset()
+                    let started = Self.clock.now
+                    tokens = try loops[index].1.decode(encoded, 0..<frames).count
+                    if round > 4 { times[index].append(ms(Self.clock.now - started)) }
                 }
             }
-        }
-        for (index, (name, _)) in loops.enumerated() where index > 0 {
-            let sum = sums[index]
-            print(
-                "BENCH same as present, \(name): \(sum.windows) windows, \(sum.tokens) tokens, \(sum.otherText) windows with other tokens, \(sum.otherFrame) with only another frame, worst probability change \(sum.worst), \(sum.runnersUp) tokens with other runners-up"
-            )
+            for (index, (name, _)) in loops.enumerated() {
+                print(
+                    "BENCH decode \(seconds) s, \(tokens) tokens, \(name): \(spread(times[index]))")
+            }
         }
     }
 
     private static func recognizer(
-        _ directory: URL, _ counter: Counter, live: Bool, split: SplitWhole? = nil
+        _ directory: URL, _ split: SplitWhole, pair: Bool
     ) -> UnifiedRecognizer {
         UnifiedRecognizer(
             modelsDirectory: directory,
@@ -931,54 +594,40 @@ struct ModelWorkBenchmark {
                 let configuration = MLModelConfiguration()
                 configuration.computeUnits = .cpuAndNeuralEngine
                 if let function = found.function { configuration.functionName = function }
-                var model: MLModel?
-                var decoder: UnifiedRnntDecoder?
-                if live {
-                    model = try await MLModel.load(
-                        contentsOf: found.url, configuration: configuration)
-                    decoder = try await ModelWorkBenchmark.present(directory)
+                let model = try await MLModel.load(
+                    contentsOf: found.url, configuration: configuration)
+                let vocab = directory.appending(path: ModelNames.ParakeetUnified.vocab)
+                if pair {
+                    return try LiveUnifiedEngine(
+                        config: latency.config, encoder: model,
+                        decoder: PairDecoder(directory), vocab: vocab)
                 }
+                let decoder = try await ModelWorkBenchmark.present(directory)
                 return try LiveUnifiedEngine(
-                    config: latency.config, encoder: CountedEncoder(model, counter),
-                    decoder: CountedDecoder(decoder, counter),
-                    vocab: directory.appending(path: ModelNames.ParakeetUnified.vocab))
+                    config: latency.config, encoder: model, decoder: decoder, vocab: vocab)
             },
             loadWhole: { @concurrent _ in
-                if let split {
-                    _ = try await split.transcribeWithTimings(
-                        [Float](repeating: 0, count: 16_000))
-                    return CountedWhole(engine: split, counter: counter)
-                }
-                let engine = WholeUnifiedEngine()
-                try await engine.loadModels(from: directory)
-                _ = try await engine.transcribe([Float](repeating: 0, count: 16_000))
-                return CountedWhole(engine: engine, counter: counter)
+                _ = try await split.transcribeWithTimings([Float](repeating: 0, count: 16_000))
+                return split
             })
     }
 
     private static func take(
-        _ recognizer: UnifiedRecognizer, _ counter: Counter, _ samples: [Float], paced: Bool,
-        _ name: String
-    ) async throws -> String {
-        counter.clear()
+        _ recognizer: UnifiedRecognizer, _ samples: [Float]
+    ) async throws -> (wait: Double, text: String, pasted: String) {
         let updates = try await recognizer.start(
             locale: Locale(identifier: "en_US"), vocabulary: [])
         let shown = Task.detached { for try await _ in updates {} }
         let began = clock.now
         var released = began
-        let used = cpuMs()
-        let chunk = paced ? 320 : 1600
-        for start in stride(from: 0, to: samples.count, by: chunk) {
-            if paced {
-                try await Task.sleep(
-                    until: began + .seconds(Double(start) / 16_000), clock: .continuous)
-            }
-            counter.add { $0.fed = Double(start + chunk) / 16_000 }
-            if start + chunk >= samples.count {
+        for start in stride(from: 0, to: samples.count, by: 320) {
+            try await Task.sleep(
+                until: began + .seconds(Double(start) / 16_000), clock: .continuous)
+            if start + 320 >= samples.count {
                 released = clock.now
                 await recognizer.released()
             }
-            let part = samples[start..<min(start + chunk, samples.count)]
+            let part = samples[start..<min(start + 320, samples.count)]
             let buffer = try #require(
                 AVAudioPCMBuffer(
                     pcmFormat: CaptureStream.format, frameCapacity: AVAudioFrameCount(part.count)))
@@ -992,47 +641,236 @@ struct ModelWorkBenchmark {
                     time: AVAudioTime(sampleTime: AVAudioFramePosition(start), atRate: 16_000),
                     level: AudioLevel(measuring: buffer)))
         }
-        let ended = clock.now
         let text = try await recognizer.finish()
-        let answered = clock.now
+        let wait = ms(clock.now - released)
         let pasted = await recognizer.lastPasted
         await recognizer.untilPutAway()
-        let cpu = cpuMs() - used
         _ = await shown.result
-        let sum = counter.tally
-        let seconds = Double(samples.count) / 16_000
-        print(
-            "BENCH \(name): fed in \(Int(ms(ended - began))) ms, end to text \(Int(ms(answered - ended))) ms, \(pasted?.rawValue ?? "none"), \(text.count) characters, CPU \(Int(cpu)) ms; live encoder \(sum.liveRuns) runs \(Int(sum.liveMs)) ms, live joint \(sum.liveJoint) predictor \(sum.livePredict) calls \(Int(sum.liveDecodeMs)) ms; whole \(sum.wholeRuns) windows over \(fixed(sum.wholeSeconds, 1)) s \(Int(sum.wholeMs)) ms, joint \(sum.wholeJoint) predictor \(sum.wholePredict) calls; per second of audio: encoder \(fixed(Double(sum.liveRuns + sum.wholeRuns) / seconds)), small calls \(fixed(Double(sum.liveJoint + sum.livePredict + sum.wholeJoint + sum.wholePredict) / seconds, 1))"
-        )
-        if paced, let last = sum.windows.last {
-            let earlier = sum.windows.dropLast()
-            let new = min(last.seconds, seconds - (earlier.last?.fed ?? 0))
-            print(
-                "BENCH \(name) release: release to text \(fixed(ms(answered - released), 0)) ms, last window began \(fixed(ms(last.began - released), 0)) ms after it and took \(fixed(last.took, 0)) ms over \(fixed(last.seconds, 1)) s, of which \(fixed(last.seconds - new, 1)) s an earlier rolling window heard; \(sum.windows.filter { $0.began >= released }.count) windows began after the release"
-            )
-        }
-        return text
+        return (wait, text, pasted?.rawValue ?? "none")
     }
 
-    @Test func callsPerSecond() async throws {
-        guard let directory = Self.model() else { return }
-        let counter = Counter()
-        let speech = try Self.speech(try #require(try Self.speechFiles().first))
-        let recognizer = Self.recognizer(directory, counter, live: true)
-        await recognizer.setRollingPass(true)
-        await recognizer.warmUp()
-        await recognizer.waitForWholeTake()
-        let file = Array(speech[..<min(speech.count, 70 * 16_000)])
-        let without = Self.recognizer(directory, counter, live: false)
-        await without.setRollingPass(true)
-        await without.warmUp()
-        await without.waitForWholeTake()
-        for _ in 0..<3 {
-            let with = try await Self.take(
-                recognizer, counter, file, paced: false, "file 70 s, as today")
-            let alone = try await Self.take(
-                without, counter, file, paced: false, "file 70 s, no live pass")
-            print("BENCH file text same without the live pass: \(with == alone)")
+    @Test func cReleaseToText() async throws {
+        struct Seen {
+            var wait: [Double] = []
+            var encode: [Double] = []
+            var decode: [Double] = []
+            var pasted: [String: Int] = [:]
         }
+        let directory = try #require(Self.model())
+        let now = try await SplitWhole(directory, pair: false)
+        let pair = try await SplitWhole(directory, pair: true)
+        let splits = [now, pair]
+        let recognizers = [
+            Self.recognizer(directory, now, pair: false),
+            Self.recognizer(directory, pair, pair: true),
+        ]
+        let files = try Self.speechFiles().filter { $0.contains("-180") }
+        let first = try Self.speech(try #require(files.first))
+        for recognizer in recognizers {
+            await recognizer.setRollingPass(true)
+            await recognizer.warmUp()
+            _ = try await Self.take(recognizer, Array(first.prefix(48_000)))
+        }
+        var seen: [Int: [Seen]] = [:]
+        var gains: [Int: [Double]] = [:]
+        var same = 0
+        var takes: [(seconds: Int, file: String)] = []
+        for seconds in [3, 10, 20] {
+            for index in 0..<12 { takes.append((seconds, files[index % files.count])) }
+        }
+        for take in takes.shuffled() {
+            let samples = Array(try Self.speech(take.file).prefix(take.seconds * 16_000))
+            var heard = ["", ""]
+            var waits = [0.0, 0.0]
+            for arm in [0, 1].shuffled() {
+                let result = try await Self.take(recognizers[arm], samples)
+                let last = await splits[arm].last()
+                heard[arm] = result.text
+                waits[arm] = result.wait
+                var arms = seen[take.seconds] ?? [Seen(), Seen()]
+                arms[arm].wait.append(result.wait)
+                arms[arm].encode.append(last.encode)
+                arms[arm].decode.append(last.decode)
+                arms[arm].pasted[result.pasted, default: 0] += 1
+                seen[take.seconds] = arms
+            }
+            if heard[0] == heard[1] { same += 1 }
+            gains[take.seconds, default: []].append(waits[0] - waits[1])
+        }
+        for seconds in [3, 10, 20] {
+            for (arm, name) in ["Core ML", "pair"].enumerated() {
+                let part = try #require(seen[seconds])[arm]
+                print(
+                    "BENCH release to text, \(seconds) s, \(name): \(spread(part.wait)); last window encoder \(spread(part.encode)); decode \(spread(part.decode)); pasted \(part.pasted)"
+                )
+            }
+            let sorted = try #require(gains[seconds]).sorted()
+            let all = sorted.map { fixed($0, 0) }.joined(separator: " ")
+            print(
+                "BENCH wait saved by the pair, same take, \(seconds) s: median \(fixed(sorted[sorted.count / 2], 0)) ms, all \(all)"
+            )
+        }
+        print("BENCH release to text: \(same) of \(takes.count) takes with the same text")
+    }
+
+    @Test func dIdentity() async throws {
+        let directory = try #require(Self.model())
+        let encoder = try await Self.whole(directory)
+        let extractor = UnifiedMelExtractor(windowSamples: 240_000)
+        let present = PresentLoop(try await Self.present(directory))
+        let again = PresentLoop(try await Self.present(directory))
+        let candidates: [(String, any Greedy)] = [
+            (
+                "both threaded",
+                try GraphLoop(directory, predictorOneThread: false, jointOneThread: false)
+            ),
+            ("pair", try pairLoop(directory)),
+        ]
+        let files = try Self.speechFiles()
+        var pieces: [Piece] = []
+        for (index, file) in files.enumerated() {
+            pieces += Identity.pieces(
+                of: try Self.speech(file), file, count: 1080 / files.count + 1,
+                seed: UInt64(index + 1))
+        }
+        pieces += Identity.speechless()
+        var kinds: [String: Int] = [:]
+        var tokens = 0
+        var speechlessTokens = 0
+        var controls = 0
+        var failed: [String: Int] = [:]
+        func judge(
+            _ name: String, _ now: [UnifiedRnntDecoder.Emission],
+            _ other: [UnifiedRnntDecoder.Emission], _ piece: Piece
+        ) {
+            guard let difference = Identity.difference(now, other) else { return }
+            failed[name, default: 0] += 1
+            guard failed[name, default: 0] <= 8 else { return }
+            print(
+                "BENCH differs, \(name), \(piece.label), carried \(piece.carries), stepped \(piece.stepped): \(difference)"
+            )
+        }
+        var kept: [(MLMultiArray, Int, [UnifiedRnntDecoder.Emission], Piece)] = []
+        for (index, piece) in pieces.enumerated() {
+            let (encoded, frames) = try await Self.encode(encoder, extractor, piece.samples)
+            let now = try Identity.hear(present, encoded, frames, piece)
+            for (name, loop) in candidates {
+                judge(name, now, try Identity.hear(loop, encoded, frames, piece), piece)
+            }
+            if !piece.carries, index % 4 == 0 {
+                controls += 1
+                judge("Core ML again", now, try Identity.hear(again, encoded, frames, piece), piece)
+            }
+            if !piece.carries, index % 5 == 0 { kept.append((encoded, frames, now, piece)) }
+            tokens += now.count
+            if piece.kind == "no speech" { speechlessTokens += now.count }
+            kinds[piece.kind, default: 0] += 1
+        }
+        let carried = pieces.filter(\.carries).count
+        let stepped = pieces.filter(\.stepped).count
+        print(
+            "BENCH identity, quiet machine: \(pieces.count) windows, \(tokens) tokens (\(speechlessTokens) without speech), \(files.count) voice files, \(kinds), \(carried) carried, \(stepped) stepped, \(controls) also on a second Core ML load; differing windows \(failed)"
+        )
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        for burning in [cores, cores * 3] {
+            failed = [:]
+            let burners = Burners(burning)
+            defer { burners.stop() }
+            let loops: [(String, any Greedy)] = [("Core ML", present)] + candidates
+            var times = [[Double]](repeating: [], count: loops.count)
+            for (encoded, frames, now, piece) in kept {
+                for index in loops.indices.shuffled() {
+                    let started = Self.clock.now
+                    let heard = try Identity.hear(loops[index].1, encoded, frames, piece)
+                    times[index].append(ms(Self.clock.now - started))
+                    judge(loops[index].0, now, heard, piece)
+                }
+            }
+            print(
+                "BENCH identity, \(burning) busy threads on \(cores) cores: \(kept.count) windows, differing windows \(failed)"
+            )
+            for (index, (name, _)) in loops.enumerated() {
+                print(
+                    "BENCH decode under \(burning) busy threads, \(name): \(spread(times[index]))")
+            }
+        }
+    }
+}
+
+@Suite(.serialized, .enabled(if: checks))
+struct DecodeLoopCheck {
+    static let said = """
+        Please move the garden meeting to Friday at half past three. We could also paint a small \
+        kettle near the window, then walk to the lake if the weather stays dry. The invoice for one \
+        hundred and forty two dollars went out on the ninth of March. If the server returns a four \
+        oh four, retry twice, then show the error page. There were seventeen boxes in the attic, \
+        and three of them were full of maps. He said, wait, no, start over. Remember to water the \
+        tomatoes, feed the cat, and lock the back door.
+        """
+
+    static func speak(_ rate: Int, into folder: URL) async throws -> [Float] {
+        let file = folder.appending(path: "\(rate).wav")
+        let say = Process()
+        say.executableURL = URL(filePath: "/usr/bin/say")
+        say.arguments = [
+            "-r", "\(rate)", "-o", file.path(percentEncoded: false),
+            "--data-format=LEF32@16000", said,
+        ]
+        try await withCheckedThrowingContinuation { (ended: CheckedContinuation<Void, any Error>) in
+            say.terminationHandler = { _ in ended.resume() }
+            do {
+                try say.run()
+            } catch {
+                say.terminationHandler = nil
+                ended.resume(throwing: error)
+            }
+        }
+        return try ModelWorkBenchmark.samples(of: file)
+    }
+
+    @Test func theLoopsHearTheSame() async throws {
+        let models = try #require(ProcessInfo.processInfo.environment["AWAAZ_ENGLISH_MODELS"])
+        let directory = URL(filePath: models)
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-decode-check-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let encoder = try await ModelWorkBenchmark.whole(directory)
+        let extractor = UnifiedMelExtractor(windowSamples: 240_000)
+        let present = PresentLoop(try await ModelWorkBenchmark.present(directory))
+        let pair = try pairLoop(directory)
+        var pieces = Identity.speechless()
+        for rate in [140, 180, 240] {
+            let speech = try await Self.speak(rate, into: folder)
+            try #require(speech.count > 240_000)
+            pieces += Identity.pieces(of: speech, "\(rate)", count: 120, seed: UInt64(rate))
+        }
+        var same = true
+        var tokens = 0
+        var times: [String: [Double]] = [:]
+        for piece in pieces {
+            let began = ModelWorkBenchmark.clock.now
+            let (encoded, frames) = try await ModelWorkBenchmark.encode(
+                encoder, extractor, piece.samples)
+            times["encoder", default: []].append(ms(ModelWorkBenchmark.clock.now - began))
+            var heard: [[UnifiedRnntDecoder.Emission]] = [[], []]
+            for index in [0, 1].shuffled() {
+                let loop: any Greedy = index == 0 ? present : pair
+                let started = ModelWorkBenchmark.clock.now
+                heard[index] = try Identity.hear(loop, encoded, frames, piece)
+                let took = ms(ModelWorkBenchmark.clock.now - started)
+                if piece.samples.count > 230_000 {
+                    times[index == 0 ? "decode now" : "decode pair", default: []].append(took)
+                }
+            }
+            tokens += heard[0].count
+            if Identity.difference(heard[0], heard[1]) != nil { same = false }
+        }
+        let passed = same && tokens > 1000
+        print("DECODE CHECK \(passed ? "PASS" : "FAIL")")
+        for (name, taken) in times.sorted(by: { $0.key < $1.key }) {
+            print("DECODE CHECK \(name): \(spread(taken))")
+        }
+        #expect(passed)
     }
 }

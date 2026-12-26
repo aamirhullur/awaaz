@@ -35,7 +35,7 @@ jobs:
   # suites named by the regex on the first line of bench/filter, with AWAAZ_BENCH=1.
   bench:
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Machine
@@ -53,9 +53,9 @@ jobs:
           echo "AWAAZ_BENCH_MODEL=$(dirname "$(find "$RUNNER_TEMP/model/files" -name vocab.json | head -1)")" >> "$GITHUB_ENV"
           echo "AWAAZ_BENCH_SPEECH=$RUNNER_TEMP/speech" >> "$GITHUB_ENV"
           say -v '?' | grep en_ | head -30
-          for voice in Samantha Daniel Karen Moira Rishi Tessa; do
-            say -v "$voice" -f bench/speech.txt -o "$RUNNER_TEMP/speech/$voice.wav" --data-format=LEF32@16000 || true
-          done
+          for voice in Samantha Daniel Karen Moira Rishi Tessa Fred Ralph Kathy Albert Junior Aman; do
+            for rate in 130 180 260; do echo "$voice $rate"; done
+          done | xargs -P 3 -n 2 sh -c 'say -v "$0" -r "$1" -f bench/speech.txt -o "$RUNNER_TEMP/speech/$0-$1.wav" --data-format=LEF32@16000 || true'
           ls -l "$RUNNER_TEMP/speech"
       - name: Bench
         env:

@@ -56,9 +56,6 @@ import Testing
         ),
         "AwaazParakeetTests/ModelWorkBenchmark.swift": .init(
             [
-                "let started = ContinuousClock.now", "let took = ms(ContinuousClock.now - started)",
-                "let started = ContinuousClock.now", "let took = ms(ContinuousClock.now - started)",
-                "let started = ContinuousClock.now", "let took = ms(ContinuousClock.now - started)",
                 "static let clock = ContinuousClock()",
                 "try await Task.sleep(until: began + .seconds(Double(start) / 16_000), clock: .continuous)",
             ],
