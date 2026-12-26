@@ -79,7 +79,7 @@ extension TakeStore {
                 repeat {
                     let name = left[next]
                     next += 1
-                    guard try !Self.isClaimed(name, db) else { continue }
+                    _ = try Self.isClaimed(name, db)
                     if let limit, !wasChanged(name, before: limit) { continue }
                     switch removeSealedAudio(name) {
                     case nil:
