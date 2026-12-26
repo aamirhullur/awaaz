@@ -1804,7 +1804,7 @@ A height fraction as a y coordinate: silence sits one point above the bottom of 
 
 Where: `Sources/Awaaz/Trace/TraceView.swift` (TraceView)
 
-The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing from the display clock while `isRunning`.
+The trace and the caret: the take's last 3.2 s of level as one 1.5 pt line, newest at the right beside the caret, scrolling and springing while `isRunning`, moved by Core Animation (D442). The caret blinks from a clock of its own, which runs only while the take is being written.
 
 ### D314. App icon falls back when unbundled
 
@@ -2491,3 +2491,19 @@ Where: `Sources/Awaaz/Preview/PreviewSettlingWords.swift` (PreviewSettlingWords)
 The words were drawn again on every display frame of a take, though they change only while a word fades in, turns firm or is replaced. The text knows when the last of those ends, so a task waits for that moment once and pauses the clock; new words change the moment and start it again.
 
 An earlier try, recorded in D428, found that this costs more while the trace beside the words has a clock of its own. In the whole app it did not: on a GitHub runner at 60 Hz the main thread worked 107, 97 and 100 ms a second at 8, 25 and 750 words, against 157, 174 and 207 with the clock running, and 178 against 233 with words arriving (2026-12-26).
+
+### D442. Core Animation moves the trace's line between levels
+
+Where: `Sources/Awaaz/Trace/TraceLine.swift` (TraceLine, TraceLineView), `Sources/Awaaz/Take/LevelHistory.swift` (LevelHistory.glide(from:springs:)), `Sources/Awaaz/Trace/TraceView.swift` (TraceView.line), `Tests/AwaazTests/TraceGlideTests.swift`, `Tests/AwaazUITests/TraceDrawingTests.swift`
+
+The line was drawn again by SwiftUI on every display frame of a take. Its whole path until the next level is known the moment a level arrives, so the app now hands that path to Core Animation once per level, about 12 times a second, and draws nothing in between. With the words at rest (D443) that takes the main thread from about 90 ms to 25 ms a second. Without that it saves nothing, because the words' clock still redraws every frame, so it goes in after D443 (measured on a GitHub runner at 60 Hz, 2026-12-26). The window server's own work, 230 to 330 ms a second on that runner, stays about the same.
+
+`LevelHistory.glide(from:springs:)` samples the same function that drew each frame before: 240 times a second for the 0.25 s spring, and straight lines after it, since the scroll has a constant speed. A point enters at the right and leaves at the left when the scroll passes a whole bucket, so there are two samples around each such moment. Every sample has the same number of points, as Core Animation needs to go from one path to the next; points that are not shown lie on the last one that is. The line is laid out from the slot's right edge, so a slot that grows moves it without a new path. While it grows its right edge falls between two pixels, and SwiftUI rounds a Canvas's edge to the nearer one but cuts an AppKit view's width down. So the view is always as wide as the widest slot, which is whole, and is held at the slot's right edge: the line then lands on the same pixel as a Canvas does. The test compares the two drawings at widths and places between pixels.
+
+A level that comes late finds the line at rest at the end of its path, as it was before.
+
+A new path takes a frame or so to reach the window server, and by then the old one has ended, so the line rested between two levels and then caught up. Each path therefore starts `handOver` (34 ms, two frames at 60 Hz) after its level, on top of the old path, which goes on until then. The line is that much behind the sound and never has to jump. In nine films with the old and new line on the same levels, the line stood nearly still for 75 frame steps when drawn from the display clock, 153 without the hand over and 26 with it. Delays from 17 to 50 ms did equally well.
+
+Core Animation smooths a path's edges in its own way, and a dense zigzag came out about 5% fuller at 1x. The line is therefore drawn at twice the screen's scale and scaled down (`rasterizationScale`), which came closest to the old line of the 13 settings tried, at 1x and at 2x, for no measurable work. No pixel is now more than 39 of 255 from the old line, against 95 before.
+
+Over ten made-up takes (a start, talk, silence, loud, late, missing and bunched levels, a stalled main thread, a release and a short take) no point of the new path is more than 0.07 pt from the old one at the same moment of the take.
