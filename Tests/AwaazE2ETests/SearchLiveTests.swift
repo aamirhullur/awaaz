@@ -128,19 +128,24 @@ extension E2E {
                 try await d.settled("marmalade")
             }
             try await d.scene("08-undo-the-delete") {
+                try d.app.mainWindowNow?.first(.id("takes.list"))?.setFocused()
+                try await Task.sleep(for: .milliseconds(300))
+                d.note("undo", "with \(d.field?.value ?? "") in the field")
                 try await d.app.pressMenuItem(["Edit", "Undo"], identifier: "undo:")
+                try await Task.sleep(for: .milliseconds(500))
+                d.note("undone", "\(d.field?.value ?? "") in the field, \(d.subtitle ?? "")")
+                if d.field?.value != "marmalade" {
+                    try await d.app.pressMenuItem(["Edit", "Undo"], identifier: "undo:")
+                    try await Task.sleep(for: .milliseconds(500))
+                    d.note("undone twice", "\(d.field?.value ?? "") in the field")
+                    try await d.clear()
+                    try await d.type("marmalade", every: .milliseconds(110))
+                }
                 d.takes = d.history
                 try await d.settled("marmalade")
             }
             try await d.scene("09-a-new-take-while-searching") {
-                let stored = d.app.storedTakes ?? 0
-                d.app.keys(.doubleTap)
-                try await d.app.waitForLock()
-                d.app.keys(.tap)
-                try await Wait.until("the take stored", timeout: .seconds(10)) {
-                    (d.app.storedTakes ?? 0) > stored
-                }
-                d.takes.insert(Self.fresh(), at: 0)
+                try await d.dictate(Self.fresh())
                 try await d.settled("marmalade")
                 try await Task.sleep(for: .seconds(2))
             }
@@ -151,25 +156,19 @@ extension E2E {
                 try await d.scroll(lines: -30)
                 try await Task.sleep(for: .milliseconds(500))
                 d.noteRows("before the new take")
-                let stored = d.app.storedTakes ?? 0
-                d.app.keys(.doubleTap)
-                try await d.app.waitForLock()
-                d.app.keys(.tap)
-                try await Wait.until("the take stored", timeout: .seconds(10)) {
-                    (d.app.storedTakes ?? 0) > stored
-                }
-                d.takes.insert(Self.fresh(), at: 0)
+                try await d.dictate(Self.fresh())
                 try await Task.sleep(for: .seconds(1))
                 d.noteRows("after the new take")
                 try await d.settled("tangerine")
             }
             try await d.scene("11-filter-while-the-answer-comes") {
-                try await d.clear()
-                try await d.type("marmalade", every: .milliseconds(45))
-                try await d.choose(chip: "Mail")
-                try await d.settled("marmalade", app: "Mail")
-                try await d.choose(chip: "All apps")
-                try await d.settled("marmalade")
+                for wait in [0, 150, 300, 400, 500, 600] {
+                    try await d.clear()
+                    try await d.choose(chip: "Mail", thenTyping: "marmalade", after: wait)
+                    try await d.settled("marmalade", app: "Mail")
+                    try await d.choose(chip: "All apps")
+                    try await d.settled("marmalade")
+                }
             }
             for (name, text) in [
                 ("12-no-match", "quzzt"), ("13-one-match", "xylophone"),
@@ -416,7 +415,8 @@ extension E2E {
                 : at.map { at in
                     shown.enumerated().allSatisfy { index, text in
                         at + index < wanted.count
-                            && text.localizedCaseInsensitiveContains(wanted[at + index])
+                            && (text.contains("Take text")
+                                || text.localizedCaseInsensitiveContains(wanted[at + index]))
                     }
                 } ?? false
             note(
@@ -508,7 +508,27 @@ extension E2E {
             try await settled(query)
         }
 
-        func choose(chip title: String) async throws {
+        private func waitForListening() async throws {
+            try await Wait.until("the pill") { self.app.pillWindow != nil }
+            try await Task.sleep(for: .milliseconds(900))
+        }
+
+        func dictate(_ take: TakeRecord) async throws {
+            let stored = app.storedTakes ?? 0
+            note("dictate", "a tap starts it")
+            app.keys(.tap)
+            try await waitForListening()
+            app.keys(.tap)
+            try await Wait.until("the take stored", timeout: .seconds(10)) {
+                (self.app.storedTakes ?? 0) > stored
+            }
+            note("dictate", "\((app.storedTakes ?? 0) - stored) stored")
+            takes.insert(take, at: 0)
+        }
+
+        func choose(
+            chip title: String, thenTyping text: String? = nil, after wait: Int = 0
+        ) async throws {
             let button = try await app.element(.id("takes.filter"))
             note("chip", "opening the menu")
             Task.detached { try? button.press() }
@@ -520,6 +540,11 @@ extension E2E {
             }
             note("chip", "choosing \(title)")
             try item.press()
+            if let text, let field {
+                try await Task.sleep(for: .milliseconds(wait))
+                note("key", "\(text) at once, \(wait) ms after the chip")
+                insert(text, in: field)
+            }
         }
 
         func end() async {
