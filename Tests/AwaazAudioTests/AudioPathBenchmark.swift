@@ -63,17 +63,15 @@ struct AudioPathBenchmark {
         let stopping = Atomic<Bool>(false)
         let reads = Atomic<Int>(0)
         let done = DispatchGroup()
-        withoutActuallyEscaping({ @Sendable in
+        DispatchQueue.global(qos: .userInitiated).async(group: done) {
             while !stopping.load(ordering: .acquiring) {
                 _ = OtherAudioMuter.processes()
                 reads.add(1, ordering: .relaxed)
             }
-        }) { work in
-            DispatchQueue.global(qos: .userInitiated).async(group: done, execute: work)
-            body()
-            stopping.store(true, ordering: .releasing)
-            done.wait()
         }
+        body()
+        stopping.store(true, ordering: .releasing)
+        done.wait()
         print("BENCH process reads running meanwhile: \(reads.load(ordering: .relaxed))")
     }
 
@@ -136,7 +134,8 @@ struct AudioPathBenchmark {
                 _ = AudioProperty.value(kAudioProcessPropertyPID, of: object, initial: pid_t(-1))
                 _ = AudioProperty.value(
                     kAudioProcessPropertyBundleID, of: object,
-                    initial: Unmanaged<CFString>?.none)??.takeRetainedValue()
+                    initial: Unmanaged<CFString>?.none
+                ).flatMap { $0 }?.takeRetainedValue()
             }
         }
         let pids = OtherAudioMuter.processes().map(\.pid)
