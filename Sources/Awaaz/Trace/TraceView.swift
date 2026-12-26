@@ -10,23 +10,34 @@ struct TraceView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
-            HStack(spacing: Brand.Panel.caretGap) {
-                trace(at: timeline.date)
-                    .frame(width: slotWidth, height: Brand.Panel.traceHeight)
+        HStack(spacing: Brand.Panel.caretGap) {
+            line
+                .frame(width: slotWidth, height: Brand.Panel.traceHeight)
+            TimelineView(.animation(minimumInterval: nil, paused: !isBlinking)) { timeline in
                 RoundedRectangle(cornerRadius: Brand.Panel.caretRadius, style: .continuous)
                     .fill(caretColor)
-                    .frame(width: Brand.Panel.caretWidth, height: Brand.Panel.traceHeight)
                     .opacity(isCaretOn(at: timeline.date) ? 1 : 0)
             }
+            .frame(width: Brand.Panel.caretWidth, height: Brand.Panel.traceHeight)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Microphone level")
         .accessibilityValue("\(levels.levelPercent) percent")
     }
 
-    private func trace(at now: Date) -> some View {
-        let points = levels.points(at: now, springs: !reduceMotion)
+    @ViewBuilder private var line: some View {
+        if isRunning {
+            TraceLine(levels: levels, color: lineColor, springs: !reduceMotion)
+                .allowsHitTesting(false)
+                .transition(.identity)
+        } else {
+            still
+                .transition(.identity)
+        }
+    }
+
+    private var still: some View {
+        let points = levels.points(at: .now, springs: !reduceMotion)
         let color = lineColor
         return Canvas { context, size in
             context.clip(
@@ -49,6 +60,10 @@ struct TraceView: View {
 
     private var caretColor: Color {
         style == .draining ? Brand.Color.writing : Brand.Color.textPrimary
+    }
+
+    private var isBlinking: Bool {
+        isRunning && style == .draining && !reduceMotion
     }
 
     private func isCaretOn(at now: Date) -> Bool {

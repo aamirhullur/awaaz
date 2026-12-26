@@ -61,7 +61,7 @@ nonisolated struct LevelHistory: Equatable {
     func points(at now: Date, springs: Bool) -> [Point] {
         let position = scrollPosition(at: now)
         // ADR 0011 D294
-        let newest = releasedAt == nil ? count - 1 : Int(position.rounded(.up))
+        let newest = newestIndex(at: position)
         let oldest = max(-1, newest - Self.capacity)
         var points: [Point] = []
         points.reserveCapacity(newest - oldest + 1)
@@ -73,6 +73,46 @@ nonisolated struct LevelHistory: Equatable {
                 Point(distance: distance, height: height(of: index, at: now, springs: springs)))
         }
         return points
+    }
+
+    // ADR 0011 D442
+    func glide(from now: Date, springs: Bool) -> Glide {
+        let start = scrollPosition(at: now)
+        let oldest = max(-1, newestIndex(at: start) - Self.capacity)
+        let end =
+            releasedAt == nil
+            ? Double(count) : max(start, Double(count + Self.capacity + 1))
+        let newest = Int(end.rounded(.up)) - 1
+        let scroll = (end - start) * Self.bucketSeconds
+        let spring = springs ? Self.springSeconds - now.timeIntervalSince(springSince) : 0
+        let settled = buckets.isEmpty ? 0 : max(0, spring)
+        let moments = Set(stride(from: 0, to: settled, by: Self.springStep))
+            .union([0, settled, scroll]).sorted()
+        let frames = moments.map { moment in
+            let date = now.addingTimeInterval(moment)
+            let position = min(end, start + moment / Self.bucketSeconds)
+            return (oldest...max(oldest, newest)).map { index in
+                Point(
+                    distance: position - Double(index + 1),
+                    height: height(of: index, at: date, springs: springs))
+            }
+        }
+        return Glide(moments: moments, frames: frames)
+    }
+
+    // ADR 0011 D442
+    struct Glide: Equatable {
+        let moments: [Double]
+        let frames: [[Point]]
+
+        var duration: Double { moments.last ?? 0 }
+    }
+
+    private static let springSeconds = 0.25
+    private static let springStep = 1.0 / 240
+
+    private func newestIndex(at position: Double) -> Int {
+        releasedAt == nil ? count - 1 : Int(position.rounded(.up))
     }
 
     var pillSlotWidth: CGFloat {
