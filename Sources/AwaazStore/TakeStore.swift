@@ -144,9 +144,19 @@ public final class TakeStore: Sendable {
     }
 
     // ADR 0007 D99
-    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, pausing for `searchGap` when something waits for it, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, standing back for `searchPause` when something else wants it, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
     @concurrent public func takes(
         matching query: String, limit: Int, before: Date
+    ) async throws -> [TakeRecord] {
+        try await takes(matching: query, limit: limit, before: before) { store in
+            if store.queue.isWanted { usleep(Self.searchPause) }
+        }
+    }
+
+    // ADR 0007 D99
+    @concurrent func takes(
+        matching query: String, limit: Int, before: Date, inSlicesOf size: Int = searchSlice,
+        afterEach: @escaping @Sendable (TakeStore) throws -> Void
     ) async throws -> [TakeRecord] {
         var found: [TakeRecord] = []
         var end: Double? = before.timeIntervalSinceReferenceDate
@@ -154,20 +164,21 @@ public final class TakeStore: Sendable {
             try Task.checkCancellation()
             let left = limit - found.count
             let slice = try await onQueue { store in
-                try store.slice(matching: query, limit: left, before: before)
+                let slice = try store.slice(of: size, matching: query, limit: left, before: before)
+                try afterEach(store)
+                return slice
             }
             found += slice.takes
             end = slice.start
-            if queue.hasWaiter { try await Task.sleep(for: Self.searchGap) }
         }
         return found
     }
 
     static let searchSlice = 500
-    private static let searchGap: Duration = .microseconds(500)
+    private static let searchPause: useconds_t = 50
 
     private func slice(
-        matching query: String, limit: Int, before: Double
+        of size: Int, matching query: String, limit: Int, before: Double
     ) throws -> (takes: [TakeRecord], start: Double?) {
         try queue.read { db in
             let start = try Double.fetchOne(
@@ -176,7 +187,7 @@ public final class TakeStore: Sendable {
                     SELECT startedAt FROM takes WHERE startedAt < ?
                     ORDER BY startedAt DESC LIMIT 1 OFFSET ?
                     """,
-                arguments: [before, Self.searchSlice - 1])
+                arguments: [before, size - 1])
             var request = Self.holding(query, before: before)
             if let start {
                 request = request.filter(TakeRow.Columns.startedAt >= start)

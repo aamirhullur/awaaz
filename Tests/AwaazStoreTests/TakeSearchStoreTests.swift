@@ -134,6 +134,85 @@ import Testing
         }
     }
 
+    static func plain(_ start: Double, _ text: String) -> TakeRecord {
+        TakeRecord(
+            startedAt: Date(timeIntervalSinceReferenceDate: start), durationMs: 1500,
+            rawText: text, finalText: text, mode: .dictate)
+    }
+
+    @Test(arguments: [1, 2, 7, 10])
+    func takesChangedBetweenSlicesLoseAndRepeatNoOtherTake(size: Int) async throws {
+        try await withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            let takes = (0..<60).map { index in
+                Self.plain(Self.start - Double(index / 4), index % 3 == 0 ? "tarn" : "plim")
+            }
+            try await store.queue.write { db in
+                for (index, take) in takes.enumerated() {
+                    try TakeRow(
+                        take,
+                        createdAt: Date(timeIntervalSinceReferenceDate: Self.start - Double(index))
+                    ).insert(db)
+                }
+            }
+            let changed = Mutex<Set<UUID>>([])
+            let slices = Mutex(0)
+            let found = try await store.takes(
+                matching: "plim", limit: 100, before: .distantFuture, inSlicesOf: size
+            ) { store in
+                let round = slices.withLock { count in
+                    count += 1
+                    return count
+                }
+                let edge = min(round * size, 40)
+                let gone = takes[(edge * 7) % 48]
+                let back = takes[(edge * 5 + 1) % 48]
+                let fixed = takes[(edge * 3 + 2) % 48]
+                let new = Self.plain(Self.start - Double(edge / 4), "plim new")
+                changed.withLock {
+                    $0.formUnion([gone.id, back.id, fixed.id, new.id])
+                    if round == 2 { $0.formUnion(takes[52...].map(\.id)) }
+                }
+                try store.delete(id: gone.id)
+                if try store.take(id: back.id) != nil {
+                    try store.delete(id: back.id)
+                    try store.save(back, audio: nil)
+                }
+                if try store.take(id: fixed.id) != nil {
+                    try store.update(id: fixed.id, finalText: round % 2 == 0 ? "plim" : "tarn")
+                }
+                try store.save(new, audio: nil)
+                if round == 2 { try store.deleteTakes(startedBefore: takes[52].startedAt) }
+            }
+            #expect(slices.withLock { $0 } > 3)
+            #expect(Set(found.map(\.id)).count == found.count)
+            #expect(found.map(\.startedAt) == found.map(\.startedAt).sorted(by: >))
+            let still = takes.filter { take in
+                take.finalText == "plim" && !changed.withLock { $0.contains(take.id) }
+            }
+            #expect(!still.isEmpty)
+            #expect(Set(still.map(\.id)).isSubset(of: found.map(\.id)))
+            let again = try await store.takes(
+                matching: "plim", limit: 100, before: .distantFuture, inSlicesOf: size
+            ) { _ in }
+            #expect(
+                try again == Self.wholeScan(store, "plim", limit: 100, before: .distantFuture))
+        }
+    }
+
+    @Test func theStoreIsWantedWhileAnAccessRunsOrWaits() async throws {
+        try await withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            #expect(!store.queue.isWanted)
+            #expect(try store.queue.read { _ in store.queue.isWanted })
+            #expect(!store.queue.isWanted)
+            #expect(throws: CancellationError.self) {
+                try store.queue.read { _ in throw CancellationError() }
+            }
+            #expect(!store.queue.isWanted)
+        }
+    }
+
     @Test func aCancelledSearchReadsNothingMore() async throws {
         try await withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())

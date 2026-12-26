@@ -5,23 +5,30 @@ import os
 
 // ADR 0012 D73
 final class StoreQueue: Sendable {
+    private let wanted = Atomic(0)
     private let database: DatabaseQueue
     private let closed = OSAllocatedUnfairLock(initialState: false)
-    private let waiting = Atomic(0)
-
-    // ADR 0007 D99
-    var hasWaiter: Bool { waiting.load(ordering: .relaxed) > 0 }
 
     init(_ database: DatabaseQueue) {
         self.database = database
     }
 
+    // ADR 0007 D99
+    /// Whether an access is running or waits for the one that is.
+    var isWanted: Bool { wanted.load(ordering: .relaxed) > 0 }
+
+    private func queued<T>(_ access: () throws -> T) throws -> T {
+        wanted.add(1, ordering: .relaxed)
+        defer { wanted.subtract(1, ordering: .relaxed) }
+        return try open(access)
+    }
+
     func read<T>(_ value: (Database) throws -> T) throws -> T {
-        try open { try database.read(value) }
+        try queued { try database.read(value) }
     }
 
     func write<T>(_ updates: (Database) throws -> T) throws -> T {
-        try open { try database.write(updates) }
+        try queued { try database.write(updates) }
     }
 
     func write<T: Sendable>(
@@ -34,7 +41,7 @@ final class StoreQueue: Sendable {
         _ kind: Database.TransactionKind? = nil,
         _ updates: (Database) throws -> Database.TransactionCompletion
     ) throws {
-        try open { try database.inTransaction(kind, updates) }
+        try queued { try database.inTransaction(kind, updates) }
     }
 
     func close() throws {
@@ -46,9 +53,7 @@ final class StoreQueue: Sendable {
     }
 
     private func open<T>(_ access: () throws -> T) throws -> T {
-        waiting.add(1, ordering: .relaxed)
-        return try closed.withLockUnchecked { closed in
-            waiting.subtract(1, ordering: .relaxed)
+        try closed.withLockUnchecked { closed in
             guard !closed else { throw TakeStoreError.closed }
             return try access()
         }

@@ -12,6 +12,11 @@ import Testing
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),
+        "AwaazStore/TakeStore.swift": (
+            1,
+            "a search over takes stands back for 50 microseconds when a save or a read waits for the "
+                + "store, on a Dispatch queue, never on the main thread or the pool (ADR 0007 D99)"
+        ),
         "Awaaz/Reliability/HangWatchdog.swift": (
             3,
             "the watchdog's own thread, outside Swift concurrency: its sleep, sample and footprint"

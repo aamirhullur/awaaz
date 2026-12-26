@@ -245,11 +245,9 @@ import Testing
             history.query = "marrakesh"
             #expect(history.filteredRows.isEmpty)
             #expect(!history.searchIsSlow)
-            #expect(await eventually { store.queue.hasWaiter })
             write.release()
             #expect(await write.failure() == nil)
             await history.search?.value
-            #expect(!store.queue.hasWaiter)
             #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
             #expect(!history.searchIsSlow)
             #expect(history.error == nil)
