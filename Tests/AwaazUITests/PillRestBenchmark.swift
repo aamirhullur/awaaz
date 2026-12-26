@@ -16,7 +16,6 @@ extension OffscreenUI {
             let count = Int(environment["PILL_WORDS"] ?? "") ?? 8
             PreviewView.old = side == "before"
             PreviewView.stopsTextClock = side == "stopped"
-            PreviewTail.asksEveryMoment = side == "unclamped"
 
             NSApplication.shared.setActivationPolicy(.prohibited)
             let model = PreviewModel()

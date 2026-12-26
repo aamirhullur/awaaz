@@ -1,17 +1,13 @@
 import AppKit
 import SwiftUI
 
-// ADR 0011 D428
-struct PreviewDrawnWords: View, Equatable {
+// ADR 0011 D281
+struct PreviewDrawnWords: View {
     let tail: PreviewTail
     let now: Date
     @Environment(\.self) private var environment
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    static func == (lhs: PreviewDrawnWords, rhs: PreviewDrawnWords) -> Bool {
-        lhs.tail == rhs.tail && lhs.now == rhs.now
-    }
 
     var body: some View {
         tail.text

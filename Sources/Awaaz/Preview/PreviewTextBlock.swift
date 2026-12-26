@@ -27,8 +27,7 @@ struct PreviewTextBlock: View, Equatable {
         TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
             let _ = PreviewView.ticks += 1
             let tail = text.isLeaving(at: timeline.date) ? leaving : words
-            PreviewDrawnWords(tail: tail, now: tail.moment(at: timeline.date))
-                .equatable()
+            PreviewDrawnWords(tail: tail, now: timeline.date)
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.height
                 } action: { natural in
