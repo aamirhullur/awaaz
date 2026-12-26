@@ -186,10 +186,13 @@ struct MicrophoneBenchmark {
         return folder
     }()
 
-    static func real(_ open: MicrophoneCapture.Opener? = nil) -> MicrophoneCapture {
+    static func real() -> MicrophoneCapture {
+        real(opening: { device throws(CaptureError) in try DeviceInput(device: device.id) })
+    }
+
+    static func real(opening open: @escaping MicrophoneCapture.Opener) -> MicrophoneCapture {
         MicrophoneCapture(
-            open: open ?? { device throws(CaptureError) in try DeviceInput(device: device.id) },
-            bridge: { AudioDevices.bridge(for: $0) }, authorization: { .authorized },
+            open: open, bridge: { AudioDevices.bridge(for: $0) }, authorization: { .authorized },
             tail: { MicrophoneCapture.tail(for: $0) })
     }
 
@@ -465,7 +468,7 @@ struct MicrophoneBenchmark {
         let device = AudioDevice(
             id: 1, uid: "own-output", name: "Own output", isDefault: true, transport: .virtual)
         let bench = try Self.bench(
-            Self.real { _ throws(CaptureError) in try ProcessTap(processes: [object]) },
+            Self.real(opening: { _ throws(CaptureError) in try ProcessTap(processes: [object]) }),
             device: device)
         for reads in [0, 5, 19] {
             for ready in [false, true] {
