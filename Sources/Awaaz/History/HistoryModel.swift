@@ -129,8 +129,7 @@ final class HistoryModel {
         else { return false }
         let records = try store.takes(since: newest)
         let known = rows.prefix { $0.startedAt >= newest }.count
-        guard records.contains(where: { $0.id == id }),
-            try store.countTakes(since: oldest) == rows.count - known + records.count
+        guard try store.countTakes(since: oldest) == rows.count - known + records.count
         else { return false }
         let fixes = Dictionary(
             grouping: try store.fixOutcomes(takes: records.map(\.id)), by: \.takeID)
