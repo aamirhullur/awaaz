@@ -17,6 +17,8 @@ nonisolated enum StoreOpener {
     struct Opened: Sendable {
         let store: TakeStore
         let custody: Custody
+        // ADR 0007 D122
+        var housekeeping: Task<Int, Never>?
     }
 
     // ADR 0007 D8
@@ -43,7 +45,10 @@ nonisolated enum StoreOpener {
     ) async throws -> Opened {
         // ADR 0012 D65
         try await Blocking.run(on: .global(qos: .userInitiated)) {
-            try openNow(directory: directory, sweepsScratch: sweepsScratch)
+            var opened = try openNow(directory: directory, sweepsScratch: sweepsScratch)
+            // ADR 0007 D122
+            opened.housekeeping = opened.store.startHousekeeping()
+            return opened
         }
     }
 
