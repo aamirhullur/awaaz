@@ -85,7 +85,7 @@ if [ "$REBUILD" = "0" ] && [ -d "$APP" ] &&
   [ -z "$(e2e_build_inputs "$ROOT_DIR" | xargs -0 -I{} find {} -newer "$APP/Contents/Info.plist" -print | head -1)" ]; then
   echo "==> reusing $APP"
 else
-  AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=debug AWAAZ_SCRATCH_PATH="$SCRATCH" \
+  AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=release AWAAZ_SCRATCH_PATH="$SCRATCH" \
     AWAAZ_DIST_DIR="$DIST" "$ROOT_DIR/script/build.sh" > "$ARTIFACTS/build.log" 2>&1 ||
     { tail -40 "$ARTIFACTS/build.log"; exit 1; }
   echo "==> built $APP"
