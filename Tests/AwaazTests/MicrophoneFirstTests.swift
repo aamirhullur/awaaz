@@ -95,6 +95,7 @@ nonisolated final class HeldRead: AccessibilityReading {
     private let log: PressLog
     private let until: DispatchSemaphore
     private let holds = Mutex(false)
+    private static let gaveUp = Mutex(false)
 
     init(log: PressLog, until: DispatchSemaphore) {
         self.log = log
@@ -109,7 +110,8 @@ nonisolated final class HeldRead: AccessibilityReading {
             defer { holds = false }
             return holds
         }
-        if held, !until.waitForRealWork() {
+        if held, Self.gaveUp.withLock({ $0 }) || !until.waitForRealWork() {
+            Self.gaveUp.withLock { $0 = true }
             Issue.record("the read at the press ended before the microphone was asked for")
         }
         log.note(.readEnded)
