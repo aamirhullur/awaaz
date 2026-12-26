@@ -1,4 +1,5 @@
 import AVFAudio
+import AVFoundation
 import AwaazContext
 import AwaazCore
 import AwaazHotkey
@@ -39,6 +40,12 @@ nonisolated final class WaitMarks: Sendable {
             return (at - from) / .milliseconds(1)
         }
     }
+}
+
+nonisolated final class BenchStop: Sendable {
+    private let state = Mutex(false)
+    var isSet: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
 }
 
 nonisolated final class SpokenScript: Sendable {
@@ -525,19 +532,19 @@ struct WaitTimelineBenchmark {
     func run(_ test: Case, real: UnifiedRecognizer? = nil) async throws {
         try await withRig(test, real: real) { rig in
             var takes: [[String: Double]] = []
-            let stop = Mutex(false)
+            let stop = BenchStop()
             if test.busy {
                 for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount * 2) {
                     Thread.detachNewThread {
                         var value = 1.0
-                        while !stop.withLock({ $0 }) {
+                        while !stop.isSet {
                             for _ in 0..<100_000 { value = (value * 1.0000001).squareRoot() + 1 }
                         }
                         if value < 0 { print(value) }
                     }
                 }
             }
-            defer { stop.withLock { $0 = true } }
+            defer { stop.set() }
             for _ in 0..<test.rounds {
                 try await Self.hold(rig, test)
                 try await Self.rest(rig)
