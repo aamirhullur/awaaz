@@ -32,7 +32,7 @@ struct TraceView: View {
     private var glided: some View {
         HStack(spacing: Brand.Panel.caretGap) {
             line
-                .frame(width: slotWidth, height: Brand.Panel.traceHeight)
+                .frame(width: slotWidth, height: Brand.Panel.traceHeight, alignment: .leading)
             TimelineView(.animation(minimumInterval: nil, paused: !isBlinking)) { timeline in
                 RoundedRectangle(cornerRadius: Brand.Panel.caretRadius, style: .continuous)
                     .fill(caretColor)
