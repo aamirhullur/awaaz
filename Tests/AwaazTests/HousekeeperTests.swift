@@ -15,8 +15,8 @@ import Testing
     }
 
     struct Rig {
-        let clock = TestClock()
-        let use = Use()
+        let clock: TestClock
+        let use: Use
         let store: TakeStore
         let leftover: URL
         let housekeeper: Housekeeper
