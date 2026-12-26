@@ -21,7 +21,7 @@ import Testing
         ),
         "AwaazStore/TakeStore.swift": (
             1,
-            "a search over takes stands back for 100 microseconds when a save or a read waits for the "
+            "a search over takes asks for a pause of 100 microseconds when a save or a read waits for the "
                 + "store, on a Dispatch queue, never on the main thread or the pool (ADR 0007 D99)"
         ),
         "AwaazRelaunch/RelaunchWatch.swift": (
