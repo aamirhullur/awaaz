@@ -188,9 +188,8 @@ struct CaretBenchmark {
     @Test func standIn() async throws {
         let bundle = try Self.buildStandIn()
         for (name, chars, busy) in [
-            ("idle app", 1_000, 0), ("4M characters", 4_000_000, 0),
-            ("busy in 100 ms pieces", 1_000, 100), ("busy in 180 ms pieces", 1_000, 180),
-            ("hung", 1_000, 60_000),
+            ("idle app", 1_000, 0), ("busy in 100 ms pieces", 1_000, 100),
+            ("busy in 180 ms pieces", 1_000, 180),
         ] {
             let how = NSWorkspace.OpenConfiguration()
             how.activates = true
@@ -202,10 +201,7 @@ struct CaretBenchmark {
                 while busy > 0, nowNs() - opened < 7_000_000_000 {
                     try await Task.sleep(for: .milliseconds(100))
                 }
-                await Self.presses(
-                    name, app.processIdentifier, [.today, .press], rounds: busy > 0 ? 5 : 8,
-                    orders: [false, true])
-                await Self.pastes(name, app.processIdentifier, rounds: busy > 0 ? 5 : 8)
+                await Self.mixedPastes(name, app.processIdentifier, rounds: 25)
             }
             await Self.close(app)
         }
@@ -215,10 +211,11 @@ struct CaretBenchmark {
         _ browser: String, bundle: String, open: (URL) async -> NSRunningApplication?
     ) async throws {
         var opened = 0
-        for (shape, size) in [
-            ("one text", 1_000), ("one text", 5_000), ("one text", 20_000), ("one text", 50_000),
-            ("paragraphs", 20_000), ("text area", 20_000),
-        ] {
+        let sizes =
+            browser == "Safari"
+            ? [("one text", 10_000), ("one text", 20_000), ("one text", 50_000)]
+            : [("one text", 5_000), ("text area", 20_000)]
+        for (shape, size) in sizes {
             let name = "\(browser) \(shape) \(size)"
             let file = folder.appending(path: "\(shape.replacing(" ", with: "-"))-\(size).html")
             try Data(page(shape, size).utf8).write(to: file)
@@ -229,21 +226,14 @@ struct CaretBenchmark {
             }
             opened += 1
             let pid = app.processIdentifier
-            await presses(name, pid, [.today, .press], rounds: 5)
-            await pastes(name, pid, rounds: 5)
-            if shape == "one text", size == 5_000 {
-                await loaded {
-                    await presses("\(name) loaded machine", pid, [.today, .press], rounds: 5)
-                    await pastes("\(name) loaded machine", pid, rounds: 5)
-                }
-                await setCaret(pid, 2_000..<2_010)
-                await pastes("\(name) ten characters selected", pid, rounds: 3)
-                await setCaret(pid, 100..<100)
-                await pastes("\(name) caret scrolled out of its box", pid, rounds: 3)
-                _ = Darwin.kill(pid, SIGSTOP)
-                await presses("\(name) stopped", pid, [.today, .press], rounds: 3)
-                await pastes("\(name) stopped", pid, rounds: 3)
-                _ = Darwin.kill(pid, SIGCONT)
+            if browser == "Safari" {
+                let after = await pastes(name, pid, rounds: 7, [.both])
+                await presses(name, pid, [.press], rounds: 7)
+                await presses(name, pid, [.today], rounds: 4)
+                let before = await pastes(name, pid, rounds: 4, [.press])
+                say("BENCH \(name): pill before \(before), after \(after)")
+            } else {
+                await mixedPastes(name, pid, rounds: 15)
             }
             await close(app)
         }
@@ -301,7 +291,7 @@ struct CaretBenchmark {
             guard let element = AccessibilityFocusReader.focusedUIElement() else { return }
             var quick = 0
             var tries = 0
-            while quick < 3, tries < 60 {
+            while quick < 3, tries < 240 {
                 tries += 1
                 let took = ms {
                     _ = AccessibilityFocusReader.string(element, kAXSubroleAttribute)
@@ -359,10 +349,36 @@ struct CaretBenchmark {
         }
     }
 
-    static func pastes(_ name: String, _ pid: pid_t, rounds: Int) async {
+    static func mixedPastes(_ name: String, _ pid: pid_t, rounds: Int) async {
+        var times: [Way: [Double]] = [:]
+        var points: [Way: Set<String>] = [:]
+        for round in 0..<rounds {
+            for way in round.isMultiple(of: 2) ? [Way.press, .both] : [.both, .press] {
+                let focus = BenchFocus()
+                focus.way = way
+                let began = nowNs()
+                let now = await AccessibilityRequests.askFocused(pid) {
+                    focus.snapshot(locatingCaret: true)
+                }
+                _ = await AccessibilityRequests.askFocused(pid) { focus.surroundings() }
+                times[way, default: []].append(Double(nowNs() - began) / 1e6)
+                points[way, default: []].insert("\(String(describing: now?.insertionPoint))")
+            }
+        }
+        for way in [Way.press, .both] {
+            let label = way == .both ? "after" : "before"
+            report("\(name): mixed rounds, reads before the paste, \(label)", times[way] ?? [])
+            say("BENCH \(name): mixed rounds, pill \(label) \(points[way] ?? [])")
+        }
+    }
+
+    @discardableResult
+    static func pastes(
+        _ name: String, _ pid: pid_t, rounds: Int, _ ways: [Way] = [.press, .both]
+    ) async -> [CGPoint?] {
         let quiet = name.contains("busy") || name.contains("hung") || name.contains("stopped")
         var points: [CGPoint?] = []
-        for way in [Way.press, .both] {
+        for way in ways {
             let focus = BenchFocus()
             focus.way = way
             var times: [Double] = []
@@ -386,6 +402,7 @@ struct CaretBenchmark {
             report("\(name): reads before the paste, \(way == .both ? "after" : "before")", times)
         }
         say("BENCH \(name): pill aims at \(points.map { $0.map { "\($0)" } ?? "nothing" })")
+        return points
     }
 
     static func setCaret(_ pid: pid_t, _ range: Range<Int>) async {

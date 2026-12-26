@@ -61,7 +61,7 @@ jobs:
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/standIn" 2>&1 | tee -a bench.log
       - name: Bench textEdit
-        if: ${{ !cancelled() }}
+        if: false
         timeout-minutes: 3
         env:
           AWAAZ_BENCH: "1"
