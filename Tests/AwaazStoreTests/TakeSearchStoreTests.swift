@@ -205,7 +205,7 @@ import Testing
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             let take = Self.plain(Self.start, "plim")
             try store.save(take, audio: nil)
-            let ids = (0..<40_000).map { _ in UUID() } + [take.id]
+            let ids = (0..<100_000).map { _ in UUID() } + [take.id]
             let found = try store.takes(ids, matching: "plim", before: .distantFuture)
             #expect(found.map(\.id) == [take.id])
         }
