@@ -54,6 +54,15 @@ import Testing
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
         ),
+        "AwaazTests/StoreWriteBenchmark.swift": .init(
+            [
+                "try await Task.sleep(for: .seconds(2))", "try await Task.sleep(for: .seconds(5))",
+                "usleep(20_000)", "usleep(20_000)", "usleep(20_000)", "usleep(1_000)",
+                "usleep(5_000)",
+            ], "times the store's writes and reads on an invented history and prints them"),
+        "AwaazTests/StoreWriteSeed.swift": .init(
+            ["try await Task.sleep(for: .seconds(1))"],
+            "tries again to unmount the benchmark's own disk image"),
         "AwaazStoreTests/LiveSpeakersBenchmark.swift": .init(
             ["let clock = ContinuousClock()"],
             "times keeping the live speakers of a long call and reading it back and prints them; nothing waits on it"

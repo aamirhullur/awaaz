@@ -430,7 +430,7 @@ extension TakeStore {
     }
 
     // ADR 0016 D28
-    private static func writeSpeakers(
+    static func writeSpeakers(
         of meeting: UUID, speakers: [MeetingSpeakerRecord], lines: [Int64: UUID], _ db: Database
     ) throws {
         let rows = speakers.map { MeetingSpeakerRow($0, meetingID: meeting) }

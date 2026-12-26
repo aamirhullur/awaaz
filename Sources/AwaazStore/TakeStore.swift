@@ -5,6 +5,10 @@ import GRDB
 import Synchronization
 import os
 
+enum StoreTrial {
+    static let pragmas = Mutex<[String]>([])
+}
+
 // ADR 0007 D100
 /// The encrypted history: a SQLCipher database plus sealed audio files under one directory.
 public final class TakeStore: Sendable {
@@ -250,8 +254,10 @@ public final class TakeStore: Sendable {
     static func configuration(key: DataKey) -> Configuration {
         let hex = key.databaseKey.hexString
         var configuration = Configuration()
+        let trial = StoreTrial.pragmas.withLock { $0 }
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA key = \"x'\(hex)'\"")
+            for pragma in trial { _ = try Row.fetchAll(db, sql: pragma) }
         }
         return configuration
     }

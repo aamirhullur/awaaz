@@ -35,11 +35,15 @@ jobs:
   # suites named by the regex on the first line of bench/filter, with AWAAZ_BENCH=1.
   bench:
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        takes: [1000, 40000, 100000]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Machine
-        run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; uptime
+        run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; uptime; df -h /
       - name: Build
         run: |
           set -o pipefail
@@ -47,16 +51,17 @@ jobs:
       - name: Bench
         env:
           AWAAZ_BENCH: "1"
+          AWAAZ_BENCH_TAKES: ${{ matrix.takes }}
         run: |
           set -o pipefail
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
       - name: Numbers
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         run: grep -h BENCH bench.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: bench-log
+          name: bench-log-${{ matrix.takes }}
           path: bench.log
           if-no-files-found: ignore
   test:
