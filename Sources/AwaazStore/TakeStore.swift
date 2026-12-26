@@ -184,7 +184,7 @@ public final class TakeStore: Sendable {
     }
 
     static let searchSlice = 500
-    private static let searchPause: useconds_t = 50
+    private static let searchPause: useconds_t = 100
 
     private func slice(
         of size: Int, matching query: String, limit: Int, before: Double
