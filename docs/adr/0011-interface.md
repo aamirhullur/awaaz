@@ -2444,6 +2444,8 @@ Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.Start.direction,
 
 A paragraph runs left to right or right to left by its first letter, which the cut can leave out: a take that begins in English and goes on in Arabic would turn around, and so would one that begins in Arabic and goes on in English. So text cut inside a paragraph gets an invisible mark of the paragraph's direction in front. Text with no right to left letters, in a paragraph that runs left to right, does not need it.
 
+The first letter can come late: a take that opens with a few lines of numbers has no direction of its own until a word follows, and that word turns the lines before it too. So a line with no letter before it in its paragraph is not a place to go on from (D425), and the paragraph is laid out again from its start.
+
 ### D427. The tail is drawn where the whole text would be
 
 Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer.offset(of:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyFrameIsTheWholeTextsLastLines(_:scale:))
