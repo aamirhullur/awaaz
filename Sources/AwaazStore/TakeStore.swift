@@ -199,7 +199,7 @@ public final class TakeStore: Sendable {
                 arguments: [before, size - 1])
             var request = Self.holding(query, before: before)
             if let start {
-                request = request.filter(TakeRow.Columns.startedAt >= start)
+                request = request.filter(TakeRow.Columns.startedAt > start)
             }
             return (try request.limit(limit).fetchAll(db).map { try $0.record() }, start)
         }
