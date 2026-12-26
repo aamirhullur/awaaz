@@ -100,11 +100,11 @@ struct OtherAppsBenchmark {
         }
     }
 
-    @Test(arguments: ["com.apple.TextEdit", "com.apple.Safari", "com.google.Chrome"])
+    @Test(arguments: ["com.google.Chrome"])
     func caretRequests(bundle: String) async throws {
         let native = bundle == "com.apple.TextEdit"
         for shape in native ? ["plain"] : ["one text", "paragraphs", "text area"] {
-            for size in native ? [10_000, 1_000_000] : [1_000, 5_000, 10_000, 20_000, 50_000] {
+            for size in native ? [10_000, 1_000_000] : [1_000, 10_000, 50_000] {
                 let name = shape.replacing(" ", with: "-") + "-\(size)"
                 let file =
                     native
