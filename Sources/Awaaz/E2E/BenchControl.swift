@@ -97,6 +97,13 @@ final class BenchControl: NSObject {
         case "record":
             Task { await app.record(CallApp(bundleID: MeetingFixture.bundleID, name: "Parley")) }
         case "stop": Task { await app.stopRecording() }
+        case "trim":
+            if let store = app.coordinator.store {
+                Task { @concurrent in
+                    let count = try? store.deleteTakes(startedBefore: .now)
+                    BenchControl.note("trimmed \(count ?? -1)")
+                }
+            }
         case "panel": Self.item?.benchPanel()
         case "windows":
             let list = NSApplication.shared.windows.filter(\.isVisible).map {

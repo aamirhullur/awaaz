@@ -69,8 +69,7 @@ jobs:
           ls -la ".build-bench/dist/Awaaz E2E.app/Contents/MacOS"
       - name: Drive
         env:
-          BENCH_REAL: "1"
-          BENCH_STAGE: compare
+          BENCH_STAGE: growth
         run: |
           set -o pipefail
           export BENCH_APP="$PWD/.build-bench/dist/Awaaz E2E.app" BENCH_OUT="$RUNNER_TEMP/out"
@@ -86,6 +85,32 @@ jobs:
         with:
           name: profile
           path: ${{ runner.temp }}/profile.tgz
+          if-no-files-found: ignore
+  suite:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Machine
+        run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; sw_vers; uptime
+      - name: Build
+        run: |
+          set -o pipefail
+          swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tee build.log | tail -30 || { grep -E "error:" build.log | sort -u | head -40; exit 1; }
+      - name: Bench
+        env:
+          AWAAZ_BENCH: "1"
+        run: |
+          set -o pipefail
+          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
+      - name: Numbers
+        if: ${{ !cancelled() }}
+        run: grep -h BENCH bench.log || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-log
+          path: bench.log
           if-no-files-found: ignore
   test:
     # ADR 0014 D1

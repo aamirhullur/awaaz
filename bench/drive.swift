@@ -410,7 +410,137 @@ func compare(_ run: Run, _ state: String, _ modes: [String], words: [Int], talki
     send("fix none")
 }
 
-if environment["BENCH_STAGE"] == "compare" {
+func stroke(_ kinds: [String]) {
+    let now = ProcessInfo.processInfo.systemUptime
+    DistributedNotificationCenter.default().postNotificationName(
+        Notification.Name("\(bundleID).keys"), object: nil,
+        userInfo: ["keys": kinds, "times": kinds.map { _ in now }], deliverImmediately: true)
+}
+
+typealias Heap = [String: (count: Int, bytes: Int)]
+
+func heap(_ pid: pid_t, _ label: String) -> Heap {
+    let text = shell(
+        "sudo -n /usr/bin/heap \(pid) 2>&1 | tee '\(out.path)/growth-heap-\(label).txt'")
+    var found: Heap = [:]
+    for line in text.split(separator: "\n") {
+        let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard parts.count >= 4, let count = Int(parts[0]), let bytes = Int(parts[1]),
+            Double(parts[2]) != nil
+        else { continue }
+        let name = parts[3...].joined(separator: " ")
+        found[name] = ((found[name]?.count ?? 0) + count, (found[name]?.bytes ?? 0) + bytes)
+    }
+    if found.isEmpty { say("heap gave nothing: \(text.prefix(300))") }
+    return found
+}
+
+func compareHeaps(_ run: Run, _ early: Heap, _ label: String) {
+    var grown: [(name: String, count: Int, bytes: Int)] = []
+    for (name, value) in heap(run.pid, label) {
+        let count = value.count - (early[name]?.count ?? 0)
+        let bytes = value.bytes - (early[name]?.bytes ?? 0)
+        if count > 20 || bytes > 20_000 { grown.append((name, count, bytes)) }
+    }
+    for row in grown.sorted(by: { $0.bytes > $1.bytes }).prefix(30) {
+        say("growth heap 100 to \(label): +\(row.count) blocks, +\(row.bytes) bytes, \(row.name)")
+    }
+    shell("vmmap -summary \(run.pid) > '\(out.path)/growth-vmmap-\(label).txt' 2>&1")
+}
+
+func growth() {
+    let run = Run("growth")
+    run.launch(["--e2e-paced", "--e2e-heavy", "300,3,100"], sampling: false)
+    run.quit()
+    run.launch(["--e2e-paced"], sampling: false)
+    rest(5)
+    send("words 8")
+    let began = Date()
+    let limit = (Double(environment["BENCH_MINUTES"] ?? "") ?? 40) * 60
+    var before = run.mark("start")
+    var early: Heap = [:]
+    var releases: [Double] = []
+    var missed = 0
+    var pasted = 0
+    for index in 1...5000 {
+        let seen = run.pastes.count
+        key(true)
+        rest(0.12)
+        if index % 10 == 3 {
+            stroke(["escape"])
+            rest(0.05)
+            key(false)
+            rest(0.1)
+        } else {
+            let released = CACurrentMediaTime() * 1000
+            key(false)
+            if index % 10 == 6 {
+                rest(0.02)
+                continue
+            }
+            let end = Date().addingTimeInterval(10)
+            while run.pastes.count == seen, Date() < end { rest(0.005) }
+            let pastes = run.pastes
+            if pastes.count > seen, let at = pastes.last {
+                releases.append(at - released)
+                pasted += 1
+            } else {
+                missed += 1
+            }
+            rest(0.1)
+        }
+        if index % 300 == 150 {
+            send("record")
+            rest(4)
+            send("stop")
+            rest(3)
+        }
+        guard index % 100 == 0 else { continue }
+        send("trim")
+        run.wait("trimmed")
+        rest(6)
+        let now = run.mark("g\(index)")
+        func per(_ name: String) -> String {
+            String(format: "%.1f", ((now[name] ?? 0) - (before[name] ?? 0)) / 100)
+        }
+        let sorted = releases.sorted()
+        let middle = sorted.isEmpty ? -1 : Int(sorted[sorted.count / 2])
+        let late = sorted.isEmpty ? -1 : Int(sorted[sorted.count * 95 / 100])
+        func counted(_ command: String) -> String {
+            shell(command).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let threads = counted("ps -M \(run.pid) | tail -n +2 | wc -l")
+        let files = counted("lsof -p \(run.pid) 2>/dev/null | wc -l")
+        let foot = String(format: "%.1f", (now["foot"] ?? 0) / 1_048_576)
+        say(
+            "growth app takes \(index) | per take main \(per("main")) ms, process \(per("cpu")) ms | "
+                + "release to paste \(middle) ms, p95 \(late) | footprint \(foot) MB | "
+                + "threads \(threads), open files \(files) | no paste \(missed)")
+        releases = []
+        let over = Date().timeIntervalSince(began) > limit
+        if index == 100 { early = heap(run.pid, "100") }
+        if index == 1000 || index == 3000 { compareHeaps(run, early, "\(index)") }
+        if index == 5000 || over { compareHeaps(run, early, "end") }
+        try? FileManager.default.removeItem(at: run.root.appending(path: "bench.txt"))
+        before = run.mark("h\(index)")
+        if over {
+            say("growth app stopped at \(index) takes, out of time")
+            break
+        }
+    }
+    say("growth app pasted \(pasted), missed \(missed)")
+    send("windows end")
+    rest(1)
+    say(run.notes.last ?? "")
+    shell("sudo -n /usr/bin/leaks \(run.pid) > '\(out.path)/growth-leaks.txt' 2>&1")
+    say(shell("grep 'leaks for' '\(out.path)/growth-leaks.txt'"))
+    run.phase("idle after every take", seconds: 20, sampling: 3)
+    run.quit()
+}
+
+if environment["BENCH_STAGE"] == "growth" {
+    growth()
+} else if environment["BENCH_STAGE"] == "compare" {
     let run = Run("compare")
     run.launch(["--e2e-paced"], sampling: false)
     run.quit()
