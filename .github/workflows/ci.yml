@@ -59,20 +59,6 @@ jobs:
           for _ in $(seq "$(sysctl -n hw.ncpu)"); do yes > /dev/null & done
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(sed -n 2p bench/filter)" 2>&1 | sed 's/^BENCH /BENCH loaded /' | tee -a bench.log
           kill $(jobs -p)
-      - name: States
-        env:
-          AWAAZ_BENCH: "1"
-        run: |
-          for round in 1 2 3; do
-            for state in quiet talking written; do
-              for words in 8 150 1500; do
-                for side in before after; do
-                  export PILL_SIDE=$side PILL_WORDS=$words PILL_STATE=$state
-                  swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "PillRestBenchmark" 2>&1 | tee -a bench.log | grep -E 'BENCH|error|failed' || true
-                done
-              done
-            done
-          done
       - name: Numbers
         if: ${{ !cancelled() }}
         run: grep -h BENCH bench.log || true
