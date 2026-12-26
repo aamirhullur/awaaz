@@ -830,7 +830,7 @@ How far back the list has been taken, by its end or by the header's day; nil whi
 
 ### D144. Search reads older matches from the store
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found, HistoryModel.find, HistoryModel.everyMatch, HistoryModel.stillFound), `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.meta), `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.searchIsSlow), `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(_:matching:before:)), `Tests/AwaazTests/HistoryModelTests.swift` (aKeyFiltersTheListedTakesWithoutWaitingForTheStore, aSearchTypedOverNeverShowsItsAnswer, aLongerWordNarrowsACompleteAnswerWithoutTheStore, aPageOfMatchesIsNotTakenForAllOfThem, theEndReachedDuringASearchStillReadsTheNextPage, aChangeToAFoundTakeShowsAtOnce, aTakeSavedDuringASearchLosesNoMatch)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found, HistoryModel.find, HistoryModel.everyMatch, HistoryModel.stillFound), `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.meta), `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.searchIsSlow), `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(_:matching:before:)), `Tests/AwaazTests/HistoryModelTests.swift` (aKeyFiltersTheListedTakesWithoutWaitingForTheStore, aSearchTypedOverNeverShowsItsAnswer, aLongerWordNarrowsACompleteAnswerWithoutTheStore, aPageOfMatchesIsNotTakenForAllOfThem, theEndReachedDuringASearchStillReadsTheNextPage, aChangeToAFoundTakeShowsAtOnce, aTakeSavedDuringASearchLosesNoMatch), `Tests/AwaazTests/HistorySearchChangesTests.swift`
 
 While a search is on, the takes older than `rows` that match it, newest first, read from the store so the search covers every take and not only the listed ones.
 
@@ -838,7 +838,7 @@ The read runs off the main thread, in slices (ADR 0007 D99, ADR 0012 D75). Until
 
 Once an answer holds every older match, not only a page of them, a longer search that contains it can only match some of those takes, so the model picks them in memory, by the store's own rule (ADR 0007 D99), and does not ask the store (`everyMatch`). So a rare word costs at most one search that reads to the end, and every letter after it, or back to it, costs none. The answer is forgotten whenever the listed takes are read again, since a take may have been saved, fixed or deleted.
 
-A reload during a search, after a take is saved, fixed, deleted or put back, reads the takes on the page again by id (`stillFound`), which needs no search, so a fix shows and a deleted take goes at once, and then searches again in the background.
+A reload during a search, after a take is saved, fixed, deleted or put back, reads the takes on the page again by id (`stillFound`), which needs no search, so a fix shows and a deleted take goes at once, and then searches again in the background. So whatever changes in the middle of a search, a retention run included, the list ends as a fresh search would have it (`aChangeInTheMiddleOfASearchEndsAsAFreshSearchDoes`).
 
 ### D145. Filter chips busiest first, forced chip stays
 
