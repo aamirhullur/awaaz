@@ -62,7 +62,7 @@ nonisolated struct LevelHistory: Equatable {
         let position = scrollPosition(at: now)
         // ADR 0011 D294
         let newest = newestIndex(at: position)
-        let oldest = max(-1, newest - Self.capacity)
+        let oldest = oldestIndex(at: position)
         var points: [Point] = []
         points.reserveCapacity(newest - oldest + 1)
         // ADR 0011 D295
@@ -78,26 +78,31 @@ nonisolated struct LevelHistory: Equatable {
     // ADR 0011 D442
     func glide(from now: Date, springs: Bool) -> Glide {
         let start = scrollPosition(at: now)
-        let oldest = max(-1, newestIndex(at: start) - Self.capacity)
-        let end =
-            releasedAt == nil
-            ? Double(count) : max(start, Double(count + Self.capacity + 1))
-        let newest = Int(end.rounded(.up)) - 1
-        let scroll = (end - start) * Self.bucketSeconds
-        let spring = springs ? Self.springSeconds - now.timeIntervalSince(springSince) : 0
-        let settled = buckets.isEmpty ? 0 : max(0, spring)
-        let moments = Set(stride(from: 0, to: settled, by: Self.springStep))
-            .union([0, settled, scroll]).sorted()
-        let frames = moments.map { moment in
-            let date = now.addingTimeInterval(moment)
-            let position = min(end, start + moment / Self.bucketSeconds)
-            return (oldest...max(oldest, newest)).map { index in
-                Point(
-                    distance: position - Double(index + 1),
-                    height: height(of: index, at: date, springs: springs))
-            }
+        let end = releasedAt == nil ? Double(count) : Double(count + Self.capacity + 1)
+        let scroll = max(0, end - start) * Self.bucketSeconds
+        let spring = Self.springSeconds - now.timeIntervalSince(springSince)
+        let settled = springs && !buckets.isEmpty ? max(0, spring) : 0
+        let passes = stride(from: start.rounded(.up), through: end, by: 1).flatMap { bucket in
+            let pass = (bucket - start) * Self.bucketSeconds
+            return [pass - Self.passSeconds, pass + Self.passSeconds]
         }
-        return Glide(moments: moments, frames: frames)
+        let moments = Set(stride(from: 0, to: settled, by: Self.springStep))
+            .union(passes.filter { $0 > 0 && $0 < scroll })
+            .union([0, settled, scroll]).sorted()
+        let frames = moments.map { points(at: now.addingTimeInterval($0), springs: springs) }
+        let oldest = moments.map { oldestIndex(at: scrollPosition(at: now.addingTimeInterval($0))) }
+        let first = oldest.min() ?? -1
+        let ends = zip(oldest, frames).map { $0 - first + $1.count }
+        let length = max(1, ends.max() ?? 1)
+        return Glide(
+            moments: moments,
+            frames: zip(oldest, frames).map { oldest, frame in
+                let hidden = Point(distance: -3, height: Self.silence)
+                let before = Array(repeating: frame.first ?? hidden, count: oldest - first)
+                let after = Array(
+                    repeating: frame.last ?? hidden, count: length - before.count - frame.count)
+                return before + frame + after
+            })
     }
 
     // ADR 0011 D442
@@ -110,6 +115,11 @@ nonisolated struct LevelHistory: Equatable {
 
     private static let springSeconds = 0.25
     private static let springStep = 1.0 / 240
+    private static let passSeconds = 0.0001
+
+    private func oldestIndex(at position: Double) -> Int {
+        max(-1, newestIndex(at: position) - Self.capacity)
+    }
 
     private func newestIndex(at position: Double) -> Int {
         releasedAt == nil ? count - 1 : Int(position.rounded(.up))
