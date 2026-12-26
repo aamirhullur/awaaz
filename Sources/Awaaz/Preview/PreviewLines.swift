@@ -8,6 +8,8 @@ struct PreviewLines {
         let offset: Int
         // ADR 0011 D426
         let direction: Character?
+        // ADR 0011 D426
+        let isDecided: Bool
 
         static let leftToRight: Character = "\u{200E}"
         static let fromTheRight: Character = "\u{200F}"
@@ -37,7 +39,12 @@ struct PreviewLines {
         guard changed else { return }
         // ADR 0011 D425
         starts = Array(starts.prefix { $0.word < same }.dropLast(2))
-        let from = starts.popLast() ?? Start(word: 0, offset: 0, direction: nil)
+        // ADR 0011 D426
+        while let last = starts.last, last.direction != nil, !last.isDecided {
+            starts.removeLast()
+        }
+        let from =
+            starts.popLast() ?? Start(word: 0, offset: 0, direction: nil, isDecided: false)
         starts += Self.starts(of: words, from: from, width: width)
     }
 
@@ -80,6 +87,8 @@ struct PreviewLines {
             let location = paragraph.rangeInElement.location
             let at = storage.offset(from: origin, to: location)
             let isRightToLeft = manager.baseWritingDirection(at: location) == .rightToLeft
+            let text = (paragraph.textElement as? NSTextParagraph)?.attributedString.string ?? ""
+            let letter = text.firstIndex(where: \.isLetter)?.utf16Offset(in: text) ?? .max
             for (line, fragment) in paragraph.textLineFragments.enumerated() {
                 let position = at + fragment.characterRange.location
                 guard position > 0 else {
@@ -95,7 +104,9 @@ struct PreviewLines {
                         word: start.word + index,
                         offset: position - begins + (index == 0 ? cut : 0),
                         direction: line == 0
-                            ? nil : isRightToLeft ? Start.fromTheRight : Start.leftToRight))
+                            ? nil : isRightToLeft ? Start.fromTheRight : Start.leftToRight,
+                        isDecided: at == 0 && start.isDecided
+                            || letter < fragment.characterRange.location))
             }
             return true
         }
