@@ -142,11 +142,10 @@ extension OffscreenUI {
             film.background = resolved(Brand.Color.surfaceElevated, .light)
             let clock = CACurrentMediaTime()
             var levels = LevelHistory()
-            var arrivals = (0..<16).map { index in
-                (
-                    at: Double(index) * 0.08 + (index % 3 == 1 ? 0.012 : 0),
-                    height: 0.17 + 0.8 * abs(sin(Double(index) * 0.9))
-                )
+            var arrivals: [(at: Double, height: Double)] = (0..<16).map { index in
+                let jitter: Double = index % 3 == 1 ? 0.012 : 0
+                let height: Double = 0.17 + 0.8 * abs(sin(Double(index) * 0.9))
+                return (at: Double(index) * 0.08 + jitter, height: height)
             }
             var frames: [Sheet.Pixels] = []
             for moment in stride(from: 0.1, to: 1.2, by: 1.0 / 60) {
