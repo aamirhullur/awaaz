@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazHotkey
 import AwaazStore
 import AwaazTestSupport
 import Darwin
