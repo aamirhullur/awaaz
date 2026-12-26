@@ -37,31 +37,40 @@ extension OffscreenUI {
                     try await Task.sleep(for: .milliseconds(10))
                 }
             }
-            try Self.measure(window, side: side, count: count)
+            try Self.measure(
+                window, model: model, side: side, state: environment["PILL_STATE"] ?? "quiet",
+                count: count)
         }
 
-        static func measure(_ window: NSWindow, side: String, count: Int) throws {
-            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-            var turns = 0
-            let observer = CFRunLoopObserverCreateWithHandler(
-                nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
-            ) { _, _ in turns += 1 }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        static func measure(
+            _ window: NSWindow, model: PreviewModel, side: String, state: String, count: Int
+        ) throws {
+            var pushed = 0
+            let timer = Timer(timeInterval: 0.08, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard state != "written" else { return }
+                    pushed += 1
+                    model.push([0.2 + 0.6 * Double(pushed % 5) / 5])
+                    guard state == "talking", pushed.isMultiple(of: 5) else { return }
+                    model.setTranscript(
+                        committed: PillTailBenchmark.said(count + pushed / 5), volatile: "")
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            if state == "written" {
+                model.phase = .finalizing
+                model.write(PillTailBenchmark.said(count), isFinal: true)
+                model.phase = .writing
+            }
             PreviewView.ticks = 0
             PreviewView.draws.store(0, ordering: .relaxed)
             let used = Self.cpu(over: 3)
             PillTailBenchmark.say(
-                "rest \(side), \(count) words: main thread \(Int(used.thread)) ms a second, "
+                "state \(state), \(count) words, \(side): main thread \(Int(used.thread)) ms a second, "
                     + "process \(Int(used.process)), text ticks \(PreviewView.ticks / 3) a second, "
-                    + "text draws \(PreviewView.draws.load(ordering: .relaxed) / 3), run loop waits \(turns / 3)"
-            )
-            if let path = ProcessInfo.processInfo.environment["PILL_SAMPLE"] {
-                let sampler = Process()
-                sampler.executableURL = URL(filePath: "/usr/bin/sample")
-                sampler.arguments = ["\(getpid())", "1", "-file", path]
-                try sampler.run()
-                RunLoop.main.run(until: Date().addingTimeInterval(4))
-            }
+                    + "text draws \(PreviewView.draws.load(ordering: .relaxed) / 3)")
+            timer.invalidate()
             window.orderOut(nil)
             window.close()
         }
