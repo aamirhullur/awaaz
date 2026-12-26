@@ -118,6 +118,9 @@ extension MicrophoneFirstTests {
             playing: microphone == .keptOpenBesideSpeakers ? .speakers : nil, real: numbered,
             recognizer: recognizer
         ) { rig in
+            try FileManager.default.createDirectory(
+                at: StoreOpener.scratchDirectory(in: rig.store.directory),
+                withIntermediateDirectories: true)
             rig.read.hold { source.deliver(seconds: Self.longestRead) }
             let pressed = source.sent
             rig.coordinator.hotkeyEvent(.down)
@@ -146,6 +149,7 @@ extension MicrophoneFirstTests {
             #expect(buffers.first?.time.sampleTime == 0)
 
             let stored = try #require(try rig.store.takes(limit: 1).first)
+            #expect(stored.audioPath != nil)
             #expect(stored.durationMs == (sent - first) / 16)
             let perLevel = 1_280
             let levels = stride(from: first, to: sent - perLevel + 1, by: perLevel).map { start in
