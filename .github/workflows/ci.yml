@@ -44,38 +44,30 @@ jobs:
         run: |
           set -o pipefail
           swift build -c release --build-tests -Xswiftc -enable-testing --scratch-path .build-bench 2>&1 | tail -80
-      - name: Bench safari
-        if: false
-        timeout-minutes: 8
-        env:
-          AWAAZ_BENCH: "1"
-        run: |
-          set -o pipefail
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/safari" 2>&1 | tee -a bench.log
-      - name: Bench standIn
+      - name: Bench realMicrophone
         if: ${{ !cancelled() }}
-        timeout-minutes: 16
+        timeout-minutes: 10
         env:
           AWAAZ_BENCH: "1"
         run: |
           set -o pipefail
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/standIn" 2>&1 | tee -a bench.log
-      - name: Bench textEdit
-        if: false
-        timeout-minutes: 3
+          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "MicrophoneBenchmark/realMicrophone" 2>&1 | tee -a bench.log
+      - name: Bench knownSignal
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
         env:
           AWAAZ_BENCH: "1"
         run: |
           set -o pipefail
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/textEdit" 2>&1 | tee -a bench.log
-      - name: Bench chrome
-        if: false
-        timeout-minutes: 6
+          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "MicrophoneBenchmark/knownSignal" 2>&1 | tee -a bench.log
+      - name: Bench muting
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
         env:
           AWAAZ_BENCH: "1"
         run: |
           set -o pipefail
-          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "CaretBenchmark/chrome" 2>&1 | tee -a bench.log
+          swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "MicrophoneBenchmark/muting" 2>&1 | tee -a bench.log
       - name: Numbers
         if: ${{ !cancelled() }}
         run: cat numbers.log || true

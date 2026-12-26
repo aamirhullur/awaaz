@@ -50,6 +50,13 @@ import Testing
                 "print( words.count) ContinuousClock.now - started) )",
                 "let clock = ContinuousClock.now", "let elapsed = ContinuousClock.now - clock",
             ], "times the matcher for a person's export and prints it; nothing waits on it"),
+        "AwaazTests/MicrophoneBenchmark.swift": .init(
+            [
+                "for _ in 0..<timeouts.withLock({ $0 }) { usleep(200_000) }",
+                "try? await Task.sleep(for: .milliseconds(milliseconds))", "usleep(300_000)",
+            ],
+            "lets real audio run for a while, only when the bench is asked for; no result waits on it"
+        ),
         "AwaazTests/CaretBenchmark.swift": .init(
             [
                 "try? await Task.sleep(for: .milliseconds(200))",

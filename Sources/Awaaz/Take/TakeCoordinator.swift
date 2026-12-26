@@ -823,7 +823,7 @@ final class TakeCoordinator {
         let turns = Turns(
             capture: Turn.join(&captureLine), recognizer: line.join(),
             insert: Turn.join(&insertLine))
-        let mutedOthers = muteOthers(take: id)
+        var mutedOthers = Self.opensFirst ? muteOthers(take: id) : nil
         // ADR 0003 D224
         let early =
             Self.opensFirst
@@ -831,6 +831,7 @@ final class TakeCoordinator {
                 take: id, after: turns.capture.previous, pressedAt: pressedAt,
                 mutedOthers: mutedOthers) : nil
         let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
+        if !Self.opensFirst { mutedOthers = muteOthers(take: id) }
         let opened =
             early
             ?? openMicrophone(
