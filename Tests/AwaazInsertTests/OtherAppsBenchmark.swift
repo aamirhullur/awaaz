@@ -542,7 +542,9 @@ extension OtherAppsBenchmark {
 
 private func say(_ line: String) {
     print(line)
-    fflush(nil)
+    guard let file = fopen("numbers.log", "a") else { return }
+    fputs(line + "\n", file)
+    fclose(file)
 }
 
 private struct OneApp: AccessibilityReading {

@@ -53,7 +53,7 @@ jobs:
           swift test -c release --skip-build --no-parallel -Xswiftc -enable-testing --scratch-path .build-bench --filter "$(head -1 bench/filter)" 2>&1 | tee bench.log
       - name: Numbers
         if: ${{ !cancelled() }}
-        run: grep -h BENCH bench.log || true
+        run: cat numbers.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
