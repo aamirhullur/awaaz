@@ -91,6 +91,13 @@ struct PreviewLines {
         return rest
     }
 
+    // ADR 0011 D431
+    private static let breaking: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakStrategy = .standard
+        return style
+    }()
+
     private static func starts(
         of words: [PreviewText.Word], from start: Start, width: CGFloat
     ) -> [Start] {
@@ -104,7 +111,10 @@ struct PreviewLines {
         manager.textContainer = container
         storage.attributedString = NSAttributedString(
             string: rest.map(\.text).joined(),
-            attributes: [.font: NSFont.systemFont(ofSize: Brand.Font.Size.previewText)])
+            attributes: [
+                .font: NSFont.systemFont(ofSize: Brand.Font.Size.previewText),
+                .paragraphStyle: breaking,
+            ])
 
         let origin = storage.documentRange.location
         let cut = words[start.word].text.utf16.count - rest[0].text.utf16.count
