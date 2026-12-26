@@ -190,6 +190,7 @@ final class TakeCoordinator {
 
     // ADR 0001 D22
     static let stuckAfter: Duration = liveLimit + .seconds(30)
+    static var opensFirst = true
     static let lockLimit: Duration = .seconds(10 * 60)
     // ADR 0019 D12
     static let cutBudget: Duration = .milliseconds(150)
@@ -818,14 +819,26 @@ final class TakeCoordinator {
         notePressRead("press, gives way: \(givesWay)")
         dictating?(.began(pressedAt))
         notePressRead("press, gave way")
-        let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
-        let rawHeld = rawShortcutHeld()
-        let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
         let id = UUID()
-        let locale = settings.locale ?? .current
         let turns = Turns(
             capture: Turn.join(&captureLine), recognizer: line.join(),
             insert: Turn.join(&insertLine))
+        let mutedOthers = muteOthers(take: id)
+        // ADR 0003 D224
+        let early =
+            Self.opensFirst
+            ? openMicrophone(
+                take: id, after: turns.capture.previous, pressedAt: pressedAt,
+                mutedOthers: mutedOthers) : nil
+        let captured = givesWay ? TakeContext() : context.snapshot(clipboardSince: nil)
+        let opened =
+            early
+            ?? openMicrophone(
+                take: id, after: turns.capture.previous, pressedAt: pressedAt,
+                mutedOthers: mutedOthers)
+        let rawHeld = rawShortcutHeld()
+        let mode = Self.mode(for: captured, rawShortcutHeld: rawHeld)
+        let locale = settings.locale ?? .current
         var session = Session(
             id: id, mode: mode, locale: locale,
             dictionary: textRules.dictionary(for: locale, expandsSnippets: true),
@@ -837,15 +850,8 @@ final class TakeCoordinator {
             interval: Signposts.takes.beginInterval("take"), pressedAt: pressedAt,
             // ADR 0001 D36
             machine: TakeMachine(vocabulary: vocabulary.vocabulary.words), turns: turns)
-        // ADR 0003 D10
-        if settings.mutesOtherAudio,
-            let route = otherAudio.muteIfAudible(
-                sparing: Set(settings.neverMute.map(\.bundleID)),
-                calls: Set(CallApps.calls.keys).union([meetingApp].compactMap(\.self)))
-        {
-            session.mutedOthers = route
-            logger.notice("take \(id, privacy: .public) muted other audio")
-        }
+        session.mutedOthers = mutedOthers
+        session.capture = opened
         if locked {
             session.tasks[.lockLimit] = Task { [weak self, clock] in
                 try? await clock.sleep(for: Self.lockLimit)
@@ -877,6 +883,17 @@ final class TakeCoordinator {
         handle(.hotkeyDown(captured, mode), take: id)
         if givesWay { readOnceTheKeysAreBack(take: id, rawShortcutHeld: rawHeld) }
         return id
+    }
+
+    // ADR 0003 D10
+    private func muteOthers(take id: UUID) -> OutputRoute? {
+        guard settings.mutesOtherAudio,
+            let route = otherAudio.muteIfAudible(
+                sparing: Set(settings.neverMute.map(\.bundleID)),
+                calls: Set(CallApps.calls.keys).union([meetingApp].compactMap(\.self)))
+        else { return nil }
+        logger.notice("take \(id, privacy: .public) muted other audio")
+        return route
     }
 
     // ADR 0006 D46
@@ -1149,9 +1166,7 @@ final class TakeCoordinator {
     }
 
     private func startCapture(take id: UUID) {
-        guard let session = sessions[id] else { return }
-        let device = AudioDevices.pick(priority: settings.microphonePriority)
-        preview.deviceName = device?.name ?? ""
+        guard let session = sessions[id], let starting = session.capture.start else { return }
         let pump = AudioPump(
             takeID: id, recognizer: recognizer,
             audioURL: settings.saveAudio ? session.audioURL : nil, pressedAt: session.pressedAt
@@ -1163,10 +1178,29 @@ final class TakeCoordinator {
             }
             sessions[id]?.levels.append(contentsOf: heights.map(LevelHistory.storedLevel))
         }
-        let microphone = session.turns.capture.previous
-        let pressedAt = session.pressedAt
+        sessions[id]?.capture.task = Task { [capture, logger] in
+            guard let stream = await starting.value else { return nil }
+            // ADR 0001 D46
+            let recognizing = sessions[id]?.recognition.start
+            let audio = await pump.run(
+                stream, after: Task { await recognizing?.value != nil })
+            if let failure = await capture.failure {
+                logger.error("take \(id, privacy: .public) capture ended: \(failure)")
+                handle(.failed(.captureFailed(failure.description)), take: id)
+            }
+            return audio
+        }
+    }
+
+    // ADR 0003 D224
+    private func openMicrophone(
+        take id: UUID, after microphone: Task<Void, Never>?, pressedAt: ContinuousClock.Instant,
+        mutedOthers: OutputRoute?
+    ) -> CaptureRun {
+        let device = AudioDevices.pick(priority: settings.microphonePriority)
+        preview.deviceName = device?.name ?? ""
         // ADR 0003 D11
-        let preRoll = session.mutedOthers != .speakers
+        let preRoll = mutedOthers != .speakers
         // ADR 0003 D12
         let opening = Task.detached(priority: .userInitiated) {
             [capture] () -> Result<AsyncStream<CapturedBuffer>, any Error>? in
@@ -1190,7 +1224,7 @@ final class TakeCoordinator {
                     stream = try await retryCapture(after: error, on: device, take: id)
                 }
                 logger.notice(
-                    "take \(id, privacy: .public) capture running \((ContinuousClock.now - session.pressedAt).milliseconds, privacy: .public) ms after the press"
+                    "take \(id, privacy: .public) capture running \((ContinuousClock.now - pressedAt).milliseconds, privacy: .public) ms after the press"
                 )
                 return stream
             } catch {
@@ -1199,20 +1233,7 @@ final class TakeCoordinator {
                 return nil
             }
         }
-        sessions[id]?.capture.opening = opening
-        sessions[id]?.capture.start = starting
-        sessions[id]?.capture.task = Task { [capture, logger] in
-            guard let stream = await starting.value else { return nil }
-            // ADR 0001 D46
-            let recognizing = sessions[id]?.recognition.start
-            let audio = await pump.run(
-                stream, after: Task { await recognizing?.value != nil })
-            if let failure = await capture.failure {
-                logger.error("take \(id, privacy: .public) capture ended: \(failure)")
-                handle(.failed(.captureFailed(failure.description)), take: id)
-            }
-            return audio
-        }
+        return CaptureRun(opening: opening, start: starting)
     }
 
     // ADR 0003 D14

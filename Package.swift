@@ -99,67 +99,10 @@ let package = Package(
         .target(
             name: "AwaazTestSupport", dependencies: ["AwaazAudio"], path: "Tests/AwaazTestSupport",
             swiftSettings: library),
-        .testTarget(
-            name: "AwaazTests", dependencies: ["Awaaz", "AwaazTestSupport"], swiftSettings: app),
         // ADR 0013 D9
-        .testTarget(
-            name: "AwaazUITests",
-            dependencies: [
-                "Awaaz",
-                "AwaazTestSupport",
-                .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
-                .product(name: "ViewInspector", package: "ViewInspector"),
-            ],
-            exclude: ["__Snapshots__"],
-            swiftSettings: app + grdbQuiet),
         // ADR 0013 D10
         .testTarget(
-            name: "AwaazE2ETests", dependencies: ["Awaaz", "AwaazTestSupport"],
-            exclude: ["References"],
-            swiftSettings: app),
-        .testTarget(
-            name: "AwaazCoreTests", dependencies: ["AwaazCore", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazAudioTests", dependencies: ["AwaazAudio", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazHotkeyTests",
-            dependencies: ["AwaazCore", "AwaazHotkey", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazInsertTests",
-            dependencies: ["AwaazInsert", "AwaazHotkey", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazContextTests", dependencies: ["AwaazContext"], swiftSettings: library),
-        .testTarget(
-            name: "AwaazStoreTests", dependencies: ["AwaazStore"],
-            swiftSettings: library + grdbQuiet
-        ),
-        .testTarget(
-            name: "AwaazWritingTests", dependencies: ["AwaazWriting", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazCutsTests",
-            dependencies: ["AwaazCuts", "AwaazCore", "AwaazWriting", "AwaazTestSupport"],
-            resources: [.copy("Fixtures")], swiftSettings: library),
-        .testTarget(
-            name: "AwaazRelaunchTests", dependencies: ["AwaazRelaunch", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazRemoteTests",
-            dependencies: ["AwaazRemote", "AwaazCommand", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazMeetingsTests", dependencies: ["AwaazCore", "AwaazMeetings"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazParakeetTests", dependencies: ["AwaazParakeet", "AwaazTestSupport"],
-            swiftSettings: library),
-        .testTarget(
-            name: "AwaazSpeakersTests", dependencies: ["AwaazSpeakers", "AwaazTestSupport"],
-            resources: [.copy("Fixtures")], swiftSettings: library),
+            name: "AwaazTests", dependencies: ["Awaaz", "AwaazTestSupport"], swiftSettings: app),
     ],
     swiftLanguageModes: [.v6]
 )

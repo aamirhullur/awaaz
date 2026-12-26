@@ -43,6 +43,10 @@ import Testing
         "AwaazAudioTests/CallTapTests.swift": (
             1, "a test process that does not link the app, so no ModalLoop block can be waiting"
         ),
+        "AwaazTests/CaretBenchmark.swift": (
+            1,
+            "waits for its stand-in app to be built, before any take, only when the bench is asked for"
+        ),
         "AwaazTests/BlockingCallsTests.swift": (1, "the blocking-call scan's own pattern"),
         "AwaazTests/ModalLoopTests.swift": (
             19,

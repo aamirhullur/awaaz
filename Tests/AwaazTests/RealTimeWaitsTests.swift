@@ -50,6 +50,18 @@ import Testing
                 "print( words.count) ContinuousClock.now - started) )",
                 "let clock = ContinuousClock.now", "let elapsed = ContinuousClock.now - clock",
             ], "times the matcher for a person's export and prints it; nothing waits on it"),
+        "AwaazTests/CaretBenchmark.swift": .init(
+            [
+                "try? await Task.sleep(for: .milliseconds(200))",
+                "try await Task.sleep(for: .milliseconds(100))",
+                "if quick == 0 { usleep(50_000) }", "usleep(60_000)",
+                "try? await Task.sleep(for: .milliseconds(300))",
+                "try? await Task.sleep(for: .milliseconds(500))",
+                "try? await Task.sleep(for: .milliseconds(50))",
+                "try? await Task.sleep(for: .milliseconds(500))",
+            ],
+            "gives real apps time to open, settle and close, only when the bench is asked for; no result waits on it"
+        ),
         "AwaazTests/MeetingStandupTests.swift": .init(
             ["static let clock = ContinuousClock()"],
             "times the speaker feed, its finish and a press on a real call and prints them; nothing waits on it"
