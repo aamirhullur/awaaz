@@ -41,8 +41,10 @@ import Testing
     }
 
     @Test(arguments: [
-        AccessibilityFocusReader.MarkerBounds.none, .found(.zero), .found(.null),
+        AccessibilityFocusReader.MarkerBounds.nothing, .found(.zero), .found(.null),
         .found(.infinite), .found(CGRect(x: 40, y: 60, width: 2, height: 0)),
+        .found(CGRect(x: 40, y: 60, width: 0, height: 18)),
+        .found(CGRect(x: 40, y: 60, width: 600, height: 300)),
         .found(CGRect(x: 40, y: 2000, width: 2, height: 18)),
         .found(CGRect(x: -300, y: 60, width: 2, height: 18)),
     ])

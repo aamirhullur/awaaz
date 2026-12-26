@@ -10,6 +10,8 @@ public struct AccessibilityFocusReader: FocusReading {
     // ADR 0005 D259
     static let selectedMarkerRange = "AXSelectedTextMarkerRange"
     static let boundsForMarkerRange = "AXBoundsForTextMarkerRange"
+    // ADR 0005 D259
+    static let chromiumNode = "ChromeAXNodeId"
 
     private let seen = SeenProcesses()
 
@@ -137,7 +139,7 @@ public struct AccessibilityFocusReader: FocusReading {
     // ADR 0005 D259
     enum MarkerBounds: Equatable {
         case found(CGRect)
-        case none
+        case nothing
         case noAnswer
     }
 
@@ -147,7 +149,7 @@ public struct AccessibilityFocusReader: FocusReading {
         guard let selection else { return (nil, nil) }
         let bounds = caretBounds(
             isSelectionEmpty: selection.isEmpty,
-            byMarker: { marker.map { Self.bounds(element, atMarker: $0) } ?? .none },
+            byMarker: { marker.map { Self.bounds(element, atMarker: $0) } ?? .nothing },
             byOffset: { Self.bounds(element, at: selection.lowerBound) },
             isOnScreen: Self.isOnScreen)
         return (selection.lowerBound, bounds)
@@ -161,10 +163,10 @@ public struct AccessibilityFocusReader: FocusReading {
         guard isSelectionEmpty else { return byOffset() }
         switch byMarker() {
         case .found(let rect)
-        where !rect.isNull && !rect.isInfinite && rect.height > 0
+        where !rect.isNull && rect.width > 0 && rect.width < rect.height
             && isOnScreen(CGPoint(x: rect.midX, y: rect.midY)):
             return rect
-        case .found, .none: return byOffset()
+        case .found, .nothing: return byOffset()
         case .noAnswer: return nil
         }
     }
@@ -178,15 +180,16 @@ public struct AccessibilityFocusReader: FocusReading {
     static func selectionAndMarker(
         _ element: AXUIElement
     ) -> (selection: Range<Int>?, marker: CFTypeRef?) {
-        let names = [kAXSelectedTextRangeAttribute, selectedMarkerRange] as CFArray
+        let names = [kAXSelectedTextRangeAttribute, selectedMarkerRange, chromiumNode] as CFArray
         var answers: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(element, names, [], &answers)
         guard result != .cannotComplete else { return (nil, nil) }
-        guard result == .success, let values = answers as? [AnyObject], values.count == 2 else {
+        guard result == .success, let values = answers as? [AnyObject], values.count == 3 else {
             return (selectedRange(element), nil)
         }
-        let marker = CFGetTypeID(values[1]) == AXTextMarkerRangeGetTypeID() ? values[1] : nil
-        return (range(from: values[0]), marker)
+        let isChromium = CFGetTypeID(values[2]) != AXValueGetTypeID()
+        let hasMarker = CFGetTypeID(values[1]) == AXTextMarkerRangeGetTypeID()
+        return (range(from: values[0]), hasMarker && !isChromium ? values[1] : nil)
     }
 
     // ADR 0005 D46
@@ -200,7 +203,7 @@ public struct AccessibilityFocusReader: FocusReading {
     static func bounds(_ element: AXUIElement, atMarker marker: CFTypeRef) -> MarkerBounds {
         let answer = rect(element, boundsForMarkerRange, marker)
         if answer.result == .cannotComplete { return .noAnswer }
-        return answer.rect.map(MarkerBounds.found) ?? .none
+        return answer.rect.map(MarkerBounds.found) ?? .nothing
     }
 
     private static func rect(
