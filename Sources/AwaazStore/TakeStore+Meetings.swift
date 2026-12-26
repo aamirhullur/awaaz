@@ -591,63 +591,6 @@ extension TakeStore {
         return marked
     }
 
-    func exportSnapshot() throws -> (
-        ids: [UUID], meetings: [StoredMeeting], pending: [PendingFix]
-    ) {
-        let (ids, rows, pending) = try queue.read { db in
-            let ids = try String.fetchAll(
-                db, sql: "SELECT id FROM takes ORDER BY startedAt DESC, createdAt DESC")
-            return (ids, try Self.meetingExportRows(db), try Self.pendingFixes(db))
-        }
-        let takeIDs = try ids.map { id in
-            guard let uuid = UUID(uuidString: id) else {
-                throw TakeStoreError.corruptRow(id: id, reason: "id is not a UUID")
-            }
-            return uuid
-        }
-        return (takeIDs, try Self.exportedMeetings(rows), pending)
-    }
-
-    func exportedMeetings() throws -> [StoredMeeting] {
-        try Self.exportedMeetings(queue.read { try Self.meetingExportRows($0) })
-    }
-
-    private struct MeetingExportRows {
-        let meetings: [(MeetingRecord, [MeetingName], [SpeakingMark], [TimeInterval])]
-        let speakers: [MeetingSpeakerRow]
-        let lines: [MeetingLineRow]
-    }
-
-    private static func meetingExportRows(_ db: Database) throws -> MeetingExportRows {
-        let meetings = try MeetingRow.fetchAll(
-            db, sql: "SELECT * FROM meetings ORDER BY startedAt DESC, id DESC"
-        ).map { row in
-            let meeting = try row.record()
-            return (
-                meeting, try meetingNames(of: meeting.id, db),
-                try speakingMarks(of: meeting.id, db),
-                try bookmarks(of: meeting.id, db)
-            )
-        }
-        return MeetingExportRows(
-            meetings: meetings,
-            speakers: try MeetingSpeakerRow.fetchAll(
-                db, sql: "SELECT * FROM meeting_speakers ORDER BY label"),
-            lines: try MeetingLineRow.fetchAll(
-                db, sql: "SELECT * FROM meeting_lines ORDER BY startSeconds, id"))
-    }
-
-    private static func exportedMeetings(_ rows: MeetingExportRows) throws -> [StoredMeeting] {
-        let speakers = try byMeeting(rows.speakers)
-        let lines = Dictionary(grouping: rows.lines, by: \.meetingID)
-        return try rows.meetings.map { meeting, names, marks, bookmarks in
-            StoredMeeting(
-                meeting: meeting, speakers: speakers[meeting.id] ?? [],
-                lines: try (lines[meeting.id.uuidString] ?? []).map { try $0.record() },
-                names: names, marks: marks, bookmarks: bookmarks)
-        }
-    }
-
     private func updateMeeting(_ id: UUID, sql: String, arguments: StatementArguments) throws {
         let changed = try queue.write { db -> Int in
             try db.execute(sql: sql, arguments: arguments)

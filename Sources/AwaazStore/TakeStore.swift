@@ -46,6 +46,14 @@ public final class TakeStore: Sendable {
         Log.store.info("Opened the store at \(path)")
     }
 
+    // ADR 0007 D123
+    init(_ live: TakeStore, reading copy: StoreQueue) {
+        directory = live.directory
+        sweepsAudio = false
+        fileKey = live.fileKey
+        queue = copy
+    }
+
     // ADR 0012 D73
     /// Closes the database once the access in flight ends; every later access throws `TakeStoreError.closed` before it reaches the database.
     public func close() throws {
