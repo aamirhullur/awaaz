@@ -3,6 +3,7 @@ import AwaazContext
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
+import AwaazMeetings
 import AwaazStore
 import AwaazTestSupport
 import CoreAudio
