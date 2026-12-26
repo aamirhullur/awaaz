@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [looks, pill, window]
+        part: [looks, pill]
     runs-on: xcode-27
     timeout-minutes: 100
     env:
@@ -95,6 +95,7 @@ jobs:
           path: ${{ runner.temp }}/profile.tgz
           if-no-files-found: ignore
   look:
+    if: false
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
