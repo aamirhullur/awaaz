@@ -109,4 +109,24 @@ import Testing
                     .init(text: " um", isVolatile: false),
                 ], isFinal: false) == nil)
     }
+
+    // ADR 0011 D443
+    @Test func theTextSettlesWhenItsLastWordStopsChanging() {
+        var text = PreviewText()
+        #expect(text.settlesAt(firm: firm, arrive: arrive, in: arrival) == .distantPast)
+        text.show(committed: "can", volatile: "you send", at: now, firm: firm, arrive: arrive)
+        #expect(
+            text.settlesAt(firm: firm, arrive: arrive, in: arrival)
+                == now.addingTimeInterval(2 * arrive.stagger).addingTimeInterval(arrive.duration))
+        let later = now.addingTimeInterval(1)
+        text.firmAll(at: later, firm: firm)
+        #expect(
+            text.settlesAt(firm: firm, arrive: arrive, in: arrival)
+                == later.addingTimeInterval(firm.stagger).addingTimeInterval(firm.duration))
+        let written = later.addingTimeInterval(1)
+        text.write("Can we go", isFinal: true, at: written, out: out, in: arrival)
+        let settles = text.settlesAt(firm: firm, arrive: arrive, in: arrival)
+        #expect(settles > text.leavingEnds)
+        #expect(settles == text.words.last?.appearStart?.addingTimeInterval(arrival.duration))
+    }
 }

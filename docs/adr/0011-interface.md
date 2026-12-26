@@ -2454,13 +2454,13 @@ Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer.of
 
 Lines are 21.334 pt apart, and SwiftUI rounds a text's height up to a pixel before the block lines its bottom up. How much that adds depends on the number of lines, so the same line sat up to 0.67 pt higher or lower with older lines left out, and its letters were drawn differently. The renderer moves the tail by the difference between the two roundings. The test holds frames of a scripted take against the whole text, pixel for pixel; with `AWAAZ_BENCH=1` it films every step of each motion, at both display scales, with and without reduced motion and increased contrast.
 
-### D428. Only new words reach the text block, and its clock goes on drawing
+### D428. Only new words reach the text block
 
 Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.==, PreviewTextBlock.body), `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content)
 
 The block compares its text, width and height, so a redraw of the pill for another reason does not reach it. The lines are found, the text composed and the accessibility label, which holds the whole text, joined when one of those changes, and not on each tick of the clock.
 
-Each tick still draws the words again, moving or not. Not drawing them while none moves was tried and cost more: the trace beside them has a clock of its own, and a tick of it that changes nothing makes SwiftUI ask for the next one at once. On a GitHub runner the main thread then worked about 800 ms a second at 8 words, with levels coming in and words being said, against 550 to 660 with the whole text drawn each tick and 290 to 570 with the last lines drawn each tick (2026-12-26). Stopping the block's clock did the same. The words can rest once the trace does.
+Each tick draws the words again only while one of them moves (D443).
 
 ### D429. The preview's text is a balanced tree
 
@@ -2483,3 +2483,11 @@ Drawn whole, a long take is as slow as it was before D425, and does not overflow
 Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.breaking), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyWordAddedBreaksWhereItWasExpected(_:))
 
 SwiftUI breaks with the standard strategy: a paragraph whose last line would hold one word takes a second one from the line before. TextKit's default strategy does not, so the two differed at the end of such a paragraph, and once more words followed a new line the cut could fall on a break that was not drawn. The first comparison of the two (D425) had no such ending in it; the check of D430 found it. The test adds a word at a time, so every ending comes up.
+
+### D443. The words' clock stops once the last word has settled
+
+Where: `Sources/Awaaz/Preview/PreviewSettlingWords.swift` (PreviewSettlingWords), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.settlesAt(firm:arrive:in:)), `Tests/AwaazTests/PreviewTextTests.swift` (PreviewTextTests.theTextSettlesWhenItsLastWordStopsChanging()), `Tests/AwaazUITests/PreviewSettlingTests.swift`
+
+The words were drawn again on every display frame of a take, though they change only while a word fades in, turns firm or is replaced. The text knows when the last of those ends, so a task waits for that moment once and pauses the clock; new words change the moment and start it again.
+
+An earlier try, recorded in D428, found that this costs more while the trace beside the words has a clock of its own. In the whole app it did not: on a GitHub runner at 60 Hz the main thread worked 107, 97 and 100 ms a second at 8, 25 and 750 words, against 157, 174 and 207 with the clock running, and 178 against 233 with words arriving (2026-12-26).
