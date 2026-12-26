@@ -824,9 +824,13 @@ The list's day sections, newest first, with an empty section for the shown day w
 
 ### D143. History reload always reaches start of today
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth, HistoryModel.reloadAfterTake, HistoryModel.wholeReadDay, HistoryModel.derivesFrom), `Sources/AwaazStore/TakeStore.swift` (TakeStore.countTakes(since:)), `Tests/AwaazTests/HistoryStoredTakeTests.swift`
 
 How far back the list has been taken, by its end or by the header's day; nil while it holds the newest takes only. Every reload reads back to here, and always to the start of today, so the Today page has the whole day however long it is.
+
+A stored take keeps those rows and does not read them again (`reloadAfterTake`). Until 2026-12-25 it did, on the main thread and with the window closed too, so after one look at an old take every later take cost 143 ms with 3,220 rows and 1.4 s with 38,020, until Delete All or a relaunch. Now the takes that started with the newest row or after it are read, in the store's own order, and put in place of the rows that started then; the days from that row's day on are worked out again (`derivesFrom`), and the older ones stay as they are.
+
+That is right only when nothing else changed, so everything else reads the whole list: a fix, a delete, an undo, a late receipt, a prune, a changed fix outcome. So does a stored take during a search, on another day than the last whole read (`wholeReadDay`, which a failed read clears), or with no more rows than `limit`, where the list drops its last row and the whole read is short. And so does one after which the store does not count as many takes back to the oldest row as the list would hold, which finds a take stored out of order, or one stored or deleted by something that did not say so. HistoryStoredTakeTests puts a mixed run of changes through one model that reads this way and one that always reads the whole list, and compares them after each change.
 
 ### D144. Search reads older matches from the store
 

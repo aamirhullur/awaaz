@@ -152,6 +152,15 @@ public final class TakeStore: Sendable {
         }
     }
 
+    /// How many takes started at `since` or later: how many `takes(since:)` would return.
+    public func countTakes(since: Date) throws -> Int {
+        try queue.read { db in
+            try TakeRow.filter(
+                TakeRow.Columns.startedAt >= since.timeIntervalSinceReferenceDate
+            ).fetchCount(db)
+        }
+    }
+
     // ADR 0007 D99
     /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, standing back for at least `searchPause` when something else wants it, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
     @concurrent public func takes(
