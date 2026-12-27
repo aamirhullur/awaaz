@@ -224,6 +224,35 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D373
+        @Test func aVoiceRenamedWhileResultsShowKeepsTheJump() async throws {
+            try await UIWorld.run { world in
+                let model = world.appState.transcripts
+                try Self.openLong(in: world, lines: 300, state: .ready)
+                let detail = MeetingDetailView(model: model, delete: {}, accept: { _ in })
+                try Offscreen.host(
+                    world.environment(detail),
+                    size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
+                ) { host in
+                    model.query = "pelican"
+                    Self.pump(0.1)
+                    model.rename(.them, to: "Robin", undo: nil)
+                    Self.pump(0.1)
+                    let last = try #require(model.found.last { $0.speaker == "Robin" })
+                    let line = try #require(last.lines.first?.id)
+                    model.reveal(line)
+                    Self.pump(0.3)
+                    #expect(model.revealed == line)
+                    let landed = try #require(Self.scrollView(in: host)).contentView.bounds.minY
+                    #expect(landed > 0)
+                    model.reveal(line)
+                    Self.pump(0.3)
+                    let settled = try #require(Self.scrollView(in: host)).contentView.bounds.minY
+                    #expect(abs(landed - settled) <= 2, "\(landed) then \(settled)")
+                }
+            }
+        }
+
         // ADR 0011 D366
         @Test func leavingRightAfterChoosingALineScrollsNothing() async throws {
             try await UIWorld.run { world in
