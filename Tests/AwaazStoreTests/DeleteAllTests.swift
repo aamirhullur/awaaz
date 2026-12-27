@@ -219,14 +219,14 @@ import Testing
             #expect(try Self.decrypted(file, key: key).contains(Data(Self.said.utf8)))
 
             let beside = try TakeStore(directory: directory, custody: custody, sweepsAudio: false)
-            #expect(try beside.words() == ["Drellick"])
+            #expect(try beside.vocabulary().words == ["Drellick"])
             try beside.close()
             #expect(try Data(contentsOf: file).count == before.count)
 
             let opened = try TakeStore(directory: directory, custody: custody)
             #expect(try Data(contentsOf: file).count == whole.count)
             #expect(try !Self.decrypted(file, key: key).contains(Data(Self.said.utf8)))
-            #expect(try opened.words() == ["Drellick"])
+            #expect(try opened.vocabulary().words == ["Drellick"])
             let next = TakeStoreTests.record()
             try opened.save(next, audioData: nil)
             #expect(try opened.takes(limit: 5).map(\.id) == [next.id])
