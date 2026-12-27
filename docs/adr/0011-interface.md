@@ -1220,9 +1220,11 @@ Stores `value` where it differs from what is there, so an equal one redraws noth
 
 ### D215. Word changes ignore case on kept words
 
-Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:))
+Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:), WordChanges.CommonRun)
 
 The changes between two token lists, by their longest common run of words. Words match whatever their case, and a kept word reads as written, so a capital the writer added is not counted as a change.
+
+From the front of both lists, a match is always taken; otherwise the heard word is dropped when that leaves a common run as long as skipping the written word would, so a swap lists the dropped words before the written ones. Several shortest lists of changes often exist, and this rule picks which one is shown. It needs one yes or no for each heard word and written word, so the table holds one bit for each and is filled 64 heard words at a time, by a whole-word add and its carry (Hyyro's bit-parallel common subsequence). The work depends on the two lengths only, never on how much the texts differ, which a search by the number of changes (Myers) would. Each word is lowercased once and compared as a number. Until 2026-12-27 the table held the run's length as an integer for each pair, and lowercased both words for each, on every redraw of an open take. `WordChangesTests` keeps that version and compares the two.
 
 ### D216. Closing punctuation is its own token
 
