@@ -221,6 +221,8 @@ import Testing
                 "meeting.id.uuidString", "meeting.uuidString", "track.rawValue",
                 "meeting.uuidString", "id.uuidString",
             ], "meeting and take ids, states and tracks"),
+        "AwaazStore/TakeStore+DeleteAll.swift": .init(
+            ["file.lastPathComponent"], "the name of an audio file not removed"),
         "AwaazStore/TakeStore+Retention.swift": .init(
             ["file.lastPathComponent"], "the name of an audio file removed"),
         "AwaazStore/FolderLock.swift": .init(

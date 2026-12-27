@@ -140,7 +140,7 @@ import Testing
             #expect(try reopened.bookmarks(of: single.id).isEmpty)
             #expect(try reopened.deleteMeetings(startedBefore: Self.day.addingTimeInterval(1)) == 1)
             #expect(try reopened.bookmarks(of: old.id).isEmpty)
-            #expect(try reopened.deleteAllMeetings() == 1)
+            try reopened.deleteHistory()
             #expect(try count("meeting_bookmarks", in: reopened) == 0)
         }
     }
@@ -1030,33 +1030,6 @@ import Testing
             #expect(throws: (any Error).self) { try store.restore(stored) }
             #expect(try store.meeting(id: meeting.id)?.lines.count == 3)
             #expect(try store.storedMeeting(id: UUID()) == nil)
-        }
-    }
-
-    @Test func deleteAllMeetingsEmptiesEveryMeetingTableAndKeepsTheTakes() throws {
-        try withStore { store in
-            let take = TakeRecord(
-                startedAt: Self.day, durationMs: 1, rawText: "a", finalText: "A", mode: .dictate)
-            try store.save(take, audio: nil)
-            for state in [MeetingRecord.State.recording, .ready, .interrupted] {
-                let meeting = Self.meeting(state: state)
-                let speaker = MeetingSpeakerRecord(label: 1)
-                try store.createMeeting(meeting, speakers: [speaker])
-                try store.appendLine(
-                    to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
-                    heard: "a", text: "A")
-                try store.addMeetingNames(
-                    [MeetingName(name: "Priya", source: .meet)], to: meeting.id)
-                try store.addSpeakingMarks(
-                    [SpeakingMark(name: "Priya", start: 0, end: 1)], to: meeting.id)
-                try store.addBookmark(at: 0.5, to: meeting.id)
-            }
-            #expect(try store.deleteAllMeetings() == 3)
-            for table in Self.meetingTables {
-                #expect(try count(table, in: store) == 0, "\(table)")
-            }
-            #expect(try store.takes(limit: 10) == [take])
-            #expect(try store.deleteAllMeetings() == 0)
         }
     }
 

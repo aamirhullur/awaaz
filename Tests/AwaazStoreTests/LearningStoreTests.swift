@@ -436,17 +436,6 @@ import Testing
         }
     }
 
-    @Test func clearingPendingFixesLeavesNone() throws {
-        try withStore { store in
-            for heard in ["etme", "post grass"] {
-                try store.recordPendingFix(
-                    PendingFix(heard: heard, written: "Aetme", takeID: UUID(), at: Self.day))
-            }
-            try store.clearPendingFixes()
-            #expect(try store.pendingFixes().isEmpty)
-        }
-    }
-
     // ADR 0009 D109
     @Test func deletingATakeDropsItsPendingFixes() throws {
         try withStore { store in
@@ -492,8 +481,6 @@ import Testing
             #expect(try store.pendingFixes(heard: "ETME") == [old, recent])
             #expect(try store.expirePendingFixes(before: Self.day.addingTimeInterval(60)) == 1)
             #expect(try store.pendingFixes() == [other, recent])
-            try store.clearPendingFixes(heard: "Post  Grass")
-            #expect(try store.pendingFixes() == [recent])
         }
     }
 

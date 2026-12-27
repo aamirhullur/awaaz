@@ -29,6 +29,9 @@ final class HistoryModel {
     private(set) var outcomes: [HistoryRow.ID: [FixOutcome]] = [:]
     private(set) var error: String?
     private(set) var isExportingAll = false
+    // ADR 0007 D108
+    private(set) var isDeletingAll = false
+    @ObservationIgnored private(set) var audioRemoval: Task<Void, Never>?
     private(set) var hasStoredHistory = false
     var store: TakeStore? {
         didSet { reload() }
@@ -326,36 +329,45 @@ final class HistoryModel {
         selection = Set(removed.map(\.record.id))
     }
 
+    // ADR 0007 D108
     func deleteAll() {
-        guard let store, !isExportingAll else { return }
-        // ADR 0007 D108
-        let steps: [() throws -> Void] = [
-            { try store.deleteAllTakes() },
-            // ADR 0007 D14
-            { try store.clearPendingFixes() },
-            { _ = try store.deleteAllMeetings() },
-        ]
-        var failure: (any Error)?
-        for step in steps {
-            do { try step() } catch { failure = failure ?? error }
-        }
+        guard let store, !isExportingAll, !isDeletingAll else { return }
         do {
-            if let failure { throw failure }
-            hasStoredHistory = false
-            depth = nil
-            hasOlder = false
-            found = []
-            foundHasOlder = false
-            rows = []
-            outcomes = [:]
-            selection = []
-            try readStats(from: store)
-            error = nil
+            try store.deleteHistory()
         } catch {
             reload()
-            fail("Not all history could be deleted", error)
+            fail(Self.notAllDeleted, error)
+            return
+        }
+        hasStoredHistory = false
+        depth = nil
+        hasOlder = false
+        found = []
+        foundHasOlder = false
+        rows = []
+        outcomes = [:]
+        selection = []
+        error = nil
+        do {
+            try readStats(from: store)
+        } catch {
+            fail("History could not be read", error)
+        }
+        isDeletingAll = true
+        audioRemoval = Task {
+            do {
+                try await store.onQueue { store in try store.removeDeletedAudio() }
+                hasStoredHistory = try store.hasHistory()
+            } catch {
+                reload()
+                fail(Self.notAllDeleted, error)
+            }
+            isDeletingAll = false
+            audioRemoval = nil
         }
     }
+
+    private static let notAllDeleted = "Not all history could be deleted"
 
     // ADR 0007 D15
     func audio(for id: HistoryRow.ID) throws -> Data {
@@ -418,7 +430,7 @@ final class HistoryModel {
         to folder: URL,
         using export: @escaping @Sendable (TakeStore, URL) throws -> URL = HistoryModel.writeArchive
     ) async {
-        guard let store, !isExportingAll else { return }
+        guard let store, !isExportingAll, !isDeletingAll else { return }
         isExportingAll = true
         defer { isExportingAll = false }
         do {

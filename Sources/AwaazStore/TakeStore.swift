@@ -18,6 +18,8 @@ public final class TakeStore: Sendable {
     private let fileKey: SymmetricKey
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
+    // ADR 0007 D108
+    let resaved = Mutex<Set<String>>([])
 
     /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
     public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
@@ -39,6 +41,7 @@ public final class TakeStore: Sendable {
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
+        try cutDeletedPages()
         // ADR 0007 D65
         FolderLock.apply(to: directory)
         try removeUnclaimedAudio()
@@ -83,6 +86,12 @@ public final class TakeStore: Sendable {
                 try row.insert(db)
                 if let sealed {
                     sealing = true
+                    // ADR 0007 D108
+                    if FileManager.default.fileExists(
+                        atPath: sealed.url.path(percentEncoded: false))
+                    {
+                        resaved.withLock { _ = $0.insert(sealed.url.lastPathComponent) }
+                    }
                     try removeIfPresent(sealed.url)
                     try Self.writeOwnerOnly(sealed.data, to: sealed.url)
                 }
@@ -204,17 +213,6 @@ public final class TakeStore: Sendable {
     /// Removes the row, its fix outcomes, its pending fixes and its sealed audio; an unknown id is not an error.
     public func delete(id: UUID) throws {
         try delete(rowID: id.uuidString)
-    }
-
-    // ADR 0007 D108
-    /// Removes all takes with their fix outcomes, pending fixes and sealed audio.
-    public func deleteAllTakes() throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID IN (SELECT id FROM takes)")
-            try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID IN (SELECT id FROM takes)")
-            try db.execute(sql: "DELETE FROM takes")
-        }
-        if let failure = try sweepUnclaimedAudio().failure { throw failure }
     }
 
     private func delete(rowID: String) throws {

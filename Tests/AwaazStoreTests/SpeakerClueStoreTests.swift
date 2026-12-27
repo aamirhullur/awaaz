@@ -84,7 +84,7 @@ import Testing
             let stored = try #require(try store.storedMeeting(id: meeting.id))
             let deletes: [() throws -> Void] = [
                 { try store.deleteMeeting(id: meeting.id) },
-                { _ = try store.deleteAllMeetings() },
+                { try store.deleteHistory() },
                 { _ = try store.deleteMeetings(startedBefore: .distantFuture) },
             ]
             for delete in deletes {

@@ -18,6 +18,19 @@ import Testing
         try body(history, store)
     }
 
+    func withHistory(
+        _ body: @MainActor (HistoryModel, TakeStore) async throws -> Void
+    ) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let history = HistoryModel()
+        history.store = store
+        try await body(history, store)
+    }
+
     func save(_ count: Int, endingAt newest: Date, in store: TakeStore) throws {
         for index in 0..<count {
             try store.save(
@@ -337,21 +350,22 @@ import Testing
         }
     }
 
-    @Test func deleteAllDropsThePendingFixes() throws {
-        try withHistory { history, store in
+    @Test func deleteAllDropsThePendingFixes() async throws {
+        try await withHistory { history, store in
             try save(2, endingAt: .now, in: store)
             try store.recordPendingFix(
                 PendingFix(heard: "etme", written: "Aetme", takeID: UUID()))
             history.reload()
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(try store.takes(limit: 10).isEmpty)
             #expect(try store.pendingFixes().isEmpty)
         }
     }
 
-    @Test func retainedPendingFixesKeepPrivacyActionsAvailable() throws {
-        try withHistory { history, store in
+    @Test func retainedPendingFixesKeepPrivacyActionsAvailable() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -366,6 +380,7 @@ import Testing
             #expect(history.hasStoredHistory)
 
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(try store.pendingFixes().isEmpty)
             #expect(!history.hasStoredHistory)
@@ -386,12 +401,13 @@ import Testing
         return meeting
     }
 
-    @Test func deleteAllDeletesEveryMeetingToo() throws {
-        try withHistory { history, store in
+    @Test func deleteAllDeletesEveryMeetingToo() async throws {
+        try await withHistory { history, store in
             try save(2, endingAt: .now, in: store)
             let meeting = try saveMeeting(in: store)
             history.reload()
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(try store.takes(limit: 10).isEmpty)
             #expect(try store.meetings(limit: 10).isEmpty)
@@ -402,8 +418,8 @@ import Testing
         }
     }
 
-    @Test func deleteAllCanRemoveAnUnreadableTakeAndTheMeetings() throws {
-        try withHistory { history, store in
+    @Test func deleteAllCanRemoveAnUnreadableTakeAndTheMeetings() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -422,6 +438,7 @@ import Testing
             #expect(throws: TakeStoreError.self) { try store.takes(limit: 10) }
 
             history.deleteAll()
+            await history.audioRemoval?.value
 
             #expect(history.error == nil)
             #expect(try store.meeting(id: meeting.id) == nil)
@@ -431,8 +448,8 @@ import Testing
         }
     }
 
-    @Test func anUnreadableTakeAloneKeepsPrivacyActionsAvailable() throws {
-        try withHistory { history, store in
+    @Test func anUnreadableTakeAloneKeepsPrivacyActionsAvailable() async throws {
+        try await withHistory { history, store in
             #expect(!history.hasStoredHistory)
             try save(1, endingAt: .now, in: store)
             try store.queue.write { db in
@@ -446,6 +463,7 @@ import Testing
             #expect(history.hasStoredHistory)
 
             history.deleteAll()
+            await history.audioRemoval?.value
 
             #expect(history.error == nil)
             #expect(!history.hasStoredHistory)
@@ -453,8 +471,8 @@ import Testing
         }
     }
 
-    @Test func orphanedAudioAloneKeepsDeleteAllAvailableUntilItIsRemoved() throws {
-        try withHistory { history, store in
+    @Test func orphanedAudioAloneKeepsDeleteAllAvailableUntilItIsRemoved() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -471,20 +489,22 @@ import Testing
             #expect(history.hasStoredHistory)
 
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
             #expect(history.hasStoredHistory)
             #expect(FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
 
             try #require(chmod(folder, 0o700) == 0)
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(!history.hasStoredHistory)
             #expect(!FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
         }
     }
 
-    @Test func deleteAllStillRemovesMeetingsAndFixesWhenAudioCannotGo() throws {
-        try withHistory { history, store in
+    @Test func deleteAllStillRemovesMeetingsAndFixesWhenAudioCannotGo() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -500,11 +520,74 @@ import Testing
             defer { chmod(folder, 0o700) }
 
             history.deleteAll()
+            await history.audioRemoval?.value
 
             #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
             #expect(try store.meeting(id: meeting.id) == nil)
             #expect(try store.pendingFixes().isEmpty)
         }
+    }
+
+    @Test func aTakeStoredWhileTheAudioGoesIsKeptAndNothingElseStarts() async throws {
+        try await withHistory { history, store in
+            let old = QuitTests.take("old")
+            try store.save(old, audioData: Data([1]))
+            history.reload()
+            history.selection = [old.id]
+
+            history.deleteAll()
+
+            #expect(history.isDeletingAll)
+            #expect(!history.hasTakes)
+            #expect(history.selection.isEmpty)
+            #expect(try store.take(id: old.id) == nil)
+            let new = QuitTests.take("new")
+            try store.save(new, audioData: Data([2]))
+            history.reload()
+            #expect(history.rows.map(\.id) == [new.id])
+            let removal = history.audioRemoval
+            history.deleteAll()
+            #expect(history.audioRemoval == removal)
+            await history.exportAll(to: store.directory) { _, _ in
+                Issue.record("exported while Delete All ran")
+                return store.directory
+            }
+            await removal?.value
+
+            #expect(!history.isDeletingAll)
+            #expect(history.audioRemoval == nil)
+            #expect(history.error == nil)
+            #expect(history.hasStoredHistory)
+            #expect(history.rows.map(\.id) == [new.id])
+            #expect(try store.audio(for: new.id) == Data([2]))
+            let gone = store.directory.appending(path: TakeStore.audioPath(for: old.id))
+            #expect(!FileManager.default.fileExists(atPath: gone.path(percentEncoded: false)))
+        }
+    }
+
+    @Test func aDeleteAllThatCannotCommitKeepsEverythingAndSaysSo() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let custody = InMemoryKeyCustody()
+        let store = try TakeStore(directory: directory, custody: custody)
+        let reader = try TakeStore(directory: directory, custody: custody, sweepsAudio: false)
+        let take = QuitTests.take("kept")
+        try store.save(take, audioData: Data([1]))
+        _ = try saveMeeting(in: store)
+        let history = HistoryModel()
+        history.store = store
+        try reader.queue.inTransaction(.deferred) { db in
+            _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM takes")
+            history.deleteAll()
+            return .commit
+        }
+        #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
+        #expect(!history.isDeletingAll)
+        #expect(history.rows.map(\.id) == [take.id])
+        #expect(history.hasStoredHistory)
+        #expect(try store.audio(for: take.id) == Data([1]))
+        #expect(try store.meetings(limit: 5).count == 1)
     }
 
     @Test func exportAllRunsTheArchiveWorkOffTheMainThread() async throws {

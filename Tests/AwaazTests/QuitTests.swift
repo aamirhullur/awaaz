@@ -233,6 +233,26 @@ import Testing
         }
     }
 
+    // ADR 0007 D108
+    @Test func quitWaitsForTheAudioThatDeleteAllRemoves() async throws {
+        try await World.run { world in
+            for index in 0..<50 {
+                try world.store.save(Self.take("take \(index)"), audioData: Data([1]))
+            }
+            let history = try #require(world.app?.history)
+            history.reload()
+            history.deleteAll()
+            #expect(history.isDeletingAll)
+
+            #expect(world.quit() == .terminateLater)
+            #expect(await eventually { world.replied != nil })
+            let answer = await world.answer()
+            #expect(answer == Answer(closed: true, storeClosed: true))
+            #expect(try world.store.sealedAudioFiles().isEmpty)
+            #expect(try world.reopened().isEmpty)
+        }
+    }
+
     // ADR 0012 D74
     @Test func aHeadlessJobEndsOnlyAfterItsStoreIsClosed() async throws {
         try await World.run(app: false) { world in
