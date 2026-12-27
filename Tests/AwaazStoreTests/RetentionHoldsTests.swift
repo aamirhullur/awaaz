@@ -84,7 +84,25 @@ import Testing
                 takeID: UUID(), kind: .addedWord, pasted: said, typed: said,
                 at: day.addingTimeInterval(-1)))
         try store.addWord("Drellick")
+        try addMeetings(to: store)
         return records
+    }
+
+    static func addMeetings(to store: TakeStore) throws {
+        let states: [MeetingRecord.State] = [.ready, .recording, .ready, .sorting, .ready, .ready]
+        for (index, state) in states.enumerated() {
+            let meeting = MeetingStoreTests.meeting(
+                startedAt: day.addingTimeInterval(Double(index / 2) * 20), state: state)
+            let speaker = MeetingSpeakerRecord(label: 1, name: said, nameSource: .meet)
+            try store.createMeeting(meeting, speakers: [speaker])
+            for line in 0..<20 {
+                try store.appendLine(
+                    to: meeting.id, track: .call, speakerID: speaker.id, start: Double(line),
+                    end: Double(line) + 1, heard: said, text: said)
+            }
+            try store.addMeetingNames([MeetingName(name: said, source: .meet)], to: meeting.id)
+            try store.addBookmark(at: 0.5, to: meeting.id)
+        }
     }
 
     static func deleteInOneTransaction(
@@ -101,6 +119,12 @@ import Testing
                 sql: """
                     DELETE FROM fix_outcomes
                     WHERE at < ? AND takeID NOT IN (SELECT id FROM takes)
+                    """,
+                arguments: [date.timeIntervalSinceReferenceDate])
+            try db.execute(
+                sql: """
+                    DELETE FROM meetings
+                    WHERE startedAt < ? AND state NOT IN ('recording', 'sorting')
                     """,
                 arguments: [date.timeIntervalSinceReferenceDate])
         }
@@ -208,6 +232,7 @@ import Testing
             let new = try Self.open(folder, key)
             let old = try Self.open(copy, key)
             let count = try new.countTakes(startedBefore: cutoff, keeping: kept)
+            try new.deleteMeetings(startedBefore: cutoff)
             #expect(try new.deleteTakes(startedBefore: cutoff, keeping: kept) == count)
             try Self.deleteInOneTransaction(old, startedBefore: cutoff, keeping: kept)
             let isSame = try Self.contents(of: new) == Self.contents(of: old)
@@ -267,7 +292,11 @@ import Testing
             let key = DataKey.random()
             let store = try Self.open(directory, key)
             try Self.fill(store, takes: 130)
-            try store.queue.write { try $0.execute(sql: "DELETE FROM pending_fixes") }
+            try store.queue.write { db in
+                for table in ["pending_fixes", "meetings"] {
+                    try db.execute(sql: "DELETE FROM \(table)")
+                }
+            }
             let file = directory.appending(path: TakeStore.databaseName)
             let isThere = try DecryptedPages.read(file, key: key).contains(Data(Self.said.utf8))
             try #require(isThere)
@@ -293,6 +322,7 @@ import Testing
         try FileManager.default.copyItem(at: start, to: done)
         let whole = try Self.open(done, key)
         let began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        try whole.deleteMeetings(startedBefore: cutoff)
         _ = try whole.deleteTakes(startedBefore: cutoff)
         let took = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began
         let after = try Self.contents(of: whole)
@@ -316,6 +346,7 @@ import Testing
                     while clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end {}
                     raise(SIGKILL)
                 }
+                try store.deleteMeetings(startedBefore: cutoff)
                 _ = try store.deleteTakes(startedBefore: cutoff)
                 _exit(RetentionHoldsTests.finished)
             }
@@ -342,6 +373,16 @@ import Testing
                 }
             }
             #expect(try left.vocabulary().words == ["Drellick"])
+            let lines = try left.queue.read { db in
+                try Int.fetchAll(
+                    db,
+                    sql: """
+                        SELECT (SELECT COUNT(*) FROM meeting_lines WHERE meetingID = meetings.id)
+                        FROM meetings
+                        """)
+            }
+            #expect(lines.count >= 2 && lines.allSatisfy { $0 == 20 })
+            try left.deleteMeetings(startedBefore: cutoff)
             _ = try left.deleteTakes(startedBefore: cutoff)
             let isAfter = try Self.contents(of: left) == after
             #expect(isAfter)
