@@ -517,6 +517,7 @@ final class AppState {
     func deleteEverything() {
         guard !deleteWaitsForTheCall else { return }
         history.deleteAll()
+        transcripts.reload()
     }
 
     // ADR 0012 D73
