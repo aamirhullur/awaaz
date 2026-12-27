@@ -1,3 +1,3 @@
 ### Fixed
 
-- A long take open on the Takes page no longer holds up the window when the pointer moves over it, or when it is opened, played, paused or fixed.
+- With a long take open on the Takes page, moving the pointer over it, pausing, or fixing a word no longer freezes the window while the words heard and written are compared again.
