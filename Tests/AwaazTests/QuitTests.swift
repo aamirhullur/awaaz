@@ -17,6 +17,7 @@ import Testing
     nonisolated final class HeldWrite: Sendable {
         let first = QuitTests.take("first")
         let second = QuitTests.take("second")
+        private let entered = DispatchSemaphore(value: 0)
         private let gate = DispatchSemaphore(value: 0)
         private let commits = Mutex(true)
         private let starts: AsyncStream<Void>
@@ -33,6 +34,7 @@ import Testing
                     try store.queue.write { db in
                         try TakeRow(first, createdAt: .now).insert(db)
                         starting.finish()
+                        entered.signal()
                         guard gate.waitForRealWork() else { throw Unreleased() }
                         guard commits.withLock({ $0 }) else { throw Abandoned() }
                         try TakeRow(second, createdAt: .now).insert(db)
@@ -49,6 +51,8 @@ import Testing
         func started() async {
             for await _ in starts {}
         }
+
+        func startedBeforeAnotherTask() -> Bool { entered.waitForRealWork() }
 
         func release() { gate.signal() }
 
@@ -250,6 +254,34 @@ import Testing
             #expect(answer == Answer(closed: true, storeClosed: true))
             #expect(try world.store.sealedAudioFiles().isEmpty)
             #expect(try world.reopened().isEmpty)
+        }
+    }
+
+    // ADR 0007 D108
+    @Test func quitWaitsForThatAudioLongerThanForTheStoreToClose() async throws {
+        try await World.run { world in
+            for index in 0..<3 {
+                try world.store.save(Self.take("take \(index)"), audioData: Data([1]))
+            }
+            let history = try #require(world.app?.history)
+            history.deleteAll()
+            let held = HeldWrite(in: world.store)
+            #expect(held.startedBeforeAnotherTask())
+
+            #expect(world.quit() == .terminateLater)
+            for _ in 0..<200 { await Task.yield() }
+            #expect(world.clock.sleeping == 0, "the limit began while the audio was going")
+            await world.clock.advance(by: Quit.storeClose)
+            #expect(world.replied == nil, "quit replied while the audio was going")
+            #expect(try world.store.sealedAudioFiles().count == 3)
+
+            held.release()
+            let failure = await held.failure()
+            #expect(failure == nil)
+            #expect(await eventually { world.replied != nil })
+            let answer = await world.answer()
+            #expect(answer == Answer(closed: true, storeClosed: true))
+            #expect(try world.store.sealedAudioFiles().isEmpty)
         }
     }
 
