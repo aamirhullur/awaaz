@@ -582,6 +582,7 @@ import Testing
             history.deleteAll()
             return .commit
         }
+        await history.audioRemoval?.value
         #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
         #expect(!history.isDeletingAll)
         #expect(history.rows.map(\.id) == [take.id])

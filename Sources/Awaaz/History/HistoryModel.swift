@@ -329,30 +329,30 @@ final class HistoryModel {
         selection = Set(removed.map(\.record.id))
     }
 
-    // ADR 0007 D108
     func deleteAll() {
         guard let store, !isExportingAll, !isDeletingAll else { return }
+        // ADR 0007 D108
         do {
             try store.deleteHistory()
+            hasStoredHistory = false
+            depth = nil
+            hasOlder = false
+            found = []
+            foundHasOlder = false
+            rows = []
+            outcomes = [:]
+            selection = []
+            try readStats(from: store)
+            error = nil
         } catch {
             reload()
-            fail(Self.notAllDeleted, error)
-            return
+            fail("Not all history could be deleted", error)
         }
-        hasStoredHistory = false
-        depth = nil
-        hasOlder = false
-        found = []
-        foundHasOlder = false
-        rows = []
-        outcomes = [:]
-        selection = []
-        error = nil
-        do {
-            try readStats(from: store)
-        } catch {
-            fail("History could not be read", error)
-        }
+        removeAudio(from: store)
+    }
+
+    // ADR 0007 D108
+    private func removeAudio(from store: TakeStore) {
         isDeletingAll = true
         audioRemoval = Task {
             do {
@@ -360,14 +360,12 @@ final class HistoryModel {
                 hasStoredHistory = try store.hasHistory()
             } catch {
                 reload()
-                fail(Self.notAllDeleted, error)
+                fail("Not all history could be deleted", error)
             }
             isDeletingAll = false
             audioRemoval = nil
         }
     }
-
-    private static let notAllDeleted = "Not all history could be deleted"
 
     // ADR 0007 D15
     func audio(for id: HistoryRow.ID) throws -> Data {
