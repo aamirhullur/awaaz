@@ -185,7 +185,7 @@ public final class TakeStore: Sendable {
 
     // ADR 0007 D125
     /// The takes `ids` with their words, in that order; an unknown id is left out.
-    public func takes(ids: [UUID]) throws -> [TakeRecord] {
+    public func storedTakes(among ids: [UUID]) throws -> [TakeRecord] {
         try queue.read { db in
             try ids.compactMap { try TakeRow.fetchOne(db, key: $0.uuidString)?.record() }
         }

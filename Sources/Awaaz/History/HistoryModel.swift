@@ -281,7 +281,7 @@ final class HistoryModel {
                 zip((rows + found).map(\.id), 0...), uniquingKeysWith: { first, _ in first })
             var undoable: [RemovedTake] = []
             let oldestFirst = ids.sorted { places[$0] ?? 0 > places[$1] ?? 0 }
-            for record in try store.takes(ids: oldestFirst) {
+            for record in try store.storedTakes(among: oldestFirst) {
                 do {
                     undoable.append(
                         RemovedTake(
