@@ -74,21 +74,23 @@ import Testing
     }
 
     static func contents(of store: TakeStore) throws -> [String: [[DatabaseValue]]] {
-        try store.queue.read { db in
-            let tables = try String.fetchAll(
-                db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
-            var contents = [
-                "sqlite_master": try Row.fetchAll(
-                    db, sql: "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name"
-                ).map { Array($0.databaseValues) }
-            ]
-            for table in tables {
-                contents[table] = try Row.fetchAll(
-                    db, sql: "SELECT rowid, * FROM \"\(table)\" ORDER BY rowid"
-                ).map { Array($0.databaseValues) }
-            }
-            return contents
+        try store.queue.read { db in try contents(db) }
+    }
+
+    static func contents(_ db: Database) throws -> [String: [[DatabaseValue]]] {
+        let tables = try String.fetchAll(
+            db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+        var contents = [
+            "sqlite_master": try Row.fetchAll(
+                db, sql: "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name"
+            ).map { Array($0.databaseValues) }
+        ]
+        for table in tables {
+            contents[table] = try Row.fetchAll(
+                db, sql: "SELECT rowid, * FROM \"\(table)\" ORDER BY rowid"
+            ).map { Array($0.databaseValues) }
         }
+        return contents
     }
 
     static func decrypted(_ file: URL, key: DataKey) throws -> Data {

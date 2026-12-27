@@ -88,7 +88,7 @@ extension TakeStore {
     }
 
     // ADR 0007 D108
-    func cutDeletedPages() throws {
+    func cutDeletedPages(_ cutting: (_ file: String, _ size: off_t) -> Int32) {
         guard sweepsAudio else { return }
         let path = directory.appending(path: Self.databaseName).path(percentEncoded: false)
         do {
@@ -97,16 +97,17 @@ extension TakeStore {
                 let pageSize = try Int64.fetchOne(db, sql: "PRAGMA page_size") ?? 0
                 var file = stat()
                 guard pages > 0, pageSize > 0, stat(path, &file) == 0,
-                    file.st_size > pages * pageSize
+                    file.st_size > pages * pageSize,
+                    try String.fetchOne(db, sql: "PRAGMA journal_mode") == "delete"
                 else { return .commit }
-                guard truncate(path, pages * pageSize) == 0 else {
+                guard cutting(path, pages * pageSize) == 0 else {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
                 Log.store.notice("cut deleted pages a crash left in the database")
                 return .commit
             }
-        } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
-            Log.store.notice("deleted pages not looked for while another connection writes")
+        } catch {
+            Log.store.error("deleted pages not cut, tried again at the next open: \(error)")
         }
     }
 }

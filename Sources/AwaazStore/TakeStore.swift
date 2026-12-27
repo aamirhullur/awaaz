@@ -22,7 +22,19 @@ public final class TakeStore: Sendable {
     let liveReadings = Mutex<[UUID: Int]>([:])
 
     /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
-    public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
+    public convenience init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true
+    ) throws {
+        try self.init(
+            directory: directory, custody: custody, sweepsAudio: sweepsAudio,
+            cutting: { truncate($0, $1) })
+    }
+
+    // ADR 0007 D108
+    init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool,
+        cutting: (_ file: String, _ size: off_t) -> Int32
+    ) throws {
         self.directory = directory
         self.sweepsAudio = sweepsAudio
         let key = try custody.loadOrCreate()
@@ -41,7 +53,7 @@ public final class TakeStore: Sendable {
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
-        try cutDeletedPages()
+        cutDeletedPages(cutting)
         // ADR 0007 D65
         FolderLock.apply(to: directory)
         try removeUnclaimedAudio()
