@@ -138,6 +138,32 @@ extension OffscreenUI {
             #expect(Set(onTime.map(\.bytes)).count > onTime.count * 9 / 10, "the line moves")
         }
 
+        @Test(arguments: [0, 1])
+        func aNewTakeShowsNothingOfTheLast(_ pushed: Int) throws {
+            var fresh = LevelHistory()
+            let (last, released) = Self.levels(released: true)
+            let now = released.addingTimeInterval(5)
+            fresh.push(Array(repeating: 0.6, count: pushed), at: now)
+            func film(after last: LevelHistory?) throws -> [Sheet.Pixels] {
+                let film = try #require(Film(size: Self.size, scale: 2))
+                film.background = Self.resolved(Brand.Color.surfaceElevated, .light)
+                let clock = CACurrentMediaTime()
+                if let last {
+                    film.show(
+                        last, color: Self.resolved(Brand.Color.textTertiary, .light), width: 40,
+                        at: released, clock: clock - 5)
+                    _ = film.frame(at: clock - 0.01)
+                }
+                film.show(
+                    fresh, color: Self.resolved(Brand.Color.listening, .light), width: 40,
+                    at: now, clock: clock)
+                return try [0.001, 0.017, 0.033, 0.05, 0.2].map {
+                    Sheet.Pixels(try #require(film.frame(at: clock + $0)))
+                }
+            }
+            #expect(try Self.farthest(film(after: nil), film(after: last)) <= 2)
+        }
+
         private static func take(late: Double) throws -> [Sheet.Pixels] {
             let film = try #require(Film(size: size, scale: 2))
             film.background = resolved(Brand.Color.surfaceElevated, .light)
