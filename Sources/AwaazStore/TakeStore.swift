@@ -17,7 +17,7 @@ public final class TakeStore: Sendable {
     let sweepsAudio: Bool
     private let fileKey: SymmetricKey
     // ADR 0007 D108
-    let resaved = Mutex<Set<String>>([])
+    let savedMeanwhile = Mutex<Set<String>?>(nil)
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
 
@@ -87,11 +87,7 @@ public final class TakeStore: Sendable {
                 if let sealed {
                     sealing = true
                     // ADR 0007 D108
-                    if FileManager.default.fileExists(
-                        atPath: sealed.url.path(percentEncoded: false))
-                    {
-                        resaved.withLock { _ = $0.insert(sealed.url.lastPathComponent) }
-                    }
+                    savedMeanwhile.withLock { _ = $0?.insert(sealed.url.lastPathComponent) }
                     try removeIfPresent(sealed.url)
                     try Self.writeOwnerOnly(sealed.data, to: sealed.url)
                 }

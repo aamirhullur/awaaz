@@ -302,6 +302,25 @@ import Testing
         }
     }
 
+    @Test func audioOfATakeDeletedAndPutBackMeanwhileStays() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            _ = try Self.fill(store, takes: 2)
+            try store.deleteHistory()
+            let take = TakeStoreTests.record()
+            try store.save(take, audioData: Data([1]))
+            var steps = [
+                { try store.delete(id: take.id) }, { try store.save(take, audioData: Data([1])) },
+            ]
+            try store.removeDeletedAudio {
+                #expect(throws: Never.self) { try steps.removeFirst()() }
+            }
+            #expect(steps.isEmpty)
+            #expect(try store.audio(for: take.id) == Data([1]))
+            #expect(try store.sealedAudioFiles().count == 1)
+        }
+    }
+
     @Test func aFileThatWillNotGoIsReported() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())

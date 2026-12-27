@@ -59,12 +59,13 @@ extension TakeStore {
     public func removeDeletedAudio(betweenSteps: () -> Void = {}) throws {
         let listed = try sealedAudioFiles()
         betweenSteps()
+        defer { savedMeanwhile.withLock { $0 = nil } }
         var claimed: Set<String> = []
         try queue.inTransaction(.immediate) { db in
             claimed = Set(
                 try String.fetchAll(
                     db, sql: "SELECT audioPath FROM takes WHERE audioPath IS NOT NULL"))
-            resaved.withLock { $0 = [] }
+            savedMeanwhile.withLock { $0 = [] }
             return .commit
         }
         betweenSteps()
@@ -73,8 +74,8 @@ extension TakeStore {
         }
         var firstFailure: POSIXError?
         for file in files {
-            let code = resaved.withLock { resaved in
-                guard !resaved.contains(file.lastPathComponent) else { return Int32(0) }
+            let code = savedMeanwhile.withLock { saved in
+                guard saved?.contains(file.lastPathComponent) != true else { return Int32(0) }
                 return unlink(file.path(percentEncoded: false)) == 0 ? 0 : errno
             }
             guard code != 0, code != ENOENT else { continue }
