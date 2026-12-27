@@ -84,7 +84,7 @@ extension TakeStore {
         if let firstFailure { throw firstFailure }
     }
 
-    /// Cuts off the deleted pages a crash left past the end of the database, between the commit of `deleteHistory()` and the cut that follows it.
+    // ADR 0007 D108
     func cutDeletedPages() throws {
         guard sweepsAudio else { return }
         let path = directory.appending(path: Self.databaseName).path(percentEncoded: false)
