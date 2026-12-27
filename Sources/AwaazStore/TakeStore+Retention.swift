@@ -44,7 +44,7 @@ extension TakeStore {
 
     // ADR 0007 D124
     static let mostTakesPerHold = 50
-    private static let longestDelete: Duration = .milliseconds(4)
+    private static let longestStep: Duration = .milliseconds(4)
 
     private func deleteOldestTakes(
         startedBefore cutoff: Double, keeping kept: UUID?
@@ -60,7 +60,7 @@ extension TakeStore {
                     ORDER BY startedAt LIMIT ?
                     """,
                 arguments: [cutoff, kept?.uuidString, Self.mostTakesPerHold])
-            let end = ContinuousClock.now + Self.longestDelete
+            let end = ContinuousClock.now + Self.longestStep
             var gone: [(id: String, audio: String?)] = []
             for row in oldest where gone.isEmpty || ContinuousClock.now < end {
                 let id: String = row["id"]
@@ -74,19 +74,24 @@ extension TakeStore {
 
     // ADR 0007 D124
     private func removeAudio(of gone: [(id: String, audio: String?)]) throws {
-        guard sweepsAudio, gone.contains(where: { $0.audio != nil }) else { return }
-        queue.waitForOthers()
+        guard sweepsAudio else { return }
+        var left = gone[...]
         do {
-            try queue.inTransaction(.immediate) { db in
-                for take in gone {
-                    guard let audio = take.audio,
-                        try Row.fetchOne(
-                            db, sql: "SELECT 1 FROM takes WHERE id = ?", arguments: [take.id])
-                            == nil
-                    else { continue }
-                    unlink(directory.appending(path: audio).path(percentEncoded: false))
+            while !left.isEmpty {
+                queue.waitForOthers()
+                try queue.inTransaction(.immediate) { db in
+                    let end = ContinuousClock.now + Self.longestStep
+                    repeat {
+                        let take = left.removeFirst()
+                        guard let audio = take.audio,
+                            try Row.fetchOne(
+                                db, sql: "SELECT 1 FROM takes WHERE id = ?", arguments: [take.id])
+                                == nil
+                        else { continue }
+                        unlink(directory.appending(path: audio).path(percentEncoded: false))
+                    } while !left.isEmpty && ContinuousClock.now < end
+                    return .commit
                 }
-                return .commit
             }
         } catch let error as DatabaseError where error.resultCode == .SQLITE_BUSY {
             Log.store.notice("audio of takes past their keeping left to the sweep")

@@ -558,14 +558,24 @@ extension TakeStore {
     /// Removes every meeting that started before `date` and is no longer recording or sorting, with everything stored for it, and returns how many it removed.
     @discardableResult
     public func deleteMeetings(startedBefore date: Date) throws -> Int {
-        let removed = try queue.write { db -> Int in
-            try db.execute(
-                sql: """
-                    DELETE FROM meetings
-                    WHERE startedAt < ? AND state NOT IN ('recording', 'sorting')
-                    """,
-                arguments: [date.timeIntervalSinceReferenceDate])
-            return db.changesCount
+        var removed = 0
+        while true {
+            // ADR 0007 D124
+            queue.waitForOthers()
+            guard !queue.isClosing else { throw TakeStoreError.closed }
+            let gone = try queue.write { db -> Int in
+                try db.execute(
+                    sql: """
+                        DELETE FROM meetings WHERE id = (
+                            SELECT id FROM meetings
+                            WHERE startedAt < ? AND state NOT IN ('recording', 'sorting')
+                            ORDER BY startedAt LIMIT 1)
+                        """,
+                    arguments: [date.timeIntervalSinceReferenceDate])
+                return db.changesCount
+            }
+            guard gone > 0 else { break }
+            removed += gone
         }
         if removed > 0 {
             Log.store.info("Deleted \(removed) meetings past their keeping")

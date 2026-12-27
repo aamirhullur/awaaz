@@ -75,6 +75,8 @@ final class TakePruner {
                     }
                 } catch {
                     logger.error("meetings past keeping not removed: \(error)")
+                    // ADR 0007 D124
+                    changedHistory = true
                 }
             }
             guard let cutoff else { return }

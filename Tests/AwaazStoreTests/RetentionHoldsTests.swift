@@ -18,37 +18,39 @@ import Testing
 
     final class Commits: TransactionObserver, Sendable {
         private struct Counts {
-            var takes = 0
+            var rows = 0
             var each: [Int] = []
         }
 
         private let counts = Mutex(Counts())
+        private let table: String
         private let committed: @Sendable (Int) -> Void
 
-        init(committed: @escaping @Sendable (Int) -> Void = { _ in }) {
+        init(of table: String = "takes", committed: @escaping @Sendable (Int) -> Void = { _ in }) {
+            self.table = table
             self.committed = committed
         }
 
-        var takesPerCommit: [Int] { counts.withLock { $0.each } }
+        var rowsPerCommit: [Int] { counts.withLock { $0.each } }
 
         func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool {
-            if case .delete(let table) = eventKind { table == "takes" } else { false }
+            if case .delete(let table) = eventKind { table == self.table } else { false }
         }
 
         func databaseDidChange(with event: DatabaseEvent) {
-            counts.withLock { $0.takes += 1 }
+            counts.withLock { $0.rows += 1 }
         }
 
         func databaseDidCommit(_ db: Database) {
             let commits = counts.withLock { counts in
-                if counts.takes > 0 { counts.each.append(counts.takes) }
-                counts.takes = 0
+                if counts.rows > 0 { counts.each.append(counts.rows) }
+                counts.rows = 0
                 return counts.each.count
             }
             committed(commits)
         }
 
-        func databaseDidRollback(_ db: Database) { counts.withLock { $0.takes = 0 } }
+        func databaseDidRollback(_ db: Database) { counts.withLock { $0.rows = 0 } }
     }
 
     static func take(_ index: Int, startedAt: Date) -> TakeRecord {
@@ -134,9 +136,45 @@ import Testing
                 $0.add(transactionObserver: commits, extent: .databaseLifetime)
             }
             #expect(try store.deleteTakes(startedBefore: Self.day.addingTimeInterval(120)) == 240)
-            #expect(commits.takesPerCommit.reduce(0, +) == 240)
-            #expect((commits.takesPerCommit.max() ?? 0) <= 50)
+            #expect(commits.rowsPerCommit.reduce(0, +) == 240)
+            #expect((commits.rowsPerCommit.max() ?? 0) <= 50)
             #expect(try store.takes(limit: 100).count == 20)
+        }
+    }
+
+    @Test func meetingsGoOneAtATimeWithAllThatIsStoredForThem() throws {
+        try withTemporaryDirectory { directory in
+            let store = try Self.open(directory, .random())
+            let states: [MeetingRecord.State] = [.ready, .recording, .ready, .sorting, .ready, .ready]
+            let meetings = states.enumerated().map { index, state in
+                MeetingStoreTests.meeting(
+                    startedAt: Self.day.addingTimeInterval(Double(index)), state: state)
+            }
+            for meeting in meetings {
+                let speaker = MeetingSpeakerRecord(label: 1, name: Self.said, nameSource: .meet)
+                try store.createMeeting(meeting, speakers: [speaker])
+                try store.appendLine(
+                    to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
+                    heard: Self.said, text: Self.said)
+            }
+            let commits = Commits(of: "meetings")
+            try store.queue.write {
+                $0.add(transactionObserver: commits, extent: .databaseLifetime)
+            }
+            #expect(try store.deleteMeetings(startedBefore: Self.day.addingTimeInterval(5)) == 3)
+            #expect(commits.rowsPerCommit == [1, 1, 1])
+            let left = [meetings[1], meetings[3], meetings[5]].map(\.id.uuidString)
+            let rows = try store.queue.read { db in
+                (
+                    try String.fetchAll(db, sql: "SELECT id FROM meetings ORDER BY startedAt"),
+                    try String.fetchAll(db, sql: "SELECT meetingID FROM meeting_lines ORDER BY id"),
+                    try String.fetchAll(
+                        db, sql: "SELECT meetingID FROM meeting_speakers ORDER BY rowid")
+                )
+            }
+            #expect(rows.0 == left)
+            #expect(rows.1 == left)
+            #expect(rows.2 == left)
         }
     }
 
@@ -186,7 +224,7 @@ import Testing
             }
             _ = try store.deleteTakes(startedBefore: Self.day.addingTimeInterval(20))
             #expect(try Set(store.takes(limit: 200).map(\.id)) == Set(takes[40...].map(\.id)))
-            #expect(commits.takesPerCommit.reduce(0, +) == 40)
+            #expect(commits.rowsPerCommit.reduce(0, +) == 40)
         }
     }
 
