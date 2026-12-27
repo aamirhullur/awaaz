@@ -13,6 +13,7 @@ struct MeetingDetailView: View {
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
     @State private var atBottom = true
+    @State private var anchor = MenuAnchor.Holder()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -192,16 +193,33 @@ struct MeetingDetailView: View {
                 else { return }
                 proxy.scrollTo(turn, anchor: .bottom)
             }
-            .onChange(of: model.scrollRequest, initial: true) { _, request in
+            .onChange(of: model.scrollRequest, initial: true) { last, request in
                 guard let request else { return }
-                proxy.scrollTo(request, anchor: .center)
                 model.scrollRequest = nil
+                if last == request {
+                    land(on: request, with: proxy)
+                } else {
+                    proxy.scrollTo(request, anchor: .center)
+                }
             }
+            .background { MenuAnchor(holder: anchor) }
             .onDeleteCommand {
                 if model.canDeleteOpen { delete() }
             }
             .accessibilityIdentifier("meetings.transcript")
         }
+    }
+
+    // ADR 0011 D366
+    private func land(on turn: Int64, with proxy: ScrollViewProxy) {
+        let main = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+            let content = anchor.view?.window?.contentView
+            content?.layoutSubtreeIfNeeded()
+            proxy.scrollTo(turn, anchor: .center)
+            content?.layoutSubtreeIfNeeded()
+        }
+        CFRunLoopWakeUp(main)
     }
 
     private func about(_ conversation: MeetingConversation) -> some View {

@@ -122,6 +122,155 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0011 D366
+        @Test(arguments: [MeetingRecord.State.ready, .recording])
+        func aFoundLineLandsWhereASettledPageScrollsToIt(
+            _ state: MeetingRecord.State
+        )
+            async throws
+        {
+            try await UIWorld.run { world in
+                let model = world.appState.transcripts
+                try Self.openLong(in: world, lines: 600, state: state)
+                let detail = MeetingDetailView(model: model, delete: {}, accept: { _ in })
+                try Offscreen.host(
+                    world.environment(detail),
+                    size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
+                ) { host in
+                    for sixth in 0..<6 {
+                        model.query = "pelican"
+                        Self.pump(0.1)
+                        let found = model.found
+                        let line = try #require(found[sixth * found.count / 6].lines.first?.id)
+                        model.reveal(line)
+                        #expect(model.query.isEmpty)
+                        Self.pump(0.3)
+                        #expect(model.scrollRequest == nil)
+                        let landed = try #require(Self.scrollView(in: host)).contentView.bounds
+                        #expect(sixth == 0 || landed.minY > 0, "sixth \(sixth) left the start")
+                        model.reveal(line)
+                        Self.pump(0.3)
+                        let settled = try #require(Self.scrollView(in: host)).contentView.bounds
+                        #expect(
+                            abs(landed.minY - settled.minY) <= 2,
+                            "sixth \(sixth) landed at \(landed.minY), settled at \(settled.minY)")
+                    }
+                }
+            }
+        }
+
+        // ADR 0011 D371
+        @Test func aLineArrivingAfterAJumpLeavesTheReaderAtTheFoundLine() async throws {
+            try await UIWorld.run { world in
+                let model = world.appState.transcripts
+                let meeting = try Self.openLong(in: world, lines: 300, state: .recording)
+                let detail = MeetingDetailView(model: model, delete: {}, accept: { _ in })
+                try Offscreen.host(
+                    world.environment(detail),
+                    size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
+                ) { host in
+                    Self.pump(0.2)
+                    let bottom = try #require(Self.scrollView(in: host)).contentView.bounds.minY
+                    #expect(bottom > 0, "a recording opens at its newest line")
+                    model.query = "pelican"
+                    Self.pump(0.1)
+                    try Self.append(300, to: meeting, in: world)
+                    model.reload()
+                    Self.pump(0.1)
+                    let found = model.found
+                    model.reveal(try #require(found[found.count / 2].lines.first?.id))
+                    Self.pump(0.3)
+                    let landed = try #require(Self.scrollView(in: host)).contentView.bounds.minY
+                    #expect(landed > 0 && landed < bottom - 1000)
+                    try Self.append(301, to: meeting, in: world)
+                    model.reload()
+                    Self.pump(0.3)
+                    let after = try #require(Self.scrollView(in: host)).contentView.bounds.minY
+                    #expect(abs(after - landed) <= 2, "\(landed) then \(after)")
+                    model.query = "pelican"
+                    Self.pump(0.1)
+                    model.query = ""
+                    Self.pump(0.3)
+                    let cleared = try #require(Self.scrollView(in: host))
+                    let height = cleared.documentView?.frame.height ?? 0
+                    #expect(
+                        cleared.contentView.bounds.maxY >= height - Brand.Meetings.followSlack,
+                        "a cleared search shows a recording from its newest line")
+                }
+            }
+        }
+
+        // ADR 0011 D371
+        @Test func aClearedSearchShowsAFinishedMeetingFromItsStart() async throws {
+            try await UIWorld.run { world in
+                let model = world.appState.transcripts
+                try Self.openLong(in: world, lines: 300, state: .ready)
+                let detail = MeetingDetailView(model: model, delete: {}, accept: { _ in })
+                try Offscreen.host(
+                    world.environment(detail),
+                    size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
+                ) { host in
+                    model.query = "pelican"
+                    Self.pump(0.1)
+                    model.reveal(try #require(model.found.last?.lines.first?.id))
+                    Self.pump(0.3)
+                    #expect(try #require(Self.scrollView(in: host)).contentView.bounds.minY > 0)
+                    model.query = "pelican"
+                    Self.pump(0.1)
+                    model.query = ""
+                    Self.pump(0.3)
+                    #expect(try #require(Self.scrollView(in: host)).contentView.bounds.minY == 0)
+                }
+            }
+        }
+
+        // ADR 0011 D366
+        @Test func leavingRightAfterChoosingALineScrollsNothing() async throws {
+            try await UIWorld.run { world in
+                let model = world.appState.transcripts
+                try Self.openLong(in: world, lines: 300, state: .ready)
+                try Offscreen.host(
+                    world.environment(MeetingsPage(model: model)),
+                    size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
+                ) { host in
+                    model.query = "pelican"
+                    Self.pump(0.1)
+                    model.reveal(try #require(model.found.last?.lines.first?.id))
+                    host.layoutSubtreeIfNeeded()
+                    model.open(E2EFixture.namedMeetingID)
+                    Self.pump(0.3)
+                    #expect(model.scrollRequest == nil)
+                    #expect(try #require(Self.scrollView(in: host)).contentView.bounds.minY == 0)
+                }
+            }
+        }
+
+        @discardableResult
+        private static func openLong(
+            in world: UIWorld, lines: Int, state: MeetingRecord.State
+        ) throws -> UUID {
+            let meeting = MeetingRecord(
+                startedAt: UIWorld.now.addingTimeInterval(-7200),
+                endedAt: state == .recording ? nil : UIWorld.now, appName: "Zoom", state: state,
+                locale: "en_US")
+            try world.store.createMeeting(meeting)
+            for index in 0..<lines {
+                try append(index, to: meeting.id, in: world)
+            }
+            world.appState.transcripts.reload()
+            world.appState.transcripts.open(meeting.id)
+            return meeting.id
+        }
+
+        private static func append(_ index: Int, to meeting: UUID, in world: UIWorld) throws {
+            let text =
+                (index.isMultiple(of: 7) ? "The pelican plan, part \(index)." : "Line \(index).")
+                + String(repeating: " It goes on for a while.", count: index % 5 * 2)
+            try world.store.appendLine(
+                to: meeting, track: index.isMultiple(of: 2) ? .you : .call,
+                start: Double(index * 10), end: Double(index * 10 + 8), heard: text, text: text)
+        }
+
         private static func pump(_ seconds: TimeInterval) {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         }
