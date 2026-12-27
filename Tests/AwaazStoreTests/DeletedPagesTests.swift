@@ -352,6 +352,7 @@ import Testing
 
             let left = try killed.size()
             let store = try killed.open()
+            try store.removeUnclaimedAudio()
             try Self.checkWhole(store, has: [before, after])
             let isAfter = try DeleteAllTests.contents(of: store) == after
             let pages = try store.queue.read { try Int.fetchOne($0, sql: "PRAGMA page_count") }
