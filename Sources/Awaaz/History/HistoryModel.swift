@@ -138,7 +138,7 @@ final class HistoryModel {
     }
 
     func loadOlder() {
-        if isSearching {
+        if !searched.isEmpty {
             guard foundHasOlder else {
                 endReached = filteredRows.last?.id
                 return

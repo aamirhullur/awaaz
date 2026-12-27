@@ -241,7 +241,9 @@ import Testing
             await write.started()
             let sections = history.sections
             history.query = "take 19"
+            history.loadOlder()
             #expect(history.sections == sections)
+            #expect(history.rows.count == HistoryModel.limit)
             #expect(!history.isSearching)
             #expect(await eventually { history.searchIsSlow })
             #expect(history.isSearching)
