@@ -9,6 +9,12 @@ import Testing
             "stop waits for the consumer thread's last buffer and is never called on the main "
                 + "thread or in a handler; the consumer and watcher threads wait for their own work"
         ),
+        "AwaazStore/StoreQueue.swift": (
+            1,
+            "work done in many short accesses lets the access in flight and those waiting go "
+                + "first, off the main actor but for Don't keep's delete at quit, which waited "
+                + "for the store's lock the same"
+        ),
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),

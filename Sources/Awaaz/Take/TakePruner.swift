@@ -87,6 +87,8 @@ final class TakePruner {
                 scheduleWake(store: store)
             } catch {
                 logger.error("takes past keeping not removed: \(error)")
+                // ADR 0007 D124
+                changedHistory = true
             }
         }
     }

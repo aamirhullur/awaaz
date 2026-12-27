@@ -574,7 +574,7 @@ the next moment Keep takes for has anything to remove is this plus its window.
 
 Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:))
 
-as Keep takes for does. Fix outcomes left by takes already gone and noted before `date` go too, since they hold the pasted and typed text. The dictionary, the replacements learned from these takes, the pending fixes and the profiles stay.
+as Keep takes for does, a few takes at a time (D124). Fix outcomes left by takes already gone and noted before `date` go too, since they hold the pasted and typed text. The dictionary, the replacements learned from these takes, the pending fixes and the profiles stay.
 
 ### D97. Stats fold words and hours in Swift
 
@@ -727,3 +727,13 @@ A voice with a name has no clue: a rename clears the four columns in the same st
 Export All and `awaaz meetings show` leave the clue out. They write the names a meeting's speakers have, and this is a question nobody has answered; the words themselves are in the exported lines.
 
 The migration only adds columns with no foreign key, so it is registered with `foreignKeyChecks: .immediate`, for the reason in D118.
+
+### D124. Retention lets go of the store between a few takes
+
+Where: `Sources/AwaazStore/TakeStore+Retention.swift` (TakeStore.deleteTakes(startedBefore:keeping:), TakeStore.deleteOldestTakes(startedBefore:keeping:), TakeStore.removeAudio(of:)), `Sources/AwaazStore/StoreQueue.swift` (StoreQueue.waitForOthers(), StoreQueue.isClosing), `Sources/Awaaz/Take/TakePruner.swift` (TakePruner.prune()), `Tests/AwaazStoreTests/RetentionHoldsTests.swift`
+
+A pass deletes the oldest takes past keeping in transactions of at most 50 takes, and starts no further take once 4 ms have gone by. In one transaction a shorter Keep takes for held the store for as long as the whole delete took, since a deleted row's pages are written twice, once to the journal and once as zeros, and every page the app opens or saves waited behind it. Before each hold the pass lets every access in flight and those waiting go first: the store's lock is not fair, so a thread that lets go and asks again at once can win over one that was waiting.
+
+The takes left are always the newest ones, each whole: a take and what its fixes did go in the same transaction. The lists are read again when the pass ends, also after one that stopped halfway. The audio of the takes just deleted goes after their transaction, in a hold of its own that looks each id up again under SQLite's write lock (D101).
+
+A quit, a crash or an error halfway leaves the older part deleted and the rest stored, and the next pass, at the next launch at the latest, deletes the rest. A quit no longer waits for the whole pass. Each transaction overwrites what it deleted before it ends, as one transaction for all did, so the text of the takes that are gone is not in the file at any step.
