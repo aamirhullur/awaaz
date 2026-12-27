@@ -18,9 +18,7 @@ import Testing
         try body(history, store)
     }
 
-    func withHistory(
-        _ body: @MainActor (HistoryModel, TakeStore) async throws -> Void
-    ) async throws {
+    func withHistory(_ body: (HistoryModel, TakeStore) async throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-history-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
