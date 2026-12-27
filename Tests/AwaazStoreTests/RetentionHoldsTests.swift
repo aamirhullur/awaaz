@@ -145,7 +145,9 @@ import Testing
     @Test func meetingsGoOneAtATimeWithAllThatIsStoredForThem() throws {
         try withTemporaryDirectory { directory in
             let store = try Self.open(directory, .random())
-            let states: [MeetingRecord.State] = [.ready, .recording, .ready, .sorting, .ready, .ready]
+            let states: [MeetingRecord.State] = [
+                .ready, .recording, .ready, .sorting, .ready, .ready,
+            ]
             let meetings = states.enumerated().map { index, state in
                 MeetingStoreTests.meeting(
                     startedAt: Self.day.addingTimeInterval(Double(index)), state: state)
