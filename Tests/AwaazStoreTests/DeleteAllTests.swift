@@ -148,9 +148,7 @@ import Testing
 
             let left = try Self.contents(of: whole)
             #expect(try left == Self.contents(of: byRow))
-            #expect(
-                left.filter { TakeStore.historyTables.contains($0.key) }.allSatisfy(\.value.isEmpty)
-            )
+            for table in TakeStore.historyTables { #expect(left[table] == [], "\(table)") }
             #expect(left["vocabulary_words"]?.count == 2)
             #expect(left["replacements"]?.count == 1)
             #expect(
