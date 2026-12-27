@@ -280,14 +280,14 @@ final class HistoryModel {
             let places = Dictionary(
                 zip((rows + found).map(\.id), 0...), uniquingKeysWith: { first, _ in first })
             var undoable: [RemovedTake] = []
-            for id in ids.sorted(by: { places[$0] ?? 0 > places[$1] ?? 0 }) {
+            let oldestFirst = ids.sorted { places[$0] ?? 0 > places[$1] ?? 0 }
+            for record in try store.takes(ids: oldestFirst) {
                 do {
-                    guard let record = try store.take(id: id) else { continue }
-                    let audio = record.audioPath == nil ? nil : try store.audio(for: id)
                     undoable.append(
                         RemovedTake(
-                            record: record, audio: audio, outcomes: outcomes[id] ?? [],
-                            pendingFixes: pending[id] ?? []))
+                            record: record, audio: try store.audio(of: record),
+                            outcomes: outcomes[record.id] ?? [],
+                            pendingFixes: pending[record.id] ?? []))
                 } catch {
                     failure = failure ?? error
                 }

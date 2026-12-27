@@ -183,6 +183,14 @@ public final class TakeStore: Sendable {
         try row(for: id)?.record()
     }
 
+    // ADR 0007 D125
+    /// The takes `ids` with their words, in that order; an unknown id is left out.
+    public func takes(ids: [UUID]) throws -> [TakeRecord] {
+        try queue.read { db in
+            try ids.compactMap { try TakeRow.fetchOne(db, key: $0.uuidString)?.record() }
+        }
+    }
+
     /// Replaces one take's final text, as a fix in the take's detail does; an unknown id throws `notFound`.
     public func update(id: UUID, finalText: String) throws {
         let changed = try queue.write { db -> Int in
@@ -261,12 +269,19 @@ public final class TakeStore: Sendable {
 
     /// The decrypted audio of one take, an m4a.
     public func audio(for id: UUID) throws -> Data {
-        guard let row = try row(for: id) else {
+        guard let take = try take(id: id) else {
             throw TakeStoreError.notFound(id)
         }
-        guard let audioPath = row.audioPath else {
+        guard let audio = try audio(of: take) else {
             throw TakeStoreError.noAudio(id)
         }
+        return audio
+    }
+
+    // ADR 0007 D125
+    /// The decrypted audio of a take already read, nil without any.
+    public func audio(of take: TakeRecord) throws -> Data? {
+        guard let audioPath = take.audioPath else { return nil }
         let sealed = try Data(contentsOf: directory.appending(path: audioPath))
         return try SealedFile.open(sealed, key: fileKey)
     }
