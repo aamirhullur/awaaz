@@ -100,12 +100,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [
-        "", " ", "\n", " \n\t\n ", "a", "...", "\r\nHi", "say hello" + dashes + " world",
-        "hello" + dashes + "x world", dashes, "a" + spaces + "b", spaces + "a", "a" + spaces,
-        "a\n" + dashes, spaces + "\n" + spaces + "a b\n", " \u{301}a b",
-        String(repeating: "\u{200B}", count: 300) + "a b",
-    ])
+    @Test(arguments: oddTexts)
     func oddTextGivesTheLineTheWholeSearchGives(text: String) {
         #expect(
             LastTakeSummary.firstLine(of: text)
@@ -113,10 +108,7 @@ import Testing
                     of: text, room: Brand.MenuBar.takeLineWidth, width: LastTakeSummary.menuWidth))
     }
 
-    @Test(arguments: [
-        String(repeating: "careful words ", count: 3000), String(repeating: "a", count: 6000),
-        String(repeating: "\u{8349}", count: 6000), "\n\n" + String(repeating: "b ", count: 6000),
-    ])
+    @Test(arguments: longTexts)
     func aLongTakeIsMeasuredOnlyAtItsStart(text: String) {
         var measured: [Int] = []
         let line = LastTakeSummary.firstLine(of: text) {
@@ -128,8 +120,26 @@ import Testing
         #expect(measured.allSatisfy { $0 < 250 })
     }
 
-    nonisolated private static let dashes = String(repeating: "-", count: 500)
-    nonisolated private static let spaces = String(repeating: " ", count: 500)
+    nonisolated private static func many(_ text: String, _ count: Int) -> String {
+        String(repeating: text, count: count)
+    }
+
+    nonisolated private static let oddTexts: [String] = {
+        let dashes = many("-", 500)
+        let spaces = many(" ", 500)
+        let blanks = many("\u{200B}", 300)
+        return [
+            "", " ", "\n", " \n\t\n ", "a", "...", "\r\nHi", " \u{301}a b", dashes,
+            "say hello\(dashes) world", "hello\(dashes)x world", "a\n\(dashes)",
+            "a\(spaces)b", "\(spaces)a", "a\(spaces)", "\(spaces)\n\(spaces)a b\n",
+            "\(blanks)a b",
+        ]
+    }()
+
+    nonisolated private static let longTexts: [String] = [
+        many("careful words ", 3000), many("a", 6000), many("\u{8349}", 6000),
+        "\n\n\(many("b ", 6000))",
+    ]
 }
 
 // ADR 0010 D108
