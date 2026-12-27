@@ -429,7 +429,7 @@ import Testing
             try Data([4, 5, 6]).write(to: unrelated)
             let meeting = try saveMeeting(in: store)
             history.reload()
-            try store.queue.write { db in
+            try await store.queue.write { db in
                 try db.execute(
                     sql: "UPDATE takes SET mode = 'invalid JSON', audioPath = 'keep.txt'")
             }
@@ -450,7 +450,7 @@ import Testing
         try await withHistory { history, store in
             #expect(!history.hasStoredHistory)
             try save(1, endingAt: .now, in: store)
-            try store.queue.write { db in
+            try await store.queue.write { db in
                 try db.execute(sql: "UPDATE takes SET mode = 'invalid JSON'")
             }
 
@@ -478,7 +478,7 @@ import Testing
             let path = try #require(try store.take(id: take.id)?.audioPath)
             let sealed = store.directory.appending(path: path)
             let folder = sealed.deletingLastPathComponent().path(percentEncoded: false)
-            try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
+            try await store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
             try #require(chmod(folder, 0o500) == 0)
             defer { chmod(folder, 0o700) }
 
@@ -513,7 +513,7 @@ import Testing
             let meeting = try saveMeeting(in: store)
             try store.recordPendingFix(
                 PendingFix(heard: "etme", written: "Aetme", takeID: UUID(), at: .now))
-            try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
+            try await store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
             try #require(chmod(folder, 0o500) == 0)
             defer { chmod(folder, 0o700) }
 
