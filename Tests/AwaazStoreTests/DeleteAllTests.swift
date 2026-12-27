@@ -79,15 +79,15 @@ import Testing
 
     static func contents(_ db: Database) throws -> [String: [[DatabaseValue]]] {
         let tables = try String.fetchAll(
-            db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+            db, sql: "SELECT name FROM main.sqlite_master WHERE type = 'table'")
         var contents = [
             "sqlite_master": try Row.fetchAll(
-                db, sql: "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name"
+                db, sql: "SELECT type, name, tbl_name, sql FROM main.sqlite_master ORDER BY name"
             ).map { Array($0.databaseValues) }
         ]
         for table in tables {
             contents[table] = try Row.fetchAll(
-                db, sql: "SELECT rowid, * FROM \"\(table)\" ORDER BY rowid"
+                db, sql: "SELECT rowid, * FROM main.\"\(table)\" ORDER BY rowid"
             ).map { Array($0.databaseValues) }
         }
         return contents
@@ -156,6 +156,29 @@ import Testing
             #expect(
                 try whole.queue.read { try String.fetchOne($0, sql: "PRAGMA integrity_check") }
                     == "ok")
+        }
+    }
+
+    @Test func aTemporaryTableOnTheConnectionIsNeverCopiedForAKeptOne() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            _ = try Self.fill(store, takes: 2)
+            try Self.keep(in: store)
+            try store.queue.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE TEMP TABLE beside (place INTEGER PRIMARY KEY AUTOINCREMENT, word TEXT);
+                        INSERT INTO beside (word) VALUES ('a');
+                        CREATE TEMP TABLE snippets (name TEXT, text TEXT);
+                        """)
+            }
+            let before = try Self.contents(of: store)
+            #expect(before["sqlite_sequence"]?.isEmpty == false)
+            try store.deleteHistory()
+            let left = try Self.contents(of: store)
+            #expect(left["sqlite_sequence"] == before["sqlite_sequence"])
+            #expect(left["snippets"] == before["snippets"])
+            #expect(left["snippets"]?.count == 1)
         }
     }
 

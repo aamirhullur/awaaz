@@ -23,13 +23,13 @@ extension TakeStore {
         let schema = try String.fetchAll(
             db,
             sql: """
-                SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
+                SELECT sql FROM main.sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
                 ORDER BY type = 'table' DESC, rowid
                 """)
         let tables = try String.fetchAll(
             db,
             sql: """
-                SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
+                SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
                 """)
         try kept.write { copy in
             for sql in schema { try copy.execute(sql: sql) }
@@ -44,7 +44,7 @@ extension TakeStore {
 
     private static func copyRows(of table: String, from db: Database, to copy: Database) throws {
         let name = table.quotedDatabaseIdentifier
-        let select = try db.makeStatement(sql: "SELECT rowid, * FROM \(name) ORDER BY rowid")
+        let select = try db.makeStatement(sql: "SELECT rowid, * FROM main.\(name) ORDER BY rowid")
         let columns = ["rowid"] + select.columnNames.dropFirst().map(\.quotedDatabaseIdentifier)
         let marks = columns.map { _ in "?" }.joined(separator: ", ")
         let insert = try copy.makeStatement(
