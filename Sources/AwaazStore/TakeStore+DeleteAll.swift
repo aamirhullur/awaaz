@@ -55,20 +55,22 @@ extension TakeStore {
         }
     }
 
-    /// Removes the sealed audio no take names, holding the store only while it lists the files; tries every file, then throws the first failure.
-    public func removeDeletedAudio(listed: () -> Void = {}) throws {
-        var files: [URL] = []
+    /// Removes the sealed audio no take names, holding the store only while it reads which files the takes name; tries every file, then throws the first failure.
+    public func removeDeletedAudio(betweenSteps: () -> Void = {}) throws {
+        let listed = try sealedAudioFiles()
+        betweenSteps()
+        var claimed: Set<String> = []
         try queue.inTransaction(.immediate) { db in
-            let claimed = Set(
+            claimed = Set(
                 try String.fetchAll(
                     db, sql: "SELECT audioPath FROM takes WHERE audioPath IS NOT NULL"))
-            files = try sealedAudioFiles().filter {
-                !claimed.contains("\(Self.takesDirectoryName)/\($0.lastPathComponent)")
-            }
             resaved.withLock { $0 = [] }
             return .commit
         }
-        listed()
+        betweenSteps()
+        let files = listed.filter {
+            !claimed.contains("\(Self.takesDirectoryName)/\($0.lastPathComponent)")
+        }
         var firstFailure: POSIXError?
         for file in files {
             let code = resaved.withLock { resaved in

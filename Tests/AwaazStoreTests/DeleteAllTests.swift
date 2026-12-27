@@ -278,18 +278,23 @@ import Testing
             let before = TakeStoreTests.record()
             try store.save(before, audioData: Data([1]))
             let during = TakeStoreTests.record()
-            var again = takes[2]
-            again.audioPath = nil
+            var again = Array(takes[1...2])
+            for index in again.indices { again[index].audioPath = nil }
+            let late = TakeStoreTests.record()
+            var steps = [[during, again[0]], [late, again[1]]]
             try store.removeDeletedAudio {
                 #expect(throws: Never.self) {
-                    try store.save(during, audioData: Data([2]))
-                    try store.save(again, audioData: Data([3]))
+                    for take in steps.removeFirst() {
+                        try store.save(take, audioData: Data(take.id.uuidString.utf8))
+                    }
                 }
             }
+            #expect(steps.isEmpty)
             #expect(try store.audio(for: before.id) == Data([1]))
-            #expect(try store.audio(for: during.id) == Data([2]))
-            #expect(try store.audio(for: again.id) == Data([3]))
-            #expect(try store.sealedAudioFiles().count == 3)
+            for take in again + [during, late] {
+                #expect(try store.audio(for: take.id) == Data(take.id.uuidString.utf8))
+            }
+            #expect(try store.sealedAudioFiles().count == 5)
 
             try store.deleteHistory()
             try store.removeDeletedAudio()
