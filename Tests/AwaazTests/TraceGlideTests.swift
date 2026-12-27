@@ -154,4 +154,20 @@ import Testing
         #expect(
             glide.frames == [[LevelHistory.Point(distance: 0, height: LevelHistory.silence)]])
     }
+
+    @Test func onlyAResetOrANewTakeBreaksTheLine() {
+        var levels = LevelHistory()
+        let empty = levels
+        #expect(levels.continues(empty))
+        levels.push([0.4, 0.6], at: Self.start)
+        let talking = levels
+        #expect(talking.continues(empty))
+        #expect(!empty.continues(talking))
+        levels.release(at: Self.start.addingTimeInterval(0.1))
+        let released = levels
+        #expect(released.continues(talking))
+        #expect(released.continues(released))
+        #expect(!talking.continues(released), "a new take as long as the last one")
+        #expect(!empty.continues(released))
+    }
 }

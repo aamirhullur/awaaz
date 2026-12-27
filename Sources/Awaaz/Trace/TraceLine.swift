@@ -86,6 +86,7 @@ final class TraceLineView: NSView {
     ) {
         let next = Shown(levels: levels, color: color, springs: springs)
         guard next != shown else { return }
+        let continues = shown.map { levels.continues($0.levels) } ?? true
         shown = next
         let glide = levels.glide(from: now, springs: springs)
         let size = CGSize(width: 0, height: Brand.Panel.traceHeight)
@@ -95,6 +96,10 @@ final class TraceLineView: NSView {
             line.strokeColor = color
             line.path = paths.last
             let now = line.convertTime(clock, from: nil)
+            if !continues {
+                line.removeAllAnimations()
+                runs = []
+            }
             while runs.count > 1, runs[1].begins <= now {
                 line.removeAnimation(forKey: runs.removeFirst().key)
             }

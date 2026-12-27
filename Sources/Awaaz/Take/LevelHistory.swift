@@ -106,6 +106,11 @@ nonisolated struct LevelHistory: Equatable {
     }
 
     // ADR 0011 D442
+    func continues(_ earlier: LevelHistory) -> Bool {
+        count >= earlier.count && (earlier.releasedAt == nil || earlier.releasedAt == releasedAt)
+    }
+
+    // ADR 0011 D442
     struct Glide: Equatable {
         let moments: [Double]
         let frames: [[Point]]
