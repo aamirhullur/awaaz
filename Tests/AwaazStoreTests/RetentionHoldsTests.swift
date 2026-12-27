@@ -336,7 +336,7 @@ import Testing
             let there = Set(ids)
             for (index, take) in takes.enumerated() {
                 let isThere = there.contains(take.id)
-                #expect(try store(left, hasOutcomeOf: take.id) == (isThere && index % 3 == 0))
+                #expect(try hasOutcome(take.id, in: left) == (isThere && index % 3 == 0))
                 if isThere, index % 5 != 4 {
                     #expect(try left.audio(for: take.id) == Data(Self.said.utf8))
                 }
@@ -350,7 +350,7 @@ import Testing
         print("BENCH killed \(killed) of \(Self.kills), stopped halfway \(halfway)")
     }
 
-    private func store(_ store: TakeStore, hasOutcomeOf id: UUID) throws -> Bool {
+    private func hasOutcome(_ id: UUID, in store: TakeStore) throws -> Bool {
         try !store.fixOutcomes(takes: [id]).isEmpty
     }
 }
