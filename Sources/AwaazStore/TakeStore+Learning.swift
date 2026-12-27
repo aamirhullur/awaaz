@@ -248,17 +248,19 @@ extension TakeStore {
 
     /// Keeps a fix that was not yet enough to learn from.
     public func recordPendingFix(_ fix: PendingFix) throws {
-        try queue.write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO pending_fixes (heard, written, takeID, appBundleID, appName, at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    fix.heard, fix.written, fix.takeID.uuidString, fix.appBundleID, fix.appName,
-                    fix.at.timeIntervalSinceReferenceDate,
-                ])
-        }
+        try queue.write { db in try Self.insert(fix, db) }
+    }
+
+    static func insert(_ fix: PendingFix, _ db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO pending_fixes (heard, written, takeID, appBundleID, appName, at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                fix.heard, fix.written, fix.takeID.uuidString, fix.appBundleID, fix.appName,
+                fix.at.timeIntervalSinceReferenceDate,
+            ])
     }
 
     /// The pending fixes, oldest first; with `heard`, only those of the same heard words in any case.
@@ -331,20 +333,22 @@ extension TakeStore {
 
     /// Keeps what a fix to a take's paste did, for the line under the take's text.
     public func recordFixOutcome(_ outcome: FixOutcome) throws {
-        try queue.write { db in
-            try db.execute(
-                sql: """
-                    INSERT INTO fix_outcomes (takeID, kind, pasted, typed, spoken, written,
-                        rangeStart, rangeEnd, reverts, noticed, at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    outcome.takeID.uuidString, outcome.kind.rawValue, outcome.pasted,
-                    outcome.typed, outcome.spoken, outcome.written, outcome.range?.lowerBound,
-                    outcome.range?.upperBound, outcome.reverts, outcome.noticed,
-                    outcome.at.timeIntervalSinceReferenceDate,
-                ])
-        }
+        try queue.write { db in try Self.insert(outcome, db) }
+    }
+
+    static func insert(_ outcome: FixOutcome, _ db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO fix_outcomes (takeID, kind, pasted, typed, spoken, written,
+                    rangeStart, rangeEnd, reverts, noticed, at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                outcome.takeID.uuidString, outcome.kind.rawValue, outcome.pasted,
+                outcome.typed, outcome.spoken, outcome.written, outcome.range?.lowerBound,
+                outcome.range?.upperBound, outcome.reverts, outcome.noticed,
+                outcome.at.timeIntervalSinceReferenceDate,
+            ])
     }
 
     /// What the fixes to the takes `ids` did, oldest first, skipping outcomes of a kind this build does not know.

@@ -392,7 +392,7 @@ Every open puts the folder back to owner only, the database it just made include
 
 ### D66. Deleting a take deletes its pending fixes
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.delete(id:))
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.delete(ids:))
 
 A pending fix holds the take's heard and written words.
 
@@ -727,3 +727,13 @@ A voice with a name has no clue: a rename clears the four columns in the same st
 Export All and `awaaz meetings show` leave the clue out. They write the names a meeting's speakers have, and this is a question nobody has answered; the words themselves are in the exported lines.
 
 The migration only adds columns with no foreign key, so it is registered with `foreignKeyChecks: .immediate`, for the reason in D118.
+
+### D125. A selection of takes goes and comes back in one transaction
+
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.delete(ids:), TakeStore.restore(_:outcomes:pendingFixes:)), `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.delete, HistoryModel.restore), `Tests/AwaazTests/HistoryDeleteTests.swift`, `Tests/AwaazStoreTests/SelectionKilledTests.swift`
+
+Every transaction waits for the disk, so one for each take of a selection froze the window for as long as the selection was big. The takes, their fix outcomes and their pending fixes now go in one, and an undo puts them back in one. Either all of the selection is gone or none of it, also after a crash.
+
+The audio is read before anything is deleted, since an undo needs it (D24). A take whose audio cannot be read stays, and the others go. The files go after the transaction; one that will not go is told to the person and swept later (D101), and its take can still be undone.
+
+An undo is asked for only once, so when its one transaction fails the takes are put back one at a time, oldest first, up to the one that fails: a full disk costs as few takes as it can. An error of a delete or an undo is set after the lists are read again, since reading them clears it.

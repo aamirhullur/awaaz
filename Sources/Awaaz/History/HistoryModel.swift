@@ -269,32 +269,44 @@ final class HistoryModel {
     func delete(ids: Set<HistoryRow.ID>) -> [RemovedTake] {
         guard let store else { return [] }
         var removed: [RemovedTake] = []
+        var failure: (any Error)?
         do {
             // ADR 0011 D149
             let outcomes = Dictionary(
                 grouping: try store.fixOutcomes(takes: Array(ids)), by: \.takeID)
             let pending = Dictionary(
                 grouping: try store.pendingFixes(takes: Array(ids)), by: \.takeID)
-            for id in ids {
-                guard let record = try store.take(id: id) else { continue }
-                let audio = record.audioPath == nil ? nil : try store.audio(for: id)
-                try store.delete(id: id)
-                removed.append(
-                    RemovedTake(
-                        record: record, audio: audio, outcomes: outcomes[id] ?? [],
-                        pendingFixes: pending[id] ?? []))
+            // ADR 0007 D125
+            let places = Dictionary(
+                zip((rows + found).map(\.id), 0...), uniquingKeysWith: { first, _ in first })
+            var undoable: [RemovedTake] = []
+            for id in ids.sorted(by: { places[$0] ?? 0 > places[$1] ?? 0 }) {
+                do {
+                    guard let record = try store.take(id: id) else { continue }
+                    let audio = record.audioPath == nil ? nil : try store.audio(for: id)
+                    undoable.append(
+                        RemovedTake(
+                            record: record, audio: audio, outcomes: outcomes[id] ?? [],
+                            pendingFixes: pending[id] ?? []))
+                } catch {
+                    failure = failure ?? error
+                }
             }
-            error = nil
+            let left = try store.delete(ids: undoable.map(\.record.id))
+            failure = failure ?? left
+            removed = undoable
         } catch {
-            fail("A take could not be deleted", error)
+            failure = error
         }
         selection.subtract(ids)
         reload()
+        if let failure { fail("A take could not be deleted", failure) }
         return removed
     }
 
     func restore(_ removed: [RemovedTake]) {
         guard let store else { return }
+        var failure: (any Error)?
         do {
             // ADR 0009 D44
             let learnedAt =
@@ -307,22 +319,26 @@ final class HistoryModel {
             func spent(_ fix: PendingFix) -> Bool {
                 learnedAt[fix.heard].map { fix.at < $0 } ?? false
             }
-            for take in removed {
-                var record = take.record
-                record.audioPath = nil
-                try store.save(record, audioData: take.audio)
-                for outcome in take.outcomes {
-                    try store.recordFixOutcome(outcome)
-                }
-                for fix in take.pendingFixes where !spent(fix) {
-                    try store.recordPendingFix(fix)
-                }
+            func restore(_ takes: [RemovedTake]) throws {
+                try store.restore(
+                    takes.map { take in
+                        var record = take.record
+                        record.audioPath = nil
+                        return (record, take.audio)
+                    }, outcomes: takes.flatMap(\.outcomes),
+                    pendingFixes: takes.flatMap(\.pendingFixes).filter { !spent($0) })
             }
-            error = nil
+            do {
+                try restore(removed)
+            } catch {
+                // ADR 0007 D125
+                for take in removed { try restore([take]) }
+            }
         } catch {
-            fail("A take could not be restored", error)
+            failure = error
         }
         reload()
+        if let failure { fail("A take could not be restored", failure) }
         selection = Set(removed.map(\.record.id))
     }
 
