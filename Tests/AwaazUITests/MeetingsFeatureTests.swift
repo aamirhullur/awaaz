@@ -248,7 +248,7 @@ extension OffscreenUI {
                     world.environment(detail),
                     size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
                 ) { host in
-                    func cost(of result: Int) throws -> UInt64 {
+                    @MainActor func cost(of result: Int) throws -> UInt64 {
                         model.query = "pelican"
                         Self.pump(0.2)
                         let line = try #require(model.found[result].lines.first?.id)
