@@ -1336,7 +1336,7 @@ A key neither Awaaz nor Awaaz Dev ships with, so the tests never share a key wit
 
 ### D232. Characters stand in for menu font points
 
-Where: `Tests/AwaazTests/LastTakeSummaryTests.swift` (fits)
+Where: `Tests/AwaazTests/LastTakeSummaryTests.swift` (LastTakeSummaryTests.firstLine)
 
 A width in characters stands in for the menu font's points.
 
