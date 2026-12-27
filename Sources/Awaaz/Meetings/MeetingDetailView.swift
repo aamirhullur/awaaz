@@ -28,6 +28,7 @@ struct MeetingDetailView: View {
                 Spacer()
             }
         }
+        .background { MenuAnchor(holder: anchor) }
         .flavorTitle(model.conversation?.title ?? Page.meetings.title)
         .onExitCommand { model.close() }
         .safeAreaInset(edge: .bottom) {
@@ -202,7 +203,6 @@ struct MeetingDetailView: View {
                     proxy.scrollTo(request, anchor: .center)
                 }
             }
-            .background { MenuAnchor(holder: anchor) }
             .onDeleteCommand {
                 if model.canDeleteOpen { delete() }
             }
