@@ -6,7 +6,8 @@ struct NeverLearnTable: View {
     struct Line: Identifiable {
         let pair: NeverLearnPair
 
-        var id: NeverLearnPair { pair }
+        // ADR 0011 D204
+        var id: String { "\(pair.heard)\n\(pair.written)" }
     }
 
     let pairs: [NeverLearnPair]

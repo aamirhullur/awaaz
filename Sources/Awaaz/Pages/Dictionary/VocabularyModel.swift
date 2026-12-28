@@ -24,7 +24,7 @@ final class VocabularyModel {
         didSet { if sort != oldValue { deriveListing() } }
     }
     // ADR 0011 D204
-    var scrollRequest: AnyHashable?
+    var scrollRequest: String?
     // ADR 0011 D213
     private(set) var replacementRows: [DictionaryRow] = []
     private(set) var snippetRows: [DictionaryRow] = []
