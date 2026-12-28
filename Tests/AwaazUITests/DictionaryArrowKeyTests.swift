@@ -46,7 +46,7 @@ extension OffscreenUI {
                     size: .fixed(CGSize(width: 900, height: 500)), appearance: .light
                 ) { host in
                     let clip = try #require(Self.scrollView(in: host)).contentView
-                    func offset(after row: String) -> CGFloat {
+                    @MainActor func offset(after row: String) -> CGFloat {
                         model.scrollRequest = row
                         Self.pump(0.2)
                         return clip.bounds.origin.y
