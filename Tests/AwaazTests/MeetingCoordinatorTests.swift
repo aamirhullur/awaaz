@@ -889,7 +889,7 @@ nonisolated final class HeardOrder: Sendable {
             try await call.start()
             let id = try #require(call.meeting)
             call.play(through: 4)
-            try #require(await eventually { call.lines.count == 1 })
+            try #require(await eventually { call.meetings.excerpt.rows.count == 1 })
             let tagEnds = clock.now.advanced(by: MeetingCoordinator.tagHold)
             await call.meetings.mark()
             let marks = try call.rig.store.bookmarks(of: id)
@@ -1388,7 +1388,10 @@ nonisolated final class HeardOrder: Sendable {
                 await eventually { call.lines.count >= 1 },
                 "the first 12 s turn final while the person still talks")
             call.play(through: call.them.at)
-            #expect(await eventually { call.lines.last.map { $0.end >= 40 } == true })
+            #expect(
+                await eventually {
+                    call.meetings.excerpt.rows.last.map { $0.end >= 40 } == true
+                })
             let lines = call.lines
             #expect(lines.flatMap { $0.heard.split(separator: " ").map(String.init) } == said)
             #expect(lines.count >= 3, "a 40 s turn turns final in steps, not all at its end")
