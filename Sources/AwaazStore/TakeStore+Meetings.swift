@@ -437,12 +437,7 @@ extension TakeStore {
         let stored = try MeetingSpeakerRow.fetchAll(
             db, sql: "SELECT * FROM meeting_speakers WHERE meetingID = ?",
             arguments: [meeting.uuidString])
-        for row in stored where !rows.contains(row) {
-            try db.execute(sql: "DELETE FROM meeting_speakers WHERE id = ?", arguments: [row.id])
-        }
-        for row in rows where !stored.contains(row) {
-            try row.insert(db)
-        }
+        try change(stored, to: rows, db)
         var missing = Set(lines.keys)
         var changed: [(line: Int64, speaker: String?)] = []
         let current = try Row.fetchCursor(
@@ -461,6 +456,33 @@ extension TakeStore {
                 sql: "UPDATE meeting_lines SET speakerID = ? WHERE id = ?",
                 arguments: [change.speaker, change.line])
         }
+    }
+
+    // ADR 0016 D28
+    private static func change(
+        _ stored: [MeetingSpeakerRow], to rows: [MeetingSpeakerRow], _ db: Database
+    ) throws {
+        var gone = Dictionary(uniqueKeysWithValues: stored.map { ($0.id, $0) })
+        var changed: [MeetingSpeakerRow] = []
+        var added: [MeetingSpeakerRow] = []
+        for row in rows {
+            guard let old = gone.removeValue(forKey: row.id) else {
+                added.append(row)
+                continue
+            }
+            if old != row { changed.append(row) }
+        }
+        for id in gone.keys {
+            try db.execute(sql: "DELETE FROM meeting_speakers WHERE id = ?", arguments: [id])
+        }
+        let lowest = (stored + rows).map(\.label).min() ?? 0
+        for (offset, row) in changed.enumerated() {
+            try db.execute(
+                sql: "UPDATE meeting_speakers SET label = ? WHERE id = ?",
+                arguments: [lowest - 1 - offset, row.id])
+        }
+        for row in changed { try row.update(db) }
+        for row in added { try row.insert(db) }
     }
 
     private static func validateSpeakerAssignments(

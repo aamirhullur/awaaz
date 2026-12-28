@@ -695,6 +695,125 @@ import Testing
         }
     }
 
+    // ADR 0016 D28
+    @Test(arguments: [3, 300])
+    func speakersThatOnlyMoveTheirLabelsLeaveTheirLinesUnwritten(count: Int) throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .recording)
+            try store.createMeeting(meeting)
+            var one = MeetingSpeakerRecord(label: 1, name: "Odile Brun", nameSource: .meet)
+            var two = MeetingSpeakerRecord(label: 2, name: "Wren Halloway", nameSource: .meet)
+            var lines: [Int64: UUID] = [:]
+            for index in 0..<count {
+                let line = try store.appendLine(
+                    to: meeting.id, track: .call, start: Double(index), end: Double(index) + 1,
+                    heard: "x", text: "X")
+                lines[line] = index.isMultiple(of: 2) ? one.id : two.id
+            }
+            try store.keepLiveSpeakers(
+                of: meeting.id, reading: 1, speakers: [one, two], lines: lines)
+            let before = try store.queue.read { $0.totalChangesCount }
+            (one.label, two.label) = (2, 3)
+            try store.keepLiveSpeakers(
+                of: meeting.id, reading: 2, speakers: [one, two], lines: lines)
+            let after = try store.queue.read { $0.totalChangesCount }
+            #expect(after - before == 4, "two rows, each moved aside and then to its label")
+            let kept = try #require(try store.meeting(id: meeting.id))
+            #expect(kept.speakers == [one, two])
+            #expect(
+                Dictionary(uniqueKeysWithValues: kept.lines.map { ($0.id, $0.speakerID) }) == lines)
+        }
+    }
+
+    // ADR 0016 D28
+    @Test func everyReadingLeavesExactlyTheSpeakersAndLinesItSays() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .recording)
+            try store.createMeeting(meeting)
+            let ids = try (0..<6).map { index in
+                try store.appendLine(
+                    to: meeting.id, track: .call, start: Double(index), end: Double(index) + 1,
+                    heard: "x", text: "X")
+            }
+            let one = MeetingSpeakerRecord(label: 1)
+            let two = MeetingSpeakerRecord(label: 2)
+            let odile = MeetingSpeakerRecord(label: 3, name: "Odile Brun", nameSource: .meet)
+            func with(
+                _ speaker: MeetingSpeakerRecord, _ change: (inout MeetingSpeakerRecord) -> Void
+            ) -> MeetingSpeakerRecord {
+                var changed = speaker
+                change(&changed)
+                return changed
+            }
+            let clue = SpeakerClue(name: "Wren", kind: .thanked, line: ids[0], words: "thanks")
+            let readings: [([MeetingSpeakerRecord], [Int64: UUID])] = [
+                ([], [:]),
+                ([one, two, odile], [ids[0]: one.id, ids[1]: two.id, ids[2]: odile.id]),
+                (
+                    [with(two) { $0.label = 1 }, with(one) { $0.label = 2 }, odile],
+                    [ids[0]: one.id, ids[1]: two.id, ids[2]: odile.id]
+                ),
+                (
+                    [with(odile) { $0.label = 1 }, with(one) { $0.label = 3 }],
+                    [ids[0]: odile.id, ids[2]: odile.id, ids[3]: one.id]
+                ),
+                (
+                    [
+                        with(one) {
+                            $0.voice = [0.5, -0.25]
+                            $0.speech = 40
+                            $0.clue = clue
+                        }, with(two) { $0.label = -4 },
+                        with(odile) {
+                            $0.label = 5
+                            $0.name = nil
+                            $0.nameSource = nil
+                        },
+                    ], [ids[4]: two.id, ids[5]: odile.id]
+                ),
+                ([one], [ids[5]: one.id]),
+                ([], [:]),
+            ]
+            for (index, reading) in readings.enumerated() {
+                try store.keepLiveSpeakers(
+                    of: meeting.id, reading: index, speakers: reading.0, lines: reading.1)
+                let kept = try #require(try store.meeting(id: meeting.id))
+                #expect(kept.speakers == reading.0.sorted { $0.label < $1.label })
+                #expect(kept.lines.map(\.speakerID) == ids.map { reading.1[$0] })
+            }
+        }
+    }
+
+    // ADR 0007 D105
+    @Test func aRefusedChangeOfSpeakersLeavesThemAndTheirLinesAsTheyWere() throws {
+        try withStore { store in
+            let meeting = Self.meeting(state: .recording)
+            try store.createMeeting(meeting)
+            let line = try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "x", text: "X")
+            let one = MeetingSpeakerRecord(label: 1)
+            let two = MeetingSpeakerRecord(label: 2)
+            try store.keepLiveSpeakers(
+                of: meeting.id, reading: 1, speakers: [one, two], lines: [line: one.id])
+            let before = try store.meeting(id: meeting.id)
+            var clash = one
+            clash.label = 2
+            var moved = two
+            moved.label = 3
+            let refused = [
+                [clash, two], [clash, MeetingSpeakerRecord(label: 2)],
+                [moved, clash, MeetingSpeakerRecord(label: 3)], [one, one], [moved, moved],
+            ]
+            for speakers in refused {
+                #expect(throws: (any Error).self) {
+                    try store.keepLiveSpeakers(
+                        of: meeting.id, reading: 2, speakers: speakers, lines: [:])
+                }
+                #expect(try store.meeting(id: meeting.id) == before)
+            }
+        }
+    }
+
     @Test func renamingASpeakerRenamesEveryLineOfThatVoice() throws {
         try withStore { store in
             let first = MeetingSpeakerRecord(label: 1)
