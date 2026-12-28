@@ -17,7 +17,7 @@ struct CountedTake {
     let text: String
 
     init(starts: [Double], seconds: Double) {
-        var samples = (0..<Int(seconds * Double(Self.rate))).map { Float($0 + 1) * -1e-9 }
+        var samples = (0..<Int(seconds * Double(Self.rate))).map { Float($0 + 1) * -1e-10 }
         for (index, start) in starts.enumerated() {
             let first = Int(start * Double(Self.rate))
             for at in first..<(first + Self.wordSamples) { samples[at] = Self.level(index) }
@@ -40,7 +40,7 @@ struct CountedTake {
     }
 
     static func place(of window: [Float]) -> Int? {
-        window.firstIndex { $0 < 0 }.map { Int((Double(window[$0]) * -1e9).rounded()) - 1 - $0 }
+        window.firstIndex { $0 < 0 }.map { Int((Double(window[$0]) * -1e10).rounded()) - 1 - $0 }
     }
 
     // ADR 0002 D126
