@@ -51,7 +51,7 @@ public actor ModelDownloader {
     public init(
         archive: ModelArchive, source: URL, folder: URL,
         configuration: URLSessionConfiguration = .default,
-        resumeDelay: Duration = .seconds(2)
+        resumeDelay: Duration = .milliseconds(500)
     ) {
         self.archive = archive
         self.source = source

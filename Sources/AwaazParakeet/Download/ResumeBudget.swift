@@ -1,6 +1,6 @@
 // ADR 0002 D196
 struct ResumeBudget {
-    static let resumes = 5
+    static let resumes = 6
 
     private let step: Int64
     private let firstDelay: Duration
@@ -20,6 +20,6 @@ struct ResumeBudget {
         }
         guard used < Self.resumes else { return nil }
         defer { used += 1 }
-        return firstDelay * (1 << used)
+        return firstDelay * min(1 << used, 4)
     }
 }

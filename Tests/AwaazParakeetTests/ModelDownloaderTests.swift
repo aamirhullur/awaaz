@@ -296,17 +296,15 @@ private final class Kept: Sendable {
 
     // ADR 0002 D196
     @Test func waitsGrowUntilATryAddsAThousandth() {
-        var budget = ResumeBudget(byteCount: 100_000, having: 500, firstDelay: .seconds(2))
-        #expect(budget.delay(having: 500) == .seconds(2))
-        #expect(budget.delay(having: 540) == .seconds(4))
-        #expect(budget.delay(having: 599) == .seconds(8))
-        #expect(budget.delay(having: 600) == .seconds(2))
-        #expect(budget.delay(having: 0) == .seconds(4))
-        #expect(budget.delay(having: 600) == .seconds(8))
-        #expect(budget.delay(having: 600) == .seconds(16))
-        #expect(budget.delay(having: 600) == .seconds(32))
+        var budget = ResumeBudget(byteCount: 100_000, having: 500, firstDelay: .seconds(1))
+        #expect(budget.delay(having: 500) == .seconds(1))
+        #expect(budget.delay(having: 540) == .seconds(2))
+        #expect(budget.delay(having: 599) == .seconds(4))
+        #expect(budget.delay(having: 600) == .seconds(1))
+        #expect(budget.delay(having: 0) == .seconds(2))
+        for _ in 0..<4 { #expect(budget.delay(having: 600) == .seconds(4)) }
         #expect(budget.delay(having: 699) == nil)
-        #expect(budget.delay(having: 700) == .seconds(2))
+        #expect(budget.delay(having: 700) == .seconds(1))
     }
 
     @Test func anInstalledModelIsReadyWithoutARequest() async throws {

@@ -1190,14 +1190,14 @@ The same app with the wait and without it, in turn on the same Mac under load (t
 
 Where: `Sources/AwaazParakeet/Download/ResumeBudget.swift` (ResumeBudget), `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.run)
 
-A start used to allow three resumes for the whole archive, however far each one got, so a link that dropped every 5 percent stopped at the Retry button again and again with every byte so far intact. Now a start gives up only after five resumes in a row that together add less than a thousandth of the archive (about 550 KB), and a thousandth more fills them up again. A thousandth, not any byte, so a server that sends a few bytes and hangs up ends in Retry, and the requests of one start have a limit.
+A start used to allow three resumes for the whole archive, however far each one got, so a link that dropped every 5 percent stopped at the Retry button again and again with every byte so far intact. Now a start gives up only after six resumes in a row that together add less than a thousandth of the archive (about 550 KB), and a thousandth more fills them up again. A thousandth, not any byte, so a server that sends a few bytes and hangs up ends in Retry, and the requests of one start have a limit.
 
 Only bytes past the furthest point reached in this start count. A server that ignores the range (D28) or answers with another one (D29) sends the file from zero again, and counting those bytes would let it do so for ever. An archive that failed its checksum (ADR 0014 D18) is fetched once more from zero with a full set of resumes.
 
-The wait before a resume starts at 2 s, as it was, and doubles after each try that adds too little: 2, 4, 8, 16 and 32 s. So a server that hangs up at once is asked 6 times in about a minute, where it was asked 4 times in 6 s. No connection at all, and a server error, still end the start at once (D151).
+The wait before a resume was 2 s every time. It is now 0.5 s after a try that got further, then 1 s, then 2 s for each try after that, so a link that drops often spends its time downloading and a server that hangs up at once still ends in Retry in about 10 s (it took 6 s). Waits that doubled up to 32 s were tried first: the same server then kept the person at a still progress bar, with no Retry, for 63 s (CI run 52324607540). No connection at all, and a server error, still end the start at once (D151).
 
 ### D197. A download link silent for 30 s is dropped and resumed
 
 Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.silenceLimit, ModelDownloader.fetch)
 
-The request waited URLSession's own 60 s for the next bytes. The limit counts silence, not the transfer's length: any byte starts it again, so a slow link that still sends is not cut. At 30 s the six silent tries and the waits between them (D196) take 242 s, and the four at 60 s took 246 s, so an outage the download used to sit through is still sat through. A shorter limit would need more tries for that, and would cut a link that pauses for 25 s.
+The request waited URLSession's own 60 s for the next bytes. The limit counts silence, not the transfer's length: any byte starts it again, so a slow link that still sends is not cut. With 30 s and six resumes (D196) the last try starts 190 s into an outage, and with 60 s and three it started at 186 s, so an outage the download used to sit through is still sat through, and a dead link reaches Retry in 220 s instead of 246 s. A shorter limit would need more tries for that, and would cut a link that pauses for 25 s.
