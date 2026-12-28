@@ -153,7 +153,9 @@ public struct DictionaryMatcher: Sendable {
         let protected = writtenRuns(words, in: tokens)
         // ADR 0008 D30
         let glued = words.indices.dropLast().map { Self.glues(tokens[words[$0] + 1].text) }
-        let compared = words.map { Word(tokens[$0].text) }
+        // ADR 0008 D159
+        var speller = NumberSpeller()
+        let compared = words.map { Word(tokens[$0].text, speller: &speller) }
         var matches: [Match] = []
         for first in words.indices where first == 0 || !glued[first - 1] {
             var run = Run()
@@ -692,7 +694,7 @@ public struct DictionaryMatcher: Sendable {
         let isPossessive: Bool
         let isCapitals: Bool
 
-        init(_ text: Substring) {
+        init(_ text: Substring, speller: inout NumberSpeller) {
             let whole = text.lowercased()
             isPossessive = text.count > 3 && whole.hasSuffix("'s") && !CommonWords.contains(whole)
             let lowered = isPossessive ? String(whole.dropLast(2)) : whole
@@ -700,37 +702,10 @@ public struct DictionaryMatcher: Sendable {
                 $0.isASCII && $0.isUppercase
             }
             letters = lowered.filter { $0.isLetter || $0.isNumber }
-            spoken = Self.spoken(letters)
+            spoken = speller.spoken(letters)
             isNumber = lowered.allSatisfy(\.isNumber)
             isCommon = CommonWords.contains(lowered)
             isSmall = SmallWords.contains(lowered)
-        }
-
-        private static func spoken(_ letters: String) -> String {
-            guard letters.contains(where: { $0.isASCII && $0.isWholeNumber }) else {
-                return letters
-            }
-            let formatter = NumberFormatter()
-            formatter.locale = Locale(identifier: "en_US")
-            formatter.numberStyle = .spellOut
-            var result = ""
-            var digits = ""
-            func flush() {
-                guard !digits.isEmpty else { return }
-                let said = Int(digits).flatMap { formatter.string(from: NSNumber(value: $0)) }
-                result += said.map { $0.filter(\.isLetter) } ?? digits
-                digits = ""
-            }
-            for character in letters {
-                if character.isASCII, character.isWholeNumber {
-                    digits.append(character)
-                } else {
-                    flush()
-                    result.append(character)
-                }
-            }
-            flush()
-            return result
         }
     }
 
