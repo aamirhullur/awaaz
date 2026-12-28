@@ -15,6 +15,8 @@ import Testing
         case unlock
         // ADR 0004 D53
         case forget
+        // ADR 0004 D88
+        case endTake
 
         var description: String {
             switch self {
@@ -24,6 +26,7 @@ import Testing
             case .key: "key"
             case .unlock: "unlock"
             case .forget: "forget"
+            case .endTake: "end take"
             }
         }
     }
@@ -47,6 +50,11 @@ import Testing
                         return nil
                     }()
                 case .forget: decoder.forgetPress()
+                case .endTake:
+                    {
+                        decoder.endTake()
+                        return nil
+                    }()
                 }
             if let event { events.append(event) }
         }
@@ -141,6 +149,7 @@ import Testing
         let expected: [HotkeyEvent]
         let endsHeld: Bool
         let endsLocked: Bool
+        var watchesEscape: Bool?
 
         var testDescription: String { name }
     }
@@ -294,6 +303,36 @@ import Testing
             name: "a spent press the tap forgot leaves the next press a take",
             inputs: [.press(0), .key, .forget, .press(1)], expected: [.down, .abandon, .down],
             endsHeld: true, endsLocked: false),
+        Trace(
+            name: "after a take ended by itself no key counts while the press is held",
+            inputs: [.press(0), .endTake, .escape, .key], expected: [.down], endsHeld: true,
+            endsLocked: false, watchesEscape: false),
+        Trace(
+            name: "after a take ended by itself its release is swallowed, and is no tap",
+            inputs: [.press(0), .endTake, .release(0.1), .press(0.2)], expected: [.down, .down],
+            endsHeld: true, endsLocked: false),
+        Trace(
+            name: "after a locked take ended by itself Escape does not count",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .release(0.4), .endTake, .escape,
+                .press(5),
+            ],
+            expected: [.down, .up, .lock, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "after a take ended by itself during its locking press no key counts",
+            inputs: [
+                .press(0), .release(0.1), .press(0.3), .endTake, .unlock, .escape, .key,
+                .release(0.4), .press(5),
+            ],
+            expected: [.down, .up, .lock, .down], endsHeld: true, endsLocked: false),
+        Trace(
+            name: "toggling, after a take ended by itself the next press locks again",
+            toggles: true, inputs: [.press(0), .endTake, .key, .release(0.1), .press(1)],
+            expected: [.lock, .lock], endsHeld: true, endsLocked: true),
+        Trace(
+            name: "a press the tap forgot after its take ended by itself is over",
+            inputs: [.press(0), .endTake, .forget], expected: [.down], endsHeld: false,
+            endsLocked: false),
     ]
 
     @Test("every way through the gesture, as a table", arguments: traces)
@@ -302,7 +341,8 @@ import Testing
         #expect(events == trace.expected)
         #expect(decoder.isHeld == trace.endsHeld)
         #expect(decoder.isLocked == trace.endsLocked)
-        #expect(decoder.watchesEscape == (trace.endsHeld || trace.endsLocked))
+        #expect(
+            decoder.watchesEscape == trace.watchesEscape ?? (trace.endsHeld || trace.endsLocked))
     }
 
     @Test func escapeIsWatchedWhileHeldOrLocked() {

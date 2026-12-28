@@ -1227,6 +1227,11 @@ final class TakeCoordinator {
     private func captureEnded(_ reason: String, heard: Bool, take id: UUID) {
         if heard, let phase = sessions[id]?.machine.phase, Self.records(phase) {
             sessions[id]?.isCutShort = true
+            // ADR 0004 D88
+            if id == currentID {
+                decoder.endTake()
+                watchKeys()
+            }
         }
         handle(.captureEnded(reason, heard: heard), take: id)
     }
