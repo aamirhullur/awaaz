@@ -22,6 +22,25 @@ import Testing
         #expect(PreviewPhase.delivered(.pasted) == .inserted)
     }
 
+    // ADR 0001 D81
+    @Test(
+        arguments: [
+            (Delivery.pasted, "The microphone went away. Your words are inserted."),
+            (.landed(.pointed), "The microphone went away. Your words are inserted."),
+            (.clipboard, "The microphone went away. Your words are copied."),
+            (.rejected, "The microphone went away. Your words could not be copied."),
+            (.refused, "The microphone went away. Not inserted in a password field."),
+        ])
+    func aTakeWhoseMicrophoneWentAwaySaysSoAndWhereItsWordsAre(
+        delivery: Delivery, caption: String
+    ) {
+        let phase = PreviewPhase.delivered(delivery, cutShort: true)
+        #expect(phase.caption(rawMode: false) == caption)
+        #expect(phase.announcement == caption)
+        #expect(phase.indicator == .error)
+        #expect(phase.hold == Brand.Timing.errorHold)
+    }
+
     @Test func anUndoEndsOnUndoneLikeAnInsert() {
         let phase = PreviewPhase.afterUndo(.undone)
         #expect(phase == .undone)

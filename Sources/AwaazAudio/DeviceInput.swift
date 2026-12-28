@@ -176,7 +176,8 @@ private final class Watcher: @unchecked Sendable {
         self.device = device
         let fired = fired
         listener = { _, _ in
-            var alive: UInt32 = 1
+            // ADR 0003 D231
+            var alive: UInt32 = 0
             var nominal: Float64 = rate
             _ = Watcher.read(kAudioDevicePropertyDeviceIsAlive, of: device, into: &alive)
             _ = Watcher.read(kAudioDevicePropertyNominalSampleRate, of: device, into: &nominal)

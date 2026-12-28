@@ -20,6 +20,9 @@ public enum TakeEvent: Sendable, Equatable {
     case inserted(Receipt?)
     /// The take was saved to history.
     case stored
+    // ADR 0001 D81
+    /// The microphone went away with none to carry the take on, for this reason; `heard` when it had delivered audio.
+    case captureEnded(String, heard: Bool)
     /// A stage failed.
     case failed(TakeFailure)
 }

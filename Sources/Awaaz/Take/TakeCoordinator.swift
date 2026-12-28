@@ -167,6 +167,8 @@ final class TakeCoordinator {
         // ADR 0006 D5
         var screen = ScreenWords()
         let isLocked: Bool
+        // ADR 0001 D81
+        var isCutShort = false
         let audioURL: URL?
         let interval: OSSignpostIntervalState
         let pressedAt: ContinuousClock.Instant
@@ -982,6 +984,7 @@ final class TakeCoordinator {
         case .laidOut(let text): "list laid out, \(text.count) characters"
         case .inserted(let receipt): receipt == nil ? "inserted" : "inserted with a receipt"
         case .stored: "stored"
+        case .captureEnded(_, let heard): "capture ended, \(heard ? "audio" : "nothing") heard"
         case .failed(let failure): "failed (\(failure))"
         }
     }
@@ -1061,7 +1064,9 @@ final class TakeCoordinator {
             if event == .escape {
                 preview.phase = .idle
             } else if case .transcriptFinished = event {
-                preview.phase = .nothingHeard
+                preview.phase =
+                    session?.isCutShort == true
+                    ? .error(PreviewPhase.cutShortUnheardCaption) : .nothingHeard
             }
             activity = .idle
         case .armed:
@@ -1093,7 +1098,8 @@ final class TakeCoordinator {
             preview.phase = .writing
             activity = .writing
         case .storing:
-            preview.phase = .delivered(session?.delivery ?? .pasted)
+            preview.phase = .delivered(
+                session?.delivery ?? .pasted, cutShort: session?.isCutShort ?? false)
             activity = .writing
         case .failed:
             break
@@ -1149,7 +1155,8 @@ final class TakeCoordinator {
 
     private func startCapture(take id: UUID) {
         guard let session = sessions[id] else { return }
-        let device = AudioDevices.pick(priority: settings.microphonePriority)
+        let priority = settings.microphonePriority
+        let device = AudioDevices.pick(priority: priority)
         preview.deviceName = device?.name ?? ""
         let pump = AudioPump(
             takeID: id, recognizer: recognizer,
@@ -1166,6 +1173,10 @@ final class TakeCoordinator {
         let pressedAt = session.pressedAt
         // ADR 0003 D11
         let preRoll = session.mutedOthers != .speakers
+        // ADR 0003 D225
+        let moved: @Sendable (AudioDevice) -> Void = { [weak self] device in
+            Task { @MainActor in self?.microphoneMoved(to: device, take: id) }
+        }
         // ADR 0003 D12
         let opening = Task.detached(priority: .userInitiated) {
             [capture] () -> Result<AsyncStream<CapturedBuffer>, any Error>? in
@@ -1174,25 +1185,23 @@ final class TakeCoordinator {
             guard !Task.isCancelled else { return nil }
             do {
                 return .success(
-                    try await capture.start(device: device, pressed: pressedAt, preRoll: preRoll))
+                    try await capture.start(
+                        device: device, pressed: pressedAt, preRoll: preRoll, priority: priority,
+                        moved: moved))
             } catch {
                 return .failure(error)
             }
         }
         let starting = Task<AsyncStream<CapturedBuffer>?, Never> { [logger] in
-            do {
-                let stream: AsyncStream<CapturedBuffer>
-                switch await opening.value {
-                case nil: return nil
-                case .success(let opened): stream = opened
-                case .failure(let error):
-                    stream = try await retryCapture(after: error, on: device, take: id)
-                }
+            switch await opening.value {
+            case nil:
+                return nil
+            case .success(let stream):
                 logger.notice(
                     "take \(id, privacy: .public) capture running \((ContinuousClock.now - session.pressedAt).milliseconds, privacy: .public) ms after the press"
                 )
                 return stream
-            } catch {
+            case .failure(let error):
                 logger.error("take \(id, privacy: .public) capture failed to start: \(error)")
                 handle(.failed(.captureFailed(String(describing: error))), take: id)
                 return nil
@@ -1208,25 +1217,25 @@ final class TakeCoordinator {
                 stream, after: Task { await recognizing?.value != nil })
             if let failure = await capture.failure {
                 logger.error("take \(id, privacy: .public) capture ended: \(failure)")
-                handle(.failed(.captureFailed(failure.description)), take: id)
+                captureEnded(failure.description, heard: !audio.samples.isEmpty, take: id)
             }
             return audio
         }
     }
 
-    // ADR 0003 D14
-    private func retryCapture(
-        after error: any Error, on device: AudioDevice?, take id: UUID
-    ) async throws -> AsyncStream<CapturedBuffer> {
-        // ADR 0003 D15
-        let pinned = CaptureRetry.isPinned(device)
-        guard CaptureRetry.fallsBackToDefault(after: error, pinned: pinned), sessions[id] != nil
-        else { throw error }
-        logger.notice(
-            "take \(id, privacy: .public) could not start \(device?.name ?? "", privacy: .private), trying the default input: \(error)"
-        )
-        preview.deviceName = AudioDevices.inputs().first(where: \.isDefault)?.name ?? ""
-        return try await capture.start(device: nil)
+    // ADR 0001 D81
+    private func captureEnded(_ reason: String, heard: Bool, take id: UUID) {
+        if heard, let phase = sessions[id]?.machine.phase, Self.records(phase) {
+            sessions[id]?.isCutShort = true
+        }
+        handle(.captureEnded(reason, heard: heard), take: id)
+    }
+
+    // ADR 0003 D225
+    private func microphoneMoved(to device: AudioDevice, take id: UUID) {
+        logger.notice("take \(id, privacy: .public) is on another microphone")
+        guard id == currentID else { return }
+        preview.deviceName = device.name
     }
 
     private func stopCapture(take id: UUID) async {
@@ -1656,7 +1665,8 @@ final class TakeCoordinator {
                 "take \(id, privacy: .public) copied to the clipboard: \(reason, privacy: .public)")
             do {
                 try paster.copy(text)
-                if settings.carriesToClick {
+                // ADR 0001 D81
+                if settings.carriesToClick, sessions[id]?.isCutShort != true {
                     carry(text, mode: mode, takes: joined + [id])
                     sessions[id]?.delivery = .carried
                     handle(.inserted(nil), take: id)

@@ -6,12 +6,10 @@ public enum CaptureError: Error, Sendable, Equatable, CustomStringConvertible {
     case microphoneNotAuthorized(AVAuthorizationStatus)
     /// `start` was called while a stream was already running.
     case alreadyRunning
-    /// The requested device is no longer attached.
+    /// The device went away, and no other microphone carried the take on.
     case deviceGone(AudioDevice)
     /// The engine or its tap refused to start, with the underlying description.
     case engineFailed(String)
-    /// The engine's configuration changed mid take (device unplugged, rate changed) and the stream ended.
-    case configurationChanged
 
     public var description: String {
         switch self {
@@ -23,8 +21,6 @@ public enum CaptureError: Error, Sendable, Equatable, CustomStringConvertible {
             "input device \(device.name) is gone"
         case .engineFailed(let reason):
             "audio engine failed: \(reason)"
-        case .configurationChanged:
-            "audio configuration changed during capture"
         }
     }
 }

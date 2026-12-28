@@ -144,10 +144,11 @@ import Testing
         "AwaazAudio/MicrophoneCapture.swift": .init(
             [
                 "running == nil ? \"nothing running\" : \"waiting out the tail\"",
-                "String(describing: wanted.transport)", "String(describing: device.transport)",
-                "ContinuousClock.now - started", "ContinuousClock.now - started",
+                "String(describing: wanted.transport)",
+                "role == .bridge ? \"bridge\" : \"capture\"",
+                "String(describing: device.transport)", "ContinuousClock.now - began",
                 "Int(queued / .milliseconds(1))",
-            ], "the device's transport, the state and timings"),
+            ], "the device's transport, its part in the take, the state and timings"),
         "AwaazAudio/TrackMicrophone.swift": .init(
             ["String(describing: device.transport)"], "the device's transport"),
         "AwaazAudio/TrackCapture.swift": .init(["self.name"], "the track's name"),

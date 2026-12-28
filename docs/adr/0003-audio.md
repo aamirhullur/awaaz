@@ -84,18 +84,6 @@ Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startCapture)
 
 The take before may still be letting go of the microphone.
 
-### D14. One retry on the default input
-
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.retryCapture)
-
-Retries a capture that failed to start on `device`. A pinned microphone that refuses (the iPhone's Continuity microphone is listed as an input but will not start the engine) gets one retry on the system default, whose name the hint then shows; any other failure, and a second one, is thrown.
-
-### D15. No retry for a cancelled take
-
-Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator capture retry)
-
-A take cancelled meanwhile needs no second try.
-
 ### D16. Capture stop waits for its start
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.releaseCapture)
@@ -340,7 +328,7 @@ Host ticks between the sound reaching the microphone and the I/O proc's input ti
 
 Where: `Sources/AwaazAudio/DeviceInput.swift` (gone)
 
-Unplugged, or out of range.
+Unplugged, or out of range. The take carries on with the next microphone (D225).
 
 ### D57. Rate change from Bluetooth call profile
 
@@ -444,11 +432,11 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Take)
 
 Handed between threads only through the mutex below, which is what makes the unchecked conformance sound: the signpost state is not Sendable.
 
-### D74. Bridged take microphone starts nil
+### D74. The microphone is nil while one opens
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (microphone)
 
-The take's microphone; nil for a bridged take until the headset has started.
+The take's microphone; nil for a bridged take until the headset has started, and between one microphone's end and the next one's start.
 
 ### D75. Bridge field carries Bluetooth start
 
@@ -461,12 +449,6 @@ The Mac's microphone carrying the start of a Bluetooth take, until it hands over
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (isBridged)
 
 Whether a bridge started for the take, which stays true once it has handed over.
-
-### D77. Ready microphone outlives the take
-
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (isReady)
-
-Whether the ready microphone carries the take, which then outlives it.
 
 ### D78. Ready microphone kept open between takes
 
@@ -536,13 +518,13 @@ The bridge starts first: the Mac's microphone delivers within about 50 ms while 
 
 ### D89. Consumer termination ends the take off-handler
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.start)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.startNow)
 
-A consumer that goes away ends the take, but never inside this handler: a cancel runs it holding the cancelled task's status lock, and stopping waits for the input thread's last buffer, whose yield resumes that task and needs the same lock. Awaaz Dev hung on it for good on 2026-10-02 when a failed locked take was cancelled mid-capture. The id keeps a late end from stopping a take that started since.
+A consumer that goes away ends the take, but never inside this handler: a cancel runs it holding the cancelled task's status lock, and stopping waits for the input thread's last buffer, whose yield resumes that task and needs the same lock. Awaaz Dev hung on it for good on 2026-10-02 when a failed locked take was cancelled mid-capture. The end runs on the capture's own queue, like every other change to a take (D226). The id keeps a late end from stopping a take that started since.
 
 ### D90. Ready mic pre-roll skipped when the speakers were muted
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.readyTake)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.readyInput)
 
 A take on the ready microphone, when it is open on `device` and still hearing: it feeds the take from now on, starting with the ring's audio from `preRoll` before `pressed` (from `pressed` itself without `preRoll`, when the press muted other audio on the speakers). Nil otherwise, closing a ready microphone that went quiet or is on another device, so the take opens its own.
 
@@ -560,9 +542,9 @@ One buffer from the ready microphone: into its take, behind the backlog, or the 
 
 ### D93. Ready microphone ending handling
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (readyEnded)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.ended)
 
-The ready microphone stopped on its own: a take on it ends as one on its own microphone would, and a new rate opens it again once no take runs.
+A ready microphone that stopped on its own with no take on it: a new rate opens it again, and one that is gone stays closed until the next `keepReady`. A take on it carries on as on a microphone of its own (D225).
 
 ### D94. Bridge failure falls back to headset
 
@@ -570,23 +552,23 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (startBridge)
 
 Starts the Mac's microphone for a Bluetooth take, or nil when it fails, in which case the take runs on the headset alone.
 
-### D95. Headset start races take end
+### D95. An input opened during a take races the take's end
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (startHeadset)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (openAside)
 
-Starts the headset of a bridged take and hands it to the take, or stops it again if the take ended meanwhile. A headset that fails to start leaves the take on the bridge.
+Opens an input of a running take (the headset of a bridged one, or a microphone at its new rate) away from the capture's queue, so a release never waits for a device to open, and hands it to the take, or stops it again if the take ended meanwhile. One that does not start counts as lost (D225): a bridged take stays on the bridge.
 
 ### D96. Mid-take rate change reopens device
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (microphoneEnded)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.ended)
 
-The device left or changed rate mid-take. A new rate is read by a new input on the same device, which `CaptureStream` converts like the old one; a device that is gone ends the take.
+A device that changed rate mid-take is read by a new input on the same device, which `CaptureStream` converts like the old one, and the reopening counts toward the take's openings (D225). The old input is stopped first, so the last buffers it held reach the take: until this the ready microphone let go of the take before its input stopped, and those buffers were dropped.
 
 ### D97. Adopt checks the take is still running
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (adopt)
 
-Hands a microphone started in the background to its take, or stops it when that take is over; returns whether the take took it.
+Hands an input started in the background to its take, or stops it when that take is over. A bridge handed in after the headset took over is stopped, and an input that ended while it was being handed over is treated as ending now.
 
 ### D98. Bridge stop runs outside the state lock
 
@@ -972,12 +954,6 @@ Where: `Sources/AwaazAudio/AudioLevel.swift` (AudioLevel.tapCeiling)
 
 on 503 real takes of under 4 s (2026-10-12), all 67 under -45 dBFS pasted a lone word or two the engine made up, mostly "Yeah.", "Uh" and "you", and the quietest spoken sentence reached -43, on the MacBook's microphone; a whispered one reached -47. AirPods speech sat over -25.
 
-### D162. Fall back only when the pinned device failed
-
-Where: `Sources/AwaazAudio/CaptureRetry.swift` (CaptureRetry.fallsBackToDefault(after:pinned:))
-
-Never for the default input, which cannot fall back to itself, nor for a missing grant or a capture already running, which no other device fixes.
-
 ### D163. One conversion, exact stamps, yields outside the lock
 
 Where: `Sources/AwaazAudio/CaptureStream.swift` (CaptureStream)
@@ -1024,7 +1000,7 @@ Stops the take's inputs once they have delivered the audio past the call that th
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture)
 
-16 kHz mono on one timeline. Nothing here runs on the main thread. The microphone can be kept ready between takes (`keepReady(on:)`): it stays open into the last second of audio, and a take on it begins `preRoll` before its key went down, then hears on live. A first word spoken with the press was cut when the take opened the microphone at the press, and Hex measured a take with 450 ms kept from before the press keeping its first word even when the voice began 300 ms early. The cost is the microphone indicator, on while the app runs. A Bluetooth headset is never kept ready: holding it open holds it in its call profile, which degrades its playback too. Without a ready microphone nothing is open between takes. A take on a Bluetooth headset also opens the Mac's microphone as a bridge, which carries the take for the half second the headset spends switching to its call profile and closes as soon as the headset delivers audio (`BridgeHandover`). The bridge starts first and `start` returns once it runs; the headset starts after it in the background.
+16 kHz mono on one timeline. Nothing here runs on the main thread. The microphone can be kept ready between takes (`keepReady(on:)`): it stays open into the last second of audio, and a take on it begins `preRoll` before its key went down, then hears on live. A first word spoken with the press was cut when the take opened the microphone at the press, and Hex measured a take with 450 ms kept from before the press keeping its first word even when the voice began 300 ms early. The cost is the microphone indicator, on while the app runs. A Bluetooth headset is never kept ready: holding it open holds it in its call profile, which degrades its playback too. Without a ready microphone nothing is open between takes. A take on a Bluetooth headset also opens the Mac's microphone as a bridge, which carries the take for the half second the headset spends switching to its call profile and closes as soon as the headset delivers audio (`BridgeHandover`). The bridge starts first and `start` returns once it runs; the headset starts after it in the background. A microphone that goes away or refuses is followed by the next one (D225).
 
 ### D171. Press reads the route, the scan runs queued
 
@@ -1363,3 +1339,51 @@ Until 2026-12-22 a press left other audio alone whenever the default output was 
 So what plays is muted on every route. Two things still depend on the route. A call: on the speakers it would be typed as the take, so it is muted as before, but in headphones the only thing a mute would do is make the person miss what is said to them. There an app stays audible when it runs a microphone (a call in a browser tab, whose helper plays and records under the same app), and, since an app can let go of the microphone while the person is muted in the call, also when it is one of the call apps (`CallApps.calls`), the app of the meeting awaaz is recording (`meetingApp`), or `com.apple.avconferenced`, the service outside any app that has its own audio process for FaceTime and iPhone calls. A process outside any app keeps only itself playing, so a listening service such as `corespeechd` does not keep Safari's player going. And the sound from before the press: it is dropped on the speakers, where it is the video (D155), and kept in headphones, where it is the person's first word.
 
 What it does not cover: a call that awaaz is not recording, in a browser tab or in an app outside `CallApps.calls`, that lets go of the microphone when the person mutes themselves is muted for the take, and so is a webinar the person only listens to. A video in the same browser as a call keeps playing, since both come from one process. What to keep is read once, at the press, so a call joined during a take is quiet until it ends. A Bluetooth or USB speaker still counts as headphones: its video is now muted, but a call on it keeps playing and reaches the microphone, and a ready microphone keeps the video from before the press. An app a person wants to hear all the time, such as a music player, goes in Never mute.
+
+### D225. A take carries on with the next microphone
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.openMicrophone, MicrophoneCapture.carryOn, MicrophoneCapture.openingLimit, MicrophoneCapture.Route), `Sources/AwaazAudio/AudioCapturing.swift` (AudioCapturing.start(device:pressed:preRoll:priority:moved:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.startCapture, TakeCoordinator.microphoneMoved(to:take:)), `Tests/AwaazAudioTests/MicrophoneLossTests.swift`, `Tests/AwaazTests/MicrophoneLossTakeTests.swift`
+
+Until 2026-12-28 a microphone that went away ended the capture with an error, at any moment of a take, and the take was cancelled: everything said so far was thrown away, though the audio was there. A ready microphone that only changed its rate, and a microphone that would not open again at its new rate, did the same. Losing a microphone is ordinary (a cable, a dock, headphones back in their case), so it is not an error of the take.
+
+The capture owns which microphone a take is on, so the choice of the next one lives there and not in the take. A take has one stream from its start to its end, and the inputs behind it change: one that goes away is stopped, which hands over the last audio it held, and the next microphone of the person's order (D230) opens into the same stream. The recognizer, the recording and the live words see one take with a gap of as long as the next microphone takes to open, which nothing can hear. A microphone that refuses to start is passed over in the same way, at the start of a take as well. That replaces the coordinator's one retry on the system default, which had its own rules for when to retry, went to the default even when the person had named a second microphone, and never retried when the default itself refused. The case behind that retry was the iPhone's Continuity microphone, listed as an input but refusing to start.
+
+A device that went away or refused is not used again in the same take, by its uid, and a take opens at most `openingLimit` devices, 8, rate changes included: a device that comes and goes cannot keep a take opening devices for ever. When none is left, or the limit is reached, the stream ends with `CaptureError.deviceGone` and all its audio, and the take ends as a release would (ADR 0001 D81). `moved` tells the app which microphone the take is on, for the name in the pill.
+
+### D226. An input is one object from its opening to its stop
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Input, MicrophoneCapture.begin, MicrophoneCapture.Take.underWay)
+
+An ending used to name only a device, and what it meant depended on what the take held when it arrived. One that came while the device was still being opened, before the take held it, found nothing and was dropped, and the take then heard nothing until its release. The bridge's ending was not listened to at all. Now each opened device is an `Input`, which notes its ending the moment it is told, and an ending is matched to its input by identity. An input that ended before it was handed to its take is found when it is (D97), and a late ending from an input already replaced matches nothing.
+
+Endings, handovers and the stop all run on the capture's serial queue, so two of them never change one take at the same time. Opening a device during a take runs aside (D95); `underWay` counts those, so a loss while another input of the take is still opening waits for that one instead of opening a third.
+
+### D227. A stop learns what a take that ended by itself ran on
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.stop(), MicrophoneCapture.State.endedByItself)
+
+A take whose last microphone went away is over before the stop its release asks for, and is still stored, so the stop returns what it ran on, once, and the history has its microphone. When the end comes while a stop waits for the release's tail, the wait ends too: no more audio is coming. The microphone in the history is the one the take began on.
+
+### D228. Losing either side of a bridged take leaves it on the other
+
+Where: `Sources/AwaazAudio/BridgeHandover.swift` (lose), `Sources/AwaazAudio/CaptureStream.swift` (CaptureStream.isBridging, CaptureStream.lose), `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.carryOn), `Tests/AwaazAudioTests/BridgeHandoverTests.swift`
+
+While the Mac's microphone still carries a take on a headset, losing the headset costs nothing: the bridge goes on carrying the take to its end, and headset audio held for the cutover is dropped, since the bridge hears the same moments. Losing the bridge makes the headset carry the take from where the bridge's audio ended, its held audio included even when it is not yet known to be real (D30): a moment of noise is better than a missing word. After the handover a lost headset is a lost microphone like any other.
+
+### D229. A new microphone starts a new handover on the same timeline
+
+Where: `Sources/AwaazAudio/CaptureStream.swift` (CaptureStream.move)
+
+Before a take opens its next microphone, the stream sends what the last one left in the handover and the resamplers, then starts with no bridge or with a fresh one. A bridge that did not start is no handover: the headset's audio goes straight in, as it does with the lid closed. The seconds bridged before the move still count.
+
+### D230. The next microphone follows the person's order
+
+Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.next), `Tests/AwaazAudioTests/AudioDevicesTests.swift`
+
+The same choice as at the press (`pick`), among the inputs still listed that this take has not lost. Two kinds are left out, since they would record silence without failing: a virtual input the person did not name, and the Mac's own microphone while the lid is closed. When macOS has not yet moved the default away from the lost device, the Mac's own microphone comes before the rest, since the order the system lists devices in means nothing.
+
+### D231. A device that cannot say it is alive is gone
+
+Where: `Sources/AwaazAudio/DeviceInput.swift` (Watcher)
+
+A device's listener reads whether the device is alive. A device that has left the system can fail that read, and a failed read used to count as alive, so the loss was not told and the take went on recording nothing.

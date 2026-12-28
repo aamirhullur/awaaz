@@ -38,6 +38,13 @@ public struct TakeMachine: Sendable, Equatable {
         case (_, .failed(let failure)):
             phase = .failed(failure)
             return [.cancelAll]
+        // ADR 0001 D81
+        case (.idle, .captureEnded), (.failed, .captureEnded):
+            return []
+        case (_, .captureEnded(let reason, heard: false)):
+            return handle(.failed(.captureFailed(reason)))
+        case (_, .captureEnded):
+            return handle(.hotkeyUp)
         case (.idle, .hotkeyDown(let context, let mode)),
             (.failed, .hotkeyDown(let context, let mode)):
             phase = .armed(context, mode)

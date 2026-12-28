@@ -14,6 +14,7 @@ final class ScriptedSource: CaptureSource {
         var starts = 0
         var stops = 0
         var entered = 0
+        var heldBack: [CapturedBuffer] = []
     }
 
     private let state = Mutex(State())
@@ -51,10 +52,20 @@ final class ScriptedSource: CaptureSource {
     }
 
     func stop() {
+        // ADR 0003 D72
+        let (sink, last) = state.withLock { state in
+            defer { state.heldBack = [] }
+            return (state.sink, state.heldBack)
+        }
+        for buffer in last { sink?(buffer) }
         state.withLock {
             $0.sink = nil
             $0.stops += 1
         }
+    }
+
+    func holdBack(_ buffer: CapturedBuffer) {
+        state.withLock { $0.heldBack.append(buffer) }
     }
 
     func releaseStart() { gate?.signal() }

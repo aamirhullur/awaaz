@@ -278,6 +278,29 @@ import Testing
         #expect(machine.phase == .failed(.captureFailed("no input device")))
     }
 
+    // ADR 0001 D81
+    @Test(
+        "a capture that ended by itself with audio ends the take as its release does",
+        arguments: [Stage.armed, .recording])
+    func aCaptureThatEndedWithAudioIsARelease(stage: Stage) {
+        var ended = machine(at: stage)
+        var released = machine(at: stage)
+        #expect(
+            ended.handle(.captureEnded("gone", heard: true)) == [.stopCapture, .finishRecognition])
+        _ = released.handle(.hotkeyUp)
+        #expect(ended == released)
+    }
+
+    // ADR 0001 D81
+    @Test(
+        "a capture that ended by itself with nothing heard fails the take",
+        arguments: [Stage.armed, .recording, .finalizing])
+    func aCaptureThatHeardNothingFails(stage: Stage) {
+        var machine = machine(at: stage)
+        #expect(machine.handle(.captureEnded("gone", heard: false)) == [.cancelAll])
+        #expect(machine.phase == .failed(.captureFailed("gone")))
+    }
+
     @Test(
         "events that do not apply to a phase are ignored",
         arguments: [
@@ -293,6 +316,7 @@ import Testing
             (.recording, .inserted(nil)),
             (.finalizing, .transcript(committed: "x", volatile: "")),
             (.finalizing, .hotkeyUp),
+            (.finalizing, .captureEnded("gone", heard: true)),
             (.finalizing, .shaped("x")),
             (.shaping, .transcriptFinished("x")),
             (.shaping, .laidOut("x")),
@@ -300,6 +324,9 @@ import Testing
             (.storing, .inserted(nil)),
             (.storing, .laidOut("x")),
             (.storing, .hotkeyUp),
+            (.storing, .captureEnded("gone", heard: true)),
+            (.idle, .captureEnded("gone", heard: false)),
+            (.failed, .captureEnded("gone", heard: false)),
             (.failed, .hotkeyUp),
             (.failed, .stored),
             (.failed, .transcript(committed: "x", volatile: "")),
