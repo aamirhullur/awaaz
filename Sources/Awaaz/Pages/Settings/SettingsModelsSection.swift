@@ -96,6 +96,7 @@ struct SettingsModelsSection: View {
                 }
             }
             .buttonStyle(.awaazSmall)
+            .fixedSize()
             .accessibilityIdentifier("settings.models.install")
         }
     }
