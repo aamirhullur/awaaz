@@ -226,11 +226,18 @@ public enum SpokenCommands {
         let end = after.firstIndex { !closers.contains($0) } ?? text.endIndex
         guard end < text.endIndex, text[end].isWhitespace else { return nil }
         guard text[mark] == "." else { return end }
-        guard let next = text[end...].first(where: { !$0.isWhitespace }), !next.isLowercase else {
-            return nil
-        }
-        let word = text[..<mark].reversed().prefix { $0.isLetter || $0 == "." }.reversed()
-        return neverLast.contains(String(word).lowercased()) ? nil : end
+        let word = String(text[..<mark].reversed().prefix { $0.isLetter || $0 == "." }.reversed())
+            .lowercased()
+        if neverLast.contains(word) { return nil }
+        guard word == "etc" || isInitials(word) else { return end }
+        let next = text[end...].drop { $0.isWhitespace }.prefix { !$0.isWhitespace }
+        let goesOn = next.first?.isLowercase == true && !next.contains { $0.isUppercase }
+        return goesOn ? nil : end
+    }
+
+    private static func isInitials(_ word: String) -> Bool {
+        let letters = word.split(separator: ".", omittingEmptySubsequences: false)
+        return letters.count > 1 && letters.allSatisfy { $0.count == 1 }
     }
 
     private static func trimTrailingSpaces(of output: inout Output) {

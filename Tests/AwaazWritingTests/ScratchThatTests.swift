@@ -25,6 +25,7 @@ import Testing
                 "Send the notes. Call Sam."
             ),
             ("The price is 3.5 dollars, scratch that. Call Sam.", "Call Sam."),
+            ("Send the notes. Bring pens, etc. to class. Scratch that.", "Send the notes."),
             (
                 "She said \"go now.\" It was 2.5 miles. Scratch that. Call Sam.",
                 "She said \"go now.\" Call Sam."
@@ -43,6 +44,12 @@ import Testing
         "a sentence that ends still stops it",
         arguments: [
             ("Meet at 3 p.m. Then go home. Scratch that.", "Meet at 3 p.m."),
+            ("Keep this. iPhone is broken. Scratch that.", "Keep this."),
+            ("Keep this. eBay is down. Scratch that.", "Keep this."),
+            ("Keep this. then drop this. Scratch that.", "Keep this."),
+            ("Meet at 3 p.m. iPhone sales rose. Scratch that.", "Meet at 3 p.m."),
+            ("Visit example.com. then call. Scratch that.", "Visit example.com."),
+            ("Wait... no, the other one. Scratch that.", "Wait..."),
             ("Is it 3.5? No. Scratch that. Yes.", "Is it 3.5? Yes."),
             ("Say no. 3 people came. Scratch that.", "Say no."),
             ("Really?! It is. Scratch that. Fine.", "Really?! Fine."),
