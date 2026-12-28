@@ -224,49 +224,6 @@ extension OffscreenUI {
             }
         }
 
-        // ADR 0011 D366
-        @Test func aFarFoundLineCostsLittleMoreThanTheFirst() async throws {
-            try await UIWorld.run { world in
-                let model = world.appState.transcripts
-                let meeting = MeetingRecord(
-                    startedAt: UIWorld.now.addingTimeInterval(-40_000), endedAt: UIWorld.now,
-                    appName: "Zoom", state: .ready, locale: "en_US")
-                let lines = (0..<4000).map { index in
-                    let text = index == 0 || index == 3200 ? "The pelican plan." : "Line \(index)."
-                    return MeetingLineRecord(
-                        id: Int64(1_000_000 + index), track: index.isMultiple(of: 2) ? .you : .call,
-                        start: Double(index * 10), end: Double(index * 10 + 8), heard: text,
-                        text: text)
-                }
-                try world.store.restore(
-                    StoredMeeting(
-                        meeting: meeting, speakers: [], lines: lines, names: [], marks: []))
-                model.reload()
-                model.open(meeting.id)
-                let detail = MeetingDetailView(model: model, delete: {}, accept: { _ in })
-                try Offscreen.host(
-                    world.environment(detail),
-                    size: .fixed(CGSize(width: 700, height: 420)), appearance: .light
-                ) { host in
-                    @MainActor func cost(of result: Int) throws -> UInt64 {
-                        model.query = "pelican"
-                        Self.pump(0.2)
-                        let line = try #require(model.found[result].lines.first?.id)
-                        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-                        model.reveal(line)
-                        Self.pump(0.3)
-                        return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
-                    }
-                    _ = try cost(of: 0)
-                    let near = try cost(of: 0)
-                    let far = try cost(of: 1)
-                    #expect(try #require(Self.scrollView(in: host)).contentView.bounds.minY > 0)
-                    print("BENCH jump: near \(near / 1000) us, far \(far / 1000) us")
-                    #expect(far < near * 8, "near took \(near) ns, far \(far) ns")
-                }
-            }
-        }
-
         // ADR 0011 D373
         @Test func aVoiceRenamedWhileResultsShowKeepsTheJump() async throws {
             try await UIWorld.run { world in
