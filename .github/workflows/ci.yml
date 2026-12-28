@@ -36,9 +36,12 @@ jobs:
     if: ${{ (!github.event.repository.private || github.event_name == 'workflow_dispatch') && !inputs.record_snapshots }}
     # ADR 0014 D2
     runs-on: xcode-27
-    timeout-minutes: 30
+    # ADR 0013 D433
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Format
         run: |
           xcrun swift-format format --configuration .swift-format -i -r Sources Tests Package.swift
@@ -92,35 +95,14 @@ jobs:
           name: snapshot-failures
           path: .build-verify/snapshot-failures
           if-no-files-found: ignore
-  # ADR 0013 D393
-  flake-gate:
-    if: ${{ (github.event_name == 'pull_request' && !github.event.repository.private) || inputs.gate_base != '' }}
-    runs-on: xcode-27
-    # ADR 0013 D433
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Toolchain
-        id: toolchain
-        run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Restore build
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build-verify
-            ~/Library/Caches/awaaz-verify
-          key: tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            tests-v2-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
-      - name: Restore file times
-        run: script/restore-mtimes.py .build-verify/file-times.json
+      # ADR 0013 D393
       - name: Changed suites ten times under load
+        id: gate
+        if: ${{ github.event_name == 'pull_request' || inputs.gate_base != '' }}
         run: script/flake-gate.py ${{ inputs.gate_base || github.event.pull_request.base.sha }}
       # ADR 0014 D124
-      - name: Logs
-        if: failure()
+      - name: Flake gate logs
+        if: ${{ failure() && steps.gate.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flake-gate-logs
