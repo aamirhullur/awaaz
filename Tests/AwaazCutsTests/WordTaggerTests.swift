@@ -203,7 +203,7 @@ import Testing
 
     @Test func aDeadlineThatPassesBetweenChunksKeepsTheWholeText() async {
         let seen = SeenLines()
-        let clock = FakeNow(.now)
+        let clock = FakeNow(.now + .seconds(60))
         let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
             try Fixture.tagger(maxTokens: 12, now: { clock.now }) { ids in
                 seen.record(ids)
@@ -310,7 +310,7 @@ import Testing
     }
 
     @Test func aLateResultGivesTheTextBackUnchanged() async {
-        let clock = FakeNow(.now)
+        let clock = FakeNow(.now + .seconds(60))
         let heard = ShapedText(heard: "We should, we need to finish the report.")
         let tagger = CutTagger(locate: { URL(filePath: "/") }) { _ in
             try Fixture.tagger(now: { clock.now }) { ids in
