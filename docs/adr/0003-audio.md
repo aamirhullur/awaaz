@@ -568,7 +568,7 @@ A device that changed rate mid-take is read by a new input on the same device, w
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (adopt)
 
-Hands an input started in the background to its take, or stops it when that take is over. A bridge handed in after the headset took over is stopped, and an input that ended while it was being handed over is treated as ending now.
+Hands an input started in the background to its take, or stops it when that take is over. A bridge handed in after the headset took over is stopped, an input that ended while it was being handed over is treated as ending now, and a take that still has no microphone moves on (D226).
 
 ### D98. Bridge stop runs outside the state lock
 
@@ -1352,11 +1352,11 @@ A device that went away or refused is not used again in the same take, by its ui
 
 ### D226. An input is one object from its opening to its stop
 
-Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Input, MicrophoneCapture.begin, MicrophoneCapture.Take.underWay)
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Input, MicrophoneCapture.begin, MicrophoneCapture.moveOn, MicrophoneCapture.Take.underWay)
 
 An ending used to name only a device, and what it meant depended on what the take held when it arrived. One that came while the device was still being opened, before the take held it, found nothing and was dropped, and the take then heard nothing until its release. The bridge's ending was not listened to at all. Now each opened device is an `Input`, which notes its ending the moment it is told, and an ending is matched to its input by identity. An input that ended before it was handed to its take is found when it is (D97), and a late ending from an input already replaced matches nothing.
 
-Endings, handovers and the stop all run on the capture's serial queue, so two of them never change one take at the same time. Opening a device during a take runs aside (D95); `underWay` counts those, so a loss while another input of the take is still opening waits for that one instead of opening a third.
+Endings, handovers and the stop all run on the capture's serial queue, so two of them never change one take at the same time. Opening a device during a take runs aside (D95); `underWay` counts those, so a loss while another input of the take is still opening waits for that one instead of opening a third. The question what the take has left is asked again each time one of them ends, by failing or by being handed over (`moveOn`): a headset lost while the bridge reopened at a new rate used to leave a take with no input at all, since the bridge handed over late was only stopped.
 
 ### D227. A stop learns what a take that ended by itself ran on
 

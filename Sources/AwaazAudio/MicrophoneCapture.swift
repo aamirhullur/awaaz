@@ -580,6 +580,12 @@ public final class MicrophoneCapture: AudioCapturing {
         guard let take = change(id, { $0.route.left.insert(device.uid) }) else { return }
         // ADR 0003 D228
         take.stream.lose(role)
+        moveOn(take, from: device)
+    }
+
+    // ADR 0003 D226
+    private func moveOn(_ take: Take, from device: AudioDevice) {
+        let id = take.id
         guard take.microphone == nil, take.underWay == 0 else { return }
         if let bridge = take.bridge, take.stream.isBridging {
             change(id) { $0.device = bridge.device }
@@ -629,8 +635,13 @@ public final class MicrophoneCapture: AudioCapturing {
             input.source.stop()
             return
         }
-        if input.role == .bridge, !adopted.stream.isBridging { retireBridge(of: id) }
-        if let ending = input.ending { ended(input, ending) }
+        if let ending = input.ending {
+            ended(input, ending)
+        } else if adopted.microphone == nil {
+            moveOn(adopted, from: adopted.device)
+        } else if input.role == .bridge, !adopted.stream.isBridging {
+            retireBridge(of: id)
+        }
     }
 
     @discardableResult
