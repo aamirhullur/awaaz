@@ -250,7 +250,7 @@ The loaded models the take runs on, held by the take so a release or a latency c
 
 Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Session.work)
 
-The work fed so far, chained so buffers reach the engine in the order they came.
+The task that hears the buffers fed so far, one after another, so they reach the engine in the order they came. One task runs at a time: a buffer fed while it runs waits in the session (D179), and one fed after it ran out starts the next, chained behind it, so a failure stays the failure of the whole take.
 
 ### D43. Stall detection from last change
 
@@ -1070,7 +1070,7 @@ The wait decides again only when something changes: a live update, the finish, a
 
 ### D179. A buffer's work stops once its take is cancelled
 
-Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed)
+Where: `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.feed, UnifiedRecognizer.nextFed(of:), UnifiedRecognizer.hearLive(_:of:on:)), `Tests/AwaazParakeetTests/UnifiedRecognizerWordsTests.swift` (UnifiedRecognizerWordsTests.audioFedAtOnceIsHeardAsAudioFedOneBufferAtATime(sizes:))
 
 `feed` queues each buffer's work behind the last one's and returns before it runs, so a file fed at once (`FileFeed`) queues the whole file. A cancel cancels only the newest link, a task's cancel does not reach the tasks it awaits, and the put-away waits for the chain, so the whole queue ran before the line moved on: on a 265 s file a Control-C at 2 s ended the request 12.3 s later (2026-11-29). Each link checks that its take still owns the session before its work, so a cancel waits only for the window in flight: the same Control-C now ends the request in 13 to 62 ms and the app is idle again 27 to 82 ms after it. The link captures only the take's id: an earlier try that captured the session held a copy of its samples in every queued link, so each append copied them all, and the 265 s file grew the app to 27 GB.
 

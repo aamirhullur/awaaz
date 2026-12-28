@@ -2,6 +2,7 @@ import AVFAudio
 import AwaazAudio
 import AwaazCore
 import AwaazSpeech
+import AwaazTestSupport
 @preconcurrency import CoreML
 import Foundation
 import Testing
@@ -53,7 +54,7 @@ final class ScriptedDecoder: WindowDecoding {
         let frames = AVAudioFrameCount(seconds * SpeechAudio.sampleRate)
         let format = AVAudioFormat(
             standardFormatWithSampleRate: SpeechAudio.sampleRate, channels: 1)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(frames, 1))!
         buffer.frameLength = frames
         let channel = buffer.floatChannelData![0]
         for frame in 0..<Int(frames) {
@@ -65,27 +66,67 @@ final class ScriptedDecoder: WindowDecoding {
             level: AudioLevel(measuring: buffer))
     }
 
-    @Test func aStreamedTakesWordsJoinIntoItsText() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-words-\(UUID().uuidString)")
+    private func recognizer(in folder: URL, runs: Runs) async throws -> UnifiedRecognizer {
         try FileManager.default.createDirectory(
             at: folder.appending(
                 path: ModelNames.ParakeetUnified.offlineEncoderFile(precision: .int8)),
             withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         let vocab = folder.appending(path: "vocab.json")
         try Data(Self.vocab.utf8).write(to: vocab)
         let recognizer = UnifiedRecognizer(
             modelsDirectory: folder,
             loadLive: { @concurrent _, latency in
                 try LiveUnifiedEngine(
-                    config: latency.config,
-                    encoder: RecordingEncoder(runs: Runs(holdsFirst: false)),
+                    config: latency.config, encoder: RecordingEncoder(runs: runs),
                     decoder: ScriptedDecoder(Self.script), vocab: vocab)
             },
             loadWhole: { @concurrent _ in FakeWhole() })
         await recognizer.warmUp()
         await recognizer.setWholeTake(false)
+        return recognizer
+    }
+
+    private struct Hearing: Equatable {
+        var text = ""
+        var updates: [String] = []
+        var windows: [String: [[Float]]] = [:]
+    }
+
+    private func hear(_ sizes: [Double], catchingUp: Bool) async throws -> Hearing {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-words-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runs = Runs(holdsFirst: false)
+        let recognizer = try await recognizer(in: folder, runs: runs)
+        let updates = try await recognizer.start(
+            locale: Locale(identifier: "en_US"), vocabulary: [])
+        for size in sizes {
+            await recognizer.feed(spoken(seconds: size))
+            if catchingUp {
+                try #require(await eventually { await !recognizer.isHearingLive })
+            }
+        }
+        var hearing = Hearing(text: try await recognizer.finish())
+        for try await update in updates { hearing.updates.append(update.text) }
+        hearing.windows = await runs.windows
+        return hearing
+    }
+
+    // ADR 0002 D179
+    @Test(arguments: [
+        [], [0.02], [0.5], [4], [0.02, 0, 1.3, 0, 0.7, 2], Array(repeating: 0.02, count: 200),
+    ])
+    func audioFedAtOnceIsHeardAsAudioFedOneBufferAtATime(sizes: [Double]) async throws {
+        let atOnce = try await hear(sizes, catchingUp: false)
+        #expect(try await hear(sizes, catchingUp: true) == atOnce)
+        if sizes.reduce(0, +) > 3.5 { #expect(atOnce.text == "plim, the vorrel grask") }
+    }
+
+    @Test func aStreamedTakesWordsJoinIntoItsText() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-words-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recognizer = try await recognizer(in: folder, runs: Runs(holdsFirst: false))
 
         _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
         for _ in 0..<8 {
