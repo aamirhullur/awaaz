@@ -111,4 +111,9 @@ import Testing
         await mainQueueRan()
         #expect(delivered.all.isEmpty)
     }
+
+    @Test func productionInitialiserBuildsWithoutWatchingAnything() {
+        let watcher = FieldWatcher(keys: PersonKeys()) { _ in }
+        watcher.stop()
+    }
 }
