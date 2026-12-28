@@ -1,4 +1,4 @@
-import AVFAudio
+import AVFoundation
 import AwaazCore
 import AwaazHotkey
 import AwaazInsert
