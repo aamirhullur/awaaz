@@ -142,6 +142,9 @@ nonisolated struct NothingFocused: FocusReading {
         let leftovers: Leftovers
         do {
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+            try FileManager.default.createDirectory(
+                at: StoreOpener.scratchDirectory(in: store.directory),
+                withIntermediateDirectories: true)
             let desk = PluggedMicrophone(
                 AudioDevice(
                     id: 21, uid: "desk", name: "Desk Microphone", isDefault: true, transport: .usb))
