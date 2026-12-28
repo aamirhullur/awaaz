@@ -310,7 +310,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         if session?.audioZero == nil {
             session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
         }
-        session?.fedEnds.append(session?.samples.count ?? 0)
+        let end = session?.samples.count ?? 0
+        session?.fedEnds.append(end)
         if !isHearingLive {
             let previous = session?.work
             session?.isWorking = true
