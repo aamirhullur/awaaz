@@ -34,7 +34,9 @@ final class ProcessTap: CaptureSource {
             throw .engineFailed("call tap's device not made (\(status))")
         }
         do throws(CaptureError) {
-            input = try DeviceInput(device: device, splitOnHostClockBreak: true)
+            // ADR 0003 D233
+            input = try DeviceInput(
+                device: device, splitOnHostClockBreak: true, checksStart: false)
         } catch {
             AudioHardwareDestroyAggregateDevice(device)
             AudioHardwareDestroyProcessTap(tap)

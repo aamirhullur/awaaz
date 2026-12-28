@@ -28,7 +28,15 @@ public final class MicrophoneCapture: AudioCapturing {
         let device: AudioDevice
         let role: CaptureStream.Source
         let source: any CaptureSource
-        private let ended = Mutex<DeviceInput.Ending?>(nil)
+        private let life = Mutex(Life())
+
+        private struct Life {
+            var ending: DeviceInput.Ending?
+            // ADR 0003 D225
+            var hasDelivered = false
+            // ADR 0003 D232
+            var isClosed = false
+        }
 
         init(on device: AudioDevice, as role: CaptureStream.Source, from source: any CaptureSource)
         {
@@ -37,10 +45,23 @@ public final class MicrophoneCapture: AudioCapturing {
             self.source = source
         }
 
-        var ending: DeviceInput.Ending? { ended.withLock { $0 } }
+        var ending: DeviceInput.Ending? { life.withLock { $0.ending } }
+        var hasDelivered: Bool { life.withLock { $0.hasDelivered } }
 
         func end(_ ending: DeviceInput.Ending) {
-            ended.withLock { $0 = ending }
+            life.withLock { $0.ending = ending }
+        }
+
+        func close() {
+            life.withLock { $0.isClosed = true }
+        }
+
+        func delivers() -> Bool {
+            life.withLock { life in
+                guard !life.isClosed else { return false }
+                life.hasDelivered = true
+                return true
+            }
         }
     }
 
@@ -118,6 +139,7 @@ public final class MicrophoneCapture: AudioCapturing {
     private let authorization: @Sendable () -> AVAuthorizationStatus
     private let next: Chooser
     private let tail: @Sendable (AudioDevice) -> ReleaseTail
+    private let stopLimit: DispatchTimeInterval
     // ADR 0013 D100
     private let clock: any Clock<Duration>
     private let hostTime: @Sendable () -> UInt64
@@ -135,6 +157,7 @@ public final class MicrophoneCapture: AudioCapturing {
         authorization: @escaping @Sendable () -> AVAuthorizationStatus,
         next: @escaping Chooser = { _, _ in nil },
         tail: @escaping @Sendable (AudioDevice) -> ReleaseTail = { _ in .fixed(.zero) },
+        stopLimit: DispatchTimeInterval = MicrophoneCapture.stopLimit,
         clock: any Clock<Duration> = ContinuousClock(),
         hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() }
     ) {
@@ -143,6 +166,7 @@ public final class MicrophoneCapture: AudioCapturing {
         self.authorization = authorization
         self.next = next
         self.tail = tail
+        self.stopLimit = stopLimit
         self.clock = clock
         self.hostTime = hostTime
     }
@@ -170,6 +194,9 @@ public final class MicrophoneCapture: AudioCapturing {
 
     // ADR 0003 D225
     static let openingLimit = 8
+
+    // ADR 0003 D232
+    static let stopLimit: DispatchTimeInterval = .milliseconds(250)
 
     public var failure: CaptureError? {
         state.withLock { $0.failure }
@@ -396,7 +423,7 @@ public final class MicrophoneCapture: AudioCapturing {
                 return ready
             })
         else { return }
-        old.input.source.stop()
+        close(old.input)
         Log.audio.info("ready microphone closed")
     }
 
@@ -502,11 +529,31 @@ public final class MicrophoneCapture: AudioCapturing {
     private func begin(
         _ input: Input, into sink: @escaping @Sendable (CapturedBuffer) -> Void
     ) throws(CaptureError) {
-        try input.source.start(into: sink) { [weak self, weak input] ending in
+        let heard: @Sendable (CapturedBuffer) -> Void = { [weak input] buffer in
+            guard input?.delivers() == true else { return }
+            sink(buffer)
+        }
+        try input.source.start(into: heard) { [weak self, weak input] ending in
             guard let self, let input else { return }
             input.end(ending)
             devices.async { [self] in ended(input, ending) }
         }
+    }
+
+    // ADR 0003 D232
+    private func close(_ inputs: Input?...) {
+        let inputs = inputs.compactMap { $0 }
+        let stopping = DispatchGroup()
+        for input in inputs {
+            // ADR 0012 D65
+            DispatchQueue.global(qos: .userInitiated).async(group: stopping) {
+                input.source.stop()
+            }
+        }
+        if stopping.wait(timeout: .now() + stopLimit) != .success {
+            Log.audio.error("an input is slow to stop, the capture goes on without waiting for it")
+        }
+        for input in inputs { input.close() }
     }
 
     // ADR 0003 D94
@@ -549,10 +596,12 @@ public final class MicrophoneCapture: AudioCapturing {
         let wasReady = ready.withLock { $0?.input === input }
         let ran = state.withLock { state -> Take? in
             guard state.take?.letGo(of: input) == true else { return nil }
+            // ADR 0003 D225
+            if input.hasDelivered { state.take?.route.openings = 0 }
             return state.take
         }
         guard wasReady || ran != nil else { return }
-        input.source.stop()
+        close(input)
         if wasReady { ready.withLock { $0 = nil } }
         guard let take = ran else {
             // ADR 0003 D93
@@ -593,7 +642,7 @@ public final class MicrophoneCapture: AudioCapturing {
             Log.audio.notice("the bridge carries the rest of the take")
             return
         }
-        take.bridge?.source.stop()
+        close(take.bridge)
         change(id) {
             $0.bridge = nil
             $0.underWay += 1
@@ -632,7 +681,7 @@ public final class MicrophoneCapture: AudioCapturing {
             $0.hold(input)
         }
         guard let adopted else {
-            input.source.stop()
+            close(input)
             return
         }
         if let ending = input.ending {
@@ -664,7 +713,7 @@ public final class MicrophoneCapture: AudioCapturing {
                 take.bridge = nil
             }
             guard let bridge else { return }
-            bridge.source.stop()
+            close(bridge)
             Log.audio.notice("bridge handed over")
         }
     }
@@ -685,8 +734,7 @@ public final class MicrophoneCapture: AudioCapturing {
             ready?.backlog = nil
             return true
         }
-        take.bridge?.source.stop()
-        if !staysOpen { take.microphone?.source.stop() }
+        close(take.bridge, staysOpen ? nil : take.microphone)
         take.stream.finish()
         let bridged = take.stream.bridgedSeconds
         if take.isBridged {

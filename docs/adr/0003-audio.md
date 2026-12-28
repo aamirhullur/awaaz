@@ -562,7 +562,7 @@ Opens an input of a running take (the headset of a bridged one, or a microphone 
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.ended)
 
-A device that changed rate mid-take is read by a new input on the same device, which `CaptureStream` converts like the old one, and the reopening counts toward the take's openings (D225). The old input is stopped first, so the last buffers it held reach the take: until this the ready microphone let go of the take before its input stopped, and those buffers were dropped.
+A device that changed rate mid-take is read by a new input on the same device, which `CaptureStream` converts like the old one, and the reopening counts toward the take's openings (D225). The old input is stopped first (D232), so the last buffers it held reach the take: until this the ready microphone let go of the take before its input stopped, and those buffers were dropped.
 
 ### D97. Adopt checks the take is still running
 
@@ -1348,13 +1348,13 @@ Until 2026-12-28 a microphone that went away ended the capture with an error, at
 
 The capture owns which microphone a take is on, so the choice of the next one lives there and not in the take. A take has one stream from its start to its end, and the inputs behind it change: one that goes away is stopped, which hands over the last audio it held, and the next microphone of the person's order (D230) opens into the same stream. The recognizer, the recording and the live words see one take with a gap of as long as the next microphone takes to open, which nothing can hear. A microphone that refuses to start is passed over in the same way, at the start of a take as well. That replaces the coordinator's one retry on the system default, which had its own rules for when to retry, went to the default even when the person had named a second microphone, and never retried when the default itself refused. The case behind that retry was the iPhone's Continuity microphone, listed as an input but refusing to start.
 
-A device that went away or refused is not used again in the same take, by its uid, and a take opens at most `openingLimit` devices, 8, rate changes included: a device that comes and goes cannot keep a take opening devices for ever. When none is left, or the limit is reached, the stream ends with `CaptureError.deviceGone` and all its audio, and the take ends as a release would (ADR 0001 D81). `moved` tells the app which microphone the take is on, for the name in the pill.
+A device that went away or refused is not used again in the same take, by its uid. A take opens at most `openingLimit` devices in a row, 8, that end or refuse before they deliver any audio, rate changes included, so devices that come and go cannot keep it opening them for ever. One that delivered starts the count again: a microphone that is heard may change its rate as often as it likes in a long hands-free take and keep it. When none is left, or the limit is reached, the stream ends with `CaptureError.deviceGone` and all its audio, and the take ends as a release would (ADR 0001 D81). `moved` tells the app which microphone the take is on, for the name in the pill.
 
 ### D226. An input is one object from its opening to its stop
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Input, MicrophoneCapture.begin, MicrophoneCapture.moveOn, MicrophoneCapture.Take.underWay)
 
-An ending used to name only a device, and what it meant depended on what the take held when it arrived. One that came while the device was still being opened, before the take held it, found nothing and was dropped, and the take then heard nothing until its release. The bridge's ending was not listened to at all. Now each opened device is an `Input`, which notes its ending the moment it is told, and an ending is matched to its input by identity. An input that ended before it was handed to its take is found when it is (D97), and a late ending from an input already replaced matches nothing.
+An ending used to name only a device, and what it meant depended on what the take held when it arrived. One that came while the device was still being opened, before the take held it, found nothing and was dropped, and the take then heard nothing until its release. (A device that left before its listeners were in place told nobody at all: D233.) The bridge's ending was not listened to at all. Now each opened device is an `Input`, which notes its ending the moment it is told, and an ending is matched to its input by identity. An input that ended before it was handed to its take is found when it is (D97), and a late ending from an input already replaced matches nothing.
 
 Endings, handovers and the stop all run on the capture's serial queue, so two of them never change one take at the same time. Opening a device during a take runs aside (D95); `underWay` counts those, so a loss while another input of the take is still opening waits for that one instead of opening a third. The question what the take has left is asked again each time one of them ends, by failing or by being handed over (`moveOn`): a headset lost while the bridge reopened at a new rate used to leave a take with no input at all, since the bridge handed over late was only stopped.
 
@@ -1387,3 +1387,19 @@ The same choice as at the press (`pick`), among the inputs still listed that thi
 Where: `Sources/AwaazAudio/DeviceInput.swift` (Watcher)
 
 A device's listener reads whether the device is alive. A device that has left the system can fail that read, and a failed read used to count as alive, so the loss was not told and the take went on recording nothing.
+
+### D232. A device that will not stop holds nothing up
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.close, MicrophoneCapture.stopLimit, MicrophoneCapture.Input.close), `Sources/AwaazAudio/DeviceInput.swift` (DeviceInput.stop, Consumer.flush), `Tests/AwaazAudioTests/MicrophoneLossTests.swift`, `Tests/AwaazAudioTests/DeviceInputTests.swift`
+
+Stopping a device asks Core Audio, and nothing promises that the call returns for a device that has just vanished. The capture does everything on one serial queue, so a stop that never returned there would hold the next microphone, the release and the next take, and the release's deadline would throw away the words already heard. So every stop runs on a thread of its own and the capture waits for it at most `stopLimit`, 250 ms: longer than a stop should take, short enough to lose little speech between two microphones. That is a choice, not a measurement: no device that hangs has been seen. When the limit passes, the input is closed, which drops whatever it still sends, and the take goes on, ends, or makes way for the next one. The stop finishes by itself whenever it can.
+
+The order stays: an input is stopped before its take lets go of it, so its last audio is heard. That audio can no longer wait for the stop to return, so `DeviceInput.stop` first asks its reader for the piece it is still filling (`Consumer.flush`), at most 20 ms of sound, and only then asks Core Audio. What the device sends while it stops still follows, as before. When a stop passes the limit and the same device is opened again, two inputs are on it for a moment, which Core Audio allows and D185 otherwise avoids.
+
+### D233. A device is looked at once more when its watch begins
+
+Where: `Sources/AwaazAudio/DeviceInput.swift` (DeviceInput.start, Watcher, Watcher.Condition), `Sources/AwaazAudio/ProcessTap.swift` (ProcessTap), `Tests/AwaazAudioTests/DeviceInputTests.swift`
+
+The listeners that tell of a loss or a new rate go in after the device started, and a change before that told nobody: the take stayed on a device that was gone, or read a headset at the rate it had before its call profile. So the watcher looks once itself as soon as its listeners are in, and an ending it finds is told like any other. `running` is set in the same lock, so a stop asked for that ending finds the device.
+
+It looks for a change since the device was opened, not for a state: a device whose nominal rate never matches its format, or that never says it is alive, works today, and would otherwise be ended at every start until the take ran out of openings. The tap of a call app is not looked at. Its device is Awaaz's own and nothing can unplug it, and a track opens a new one each time one ends, without a limit, so a device that settles just after it starts could keep a meeting opening taps and recording nothing.

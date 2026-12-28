@@ -10,6 +10,8 @@ final class DeviceInput: Sendable {
     let device: AudioDeviceID
     // ADR 0003 D55
     private let latency: UInt64
+    // ADR 0003 D233
+    private let opened: Watcher.Condition?
     private let splitOnHostClockBreak: Bool
     private let ring: CycleRing
     private let running = Mutex<Running?>(nil)
@@ -27,13 +29,17 @@ final class DeviceInput: Sendable {
         let watcher: Watcher
     }
 
-    init(device: AudioDeviceID, splitOnHostClockBreak: Bool = false) throws(CaptureError) {
+    init(
+        device: AudioDeviceID, splitOnHostClockBreak: Bool = false, checksStart: Bool = true
+    ) throws(CaptureError) {
+        let opened = checksStart ? Watcher.condition(of: device) : nil
         guard let stream = Self.inputFormat(of: device), let format = Self.format(for: stream)
         else {
             throw .engineFailed("input format of device \(device) unavailable")
         }
         self.device = device
         self.format = format
+        self.opened = opened
         self.splitOnHostClockBreak = splitOnHostClockBreak
         let frames = Self.latencyFrames(of: device)
         latency = AVAudioTime.hostTime(forSeconds: Double(frames) / stream.mSampleRate)
@@ -82,8 +88,13 @@ final class DeviceInput: Sendable {
             consumer.finish()
             throw .engineFailed("device \(device) did not start (\(status))")
         }
-        let watcher = Watcher(device: device, rate: format.sampleRate, ended: ended)
-        running.withLock { $0 = Running(procID: procID, consumer: consumer, watcher: watcher) }
+        // ADR 0003 D233
+        running.withLock {
+            $0 = Running(
+                procID: procID, consumer: consumer,
+                watcher: Watcher(
+                    device: device, rate: format.sampleRate, opened: opened, ended: ended))
+        }
     }
 
     // ADR 0003 D60
@@ -98,6 +109,8 @@ final class DeviceInput: Sendable {
                 return running
             })
         else { return }
+        // ADR 0003 D232
+        stopped.consumer.flush()
         stopped.watcher.cancel()
         AudioDeviceStop(device, stopped.procID)
         AudioDeviceDestroyIOProcID(device, stopped.procID)
@@ -160,7 +173,7 @@ final class DeviceInput: Sendable {
     }
 }
 
-private final class Watcher: @unchecked Sendable {
+final class Watcher: @unchecked Sendable {
     private let device: AudioDeviceID
     private let queue = DispatchQueue(label: "com.razah.awaaz.audio.input.watch")
     private let fired = Flag()
@@ -169,27 +182,46 @@ private final class Watcher: @unchecked Sendable {
         kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyNominalSampleRate,
     ]
 
+    struct Condition: Sendable {
+        let isAlive: Bool
+        let rate: Double?
+
+        func ending(since before: Condition) -> DeviceInput.Ending? {
+            if before.isAlive, !isAlive { return .gone }
+            guard let old = before.rate, let rate, rate != old else { return nil }
+            return .formatChanged
+        }
+    }
+
     init(
-        device: AudioDeviceID, rate: Double,
+        device: AudioDeviceID, rate: Double, opened: Condition?,
         ended: @escaping @Sendable (DeviceInput.Ending) -> Void
     ) {
         self.device = device
         let fired = fired
-        listener = { _, _ in
-            // ADR 0003 D231
-            var alive: UInt32 = 0
-            var nominal: Float64 = rate
-            _ = Watcher.read(kAudioDevicePropertyDeviceIsAlive, of: device, into: &alive)
-            _ = Watcher.read(kAudioDevicePropertyNominalSampleRate, of: device, into: &nominal)
-            let ending: DeviceInput.Ending? =
-                alive == 0 ? .gone : nominal != rate ? .formatChanged : nil
+        let look: @Sendable (Condition) -> Void = { before in
+            let ending = Watcher.condition(of: device).ending(since: before)
             guard let ending, !fired.raise() else { return }
             ended(ending)
         }
+        listener = { _, _ in look(Condition(isAlive: true, rate: rate)) }
         for selector in Self.selectors {
             var address = Self.address(selector)
             AudioObjectAddPropertyListenerBlock(device, &address, queue, listener)
         }
+        // ADR 0003 D233
+        if let opened {
+            queue.async { look(opened) }
+        }
+    }
+
+    static func condition(of device: AudioDeviceID) -> Condition {
+        // ADR 0003 D231
+        var alive: UInt32 = 0
+        var rate: Float64 = 0
+        _ = read(kAudioDevicePropertyDeviceIsAlive, of: device, into: &alive)
+        let hasRate = read(kAudioDevicePropertyNominalSampleRate, of: device, into: &rate)
+        return Condition(isAlive: alive != 0, rate: hasRate ? rate : nil)
     }
 
     // ADR 0003 D62
@@ -227,11 +259,12 @@ private final class Flag: Sendable {
 }
 
 // ADR 0003 D63
-private final class Consumer: @unchecked Sendable {
+final class Consumer: @unchecked Sendable {
     private let ring: CycleRing
     private let latency: UInt64
     private let sink: @Sendable (CapturedBuffer) -> Void
     private let stopping = Atomic<Bool>(false)
+    private let flushing = Atomic<Bool>(false)
     private let exited = DispatchSemaphore(value: 0)
     // ADR 0003 D64
     private var assembler: ChunkAssembler
@@ -250,6 +283,12 @@ private final class Consumer: @unchecked Sendable {
         thread.start()
     }
 
+    // ADR 0003 D232
+    func flush() {
+        flushing.store(true, ordering: .releasing)
+        ring.wake()
+    }
+
     // ADR 0003 D65
     func finish() {
         stopping.store(true, ordering: .releasing)
@@ -260,13 +299,19 @@ private final class Consumer: @unchecked Sendable {
     private func run() {
         while !stopping.load(ordering: .acquiring) {
             ring.wait()
+            let flushes = flushing.exchange(false, ordering: .acquiring)
             drain()
+            if flushes { sendPartial() }
         }
         drain()
-        if let last = assembler.take() {
-            send(last)
-        }
+        sendPartial()
         exited.signal()
+    }
+
+    private func sendPartial() {
+        if let partial = assembler.take() {
+            send(partial)
+        }
     }
 
     private func drain() {
