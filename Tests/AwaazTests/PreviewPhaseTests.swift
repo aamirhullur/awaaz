@@ -1,3 +1,4 @@
+import AwaazCore
 import AwaazInsert
 import Testing
 
