@@ -123,12 +123,16 @@ extension E2E {
                 try #require(window.first(AXQuery(role: "AXButton", subrole: "AXCloseButton")))
                     .press()
                 try await Wait.until("the window closed") { app.mainWindowNow == nil }
-                #expect(app.activationPolicy == .regular, "the Dock icon stays until Quit")
+                let closed = try await Wait.value("the app's Dock policy") { app.activationPolicy }
+                #expect(closed == .regular, "the Dock icon stays until Quit")
                 #expect(app.isRunning, "closing the last window never quits")
 
                 try await app.reopen()
                 _ = try await app.mainWindow(timeout: .seconds(10))
-                #expect(app.activationPolicy == .regular)
+                let reopened = try await Wait.value("the app's Dock policy") {
+                    app.activationPolicy
+                }
+                #expect(reopened == .regular)
                 #expect(
                     NSRunningApplication.runningApplications(
                         withBundleIdentifier: E2EEnvironment.bundleID
