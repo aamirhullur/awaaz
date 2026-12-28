@@ -363,7 +363,7 @@ nonisolated struct NothingFocused: FocusReading {
             rig.key.tap(at: 700)
             try #require(await eventually { rig.stored().count == 1 })
             #expect(rig.preview.phase == .inserted)
-            #expect(!rig.preview.isLocked)
+            #expect(await eventually { !rig.key.watchesKeys })
             #expect(abs((rig.stored().first?.durationMs ?? 0) - 2000) < 50)
             #expect(rig.pastes.strokes == 1)
         }
