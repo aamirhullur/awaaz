@@ -934,3 +934,15 @@ Where: `script/lint-repo.py` (SWIFT_OPENING, SWIFT_BLOCK_EDGE, swift_string_edge
 The lint runs before every push, and took 7.0 s on the maintainer's Mac (2026-12-24). About half of that was `swift_strings`, which looked at every character of every Swift file and, at each one, copied the rest of the file to match a `#`. It now searches for the next opening of a comment or a string and, inside one, for the next thing that can end it. On all 1,082 Swift files it finds the same strings and block comments as before, in 0.06 s and not 2.2 s.
 
 The rules only read the files and share nothing they write, so each runs in a process of its own, at most four at once. The files are read before the processes start, so they share that memory. The problems print in the order of `TREE_RULES`, whichever rule ends first, and a rule that raises stops the lint as before. Where the system cannot fork, or has one core, the rules run one after another.
+
+### D142. Main takes the test results of the pull request it merged
+
+Where: `script/pull-request-record.py` (record_runs, keep, self_test), `.github/workflows/ci.yml` (test job: permissions, Results from the pull request, Build what the tests did not, and Results for main steps), `.github/workflows/lint.yml` (Pull request record self-test)
+
+A push to main ran every test target the merge changed, though the pull request had just passed them. Of 11 CI runs on main from 2026-12-22 to 23, 8 had the same tested files as an earlier run that passed. The build is worth having, since pull requests restore it (D3), but the tests are not: they were 3 to 5 minutes of a 5 to 7 minute step in the logs read.
+
+A pull request's test job now uploads verify.py's record of what passed, small files named by a hash of everything the target reads, the Xcode and the macOS build (D97, D131). Main's test job finds the merged pull request, puts that record beside its own, and runs verify.py as before. verify.py works each hash out again from main's files, so a target runs on main unless it passed on exactly that content, that Xcode and that system. Nothing new decides what counts as passed. When main had moved under the pull request, the hashes differ and the tests run.
+
+The build is a step of its own because verify.py builds nothing when every target has passed, and main would then save an old build for the next pull request. It comes after the tests, so a build that fails is still reported by verify.py, and it finds nothing to do when verify.py has built.
+
+The record is taken only from a run of a branch of this repository, never a fork's, whose code could have written the record itself. A missing record, or an error from GitHub, leaves the tests to run. It covers the CI tests only: the E2E suite keeps no such record, and still runs on each push to main.
