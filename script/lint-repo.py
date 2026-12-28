@@ -4,13 +4,17 @@
 With --commit it checks the tree of that commit instead of the working tree's tracked files, so a
 pre-push hook can lint the commit it pushes. The registry rule is script/registries.py."""
 
+import concurrent.futures
 import fnmatch
+import functools
 import importlib.util
 import io
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import time
 import tokenize
 
 USAGE = "usage: lint-repo.py [--self-test] [--pr] [--commit REV]"
@@ -295,46 +299,61 @@ def check_adr(repo):
 
 
 
+# ADR 0014 D141
+SWIFT_OPENING = re.compile(r'//|/\*|#*"')
+SWIFT_BLOCK_EDGE = re.compile(r"/\*|\*/")
+
+
+# ADR 0014 D141
+@functools.cache
+def swift_string_edge(delimiter, hashes):
+    """What the scan of an open string stops at: its closer, an escape unless the string is raw,
+    and the end of the line unless it is multi-line."""
+    edges = [re.escape(delimiter + hashes)]
+    if not hashes:
+        edges.append(r"\\")
+    if delimiter == '"':
+        edges.append(r"\n")
+    return re.compile("|".join(edges))
+
+
+# ADR 0014 D141
 def swift_strings(text, blocks=None):
+    """The (start, end) of each string literal, and in blocks of each block comment, jumping from
+    one opening to the next."""
     ranges = []
     index = 0
-    length = len(text)
-    while index < length:
-        if text.startswith("//", index):
-            end = text.find("\n", index)
-            index = length if end < 0 else end
+    while opening := SWIFT_OPENING.search(text, index):
+        start, found = opening.start(), opening.group()
+        if found == "//":
+            end = text.find("\n", start)
+            index = len(text) if end < 0 else end
             continue
-        if text.startswith("/*", index):
-            start, depth, index = index, 1, index + 2
-            while index < length and depth:
-                if text.startswith("/*", index):
-                    depth, index = depth + 1, index + 2
-                elif text.startswith("*/", index):
-                    depth, index = depth - 1, index + 2
-                else:
-                    index += 1
+        if found == "/*":
+            depth, index = 1, start + 2
+            while depth:
+                edge = SWIFT_BLOCK_EDGE.search(text, index)
+                if not edge:
+                    index = len(text)
+                    break
+                depth += 1 if edge.group() == "/*" else -1
+                index = edge.end()
             if blocks is not None:
                 blocks.append((start, index))
             continue
-        hashes = re.match(r"#*", text[index:]).group(0)
-        quote = index + len(hashes)
-        if not text.startswith('"', quote):
-            index = max(index + 1, quote)
-            continue
+        quote = opening.end() - 1
         delimiter = '"""' if text.startswith('"""', quote) else '"'
-        closer = delimiter + hashes
+        edges = swift_string_edge(delimiter, found[:-1])
         cursor = quote + len(delimiter)
-        while cursor < length:
-            if not hashes and text[cursor] == "\\":
-                cursor += 2
+        while edge := edges.search(text, cursor):
+            if edge.group() == "\\":
+                cursor = edge.start() + 2
                 continue
-            if text.startswith(closer, cursor):
-                cursor += len(closer)
-                break
-            if delimiter == '"' and text[cursor] == "\n":
-                break
-            cursor += 1
-        ranges.append((index, cursor))
+            cursor = edge.start() if edge.group() == "\n" else edge.end()
+            break
+        else:
+            cursor = max(cursor, len(text))
+        ranges.append((start, cursor))
         index = cursor
     return ranges
 
@@ -2016,6 +2035,54 @@ def snapshot_samples():
     return [("snapshot", good, bad) for bad in (orphan, missing, no_file, no_kind, direct, renamed)]
 
 
+# ADR 0014 D141
+def scanner_self_test():
+    """The strings and block comments swift_strings finds, each written out as the text it covers."""
+    failures = []
+    for text, strings, blocks in [
+        ('let a = "x" + "y"', ['"x"', '"y"'], []),
+        ('"a\\"b" + c', ['"a\\"b"'], []),
+        ('#"a\\"# + "b"', ['#"a\\"#', '"b"'], []),
+        ('##"a"#b"## "c"', ['##"a"#b"##', '"c"'], []),
+        ('"""\na "b" c\n""" "d"', ['"""\na "b" c\n"""', '"d"'], []),
+        ('"open\n"next"', ['"open', '"next"'], []),
+        ('"open', ['"open'], []),
+        ('// "no"\n"yes"', ['"yes"'], []),
+        ('/* "a" /* b */ "c" */ "d"', ['"d"'], ['/* "a" /* b */ "c" */']),
+        ('/* open "a"', [], ['/* open "a"']),
+        ('#if x // "no"\n#selector(a) "b"', ['"b"'], []),
+        ('"http://a" /* b */', ['"http://a"'], ['/* b */']),
+    ]:
+        inside = []
+        found = [text[start:end] for start, end in swift_strings(text, inside)]
+        covered = [text[start:end] for start, end in inside]
+        if (found, covered) != (strings, blocks):
+            failures.append(f"self-test: scanner: {text!r} gave {found} and {covered}")
+    return failures
+
+
+# ADR 0014 D141
+def rule_order_self_test():
+    """Rules that finish out of order still report in order, and one that raises is not lost."""
+    repo = sample_repo({"a.md": "# A\n"}, [])
+
+    def slow(_):
+        time.sleep(0.2)
+        return ["slow 1", "slow 2"]
+
+    def broken(_):
+        raise ValueError("a rule broke")
+
+    found = tree_problems(repo, {"slow": slow, "none": lambda _: [], "quick": lambda _: ["quick"]})
+    failures = [] if found == ["slow 1", "slow 2", "quick"] else [f"self-test: rule order: {found}"]
+    try:
+        tree_problems(repo, {"quick": lambda _: ["quick"], "broken": broken})
+        failures.append("self-test: rule order: a rule that raised was taken as passed")
+    except ValueError:
+        pass
+    return failures
+
+
 def self_test():
     pointer = "// ADR" + " 0001 D"
     home = "/Us" + "ers/"
@@ -2134,6 +2201,8 @@ def self_test():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if Repo(here, ["script/lint-repo.py"], {}, disk=False).text("script/lint-repo.py") is not None:
         failures.append("self-test: commit: a file missing from the commit was read from the working tree")
+    failures += scanner_self_test()
+    failures += rule_order_self_test()
     failures += expect_mutating_count()
     failures += try_in_expect_count()
     failures += test_only_self_test()
@@ -2141,6 +2210,32 @@ def self_test():
     missing = (set(TREE_RULES) | {"pr-title", "pr-commits", "pr-body", "pr-changelog"}) - checked
     failures += [f"self-test: {rule}: no samples" for rule in sorted(missing)]
     return failures
+
+
+# ADR 0014 D141
+def tree_problems(repo, rules=None):
+    """What every tree rule finds, in the order of the rules, each rule in a process of its own
+    where the system can fork. The files are read first, so the processes share them."""
+    rules = TREE_RULES if rules is None else rules
+    workers = min(4, os.cpu_count() or 1)
+    if workers < 2 or "fork" not in multiprocessing.get_all_start_methods():
+        return [line for check in rules.values() for line in check(repo)]
+    for path in repo.paths:
+        repo.is_text(path)
+    with concurrent.futures.ProcessPoolExecutor(
+            workers, multiprocessing.get_context("fork"), forked, (repo, rules)) as pool:
+        return [line for found in pool.map(run_rule, rules) for line in found]
+
+
+FORKED = {}
+
+
+def forked(repo, rules):
+    FORKED.update(repo=repo, rules=rules)
+
+
+def run_rule(name):
+    return list(FORKED["rules"][name](FORKED["repo"]))
 
 
 def main(argv):
@@ -2162,8 +2257,7 @@ def main(argv):
         problems += check_pull_request(root)
     else:
         repo = Repo.from_git(root) if revision is None else Repo.from_commit(root, revision)
-        for check in TREE_RULES.values():
-            problems += check(repo)
+        problems += tree_problems(repo)
     for line in problems:
         print(line)
     return 1 if problems else 0

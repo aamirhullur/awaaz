@@ -926,3 +926,11 @@ What this gives up: the other tests no longer run on the maintainer's own macOS 
 Where: `script/release.sh` (last step)
 
 A build folder is kept so the next build is quicker, but `.build`, `.build-verify`, `.build-tsan` and `.build-asan` had grown to 7.7 GB in the main checkout on a Mac with 10 GB free, and nothing deleted them. The script now deletes all four once the new app is running. An install that fails keeps them, since the logs are inside, and the next one that works clears them. The price is that each install compiles the app and the UI tests from nothing, and that review sheets left in the main checkout's `.build` (snapshot-review, motion-strip) go too; pull requests make theirs in a worktree, which this does not touch.
+
+### D141. The lint jumps between literals and runs its rules side by side
+
+Where: `script/lint-repo.py` (SWIFT_OPENING, SWIFT_BLOCK_EDGE, swift_string_edge, swift_strings, tree_problems, scanner_self_test, rule_order_self_test)
+
+The lint runs before every push, and took 7.0 s on the maintainer's Mac (2026-12-24). About half of that was `swift_strings`, which looked at every character of every Swift file and, at each one, copied the rest of the file to match a `#`. It now searches for the next opening of a comment or a string and, inside one, for the next thing that can end it. On all 1,082 Swift files it finds the same strings and block comments as before, in 0.06 s and not 2.2 s.
+
+The rules only read the files and share nothing they write, so each runs in a process of its own, at most four at once. The files are read before the processes start, so they share that memory. The problems print in the order of `TREE_RULES`, whichever rule ends first, and a rule that raises stops the lint as before. Where the system cannot fork, or has one core, the rules run one after another.
