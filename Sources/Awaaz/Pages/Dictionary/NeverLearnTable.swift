@@ -11,6 +11,7 @@ struct NeverLearnTable: View {
 
     let pairs: [NeverLearnPair]
     let remove: (NeverLearnPair) -> Void
+    let reveal: (Line.ID) -> Void
 
     var body: some View {
         DictionaryList(
@@ -25,6 +26,7 @@ struct NeverLearnTable: View {
             edit: nil,
             removal: { _ in ("Remove", "Remove the pair, so it can be learned again") },
             remove: { line in remove(line.pair) },
-            rowKey: { line in "\(line.pair.heard).\(line.pair.written)" })
+            rowKey: { line in "\(line.pair.heard).\(line.pair.written)" },
+            reveal: reveal)
     }
 }

@@ -1154,9 +1154,9 @@ The Dictionary header's row, over four views in this order: the title with the l
 
 ### D204. Dictionary rows sit in a lazy stack
 
-Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList)
+Where: `Sources/Awaaz/Pages/Dictionary/DictionaryList.swift` (DictionaryList), `Sources/Awaaz/Pages/Dictionary/DictionaryPage.swift` (DictionaryPage.body), `Sources/Awaaz/Pages/Dictionary/VocabularyModel.swift` (VocabularyModel.scrollRequest)
 
-One of the Dictionary's lists in its card, the mock's .drow rows: column heads in small capitals, then each pair, the heard side struck in amber (or Any spelling), the arrow, the written side in blue, and a quiet line at the end, such as where the row came from. A click selects a row and a double click edits it; the arrow keys move the selection, Return edits and Delete removes while the list has focus. The selected or hovered row shows its Edit and Remove buttons; VoiceOver reads each row as one element with the same two actions. The rows sit in a lazy stack, each a `DictionaryListRow`, so a long list builds only the rows in view.
+One of the Dictionary's lists in its card, the mock's .drow rows: column heads in small capitals, then each pair, the heard side struck in amber (or Any spelling), the arrow, the written side in blue, and a quiet line at the end, such as where the row came from. A click selects a row and a double click edits it; the arrow keys move the selection, Return edits and Delete removes while the list has focus. The selected or hovered row shows its Edit and Remove buttons; VoiceOver reads each row as one element with the same two actions. The rows sit in a lazy stack, each a `DictionaryListRow`, so a long list builds only the rows in view. A lazy stack does not follow a selection it knows nothing about, so an arrow key also asks the page to scroll the row it reached into view, moving no more than that needs; Return and Delete never act on a row out of sight.
 
 ### D205. Dictionary rows draw their own hairline
 
@@ -2116,7 +2116,7 @@ The page's model is `transcripts`, since `meetings` is the coordinator. It gets 
 
 Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.canDeleteOpen, MeetingsModel.deleteOpen(undo:))
 
-Lines and speakers are still being written to a meeting recording or sorting, and a line for a meeting that is gone fails (ADR 0007 D106), so Delete is off until the call stops, and its help says so. Delete asks nothing, like a take's: it removes the meeting with everything stored for it and registers Undo, which puts it back under its own ids (ADR 0007 D110) and opens it again. As for takes (D322), Undo lasts until the window closes.
+Lines and speakers are still being written to a meeting recording or sorting, and a line for a meeting that is gone fails (ADR 0007 D106), so Delete is off until the call stops, and its help says so. Delete asks nothing, like a take's: it removes the meeting with everything stored for it and registers Undo, which puts it back under its own ids (ADR 0007 D110) and opens it again. As for takes (D322), Undo lasts until the window closes. When the store cannot put the meeting back, the reason stays on screen and Undo is registered again, since it holds the only copy; that waits for the undo under way to end, or it would be registered as a Redo.
 
 ### D366. A found line shows in place, washed
 

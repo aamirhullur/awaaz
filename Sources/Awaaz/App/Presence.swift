@@ -83,7 +83,12 @@ final class Presence {
         }
         NSApplication.shared.activate()
         for window in NSApplication.shared.windows where Self.isReal(window) {
-            if let id, window.identifier?.rawValue.hasPrefix(id) != true { continue }
+            if let id {
+                guard window.identifier?.rawValue.hasPrefix(id) == true else { continue }
+            } else {
+                // ADR 0010 D40
+                guard window.isVisible || window.isMiniaturized else { continue }
+            }
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }
