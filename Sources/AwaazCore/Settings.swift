@@ -50,6 +50,9 @@ public struct Settings: Sendable, Equatable, Codable {
     public var hotkey: Hotkey
     /// Microphone uids in order of preference, for when devices come and go.
     public var microphonePriority: [String]
+    // ADR 0011 D219
+    /// The name each ranked microphone last had, by uid, for when it is not connected.
+    public var microphoneNames: [String: String]
     // ADR 0003 D180
     /// Whether the microphone stays open for a few minutes after each take, so the next take hears the moment before its key went down.
     public var keepsMicrophoneReadyAfterTakes: Bool
@@ -60,8 +63,6 @@ public struct Settings: Sendable, Equatable, Codable {
     public var neverMute: [MuteException]
     /// The recognition locale, or nil for the system one.
     public var locale: Locale?
-    /// Whether the writing model stays resident between takes.
-    public var keepWriterWarm: Bool
     /// Preview panel offsets keyed by screen identifier.
     public var previewPosition: [String: PreviewPosition]
     /// Whether the app starts at login.
@@ -103,11 +104,11 @@ public struct Settings: Sendable, Equatable, Codable {
     public init(
         hotkey: Hotkey = .fnGlobe,
         microphonePriority: [String] = [],
+        microphoneNames: [String: String] = [:],
         keepsMicrophoneReadyAfterTakes: Bool = false,
         mutesOtherAudio: Bool = true,
         neverMute: [MuteException] = [],
         locale: Locale? = nil,
-        keepWriterWarm: Bool = true,
         previewPosition: [String: PreviewPosition] = [:],
         launchAtLogin: Bool = false,
         keepTakes: TakeRetention = .forever,
@@ -126,11 +127,11 @@ public struct Settings: Sendable, Equatable, Codable {
     ) {
         self.hotkey = hotkey
         self.microphonePriority = microphonePriority
+        self.microphoneNames = microphoneNames
         self.keepsMicrophoneReadyAfterTakes = keepsMicrophoneReadyAfterTakes
         self.mutesOtherAudio = mutesOtherAudio
         self.neverMute = neverMute
         self.locale = locale
-        self.keepWriterWarm = keepWriterWarm
         self.previewPosition = previewPosition
         self.launchAtLogin = launchAtLogin
         self.keepTakes = keepTakes
@@ -157,6 +158,9 @@ public struct Settings: Sendable, Equatable, Codable {
         microphonePriority =
             try container.decodeIfPresent([String].self, forKey: .microphonePriority)
             ?? defaults.microphonePriority
+        microphoneNames =
+            (try? container.decodeIfPresent([String: String].self, forKey: .microphoneNames))
+            ?? defaults.microphoneNames
         keepsMicrophoneReadyAfterTakes =
             try container.decodeIfPresent(Bool.self, forKey: .keepsMicrophoneReadyAfterTakes)
             ?? defaults.keepsMicrophoneReadyAfterTakes
@@ -170,9 +174,6 @@ public struct Settings: Sendable, Equatable, Codable {
             (try? container.decodeIfPresent([MuteException].self, forKey: .neverMute))
             ?? (legacyOtherAudio == "muteExceptCalls" ? Self.legacyCallApps : defaults.neverMute)
         locale = try container.decodeIfPresent(Locale.self, forKey: .locale)
-        keepWriterWarm =
-            try container.decodeIfPresent(Bool.self, forKey: .keepWriterWarm)
-            ?? defaults.keepWriterWarm
         previewPosition =
             try container.decodeIfPresent([String: PreviewPosition].self, forKey: .previewPosition)
             ?? defaults.previewPosition

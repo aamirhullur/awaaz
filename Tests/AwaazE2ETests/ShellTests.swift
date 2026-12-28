@@ -15,7 +15,7 @@ extension E2E {
         static let controls = [
             "General": "settings.general.showInDock", "Keys": "settings.keys.dictate",
             "Microphone": "settings.microphone.useSystemDefault",
-            "Models": "settings.models.keepWriterWarm",
+            "Models": "settings.models.hearsLongTakesAsYouGo",
             "Dictionary": "settings.dictionary.learnFromFixes",
             "Meetings": "settings.meetings.add",
             "History": "settings.history.keepTakesFor",

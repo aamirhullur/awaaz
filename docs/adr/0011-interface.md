@@ -1244,9 +1244,9 @@ The five segments sit under the row's title, where its line keeps one line.
 
 ### D219. Microphone ranking is a List inside the card
 
-Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body)
+Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body), `Sources/Awaaz/Pages/Settings/MicrophoneList.swift` (MicrophoneList.unknownName, MicrophoneList.rankedNames), `Sources/AwaazCore/Settings.swift` (Settings.microphoneNames)
 
-A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's.
+A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's. A ranked microphone keeps its place while it is unplugged, and Core Audio names only what is connected, so each one's last name is stored beside the ranking. One ranked and unplugged before names were stored reads Unknown microphone until it is next connected, never its identifier.
 
 ### D220. Locale picker always includes the chosen one
 

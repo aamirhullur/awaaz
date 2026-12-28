@@ -13,7 +13,7 @@ import Testing
         #expect(settings.hotkey == .fnGlobe)
         #expect(settings.microphonePriority.isEmpty)
         #expect(settings.locale == nil)
-        #expect(settings.keepWriterWarm)
+        #expect(settings.microphoneNames.isEmpty)
         #expect(settings.previewPosition.isEmpty)
         #expect(!settings.launchAtLogin)
         #expect(settings.keepTakes == .forever)
@@ -45,10 +45,10 @@ import Testing
         let settings = Settings(
             hotkey: .rightOption,
             microphonePriority: ["AppleUSBAudioEngine:Shure", "BuiltInMicrophoneDevice"],
+            microphoneNames: ["AppleUSBAudioEngine:Shure": "USB Microphone"],
             mutesOtherAudio: false,
             neverMute: [.init(bundleID: "us.zoom.xos", name: "zoom.us")],
             locale: Locale(identifier: "en_GB"),
-            keepWriterWarm: false,
             previewPosition: ["display-1": .init(x: 40, y: -12.5)],
             launchAtLogin: true,
             keepTakes: .thirtyDays,

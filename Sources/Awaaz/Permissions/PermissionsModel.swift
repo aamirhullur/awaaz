@@ -16,10 +16,20 @@ final class PermissionsModel {
     // ADR 0010 D71
     private(set) var accessibilityPrompted = false
     private(set) var globeKey: GlobeKeyUsage?
-    var locale: Locale = .current
+    var locale: Locale = .current {
+        didSet { if locale != oldValue { lastError = nil } }
+    }
     var hotkey: Settings.Hotkey = .fnGlobe
     // ADR 0002 D9
     var hearsWithApple = true
+
+    struct SpeechModels {
+        var install: (Locale) async throws(RecognitionError) -> Void = SpeechAssets.install(locale:)
+        var status: (Locale) async -> SpeechAssetStatus = SpeechAssets.status(locale:)
+        var supportedLocales: () async -> [Locale] = SpeechAssets.supportedLocales
+    }
+
+    @ObservationIgnored var speechModels = SpeechModels()
 
     private let logger = Logger.app
 
@@ -97,18 +107,20 @@ final class PermissionsModel {
     func installSpeechAssets() async {
         lastError = nil
         speech = .downloading
+        let wanted = locale
         do {
-            try await SpeechAssets.install(locale: locale)
+            try await speechModels.install(wanted)
         } catch {
             logger.error("speech asset install failed: \(error)")
-            lastError = error.description
+            if locale == wanted { lastError = error.description }
         }
         await refreshSpeech()
     }
 
     private func refreshSpeech() async {
-        supportedLocales = await SpeechAssets.supportedLocales()
-        speech = await SpeechAssets.status(locale: locale)
+        supportedLocales = await speechModels.supportedLocales()
+        speech = await speechModels.status(locale)
+        if speech == .installed { lastError = nil }
     }
 
     private func open(_ url: String) {
