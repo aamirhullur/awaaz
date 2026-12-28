@@ -486,4 +486,53 @@ extension MicrophoneLossTests {
         await capture.stop()
         #expect(await numbers(stream) == [1, 2])
     }
+
+    // ADR 0003 D226
+    @Test func aHeadsetLostWhileTheRetiredBridgeReopensIsFollowedByTheNext() async throws {
+        let (headset, laptop) = (ScriptedSource(), ScriptedSource(holdsStart: true))
+        laptop.releaseStart()
+        defer { laptop.releaseStart() }
+        let capture = capture(
+            [Self.headset.id: headset, Self.builtIn.id: laptop], next: [Self.builtIn])
+        let moves = Moves()
+        let stream = try await start(capture, on: Self.headset, moves: moves)
+        #expect(await eventually { headset.isRunning })
+        laptop.deliver(try block(1))
+        laptop.end(.formatChanged)
+        try #require(await eventually { laptop.entered == 2 })
+        for number in 2...11 { headset.deliver(try block(number, rate: 24_000)) }
+        headset.end(.gone)
+        #expect(await eventually { headset.stops == 1 })
+        laptop.releaseStart()
+        laptop.releaseStart()
+        #expect(await eventually { laptop.starts == 3 && laptop.isRunning })
+        laptop.deliver(try block(12))
+        await capture.stop()
+        #expect(await numbers(stream) == Array(1...12))
+        #expect(moves.all == [Self.builtIn])
+        #expect(!laptop.isRunning)
+    }
+
+    @Test func aHeadsetLostWhileTheBridgeReopensLeavesTheTakeOnTheBridge() async throws {
+        let (headset, bridge) = (ScriptedSource(), ScriptedSource(holdsStart: true))
+        bridge.releaseStart()
+        defer { bridge.releaseStart() }
+        let capture = capture(
+            [Self.headset.id: headset, Self.builtIn.id: bridge], next: [Self.builtIn])
+        let moves = Moves()
+        let stream = try await start(capture, on: Self.headset, moves: moves)
+        #expect(await eventually { headset.isRunning })
+        bridge.deliver(try block(1))
+        bridge.end(.formatChanged)
+        try #require(await eventually { bridge.entered == 2 })
+        headset.end(.gone)
+        #expect(await eventually { headset.stops == 1 })
+        bridge.releaseStart()
+        #expect(await eventually { moves.all == [Self.builtIn] })
+        for number in 2...3 { bridge.deliver(try block(number)) }
+        await capture.stop()
+        #expect(await numbers(stream) == [1, 2, 3])
+        #expect(bridge.starts == 2)
+        #expect(!bridge.isRunning)
+    }
 }
