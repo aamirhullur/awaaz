@@ -213,6 +213,30 @@ import Testing
         )
     }
 
+    // ADR 0002 D195
+    @Test(arguments: [0.0, 9, 14, 25, 50])
+    func fullWindowsHeardAheadOfTheReleaseChangeNothing(pause: Double) async throws {
+        let words = take(80, pause: (20, pause))
+        let total = Int((41 + pause) * 16_000)
+        let atOnce = try await hear(words, total: total)
+        var commit = RollingPass.Commit()
+        var start = 0
+        var windows: [Range<Int>] = []
+        while start + RollingPass.windowSamples < total {
+            let range = start..<(start + RollingPass.windowSamples)
+            windows.append(range)
+            let from = Double(range.lowerBound) / 16_000
+            let to = Double(range.upperBound) / 16_000
+            (commit, start) = RollingPass.goOn(
+                from: start, after: commit,
+                hearing: words.filter { $0.start >= from && $0.end <= to })
+        }
+        let ahead = try await hear(words, total: total, from: start, after: commit)
+        #expect(ahead.windows.count == 1)
+        #expect(windows + ahead.windows == atOnce.windows)
+        #expect(ahead.text == atOnce.text)
+    }
+
     // ADR 0002 D193
     @Test func aWordKeepsItsWeakestPiecesRunnersUp() {
         let tokens = [
