@@ -150,6 +150,57 @@ public struct DictionaryMatcher: Sendable {
     private func corrected(_ text: String) -> ShapedPieces {
         let tokens = TextToken.tokenize(text[...])
         let words = tokens.indices.filter { tokens[$0].isWord }
+        let matches = self.matches(in: text, tokens: tokens, words: words)
+        return splice(
+            chosen(matches, words: words.count), into: tokens, words: words, over: tokens.indices)
+    }
+
+    // ADR 0008 D159
+    func correct(
+        _ text: String, after cut: SettledCut
+    ) -> (settled: String, open: String, next: SettledCut) {
+        guard !terms.isEmpty else { return ("", text, cut) }
+        let place = { text.utf8.index(text.startIndex, offsetBy: $0) }
+        let tokens = TextToken.tokenize(text[place(cut.context)...])
+        let words = tokens.indices.filter { tokens[$0].isWord }
+        let start = place(cut.start)
+        let first = words.firstIndex { tokens[$0].text.startIndex >= start } ?? words.count
+        let from = cut.start == 0 ? 0 : words[first]
+        let found = self.matches(in: text, tokens: tokens, words: words)
+            .filter { $0.range.lowerBound >= first }
+        let chosen = self.chosen(found, words: words.count)
+        var next = words.count - SettledCut.wordsAfter
+        while next > first, next >= SettledCut.wordsBefore,
+            !tokens[words[next] - 1].text.contains(where: \.isWhitespace)
+                || found.contains(where: {
+                    $0.range.lowerBound < next && next <= $0.range.upperBound
+                })
+        {
+            next -= 1
+        }
+        guard next > first, next >= SettledCut.wordsBefore else {
+            let open = splice(chosen, into: tokens, words: words, over: from..<tokens.count)
+            return ("", open.text, cut)
+        }
+        let settled = splice(
+            chosen.filter { $0.range.upperBound < next }, into: tokens, words: words,
+            over: from..<words[next])
+        let open = splice(
+            chosen.filter { $0.range.lowerBound >= next }, into: tokens, words: words,
+            over: words[next]..<tokens.count)
+        let offset = { (word: Int) in
+            text.utf8.distance(from: text.startIndex, to: tokens[words[word]].text.startIndex)
+        }
+        return (
+            settled.text, open.text,
+            SettledCut(
+                context: offset(next - SettledCut.wordsBefore), start: offset(next),
+                reach: offset(next + SettledCut.wordsAfter - 1),
+                written: cut.written + settled.text.utf8.count)
+        )
+    }
+
+    private func matches(in text: String, tokens: [TextToken], words: [Int]) -> [Match] {
         let protected = writtenRuns(words, in: tokens)
         // ADR 0008 D30
         let glued = words.indices.dropLast().map { Self.glues(tokens[words[$0] + 1].text) }
@@ -206,7 +257,7 @@ public struct DictionaryMatcher: Sendable {
             }
             first = last + 1
         }
-        return splice(chosen(matches, words: words.count), into: tokens, words: words)
+        return matches
     }
 
     // ADR 0008 D33
@@ -617,16 +668,16 @@ public struct DictionaryMatcher: Sendable {
     }
 
     private func splice(
-        _ matches: [Match], into tokens: [TextToken], words: [Int]
+        _ matches: [Match], into tokens: [TextToken], words: [Int], over range: Range<Int>
     ) -> ShapedPieces {
         var offsets = [0]
         for token in tokens {
             offsets.append(offsets[offsets.count - 1] + token.text.utf16.count)
         }
         var output = ShapedPieces()
-        var index = 0
+        var index = range.lowerBound
         var pending = matches[...]
-        while index < tokens.count {
+        while index < range.upperBound {
             if let match = pending.first, words[match.range.lowerBound] == index {
                 let end = words[match.range.upperBound] + 1
                 let dot = match.takesDot ? 1 : 0

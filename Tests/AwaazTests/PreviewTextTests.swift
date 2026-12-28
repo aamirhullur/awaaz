@@ -28,6 +28,35 @@ import Testing
         #expect(text.words[2].firmStart == later.addingTimeInterval(firm.stagger))
     }
 
+    // ADR 0011 D444
+    @Test("words shown over many updates are the ones the last text holds", arguments: 0..<6)
+    func manyUpdatesReadAsTheLast(seed: Int) {
+        let said = ["can", "you", "send", "it", "caf\u{E9}", "now,", "  then", "\nagain", "ok. "]
+        var text = PreviewText()
+        var parts: [String] = []
+        var earlier: [PreviewText.Word] = []
+        for step in 0..<60 {
+            let turn = step * 7 + seed * 5
+            parts.append(said[turn % said.count] + (turn % 11 == 0 ? "  " : " "))
+            if turn % 9 == 4 { parts[parts.count / 2] = said[(turn / 9) % said.count] + " " }
+            if turn % 13 == 6 { parts.removeLast(min(parts.count, 4)) }
+            let firmParts = seed % 2 == 0 ? parts.count : max(0, parts.count - turn % 5)
+            let committed = (seed == 3 ? " " : "") + parts.prefix(firmParts).joined()
+            let volatile = parts.dropFirst(firmParts).joined()
+            let at = now.addingTimeInterval(Double(step))
+            text.show(committed: committed, volatile: volatile, at: at, firm: firm, arrive: arrive)
+            let expected = PreviewText.tokenize(committed + " " + volatile)
+            #expect(text.words.map(\.bare) == expected.map { $0.drop(while: \.isWhitespace) })
+            let firmCount = PreviewText.tokenize(committed).count
+            #expect(text.words.map(\.isVolatile) == expected.indices.map { $0 >= firmCount })
+            for (old, new) in zip(earlier, text.words) {
+                #expect(old.arriveStart == new.arriveStart)
+                if old.bare != new.bare { #expect(new.firmStart == nil) }
+            }
+            earlier = text.words
+        }
+    }
+
     @Test func newWordsFadeInFromTheLeftAndWordsThatStayDoNot() {
         var text = PreviewText()
         text.show(committed: "can you", volatile: "", at: now, firm: firm, arrive: arrive)

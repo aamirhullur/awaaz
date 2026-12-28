@@ -1,3 +1,4 @@
+import AwaazCore
 import Foundation
 
 // ADR 0011 D276
@@ -21,6 +22,14 @@ nonisolated struct PreviewText: Equatable {
     private(set) var leavingEnds = Date.distantPast
     private var base: [Word]?
     private var isSettling = false
+    // ADR 0011 D444
+    private var firm = Firm()
+
+    private struct Firm: Equatable {
+        var text = ""
+        var words = 0
+        var end = 0
+    }
 
     var isEmpty: Bool {
         words.isEmpty && leaving.isEmpty
@@ -43,11 +52,19 @@ nonisolated struct PreviewText: Equatable {
             committed.isEmpty || volatile.isEmpty || committed.last?.isWhitespace == true
                 || volatile.first?.isWhitespace == true
             ? "" : " "
-        let committedCount = Self.tokenize(committed).count
-        let incoming = Self.tokenize(committed + separator + volatile)
+        let kept = self.kept(for: committed)
+        let fresh = committed.utf8.index(committed.startIndex, offsetBy: kept.end)
+        let firmTokens = Self.tokenize(committed[fresh...], opens: kept.words == 0)
+        let committedCount = kept.words + firmTokens.count
+        let incoming =
+            volatile.isEmpty
+            ? firmTokens
+            : Self.tokenize(
+                (String(committed[fresh...]) + separator + volatile)[...], opens: kept.words == 0)
         var firming = 0
         var arriving = 0
-        words = incoming.enumerated().map { index, text in
+        let changed = incoming.enumerated().map { place, text in
+            let index = kept.words + place
             let isVolatile = index >= committedCount
             guard words.indices.contains(index) else {
                 let start = now.addingTimeInterval(Double(arriving) * arrive.stagger)
@@ -67,6 +84,24 @@ nonisolated struct PreviewText: Equatable {
             word.isVolatile = isVolatile
             return word
         }
+        words.replaceSubrange(kept.words..., with: changed)
+        let lead = kept.words == 0 ? committed.prefix(while: \.isWhitespace).utf8.count : 0
+        self.firm = Firm(
+            text: committed, words: committedCount,
+            end: firmTokens.reduce(kept.end + lead) { $0 + $1.utf8.count })
+    }
+
+    // ADR 0011 D444
+    private func kept(for committed: String) -> (words: Int, end: Int) {
+        let shared = committed.sharedStart(with: firm.text)
+        var kept = (words: firm.words, end: firm.end)
+        var spare = 1
+        while kept.words > 0, kept.end >= shared || spare > 0 {
+            if kept.end < shared { spare -= 1 }
+            kept.words -= 1
+            kept.end -= words[kept.words].text.utf8.count
+        }
+        return kept.words > 0 ? kept : (0, 0)
     }
 
     mutating func firmAll(at now: Date, firm: Brand.Motion.WordMotion) {
@@ -83,6 +118,7 @@ nonisolated struct PreviewText: Equatable {
         _ text: String, isFinal: Bool, at now: Date, out: Brand.Motion.WordMotion,
         in arrival: Brand.Motion.WordMotion
     ) {
+        firm = Firm()
         let base = self.base ?? words
         self.base = base
         let target = Self.tokenize(text)
@@ -150,10 +186,14 @@ nonisolated struct PreviewText: Equatable {
     }
 
     static func tokenize(_ text: String) -> [String] {
+        tokenize(text[...], opens: true)
+    }
+
+    private static func tokenize(_ text: Substring, opens: Bool) -> [String] {
         var tokens: [String] = []
         var current = ""
         var inWord = false
-        for character in text.drop(while: \.isWhitespace) {
+        for character in opens ? text.drop(while: \.isWhitespace) : text {
             if character.isWhitespace {
                 if inWord {
                     tokens.append(current)

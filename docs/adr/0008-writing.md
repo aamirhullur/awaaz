@@ -1055,3 +1055,17 @@ Two or three small words (`SmallWords`, D144) in a row are what a person says al
 The rule was chosen by counting which runs in the same sentences spell any of 10,768 public first names and brands. Runs of small words only: "to be" 119 times, "did I" (Didi) 28, "will I" (Willi) 10 and one more, none of them the name. A small word followed by common ones: 9 times, 4 of them the name itself, as in "news from the guardian" and "I heart radio". The other 5, such as "a line" (Aline), are few for 79,000 words with every one of those names in the dictionary at once, so such runs are still joined.
 
 Letters said one by one are no small words: "A I A" is still "AIA". The price: when the recognizer hears the name Tobe itself as "to be", that stays too. The same goes for any dictionary word made of small words only: "to do" no longer becomes "Todo" from the word alone, since "I have a lot to do" is said far more often. A replacement with "to do list" as its heard side still writes it.
+
+### D159. The live words are corrected from the last settled place
+
+Where: `Sources/AwaazWriting/LiveCorrection.swift` (LiveCorrection), `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.correct(_:after:)), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.Session.liveDictionary), `Tests/AwaazWritingTests/LiveCorrectionTests.swift` (LiveCorrectionTests)
+
+The preview shows the dictionary's words as they are heard (D11), and the engine hands over the whole take each time, about 107 times a minute. Correcting all of it each time cost more with every word said, on the main thread. So the take keeps the corrected text up to a place no later word can change (D160) and corrects only what comes after it. The answer is the whole text's, byte for byte: `growsAsTheWhole` feeds invented takes in as they grow and compares each one.
+
+The engine also hears earlier words anew, about every 12 seconds. Each update leaves its own settled place, so a change goes back to the last one before it, not to the start. The text that is pasted is corrected whole, once, as before.
+
+### D160. A settled place is one no match can reach across
+
+Where: `Sources/AwaazWriting/LiveCorrection.swift` (SettledCut)
+
+A match covers at most five words (D112), or a run glued by punctuation with no space in it (D30), and is judged by at most two words on each side of it. So a place after a space, eight words from the end, with no match over it as the text stands, keeps every match before it as it is. The three words before it are read again, since a match after it looks back at them (D35, D46), but none of their own matches count.

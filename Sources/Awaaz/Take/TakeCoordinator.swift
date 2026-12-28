@@ -164,6 +164,8 @@ final class TakeCoordinator {
         let locale: Locale
         // ADR 0008 D10
         let dictionary: DictionaryMatcher?
+        // ADR 0008 D159
+        var liveDictionary: LiveCorrection?
         // ADR 0006 D5
         var screen = ScreenWords()
         let isLocked: Bool
@@ -845,6 +847,7 @@ final class TakeCoordinator {
             session.mutedOthers = route
             logger.notice("take \(id, privacy: .public) muted other audio")
         }
+        session.liveDictionary = session.dictionary.map(LiveCorrection.init(matcher:))
         if locked {
             session.tasks[.lockLimit] = Task { [weak self, clock] in
                 try? await clock.sleep(for: Self.lockLimit)
@@ -1069,10 +1072,12 @@ final class TakeCoordinator {
             activity = .listening
         case .recording:
             // ADR 0008 D11
-            let dictionary = session?.dictionary
+            let committed = currentID.flatMap {
+                sessions[$0]?.liveDictionary?.correct(text.committed)
+            }
             preview.setTranscript(
-                committed: dictionary?.correct(text.committed) ?? text.committed,
-                volatile: dictionary?.correct(text.volatile) ?? text.volatile)
+                committed: committed ?? text.committed,
+                volatile: session?.dictionary?.correct(text.volatile) ?? text.volatile)
             preview.phase = .listening
             activity = .listening
         case .finalizing:
