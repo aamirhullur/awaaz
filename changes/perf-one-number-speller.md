@@ -1,3 +1,3 @@
 ### Fixed
 
-- Dictating many numbers no longer makes Awaaz stutter when you have words in your dictionary. Each number in the text used to cost extra time at every new word, so a list of amounts got slower the longer you spoke.
+- Dictating a long list of numbers no longer slows down the live words when you have words in your dictionary. Each number used to add a delay to every update after it.
