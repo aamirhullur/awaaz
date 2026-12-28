@@ -54,7 +54,7 @@ import Testing
             1, "a command line replay, paced at real time only when asked"
         ),
         "AwaazParakeet/Download/ModelDownloader.swift": (
-            1, "waits before resuming a dropped download, a few times at most"
+            1, "waits before resuming a dropped download, five times at most without new bytes"
         ),
         "AwaazParakeet/LoadRetry.swift": (
             1, "backs off between tries at loading a model, on the injected clock"

@@ -904,7 +904,7 @@ a newer pin never takes an older model for its own, and the name never meets the
 
 Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
 
-for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again a few times on its own; no connection at all, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
+for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again on its own for as long as the tries get further, and a few times when they do not (D196); no connection at all, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
 
 ### D152. Tokens before first word have no match key
 
@@ -1185,3 +1185,19 @@ The answer needs nothing from the live model, so a live model that fails does no
 The release pass also starts at once when there is no head start to use, rather than after the live words, so it is more often ready inside its 1.5 s budget.
 
 The same app with the wait and without it, in turn on the same Mac under load (two GitHub Macs, E2E runs 51255821871 and 51255810272, 60 takes each way): the first take of a launch was typed 0.5 to 8.9 s after the release with the wait and 0.7 to 2.5 s without it. The takes after the first had a median of 834 and 860 ms; between rounds the times vary enough that only a slowdown above about 30 percent is ruled out.
+
+### D196. A download that gets further keeps its resumes
+
+Where: `Sources/AwaazParakeet/Download/ResumeBudget.swift` (ResumeBudget), `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.run)
+
+A start used to allow three resumes for the whole archive, however far each one got, so a link that dropped every 5 percent stopped at the Retry button again and again with every byte so far intact. Now a start gives up only after five resumes in a row that together add less than a thousandth of the archive (about 550 KB), and a thousandth more fills them up again. A thousandth, not any byte, so a server that sends a few bytes and hangs up ends in Retry, and the requests of one start have a limit.
+
+Only bytes past the furthest point reached in this start count. A server that ignores the range (D28) or answers with another one (D29) sends the file from zero again, and counting those bytes would let it do so for ever. An archive that failed its checksum (ADR 0014 D18) is fetched once more from zero with a full set of resumes.
+
+The wait before a resume starts at 2 s, as it was, and doubles after each try that adds too little: 2, 4, 8, 16 and 32 s. So a server that hangs up at once is asked 6 times in about a minute, where it was asked 4 times in 6 s. No connection at all, and a server error, still end the start at once (D151).
+
+### D197. A download link silent for 30 s is dropped and resumed
+
+Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.silenceLimit, ModelDownloader.fetch)
+
+The request waited URLSession's own 60 s for the next bytes. The limit counts silence, not the transfer's length: any byte starts it again, so a slow link that still sends is not cut. At 30 s the six silent tries and the waits between them (D196) take 242 s, and the four at 60 s took 246 s, so an outage the download used to sit through is still sat through. A shorter limit would need more tries for that, and would cut a link that pauses for 25 s.
