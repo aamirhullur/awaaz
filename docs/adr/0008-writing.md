@@ -524,9 +524,9 @@ What the transcriber puts after a command that is dropped with it.
 
 ### D90. Scratch that removes to sentence end
 
-Where: `Sources/AwaazWriting/SpokenCommands.swift` (sentencePunctuation)
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (sentencePunctuation, sentenceEnd(at:in:), neverLast)
 
-What ends a sentence in the text; "scratch that" removes back to the last one.
+What ends a sentence in the text; "scratch that" removes back to the last one. A mark ends a sentence only when a space follows it, so the stop in "3.5" or "example.com" does not. A full stop also needs a next word that does not start in lower case ("3 p.m. on Friday" goes on), and never ends one after a title or "e.g.". "3 p.m. Then" does end there: when it could be either, less is removed.
 
 ### D91. Command only when not longer phrase
 
