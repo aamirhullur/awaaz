@@ -5,15 +5,14 @@ on:
   pull_request:
     paths: ["blood/**", ".github/workflows/blood.yml"]
 
-concurrency:
-  group: blood-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
   linux:
+    concurrency:
+      group: blood-linux-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -23,6 +22,9 @@ jobs:
         run: cd blood && blood test
   # Not on xcode-27: those few Macs are the ones the repo's other pull requests wait for.
   mac:
+    concurrency:
+      group: blood-mac-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -77,6 +79,10 @@ jobs:
           path: ${{ runner.temp }}/out
   # Both sides on one Mac, which has to be the macOS 27 one: the Swift app builds nowhere else.
   compare:
+    # A push waits for the measuring under way: a Mac is hard to get.
+    concurrency:
+      group: blood-compare-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: xcode-27
     timeout-minutes: 145
     steps:
