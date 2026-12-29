@@ -77,20 +77,20 @@ pub enum ShortcutKey {
     Recorded(awaaz.hotkey.Shortcut)
 }
 
-const REAL_MODIFIERS: u64 = awaaz.hotkey.FLAG_COMMAND | awaaz.hotkey.FLAG_OPTION | awaaz.hotkey.FLAG_CONTROL
 /// The modifiers the system registers.
-const SHORTCUT_MODIFIERS: u64 = REAL_MODIFIERS | awaaz.hotkey.FLAG_SHIFT
+const SHORTCUT_MODIFIERS: u64 = awaaz.hotkey.FLAG_COMMAND | awaaz.hotkey.FLAG_OPTION | awaaz.hotkey.FLAG_CONTROL | awaaz.hotkey.FLAG_SHIFT
 
 pub fn shortcut_key(key_code: i64, flags: u64) -> ShortcutKey {
     let mods = flags & SHORTCUT_MODIFIERS
-    if mods == 0 {
+    let held = flags & awaaz.input.EVENT_MODIFIERS
+    if held == 0 {
         match key_code {
             48 | 53 => return .Cancelled
-            51 | 117 => return .Cleared
+            51 => return .Cleared
             _ => {}
         }
     }
-    // Shift alone types, so it makes no shortcut.
-    if mods & REAL_MODIFIERS == 0 && !is_function_key(key_code) { return .Refused }
+    // Shift alone types, so it makes no shortcut, and neither does Fn, which Forward Delete and the arrows bring.
+    if held & ~(awaaz.hotkey.FLAG_SHIFT | awaaz.hotkey.FLAG_FN) == 0 && !is_function_key(key_code) { return .Refused }
     .Recorded(awaaz.hotkey.Shortcut { key_code, flags: mods })
 }

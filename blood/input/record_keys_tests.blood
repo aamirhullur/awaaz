@@ -1,0 +1,19 @@
+namespace awaaz.input
+
+test "a combination macOS lists is told by its key and modifiers, without the Fn that arrows and function keys bring" {
+    let control_up = awaaz.hotkey.Shortcut { key_code: 126, flags: awaaz.hotkey.FLAG_CONTROL }
+    assert is_symbolic(control_up, 126, 0x2_1000)
+    assert is_symbolic(control_up, 126, 0x1000)
+    assert !is_symbolic(control_up, 126, 0x2_1200)
+    let command_space = awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_COMMAND }
+    assert is_symbolic(command_space, 49, 0x100)
+    assert !is_symbolic(command_space, 48, 0x100)
+    // Globe and a letter is not the letter.
+    assert !is_symbolic(awaaz.hotkey.Shortcut { key_code: 3, flags: awaaz.hotkey.FLAG_COMMAND }, 3, 0x2_0100)
+}
+
+test "F12 alone is free, whatever macOS lists; F11 is not" {
+    assert !is_symbolic(awaaz.hotkey.Shortcut { key_code: 111, flags: 0 }, 111, 0x2_0000)
+    assert is_symbolic(awaaz.hotkey.Shortcut { key_code: 111, flags: awaaz.hotkey.FLAG_SHIFT }, 111, 0x2_0200)
+    assert is_symbolic(awaaz.hotkey.Shortcut { key_code: 103, flags: 0 }, 103, 0x2_0000)
+}

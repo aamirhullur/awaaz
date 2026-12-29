@@ -80,27 +80,26 @@ fn key_caps(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, faces: [awaaz.model
 /// How large the KeyboardShortcuts package makes its recorder.
 const SHORTCUT_FIELD: ui.Size = ui.Size { w: 132.0, h: 26.0 }
 
-fn shortcut_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {
-    let .Some((refused, why)) = all.problem else { return shortcut_box(l, mut v, which, name, stored, all) }
-    if refused != which { return shortcut_box(l, mut v, which, name, stored, all) }
-    v.col("field", ui.Box { w: .Hug, align: .End, gap: awaaz.look.Spacing.XS }) { mut v =>
-        shortcut_box(l, mut v, which, name, stored, all)
-        problem_text(l, mut v, why)
-    }
-}
-
 fn problem_text(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, problem: str) {
     let ink = v.style(ui.Style { font: ui.Font { align: .Right, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
     v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => awaaz.look.wrapped(mut v, "text", problem, .Hug, ink) }
 }
 
-fn shortcut_box(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {
+fn shortcut_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {
     let is_recording = all.recording == .Some(which)
-    let keys: Option<str> = if is_recording { .None } else { stored.clone() }
+    // The package's field keeps what it has until other keys come.
+    let keys = stored.clone()
     let empty = if is_recording { "Press Shortcut" } else { "Record Shortcut" }
     let ground = l.pick(0xFFFFFF, 0x171614)
     let face = v.style(ui.Style { bg: .Some(ground), corners: .Capsule, border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.pick(0xD9D9D9, 0x353331)) })
     v.stack("recorder", ui.Box { style: face, ..ui.Box.fixed(SHORTCUT_FIELD.w, SHORTCUT_FIELD.h) }) { mut v =>
+        if is_recording {
+            let ring = awaaz.look.Field.FOCUS_RING
+            let ink = awaaz.look.wash(l.system_accent(), awaaz.look.Field.FOCUS_RING_OPACITY, l.card())
+            v.canvas_static("ring", SHORTCUT_FIELD) { mut c =>
+                awaaz.look.frame(mut c, ui.canvas.Pt.new(-ring / 2.0, -ring / 2.0), SHORTCUT_FIELD.w + ring, SHORTCUT_FIELD.h + ring, (SHORTCUT_FIELD.h + ring) / 2.0, ui.canvas.StrokeStyle { width: ring, ink })
+            }
+        }
         v.row("keys", ui.Box { h: .Fixed(SHORTCUT_FIELD.h), align: .Center, justify: .Center }) { mut v =>
             l.text(mut v, "text", keys ?? empty, awaaz.look.Font.SETTINGS_BODY, if keys is .Some(_) { l.text_primary() } else { l.pick(0x808080, 0x8B8A89) })
         }

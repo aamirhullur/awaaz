@@ -59,5 +59,13 @@ test "a shortcut needs Command, Option or Control unless it is a function key; D
     assert shortcut_key(53, 0) == .Cancelled
     assert shortcut_key(48, 0) == .Cancelled
     assert shortcut_key(51, 0) == .Cleared
+    // The system says that Fn is held with these, so the package beeps.
+    assert shortcut_key(117, FN_DOWN) == .Refused
+    assert shortcut_key(123, FN_DOWN) == .Refused
+    assert shortcut_key(53, FN_DOWN) == .Refused
+    assert shortcut_key(96, FN_DOWN) == .Recorded(awaaz.hotkey.Shortcut { key_code: 96, flags: 0 })
+    assert shortcut_key(123, FN_DOWN | 0x20_0000 | control) == .Recorded(awaaz.hotkey.Shortcut { key_code: 123, flags: control })
+    // Caps Lock counts for nothing.
+    assert shortcut_key(51, 0x1_0000) == .Cleared
     assert shortcut_key(53, control) == .Recorded(awaaz.hotkey.Shortcut { key_code: 53, flags: control })
 }

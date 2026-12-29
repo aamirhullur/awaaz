@@ -32,9 +32,8 @@ pub struct Shortcuts {
     pub raw_mode: Option<str> = .None
     pub undo_last_take: Option<str> = .None
     pub copy_last_take: Option<str> = .None
-    /// The field that waits for its keys, and why it did not take the last ones.
+    /// The field that waits for its keys.
     pub recording: Option<Shortcut> = .None
-    pub problem: Option<(Shortcut, str)> = .None
 }
 
 @derive(Copy, Eq, Show)

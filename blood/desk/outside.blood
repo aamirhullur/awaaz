@@ -77,6 +77,10 @@ pub struct PretendMac {
     pub registered: Map<i32, awaaz.hotkey.Shortcut> = Map.new()
     pub held: Option<awaaz.hotkey.Shortcut> = .None
     pub is_active: bool = true
+    /// The app's main menu, what its alerts said, and the button pressed in them.
+    pub menu: Vec<awaaz.appkit.MenuKey> = []
+    pub alerts: Vec<str> = []
+    pub answer: i64 = 0
     /// What VoiceOver was asked to say.
     pub said: Vec<str> = []
     pub voice_over: bool = false
@@ -144,9 +148,19 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     }
     fn is_held(keys: awaaz.hotkey.Shortcut) -> bool { std.sync.Shared.with_mutex(m, { mut p => p.held == .Some(keys) }) }
     fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { keys == awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_COMMAND } }
-    fn record_keys(on: bool) { noted(m, "record keys $on") }
+    fn record_keys(on: bool, lets_tab_by: bool) { noted(m, "record keys $on") }
     fn stop_key() { noted(m, "stop key") }
     fn printed(key_code: i64) -> str { us_letter(key_code) }
+    fn menu_keys() -> Vec<awaaz.appkit.MenuKey> { std.sync.Shared.with_mutex(m, { mut p => p.menu.clone() }) }
+    fn beep() { noted(m, "beep") }
+    fn alert(title: str, message: Option<str>, buttons: [str]) -> i64 {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            let said = "$title|${message ?? ""}|"
+            for i in 0..buttons.len { said.push(if i == 0 { buttons[i].clone() } else { ",${buttons[i]}" }) }
+            p.alerts.push(said)
+            p.answer
+        })
+    }
     fn app_is_active() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.is_active }) }
     fn watch_keys(watched: bool, read: u64) {}
     fn start_carry() {}

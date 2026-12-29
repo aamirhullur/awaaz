@@ -2,21 +2,31 @@
 namespace awaaz.desk
 
 /// `plays_key` leaves the person's own keys alone in a run nobody watches.
-pub layer LiveKeySide(s: view MacSide, pipe: awaaz.appkit.EventPipe, plays_key: bool): KeySide needs { MacCalls, awaaz.input.RecordSys, awaaz.input.Keys } {
+pub layer LiveKeySide(s: view MacSide, pipe: awaaz.appkit.EventPipe, plays_key: bool): KeySide needs { MacCalls, awaaz.appkit.AlertSys, awaaz.input.RecordSys, awaaz.input.Keys } {
     let monitor: std.sync.Mutex<Option<awaaz.appkit.Obj>> = std.sync.Mutex.new(Option<awaaz.appkit.Obj>.None)
 
     fn register(name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) -> bool { plays_key || s.register_combo(combo_id(name), keys) }
     fn is_held(keys: awaaz.hotkey.Shortcut) -> bool { !plays_key && awaaz.input.is_held(keys) }
     fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { awaaz.input.is_taken_by_system(keys) }
-    fn record_keys(on: bool) {
+    fn record_keys(on: bool, lets_tab_by: bool) {
         if monitor.with({ mut m => std.mem.replace(mut m, .None) }) is .Some(old) { awaaz.input.stop_recording(old) }
         if !on { return }
-        let started = awaaz.input.start_recording(pipe)
+        let started = awaaz.input.start_recording(pipe, lets_tab_by)
         monitor.with({ mut m => m = started })
     }
     fn stop_key() { s.drop_key() }
     fn printed(key_code: i64) -> str {
         if awaaz.input.KeyLayout.current() is .Some(layout) && key_code >= 0 && key_code < 128 { (layout.character(key_code.to_u16(), 0) ?? "").upper() } else { us_letter(key_code) }
+    }
+    fn menu_keys() -> Vec<awaaz.appkit.MenuKey> { awaaz.appkit.main_menu_keys() }
+    fn beep() { awaaz.appkit.beep() }
+    fn alert(title: str, message: Option<str>, buttons: [str]) -> i64 {
+        // It would wait for ever in a run nobody watches.
+        if plays_key {
+            std.Log.error("not asked: $title")
+            return 0
+        }
+        awaaz.appkit.alert(title, message, buttons)
     }
     fn app_is_active() -> bool { awaaz.appkit.app_is_active() }
 }
