@@ -1,0 +1,261 @@
+namespace awaaz.screens
+
+/// The app and its page as a test has them, with nothing left to do.
+fn on_screen() -> awaaz.app.AppState {
+    let s = sample_app()
+    s.is_offscreen = false
+    s
+}
+
+fn asked(mut page: SettingsPage, mut s: awaaz.app.AppState, move msg: SettingsMsg) -> SettingsWish needs { awaaz.db.Db, std.Log } { settings_update(mut page, mut s, .None, move msg, Sample.NOW_MS) }
+
+fn saves(mut s: awaaz.app.AppState) -> Vec<awaaz.app.Setting> {
+    let out: Vec<awaaz.app.Setting> = []
+    for want in std.mem.take(mut s.wants) { if want is .Save(which) { out.push(which) } }
+    out
+}
+
+fn uids(s: awaaz.app.AppState) -> str { std.text.join(s.stored.main.microphone_priority, " ") }
+
+test "every switch changes its own setting and saves it" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        for which in [
+            Switch.LaunchAtLogin, .LandsWherePointed, .RemembersBoxes, .CarriesToClick, .TapsToToggle, .KeepsMicrophoneReady, .MutesOtherAudio, .HearsLongTakes, .KeepWriterWarm, .LearnFromFixes
+            .UsesScreenWords, .SaveAudio
+        ] {
+            let s = on_screen()
+            let shipped = s.stored.main.clone()
+            for on in [true, false] { let _ = asked(mut page, mut s, .Turn(which, on)) }
+            assert saves(mut s).contains(.Main)
+            let _ = asked(mut page, mut s, .Turn(which, true))
+            let turned_on = s.stored.main.clone()
+            let _ = asked(mut page, mut s, .Turn(which, false))
+            assert turned_on != s.stored.main
+            assert turned_on == shipped || s.stored.main == shipped
+        }
+    } }
+}
+
+test "launch at login is told to macOS, and goes back when it is refused" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        assert asked(mut page, mut s, .Turn(.LaunchAtLogin, true)) == .SetLaunchAtLogin(true)
+        login_item_answered(mut page, mut s, false, .Some("Not allowed"), Sample.NOW_MS)
+        assert !s.stored.main.launch_at_login && page.login_item_error == .Some("Not allowed")
+        s.is_offscreen = true
+        assert asked(mut page, mut s, .Turn(.LaunchAtLogin, true)) == .None
+    } }
+}
+
+test "the last of the two places awaaz lives in cannot be turned off" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        assert asked(mut page, mut s, .Turn(.ShowInDock, false)) == .FollowPresence
+        assert saves(mut s) == [awaaz.app.Setting.ShowsInDock]
+        assert asked(mut page, mut s, .Turn(.ShowInMenuBar, false)) == .None
+        assert s.stored.shows_in_menu_bar && saves(mut s).is_empty()
+        let _ = asked(mut page, mut s, .Turn(.ShowInDock, true))
+        let _ = asked(mut page, mut s, .Turn(.ShowInMenuBar, false))
+        assert !s.stored.shows_in_menu_bar && saves(mut s) == [awaaz.app.Setting.ShowsInDock, .ShowsInMenuBar]
+        assert asked(mut page, mut s, .Turn(.ShowInDock, false)) == .None
+        assert s.stored.shows_in_dock
+    } }
+}
+
+test "a tab is saved, and leaving Keys stops the recording of a key" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        assert asked(mut page, mut s, .ShowTab(.Keys)) == .None
+        assert saves(mut s) == [awaaz.app.Setting.SettingsTab] && s.stored.settings_tab == .Keys
+        page.key_problem = .Some("macOS already uses Command+Space.")
+        assert asked(mut page, mut s, .RecordKey) == .StartRecordingKey
+        assert page.key_problem is .None
+        assert asked(mut page, mut s, .ShowTab(.History)) == .StopRecordingKey
+        assert page.recording is .None
+    } }
+}
+
+test "a recorded key is saved and the permissions are read again" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .RecordKey)
+        assert asked(mut page, mut s, .KeyRecorded(awaaz.core.Hotkey.right_option())) == .StopRecordingKey
+        assert s.stored.main.hotkey == awaaz.core.Hotkey.right_option()
+        assert s.wants.contains(awaaz.app.Effect.ReadPermissions)
+        assert saves(mut s) == [awaaz.app.Setting.Main]
+        let _ = asked(mut page, mut s, .ResetKey)
+        assert s.stored.main.hotkey == awaaz.core.Hotkey.fn_globe()
+        let _ = asked(mut page, mut s, .RecordKey)
+        assert asked(mut page, mut s, .RecordKey) == .StopRecordingKey
+        assert page.recording is .None
+    } }
+}
+
+test "the microphones are ranked from the default on, moved, and forgotten" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let mac = "BuiltInMicrophoneDevice"
+        let _ = asked(mut page, mut s, .UseSystemMicrophone(false))
+        assert uids(s) == "$mac airpods-uid"
+        let _ = asked(mut page, mut s, .ShiftMicrophone { uid: "airpods-uid", by: -1 })
+        assert uids(s) == "airpods-uid $mac"
+        let _ = asked(mut page, mut s, .ShiftMicrophone { uid: "airpods-uid", by: -1 })
+        assert uids(s) == "airpods-uid $mac"
+        let _ = asked(mut page, mut s, .MoveMicrophone { from: 0, to: 2 })
+        assert uids(s) == "$mac airpods-uid"
+        let _ = asked(mut page, mut s, .MoveMicrophone { from: 1, to: 0 })
+        assert uids(s) == "airpods-uid $mac"
+        page.microphones = [Sample.microphones()[0].clone()]
+        let menu: SettingsMenu = .Microphone { uid: "airpods-uid", can_move_up: false, can_move_down: true, can_forget: true }
+        assert asked(mut page, mut s, .MicrophoneMenu("airpods-uid")) == .ShowMenu(menu)
+        let _ = asked(mut page, mut s, .ForgetMicrophone("airpods-uid"))
+        assert uids(s) == mac
+        let _ = asked(mut page, mut s, .UseSystemMicrophone(true))
+        assert uids(s) == ""
+    } }
+}
+
+test "an app is kept playing once, and muted again" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live, SampleApps } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        for _ in 0..2 { let _ = asked(mut page, mut s, .NeverMute { bundle_id: "com.apple.Safari", name: "Safari" }) }
+        assert s.stored.main.never_mute.len() == 1 && saves(mut s) == [awaaz.app.Setting.Main]
+        page.look_up(s.stored.main)
+        assert page.apps.never_mute[0].note == .Some("Every tab keeps playing, videos too")
+        assert asked(mut page, mut s, .NeverMuteMenu) == .ShowMenu(.NeverMute { listed: ["com.apple.Safari"] })
+        let _ = asked(mut page, mut s, .MuteAgain("com.apple.Safari"))
+        assert s.stored.main.never_mute.is_empty()
+    } }
+}
+
+test "a language is saved and what macOS has of it is read" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .ChooseLanguage("fr_FR"))
+        assert s.locale() == "fr_FR" && s.wants.contains(awaaz.app.Effect.ReadPermissions)
+        assert saves(mut s) == [awaaz.app.Setting.Main]
+    } }
+}
+
+test "the chosen language is offered though the recognizer lacks it" {
+    let page = sample_settings_page()
+    assert page.language_choices("en_US").len() == 5 && page.language_choices("en_US")[0].identifier == "en_GB"
+    let choices = page.language_choices("xx_XX")
+    assert choices.len() == 6 && choices[0] == Language { identifier: "xx_XX", name: "xx_XX" }
+}
+
+test "what other apps may do is saved and told to the door" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .LetIn(.ReadTakes, true))
+        assert s.stored.main.other_apps_may.contains(.ReadTakes) && saves(mut s) == [awaaz.app.Setting.Main]
+        let _ = asked(mut page, mut s, .LetIn(.ReadTakes, false))
+        assert s.stored.main.other_apps_may.is_empty()
+    } }
+}
+
+test "a call rule and a calendar's switch are saved" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live, SampleApps } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .SetCallRule { key: "meet", rule: .Never })
+        assert s.stored.main.call_rules.get_cloned_str("meet") == .Some(awaaz.core.CallRule.Never) && s.call_watcher.world.rules == s.stored.main.call_rules
+        page.look_up(s.stored.main)
+        assert page.apps.calls.len() == 1 && page.apps.calls[0].name == "Google Meet"
+        let _ = asked(mut page, mut s, .TurnCalendar { id: "work", on: false })
+        assert s.stored.main.calendars_off.contains("work")
+        let _ = asked(mut page, mut s, .TurnCalendar { id: "work", on: true })
+        assert !s.stored.main.calendars_off.contains("work")
+        assert saves(mut s) == [awaaz.app.Setting.Main, .Main, .Main]
+    } }
+}
+
+test "an account is added in two steps" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .AddAccount)
+        assert s.calendars.adding == .Some(awaaz.models.AddingAccount.Steps)
+        assert asked(mut page, mut s, .OpenInternetAccounts) == .OpenUrl(awaaz.models.CalendarModel.ACCOUNTS_SETTINGS)
+        assert s.calendars.is_waiting()
+        let _ = asked(mut page, mut s, .StopAdding)
+        assert s.calendars.adding is .None
+        assert asked(mut page, mut s, .OpenCalendarPrivacy) == .OpenUrl(awaaz.models.CalendarModel.PRIVACY_SETTINGS)
+        let _ = asked(mut page, mut s, .UseCalendar)
+        assert s.wants == [awaaz.app.Effect.AskForCalendar]
+    } }
+}
+
+test "takes are kept shorter at once without a store, and after the question with takes to lose" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .KeepTakes(.SevenDays))
+        assert s.stored.main.keep_takes == .SevenDays && saves(mut s) == [awaaz.app.Setting.Main]
+        s.keep_takes_question = .Some(awaaz.app.KeepTakesQuestion { retention: .OneDay, count: 3 })
+        let _ = asked(mut page, mut s, .KeepTakesCancelled)
+        assert s.keep_takes_question is .None && s.stored.main.keep_takes == .SevenDays
+        s.keep_takes_question = .Some(awaaz.app.KeepTakesQuestion { retention: .OneDay, count: 3 })
+        let _ = asked(mut page, mut s, .KeepTakesAsked)
+        assert s.keep_takes_question is .None && s.stored.main.keep_takes == .OneDay
+    } }
+}
+
+test "the preview goes back and its place is saved" {
+    provide { std.sys.Host, std.os.Libc, std.Log.Null } { provide { awaaz.db.plain.Live } {
+        let page = sample_settings_page()
+        let s = on_screen()
+        let _ = asked(mut page, mut s, .ResetPreview)
+        assert s.wants == [awaaz.app.Effect.Save(.PreviewOffsets), .PlacePill]
+    } }
+}
+
+// PresencePolicyTests.theHeldNotesAreAsciiAndCalm
+test "the held notes are plain and calm" {
+    for note in [MENU_BAR_HELD, DOCK_HELD] {
+        assert !note.contains("!") && note.ends_with(".")
+        for c in note.chars() { assert c < 128 }
+    }
+}
+
+test "deleting everything asks first, and waits for a call" {
+    let page = PrivacyPage {}
+    let s = on_screen()
+    assert privacy_update(mut page, mut s, .DeleteAll) == .None && !page.is_deleting
+    s.history.has_stored_history = true
+    let _ = privacy_update(mut page, mut s, .DeleteAll)
+    assert page.is_deleting && s.wants.is_empty()
+    let _ = privacy_update(mut page, mut s, .DeleteCancelled)
+    let _ = privacy_update(mut page, mut s, .DeleteAsked)
+    assert s.wants.is_empty()
+    let _ = privacy_update(mut page, mut s, .DeleteAll)
+    let _ = privacy_update(mut page, mut s, .DeleteAsked)
+    assert !page.is_deleting && s.wants.contains(awaaz.app.Effect.DeleteHistory)
+}
+
+test "an export starts only with something to export" {
+    let page = PrivacyPage {}
+    let s = on_screen()
+    assert privacy_update(mut page, mut s, .ExportAll) == .None
+    s.history.has_stored_history = true
+    assert privacy_update(mut page, mut s, .ExportAll) == .ExportAll
+    s.history.is_exporting_all = true
+    assert privacy_update(mut page, mut s, .ExportAll) == .None
+    assert privacy_update(mut page, mut s, .ShowInFinder) == .ShowInFinder
+}
+
+test "privacy says where the key is and whether the pill can be seen" {
+    assert encryption_detail(.Opening) == "Your takes, audio, meetings and fixes, with a key in the Secure Enclave or the keychain."
+    assert encryption_detail(.Open { custody: .Keychain }) == "Your takes, audio, meetings and fixes, with a key in the keychain."
+    assert screen_detail(false) == "Nothing is captured until you hold the screen key. Not built yet."
+    assert screen_detail(true).ends_with("until you turn it off.")
+}

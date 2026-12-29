@@ -1,0 +1,91 @@
+/// The General tab.
+namespace awaaz.screens
+
+const MENU_BAR_HELD: str = "Stays on while the Dock icon is off. awaaz needs a place to live."
+const DOCK_HELD: str = "Stays on while the menu bar icon is off. awaaz needs a place to live."
+
+fn places(s: awaaz.app.Stored) -> awaaz.appkit.Places { awaaz.appkit.Places { shows_in_dock: s.shows_in_dock, shows_in_menu_bar: s.shows_in_menu_bar } }
+
+fn general_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState, icons: AppIcons) {
+    let settings = s.stored.main.clone()
+    let holds_menu_bar = awaaz.appkit.PresencePolicy.holds_menu_bar(places(s.stored))
+    let holds_dock = awaaz.appkit.PresencePolicy.holds_dock(places(s.stored))
+    l.card_rows(mut v, "presence", "", "") { mut v =>
+        switch_row(l, mut v, .ShowInMenuBar, "Show in menu bar", if holds_menu_bar { MENU_BAR_HELD } else { "The awaaz icon, with the status and your last take." }, s.stored.shows_in_menu_bar, !holds_menu_bar)
+        l.card_divider(mut v, "line")
+        let dock = if holds_dock { DOCK_HELD } else if s.stored.shows_in_dock {
+            "In the Dock and in Cmd-Tab until you quit, like any app."
+        } else { "Never in the Dock. The window still comes to the front." }
+        switch_row(l, mut v, .ShowInDock, "Show in Dock", dock, s.stored.shows_in_dock, !holds_dock)
+    }
+    l.card_rows(mut v, "startup", "", "") { mut v =>
+        switch_row(l, mut v, .LaunchAtLogin, "Launch at login", "Start awaaz when you log in.", settings.launch_at_login)
+        if page.login_item_error is .Some(error) {
+            v.row("error", ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Card.ROW_VERTICAL_PADDING } }) { mut v =>
+                wrapped(mut v, "text", error, awaaz.look.Card.ROW_DETAIL, l.danger())
+            }
+        }
+        l.card_divider(mut v, "line")
+        l.setting_row(mut v, "preview", "Preview position", "Where the pill and the card appear. Drag them to move.") { mut v =>
+            l.button(mut v, "reset", "Reset", awaaz.look.ButtonSpec { small: true }, .ResetPreview)
+        }
+    }
+    landing_cards(l, mut v, page, settings, icons)
+    other_apps_cards(l, mut v, s)
+}
+
+fn landing_cards(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, settings: awaaz.core.Settings, icons: AppIcons) {
+    l.card_rows(mut v, "landing", "When no text field is focused", "Never into a password field. With all three off, takes go to the clipboard.") { mut v =>
+        switch_row(l, mut v, .LandsWherePointed, "Paste where you point", "Rest the pointer on a text box and talk. No click needed.", settings.lands_where_pointed)
+        l.card_divider(mut v, "line")
+        switch_row(l, mut v, .RemembersBoxes, "Remember the box you use in each app", "After a few pastes into the same box, takes go there even when you forgot to click it. Never in terminals or code editors.", settings.remembers_boxes)
+        l.card_divider(mut v, "line2")
+        switch_row(l, mut v, .CarriesToClick, "Carry the take to your next click", "If awaaz is not sure, click any text box within 10 seconds and the take drops there.", settings.carries_to_click)
+    }
+    if settings.remembers_boxes && !page.apps.boxes.is_empty() {
+        l.card_rows(mut v, "boxes", "Remembered boxes", "") { mut v =>
+            for i in 0..page.apps.boxes.len() {
+                let app = page.apps.boxes[i].clone()
+                if i > 0 { l.card_divider(mut v, "line$i") }
+                app_row(l, mut v, app.key, icons, app) { mut v =>
+                    l.button(mut v, "forget", "Forget", awaaz.look.ButtonSpec { small: true }, .ForgetBox(app.key.clone()))
+                    v.describe_label("Forget ${app.name}'s box")
+                }
+            }
+        }
+    }
+}
+
+fn other_apps_cards(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, s: awaaz.app.AppState) {
+    l.card_rows(mut v, "otherApps", "Other apps", "Apps and scripts on this Mac ask through the awaaz command. Nothing leaves the Mac, and no switch shares your snippets or deletes anything.") { mut v =>
+        for i in 0..awaaz.models.OTHER_APPS_SHOWN.len {
+            let access = awaaz.models.OTHER_APPS_SHOWN[i]
+            let is_on = s.stored.main.other_apps_may.contains(access)
+            if i > 0 { l.card_divider(mut v, "line$i") }
+            l.setting_row(mut v, access.raw_value(), access.name(), awaaz.models.other_apps_detail(access)) { mut v => l.toggle(mut v, "switch", access.name(), is_on, true, .LetIn(access, !is_on)) }
+        }
+    }
+    l.card_rows(mut v, "recentRequests", "Recent requests", "Kept until Awaaz quits: who asked and for what, never what was read or heard.") { mut v =>
+        if s.recent_requests.entries.is_empty() {
+            v.row("none", ui.Box { pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Card.ROW_VERTICAL_PADDING) }) { mut v =>
+                l.text(mut v, "text", "No requests yet", awaaz.look.Card.ROW_DETAIL, l.text_tertiary())
+            }
+        }
+        for i in 0..s.recent_requests.entries.len() {
+            if i > 0 { l.card_divider(mut v, "line$i") }
+            request_row(l, mut v, s.recent_requests.entries[i], s.history.calendar)
+        }
+    }
+}
+
+fn request_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, entry: awaaz.models.RecentRequests.Entry, calendar: awaaz.models.Calendar) {
+    let meta = awaaz.look.Type { digits: true, ..awaaz.look.Font.HISTORY_META }
+    v.row("request${entry.id}", ui.Box { align: .Center, gap: awaaz.look.Spacing.MD, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Spacing.SM) }) { mut v =>
+        l.text(mut v, "caller", entry.caller_name(), awaaz.look.Card.ROW_TITLE, l.text_primary())
+        l.text(mut v, "what", entry.what.summary(), awaaz.look.Card.ROW_DETAIL, l.text_secondary())
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if entry.refused { l.text(mut v, "refused", "Refused", awaaz.look.Font.HISTORY_META, l.text_tertiary()) }
+        l.text(mut v, "at", calendar.time(entry.at_ms), meta, l.text_tertiary())
+    }
+    v.describe_label(entry.spoken(calendar))
+}

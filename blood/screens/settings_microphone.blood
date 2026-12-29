@@ -1,0 +1,64 @@
+/// The Microphone tab.
+namespace awaaz.screens
+
+fn microphone_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState, icons: AppIcons) {
+    let settings = s.stored.main.clone()
+    let list = awaaz.models.MicrophoneList { devices: page.microphones.clone(), priority: settings.microphone_priority.clone() }
+    let follows_system = list.priority.is_empty()
+    l.card_rows(mut v, "microphone", "", "") { mut v =>
+        l.setting_row(mut v, "system", "Use the system default", "Follow whatever macOS picks, but over a Bluetooth headset hear with the Mac's own microphone, which is clearer. Off, the list below is the order of preference.") { mut v =>
+            l.toggle(mut v, "switch", "Use the system default", follows_system, true, .UseSystemMicrophone(!follows_system))
+        }
+        l.card_divider(mut v, "line")
+        // ADR 0011 D219
+        let entries = list.entries()
+        let current = match list.current() { .Some(device) => device.uid, .None => "" }
+        v.col("list", ui.Box { min_h: awaaz.look.SettingsPane.MICROPHONE_ROW_HEIGHT, pad: ui.Insets { left: LIST_SIDE, right: LIST_SIDE + LIST_END } }) { mut v =>
+            for i in 0..entries.len() { microphone_row(l, mut v, i, entries[i], entries[i].is_connected() && entries[i].uid == current, follows_system) }
+        }
+        l.card_divider(mut v, "line2")
+        switch_row(l, mut v, .KeepsMicrophoneReady, "Keep the microphone ready after a take", "Hears the moment before you press, so a first word is never cut. The microphone stays open for 5 minutes after each take, with its indicator on, and closes when the screen locks or the Mac sleeps. Never holds a Bluetooth headset open.", settings.keeps_microphone_ready_after_takes)
+        l.card_divider(mut v, "line3")
+        switch_row(l, mut v, .MutesOtherAudio, "Mute other audio while dictating", "Other apps go quiet while you dictate and come back when you stop. A call keeps playing in headphones, but not on speakers. VoiceOver is never muted.", settings.mutes_other_audio)
+        if settings.mutes_other_audio {
+            l.card_divider(mut v, "line4")
+            never_mute_rows(l, mut v, page, icons)
+        }
+    }
+}
+
+/// AppKit's list keeps 8 points at each side of its rows.
+const LIST_SIDE: f32 = awaaz.look.Card.ROW_PADDING + awaaz.look.Spacing.SM
+
+fn microphone_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, index: u64, entry: awaaz.models.MicrophoneList.Entry, in_use: bool, follows_system: bool) {
+    let shown: f32 = if follows_system { awaaz.look.SettingsPane.FOLLOWED_OPACITY } else { 1.0 }
+    let height = awaaz.look.SettingsPane.MICROPHONE_ROW_HEIGHT
+    v.stack(entry.uid, ui.Box { h: .Fixed(height) }) { mut v =>
+        if index > 0 {
+            let line = v.style(ui.Style { bg: .Some(awaaz.look.wash(l.separator(), 0.5 * shown, l.card())) })
+            v.rect("line", ui.Box { h: .Fixed(awaaz.look.Panel.EDGE_WIDTH), style: line })
+        }
+        v.row("row", ui.Box { h: .Fixed(height), align: .Center, gap: awaaz.look.Spacing.MD }) { mut v =>
+            l.symbol_in(mut v, "symbol", awaaz.look.Symbol.SETTINGS_MICROPHONE, awaaz.look.Font.SETTINGS_BODY, awaaz.look.Window.FACT_SYMBOL_COLUMN, awaaz.look.wash(l.text_secondary(), shown, l.card()))
+            v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+                l.text(mut v, "name", entry.name, awaaz.look.Card.ROW_TITLE, awaaz.look.wash(l.text_primary(), shown, l.card()))
+                l.text(mut v, "kind", entry.subtitle(in_use), awaaz.look.Card.ROW_DETAIL, awaaz.look.wash(l.text_tertiary(), shown, l.card()))
+            }
+            if in_use { success_label(l, mut v, "listening", "Listening", awaaz.look.Card.ROW_DETAIL, awaaz.look.wash(l.success(), shown, l.card())) }
+        }
+    }
+    v.describe_label("${entry.name}, ${entry.subtitle(in_use)}")
+    if !follows_system { v.on_right_click(.MicrophoneMenu(entry.uid.clone())) }
+}
+
+fn never_mute_rows(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, icons: AppIcons) {
+    let apps = page.apps.never_mute.clone()
+    l.setting_row(mut v, "neverMute", "Never mute", awaaz.models.never_mute_detail(apps.is_empty())) { mut v => menu_button(l, mut v, "add", MenuButton { title: "Add App", name: "Add App" }, .NeverMuteMenu) }
+    for i in 0..apps.len() {
+        let app = apps[i].clone()
+        l.card_divider(mut v, "app$i")
+        app_row(l, mut v, app.key, icons, app) { mut v =>
+            l.icon_button(mut v, "remove", "Remove ${app.name} exception", awaaz.look.Symbol.REMOVE_ROW, awaaz.look.Font.SETTINGS_BODY, awaaz.look.Control.ICON_SIZE, true, l.card(), .MuteAgain(app.key.clone()))
+        }
+    }
+}

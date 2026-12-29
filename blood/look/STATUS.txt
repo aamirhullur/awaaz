@@ -116,3 +116,16 @@ THE MEETINGS PAGE
   - The popover is drawn in the window: no arrow, it does not turn upward near the bottom (the scroll view cuts it), and its field's text is not selected.
   - A failure to start is one line where Swift allows two.
   - SpeakerRenameSnapshotTests' check of the popover's height is not ported. MeetingLiveSnapshots is the menu bar's panel, not this page.
+SETTINGS AND PRIVACY
+  screens/settings_page.blood (SettingsPage, SettingsMsg, settings_page), settings_update.blood (settings_update answers with a SettingsWish, .Save for a setting to keep),
+  privacy_page.blood (PrivacyPage, PrivacyMsg, privacy_update, privacy_page), screen_settings.blood (the samples of every picture).
+  Checked: settings_update_tests.blood has the messages. snap drew all 92 pictures of the seven tabs, their special states, the calendar card, the other apps card and privacy.
+  NOT RUN on a Mac.
+  - At one pixel to the point, the low part of g, y and p is cut on a row that starts at a half point, which the half point dividers cause. Every text box in look has this.
+  - A Mac's 1x pictures show only every other divider; ours show all of them.
+  - The sheets keep_takes_sheet and delete_all_sheet are written but nothing shows them and no picture was compared.
+  - Menus are the app's to show (SettingsWish.ShowMenu). MoveMicrophone is handled, but no drag sends it.
+  - Left out: tooltips, selectable details, the arrival and waiting animations (the wave and the spinner stand still), Cmd-F in the calendar search and its focus ring,
+    the announcement of a new account, and HotkeyRecorderModel's capture and conflict rules. meetingBeforeTheCalendarWasAsked and the onboarding model pictures belong to other pages.
+  - A switch that is on and disabled is clearly paler than Swift's, light and dark: Style.opacity blends in linear light. See settings-general-dockHeld.
+  - blood lint screens/ refuses 7 definitions of the external objc package, as it did before these pages.

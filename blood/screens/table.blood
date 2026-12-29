@@ -36,6 +36,7 @@ pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool ne
         "today-empty" => screen_today_empty(mut w)
         "today-pasteAgain" => screen_today_paste_again(mut w, store)
         _ => { return false }
+        _ => { return screen_settings(name, mut w, store) }
     }
     true
 }
@@ -47,6 +48,8 @@ fn page_body(w: World, mut v: ui.View<SnapMsg>) {
         .Dictionary => v.scope("dictionary", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_page(w.look, mut v, w.dictionary, w.vocabulary, w.history.calendar, w.now_ms, page_width(w.width)) }
         .Takes => v.scope("takes", |move _: TakesMsg| -> SnapMsg { .Ignored }) { mut v => takes_page(w.look, mut v, w.takes, w.history, w.icons, page_width(w.width)) }
         .Meetings => v.scope("meetings", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => meetings_page(w.look, mut v, w.meetings, w.transcripts, w.start, w.icons, page_width(w.width), w.now_ms) }
+        .Privacy => v.scope("privacy", |move _: PrivacyMsg| -> SnapMsg { .Ignored }) { mut v => privacy_page(w.look, mut v, w.privacy, w.app) }
+        .Settings => v.scope("settings", |move _: SettingsMsg| -> SnapMsg { .Ignored }) { mut v => settings_page(w.look, mut v, w.settings, w.app, w.icons, w.now_ms, page_width(w.width)) }
         _ => {}
     }
 }
@@ -58,6 +61,7 @@ pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
         name if name.starts_with("onboarding-") => draw_onboarding(w, mut v)
         "addWord-empty" | "addWord-filled" | "addWord-taken" | "addSnippet" | "editWord" | "removeAllLearned" => v.scope("sheet", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_sheet(w.look, mut v, w.dictionary, w.vocabulary) }
         "renamePopover" | "renamePopoverThem" | "renamePopoverSuggestion" | "renamePopoverReason" | "renameName" | "longName" | "reasons" | "peopleLineAsks" | "peopleLineSuggestions" | "twentyVoices" => v.scope("names", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => draw_names(name, w, mut v) }
+        "otherApps-empty" | "otherApps-requests" => draw_other_apps(w, mut v)
         _ => main_window(w.look, mut v, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
     }
 }

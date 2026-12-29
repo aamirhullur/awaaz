@@ -1,0 +1,77 @@
+/// The Models tab.
+namespace awaaz.screens
+
+fn models_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState) {
+    let settings = s.stored.main.clone()
+    let downloads = s.english.downloads()
+    let note = "English is heard by Parakeet Unified, ${if downloads { "downloaded once" } else { "bundled with the app" }}. Every other language is heard by Apple's recogniser."
+    l.card_rows(mut v, "models", "", note) { mut v =>
+        if downloads {
+            english_row(l, mut v, s.english.phase, page.english_size)
+            l.card_divider(mut v, "line0")
+        }
+        l.setting_row(mut v, "speech", "Speech", "Apple's on-device recogniser, downloaded once.") { mut v =>
+            match s.permissions.speech {
+                .None => spinner(l, mut v, "status")
+                .Some(.Installed) => success_label(l, mut v, "status", "Installed", awaaz.look.Font.SETTINGS_BODY, l.success())
+                .Some(.Downloading) => busy_label(l, mut v, "status", "Downloading")
+                .Some(.Unsupported) => l.text(mut v, "status", "Not supported", awaaz.look.Font.SETTINGS_BODY, l.text_tertiary())
+                .Some(.NotInstalled) => l.button(mut v, "status", "Install", awaaz.look.ButtonSpec { small: true }, .InstallSpeech)
+            }
+            let chosen = s.locale()
+            let title = ""
+            let widest = ""
+            let width: f32 = 0.0
+            for choice in page.language_choices(chosen) {
+                let its = v.measure_text(choice.name, awaaz.look.Font.SETTINGS_BODY.font(0.0))
+                if its > width {
+                    width = its
+                    widest = choice.name.clone()
+                }
+                if choice.identifier == chosen { title = choice.name.clone() }
+            }
+            menu_button(l, mut v, "language", MenuButton { title, name: "Language", widest, is_choice: true }, .LanguageMenu)
+        }
+        l.card_divider(mut v, "line")
+        switch_row(l, mut v, .HearsLongTakes, "Hear long takes as you go", "English only. A long take is typed as fast as a short one when you finish.", settings.hears_long_takes_as_you_go)
+        l.card_divider(mut v, "line2")
+        l.setting_row(mut v, "writing", "Writing", "Cleans up what you said before it is typed. Not chosen yet: the transcript goes in as heard.") { mut v =>
+            menu_button(l, mut v, "writer", MenuButton { title: "None", name: "Writing", is_choice: true, enabled: false }, .LanguageMenu)
+        }
+        l.card_divider(mut v, "line3")
+        switch_row(l, mut v, .KeepWriterWarm, "Keep the writer warm", "Loaded at launch and kept in memory, so the first take is as fast as the rest.", settings.keep_writer_warm)
+    }
+}
+
+// ADR 0011 D220
+/// The languages to choose from by name; the chosen one first when Apple's recognizer lacks it.
+pub fn SettingsPage.language_choices(page: SettingsPage, chosen: str) -> Vec<Language> {
+    let choices = page.languages.clone()
+    choices.sort_by { a, b => a.name.cmp(b.name) }
+    if !choices.any({ one => one.identifier == chosen }) {
+        let name = if page.language_name.is_empty() { chosen.clone() } else { page.language_name.clone() }
+        choices.insert(0, Language { identifier: chosen.clone(), name }) ?? {}
+    }
+    choices
+}
+
+pub fn english_detail(phase: awaaz.models.EnglishPhase, size: str) -> str {
+    match phase {
+        .NotNeeded | .Ready => "Parakeet Unified, on this Mac."
+        .Waiting => "Parakeet Unified, $size, downloaded once."
+        .Downloading { .. } | .Preparing => "Parakeet Unified, $size, downloaded once. English uses Apple's recogniser until then."
+        .Failed { reason } => "$reason English uses Apple's recogniser until then."
+    }
+}
+
+fn english_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, phase: awaaz.models.EnglishPhase, size: str) {
+    l.setting_row(mut v, "english", "English", english_detail(phase, size)) { mut v =>
+        match phase {
+            .NotNeeded | .Ready => success_label(l, mut v, "status", "Ready", awaaz.look.Font.SETTINGS_BODY, l.success())
+            .Waiting => l.button(mut v, "status", "Download", awaaz.look.ButtonSpec { small: true }, .DownloadEnglish)
+            .Downloading { fraction } => download_progress(l, mut v, "status", fraction)
+            .Preparing => busy_label(l, mut v, "status", "Preparing")
+            .Failed { .. } => l.button(mut v, "status", "Retry", awaaz.look.ButtonSpec { small: true }, .DownloadEnglish)
+        }
+    }
+}

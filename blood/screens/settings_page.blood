@@ -1,0 +1,231 @@
+/// The Settings page: its tabs, and what the Dictionary and History tabs hold. The other tabs have files of their own.
+namespace awaaz.screens
+
+/// What the page shows besides the app's own state. The app fills it in.
+pub struct SettingsPage {
+    /// The microphones that are connected.
+    pub microphones: Vec<awaaz.audio.AudioDevice> = []
+    /// The languages Apple's recognizer has.
+    pub languages: Vec<Language> = []
+    /// The name of the language in the settings, for when `languages` lacks it.
+    pub language_name: str = ""
+    /// Why macOS refused to start the app at login.
+    pub login_item_error: Option<str> = .None
+    /// The boxes takes go into, of `BoxMemory.trusted_apps`.
+    pub boxes: Vec<awaaz.core.BoxMemory.TrustedApp> = []
+    pub shortcuts: Shortcuts = Shortcuts {}
+    pub recording: Option<KeyRecording> = .None
+    /// Why the key pressed cannot be the push-to-talk key.
+    pub key_problem: Option<str> = .None
+    /// How large the English model's download is, as in "480 MB".
+    pub english_size: str = ""
+    pub calendar_query: str = ""
+    /// What is known of the apps in the lists; `look_up` fills it.
+    pub apps: ListedApps = ListedApps {}
+}
+
+@derive(Eq, Show)
+pub struct Language { pub identifier: str, pub name: str }
+
+/// The shortcuts as macOS prints them, `.None` for one that is not set.
+pub struct Shortcuts {
+    pub raw_mode: Option<str> = .None
+    pub undo_last_take: Option<str> = .None
+    pub copy_last_take: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Shortcut { RawMode, UndoLastTake, CopyLastTake }
+
+/// The key field while it waits for a key.
+@derive(Eq, Show)
+pub struct KeyRecording { pub held: Vec<awaaz.core.Hotkey.ModifierKey> = [] }
+
+pub struct ListedApps {
+    pub calls: Vec<awaaz.models.CallRuleRow> = []
+    pub never_mute: Vec<ListedApp> = []
+    /// In the order of `SettingsPage.boxes`.
+    pub boxes: Vec<ListedApp> = []
+}
+
+@derive(Eq, Show)
+pub struct ListedApp {
+    pub key: str
+    pub bundle_id: str
+    pub name: str
+    pub note: Option<str>
+    pub is_installed: bool
+}
+
+/// Asks what the apps in the lists are. Call it when the page opens, and after a change of the settings or of `boxes`.
+pub fn SettingsPage.look_up(mut page: SettingsPage, settings: awaaz.core.Settings) needs { awaaz.models.InstalledApps } {
+    page.apps.calls = awaaz.models.CallRuleRow.rows(settings.call_rules)
+    page.apps.never_mute.clear()
+    for app in settings.never_mute {
+        let is_installed = awaaz.models.InstalledApps.name(app.bundle_id) is .Some(_)
+        let note = awaaz.models.never_mute_note(is_installed, awaaz.models.InstalledApps.is_browser(app.bundle_id))
+        page.apps.never_mute.push(ListedApp { key: app.bundle_id.clone(), bundle_id: app.bundle_id.clone(), name: app.name.clone(), note, is_installed })
+    }
+    page.apps.boxes.clear()
+    for app in page.boxes {
+        let bundle_id = awaaz.models.box_bundle_id(app.bundle_id).to_owned()
+        let is_installed = awaaz.models.InstalledApps.name(bundle_id) is .Some(_)
+        page.apps.boxes.push(ListedApp { key: app.bundle_id.clone(), bundle_id, name: app.name.clone(), note: .Some(awaaz.models.describe_box(app.box)), is_installed })
+    }
+}
+
+/// A setting that is on or off.
+@derive(Copy, Eq, Show)
+pub enum Switch {
+    ShowInMenuBar
+    ShowInDock
+    LaunchAtLogin
+    LandsWherePointed
+    RemembersBoxes
+    CarriesToClick
+    TapsToToggle
+    KeepsMicrophoneReady
+    MutesOtherAudio
+    HearsLongTakes
+    KeepWriterWarm
+    LearnFromFixes
+    UsesScreenWords
+    SaveAudio
+}
+
+/// What the person did.
+@derive(Eq, Show)
+pub enum SettingsMsg {
+    ShowTab(awaaz.models.SettingsTab)
+    Turn(Switch, bool)
+    ResetPreview
+    LetIn(awaaz.core.Access, bool)
+    ForgetBox(str)
+    RecordKey
+    ResetKey
+    KeyRecorded(awaaz.core.Hotkey)
+    RecordShortcut(Shortcut)
+    ClearShortcut(Shortcut)
+    OpenKeyboardSettings
+    UseSystemMicrophone(bool)
+    MicrophoneMenu(str)
+    /// One place up or down.
+    ShiftMicrophone { uid: str, by: i64 }
+    /// Dragged from its place to before another, as SwiftUI's `onMove` counts them.
+    MoveMicrophone { from: u64, to: u64 }
+    ForgetMicrophone(str)
+    NeverMuteMenu
+    NeverMute { bundle_id: str, name: str }
+    MuteAgain(str)
+    LanguageMenu
+    ChooseLanguage(str)
+    InstallSpeech
+    DownloadEnglish
+    CallAppMenu
+    SetCallRule { key: str, rule: awaaz.core.CallRule }
+    UseCalendar
+    OpenCalendarPrivacy
+    AddAccount
+    StopAdding
+    OpenInternetAccounts
+    TurnCalendar { id: str, on: bool }
+    SearchCalendars(str)
+    KeepTakes(awaaz.core.TakeRetention)
+    KeepTakesAsked
+    KeepTakesCancelled
+}
+
+/// The page over `s`, `width` wide.
+pub fn settings_page(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState, icons: AppIcons, now_ms: i64, width: f32) {
+    let tab = s.stored.settings_tab
+    v.scroll("settings.${tab.title()}", ui.Box { h: .Fill }) { mut v =>
+        l.page_header(mut v, "header", Page.Settings.title(), "") { _ => }
+        v.col("body", ui.Box { pad: ui.Insets { left: awaaz.look.Window.PAGE_MARGIN, right: awaaz.look.Window.PAGE_MARGIN, bottom: awaaz.look.Window.PAGE_MARGIN } }) { mut v =>
+            let inner = width - 2.0 * awaaz.look.Window.PAGE_MARGIN
+            tab_bar(l, mut v, tab, inner)
+            v.col("pane", ui.Box { gap: awaaz.look.SettingsPane.CARD_GAP, pad: ui.Insets { top: awaaz.look.SettingsPane.BODY_TOP } }) { mut v =>
+                match tab {
+                    .General => general_pane(l, mut v, page, s, icons)
+                    .Keys => keys_pane(l, mut v, page, s)
+                    .Microphone => microphone_pane(l, mut v, page, s, icons)
+                    .Models => models_pane(l, mut v, page, s)
+                    .Dictionary => dictionary_pane(l, mut v, s.stored.main)
+                    .Meetings => meetings_pane(l, mut v, page, s, icons, now_ms, inner)
+                    .History => history_pane(l, mut v, s.stored.main)
+                }
+            }
+        }
+    }
+    let number: u8 = '1'
+    for one in awaaz.models.SettingsTab.ALL {
+        v.key(ui.KeyIn.Char { ch: number.to_u32() }, ui.Mods { cmd: true }, .ShowTab(one))
+        number += 1
+    }
+}
+
+fn tab_bar(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, shown: awaaz.models.SettingsTab, width: f32) {
+    let words: f32 = 0.0
+    for tab in awaaz.models.SettingsTab.ALL { words += v.measure_text(tab.title(), tab_type(tab == shown).font(0.0)) }
+    // ADR 0011 D388
+    let gap = if words + 6.0 * awaaz.look.Window.TAB_GAP <= width { awaaz.look.Window.TAB_GAP } else { awaaz.look.Window.TAB_GAP_NARROW }
+    let height = awaaz.look.Font.SETTINGS_BODY.line() + awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS
+    v.stack("tabs", ui.Box { h: .Fixed(height) }) { mut v =>
+        v.col("under", ui.Box { h: .Fixed(height), justify: .End }) { mut v =>
+            let line = v.style(ui.Style { bg: .Some(l.separator()) })
+            v.rect("line", ui.Box { h: .Fixed(awaaz.look.Panel.EDGE_WIDTH), style: line })
+        }
+        v.row("names", ui.Box { gap }) { mut v =>
+            for tab in awaaz.models.SettingsTab.ALL {
+                let is_on = tab == shown
+                v.stack(tab.title(), ui.Box { w: .Hug, h: .Fixed(height) }) { mut v =>
+                    l.text(mut v, "title", tab.title(), tab_type(is_on), if is_on { l.text_primary() } else { l.text_secondary() })
+                    if is_on {
+                        v.col("mark", ui.Box { h: .Fixed(height), justify: .End }) { mut v =>
+                            let mark = v.style(ui.Style { bg: .Some(l.text_primary()), radius: awaaz.look.Window.TAB_UNDERLINE_HEIGHT / 2.0 })
+                            v.rect("line", ui.Box { h: .Fixed(awaaz.look.Window.TAB_UNDERLINE_HEIGHT), style: mark })
+                        }
+                    }
+                }
+                v.describe_radio(is_on)
+                v.describe_label(tab.title())
+                v.on_click(.ShowTab(tab))
+            }
+        }
+    }
+}
+
+fn tab_type(is_on: bool) -> awaaz.look.Type { if is_on { awaaz.look.Font.SETTINGS_EMPHASIS } else { awaaz.look.Font.SETTINGS_BODY } }
+
+fn switch_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Switch, title: str, detail: str, is_on: bool, enabled: bool = true) {
+    l.setting_row(mut v, title, title, detail) { mut v => l.toggle(mut v, "switch", title, is_on, enabled, .Turn(which, !is_on)) }
+}
+
+// ADR 0009 D65
+fn dictionary_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, settings: awaaz.core.Settings) {
+    l.card_rows(mut v, "learning", "", "") { mut v =>
+        switch_row(l, mut v, .LearnFromFixes, "Learn from your fixes", "Correct a misheard name where it was pasted and it can join the Dictionary. Skips terminals, code editors and password fields.", settings.learn_from_fixes)
+        l.card_divider(mut v, "line")
+        switch_row(l, mut v, .UsesScreenWords, "Use names on screen", "Names in the window you're dictating into fix sound-alike words, such as cloud for Claude. Read as each take starts and never kept.", settings.uses_screen_words)
+    }
+}
+
+// ADR 0007 D20
+fn history_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, settings: awaaz.core.Settings) {
+    l.card_rows(mut v, "keeping", "", "") { mut v =>
+        // ADR 0011 D218
+        plain_row(l, mut v, "keep", RowSpec { title: "Keep takes for", detail: awaaz.models.retention_summary(settings.keep_takes) })
+        v.row("choices", ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Card.ROW_VERTICAL_PADDING + awaaz.look.Spacing.XXS } }) { mut v =>
+            let titles: Vec<str> = [awaaz.models.retention_title(r) for r in awaaz.core.TakeRetention.ALL]
+            let chosen: u64 = 0
+            while awaaz.core.TakeRetention.ALL[chosen] != settings.keep_takes { chosen += 1 }
+            l.segmented(mut v, "keepTakesFor", "Keep takes for", titles, chosen) { i => SettingsMsg.KeepTakes(awaaz.core.TakeRetention.ALL[i]) }
+        }
+        l.card_divider(mut v, "line")
+        switch_row(l, mut v, .SaveAudio, "Save audio", "Keep the recording with each take, encrypted, for replay.", settings.save_audio)
+    }
+}
+
+/// The question of `AppState.keep_takes_question`.
+pub fn keep_takes_sheet(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, q: awaaz.app.KeepTakesQuestion) {
+    l.sheet(mut v, "settings.history.keepTakesFor.sheet", q.title(), q.message(), awaaz.look.Sheet.WIDTH, awaaz.look.SheetAction { title: "Delete", kind: .DestructiveProminent }, .KeepTakesCancelled, .KeepTakesAsked) { _ => }
+}

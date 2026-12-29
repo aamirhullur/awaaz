@@ -22,6 +22,9 @@ pub struct World {
     pub meetings: MeetingsPage = MeetingsPage {}
     /// What the Meetings page's record button does.
     pub start: awaaz.models.MeetingStartControl = awaaz.models.MeetingStartControl.new(.Idle, [], .EveryApp, .None, 0)
+    pub app: awaaz.app.AppState
+    pub settings: SettingsPage
+    pub privacy: PrivacyPage = PrivacyPage {}
 }
 
 /// A picture answers to nothing.
@@ -36,5 +39,5 @@ pub fn World.of(store: awaaz.store.TakeStore, look: awaaz.look.Look, width: f32,
     vocabulary.reload(.Some(store))
     let transcripts = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
     transcripts.reload(.Some(store), Sample.NOW_MS)
-    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history, onboarding: awaaz.models.OnboardingModel.new(awaaz.core.Hotkey.fn_globe()), vocabulary, transcripts }
+    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history, onboarding: awaaz.models.OnboardingModel.new(awaaz.core.Hotkey.fn_globe()), vocabulary, transcripts, app: sample_app(), settings: sample_settings_page() }
 }
