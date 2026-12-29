@@ -1,0 +1,112 @@
+namespace awaaz.meetings
+
+const SAID: [str; 12] = [
+    "So the build is green, and we can ship it on Tuesday.", "Thanks, Tom.", "Lena, can you say where the billing move stands?",
+    "It went well. The two teams have moved, and the last one goes on Monday.", "Okay, over to you, Priya.",
+    "I think we should wait for the review before we change the price, since the numbers are from last quarter.",
+    "Right.", "What do you think about moving the launch to the second week, Will?",
+    "We could, but then the pages and the mail go out in the same week, and that is a lot for one team.",
+    "Mm-hmm.", "Raj is out today, so I will send him the notes.", "Let me share my screen. Can everyone see it?"
+]
+
+priv fn bench_lines(count: u64) -> Vec<MeetingTalk.Line> {
+    let lines: Vec<MeetingTalk.Line> = []
+    let clock = 0.0
+    for i in 0..count {
+        let text = SAID[(i * 7 + i / 12) % 12].clone()
+        let start = clock + 0.4
+        clock = start + text.len().to_f64() / 15.0
+        let who = i * 5 % 6
+        let voice: MeetingTalk.Voice = if who == 0 { .You } else { .Speaker(std.Uuid { hi: 1, lo: who }) }
+        lines.push(MeetingTalk.Line { id: i.to_i64(), voice: .Some(voice), start, end: clock, text })
+    }
+    lines
+}
+
+/// A meeting of an hour, 600 lines of five voices and the person, read for names with six invited.
+pub fn bench_talk_hour(mut b: std.perf.Bencher) -> u64 {
+    let lines = bench_lines(600)
+    let invited = InviteList {
+        you: .Some("Ines Okafor"),
+        people: [
+            .{ name: "Tom Becker" }, .{ name: "Lena Ruiz" }, .{ name: "Priya Raman" }, .{ name: "Will Archer" },
+            .{ name: "Raj Patel", declined: true }, .{ name: "Dana Cole" }
+        ]
+    }
+    let named: Map<std.Uuid, str> = Map.new()
+    let made: u64 = 0
+    while b.step() { made += MeetingTalk.new(lines, invited, named, []).suggestions().len() }
+    made
+}
+
+priv fn bench_heard(track: Track, index: u64, start: f64, level: f32) -> HeardLine {
+    let text = SAID[index % 12].clone()
+    let words: Vec<HeardLine.Word> = []
+    for word in text.split(" ") {
+        let from = start + words.len().to_f64() * 0.3
+        words.push(HeardLine.Word { text: word.clone(), start: from, end: from + 0.3 })
+    }
+    let end = start + words.len().to_f64() * 0.3
+    HeardLine { track, start, end, words, text, level }
+}
+
+/// A You line compared with the two minutes of call lines the merger keeps, for its echo.
+pub fn bench_echo(mut b: std.perf.Bencher) -> u64 {
+    let calls: Vec<HeardLine> = []
+    for i in 0..40 { calls.push(bench_heard(.Call, i, i.to_f64() * 3.0, 0.08)) }
+    let you = bench_heard(.You, 20, 60.2, 0.01)
+    let echoes: u64 = 0
+    while b.step() { if LineMerger.is_echo(you, calls) { echoes += 1 } }
+    echoes
+}
+
+priv fn bench_marks() -> (MeetMarks, Vec<MeetMarks.Line>) {
+    let names = ["Tamsin", "Odile", "Bram", "Juno", "Pell"]
+    let parts: Vec<MeetMarks.Mark> = []
+    let lines: Vec<MeetMarks.Line> = []
+    for i in 0..600 {
+        let start = i.to_f64() * 6.0
+        let who = i * 7 % 5
+        parts.push(MeetMarks.Mark { name: names[who].clone(), start: start + 0.6, end: start + 6.1 })
+        lines.push(MeetMarks.Line { start, end: start + 5.5, voice: .Some(who) })
+    }
+    (MeetMarks.new(parts), lines)
+}
+
+/// The lag of an hour of Meet's marks, read from the last thirty lines as the app does while a call goes on.
+pub fn bench_marks_lag(mut b: std.perf.Bencher) -> u64 {
+    let (marks, lines) = bench_marks()
+    let ahead: u64 = 0
+    let last = lines.len() - MeetMarks.LAG_LINES
+    while b.step() { if marks.lag(lines[last..]) > 0.0 { ahead += 1 } }
+    ahead
+}
+
+/// The names an hour of Meet's marks gives five voices over 600 lines.
+pub fn bench_marks_names(mut b: std.perf.Bencher) -> u64 {
+    let (marks, lines) = bench_marks()
+    let made: u64 = 0
+    while b.step() { made += marks.names(lines).voices.len() }
+    made
+}
+
+/// The meetings of a week of 60 events that would name a call.
+pub fn bench_meetings_ahead(mut b: std.perf.Bencher) -> u64 {
+    let day: i64 = 1_790_307_200_000
+    let events: Vec<CalendarEvent> = []
+    for i in 0..60 {
+        let start = day + (i * 95 * 60_000).to_i64()
+        let link: Option<str> = .Some("Join with Google Meet: https://meet.google.com/abc-defg-hij")
+        events.push(CalendarEvent {
+            title: "Weekly sync $i", start_ms: start, end_ms: start + 1_800_000, origin: CalendarEvent.Origin.OWN,
+            attendees: [
+                CalendarEvent.Attendee.new(.Some("Mira Castellanos"), .None, is_you: true, response: .Accepted),
+                CalendarEvent.Attendee.new(.Some("Jonah Abernathy"), .Some("jonah@kestrel.example"), .{})
+            ],
+            external_id: .Some("event-$i"), services: CalendarEvent.services_in(.None, .None, link)
+        })
+    }
+    let made: u64 = 0
+    while b.step() { made += EventMatch.meetings(day, day + 604_800_000, events).len() }
+    made
+}

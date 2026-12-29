@@ -126,12 +126,16 @@ pub fn MeetMarks.lag(m: MeetMarks, lines: [MeetMarks.Line]) -> f64 {
     let best = 0.0
     let most = -1.0
     let size = 0.0
+    let cursors: Vec<u64> = Vec.filled(m.people.len(), 0)
     while size <= MeetMarks.MOST_LAG {
         for lag in [-size, size] {
             if lag < MeetMarks.LEAST_LAG { continue }
             let covered = 0.0
+            for at in mut cursors { at = 0 }
             for line in lines {
-                for one in m.people { covered += marked(one.spans, line.start + lag, line.end + lag) }
+                for i in 0..m.people.len() {
+                    covered += marked_after(m.people[i].spans, mut cursors[i], line.start + lag, line.end + lag)
+                }
             }
             if covered > most + 1e-9 {
                 best = lag
@@ -224,7 +228,23 @@ pub fn MeetMarks.names(m: MeetMarks, lines: [MeetMarks.Line]) -> MeetMarks.Namin
 
 /// The seconds of `spans` from `from` to `to`.
 priv fn marked(spans: [Span], from: f64, to: f64) -> f64 {
-    let at = spans.partition_point { span => span.end <= from }
+    marked_at(spans, spans.partition_point({ span => span.end <= from }), from, to)
+}
+
+/// The same, with the search begun at `cursor`, the place the stretch before this one left: lines come in the order they were said, so the next place is nearly always there or one on.
+@inline
+priv fn marked_after(spans: [Span], mut cursor: u64, from: f64, to: f64) -> f64 {
+    if cursor > 0 && spans[cursor - 1].end > from {
+        cursor = spans.partition_point { span => span.end <= from }
+    } else {
+        while cursor < spans.len() && spans[cursor].end <= from { cursor += 1 }
+    }
+    marked_at(spans, cursor, from, to)
+}
+
+@inline
+priv fn marked_at(spans: [Span], first: u64, from: f64, to: f64) -> f64 {
+    let at = first
     let total = 0.0
     while at < spans.len() && spans[at].start < to {
         let time = std.num.min(spans[at].end, to) - std.num.max(spans[at].start, from)
