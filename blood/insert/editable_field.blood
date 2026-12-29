@@ -1,0 +1,20 @@
+namespace awaaz.insert
+
+/// What an undo needs to know about the element with keyboard focus.
+@derive(Eq, Show)
+pub struct EditableField {
+    /// Whether the element takes typed text.
+    pub is_editable: bool
+    /// Whether it is a password field; its value is then never read.
+    pub is_secure: bool
+    /// Whether its selected text attribute can be set, which deletes without a key stroke.
+    pub is_selected_text_settable: bool
+    /// The element's text, `.None` when Accessibility does not expose it or the field is secure.
+    pub value: Option<str>
+    /// Whether it is part of a web page (a browser, an Electron app, a web view), or the page itself.
+    pub is_web_content: bool = false
+    /// The element itself, `.None` when it cannot be named.
+    pub element: Option<FieldRef> = .None
+    /// Its selected UTF-16 range, `.None` when unreadable.
+    pub selection: Option<awaaz.core.Range> = .None
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "awaaz.insert"
+    caps: []
+    deps: [Dep { name: "awaaz.core" }]
+    test_caps: [.Random, .Clock]
+}

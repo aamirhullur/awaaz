@@ -1,0 +1,561 @@
+namespace awaaz.insert
+
+// ADR 0005 D72
+pub const LENGTH_CAP: u64 = 20000
+// ADR 0005 D73
+priv const WATCH_MARGIN: u64 = 64
+// ADR 0005 D74
+priv const BLANK_LENGTH: u64 = 2
+// ADR 0005 D75
+pub const READ_BACK_WAIT: f64 = 0.5
+// ADR 0005 D76
+priv const IDLE_TIMEOUT: f64 = 15.0
+// ADR 0005 D77
+priv const LONGEST_WATCH: f64 = 300.0
+// ADR 0005 D78
+priv const STABLE_FOR: f64 = 2.0
+// ADR 0005 D79
+priv const INPUT_WINDOW: f64 = 1.0
+// ADR 0005 D80
+priv const OWN_WRITE_WINDOW: f64 = 1.0
+// ADR 0005 D81
+priv const FAILED_READ_LIMIT: u32 = 8
+/// Before any time on the uptime clock.
+priv const NEVER: f64 = -std.f64.INFINITY
+// ADR 0005 D82
+priv const UNWATCHED_CLASSES: [str; 8] = [
+    "xterm", "xterm-helper-textarea", "monaco-editor", "inputarea", "native-edit-context"
+    "CodeMirror", "cm-editor", "cm-content"
+]
+
+@derive(Copy, Eq, Show)
+pub enum FieldEvent {
+    ValueChanged(FieldRef)
+    SelectionChanged(FieldRef)
+    Destroyed(FieldRef)
+    FocusChanged { pid: i32 }
+    AppActivated { pid: i32 }
+    AppDeactivated { pid: i32 }
+}
+
+// ADR 0005 D83
+/// Why a watch ended.
+@derive(Copy, Eq, Show)
+pub enum WatchStop {
+    FieldEmptied
+    ElementDestroyed
+    NextTake
+    TimedOut
+    Secure
+    TooLong
+    Invalid
+    Unreadable
+    Straddled
+    UndoneInApp
+    OwnWrite
+    LostTrack
+    AppQuit
+    SystemAsleep
+    Composing
+    Unstable
+    StaleRead
+    Stopped
+}
+
+/// The ending a result reports, or `.None` when the watch ends without one.
+pub fn WatchStop.ending(s: WatchStop) -> Option<WatchEnding> {
+    match s {
+        .FieldEmptied => .Some(.FieldEmptied)
+        .ElementDestroyed => .Some(.ElementDestroyed)
+        .NextTake => .Some(.NextTake)
+        .TimedOut => .Some(.TimedOut)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq)
+priv enum WatchTrigger { Notification, Poll, Resume, Final }
+
+// ADR 0005 D256
+/// How a read of some units went; they are in the caller's buffer after `Units`.
+@derive(Copy, Eq)
+priv enum WatchRead { Units, Failed(FieldReadError), Moved }
+
+priv struct PendingWatch { take: std.Uuid, receipt: awaaz.core.Receipt, field: FieldRef, began: f64, deadline: f64 }
+
+priv struct Watch {
+    id: u64
+    take: std.Uuid
+    // ADR 0005 D84
+    message: std.Uuid
+    field: FieldRef
+    bundle_id: Option<str>
+    app_name: Option<str>
+    pasted_at_ms: i64
+    pasted: str
+    began: f64
+    area: WatchedRegion
+    window: FieldWindow
+    heard_value_change: bool = false
+    is_touched_by_other: bool = false
+    is_focused: bool = true
+    is_suspended: bool = false
+    last_activity: f64
+    last_edit: Option<f64> = .None
+    key_downs_at_read: u32
+    failed_reads: u32 = 0
+    own_write_until: f64 = NEVER
+}
+
+// ADR 0005 D71
+/// Watches the pasted regions in the person's fields until they are done with them. One task owns it and brings it events, the clock's ticks and the takes; `results` fills as watches end.
+pub struct FieldWatchEngine {
+    /// The results no one has taken yet, oldest first.
+    pub results: Vec<FieldWatchResult> = []
+    priv pending: Vec<PendingWatch> = []
+    priv watches: Vec<Watch> = []
+    priv next_id: u64 = 0
+    priv last_own_write: f64 = NEVER
+    /// The units last read, kept for its room.
+    priv read: Vec<u16> = []
+}
+
+// ADR 0005 D85
+pub fn FieldWatchEngine.new() -> FieldWatchEngine { FieldWatchEngine {} }
+
+// ADR 0005 D86
+/// Whether nothing is watched, so no tick is needed.
+pub fn FieldWatchEngine.is_idle(e: FieldWatchEngine) -> bool { e.pending.is_empty() && e.watches.is_empty() }
+
+pub fn FieldWatchEngine.watch_count(e: FieldWatchEngine) -> u64 { e.watches.len() }
+
+/// The pastes not read back yet.
+pub fn FieldWatchEngine.pending_count(e: FieldWatchEngine) -> u64 { e.pending.len() }
+
+/// Hands over the results so far.
+pub fn FieldWatchEngine.take_results(mut e: FieldWatchEngine) -> Vec<FieldWatchResult> { std.mem.take(mut e.results) }
+
+// ADR 0005 D87
+/// Starts watching the paste `receipt` records, made at `time`.
+pub fn FieldWatchEngine.begin(mut e: FieldWatchEngine, move receipt: awaaz.core.Receipt, take: std.Uuid, time: f64) needs { WatchedFields, std.Log } {
+    e.own_write(receipt.pid, time)
+    if receipt.text.is_empty() { return }
+    if is_terminal(receipt.bundle_id) {
+        std.Log.debug("not watching take $take: a terminal")
+        return
+    }
+    let .Some(field) = WatchedFields.focused() else {
+        std.Log.debug("not watching take $take: nothing focused")
+        return
+    }
+    if receipt.pid is .Some(pid) && pid != field.pid || WatchedFields.is_secure(field) {
+        std.Log.debug("not watching take $take: another or secure field")
+        return
+    }
+    if holds_unwatched(WatchedFields.class_names(field)) {
+        std.Log.debug("not watching take $take: a terminal or editor")
+        return
+    }
+    let _ = WatchedFields.observe(field)
+    e.pending.push(PendingWatch { take, receipt, field, began: time, deadline: time + READ_BACK_WAIT })
+}
+
+// ADR 0005 D88
+/// The next take's hotkey went down: watches in the focused element re-read and go on, every other watch ends.
+pub fn FieldWatchEngine.take_will_start(mut e: FieldWatchEngine) needs { WatchedFields, InputClock, std.Log } {
+    let focused = WatchedFields.focused()
+    e.drop_pending({ p => focused != .Some(p.field) })
+    for id in e.all_ids() {
+        if e.index_of(id) is .Some(i) && !e.watches[i].is_suspended && e.watches[i].is_focused { e.refresh(id, .Final) }
+        if e.index_of(id) is .Some(i) && focused != .Some(e.watches[i].field) { e.end(id, .NextTake) }
+    }
+}
+
+// ADR 0005 D89
+/// Awaaz writes into `pid`'s focused element at `time`; `.None` when the process is not known.
+pub fn FieldWatchEngine.own_write(mut e: FieldWatchEngine, pid: Option<i32>, time: f64) {
+    e.last_own_write = std.num.max(e.last_own_write, time)
+    for i in 0..e.watches.len() {
+        if pid is .None || pid == .Some(e.watches[i].field.pid) { e.watches[i].own_write_until = time + OWN_WRITE_WINDOW }
+    }
+}
+
+pub fn FieldWatchEngine.end_all(mut e: FieldWatchEngine, stop: WatchStop) needs { WatchedFields, InputClock, std.Log } {
+    e.drop_pending({ _p => true })
+    for id in e.all_ids() { e.end(id, stop) }
+}
+
+pub fn FieldWatchEngine.app_terminated(mut e: FieldWatchEngine, pid: i32) needs { WatchedFields, InputClock, std.Log } {
+    e.drop_pending({ p => p.field.pid == pid })
+    for id in e.ids_in(pid) { e.end(id, .AppQuit) }
+}
+
+pub fn FieldWatchEngine.handle(mut e: FieldWatchEngine, event: FieldEvent) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    match event {
+        .ValueChanged(field) => {
+            for i in 0..e.pending.len() {
+                if e.pending[i].field == field {
+                    e.complete_read_back(i, false)
+                    break
+                }
+            }
+            for id in e.ids_of(field) {
+                if e.index_of(id) is .Some(i) { e.watches[i].heard_value_change = true }
+                e.refresh(id, .Notification)
+            }
+        }
+        .SelectionChanged(field) => {
+            for id in e.ids_of(field) { e.refresh(id, .Notification) }
+        }
+        .Destroyed(field) => {
+            e.drop_pending({ p => p.field == field })
+            for id in e.ids_of(field) { e.end(id, .ElementDestroyed) }
+        }
+        .FocusChanged { pid } | .AppActivated { pid } => {
+            for id in e.ids_in(pid) {
+                let .Some(i) = e.index_of(id) else { continue }
+                let was_suspended = e.watches[i].is_suspended
+                let focused = WatchedFields.is_focused(e.watches[i].field)
+                e.watches[i].is_focused = focused
+                if focused && was_suspended { e.resume(id) }
+            }
+        }
+        .AppDeactivated { pid } => {
+            for id in e.ids_in(pid) { e.suspend(id) }
+        }
+    }
+}
+
+// ADR 0005 D90
+/// Looks at every watch, for the apps that send no notification and for the limits. Called every quarter second while the engine is not idle.
+pub fn FieldWatchEngine.tick(mut e: FieldWatchEngine) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    let now = InputClock.now()
+    let at: u64 = 0
+    while at < e.pending.len() {
+        if now >= e.pending[at].deadline { e.complete_read_back(at, true) } else { at += 1 }
+    }
+    if e.watches.is_empty() { return }
+    let frontmost = WatchedFields.frontmost_pid()
+    let fields: Vec<FieldRef> = []
+    for w in e.watches {
+        if !fields.contains(w.field) { fields.push(w.field) }
+    }
+    for field in fields {
+        let in_front = frontmost == .Some(field.pid)
+        let ids = e.ids_of(field)
+        for id in ids {
+            let .Some(i) = e.index_of(id) else { continue }
+            let focused = in_front && WatchedFields.is_focused(field)
+            if e.watches[i].is_suspended {
+                if focused { e.resume(id) }
+                continue
+            }
+            if !in_front {
+                e.suspend(id)
+                continue
+            }
+            e.watches[i].is_focused = focused
+            e.refresh(id, .Poll)
+        }
+        e.time_out(ids, now)
+    }
+}
+
+// ADR 0005 D91
+/// Ends the watches of one element that are over their limit or idle.
+priv fn FieldWatchEngine.time_out(mut e: FieldWatchEngine, ids: [u64], now: f64) needs { WatchedFields, InputClock, std.Log } {
+    let oldest = std.f64.INFINITY
+    let active = NEVER
+    let any_suspended = false
+    let all_quiet = true
+    let element: Option<FieldRef> = .None
+    for id in ids {
+        let .Some(i) = e.index_of(id) else { continue }
+        oldest = std.num.min(oldest, e.watches[i].began)
+        active = std.num.max(active, e.watches[i].last_activity)
+        any_suspended = any_suspended || e.watches[i].is_suspended
+        all_quiet = all_quiet && is_quiet(e.watches[i], now)
+        element = .Some(e.watches[i].field)
+    }
+    let .Some(field) = element else { return }
+    if now - oldest >= LONGEST_WATCH {
+        for id in ids {
+            let .Some(i) = e.index_of(id) else { continue }
+            let stop: WatchStop = if e.watches[i].is_suspended { .TimedOut }
+                else if !is_quiet(e.watches[i], now) { .Unstable }
+                else if WatchedFields.is_composing(field) { .Composing }
+                else { .TimedOut }
+            e.end(id, stop)
+        }
+        return
+    }
+    if any_suspended || now - active < IDLE_TIMEOUT || !all_quiet || WatchedFields.is_composing(field) { return }
+    for id in ids { e.end(id, .TimedOut) }
+}
+
+priv fn is_quiet(w: Watch, now: f64) -> bool { now - (w.last_edit ?? w.began) >= STABLE_FOR }
+
+/// Looks for a paste in its field and starts its watch; `last` when it is not looked for again.
+priv fn FieldWatchEngine.complete_read_back(mut e: FieldWatchEngine, at: u64, last: bool) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    let field = e.pending[at].field
+    let .Some(location) = PasteLocation.read_back(e.pending[at].receipt, field) else {
+        if last {
+            std.Log.debug("not watching take ${e.pending[at].take}: the read-back failed")
+            let _ = (try e.pending.remove(at)).ok()
+            WatchedFields.unobserve(field)
+        }
+        return
+    }
+    let .Some(item) = (try e.pending.remove(at)).ok() else { return }
+    // ADR 0005 D92
+    let message: Option<std.Uuid> = .None
+    for w in e.watches {
+        if w.field == field {
+            message = .Some(w.message)
+            break
+        }
+    }
+    // The take's own id is as unique as a new one, and does for want of random bytes.
+    let shared = message ?? (try std.Uuid.v4()).ok() ?? item.take
+    let count = location.units.len()
+    let lo = location.range.lo.saturating_sub(WATCH_MARGIN)
+    let hi = std.num.min(count, location.range.hi + WATCH_MARGIN)
+    std.Log.info("watching take ${item.take}, ${location.range.len()} units")
+    e.watches.push(Watch {
+        id: e.next_id
+        take: item.take
+        message: shared
+        field
+        pasted_at_ms: item.receipt.inserted_at_ms
+        bundle_id: item.receipt.bundle_id.clone()
+        app_name: item.receipt.app_name.clone()
+        pasted: location.text()
+        began: item.began
+        area: WatchedRegion { range: location.range }
+        window: FieldWindow { start: lo, units: location.units[lo..hi].to_vec(), field_count: count }
+        last_activity: InputClock.now()
+        key_downs_at_read: InputClock.key_down_count()
+    })
+    e.next_id += 1
+}
+
+// ADR 0005 D93
+/// Reads what may have changed in a watch's field and moves its region, or ends it.
+priv fn FieldWatchEngine.refresh(mut e: FieldWatchEngine, id: u64, trigger: WatchTrigger) needs { WatchedFields, InputClock, std.Log } {
+    let .Some(i) = e.index_of(id) else { return }
+    let field = e.watches[i].field
+    let now = InputClock.now()
+    if WatchedFields.is_secure(field) { return e.end(id, .Secure) }
+    let count = match try WatchedFields.character_count(field) {
+        .Ok(n) => n
+        .Err(error) => return e.failed_read(id, error)
+    }
+    if count == 0 { return e.end_element(field, .FieldEmptied) }
+    if count <= BLANK_LENGTH {
+        match read_units(field, awaaz.core.Range { lo: 0, hi: count }, count, mut e.read) {
+            .Moved => return
+            .Units => if is_blank_units(e.read) { return e.end_element(field, .FieldEmptied) }
+            .Failed(_) => {}
+        }
+    }
+    if count > LENGTH_CAP { return e.end(id, .TooLong) }
+    // ADR 0005 D94
+    if count == e.watches[i].window.field_count && trigger == .Poll && e.watches[i].heard_value_change { return }
+    let span = e.watches[i].window.span(count)
+    match read_units(field, span, count, mut e.read) {
+        .Units => {}
+        .Failed(error) => return e.failed_read(id, error)
+        .Moved => return
+    }
+    let owning = now < e.watches[i].own_write_until
+    let area = e.watches[i].area
+    let edited = false
+    match e.watches[i].window.change(count, e.read, span.lo) {
+        .Unchanged => {}
+        .Shifted { by } => {
+            let _ = area.apply(FieldEdit {
+                location: 0
+                removed: std.num.max(0, -by).to_u64()
+                inserted: std.num.max(0, by).to_u64()
+            }, false)
+        }
+        .Edit { first, last, removed, inserted } => {
+            let location = edit_location(first, last, inserted, field)
+            match area.apply(FieldEdit { location, removed, inserted }, owning) {
+                .Outside(_) => {}
+                .Inside => {
+                    if owning { return e.end(id, .OwnWrite) }
+                    edited = true
+                }
+                .Straddles => return e.end(id, if owning { .OwnWrite } else { .Straddled })
+                .ReplacedWhole => return e.end(id, if owning { .OwnWrite } else { .UndoneInApp })
+            }
+        }
+        .Unresolved => return e.end(id, if owning { .OwnWrite } else { .LostTrack })
+    }
+    let by_other = edited && (trigger == .Resume || !is_user_input(now, e.last_own_write))
+    let lo = area.range.lo.saturating_sub(WATCH_MARGIN)
+    let hi = std.num.min(count, area.range.hi + WATCH_MARGIN)
+    let from = lo - std.num.min(lo, span.lo)
+    if lo < span.lo || hi > span.hi {
+        match read_units(field, awaaz.core.Range { lo, hi }, count, mut e.read) {
+            .Units => from = 0
+            .Failed(error) => return e.failed_read(id, error)
+            .Moved => return
+        }
+    }
+    let units: [u16] = e.read[from..from + (hi - lo)]
+    let moved = count != e.watches[i].window.field_count || units != e.watches[i].window.units[..]
+    if moved { e.watches[i].window.units = units.to_vec() }
+    e.watches[i].window.start = lo
+    e.watches[i].window.field_count = count
+    e.watches[i].area = area
+    if edited { e.watches[i].last_edit = .Some(now) }
+    if by_other { e.watches[i].is_touched_by_other = true }
+    e.watches[i].key_downs_at_read = InputClock.key_down_count()
+    e.watches[i].failed_reads = 0
+    if moved && e.watches[i].is_focused { e.watches[i].last_activity = now }
+}
+
+priv fn is_blank_units(units: [u16]) -> bool {
+    for u in units {
+        if !is_white(u.to_u32()) && u != 0x200B { return false }
+    }
+    true
+}
+
+// ADR 0005 D256
+/// Reads `range` of a field of `count` units into `out`, and that the field still has as many.
+priv fn read_units(field: FieldRef, range: awaaz.core.Range, count: u64, mut out: Vec<u16>) -> WatchRead needs { WatchedFields } {
+    let text = (try WatchedFields.string_in(field, range)).ok()
+    match try WatchedFields.character_count(field) {
+        .Ok(n) => if n != count { return .Moved }
+        .Err(error) => return .Failed(error)
+    }
+    let .Some(t) = text else { return .Failed(.Failed) }
+    out.clear()
+    std.utf16.utf8_to_utf16_into(t, mut out)
+    if out.len() == range.len() { .Units } else { .Failed(.Failed) }
+}
+
+priv fn FieldWatchEngine.failed_read(mut e: FieldWatchEngine, id: u64, error: FieldReadError) needs { WatchedFields, InputClock, std.Log } {
+    if error == .Invalid { return e.end(id, .Invalid) }
+    let .Some(i) = e.index_of(id) else { return }
+    e.watches[i].failed_reads += 1
+    if e.watches[i].failed_reads >= FAILED_READ_LIMIT { e.end(id, .Unreadable) }
+}
+
+// ADR 0005 D95
+/// Which of the places an edit could be is where it was, told by the caret it left.
+priv fn edit_location(first: u64, last: u64, inserted: u64, field: FieldRef) -> u64 needs { WatchedFields } {
+    if first == last { return last }
+    let .Some(caret) = WatchedFields.selection(field) else { return last }
+    if caret.lo < first + inserted || caret.lo > last + inserted { return last }
+    caret.lo - inserted
+}
+
+// ADR 0005 D96
+priv fn is_user_input(now: f64, last_own_write: f64) -> bool needs { InputClock } {
+    let last = InputClock.last_input()
+    now - last <= INPUT_WINDOW && last > last_own_write
+}
+
+priv fn FieldWatchEngine.suspend(mut e: FieldWatchEngine, id: u64) {
+    let .Some(i) = e.index_of(id) else { return }
+    e.watches[i].is_suspended = true
+    e.watches[i].is_focused = false
+}
+
+priv fn FieldWatchEngine.resume(mut e: FieldWatchEngine, id: u64) needs { WatchedFields, InputClock, std.Log } {
+    let .Some(i) = e.index_of(id) else { return }
+    e.watches[i].is_suspended = false
+    e.watches[i].is_focused = true
+    e.watches[i].last_activity = InputClock.now()
+    e.refresh(id, .Resume)
+}
+
+// ADR 0005 D97
+/// Ends every watch in one element.
+priv fn FieldWatchEngine.end_element(mut e: FieldWatchEngine, field: FieldRef, stop: WatchStop) needs { WatchedFields, InputClock, std.Log } {
+    for id in e.ids_of(field) { e.end(id, stop) }
+}
+
+// ADR 0005 D98
+priv fn FieldWatchEngine.end(mut e: FieldWatchEngine, id: u64, why: WatchStop) needs { WatchedFields, InputClock, std.Log } {
+    let .Some(i) = e.index_of(id) else { return }
+    let .Some(w) = (try e.watches.remove(i)).ok() else { return }
+    WatchedFields.unobserve(w.field)
+    let stop = why
+    if (stop == .FieldEmptied || stop == .ElementDestroyed) && !w.is_suspended
+        && InputClock.key_down_count().wrapping_sub(w.key_downs_at_read) > 1 {
+        stop = .StaleRead
+    }
+    if stop == .NextTake && !w.is_suspended && WatchedFields.is_composing(w.field) { stop = .Composing }
+    std.Log.info("watch on take ${w.take} ended: $stop")
+    let .Some(ending) = stop.ending() else { return }
+    let now = InputClock.now()
+    let range: Option<awaaz.core.Range> = if ending == .FieldEmptied || ending == .ElementDestroyed { .None } else { .Some(w.area.range) }
+    let last_edit_after: Option<f64> = match w.last_edit { .Some(at) => .Some(at - w.began), .None => .None }
+    e.results.push(FieldWatchResult {
+        final_text: watched_text(w)
+        take: w.take
+        message: w.message
+        bundle_id: w.bundle_id
+        app_name: w.app_name
+        pasted: w.pasted
+        is_all_user: !w.is_touched_by_other
+        ending
+        pasted_at_ms: w.pasted_at_ms
+        last_edit_after
+        ended_after: now - w.began
+        range
+        pid: .Some(w.field.pid)
+    })
+}
+
+priv fn watched_text(w: Watch) -> str {
+    let r = w.area.range
+    if r.lo < w.window.start || r.hi > w.window.end() || r.hi < r.lo { return "" }
+    std.utf16.utf16_to_utf8_lossy(w.window.units[r.lo - w.window.start..r.hi - w.window.start])
+}
+
+priv fn FieldWatchEngine.index_of(e: FieldWatchEngine, id: u64) -> Option<u64> {
+    for i in 0..e.watches.len() {
+        if e.watches[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn FieldWatchEngine.all_ids(e: FieldWatchEngine) -> Vec<u64> { [w.id for w in e.watches] }
+priv fn FieldWatchEngine.ids_of(e: FieldWatchEngine, field: FieldRef) -> Vec<u64> { [w.id for w in e.watches if w.field == field] }
+priv fn FieldWatchEngine.ids_in(e: FieldWatchEngine, pid: i32) -> Vec<u64> { [w.id for w in e.watches if w.field.pid == pid] }
+
+/// Lets go of the pastes not read back yet that `gone` picks.
+priv fn FieldWatchEngine.drop_pending(mut e: FieldWatchEngine, gone: |PendingWatch| -> bool) needs { WatchedFields } {
+    let at: u64 = 0
+    while at < e.pending.len() {
+        if gone(e.pending[at]) {
+            WatchedFields.unobserve(e.pending[at].field)
+            let _ = (try e.pending.remove(at)).ok()
+        } else {
+            at += 1
+        }
+    }
+}
+
+priv fn holds_unwatched(names: [str]) -> bool {
+    for n in names {
+        for u in UNWATCHED_CLASSES {
+            if n == u { return true }
+        }
+    }
+    false
+}
+
+/// Whether the app is a terminal, whose text is never watched.
+pub fn is_terminal(bundle_id: Option<str>) -> bool {
+    let terminal = awaaz.core.AppProfile.terminal()
+    let wanted = terminal.id.clone()
+    let resolver = awaaz.core.AppProfileResolver.new([terminal], awaaz.core.AppProfile.default())
+    resolver.profile(bundle_id).id == wanted
+}

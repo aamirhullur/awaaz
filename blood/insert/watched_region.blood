@@ -1,0 +1,91 @@
+namespace awaaz.insert
+
+// ADR 0005 D69
+/// One change to a field's text, in UTF-16 units.
+@derive(Copy, Eq, Show)
+pub struct FieldEdit { pub location: u64, pub removed: u64 = 0, pub inserted: u64 = 0 }
+
+@inline
+priv fn edit_delta(e: FieldEdit) -> i64 { e.inserted.to_i64() - e.removed.to_i64() }
+
+@derive(Copy, Eq, Show)
+pub enum RegionEffect {
+    Outside { shift: i64 }
+    Inside
+    Straddles
+    // ADR 0005 D160
+    ReplacedWhole
+}
+
+// ADR 0005 D159
+/// Where a paste's text is in its field, as edits move and change it.
+@derive(Copy, Eq, Show)
+pub struct WatchedRegion {
+    // ADR 0005 D161
+    pub range: awaaz.core.Range
+    pub is_edited: bool = false
+    // ADR 0005 D162
+    pub is_open_at_start: bool = false
+    // ADR 0005 D163
+    pub is_open_at_end: bool = false
+}
+
+// ADR 0005 D164
+/// Moves the region by an edit to its field; `own` for one Awaaz made itself.
+pub fn WatchedRegion.apply(mut r: WatchedRegion, edit: FieldEdit, own: bool) -> RegionEffect {
+    let lo = r.range.lo
+    let hi = r.range.hi
+    if edit.removed == 0 {
+        if own { r.close() }
+        return r.insert(edit)
+    }
+    let end = edit.location + edit.removed
+    if !r.is_edited && !r.range.is_empty() && edit.location == lo && end == hi { return .ReplacedWhole }
+    if end <= lo {
+        r.range = awaaz.core.Range { lo: lo + edit.inserted - edit.removed, hi: hi + edit.inserted - edit.removed }
+        r.close()
+        return .Outside { shift: edit_delta(edit) }
+    }
+    if edit.location >= hi {
+        r.close()
+        return .Outside { shift: 0 }
+    }
+    if edit.location < lo || end > hi { return .Straddles }
+    r.range = awaaz.core.Range { lo, hi: hi + edit.inserted - edit.removed }
+    r.is_edited = true
+    r.is_open_at_start = edit.location == lo && edit.inserted == 0
+    r.is_open_at_end = end == hi
+    .Inside
+}
+
+priv fn WatchedRegion.insert(mut r: WatchedRegion, edit: FieldEdit) -> RegionEffect {
+    let lo = r.range.lo
+    let hi = r.range.hi
+    let at_start = edit.location == lo
+    let at_end = edit.location == hi
+    if at_end && r.is_open_at_end || at_start && r.is_open_at_start {
+        r.range = awaaz.core.Range { lo, hi: hi + edit.inserted }
+        r.is_edited = true
+        r.is_open_at_end = at_end
+        r.is_open_at_start = false
+        return .Inside
+    }
+    if edit.location <= lo {
+        r.range = awaaz.core.Range { lo: lo + edit.inserted, hi: hi + edit.inserted }
+        r.close()
+        return .Outside { shift: edit.inserted.to_i64() }
+    }
+    if edit.location >= hi {
+        r.close()
+        return .Outside { shift: 0 }
+    }
+    r.range = awaaz.core.Range { lo, hi: hi + edit.inserted }
+    r.is_edited = true
+    r.close()
+    .Inside
+}
+
+priv fn WatchedRegion.close(mut r: WatchedRegion) {
+    r.is_open_at_start = false
+    r.is_open_at_end = false
+}

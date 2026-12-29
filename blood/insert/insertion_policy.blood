@@ -1,0 +1,22 @@
+namespace awaaz.insert
+
+/// Whether the text goes into the focused field, stays on the clipboard, or goes nowhere, and why.
+@derive(Eq, Show)
+pub enum InsertionDecision {
+    Paste
+    ClipboardOnly { reason: str }
+    // ADR 0005 D231
+    /// Neither pasted nor copied: the focused field is secure.
+    Refuse { reason: str }
+}
+
+// ADR 0005 D232
+/// The focus guard: pastes into whatever editable, non-secure element has focus at release, in whichever app.
+pub fn InsertionDecision.at(now: Option<awaaz.core.FocusSnapshot>) -> InsertionDecision {
+    let .Some(focus) = now else { return .ClipboardOnly { reason: "No element has keyboard focus." } }
+    if focus.is_secure { return .Refuse { reason: "The focused field is a password field." } }
+    if !focus.is_editable {
+        return .ClipboardOnly { reason: "The focused element (${focus.role}) does not accept typed text." }
+    }
+    .Paste
+}

@@ -1,0 +1,43 @@
+namespace awaaz.insert
+
+// ADR 0005 D59
+priv const CARET_REACH: u64 = 2
+
+// ADR 0005 D214
+/// The characters on either side of the caret, or of the selection a paste would replace. A character is a grapheme cluster, as Swift's is.
+@derive(Eq, Show)
+pub struct CaretSurroundings {
+    /// The character just before; `.None` at the start of the field.
+    pub before: Option<str> = .None
+    /// The character just after; `.None` at the end of the field.
+    pub after: Option<str> = .None
+}
+
+// ADR 0005 D60
+pub fn CaretSurroundings.read(f: FieldRef) -> Option<CaretSurroundings> needs { WatchedFields } {
+    let .Some(selection) = WatchedFields.selection(f) else { return .None }
+    let .Some(count) = (try WatchedFields.character_count(f)).ok() else { return .None }
+    if selection.hi > count { return .None }
+    let leading = awaaz.core.Range { lo: selection.lo.saturating_sub(CARET_REACH), hi: selection.lo }
+    let trailing = awaaz.core.Range { lo: selection.hi, hi: std.num.min(selection.hi + CARET_REACH, count) }
+    // ADR 0005 D61
+    let before = if leading.is_empty() { "" } else {
+        let .Some(text) = (try WatchedFields.string_in(f, leading)).ok() else { return .None }
+        text
+    }
+    let after = if trailing.is_empty() { "" } else {
+        let .Some(text) = (try WatchedFields.string_in(f, trailing)).ok() else { return .None }
+        text
+    }
+    .Some(CaretSurroundings { before: last_character(before), after: first_character(after) })
+}
+
+priv fn first_character(s: str) -> Option<str> {
+    if s.is_empty() { return .None }
+    .Some(s[0..std.text.next_grapheme(s, 0)].clone())
+}
+
+priv fn last_character(s: str) -> Option<str> {
+    if s.is_empty() { return .None }
+    .Some(s[std.text.prev_grapheme(s, s.len())..].clone())
+}

@@ -1,0 +1,66 @@
+/// The undo guard: pure rules that prove the pasted text is still where it went before anything is deleted.
+namespace awaaz.insert
+
+/// Whether an undo may delete, and what: the pasted text's UTF-16 range in the field, or why not.
+@derive(Eq, Show)
+pub enum UndoDecision {
+    Delete(awaaz.core.Range)
+    Refuse { reason: str }
+}
+
+/// Deletes only in the app the text went to, in an editable, non-secure, readable element still holding the pasted text.
+pub fn UndoDecision.of(receipt: awaaz.core.Receipt, frontmost_bundle_id: Option<str>, field: Option<EditableField>) -> UndoDecision {
+    if receipt.bundle_id is .None || receipt.bundle_id != frontmost_bundle_id {
+        return .Refuse { reason: "The app the text went to is not in front." }
+    }
+    let .Some(f) = field else { return .Refuse { reason: "No element has keyboard focus." } }
+    if f.is_secure { return .Refuse { reason: "The focused field is a password field." } }
+    if !f.is_editable { return .Refuse { reason: "The focused element does not accept typed text." } }
+    let .Some(value) = f.value else { return .Refuse { reason: "The focused field's text cannot be read." } }
+    let .Some(range) = pasted_range(receipt.text, value, receipt.anchor_caret) else {
+        return .Refuse { reason: "The pasted text is no longer where it was pasted." }
+    }
+    .Delete(range)
+}
+
+// ADR 0005 D249
+/// The UTF-16 range of `pasted` in `value` when it still ends at `anchor`, the caret right after the paste. The field may show a no-break space where a space was pasted.
+pub fn pasted_range(pasted: str, value: str, anchor: Option<i64>) -> Option<awaaz.core.Range> {
+    let .Some(end) = anchor else { return .None }
+    if pasted.is_empty() || end < 0 { return .None }
+    let hi = end.to_u64()
+    let count = awaaz.core.utf16_len(pasted)
+    if count > hi || hi > awaaz.core.utf16_len(value) { return .None }
+    let lo = hi - count
+    let from = awaaz.core.byte_offset(value, lo)
+    // Offsets inside a surrogate pair hold no whole character, so nothing pasted starts or ends there.
+    if awaaz.core.utf16_offset(value, from) != lo { return .None }
+    let at = from
+    let wanted: u64 = 0
+    let read: [u8] = value
+    let sent: [u8] = pasted
+    while wanted < sent.len() {
+        if at >= read.len() { return .None }
+        if read[at] == sent[wanted] {
+            at += 1
+            wanted += 1
+        } else if sent[wanted] == 0x20 && read[at] == 0xC2 && at + 1 < read.len() && read[at + 1] == 0xA0 {
+            at += 2
+            wanted += 1
+        } else {
+            return .None
+        }
+    }
+    .Some(awaaz.core.Range { lo, hi })
+}
+
+/// How an undo of the last take ended.
+@derive(Eq, Show)
+pub enum UndoOutcome {
+    /// The pasted text was found where it went and deleted.
+    Undone
+    /// There is no paste to undo.
+    NothingToUndo
+    /// Nothing was touched: the text could not be proven still there, or the field refused.
+    Refused { reason: str }
+}

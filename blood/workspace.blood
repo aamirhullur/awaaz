@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "hotkey", "bench", "mac", "appkit", "input", "probe", "shell"]
+    members: ["core", "hotkey", "insert", "bench", "mac", "appkit", "input", "probe", "shell"]
 }
