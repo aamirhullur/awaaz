@@ -69,7 +69,7 @@ struct NeverMuteList: View {
     }
 
     private func refresh() async {
-        playing = await Task.detached { OtherAudioMuter.playingApps() }.value
+        playing = await Blocking.run { OtherAudioMuter.playingApps() }
     }
 
     private func row(_ app: AwaazCore.Settings.MuteException) -> some View {

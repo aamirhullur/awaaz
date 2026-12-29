@@ -72,8 +72,10 @@ def around(code, offset):
 
 
 def detached_sync(text, code):
-    for found in re.finditer(r"\bTask\.detached\b(?:\([^{}]*?\))?\s*\{", code):
-        if "await" not in code[found.end():close(code, found.end() - 1)]:
+    """An `await` anywhere in the body clears it, since the rule cannot tell what holds the thread."""
+    for found in re.finditer(r"\bTask\.detached\b(?:\([^{}()]*\))?\s*(\{)|\bTask\.detached\([^{}()]*\boperation:\s*(\{)?", code):
+        opening = found.end() - 1
+        if not (found[1] or found[2]) or "await" not in code[opening:close(code, opening)]:
             yield found.start()
 
 
@@ -109,6 +111,15 @@ def unlisted_headless_flag(text, code):
             yield start
 
 
+def headless_flags_moved(paths, read):
+    """The rule above reads one file; renaming either half would end it with no sign."""
+    where = "Sources/Awaaz/App/"
+    texts = [read(p) or "" for p in paths if p.startswith(where)]
+    if not any("func runReplay()" in t and "var isHeadlessLaunch" in t for t in texts):
+        yield (f"{SELF}:1: past-bug: unlisted-headless-flag: no file in {where} holds both runReplay() "
+               "and isHeadlessLaunch, so the rule reads nothing; name what replaced them")
+
+
 def rewrites_all(text, code):
     lines = [0] + [m.end() for m in re.finditer("\n", text)]
     for start, end in functions(code):
@@ -135,8 +146,13 @@ def exact_poll(text, code):
 
 def live_question(text, code):
     for found in re.finditer(r"\.\s*(?:awaazConfirmation|alert|confirmationDialog)\s*\(", code):
-        shown = code[found.end():close(code, found.end() - 1)]
-        if "isPresented" in shown and re.search(r"\w\s*\(\s*[^)\s]", shown.split("isPresented")[0]):
+        title = re.match(r"[^{}]*?\bisPresented\b", code[found.end():])
+        if not title:
+            continue
+        title = title[0].removesuffix("isPresented")
+        first = code.count("\n", 0, found.start())
+        written = "\n".join(text.split("\n")[first:first + title.count("\n") + 1]).split("isPresented")[0]
+        if re.search(r"\w\s*\(\s*[^)\s]", title) or "\\(" in written:
             yield found.start()
 
 
@@ -145,8 +161,13 @@ def failed_task_kept(text, code):
         body = code[start:end]
         for guarded in re.finditer(r"\b(?:guard|if)\b[^{}]*?\b(\w+)\s*==\s*nil", body):
             name = guarded[1]
-            if re.search(rf"(?<![\w.]){name}\s*=\s*\w*[Tt]ask\b", body) and "try " in body \
-                    and not re.search(rf"(?<!\w){name}\s*=\s*nil", code):
+            kept = re.search(rf"(?<![\w.])(?:self\.)?{name}\s*=\s*(\w*[Tt]ask)\b", body)
+            if not kept or re.search(rf"(?<!\w){name}\s*=\s*nil", code):
+                continue
+            made = re.search(rf"\b{name if kept[1] == 'Task' else kept[1]}\s*=\s*Task\b[^{{}}]*\{{", body)
+            work = body[made.end():close(body, made.end() - 1)] if made else ""
+            swallows = re.search(r"\bcatch\b[^{}]*\{(?![^{}]*\bthrow\b)", work)
+            if re.search(r"\btry\s", work) and not swallows:
                 yield start + guarded.start()
 
 
@@ -154,16 +175,17 @@ def refusal_only_logged(text, code):
     for found in re.finditer(r"\bif\s+\w+\s*!=\s*(?:noErr|\.success)\s*\{", code):
         end = close(code, found.end() - 1)
         body = code[found.end():end]
-        if not re.search(r"\b(?:return|throw|continue|break)\b|=", body) \
+        besides = re.sub(r"\b(?:\w+\.)*(?:[lL]og|logger|print|NSLog)(?:\.\w+)*\([^\n]*", "", body)
+        if not re.search(r"\b(?:return|throw|continue|break)\b|=|^\s*(?:\w+\??\.)*\w+\(", besides, re.M) \
                 and not code[end + 1:].lstrip().startswith("else"):
             yield found.start()
 
 
 def commit_per_item(text, code):
-    for found in re.finditer(r"\bfor\s+[^{}\n]+\s+in\s+[^{}\n]*\{", code):
+    for found in re.finditer(r"\bfor\s+[^{}\n]+\s+in\s+[^{}\n]*\{|\.forEach\s*\{", code):
         end = close(code, found.end() - 1)
         written = re.search(
-            r"\btry[?!]?\s+(?:await\s+)?(?:\w+\.)*(?:store|takes)\.(?:save|delete|record|remove|add|update"
+            r"\btry[?!]?\s+(?:await\s+)?(?:\w+\??\.)*(?:store|takes)\??\.(?:save|delete|record|remove|add|update"
             r"|restore|insert|set)\w*\(", code[found.end():end])
         if written:
             yield found.end() + written.start()
@@ -173,7 +195,7 @@ def many_channels(text, code):
     for found in re.finditer(r"AVAudioFormat\(\s*standardFormatWithSampleRate:", code):
         made = code[found.end():close(code, code.index("(", found.start()))]
         channels = re.search(r"\bchannels:\s*(.*)$", made, re.S)
-        if channels and not re.fullmatch(r"(?:[12]|min\(.*\))\s*", channels[1], re.S):
+        if channels and not re.fullmatch(r"(?:[12]|Self\.\w+|min\(.*,\s*[12]\))\s*", channels[1], re.S):
             yield found.start()
 
 
@@ -191,6 +213,7 @@ def value_after_combine(text, code):
 
 
 def untagged_keys(text, code):
+    yield from (m.start() for m in re.finditer(r"\bkeyboardEventSource:\s*nil\b", code))
     for found in re.finditer(r"\bCGEventSource\s*\(\s*stateID", code):
         start, end = around(code, found.start())
         if not re.search(r"\.\s*userData\s*=", code[start:end]):
@@ -207,15 +230,16 @@ def unretried_load(text, code):
 def self_test_no_workflow_runs(paths, read):
     """Each script that can check itself and that no workflow asks to. This one reads the whole
     tree, so it is not a finder."""
-    run = "\n".join(read(p) or "" for p in paths if p.startswith(".github/workflows/"))
+    lines = "\n".join(read(p) or "" for p in paths if p.startswith(".github/workflows/")).split("\n")
+    run = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
     for path in paths:
         if re.fullmatch(r"script/[^/]+-selftest\.sh", path):
             command = re.escape(path)
-        elif re.fullmatch(r"script/[^/]+\.py", path) and re.search(r'[\[(,=] ?"--self-test"', read(path) or ""):
+        elif re.fullmatch(r"script/[^/]+\.py", path) and re.search(r"""[\[(,=] ?["']--self-test["']""", read(path) or ""):
             command = rf"python3 -I {re.escape(path)} --self-test"
         else:
             continue
-        if not re.search(rf"run: {command}\s*$", run, re.M):
+        if not re.search(rf"^\s*(?:- )?(?:run: )?{command}\s*$", run, re.M):
             yield (f"{path}:1: past-bug: orphan-self-test: no workflow runs this self-test, "
                    "so what it checks can break unseen; add a step")
 
@@ -250,8 +274,7 @@ def code_line(text, code, offset):
 TOOL = "a command line tool"
 RULES = [
     Rule("detached-sync", ["832079cc"], "Sources/", detached_sync,
-         "a Task.detached that awaits nothing holds a thread of the Swift pool while it works; use Blocking.run",
-         {"Sources/Awaaz/Pages/Settings/NeverMuteList.swift": (1, "a Core Audio read of a few milliseconds (ADR 0012)")}),
+         "a Task.detached that awaits nothing holds a thread of the Swift pool while it works; use Blocking.run"),
     Rule("loose-then-tight", ["4425d032"], "Sources/", loose_then_tight,
          "others can read a file between write(to:) and its permissions; create it with its mode, as TakeStore.writeOwnerOnly does",
          {"Sources/Awaaz/E2E/E2EMode.swift": (1, "the end-to-end build's throwaway key")}),
@@ -291,10 +314,12 @@ RULES = [
           "Sources/AwaazWriting/ScriptedWriter.swift": (1, "a stand-in that hangs on purpose")}),
     Rule("ui-test-sleep", ["9641019b"], "Tests/AwaazUITests/", matches(r"\b(?:Task|Thread)\.sleep\b"),
          "a screen test sets the clock it draws with, it never waits for a real one"),
-    Rule("wall-clock", ["2c2a5b34"], "Sources/Awaaz/", matches(r"(?<![\w.])Date\(\)|\bDate\.(?:now|init)\b"),
+    Rule("wall-clock", ["2c2a5b34"], "Sources/Awaaz/", matches(r"(?<![\w.])Date\(\)|\bDate\.now\b|\bDate\.init\b(?!\s*\()|:\s*Date\??\s*=\s*\.now\b"),
          "read AppClock.now, so a test that sets the time sets it here too",
          {"Sources/Awaaz/FixAWord/FixLearning.swift": (2, "how recent a notice is, against the watch's own times"),
+          "Sources/Awaaz/Reliability/CrashNotice.swift": (1, "how recent a crash is, at launch"),
           "Sources/Awaaz/Reliability/HangWatchdog.swift": (1, "names a report file"),
+          "Sources/Awaaz/Trace/TraceLine.swift": (1, "where the moving line is now, beside CACurrentMediaTime"),
           "Sources/Awaaz/Today/TodayPage.swift": (1, "an Xcode preview"),
           "Sources/Awaaz/Tools/Replay.swift": (1, TOOL)}),
     Rule("soft-wait", ["c201f139"], "Tests/", soft_wait,
@@ -314,13 +339,14 @@ RULES = [
           "Sources/AwaazAudio/SystemAudioGrant.swift": (1, "the check's tone plays on without following the output")}),
     Rule("commit-per-item", ["a114cff3"], "Sources/Awaaz/", commit_per_item,
          "each store call is a transaction of its own, so a long list freezes the window; give the store the whole list",
-         {"Sources/Awaaz/E2E/E2EFixture.swift": (4, "fills the end-to-end build's store before it opens"),
+         {"Sources/Awaaz/E2E/E2EFixture.swift": (4, "fills the end-to-end build's store at launch"),
           "Sources/Awaaz/FixAWord/FixLearning.swift": (2, "the few words of one fix"),
           "Sources/Awaaz/Take/BoxesModel.swift": (1, "boxes remembered before the store opened"),
+          "Sources/Awaaz/Take/TakeCoordinator.swift": (1, "the few takes one paste delivered"),
           "Sources/Awaaz/Tools/VocabularySync.swift": (1, TOOL)}),
     Rule("low-priority", ["55623233"], "Sources/", matches(r"(?:qos|QoS|priority)\b[^\n{]{0,40}\.(?:utility|background)\b"),
          "work a person waits for starves at this priority while the Mac is busy; use userInitiated",
-         {"Sources/AwaazParakeet/UnifiedRecognizer.swift": (1, "removes old model copies"),
+         {"Sources/AwaazParakeet/UnifiedRecognizer.swift": (1, "frees a model from memory"),
           "Sources/AwaazStore/TakeStore+Housekeeping.swift": (1, "housekeeping after the store opens")}),
     Rule("clipboard-owner", ["156d18d5", "6730e7e4"], "Sources/", matches(r"\bNSPasteboard\.general\b"),
          "only the pasteboard reader and writer touch the person's clipboard, so a refused write is seen and tests never reach it",
@@ -351,15 +377,17 @@ def problems(paths, read):
             if len(lines) > allowed:
                 where = f"{path}:{lines[-1]}"
                 known = f" (lines {', '.join(map(str, lines))}; {allowed} reviewed in {SELF})" if allowed else ""
-                found.append(f"{where}: past-bug: {rule.name}: {rule.fix}{known}; "
-                             f"the mistake {', '.join(rule.bugs)} fixed")
+                found.append(f"{where}: past-bug: {rule.name}: {rule.fix}{known}; the mistake "
+                             f"{', '.join(rule.bugs)} fixed. If this one is right, list the file "
+                             f"with the reason in RULES, {SELF}")
             elif len(lines) < allowed:
                 found.append(f"{SELF}:1: past-bug: {rule.name} allows {allowed} in {path}, "
                              f"which has {len(lines)} now; lower it")
         if SELF in paths:
             found += [f"{SELF}:1: past-bug: {rule.name} allows {path}, which is not in the repo; remove it"
                       for path in rule.allowed if path not in paths]
-    return found + list(self_test_no_workflow_runs(paths, read))
+    found += self_test_no_workflow_runs(paths, read)
+    return found + (list(headless_flags_moved(paths, read)) if SELF in paths else [])
 
 
 def git(*args, data=None):

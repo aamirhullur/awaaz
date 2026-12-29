@@ -878,7 +878,8 @@ def verdict_self_test():
     ran = "\u2714 Test run with 3 tests in 1 suite passed after 0.1 seconds.\n"
     missed = "\u2718 Test run with 3 tests in 1 suite failed after 0.1 seconds with 1 issue.\n"
     problems = []
-    real = {name: globals()[name] for name in ("Bundles", "CACHE", "ROOT", "key", "bounded")}
+    real = {name: globals()[name] for name in ("Bundles", "CACHE", "ROOT", "key", "bounded",
+                                              "crash_report")}
     for label, check, status, log, wanted in [
         ("a pass", "tests", 0, ran, True),
         ("failed tests", "tests", 1, missed, False),
@@ -905,7 +906,8 @@ def verdict_self_test():
 
         with tempfile.TemporaryDirectory() as folder:
             globals().update(Bundles=StandIn, bounded=Built, CACHE=Path(folder, "cache"),
-                             ROOT=Path(folder), key=lambda *_: "digest")
+                             ROOT=Path(folder), key=lambda *_: "digest",
+                             crash_report=lambda *_: None)
             args = argparse.Namespace(skip=[], only=[], force=True, dry_run=False, jobs=1)
             shown = io.StringIO()
             try:
