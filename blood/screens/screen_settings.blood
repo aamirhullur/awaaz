@@ -33,7 +33,7 @@ fn sample_settings_page() -> SettingsPage {
             Language { identifier: "fr_FR", name: "French (France)" }, Language { identifier: "de_DE", name: "German (Germany)" }, Language { identifier: "hi_IN", name: "Hindi (India)" }
         ]
         shortcuts: Shortcuts { undo_last_take: .Some("\u{2303}\u{2325}Z"), copy_last_take: .Some("\u{2303}\u{2325}C") }
-        english_size: "480 MB"
+        english_size: "552.8 MB"
     }
 }
 
@@ -143,7 +143,10 @@ fn calendar_stage(mut s: awaaz.app.AppState, stage: str) -> bool {
         }
         "noEvents" => events.clear()
         "overlapping" => events = [calendar_event("Roadmap review", 90, "work", ["Tom Okafor"]), calendar_event("Design critique", 90, "design", ["Tom Okafor"])]
-        "onlyICloud" | "adding" | "waiting" => accounts = [move icloud]
+        "onlyICloud" | "adding" | "waiting" => {
+            accounts = [move icloud]
+            events.retain({ event => event.calendar_id == .Some("home") })
+        }
         "crowded" => {
             off = ["work2"]
             let calendars: Vec<awaaz.models.CalendarAccount.Listed> = [
