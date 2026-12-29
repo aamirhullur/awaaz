@@ -1,0 +1,283 @@
+namespace awaaz.audio
+
+// BridgeHandoverTests.swift
+
+/// Where Swift's buffers of `milliseconds` start: 10 s after the host clock's zero.
+priv fn spoken(at: f64, milliseconds: f64, silent_ms: f64, amplitude: f32, rate: f64) -> CapturedBuffer {
+    let pcm = mono_sine(rate, (rate * milliseconds / 1000.0).to_u64(), amplitude)
+    let silent = std.num.min((rate * silent_ms / 1000.0).to_u64(), pcm.frame_length)
+    for frame in 0..silent { pcm.floats[frame] = 0.0 }
+    CapturedBuffer.new(move pcm, .Some(host_time(10.0 + at / 1000.0)))
+}
+
+priv fn at_48k(at: f64, silent_ms: f64) -> CapturedBuffer { spoken(at, 100.0, silent_ms, 0.3, 48000.0) }
+
+priv fn milliseconds(sent: [Sent]) -> f64 {
+    let total: f64 = 0.0
+    for s in sent { total += s.buffer.buffer.seconds() * 1000.0 }
+    total
+}
+
+priv fn headset_starts(sent: [Sent]) -> Vec<f64> {
+    let starts: Vec<f64> = []
+    for s in sent {
+        if s.source == .Headset { starts.push(rounded((host_seconds(s.buffer.time.host_time ?? 0) - 10.0) * 1000.0)) }
+    }
+    starts
+}
+
+// ADR 0003 D121
+test "the call profile's burst before its zeros does not end the bridge" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    for index in 0..14u64 {
+        let start = index.to_f64() * 100.0
+        let _ = handover.receive(at_48k(start, 0.0), .Bridge, mut sent)
+        let headset = if index <= 2 {
+            spoken(start, 100.0, 0.0, 0.00005, 48000.0)
+        } else if index <= 4 {
+            at_48k(start, 100.0)
+        } else if index == 5 {
+            at_48k(start, 60.0)
+        } else {
+            at_48k(start, 0.0)
+        }
+        let _ = handover.receive(move headset, .Headset, mut sent)
+        assert handover.is_live() == (index >= 10)
+    }
+    assert (milliseconds(sent) - 1400.0).abs() < 0.1
+    assert (handover.bridged_seconds - 1.1).abs() < 0.0001
+    assert headset_starts(sent) == [1100.0, 1200.0, 1300.0]
+}
+
+// ADR 0003 D122
+test "a brief run of zeros keeps the headset's audio real" {
+    let handover = BridgeHandover.new()
+    let speaking = spoken(0.0, 600.0, 0.0, 0.3, 48000.0)
+    for frame in 4800..4830u64 { speaking.buffer.floats[frame] = 0.0 }
+    let sent: Vec<Sent> = []
+    let ends = handover.receive(move speaking, .Headset, mut sent)
+    assert ends
+    assert (milliseconds(sent) - 600.0).abs() < 0.1
+}
+
+test "the handover waits for the bridge to reach the headset's real audio" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    let _ = handover.receive(at_48k(0.0, 0.0), .Bridge, mut sent)
+    let headset: Vec<(f64, f64)> = [(80.0, 40.0), (180.0, 0.0), (280.0, 0.0), (380.0, 0.0), (480.0, 0.0), (580.0, 0.0)]
+    for (start, silent) in headset {
+        let before = sent.len()
+        let _ = handover.receive(at_48k(start, silent), .Headset, mut sent)
+        assert sent.len() == before
+    }
+    let reaches = handover.receive(at_48k(100.0, 0.0), .Bridge, mut sent)
+    assert reaches
+    assert handover.is_live()
+    let before = sent.len()
+    let _ = handover.receive(at_48k(200.0, 0.0), .Bridge, mut sent)
+    assert sent.len() == before
+    let _ = handover.receive(at_48k(680.0, 0.0), .Headset, mut sent)
+    assert (milliseconds(sent) - 780.0).abs() < 0.1
+    assert sent.len() == 9
+    for i in 0..9u64 { assert (sent[i].source == .Bridge) == (i < 2) }
+    assert (handover.bridged_seconds - 0.12).abs() < 0.0001
+}
+
+// ADR 0003 D123
+test "a bridge already past the real audio is not heard twice" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    for start in [0.0f64, 100.0, 200.0, 300.0] { let _ = handover.receive(at_48k(start, 0.0), .Bridge, mut sent) }
+    let _ = handover.receive(at_48k(70.0, 40.0), .Headset, mut sent)
+    for start in [170.0f64, 270.0, 370.0, 470.0] { let _ = handover.receive(at_48k(start, 0.0), .Headset, mut sent) }
+    let real = handover.receive(at_48k(570.0, 0.0), .Headset, mut sent)
+    assert real
+    let _ = handover.receive(at_48k(670.0, 0.0), .Headset, mut sent)
+    assert (milliseconds(sent) - 770.0).abs() < 0.1
+    assert headset_starts(sent) == [400.0, 470.0, 570.0, 670.0]
+}
+
+test "a stalled bridge releases the held audio" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    let _ = handover.receive(at_48k(0.0, 0.0), .Bridge, mut sent)
+    let _ = handover.receive(at_48k(100.0, 40.0), .Headset, mut sent)
+    for start in [200.0f64, 300.0, 400.0, 500.0, 600.0] { let _ = handover.receive(at_48k(start, 0.0), .Headset, mut sent) }
+    for start in [700.0f64, 800.0] {
+        let ends = handover.receive(at_48k(start, 0.0), .Headset, mut sent)
+        assert !ends
+    }
+    assert sent.len() == 1
+    let ends = handover.receive(at_48k(900.0, 0.0), .Headset, mut sent)
+    assert ends
+    assert sent.len() == 10
+    assert handover.is_live()
+}
+
+// ADR 0003 D124
+test "the end of a take sends what the cutover held" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    let _ = handover.receive(at_48k(0.0, 0.0), .Bridge, mut sent)
+    let headset: Vec<(f64, f64)> = [(50.0, 80.0), (150.0, 0.0), (250.0, 0.0), (350.0, 0.0), (450.0, 0.0), (550.0, 0.0)]
+    for (start, silent) in headset { let _ = handover.receive(at_48k(start, silent), .Headset, mut sent) }
+    let held: Vec<Sent> = []
+    handover.finish(mut held)
+    assert held.len() == 6
+    for h in held { assert h.source == .Headset }
+    assert (milliseconds(held) - 520.0).abs() < 0.1
+    let again: Vec<Sent> = []
+    handover.finish(mut again)
+    assert again.is_empty()
+}
+
+// ADR 0003 D125
+test "a take that ends before the headset is real is the bridge's" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    let _ = handover.receive(at_48k(0.0, 0.0), .Bridge, mut sent)
+    let _ = handover.receive(at_48k(0.0, 40.0), .Headset, mut sent)
+    let held: Vec<Sent> = []
+    handover.finish(mut held)
+    assert held.is_empty()
+    assert !handover.is_live()
+}
+
+test "the bridge never delivering leaves the headset from its real audio" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    let first = handover.receive(at_48k(0.0, 40.0), .Headset, mut sent)
+    assert !first
+    for start in [100.0f64, 200.0, 300.0, 400.0] {
+        let ends = handover.receive(at_48k(start, 0.0), .Headset, mut sent)
+        assert !ends
+    }
+    assert sent.is_empty()
+    let real = handover.receive(at_48k(500.0, 0.0), .Headset, mut sent)
+    assert real
+    assert (milliseconds(sent) - 560.0).abs() < 0.1
+}
+
+test "a buffer without host time hands the take to the headset as it is" {
+    let handover = BridgeHandover.new()
+    let sent: Vec<Sent> = []
+    let _ = handover.receive(at_48k(0.0, 0.0), .Bridge, mut sent)
+    let ends = handover.receive(CapturedBuffer.new(mono_sine(48000.0, 4800, 0.3), .None), .Headset, mut sent)
+    assert ends
+    assert sent.len() == 2
+}
+
+test "slicing copies the right frames" {
+    let pcm = mono_sine(16000.0, 1600, 0.3)
+    let part = pcm.slice(400, 800).get()?
+    assert part.frame_length == 800
+    assert part.floats[0] == pcm.floats[400]
+    assert part.floats[799] == pcm.floats[1199]
+    assert pcm.slice(1000, 800).is_none()
+}
+
+// CaptureStreamTests.swift
+
+priv fn assert_one_timeline(buffers: [CapturedBuffer]) -> bool {
+    let frames: i64 = 0
+    for captured in buffers {
+        if captured.buffer.format != CAPTURE_FORMAT || captured.time.sample_time != frames { return false }
+        frames += captured.buffer.frame_length.to_i64()
+    }
+    true
+}
+
+priv fn total_seconds(buffers: [CapturedBuffer]) -> f64 {
+    let total: f64 = 0.0
+    for b in buffers { total += b.buffer.seconds() }
+    total
+}
+
+test "every take comes out at 16 kHz mono on one timeline" {
+    let output = CaptureStream.new(false, false)
+    let buffers: Vec<CapturedBuffer> = []
+    for index in 0..10u64 { let _ = output.receive(at_48k(index.to_f64() * 100.0, 0.0), .Microphone, mut buffers) }
+    output.finish(mut buffers)
+    assert assert_one_timeline(buffers)
+    assert (total_seconds(buffers) - 1.0).abs() < 0.001
+}
+
+// ADR 0003 D126
+test "a microphone that changes rate mid take keeps one format" {
+    let output = CaptureStream.new(false, false)
+    let buffers: Vec<CapturedBuffer> = []
+    for index in 0..10u64 {
+        let rate = if index < 5 { 48000.0 } else { 24000.0 }
+        let _ = output.receive(spoken(index.to_f64() * 100.0, 100.0, 0.0, 0.3, rate), .Microphone, mut buffers)
+    }
+    output.finish(mut buffers)
+    assert assert_one_timeline(buffers)
+    assert (total_seconds(buffers) - 1.0).abs() < 0.001
+}
+
+test "a meeting track does not keep the old tail after a skip" {
+    for next_rate in [24000.0f64, 48000.0] {
+        let old = spoken(0.0, 100.0, 0.0, 0.5, 48000.0)
+        let new = spoken(200.0, 100.0, 0.0, 0.1, next_rate)
+        let old_start = old.time.host_time.get()?
+        let new_start = new.time.host_time.get()?
+        let output = CaptureStream.new(false, true)
+        let buffers: Vec<CapturedBuffer> = []
+        let _ = output.receive(move old, .Microphone, mut buffers)
+        let _ = output.receive(move new, .Microphone, mut buffers)
+        output.finish(mut buffers)
+        let c = PhraseCutter.new()
+        let p = Phrases { }
+        p.take(c.skipped(old_start), 0.0)
+        c.keep(new_start)
+        for b in buffers { p.take(c.added(b), 0.0) }
+        p.take(c.finished(), 0.0)
+        assert p.made.len() == 1
+        assert p.made[0].start_time == new_start
+        assert p.made[0].peak() < 0.2
+        assert p.made[0].samples.len() == 1_600
+    }
+}
+
+test "a meeting track's resampler output stays on the input clock" {
+    let first = at_48k(0.0, 0.0)
+    let second = at_48k(100.0, 0.0)
+    let first_start = first.time.host_time
+    let second_end = second.end()
+    let output = CaptureStream.new(false, true)
+    let buffers: Vec<CapturedBuffer> = []
+    let _ = output.receive(move first, .Microphone, mut buffers)
+    let _ = output.receive(move second, .Microphone, mut buffers)
+    output.finish(mut buffers)
+    assert buffers.len() >= 2
+    assert buffers[0].time.host_time == first_start
+    assert buffers[1].time.host_time == .Some(buffers[0].end())
+    for b in buffers { assert b.time.host_time.is_some() }
+    assert buffers[buffers.len() - 1].end() == second_end
+}
+
+test "a bridged take joins both microphones into one format" {
+    let output = CaptureStream.new(true, false)
+    let buffers: Vec<CapturedBuffer> = []
+    for index in 0..12u64 {
+        let start = index.to_f64() * 100.0
+        let _ = output.receive(at_48k(start, 0.0), .Bridge, mut buffers)
+        let silent = if index < 4 { 100.0 } else if index == 4 { 60.0 } else { 0.0 }
+        let _ = output.receive(spoken(start, 100.0, silent, 0.3, 24000.0), .Microphone, mut buffers)
+    }
+    output.finish(mut buffers)
+    assert assert_one_timeline(buffers)
+    assert (output.bridged_seconds() - 1.0).abs() < 0.0001
+    assert (total_seconds(buffers) - 1.2).abs() < 0.001
+}
+
+test "buffers after the end are dropped" {
+    let output = CaptureStream.new(false, false)
+    let buffers: Vec<CapturedBuffer> = []
+    let _ = output.receive(at_48k(0.0, 0.0), .Microphone, mut buffers)
+    output.finish(mut buffers)
+    let _ = output.receive(at_48k(100.0, 0.0), .Microphone, mut buffers)
+    output.finish(mut buffers)
+    assert (total_seconds(buffers) - 0.1).abs() < 0.001
+}

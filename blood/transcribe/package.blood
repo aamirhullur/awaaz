@@ -1,0 +1,11 @@
+/// Transcribes a WAV file with the Parakeet models of a folder and reports what each stage took.
+Package {
+    name: "awaaz.transcribe"
+    entry: "awaaz.transcribe.main"
+    deps: [
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.parakeet" }
+        Dep { name: "awaaz.coreml", allow_ffi: true }
+    ]
+}
