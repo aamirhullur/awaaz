@@ -76,7 +76,10 @@ import Testing
             let store = try TakeStore(directory: directory, custody: custody)
             let key = PostedHotkey(hotkey: Self.hotkey)
             let pastes = PasteLog()
-            defer { clock.stop() }
+            defer {
+                recognizer.endSlowFinishes()
+                clock.stop()
+            }
             var parts = TakeCoordinator.Parts()
             parts.quietLanding()
             parts.capture = FakeCapture()
