@@ -1,0 +1,73 @@
+awaaz.desk: the app itself, on one ui.app.Runner loop
+
+STATE
+  Linux: checked, and tested with `blood test desk/` (3 tests): a whole take over the real encrypted
+  store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
+  script of steps that plays two takes; the script's reading.
+  macOS: main.blood, host.blood, live.blood and models.blood build to macos-arm64 IR.
+  THEY HAVE NEVER BEEN LINKED OR RUN.
+      blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
+  scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
+
+TO RUN ON GITHUB'S MAC (scripts/ci-setup.sh first, which makes the SQLCipher library)
+      blood/scripts/bundle.sh "$RUNNER_TEMP/app" --opt 3
+      APP="$RUNNER_TEMP/app/Awaaz-Blood.app/Contents/MacOS/Awaaz-Blood"
+      "$APP" --e2e "$RUNNER_TEMP/e2e" --e2e-steps - <<'STEPS'
+      say /path/speech.wav
+      press
+      wait 1500
+      release
+      wait-for stored 1
+      open takes
+      wait-for window
+      screenshot /path/takes.png
+      quit
+      STEPS
+  Add `--e2e-models <folder of the English models>` and put `wait-for model within 120000` first to
+  hear with CoreML. Every flag is at the top of main.blood, every step at the top of steps.blood.
+  Each line it prints is {"step","ok","value","took_ms","at_ms"}; at_ms counts from the start of the
+  process. Beside the steps it prints status-item, window (the main window's first frame since it
+  was opened, in took_ms) and model. It leaves with 0, or 3 when a step failed.
+  `wait-for model` never comes true without --e2e-models.
+
+FILES
+  desk.blood       Desk: the app's state, what the threads tell it, its times, the person's acts
+  take_work.blood  what the take coordinator asks for, done
+  pages.blood      windows and pages; a page is one line in draw_page and one Msg answered in Desk.did
+  menu.blood       menu_entries and Desk.menu_did, a stand-in; draw_pill and draw_onboarding in
+                   pages.blood are stand-ins too
+  ear.blood        the microphone's thread            threads.blood  the threads without a Mac
+  outside.blood    the service for the rest of the Mac, and the pretend Mac
+  live.blood       the same over macOS, and its threads
+  models.blood     loading and warming the CoreML models, and lending them to the hearing thread
+  host.blood       the loop          steps.blood  the script          main.blood  the flags
+
+RULES LEARNED
+  - An `extern service` is provided in main only, so a thread gets it through its spawn, and only a
+    `shareable` one. A layer whose calls start a thread may need nothing that is not shareable:
+    LiveOutside.start_key only notes the key, and the loop calls MacSide.follow_key.
+  - The desk holds the store, which is linear, so it is not the Runner's state. Messages wait in an
+    inbox and change the desk after the turn; the next turn draws it.
+
+DIFFERENT FROM THE SWIFT APP
+  - Its folder is Application Support/Awaaz-Blood and its bundle identifier com.razah.awaaz.blood, so
+    it never opens the Swift app's store or settings. It asks for its own grants.
+  - `--e2e` works in every build of it; Swift takes it in the end-to-end bundle only.
+
+LEFT OUT
+  - Undo answers that it was refused. Learning from fixes, RecordFirings and spoken announcements do
+    nothing. CutWords gives the text back uncut.
+  - Meetings, other apps' requests, the download of the models, crash reports, updates, and thereby
+    the pruning of old takes, which waits for the meetings.
+  - Pages other than Takes, and on it the filter menu, export, play, delete with undo.
+  - The shortcuts for undo, copy and raw words; app icons in the Takes page; the pill where the
+    person dragged it; the Dock icon setting.
+  - The store opens, the screen is read, takes are saved and old files are cleaned on the loop's own
+    thread. Swift does these on others.
+  - The flags --e2e-now, --e2e-export and --e2e-carry.
+
+TO CHECK ON A MAC
+  - That a tap started from here gets Fn, and that a new Accessibility grant is taken up. The key is
+    asked for again only at the next launch or when it is changed.
+  - What an ad-hoc signed app gets from the keychain: the store opens with the key file if refused.
+  - Whether two sets of the decoder and joint (one with each encoder) cost memory worth saving.

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Builds awaaz.desk into Awaaz-Blood.app, signed ad hoc, on GitHub's Mac.
+#   blood/scripts/bundle.sh OUT_FOLDER [blood build options, such as --opt 3]
+# Its bundle identifier is not the Swift app's: macOS keeps one grant, one settings domain and one Dock place for each.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "bundle.sh runs on GitHub's runners only" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: bundle.sh OUT_FOLDER [blood build options]" >&2; exit 64; }
+mkdir -p "$1"
+out="$(cd "$1" && pwd)"
+shift
+
+resources="$here/../Resources"
+name="Awaaz-Blood"
+# awaaz.desk's BUNDLE_ID.
+bundle_id="com.razah.awaaz.blood"
+app="$out/$name.app"
+contents="$app/Contents"
+
+rm -rf "$app"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+(cd "$here" && blood build awaaz.desk.main "$@" -o "$contents/MacOS/$name")
+
+version="${AWAAZ_VERSION:-0.1.0}"
+sed -e "s/__EXECUTABLE__/$name/g" -e "s/__BUNDLE_ID__/$bundle_id/g" -e "s/__NAME__/$name/g" \
+  -e "s/__VERSION__/$version/g" -e "s/__BUILD__/${GITHUB_RUN_NUMBER:-1}/g" "$resources/Info.plist" > "$contents/Info.plist"
+if grep -n '__[A-Z_]*__' "$contents/Info.plist"; then
+  echo "Info.plist has a placeholder this script does not fill" >&2
+  exit 1
+fi
+plutil -lint "$contents/Info.plist"
+[ "$(plutil -extract LSUIElement raw "$contents/Info.plist")" = true ]
+plutil -extract NSMicrophoneUsageDescription raw "$contents/Info.plist" > /dev/null
+cp "$resources/Icons/Awaaz Dev.icns" "$contents/Resources/AppIcon.icns"
+
+codesign --force --sign - --identifier "$bundle_id" --timestamp=none "$app"
+codesign --verify --strict --verbose=1 "$app"
+du -sh "$app"
+echo "$app"
