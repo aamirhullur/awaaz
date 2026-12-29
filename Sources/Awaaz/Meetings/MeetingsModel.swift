@@ -16,14 +16,42 @@ final class MeetingsModel {
         let title: String?
     }
 
+    // ADR 0011 D424
+    nonisolated private struct Shown: Sendable {
+        let limit: Int
+        let open: UUID?
+        let conversation: MeetingConversation?
+        let calendar: Calendar
+        let today: Date
+    }
+
+    // ADR 0011 D424
+    nonisolated private struct Page: Sendable {
+        let rows: [MeetingListRow]
+        let sections: [MeetingSection]
+        let hasOlder: Bool
+        let conversation: MeetingConversation?
+        let isConversationNew: Bool
+
+        init(_ shown: Shown, from store: TakeStore) throws {
+            let summaries = try store.meetings(limit: shown.limit + 1)
+            hasOlder = summaries.count > shown.limit
+            rows = summaries.prefix(shown.limit).map(MeetingListRow.init)
+            sections = MeetingsModel.sections(
+                of: rows, calendar: shown.calendar, today: shown.today)
+            conversation = try shown.open.flatMap {
+                try MeetingsModel.conversation($0, keeping: shown.conversation, from: store)
+            }
+            isConversationNew = conversation != shown.conversation
+        }
+    }
+
     static let limit = 200
 
     var store: TakeStore? {
         didSet { reload() }
     }
-    private(set) var rows: [MeetingListRow] = [] {
-        didSet { sections = Self.sections(of: rows, calendar: calendar, today: AppClock.now) }
-    }
+    private(set) var rows: [MeetingListRow] = []
     private(set) var sections: [MeetingSection] = []
     private(set) var hasOlder = false
     private(set) var openID: UUID?
@@ -47,6 +75,8 @@ final class MeetingsModel {
     var scrollRequest: Int64?
     private(set) var error: String?
     @ObservationIgnored private var shown = MeetingsModel.limit
+    // ADR 0011 D424
+    @ObservationIgnored private var version = 0
 
     private let calendar = AppClock.calendar
     private let center: NotificationCenter
@@ -84,13 +114,21 @@ final class MeetingsModel {
     }
 
     private var isOpenSettled: Bool {
-        guard let state = conversation?.transcript.meeting.state else { return false }
-        return state != .recording && state != .sorting
+        conversation?.transcript.meeting.state.isSettled == true
+    }
+
+    // ADR 0011 D364
+    func take(_ store: TakeStore) async {
+        let limit = shown + 1
+        _ = try? await store.onQueue { try $0.meetings(limit: limit) }
+        self.store = store
     }
 
     func reload() {
         guard let store else {
+            version += 1
             rows = []
+            sections = []
             hasOlder = false
             conversation = nil
             found = []
@@ -100,34 +138,83 @@ final class MeetingsModel {
             return
         }
         do {
-            let summaries = try store.meetings(limit: shown + 1)
-            hasOlder = summaries.count > shown
-            let rows = summaries.prefix(shown).map(MeetingListRow.init)
-            if rows != self.rows {
-                self.rows = rows
-            }
-            try readOpen(from: store)
+            show(try Page(asked, from: store), from: store)
             error = nil
         } catch {
             fail("Meetings could not be read", error)
         }
     }
 
+    // ADR 0011 D424
+    func refresh() async {
+        let shownError = error
+        while !Task.isCancelled {
+            guard let store else { return reload() }
+            let asked = asked
+            let version = version
+            do {
+                let page = try await store.onQueue { try Page(asked, from: $0) }
+                guard version == self.version else { continue }
+                show(page, from: store)
+                if error == shownError { error = nil }
+                return
+            } catch {
+                guard version == self.version else { continue }
+                return fail("Meetings could not be read", error)
+            }
+        }
+    }
+
+    private var asked: Shown {
+        Shown(
+            limit: shown, open: openID, conversation: conversation,
+            calendar: calendar, today: AppClock.now)
+    }
+
+    private func show(_ page: Page, from store: TakeStore) {
+        version += 1
+        hasOlder = page.hasOlder
+        if page.rows != rows { rows = page.rows }
+        if page.sections != sections { sections = page.sections }
+        if openID != nil {
+            if page.conversation == nil {
+                close()
+            } else if page.isConversationNew, let conversation = page.conversation {
+                show(conversation, from: store)
+            }
+        }
+    }
+
     func loadOlder() {
-        guard hasOlder else { return }
+        guard hasOlder, rows.count >= shown else { return }
         shown += Self.limit
-        reload()
+        Task { [weak self] in await self?.refresh() }
     }
 
     func open(_ id: UUID) {
+        turn(to: id)
+        guard let store else { return }
+        do {
+            guard let conversation = try Self.conversation(id, keeping: nil, from: store) else {
+                return reload()
+            }
+            show(conversation, from: store)
+            error = nil
+        } catch {
+            fail("Meetings could not be read", error)
+        }
+    }
+
+    private func turn(to id: UUID) {
+        version += 1
         query = ""
         revealed = nil
         openID = id
         conversation = nil
-        reload()
     }
 
     func close() {
+        version += 1
         openID = nil
         conversation = nil
         query = ""
@@ -162,9 +249,7 @@ final class MeetingsModel {
         guard let store else { return nil }
         do {
             guard let stored = try store.storedMeeting(id: id) else { return nil }
-            guard stored.meeting.state != .recording, stored.meeting.state != .sorting else {
-                return nil
-            }
+            guard stored.meeting.state.isSettled else { return nil }
             try store.deleteMeeting(id: id)
             if openID == id { close() }
             error = nil
@@ -184,7 +269,8 @@ final class MeetingsModel {
         } catch {
             fail("The meeting could not be put back", error)
         }
-        open(stored.meeting.id)
+        turn(to: stored.meeting.id)
+        reload()
     }
 
     // ADR 0011 D373
@@ -237,11 +323,8 @@ final class MeetingsModel {
             guard let now = try store.meeting(id: names.meeting) else { return }
             try store.replaceSpeakers(of: names.meeting, with: names.speakers, lines: names.lines)
             error = nil
-            if openID == names.meeting {
-                reload()
-            } else {
-                open(names.meeting)
-            }
+            if openID != names.meeting { turn(to: names.meeting) }
+            reload()
             registerUndo(to: SpeakerNames(now), undo: undo)
         } catch {
             fail("The speaker's name could not be put back", error)
@@ -257,38 +340,41 @@ final class MeetingsModel {
 
     // ADR 0011 D367
     func follow(_ meetings: MeetingCoordinator) async {
-        let changes = Observations {
+        await follow {
             Progress(
                 phase: meetings.phase, lines: meetings.linesStored,
                 speakers: meetings.speakersKept, title: meetings.eventTitle)
         }
+    }
+
+    func follow(_ progress: @escaping @MainActor @Sendable () -> Progress) async {
+        let changes = Observations { progress() }
         var last: Progress?
         for await progress in changes where progress != last {
             last = progress
-            reload()
+            await refresh()
         }
     }
 
     private func dayChanged() {
+        version += 1
         sections = Self.sections(of: rows, calendar: calendar, today: AppClock.now)
     }
 
     // ADR 0011 D361
-    private func readOpen(from store: TakeStore) throws {
-        guard let openID else { return }
-        guard let transcript = try store.meeting(id: openID) else {
-            close()
-            return
+    private nonisolated static func conversation(
+        _ id: UUID, keeping shown: MeetingConversation?, from store: TakeStore
+    ) throws -> MeetingConversation? {
+        try store.meeting(id: id, words: false).map {
+            MeetingConversation(
+                $0, keeping: shown?.transcript.meeting.id == id ? shown?.starts ?? [] : [])
         }
-        let shown = self.conversation.flatMap {
-            $0.transcript.meeting.id == openID ? $0.starts : nil
-        }
-        let conversation = MeetingConversation(transcript, keeping: shown ?? [])
-        if conversation != self.conversation {
-            self.conversation = conversation
-            found = conversation.found(query)
-            suggest(for: conversation, from: store)
-        }
+    }
+
+    private func show(_ conversation: MeetingConversation, from store: TakeStore) {
+        self.conversation = conversation
+        found = conversation.found(query)
+        suggest(for: conversation, from: store)
     }
 
     // ADR 0011 D402
@@ -335,7 +421,7 @@ final class MeetingsModel {
         Logger.app.error("\(what, privacy: .public): \(error)")
     }
 
-    static func sections(
+    nonisolated static func sections(
         of rows: [MeetingListRow], calendar: Calendar, today: Date
     ) -> [MeetingSection] {
         var days: [(day: Date, rows: [MeetingListRow])] = []
@@ -370,7 +456,7 @@ struct SpeakerNames: Equatable {
     }
 }
 
-struct MeetingSection: Identifiable, Equatable {
+nonisolated struct MeetingSection: Identifiable, Equatable {
     let day: Date
     let title: String
     let rows: [MeetingListRow]
