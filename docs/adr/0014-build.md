@@ -950,3 +950,15 @@ AwaazTests holds about 1,400 tests, nearly all on the main actor, so in one proc
 verify.py now deals AwaazTests into three filters by suite, as it already dealt AwaazUITests into four, and starts the bundles it splits first. A suite that lands whole in a shard is one filter, not one per test, since the bundle tries every filter on every test. The self-test deals a made-up list and checks that every test is run by exactly one shard. A target still passes only when every shard ran and passed, so the results cache and the FAIL line work as before.
 
 The tests check also runs three bundles at once on the 3-core runner, where it ran two. Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with six cores or more runs half as many bundles as it has cores, as before.
+
+### D144. The screenshot suite is split by how long its tests took
+
+Where: `script/verify.py` (ONE_AT_A_TIME, report_of, times_in, remember, last_times, shards, self_test)
+
+AwaazUITests runs in four processes, and each got the same number of tests. The tests draw on the main thread one at a time, so a process takes as long as its tests added together, and those differ a lot: on 2026-12-29 the four took 36, 112, 180 and 62 s, since two suites that film long takes had landed in one process, and the check waited for that one.
+
+The test library now writes a report of each test's seconds, and the result verify.py keeps for a passed target (D142) holds them. The next run deals the suites out by those seconds, the longest first onto the emptiest process. A test with no time yet counts as an average one, and with no times at all every test counts the same, as before. Main's cache and the record a pull request hands to main both carry the results, so a new branch starts with main's times.
+
+Only a target whose tests run one at a time has times that add up. AwaazTests' tests wait beside each other, so a test's seconds there are mostly other tests', and it is still split by count (D143).
+
+Sweep run 52464287713 (2026-12-29) took turns on one runner: the longest of the four processes took 229 and 209 s split by count, and 136 and 127 s split by time.

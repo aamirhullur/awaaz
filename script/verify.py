@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,6 +65,8 @@ EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
 # ADR 0014 D143
 SHARDS = {"AwaazTests": 3, "AwaazUITests": 4}
 FEWEST_AT_ONCE = {"tests": 3, "thread": 2, "address": 2}
+# ADR 0014 D144
+ONE_AT_A_TIME = {"AwaazUITests"}
 # ADR 0014 D86
 # ADR 0013 D392
 TIME_LIMITS = {"tests": int(os.environ.get("AWAAZ_TESTS_LIMIT", 5 * 60)), "thread": 15 * 60,
@@ -195,9 +198,45 @@ def forget(check, digest):
     (CACHE / check / digest).unlink(missing_ok=True)
 
 
-def remember(check, digest, seconds):
+def remember(check, digest, seconds, name, times):
     (CACHE / check).mkdir(parents=True, exist_ok=True)
-    (CACHE / check / digest).write_text(json.dumps({"seconds": seconds, "at": time.time()}))
+    (CACHE / check / digest).write_text(json.dumps(
+        {"seconds": seconds, "at": time.time(), "name": name, "times": times}))
+
+
+# ADR 0014 D144
+def last_times(folder, name):
+    """The seconds each test of the target took when it last passed, from the newest result in
+    `folder` that has them; none when no result does."""
+    newest, times = 0, {}
+    for file in folder.glob("[0-9a-f]*"):
+        try:
+            result = json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+        if result.get("name") == name and result.get("times") and result.get("at", 0) > newest:
+            newest, times = result["at"], result["times"]
+    return times
+
+
+# ADR 0014 D144
+def report_of(log):
+    return Path(log).with_suffix(".xml")
+
+
+# ADR 0014 D144
+def times_in(reports):
+    """The seconds each test took, by the name --list-tests gives it with dots for slashes, from
+    the test library's reports; a report that is missing or cut short adds none."""
+    times = {}
+    for report in reports:
+        try:
+            cases = xml.etree.ElementTree.parse(report).iter("testcase")
+        except (OSError, xml.etree.ElementTree.ParseError):
+            continue
+        times.update((f"{case.get('classname')}.{case.get('name')}", float(case.get("time")))
+                     for case in cases if case.get("time"))
+    return times
 
 
 # ADR 0013 D395
@@ -263,8 +302,11 @@ class Bundles:
         """The bundle's exit status, seconds and process id; a status of None when it ran past
         `limit` seconds and was stopped."""
         started = time.monotonic()
+        command = self.command(name, filters)
+        if name in ONE_AT_A_TIME:
+            command += ["--xunit-output", str(report_of(log))]
         with open(log, "w") as output:
-            process = subprocess.Popen(self.command(name, filters),
+            process = subprocess.Popen(command,
                                        env={**self.environment(name), **(extra or {})},
                                        cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
             try:
@@ -842,12 +884,41 @@ def self_test():
     listed = [f"T.Suite{n}/t{i}()" for n in range(5) for i in range(n + 1)]
     listed += ["T.alone()", "T.Outer/a()", "T.Outer/Inner/a()", "T.Outer/Inner/b()"]
     listed += [f"T.Large/t{i}()" for i in range(12)]
+    timed = {"T.Suite4.t0()": 50.0, "T.Suite3.t0()": 40.0, "T.Outer.Inner.b()": 45.0,
+             **{f"T.Large.t{i}()": 1.0 for i in range(12)}}
+
+    def holders(dealt):
+        return {test: [n for n, group in enumerate(dealt)
+                       if any(re.search(f, test) for f in group)] for test in listed}
+
+    for label, times in [("no times", {}), ("times of some tests", timed)]:
+        wrong = [test for test, where in holders(shards(listed, 3, times)).items()
+                 if len(where) != 1]
+        if wrong:
+            problems.append(f"self-test: shards: {label}: run by no shard or by two: {wrong}")
+    slow = [holders(shards(listed, 3, timed))[test]
+            for test in ("T.Suite4/t0()", "T.Suite3/t0()", "T.Outer/Inner/b()")]
+    if len({n for where in slow for n in where}) != 3:
+        problems.append(f"self-test: shards: the three slow tests share a shard: {slow}")
+    with tempfile.TemporaryDirectory() as folder:
+        report, cut = Path(folder, "a.xml"), Path(folder, "b.xml")
+        report.write_text('<testsuites><testsuite><testcase classname="T.Suite4" name="t0()" '
+                          'time="50.0" /><testcase classname="T" name="skipped()" >'
+                          '<skipped /></testcase></testsuite></testsuites>')
+        cut.write_text('<testsuites><testsuite>')
+        found = times_in([report, cut, Path(folder, "missing.xml")])
+        if found != {"T.Suite4.t0()": 50.0}:
+            problems.append(f"self-test: times read from the reports: {found}")
+        for file, result in [("a1", {"name": "UI", "at": 1, "times": {"old": 1.0}}),
+                             ("a2", {"name": "UI", "at": 2, "times": {"new": 2.0}}),
+                             ("a3", {"name": "UI", "at": 3, "times": {}}), ("a4", {"at": 4}),
+                             ("a5", {"name": "Other", "at": 5, "times": {"other": 5.0}})]:
+            Path(folder, file).write_text(json.dumps(result))
+        Path(folder, "a6").write_text("cut short")
+        if last_times(Path(folder), "UI") != {"new": 2.0}:
+            problems.append(f"self-test: the last times: {last_times(Path(folder), 'UI')}")
     dealt = shards(listed, 3)
-    taken = {test: [n for n, group in enumerate(dealt) if any(re.search(f, test) for f in group)]
-             for test in listed}
-    wrong = [test for test, where in taken.items() if len(where) != 1]
-    if wrong:
-        problems.append(f"self-test: shards: run by no shard or by two: {wrong}")
+    taken = holders(dealt)
     if any(len({n for test, where in taken.items() if test.startswith(f"T.Suite{suite}/")
                 for n in where}) != 1 for suite in range(5)):
         problems.append(f"self-test: shards: a suite that fits one shard was split: {dealt}")
@@ -869,24 +940,30 @@ def self_test():
     return problems
 
 
-def shards(tests, count):
+def shards(tests, count, times=None):
     """A bundle's tests dealt into `count` lists of filters by suite, so a suite's setup is
-    shared, the largest suites first onto the emptiest shard. A suite that lands whole is one
-    filter, since the bundle tries every filter on every test; one larger than a shard, or with
-    a suite inside it, is one filter per test."""
+    shared, the longest suites first onto the emptiest shard. A suite's length is the seconds its
+    tests took in `times`, a test not in it counting as an average one; with no times it is the
+    number of tests. A suite that lands whole is one filter, since the bundle tries every filter
+    on every test; one longer than a shard, or with a suite inside it, is one filter per test."""
+    known = {test: times[test.replace("/", ".")] for test in tests
+             if times and test.replace("/", ".") in times}
+    usual = sum(known.values()) / len(known) if known else 1
+    length = {test: known.get(test, usual) for test in tests}
     suites = {}
     for test in tests:
         suites.setdefault(test.rsplit("/", 1)[0] if "/" in test else "", []).append(test)
     groups = [[] for _ in range(count)]
     sizes = [0] * count
-    share = max(1, len(tests) // count)
+    share = max(usual, sum(length.values()) / count)
     pieces = []
     for suite, members in suites.items():
         whole = suite and not any(other.startswith(suite + "/") for other in suites)
-        if len(members) > share:
-            pieces += [([member], 1) for member in members]
+        size = sum(length[member] for member in members)
+        if size > share:
+            pieces += [([member], length[member]) for member in members]
         else:
-            pieces.append(([suite + "/"] if whole else members, len(members)))
+            pieces.append(([suite + "/"] if whole else members, size))
     for piece, size in sorted(pieces, key=lambda each: each[1], reverse=True):
         emptiest = sizes.index(min(sizes))
         groups[emptiest] += piece
@@ -957,7 +1034,8 @@ def verify(check, args, root_tree, targets, toolchain):
         if name == "AwaazUITests" and unwarmed:
             continue
         if name in SHARDS:
-            for index, filters in enumerate(shards(bundles.tests(name), SHARDS[name])):
+            dealt = shards(bundles.tests(name), SHARDS[name], last_times(CACHE / check, name))
+            for index, filters in enumerate(dealt):
                 jobs.append((name, filters, logs / f"{name}-{index}.log"))
         else:
             jobs.append((name, [], logs / f"{name}.log"))
@@ -991,7 +1069,8 @@ def verify(check, args, root_tree, targets, toolchain):
         ran = all(tests_ran(each) for _, _, each in texts)
         good = not hung and ran and not failed and reports == 0
         if good:
-            remember(check, digests[name], seconds)
+            remember(check, digests[name], seconds, name,
+                     times_in(report_of(log) for _, _, log, _ in runs))
             say(f"    pass {name} in {seconds:.0f} s")
         else:
             forget(check, digests[name])
