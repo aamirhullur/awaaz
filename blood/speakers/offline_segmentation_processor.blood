@@ -1,0 +1,84 @@
+/// Runs the powerset segmentation model over windows: who, of up to three local speakers, speaks in
+/// each frame.
+namespace awaaz.speakers
+
+priv const LOCAL_SPEAKERS: u64 = 3
+
+/// The local speakers of each powerset class, a bit each: none, 0, 1, 2, 0+1, 0+2, 1+2, all.
+priv const POWERSET: [u8; 8] = [0b000, 0b001, 0b010, 0b100, 0b011, 0b101, 0b110, 0b111]
+
+/// The first sample of every window over `total` samples.
+pub fn OfflineSegmentationProcessor.all_windows(total: u64, config: OfflineDiarizerConfig) -> Vec<u64> {
+    let step = config.samples_per_step()
+    Vec.from_fn((total + step - 1) / step, { i => i * step })
+}
+
+/// `windows` holds the first sample of each window to run, on the source's timeline; `warmup` runs the
+/// model once first, so a call fed window by window warms it once. ADR 0016 D3
+///
+/// `log_probs` are left out unless `keep_log_probs`: the pass reads only the weights. `on_window` gets
+/// the number of windows done.
+pub fn OfflineSegmentationProcessor.process<S: AudioSampleSource>(source: S, nets: LoadedNets, config: OfflineDiarizerConfig, windows: [u64], warmup: bool, keep_log_probs: bool, on_window: u64 -> ()) -> SegmentationOutput needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let total = source.sample_count()
+    if total == 0 { fail .NoSpeechDetected }
+    let size = config.samples_per_window()
+    if warmup {
+        let silence: Vec<f32> = Vec.filled(size, 0.0f32)
+        // A model that fails here fails on the first window too, with its error.
+        let _ = try { let _ = SpeakerNets.segment(nets.id, silence, 1)?; true } catch { _ => false }
+    }
+    if windows.len() == 0 { fail .ProcessingFailed { message: "Segmentation produced no analysis windows" } }
+    let out = SegmentationOutput { num_chunks: 0, num_frames: 0, num_speakers: LOCAL_SPEAKERS }
+    let capacity = config.segmentation.batch_size.to_u64()
+    let audio: Vec<f32> = Vec.filled(std.num.min(capacity, windows.len()) * size, 0.0f32)
+    let start: u64 = 0
+    while start < windows.len() {
+        check_cancellation()?
+        let count = std.num.min(capacity, windows.len() - start)
+        for i in 0..count { fill_window(source, windows[start + i], mut audio[i * size..(i + 1) * size])? }
+        let scores = SpeakerNets.segment(nets.id, audio.view_of()[0..count * size], count)?
+        let rank = scores.shape.len()
+        if rank != 2 && rank != 3 { fail .ProcessingFailed { message: "Unexpected segmentation output shape ${scores.shape}" } }
+        let batch = if rank == 3 { scores.shape[0] } else { 1 }
+        let frames = scores.shape[rank - 2]
+        let classes = scores.shape[rank - 1]
+        out.frame_duration = config.segmentation.window_duration_seconds / frames.to_f64()
+        out.num_frames = frames
+        out.classes = classes
+        for i in 0..std.num.min(count, batch) {
+            out.chunk_offsets.push(windows[start + i].to_f64() / config.segmentation.sample_rate.to_f64())
+            let window = scores.values.view_of()[i * frames * classes..(i + 1) * frames * classes]
+            for frame in 0..frames { classify(window[frame * classes..(frame + 1) * classes], keep_log_probs, mut out) }
+            out.num_chunks += 1
+            on_window(out.num_chunks)
+        }
+        start += count
+    }
+    out
+}
+
+/// The source's samples from `offset`, then silence.
+priv fn fill_window<S: AudioSampleSource>(source: S, offset: u64, mut out: [f32]) fails { OfflineDiarizationError } {
+    let total = source.sample_count()
+    let held = if offset < total { std.num.min(out.len(), total - offset) } else { 0 }
+    if held > 0 { source.copy_samples(offset, mut out[0..held])? }
+    for i in held..out.len() { out[i] = 0.0 }
+}
+
+/// Binary speaker activation from argmax classification. Matches the pyannote reference: each frame
+/// assigns 1.0 to winning speakers, 0.0 to others.
+priv fn classify(scores: [f32], keep_log_probs: bool, mut out: SegmentationOutput) {
+    let best: u64 = 0
+    let most = -std.f32.MAX
+    for c in 0..scores.len() {
+        if scores[c] > most {
+            most = scores[c]
+            best = c
+        }
+    }
+    let winners = POWERSET[std.num.min(best, 7)]
+    for s in 0u8..LOCAL_SPEAKERS.to_u8() { out.speaker_weights.push(((winners >> s) & 1).to_f32()) }
+    if !keep_log_probs { return }
+    let whole = VDSPOperations.log_sum_exp(scores)
+    for x in scores { out.log_probs.push(x - whole) }
+}

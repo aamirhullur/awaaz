@@ -61,7 +61,7 @@ pub fn Findings.keep(mut f: Findings, move analysis: WindowAnalysis) {
 /// Cacheable result of segmentation and embedding extraction: clustering can run again over it
 /// without repeating model inference.
 pub struct PreparedDiarization {
-    pub audio: Vec<f32> = [],
+    pub audio: ArrayAudioSampleSource = ArrayAudioSampleSource { samples: [] },
     pub segmentation: SegmentationOutput,
     pub timed_embeddings: Vec<TimedEmbedding>,
     pub audio_loading_seconds: f64 = 0.0,
@@ -70,14 +70,17 @@ pub struct PreparedDiarization {
     pub prepare_wall_seconds: f64 = 0.0,
 }
 
-pub fn Findings.prepared(move f: Findings) -> PreparedDiarization {
+/// The weights the masks stand for.
+pub fn Findings.segmentation(f: Findings) -> SegmentationOutput {
     let weights: Vec<f32> = Vec.with_capacity(f.masks.len() * f.speakers)
     for bits in f.masks { for s in 0..f.speakers { weights.push(((bits >> s.to_u8()) & 1).to_f32()) } }
-    PreparedDiarization {
-        segmentation: SegmentationOutput {
-            speaker_weights: weights, num_chunks: f.windows, num_frames: f.frames, num_speakers: f.speakers,
-            chunk_offsets: move f.offsets, frame_duration: f.frame_duration
-        },
-        timed_embeddings: move f.embeddings
+    SegmentationOutput {
+        speaker_weights: weights, num_chunks: f.windows, num_frames: f.frames, num_speakers: f.speakers,
+        chunk_offsets: f.offsets.clone(), frame_duration: f.frame_duration
     }
+}
+
+pub fn Findings.prepared(move f: Findings) -> PreparedDiarization {
+    let segmentation = f.segmentation()
+    PreparedDiarization { segmentation, timed_embeddings: move f.embeddings }
 }
