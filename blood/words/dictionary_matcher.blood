@@ -1,0 +1,258 @@
+namespace awaaz.words
+
+/// Puts the person's dictionary words into a transcript from an engine that never saw them.
+// ADR 0008 D112
+pub struct DictionaryMatcher {
+    priv terms: Vec<Term>
+    /// The terms before this one are the dictionary's, the rest the screen's.
+    // ADR 0008 D22
+    priv dictionary_count: u64
+    priv forms: Vec<Form>
+    /// Terms by the letters of a form.
+    // ADR 0008 D24
+    priv by_form: SliceIndex
+    /// Forms by what they sound like, then with an accent's merged sounds as one.
+    priv by_sound: SliceIndex
+    // ADR 0008 D25
+    priv by_folded_sound: SliceIndex
+    // ADR 0008 D23
+    priv screen_by_sound: SliceIndex
+    priv screen_seen: Map<str, u32>
+    // ADR 0008 D156
+    priv screen_everyday: Set<str>
+    // ADR 0008 D157
+    priv screen_standing: Set<str>
+    /// The words this matcher took from the screen, as it writes them: a span written with one came
+    /// from the screen.
+    pub screen_terms: Set<str>
+    // ADR 0008 D26
+    priv written: SliceIndex
+    // ADR 0008 D27
+    priv glued_terms: Vec<u64>
+    // ADR 0008 D132
+    priv held_letters: Set<str>
+}
+
+/// One way a term is said, with what comparing a heard run to it needs.
+priv struct Form {
+    term: u64
+    text: str
+    count: u64
+    syllables: u64
+    sound: str
+    folded: str
+    has_number: bool
+}
+
+priv const LONGEST_MATCH: u64 = 3
+priv const FEWEST_SPELLED: u64 = 2
+priv const MOST_SPELLED: u64 = 5
+// ADR 0008 D19
+priv const NEAR_MISS_LETTERS: u64 = 4
+// ADR 0008 D20
+priv const NEAR_MISS_DISTANCE: f64 = 0.25
+priv const NEAR_MISS_EDITS: u64 = 2
+// ADR 0008 D21
+priv const ACCENT_MISS_DISTANCE: f64 = 0.6
+priv const ACCENT_MISS_EDITS: u64 = 3
+
+// ADR 0008 D129
+priv const ACRONYM_LIST: str = """
+acv adr adt agi arpu asr bau bdr cac cagr ccpa cdn
+cicd ciso cli clv cmo cna cogs cpm cpo crud csat csv
+cta cto dag dau dpa eda eks elt eod eow etl evp gcp
+gdpr gmv gpt grpc gtm hipaa hra iam icp irr json jwt
+kpi kyc ldap llm loi lsp ltv mcp mrr msa mttr nlp npm
+npx nrr ocr oidc okr orm ota otp pii plg pnpm prd pto
+pwa qbr qoq rds rfc rfp rfq roas rpc saml sdk sdr sla
+sli slo smb sop sre ssl sso svg svp tba tbd tcv tls
+tts uat udp uuid vpc wau yaml yoy zk
+"""
+priv const ACRONYM_TABLE: [u32; 256] = build_acronym_table()
+
+priv fn build_acronym_table() -> [u32; 256] {
+    let out: [u32; 256] = [0; 256]
+    fill_word_table(mut out, ACRONYM_LIST)
+    out
+}
+
+// ADR 0008 D126
+priv const LETTER_SPELLINGS: [str; 26] = [
+    "a", "bi", "ci", "di", "e", "ef", "gi", "ach", "i", "ja", "ka", "el", "em", "en", "o", "pi",
+    "cu", "ar", "es", "ti", "u", "vi", "dublu", "ex", "wy", "zi",
+]
+
+/// The word `letters`, lowercase, spell when each is said by name.
+pub fn DictionaryMatcher.reading(letters: [u8]) -> str {
+    let out = ""
+    for c in letters {
+        if c >= 'a' && c <= 'z' { out.push(LETTER_SPELLINGS[c - 'a']) }
+    }
+    out
+}
+
+// ADR 0008 D48
+priv fn loose_sound(key: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(key.len())
+    let b: [u8] = key
+    for c in b {
+        if c != 'W' && c != 'H' && c != 'Y' { out.push_byte(c) }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn has_number(s: str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        let g = glyph_at(s, at)
+        if is_number(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+/// The numbers of `s`, in order.
+priv fn numbers_of(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let g = glyph_at(s, at)
+        if is_number(g.c) { out.push(s[at..g.end]) }
+        at = g.end
+    }
+    out
+}
+
+/// Creates a matcher for the dictionary `words`. A word without letters or digits is ignored.
+pub fn DictionaryMatcher.new(words: Vec<str>) -> DictionaryMatcher {
+    matcher_from(words, [], ScreenWords.new())
+}
+
+/// Creates a matcher for the dictionary `words` and the words on screen; a screen word the
+/// dictionary has, in any case, is the dictionary's.
+pub fn DictionaryMatcher.with_screen(words: Vec<str>, screen: ScreenWords) -> DictionaryMatcher {
+    matcher_from(words, [], screen)
+}
+
+/// Creates a matcher for the dictionary `words`, holding the letters `spoken` spells as heard.
+priv fn matcher_from(words: Vec<str>, spoken: Vec<str>, screen: ScreenWords) -> DictionaryMatcher {
+    let terms: Vec<Term> = Vec.with_capacity(words.len() + screen.names.len())
+    let known: Map<str, u32> = Map.new()
+    for word in words {
+        if move term_from(word) is .Some(term) {
+            if term.word_count == 1 && !known.contains(term.forms[0]) {
+                known.insert(term.forms[0].clone(), terms.len().to_u32())
+            }
+            terms.push(move term)
+        }
+    }
+    let dictionary_count = terms.len()
+    let screen_terms: Set<str> = Set.new()
+    // ADR 0008 D156
+    let on_screen: Vec<u64> = []
+    for name in screen.names {
+        if known.get_cloned(letters_of(name)) is .Some(i) {
+            on_screen.push(i.to_u64())
+        } else if move term_from(name) is .Some(term) {
+            let _ = screen_terms.insert(term.text.clone())
+            terms.push(move term)
+        }
+    }
+    let everyday: Set<str> = Set.new()
+    for name in screen.everyday_names {
+        let letters = letters_of(name)
+        if known.get_cloned(letters) is .Some(i) { on_screen.push(i.to_u64()) }
+        let _ = everyday.insert(letters)
+    }
+    for i in dictionary_count..terms.len() { on_screen.push(i) }
+
+    let forms: Vec<Form> = []
+    let by_form: Map<str, Vec<u32>> = Map.new()
+    let by_sound: Map<str, Vec<u32>> = Map.new()
+    let by_folded: Map<str, Vec<u32>> = Map.new()
+    let screen_sounds: Map<str, Vec<u32>> = Map.new()
+    let written: Map<str, Vec<u32>> = Map.new()
+    let first_form: Vec<u64> = Vec.with_capacity(terms.len())
+    let glued_terms: Vec<u64> = []
+    let held: Set<str> = Set.new()
+    for i in 0..terms.len() {
+        let term = terms[i]
+        first_form.push(forms.len())
+        written.push_entry(term.text.clone(), i.to_u32())
+        for text in term.forms {
+            let sound = PhoneticKey.of(text)
+            let folded = PhoneticKey.accent_folded(sound)
+            let count = character_count(text)
+            let id = forms.len().to_u32()
+            by_form.push_entry(text.clone(), i.to_u32())
+            // ADR 0008 D28
+            // ADR 0008 D29
+            if i < dictionary_count && !term.is_common && count >= NEAR_MISS_LETTERS {
+                by_sound.push_entry(sound.clone(), id)
+                if term.word_count == 1 { by_folded.push_entry(folded.clone(), id) }
+            }
+            forms.push(Form {
+                term: i, text: text.clone(), count, syllables: syllables(text), sound, folded
+                has_number: has_number(text)
+            })
+        }
+        if i < dictionary_count {
+            if term.is_glued { glued_terms.push(i) }
+            hold_letters(mut held, term.parts)
+        }
+    }
+    for i in on_screen {
+        let id = first_form[i]
+        if terms[i].word_count != 1 || forms[id].count < NEAR_MISS_LETTERS { continue }
+        let sound = forms[id].sound.clone()
+        let folded = forms[id].folded.clone()
+        let loose = loose_sound(sound)
+        if loose != sound && loose != folded { screen_sounds.push_entry(loose, id.to_u32()) }
+        if folded != sound { screen_sounds.push_entry(folded, id.to_u32()) }
+        screen_sounds.push_entry(sound, id.to_u32())
+    }
+    for side in spoken {
+        let parts: Vec<str> = []
+        for t in TextToken.tokenize(side) {
+            if t.is_word { parts.push(letters_of(side[t.lo..t.hi])) }
+        }
+        hold_letters(mut held, parts)
+    }
+    DictionaryMatcher {
+        terms
+        dictionary_count
+        forms
+        by_form: index_from(by_form)
+        by_sound: index_from(by_sound)
+        by_folded_sound: index_from(by_folded)
+        screen_by_sound: index_from(screen_sounds)
+        screen_seen: screen.seen.clone()
+        screen_everyday: everyday
+        screen_standing: screen.standing.clone()
+        screen_terms
+        written: index_from(written)
+        glued_terms
+        held_letters: held
+    }
+}
+
+/// Holds an entry's words and the whole of it, each with and without a plural s.
+priv fn hold_letters(mut held: Set<str>, parts: Vec<str>) {
+    for i in 0..parts.len() + 1 {
+        let part = if i < parts.len() { parts[i].clone() } else { std.text.join(parts, "") }
+        if part.is_empty() { continue }
+        if part.ends_with("s") && part.len() > 1 {
+            let singular: view str = part[0..part.len() - 1]
+            let _ = held.insert(singular.to_owned())
+        }
+        let _ = held.insert(part)
+    }
+}
+
+/// Whether the matcher suits a take in `locale`, an identifier such as `en_US`: it runs on English
+/// takes only.
+// ADR 0008 D110
+pub fn DictionaryMatcher.applies(locale: str) -> bool {
+    let b: [u8] = locale
+    b.len() >= 2 && (b[0] | 32) == 'e' && (b[1] | 32) == 'n' && (b.len() == 2 || !std.text.is_ascii_alnum(b[2]))
+}

@@ -1,0 +1,66 @@
+namespace awaaz.words
+
+@derive(Copy)
+priv struct IndexKey { lo: u32, hi: u32, first: u32, count: u32 }
+
+/// Postings by text key, laid flat so that a miss, which nearly every run of a take is, costs one
+/// hash and one load. Built once, then only read.
+priv struct SliceIndex {
+    /// 32 bits of the key's hash over one more than its place in `keys`; 0 when empty.
+    slots: Vec<u64>
+    keys: Vec<IndexKey>
+    text: std.bytes.Bytes
+    posts: Vec<u32>
+}
+
+/// The postings of `map`, in the order they were pushed under each key.
+@overflow(wrap)
+priv fn index_from(map: Map<str, Vec<u32>>) -> SliceIndex {
+    let size: u64 = 8
+    while size < map.len() * 4 { size *= 2 }
+    let slots: Vec<u64> = Vec.filled(size, 0)
+    let keys: Vec<IndexKey> = Vec.with_capacity(map.len())
+    let text = std.bytes.Bytes.with_capacity(map.len() * 8)
+    let posts: Vec<u32> = []
+    let names = map.keys_view()
+    let values = map.values_view()
+    for i in 0..names.len() {
+        let lo = text.len().to_u32()
+        text.push_str(names[i])
+        let first = posts.len().to_u32()
+        for p in values[i] { posts.push(p) }
+        keys.push(IndexKey { lo, hi: text.len().to_u32(), first, count: posts.len().to_u32() - first })
+        let h = word_hash(names[i])
+        let slot = h & (size - 1)
+        while slots[slot] != 0 { slot = (slot + 1) & (size - 1) }
+        slots[slot] = (h & 0xFFFF_FFFF_0000_0000) | (i + 1)
+    }
+    SliceIndex { slots, keys, text, posts }
+}
+
+/// The postings under `key`, empty when it has none.
+@inline
+@overflow(wrap)
+priv fn index_at(x: SliceIndex, key: [u8]) -> [u32] from { x } {
+    let h = word_hash(key)
+    let mask = x.slots.len() - 1
+    let slot = h & mask
+    while true {
+        let entry = x.slots[slot]
+        if entry == 0 { break }
+        if ((entry ^ h) >> 32) == 0 {
+            let k = x.keys[(entry & 0xFFFF_FFFF) - 1]
+            if x.text.view_of()[k.lo..k.hi].eq(key) {
+                return x.posts.view_of()[k.first..k.first + k.count]
+            }
+        }
+        slot = (slot + 1) & mask
+    }
+    x.posts.view_of()[0..0]
+}
+
+@inline
+priv fn index_contains(x: SliceIndex, key: [u8]) -> bool { index_at(x, key).len() > 0 }
+
+@inline
+priv fn index_is_empty(x: SliceIndex) -> bool { x.keys.len() == 0 }

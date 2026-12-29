@@ -1,0 +1,173 @@
+namespace awaaz.words
+
+/// A dictionary word, ready to be matched and written.
+priv struct Term {
+    text: str
+    word_count: u64
+    /// The letters of the term together, then what it sounds like when its first letter is said by
+    /// name.
+    // ADR 0008 D56
+    forms: Vec<str>
+    is_common: bool
+    parts: Vec<str>
+    /// Whether the term is all lowercase, so that it follows the case of what it replaces.
+    // ADR 0008 D57
+    adapts_case: bool
+    /// Whether marks alone hold the term's parts together, as in a file name; what they are.
+    // ADR 0008 D58
+    is_glued: bool
+    separators: Vec<str>
+}
+
+// ADR 0008 D50
+@inline
+priv fn joins(separator: [u8]) -> bool {
+    if separator.len() == 1 && separator[0] == ' ' { return true }
+    let dashes: u64 = 0
+    for c in separator {
+        if c == '-' { dashes += 1 } else if c != ' ' && c != '\t' { return false }
+    }
+    dashes <= 1
+}
+
+// ADR 0008 D51
+@inline
+priv fn glues(separator: str) -> bool {
+    let b: [u8] = separator
+    if b.len() == 1 && b[0] == ' ' { return false }
+    !joins(b) && !has_whitespace(separator)
+}
+
+priv fn has_whitespace(s: str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        let g = glyph_at(s, at)
+        if is_whitespace(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+/// Appends the letters and numbers of `word`, in lowercase.
+priv fn push_letters(mut out: std.bytes.Bytes, word: str) {
+    let low = lowercased(word)
+    let at: u64 = 0
+    while at < low.len() {
+        let g = glyph_at(low, at)
+        if is_letter_or_number(g.c) { out.push_str(low[at..g.end]) }
+        at = g.end
+    }
+}
+
+/// The letters and numbers of `word`, in lowercase.
+priv fn letters_of(word: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(word.len() + 4)
+    push_letters(mut out, word)
+    out.to_str() ?? ""
+}
+
+priv fn is_vowel_or_y(c: u8) -> bool { is_vowel(c) || c == 'y' }
+
+// ADR 0008 D61
+priv const ONSETS: str = "bl br cl cr dr dw fl fr gl gn gr kl kn kr pl pr ps qu sc sk sl sm sn sp sq st sw tr ts tw wr"
+
+/// What a letter is called, said on its own.
+// ADR 0008 D62
+priv fn letter_names(c: u8) -> [str; 3] {
+    match c {
+        'b' => ["be", "bee", ""]
+        'c' => ["see", "sea", "cee"]
+        'd' => ["dee", "", ""]
+        'f' => ["ef", "eff", ""]
+        'g' => ["gee", "", ""]
+        'j' => ["jay", "", ""]
+        'k' => ["kay", "", ""]
+        'l' => ["el", "", ""]
+        'm' => ["em", "", ""]
+        'n' => ["en", "", ""]
+        'p' => ["pee", "", ""]
+        'q' => ["cue", "", ""]
+        'r' => ["ar", "", ""]
+        's' => ["es", "", ""]
+        't' => ["tee", "tea", ""]
+        'v' => ["vee", "", ""]
+        'x' => ["ex", "", ""]
+        'z' => ["zee", "zed", ""]
+        _ => ["", "", ""]
+    }
+}
+
+/// Appends the ways to say `written` that open with its first letter's name.
+// ADR 0008 D61
+priv fn push_sounded(mut forms: Vec<str>, written: str) {
+    let b: [u8] = written
+    if b.len() < 3 || character_count(written) < 3 || is_vowel_or_y(b[1]) || b[1] == 'h' { return }
+    if ONSETS.contains(written[0..written.floor_char_boundary(2)]) && b[1] < 128 { return }
+    let has_vowel = false
+    for c in b[1..] { has_vowel = has_vowel || is_vowel_or_y(c) }
+    if !has_vowel { return }
+    for name in letter_names(b[0]) {
+        if name.is_empty() { continue }
+        let form = name.clone()
+        let rest: view str = written[1..]
+        form.push(rest)
+        forms.push(form)
+    }
+}
+
+/// The term `word` makes, or nothing when it has no letter or digit.
+priv fn term_from(word: str) -> Option<Term> {
+    let text = awaaz.core.trimmed(word).to_owned()
+    let tokens = TextToken.tokenize(text)
+    let parts: Vec<str> = []
+    let separators: Vec<str> = []
+    let written = ""
+    let all_glued = true
+    for t in tokens {
+        let part: view str = text[t.lo..t.hi]
+        if t.is_word {
+            let letters = letters_of(part)
+            written.push(letters)
+            parts.push(letters)
+        } else {
+            if !glues(part) { all_glued = false }
+            separators.push(part.to_owned())
+        }
+    }
+    if written.is_empty() { return .None }
+    let word_count = parts.len()
+    let is_glued = all_glued && word_count > 1 && tokens[0].is_word && tokens[tokens.len() - 1].is_word
+    let is_common = false
+    if word_count == 1 {
+        for t in tokens {
+            if t.is_word { is_common = CommonWords.contains(lowercased(text[t.lo..t.hi])) }
+        }
+    }
+    let adapts_case = text == lowercased(text)
+    let forms: Vec<str> = [written.clone()]
+    push_sounded(mut forms, written)
+    .Some(Term { text, word_count, forms, is_common, parts, adapts_case, is_glued, separators })
+}
+
+/// How the term is written over `source`, in its case when the term has none of its own.
+// ADR 0008 D59
+priv fn term_replacing(t: Term, source: view str, starts_sentence: bool) -> str {
+    let first = first_scalar(source)
+    // ADR 0008 D60
+    if !t.adapts_case || !(is_uppercase(first) || (is_number(first) && starts_sentence)) {
+        return t.text.clone()
+    }
+    let letters: u64 = 0
+    let all_capitals = true
+    let at: u64 = 0
+    while at < source.len() {
+        let g = glyph_at(source, at)
+        if is_letter(g.c) {
+            letters += 1
+            all_capitals = all_capitals && is_uppercase(g.c)
+        }
+        at = g.end
+    }
+    if letters > 1 && all_capitals { return uppercased(t.text) }
+    if starts_sentence { capitalized_first(t.text) } else { t.text.clone() }
+}

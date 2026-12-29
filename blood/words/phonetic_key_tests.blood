@@ -1,0 +1,28 @@
+namespace awaaz.words
+
+test "phoneticKeysMatch" {
+    for pair in [
+        ("Etme", "Aetme"), ("Claud", "Claude"), ("seevix", "SEE VIX"), ("phone", "fone"),
+        ("knight", "night"), ("science", "sience"),
+    ] {
+        assert PhoneticKey.of(pair.0) == PhoneticKey.of(pair.1)
+    }
+}
+
+test "phoneticKeysDiffer" {
+    for pair in [("Kelvin", "kevin"), ("Parazeet", "parade"), ("cvix", "seevix"), ("bat", "pat")] {
+        assert PhoneticKey.of(pair.0) != PhoneticKey.of(pair.1)
+    }
+}
+
+test "keys by hand" {
+    for pair in [
+        ("", ""), ("a", "A"), ("whale", "WL"), ("Xavier", "SFR"), ("school", "SKL"), ("social", "SXL"),
+        ("judge", "JJ"), ("night", "NT"), ("signed", "SNT"), ("sign", "SN"), ("signal", "SKNL"), ("ghost", "KST"), ("lamb", "LM"),
+        ("nation", "NXN"), ("thing", "0NK"), ("match", "MX"), ("box", "BKS"), ("back", "BK"), ("accept", "AKSPT"),
+        ("yellow", "YL"), ("caf\u{E9}7", "KF"), ("\u{212A}elvin", "KLFN"), ("wrap", "RP"), ("bigger", "BKR"),
+    ] {
+        std.test.assert_eq(pair.0, PhoneticKey.of(pair.0), pair.1)
+    }
+    assert PhoneticKey.accent_folded("AWS") == "AFS"
+}

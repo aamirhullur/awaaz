@@ -1,0 +1,158 @@
+namespace awaaz.words
+
+// ADR 0008 D63
+
+@inline
+priv fn is_vowel(c: u8) -> bool { c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' }
+
+@inline
+priv fn softens(c: u8) -> bool { c == 'i' || c == 'e' || c == 'y' }
+
+/// `key` with the sounds an accent merges written the same.
+// ADR 0008 D64
+pub fn PhoneticKey.accent_folded(key: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(key.len())
+    PhoneticKey.push_accent_folded(mut out, key)
+    out.to_str() ?? ""
+}
+
+@inline
+pub fn PhoneticKey.push_accent_folded(mut out: std.bytes.Bytes, key: [u8]) {
+    for c in key { out.push_byte(if c == 'W' { 'F' } else { c }) }
+}
+
+/// The key of a word in any case: what it sounds like, in capitals and `0` for "th".
+pub fn PhoneticKey.of(word: str) -> str {
+    let low = std.bytes.Bytes.with_capacity(word.len())
+    push_ascii_letters(mut low, word)
+    let out = std.bytes.Bytes.with_capacity(low.len() * 2)
+    PhoneticKey.push(mut out, low)
+    out.to_str() ?? ""
+}
+
+/// Appends the lowercase ASCII letters of `word`, dropping every other character.
+priv fn push_ascii_letters(mut out: std.bytes.Bytes, word: str) {
+    let at: u64 = 0
+    while at < word.len() {
+        let g = glyph_at(word, at)
+        if g.single {
+            let c = lower_scalar(g.c)
+            if c < 128 && is_letter(c) { out.push_byte(c.to_u8() | 32) }
+        }
+        at = g.end
+    }
+}
+
+/// Appends the key of `letters`, which holds lowercase ASCII letters only.
+@overflow(wrap)
+pub fn PhoneticKey.push(mut out: std.bytes.Bytes, letters: [u8]) {
+    let size = letters.len()
+    if size == 0 { return }
+    let skip: u64 = 0
+    let first = letters[0]
+    if size > 1 {
+        let second = letters[1]
+        let silent = match first {
+            'a' => second == 'e'
+            'g' | 'k' | 'p' => second == 'n' || (first == 'p' && second == 's')
+            'w' => second == 'r'
+            _ => false
+        }
+        if silent {
+            skip = 1
+            first = second
+        } else if first == 'w' && second == 'h' {
+            skip = 1
+        }
+    }
+    if first == 'x' { first = 's' }
+    let b = letters[skip..]
+    let n = b.len()
+    let i: u64 = 0
+    let letter = first
+    let previous: u8 = 0
+    while i < n {
+        let next: u8 = if i + 1 < n { b[i + 1] } else { 0 }
+        let step: u64 = 1
+        // ADR 0008 D65
+        if letter != previous || letter == 'c' {
+            let after: u8 = if i + 2 < n { b[i + 2] } else { 0 }
+            match letter {
+                'a' | 'e' | 'i' | 'o' | 'u' => { if i == 0 { out.push_byte('A') } }
+                'b' => { if !(previous == 'm' && next == 0) { out.push_byte('B') } }
+                'c' => {
+                    if next == 'i' && after == 'a' {
+                        out.push_byte('X')
+                    } else if next == 'h' {
+                        out.push_byte(if previous == 's' { 'K' } else { 'X' })
+                        step = 2
+                    } else if softens(next) {
+                        if previous != 's' { out.push_byte('S') }
+                    } else {
+                        out.push_byte('K')
+                    }
+                }
+                'd' => {
+                    if next == 'g' && softens(after) {
+                        out.push_byte('J')
+                        step = 2
+                    } else {
+                        out.push_byte('T')
+                    }
+                }
+                'g' => {
+                    if next == 'h' {
+                        // ADR 0008 D66
+                        if i == 0 || is_vowel(after) { out.push_byte('K') }
+                        step = 2
+                    } else if next == 'n' && (after == 0 || (after == 'e' && i + 3 < n && b[i + 3] == 'd')) {
+                    } else if softens(next) {
+                        out.push_byte('J')
+                    } else {
+                        out.push_byte('K')
+                    }
+                }
+                // ADR 0008 D67
+                'h' => { if is_vowel(next) && !is_vowel(previous) { out.push_byte('H') } }
+                'k' => { if previous != 'c' { out.push_byte('K') } }
+                'p' => {
+                    if next == 'h' {
+                        out.push_byte('F')
+                        step = 2
+                    } else {
+                        out.push_byte('P')
+                    }
+                }
+                'q' => out.push_byte('K')
+                's' => {
+                    if next == 'h' {
+                        out.push_byte('X')
+                        step = 2
+                    } else if next == 'i' && (after == 'o' || after == 'a') {
+                        out.push_byte('X')
+                    } else {
+                        out.push_byte('S')
+                    }
+                }
+                't' => {
+                    if next == 'i' && (after == 'o' || after == 'a') {
+                        out.push_byte('X')
+                    } else if next == 'h' {
+                        out.push_byte('0')
+                        step = 2
+                    } else if !(next == 'c' && after == 'h') {
+                        out.push_byte('T')
+                    }
+                }
+                'v' => out.push_byte('F')
+                'w' | 'y' => { if is_vowel(next) { out.push_byte(letter - 32) } }
+                'x' => out.push_bytes(b"KS")
+                'z' => out.push_byte('S')
+                _ => out.push_byte(letter - 32)
+            }
+        }
+        previous = if step == 2 { next } else { letter }
+        i += step
+        if i < n { letter = b[i] }
+    }
+}

@@ -1,0 +1,269 @@
+namespace awaaz.words
+
+priv fn corrected(heard: str, screen: str) -> str { corrected_with(heard, screen, []) }
+
+priv fn corrected_with(heard: str, screen: str, words: Vec<str>) -> str {
+    DictionaryMatcher.with_screen(words, ScreenWords.from_text(screen)).correct(heard)
+}
+
+priv fn known(names: Vec<str>, text: str) -> ScreenWords {
+    ScreenWords.from_known(names, ScreenWords.from_text(text))
+}
+
+test "aContractionStays" {
+    for c in [
+        ("Let's message her", "ask Letts about it, then ping Letts"),
+        ("I don't know yet", "ask Dundee about it, then ping Dundee"),
+        ("we'll see tomorrow", "ask Weil about it, then ping Weil"),
+        ("what's up", "ask Watt about it, then ping Watt"),
+        ("where's the doc", "ask Ware about it, then ping Ware"),
+        ("you're right", "ask Yure about it"),
+        ("we're done", "ask Wehr about it, then ping Wehr"),
+    ] {
+        std.test.assert_eq(c.1, corrected(c.0, c.1), c.0)
+    }
+}
+
+test "anEverydayWordOnScreenIsNoName" {
+    for c in [
+        ("What time is it? I know what they want", "a task named Wait for it, then Wait for me"),
+        ("She asked \"What time is it?\"", "a task named Wait for it, then Wait for me"),
+        ("it will whet your appetite", "a task named Wait for it, then Wait for me"),
+        ("slow down a bit", "click it and then Done shows, so pause until Done appears"),
+        ("send it over", "it says Sent there, then Sent again"),
+        ("a lot of stuff to do", "a badge that says Staff, beside another Staff badge"),
+        ("make it smaller", "I asked Mike about it, then Mike left"),
+        ("I told Luke about it", "it says Like there, then Like again"),
+        ("I told Maeve about it", "press Move here, then press Move there"),
+    ] {
+        assert ScreenWords.from_text(c.1).names.is_empty()
+        std.test.assert_eq(c.1, corrected(c.0, c.1), c.0)
+    }
+}
+
+test "aLabelLeavesAnEverydayWord" {
+    for c in [
+        ("What is on for today", "Todo\nIn Progress\nDone"),
+        ("I have a lot to do, so what is left to do?", "Todo\nIn Progress\nDone"),
+        ("it is quite good", "Queued\nIn progress\nSuccess"),
+    ] {
+        assert !ScreenWords.from_text(c.1).is_empty()
+        std.test.assert_eq(c.1, corrected(c.0, c.1), c.0)
+    }
+}
+
+test "syllablesCount" {
+    for c in [
+        ("cloud", 1u64),
+        ("claude", 1u64),
+        ("clawed", 1u64),
+        ("sonnet", 2u64),
+        ("sent", 1u64),
+        ("signed", 1u64),
+        ("evan", 2u64),
+        ("aevon", 2u64),
+        ("dresk", 1u64),
+        ("omar", 2u64),
+    ] {
+        std.test.assert_eq(c.0, syllables(c.0), c.1)
+    }
+}
+
+test "uncommonWordsCountWhereverTheyStand" {
+    let screen = ScreenWords.from_text("Dresk\nopen the mobbin page for the aevon repo")
+    let names = screen.names.clone()
+    names.sort()
+    assert names == ["Dresk", "aevon", "mobbin"]
+}
+
+test "aCommonWordCountsOnlyCapitalisedInsideASentence" {
+    let screen = ScreenWords.from_text("I asked Claude to fix it.\nClaude Code is open, so ask Claude")
+    assert screen.names == ["Claude"]
+}
+
+test "labelsAtTheStartOfALineNeverCount" {
+    assert ScreenWords.from_text("Settings\nArchive\nSend\nNew Thread").is_empty()
+}
+
+test "aCommonWordAlsoWrittenInLowercaseIsAWordNotAName" {
+    assert ScreenWords.from_text("ask Mark about it, then mark this done").is_empty()
+}
+
+test "aCapitalAfterAFullStopSaysNothing" {
+    assert ScreenWords.from_text("it broke. Cloud builds were slow").is_empty()
+}
+
+test "capitalsShortWordsAndTitlesDoNotCount" {
+    assert ScreenWords.from_text("see the README and the API in T3 now").is_empty()
+    assert ScreenWords.from_text("open Claude Code here, ask Claude").names == ["Claude"]
+}
+
+test "possessivesCountAsTheName" {
+    assert ScreenWords.from_text("that was Claude's idea, ask Claude").names == ["Claude"]
+}
+
+test "aCommonHeardWordBecomesTheNameOnScreen" {
+    let chat = "I asked Claude to look at the logs and then Claude found it"
+    assert corrected("I can see it in cloud code on terminal", chat) == "I can see it in Claude code on terminal"
+    assert corrected("open clawed code", chat) == "open Claude code"
+}
+
+test "aThreadQuotingTheSoundAlikeStillGetsTheName" {
+    let thread = "it kept cloud code. it wrote cloud again, so cloud stays. then ask Claude, tell Claude and open Claude Code"
+    assert corrected("open cloud code", thread) == "open Claude code"
+}
+
+test "anUncommonHeardWordTheScreenAlsoShowsStays" {
+    let screen = "the dresc tool and the dresc tool beside the Dresk bot"
+    assert corrected("use dresc now", screen) == "use dresc now"
+}
+
+test "aNearMissOfAnUncommonScreenWordIsFixed" {
+    let screen = "Like the Dresk bot or Tamsel notes"
+    assert corrected("similar to the dresc bot", screen) == "similar to the Dresk bot"
+}
+
+test "aPossessiveNearMissKeepsItsEnding" {
+    let screen = "Like the Dresk bot or Tamsel notes"
+    assert corrected("open dresc's reply", screen) == "open Dresk's reply"
+}
+
+// ADR 0008 D156
+test "anEverydayNameInTheDictionaryOrGivenStillFixesAWord" {
+    let screen = "ask Stephen about it, then ping Stephen"
+    let heard = "I told Steven he can do it"
+    assert corrected(heard, screen) == heard
+    assert corrected_with(heard, screen, ["Stephen"]) == "I told Stephen he can do it"
+    let given = known(["Stephen Okonji"], screen)
+    assert given.names == ["Stephen", "Okonji"]
+    assert DictionaryMatcher.with_screen([], given).correct(heard) == "I told Stephen he can do it"
+}
+
+// ADR 0008 D156
+test "aGuestWithAnEverydayNameLeavesOrdinaryWords" {
+    let screen = known(["Mike Okonji", "Will Okonji"], "ask Mike and tell Mike, then ask Will and tell Will")
+    assert screen.names == ["Mike", "Okonji", "Will"]
+    let heard = "Well, make it smaller. Make it well"
+    assert DictionaryMatcher.with_screen([], screen).correct(heard) == heard
+}
+
+// ADR 0008 D157
+test "aLabelStillFixesAWordThatIsNotEveryday" {
+    assert corrected("ask vilsar today", "Velsar\nOkonji") == "ask Velsar today"
+    assert corrected("open the dres kit", "Dreskit\nHome") == "open the Dreskit"
+    // A capital inside a word marks a name, a label or not.
+    assert corrected("put it in good step", "GoodStep\nHome") == "put it in GoodStep"
+}
+
+// ADR 0008 D158
+test "aGuestsNameLeavesTheSmallWordsThatSpellIt" {
+    let m = DictionaryMatcher.with_screen([], known(["Tobe Okonji"], "ask Tobe, then ping Tobe"))
+    assert m.correct("it has to be today") == "it has to be today"
+    assert m.correct("I told tobe today") == "I told Tobe today"
+}
+
+test "theDictionarySpellingWinsOverTheScreens" {
+    let m = DictionaryMatcher.with_screen(["aevon"], ScreenWords.from_text("the Aevon repo"))
+    assert m.screen_terms.is_empty()
+}
+
+test "aNameSeenOnceIsNotEnough" {
+    assert ScreenWords.from_text("you have mail Done").is_empty()
+    assert corrected("in cloud code", "I asked Claude") == "in cloud code"
+}
+
+test "aCommonWordIsNeverOnlyRecased" {
+    let screen = "run it with Jest here, then with Jest again"
+    assert ScreenWords.from_text(screen).names == ["Jest"]
+    assert corrected("it was a jest", screen) == "it was a jest"
+}
+
+test "aDictionaryWordOnScreenReachesTheHeardWordToo" {
+    assert corrected_with("check evan files", "open the aevon repo", ["aevon"]) == "check aevon files"
+    assert corrected_with("check evan files", "", ["aevon"]) == "check evan files"
+}
+
+test "aMishearingPastedBeforeDoesNotBlockTheName" {
+    let thread = "open cloud code. I asked Claude, then Claude and Claude fixed it"
+    assert corrected("in cloud code", thread) == "in Claude code"
+}
+
+test "aNameWithCapitalsInsideIsNoNameForACommonWord" {
+    assert corrected("for today's list", "add it to the TODOs list, all TODOs done") == "for today's list"
+}
+
+test "aWordWithOtherBeatsStays" {
+    let heard = "I sent it and it can sound odd once signed"
+    assert corrected(heard, "use Sonnet for this, then Sonnet again") == heard
+}
+
+test "aCommonWordWithAnEndingIsNoName" {
+    assert ScreenWords.from_text("it merges and rebuilds the verdicts").is_empty()
+}
+
+test "aWordNeverGainsOrLosesAnEnding" {
+    assert corrected("open the zorbo now", "the zorbos are here") == "open the zorbo now"
+}
+
+test "aNameTypedInLowercaseNowAndThenStillCounts" {
+    let thread = "I corrected cloud to claude so many times. can you ask Claude, then open Claude Code and ask Claude again"
+    assert ScreenWords.from_text(thread).names.contains("Claude")
+    assert corrected("then open cloud code", thread) == "then open Claude code"
+}
+
+test "aWordWrittenBothWaysAboutAsOftenIsNoName" {
+    assert ScreenWords.from_text("open Stack, see Stack, then stack this and stack that").is_empty()
+}
+
+test "aNameKeepsTheSpellingItHasAsAName" {
+    assert ScreenWords.from_text("the dresk bot pasted, so ask the Dresk bot again").names == ["Dresk"]
+}
+
+test "aCommonWordAfterAnotherNameStays" {
+    let chat = "can you ask Claude, then open Claude Code and ask Claude again"
+    let heard = "I have my backups stored in Railways Cloud and use them. Google's Cloud has been unreliable, so use Google Cloud less"
+    assert corrected(heard, chat) == heard
+    assert corrected("so open Cloud Code now", chat) == "so open Claude Code now"
+    assert corrected("I cloud it", chat) == "I Claude it"
+}
+
+// ADR 0017 D25
+test "knownNamesCountWhereverTheyStandAheadOfTheScreens" {
+    let screen = known(["Velsar Okonji", "Okonji's team"], "Dresk\nOkonji")
+    assert screen.names == ["Velsar", "Okonji", "Dresk"]
+    assert screen.known == ["Velsar", "Okonji", "team"]
+    let none = ScreenWords.from_known([], ScreenWords.new())
+    assert none.is_empty() && none.known.is_empty() && none.seen.is_empty() && none.standing.is_empty()
+    assert ScreenWords.from_known(["2026", "Q3"], ScreenWords.new()).names == ["Q3"]
+}
+
+// ADR 0017 D25
+test "aCommonWordGivenAsANameIsLeftOutOfTheReachButKnown" {
+    let screen = ScreenWords.from_known(["Will Okonji", "Daily standup"], ScreenWords.new())
+    assert screen.names == ["Okonji", "standup"]
+    // The roster keeps them.
+    assert screen.known == ["Will", "Okonji", "Daily", "standup"]
+    let m = DictionaryMatcher.with_screen([], ScreenWords.from_known(["Will", "Okonji"], ScreenWords.new()))
+    assert m.correct("well that went well") == "well that went well"
+}
+
+// ADR 0017 D25
+test "aScreenWordIsPutBackAsHeardWhereKeepingSaysSo" {
+    let chat = "I asked Claude to look at the logs and then Claude found it"
+    let m = DictionaryMatcher.with_screen(["Zercel"], ScreenWords.from_text(chat))
+    let heard = "the cloud costs, deploy to zersel"
+    assert m.correct(heard) == "the Claude costs, deploy to Zercel"
+    let kept = m.correct_keeping(heard, { said, _ => said == "cloud" })
+    assert kept == "the cloud costs, deploy to Zercel"
+    // A dictionary word is never put back.
+    let all = m.correct_keeping(heard, { _, _ => true })
+    assert all == "the cloud costs, deploy to Zercel"
+    let none = m.correct_keeping(heard, { _, _ => false })
+    assert none == m.correct(heard)
+}
+
+test "screenTermsNameWhatCameFromTheScreen" {
+    let m = DictionaryMatcher.with_screen(
+        ["mobbin"], ScreenWords.from_text("I asked Claude about mobbin, then Claude answered"))
+    assert m.screen_terms.len() == 1 && m.screen_terms.contains("Claude")
+}

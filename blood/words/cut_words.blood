@@ -1,0 +1,47 @@
+namespace awaaz.words
+
+/// A take's words as the cut tagger reads them, and the stretches of them it may read.
+// ADR 0019 D6
+@derive(Eq, Show)
+pub struct CutWords {
+    pub words: Vec<str>
+    /// Ranges of `words` no spoken command touches.
+    pub segments: Vec<awaaz.core.Range>
+    pub ends_sentence: Vec<bool>
+}
+
+/// A word with the marks on it, as `SpokenCleanup.Atom` cuts them.
+@derive(Copy, Eq, Show)
+pub struct CutAtom {
+    pub range: awaaz.core.Range
+    pub ends_sentence: bool
+}
+
+/// The words of `text`, whose atoms and untouched characters the spoken commands in
+/// `awaaz.writing` tell; that package makes `CutWords` from a text alone.
+pub fn CutWords.from_atoms(text: str, atoms: [CutAtom], is_untouched: u64 -> bool) -> CutWords {
+    let words: Vec<str> = Vec.with_capacity(atoms.len())
+    let segments: Vec<awaaz.core.Range> = []
+    let ends_sentence: Vec<bool> = Vec.with_capacity(atoms.len())
+    let start: Option<u64> = .None
+    for i in 0..atoms.len() {
+        let range = atoms[i].range
+        let word: view str = text[range.lo..range.hi]
+        words.push(word.to_owned())
+        ends_sentence.push(atoms[i].ends_sentence)
+        let survives = true
+        let at = range.lo
+        while survives && at < range.hi {
+            survives = is_untouched(at)
+            at = glyph_at(text, at).end
+        }
+        if survives {
+            if start is .None { start = .Some(i) }
+        } else if start is .Some(open) {
+            segments.push(awaaz.core.Range { lo: open, hi: i })
+            start = .None
+        }
+    }
+    if start is .Some(open) { segments.push(awaaz.core.Range { lo: open, hi: atoms.len() }) }
+    CutWords { words, segments, ends_sentence }
+}
