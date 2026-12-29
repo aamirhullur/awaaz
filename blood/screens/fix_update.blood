@@ -1,0 +1,108 @@
+namespace awaaz.screens
+
+/// The words selected in the open take, and the fix being written.
+pub struct TakeFix {
+    pub selection: awaaz.core.Range = awaaz.core.Range { lo: 0, hi: 0 }
+    /// Where the press began, while the button is down.
+    pub anchor: Option<awaaz.core.Range> = .None
+    /// The text's place in the window, as of the last press.
+    pub place: awaaz.fixes.Rect = awaaz.fixes.Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    pub shows_bar: bool = false
+    pub popover: Option<awaaz.fixes.FixAWord> = .None
+    pub field_focused: bool = false
+    /// What was just written, lit for a moment. The app takes the light away `Timing.INSERTED_HOLD_MS` later, with `MarkEnded`.
+    pub fixed: Option<awaaz.core.Range> = .None
+    /// The take that says how to select words.
+    pub hint: Option<std.Uuid> = .None
+    /// The person has fixed a word once, so no take says how. The app keeps it.
+    pub is_completed: bool = false
+}
+
+@derive(Eq, Show)
+pub enum FixMsg {
+    Press { at: awaaz.core.Range, clicks: u64, place: awaaz.fixes.Rect }
+    Drag(awaaz.core.Range)
+    Release
+    HideBar
+    CopyWords
+    Open
+    Written(str)
+    Once
+    Always
+    Cancel
+    MarkEnded
+}
+
+/// What is drawn on the color of a selection.
+pub fn TakeFix.lit(f: TakeFix) -> awaaz.core.Range {
+    if f.popover is .Some(open) { return open.range }
+    if !f.selection.is_empty() { return f.selection }
+    if f.fixed is .Some(range) { range } else { awaaz.core.Range { lo: 0, hi: 0 } }
+}
+
+/// Lets go of the words, as another take is opened.
+pub fn TakeFix.reset(mut f: TakeFix) { f = TakeFix { is_completed: f.is_completed } }
+
+fn fix_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Option<view awaaz.store.TakeStore>, move msg: FixMsg, now_ms: i64) -> TakesWish needs { awaaz.store.StoreHost } {
+    let rows = m.selected_rows()
+    if rows.len() != 1 { return .None }
+    let id = m.at(rows[0]).id
+    let text = m.at(rows[0]).final_text.clone()
+    match move msg {
+        .Press { at, clicks, place } => {
+            page.fix.place = place
+            page.fix.anchor = .Some(at)
+            page.fix.fixed = .None
+            page.fix.shows_bar = false
+            page.fix.selection = match clicks {
+                0 | 1 => awaaz.core.Range { lo: at.lo, hi: at.lo }
+                2 => at
+                _ => paragraph_of(text, at)
+            }
+        }
+        .Drag(at) => {
+            let .Some(anchor) = page.fix.anchor else { return .None }
+            let reached = awaaz.core.Range { lo: std.num.min(anchor.lo, at.lo), hi: std.num.max(anchor.hi, at.hi) }
+            page.fix.selection = awaaz.fixes.WordSnap.range(reached, text)
+        }
+        .Release => {
+            page.fix.anchor = .None
+            page.fix.shows_bar = awaaz.fixes.FixAWord.from_selection(text, page.fix.selection) is .Some(_)
+        }
+        .HideBar => page.fix.shows_bar = false
+        .CopyWords => { return .CopyText(text[page.fix.selection.lo..page.fix.selection.hi].clone()) }
+        .Open => {
+            let opened = awaaz.fixes.FixAWord.from_selection(text, page.fix.selection)
+            if opened is .None { return .None }
+            page.fix.popover = opened
+            page.fix.shows_bar = false
+            page.fix.field_focused = true
+            // ADR 0011 D168
+            page.fix.selection = awaaz.core.Range { lo: page.fix.selection.hi, hi: page.fix.selection.hi }
+        }
+        .Written(written) => {
+            if page.fix.popover is .Some(open) { page.fix.popover = .Some(awaaz.fixes.FixAWord { written, ..open.clone() }) }
+        }
+        .Once => { return fixed(mut page, mut m, store, id, false, now_ms) }
+        .Always => { return fixed(mut page, mut m, store, id, true, now_ms) }
+        .Cancel => page.fix.popover = .None
+        .MarkEnded => page.fix.fixed = .None
+    }
+    .None
+}
+
+fn fixed(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Option<view awaaz.store.TakeStore>, id: std.Uuid, always: bool, now_ms: i64) -> TakesWish needs { awaaz.store.StoreHost } {
+    let .Some(open) = std.mem.replace(mut page.fix.popover, .None) else { return .None }
+    if !open.can_always() { return .None }
+    m.set_final_text(store, id, open.fixed_text(), now_ms)
+    page.fix.fixed = open.fixed_range()
+    page.fix.is_completed = true
+    .Fixed(if always { open.replacement() } else { .None })
+}
+
+fn paragraph_of(text: str, at: awaaz.core.Range) -> awaaz.core.Range {
+    let out = at
+    while out.lo > 0 && text.byte(out.lo - 1) != '\n' { out.lo -= 1 }
+    while out.hi < text.len() && text.byte(out.hi) != '\n' { out.hi += 1 }
+    out
+}

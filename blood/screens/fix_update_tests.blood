@@ -1,0 +1,152 @@
+namespace awaaz.screens
+
+fn a_range(lo: u64, hi: u64) -> awaaz.core.Range { awaaz.core.Range { lo, hi } }
+
+fn a_place() -> awaaz.fixes.Rect { awaaz.fixes.Rect { x: 300.0, y: 200.0, width: 400.0, height: 44.0 } }
+
+/// One take that says "Ask Awaz, please." and is open.
+fn an_open_take() -> awaaz.models.HistoryModel {
+    let m = opened()
+    let place = m.place_of(Sample.take_id(2)) ?? 0
+    m.rows[place].final_text = "Ask Awaz, please."
+    m.select(Sample.take_id(2), false)
+    m
+}
+
+fn fixing(mut page: TakesPage, mut m: awaaz.models.HistoryModel, move msg: FixMsg) -> TakesWish needs { awaaz.store.StoreHost } { sent(mut page, mut m, .Fix(move msg)) }
+
+/// Drags over "Awaz" from inside it to the comma's side.
+fn drag_over_the_name(mut page: TakesPage, mut m: awaaz.models.HistoryModel) needs { awaaz.store.StoreHost } {
+    let _ = fixing(mut page, mut m, .Press { at: a_range(4, 8), clicks: 1, place: a_place() })
+    let _ = fixing(mut page, mut m, .Drag(a_range(4, 8)))
+    let _ = fixing(mut page, mut m, .Release)
+}
+
+test "a drag over a word shows the bar, and a click alone does not" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = an_open_take()
+        let _ = fixing(mut page, mut m, .Press { at: a_range(4, 8), clicks: 1, place: a_place() })
+        let _ = fixing(mut page, mut m, .Release)
+        assert !page.fix.shows_bar && page.fix.selection.is_empty()
+        drag_over_the_name(mut page, mut m)
+        assert page.fix.shows_bar && page.fix.selection == a_range(4, 8) && page.fix.place == a_place()
+        let _ = fixing(mut page, mut m, .Press { at: a_range(0, 3), clicks: 1, place: a_place() })
+        assert !page.fix.shows_bar
+    } }
+}
+
+test "a double click selects a word and a triple click the paragraph" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = an_open_take()
+        let _ = fixing(mut page, mut m, .Press { at: a_range(4, 8), clicks: 2, place: a_place() })
+        assert page.fix.selection == a_range(4, 8)
+        let _ = fixing(mut page, mut m, .Press { at: a_range(4, 8), clicks: 3, place: a_place() })
+        assert page.fix.selection == a_range(0, 17)
+        assert fixing(mut page, mut m, .CopyWords) is .CopyText(text) && text == "Ask Awaz, please."
+    } }
+}
+
+test "a selection of only a space opens nothing" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = an_open_take()
+        let _ = fixing(mut page, mut m, .Press { at: a_range(9, 10), clicks: 1, place: a_place() })
+        let _ = fixing(mut page, mut m, .Drag(a_range(9, 10)))
+        let _ = fixing(mut page, mut m, .Release)
+        assert !page.fix.shows_bar
+        let _ = fixing(mut page, mut m, .Open)
+        assert page.fix.popover is .None
+    } }
+}
+
+test "the popover starts from the words heard, and Always gives the rule" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = an_open_take()
+        drag_over_the_name(mut page, mut m)
+        let _ = fixing(mut page, mut m, .Open)
+        assert !page.fix.shows_bar && page.fix.lit() == a_range(4, 8)
+        assert page.fix.popover is .Some(open) && open.heard() == "Awaz" && open.written == "Awaz" && !open.can_always()
+        let _ = fixing(mut page, mut m, .Written("Awaaz"))
+        let made = match fixing(mut page, mut m, .Always) { .Fixed(.Some(rule)) => rule, _ => awaaz.core.Replacement { spoken: "none", written: "none" } }
+        assert made.spoken == "Awaz" && made.written == "Awaaz"
+        assert page.fix.popover is .None && page.fix.fixed == .Some(a_range(4, 9)) && page.fix.is_completed
+        let _ = fixing(mut page, mut m, .MarkEnded)
+        assert page.fix.lit().is_empty()
+    } }
+}
+
+test "Once gives no rule, and Cancel changes nothing" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = an_open_take()
+        drag_over_the_name(mut page, mut m)
+        let _ = fixing(mut page, mut m, .Open)
+        let _ = fixing(mut page, mut m, .Cancel)
+        assert page.fix.popover is .None && !page.fix.is_completed
+        assert fixing(mut page, mut m, .Once) is .None
+        drag_over_the_name(mut page, mut m)
+        let _ = fixing(mut page, mut m, .Open)
+        let _ = fixing(mut page, mut m, .Written("Awaaz"))
+        assert fixing(mut page, mut m, .Once) is .Fixed(.None)
+    } }
+}
+
+test "a fix is written into the store" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let dir = std.r#test.TempDir.with_prefix("awaaz-fix")?
+        defer { let _ = try dir.close() }
+        let store = awaaz.store.TakeStore.open_with(dir.path(), awaaz.store.DataKey { bytes: [7; 32] }, true)?
+        let filled = (try Sample.fill(store)) is .Ok(_)
+        let m = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
+        m.set_filter(.All)
+        m.reload(.Some(store), Sample.NOW_MS)
+        let id = Sample.take_id(Sample.WITH_AUDIO)
+        m.select(id, false)
+        let page = TakesPage {}
+        let before = m.at(m.selected_rows()[0]).final_text.clone()
+        let word = piece_at(before, 0)
+        let messages: Vec<FixMsg> = [.Press { at: word, clicks: 2, place: a_place() }, .Release, .Open, .Written("Zebra"), .Always]
+        for msg in move messages { let _ = takes_update(mut page, mut m, .Some(store), .Fix(move msg), Sample.NOW_MS) }
+        let after = m.at(m.place_of(id) ?? 0).final_text.clone()
+        store.release()
+        assert filled && after == "Zebra${before[word.hi..]}"
+    } }
+}
+
+test "opening another take lets go of the words" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = an_open_take()
+        drag_over_the_name(mut page, mut m)
+        let _ = sent(mut page, mut m, .Select(Sample.take_id(3)))
+        assert !page.fix.shows_bar && page.fix.selection.is_empty()
+    } }
+}
+
+/// Every character is ten points wide.
+fn laid(text: str, width: f32) -> LaidText { lay_text(text, width) { range => (range.hi - range.lo).to_f32() * 10.0 } }
+
+fn lines_of(text: str, width: f32) -> Vec<str> { laid(text, width).lines.map { r => text[r.lo..r.hi].clone() } }
+
+test "lines break after a space, and a word keeps its comma" {
+    assert lines_of("Ask Awaz, please.", 200.0) == ["Ask Awaz, please."]
+    assert lines_of("Ask Awaz, please.", 90.0) == ["Ask Awaz, ", "please."]
+    assert lines_of("Ask Awaz, please.", 80.0) == ["Ask ", "Awaz, ", "please."]
+    assert lines_of("one\n\ntwo", 200.0) == ["one", "", "two"]
+    assert lines_of("", 200.0) == [""]
+}
+
+test "a point finds its word, and a selection over two lines has two rectangles" {
+    let t = laid("Ask Awaz, please.", 90.0)
+    assert t.at(45.0, 5.0) == a_range(4, 8)
+    assert t.at(85.0, 5.0) == a_range(8, 9)
+    assert t.at(500.0, 30.0) == a_range(16, 17)
+    assert t.at(-20.0, -5.0) == a_range(0, 3)
+    let rects = t.rects(a_range(4, 16))
+    assert rects.len() == 2 && rects[0].x == 40.0 && rects[0].width == 60.0 && rects[1].x == 0.0 && rects[1].y == 22.0 && rects[1].width == 60.0
+    let all = t.bounds(a_range(4, 16))
+    assert all.x == 0.0 && all.width == 100.0 && all.height == 44.0
+}

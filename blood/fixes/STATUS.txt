@@ -14,10 +14,10 @@ Awaaz/FixAWord/FixLearning.swift        partly. Ported: which takes can teach, t
                                         Not ported: act, undo, putBack, the field watcher, the log,
                                         refreshReach, recordFirings. They drive the store, the paster,
                                         the preview and AppKit, so the app must call the parts above.
-Awaaz/FixAWord/FixAWordView.swift       not ported: AppKit view
-Awaaz/FixAWord/FixBarHost.swift         not ported: AppKit view
-Awaaz/FixAWord/FixBarView.swift         not ported: AppKit view
-Awaaz/FixAWord/FixableTextView.swift    not ported: AppKit view
+Awaaz/FixAWord/FixAWordView.swift       in awaaz.screens (fix_bar)
+Awaaz/FixAWord/FixBarHost.swift         in awaaz.screens (fix_bar), partly
+Awaaz/FixAWord/FixBarView.swift         in awaaz.screens (fix_bar)
+Awaaz/FixAWord/FixableTextView.swift    in awaaz.screens (fix_text), partly
 
 Swift tests
 FixLearnerTests                 all 45

@@ -4,8 +4,11 @@ namespace awaaz.screens
 pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool needs { awaaz.store.StoreHost } {
     match name {
         "controls" => {}
+        name if name.starts_with("onboarding-") => { return screen_onboarding(name, mut w) }
         "takes" => screen_takes(mut w)
         "takes-didNotLand" => screen_takes_did_not_land(mut w, store)
+        "takes-fixBar" => screen_takes_fix(mut w, false)
+        "takes-fixPopover" => screen_takes_fix(mut w, true)
         "takes-selected" => screen_takes_selected(mut w)
         "takes-severalSelected" => screen_takes_several_selected(mut w)
         _ => { return false }
@@ -25,6 +28,7 @@ fn page_body(w: World, mut v: ui.View<SnapMsg>) {
 pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
     match name {
         "controls" => draw_controls(w, mut v)
+        name if name.starts_with("onboarding-") => draw_onboarding(w, mut v)
         _ => main_window(w.look, mut v, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
     }
 }

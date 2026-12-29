@@ -1,0 +1,16 @@
+namespace awaaz.screens
+
+/// The open take with words selected: the bar over them, or the popover it opens. Swift has no picture of either.
+fn screen_takes_fix(mut w: World, opens: bool) {
+    screen_takes_selected(mut w)
+    let text = w.history.at(w.history.selected_rows()[0]).final_text.clone()
+    let first = piece_at(text, 0)
+    let second = piece_at(text, first.hi + 1)
+    w.takes.fix.selection = second
+    // Where the text is in the main window.
+    w.takes.fix.place = awaaz.fixes.Rect { x: 335.0, y: 93.0, width: 520.0, height: 22.0 }
+    if opens {
+        w.takes.fix.popover = awaaz.fixes.FixAWord.from_selection(text, second)
+        w.takes.fix.field_focused = true
+    } else { w.takes.fix.shows_bar = true }
+}

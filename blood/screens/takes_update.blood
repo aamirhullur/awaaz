@@ -49,6 +49,8 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
         .PasteAgain(id) => if m.paste_again(id) { .PasteAgain(id) } else { .None }
         .FixAWord(id) => {
             m.focus_text(store, id, now_ms)
+            page.fix.reset()
+            page.fix.hint = .Some(id)
             .None
         }
         .Delete(id) => .Deleted(deleted(mut page, mut m, store, [id], now_ms))
@@ -64,6 +66,7 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
             let asked = std.mem.replace(mut page.deleting, .None)
             if asked is .Some(ids) { .Deleted(deleted(mut page, mut m, store, ids, now_ms)) } else { .None }
         }
+        .Fix(fix) => fix_update(mut page, mut m, store, move fix, now_ms)
         .DeleteCancelled => {
             page.deleting = .None
             .None
@@ -78,6 +81,7 @@ fn selected_ids(m: awaaz.models.HistoryModel) -> Vec<std.Uuid> {
 }
 
 fn stopped(mut page: TakesPage) -> TakesWish {
+    page.fix.reset()
     if page.playback.take is .None { return .None }
     page.playback = Playback {}
     .StopPlaying

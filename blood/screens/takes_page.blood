@@ -11,6 +11,7 @@ pub struct TakesPage {
     pub search_focused: bool = false
     /// Under "No takes yet": how to make one, which depends on the key.
     pub empty_words: str = ""
+    pub fix: TakeFix = TakeFix {}
 }
 
 /// The take that plays, or played last.
@@ -43,6 +44,8 @@ pub enum TakesMsg {
     DeleteSelection
     DeleteAsked
     DeleteCancelled
+    /// In the open take's text.
+    Fix(FixMsg)
 }
 
 /// What the app has to do for the page: what it cannot do itself.
@@ -54,6 +57,8 @@ pub enum TakesWish {
     Play(std.Uuid)
     StopPlaying
     PasteAgain(std.Uuid)
+    /// A take's text was fixed: keeps the rule, if there is one, and that the person has fixed a word.
+    Fixed(Option<awaaz.core.Replacement>)
     /// Puts them where Undo finds them.
     Deleted(Vec<awaaz.models.RemovedTake>)
 }
@@ -65,7 +70,18 @@ pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage,
         takes_empty(l, mut v, page.empty_words)
         return
     }
-    if m.selection.len() > 0 { v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection) }
+    if m.selection.len() > 0 && page.fix.popover is .None { v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection) }
+    v.stack("page", ui.Box.fill()) { mut v =>
+        v.col("takes", ui.Box.fill()) { mut v => takes_day(l, mut v, page, m, icons, width) }
+        let open = m.selected_rows()
+        if open.len() == 1 {
+            let header = takes_header_height(mut v, m, width)
+            fix_overlay(l, mut v, page.fix, m.at(open[0]).final_text, header, width)
+        }
+    }
+}
+
+fn takes_day(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, width: f32) {
     takes_header(l, mut v, page, m, width)
     v.stack("journal", ui.Box { h: .Fill }) { mut v =>
         v.scroll("takes.list", ui.Box { h: .Fill, pad: ui.Insets { left: LIST_INSET, right: LIST_INSET + LIST_END, bottom: awaaz.look.Spacing.SM } }) { mut v => journal(l, mut v, page, m, icons, width) }
@@ -235,10 +251,9 @@ fn meta_line(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.Histo
 // ADR 0011 D128
 fn open_take(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, place: u64, width: f32) {
     let row = m.at(place)
+    let inner = width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING - awaaz.look.Journal.ACTIONS_GUTTER
     v.col("words", ui.Box { pad: ui.Insets { top: awaaz.look.Journal.ROW_VERTICAL_PADDING } }) { mut v =>
-        let t = awaaz.look.Font.TAKE_TEXT
-        let style = v.style(ui.Style { font: t.font(awaaz.look.Leading.TAKE_TEXT - t.line()), color: .Some(l.text_primary()) })
-        v.text_box("text", row.final_text, .Fill, .Hug, style)
+        fixable_text(l, mut v, "text", row.final_text, inner, page.fix)
         v.spacer("gap", .Fill, .Fixed(awaaz.look.Spacing.XS))
         meta_line(l, mut v, m, icons, row, true)
         note(l, mut v, m, row)
@@ -248,8 +263,12 @@ fn open_take(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: a
                 l.tracked(mut v, "text", landing.takes_line(), awaaz.look.Font.HISTORY_META, awaaz.look.Tracking.HISTORY_META, l.text_tertiary())
             }
         }
+        if page.fix.hint == .Some(row.id) && !page.fix.is_completed {
+            v.row("hint", ui.Box { pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v =>
+                l.tracked(mut v, "text", "Select the words to fix.", awaaz.look.Font.HISTORY_META, awaaz.look.Tracking.HISTORY_META, l.text_tertiary())
+            }
+        }
     }
-    let inner = width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING - awaaz.look.Journal.ACTIONS_GUTTER
     audio_bar(l, mut v, page.playback, row, inner)
     actions(l, mut v, page, m, row, inner)
 }
