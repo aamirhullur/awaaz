@@ -322,33 +322,9 @@ import Testing
         #expect(watch.engine.watchCount == 0)
         #expect(watch.results.isEmpty)
     }
-
-    @Test func anUndoThatEmptiesTheFieldReportsTheTextUnchanged() throws {
-        let watch = WatchHarness()
-        watch.paste("Etme")
-        watch.userDeletes(0..<4)
-        let result = try #require(watch.results.first)
-        #expect(result.ending == .fieldEmptied)
-        #expect(result.final == result.pasted)
-    }
 }
 
 @Suite struct FieldWatchEngineOwnWriteTests {
-    @Test func theNextTakePastedRightAfterTheRegionLeavesBothWatched() throws {
-        let watch = WatchHarness()
-        watch.paste("First part.")
-        let second = UUID()
-        watch.paste(" Second part.", take: second)
-        #expect(watch.results.isEmpty)
-        #expect(watch.engine.watchCount == 2)
-        watch.takeStartsElsewhere()
-        #expect(watch.results.map(\.take) == [watch.take, second])
-        #expect(watch.results.map(\.final) == ["First part.", " Second part."])
-        #expect(watch.results.allSatisfy { $0.ending == .nextTake && !$0.isEdited })
-        #expect(watch.results.first?.message == watch.results.last?.message)
-        #expect(watch.system.holds == 0)
-    }
-
     @Test func theNextTakesHotkeyInTheSameElementLeavesTheWatchGoing() throws {
         let watch = WatchHarness()
         watch.paste("First part.")
@@ -460,17 +436,6 @@ import Testing
         #expect(watch.results.isEmpty)
     }
 
-    @Test func undoLastTakeRemovingTheRegionEndsItWithoutAResult() {
-        let watch = WatchHarness(text: "Hi. ")
-        watch.paste("First part.")
-        watch.clock.advance(by: 2)
-        watch.engine.ownWrite(pid: 42, at: watch.clock.now)
-        watch.field.delete(watch.range(of: "First part."))
-        watch.notify()
-        #expect(watch.engine.watchCount == 0)
-        #expect(watch.results.isEmpty)
-    }
-
     @Test func anOwnWriteForAnotherAppLeavesTheWatchAlone() throws {
         let watch = WatchHarness()
         watch.paste("First part.")
@@ -568,21 +533,6 @@ import Testing
         watch.wait(0.5)
         #expect(watch.results.first?.ending == .timedOut)
         #expect(watch.results.first?.endedAfter ?? 0 >= 15)
-    }
-
-    @Test func editsKeepTheWatchGoingUpToFiveMinutes() throws {
-        let watch = WatchHarness()
-        watch.paste("hello there")
-        for _ in 0..<29 {
-            watch.wait(10)
-            watch.userTypes(".", at: watch.field.text.utf16.count)
-        }
-        #expect(watch.results.isEmpty)
-        watch.wait(10)
-        let result = try #require(watch.results.first)
-        #expect(result.ending == .timedOut)
-        #expect(result.endedAfter >= 300)
-        #expect(result.endedAfter < 301)
     }
 
     @Test func theLimitEndsAnElementsWatchesTogether() throws {

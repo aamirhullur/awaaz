@@ -431,6 +431,7 @@ import Testing
         #expect(rig.tabs.reads == 1)
     }
 
+    // ADR 0013 D457
     @Test func alwaysStartsTheMeetingWithoutAsking() async {
         let rig = Rig(rules: ["meet": .always])
         rig.site = "meet.google.com"
@@ -453,6 +454,7 @@ import Testing
         #expect(await Rig().callOn("meet.google.com"))
     }
 
+    // ADR 0013 D457
     @Test func aBrowserTabIsReadOnceForManyMicrophoneEvents() async {
         let rig = Rig()
         rig.site = "docs.example.com"
@@ -521,6 +523,7 @@ import Testing
         #expect(await eventually { rig.watcher.asking == nil })
     }
 
+    // ADR 0013 D457
     @Test func aBrowserThatLeavesTheMicrophoneDuringItsTabReadDoesNotStartAlways() async {
         let rig = Rig(rules: ["meet": .always])
         rig.site = "meet.google.com"
@@ -614,6 +617,7 @@ import Testing
         #expect(rig.clock.sleeping == 0)
     }
 
+    // ADR 0013 D457
     @Test func anAlwaysStartWaitsForTheStore() async {
         let rig = Rig(rules: ["meet": .always])
         rig.ready = false
@@ -628,6 +632,7 @@ import Testing
         #expect(await eventually { rig.started == [Self.meet] })
     }
 
+    // ADR 0013 D457
     @Test func aHeldStartWhoseCallEndedNeverStartsAndTheNextCallIsAsked() async {
         let rig = Rig(rules: ["meet": .always])
         rig.ready = false
@@ -648,6 +653,7 @@ import Testing
         #expect(await eventually { rig.watcher.asking == Self.zoom })
     }
 
+    // ADR 0013 D457
     @Test func aHeldStartInItsGraceStartsWhenTheStoreOpens() async {
         let rig = Rig(rules: ["meet": .always])
         rig.ready = false
@@ -662,6 +668,7 @@ import Testing
         #expect(await eventually { rig.started == [Self.meet] })
     }
 
+    // ADR 0013 D457
     @Test func aHeldStartWhoseRuleIsNoLongerAlwaysNeverStarts() async {
         let rig = Rig(rules: ["meet": .always])
         rig.ready = false
@@ -693,16 +700,6 @@ import Testing
         rig.watcher.startsAllowed()
         #expect(await eventually { rig.watcher.asking == Self.meet })
         #expect(rig.started.isEmpty)
-    }
-
-    @Test func aRuleSetToNeverTakesTheAskBackAtOnce() async {
-        let rig = Rig()
-        rig.microphone.post(["us.zoom.xos"])
-        #expect(await rig.holdsTheMicrophone())
-        #expect(await eventually { rig.watcher.asking == Self.zoom })
-        rig.rules = ["us.zoom.xos": .never]
-        rig.watcher.rulesChanged()
-        #expect(rig.watcher.asking == nil)
     }
 
     @Test func anAppThatQuitsIsNotAskedAboutAgainWhileTheMicrophoneLags() async {

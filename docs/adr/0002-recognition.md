@@ -692,7 +692,7 @@ A second cancel of a take whose models are still being put away waits for that, 
 
 ### D116. Cancel during finish reset adds none
 
-Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aCancelDuringTheFinishsResetLeavesTheNextTakeAlone)
+Where: `Tests/AwaazParakeetTests/AbandonedFinishTests.swift` (AbandonedFinishTests.aSecondCancelWaitsForTheFirstAndResetsNothing)
 
 A cancel while a finished take's models are being reset waits for that reset and adds none: before, it reset them again, and the next take, started once the finish let the session go, could lose its audio to that second reset.
 
@@ -1185,3 +1185,15 @@ The answer needs nothing from the live model, so a live model that fails does no
 The release pass also starts at once when there is no head start to use, rather than after the live words, so it is more often ready inside its 1.5 s budget.
 
 The same app with the wait and without it, in turn on the same Mac under load (two GitHub Macs, E2E runs 51255821871 and 51255810272, 60 takes each way): the first take of a launch was typed 0.5 to 8.9 s after the release with the wait and 0.7 to 2.5 s without it. The takes after the first had a median of 834 and 860 ms; between rounds the times vary enough that only a slowdown above about 30 percent is ruled out.
+
+### D195. The rolling pass moves on through a pause
+
+Where: `Sources/AwaazParakeet/RollingPass.swift` (RollingPass.goOn(from:after:hearing:), RollingPass.fullWindowStart(after:), RollingPass.hear), `Sources/AwaazParakeet/UnifiedRecognizer.swift` (UnifiedRecognizer.Rolling.next, UnifiedRecognizer.checkForCut, UnifiedRecognizer.startRolling(end:), UnifiedRecognizer.absorb), `Tests/AwaazParakeetTests/RollingPauseTests.swift` (RollingPauseTests), `Tests/AwaazParakeetTests/RollingPassTests.swift` (RollingPassTests.fullWindowsHeardAheadOfTheReleaseChangeNothing)
+
+A rolling pass commits only up to a gap between two words it hears. A window starts `context` before the last committed word and is one encoder run long, so once the take runs past its end the window is fixed: with no gap in it to cut at, as when the person stops for about 13 s or more, or says nothing for the first 15 s, the same audio was heard again every `cutRetry` seconds with the same result until the release. Nothing said after the pause was heard as it went, and the release heard all of it at once, a window for every 9 s or so, so past about 7 windows (1.5 s at 210 ms a window, D180) the take gave up on the pass (D58) and pasted the live words.
+
+`hear`, the release's own loop, already knows how to leave such a window: it commits up to the latest gap, or every word that ends before the margin, and goes on 2 s before the last committed word or, with none, 2 s before the window's end. So when a full window has no gap to cut at, the rolling pass takes that same step (`goOn`, one function for both) and keeps where the next window starts (`Rolling.next`). From then on the take is heard in the release's windows, each once, as soon as its audio is there, and the release goes on from the last. The windows, their order and the commits are the ones the release would have made from the same audio, so the text is the release pass's text; only when each window is heard changes. A take with no such window is heard as before.
+
+Counted on scripted words, a 10 minute take with one 20 s pause near its start had 358 whole windows, 289 of them audio already heard and 66 after the release; now it has 69, none twice and 1 after the release. With the real models on GitHub's Macs, which have no Neural Engine, 12 spoken takes with pauses of 13 to 40 s got the same text both ways when the release could wait as long as it liked (368 windows before, 126 now). With the budget, 11 takes of 50 to 150 s at speaking pace waited a median of about 2.0 s for their text and 10 of them pasted the live words; now the median is 0.5 to 0.6 s and all 11 paste the pass's text (run 52210913112, 2026-12-28).
+
+The rolling pass does not go back to its own cuts later in the take: that would hear other windows than the release does, and could change the text.

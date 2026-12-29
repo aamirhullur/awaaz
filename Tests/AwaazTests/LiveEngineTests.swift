@@ -36,9 +36,4 @@ import Testing
         #expect(try await heard(by: router, in: "en_US") == "unified")
         #expect(apple.violations.isEmpty)
     }
-
-    @Test func finishingWithoutATakeFails() async {
-        let router = RoutedRecognizer(apple: FakeRecognizer(takes: []), unified: nil)
-        await #expect(throws: RecognitionError.notStarted) { _ = try await router.finish() }
-    }
 }

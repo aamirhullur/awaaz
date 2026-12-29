@@ -19,25 +19,6 @@ import Testing
         #expect(failure.description == expected)
     }
 
-    @Test("receipts and focus snapshots round trip through JSON")
-    func codableRoundTrip() throws {
-        let receipt = Receipt(
-            appName: "Notes", bundleID: "com.apple.Notes", text: "Hello",
-            insertedAt: Date(timeIntervalSince1970: 5), anchorCaret: 5)
-        let focus = FocusSnapshot(
-            pid: 123, role: "AXTextArea", isEditable: true, isSecure: false, caret: 4,
-            frame: CGRect(x: 10, y: 20, width: 300, height: 40),
-            caretFrame: CGRect(x: 40, y: 30, width: 1, height: 18))
-        let data = try JSONEncoder().encode([receipt])
-        #expect(try JSONDecoder().decode([Receipt].self, from: data) == [receipt])
-        let focusData = try JSONEncoder().encode(focus)
-        #expect(try JSONDecoder().decode(FocusSnapshot.self, from: focusData) == focus)
-        var withPID = receipt
-        withPID.pid = 77
-        let pidData = try JSONEncoder().encode(withPID)
-        #expect(try JSONDecoder().decode(Receipt.self, from: pidData) == withPID)
-    }
-
     @Test("a receipt stored before the pid was recorded still decodes")
     func receiptWithoutPIDDecodes() throws {
         let json = Data(

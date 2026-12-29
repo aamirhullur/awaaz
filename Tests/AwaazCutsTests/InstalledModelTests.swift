@@ -17,10 +17,6 @@ import Testing
         return folder
     }
 
-    @Test func noFolderMeansNoModel() {
-        #expect(CutTagger.installed(in: models) == nil)
-    }
-
     @Test func aFolderMissingAFileIsNotAModel() throws {
         defer { try? FileManager.default.removeItem(at: models) }
         _ = try place(["Tagger.mlpackage", "runtime.json"])

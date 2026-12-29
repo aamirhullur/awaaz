@@ -850,15 +850,16 @@ final class FixLearning {
         _ fix: ObservedFix, in store: TakeStore, with learner: FixLearner
     ) async throws -> [FixCandidate] {
         // ADR 0012 D75
-        let knowledge = try await store.onQueue { store in
+        try await store.onQueue { store in
             let vocabulary = try store.vocabulary()
-            return FixKnowledge(
+            let knowledge = FixKnowledge(
                 typed: vocabulary.typedReplacements, learned: vocabulary.learnedReplacements,
                 words: vocabulary.words, snippets: vocabulary.snippets,
-                neverLearn: vocabulary.neverLearn, pending: try store.pendingFixes(),
-                transcripts: try store.heardTranscripts())
+                neverLearn: vocabulary.neverLearn, pending: try store.pendingFixes())
+            return try learner.decide(fix, knowing: knowledge) {
+                try store.heardTranscripts(holding: $0)
+            }
         }
-        return learner.decide(fix, knowing: knowledge)
     }
 
     // ADR 0012 D75

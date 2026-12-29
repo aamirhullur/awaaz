@@ -55,16 +55,37 @@ import Testing
                 if bytes[close] == UInt8(ascii: "}") { braces -= 1 }
                 close += 1
             }
-            let own = MainActorTimeLimitsTests.own(
+            let own = Self.own(
                 String(decoding: bytes[start..<open], as: UTF8.self))
             let enclosing = SourceScan.headers(around: offset, in: code).map(
-                MainActorTimeLimitsTests.own)
+                Self.own)
             let owner = enclosing.lazy.compactMap { $0.firstMatch(of: Self.type) }.first
             return Function(
                 file: file, type: owner.flatMap { $0.output[2].substring.map(String.init) } ?? "",
                 name: String(match.output[1].substring ?? ""), headers: [own] + enclosing,
                 body: String(decoding: bytes[open..<close], as: UTF8.self))
         }
+    }
+
+    static func own(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n").map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
+        var first = lines.lastIndex { !$0.isEmpty } ?? 0
+        while first > 0, lines[first - 1].hasPrefix("@") { first -= 1 }
+        return lines[first...].joined(separator: " ")
+    }
+
+    static func runsOnTheMainActor(_ declarations: [String]) -> Bool {
+        for declaration in declarations {
+            if declaration.contains(
+                SourceScan.regex(#"\bnonisolated\b|@concurrent\b|\bactor\s+\w"#))
+            {
+                return false
+            }
+            if declaration.contains(SourceScan.regex(#"@MainActor\b"#)) { return true }
+        }
+        return true
     }
 
     static func callees(of function: Function) -> Set<String> {
@@ -99,7 +120,7 @@ import Testing
                 return
                     "\(test.file): \(test.name) walks the source tree but takes no turn; mark it or its suite .scan, so it cannot hold a thread of the shared pool for a minute under load while every timed test waits (ADR 0013 D421)"
             }
-            if marked, MainActorTimeLimitsTests.runsOnTheMainActor(test.headers) {
+            if marked, Self.runsOnTheMainActor(test.headers) {
                 return
                     "\(test.file): \(test.name) takes a turn but runs on the main actor, so its walk still blocks every main-actor test; move it to a nonisolated suite (ADR 0013 D421)"
             }

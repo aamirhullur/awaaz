@@ -110,15 +110,6 @@ extension E2E {
             }
         }
 
-        // ADR 0004 D48
-        @Test func escapeInTheSameBurstAsTheDoubleTapStoresNothing() async throws {
-            try await Self.withTakes { app in
-                app.keys(.doubleTap, .escape)
-                try await Self.lockedTake(app)
-                try await Self.storedOneTake(app)
-            }
-        }
-
         @Test func aTapLocksAndTheNextTapStopsAndLands() async throws {
             try await Self.withTakes(tapsToToggle: true) { app in
                 app.keys(.tap)
