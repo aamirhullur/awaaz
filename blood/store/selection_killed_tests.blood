@@ -1,0 +1,99 @@
+// ADR 0007 D125
+namespace awaaz.store
+
+fn chosen_id(i: u64) -> std.Uuid {
+    let digits = "$i"
+    let text = "00000000-0000-4000-8000-"
+    for _ in digits.len()..12 { text.push("0") }
+    text.push(digits)
+    parse_uuid(text) ?? std.Uuid.nil()
+}
+
+fn at_second(i: u64) -> i64 { START + i.to_i64() * 1000 }
+
+fn chosen_audio(i: u64) -> Vec<u8> { bytes_of("m4a $i") }
+
+fn chosen_outcome(i: u64) -> FixOutcome { FixOutcome { take_id: chosen_id(i), kind: .Learned, pasted: "plim", typed: "Plym", at_ms: at_second(i) } }
+
+fn put_in(s: TakeStore, from: u64, to: u64) needs { Hands } fails { TakeStoreError } {
+    let takes: Vec<TakeToSave> = []
+    let outcomes: Vec<FixOutcome> = []
+    let fixes: Vec<awaaz.core.PendingFix> = []
+    for i in from..to {
+        takes.push(TakeToSave { record: a_take(chosen_id(i), at_second(i)), audio: .Some(chosen_audio(i)) })
+        outcomes.push(chosen_outcome(i))
+        fixes.push(pending("plim", "Plym", chosen_id(i), at_second(i)))
+    }
+    s.restore(takes, outcomes, fixes)?
+}
+
+fn select_step(restoring: bool, s: TakeStore) needs { Hands } fails { TakeStoreError } {
+    if restoring { return put_in(s, 20, 140)? }
+    let ids: Vec<std.Uuid> = []
+    for i in 20..140u64 { ids.push(chosen_id(i)) }
+    let left = s.delete_all_of(ids)?
+    if left is .Some(e) { fail e.clone() }
+}
+
+fn check_selection(s: TakeStore, has_chosen: bool) needs { Hands } fails { TakeStoreError } {
+    assert is_sound(s)?
+    let there: Vec<std.Uuid> = []
+    let every: Vec<std.Uuid> = []
+    let outcomes: Vec<FixOutcome> = []
+    let fixes: Vec<awaaz.core.PendingFix> = []
+    for i in 0..160u64 {
+        every.push(chosen_id(i))
+        if i >= 20 && i < 140 && !has_chosen { continue }
+        there.push(chosen_id(i))
+        outcomes.push(chosen_outcome(i))
+        fixes.push(pending("plim", "Plym", chosen_id(i), at_second(i)))
+        assert s.audio(chosen_id(i))? == chosen_audio(i)
+    }
+    assert s.fix_outcomes(every)? == outcomes
+    assert s.pending_fixes(.None)? == fixes
+    assert s.sealed_audio_files()?.len() == there.len()
+    there.reverse()
+    assert ids_of(s.takes(200, .None)?) == there
+}
+
+fn killed_selection(restoring: bool) needs { Hands, Kin } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let desk = Desk.new()?
+    defer desk.release()
+    put_in(desk.store, 0, 160)?
+    check_selection(desk.store, true)?
+    if restoring {
+        select_step(false, desk.store)?
+        check_selection(desk.store, false)?
+    }
+    desk.store.close()?
+    let start = desk.path("store")
+    copy_folder(start, desk.path("done"))?
+    let whole = TakeStore.open_with(desk.path("done"), desk.key, true)?
+    defer whole.release()
+    let began = std.sys.Clock.now()
+    select_step(restoring, whole)?
+    let took = std.sys.Clock.now() - began
+    for round in 0..8u64 {
+        let folder = desk.path("killed-$round")
+        copy_folder(start, folder)?
+        let flag = desk.path("ready-$round")
+        let end = killed_once_ready(flag, took * 3 / 2 * round / 8, { =>
+            let done = try {
+                let store = TakeStore.open_with(folder, desk.key, true)?
+                defer store.release()
+                let _ = try std.sys.Fs.write(flag, [1])
+                select_step(restoring, store)?
+            }
+            done is .Ok(_)
+        })?
+        assert end is .Killed || end is .Finished
+        let left = TakeStore.open_with(folder, desk.key, true)?
+        defer left.release()
+        let _ = left.remove_unclaimed_audio(.None, .None, { _ => () })?
+        check_selection(left, left.take(chosen_id(20))? is .Some(_))?
+    }
+}
+
+test "a process killed while it deletes a selection leaves all of it or none" { provide { Machine, Kin } { killed_selection(false)? } }
+
+test "a process killed while it restores a selection leaves all of it or none" { provide { Machine, Kin } { killed_selection(true)? } }

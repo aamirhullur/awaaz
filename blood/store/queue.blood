@@ -57,7 +57,7 @@ priv fn roll_back(mut tx: Tx) needs { awaaz.db.Db } {
 
 // ADR 0012 D73
 /// One connection shared by every task: one access at a time, and none after it is closed.
-pub linear struct StoreQueue {
+pub struct StoreQueue {
     /// Held by the access that has the connection out of `slot`.
     turn: std.sync.Semaphore
     /// The connection between accesses; `.None` once it is closed.

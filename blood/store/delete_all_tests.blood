@@ -1,0 +1,284 @@
+// ADR 0007 D108
+namespace awaaz.store
+
+const SAID: str = "vorrelgrask"
+
+fn a_meeting(started_at_ms: i64, state: MeetingRecord.State) -> MeetingRecord needs { std.sys.Random } fails { std.os.Errno } {
+    MeetingRecord { id: std.Uuid.v4()?, started_at_ms, title: .Some("Standup"), app_bundle_id: .Some("company.thebrowser.Browser"), app_name: .Some("Arvia"), state, locale: "en-US" }
+}
+
+fn a_line(track: MeetingLineRecord.Track, speaker_id: Option<std.Uuid>, start: f64, end: f64, heard: str, text: str) -> NewLine { NewLine { track, speaker_id, start, end, heard: heard.clone(), text: text.clone() } }
+
+fn bytes_of(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len())
+    for i in 0..text.len() { out.push(text.byte(i)) }
+    out
+}
+
+fn said_audio() -> Vec<u8> { bytes_of(SAID) }
+
+fn repeated(text: str, count: u64) -> str {
+    let out = text.clone()
+    for _ in 1..count {
+        out.push(" ")
+        out.push(text)
+    }
+    out
+}
+
+fn said_outcome(id: std.Uuid) -> FixOutcome { FixOutcome { take_id: id, kind: .Learned, pasted: SAID, typed: SAID, at_ms: START } }
+
+fn fill_all(s: TakeStore, takes: i64) -> Vec<TakeRecord> needs { Hands } fails { TakeStoreError, std.os.Errno } {
+    let long = repeated(SAID, 400)
+    let out: Vec<TakeRecord> = []
+    for i in 0..takes {
+        let take = TakeRecord { id: std.Uuid.v4()?, started_at_ms: START + i * 1000, duration_ms: 1000, raw_text: long.clone(), final_text: long.clone(), mode: .Dictate, app_name: .Some("Notes") }
+        s.save(take, .Some(said_audio()))?
+        s.record_fix_outcome(said_outcome(take.id))?
+        s.record_pending_fix(pending(SAID, "Vorrel", take.id, START))?
+        out.push(take)
+    }
+    for i in 0..3i64 {
+        let meeting = a_meeting(START + i * 1000, .Ready)?
+        let speaker = MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some(SAID), name_source: .Some(.Meet) }
+        let voice = speaker.id
+        s.create_meeting(meeting, [move speaker])?
+        for line in 0..20u64 { let _ = s.append_line(meeting.id, a_line(.Call, .Some(voice), line.to_f64(), line.to_f64() + 1.0, SAID, SAID))? }
+        s.add_meeting_names([MeetingName { name: SAID, source: .Meet }], meeting.id)?
+        s.add_speaking_marks([SpeakingMark { name: SAID, start: 0.0, end: 1.0 }], meeting.id)?
+        s.add_bookmark(0.5, meeting.id)?
+    }
+    out
+}
+
+const KEPT_ROWS: str = "DELETE FROM vocabulary_words WHERE word = 'tarn'; INSERT INTO snippets VALUES ('sig', 'Best' || char(10) || 'W'); INSERT INTO app_profiles VALUES ('p', '{\"a\":1}'); INSERT INTO landing_boxes VALUES ('b', '{}'); INSERT INTO imports VALUES ('landing_boxes'); INSERT INTO learn_health VALUES ('n', 1, 2); INSERT INTO never_learn VALUES ('a', 'b', 'told', NULL); INSERT INTO learn_undos VALUES ('a', 'b', 2); INSERT INTO replacements (spoken, written, origin, createdAt) VALUES ('plim', 'Plym', 'learned', 12.25)"
+
+fn run_script(s: TakeStore, sql: str) needs { awaaz.db.Db } fails { TakeStoreError } { s.queue.write<()> { mut tx => try { tx.script(sql)? } }? }
+
+fn number_in(s: TakeStore, sql: str) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } { s.queue.read<i64> { mut tx => try { tx.int(sql, [])? } }? }
+
+fn is_sound(s: TakeStore) -> bool needs { awaaz.db.Db } fails { TakeStoreError } { s.queue.read<Option<str>> { mut tx => try { tx.text("PRAGMA integrity_check", [])? } }? == Option.Some("ok") }
+
+/// What a cleared history keeps.
+fn keep_rows(s: TakeStore) needs { awaaz.db.Db } fails { TakeStoreError } {
+    for word in ["tarn", "Drellick", "it's \"quoted\""] { s.add_word(word, START)? }
+    run_script(s, KEPT_ROWS)?
+}
+
+test "it leaves what deleting every row leaves" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_all(desk.store, 40)?
+        keep_rows(desk.store)?
+        desk.store.close()?
+        copy_folder(desk.path("store"), desk.path("twin"))?
+        let by_row = TakeStore.open_with(desk.path("twin"), desk.key, true)?
+        defer by_row.release()
+        let whole = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer whole.release()
+        run_script(by_row, "DELETE FROM fix_outcomes; DELETE FROM pending_fixes; DELETE FROM takes; DELETE FROM meetings")?
+        whole.delete_history(desk.key)?
+        let left = contents_of(whole)?
+        assert left == contents_of(by_row)?
+        for table in HISTORY_TABLES { assert rows_of(left, table) == 0 }
+        assert rows_of(left, "vocabulary_words") == 2
+        assert rows_of(left, "replacements") == 1
+        assert is_sound(whole)?
+    }
+}
+
+test "a temporary table on the connection is never copied for a kept one" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_all(desk.store, 2)?
+        keep_rows(desk.store)?
+        desk.script("CREATE TEMP TABLE beside (place INTEGER PRIMARY KEY AUTOINCREMENT, word TEXT); INSERT INTO beside (word) VALUES ('a'); CREATE TEMP TABLE snippets (name TEXT, text TEXT)")?
+        let before = contents_of(desk.store)?
+        assert rows_of(before, "sqlite_sequence") > 0
+        desk.store.delete_history(desk.key)?
+        let left = contents_of(desk.store)?
+        before.retain { line => line.starts_with("sqlite_sequence: ") || line.starts_with("snippets: ") }
+        left.retain { line => line.starts_with("sqlite_sequence: ") || line.starts_with("snippets: ") }
+        assert left == before
+        assert rows_of(left, "snippets") == 1
+    }
+}
+
+// A new table holds words of a take or a meeting, or it does not: say which.
+test "every table is either history or kept" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let known: Vec<str> = ["grdb_migrations", "vocabulary_words", "replacements", "snippets", "app_profiles", "never_learn", "learn_undos", "learn_health", "landing_boxes", "imports"]
+        for table in HISTORY_TABLES { known.push(table.clone()) }
+        known.sort()
+        assert desk.words("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name")? == known
+    }
+}
+
+test "no word of a take or meeting is left in the files" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_all(desk.store, 40)?
+        desk.store.add_word("Drellick", START)?
+        desk.script("DELETE FROM takes WHERE rowid % 2 = 0")?
+        let file = desk.path("store/awaaz.sqlite")
+        let before = decrypted(file, desk.key)?
+        assert holds_text(before, SAID)
+        desk.store.delete_history(desk.key)?
+        desk.store.remove_deleted_audio({ => () })?
+        let after = decrypted(file, desk.key)?
+        assert !holds_text(after, SAID)
+        assert holds_text(after, "Drellick")
+        assert after.len() < before.len()
+        assert names_in(desk.path("store"))? == ["awaaz.sqlite", "takes"]
+        assert names_in(desk.path("store/takes"))?.len() == 0
+        assert mode_bits(file)? == FolderLock.FILE_MODE
+    }
+}
+
+test "opening cuts off pages a crash left past the end" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_all(desk.store, 40)?
+        desk.store.add_word("Drellick", START)?
+        let folder = desk.path("store")
+        let file = desk.path("store/awaaz.sqlite")
+        let before = std.sys.Fs.read(file)?
+        desk.store.delete_history(desk.key)?
+        desk.store.close()?
+        let whole = std.sys.Fs.read(file)?
+        let size = whole.len()
+        for i in size..before.len() { whole.push(before[i]) }
+        std.sys.Fs.write(file, whole)?
+        assert holds_text(decrypted(file, desk.key)?, SAID)
+
+        let beside = TakeStore.open_with(folder, desk.key, false)?
+        defer beside.release()
+        assert beside.vocabulary()?.words == ["Drellick"]
+        beside.close()?
+        assert std.sys.Fs.stat(file)?.len == before.len()
+
+        let opened = TakeStore.open_with(folder, desk.key, true)?
+        defer opened.release()
+        assert std.sys.Fs.stat(file)?.len == size
+        assert !holds_text(decrypted(file, desk.key)?, SAID)
+        assert opened.vocabulary()?.words == ["Drellick"]
+        let next = new_take(START)?
+        opened.save(next, .None)?
+        assert ids_of(opened.takes(5, .None)?) == [next.id]
+    }
+}
+
+test "the store works on after it and again with nothing left" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.delete_history(desk.key)?
+        let _ = fill_all(desk.store, 3)?
+        assert desk.store.takes(10, .None)?.len() == 3
+        desk.store.delete_history(desk.key)?
+        desk.store.delete_history(desk.key)?
+        assert desk.store.takes(10, .None)?.len() == 0
+        let _ = fill_all(desk.store, 2)?
+        desk.store.close()?
+        let again = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer again.release()
+        assert again.takes(10, .None)?.len() == 2
+        assert again.meetings(10, .None, .None)?.len() == 3
+    }
+}
+
+test "a store another connection reads keeps everything" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes = fill_all(desk.store, 5)?
+        let reader = TakeStore.open_with(desk.path("store"), desk.key, false)?
+        defer reader.release()
+        let (seen, was_refused) = (0i64, false)
+        reader.queue.read<()> { mut tx => try {
+            seen = tx.int("SELECT COUNT(*) FROM takes", [])?
+            was_refused = (try desk.store.delete_history(desk.key)) is .Err(.Database { .. })
+        } }?
+        assert seen == 5
+        assert was_refused
+        assert desk.store.takes(10, .None)?.len() == 5
+        assert desk.store.meetings(10, .None, .None)?.len() == 3
+        assert desk.store.pending_fixes(.None)?.len() == 5
+        assert desk.store.audio(takes[0].id)? == said_audio()
+        desk.store.delete_history(desk.key)?
+        assert desk.store.takes(10, .None)?.len() == 0
+    }
+}
+
+fn id_bytes(id: std.Uuid) -> Vec<u8> { bytes_of(awaaz.core.uuid_text(id)) }
+
+test "audio of a take saved meanwhile stays" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes = fill_all(desk.store, 4)?
+        desk.store.delete_history(desk.key)?
+        let before = new_take(START)?
+        desk.store.save(before, .Some([1]))?
+        let steps = [[new_take(START)?, takes[1].clone()], [new_take(START)?, takes[2].clone()]]
+        let next: u64 = 0
+        let failed = false
+        desk.store.remove_deleted_audio({ =>
+            for take in steps[next] { if (try desk.store.save(take, .Some(id_bytes(take.id)))) is .Err(_) { failed = true } }
+            next += 1
+        })?
+        assert !failed
+        assert next == 2
+        assert desk.store.audio(before.id)? == [1]
+        for step in steps { for take in step { assert desk.store.audio(take.id)? == id_bytes(take.id) } }
+        assert desk.store.sealed_audio_files()?.len() == 5
+        desk.store.delete_history(desk.key)?
+        desk.store.remove_deleted_audio({ => () })?
+        assert desk.store.sealed_audio_files()?.len() == 0
+    }
+}
+
+test "audio of a take deleted and put back meanwhile stays" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_all(desk.store, 2)?
+        desk.store.delete_history(desk.key)?
+        let take = new_take(START)?
+        desk.store.save(take, .Some([1]))?
+        let steps: u64 = 0
+        let failed = false
+        desk.store.remove_deleted_audio({ =>
+            let done = if steps == 0 { try desk.store.delete(take.id) } else { try desk.store.save(take, .Some([1])) }
+            if done is .Err(_) { failed = true }
+            steps += 1
+        })?
+        assert !failed
+        assert steps == 2
+        assert desk.store.audio(take.id)? == [1]
+        assert desk.store.sealed_audio_files()?.len() == 1
+    }
+}
+
+test "a file that will not go is reported" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes = fill_all(desk.store, 2)?
+        desk.store.delete_history(desk.key)?
+        let file = desk.audio_file(takes[0].id)
+        obstruct(file)?
+        assert (try desk.store.remove_deleted_audio({ => () })) is .Err(.File { .. })
+        assert desk.store.has_history()?
+        std.sys.Fs.remove_tree(file)?
+        std.sys.Fs.write(file, [1])?
+        desk.store.remove_deleted_audio({ => () })?
+        assert !desk.store.has_history()?
+    }
+}

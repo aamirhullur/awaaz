@@ -1,0 +1,224 @@
+// ADR 0007 D124
+namespace awaaz.store
+
+fn fill_for_retention(s: TakeStore, takes: i64) -> Vec<TakeRecord> needs { Hands } fails { TakeStoreError, std.os.Errno } {
+    let long = repeated(SAID, 60)
+    let out: Vec<TakeRecord> = []
+    for i in 0..takes {
+        let take = TakeRecord { id: std.Uuid.v4()?, started_at_ms: START + i / 2 * 1000, duration_ms: 1000, raw_text: long.clone(), final_text: "$SAID $i", mode: .Dictate, app_name: .Some("Notes") }
+        s.save(take, if i % 5 == 4 { Option.None } else { .Some(said_audio()) })?
+        if i % 3 == 0 { s.record_fix_outcome(said_outcome(take.id))? }
+        s.record_pending_fix(pending(SAID, "Vorrel", take.id, START))?
+        out.push(take)
+    }
+    s.record_fix_outcome(FixOutcome { take_id: std.Uuid.v4()?, kind: .AddedWord, pasted: SAID, typed: SAID, at_ms: START - 1000 })?
+    s.add_word("Drellick", START)?
+    let i: i64 = 0
+    for state in states_of_calls() {
+        let meeting = a_meeting(START + i / 2 * 20_000, state)?
+        i += 1
+        let speaker = MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some(SAID), name_source: .Some(.Meet) }
+        let voice = speaker.id
+        s.create_meeting(meeting, [move speaker])?
+        for line in 0..20u64 { let _ = s.append_line(meeting.id, a_line(.Call, .Some(voice), line.to_f64(), line.to_f64() + 1.0, SAID, SAID))? }
+        s.add_meeting_names([MeetingName { name: SAID, source: .Meet }], meeting.id)?
+        s.add_bookmark(0.5, meeting.id)?
+    }
+    out
+}
+
+fn states_of_calls() -> [MeetingRecord.State; 6] { [.Ready, .Recording, .Ready, .Sorting, .Ready, .Ready] }
+
+/// What retention did before it let go of the store between takes: the rule its steps must add up to.
+fn delete_in_one_transaction(s: TakeStore, date_ms: i64, kept: Option<std.Uuid>) needs { Hands } fails { TakeStoreError } {
+    let cutoff = reference_s(date_ms)
+    let keep = opt_uuid_text(kept)
+    s.queue.write<()> { mut tx => try {
+        tx.run("DELETE FROM fix_outcomes WHERE takeID IN (SELECT id FROM takes WHERE startedAt < ? AND id IS NOT ?)", [.Real(cutoff), awaaz.db.Param.of_opt_text(keep)])?
+        tx.run("DELETE FROM takes WHERE startedAt < ? AND id IS NOT ?", [.Real(cutoff), awaaz.db.Param.of_opt_text(keep)])?
+        tx.run("DELETE FROM fix_outcomes WHERE at < ? AND takeID NOT IN (SELECT id FROM takes)", [.Real(cutoff)])?
+        tx.run("DELETE FROM meetings WHERE startedAt < ? AND state NOT IN ('recording', 'sorting')", [.Real(cutoff)])?
+        ()
+    } }?
+    let _ = s.remove_unclaimed_audio(.None, .None, { _ => () })?
+}
+
+fn commits_of(log: std.sync.Shared<std.sync.Mutex<Commits>>) -> Vec<i64> { std.sync.Shared.with_mutex(log, { mut c => c.each.clone() }) }
+
+test "no commit deletes more than a few takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_for_retention(desk.store, 260)?
+        let log = std.sync.Shared.new_mutex<Commits>(Commits { table: "takes" })
+        defer std.sync.Shared.release_mutex(move log)
+        provide { Counting(log) } { assert desk.store.delete_takes(START + 120_000, .None)? == 240 }
+        let (sum, most) = (0i64, 0i64)
+        for rows in commits_of(log) {
+            sum += rows
+            most = std.num.max(most, rows)
+        }
+        assert sum == 240
+        assert most <= 50
+        assert desk.store.takes(100, .None)?.len() == 20
+    }
+}
+
+test "meetings go one at a time with all that is stored for them" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meetings: Vec<str> = []
+        for state in states_of_calls() {
+            let meeting = a_meeting(START + meetings.len().to_i64() * 1000, state)?
+            let speaker = MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some(SAID), name_source: .Some(.Meet) }
+            let voice = speaker.id
+            desk.store.create_meeting(meeting, [move speaker])?
+            let _ = desk.store.append_line(meeting.id, a_line(.Call, .Some(voice), 0.0, 1.0, SAID, SAID))?
+            meetings.push(awaaz.core.uuid_text(meeting.id))
+        }
+        let log = std.sync.Shared.new_mutex<Commits>(Commits { table: "meetings" })
+        defer std.sync.Shared.release_mutex(move log)
+        provide { Counting(log) } { assert desk.store.delete_meetings(START + 5000)? == 3 }
+        assert commits_of(log) == [1, 1, 1]
+        let left = [meetings[1].clone(), meetings[3].clone(), meetings[5].clone()]
+        assert desk.words("SELECT id FROM meetings ORDER BY startedAt")? == left
+        assert desk.words("SELECT meetingID FROM meeting_lines ORDER BY id")? == left
+        assert desk.words("SELECT meetingID FROM meeting_speakers ORDER BY rowid")? == left
+    }
+}
+
+test "what is left is what one transaction left" {
+    provide { Machine } {
+        for (count, before_ms, keeping) in [(0i64, 10_000i64, -1i64), (1, 10_000, -1), (1, -10_000, -1), (1, 10_000, 0), (130, 30_000, -1), (130, 500, -1), (130, 1_000_000, -1), (130, 1_000_000, 0), (130, 1_000_000, 129), (130, 40_000, 61)] {
+            let desk = Desk.new()?
+            defer desk.release()
+            let takes = fill_for_retention(desk.store, count)?
+            desk.store.close()?
+            copy_folder(desk.path("store"), desk.path("old"))?
+            let cutoff = START + before_ms
+            let kept: Option<std.Uuid> = if keeping < 0 { .None } else { .Some(takes[keeping.to_u64()].id) }
+            let new = TakeStore.open_with(desk.path("store"), desk.key, true)?
+            defer new.release()
+            let old = TakeStore.open_with(desk.path("old"), desk.key, true)?
+            defer old.release()
+            let expected = new.count_takes_before(cutoff, kept)?
+            let _ = new.delete_meetings(cutoff)?
+            assert new.delete_takes(cutoff, kept)?.to_i64() == expected
+            delete_in_one_transaction(old, cutoff, kept)?
+            assert contents_of(new)? == contents_of(old)?
+            assert names_in(desk.path("store/takes"))? == names_in(desk.path("old/takes"))?
+        }
+    }
+}
+
+test "the oldest go first and every step leaves whole takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes = fill_for_retention(desk.store, 130)?
+        assert desk.store.delete_takes(START + 20_000, .None)? == 40
+        let left = ids_of(desk.store.takes(200, .None)?)
+        assert left.len() == 90
+        for take in takes[40..takes.len()] { assert left.contains(take.id) }
+    }
+}
+
+test "a store closed meanwhile stops the pass and the next one ends it" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes = fill_for_retention(desk.store, 200)?
+        let kept = takes[199].id
+        let log = std.sync.Shared.new_mutex<Commits>(Commits { table: "takes", pause_ns: 50_000_000 })
+        defer std.sync.Shared.release_mutex(move log)
+        let cutoff = START + 1_000_000
+        let was_closed = false
+        provide { Counting(log) } {
+            let store: view TakeStore = desk.store
+            scope {
+                let closer = fork {
+                    while commits_of(log).len() == 0 { std.sys.Clock.sleep(std.time.nanos(100_000)) }
+                    (try store.close()) is .Ok(_)
+                }
+                was_closed = (try desk.store.delete_takes(cutoff, .Some(kept))) is .Err(.Closed)
+                assert std.tasks.Task.join_ok(move closer)
+            }
+        }
+        assert was_closed
+        let again = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer again.release()
+        let left = again.takes(300, .None)?.len()
+        assert left > 1 && left < 200
+        assert again.delete_takes(cutoff, .Some(kept))? == left - 1
+        assert ids_of(again.takes(300, .None)?) == [kept]
+    }
+}
+
+test "what is past keeping leaves no word in the file" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = fill_for_retention(desk.store, 130)?
+        desk.script("DELETE FROM pending_fixes; DELETE FROM meetings")?
+        let file = desk.path("store/awaaz.sqlite")
+        assert holds_text(decrypted(file, desk.key)?, SAID)
+        let _ = desk.store.delete_takes(START + 1_000_000, .None)?
+        assert !holds_text(decrypted(file, desk.key)?, SAID)
+        assert names_in(desk.path("store/takes"))?.len() == 0
+    }
+}
+
+fn keep_retention(folder: str, key: DataKey, cutoff: i64) -> bool needs { Hands } {
+    let done = try {
+        let store = TakeStore.open_with(folder, key, true)?
+        defer store.release()
+        let _ = store.delete_meetings(cutoff)?
+        let _ = store.delete_takes(cutoff, .None)?
+    }
+    done is .Ok(_)
+}
+
+test "a pass killed at any moment leaves whole takes and the next one ends it" {
+    provide { Machine, Kin } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes = fill_for_retention(desk.store, 200)?
+        desk.store.close()?
+        let cutoff = START + 90_000
+        copy_folder(desk.path("store"), desk.path("done"))?
+        let began = std.sys.Clock.now()
+        assert keep_retention(desk.path("done"), desk.key, cutoff)
+        let took = std.sys.Clock.now() - began
+        let whole = TakeStore.open_with(desk.path("done"), desk.key, true)?
+        defer whole.release()
+        let after = contents_of(whole)?
+        let killed: u64 = 0
+        for round in 0..12u64 {
+            let folder = desk.path("killed-$round")
+            copy_folder(desk.path("store"), folder)?
+            let end = in_child(.Some(took * 5 / 4 * round / 12), { => keep_retention(folder, desk.key, cutoff) })?
+            assert end is .Killed || end is .Finished
+            if end is .Killed { killed += 1 }
+            let left = TakeStore.open_with(folder, desk.key, true)?
+            defer left.release()
+            assert is_sound(left)?
+            let there = left.takes(300, .None)?
+            for i in 0..there.len() { assert there[i].started_at_ms == takes[takes.len() - 1 - i].started_at_ms }
+            let ids = ids_of(there)
+            for i in 0..takes.len() {
+                let is_kept = ids.contains(takes[i].id)
+                assert (left.fix_outcomes([takes[i].id])?.len() > 0) == (is_kept && i % 3 == 0)
+                if is_kept && i % 5 != 4 { assert left.audio(takes[i].id)? == said_audio() }
+            }
+            assert left.vocabulary()?.words == ["Drellick"]
+            assert number_in(left, "SELECT COUNT(*) FROM meetings")? >= 2
+            assert number_in(left, "SELECT COUNT(*) FROM meetings WHERE (SELECT COUNT(*) FROM meeting_lines WHERE meetingID = meetings.id) <> 20")? == 0
+            let _ = left.delete_meetings(cutoff)?
+            let _ = left.delete_takes(cutoff, .None)?
+            assert contents_of(left)? == after
+            assert names_in(std.path.join(folder, "takes"))? == names_in(desk.path("done/takes"))?
+        }
+        assert killed > 0
+    }
+}

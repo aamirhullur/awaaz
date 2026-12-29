@@ -1,0 +1,118 @@
+// ADR 0007 D120
+namespace awaaz.store
+
+fn a_clue(line: i64) -> SpeakerClue { SpeakerClue { name: "Tom Becker", kind: .Thanked, line, words: "Thanks, Tom" } }
+
+fn asked_voice(line: i64) -> MeetingSpeakerRecord needs { std.sys.Random } fails { std.os.Errno } { MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, clue: .Some(a_clue(line)) } }
+
+fn clued(d: Desk) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } { d.number("SELECT COUNT(*) FROM meeting_speakers WHERE COALESCE(clueName, clueKind, clueLine, clueWords) IS NOT NULL")? }
+
+fn voices_of(s: TakeStore, id: std.Uuid) -> Vec<MeetingSpeakerRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    match s.meeting(id, true)? { .Some(read) => read.speakers.clone(), .None => [] }
+}
+
+test "a clue is still there after the store is reopened" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Sorting)?
+        let voices = [asked_voice(7)?, MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2 }]
+        desk.store.create_meeting(meeting, [])?
+        desk.store.complete_speaker_sorting(meeting.id, voices, Map.new())?
+        let again = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer again.release()
+        let read = again.meeting(meeting.id, true)?.get()?
+        assert read.speakers == voices
+        assert read.meeting.state is .Ready
+    }
+}
+
+test "a voice with a name stores no clue" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        let voice = asked_voice(1)?
+        voice.name = .Some("Raj Patel")
+        voice.name_source = .Some(.Meet)
+        desk.store.create_meeting(meeting, [move voice])?
+        assert clued(desk)? == 0
+        let read = voices_of(desk.store, meeting.id)?
+        assert read.len() == 1
+        assert read[0].clue is .None
+    }
+}
+
+test "naming the voice takes the clue off the disk and putting its record back returns it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        let voices = [asked_voice(1)?]
+        desk.store.create_meeting(meeting, voices)?
+        assert clued(desk)? == 1
+        desk.store.rename_speaker(voices[0].id, .Some("Raj Patel"), .Person)?
+        assert clued(desk)? == 0
+        desk.store.replace_speakers(meeting.id, voices, Map.new())?
+        assert voices_of(desk.store, meeting.id)? == voices
+        let _ = desk.store.name_unsorted_lines(meeting.id, .You, .Some(voices[0].id), "Raj Patel")?
+        assert clued(desk)? == 0
+    }
+}
+
+test "a deleted meeting leaves no clue and restoring it brings the clue back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        let voices = [asked_voice(1)?]
+        desk.store.create_meeting(meeting, voices)?
+        let stored = desk.store.stored_meeting(meeting.id)?.get()?
+        for way in 0..3u64 {
+            if way == 0 { desk.store.delete_meeting(meeting.id)? } else if way == 1 { desk.store.delete_history(desk.key)? } else { let _ = desk.store.delete_meetings(FAR_FUTURE)? }
+            assert clued(desk)? == 0
+            desk.store.restore_meeting(stored)?
+            assert voices_of(desk.store, meeting.id)? == voices
+        }
+    }
+}
+
+test "a kind this build does not know reads as no clue" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [asked_voice(1)?])?
+        desk.script("UPDATE meeting_speakers SET clueKind = 'someday'")?
+        assert voices_of(desk.store, meeting.id)?[0].clue is .None
+        assert desk.store.meetings(10, .None, .None)?[0].meeting.id == meeting.id
+    }
+}
+
+test "the export leaves the clue out" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [asked_voice(1)?])?
+        let w = JsonWriter.exporting()
+        write_stored_meeting(mut w, desk.store.stored_meeting(meeting.id)?.get()?)
+        let json = w.finish()
+        assert json.contains("\"label\"")
+        for left in ["clue", "Tom", "thanked"] { assert !json.contains(left) }
+    }
+}
+
+test "a store from before keeps its speakers with no clue" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let (meeting, speaker) = (std.Uuid.v4()?, std.Uuid.v4()?)
+        let folder = desk.path("old")
+        let key = awaaz.core.uuid_text(meeting)
+        old_store(folder, desk.key, "v17", "INSERT INTO meetings (id, startedAt, state, locale) VALUES ('$key', 780000000, 'ready', 'en-US'); INSERT INTO meeting_speakers (id, meetingID, label) VALUES ('${awaaz.core.uuid_text(speaker)}', '$key', 1)")?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        assert voices_of(store, meeting)? == [MeetingSpeakerRecord { id: speaker, label: 1 }]
+    }
+}
