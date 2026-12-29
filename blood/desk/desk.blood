@@ -51,6 +51,10 @@ pub struct Desk {
     pub window_open: bool = false
     pub onboarding_open: bool = false
     pub quits: bool = false
+    pub look: awaaz.look.Look
+    /// The main window's.
+    pub width: f32 = MAIN_WIDTH
+    pub pill_at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
     /// The takes stored since the start.
     pub stored: u64 = 0
     paster: awaaz.insert.Paster = awaaz.insert.Paster.new(awaaz.insert.RESTORE_DELAY_NS)
@@ -75,8 +79,8 @@ pub fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.div_fl
 pub struct DeskStart {
     pub app: awaaz.app.AppStart
     pub place: awaaz.app.StorePlace
-    pub arguments: Vec<str> = []
     pub icons: awaaz.screens.AppIcons
+    pub is_dark: bool = false
 }
 
 pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk needs { std.sys.Clock } {
@@ -86,8 +90,8 @@ pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk ne
     takes.system_locale = start.app.system_locale.clone()
     takes.pastes = stored.pastes
     takes.set_tap_toggles(stored.main.taps_to_toggle)
-    let DeskStart { app, place, icons, .. } = move start
-    Desk { app: awaaz.app.AppState.new(move stored, app, now), takes, icons, place, models }
+    let DeskStart { app, place, icons, is_dark } = move start
+    Desk { app: awaaz.app.AppState.new(move stored, app, now), takes, icons, place, models, look: awaaz.look.Look { dark: is_dark } }
 }
 
 /// Starts what `AppState.launch` asks for. The windows and the menu bar item are there already.

@@ -1,0 +1,34 @@
+/// The menu bar item's menu: a short stand-in. The whole menu replaces `menu_entries` and `Desk.menu_did`.
+namespace awaaz.desk
+
+pub const MENU_PAUSE: i32 = 1
+pub const MENU_TAKES: i32 = 2
+pub const MENU_SETTINGS: i32 = 3
+pub const MENU_QUIT: i32 = 4
+
+pub fn menu_entries(d: Desk) -> Vec<awaaz.appkit.MenuEntry> {
+    let line = if d.app.error_message() is .Some(why) { why.clone() } else if d.app.is_paused { "Paused" } else { "Hold ${d.app.stored.main.hotkey.name()} to talk" }
+    [
+        .Line(line),
+        .Action(awaaz.appkit.MenuAction { id: MENU_PAUSE, title: if d.app.is_paused { "Resume Listening" } else { "Pause Listening" } }),
+        .Separator,
+        .Action(awaaz.appkit.MenuAction { id: MENU_TAKES, title: "Takes..." }),
+        .Action(awaaz.appkit.MenuAction { id: MENU_SETTINGS, title: "Settings...", key: "," }),
+        .Separator,
+        .Action(awaaz.appkit.MenuAction { id: MENU_QUIT, title: "Quit ${d.app.flavor.main_title()}", key: "q" }),
+    ]
+}
+
+fn Desk.menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {
+    match id {
+        MENU_PAUSE => d.set_paused(hands, !d.app.is_paused)
+        MENU_TAKES => d.open_page(hands, .Takes)
+        MENU_SETTINGS => d.open_page(hands, .Settings)
+        MENU_QUIT => d.quits = true
+        _ => {}
+    }
+}
+
+pub fn status_icon(s: awaaz.app.AppStatus) -> awaaz.appkit.StatusIcon {
+    match s { .Idle => .Idle, .Listening => .Listening, .Writing => .Writing, .Paused => .Paused, .Attention => .Attention, .Error => .Error }
+}

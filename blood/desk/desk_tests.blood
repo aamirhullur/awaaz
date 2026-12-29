@@ -63,6 +63,17 @@ fn run_until(mut d: Desk, hands: Hands, is_done: |Desk| -> bool) -> bool needs {
     false
 }
 
+/// All the text of the main window's frame.
+fn drawn(d: Desk) -> str {
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(1024, MAIN_WIDTH, 640.0)
+    for _ in 0..3 {
+        scene.invalidate()
+        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(.Main, d, mut v) }
+    }
+    std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
+}
+
 test "a key held while a file is heard pastes the words and the Takes page has the take" {
     provide { Machine, NoKeychain, NoEnclave } {
         let dir = std.r#test.TempDir.new()?
@@ -102,6 +113,12 @@ test "a key held while a file is heard pastes the words and the Takes page has t
             assert (try std.sys.Fs.read_text(std.path.join(root, "stored-takes.txt"))).ok() == .Some("1")
             assert d.app.history.count() == 1
             assert d.app.history.at(0).final_text == "hello from the desk"
+
+            // The Takes page draws it.
+            assert !drawn(d).contains("hello from the desk")
+            d.open_page(hands, .Takes)
+            assert d.window_open
+            assert drawn(d).contains("hello from the desk")
             d.release()
         }
         hands.close()
