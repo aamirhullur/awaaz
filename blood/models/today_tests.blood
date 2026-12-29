@@ -1,0 +1,192 @@
+namespace awaaz.models
+
+/// Sunday 5 October 2025 in UTC, in weeks that start on Monday.
+const DAY_5: i64 = 1_759_622_400_000
+
+fn monday_weeks() -> Calendar { Calendar { zone: time.TimeZone.utc(), week_starts: .Mon } }
+
+fn clock_at(hour: i64, minute: i64, days_later: i64) -> i64 { DAY_5 + days_later * DAY_MS + hour * HOUR_MS + minute * MINUTE_MS }
+
+fn day_row(n: u64, text: str, at_ms: i64, seconds: i64, app: str, landed: bool) -> HistoryRow {
+    HistoryRow.new(awaaz.store.TakeRecord {
+        id: uuid_at(n), started_at_ms: at_ms, duration_ms: seconds * 1000, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate
+        app_name: if app.is_empty() { .None } else { .Some(app.clone()) }, receipt: if landed { .Some(landed_receipt()) } else { .None }
+    })
+}
+
+fn pad_row(n: u64, text: str, at_ms: i64) -> HistoryRow { day_row(n, text, at_ms, 10, "Tern Pad", true) }
+
+fn day_summary(rows: [HistoryRow]) -> TodaySummary { TodaySummary.new(rows, Map.new(), [], TodaySummary.Counted {}, clock_at(23, 50, 0), monday_weeks()) }
+fn counted_summary(rows: [HistoryRow], counted: TodaySummary.Counted) -> TodaySummary { TodaySummary.new(rows, Map.new(), [], counted, clock_at(23, 50, 0), monday_weeks()) }
+
+fn counted(span: TimeSpan, takes: i64, words: i64, seconds: i64, busiest: u64, not_landed: i64) -> awaaz.store.TakeStats {
+    let hours: Vec<i64> = Vec.filled(24, 0)
+    hours[busiest] = takes
+    awaaz.store.TakeStats { from_ms: span.lo_ms, to_ms: span.hi_ms, takes, words, duration_ms: seconds * 1000, takes_by_hour: hours, not_landed }
+}
+
+fn headline(lead: str, spoken: str, tail: str) -> TodaySummary.Headline {
+    TodaySummary.Headline { lead: lead.clone(), spoken: if spoken.is_empty() { .None } else { .Some(spoken.clone()) }, tail: tail.clone() }
+}
+
+fn figure(value: str, label: str) -> TodaySummary.Figure { TodaySummary.Figure { value: value.clone(), label: label.clone() } }
+
+test "a day with nothing said says so" {
+    let summary = day_summary([pad_row(1, "Earlier.", clock_at(10, 0, -1))])
+    assert summary.is_empty()
+    assert summary.headline() == headline("Nothing said yet today", "", "")
+    assert summary.figures().is_empty()
+}
+
+test "most of the words went to the top app" {
+    let summary = day_summary([
+        pad_row(1, "one two three four five six", clock_at(22, 0, 0)), day_row(2, "one two", clock_at(21, 0, 0), 10, "Cvix", true)
+        pad_row(3, "one two three", clock_at(20, 0, 0))
+    ])
+    assert summary.words == 11
+    assert summary.top_app == .Some("Tern Pad")
+    assert summary.headline() == headline("Today you said ", "11 words", ", most of them to Tern Pad")
+}
+
+test "one app had all of them" {
+    assert day_summary([pad_row(1, "one two", clock_at(22, 0, 0)), pad_row(2, "three", clock_at(21, 0, 0))]).headline().tail == ", all of them to Tern Pad"
+}
+
+test "a top app with half or less had the most" {
+    let summary = day_summary([
+        day_row(1, "one two", clock_at(22, 0, 0), 10, "Mail", true), day_row(2, "one", clock_at(21, 0, 0), 10, "Notes", true), day_row(3, "one", clock_at(20, 0, 0), 10, "Arc", true)
+    ])
+    assert summary.headline().tail == ", the most to Mail"
+}
+
+test "one word is singular" { assert day_summary([pad_row(1, "Hello", clock_at(22, 0, 0))]).headline() == headline("Today you said ", "1 word", ", to Tern Pad") }
+
+test "no known app leaves the app out" {
+    let summary = day_summary([day_row(1, "one two", clock_at(22, 0, 0), 10, "", true)])
+    assert summary.top_app == .None
+    assert summary.headline() == headline("Today you said ", "2 words", "")
+}
+
+test "a tie goes to the app with more takes" {
+    let summary = day_summary([
+        day_row(1, "one two", clock_at(22, 0, 0), 10, "Mail", true), day_row(2, "one", clock_at(21, 0, 0), 10, "Notes", true), day_row(3, "two", clock_at(20, 0, 0), 10, "Notes", true)
+    ])
+    assert summary.top_app == .Some("Notes")
+}
+
+test "the numbers line counts takes, speed, misses and words learned" {
+    let rows = [day_row(1, "one two three", clock_at(22, 0, 0), 30, "Tern Pad", true), day_row(2, "four five six", clock_at(21, 0, 0), 30, "Tern Pad", false)]
+    let records = [rule_record("see vix", "cvix", .Learned, .Some(clock_at(14, 0, 0)), .Some("Cvix"))]
+    let summary = TodaySummary.new(rows, Map.new(), records, TodaySummary.Counted {}, clock_at(23, 50, 0), monday_weeks())
+    assert summary.words_per_minute() == .Some(6)
+    assert summary.not_landed == 1
+    assert summary.figures() == [figure("2", "takes"), figure("6", "wpm"), figure("1", "did not land"), figure("1", "word learned")]
+}
+
+test "the day's numbers come from the stats when the list is short" {
+    let rows = [day_row(1, "one two", clock_at(22, 0, 0), 60, "Tern Pad", true), day_row(2, "three", clock_at(21, 0, 0), 10, "Tern Pad", false)]
+    let summary = counted_summary(rows, TodaySummary.Counted { today: .Some(counted(monday_weeks().day(clock_at(12, 0, 0)), 300, 1500, 600, 0, 4)) })
+    assert summary.take_count == 300
+    assert summary.takes.len() == 2
+    assert summary.words == 1500
+    assert summary.words_per_minute() == .Some(150)
+    assert summary.not_landed == 4
+    assert summary.headline().spoken == .Some("1,500 words")
+    assert summary.headline().tail == ", the most to Tern Pad"
+    assert summary.figures()[0] == figure("300", "takes")
+    assert summary.figures()[2] == figure("4", "did not land")
+}
+
+test "stats from another day are left aside" {
+    let summary = counted_summary([pad_row(1, "one two", clock_at(22, 0, 0))], TodaySummary.Counted { today: .Some(counted(monday_weeks().day(clock_at(12, 0, -1)), 300, 1500, 0, 0, 0)) })
+    assert summary.take_count == 1
+    assert summary.words == 2
+}
+
+test "no speaking leaves words per minute out" {
+    let summary = day_summary([day_row(1, "one", clock_at(22, 0, 0), 0, "Tern Pad", true)])
+    assert summary.words_per_minute() == .None
+    assert summary.figures().map { one => one.label.clone() } == ["take", "did not land", "words learned"]
+}
+
+test "only rules learned today are listed, newest first" {
+    let records = [
+        rule_record("flicker", "Flickr", .Learned, .Some(clock_at(9, 0, 0)), .Some("Tern Pad")), rule_record("see vix", "cvix", .Learned, .Some(clock_at(14, 0, 0)), .None)
+        rule_record("old", "Old", .Learned, .Some(clock_at(14, 0, -1)), .None), rule_record("typed", "Typed", .Typed, .Some(clock_at(15, 0, 0)), .None)
+    ]
+    let learned = TodaySummary.new([], Map.new(), records, TodaySummary.Counted {}, clock_at(23, 50, 0), monday_weeks()).learned
+    assert learned.map { one => one.heard.clone() } == ["see vix", "flicker"]
+    assert learned.map { one => one.origin() } == ["From your fix", "From your fix in Tern Pad"]
+}
+
+test "a take whose fix learned or added a word taught one" {
+    let rows = [pad_row(1, "a", clock_at(22, 0, 0)), pad_row(2, "b", clock_at(21, 0, 0)), pad_row(3, "c", clock_at(20, 0, 0))]
+    let kinds: Vec<awaaz.store.FixOutcome.Kind> = [.Learned, .AddedWord, .EverydayWords]
+    let outcomes: Map<std.Uuid, Vec<awaaz.store.FixOutcome>> = Map.new()
+    for i in 0..3 { outcomes.insert(rows[i].id, [awaaz.store.FixOutcome { take_id: rows[i].id, kind: kinds[i], pasted: "x", typed: "y", at_ms: DAY_5 }]) }
+    let summary = TodaySummary.new(rows, outcomes, [], TodaySummary.Counted {}, clock_at(23, 50, 0), monday_weeks())
+    assert summary.taught_a_word(rows[0].id)
+    assert summary.taught_a_word(rows[1].id)
+    assert !summary.taught_a_word(rows[2].id)
+}
+
+test "the list holds every take of the day and none of another" {
+    let rows: Vec<HistoryRow> = []
+    for i in 0..12 { rows.push(pad_row(i + 1, "take $i", clock_at(22 - i.to_i64(), 0, 0))) }
+    rows.push(pad_row(20, "older", clock_at(20, 0, -1)))
+    assert day_summary(rows).takes == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+test "the trace runs from nine to one and marks every four hours" {
+    let span = TodaySpan.new([pad_row(1, "a", clock_at(12, 0, 0))], [0], clock_at(23, 50, 0), monday_weeks())
+    assert span.start_ms == clock_at(9, 0, 0)
+    assert span.end_ms == clock_at(1, 0, 1)
+    assert span.marks == [clock_at(9, 0, 0), clock_at(13, 0, 0), clock_at(17, 0, 0), clock_at(21, 0, 0), clock_at(1, 0, 1)]
+    assert span.fraction(clock_at(17, 0, 0)) == 0.5
+}
+
+test "an early take widens the trace" {
+    let span = TodaySpan.new([pad_row(1, "a", clock_at(6, 40, 0))], [0], clock_at(12, 0, 0), monday_weeks())
+    assert span.start_ms == clock_at(6, 0, 0)
+    assert span.end_ms == clock_at(1, 0, 1)
+    assert span.marks.len().to_i64() <= TodaySpan.LABEL_GAPS + 1
+}
+
+test "the week counts from Monday" {
+    let rows = [
+        day_row(1, "one two", clock_at(0, 30, 0), 6, "Tern Pad", true), day_row(2, "one two three", clock_at(0, 10, -2), 6, "Tern Pad", true)
+        day_row(3, "too old", clock_at(10, 0, -7), 6, "Tern Pad", true)
+    ]
+    // ADR 0013 D251
+    assert facts(day_summary(rows)) == ["Words 5", "Takes 2", "Busiest hour 12\u{202F}AM"]
+}
+
+fn facts(summary: TodaySummary) -> Vec<str> { summary.week.map { fact => "${fact.label} ${fact.value}" } }
+
+test "the week comes from the stats beyond the listed takes" {
+    let rows = [pad_row(1, "one two", clock_at(22, 0, 0)), pad_row(2, "three", clock_at(9, 0, 0))]
+    let week = counted(monday_weeks().week(clock_at(12, 0, 0)), 720, 9000, 0, 15, 0)
+    assert facts(counted_summary(rows, TodaySummary.Counted { week: .Some(week) })) == ["Words 9,000", "Takes 720", "Busiest hour 3\u{202F}PM"]
+}
+
+test "week stats from another week fall back to the list" {
+    let week = counted(monday_weeks().week(clock_at(12, 0, -7)), 720, 9000, 0, 0, 0)
+    let shown = facts(counted_summary([pad_row(1, "one two", clock_at(22, 0, 0))], TodaySummary.Counted { week: .Some(week) }))
+    assert shown[0] == "Words 2"
+    assert shown[1] == "Takes 1"
+}
+
+test "an empty week in the stats lists nothing" {
+    let week = counted(monday_weeks().week(clock_at(12, 0, 0)), 0, 0, 0, 0, 0)
+    assert counted_summary([], TodaySummary.Counted { week: .Some(week) }).week.is_empty()
+}
+
+test "the busiest hour takes the earliest on a tie" {
+    let rows = [pad_row(1, "a", clock_at(15, 0, 0)), pad_row(2, "b", clock_at(9, 0, 0)), pad_row(3, "c", clock_at(15, 30, 0)), pad_row(4, "d", clock_at(9, 10, 0))]
+    assert facts(day_summary(rows))[2] == "Busiest hour 9\u{202F}AM"
+    let counts: Vec<i64> = Vec.filled(24, 0)
+    assert busiest_hour(counts) == .None
+    counts[15] = 2
+    counts[9] = 2
+    assert busiest_hour(counts) == .Some(9)
+}

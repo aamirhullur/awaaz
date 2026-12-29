@@ -109,13 +109,22 @@ pub fn Calendar.long_day(c: Calendar, ms: i64) -> str {
 pub fn Calendar.short_day(c: Calendar, ms: i64, with_year: bool) -> str {
     let date = c.date(ms)
     let weekday = std.time.weekday_short(std.time.weekday(date))
-    let month = std.time.month_short(date.month)
+    let month = if c.style == .British { british_month(date) } else { std.time.month_short(date.month) }
     match (c.style, with_year) {
         (.American, false) => "${weekday}, ${month} ${date.day.to_i64()}"
         (.American, true) => "${weekday}, ${month} ${date.day.to_i64()}, ${date.year}"
         (.British, false) => "${weekday} ${date.day.to_i64()} ${month}"
         (.British, true) => "${weekday}, ${date.day.to_i64()} ${month} ${date.year}"
     }
+}
+
+/// British English shortens September to four letters.
+priv fn british_month(date: std.time.Date) -> str { if date.month.to_i64() == 9 { "Sept" } else { std.time.month_short(date.month) } }
+
+/// "2 Oct", whatever the person's own dates look like.
+pub fn Calendar.day_month(c: Calendar, ms: i64) -> str {
+    let date = c.date(ms)
+    "${date.day.to_i64()} ${british_month(date)}"
 }
 
 /// "9:41 AM", with the narrow space macOS writes before AM and PM.

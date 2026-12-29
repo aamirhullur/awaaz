@@ -1,13 +1,13 @@
 namespace awaaz.models
 
 /// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
-bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
 
 /// What a test may do with a store and the folder it is in.
 bundle Hands = { awaaz.store.StoreHost, std.sys.Env }
 
 /// A store in a new folder of its own, `store` inside `dir`.
-linear struct Desk { dir: std.r#test.TempDir, store: awaaz.store.TakeStore, key: awaaz.store.DataKey }
+struct Desk { dir: std.r#test.TempDir, store: awaaz.store.TakeStore, key: awaaz.store.DataKey }
 
 fn Desk.new() -> Desk needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
     let dir = std.r#test.TempDir.new()?
