@@ -32,7 +32,7 @@ final class ScriptedDecoder: WindowDecoding {
     func reset() throws {}
 }
 
-private final class FailingEncoder: WindowEncoding {
+private final class BreakingEncoder: WindowEncoding {
     struct Broken: Error {}
 
     let runs: Runs
@@ -133,7 +133,7 @@ private final class FailingEncoder: WindowEncoding {
             modelsDirectory: folder,
             loadLive: { @concurrent _, latency in
                 try LiveUnifiedEngine(
-                    config: latency.config, encoder: FailingEncoder(runs: runs, window: window),
+                    config: latency.config, encoder: BreakingEncoder(runs: runs, window: window),
                     decoder: ScriptedDecoder(Self.script), vocab: vocab)
             },
             loadWhole: { @concurrent _ in FakeWhole() })
