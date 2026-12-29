@@ -32,6 +32,11 @@ plutil -lint "$contents/Info.plist"
 [ "$(plutil -extract LSUIElement raw "$contents/Info.plist")" = true ]
 plutil -extract NSMicrophoneUsageDescription raw "$contents/Info.plist" > /dev/null
 cp "$resources/Icons/Awaaz Dev.icns" "$contents/Resources/AppIcon.icns"
+# Without them the lines of a meeting stay unsorted.
+if [ -d "$resources/Models/speaker-diarization" ]; then
+  mkdir -p "$contents/Resources/Models"
+  cp -R "$resources/Models/speaker-diarization" "$contents/Resources/Models/"
+fi
 
 codesign --force --sign - --identifier "$bundle_id" --timestamp=none "$app"
 codesign --verify --strict --verbose=1 "$app"

@@ -38,6 +38,9 @@ pub fn LiveHal.next(h: LiveHal, timeout_ns: u64) -> Option<awaaz.audio.LookCause
     .Some(.Tick)
 }
 
+/// Tells the task that reads `next` something from another thread.
+pub fn LiveHal.sink(h: LiveHal) -> std.sync.Sink<Changed> { h.sink.share() }
+
 pub fn LiveHal.close(move h: LiveHal) needs { CoreAudio } {
     let LiveHal { changes, sink, held } = move h
     let state = std.sync.Mutex.into_inner(move held)

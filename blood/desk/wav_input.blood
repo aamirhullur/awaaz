@@ -6,10 +6,10 @@ pub struct WavMicrophone {
     priv samples: Vec<f32> = []
     priv sample_rate: f64 = 48_000.0
     /// Each take hears the file from its start.
-    priv input: Option<u64> = .None
+    input: Option<u64> = .None
     priv last_input: u64 = 0
     priv opened_ns: u64 = 0
-    priv sent: u64 = 0
+    sent: u64 = 0
 }
 
 pub fn WavMicrophone.new() -> WavMicrophone { WavMicrophone {} }
@@ -23,9 +23,9 @@ pub fn WavMicrophone.say(mut m: WavMicrophone, move wav: awaaz.audio.WavAudio) {
 pub const WAV_DEVICE: str = "A WAV file"
 priv const CHUNK_NS: u64 = 10_000_000
 
-priv fn ticks_of(ns: u64) -> u64 { ns / 1000 * 24 }
+fn ticks_of(ns: u64) -> u64 { ns / 1000 * 24 }
 
-priv fn WavMicrophone.open(mut m: WavMicrophone, now_ns: u64) -> u64 {
+fn WavMicrophone.open(mut m: WavMicrophone, now_ns: u64) -> u64 {
     m.last_input += 1
     m.input = .Some(m.last_input)
     m.opened_ns = now_ns
@@ -34,14 +34,14 @@ priv fn WavMicrophone.open(mut m: WavMicrophone, now_ns: u64) -> u64 {
 }
 
 /// How long until the next 10 ms are over, none while nothing is open.
-priv fn WavMicrophone.wait_ns(m: WavMicrophone, now_ns: u64) -> Option<u64> {
+fn WavMicrophone.wait_ns(m: WavMicrophone, now_ns: u64) -> Option<u64> {
     if m.input is .None { return .None }
     let due = m.opened_ns + (m.sent + 1) * CHUNK_NS
     .Some(if due > now_ns { due - now_ns } else { 0 })
 }
 
 /// The 10 ms that just ended: the file, then silence.
-priv fn WavMicrophone.chunk(mut m: WavMicrophone) -> awaaz.audio.CapturedBuffer {
+fn WavMicrophone.chunk(mut m: WavMicrophone) -> awaaz.audio.CapturedBuffer {
     let frames = (m.sample_rate / 100.0).to_u64()
     let lo = std.num.min(m.sent * frames, m.samples.len())
     let hi = std.num.min(lo + frames, m.samples.len())

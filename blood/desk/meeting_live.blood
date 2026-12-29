@@ -1,0 +1,162 @@
+/// The Mac's side of a meeting: its apps, the thread that watches who uses the microphone, and those that own the tracks and the speaker models. Checked for macOS; nothing here runs on Linux.
+namespace awaaz.desk
+
+bundle SideCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.appkit.PermissionSys, awaaz.capture.CoreAudio, awaaz.capture.Objc, objc.BlockRuntime, std.sys.Fs }
+
+priv fn front_of(app: awaaz.appkit.RunningApp) -> Option<awaaz.models.FrontApp> {
+    let id = app.bundle_id.clone() ?? return .None
+    .Some(awaaz.models.FrontApp { pid: app.pid, bundle_id: id.clone(), name: app.name.clone() ?? id })
+}
+
+pub layer LiveMeetingSide(pipe: awaaz.appkit.EventPipe): MeetingSide needs { SideCalls } {
+    fn is_browser(app: str) -> bool {
+        let known = awaaz.core.Browsers.new()
+        known.contains_at(app, awaaz.appkit.app_path(app))
+    }
+    // Whether an app has a place in the Dock is not read: one on the microphone that has none counts as able to hold a call.
+    fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User> {
+        let open: Vec<awaaz.models.OpenApp> = []
+        let names: Map<i32, str> = Map.new()
+        for id in apps.items_view() {
+            for one in awaaz.appkit.apps_with_bundle(id) {
+                open.push(awaaz.models.OpenApp { pid: one.pid, bundle_id: id.clone(), policy: .Regular })
+                if one.name is .Some(name) { names.insert(one.pid, name.clone()) }
+            }
+        }
+        awaaz.models.CallApp.users(apps, open, { app => names.get_cloned(app.pid) })
+    }
+    fn app_of(pid: i32) -> Option<awaaz.models.FrontApp> { if awaaz.appkit.app_with_pid(pid) is .Some(app) { front_of(app) } else { .None } }
+    fn front_app() -> Option<awaaz.models.FrontApp> { if awaaz.appkit.front_running() is .Some(app) { front_of(app) } else { .None } }
+    fn on_speakers() -> bool { awaaz.capture.output_route() == .Speakers }
+    fn ask_microphone() -> Option<bool> {
+        match awaaz.appkit.microphone_permission() {
+            .Granted => .Some(true)
+            .Denied => .Some(false)
+            _ => {
+                awaaz.appkit.ask_microphone(pipe)
+                .None
+            }
+        }
+    }
+    fn open_url(url: str) { let _ = awaaz.appkit.open_url(url) }
+    fn tracks_now() -> u64 { awaaz.appkit.uptime_ns() / 1000 * 24 }
+}
+
+// The tracks.
+
+layer LiveTrackRoom(pid: i32): TrackRoom needs { awaaz.capture.CoreAudio, awaaz.capture.Objc } {
+    fn processes() -> Vec<awaaz.audio.AudioProcess> { awaaz.capture.audio_processes() }
+    fn own_pid() -> i32 { pid }
+}
+
+priv linear struct LiveTracksJob { seat: TracksSeat, pid: i32, wake_fd: i32 }
+
+priv fn LiveTracksJob.release(move j: LiveTracksJob) {
+    let LiveTracksJob { seat, .. } = move j
+    seat.release()
+}
+
+/// Refuses what is asked when Core Audio's thread did not start, so that a start fails rather than waits.
+priv fn refuse_tracks(seat: TracksSeat) needs { awaaz.speech.Waking } {
+    loop {
+        let .Ok(asked) = move try seat.requests.recv() else { return }
+        if asked is .Start { run, track, .. } {
+            let _ = seat.answers.send(.Failed { run, track, error: .EngineFailed { reason: "Core Audio's thread did not start" } })
+            awaaz.speech.Waking.wake()
+        }
+    }
+}
+
+priv fn record_tracks(move j: LiveTracksJob) needs { EarCalls } {
+    match move awaaz.capture.LiveInputs.new() {
+        .Ok(inputs) => {
+            provide { std.Log.Null, awaaz.capture.LiveInputLayer(inputs), LiveRoom(inputs), LiveTrackRoom(j.pid), PipeWaking(j.wake_fd, EVENT_CAPTURED) } { run_tracks(j.seat) }
+            awaaz.capture.LiveInputs.close(move inputs)
+        }
+        .Err(_) => provide { PipeWaking(j.wake_fd, EVENT_CAPTURED) } { refuse_tracks(j.seat) }
+    }
+    j.release()
+}
+
+pub fn start_live_tracks(move seat: TracksSeat, pid: i32, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { EarCalls } {
+    spawned(std.sys.Thread.spawn(LiveTracksJob { seat, pid, wake_fd }, { move j => record_tracks(move j) }), { move j => j.release() })
+}
+
+// Who uses the microphone.
+
+/// No object of Core Audio's has this number, so a signal of it can only be the app's.
+const STOP_SIGNAL: awaaz.audio.Signal = awaaz.audio.Signal { object: 0, selector: 0 }
+
+/// Ends the thread that watches the calls.
+pub linear struct CallsStop { priv sink: Option<std.sync.Sink<awaaz.capture.Changed>> = .None }
+
+pub fn CallsStop.stop(move s: CallsStop) {
+    let CallsStop { sink } = move s
+    if move sink is .Some(to) {
+        let _ = to.send(awaaz.capture.Changed { signal: STOP_SIGNAL })
+        std.sync.Sink.release(move to)
+    }
+}
+
+priv linear struct CallsJob { seat: CallsSeat, hal: awaaz.capture.LiveHal, pid: i32, wake_fd: i32 }
+
+bundle CallsCalls = { awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.appkit.PipeSys, std.sys.Threads, std.sys.Clock }
+
+priv fn CallsJob.release(move j: CallsJob) needs { CallsCalls } {
+    let CallsJob { seat, hal, .. } = move j
+    seat.release()
+    awaaz.capture.LiveHal.close(move hal)
+}
+
+priv fn watch_calls(move j: CallsJob) needs { CallsCalls } {
+    let watch = awaaz.audio.InputWatch.new(j.pid)
+    provide { awaaz.capture.LiveHalLayer(j.hal), PipeWaking(j.wake_fd, EVENT_CAPTURED) } {
+        let cause: awaaz.audio.LookCause = .Start
+        loop {
+            if watch.look(cause) is .Some(found) {
+                let _ = j.seat.answers.send(.Uses { found: found.clone() })
+                awaaz.speech.Waking.wake()
+            }
+            let next: Option<awaaz.audio.LookCause> = .None
+            while next is .None { next = j.hal.next(std.u64.MAX) }
+            cause = next ?? break
+            if cause is .Signalled { signal } {
+                if signal == STOP_SIGNAL { break }
+                if signal.selector == awaaz.audio.PROCESS_OBJECT_LIST || signal.selector == awaaz.audio.DEVICES { let _ = j.seat.tracks.send(.Changed) }
+            }
+        }
+        watch.cancel()
+    }
+    j.release()
+}
+
+/// None in the thread's place is one that could not start; meetings are then started by hand only.
+pub fn start_live_calls(move seat: CallsSeat, pid: i32, wake_fd: i32) -> (Option<std.sys.Thread<()>>, CallsStop) needs { CallsCalls } {
+    let hal = awaaz.capture.LiveHal.new()
+    let stop = CallsStop { sink: .Some(hal.sink()) }
+    (spawned(std.sys.Thread.spawn(CallsJob { seat, hal, pid, wake_fd }, { move j => watch_calls(move j) }), { move j => j.release() }), stop)
+}
+
+// The voices.
+
+priv linear struct LiveVoicesJob { seat: VoicesSeat, models: str, wake_fd: i32 }
+
+priv fn LiveVoicesJob.release(move j: LiveVoicesJob) {
+    let LiveVoicesJob { seat, .. } = move j
+    seat.release()
+}
+
+priv fn sort_voices(move j: LiveVoicesJob) needs { awaaz.coreml.CoreMl, std.sys.Fs, std.tasks.Tasks, awaaz.appkit.PipeSys } {
+    provide { PipeWaking(j.wake_fd, EVENT_CAPTURED), awaaz.speakers.mac.LiveNets } {
+        while j.seat.next_call() {
+            let again = true
+            while again { provide { awaaz.speakers.PassSorting(j.models) } { again = j.seat.serve_call() } }
+        }
+    }
+    j.release()
+}
+
+/// The voices over the speaker models in `models`.
+pub fn start_live_voices(move seat: VoicesSeat, models: str, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { awaaz.coreml.CoreMl, std.sys.Threads, std.sys.Fs, std.tasks.Tasks, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(LiveVoicesJob { seat, models: models.clone(), wake_fd }, { move j => sort_voices(move j) }), { move j => j.release() })
+}

@@ -1,10 +1,12 @@
 awaaz.desk: the app itself, on one ui.app.Runner loop
 
 STATE
-  Linux: checked, and tested with `blood test desk/` (3 tests): a whole take over the real encrypted
+  Linux: checked, and tested with `blood test desk/` (6 tests): a whole take over the real encrypted
   store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
-  script of steps that plays two takes; the script's reading.
-  macOS: main.blood, host.blood, live.blood and models.blood build to macos-arm64 IR.
+  script of steps that plays two takes; the script's reading; a whole meeting (two WAV files as its
+  tracks, words by loudness, two scripted voices) with a dictation in the middle, read back through
+  MeetingsModel; a meeting ended by quitting; the meeting panel.
+  macOS: main.blood, host.blood, live.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
   THEY HAVE NEVER BEEN LINKED OR RUN.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
@@ -30,6 +32,20 @@ TO RUN ON GITHUB'S MAC (scripts/ci-setup.sh first, which makes the SQLCipher lib
   was opened, in took_ms) and model. It leaves with 0, or 3 when a step failed.
   `wait-for model` never comes true without --e2e-models.
 
+A MEETING ON GITHUB'S MAC: the steps below, without --e2e-mac-tracks, hear two files with the real
+models. `--e2e-speaker-models <folder>` sorts the voices; without it the lines stay unsorted. Without
+--e2e-models each piece says a phrase by its loudness (PIECE_WORDS in fixed_engine.blood).
+      meeting hear call /path/call.wav
+      meeting hear you /path/you.wav
+      meeting start
+      wait-for recording
+      meeting panel
+      wait-for lines 2 within 30000
+      screenshot /path/panel.png meeting
+      meeting stop
+      wait-for sorted within 20000
+  With --e2e-mac-tracks it records the Mac's own sound and microphone, which needs both grants.
+
 FILES
   desk.blood       Desk: the app's state, what the threads tell it, its times, the person's acts
   take_work.blood  what the take coordinator asks for, done
@@ -40,6 +56,13 @@ FILES
   outside.blood    the service for the rest of the Mac, and the pretend Mac
   live.blood       the same over macOS, and its threads
   models.blood     loading and warming the CoreML models, and lending them to the hearing thread
+  meeting_host.blood    MeetingHost: does what awaaz.record.MeetingRecorder and CallWatcher ask for. The
+                        session is AppState's and is lent to the recorder around each call of it.
+  meeting_tracks.blood  the thread of the two tracks; a start has a run number, and answers of an
+                        older run are dropped
+  meeting_voices.blood  the thread of the voices     meeting_wav.blood   two files as the tracks
+  meeting_panel.blood   the panel's window, and the item's minutes
+  meeting_live.blood    the Mac's side of all that, and the thread that watches who uses the microphone
   host.blood       the loop          steps.blood  the script          main.blood  the flags
 
 RULES LEARNED
@@ -57,9 +80,16 @@ DIFFERENT FROM THE SWIFT APP
 LEFT OUT
   - Undo answers that it was refused. Learning from fixes, RecordFirings and spoken announcements do
     nothing. CutWords gives the text back uncut.
-  - Meetings, other apps' requests, the download of the models, crash reports, updates, and thereby
-    the pruning of old takes, which waits for the meetings.
+  - Other apps' requests, the download of the models, crash reports, updates, and thereby
+    the pruning of old takes.
   - Pages other than Takes, and on it the filter menu, export, play, delete with undo.
+  - Of meetings: the calendar (EventKit), so no title, people or names; the names on Google Meet's
+    page; the check whether system audio is allowed, which answers that it is not known; the cards
+    that ask about a call and say it was kept or saved, so a call starts itself only by its rule; the
+    shortcut for Mark; the panel's opening motion, its highlight and its place when the item moves.
+    Swift cancels a speaker step under way; here the step ends first and its result is dropped, and
+    quitting waits for it.
+    Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
   - The shortcuts for undo, copy and raw words; app icons in the Takes page; the pill where the
     person dragged it; the Dock icon setting.
   - The store opens, the screen is read, takes are saved and old files are cleaned on the loop's own
@@ -71,4 +101,7 @@ TO CHECK ON A MAC
     front, and the key starts then.
   - Whether an ad-hoc signed app may use the Secure Enclave. When it may not, the store does not open
     and no take is kept. An end-to-end run keeps its key in its folder and does not ask.
+  - That the call's process tap and the meeting's own microphone run beside a dictation's.
+  - That the panel's window takes clicks and the wheel without taking the keys, and hangs under the
+    item; that a click on the item reaches the loop once its menu is off it.
   - Whether two sets of the decoder and joint (one with each encoder) cost memory worth saving.

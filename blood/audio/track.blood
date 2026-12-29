@@ -30,6 +30,8 @@ pub fn TrackCapture.start(mut t: TrackCapture, target: Option<InputTarget>, mut 
 }
 
 pub fn TrackCapture.is_running(t: TrackCapture) -> bool { t.feed.is_some() }
+/// Whether what `input` reports is this track's, for an owner of more than one.
+pub fn TrackCapture.has_input(t: TrackCapture, input: u64) -> bool { if t.feed is .Some(feed) { feed.has_input(input) } else { false } }
 
 /// Moves a running track to `target`; one that will not open leaves it where it was.
 pub fn TrackCapture.follow(mut t: TrackCapture, target: Option<InputTarget>, mut out: Vec<CapturedBuffer>) needs { Inputs } {

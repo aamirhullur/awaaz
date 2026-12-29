@@ -188,8 +188,7 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
         .Some(awaaz.core.Point { x: at.x, y: awaaz.appkit.primary_height() - at.y })
     }
     fn own_window_covers(point: awaaz.core.Point) -> bool { awaaz.appkit.own_windows_cover(awaaz.appkit.Point { x: point.x, y: point.y }) }
-    // The meeting panel is not in this program yet, so no window of its name takes the keys.
-    fn gives_way(in_meeting: bool) -> bool { in_meeting && awaaz.appkit.press_gives_way_now("Awaaz Meeting") }
+    fn gives_way(in_meeting: bool) -> bool { in_meeting && awaaz.appkit.press_gives_way_now(PANEL_TITLE) }
     // The shortcut for raw words is not joined yet.
     fn raw_shortcut_held() -> bool { false }
     fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute> { if s.muter is .Some(m) { m.mute_if_audible(which.sparing, which.calls) } else { .None } }

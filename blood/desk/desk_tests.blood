@@ -17,7 +17,12 @@ layer NoEnclave: awaaz.store.Enclave {
 }
 
 /// 16-bit mono at 16 kHz: a tone a person's voice is as loud as.
-fn tone_wav(seconds: f64) -> Vec<u8> {
+fn tone_wav(seconds: f64) -> Vec<u8> { tones_wav([(seconds, 9000.0)]) }
+
+/// Tones one after another, each so many seconds long and so loud of 32768.
+fn tones_wav(parts: [(f64, f64)]) -> Vec<u8> {
+    let seconds: f64 = 0.0
+    for (length, _) in parts { seconds += length }
     let frames = (seconds * 16_000.0).to_u64()
     let out: Vec<u8> = []
     word(mut out, "RIFF", (36 + frames * 2).to_u32())
@@ -29,9 +34,15 @@ fn tone_wav(seconds: f64) -> Vec<u8> {
     push_le(mut out, 2, 2)
     push_le(mut out, 16, 2)
     word(mut out, "data", (frames * 2).to_u32())
-    for i in 0..frames {
-        let level = (i.to_f64() * 0.0864).sin() * 9000.0
-        push_le(mut out, (level.to_i32() + 65536).to_u32() % 65536, 2)
+    let written: u64 = 0
+    let ends: f64 = 0.0
+    for (length, loudness) in parts {
+        ends += length
+        while written.to_f64() < ends * 16_000.0 && written < frames {
+            let level = (written.to_f64() * 0.0864).sin() * loudness
+            push_le(mut out, (level.to_i32() + 65536).to_u32() % 65536, 2)
+            written += 1
+        }
     }
     out
 }
@@ -64,12 +75,14 @@ fn run_until(mut d: Desk, hands: Hands, is_done: |Desk| -> bool) -> bool needs {
 }
 
 /// All the text of the main window's frame.
-fn drawn(d: Desk) -> str {
+fn drawn(d: Desk) -> str { drawn_in(.Main, ui.Size { w: MAIN_WIDTH, h: 640.0 }, d) }
+
+fn drawn_in(id: WinId, size: ui.Size, d: Desk) -> str {
     let shell = ui.FakeShell {}
-    let scene = ui.Scene.open<Msg>(1024, MAIN_WIDTH, 640.0)
+    let scene = ui.Scene.open<Msg>(1024, size.w, size.h)
     for _ in 0..3 {
         scene.invalidate()
-        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(.Main, d, mut v) }
+        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(id, d, mut v) }
     }
     std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
 }
@@ -83,17 +96,24 @@ linear struct Rig {
     crew: Crew
 }
 
-fn Rig.new(root: str) -> Rig needs { Machine } fails { awaaz.appkit.NoPipe } {
+fn Rig.new(root: str) -> Rig needs { Machine } fails { awaaz.appkit.NoPipe } { Rig.with_voices(root, start_no_voices)? }
+
+fn Rig.with_voices(root: str, start_voices: (move VoicesSeat, i32) -> Option<std.sys.Thread<()>>) -> Rig needs { Machine } fails { awaaz.appkit.NoPipe } {
     let pipe = awaaz.appkit.EventPipe.open()?
     let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
     let wav = std.sync.Shared.new_mutex(WavMicrophone.new())
     let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
     load_seat.release()
     let (ear, ear_seat) = Ear.new(hearing.feed())
+    let (tracks, tracks_seat) = Tracks.new()
+    let (voices, voices_seat) = Voices.new()
+    let files = std.sync.Shared.new_mutex(WavTracks.new())
     let crew = Crew.new()
+    crew.add(start_wav_tracks(move tracks_seat, files.share(), pipe.write_fd))
+    crew.add(start_voices(move voices_seat, pipe.write_fd))
     crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
     crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
-    Rig { pipe, mac, wav, hands: Hands { hearing, ear }, crew }
+    Rig { pipe, mac, wav, hands: Hands { hearing, ear, meeting: MeetingHands { tracks, voices, files: .Some(move files) } }, crew }
 }
 
 fn Rig.release(move r: Rig) needs { Machine } {

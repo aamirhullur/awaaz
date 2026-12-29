@@ -2,7 +2,7 @@
 namespace awaaz.desk
 
 @derive(Copy, Eq, Show)
-pub enum WinId { Main, Pill, Onboarding }
+pub enum WinId { Main, Pill, Onboarding, Meeting }
 
 pub enum Msg {
     /// The pipe holds something.
@@ -12,6 +12,7 @@ pub enum Msg {
     Frame(awaaz.screens.FrameMsg)
     Takes(awaaz.screens.TakesMsg)
     MenuChosen(i32)
+    Meeting(awaaz.screens.PanelMsg)
     MainClosed
     MainChanged(f32)
     OnboardingClosed
@@ -55,6 +56,7 @@ pub fn draw_window(id: WinId, d: Desk, mut v: ui.View<Msg>) {
         .Main => awaaz.screens.main_window(d.look, mut v, { mut v => draw_side(d, mut v) }) { mut v => draw_page(d, mut v, awaaz.screens.page_width(d.width)) }
         .Pill => draw_pill(d, mut v)
         .Onboarding => draw_onboarding(d, mut v)
+        .Meeting => draw_panel(d, mut v)
     }
 }
 
@@ -100,6 +102,7 @@ pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) 
     sh.window_with(.Pill, "awaaz pill", ui.app.WindowSpec {
         kind: .OverlayHud { size: PILL, origin: .Some(d.pill_at), visible: !(d.takes.preview.phase is .Idle), ignores_mouse: true }, screen_share_private: !d.app.stored.pill_in_screenshots
     })
+    declare_panel(d, mut sh)
     sh.on_quit(.QuitAsked)
     sh.fd(wake_fd, .Woke)
 }
@@ -125,6 +128,7 @@ pub fn Desk.did(mut d: Desk, hands: Hands, move msg: Msg) needs { DeskHost } {
         }
         .Takes(told) => d.takes_did(hands, move told)
         .MenuChosen(id) => d.menu_did(hands, id)
+        .Meeting(told) => d.panel_did(hands, told)
         .MainClosed => d.window_open = false
         .MainChanged(width) => if width > 0.0 { d.width = width }
         .OnboardingClosed => d.onboarding_open = false

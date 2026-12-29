@@ -1,0 +1,77 @@
+/// Two WAV files in place of a call: one is what its app plays, the other what the person's microphone hears.
+namespace awaaz.desk
+
+pub struct WavTracks {
+    call: WavMicrophone = WavMicrophone.new()
+    you: WavMicrophone = WavMicrophone.new()
+}
+
+pub fn WavTracks.new() -> WavTracks { WavTracks {} }
+
+/// The next call hears the file on one track; false when it is not a WAV file.
+pub fn say_track(tracks: std.sync.Shared<std.sync.Mutex<WavTracks>>, track: awaaz.meetings.Track, path: str) -> bool needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { return false }
+    let .Ok(read) = try awaaz.audio.read_wav(bytes) else { return false }
+    let audio = read
+    std.sync.Shared.with_mutex(tracks, { mut t =>
+        let said = awaaz.audio.WavAudio { sample_rate: audio.sample_rate, samples: audio.samples.clone() }
+        if track == .Call { t.call.say(move said) } else { t.you.say(move said) }
+    })
+    true
+}
+
+/// The inputs of the call have even numbers, those of the microphone odd ones.
+priv fn WavTracks.open(mut t: WavTracks, target: awaaz.audio.InputTarget, now_ns: u64) -> u64 {
+    match target { .Processes { .. } => t.call.open(now_ns) * 2, .Device { .. } => t.you.open(now_ns) * 2 + 1 }
+}
+
+priv fn WavTracks.wait_ns(t: WavTracks, now_ns: u64) -> Option<u64> {
+    match (t.call.wait_ns(now_ns), t.you.wait_ns(now_ns)) {
+        (.Some(a), .Some(b)) => .Some(std.num.min(a, b))
+        (.Some(a), .None) => .Some(a)
+        (.None, b) => b
+    }
+}
+
+/// The 10 ms of the track that is further behind.
+priv fn WavTracks.next(mut t: WavTracks, now_ns: u64) -> Option<awaaz.audio.FromInput> {
+    let call_first = (t.call.wait_ns(now_ns) ?? std.u64.MAX) == 0 && (t.you.wait_ns(now_ns) is .None || t.call.sent <= t.you.sent)
+    if call_first && t.call.input is .Some(input) { return .Some(awaaz.audio.FromInput { input: input * 2, event: .Heard { captured: t.call.chunk() } }) }
+    if (t.you.wait_ns(now_ns) ?? 1) == 0 && t.you.input is .Some(input) { return .Some(awaaz.audio.FromInput { input: input * 2 + 1, event: .Heard { captured: t.you.chunk() } }) }
+    if (t.call.wait_ns(now_ns) ?? 1) == 0 && t.call.input is .Some(input) { return .Some(awaaz.audio.FromInput { input: input * 2, event: .Heard { captured: t.call.chunk() } }) }
+    .None
+}
+
+/// The one app of a machine without Core Audio, whose sound is the call's file.
+pub const WAV_CALL_APP: str = "com.example.parley"
+
+pub layer WavTrackInputs(m: std.sync.Shared<std.sync.Mutex<WavTracks>>): awaaz.audio.Inputs, EarRoom, TrackRoom needs { std.sys.Clock } {
+    fn open(target: awaaz.audio.InputTarget) -> u64 fails { awaaz.audio.CaptureError } {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(m, { mut t => t.open(target, now) })
+    }
+    fn open_later(target: awaaz.audio.InputTarget) -> u64 {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(m, { mut t => t.open(target, now) })
+    }
+    fn close(input: u64, mut last: Vec<awaaz.audio.CapturedBuffer>) {
+        std.sync.Shared.with_mutex(m, { mut t =>
+            if t.call.input == .Some(input / 2) && input % 2 == 0 { t.call.input = .None }
+            if t.you.input == .Some(input / 2) && input % 2 == 1 { t.you.input = .None }
+        })
+    }
+    fn devices() -> Vec<awaaz.audio.AudioDevice> { [awaaz.audio.AudioDevice { id: 1, uid: "wav", name: WAV_DEVICE, is_default: true, transport: .BuiltIn }] }
+    fn lid_closed() -> bool { false }
+    fn authorization() -> awaaz.audio.MicrophoneAuthorization { .Authorized }
+    fn host_now() -> u64 { ticks_of(std.sys.Clock.now()) }
+    fn next(timeout_ns: u64) -> Option<awaaz.audio.FromInput> {
+        let now = std.sys.Clock.now()
+        let wait = std.sync.Shared.with_mutex(m, { mut t => t.wait_ns(now) }) ?? timeout_ns
+        if wait > 0 { std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(wait, timeout_ns).to_i64() }) }
+        if wait > timeout_ns { return .None }
+        let then = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(m, { mut t => t.next(then) })
+    }
+    fn processes() -> Vec<awaaz.audio.AudioProcess> { [awaaz.audio.AudioProcess { object: 1, pid: 1, bundle_id: WAV_CALL_APP, app: WAV_CALL_APP, is_playing: true }] }
+    fn own_pid() -> i32 { 0 }
+}

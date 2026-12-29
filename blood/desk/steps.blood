@@ -6,9 +6,12 @@
 ///     type <text>                       the Takes page's search
 ///     menu <id>                         a line of the menu bar item's menu, chosen through AppKit
 ///     pause | resume
-///     screenshot <file.png> [pill]
+///     screenshot <file.png> [pill|meeting]
 ///     wait <ms>
 ///     wait-for idle|listening|writing|error|model|window|stored <n>|text <words> [within <ms>]
+///     meeting hear call|you <file.wav>  what one track of the next meetings hears
+///     meeting start|stop|pause|resume|mark|panel   panel opens or closes the one under the menu bar item
+///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
 ///     quit
 namespace awaaz.desk
 
@@ -24,6 +27,11 @@ pub enum Awaited {
     Window
     /// Takes stored since the start.
     Stored(u64)
+    /// Lines of the meeting stored.
+    Lines(u64)
+    Recording
+    /// No meeting is under way, and one ended since the start.
+    Sorted
     /// The words so far hold this.
     Text(str)
 }
@@ -42,10 +50,15 @@ pub enum StepAct {
     Pause
     Resume
     Screenshot { path: str, window: WinId }
+    MeetingHear { track: awaaz.meetings.Track, path: str }
+    Meeting(MeetingAct)
     Wait(i64)
     WaitFor { what: Awaited, within_ms: i64 }
     Quit
 }
+
+@derive(Copy, Eq, Show)
+pub enum MeetingAct { Start, Stop, Pause, Resume, Mark, Panel }
 
 pub struct Step { pub line: str, pub act: StepAct }
 
@@ -87,7 +100,24 @@ fn act_of(line: str) -> Option<StepAct> {
         "screenshot" => {
             let (path, window) = cut(rest)
             if path.is_empty() { return .None }
-            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, _ => return .None } })
+            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, "meeting" => .Meeting, _ => return .None } })
+        }
+        "meeting" => {
+            let (what, after) = cut(rest)
+            match what {
+                "start" => .Some(.Meeting(.Start))
+                "stop" => .Some(.Meeting(.Stop))
+                "pause" => .Some(.Meeting(.Pause))
+                "resume" => .Some(.Meeting(.Resume))
+                "mark" => .Some(.Meeting(.Mark))
+                "panel" => .Some(.Meeting(.Panel))
+                "hear" => {
+                    let (track, path) = cut(after)
+                    if path.is_empty() { return .None }
+                    .Some(.MeetingHear { track: match track { "call" => .Call, "you" => .You, _ => return .None }, path })
+                }
+                _ => .None
+            }
         }
         "wait" => .Some(.Wait((try std.num.parse_i64(rest)).ok()?))
         "wait-for" => {
@@ -113,6 +143,9 @@ fn awaited(line: str) -> Option<Awaited> {
         "error" => .Some(.Error)
         "model" => .Some(.Model)
         "window" => .Some(.Window)
+        "lines" => .Some(.Lines((try std.num.parse_u64(rest)).ok()?))
+        "recording" => .Some(.Recording)
+        "sorted" => .Some(.Sorted)
         "stored" => .Some(.Stored((try std.num.parse_u64(rest)).ok()?))
         "text" => if rest.is_empty() { .None } else { .Some(.Text(rest)) }
         _ => .None
@@ -145,7 +178,7 @@ pub struct Script {
 
 /// What only the loop can do for a step; it answers with `Script.answered`.
 @derive(Eq, Show)
-pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32) }
+pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32), Panel }
 
 pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
 pub fn Script.left(s: Script) -> u64 { s.steps.len() - s.at }
@@ -181,12 +214,35 @@ fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool {
         .Model => d.model_ready()
         .Window => main_drawn
         .Stored(n) => d.stored >= n
+        .Lines(n) => d.app.meetings.lines_stored >= n
+        .Recording => d.app.meetings.is_recording()
+        .Sorted => d.app.meetings.phase is .Idle && d.meeting.ended > 0
         .Text(words) => {
             let all: Vec<str> = []
             for w in d.takes.preview.text.words { all.push(w.text.clone()) }
             std.text.join(all, "").contains(words)
         }
     }
+}
+
+/// What a step says of the meetings, nothing in a run without one.
+fn Desk.meeting_line(d: Desk) -> str {
+    let phase = match d.app.meetings.phase { .Idle => "", .Starting { .. } => "starting", .Recording(_) => "recording", .Stopping(_) => "stopping", .Sorting(_) => "sorting" }
+    if phase.is_empty() && d.meeting.ended == 0 { return "" }
+    ", meeting ${if phase.is_empty() { "over" } else { phase }}, ${d.app.meetings.lines_stored} lines, ${d.meeting.ended} ended"
+}
+
+fn Desk.play_meeting(mut d: Desk, hands: Hands, act: MeetingAct) needs { DeskHost } {
+    match act {
+        // The call of the files is an app's when they stand in for one, and all sound on the Mac.
+        .Start => if hands.meeting.files is .Some(_) { d.app.record(awaaz.models.CallApp.new(WAV_CALL_APP, "Parley")) } else { d.app.record_by_hand(d.app.front_app.start()) }
+        .Stop => d.app.stop_recording()
+        .Pause => return d.pause_meeting(hands, true)
+        .Resume => return d.pause_meeting(hands, false)
+        .Mark => return d.mark_meeting(hands)
+        .Panel => return
+    }
+    d.settle(hands)
 }
 
 /// Does the step in turn, or looks again whether what it waits for has come. Call it once in each turn of the loop.
@@ -217,13 +273,20 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         .Resume => d.set_paused(hands, false)
         .Menu(id) => return .Some(.Menu(id))
         .Screenshot { path, window } => return .Some(.Screenshot { path, window })
+        .MeetingHear { track, path } => {
+            let is_read = if hands.meeting.files is .Some(files) { say_track(files, track, path) } else { false }
+            s.answered(is_read, if is_read { "" } else { "not a WAV file, or this run records the Mac's own sound" })
+            return .None
+        }
+        .Meeting(.Panel) => return .Some(.Panel)
+        .Meeting(act) => d.play_meeting(hands, act)
         .Wait(ms) => if waited_ms < ms { return .None }
         .WaitFor { what, within_ms } => if !d.has(what, main_drawn) {
-            if waited_ms >= within_ms { s.answered(false, "still ${d.phase_name()}, ${d.stored} stored") }
+            if waited_ms >= within_ms { s.answered(false, "still ${d.phase_name()}, ${d.stored} stored${d.meeting_line()}") }
             return .None
         }
         .Quit => d.quits = true
     }
-    s.answered(true, "${d.phase_name()}, ${d.stored} stored")
+    s.answered(true, "${d.phase_name()}, ${d.stored} stored${d.meeting_line()}")
     .None
 }
