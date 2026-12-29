@@ -1,0 +1,248 @@
+namespace awaaz.core
+
+/// A modifier key, by the side of the keyboard it sits on, in the order macOS prints them.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Hotkey.ModifierKey {
+    Fn
+    LeftControl
+    RightControl
+    LeftOption
+    RightOption
+    LeftShift
+    RightShift
+    LeftCommand
+    RightCommand
+}
+
+/// A modifier, either side of the keyboard, in the order macOS prints them.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum Hotkey.Modifier { Fn, Control, Option, Shift, Command }
+
+pub const Hotkey.ALL_MODIFIER_KEYS: [Hotkey.ModifierKey; 9] = [
+    .Fn, .LeftControl, .RightControl, .LeftOption, .RightOption, .LeftShift, .RightShift, .LeftCommand, .RightCommand,
+]
+pub const Hotkey.ALL_MODIFIERS: [Hotkey.Modifier; 5] = [.Fn, .Control, .Option, .Shift, .Command]
+
+/// The modifier this key presses, either side.
+pub fn Hotkey.ModifierKey.modifier(k: Hotkey.ModifierKey) -> Hotkey.Modifier {
+    match k {
+        .Fn => .Fn
+        .LeftControl | .RightControl => .Control
+        .LeftOption | .RightOption => .Option
+        .LeftShift | .RightShift => .Shift
+        .LeftCommand | .RightCommand => .Command
+    }
+}
+
+/// The side, for a name like Right Option; `.None` for Fn, which has one key.
+pub fn Hotkey.ModifierKey.side(k: Hotkey.ModifierKey) -> Option<str> {
+    match k {
+        .Fn => .None
+        .LeftControl | .LeftOption | .LeftShift | .LeftCommand => .Some("Left")
+        .RightControl | .RightOption | .RightShift | .RightCommand => .Some("Right")
+    }
+}
+
+/// The name inside a sentence: Fn, Right Option.
+pub fn Hotkey.ModifierKey.name(k: Hotkey.ModifierKey) -> str {
+    match k.side() {
+        .Some(side) => "$side ${k.modifier().name()}"
+        .None => k.modifier().name()
+    }
+}
+
+pub fn Hotkey.ModifierKey.raw_value(k: Hotkey.ModifierKey) -> str {
+    match k {
+        .Fn => "fn"
+        .LeftControl => "leftControl"
+        .RightControl => "rightControl"
+        .LeftOption => "leftOption"
+        .RightOption => "rightOption"
+        .LeftShift => "leftShift"
+        .RightShift => "rightShift"
+        .LeftCommand => "leftCommand"
+        .RightCommand => "rightCommand"
+    }
+}
+
+priv fn Hotkey.ModifierKey.bit(k: Hotkey.ModifierKey) -> u32 {
+    match k {
+        .Fn => 1
+        .LeftControl => 2
+        .RightControl => 4
+        .LeftOption => 8
+        .RightOption => 16
+        .LeftShift => 32
+        .RightShift => 64
+        .LeftCommand => 128
+        .RightCommand => 256
+    }
+}
+
+/// The name inside a sentence.
+pub fn Hotkey.Modifier.name(m: Hotkey.Modifier) -> str {
+    match m {
+        .Fn => "Fn"
+        .Control => "Control"
+        .Option => "Option"
+        .Shift => "Shift"
+        .Command => "Command"
+    }
+}
+
+pub fn Hotkey.Modifier.raw_value(m: Hotkey.Modifier) -> str {
+    match m {
+        .Fn => "fn"
+        .Control => "control"
+        .Option => "option"
+        .Shift => "shift"
+        .Command => "command"
+    }
+}
+
+priv fn Hotkey.Modifier.bit(m: Hotkey.Modifier) -> u32 {
+    match m { .Fn => 1, .Control => 2, .Option => 4, .Shift => 8, .Command => 16 }
+}
+
+/// A set of modifier keys, one bit each. Its JSON is an array of names, sorted.
+@derive(Copy, Eq, Hash, Show)
+pub struct Hotkey.ModifierKeySet { priv bits: u32 = 0 }
+
+pub fn Hotkey.ModifierKeySet.of(keys: [Hotkey.ModifierKey]) -> Hotkey.ModifierKeySet {
+    let s = Hotkey.ModifierKeySet {}
+    for k in keys { s.insert(k) }
+    s
+}
+pub fn Hotkey.ModifierKeySet.contains(s: Hotkey.ModifierKeySet, k: Hotkey.ModifierKey) -> bool { s.bits & k.bit() != 0 }
+pub fn Hotkey.ModifierKeySet.insert(mut s: Hotkey.ModifierKeySet, k: Hotkey.ModifierKey) { s.bits |= k.bit() }
+pub fn Hotkey.ModifierKeySet.remove(mut s: Hotkey.ModifierKeySet, k: Hotkey.ModifierKey) { s.bits &= ~k.bit() }
+pub fn Hotkey.ModifierKeySet.is_empty(s: Hotkey.ModifierKeySet) -> bool { s.bits == 0 }
+pub fn Hotkey.ModifierKeySet.len(s: Hotkey.ModifierKeySet) -> u64 { s.bits.popcount().to_u64() }
+/// Whether every key of `other` is in `s`.
+pub fn Hotkey.ModifierKeySet.is_superset(s: Hotkey.ModifierKeySet, other: Hotkey.ModifierKeySet) -> bool { s.bits & other.bits == other.bits }
+pub fn Hotkey.ModifierKeySet.is_disjoint(s: Hotkey.ModifierKeySet, other: Hotkey.ModifierKeySet) -> bool { s.bits & other.bits == 0 }
+/// The keys in the order macOS prints them.
+pub fn Hotkey.ModifierKeySet.items(s: Hotkey.ModifierKeySet) -> Vec<Hotkey.ModifierKey> {
+    [k for k in Hotkey.ALL_MODIFIER_KEYS if s.contains(k)]
+}
+
+/// A set of modifiers, one bit each. Its JSON is an array of names, sorted.
+@derive(Copy, Eq, Hash, Show)
+pub struct Hotkey.ModifierSet { priv bits: u32 = 0 }
+
+pub fn Hotkey.ModifierSet.of(modifiers: [Hotkey.Modifier]) -> Hotkey.ModifierSet {
+    let s = Hotkey.ModifierSet {}
+    for m in modifiers { s.insert(m) }
+    s
+}
+pub fn Hotkey.ModifierSet.contains(s: Hotkey.ModifierSet, m: Hotkey.Modifier) -> bool { s.bits & m.bit() != 0 }
+pub fn Hotkey.ModifierSet.insert(mut s: Hotkey.ModifierSet, m: Hotkey.Modifier) { s.bits |= m.bit() }
+pub fn Hotkey.ModifierSet.remove(mut s: Hotkey.ModifierSet, m: Hotkey.Modifier) { s.bits &= ~m.bit() }
+pub fn Hotkey.ModifierSet.is_empty(s: Hotkey.ModifierSet) -> bool { s.bits == 0 }
+pub fn Hotkey.ModifierSet.len(s: Hotkey.ModifierSet) -> u64 { s.bits.popcount().to_u64() }
+/// Whether every modifier of `other` is in `s`.
+pub fn Hotkey.ModifierSet.is_superset(s: Hotkey.ModifierSet, other: Hotkey.ModifierSet) -> bool { s.bits & other.bits == other.bits }
+/// The modifiers in the order macOS prints them.
+pub fn Hotkey.ModifierSet.items(s: Hotkey.ModifierSet) -> Vec<Hotkey.Modifier> {
+    [m for m in Hotkey.ALL_MODIFIERS if s.contains(m)]
+}
+
+/// The push-to-talk key: modifier keys pressed on their own, like Fn or Right Option, or an ordinary key held with modifiers.
+@derive(Eq, Hash, Show)
+pub enum Hotkey {
+    // ADR 0004 D69
+    /// Modifier keys alone, all down together, each one side of the keyboard.
+    ModifierKeys(Hotkey.ModifierKeySet)
+    /// An ordinary key held with modifiers, either side of each, by its virtual key code and the name printed on it when it was recorded.
+    KeyCombo { key_code: i64, key: str, modifiers: Hotkey.ModifierSet }
+}
+
+/// Fn, the Globe key: the shipped key.
+pub fn Hotkey.fn_globe() -> Hotkey { .ModifierKeys(Hotkey.ModifierKeySet.of([.Fn])) }
+/// Right Option: Awaaz Dev's key, and the usual pick on a keyboard with no Fn.
+pub fn Hotkey.right_option() -> Hotkey { .ModifierKeys(Hotkey.ModifierKeySet.of([.RightOption])) }
+
+/// Whether the key involves Fn, which macOS acts on by itself unless the Globe key is set to Do Nothing.
+pub fn Hotkey.uses_fn(h: Hotkey) -> bool {
+    match h { .ModifierKeys(keys) => keys.contains(.Fn), .KeyCombo { .. } => false }
+}
+
+/// The keys one by one, as they are printed and in the order macOS prints them: `Fn`, `Right Option`, or `Command`, `Shift`, `D`.
+pub fn Hotkey.parts(h: Hotkey) -> Vec<str> {
+    match h {
+        .ModifierKeys(keys) => [k.name() for k in keys.items()]
+        .KeyCombo { key, modifiers, .. } => {
+            let out: Vec<str> = [m.name() for m in modifiers.items()]
+            out.push(key.clone())
+            out
+        }
+    }
+}
+
+/// The name inside a sentence: `Fn`, `Right Option`, `Command+Shift+D`.
+pub fn Hotkey.name(h: Hotkey) -> str { std.text.join(h.parts(), "+") }
+
+/// A short stable form for the log: `fn`, `rightOption`, `command+shift+key2`.
+pub fn Hotkey.log_name(h: Hotkey) -> str {
+    match h {
+        .ModifierKeys(keys) => std.text.join([k.raw_value() for k in keys.items()], "+")
+        .KeyCombo { key_code, modifiers, .. } => {
+            let out: Vec<str> = [m.raw_value() for m in modifiers.items()]
+            out.push("key$key_code")
+            std.text.join(out, "+")
+        }
+    }
+}
+
+impl std.Json for Hotkey {
+    fn to_json(x: Hotkey, mut out: [u8], mut at: u64) {
+        let o = JsonObject {}
+        match x {
+            .ModifierKeys(keys) => o.put(mut out, mut at, "modifierKeys", keys.items())
+            .KeyCombo { key_code, key, modifiers } => {
+                o.put(mut out, mut at, "keyCode", key_code)
+                o.put(mut out, mut at, "key", key)
+                o.put(mut out, mut at, "modifiers", modifiers.items())
+            }
+        }
+        o.end(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Hotkey fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    /// Builds before custom keys stored one of two names, which still decode.
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Hotkey fails { std.json.Bad } {
+        let start = std.json.skip_ws(bytes, at)
+        if start < bytes.len() && bytes[start] == '"' {
+            let legacy: str = std.Json.from_json_at(bytes, mut at, depth)?
+            return match legacy {
+                "fnGlobe" => Hotkey.fn_globe()
+                "rightOption" => Hotkey.right_option()
+                _ => fail std.json.Bad { at: start, expected: "a hotkey", found: .Str }
+            }
+        }
+        let w: HotkeyWire = std.Json.from_json_at(bytes, mut at, depth)?
+        if w.key_code is .Some(key_code) {
+            let .Some(key) = w.key else { fail std.json.Bad { at: start, field: .Some("key"), expected: "str", found: .Missing } }
+            let .Some(modifiers) = w.modifiers else { fail std.json.Bad { at: start, field: .Some("modifiers"), expected: "a list", found: .Missing } }
+            return .KeyCombo { key_code, key: key.clone(), modifiers: Hotkey.ModifierSet.of(modifiers) }
+        }
+        let keys = w.modifier_keys ?? []
+        if keys.is_empty() { fail std.json.Bad { at: start, field: .Some("modifierKeys"), expected: "modifier keys", found: .Missing } }
+        .ModifierKeys(Hotkey.ModifierKeySet.of(keys))
+    }
+    fn absent() -> Hotkey fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a hotkey", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct HotkeyWire {
+    key_code: Option<i64>
+    key: Option<str>
+    modifiers: Option<Vec<Hotkey.Modifier>>
+    modifier_keys: Option<Vec<Hotkey.ModifierKey>>
+}

@@ -1,0 +1,33 @@
+namespace awaaz.core
+
+/// Why a take stopped short.
+@derive(Eq, Show)
+pub enum TakeFailure {
+    /// The audio tap could not start or died.
+    CaptureFailed(str)
+    /// The recognizer could not start or died.
+    RecognitionFailed(str)
+    /// No editable field was focused when it was time to paste.
+    NoEditableTarget
+    /// History could not be written.
+    StoreFailed(str)
+    /// The English model was still loading or compiling when the take began.
+    EnginePreparing
+    /// The take was still running long after its release and was dropped.
+    Stuck
+    /// The speech engine never gave back an earlier take or request, so nothing is heard until Awaaz is reopened.
+    RecognizerStuck
+}
+
+/// A short sentence for the preview and the log.
+pub fn TakeFailure.description(f: TakeFailure) -> str {
+    match f {
+        .CaptureFailed(reason) => "Microphone capture failed: $reason"
+        .RecognitionFailed(reason) => "Speech recognition failed: $reason"
+        .NoEditableTarget => "No text field is focused"
+        .StoreFailed(reason) => "Saving the take failed: $reason"
+        .EnginePreparing => "The English model is still being prepared"
+        .Stuck => "The take did not finish"
+        .RecognizerStuck => "The speech engine is stuck"
+    }
+}
