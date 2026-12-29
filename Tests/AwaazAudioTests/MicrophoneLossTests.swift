@@ -1021,7 +1021,7 @@ extension MicrophoneLossTests {
         #expect(await numbers(stream) == [1])
     }
 
-    // ADR 0003 D234
+    // ADR 0003 D236
     @Test func aMicrophoneBehindOneThatHangsIsOpened() async throws {
         let (first, stuck, healthy) = (
             ScriptedSource(), ScriptedSource(holdsStart: true), ScriptedSource()
@@ -1054,7 +1054,7 @@ extension MicrophoneLossTests {
         #expect(healthy.starts == 1)
     }
 
-    // ADR 0003 D234
+    // ADR 0003 D236
     @Test func aSecondMicrophoneThatHangsEndsTheTakeWithItsWords() async throws {
         let (first, last) = (ScriptedSource(), ScriptedSource())
         let stuck = [ScriptedSource(holdsStart: true), ScriptedSource(holdsStart: true)]
@@ -1084,7 +1084,7 @@ extension MicrophoneLossTests {
         #expect(last.starts == 0)
     }
 
-    // ADR 0003 D234
+    // ADR 0003 D236
     @Test func aHeadsetWhoseBridgeHangsIsOpenedAlone() async throws {
         let (first, headset, bridge) = (
             ScriptedSource(), ScriptedSource(), ScriptedSource(holdsStart: true)

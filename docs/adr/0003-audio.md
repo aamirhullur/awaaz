@@ -568,7 +568,7 @@ A device that changed rate mid-take is read by a new input on the same device, w
 
 Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (adopt)
 
-Hands an input started in the background to its take, or stops it when that take is over. A bridge handed in after the headset took over is stopped, an input that ended while it was being handed over is treated as ending now, and a take that still has no microphone moves on (D226).
+Hands an input started in the background to its take, or stops it when that take is over or went on without it (D236). A bridge handed in after the headset took over is stopped, an input that ended while it was being handed over is treated as ending now, and a take that still has no microphone moves on (D226).
 
 ### D98. Bridge stop runs outside the state lock
 
@@ -1356,7 +1356,7 @@ Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Input, Mi
 
 An ending used to name only a device, and what it meant depended on what the take held when it arrived. One that came while the device was still being opened, before the take held it, found nothing and was dropped, and the take then heard nothing until its release. (A device that left before its listeners were in place told nobody at all: D233.) The bridge's ending was not listened to at all. Now each opened device is an `Input`, which notes its ending the moment it is told, and an ending is matched to its input by identity. An input that ended before it was handed to its take is found when it is (D97), and a late ending from an input already replaced matches nothing.
 
-Endings, handovers and the stop all run on the capture's serial queue, so two of them never change one take at the same time. Opening a device during a take runs aside (D95); `underWay` counts those, so a loss while another input of the take is still opening waits for that one instead of opening a third. The question what the take has left is asked again each time one of them ends, by failing or by being handed over (`moveOn`): a headset lost while the bridge reopened at a new rate used to leave a take with no input at all, since the bridge handed over late was only stopped.
+Endings, handovers and the stop all run on the capture's serial queue, so two of them never change one take at the same time. Opening a device during a take runs aside (D95); `underWay` holds those, so a loss while another input of the take is still opening waits for that one instead of opening a third. The question what the take has left is asked again each time one of them ends, by failing or by being handed over (`moveOn`): a headset lost while the bridge reopened at a new rate used to leave a take with no input at all, since the bridge handed over late was only stopped.
 
 ### D227. A stop learns what a take that ended by itself ran on
 
@@ -1412,9 +1412,11 @@ Where: `Sources/AwaazAudio/Interruption.swift` (Interruption), `Sources/AwaazAud
 
 A next microphone could take any time to open, or open and never deliver a buffer, and the take waited for it with the pill on Listening: the words before the loss were kept, and everything after it went nowhere without a word. An iPhone's microphone may do either; no device that does has been seen. So the stream keeps why its audio broke off, an `Interruption`, and that decides how long the take waits (`patience`) and what the person is told (D235). There are two, and they are not the same thing.
 
-After a loss the microphone is not coming back, so waiting has no point beyond giving the next one a fair chance: each step has 3 s, one for the next microphone to open and, once it has, one for its first audio. A microphone that opens and stays silent is treated as gone, so the one after it is tried, and the limit of openings (D225) counts it. An opening that does not return cannot be taken back or passed over, so the take ends there with its words, as with no microphone left. The two steps are timed apart because a Bluetooth headset without a bridge can be slow at both, a second or more, and must not lose the take for it. The exact zeros it sends while it switches to its call profile already count as audio here.
+After a loss the microphone is not coming back, so waiting has no point beyond giving the next one a fair chance: each step has 3 s, one for the next microphone to open and, once it has, one for its first audio. A microphone that opens and stays silent is treated as gone, so the one after it is tried, and the limit of openings (D225) counts it. An opening that does not return is left behind (D236). The two steps are timed apart because a Bluetooth headset without a bridge can be slow at both, a second or more, and must not lose the take for it. The exact zeros it sends while it switches to its call profile already count as audio here.
 
 After a rate change the microphone is still there. A Bluetooth headset changes its rate on its way to its call profile, and one that is slow after that is the ordinary case, so it gets 10 s for each step. Only then is it treated as gone, since a person who goes on talking into a microphone that will not come back loses more with every second. An input that will not open again at its new rate, or that leaves after all, turns the interruption into a loss at once.
+
+When the time is up, one thing goes at a time: a bridge first, then an opening, then the microphone, and what is left gets its own time. A bridge that opened and stays silent hides a headset that has sent nothing but zeros (D30), so without it the headset is heard and stays.
 
 A take that has heard nothing yet has nothing to break off, so a rate change before the first audio is not timed, just as a first microphone that starts and stays silent is not: with nothing said to keep, giving it up would turn a slow start into an error. A loss is timed at any moment. All the times are choices, not measurements: a device that works should need far less.
 
@@ -1423,3 +1425,13 @@ A take that has heard nothing yet has nothing to break off, so a rate change bef
 Where: `Sources/AwaazAudio/CaptureStream.swift` (CaptureStream.breakOff, CaptureStream.resume, CaptureStream.missed), `Sources/AwaazAudio/Interruption.swift` (Interruption.unheard), `Sources/AwaazAudio/CaptureSummary.swift` (CaptureSummary.missedWords), `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.missedLimit), `Tests/AwaazAudioTests/MicrophoneLossTests.swift`
 
 Between two microphones nothing hears the person, and a take let go before the next one delivered ended like any other. The stream now notes where its audio broke off (D234), measures by host time to the first audio after it, and at the release adds what is still open. A take that ends by itself has no release yet, so there it adds what is open at its end: a release a moment later used to find a take that knew of no gap. From `missedLimit`, half a second, the summary says that words were missed, and the pill does (ADR 0001 D82). A shorter gap is not told: it holds a word at most, and an ordinary change of microphones would then warn every time. For the same reason the gap of a rate change counts only from 2 s on: a headset with no bridge changes its rate at the start of every take, and would warn at each of them. What is measured is time and not speech, so the pill can also say it after a pause. Audio lost after the release counts for nothing, since the person had finished.
+
+### D236. An opening that hangs is left behind
+
+Where: `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.Opening, MicrophoneCapture.conclude, MicrophoneCapture.passOver, MicrophoneCapture.stuckLimit), `Tests/AwaazAudioTests/MicrophoneLossTests.swift`
+
+Opening a device asks Core Audio, and a call that does not return cannot be taken back. One microphone that hung there used to end the take after 3 s, though a working one was next. Now the take leaves that opening behind and tries the next microphone while the first call is still out.
+
+That is safe in the app because nothing the late call does can reach the take. Each opening runs on a thread of its own, away from the capture's queue (D95), and is an `Opening` that notes each device it tries. Leaving it behind closes it under its lock, and from then on it moves no handover, passes no audio on and opens no further device. When the call returns after all, its input finds that nobody waits for it and is stopped. The device it hung on is not used again in the take, and only that one: a headset whose bridge hung is opened alone.
+
+What cannot be known here is whether Core Audio opens a second device while a first call hangs. So this is done once: when the next opening hangs too, the fault is not one microphone, and the take ends with its words and says so instead of going through the whole list 3 s at a time. A microphone that was heard in between makes it count anew. A call that never returns keeps its thread, at most two for each such take.
