@@ -190,6 +190,12 @@ fn Desk.engine_ended(mut d: Desk, hands: Hands, job: u64, move result: Result<aw
     d.carry_out(hands, d.takes.engine_freed(take, now))
 }
 
+/// What macOS allows may have changed.
+pub fn Desk.permissions_changed(mut d: Desk, hands: Hands) needs { DeskHost } {
+    d.app.refresh_permissions()
+    d.settle(hands)
+}
+
 /// What the carry's ears heard.
 pub fn Desk.carried(mut d: Desk, hands: Hands, heard: awaaz.live.CarryHeard) needs { DeskHost } {
     let now = wall_ms()
@@ -299,7 +305,10 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
         .ReloadDictionary => d.reload_dictionary()
         .ReadPermissions => d.app.permissions_read(Outside.permissions())
         .OpenMainWindow => d.window_open = true
-        .ShowPermissions => d.onboarding_open = true
+        .ShowPermissions => {
+            d.onboarding_open = true
+            Outside.ask_permissions()
+        }
         .Terminate => d.quits = true
         _ => std.Log.info("not carried out yet: $want")
     }

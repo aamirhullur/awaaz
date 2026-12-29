@@ -24,6 +24,12 @@ pub service Outside {
     fn start_carry()
     fn stop_carry()
     fn permissions() -> awaaz.models.Permissions
+    /// Has macOS ask the person for what is missing.
+    fn ask_permissions()
+    /// What the pipe said that the loop does not know: a key combo, an app that came to the front, a watched field, or the carry's.
+    fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard>
+    /// Said once in each turn of the loop.
+    fn own_window_is_key(is_key: bool)
     /// Takes in the store so far, which the end-to-end tests read from a file.
     fn stored(count: u64)
 }
@@ -77,6 +83,9 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn start_carry() {}
     fn stop_carry() {}
     fn permissions() -> awaaz.models.Permissions { awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted } }
+    fn ask_permissions() {}
+    fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> { .None }
+    fn own_window_is_key(is_key: bool) {}
     fn stored(count: u64) {
         let root = std.sync.Shared.with_mutex(m, { mut p => p.root.clone() })
         let _ = try std.sys.Fs.write(std.path.join(root, "stored-takes.txt"), std.bytes.of_str("$count"))

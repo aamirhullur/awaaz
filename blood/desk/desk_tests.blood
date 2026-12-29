@@ -74,6 +74,40 @@ fn drawn(d: Desk) -> str {
     std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
 }
 
+/// A pretend Mac and its threads, as the app starts them.
+linear struct Rig {
+    pipe: awaaz.appkit.EventPipe
+    mac: std.sync.Shared<std.sync.Mutex<PretendMac>>
+    wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>
+    hands: Hands
+    crew: Crew
+}
+
+fn Rig.new(root: str) -> Rig needs { Machine } fails { awaaz.appkit.NoPipe } {
+    let pipe = awaaz.appkit.EventPipe.open()?
+    let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
+    let wav = std.sync.Shared.new_mutex(WavMicrophone.new())
+    let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
+    load_seat.release()
+    let (ear, ear_seat) = Ear.new(hearing.feed())
+    let crew = Crew.new()
+    crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
+    crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
+    Rig { pipe, mac, wav, hands: Hands { hearing, ear }, crew }
+}
+
+fn Rig.release(move r: Rig) needs { Machine } {
+    let Rig { pipe, mac, wav, hands, crew } = move r
+    hands.close()
+    crew.join()
+    hands.release()
+    std.sync.Shared.release_mutex(move wav)
+    std.sync.Shared.release_mutex(move mac)
+    pipe.close()
+}
+
+fn Rig.field(r: Rig) -> str { std.sync.Shared.with_mutex(r.mac, { mut m => m.field.clone() }) }
+
 test "a key held while a file is heard pastes the words and the Takes page has the take" {
     provide { Machine, NoKeychain, NoEnclave } {
         let dir = std.r#test.TempDir.new()?
@@ -81,34 +115,23 @@ test "a key held while a file is heard pastes the words and the Takes page has t
         let root = dir.path()
         let speech = std.path.join(root, "speech.wav")
         std.sys.Fs.write(speech, tone_wav(0.6))?
-        let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
-        defer std.sync.Shared.release_mutex(move mac)
-        let wav = std.sync.Shared.new_mutex(WavMicrophone.new())
-        defer std.sync.Shared.release_mutex(move wav)
-        assert say_file(wav, speech)
-        let pipe = awaaz.appkit.EventPipe.open()?
-        let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
-        load_seat.release()
-        let (ear, ear_seat) = Ear.new(hearing.feed())
-        let hands = Hands { hearing, ear }
-        let crew = Crew.new()
-        crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
-        crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
-        provide { Pretend(mac), PretendReading(mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
             let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
-            d.launch(hands, [])
+            d.launch(rig.hands, [])
+            assert say_file(rig.wav, speech)
             assert d.app.store is .Open { .. }
             assert d.app.hotkey_active
 
-            d.key(hands, .Down)
-            assert run_until(mut d, hands, { d => !d.takes.preview.text.is_empty() })
+            d.key(rig.hands, .Down)
+            assert run_until(mut d, rig.hands, { d => !d.takes.preview.text.is_empty() })
             assert d.app.activity == .Listening
-            assert run_until(mut d, hands, { d => d.takes.preview.levels.count > 0 })
+            assert run_until(mut d, rig.hands, { d => d.takes.preview.levels.count > 0 })
             std.sys.Clock.sleep(std.time.millis(500))
-            d.key(hands, .Up)
-            assert run_until(mut d, hands, { d => d.stored == 1 && d.app.activity == .Idle })
+            d.key(rig.hands, .Up)
+            assert run_until(mut d, rig.hands, { d => d.stored == 1 && d.app.activity == .Idle })
 
-            assert std.sync.Shared.with_mutex(mac, { mut m => m.field.clone() }) == "hello from the desk "
+            assert rig.field() == "hello from the desk "
             assert (try std.sys.Fs.read_text(std.path.join(root, "landings.txt"))).ok() == .Some("hello from the desk \n")
             assert (try std.sys.Fs.read_text(std.path.join(root, "stored-takes.txt"))).ok() == .Some("1")
             assert d.app.history.count() == 1
@@ -116,14 +139,79 @@ test "a key held while a file is heard pastes the words and the Takes page has t
 
             // The Takes page draws it.
             assert !drawn(d).contains("hello from the desk")
-            d.open_page(hands, .Takes)
+            d.open_page(rig.hands, .Takes)
             assert d.window_open
             assert drawn(d).contains("hello from the desk")
             d.release()
         }
-        hands.close()
-        crew.join()
-        hands.release()
-        pipe.close()
+        rig.release()
     }
+}
+
+/// Plays a script as the loop does; the steps only the loop can do are answered yes.
+fn play(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>) needs { DeskHost } {
+    let ends = std.sys.Clock.now() + 20_000_000_000
+    while !s.is_over() && std.sys.Clock.now() < ends {
+        let _ = d.hear_back(hands)
+        if d.next_due() is .Some(at) && at <= wall_ms() { d.tick(hands) }
+        if s.turn(mut d, hands, wav, d.window_open) is .Some(_) { s.answered(true, "asked") }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+test "a script plays two takes and searches them" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let steps = read_steps("""
+            # Two takes.
+            say $speech
+            press
+            wait-for text hello within 3000
+            wait 400
+            release
+            wait-for stored 1
+            press
+            wait 600
+            release
+            wait-for stored 2
+            wait-for idle
+            open takes
+            wait-for window
+            type nothing like it
+            screenshot /tmp/takes.png
+            type desk
+            page today
+            menu 2
+            close
+            wait-for stored 3 within 20
+            quit
+            """)?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert s.is_over()
+            let failed: Vec<str> = []
+            for line in s.lines { if !line.ok { failed.push("${line.step}: ${line.value}") } }
+            assert failed == ["wait-for stored 3 within 20: still idle, 2 stored"]
+            assert s.lines.len() == 21
+            assert d.quits
+            assert d.app.history.count() == 2
+            assert rig.field() == "hello from the desk hello from the desk "
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+test "a line that is no step is named" {
+    assert (try read_steps("press\nhop\n")).err() == .Some(BadStep { line: "hop" })
+    assert (try read_steps("open nowhere")).is_err()
+    assert (try read_steps("wait-for stored")).is_err()
 }

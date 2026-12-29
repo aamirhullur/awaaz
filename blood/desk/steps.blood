@@ -1,0 +1,228 @@
+/// A script that plays the person, for a run nobody watches: one step on each line, one line of JSON for each when it is over. A `#` begins a comment.
+///
+///     press | release | escape          the push-to-talk key, past its decoder
+///     say <file.wav>                    what the microphone hears in the next takes
+///     open [page] | page <page> | close the main window
+///     type <text>                       the Takes page's search
+///     menu <id>                         a line of the menu bar item's menu, chosen through AppKit
+///     pause | resume
+///     screenshot <file.png> [pill]
+///     wait <ms>
+///     wait-for idle|listening|writing|error|model|window|stored <n>|text <words> [within <ms>]
+///     quit
+namespace awaaz.desk
+
+@derive(Eq, Show)
+pub enum Awaited {
+    Idle
+    Listening
+    Writing
+    Error
+    /// The engine hears.
+    Model
+    /// The main window has drawn.
+    Window
+    /// Takes stored since the start.
+    Stored(u64)
+    /// The words so far hold this.
+    Text(str)
+}
+
+@derive(Eq, Show)
+pub enum StepAct {
+    Press
+    Release
+    Escape
+    Say(str)
+    Open(Option<awaaz.app.Page>)
+    Page(awaaz.app.Page)
+    Close
+    Type(str)
+    Menu(i32)
+    Pause
+    Resume
+    Screenshot { path: str, window: WinId }
+    Wait(i64)
+    WaitFor { what: Awaited, within_ms: i64 }
+    Quit
+}
+
+pub struct Step { pub line: str, pub act: StepAct }
+
+@derive(Eq, Show)
+pub struct BadStep { pub line: str }
+
+const WITHIN_MS: i64 = 10_000
+
+pub fn read_steps(text: str) -> Vec<Step> fails { BadStep } {
+    let steps: Vec<Step> = []
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let .Some(act) = act_of(line) else { fail BadStep { line: line.clone() } }
+        steps.push(Step { line: line.clone(), act })
+    }
+    steps
+}
+
+/// The first word of a line and what follows it.
+fn cut(line: str) -> (str, str) {
+    match try line.split_once(" ") { .Ok(found) => (found.before.clone(), found.after.trim().clone()), .Err(_) => (line.clone(), "") }
+}
+
+fn act_of(line: str) -> Option<StepAct> {
+    let (word, rest) = cut(line)
+    match word {
+        "press" => .Some(.Press)
+        "release" => .Some(.Release)
+        "escape" => .Some(.Escape)
+        "say" => if rest.is_empty() { .None } else { .Some(.Say(rest)) }
+        "open" => if rest.is_empty() { .Some(.Open(.None)) } else { .Some(.Open(.Some(awaaz.app.Page.from_raw(rest)?))) }
+        "page" => .Some(.Page(awaaz.app.Page.from_raw(rest)?))
+        "close" => .Some(.Close)
+        "type" => .Some(.Type(rest))
+        "menu" => .Some(.Menu((try std.num.parse_i64(rest)).ok()?.to_i32()))
+        "pause" => .Some(.Pause)
+        "resume" => .Some(.Resume)
+        "screenshot" => {
+            let (path, window) = cut(rest)
+            if path.is_empty() { return .None }
+            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, _ => return .None } })
+        }
+        "wait" => .Some(.Wait((try std.num.parse_i64(rest)).ok()?))
+        "wait-for" => {
+            let within = WITHIN_MS
+            let what = rest.clone()
+            if (try rest.split_once(" within ")) is .Ok(found) {
+                within = (try std.num.parse_i64(found.after.trim())).ok()?
+                what = found.before.trim().clone()
+            }
+            .Some(.WaitFor { what: awaited(what)?, within_ms: within })
+        }
+        "quit" => .Some(.Quit)
+        _ => .None
+    }
+}
+
+fn awaited(line: str) -> Option<Awaited> {
+    let (word, rest) = cut(line)
+    match word {
+        "idle" => .Some(.Idle)
+        "listening" => .Some(.Listening)
+        "writing" => .Some(.Writing)
+        "error" => .Some(.Error)
+        "model" => .Some(.Model)
+        "window" => .Some(.Window)
+        "stored" => .Some(.Stored((try std.num.parse_u64(rest)).ok()?))
+        "text" => if rest.is_empty() { .None } else { .Some(.Text(rest)) }
+        _ => .None
+    }
+}
+
+/// One line of what the run says.
+@derive(std.Json, Eq, Show)
+pub struct StepLine {
+    pub step: str
+    pub ok: bool
+    pub value: str
+    pub took_ms: f64
+    /// Since the process started.
+    pub at_ms: f64
+}
+
+/// The steps left, and what is said of those done.
+pub struct Script {
+    priv steps: Vec<Step> = []
+    priv at: u64 = 0
+    /// When the step in turn began.
+    priv began_ns: Option<u64> = .None
+    /// When the process started, on the monotonic clock.
+    pub born_ns: u64 = 0
+    pub failed: u64 = 0
+    /// To be printed.
+    pub lines: Vec<StepLine> = []
+}
+
+/// What only the loop can do for a step; it answers with `Script.answered`.
+@derive(Eq, Show)
+pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32) }
+
+pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
+pub fn Script.is_over(s: Script) -> bool { s.at >= s.steps.len() }
+
+/// Says something that is no step, such as the first frame.
+pub fn Script.say(mut s: Script, step: str, ok: bool, value: str, since_ns: u64) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !ok { s.failed += 1 }
+    s.lines.push(StepLine { step: step.clone(), ok, value: value.clone(), took_ms: ms_between(since_ns, now), at_ms: ms_between(s.born_ns, now) })
+}
+
+fn ms_between(from_ns: u64, to_ns: u64) -> f64 { if to_ns <= from_ns { 0.0 } else { ((to_ns - from_ns) / 1000).to_f64() / 1000.0 } }
+
+pub fn Script.answered(mut s: Script, ok: bool, value: str) needs { std.sys.Clock } {
+    if s.is_over() { return }
+    let line = s.steps[s.at].line.clone()
+    s.say(line, ok, value, s.began_ns ?? s.born_ns)
+    s.at += 1
+    s.began_ns = .None
+}
+
+fn Desk.phase_name(d: Desk) -> str { match d.app.activity { .Idle => "idle", .Listening => "listening", .Writing => "writing", .Error(why) => "error: $why" } }
+
+pub fn Desk.model_ready(d: Desk) -> bool { d.app.english_model == .Some(.Ready) }
+
+fn Desk.has(d: Desk, what: Awaited, main_drawn: bool) -> bool {
+    match what {
+        .Idle => d.app.activity is .Idle
+        .Listening => d.app.activity is .Listening
+        .Writing => d.app.activity is .Writing
+        .Error => d.app.activity is .Error(_)
+        .Model => d.model_ready()
+        .Window => main_drawn
+        .Stored(n) => d.stored >= n
+        .Text(words) => {
+            let all: Vec<str> = []
+            for w in d.takes.preview.text.words { all.push(w.text.clone()) }
+            std.text.join(all, "").contains(words)
+        }
+    }
+}
+
+/// Does the step in turn, or looks again whether what it waits for has come. Call it once in each turn of the loop.
+pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, main_drawn: bool) -> Option<LoopAsk> needs { DeskHost } {
+    if s.is_over() { return .None }
+    let now = std.sys.Clock.now()
+    let began = s.began_ns ?? now
+    s.began_ns = .Some(began)
+    let waited_ms = ((now - began) / 1_000_000).to_i64()
+    let act = s.steps[s.at].act.clone()
+    match act {
+        .Press => d.key(hands, .Down)
+        .Release => d.key(hands, .Up)
+        .Escape => d.key(hands, .Escape)
+        .Say(path) => {
+            let is_read = say_file(wav, path)
+            s.answered(is_read, if is_read { "" } else { "not a WAV file" })
+            return .None
+        }
+        .Open(page) => {
+            let shown = page ?? d.app.stored.page
+            d.open_page(hands, shown)
+        }
+        .Page(page) => d.show_page(hands, page)
+        .Close => d.window_open = false
+        .Type(text) => d.takes_did(hands, .Query(text))
+        .Pause => d.set_paused(hands, true)
+        .Resume => d.set_paused(hands, false)
+        .Menu(id) => return .Some(.Menu(id))
+        .Screenshot { path, window } => return .Some(.Screenshot { path, window })
+        .Wait(ms) => if waited_ms < ms { return .None }
+        .WaitFor { what, within_ms } => if !d.has(what, main_drawn) {
+            if waited_ms >= within_ms { s.answered(false, "still ${d.phase_name()}, ${d.stored} stored") }
+            return .None
+        }
+        .Quit => d.quits = true
+    }
+    s.answered(true, "${d.phase_name()}, ${d.stored} stored")
+    .None
+}

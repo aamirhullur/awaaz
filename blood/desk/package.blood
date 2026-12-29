@@ -10,6 +10,7 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "image", source: .Blood }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
         Dep { name: "awaaz.core" }
         Dep { name: "awaaz.words" }
         Dep { name: "awaaz.writing" }
