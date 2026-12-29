@@ -60,6 +60,14 @@ pub const PreviewPhase.NOTHING_TO_COPY_CAPTION: str = "Nothing to copy"
 pub const PreviewPhase.CARRY_MISSED_HOLD: i64 = 1500
 pub const PreviewPhase.CARRY_DURATION: i64 = 10_000
 
+pub fn PreviewPhase.after_undo(outcome: awaaz.insert.UndoOutcome) -> PreviewPhase {
+    match outcome {
+        .Undone => .Undone
+        .NothingToUndo => .Error(PreviewPhase.NOTHING_TO_UNDO_CAPTION.clone())
+        .Refused { .. } => .Error(PreviewPhase.UNDO_REFUSED_CAPTION.clone())
+    }
+}
+
 pub fn PreviewPhase.delivered(delivery: Delivery) -> PreviewPhase {
     match delivery {
         .Refused => .Error(PreviewPhase.PASSWORD_FIELD_CAPTION.clone())

@@ -10,8 +10,6 @@ fn name_rank(source: awaaz.store.MeetingSpeakerRecord.NameSource) -> u64 {
     match source { .Person => 0, .Meet => 1, .Voiceprint => 2, .Calendar => 3, .You => 4 }
 }
 
-const NAMING_SOURCES: u64 = 4
-
 // ADR 0017 D55
 /// The one other person the event invited, unless Meet lists more than one other on the call.
 pub fn invited_name(invited: Option<str>, meet: Option<view awaaz.meetings.MeetSignals>) -> Option<str> {

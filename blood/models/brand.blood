@@ -44,6 +44,8 @@ pub const Timing.PASTE_AGAIN_NOTE_HOLD: i64 = 3000
 pub struct Panel {}
 
 pub const Panel.CARD_WIDTH: f64 = 480.0
+pub const Panel.BOTTOM_INSET: f64 = 24.0
+pub const Panel.EDGE_MARGIN: f64 = 8.0
 pub const Panel.PADDING_HORIZONTAL: f64 = 14.0
 pub const Panel.MAX_VISIBLE_LINES: u64 = 5
 pub const Panel.DISPATCH_SCALE: f64 = 0.12
