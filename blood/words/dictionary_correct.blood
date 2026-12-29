@@ -424,6 +424,21 @@ priv fn run_of(word: HeardWord, at: u64) -> Run {
     Run { first: at, last: at, count: word.count.to_u64(), all: word.kind, any: word.kind }
 }
 
+/// Whether the words of every run of up to three from `first` on are common ones and no more than
+/// that, so that only a form spelled with their letters, or the screen, could match.
+@inline
+@overflow(wrap)
+priv fn is_quiet(words: [HeardWord], first: u64) -> bool {
+    let end = std.num.min(first + LONGEST_MATCH, words.len())
+    let all: u8 = IS_COMMON
+    let any: u8 = 0
+    for w in words[first..end] {
+        all &= w.kind
+        any |= w.kind
+    }
+    all != 0 && (any & (IS_CAPITALS | HAS_NUMBER | IS_NUMBER_WORD)) == 0
+}
+
 /// Every place in the take a dictionary word may go.
 @overflow(wrap)
 priv fn all_matches(m: DictionaryMatcher, text: str, take: HeardTake) -> Vec<Match> {
@@ -438,6 +453,14 @@ priv fn all_matches(m: DictionaryMatcher, text: str, take: HeardTake) -> Vec<Mat
         if first > 0 && (words[first - 1].link & GLUES_NEXT) != 0 { continue }
         let r = run_of(words[first], first)
         let may_spell = may_start(m.by_form, take.letters, words[first].letters_lo.to_u64())
+        if !may_spell && is_quiet(words, first) {
+            if has_screen && (words[first].link & GLUES_NEXT) == 0 && (r.any & IS_COVERED) == 0 {
+                let from = found.len()
+                run_matches(m, text, take, r, false, true, mut key, mut spoken, mut found)
+                for i in from..found.len() { finish(mut found[i], text, take) }
+            }
+            continue
+        }
         while true {
             let last = r.last
             if r.words() > LONGEST_MATCH && !r.spells_letters() { break }
