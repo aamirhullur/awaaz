@@ -392,7 +392,7 @@ Every open puts the folder back to owner only, the database it just made include
 
 ### D66. Deleting a take deletes its pending fixes
 
-Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.delete(id:))
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.delete(ids:))
 
 A pending fix holds the take's heard and written words.
 
@@ -787,3 +787,13 @@ A pass deletes the oldest takes past keeping in transactions of at most 50 takes
 The takes left are always the newest ones, each whole: a take and what its fixes did go in the same transaction. The lists are read again when the pass ends, also after one that stopped halfway. The audio of the takes just deleted goes after their transaction, in holds of at most 4 ms that look each id up again under SQLite's write lock (D101).
 
 A quit, a crash or an error halfway leaves the older part deleted and the rest stored, and the next pass, at the next launch at the latest, deletes the rest. A quit no longer waits for the whole pass. Each transaction overwrites what it deleted before it ends, as one transaction for all did, so the text of the takes that are gone is not in the file at any step.
+
+### D125. A selection of takes goes and comes back in one transaction
+
+Where: `Sources/AwaazStore/TakeStore.swift` (TakeStore.delete(ids:), TakeStore.restore(_:outcomes:pendingFixes:)), `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.delete, HistoryModel.restore), `Tests/AwaazTests/HistoryDeleteTests.swift`, `Tests/AwaazStoreTests/SelectionKilledTests.swift`
+
+Every transaction waits for the disk, so one for each take of a selection froze the window for as long as the selection was big. The takes, their fix outcomes and their pending fixes now go in one, and an undo puts them back in one. Either all of the selection is gone or none of it, also after a crash.
+
+The audio is read before anything is deleted, since an undo needs it (D24). A take whose audio cannot be read stays, and the others go. The files go after the transaction; one that will not go is told to the person and swept later (D101), and its take can still be undone.
+
+An undo is asked for only once, so when its one transaction fails the takes are put back one at a time, oldest first, up to the one that fails: a full disk costs as few takes as it can. An error of a delete or an undo is set after the lists are read again, since reading them clears it.

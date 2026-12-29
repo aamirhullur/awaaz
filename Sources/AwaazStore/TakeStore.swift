@@ -81,30 +81,46 @@ public final class TakeStore: Sendable {
 
     /// `save(_:audio:)` with the m4a already in memory, sealed from there so no plaintext copy ever touches the disk.
     public func save(_ take: TakeRecord, audioData: Data?) throws {
-        var stored = take
-        var sealed: (url: URL, data: Data)?
-        if let audioData {
-            let relative = Self.audioPath(for: take.id)
-            let url = directory.appending(path: relative)
-            sealed = (url, SealedFile.seal(audioData, key: fileKey))
-            stored.audioPath = relative
+        try restore([(take, audioData)])
+        Log.store.info("Saved take \(take.id.uuidString, privacy: .public)")
+    }
+
+    // ADR 0007 D125
+    /// Saves `takes` as `save(_:audioData:)` does, in their order and with what the fixes to them did, all in one transaction: a failure leaves none of them behind.
+    public func restore(
+        _ takes: [(record: TakeRecord, audio: Data?)], outcomes: [FixOutcome] = [],
+        pendingFixes: [PendingFix] = []
+    ) throws {
+        let entries = try takes.map { take in
+            var stored = take.record
+            var sealed: (url: URL, data: Data)?
+            if let audio = take.audio {
+                let relative = Self.audioPath(for: take.record.id)
+                let url = directory.appending(path: relative)
+                sealed = (url, SealedFile.seal(audio, key: fileKey))
+                stored.audioPath = relative
+            }
+            return (row: try TakeRow(stored, createdAt: .now), sealed: sealed)
         }
-        let row = try TakeRow(stored, createdAt: .now)
         // ADR 0007 D101
-        var sealing = false
+        var begun: [URL] = []
         do {
             try queue.write { db in
-                try row.insert(db)
-                if let sealed {
-                    sealing = true
-                    try removeIfPresent(sealed.url)
-                    try Self.writeOwnerOnly(sealed.data, to: sealed.url)
+                for entry in entries {
+                    try entry.row.insert(db)
+                    if let sealed = entry.sealed {
+                        begun.append(sealed.url)
+                        try removeIfPresent(sealed.url)
+                        try Self.writeOwnerOnly(sealed.data, to: sealed.url)
+                    }
                 }
+                for outcome in outcomes { try Self.insert(outcome, db) }
+                for fix in pendingFixes { try Self.insert(fix, db) }
             }
         } catch {
-            if sealing, let sealed {
+            for url in begun {
                 do {
-                    try removeIfPresent(sealed.url)
+                    try removeIfPresent(url)
                 } catch {
                     Log.store.error(
                         "sealed audio of a failed save not removed: \(error)")
@@ -112,7 +128,6 @@ public final class TakeStore: Sendable {
             }
             throw error
         }
-        Log.store.info("Saved take \(take.id.uuidString, privacy: .public)")
     }
 
     // ADR 0007 D108
@@ -253,6 +268,14 @@ public final class TakeStore: Sendable {
         try row(for: id)?.record()
     }
 
+    // ADR 0007 D125
+    /// The takes `ids` with their words, in that order; an unknown id is left out.
+    public func storedTakes(among ids: [UUID]) throws -> [TakeRecord] {
+        try queue.read { db in
+            try ids.compactMap { try TakeRow.fetchOne(db, key: $0.uuidString)?.record() }
+        }
+    }
+
     /// Replaces one take's final text, as a fix in the take's detail does; an unknown id throws `notFound`.
     public func update(id: UUID, finalText: String) throws {
         let changed = try queue.write { db -> Int in
@@ -288,7 +311,34 @@ public final class TakeStore: Sendable {
 
     /// Removes the row, its fix outcomes, its pending fixes and its sealed audio; an unknown id is not an error.
     public func delete(id: UUID) throws {
-        try delete(rowID: id.uuidString)
+        if let failure = try delete(ids: [id]) { throw failure }
+    }
+
+    // ADR 0007 D125
+    /// Removes the takes `ids` as `delete(id:)` does, all in one transaction, then their audio; returns the first error of a file that would not go, whose take is gone all the same.
+    public func delete(ids: [UUID]) throws -> (any Error)? {
+        let audioPaths = try queue.write { db in
+            try ids.map(\.uuidString).compactMap { id in
+                try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [id])
+                // ADR 0007 D66
+                try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [id])
+                let path = try String.fetchOne(
+                    db, sql: "SELECT audioPath FROM takes WHERE id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM takes WHERE id = ?", arguments: [id])
+                return path
+            }
+        }
+        var failure: (any Error)?
+        for path in audioPaths {
+            do {
+                try removeIfPresent(directory.appending(path: path))
+            } catch {
+                Log.store.error("sealed audio of a deleted take not removed: \(error)")
+                failure = failure ?? error
+            }
+        }
+        Log.store.info("Deleted \(ids.count) takes")
+        return failure
     }
 
     // ADR 0007 D108
@@ -303,32 +353,21 @@ public final class TakeStore: Sendable {
         if let failure = try sweepUnclaimedAudio(among: listed).failure { throw failure }
     }
 
-    private func delete(rowID: String) throws {
-        let audioPath = try queue.write { db -> String? in
-            try db.execute(
-                sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [rowID])
-            // ADR 0007 D66
-            try db.execute(
-                sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [rowID])
-            let path = try String.fetchOne(
-                db, sql: "SELECT audioPath FROM takes WHERE id = ?", arguments: [rowID])
-            try db.execute(sql: "DELETE FROM takes WHERE id = ?", arguments: [rowID])
-            return path
-        }
-        if let audioPath {
-            try removeIfPresent(directory.appending(path: audioPath))
-        }
-        Log.store.info("Deleted take \(rowID)")
-    }
-
     /// The decrypted audio of one take, an m4a.
     public func audio(for id: UUID) throws -> Data {
-        guard let row = try row(for: id) else {
+        guard let take = try take(id: id) else {
             throw TakeStoreError.notFound(id)
         }
-        guard let audioPath = row.audioPath else {
+        guard let audio = try audio(of: take) else {
             throw TakeStoreError.noAudio(id)
         }
+        return audio
+    }
+
+    // ADR 0007 D125
+    /// The decrypted audio of a take already read, nil without any.
+    public func audio(of take: TakeRecord) throws -> Data? {
+        guard let audioPath = take.audioPath else { return nil }
         let sealed = try Data(contentsOf: directory.appending(path: audioPath))
         return try SealedFile.open(sealed, key: fileKey)
     }
