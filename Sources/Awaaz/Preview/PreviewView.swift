@@ -88,12 +88,13 @@ struct PreviewView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             PreviewTextBlock(
-                text: model.text, isRunning: isRunning, height: model.textHeight
+                text: model.text, isRunning: isRunning, width: rowWidth, height: model.textHeight
             ) { natural in
                 if natural != model.textHeight {
                     model.textHeight = natural
                 }
             }
+            .equatable()
             // ADR 0011 D395
             .transaction { $0.animation = $0.panelGrowth?.height ?? $0.animation }
             .transaction {

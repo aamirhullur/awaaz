@@ -92,6 +92,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         // ADR 0002 D51
         var checkedAt = 0.0
         var triedAt = 0.0
+        // ADR 0002 D195
+        var next: Int?
     }
 
     private let modelsDirectory: URL
@@ -123,6 +125,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D191
     private var wholeWaiting: [CheckedContinuation<Void, Never>] = []
     var wholeRunsWaiting: Int { wholeWaiting.count }
+    var isRolling: Bool { session?.rolling?.inFlight == true }
     // ADR 0002 D57
     private var usesWholeTake = true
     // ADR 0002 D58
@@ -217,16 +220,21 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D61
     private func checkForCut() {
         guard var current = session, var rolling = current.rolling, current.headStart == nil,
-            !rolling.inFlight, !rolling.failed
+            !isRolling, !rolling.failed
         else { return }
         let seconds = Double(current.samples.count) / SpeechAudio.sampleRate
         guard seconds - rolling.checkedAt >= 0.1 else { return }
         rolling.checkedAt = seconds
         current.rolling = rolling
         session = current
-        if seconds - rolling.commit.until >= RollingPass.cutAfter,
-            seconds - rolling.triedAt >= RollingPass.cutRetry
-        {
+        let isDue =
+            if let next = rolling.next {
+                next + RollingPass.windowSamples < current.samples.count
+            } else {
+                seconds - rolling.commit.until >= RollingPass.cutAfter
+                    && seconds - rolling.triedAt >= RollingPass.cutRetry
+            }
+        if isDue {
             startRolling(end: current.samples.count)
         }
     }
@@ -235,11 +243,17 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     private func startRolling(end: Int) {
         guard var current = session, var rolling = current.rolling, let whole else { return }
         rolling.triedAt = Double(end) / SpeechAudio.sampleRate
+        // ADR 0002 D195
+        let full = rolling.next ?? RollingPass.fullWindowStart(after: rolling.commit)
+        let isFull = full + RollingPass.windowSamples < end
         // ADR 0002 D63
-        let first = Int(
-            (RollingPass.windowStart(ending: rolling.triedAt, after: rolling.commit)
-                * SpeechAudio.sampleRate)
-                .rounded(.down))
+        let first =
+            isFull
+            ? full
+            : Int(
+                (RollingPass.windowStart(ending: rolling.triedAt, after: rolling.commit)
+                    * SpeechAudio.sampleRate)
+                    .rounded(.down))
         let end = min(end, first + RollingPass.windowSamples)
         let startSeconds = Double(first) / SpeechAudio.sampleRate
         let endSeconds = Double(end) / SpeechAudio.sampleRate
@@ -255,7 +269,8 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 return try await whole.transcribeWithTimings(slice)
             }
             self.absorb(
-                heard, into: take, windowStart: startSeconds, end: endSeconds, began: started)
+                heard, into: take, windowStart: startSeconds, end: endSeconds,
+                full: isFull ? first : nil, began: started)
         }
         current.rolling = rolling
         session = current
@@ -264,7 +279,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
     // ADR 0002 D64
     private func absorb(
         _ heard: WholeUnifiedEngine.TranscriptionWithTimings?, into take: UUID,
-        windowStart: Double, end: Double, began: ContinuousClock.Instant
+        windowStart: Double, end: Double, full: Int?, began: ContinuousClock.Instant
     ) {
         guard var current = session, current.id == take, !current.isCancelled,
             var rolling = current.rolling
@@ -284,8 +299,13 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         Self.debug(
             "rolling window \(windowStart)..\(end) boundary \(before.boundary): "
                 + tokens.map { "\($0.text)@\(String(format: "%.2f", $0.start))" }.joined())
-        if let cut = RollingPass.cut(tokens, ending: end, after: before) {
+        if rolling.next == nil, let cut = RollingPass.cut(tokens, ending: end, after: before) {
             rolling.commit = cut
+        } else if let full {
+            // ADR 0002 D195
+            let (commit, next) = RollingPass.goOn(from: full, after: before, hearing: tokens)
+            rolling.commit = commit
+            rolling.next = next
         }
         Log.parakeet.notice(
             "unified rolling pass heard \(end - windowStart, format: .fixed(precision: 1), privacy: .public) s in \((ContinuousClock.now - began).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms, committed to \(rolling.commit.until, format: .fixed(precision: 2), privacy: .public) s: \(rolling.commit.text.count - before.text.count) characters"
@@ -710,10 +730,15 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
                 }
                 let end = Double(samples.count) / SpeechAudio.sampleRate
                 if let rolling = self.session?.rolling, !rolling.failed {
-                    let start = RollingPass.windowStart(ending: end, after: rolling.commit)
+                    // ADR 0002 D195
+                    let first =
+                        rolling.next
+                        ?? Int(
+                            (RollingPass.windowStart(ending: end, after: rolling.commit)
+                                * SpeechAudio.sampleRate).rounded(.down))
+                    let start = Double(first) / SpeechAudio.sampleRate
                     let heard = try await RollingPass.hear(
-                        from: Int((start * SpeechAudio.sampleRate).rounded(.down)),
-                        to: samples.count,
+                        from: first, to: samples.count,
                         after: rolling.commit, window: hear)
                     Log.parakeet.notice(
                         "unified rolling release heard \(end - start, format: .fixed(precision: 1), privacy: .public) s of \(end, format: .fixed(precision: 1), privacy: .public) in \((ContinuousClock.now - started).seconds * 1000, format: .fixed(precision: 0), privacy: .public) ms"

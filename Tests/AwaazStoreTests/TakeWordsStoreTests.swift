@@ -82,16 +82,17 @@ import Testing
         }
     }
 
-    @Test func listSearchAndSinceReadsLeaveTheWordsOutAndOneTakeReadsThem() throws {
-        try withTemporaryDirectory { directory in
+    @Test func listSearchAndSinceReadsLeaveTheWordsOutAndOneTakeReadsThem() async throws {
+        try await withTemporaryDirectory { directory in
             let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
             let take = Self.record(words: Self.words())
             try store.save(take, audio: nil)
             let listed = try store.takes(limit: 10)
-            let found = try store.takes(
-                matching: "vorrel", limit: 10, before: take.startedAt.addingTimeInterval(1))
+            let later = take.startedAt.addingTimeInterval(1)
+            let found = try await store.takes(matching: "vorrel", limit: 10, before: later)
+            let reread = try store.takes([take.id], matching: "vorrel", before: later)
             let since = try store.takes(since: take.startedAt)
-            for read in [listed, found, since] {
+            for read in [listed, found, reread, since] {
                 #expect(read.map(\.id) == [take.id])
                 #expect(read.first?.words == nil)
                 #expect(read.first?.rawText == Self.heard)

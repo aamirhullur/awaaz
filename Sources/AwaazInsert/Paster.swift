@@ -11,6 +11,14 @@ public struct Paster: Sendable {
     private let restoreDelay: Duration
     private let clock: any Clock<Duration>
     private let writes: (any OwnWriteObserving)?
+    private let owed = Owed()
+
+    // ADR 0005 D247
+    @MainActor private final class Owed {
+        var restore: (contents: PasteboardContents, written: Int)?
+
+        nonisolated init() {}
+    }
 
     /// The production paster: CGEvent key strokes and the general pasteboard; writes hears of each paste before its Cmd+V.
     public init(writes: (any OwnWriteObserving)? = nil) {
@@ -37,7 +45,7 @@ public struct Paster: Sendable {
     @MainActor public func paste(_ text: String, context: TakeContext) throws -> Receipt {
         let interval = Log.takes.beginInterval("insert")
         defer { Log.takes.endInterval("insert", interval) }
-        let previous = pasteboard.contents().restorable
+        let previous = contentsToRestore()
         let written = try write(.text(text), to: pasteboard, restoringOnFailure: previous)
         writes?.awaazWillWrite(pid: context.focus?.pid)
         try events.post(.commandV)
@@ -71,6 +79,15 @@ public struct Paster: Sendable {
         Log.insert.info("copied \(text.count) characters to the pasteboard as text")
     }
 
+    // ADR 0005 D247
+    @MainActor private func contentsToRestore() -> PasteboardContents {
+        let found = pasteboard.contents().restorable
+        guard let waiting = owed.restore, pasteboard.changeCount == waiting.written else {
+            return found
+        }
+        return waiting.contents
+    }
+
     // ADR 0005 D143
     @discardableResult
     private func write(
@@ -89,12 +106,17 @@ public struct Paster: Sendable {
         }
     }
 
-    private func scheduleRestore(of previous: PasteboardContents, unlessMovedFrom written: Int) {
+    @MainActor private func scheduleRestore(
+        of previous: PasteboardContents, unlessMovedFrom written: Int
+    ) {
+        owed.restore = (previous, written)
+        let owed = owed
         let pasteboard = self.pasteboard
         let delay = restoreDelay
         let clock = clock
         Task { @MainActor in
             try? await clock.sleep(for: delay)
+            if owed.restore?.written == written { owed.restore = nil }
             guard pasteboard.changeCount == written else {
                 Log.insert.notice("pasteboard changed during the paste, leaving it alone")
                 return

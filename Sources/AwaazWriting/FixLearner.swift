@@ -47,14 +47,11 @@ public struct FixKnowledge: Sendable {
     public var neverLearn: [NeverLearnPair]
     /// The fixes kept for later, of any heard words.
     public var pending: [PendingFix]
-    /// The stored takes' transcripts as heard, which a candidate rule is replayed over.
-    public var transcripts: [HeardTranscript]
 
     /// Creates what learning knows; everything defaults to empty.
     public init(
         typed: [Replacement] = [], learned: [Replacement] = [], words: [String] = [],
-        snippets: [Snippet] = [], neverLearn: [NeverLearnPair] = [], pending: [PendingFix] = [],
-        transcripts: [HeardTranscript] = []
+        snippets: [Snippet] = [], neverLearn: [NeverLearnPair] = [], pending: [PendingFix] = []
     ) {
         self.typed = typed
         self.learned = learned
@@ -62,7 +59,6 @@ public struct FixKnowledge: Sendable {
         self.snippets = snippets
         self.neverLearn = neverLearn
         self.pending = pending
-        self.transcripts = transcripts
     }
 }
 
@@ -101,8 +97,12 @@ public struct FixLearner: Sendable {
         self.spellChecker = spellChecker
     }
 
-    /// What to make of each change in `fix`: one candidate per change, or one rejection for the whole edit when it is not a fix at all.
-    public func decide(_ fix: ObservedFix, knowing knowledge: FixKnowledge) -> [FixCandidate] {
+    // ADR 0009 D203
+    /// What to make of each change in `fix`: one candidate per change, or one rejection for the whole edit when it is not a fix at all. `transcripts` gives the stored takes a candidate rule is replayed over, as heard: at least every one that holds all of the pieces it is given, in either case of their ASCII letters.
+    public func decide(
+        _ fix: ObservedFix, knowing knowledge: FixKnowledge,
+        transcripts: (_ holding: [String]) throws -> [HeardTranscript]
+    ) rethrows -> [FixCandidate] {
         let before = Self.normalized(fix.before)
         let after = Self.normalized(fix.after)
         func rejected(_ rejection: FixRejection) -> [FixCandidate] {
@@ -126,7 +126,7 @@ public struct FixLearner: Sendable {
         guard share <= Self.mostChanged else {
             return rejected(.tooMuchChanged(percent: min(100, Int((share * 100).rounded()))))
         }
-        return hunks.map { hunk in
+        return try hunks.map { hunk in
             let pasted = Self.text(of: beforeWords[hunk.before], in: before)
             let typed = Self.text(of: afterWords[hunk.after], in: after)
             let change = Change(
@@ -141,8 +141,9 @@ public struct FixLearner: Sendable {
             }
             return FixCandidate(
                 pasted: pasted, typed: typed,
-                decision: decide(change, in: fix, knowing: knowledge), range: change.shaped,
-                heard: heard)
+                decision: try decide(
+                    change, in: fix, knowing: knowledge, transcripts: transcripts),
+                range: change.shaped, heard: heard)
         }
     }
 
@@ -198,8 +199,9 @@ public struct FixLearner: Sendable {
     }
 
     private func decide(
-        _ change: Change, in fix: ObservedFix, knowing knowledge: FixKnowledge
-    ) -> FixDecision {
+        _ change: Change, in fix: ObservedFix, knowing knowledge: FixKnowledge,
+        transcripts: ([String]) throws -> [HeardTranscript]
+    ) rethrows -> FixDecision {
         guard !change.before.isEmpty, !change.after.isEmpty, let shapedRange = change.shaped
         else { return .reject(.notASubstitution) }
         guard change.before.count <= Self.mostWords, change.after.count <= Self.mostWords else {
@@ -286,16 +288,17 @@ public struct FixLearner: Sendable {
                 guard let phrase = Self.phrase(of: change, in: fix.shaped) else {
                     return .reject(resplits ? .everydayWritten : .commonHeard)
                 }
-                return weigh(
+                return try weigh(
                     heard: Replacement.key(phrase.heard), written: phrase.written,
                     oneFixEnough: false,
                     repeated: Replacement(spoken: Replacement.key(heard), written: written),
-                    in: fix, knowing: knowledge)
+                    in: fix, knowing: knowledge, transcripts: transcripts)
             }
         }
-        return weigh(
+        return try weigh(
             heard: Replacement.key(heard), written: written,
-            oneFixEnough: oneFixEnough, repeated: nil, in: fix, knowing: knowledge)
+            oneFixEnough: oneFixEnough, repeated: nil, in: fix, knowing: knowledge,
+            transcripts: transcripts)
     }
 
     // ADR 0009 D92
@@ -317,9 +320,9 @@ public struct FixLearner: Sendable {
     // ADR 0009 D93
     private func weigh(
         heard: String, written: String, oneFixEnough: Bool, repeated: Replacement?,
-        in fix: ObservedFix,
-        knowing knowledge: FixKnowledge
-    ) -> FixDecision {
+        in fix: ObservedFix, knowing knowledge: FixKnowledge,
+        transcripts: ([String]) throws -> [HeardTranscript]
+    ) rethrows -> FixDecision {
         if Self.isNeverLearned(heard: heard, written: written, knowing: knowledge) {
             return .reject(.neverLearn)
         }
@@ -345,11 +348,8 @@ public struct FixLearner: Sendable {
         let conflicting =
             earlier.contains { $0.written != written } || !learned.isEmpty
         let fixTakes = Set(earlier.filter { $0.written == written }.map(\.takeID) + [fix.takeID])
-        let rule = Shaper(
-            replacements: [Replacement(spoken: heard, written: written)], snippets: [])
-        let changes = knowledge.transcripts.filter {
-            !fixTakes.contains($0.takeID) && rule.expand($0.text) != $0.text
-        }
+        let changes = try Self.changed(
+            by: Replacement(spoken: heard, written: written), except: fixTakes, transcripts)
         guard
             changes.count
                 <= (repeated == nil ? Self.blastRadiusLimit : Self.repeatedBlastRadiusLimit)
@@ -368,10 +368,7 @@ public struct FixLearner: Sendable {
         }
         var exposed = changes
         if let repeated {
-            let alone = Shaper(replacements: [repeated], snippets: [])
-            exposed = knowledge.transcripts.filter {
-                !fixTakes.contains($0.takeID) && alone.expand($0.text) != $0.text
-            }
+            exposed = try Self.changed(by: repeated, except: fixTakes, transcripts)
         }
         let untouched = exposed.filter { $0.startedAt >= since }.count
         let fixes = Double(fixTakes.count)
@@ -380,6 +377,17 @@ public struct FixLearner: Sendable {
         }
         return .learn(
             heard: heard, written: written, kind: repeated == nil ? .secondFix : .repeatedFix)
+    }
+
+    // ADR 0009 D203
+    private static func changed(
+        by replacement: Replacement, except takes: Set<UUID>,
+        _ transcripts: ([String]) throws -> [HeardTranscript]
+    ) rethrows -> [HeardTranscript] {
+        let rule = Shaper(replacements: [replacement], snippets: [])
+        return try transcripts(Shaper.pieces(heardBy: replacement.spoken)).filter {
+            !takes.contains($0.takeID) && rule.expand($0.text) != $0.text
+        }
     }
 
     // ADR 0009 D94
