@@ -1,0 +1,590 @@
+namespace awaaz.store
+
+test "a live reading that reaches the store after a newer one is refused" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Recording)?
+        desk.store.create_meeting(meeting, [])?
+        let first = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "X")?
+        let last = say(desk.store, meeting.id, .Call, .None, 1.0, 2.0, "Y")?
+        let (one, two) = (stranger(1)?, stranger(2)?)
+        let ids = [one.id, two.id]
+        desk.store.keep_live_speakers(meeting.id, 2, [one.clone(), move two], mapped([(first, ids[0]), (last, ids[1])]))?
+        assert refusal(try desk.store.keep_live_speakers(meeting.id, 1, [move one], mapped([(first, ids[0])]))) == Option.Some(TakeStoreError.LiveSpeakersOutdated { id: meeting.id })
+        desk.store.end_meeting(meeting.id, START + 5000, .Interrupted, .None)?
+        assert pointed(read_meeting(desk.store, meeting.id)?.lines, ids) == [1, 2]
+    }
+}
+
+// ADR 0016 D28
+test "a live reading leaves every line it does not name with no speaker" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Recording)?
+        desk.store.create_meeting(meeting, [])?
+        let lines: Vec<i64> = []
+        for i in 0..3u64 { lines.push(say(desk.store, meeting.id, .Call, .None, i.to_f64(), i.to_f64() + 1.0, "X")?) }
+        let you = say(desk.store, meeting.id, .You, .None, 4.0, 5.0, "Y")?
+        let one = stranger(1)?
+        let two = stranger(2)?
+        let me = voice(3, "Wren Halloway", .Person)?
+        let ids = [one.id, two.id, me.id]
+        desk.store.replace_speakers(meeting.id, [one.clone(), move two, move me], mapped([(lines[0], ids[0]), (lines[1], ids[1]), (lines[2], ids[1]), (you, ids[2])]))?
+        let odile = MeetingSpeakerRecord { id: ids[1], label: 2, name: .Some("Odile Brun"), name_source: .Some(.Voiceprint) }
+        desk.store.keep_live_speakers(meeting.id, 1, [one.clone(), odile.clone()], mapped([(lines[0], ids[0]), (lines[2], ids[1])]))?
+        let kept = read_meeting(desk.store, meeting.id)?
+        assert pointed(kept.lines, ids) == [1, 0, 2, 0]
+        assert kept.speakers == [one.clone(), move odile]
+        assert refusal(try desk.store.keep_live_speakers(meeting.id, 2, [move one], mapped([(99, ids[0])]))) == Option.Some(TakeStoreError.LineNotFound { id: 99 })
+        assert read_meeting(desk.store, meeting.id)? == kept
+    }
+}
+
+test "renaming a speaker renames every line of that voice" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speakers = [stranger(1)?, stranger(2)?]
+        let ids = [speakers[0].id, speakers[1].id]
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, speakers)?
+        for i in 0..4u64 { let _ = say(desk.store, meeting.id, .Call, .Some(ids[i % 2]), i.to_f64(), i.to_f64() + 1.0, "X")? }
+        desk.store.rename_speaker(ids[0], .Some("Fetan"), .Person)?
+        let read = read_meeting(desk.store, meeting.id)?
+        assert pointed(read.lines, ids) == [1, 2, 1, 2]
+        assert voice_names(read.speakers) == ["Fetan", "-"]
+        assert read.speakers[0].name_source is .Some(.Person)
+        desk.store.rename_speaker(ids[0], .None, .Person)?
+        let cleared = read_meeting(desk.store, meeting.id)?.speakers[0].clone()
+        assert cleared.name is .None
+        assert cleared.name_source is .None
+        let missing = std.Uuid.v4()?
+        assert refusal(try desk.store.rename_speaker(missing, .Some("X"), .Person)) == Option.Some(TakeStoreError.SpeakerNotFound { id: missing })
+    }
+}
+
+test "naming unsorted lines gives them one new speaker after the others" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speakers = [stranger(1)?, voice(2, "Fetan", .Meet)?]
+        let (first, second) = (speakers[0].id, speakers[1].id)
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, speakers)?
+        let i: f64 = 0.0
+        for (track, speaker) in [(MeetingLineRecord.Track.Call, Option.Some(first)), (.Call, .None), (.You, .None), (.Call, .None), (.Call, .Some(second))] {
+            let _ = say(desk.store, meeting.id, track, speaker, i, i + 1.0, "X")?
+            i += 1.0
+        }
+        let named = desk.store.name_unsorted_lines(meeting.id, .Call, .None, "Priya")?
+        let read = read_meeting(desk.store, meeting.id)?
+        assert read.speakers.len() == 3
+        assert read.speakers[0] == speakers[0]
+        assert read.speakers[1] == speakers[1]
+        assert read.speakers[2] == MeetingSpeakerRecord { id: named, label: 3, name: .Some("Priya"), name_source: .Some(.Person) }
+        assert pointed(read.lines, [first, second, named]) == [1, 3, 0, 3, 2]
+    }
+}
+
+test "naming the You track renames its speaker and gathers its lines" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let you = voice(1, "Robin", .You)?
+        let id = you.id
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [move you])?
+        let _ = say(desk.store, meeting.id, .You, .Some(id), 0.0, 1.0, "X")?
+        let _ = say(desk.store, meeting.id, .You, .None, 1.0, 2.0, "X")?
+        let _ = say(desk.store, meeting.id, .Call, .None, 2.0, 3.0, "X")?
+        assert desk.store.name_unsorted_lines(meeting.id, .You, .Some(id), "Robin")? == id
+        let read = read_meeting(desk.store, meeting.id)?
+        assert voice_names(read.speakers) == ["Robin"]
+        assert read.speakers[0].name_source is .Some(.Person)
+        assert pointed(read.lines, [id]) == [1, 1, 0]
+    }
+}
+
+test "naming unsorted lines of an unknown meeting or speaker changes nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        let other = a_meeting(START, .Ready)?
+        let theirs = stranger(1)?
+        desk.store.create_meeting(meeting, [])?
+        desk.store.create_meeting(other, [theirs.clone()])?
+        let _ = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "X")?
+        let before = read_meeting(desk.store, meeting.id)?
+        let missing = std.Uuid.v4()?
+        assert refusal(try desk.store.name_unsorted_lines(missing, .Call, .None, "Priya")) == Option.Some(TakeStoreError.MeetingNotFound { id: missing })
+        assert refusal(try desk.store.name_unsorted_lines(meeting.id, .Call, .Some(theirs.id), "Priya")) == Option.Some(TakeStoreError.SpeakerNotFound { id: theirs.id })
+        assert read_meeting(desk.store, meeting.id)? == before
+        assert read_meeting(desk.store, other.id)?.speakers == [move theirs]
+    }
+}
+
+test "the list knows which speaker the You track points at" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let you = voice(2, "Robin", .Person)?
+        let them = stranger(1)?
+        let (you_id, them_id) = (you.id, them.id)
+        let meeting = a_meeting(START, .Ready)?
+        let unsorted = a_meeting(START - 60_000, .Ready)?
+        desk.store.create_meeting(meeting, [move them, move you])?
+        desk.store.create_meeting(unsorted, [])?
+        let _ = say(desk.store, meeting.id, .Call, .Some(them_id), 0.0, 1.0, "X")?
+        let _ = say(desk.store, meeting.id, .You, .Some(you_id), 1.0, 2.0, "Y")?
+        let _ = say(desk.store, unsorted.id, .You, .None, 0.0, 1.0, "Z")?
+        let list = desk.store.meetings(10, .None, .None)?
+        assert list.len() == 2
+        assert list[0].you == Option.Some(you_id)
+        assert list[1].you is .None
+    }
+}
+
+// ADR 0007 D111
+test "the list picks the speaker of the earliest You line as the open meeting does" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let early = voice(1, "Robin", .Person)?
+        let late = voice(2, "Sam", .Person)?
+        let (first, second) = (early.id, late.id)
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [move early, move late])?
+        let _ = say(desk.store, meeting.id, .You, .Some(second), 5.0, 6.0, "B")?
+        let _ = say(desk.store, meeting.id, .You, .Some(first), 1.0, 2.0, "A")?
+        assert read_meeting(desk.store, meeting.id)?.lines[0].speaker_id == Option.Some(first)
+        assert desk.store.meetings(10, .None, .None)?[0].you == Option.Some(first)
+    }
+}
+
+// ADR 0007 D111
+test "a typed name is read back after the store is reopened" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speaker = stranger(1)?
+        let id = speaker.id
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [move speaker])?
+        let _ = say(desk.store, meeting.id, .Call, .Some(id), 0.0, 1.0, "A")?
+        let _ = say(desk.store, meeting.id, .You, .None, 1.0, 2.0, "B")?
+        desk.store.rename_speaker(id, .Some("Priya"), .Person)?
+        let you = desk.store.name_unsorted_lines(meeting.id, .You, .None, "Robin")?
+        desk.store.close()?
+        let again = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer again.release()
+        let read = read_meeting(again, meeting.id)?
+        assert voice_names(read.speakers) == ["Priya", "Robin"]
+        for s in read.speakers { assert s.name_source is .Some(.Person) }
+        assert pointed(read.lines, [id, you]) == [1, 2]
+        assert again.meetings(10, .None, .None)?[0].you == Option.Some(you)
+    }
+}
+
+test "a speaker that goes leaves its lines with no speaker" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speaker = stranger(1)?
+        let id = speaker.id
+        let meeting = a_meeting(START, .Recording)?
+        desk.store.create_meeting(meeting, [move speaker])?
+        let _ = say(desk.store, meeting.id, .Call, .Some(id), 0.0, 1.0, "A")?
+        desk.script("DELETE FROM meeting_speakers WHERE id = '${key_of(id)}'")?
+        let read = read_meeting(desk.store, meeting.id)?
+        assert read.speakers.len() == 0
+        assert pointed(read.lines, []) == [0]
+        assert read.lines[0].text == "A"
+    }
+}
+
+// ADR 0007 D117
+test "a name source this build does not know reads as none" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speaker = voice(1, "Wren", .Person)?
+        speaker.voice = .Some([1.0, 0.0])
+        speaker.speech = .Some(60.0)
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [move speaker])?
+        assert desk.store.voiceprints()?[0].name == "Wren"
+        desk.script("UPDATE meeting_speakers SET nameSource = 'someday'")?
+        let read = read_meeting(desk.store, meeting.id)?
+        assert voice_names(read.speakers) == ["Wren"]
+        assert read.speakers[0].name_source is .None
+        assert meeting_ids_of(desk.store.meetings(10, .None, .None)?) == [meeting.id]
+        assert desk.store.voiceprints()?.len() == 0
+    }
+}
+
+// ADR 0007 D117
+test "a meeting name from a source this build does not know is left out" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [])?
+        desk.store.add_meeting_names([MeetingName { name: "Wren", source: .Meet }, MeetingName { name: "Juno", source: .Invite }], meeting.id)?
+        desk.script("UPDATE meeting_names SET source = 'someday' WHERE name = 'Wren'")?
+        assert desk.store.meeting_names(meeting.id)? == [MeetingName { name: "Juno", source: .Invite }]
+        assert desk.store.stored_meeting(meeting.id)?.get()?.names == [MeetingName { name: "Juno", source: .Invite }]
+    }
+}
+
+test "deleting a meeting takes everything stored for it and nothing else" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = TakeRecord { id: std.Uuid.v4()?, started_at_ms: START, duration_ms: 1, raw_text: "a", final_text: "A", mode: .Dictate }
+        desk.store.save(take, .None)?
+        let kept: Option<std.Uuid> = .None
+        for i in 0..2i64 {
+            let meeting = a_meeting(START + i * 1000, .Recording)?
+            let speaker = stranger(1)?
+            let id = speaker.id
+            desk.store.create_meeting(meeting, [move speaker])?
+            let _ = say(desk.store, meeting.id, .Call, .Some(id), 0.0, 1.0, "A")?
+            desk.store.add_meeting_names([MeetingName { name: "Priya", source: .Meet }], meeting.id)?
+            desk.store.add_speaking_marks([SpeakingMark { name: "Priya", start: 0.0, end: 1.0 }], meeting.id)?
+            desk.store.add_bookmark(0.5, meeting.id)?
+            if i == 0 { desk.store.delete_meeting(meeting.id)? } else { kept = .Some(meeting.id) }
+        }
+        desk.store.delete_meeting(std.Uuid.v4()?)?
+        for table in MEETING_TABLES { assert count_of(desk, table)? == 1 }
+        assert meeting_ids_of(desk.store.meetings(10, .None, .None)?) == [kept.get()?]
+        assert desk.store.takes(10, .None)? == [move take]
+    }
+}
+
+test "the list carries each meeting's first and latest line in time order" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Recording)?
+        desk.store.create_meeting(meeting, [])?
+        let _ = say(desk.store, meeting.id, .Call, .None, 9.0, 11.0, "Third")?
+        let _ = say(desk.store, meeting.id, .You, .None, 1.0, 2.0, "First")?
+        let _ = say(desk.store, meeting.id, .Call, .None, 4.0, 6.0, "Second")?
+        let list = desk.store.meetings(1, .None, .None)?
+        assert list[0].first_line == Option.Some("First")
+        assert list[0].last_line == Option.Some("Third")
+    }
+}
+
+// ADR 0007 D110
+test "a deleted meeting restores with everything stored for it and its line ids" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        let you = voice(1, "You", .You)?
+        let other = voice(2, "Priya", .Meet)?
+        let (you_id, other_id) = (you.id, other.id)
+        desk.store.create_meeting(meeting, [move you, move other])?
+        let line = a_line(.You, .Some(you_id), 0.5, 2.0, "hi", "Hi.")
+        line.words = [MeetingWord { text: "hi", start: 0.5, end: 0.9 }]
+        let first = desk.store.append_line(meeting.id, line)?
+        let second = desk.store.append_line(meeting.id, a_line(.Call, .Some(other_id), 3.0, 5.0, "hello there", "Hello there."))?
+        desk.store.update_line(second, "Hello, there.")?
+        desk.store.add_meeting_names([MeetingName { name: "Priya", source: .Meet }], meeting.id)?
+        desk.store.add_speaking_marks([SpeakingMark { name: "Priya", start: 3.0, end: 5.0 }], meeting.id)?
+        desk.store.add_bookmark(4.0, meeting.id)?
+        desk.store.add_bookmark(1.5, meeting.id)?
+        desk.store.end_meeting(meeting.id, START + 60_000, .Ready, .None)?
+        let stored = desk.store.stored_meeting(meeting.id)?.get()?
+        assert line_ids(stored.lines) == [first, second]
+        assert stored.bookmarks == [1.5, 4.0]
+        assert stored.lines[1].edited
+        desk.store.delete_meeting(meeting.id)?
+        assert desk.store.stored_meeting(meeting.id)? is .None
+        desk.store.restore_meeting(stored)?
+        assert desk.store.stored_meeting(meeting.id)?.get()? == stored
+        assert desk.store.bookmarks(meeting.id)? == [1.5, 4.0]
+        assert say(desk.store, meeting.id, .You, .None, 6.0, 7.0, "Bye.")? > second
+        assert (try desk.store.restore_meeting(stored)) is .Err(_)
+        assert read_meeting(desk.store, meeting.id)?.lines.len() == 3
+        assert desk.store.stored_meeting(std.Uuid.v4()?)? is .None
+    }
+}
+
+test "pruning removes older meetings but not ones still recording or sorting" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let cutoff = START + DAY_MS
+        let left: Vec<std.Uuid> = []
+        for (at_ms, state) in [(START, MeetingRecord.State.Ready), (START, .Interrupted), (START, .Recording), (START, .Sorting), (cutoff, .Ready)] {
+            let meeting = a_meeting(at_ms, state)?
+            desk.store.create_meeting(meeting, [stranger(1)?])?
+            let _ = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "A")?
+            desk.store.add_bookmark(0.5, meeting.id)?
+            if at_ms == cutoff || !state.is_settled() { left.push(meeting.id) }
+        }
+        assert desk.store.delete_meetings(cutoff)? == 2
+        let now = meeting_ids_of(desk.store.meetings(10, .None, .None)?)
+        assert now.len() == 3
+        for id in left { assert now.contains(id) }
+        for table in ["meeting_lines", "meeting_speakers", "meeting_bookmarks"] { assert count_of(desk, table)? == 3 }
+        assert desk.store.delete_meetings(cutoff)? == 0
+    }
+}
+
+test "recovery keeps unfinished meetings with their lines" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let recording = a_meeting(START, .Recording)?
+        let sorting = a_meeting(START, .Recording)?
+        let ready = a_meeting(START, .Ready)?
+        for meeting in [recording.clone(), sorting.clone(), ready.clone()] {
+            desk.store.create_meeting(meeting, [])?
+            let _ = say(desk.store, meeting.id, .Call, .None, 0.0, 4.0, "A")?
+        }
+        let stopped = START + 10_000
+        desk.store.end_meeting(sorting.id, stopped, .Sorting, .None)?
+        desk.store.close()?
+        let store = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer store.release()
+        assert store.interrupt_unfinished_meetings()? == 2
+        for one in store.meetings(10, .None, .None)? {
+            assert (one.meeting.state is .Ready) == (one.meeting.id == ready.id)
+            assert one.meeting.id == ready.id || one.meeting.state is .Interrupted
+            if one.meeting.id == recording.id { assert one.duration == 4.0 }
+        }
+        let interrupted = read_meeting(store, recording.id)?
+        assert interrupted.lines[0].text == "A"
+        assert interrupted.meeting.ended_at_ms is .None
+        assert read_meeting(store, sorting.id)?.meeting.ended_at_ms == Option.Some(stopped)
+        assert store.interrupt_unfinished_meetings()? == 0
+    }
+}
+
+/// What the list must say of one meeting, read from the meeting itself.
+fn expected_summary(s: TakeStore, id: std.Uuid) -> MeetingSummary needs { awaaz.db.Db } fails { TakeStoreError } {
+    let read = read_meeting(s, id)?
+    let speakers = read.speakers.clone()
+    for i in 0..speakers.len() {
+        speakers[i].voice = .None
+        speakers[i].speech = .None
+    }
+    let out = MeetingSummary { meeting: read.meeting.clone(), duration: 0.0, line_count: read.lines.len().to_i64(), speakers }
+    for line in read.lines {
+        if out.first_line is .None { out.first_line = .Some(line.text.clone()) }
+        out.last_line = .Some(line.text.clone())
+        out.duration = std.num.max(out.duration, line.end)
+        if line.track is .You && out.you is .None { out.you = line.speaker_id }
+    }
+    if read.meeting.ended_at_ms is .Some(end) { out.duration = (end - read.meeting.started_at_ms).to_f64() / 1000.0 }
+    out
+}
+
+fn list_is_read(s: TakeStore) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    let listed = s.meetings(100, .None, .None)?
+    if listed.len().to_i64() != number_in(s, "SELECT COUNT(*) FROM meetings")? { return false }
+    for one in listed { if one != expected_summary(s, one.meeting.id)? { return false } }
+    true
+}
+
+// ADR 0007 D121
+test "the list says what each meeting's lines say" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let place: i64 = 0
+        for state in [MeetingRecord.State.Recording, .Sorting, .Ready, .Interrupted] {
+            for lines in [0i64, 1, 7] {
+                for has_speakers in [false, true] {
+                    let meeting = a_meeting(START + (place * 10 + lines) * 1000, state)?
+                    if state is .Ready || state is .Sorting { meeting.ended_at_ms = .Some(meeting.started_at_ms + 500_000) }
+                    let speakers: Vec<MeetingSpeakerRecord> = []
+                    let first: Option<std.Uuid> = .None
+                    if has_speakers {
+                        speakers.push(a_voice(1, .Some("Wren"), .Some(.Person), [1.0, 0.0], 40.0)?)
+                        speakers.push(a_voice(2, .None, .None, [0.0, 1.0], 9.0)?)
+                        first = .Some(speakers[0].id)
+                    }
+                    desk.store.create_meeting(meeting, speakers)?
+                    for line in 0..lines {
+                        let _ = say(desk.store, meeting.id, if line % 3 == 1 { .You } else { .Call }, if line > 3 { first } else { .None }, (line * 5 % 11 / 2).to_f64(), (30 - line).to_f64(), "Line $line")?
+                    }
+                }
+            }
+            place += 1
+        }
+        let all = desk.store.meetings(100, .None, .None)?
+        assert all.len() == 24
+        assert list_is_read(desk.store)?
+        assert desk.store.meetings(100, .None, .None)? == all
+    }
+}
+
+// ADR 0007 D121
+test "a meeting nothing wrote to is not read again" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids: Vec<std.Uuid> = []
+        for i in 0..3i64 {
+            let meeting = a_meeting(START - i * 1000, .Ready)?
+            desk.store.create_meeting(meeting, [])?
+            ids.push(meeting.id)
+        }
+        let made = desk.store.meetings(10, .None, .None)?
+        desk.store.listed.with { mut listed =>
+            for one in made {
+                let changed = one.clone()
+                changed.first_line = .Some("kept")
+                listed.summaries.insert(one.meeting.id, changed)
+            }
+        }
+        let _ = say(desk.store, ids[1], .You, .None, 0.0, 1.0, "A")?
+        let now: Vec<str> = []
+        for one in desk.store.meetings(10, .None, .None)? { now.push((one.first_line ?? "-").clone()) }
+        assert now == ["kept", "A", "kept"]
+    }
+}
+
+// ADR 0007 D121
+test "no write to a meeting can leave the list as it was" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let keys: Vec<str> = []
+        for i in 0..4i64 {
+            let speakers = [stranger(1)?, stranger(2)?]
+            let ids = [speakers[0].id, speakers[1].id]
+            let meeting = a_meeting(START - i * 1000, .Ready)?
+            desk.store.create_meeting(meeting, speakers)?
+            for line in 0..3u64 { let _ = say(desk.store, meeting.id, if line == 1 { .You } else { .Call }, .Some(ids[line % 2]), line.to_f64(), line.to_f64() + 1.0, "Line $line")? }
+            keys.push("'${key_of(meeting.id)}'")
+        }
+        assert list_is_read(desk.store)?
+        assert desk.number("SELECT COUNT(*) FROM temp.sqlite_master WHERE type = 'trigger'")? == 9
+        let (one, other) = (keys[1].clone(), keys[3].clone())
+        for sql in [
+            "UPDATE meeting_lines SET text = 'Reworded' WHERE meetingID = $one"
+            "UPDATE meeting_lines SET text = 'Reworded again' WHERE meetingID = $one"
+            "UPDATE meeting_lines SET endSeconds = 90, startSeconds = 9 - startSeconds WHERE meetingID = $one"
+            "UPDATE meeting_lines SET track = 'call' WHERE meetingID = $one"
+            "UPDATE meeting_lines SET track = 'you' WHERE meetingID = $one"
+            "UPDATE meetings SET endedAt = startedAt + 60 WHERE id = $one"
+            "UPDATE meetings SET endedAt = NULL, title = 'Plan' WHERE id = $one"
+            "UPDATE meeting_speakers SET name = 'Wren' WHERE meetingID = $one"
+            "UPDATE meeting_speakers SET label = label + 5 WHERE meetingID = $one"
+            "INSERT INTO meeting_speakers (id, meetingID, label) VALUES ('${key_of(std.Uuid.v4()?)}', $one, 9)"
+            "UPDATE meeting_speakers SET meetingID = $other WHERE label = 9"
+            "DELETE FROM meeting_speakers WHERE label = 9"
+            "INSERT OR IGNORE INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES ($one, 'call', 20, 21, 'z', 'Z')"
+            "DELETE FROM meeting_speakers WHERE label = 6 AND meetingID = $one"
+            "UPDATE meeting_lines SET meetingID = $other WHERE startSeconds = 9 AND meetingID = $one"
+            "INSERT OR REPLACE INTO meeting_lines (id, meetingID, track, startSeconds, endSeconds, heard, text) SELECT MIN(id), $other, 'call', 0, 1, 'r', 'R' FROM meeting_lines WHERE meetingID = $one"
+            "UPDATE OR REPLACE meeting_lines SET id = (SELECT MIN(id) FROM meeting_lines WHERE meetingID = $one) WHERE id = (SELECT MIN(id) FROM meeting_lines WHERE meetingID = $other)"
+            "INSERT INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES ($one, 'call', 30, 31, 'l', 'L')"
+            "DELETE FROM meeting_lines WHERE meetingID = $one"
+            "DELETE FROM meetings WHERE id = $one"
+        ] {
+            assert desk.store.queue.write<i64> { mut tx => try { tx.run(sql, [])? } }? > 0
+            assert list_is_read(desk.store)?
+        }
+        assert (try desk.script("UPDATE meeting_lines SET text = 'Undone'; INSERT INTO meetings (id) VALUES (NULL)")) is .Err(.Database { .. })
+        assert list_is_read(desk.store)?
+        desk.script("UPDATE meeting_lines SET text = 'Last'")?
+        assert list_is_read(desk.store)?
+        assert desk.store.meetings(1, .None, .None)?[0].first_line == Option.Some("Last")
+        desk.store.delete_history(desk.key)?
+        assert desk.store.listed.with { mut listed => listed.summaries.len() } == 0
+        assert desk.store.meetings(10, .None, .None)?.len() == 0
+        let next = a_meeting(START, .Ready)?
+        desk.store.create_meeting(next, [])?
+        let line = say(desk.store, next.id, .Call, .None, 0.0, 1.0, "A")?
+        assert list_is_read(desk.store)?
+        desk.store.update_line(line, "B")?
+        assert list_is_read(desk.store)?
+        assert desk.store.meetings(1, .None, .None)?[0].first_line == Option.Some("B")
+    }
+}
+
+// ADR 0007 D121
+test "a list read during a cleared history keeps no text of a deleted meeting" {
+    provide { Machine, std.tasks.PoolTasks } {
+        for _ in 0..40u64 {
+            let desk = Desk.new()?
+            defer desk.release()
+            for _ in 0..20u64 {
+                let meeting = a_meeting(START, .Ready)?
+                desk.store.create_meeting(meeting, [])?
+                let _ = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "A")?
+            }
+            assert desk.store.meetings(50, .None, .None)?.len() == 20
+            let failures = std.sync.Atomic.new<u64>(0)
+            let (store, key): (view TakeStore, DataKey) = (desk.store, desk.key)
+            std.tasks.par_for([0u64, 1, 2, 3], { index =>
+                if index == 0 {
+                    if (try store.delete_history(key)) is .Err(_) { let _ = failures.fetch_add(1, .Relaxed) }
+                } else {
+                    for _ in 0..30u64 { if (try store.meetings(50, .None, .None)) is .Err(_) { let _ = failures.fetch_add(1, .Relaxed) } }
+                }
+            })
+            assert failures.load(.Relaxed) == 0
+            assert desk.store.listed.with { mut listed => listed.summaries.len() } == 0
+        }
+    }
+}
+
+// ADR 0007 D121
+test "a write through another connection is read too" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Ready)?
+        desk.store.create_meeting(meeting, [])?
+        let line = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "A")?
+        let other = TakeStore.open_with(desk.path("store"), desk.key, false)?
+        defer other.release()
+        for text in ["A", "B", "C"] {
+            if text != "A" { other.update_line(line, text)? }
+            assert desk.store.meetings(1, .None, .None)?[0].first_line == Option.Some(text.clone())
+        }
+    }
+}
+
+// ADR 0007 D121
+test "a meeting read without its words has everything else" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let speaker = a_voice(1, .None, .None, [1.0, 0.0], 40.0)?
+        let id = speaker.id
+        let meeting = a_meeting(START, .Recording)?
+        desk.store.create_meeting(meeting, [move speaker])?
+        let line = a_line(.Call, .Some(id), 1.0, 2.0, "a b", "A b.")
+        line.words = [MeetingWord { text: "a", start: 1.0, end: 1.5 }, MeetingWord { text: "b", start: 1.5, end: 2.0 }]
+        let place = desk.store.append_line(meeting.id, line)?
+        desk.store.update_line(place, "A, b.")?
+        let whole = read_meeting(desk.store, meeting.id)?
+        assert whole.lines[0].words.len() == 2
+        whole.lines[0].words = []
+        assert desk.store.meeting(meeting.id, false)?.get()? == whole
+        assert desk.store.meeting(std.Uuid.v4()?, false)? is .None
+    }
+}
+
+test "meeting text is not readable in the database file" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = untitled(.Recording, .Some("Quarterly zebra review"))?
+        desk.store.create_meeting(meeting, [MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Xylophonist") }])?
+        let _ = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "Okapi.")?
+        let bytes = std.sys.Fs.read(desk.path("store/awaaz.sqlite"))?
+        for plain in ["zebra", "Xylophonist", "okapi", "Okapi", "meeting_lines"] { assert !holds_text(bytes, plain) }
+    }
+}
