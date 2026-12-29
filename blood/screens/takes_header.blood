@@ -1,0 +1,76 @@
+namespace awaaz.screens
+
+/// Where the day, the filter and the search go in the header.
+@derive(Copy, Eq, Show)
+pub struct HeaderFit {
+    /// The filter and the search are on a line of their own, under the day.
+    pub is_stacked: bool
+    pub search_width: f32
+}
+
+// ADR 0011 D135
+pub fn HeaderFit.of(width: f32, day: f32, filter: f32) -> HeaderFit {
+    let fixed = day + awaaz.look.Spacing.LG + filter + awaaz.look.Spacing.SM
+    if width >= fixed + awaaz.look.Journal.SEARCH_WIDTH { return HeaderFit { is_stacked: false, search_width: awaaz.look.Journal.SEARCH_WIDTH } }
+    if width >= fixed + awaaz.look.Journal.SEARCH_NARROW_WIDTH { return HeaderFit { is_stacked: false, search_width: awaaz.look.Journal.SEARCH_NARROW_WIDTH } }
+    HeaderFit { is_stacked: true, search_width: std.num.max(width - filter - awaaz.look.Spacing.SM, 0.0) }
+}
+
+/// The line under the day: its figures, or how many a search found.
+pub fn takes_subtitle(m: awaaz.models.HistoryModel) -> str {
+    if !m.is_searching() { return m.stats().meta_line() }
+    let count = m.filtered.len()
+    let results = if count == 1 { "1 result" } else { "$count results" }
+    if m.search_is_slow { "$results so far" } else { results }
+}
+
+fn filter_title(m: awaaz.models.HistoryModel) -> str {
+    for chip in m.chips() { if chip.filter == m.filter { return chip.menu_title() } }
+    "All apps"
+}
+
+// ADR 0011 D137
+fn takes_header(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, width: f32) {
+    let arrow = awaaz.look.Window.DAY_ARROW_SIZE
+    let margin = awaaz.look.Window.PAGE_MARGIN
+    let title = m.shown_day_title()
+    let subtitle = takes_subtitle(m)
+    let figures = awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }
+    let title_width = awaaz.look.tracked_width(mut v, title, awaaz.look.Journal.TITLE, awaaz.look.Journal.TITLE_TRACKING)
+    let day = std.num.max(title_width + 2.0 * awaaz.look.Spacing.XXS + arrow, v.measure_text(subtitle, figures.font(0.0)))
+    let filter = filter_title(m)
+    let filter_width = v.measure_text(filter, awaaz.look.Control.FONT.font(0.0)) + 2.0 * awaaz.look.Control.PADDING + awaaz.look.Spacing.SM + awaaz.look.symbol_box(awaaz.look.Journal.CHEVRON.size)
+    let fit = HeaderFit.of(width - 2.0 * margin, day, filter_width)
+    v.col("header", ui.Box { pad: ui.Insets { top: awaaz.look.PageHeader.TOP } }) { mut v =>
+        // The arrow before the day hangs in the margin.
+        v.row("line", ui.Box { align: .End, pad: ui.Insets { left: margin - arrow, right: margin, bottom: if fit.is_stacked { awaaz.look.Spacing.MD } else { awaaz.look.Journal.HEADER_BOTTOM - awaaz.look.Panel.EDGE_WIDTH } } }) { mut v =>
+            v.col("day", ui.Box { gap: awaaz.look.Journal.SUBTITLE_GAP }) { mut v =>
+                v.row("title", ui.Box { w: .Hug, h: .Fixed(awaaz.look.Journal.TITLE.line()), align: .Center, gap: awaaz.look.Spacing.XXS }) { mut v =>
+                    day_arrow(l, mut v, "previous", "Previous day", awaaz.look.Symbol.PREVIOUS_DAY, true, -1)
+                    l.tracked(mut v, "text", title, awaaz.look.Journal.TITLE, awaaz.look.Journal.TITLE_TRACKING, l.text_primary())
+                    day_arrow(l, mut v, "next", "Next day", awaaz.look.Symbol.NEXT_DAY, m.can_show_next_day(), 1)
+                }
+                v.row("subtitle", ui.Box { pad: ui.Insets { left: arrow } }) { mut v => l.text(mut v, "text", subtitle, figures, l.text_secondary()) }
+            }
+            if !fit.is_stacked { v.row("tools", ui.Box { w: .Hug, gap: awaaz.look.Spacing.SM }) { mut v => tools(l, mut v, page, m, filter, fit) } }
+        }
+        if fit.is_stacked {
+            v.row("tools", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: margin, right: margin, bottom: awaaz.look.Journal.HEADER_BOTTOM - awaaz.look.Panel.EDGE_WIDTH } }) { mut v => tools(l, mut v, page, m, filter, fit) }
+        }
+    }
+    l.divider_line(mut v, "divider", l.page())
+}
+
+fn tools(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, filter: str, fit: HeaderFit) {
+    l.button(mut v, "filter", filter, awaaz.look.ButtonSpec { chevron: true }, .FilterMenu)
+    let hint = if fit.search_width < awaaz.look.Journal.SEARCH_WIDTH { "Search takes" } else { "Search everything you said" }
+    l.field(mut v, "takes.search", hint, m.query, fit.search_width, awaaz.look.FieldLook { symbol: awaaz.look.Symbol.SEARCH, focused: page.search_focused }, l.page()) { move text => .Query(move text) }
+}
+
+fn day_arrow(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, key: str, name: str, symbol: str, enabled: bool, days: i64) {
+    let side = awaaz.look.Window.DAY_ARROW_SIZE
+    let style = v.style(ui.Style { opacity: if enabled { 1.0 } else { awaaz.look.Window.DISABLED_ARROW_OPACITY } })
+    v.row(key, ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v => l.symbol(mut v, "symbol", symbol, awaaz.look.Font.PAGE_TITLE, l.text_secondary()) }
+    v.describe_label(name)
+    if enabled { v.on_click(.ShowDay(days)) }
+}

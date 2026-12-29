@@ -1,0 +1,6 @@
+namespace awaaz.screens
+
+fn screen_takes_selected(mut w: World) {
+    w.page = .Takes
+    w.history.select(Sample.take_id(Sample.WITH_AUDIO), false)
+}

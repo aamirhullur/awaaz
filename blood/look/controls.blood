@@ -15,7 +15,7 @@ pub struct ButtonSpec {
 }
 
 /// SwiftUI's small image scale.
-const SMALL_SYMBOL: f32 = 0.8
+pub const SMALL_SYMBOL: f32 = 0.8
 
 fn rounded(radius: f32) -> ui.Style { ui.Style { radius, squircle: true } }
 
@@ -73,7 +73,7 @@ pub fn Look.card_rows<Msg>(l: Look, mut v: ui.View<Msg>, key: str, heading: str,
             v.row("heading", ui.Box { pad: ui.Insets { left: Spacing.XXS } }) { mut v => l.text(mut v, "text", heading, Card.HEADING, l.text_secondary()) }
         }
         let style = v.style(l.card_surface())
-        v.col("rows", ui.Box { style }, body)
+        v.col("rows", ui.Box { style }) { mut v => body(mut v) }
         if !note.is_empty() {
             v.col("note", ui.Box { pad: ui.Insets { left: Spacing.XXS, top: Spacing.XXS, right: Spacing.XXS } }) { mut v =>
                 let ink = v.style(ui.Style { font: Card.NOTE.font(0.0), color: .Some(l.text_tertiary()) })
@@ -108,7 +108,7 @@ pub fn Look.setting_row<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str,
                 v.text_box("detail", detail, .Fill, .Hug, ink)
             }
         }
-        v.row("trailing", ui.Box { w: .Hug, align: .Center, gap: Spacing.SM }, trailing)
+        v.row("trailing", ui.Box { w: .Hug, align: .Center, gap: Spacing.SM }) { mut v => trailing(mut v) }
     }
 }
 
@@ -160,7 +160,7 @@ pub fn Look.field<Msg>(l: Look, mut v: ui.View<Msg>, key: str, hint: str, value:
 pub fn Look.labeled<Msg>(l: Look, mut v: ui.View<Msg>, key: str, label: str, field: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { gap: Spacing.XS + Spacing.XXS }) { mut v =>
         l.text(mut v, "label", label, Field.LABEL, l.text_secondary())
-        v.col("field", ui.Box {}, field)
+        v.col("field", ui.Box {}) { mut v => field(mut v) }
     }
 }
 
@@ -170,7 +170,7 @@ pub fn Look.segmented<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, o
     let well = v.style(ui.Style { bg: .Some(l.well_deep()), ..rounded(Segmented.RADIUS) })
     let picked = v.style(ui.Style {
         bg: .Some(l.control()), border_w: Panel.EDGE_WIDTH / 2.0, border: .Some(l.hairline(l.control()))
-        shadow_blur: Segmented.SHADOW_RADIUS * 2.0, shadow_dy: Segmented.SHADOW_OFFSET, shadow_alpha: Segmented.SHADOW_OPACITY
+        shadow_blur: Segmented.SHADOW_RADIUS * SHADOW_BLUR, shadow_dy: Segmented.SHADOW_OFFSET, shadow_alpha: Segmented.SHADOW_OPACITY
         ..rounded(Segmented.SEGMENT_RADIUS)
     })
     v.row(key, ui.Box { w: .Hug, gap: Segmented.INSET, pad: ui.Insets.all(Segmented.INSET), style: well }) { mut v =>
@@ -235,7 +235,7 @@ pub fn Look.page_header<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str,
             l.tracked(mut v, "title", title, PageHeader.TITLE, PageHeader.TITLE_TRACKING, l.text_primary())
             if !subtitle.is_empty() { l.text(mut v, "subtitle", subtitle, Type { digits: true, ..PageHeader.SUBTITLE }, l.text_secondary()) }
         }
-        v.row("actions", ui.Box { w: .Hug, gap: PageHeader.ACTIONS_GAP, align: .Center }, actions)
+        v.row("actions", ui.Box { w: .Hug, gap: PageHeader.ACTIONS_GAP, align: .Center }) { mut v => actions(mut v) }
     }
 }
 

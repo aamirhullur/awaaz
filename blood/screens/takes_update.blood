@@ -1,0 +1,85 @@
+namespace awaaz.screens
+
+/// Does what `msg` asks of the page and the takes, and answers with what is left for the app.
+pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Option<view awaaz.store.TakeStore>, move msg: TakesMsg, now_ms: i64) -> TakesWish needs { awaaz.store.StoreHost } {
+    match move msg {
+        .ShowDay(days) => {
+            m.show_day_by(store, days, now_ms)
+            .None
+        }
+        .FilterMenu => .OpenFilterMenu
+        .Query(text) => {
+            m.set_query(store, text, now_ms)
+            .None
+        }
+        .Select(id) => {
+            m.select(id, false)
+            stopped(mut page)
+        }
+        .AddToSelection(id) => {
+            let ids = m.selection.clone()
+            if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
+            m.set_selection(move ids)
+            stopped(mut page)
+        }
+        .ClearSelection => {
+            m.set_selection(Set.new())
+            stopped(mut page)
+        }
+        .Copy(id) => {
+            let .Some(place) = m.place_of(id) else { return .None }
+            page.copied = .Some(id)
+            .CopyText(m.at(place).final_text.clone())
+        }
+        .CopySelection => {
+            let text = ""
+            for place in m.selected_rows() {
+                if !text.is_empty() { text.push("\n\n") }
+                text.push(m.at(place).final_text)
+            }
+            page.copied = .None
+            .CopyText(move text)
+        }
+        .ExportSelection => .Export(selected_ids(m))
+        .Play(id) => .Play(id)
+        .PasteAgain(id) => if m.paste_again(id) { .PasteAgain(id) } else { .None }
+        .FixAWord(id) => {
+            m.focus_text(store, id, now_ms)
+            .None
+        }
+        .Delete(id) => .Deleted(deleted(mut page, mut m, store, [id], now_ms))
+        .DeleteSelection => {
+            let ids = selected_ids(m)
+            if ids.len() > 1 {
+                page.deleting = .Some(move ids)
+                return .None
+            }
+            .Deleted(deleted(mut page, mut m, store, ids, now_ms))
+        }
+        .DeleteAsked => {
+            let asked = std.mem.replace(mut page.deleting, .None)
+            if asked is .Some(ids) { .Deleted(deleted(mut page, mut m, store, ids, now_ms)) } else { .None }
+        }
+        .DeleteCancelled => {
+            page.deleting = .None
+            .None
+        }
+    }
+}
+
+fn selected_ids(m: awaaz.models.HistoryModel) -> Vec<std.Uuid> {
+    let ids: Vec<std.Uuid> = []
+    for place in m.selected_rows() { ids.push(m.at(place).id) }
+    ids
+}
+
+fn stopped(mut page: TakesPage) -> TakesWish {
+    if page.playback.take is .None { return .None }
+    page.playback = Playback {}
+    .StopPlaying
+}
+
+fn deleted(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Option<view awaaz.store.TakeStore>, ids: [std.Uuid], now_ms: i64) -> Vec<awaaz.models.RemovedTake> needs { awaaz.store.StoreHost } {
+    let _ = stopped(mut page)
+    m.delete(store, ids, now_ms)
+}

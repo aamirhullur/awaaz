@@ -63,14 +63,19 @@ pub fn Look.paragraph<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t
     v.col(key, ui.Box { pad }) { mut v => v.text_box("text", text, .Fill, .Hug, style) }
 }
 
+/// How wide `Look.tracked` makes a line.
+pub fn tracked_width<Msg>(mut v: ui.View<Msg>, text: str, t: Type, tracking: f32) -> f32 {
+    let letters: u64 = 0
+    for _ in text.chars() { letters += 1 }
+    std.num.max(v.measure_text(text, t.font(0.0)) + tracking * letters.to_f32(), 0.0)
+}
+
 /// One line with SwiftUI's `tracking`. The Mac and Linux text engines space no letters, so each letter is placed.
 pub fn Look.tracked<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, tracking: f32, color: ui.Color) {
     let font = t.font(0.0)
     let style = v.style(ui.Style { font, color: .Some(color) })
-    let letters: u64 = 0
-    for _ in text.chars() { letters += 1 }
-    let width = v.measure_text(text, font) + tracking * letters.to_f32()
-    v.stack(key, ui.Box { w: .Fixed(std.num.max(width, 0.0)), h: .Fixed(t.line()) }) { mut v =>
+    let width = tracked_width(mut v, text, t, tracking)
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(t.line()) }) { mut v =>
         let at: u64 = 0
         let index: u64 = 0
         while at < text.len() {
