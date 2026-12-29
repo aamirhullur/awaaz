@@ -3,9 +3,19 @@ namespace awaaz.audio
 /// What an input reads: a microphone by its HAL number, or what a set of processes plays.
 @derive(Eq, Show)
 pub enum InputTarget {
-    Device { id: u32 }
+    // ADR 0003 D191
+    /// `is_track` for a meeting's microphone, which goes on one timeline with the call.
+    Device { id: u32, is_track: bool = false }
     /// The processes' HAL objects, sorted.
     Processes { objects: Vec<u32> }
+}
+
+/// Whether its buffers end where the host clock jumps, so that a meeting's tracks stay in step.
+pub fn InputTarget.splits_on_clock_break(t: InputTarget) -> bool {
+    match t {
+        .Device { is_track, .. } => is_track
+        .Processes { .. } => true
+    }
 }
 
 @derive(Copy, Eq, Show)

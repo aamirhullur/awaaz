@@ -48,7 +48,7 @@ priv layer FakeInputs(state: std.sync.Shared<std.sync.Mutex<FakeRoom>>): Inputs 
 
 priv fn target_name(target: InputTarget) -> str {
     match target {
-        .Device { id } => "$id"
+        .Device { id, .. } => "$id"
         .Processes { objects } => {
             let out = ""
             for object in objects {
@@ -83,6 +83,13 @@ priv fn opened(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>, name: str) -> Ve
         let out: Vec<u64> = []
         for i in 0..s.opened.len() { if target_name(s.opened[i].target) == name { out.push(i + 1) } }
         out
+    })
+}
+
+/// Whether each input opened was asked to split where the host clock jumps.
+priv fn splits(room: std.sync.Shared<std.sync.Mutex<FakeRoom>>) -> Vec<bool> {
+    std.sync.Shared.with_mutex<FakeRoom, Vec<bool>>(room, |mut s: FakeRoom| -> Vec<bool> {
+        [input.target.splits_on_clock_break() for input in s.opened]
     })
 }
 
