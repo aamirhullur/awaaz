@@ -1,7 +1,7 @@
 namespace awaaz.take
 
 /// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
-bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null }
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null }
 bundle Hands = { awaaz.store.StoreHost, std.sys.Env }
 
 /// 800,000,000 seconds after the start of 2001.

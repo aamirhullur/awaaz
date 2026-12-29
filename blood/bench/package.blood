@@ -1,5 +1,6 @@
+/// `awaaz.bench`: the parts of the comparison that no other package times. The Swift side is swift-bench/.
 Package {
     name: "awaaz.bench"
     entry: "awaaz.bench.main"
-    deps: [Dep { name: "awaaz.core" }]
+    deps: [Dep { name: "awaaz.parakeet", allow_ffi: true }]
 }
