@@ -1,0 +1,140 @@
+namespace awaaz.models
+
+/// What the browser extension says of a Google Meet call, one connection to a tab.
+@derive(Eq, Show)
+pub enum MeetSignal {
+    /// The names Meet draws on the call, the person included, and the meeting code when the address has one.
+    Roster { names: Vec<str>, code: Option<str> }
+    /// Someone other than the person began speaking, on the browser's clock.
+    Speaking { name: str, start_ms: i64 }
+    Stopped { name: str, end_ms: i64 }
+    /// The person's microphone was muted or unmuted.
+    Muted { value: bool }
+    /// The person left the call; nothing follows on this connection.
+    Left
+}
+
+/// A call is known by its meeting code, or by its connection until a roster gives one.
+@derive(Eq, Show)
+pub enum MeetCalls.Key { Code { code: str }, Call { id: i64 } }
+
+/// One Meet call and the connections that feed it.
+priv struct MeetCall {
+    key: MeetCalls.Key
+    signals: awaaz.meetings.MeetSignals
+    began_ms: i64
+    members: Vec<i64> = []
+}
+
+// ADR 0017 D37
+/// The Meet calls whose names are being sent, the oldest first; two tabs on one call feed one record.
+pub struct MeetCalls { priv calls: Vec<MeetCall> = [] }
+
+/// The most calls kept.
+pub const MeetCalls.LIMIT: u64 = 8
+
+pub fn MeetCalls.new() -> MeetCalls { MeetCalls {} }
+pub fn MeetCalls.len(m: MeetCalls) -> u64 { m.calls.len() }
+pub fn MeetCalls.at(m: MeetCalls, i: u64) -> view awaaz.meetings.MeetSignals from { m } { m.calls[i].signals }
+
+/// The call that began last and has not been left.
+pub fn MeetCalls.live(m: MeetCalls) -> Option<view awaaz.meetings.MeetSignals> from { m } {
+    let i = m.calls.len()
+    while i > 0 {
+        i -= 1
+        if m.calls[i].signals.left_at_ms is .None { return .Some(m.calls[i].signals) }
+    }
+    .None
+}
+
+// ADR 0017 D44
+/// The latest call that was on between two times, which names a meeting recorded then.
+pub fn MeetCalls.record(m: MeetCalls, start_ms: i64, end_ms: i64) -> Option<view awaaz.meetings.MeetSignals> from { m } {
+    let i = m.calls.len()
+    while i > 0 {
+        i -= 1
+        let left = m.calls[i].signals.left_at_ms ?? std.i64.MAX
+        if m.calls[i].began_ms <= end_ms && left >= start_ms { return .Some(m.calls[i].signals) }
+    }
+    .None
+}
+
+/// Takes what the connection `call` said at `now_ms`.
+pub fn MeetCalls.receive(mut m: MeetCalls, signal: MeetSignal, call: i64, now_ms: i64) {
+    let known = m.calls.find_index({ one => one.members.contains(call) })
+    let place: u64 = 0
+    match known {
+        .Some(at) => place = m.settle(call, at, signal)
+        .None => {
+            if signal is .Left { return }
+            place = m.join(call, key_of(signal, call), now_ms)
+        }
+    }
+    match signal {
+        // ADR 0015 D27
+        .Roster { names, code } => m.calls[place].signals.list(names, code)
+        .Speaking { name, start_ms } => m.calls[place].signals.speaking(name, start_ms)
+        .Stopped { name, end_ms } => m.calls[place].signals.stopped(name, end_ms)
+        .Muted { value } => m.calls[place].signals.mute(value)
+        .Left => {
+            m.calls[place].members.retain({ one => one != call })
+            if m.calls[place].members.is_empty() { m.calls[place].signals.leave(now_ms) }
+        }
+    }
+}
+
+/// Names from Meet were turned off: every call ends.
+pub fn MeetCalls.end(mut m: MeetCalls, now_ms: i64) {
+    for i in 0..m.calls.len() {
+        m.calls[i].signals.leave(now_ms)
+        m.calls[i].members.clear()
+    }
+}
+
+priv fn key_of(signal: MeetSignal, call: i64) -> MeetCalls.Key {
+    if signal is .Roster { code, .. } { if code is .Some(given) { return .Code { code: given.clone() } } }
+    .Call { id: call }
+}
+
+priv fn MeetCalls.place_of(m: MeetCalls, key: MeetCalls.Key) -> Option<u64> { m.calls.find_index({ one => one.key == key }) }
+
+// ADR 0017 D38
+priv fn MeetCalls.join(mut m: MeetCalls, call: i64, move key: MeetCalls.Key, now_ms: i64) -> u64 {
+    if m.place_of(key) is .Some(at) {
+        if m.calls[at].signals.left_at_ms is .None {
+            m.calls[at].members.push(call)
+            return at
+        }
+    }
+    // A call that was left is kept only until the next begins.
+    m.calls.retain({ one => one.signals.left_at_ms is .None })
+    if m.calls.len() >= MeetCalls.LIMIT { m.drop_at(0) }
+    m.calls.push(MeetCall { key, signals: awaaz.meetings.MeetSignals.new(), began_ms: now_ms, members: [call] })
+    m.calls.len() - 1
+}
+
+/// Where a connection's call is once `signal` gave its code: it joins the call already known by it.
+priv fn MeetCalls.settle(mut m: MeetCalls, call: i64, at: u64, signal: MeetSignal) -> u64 {
+    if m.calls[at].key is .Code { .. } { return at }
+    let key = key_of(signal, call)
+    if key is .Call { .. } { return at }
+    let known = m.place_of(key)
+    if known is .Some(target) {
+        if m.calls[target].signals.left_at_ms is .None {
+            let mine = m.calls[at].signals.clone()
+            m.calls[target].signals.merge(mine)
+            m.calls[target].members.push(call)
+            m.drop_at(at)
+            return if at < target { target - 1 } else { target }
+        }
+    }
+    m.calls[at].key = move key
+    m.calls[at].members = [call]
+    if known is .Some(left) {
+        m.drop_at(left)
+        return if left < at { at - 1 } else { at }
+    }
+    at
+}
+
+priv fn MeetCalls.drop_at(mut m: MeetCalls, at: u64) { let _ = (try m.calls.remove(at)).ok() }
