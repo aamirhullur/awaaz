@@ -263,7 +263,7 @@ struct Call {
 }
 struct HeldJob { ticket: u64, job: StoreJob }
 
-fn Call.new() -> Call needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+fn Call.new() -> Call needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
     let dir = std.r#test.TempDir.new()?
     errdefer std.r#test.TempDir.close_quiet(move dir)
     let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), awaaz.store.DataKey.random()?, true)?
@@ -323,7 +323,7 @@ fn Call.act(mut c: Call, move effect: RecordEffect) needs { Hands } {
         .WatchApp { .. } => { c.watchers += 1 }
         .EndWatch => { c.watchers = 0 }
         .Hear { ticket, samples } => {
-            if c.engine.holds { c.engine.inside = .Some(Piece { ticket, samples }) } else { c.hear(Piece { ticket, samples }) }
+            if c.engine.holds && !c.engine.is_held { c.engine.inside = .Some(Piece { ticket, samples }) } else { c.hear(Piece { ticket, samples }, false) }
         }
         .WaitForEngine => { if c.engine.loaded is .Some(loaded) { c.r.pieces_ready(loaded, now) } else { c.engine.awaits_load = true } }
         .CallEnding => ()
@@ -391,8 +391,9 @@ fn Call.end_track(mut c: Call, track: awaaz.meetings.Track) needs { Hands } {
     c.r.track_ended(track, c.now())
 }
 
-fn Call.hear(mut c: Call, piece: Piece) needs { Hands } {
-    let outcome = if c.engine.is_held {
+/// A piece already in the engine is heard whoever takes the recognizer.
+fn Call.hear(mut c: Call, piece: Piece, is_inside: bool) needs { Hands } {
+    let outcome = if c.engine.is_held && !is_inside {
         c.engine.awaits_free = true
         HearOutcome.Busy
     } else if c.engine.is_stuck {
@@ -414,7 +415,7 @@ fn Call.hear(mut c: Call, piece: Piece) needs { Hands } {
 
 fn Call.release_pieces(mut c: Call) needs { Hands } {
     c.engine.holds = false
-    if std.mem.take(mut c.engine.inside) is .Some(piece) { c.hear(piece) }
+    if std.mem.take(mut c.engine.inside) is .Some(piece) { c.hear(piece, true) }
     c.settle()
 }
 
@@ -466,11 +467,12 @@ fn Call.play(mut c: Call, seconds: f64) needs { Hands } {
         let track = if is_call { awaaz.meetings.Track.Call } else { awaaz.meetings.Track.You }
         let (at, made) = if is_call { c.them.take() } else { c.you.take() }
         let end = at + made.buffer.seconds()
-        if c.keeps_time { c.advance(((end - c.host) * 1000.0).to_i64()) }
+        if c.keeps_time { c.advance(awaaz.audio.rounded((end - c.host) * 1000.0).to_i64()) }
         c.host = end
         if c.running[place_of(track)] { c.r.audio(track, move made, c.now()) }
         c.settle()
     }
+    if c.keeps_time { c.advance(awaaz.audio.rounded((seconds - c.host) * 1000.0).to_i64()) }
     c.host = seconds
     c.played = seconds
 }
@@ -600,3 +602,30 @@ fn Call.has_no_audio(c: Call) -> bool needs { Hands } {
     for name in names { if !name.starts_with("awaaz.sqlite") { return false } }
     !names.is_empty()
 }
+
+fn Call.pause(mut c: Call) needs { Hands } {
+    c.r.pause(c.now())
+    c.settle()
+}
+fn Call.resume(mut c: Call) needs { Hands } {
+    c.r.resume(c.now())
+    c.settle()
+}
+fn Call.mark(mut c: Call) needs { Hands } {
+    c.r.mark(c.now())
+    c.settle()
+}
+fn Call.drain(mut c: Call) -> bool needs { Hands } {
+    let waits = c.r.drain_at_quit(c.now())
+    c.settle()
+    waits
+}
+fn Call.quit(mut c: Call) needs { Hands } {
+    c.r.end_at_quit(.Some(c.store), c.now())
+    c.settle()
+}
+fn Call.bookmarks(c: Call) -> Vec<f64> needs { Hands } {
+    let read = try c.store.bookmarks(c.meeting)
+    if read is .Ok(found) { found.clone() } else { [] }
+}
+fn Call.rows(c: Call) -> u64 { c.r.session.excerpt.rows.len() }

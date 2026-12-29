@@ -39,3 +39,869 @@ test "a whole call becomes ordered lines in the store" {
         c.close()
     }
 }
+
+/// Seconds from the rig's start until `tick` is due, `.None` when nothing waits.
+fn Call.due_in(c: Call) -> Option<i64> { if c.r.next_due() is .Some(at) { .Some(at - c.now_ms) } else { .None } }
+
+// ADR 0001 D72
+test "a press mid piece starts the take at once and keeps the piece" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(10.0)
+        c.engine.holds = true
+        c.start()
+        c.play(4.0)
+        assert c.engine.inside is .Some(_)
+        c.press()
+        assert c.begins == 1
+        c.release_pieces()
+        c.play(10.0)
+        assert c.lines().len() == 1
+        c.release()
+        assert c.heard() == ["welcome to awaz", "great let us begin"]
+        assert c.engine.pieces_heard == 2
+        c.close()
+    }
+}
+
+// ADR 0017 D15
+test "dictation mid call never reaches the transcript" {
+    provide { Machine } {
+        let c = Call.new()?
+        // The panel places a dictation by the wall clock.
+        c.keeps_time = true
+        c.them.pause(12.0)
+        c.you.pause(1.0)
+        c.you.say(3.0, 0.2)
+        c.you.say(2.0, 0.5)
+        c.you.say(2.0, 0.25)
+        c.you.pause(4.0)
+        c.start()
+        c.play(4.0)
+        c.press()
+        c.play(6.0)
+        c.release()
+        c.play(12.0)
+        assert c.lines().len() == 2
+        let said = c.texts()
+        assert [row.content.clone() for row in c.r.session.excerpt.rows] == [awaaz.models.ExcerptContent.Line { track: .You, text: said[0].clone() }, .Dictation, .Line { track: .You, text: said[1].clone() }]
+        c.stop()
+        assert c.heard() == ["yes I hear you", "after the take"]
+        let lines = c.lines()
+        assert near(lines[0].end, 4.0, 0.1)
+        assert near(lines[1].start, 6.0, 0.05)
+        c.close()
+    }
+}
+
+// ADR 0017 D4
+test "the call's echo is dropped on speakers only" {
+    provide { Machine } {
+        for (on_speakers, kept) in [(true, 2u64), (false, 3u64)] {
+            let c = Call.new()?
+            c.on_speakers = on_speakers
+            c.them.pause(0.5)
+            c.them.say(2.5, 0.3)
+            c.them.pause(5.0)
+            c.you.pause(0.65)
+            c.you.say(2.5, 0.06)
+            c.you.pause(1.35)
+            c.you.say(1.5, 0.2)
+            c.you.pause(2.0)
+            c.start()
+            c.play(8.0)
+            assert c.engine.pieces_heard == 3
+            c.stop()
+            let lines = c.lines()
+            assert lines.len() == kept
+            assert [line.heard.clone() for line in lines if line.track == .Call] == ["welcome to awaz"]
+            assert lines[lines.len() - 1].heard == "yes I hear you"
+            assert [line.id for line in lines if line.track == .You].len() == kept - 1
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D10
+test "the meeting ends fifteen seconds after the call app leaves the microphone" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.on_speakers = true
+        c.them.pause(20.0)
+        c.you.pause(15.0)
+        c.you.say(1.5, 0.2)
+        c.you.pause(3.5)
+        c.start()
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.play(20.0)
+        assert c.heard() == ["yes I hear you"]
+        c.advance(14_000)
+        assert c.is_recording()
+        c.advance(1_000)
+        assert c.r.session.phase is .Idle
+        assert c.state() == .Ready
+        assert c.running == [false, false]
+        c.close()
+    }
+}
+
+// ADR 0017 D10
+test "a call app back inside the grace keeps the meeting going" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.say(2.0, 0.3)
+        c.them.pause(1.0)
+        c.you.pause(3.0)
+        c.start()
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.advance(10_000)
+        c.post(true, false)
+        assert c.due_in() == .Some(50_000)
+        c.play(3.0)
+        assert c.engine.pieces_heard == 1
+        // Speech alone starts no grace.
+        assert c.due_in() == .Some(50_000)
+        c.advance(60_000)
+        assert c.is_recording() && c.running[0]
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.advance(15_000)
+        assert c.r.session.phase is .Idle
+        c.close()
+    }
+}
+
+// ADR 0017 D10
+test "a muted call app that still plays keeps the meeting going" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.you.pause(3.0)
+        c.start()
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.advance(5_000)
+        c.post(false, true)
+        assert c.due_in() == .Some(55_000)
+        c.advance(60_000)
+        assert c.is_recording()
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.advance(15_000)
+        assert c.r.session.phase is .Idle
+        c.close()
+    }
+}
+
+// ADR 0017 D10
+test "a call app that only plays ends the meeting two quiet minutes after the call was heard" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.say(2.0, 0.3)
+        c.them.pause(1.0)
+        c.you.pause(3.0)
+        c.start()
+        c.post(false, true)
+        c.advance(60_000)
+        c.play(3.0)
+        assert c.engine.pieces_heard == 1
+        c.advance(134_000)
+        assert c.is_recording()
+        c.advance(1_000)
+        assert c.r.session.phase is .Idle
+        c.close()
+    }
+}
+
+// ADR 0017 D10
+test "a muted call that keeps talking never ends" {
+    provide { Machine } {
+        let c = Call.new()?
+        for _ in 0..5 {
+            c.them.say(2.0, 0.3)
+            c.them.pause(1.0)
+        }
+        c.you.pause(15.0)
+        c.start()
+        c.post(false, false)
+        for turn in 1..6 {
+            c.play(turn.to_f64() * 3.0)
+            assert c.engine.pieces_heard == turn
+            c.advance(14_000)
+            assert c.is_recording()
+        }
+        assert c.heard().len() == 5
+        c.close()
+    }
+}
+
+// ADR 0017 D14
+test "quit ends the meeting and keeps the lines still held" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.on_speakers = true
+        c.them.pause(1.0)
+        c.you.pause(0.5)
+        c.you.say(2.0, 0.2)
+        c.you.pause(1.5)
+        c.start()
+        c.play(4.0)
+        assert c.engine.pieces_heard == 1
+        // On speakers a line of the person's waits for the call.
+        assert c.lines().is_empty()
+        c.quit()
+        assert c.r.session.phase is .Idle
+        assert c.heard() == ["yes I hear you"]
+        assert c.state() == .Interrupted
+        assert c.transcript().meeting.ended_at_ms is .Some(_)
+        assert c.running == [false, false]
+        c.close()
+    }
+}
+
+// ADR 0007 D107
+test "a meeting the app stopped in is interrupted at the next launch" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.start()
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.play(5.5)
+        assert c.state() == .Recording
+        // The app dies here: nothing ends the call.
+        c.r = MeetingRecorder.new()
+        c.running = [false, false]
+        c.watchers = 0
+        assert !c.start_from(found())
+        assert c.r.open(c.store)
+        assert c.state() == .Interrupted
+        assert c.heard() == ["welcome to awaz"]
+        c.close()
+    }
+}
+
+// ADR 0017 D9
+test "nothing runs before or after a meeting" {
+    provide { Machine } {
+        let c = Call.new()?
+        assert c.due_in() is .None && c.watchers == 0 && c.starts == [0, 0] && !c.r.is_live()
+        c.start()
+        assert c.watchers == 1 && c.r.is_live()
+        assert c.r.call_app_id() == .Some(CALL_APP)
+        c.stop()
+        assert c.watchers == 0 && c.due_in() is .None && !c.r.is_live()
+        assert c.r.call_app_id() is .None
+        assert c.running == [false, false]
+        assert c.r.session.recording() is .None
+        c.close()
+    }
+}
+
+// ADR 0017 D19
+test "while paused the end waits for resume" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(1.0)
+        for _ in 0..4 {
+            c.them.say(2.0, 0.3)
+            c.them.pause(1.0)
+        }
+        c.you.pause(13.0)
+        c.start()
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.pause()
+        assert c.due_in() == .Some(60_000)
+        c.play(13.0)
+        c.advance(30_000)
+        assert c.is_recording()
+        c.resume()
+        assert c.due_in() == .Some(15_000)
+        c.advance(14_000)
+        assert c.is_recording()
+        c.advance(1_000)
+        assert c.r.session.phase is .Idle
+        assert c.engine.pieces_heard == 0
+        c.close()
+    }
+}
+
+// ADR 0017 D19
+test "pause drops what is said while paused and keeps the meeting" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.25)
+        c.them.pause(2.5)
+        c.you.pause(5.5)
+        c.you.say(1.5, 0.2)
+        c.you.pause(7.0)
+        c.start()
+        c.play(4.0)
+        assert c.lines().len() == 1
+        c.pause()
+        assert c.r.session.is_paused && !c.r.session.can_mark()
+        c.play(9.0)
+        c.resume()
+        assert !c.r.session.is_paused
+        c.play(14.0)
+        assert c.lines().len() == 2
+        c.stop()
+        assert c.heard() == ["welcome to awaz", "after the take"]
+        assert c.engine.pieces_heard == 2
+        for line in c.lines() { assert line.end <= 4.0 || line.start >= 9.0 }
+        assert c.starts == [1, 1]
+        c.close()
+    }
+}
+
+// ADR 0017 D19
+test "a line said before pause is kept when its hearing ends after" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(10.0)
+        c.engine.holds = true
+        c.start()
+        c.play(4.0)
+        assert c.engine.inside is .Some(_)
+        c.pause()
+        c.play(10.0)
+        c.release_pieces()
+        assert c.lines().len() == 1
+        c.stop()
+        assert c.heard() == ["welcome to awaz"]
+        assert c.engine.pieces_heard == 1
+        c.close()
+    }
+}
+
+// ADR 0017 D19
+// ADR 0017 D23
+test "a take beginning mid call gives the keys back, paused or not" {
+    provide { Machine } {
+        for is_paused in [false, true] {
+            let c = Call.new()?
+            c.start()
+            if is_paused { c.pause() }
+            c.press()
+            assert c.begins == 1
+            c.release()
+            c.close()
+        }
+    }
+}
+
+test "a take while paused does not reopen the you track" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(14.0)
+        c.you.pause(1.0)
+        c.you.say(2.0, 0.5)
+        c.you.pause(1.0)
+        c.you.say(2.0, 0.2)
+        c.you.pause(1.5)
+        c.you.say(2.0, 0.25)
+        c.you.pause(4.5)
+        c.start()
+        c.play(0.5)
+        c.pause()
+        c.play(1.0)
+        c.press()
+        c.play(3.0)
+        c.release()
+        c.play(6.5)
+        c.resume()
+        c.play(14.0)
+        assert c.lines().len() == 1
+        assert c.rows() > 0
+        for row in c.r.session.excerpt.rows { assert row.content != .Dictation }
+        c.stop()
+        assert c.heard() == ["after the take"]
+        c.close()
+    }
+}
+
+// ADR 0017 D17
+test "a mark cuts the audio sent after it" {
+    let you = Voice {}
+    you.pause(1.0)
+    you.say(2.0, 0.5)
+    you.pause(1.0)
+    you.say(2.0, 0.25)
+    you.pause(2.0)
+    let f = TrackFollower.new(.You, awaaz.audio.host_time(HOST_ORIGIN))
+    let cuts: Vec<Option<TrackCut>> = [f.skip(awaaz.audio.host_time(HOST_ORIGIN + 0.5))]
+    let has_kept = false
+    for one in you.buffers {
+        if one.at >= 3.5 && !has_kept {
+            f.keep(awaaz.audio.host_time(HOST_ORIGIN + 3.5))
+            has_kept = true
+        }
+        cuts.push(f.audio(captured(one.at, one.samples)))
+    }
+    cuts.push(.Some(f.finish()))
+    let passed: Vec<f32> = []
+    let phrases: u64 = 0
+    for cut in cuts {
+        let .Some(told) = cut else { continue }
+        for event in told.events {
+            match event {
+                .Audio { samples, .. } => { for x in samples { passed.push(x) } }
+                .Ended { .. } => { phrases += 1 }
+                _ => ()
+            }
+        }
+    }
+    assert phrases == 1
+    assert loudness_of(passed) == 25
+}
+
+// ADR 0017 D21
+test "mark saves the moment, flags its line and shows its tag for a moment" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.5)
+        c.you.pause(6.0)
+        c.mark()
+        c.start()
+        c.play(4.0)
+        assert c.rows() == 1
+        c.mark()
+        let marks = c.bookmarks()
+        assert marks.len() == 1
+        assert near(marks[0], 4.0, 0.01)
+        assert c.r.session.marked_minute == .Some(0)
+        assert c.r.session.excerpt.flagged() == c.first_row_set()
+        assert c.due_in() == .Some(1_500)
+        c.advance(1_499)
+        assert c.r.session.marked_minute == .Some(0)
+        c.advance(1)
+        assert c.r.session.marked_minute is .None
+        c.pause()
+        c.mark()
+        assert c.bookmarks().len() == 1
+        assert c.r.session.marked_minute is .None
+        c.stop()
+        assert c.bookmarks().len() == 1
+        assert c.due_in() is .None
+        c.close()
+    }
+}
+
+// ADR 0017 D22
+test "the call's lines and marks leave the panel when it ends" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.5)
+        c.you.pause(6.0)
+        c.start()
+        c.play(4.0)
+        assert c.rows() > 0
+        c.mark()
+        assert !c.r.session.excerpt.flagged().is_empty()
+        c.stop()
+        assert c.rows() == 0 && c.r.session.excerpt.flagged().is_empty()
+        c.close()
+    }
+}
+
+// ADR 0017 D20
+test "the minute counts only while a meeting records" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.start()
+        assert c.r.session.minute == 0
+        assert c.due_in() == .Some(60_000)
+        c.advance(59_000)
+        assert c.r.session.minute == 0
+        c.advance(1_000)
+        assert c.r.session.minute == 1
+        c.pause()
+        assert c.due_in() == .Some(60_000)
+        c.advance(60_000)
+        assert c.r.session.minute == 2
+        c.resume()
+        c.stop()
+        assert c.due_in() is .None
+        c.close()
+    }
+}
+
+// ADR 0017 D13
+test "a stop while the engine loads waits for it and hears every phrase" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.engine.loaded = .None
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(3.0)
+        c.you.say(1.5, 0.2)
+        c.you.pause(5.5)
+        c.start()
+        c.play(10.0)
+        assert c.engine.refusals > 0
+        c.stop()
+        assert c.running == [false, false] && c.engine.awaits_load
+        assert c.r.session.recording() is .Some(_)
+        c.load(true)
+        assert c.heard() == ["welcome to awaz", "yes I hear you", "great let us begin"]
+        assert c.state() == .Ready
+        c.close()
+    }
+}
+
+// ADR 0017 D13
+test "a stop with no engine to hear ends the meeting at once" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.engine.loaded = .Some(false)
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(5.5)
+        c.start()
+        c.play(5.5)
+        assert c.engine.refusals > 0
+        c.stop()
+        assert c.lines().is_empty()
+        assert c.state() == .Ready
+        assert c.engine.pieces_heard == 0
+        c.close()
+    }
+}
+
+// ADR 0001 D74
+test "a stop ends when the last take is never put away" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(5.5)
+        c.start()
+        c.engine.is_held = true
+        c.play(5.5)
+        c.stop()
+        assert c.r.session.recording() is .Some(_)
+        c.engine.is_stuck = true
+        c.free_recognizer()
+        assert c.r.session.phase is .Idle
+        // The phrase the stuck recognizer could not hear is lost.
+        assert c.lines().is_empty()
+        assert c.state() == .Ready
+        c.close()
+    }
+}
+
+// ADR 0002 D194
+test "a phrase waits for the engine of a take already typed" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(5.5)
+        c.start()
+        c.press()
+        c.r.dictation_ended(c.now_ms, c.now())
+        c.settle()
+        c.play(5.5)
+        assert c.engine.awaits_free && c.engine.pieces_heard == 0
+        c.free_recognizer()
+        assert c.heard() == ["welcome to awaz"]
+        c.close()
+    }
+}
+
+// ADR 0001 D74
+test "phrases wait out a stuck recognizer and are heard once it comes back" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(11.0)
+        c.start()
+        c.engine.is_stuck = true
+        c.play(5.5)
+        assert c.lines().is_empty()
+        assert c.r.has_window_due()
+        c.engine.is_stuck = false
+        c.free_recognizer()
+        c.play(11.0)
+        assert c.heard() == ["welcome to awaz", "great let us begin"]
+        c.close()
+    }
+}
+
+// ADR 0001 D74
+test "a quit while a phrase waits for a put away never reaches the engine" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(5.5)
+        c.start()
+        c.engine.is_held = true
+        c.play(5.5)
+        assert c.engine.awaits_free
+        c.quit()
+        c.free_recognizer()
+        assert c.engine.pieces_heard == 0
+        assert c.state() == .Interrupted
+        c.close()
+    }
+}
+
+// ADR 0017 D13
+test "a stop with a piece in the engine and speech still open hears it all" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.you.pause(3.0)
+        c.you.say(1.5, 0.2)
+        c.you.pause(2.5)
+        c.engine.holds = true
+        c.start()
+        c.play(7.0)
+        assert c.engine.inside is .Some(_)
+        c.stop()
+        assert c.running == [false, false]
+        c.release_pieces()
+        assert c.heard() == ["welcome to awaz", "yes I hear you", "great let us begin"]
+        assert c.engine.pieces_heard == 3
+        c.close()
+    }
+}
+
+// ADR 0017 D13
+test "a stop while a take holds the recognizer hears the queue after it" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(1.0)
+        c.you.pause(8.0)
+        c.start()
+        c.press()
+        c.play(8.0)
+        c.stop()
+        assert c.running == [false, false] && c.lines().is_empty()
+        c.release()
+        assert c.heard() == ["welcome to awaz", "great let us begin"]
+        c.close()
+    }
+}
+
+// ADR 0003 D193
+test "a phrase longer than ten seconds is one line heard in one window" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(11.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(14.5)
+        c.start()
+        c.play(14.5)
+        assert c.lines().len() == 1
+        c.stop()
+        assert c.heard() == ["welcome to awaz"]
+        assert c.engine.pieces_heard == 1
+        let lines = c.lines()
+        assert near(lines[0].start, 0.3, 0.05) && near(lines[0].end, 11.7, 0.05)
+        c.close()
+    }
+}
+
+// ADR 0002 D185
+test "a long turn turns final about every twelve seconds and shows as one row" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.engine.script = []
+        c.them.pause(0.5)
+        let said: Vec<str> = []
+        for index in 0..53 {
+            c.them.say(0.4, (10 + index % 40).to_f64() / 100.0)
+            c.them.pause(0.35)
+            said.push("w${10 + index % 40}")
+        }
+        c.them.pause(3.0)
+        c.you.pause(c.them.at)
+        c.start()
+        c.play(20.0)
+        assert c.lines().len() >= 1
+        c.play(c.them.at)
+        assert c.r.session.excerpt.rows[c.rows() - 1].end >= 40.0
+        let lines = c.lines()
+        let words: Vec<str> = []
+        for line in lines { for word in line.heard.split(" ") { words.push(word.clone()) } }
+        assert words == said
+        assert lines.len() >= 3
+        for i in 1..lines.len() { assert near(lines[i].start, lines[i - 1].end, 0.000001) }
+        assert [row.id for row in c.r.session.excerpt.rows if row.is_call()].len() == 1
+        c.close()
+    }
+}
+
+// ADR 0017 D14
+test "a quit drain ends in two seconds when the engine is stuck" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(3.0, 0.3)
+        c.you.pause(3.5)
+        c.start()
+        c.engine.holds = true
+        c.play(3.5)
+        assert c.drain()
+        assert c.engine.inside is .Some(_)
+        c.advance(QUIT_DRAIN_MS)
+        assert !c.r.is_drained()
+        c.quit()
+        c.release_pieces()
+        assert c.lines().is_empty()
+        assert c.state() == .Interrupted
+        c.close()
+    }
+}
+
+// ADR 0017 D14
+test "a quit drain ends in two seconds when a capture never stops" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(3.0, 0.3)
+        c.you.pause(3.5)
+        c.start()
+        c.play(3.5)
+        c.holds_stops = true
+        assert c.drain()
+        c.advance(QUIT_DRAIN_MS)
+        assert !c.r.is_drained()
+        c.quit()
+        c.end_track(.Call)
+        c.settle()
+        assert c.running == [false, false]
+        assert c.state() == .Interrupted
+        c.close()
+    }
+}
+
+// ADR 0017 D14
+test "a quit while stop hears the last phrase still keeps its words" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(3.0, 0.3)
+        c.you.pause(3.5)
+        c.engine.holds = true
+        c.start()
+        c.play(3.5)
+        c.stop()
+        assert c.engine.inside is .Some(_)
+        assert c.drain()
+        c.release_pieces()
+        assert c.r.is_drained()
+        c.quit()
+        assert c.heard() == ["welcome to awaz"]
+        c.close()
+    }
+}
+
+// ADR 0017 D1
+test "a you phrase older than an open call phrase is heard first" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.engine.loaded = .None
+        c.you.pause(0.5)
+        c.you.say(1.5, 0.2)
+        c.you.pause(14.0)
+        c.them.pause(1.0)
+        c.them.say(15.0, 0.3)
+        c.start()
+        c.play(16.0)
+        assert c.engine.refusals > 0
+        assert c.r.unheard() > 16.0
+        c.load(true)
+        assert c.engine.order.len() >= 2
+        assert c.engine.order[0] == "yes I hear you"
+        c.close()
+    }
+}
+
+// ADR 0002 D187
+test "a phrase a cut left no audio of is never sent to the engine" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(17.0)
+        c.you.pause(0.5)
+        c.you.say(16.0, 0.2)
+        c.you.pause(0.5)
+        c.start()
+        c.play(17.0)
+        assert c.lines().len() == 1
+        let before = c.engine.pieces_heard
+        c.host = 1.0
+        c.press()
+        c.release()
+        c.stop()
+        assert c.engine.pieces_heard == before
+        assert c.lines().len() == 1
+        c.close()
+    }
+}
+
+// ADR 0003 D194
+test "a phrase the engine fails on leaves no level behind" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.engine.broken = true
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.0)
+        c.you.pause(4.5)
+        c.start()
+        c.play(4.5)
+        assert c.engine.calls == 1 && !c.r.has_window_due()
+        assert c.lines().is_empty()
+        assert c.r.levels_held() == 0
+        c.close()
+    }
+}
+
+fn Call.first_row_set(c: Call) -> Set<u64> {
+    let one: Set<u64> = Set.new()
+    one.insert(c.r.session.excerpt.rows[0].id)
+    one
+}
