@@ -35,6 +35,8 @@ pub struct FakeMac {
     pub says: Vec<str> = ["hello there", "and again"]
     pub refusals: u64 = 0
     pub used_fallback: bool = false
+    /// The words the engine keeps, when not those of its text.
+    pub heard: Option<str> = .None
     session: Option<std.Uuid> = .None
     text: str = ""
     pub sessions: u64 = 0
@@ -354,7 +356,7 @@ fn FakeMac.carry_out(mut m: FakeMac, name: str, move effect: awaaz.take.TakeCoor
             if name == "FinishRecognition" {
                 let words: Vec<awaaz.core.HeardWord> = []
                 let at: f64 = 0.0
-                for word in m.text.split(" ") {
+                for word in (m.heard ?? m.text).split(" ") {
                     words.push(awaaz.core.HeardWord { text: word.clone(), start: at, end: at + 0.3, confidence: 0.97, alternatives: [] })
                     at += 0.4
                 }

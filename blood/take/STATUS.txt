@@ -3,42 +3,59 @@ awaaz.take: the part of Sources/Awaaz/Take that needs no AppKit
 Files
 AudioPump.swift          partly: AudioPump.receive keeps the samples, the levels and the first-audio log line, and says whether the recognizer is fed. Feeding it and writing the m4a are the caller's.
 BoxesModel.swift         ported: box_keys.blood, boxes_model.blood. The store is an argument, so record changes memory and save writes it.
-Delivery.swift           ported: delivery.blood
+Delivery.swift           ported in awaaz.models, with RemovedTake
 FocusReturn.swift        ported: focus_return.blood over `service AppActivation`, which the Mac layer implements. The end-to-end mode's "stay in the background" check is the caller's.
 Landing.swift            ported: FrontApp in delivery.blood; asking NSWorkspace is the Mac layer's
 LineBreaks.swift         ported
 LineDictionary.swift, TextRules.swift   ported: text_rules.blood. TextRules builds its two shapers once, where Swift builds one for every text.
-MissedTake, RecordedAudio, RemovedTake, TakeAudio   ported: delivery.blood
+MissedTake, RecordedAudio, TakeAudio   ported: delivery.blood
 RecognizerLine.swift, Turn.swift   ported as one state machine: recognizer_line.blood. The waiting, hearing and cancelling tasks are the caller's, driven by free, piece_gate, next_due and tick.
 TakePruner.swift         ported: take_pruner.blood. It runs where it is called and returns whether the pages reload and when to wake. The evidence window repeats FixLearner's 30 days.
 TakeSamples.swift        ported: take_samples.blood
-From other folders, because the above need them:
-  Preview/PreviewPhase, PreviewIndicator, PreviewNotice, Trace/TraceStyle   ported: preview_phase.blood, preview_notice.blood
-  Brand: only the trace's numbers and tracePoint (brand_trace.blood)
-  SwiftUI's Spring for one damping ratio below 1 (spring.blood), from the equation of a damped spring. Its values were not compared with SwiftUI's.
+The pill, its notices and the trace are awaaz.models'; this package uses them there.
+TakeCoordinator.swift    ported as one state machine: take_coordinator.blood (the key, the machine, time), take_hearing.blood (microphone, recognizer, words, end), take_landing.blood (field, paste, carry, history), take_again.blood (undo, copy, paste again), take_effects.blood (what the host does), turn_line.blood.
+
+How a host runs TakeCoordinator
+  Each call is an event and returns effects to carry out in order. The comment on each effect names the event that answers it.
+  Paste, Copy, Drop, PasteAgain and CopyAgain are answered before the next event, or a key could come between a paste and its receipt. ReadPress is answered before the next key.
+  next_due says when tick has work. After each event the host also calls preview.take_events.
+  The host replaces `rules` when the dictionary changes, and sets yields_hotkey, meeting_app, system_locale, store_is_open and cutter_is_installed.
+  A take that is over stays inside until its microphone and engine are free, so capture_ended and engine_freed must come for every take that started them.
+Left to the host, so not in TakeCoordinator
+  hear(audio:) for remote requests: it uses `line` (begin_remote, remote_opened, free) and remote_ended. The learning's watches and notices. Meetings' own turns. Opening the store. Registering the shortcuts. Reading the press again while the panel gives way. The debug log of screen words that the development build writes.
+Different from Swift
+  One clock, in milliseconds since 1970: a change of the Mac's clock during a take moves its limits, where Swift's ContinuousClock does not move.
+  A press whose read finds Awaaz's panel in front is armed with an empty context, then context_read fills it, as Swift does; the wait's steps are the host's.
+
 Not ported:
   CarryOutline, FrontChanges   AppKit windows and notifications
   FieldWatching                the watcher is awaaz.insert's FieldWatcher; the relay is a channel to it
   FileFeed                     decodes through AVAudioFile
   LiveEngine                   routes between Apple's recognizer and Parakeet
-  TakeCoordinator              2,202 lines that join all of these to AppKit, SwiftUI models and the engines. No Blood code runs a whole take yet.
 
 A difference in RecognizerLine: a piece already waiting for an engine hears Busy as soon as a take holds the line. Swift lets it wait until the engine is free, then says busy.
 
 Tests
-LevelHistoryTests, FocusReturnTests, GlobeKeyUsageTests, TextRulesTests, PreviewPhaseTests, LineBreaksTests, BoxStorageTests   all ported
+FocusReturnTests, TextRulesTests, LineBreaksTests, BoxStorageTests   all ported. Those of the pill, the trace and the globe key are in awaaz.models.
   FocusReturnTests: the two "activation arrives" tests are one; the fake gives its notes in order instead of from another task.
 TakePrunerTests    all ported against SQLCipher. The two about privacy actions ask the store's has_history, since HistoryModel is not ported. The two expiring tests are one.
 BrowserBoxTests    the three about BoxesModel; the Chromium and never-mute ones belong to other files. Browsers has its tests in awaaz.core.
-MissedTakeTests    the first five; HistoryRow's half of the first is left out. The other 15 need HistoryModel or TakeCoordinator.
+MissedTakeTests    the first five here, less HistoryRow's half of the first; those with the Rig in blood/take_demo. The ones with HistoryModel are in awaaz.models.
 AudioPumpTests     samples, and the refused and cancelled takes (one flag). aTakeWithARecordingKeepsBoth needs the m4a recorder.
-StuckRecognizerTests, RemoteTakeTests, TakeLineTests, TakeDeadlineTests   not ported: they drive TakeCoordinator. recognizer_line_tests.blood has new tests of the same rules, which do not replace them.
+TakeCoordinatorTests   all ported: take_coordinator_tests.blood; the lock's hint is checked with the double tap in take_demo.
+Those that drive a whole coordinator are in blood/take_demo, as events against a pretend Mac:
+  TakeDeadlineTests, HotkeyTakeTests, OtherAudioTakeTests, ScreenWordsTakeTests   all ported
+  CutTakeTests          all but theCutKeepsWhereEveryWordCameFrom (rules only) and withoutACutter, which is the same as no model installed here
+  StuckRecognizerTests  the four about takes. The five that send an audio file need hear(audio:).
+  RemoteTakeTests       aPressDuringARemoteRequest, from the line's side. The other cases need hear(audio:).
+  MissedTakeTests       the Rig's. The clipboard put back after a refused write is Paster's.
+  LandingTakeTests      all the coordinator decides. Left out: the ones that check which thread asks another app, the card standing aside (AppKit), the wait for the app that comes back, the Chromium lookup, a page with no site, and aFieldWhoseFocusMovesLate waits on a held answer, not on a notice.
+  TakeCoordinatorLearningTests   seven: the fallback, the kept words, what the dictionary changed, a snippet, and three about undo. The rest test TakeLearning, or put a word back. aLearnedRuleOutOfReach and provenanceLeavesThePastedText are not ported.
+  TakeLineTests         not ported: learning's notices, not the coordinator
+  Added: the order of a take's effects, a slow finish settled on live words, a microphone that falls back or fails, and 399 made-up orders of keys and answers.
 
 macOS: nothing here has run on a Mac.
 
 Benches (benches.blood, blood bench -O3, median). Nothing was tuned after measuring.
-  one frame of the trace, 41 points      122 ns
-  a level pushed                          53 ns
-  a released trace's whole glide          21 us
   a meeting line, 62 words and 60 rules    2.1 us
   the line dictionary found unchanged      2.0 us

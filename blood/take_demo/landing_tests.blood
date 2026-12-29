@@ -1,0 +1,573 @@
+namespace awaaz.take.demo
+
+/// Nothing focused, in Tern Pad. The landing waits a millisecond, and a carry an hour.
+fn landing_with(move settings: awaaz.core.Settings) -> FakeMac {
+    let m = FakeMac.new(move settings, awaaz.take.TakeCoordinator.Waits { landing_settle_ms: 1, carry_ms: 3_600_000 })
+    m.focus = .None
+    m.front = .Some(tern_pad())
+    m
+}
+fn landing_mac() -> FakeMac { landing_with(plain_settings()) }
+
+fn composer() -> awaaz.core.BoxPrint { awaaz.core.BoxPrint { role: "AXTextArea", placeholder: .Some("Write a message. @ people, # topics, / actions") } }
+
+fn located() -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot {
+        caret: .Some(9), frame: .Some(awaaz.core.Rect { x: 100.0, y: 200.0, width: 400.0, height: 300.0 })
+        caret_frame: .Some(awaaz.core.Rect { x: 180.0, y: 420.0, width: 2.0, height: 20.0 }), ..a_field()
+    }
+}
+const CARET_POINT: awaaz.core.Point = awaaz.core.Point { x: 181.0, y: 430.0 }
+const HERE: awaaz.core.Point = awaaz.core.Point { x: 0.0, y: 0.0 }
+const BOX: awaaz.core.Point = awaaz.core.Point { x: 300.0, y: 500.0 }
+
+fn is_dropped(m: FakeMac) -> bool { m.c.preview.phase == .Landed { landing: .Dropped { app: "Tern Pad" } } }
+
+fn click_and_wait(mut m: FakeMac, at: awaaz.core.Point) needs { std.Log } {
+    m.click(at)
+    m.advance(50)
+}
+
+// ADR 0013 D445
+test "a finished take removes its audio file" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { save_audio: true, ..plain_settings() })
+        m.event(.Down)
+        assert m.recordings.len() == 1
+        m.event(.Up)
+        assert m.stored.len() == 1 && !m.c.has_take_in_flight()
+        assert m.recordings.is_empty()
+    }
+}
+
+// ADR 0013 D445
+test "Escape removes the take's audio file" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { save_audio: true, ..plain_settings() })
+        m.event(.Down)
+        assert m.recordings.len() == 1
+        m.event(.Escape)
+        assert !m.c.has_take_in_flight()
+        assert m.recordings.is_empty() && m.stored.is_empty()
+    }
+}
+
+// ADR 0013 D445
+test "Escape keeps the audio file until the capture returns" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { save_audio: true, ..plain_settings() })
+        m.hold("CaptureEnds", 1)
+        m.event(.Down)
+        m.event(.Escape)
+        assert !m.c.has_take_in_flight()
+        m.take()
+        assert !m.c.has_take_in_flight()
+        assert m.recordings.len() == 1
+        m.release("CaptureEnds")
+        assert m.recordings.is_empty()
+        assert m.stored.len() == 1
+    }
+}
+
+// ADR 0006 D46
+test "a press while Awaaz's panel holds the keys reads the field once they are back" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.panel_holds_keys = true
+        m.selection = .Some("make it shorter")
+        m.hold("ReadPressLater", 1)
+        m.event(.Down)
+        assert m.fed == 10
+        assert m.count("ReadScreen") == 0
+        m.event(.Up)
+        assert m.c.has_take_in_flight() && m.stored.is_empty()
+        m.focus = .Some(a_field())
+        m.release("ReadPressLater")
+        assert m.stored.len() == 1
+        assert m.stored[0].mode == .Rewrite { selection: "make it shorter" }
+        assert m.stored[0].app_bundle_id == .Some("com.apple.Notes")
+        assert m.stored[0].window_title == .Some("Untitled")
+        assert m.strokes == 1
+    }
+}
+
+// ADR 0006 D49
+test "Escape while the press waits for the keys stops its reads" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.panel_holds_keys = true
+        m.hold("ReadPressLater", 1)
+        m.event(.Down)
+        m.event(.Escape)
+        assert m.count("StopReads") == 1
+        assert !m.is_held("ReadPressLater")
+        assert !m.c.has_take_in_flight()
+        assert m.count("ReadScreen") == 0
+        assert m.stored.is_empty()
+    }
+}
+
+// ADR 0006 D49
+test "a screen read not yet started never runs after Escape" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.panel_holds_keys = true
+        m.focus = .Some(a_field())
+        m.hold("ReadScreen", 1)
+        m.event(.Down)
+        assert m.is_held("ReadScreen")
+        m.event(.Escape)
+        assert !m.is_held("ReadScreen")
+        assert !m.c.has_take_in_flight()
+        assert m.stored.is_empty()
+    }
+}
+
+// ADR 0005 D186
+test "the receipt names the app in front at the paste" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.focus = .Some(a_field())
+        m.take()
+        assert m.strokes == 1
+        assert m.stored[0].receipt is .Some(receipt) && receipt.bundle_id == .Some("com.example.ternpad") && receipt.app_name == .Some("Tern Pad")
+    }
+}
+
+// ADR 0005 D46
+test "a take leaves toward the caret, read at the release" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.focus = .Some(located())
+        m.hold("ReadField", 1)
+        m.take()
+        assert m.is_held("ReadField") && m.strokes == 0
+        m.release("ReadField")
+        assert m.stored.len() == 1 && m.strokes == 1
+        assert m.c.preview.dispatch_target == .Some(CARET_POINT)
+    }
+}
+
+// ADR 0005 D46
+test "a landed take leaves toward the caret" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.pointed = .Some(Field {})
+        m.focus_becomes = .Some(located())
+        m.take()
+        assert m.c.preview.phase == .Landed { landing: .Pointed }
+        assert m.c.preview.dispatch_target == .Some(CARET_POINT)
+    }
+}
+
+// ADR 0005 D46
+test "a dropped take leaves toward the caret" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        assert m.c.preview.phase == .Carrying
+        m.focus = .Some(located())
+        click_and_wait(mut m, HERE)
+        assert m.strokes == 1
+        assert m.c.preview.dispatch_target == .Some(CARET_POINT)
+    }
+}
+
+// ADR 0005 D187
+test "a take lands in the field under the pointer, looked up once" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.pointed = .Some(Field {})
+        m.take()
+        assert m.strokes == 1 && m.focus_requests == 1
+        assert m.c.preview.phase == .Landed { landing: .Pointed }
+        assert m.stored[0].landing == .Some(.Pointed)
+        assert m.pointed_at == [m.pointer]
+    }
+}
+
+test "an Escape while the field is read delivers nothing" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.focus = .Some(a_field())
+        m.hold("ReadField", 1)
+        m.take()
+        m.event(.Escape)
+        m.release("ReadField")
+        m.take()
+        assert m.strokes == 1
+        for text in m.texts { assert !text.contains("hello there") }
+    }
+}
+
+test "an Escape while the field is read lands nothing" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.pointed = .Some(Field {})
+        m.hold("ReadField", 1)
+        m.take()
+        m.event(.Escape)
+        m.release("ReadField")
+        m.focus = .Some(a_field())
+        m.take()
+        assert m.strokes == 1 && m.focus_requests == 0
+    }
+}
+
+// ADR 0001 D50
+test "an Escape while the field is read leaves the carried take carried" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        assert m.c.preview.phase == .Carrying
+        m.focus = .Some(a_field())
+        m.hold("ReadField", 1)
+        m.take()
+        m.event(.Escape)
+        m.release("ReadField")
+        assert m.c.preview.phase == .Carrying
+        assert m.is_listening && m.strokes == 0
+        click_and_wait(mut m, HERE)
+        assert m.strokes == 1
+        let last = m.texts[m.texts.len() - 1].clone()
+        assert last.contains("hello there") && !last.contains("and again")
+    }
+}
+
+test "another app coming forward while a take's field is read copies the take" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.focus = .Some(a_field())
+        m.hold("ReadAround", 1)
+        m.take()
+        m.front = .None
+        m.release("ReadAround")
+        assert m.stored.len() == 1
+        assert m.strokes == 0
+        assert m.texts == ["hello there"]
+    }
+}
+
+test "Awaaz coming forward during a drop's read pastes nothing" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.focus = .Some(a_field())
+        m.hold("ReadClick", 1)
+        click_and_wait(mut m, HERE)
+        assert m.is_held("ReadClick")
+        m.focus = .None
+        m.front = .None
+        m.release("ReadClick")
+        m.advance(50)
+        assert m.c.preview.phase == .CarryMissed
+        assert m.strokes == 0
+    }
+}
+
+// ADR 0005 D188
+test "a pointer on Awaaz's own window is never hit tested" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.own_window_covers = true
+        m.pointed = .Some(Field {})
+        m.take()
+        assert m.pointed_at.is_empty() && m.focus_requests == 0 && m.strokes == 0
+    }
+}
+
+test "a click on Awaaz's own window drops nothing" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.focus = .Some(a_field())
+        m.own_window_covers = true
+        click_and_wait(mut m, HERE)
+        assert m.c.preview.phase == .CarryMissed
+        assert m.strokes == 0 && m.is_listening
+    }
+}
+
+test "off, the pointer is not used" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { lands_where_pointed: false, carries_to_click: false, ..plain_settings() })
+        m.pointed = .Some(Field {})
+        m.take()
+        assert m.strokes == 0 && m.texts.len() == 1
+        assert m.c.preview.phase == .ClipboardFallback
+    }
+}
+
+// ADR 0005 D189
+test "a rejected copy ends the take on a failure" {
+    provide { std.Log.Null } {
+        for carries in [false, true] {
+            let m = landing_with(awaaz.core.Settings { carries_to_click: carries, ..plain_settings() })
+            m.rejects_next_write = true
+            m.take()
+            assert m.stored.len() == 1
+            assert m.c.preview.phase == .Error { message: awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone() }
+            assert m.texts.is_empty() && m.strokes == 0
+            assert !m.is_listening
+        }
+    }
+}
+
+test "a take lands in the app's usual box" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        for _ in 0..awaaz.core.BoxMemory.TRUSTED_AFTER { m.c.boxes.record(composer(), "com.example.ternpad", .Some("Tern Pad"), m.now_ms) }
+        m.remembered = .Some(Field {})
+        m.take()
+        assert m.strokes == 1
+        assert m.c.preview.phase == .Landed { landing: .Remembered { app: "Tern Pad" } }
+    }
+}
+
+test "a box pasted into twice is not used yet" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { carries_to_click: false, ..plain_settings() })
+        for _ in 0..awaaz.core.BoxMemory.TRUSTED_AFTER - 1 { m.c.boxes.record(composer(), "com.example.ternpad", .Some("Tern Pad"), m.now_ms) }
+        m.remembered = .Some(Field {})
+        m.take()
+        assert m.strokes == 0
+    }
+}
+
+test "a password field under the pointer gets nothing" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.pointed = .Some(Field { role: "AXTextField", is_secure: true })
+        m.take()
+        assert m.strokes == 0 && m.texts.is_empty() && m.focus_requests == 0
+        assert m.c.preview.phase == .Error { message: awaaz.models.PreviewPhase.PASSWORD_FIELD_CAPTION.clone() }
+    }
+}
+
+test "a field that never takes the focus falls through" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { carries_to_click: false, ..plain_settings() })
+        m.pointed = .Some(Field {})
+        m.focus_follows = false
+        m.take()
+        assert m.strokes == 0 && m.texts.len() == 1
+    }
+}
+
+test "a field whose focus moves late lands when the app says so" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.pointed = .Some(Field {})
+        m.hold("FocusBox", 1)
+        m.take()
+        assert m.strokes == 0
+        m.release("FocusBox")
+        assert m.strokes == 1
+        assert m.stored[0].landing == .Some(.Pointed)
+    }
+}
+
+test "a carried take drops into the next clicked field" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        assert m.strokes == 0 && m.texts == ["hello there"]
+        assert m.c.preview.phase == .Carrying && m.is_listening
+        click_and_wait(mut m, HERE)
+        assert m.c.preview.phase == .CarryMissed
+        assert m.strokes == 0 && m.is_listening
+        m.focus = .Some(a_field())
+        click_and_wait(mut m, HERE)
+        assert m.strokes == 1 && is_dropped(m) && !m.is_listening
+        assert m.stored[0].receipt is .Some(_)
+        assert m.stored[0].landing == .Some(.Dropped { app: "Tern Pad" })
+    }
+}
+
+test "two quick clicks paste once" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.focus = .Some(a_field())
+        m.click(HERE)
+        m.click(HERE)
+        m.advance(50)
+        assert m.strokes == 1 && !m.is_listening
+    }
+}
+
+// ADR 0005 D191
+test "a click whose focus arrives late still drops" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.hold("ReadClick", 1)
+        m.click(HERE)
+        m.advance(1)
+        m.release("ReadClick")
+        assert m.strokes == 0
+        m.focus = .Some(a_field())
+        m.advance(50)
+        assert m.strokes == 1 && is_dropped(m)
+    }
+}
+
+// ADR 0005 D192
+test "a click while the last is checked is kept" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.focus = .Some(a_field())
+        m.field_at = .Some(BOX)
+        m.hold("ReadClick", 1)
+        click_and_wait(mut m, awaaz.core.Point { x: 5.0, y: 5.0 })
+        assert m.is_held("ReadClick")
+        m.click(BOX)
+        m.release("ReadClick")
+        m.advance(50)
+        assert m.strokes == 1
+    }
+}
+
+// ADR 0005 D193
+test "a paste by hand ends the carry" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        let effects = m.c.carry_pasted_by_hand(m.now_ms)
+        m.do_all(move effects)
+        assert !m.is_listening
+        assert m.c.preview.phase == .Idle
+        m.focus = .Some(a_field())
+        click_and_wait(mut m, HERE)
+        assert m.click_checks == 0 && m.strokes == 0
+    }
+}
+
+test "a miss says so and keeps carrying" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.click_in_field = false
+        click_and_wait(mut m, HERE)
+        assert m.c.preview.phase == .CarryMissed && m.is_listening
+        m.click_in_field = true
+        m.focus = .Some(a_field())
+        click_and_wait(mut m, HERE)
+        assert m.strokes == 1 && is_dropped(m)
+    }
+}
+
+test "Escape, or Done, leaves a carried take on the clipboard" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        let effects = m.c.carry_escape(m.now_ms)
+        m.do_all(move effects)
+        assert m.c.preview.phase == .LeftOnClipboard
+        assert !m.is_listening && m.strokes == 0
+    }
+}
+
+// ADR 0005 D190
+// ADR 0005 D195
+test "a check overtaken by a newer click does not paste" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.focus = .Some(a_field())
+        m.field_at = .Some(BOX)
+        m.hold("ReadClick", 1)
+        click_and_wait(mut m, BOX)
+        m.click(awaaz.core.Point { x: 5.0, y: 5.0 })
+        m.release("ReadClick")
+        m.advance(50)
+        assert m.c.preview.phase == .CarryMissed
+        assert m.strokes == 0 && m.is_listening
+    }
+}
+
+// ADR 0005 D196
+test "a check from a replaced carry does not paste" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.hold("ReadClick", 1)
+        click_and_wait(mut m, HERE)
+        assert m.is_held("ReadClick")
+        m.take()
+        assert m.stored.len() == 2 && m.is_listening
+        m.focus = .Some(a_field())
+        m.release("ReadClick")
+        m.advance(50)
+        assert m.strokes == 0 && m.is_listening
+        click_and_wait(mut m, HERE)
+        assert m.strokes == 1
+        assert m.texts.any { text => text.contains("hello there and again") }
+    }
+}
+
+test "turning the carry off ends it and says so" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        let effects = m.c.set_settings(awaaz.core.Settings { carries_to_click: false, ..plain_settings() }, m.now_ms)
+        m.do_all(move effects)
+        assert !m.is_listening
+        assert m.c.preview.phase == .LeftOnClipboard
+    }
+}
+
+test "a take said while carrying joins the carry" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        m.take()
+        assert m.is_listening
+        assert m.texts[m.texts.len() - 1] == "hello there and again"
+        m.focus = .Some(a_field())
+        click_and_wait(mut m, HERE)
+        assert m.strokes == 1
+        assert m.texts.any { text => text.contains("hello there and again") }
+        assert m.stored.len() == 2 && m.stored.all { take => take.receipt is .Some(_) }
+    }
+}
+
+test "a take that lands takes the carried words with it" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.take()
+        assert m.is_listening
+        m.pointed = .Some(Field {})
+        m.take()
+        assert m.strokes == 1 && !m.is_listening
+        assert m.texts.any { text => text.contains("hello there and again") }
+        assert m.stored.len() == 2 && m.stored.all { take => take.receipt is .Some(_) }
+    }
+}
+
+test "a paste teaches its box, under the key the host found" {
+    provide { std.Log.Null } {
+        let m = landing_mac()
+        m.focus = .Some(a_field())
+        m.box_print = .Some(composer())
+        m.memory_key = "company.thebrowser.Browser#app.slack.com"
+        m.memory_name = "slack.com"
+        m.take()
+        assert m.strokes == 1 && m.count("SaveBoxes") == 1
+        assert m.c.boxes.memory.boxes.get("company.thebrowser.Browser#app.slack.com")?[0].pastes == 1
+        assert m.c.boxes.memory.names.get("company.thebrowser.Browser#app.slack.com")? == "slack.com"
+        assert m.c.boxes.memory.boxes.len() == 1
+    }
+}
+
+test "a box learned on one site is not used on another" {
+    provide { std.Log.Null } {
+        let m = landing_with(awaaz.core.Settings { carries_to_click: false, ..plain_settings() })
+        for _ in 0..awaaz.core.BoxMemory.TRUSTED_AFTER { m.c.boxes.record(composer(), "company.thebrowser.Browser#app.slack.com", .Some("slack.com"), m.now_ms) }
+        m.remembered = .Some(Field {})
+        m.memory_key = "company.thebrowser.Browser#chatgpt.com"
+        m.take()
+        assert m.strokes == 0
+    }
+}

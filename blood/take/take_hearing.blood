@@ -199,7 +199,7 @@ pub fn TakeCoordinator.recognition_failed(mut t: TakeCoordinator, id: std.Uuid, 
 }
 
 /// Asks for the whole transcript once the microphone is closed and all it heard was fed.
-fn TakeCoordinator.finish_recognition(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) needs { std.Log } {
+fn TakeCoordinator.finish_recognition(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) {
     let .Some(i) = t.live(id) else { return }
     if !t.takes[i].recognition.finish_wanted || !t.takes[i].capture.is_released || !t.takes[i].capture.is_heard { return }
     t.takes[i].recognition.finish_wanted = false

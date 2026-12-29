@@ -96,6 +96,7 @@ pub struct TakeCoordinator {
 }
 
 /// A key that went down and waits for what it found.
+@derive(Copy)
 struct Press { id: std.Uuid, is_locked: bool, pressed_ms: i64 }
 struct Carried { text: str, mode: awaaz.core.TakeMode, takes: Vec<std.Uuid> }
 /// A take on its way into the store, which it may outlast.

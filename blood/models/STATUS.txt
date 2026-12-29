@@ -57,7 +57,7 @@ Swift files
   Onboarding Ported: OnboardingFlow OnboardingGrants OnboardingLaunch OnboardingMode OnboardingModel OnboardingStep OnboardingTravel.
             Partly: OnboardingKeyCap. Not: the views and OnboardingWindow.
   Permissions Ported: PermissionRowState PermissionStatus. Partly: PermissionsModel (its rules; asking macOS is not here). Not: PermissionRow.
-  Take      Ported here because the pages need it: GlobeKeyUsage LevelHistory PasteAgainOutcome RemovedTake. Partly: Delivery MissedTake.
+  Take      Ported here because the pages need it: Delivery GlobeKeyUsage LevelHistory PasteAgainOutcome RemovedTake. Partly: MissedTake.
   Meetings  Ported: MeetingConversation MeetingExcerpt MeetingListRow MeetingWords MeetingsModel MeetCalls NextCall SavedMeeting ShownSpeakers
             SpeakerAssignment SpeakerAssignment+Talk SpeakerNameOrder SuggestedName SuggestionReason CalendarModel MeetingStartControl.
             Partly: CallWatcher (every decision; Core Audio listeners, the browser and the clock are the app's), MeetingCoordinator
@@ -67,9 +67,9 @@ Swift files
   Preview   Ported: DispatchFrame MiniPillStatus PreviewDemo PreviewIndicator PreviewLines PreviewModel PreviewNotice PreviewPhase
             PreviewPlacement PreviewText. Partly: PreviewSettlingWords (settles_at and is_leaving), PreviewTail (the words, not the SwiftUI Text).
             Not: PreviewWordIndex (a text attribute), PreviewDemoTake (a timed run), PreviewLineCheck and the views.
-  blood/take, by another agent, has its own preview_phase, preview_notice, level_history and globe_key_usage. The two copies are not merged.
+  This is the one copy of the pill, its notices, LevelHistory and GlobeKeyUsage; blood/take uses it.
 
-Tests: `blood test models/`, 580 tests, all passing on Linux. The store tests use SQLCipher in a temporary folder.
+Tests: `blood test models/`, 587 tests, all passing on Linux. The store tests use SQLCipher in a temporary folder.
   Changed in form, same inputs and expected values
     A test that held a store read or write to order two tasks calls ask, run and answer in that order instead.
     A test that counted redraws compares values. aSelectionGoesAndComesBackInOneTransactionEach checks the contents, not the number of commits.
@@ -79,7 +79,7 @@ Tests: `blood test models/`, 580 tests, all passing on Linux. The store tests us
     MeetingByHandTests, MeetingCoordinatorTests and MeetingHearingTests cases drive MeetingSession, with no recorder behind it.
   Not ported
     exportAllRunsOffMainThread; the FrontCallApp and CallWatcher tests of workspace notices and of listeners removed on release.
-    MissedTakeTests from the coordinator's Rig on; TraceGlideTests (LevelHistory.glide is not ported).
+    MissedTakeTests from the coordinator's Rig on (in blood/take_demo); of TraceGlideTests, theGlideIsTheClocksLine and theLineNeverRunsBackwards.
     The Rig tests, which need the recorder, the recognizer and the store together: MeetNamingTests, MeetingSpeakersTests, the rest of
     MeetingCoordinatorTests, MeetingCalendarTests, MeetingLiveNamesTests (the call ones), MeetingLiveSpeakersTests (the call ones),
     MeetingWordsTests (the corrections), MeetingsModelTests (two withCall ones), MeetingSoakTests, MeetingStandupTests, MeetingReadTests.

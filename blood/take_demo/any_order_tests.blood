@@ -1,0 +1,50 @@
+namespace awaaz.take.demo
+
+const SLOW: [str; 12] = [
+    "StartCapture", "StopCapture", "CaptureEnds", "StartRecognition", "FinishRecognition", "CancelRecognition", "PutAway"
+    "ReadScreen", "ReadField", "FocusBox", "Save", "ReadClick"
+]
+
+fn roll(mut seed: u64, sides: u64) -> u64 {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+    (seed >> 8) % sides
+}
+
+test "whatever order the keys and the answers come in, everything is given back and the next take records" {
+    provide { std.Log.Null } {
+        for start in 1..400u64 {
+            let seed = start
+            let m = landing_with(awaaz.core.Settings { save_audio: true, ..plain_settings() })
+            m.playing = .Some(SPEAKERS)
+            for _ in 0..40u64 {
+                match roll(mut seed, 9) {
+                    0 | 1 => m.event(.Down)
+                    2 | 3 => m.event(.Up)
+                    4 => m.event(.Escape)
+                    5 => m.hold(SLOW[roll(mut seed, SLOW.len())], 1)
+                    6 => m.release(SLOW[roll(mut seed, SLOW.len())])
+                    7 => {
+                        m.focus = if roll(mut seed, 2) == 0 { .None } else { .Some(a_field()) }
+                        m.click(HERE)
+                    }
+                    _ => m.advance(roll(mut seed, 12_000).to_i64())
+                }
+            }
+            m.event(.Up)
+            for name in SLOW { m.release(name) }
+            for name in SLOW { m.release(name) }
+            m.advance(120_000)
+            assert !m.c.has_take_in_flight()
+            assert m.c.line.holder() == .Nobody && !m.c.line.is_stuck()
+            assert m.mutes.len() == m.unmutes
+            assert m.count("DictationBegan") == m.count("DictationEnded")
+            assert m.recordings.is_empty()
+            assert m.stored.len() == m.done.len()
+            assert m.violations.is_empty()
+            m.focus = .Some(a_field())
+            let before = m.stored.len()
+            m.take()
+            assert m.stored.len() == before + 1
+        }
+    }
+}
