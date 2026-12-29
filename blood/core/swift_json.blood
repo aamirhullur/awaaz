@@ -1,0 +1,123 @@
+/// The JSON shapes Swift's `JSONEncoder` gives types that `@derive(std.Json)` writes differently.
+namespace awaaz.core
+
+/// Seconds from 1970 to Swift's reference date, 1 January 2001.
+priv const REFERENCE_DATE_S: f64 = 978307200.0
+
+/// A `Date` as `JSONEncoder` writes it by default: seconds since 1 January 2001, as a number.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct SwiftDate { pub ms: i64 }
+
+impl std.Json for SwiftDate {
+    fn to_json(x: SwiftDate, mut out: [u8], mut at: u64) {
+        put_swift_f64(mut out, mut at, x.ms.to_f64() / 1000.0 - REFERENCE_DATE_S)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> SwiftDate fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> SwiftDate fails { std.json.Bad } {
+        let seconds: f64 = std.Json.from_json_at(bytes, mut at, depth)?
+        SwiftDate { ms: ((seconds + REFERENCE_DATE_S) * 1000.0).round().to_i64() }
+    }
+    fn absent() -> SwiftDate fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a date", found: .Missing }
+    }
+}
+
+/// A `UUID` as `JSONEncoder` writes it: its text in capitals.
+@derive(Copy, Eq, Ord, Hash)
+pub struct SwiftUuid { pub id: std.Uuid }
+
+impl std.Json for SwiftUuid {
+    fn to_json(x: SwiftUuid, mut out: [u8], mut at: u64) {
+        std.json.put_str(mut out, mut at, uuid_text(x.id))
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> SwiftUuid fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> SwiftUuid fails { std.json.Bad } {
+        let start = at
+        let text: str = std.Json.from_json_at(bytes, mut at, depth)?
+        let id = try { std.Uuid.parse(text)? } catch {
+            std.Malformed { .. } => fail std.json.Bad { at: start, expected: "a UUID", found: .Str }
+        }
+        SwiftUuid { id }
+    }
+    fn absent() -> SwiftUuid fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a UUID", found: .Missing }
+    }
+}
+
+/// `UUID.uuidString`: the text in capitals.
+pub fn uuid_text(id: std.Uuid) -> str { id.text().ascii_upper_str() }
+
+/// A `Double` as Swift writes it: whole numbers without a fraction.
+pub fn put_swift_f64(mut out: [u8], mut at: u64, x: f64) {
+    if x == x.trunc() && x.abs() < 9007199254740992.0 {
+        std.Json.to_json(x.to_i64(), mut out, mut at)
+    } else {
+        std.json.put_f64(mut out, mut at, x)
+    }
+}
+
+/// Writes object members one by one: `{` before the first, `,` before the rest.
+@derive(Copy)
+pub struct JsonObject { any: bool = false }
+
+pub fn JsonObject.key(mut m: JsonObject, mut out: [u8], mut at: u64, name: str) {
+    std.json.put(mut out, mut at, if m.any { ",\"" } else { "{\"" })
+    std.json.put(mut out, mut at, name)
+    std.json.put(mut out, mut at, "\":")
+    m.any = true
+}
+
+pub fn JsonObject.put<T: std.Json>(mut m: JsonObject, mut out: [u8], mut at: u64, name: str, x: T) {
+    m.key(mut out, mut at, name)
+    std.Json.to_json(x, mut out, mut at)
+}
+
+/// Writes nothing for `.None`, as `encodeIfPresent` does.
+pub fn JsonObject.put_some<T: std.Json>(mut m: JsonObject, mut out: [u8], mut at: u64, name: str, x: Option<T>) {
+    if x is .Some(v) {
+        m.key(mut out, mut at, name)
+        std.Json.to_json(v, mut out, mut at)
+    }
+}
+
+pub fn JsonObject.end(m: JsonObject, mut out: [u8], mut at: u64) {
+    std.json.put(mut out, mut at, if m.any { "}" } else { "{}" })
+}
+
+/// `{"name":{}}`: a Swift enum case with no payload in an enum that has no raw value.
+pub fn put_case(mut out: [u8], mut at: u64, name: str) {
+    std.json.put(mut out, mut at, "{\"")
+    std.json.put(mut out, mut at, name)
+    std.json.put(mut out, mut at, "\":{}}")
+}
+
+/// `{"name":{"label":payload}}`; Swift labels an unnamed payload `_0`.
+pub fn put_case_with<T: std.Json>(mut out: [u8], mut at: u64, name: str, label: str, payload: T) {
+    std.json.put(mut out, mut at, "{\"")
+    std.json.put(mut out, mut at, name)
+    std.json.put(mut out, mut at, "\":{\"")
+    std.json.put(mut out, mut at, label)
+    std.json.put(mut out, mut at, "\":")
+    std.Json.to_json(payload, mut out, mut at)
+    std.json.put(mut out, mut at, "}}")
+}
+
+impl std.Json for Access.Set {
+    fn to_json(x: Access.Set, mut out: [u8], mut at: u64) {
+        std.Json.to_json(x.items(), mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Access.Set fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Access.Set fails { std.json.Bad } {
+        let kinds: Vec<Access> = std.Json.from_json_at(bytes, mut at, depth)?
+        Access.Set.of(kinds)
+    }
+    fn absent() -> Access.Set fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a list of requests", found: .Missing }
+    }
+}

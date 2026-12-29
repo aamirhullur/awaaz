@@ -1,0 +1,48 @@
+namespace awaaz.core
+
+test "words split at Unicode white space" {
+    assert words(" a\u{A0}b\u{B}c\n") == ["a", "b", "c"]
+    assert words("\u{e9}t\u{e9}\u{3000}x") == ["\u{e9}t\u{e9}", "x"]
+    assert single_spaced("  a \t b ") == "a b"
+    assert is_blank(" \n\u{2003}") && !is_blank(" x")
+    assert trimmed(" \u{200B}\u{e9} \n") == "\u{e9}"
+    assert trimmed(" \n") == ""
+}
+
+test "lowercased grows only the dotted capital I" {
+    assert lowercased("\u{130}X\u{3A3}") == "i\u{307}x\u{3C3}"
+}
+
+test "offsets convert to UTF-16 and back" {
+    let s = "a\u{e9}\u{20AC}\u{1F600}z"
+    let bytes: Vec<u64> = [0, 1, 3, 6, 10, 11]
+    let units: Vec<u64> = [0, 1, 2, 3, 5, 6]
+    for i in 0..6 {
+        assert utf16_offset(s, bytes[i]) == units[i]
+        assert byte_offset(s, units[i]) == bytes[i]
+    }
+    assert byte_offset(s, 4) == 6
+    assert byte_offset(s, 99) == 11
+}
+
+test "hidden characters are shown as the replacement character" {
+    assert Printable.cleaned("a\u{7}b\tc\nd\u{200D}\u{202E}\u{2028}", true) == "a\u{FFFD}b\tc\nd\u{200D}\u{FFFD}\u{FFFD}"
+    assert Printable.cleaned("a\nb", false) == "a b"
+}
+
+test "shaped text maps back to what was heard" {
+    let shaped = ShapedText {
+        heard: "um hello there"
+        text: "Hello there"
+        spans: [
+            ShapedSpan { range: Range { lo: 0, hi: 5 }, origin: .Cleanup, heard_range: Range { lo: 3, hi: 8 } },
+            ShapedSpan { range: Range { lo: 5, hi: 11 }, origin: .Heard, heard_range: Range { lo: 8, hi: 14 } },
+        ]
+        removed: [Range { lo: 0, hi: 3 }]
+    }
+    assert shaped.heard_range(Range { lo: 1, hi: 8 }) == .Some(Range { lo: 4, hi: 11 })
+    assert shaped.heard_range(Range { lo: 2, hi: 2 }) == .Some(Range { lo: 5, hi: 5 })
+    assert shaped.heard_range(Range { lo: 1, hi: 12 }) is .None
+    assert shaped.text_in(Range { lo: 0, hi: 5 }) == "Hello"
+    assert ShapedText.from_heard("").spans.is_empty()
+}

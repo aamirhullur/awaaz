@@ -1,0 +1,213 @@
+namespace awaaz.core
+
+/// A recognition locale. `current` says whether it follows the system, as Foundation's `Locale` stores it: 0 fixed, 1 the current one, 2 the current one as it changes.
+@derive(Eq, Hash, Show, std.Json)
+pub struct Locale { pub identifier: str, pub current: i64 = 0 }
+
+pub fn Locale.new(identifier: str) -> Locale { Locale { identifier: identifier.clone() } }
+
+// ADR 0003 D181
+/// An app that keeps playing while a take mutes the others, by its main bundle id.
+@derive(Eq, Hash, Show, std.Json)
+pub struct Settings.MuteException {
+    @std.Json(rename: "bundleID") pub bundle_id: str
+    /// The app's name as it was added, for when it is no longer on this Mac.
+    pub name: str
+}
+
+/// Where the preview panel sits on one screen, as an offset from bottom centre in points.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Settings.PreviewPosition { pub x: f64, pub y: f64 }
+
+/// The call apps the old "Mute, except calls" choice kept playing; that choice becomes these exceptions.
+pub fn Settings.legacy_call_apps() -> Vec<Settings.MuteException> {
+    [
+        Settings.MuteException { bundle_id: "us.zoom.xos", name: "zoom.us" },
+        Settings.MuteException { bundle_id: "com.microsoft.teams2", name: "Microsoft Teams" },
+        Settings.MuteException { bundle_id: "com.apple.FaceTime", name: "FaceTime" },
+        Settings.MuteException { bundle_id: "com.hnc.Discord", name: "Discord" },
+        Settings.MuteException { bundle_id: "com.tinyspeck.slackmacgap", name: "Slack" },
+        Settings.MuteException { bundle_id: "Cisco-Systems.Spark", name: "Webex" },
+    ]
+}
+
+/// The UserDefaults key the whole struct is stored under.
+pub const Settings.DEFAULTS_KEY: str = "awaaz.settings"
+
+/// Everything the person can change, with defaults, stored under one UserDefaults key.
+@derive(Eq)
+pub struct Settings {
+    /// The push-to-talk key.
+    pub hotkey: Hotkey = Hotkey.fn_globe()
+    /// Microphone uids in order of preference, for when devices come and go.
+    pub microphone_priority: Vec<str> = []
+    // ADR 0003 D180
+    /// Whether the microphone stays open for a few minutes after each take, so the next take hears the moment before its key went down.
+    pub keeps_microphone_ready_after_takes: bool = false
+    // ADR 0003 D179
+    /// Whether other apps' audio is muted while dictating.
+    pub mutes_other_audio: bool = true
+    /// The apps that keep playing while the others are muted; kept while muting is off.
+    pub never_mute: Vec<Settings.MuteException> = []
+    /// The recognition locale, or `.None` for the system one.
+    pub locale: Option<Locale> = .None
+    /// Whether the writing model stays resident between takes.
+    pub keep_writer_warm: bool = true
+    /// Preview panel offsets keyed by screen identifier.
+    pub preview_position: Map<str, Settings.PreviewPosition> = Map.new()
+    /// Whether the app starts at login.
+    pub launch_at_login: bool = false
+    /// How long a take and its audio stay in history before the app deletes them.
+    pub keep_takes: TakeRetention = .Forever
+    // ADR 0007 D109
+    /// How long a meeting's transcript stays before the app deletes it.
+    pub keep_meetings: TakeRetention = .Forever
+    // ADR 0017 D35
+    /// What Awaaz does when a call starts, by call app bundle id or, for a call in a browser, by service; a call missing here is asked about.
+    pub call_rules: Map<str, CallRule> = Map.new()
+    // ADR 0017 D60
+    /// The calendars no call is named from, by identifier; a calendar missing here is on.
+    pub calendars_off: Set<str> = Set.new()
+    /// Whether each take's audio is kept in history alongside its text.
+    pub save_audio: bool = true
+    /// Whether Awaaz watches the text it pastes and learns from the person's fixes to it. Off, nothing reads a field after a paste.
+    pub learn_from_fixes: bool = true
+    /// With no text field focused at release, whether a take lands in the text field under the pointer in the app in front.
+    pub lands_where_pointed: bool = true
+    /// With nothing focused at release, whether a take lands in the box the app's takes usually go into, and whether those boxes are learned.
+    pub remembers_boxes: bool = true
+    /// When a take finds nowhere to land, whether the next click into a text field drops it there.
+    pub carries_to_click: bool = true
+    // ADR 0004 D70
+    /// Whether a tap of the key starts a take and the next tap ends it, instead of holding it for as long as the take lasts.
+    pub taps_to_toggle: bool = true
+    /// Whether a long take is heard whole as it goes (the rolling pass, every 12 s), so its wait is no longer than a short one's.
+    pub hears_long_takes_as_you_go: bool = true
+    // ADR 0006 D45
+    /// Whether a take reads the names and uncommon words in the front window as it starts, and a meeting those in its call app's window, and may write them over sound-alike words it heard.
+    pub uses_screen_words: bool = true
+    // ADR 0010 D99
+    /// The kinds of request programs on this Mac may make through the awaaz command and the socket in its data folder; with none, there is no socket.
+    pub other_apps_may: Access.Set = Access.Set {}
+}
+
+/// `v`'s value when it was read, else `.None`: Swift's `try?`.
+priv fn lenient<T>(move v: Result<Option<T>, std.json.Bad>) -> Option<T> {
+    match move v { .Ok(found) => found, .Err(_) => .None }
+}
+
+priv fn opt<T: std.Json>(c: std.json.Cursor, key: str) -> Option<T> fails { std.json.Bad } {
+    match c.opt_field(key)? { .Some(v) => .Some(v.decode<T>()?), .None => .None }
+}
+
+/// Swift stores a set in no particular order.
+priv fn sorted_items(s: Set<str>) -> Vec<str> {
+    let items = s.items()
+    items.sort()
+    items
+}
+
+impl std.Json for Settings {
+    fn to_json(x: Settings, mut out: [u8], mut at: u64) {
+        let o = JsonObject {}
+        o.put(mut out, mut at, "hotkey", x.hotkey)
+        o.put(mut out, mut at, "microphonePriority", x.microphone_priority)
+        o.put(mut out, mut at, "keepsMicrophoneReadyAfterTakes", x.keeps_microphone_ready_after_takes)
+        o.put(mut out, mut at, "mutesOtherAudio", x.mutes_other_audio)
+        o.put(mut out, mut at, "neverMute", x.never_mute)
+        o.put_some(mut out, mut at, "locale", x.locale)
+        o.put(mut out, mut at, "keepWriterWarm", x.keep_writer_warm)
+        o.put(mut out, mut at, "previewPosition", x.preview_position)
+        o.put(mut out, mut at, "launchAtLogin", x.launch_at_login)
+        o.put(mut out, mut at, "keepTakes", x.keep_takes)
+        o.put(mut out, mut at, "keepMeetings", x.keep_meetings)
+        o.put(mut out, mut at, "callRules", x.call_rules)
+        o.put(mut out, mut at, "calendarsOff", sorted_items(x.calendars_off))
+        o.put(mut out, mut at, "saveAudio", x.save_audio)
+        o.put(mut out, mut at, "learnFromFixes", x.learn_from_fixes)
+        o.put(mut out, mut at, "landsWherePointed", x.lands_where_pointed)
+        o.put(mut out, mut at, "remembersBoxes", x.remembers_boxes)
+        o.put(mut out, mut at, "carriesToClick", x.carries_to_click)
+        o.put(mut out, mut at, "tapsToToggle", x.taps_to_toggle)
+        o.put(mut out, mut at, "hearsLongTakesAsYouGo", x.hears_long_takes_as_you_go)
+        o.put(mut out, mut at, "usesScreenWords", x.uses_screen_words)
+        o.put(mut out, mut at, "otherAppsMay", x.other_apps_may)
+        o.end(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Settings fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    /// Decodes leniently: a key missing from older stored settings takes its default.
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Settings fails { std.json.Bad } {
+        let start = std.json.skip_ws(bytes, at)
+        at = start
+        std.json.skip_value_at(bytes, mut at, depth)?
+        read_settings(std.json.Cursor.new(bytes[start..at]))?
+    }
+    fn absent() -> Settings fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "settings", found: .Missing }
+    }
+}
+
+priv fn read_settings(c: std.json.Cursor) -> Settings fails { std.json.Bad } {
+    if !(c.kind()? is .Object) { fail std.json.Bad { at: 0, expected: "settings", found: .Other } }
+    let s = Settings {}
+    // ADR 0007 D35
+    s.hotkey = lenient(try opt<Hotkey>(c, "hotkey")) ?? s.hotkey
+    s.microphone_priority = opt<Vec<str>>(c, "microphonePriority")? ?? s.microphone_priority
+    s.keeps_microphone_ready_after_takes = c.opt_bool("keepsMicrophoneReadyAfterTakes")? ?? s.keeps_microphone_ready_after_takes
+    // ADR 0007 D36
+    let legacy_other_audio = c.opt_str("otherAudio")?
+    if legacy_other_audio is .Some(choice) {
+        s.mutes_other_audio = choice != "keepPlaying"
+        if choice == "muteExceptCalls" { s.never_mute = Settings.legacy_call_apps() }
+    }
+    s.mutes_other_audio = lenient(try c.opt_bool("mutesOtherAudio")) ?? s.mutes_other_audio
+    s.never_mute = lenient(try opt<Vec<Settings.MuteException>>(c, "neverMute")) ?? s.never_mute
+    s.locale = opt<Locale>(c, "locale")?
+    s.keep_writer_warm = c.opt_bool("keepWriterWarm")? ?? s.keep_writer_warm
+    s.preview_position = opt<Map<str, Settings.PreviewPosition>>(c, "previewPosition")? ?? s.preview_position
+    s.launch_at_login = c.opt_bool("launchAtLogin")? ?? s.launch_at_login
+    // ADR 0007 D37
+    if c.opt_i64("retentionDays")? is .Some(days) { s.keep_takes = TakeRetention.from_legacy_days(days) }
+    s.keep_takes = opt<TakeRetention>(c, "keepTakes")? ?? s.keep_takes
+    s.keep_meetings = lenient(try opt<TakeRetention>(c, "keepMeetings")) ?? s.keep_meetings
+    s.call_rules = lenient(try opt<Map<str, CallRule>>(c, "callRules")) ?? s.call_rules
+    if lenient(try opt<Vec<str>>(c, "calendarsOff")) is .Some(ids) {
+        for id in ids { let _ = s.calendars_off.insert(id.clone()) }
+    }
+    s.save_audio = c.opt_bool("saveAudio")? ?? s.save_audio
+    s.learn_from_fixes = c.opt_bool("learnFromFixes")? ?? s.learn_from_fixes
+    s.lands_where_pointed = lenient(try c.opt_bool("landsWherePointed")) ?? s.lands_where_pointed
+    s.remembers_boxes = lenient(try c.opt_bool("remembersBoxes")) ?? s.remembers_boxes
+    s.carries_to_click = lenient(try c.opt_bool("carriesToClick")) ?? s.carries_to_click
+    s.taps_to_toggle = lenient(try c.opt_bool("tapsToToggle")) ?? s.taps_to_toggle
+    s.hears_long_takes_as_you_go = lenient(try c.opt_bool("hearsLongTakesAsYouGo")) ?? s.hears_long_takes_as_you_go
+    s.uses_screen_words = lenient(try c.opt_bool("usesScreenWords")) ?? s.uses_screen_words
+    // ADR 0010 D104
+    match lenient(try opt<Vec<str>>(c, "otherAppsMay")) {
+        .Some(names) => {
+            for name in names {
+                if Access.from_raw(name) is .Some(a) { s.other_apps_may.insert(a) }
+            }
+        }
+        .None => if lenient(try c.opt_bool("answersOtherApps")) ?? false { s.other_apps_may.insert(.HearFiles) }
+    }
+    s
+}
+
+/// The stored settings, or `fallback` when nothing valid is stored.
+pub fn Settings.load(move fallback: Settings) -> Settings needs { Defaults, std.Log } {
+    let .Some(stored) = Defaults.json(Settings.DEFAULTS_KEY) else { return fallback }
+    try { std.json.decode<Settings>(stored)? } catch {
+        bad => {
+            std.Log.error("stored settings are unreadable, using defaults: ${bad.format()}")
+            fallback
+        }
+    }
+}
+
+/// Stores these settings as a dictionary under `Settings.DEFAULTS_KEY`.
+pub fn Settings.save(s: Settings) needs { Defaults } {
+    Defaults.set_json(Settings.DEFAULTS_KEY, std.json.encode(s))
+}

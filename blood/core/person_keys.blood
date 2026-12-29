@@ -1,0 +1,48 @@
+namespace awaaz.core
+
+/// The event source user data on every key event Awaaz posts.
+pub const PersonKeys.AWAAZ_TAG: i64 = 0x41_7761_617A
+
+// ADR 0004 D87
+/// The person's own key downs as the hotkey tap sees them: Awaaz's tagged keys left out, autorepeats kept. The tap and the paste watcher share one through `Shared<PersonKeys>`; every operation takes a borrow and is atomic.
+pub struct PersonKeys {
+    priv last_down_bits: std.sync.Atomic<u64>
+    priv downs: std.sync.Atomic<u32>
+    priv watched: std.sync.Atomic<bool>
+}
+
+/// No key downs yet, and no paste watched.
+pub fn PersonKeys.new() -> PersonKeys {
+    PersonKeys {
+        last_down_bits: std.sync.Atomic.new((-std.f64.INFINITY).to_bits())
+        downs: std.sync.Atomic.new(0u32)
+        watched: std.sync.Atomic.new(false)
+    }
+}
+
+/// When the person's latest key went down, in seconds on the uptime clock.
+pub fn PersonKeys.last_down(k: PersonKeys) -> f64 { std.f64.from_bits(k.last_down_bits.load(.Acquire)) }
+
+/// How many key downs the person has made, a counter that only moves forward.
+pub fn PersonKeys.downs(k: PersonKeys) -> u32 { k.downs.load(.Acquire) }
+
+/// Whether a paste is being watched, which is when the tap must see key downs.
+pub fn PersonKeys.is_watched(k: PersonKeys) -> bool { k.watched.load(.Acquire) }
+
+/// A key went down or repeated at `time` on the uptime clock, `.None` when unknown; it counts, and this is true, unless `user_data` is Awaaz's tag.
+pub fn PersonKeys.key_down(k: PersonKeys, user_data: i64, time: Option<f64>) -> bool {
+    if user_data == PersonKeys.AWAAZ_TAG { return false }
+    if time is .Some(at) {
+        loop (seen: u64 = k.last_down_bits.load(.Acquire)) {
+            if std.f64.from_bits(seen) >= at { break }
+            let (now, won) = k.last_down_bits.compare_exchange(seen, at.to_bits(), .AcqRel, .Acquire)
+            if won { break }
+            continue(now)
+        }
+    }
+    let _ = k.downs.fetch_add(1, .AcqRel)
+    true
+}
+
+/// Starts or stops watching a paste. True when that changed, which is when the caller tells the tap.
+pub fn PersonKeys.watch(k: PersonKeys, watched: bool) -> bool { k.watched.swap(watched, .AcqRel) != watched }
