@@ -1,0 +1,364 @@
+namespace awaaz.models
+
+// ADR 0017 D61
+priv const TUESDAY: i64 = 1791293700000
+
+test "the wait is short and clear" {
+    let cases: [(f64, str); 13] = [
+        (-10.0, "now"), (0.0, "now"), (0.2, "in 1 min"), (25.0, "in 25 min"), (90.0, "in 90 min"), (119.0, "in 119 min"),
+        (120.0, "in 2 hr"), (175.0, "in 3 hr"), (620.0, "in 10 hr"), (1235.0, "tomorrow"), (2880.0, "Thursday"), (8640.0, "Monday"),
+        (10075.0, "in 7 days"),
+    ]
+    for (minutes, wait) in cases { assert NextCall.how_soon(TUESDAY + (minutes * 60_000.0).to_i64(), TUESDAY, Calendar.utc()) == wait }
+}
+
+test "four people are named and the rest counted" {
+    let names = ["Nora", "Tom", "Lena", "Sam", "Nadia", "Wren", "Ines"]
+    assert NextCall.with([], 0) == .None
+    assert NextCall.with(["Nora"], 0) == .Some("With Nora")
+    assert NextCall.with(["Nora", "Tom", "Lena", "Sam"], 0) == .Some("With Nora, Tom, Lena, and Sam")
+    assert NextCall.with(names, 0) == .Some("With Nora, Tom, Lena, Sam, and 3 more")
+    assert NextCall.with(names, 2) == .Some("With Nora, Tom, Lena, Sam, and 5 more")
+    assert NextCall.with(["Nora"], 2) == .Some("With Nora and 2 more")
+    assert NextCall.with([], 1) == .Some("With 1 guest")
+    assert NextCall.with([], 3) == .Some("With 3 guests")
+}
+
+test "turning a calendar off is advised only for an overlap across calendars" {
+    let why = "With two at one time, Awaaz may not know which one your call is, and then gives it no title."
+    let one: NextCall = .Overlapping { across_calendars: false }
+    let two: NextCall = .Overlapping { across_calendars: true }
+    let .Some(first) = one.words() else { assert false; return }
+    let .Some(second) = two.words() else { assert false; return }
+    assert first.note == why
+    assert second.note == "$why Turning off a calendar you do not need can help."
+}
+
+test "the promise is only what the event gives" {
+    let cases: [(bool, Option<str>, u64, str); 6] = [
+        (true, .Some("Nora"), 1, "If you keep this call, Awaaz gives it this title and Nora's name."),
+        (true, .None, 3, "If you keep this call, Awaaz gives it this title, and can suggest who is who after it."),
+        (true, .None, 0, "If you keep this call, Awaaz gives it this title."),
+        (false, .Some("Nora"), 1, "If you keep this call, Awaaz names Nora in it."),
+        (false, .None, 2, "If you keep this call, Awaaz can suggest who is who after it."),
+        (false, .None, 0, "This meeting has no title and names no one yet."),
+    ]
+    for one in cases { assert NextCall.promise(one.0, one.1, one.2) == one.3 }
+}
+
+priv fn guest(name: str, part: awaaz.meetings.CalendarEvent.Part) -> awaaz.meetings.CalendarEvent.Attendee {
+    awaaz.meetings.CalendarEvent.Attendee.new(.Some(name.clone()), .None, part)
+}
+
+priv fn roadmap(others: [str], linked: bool, move unnamed: Vec<awaaz.meetings.CalendarEvent.Attendee>) -> NextCall.Meeting {
+    let attendees: Vec<awaaz.meetings.CalendarEvent.Attendee> = [guest("Rowan Fairley", .{ is_you: true })]
+    for name in others { attendees.push(guest(name, .{})) }
+    attendees.append_move(move unnamed)
+    attendees.push(guest("Sam Reyes", .{ response: .Declined }))
+    attendees.push(guest("Studio 4B", .{ kind: .Room }))
+    let link: Option<str> = if linked { .Some("https://meet.google.com/abc-defg-hij") } else { .None }
+    NextCall.Meeting.new(awaaz.meetings.CalendarEvent {
+        title: " Roadmap\n review "
+        start_ms: TUESDAY
+        end_ms: TUESDAY + 1_800_000
+        origin: awaaz.meetings.CalendarEvent.Origin.OWN
+        attendees
+        calendar_id: .Some("work")
+        services: awaaz.meetings.CalendarEvent.services_in(.None, link, .None)
+    })
+}
+
+test "a meeting is shown with the people coming to it" {
+    let meeting = roadmap(["Nora Lindqvist"], true, [])
+    assert meeting.title == .Some("Roadmap review")
+    assert meeting.people == ["Nora Lindqvist"]
+    assert meeting.unnamed == 0
+    assert meeting.calendar_id == .Some("work") && meeting.start_ms == TUESDAY
+}
+
+test "guests with no name are counted beside the ones named" {
+    let pell = awaaz.meetings.CalendarEvent.Attendee.new(.None, .Some("pell@mailbox.example"), .{})
+    let list = awaaz.meetings.CalendarEvent.Attendee.new(.Some("Design list"), .Some("design@fernwood.example"), .{ kind: .Group })
+    let meeting = roadmap(["Nora Lindqvist"], true, [pell, list])
+    assert meeting.people == ["Nora Lindqvist"] && meeting.unnamed == 2
+    assert meeting.invited == .None
+}
+
+test "only the one person a call is named after is promised" {
+    assert roadmap(["Nora Lindqvist"], true, []).invited == .Some("Nora Lindqvist")
+    assert roadmap(["Nora Lindqvist", "Tom Okafor"], true, []).invited == .None
+    assert roadmap(["Nora Lindqvist"], false, []).invited == .None
+    assert roadmap([], true, []).invited == .None
+}
+
+test "counts are words" {
+    assert NextCall.count(0) == "No meetings, next 7 days"
+    assert NextCall.count(1) == "1 meeting, next 7 days"
+    assert NextCall.count(6) == "6 meetings, next 7 days"
+}
+
+// ADR 0017 D64
+test "the waiting wave's bars rise in turn and rest" {
+    assert WaitingWave.scale(0, 0.0) == WaitingWave.REST
+    assert (WaitingWave.scale(0, WaitingWave.PERIOD * WaitingWave.PEAK) - 1.0).abs() < 0.001
+    assert WaitingWave.scale(0, WaitingWave.PERIOD * 0.8) == WaitingWave.REST
+    assert (WaitingWave.scale(1, WaitingWave.LAG) - WaitingWave.scale(0, 0.0)).abs() < 0.001
+}
+
+// ADR 0017 D63
+priv const CARD_NOW: i64 = 1_790_307_200_000
+
+priv fn work_account() -> CalendarAccount {
+    CalendarAccount {
+        id: "google", name: "Fernwood", kind: .Other
+        calendars: [.{ id: "team", name: "Team", color: 0x00FF00 }, .{ id: "work", name: "Work", color: 0x0000FF }]
+    }
+}
+
+priv fn home_account() -> CalendarAccount {
+    CalendarAccount { id: "icloud", name: "iCloud", kind: .ICloud, calendars: [.{ id: "home", name: "Home", color: 0xFF0000 }] }
+}
+
+@derive(Copy)
+priv struct CardEvent { lasting: i64 = 30, id: Option<view str> = .None, answer: awaaz.meetings.CalendarEvent.Response = .Accepted }
+
+priv fn card_event(title: str, minutes: i64, calendar_id: str, more: CardEvent) -> awaaz.meetings.CalendarEvent {
+    awaaz.meetings.CalendarEvent {
+        title: title.clone()
+        start_ms: CARD_NOW + minutes * MINUTE_MS
+        end_ms: CARD_NOW + (minutes + more.lasting) * MINUTE_MS
+        origin: awaaz.meetings.CalendarEvent.Origin.OWN
+        attendees: [guest("Nora Lindqvist", .{ is_you: true, response: more.answer }), guest("Tom Okafor", .{})]
+        external_id: if more.id is .Some(id) { .Some(id.to_owned()) } else { .None }
+        calendar_id: .Some(calendar_id.clone())
+    }
+}
+
+priv fn found_at(now_ms: i64, move accounts: Vec<CalendarAccount>, move events: Vec<awaaz.meetings.CalendarEvent>) -> CalendarReading {
+    CalendarReading { now_ms, found: .Some(CalendarReading.Found { accounts, events }) }
+}
+
+priv fn read_model(move events: Vec<awaaz.meetings.CalendarEvent>) -> CalendarModel {
+    let model = CalendarModel {}
+    model.take(found_at(CARD_NOW, [work_account(), home_account()], move events))
+    model
+}
+
+priv fn off_set(ids: [str]) -> Set<str> {
+    let off: Set<str> = Set.new()
+    for id in ids { off.insert(id.clone()) }
+    off
+}
+
+priv fn next_title(m: CalendarModel, now_ms: i64, off: [str]) -> Option<str> {
+    let .Some(week) = m.week(now_ms, off_set(off)) else { return .None }
+    match week.next { .Next(meeting) => meeting.title.clone(), _ => .None }
+}
+
+priv fn week_at(m: CalendarModel, off: [str]) -> CalendarModel.Week { m.week(CARD_NOW, off_set(off)) ?? CalendarModel.Week { next: .NothingAhead, counts: [] } }
+
+priv fn week_counts(m: CalendarModel, off: [str]) -> (u64, u64, u64) {
+    let week = week_at(m, off)
+    (week.count("work"), week.count("team"), week.count("home"))
+}
+
+// ADR 0017 D61
+test "the next meeting and the counts leave out a calendar that is off" {
+    assert (CalendarModel {}).week(CARD_NOW, off_set([])) is .None
+    let model = read_model([
+        card_event("Roadmap review", 25, "work", .{}), card_event("Design sync", 90, "team", .{}),
+        card_event("Kestrel standup", 1440, "work", .{}),
+    ])
+    assert next_title(model, CARD_NOW, []) == .Some("Roadmap review")
+    assert week_counts(model, []) == (2, 1, 0)
+    assert next_title(model, CARD_NOW, ["work"]) == .Some("Design sync")
+    assert week_counts(model, ["work"]) == (2, 1, 0)
+    assert week_at(model, ["work", "team", "home"]).next == .EveryCalendarOff
+    assert next_title(model, CARD_NOW + HOUR_MS, []) == .Some("Design sync")
+}
+
+// ADR 0017 D61
+test "no calls is said of the calendars that are on when one that is off has them" {
+    assert week_at(read_model([card_event("Design sync", 90, "team", .{})]), ["team"]).next == .OnlyInCalendarsOff
+    assert week_at(read_model([]), ["team"]).next == .NothingAhead
+}
+
+// ADR 0017 D61
+test "meetings at one time count and are said to overlap until one calendar is off" {
+    let model = read_model([card_event("Roadmap review", 25, "work", .{}), card_event("Design sync", 25, "team", .{})])
+    assert week_at(model, []).next == .Overlapping { across_calendars: true }
+    assert week_counts(model, []) == (1, 1, 0)
+    assert next_title(model, CARD_NOW, ["team"]) == .Some("Roadmap review")
+    assert week_counts(model, ["team"]) == (1, 1, 0)
+}
+
+// ADR 0017 D61
+test "a double booked hour is not skipped for a later meeting" {
+    let cases: [(str, bool); 2] = [("team", true), ("work", false)]
+    for (second, across_calendars) in cases {
+        let model = read_model([
+            card_event("Kestrel standup", 2880, "home", .{}), card_event("Roadmap review", 25, "work", .{}),
+            card_event("Design sync", 25, second, .{}),
+        ])
+        assert week_at(model, []).next == .Overlapping { across_calendars }
+    }
+}
+
+// ADR 0017 D61
+test "a meeting the call would not take gives way without a word of overlap" {
+    let back_to_back = read_model([card_event("Kestrel standup", -8, "work", .{ lasting: 15 }), card_event("Roadmap review", 7, "work", .{})])
+    assert next_title(back_to_back, CARD_NOW, []) == .Some("Roadmap review")
+    let unanswered = read_model([
+        card_event("Kestrel all hands", 25, "work", .{ answer: .Unanswered }), card_event("Roadmap review", 30, "work", .{}),
+    ])
+    assert next_title(unanswered, CARD_NOW, []) == .Some("Roadmap review")
+}
+
+// ADR 0017 D61
+test "one invite on two calendars counts on each and overlaps nothing" {
+    let accepted = read_model([
+        card_event("Roadmap review", 25, "work", .{ id: .Some("review") }), card_event("Roadmap review", 25, "team", .{ id: .Some("review") }),
+    ])
+    assert next_title(accepted, CARD_NOW, []) == .Some("Roadmap review")
+    assert week_counts(accepted, []) == (1, 1, 0)
+    let declined = read_model([
+        card_event("Roadmap review", 25, "work", .{ id: .Some("review") }),
+        card_event("Roadmap review", 25, "team", .{ id: .Some("review"), answer: .Declined }),
+    ])
+    assert week_at(declined, []).next == .NothingAhead
+}
+
+// ADR 0017 D63
+test "the calendar is read again before the week shown runs past what was read" {
+    let model = CalendarModel {}
+    model.follow()
+    let .Some(turn) = model.next_read() else { assert false; return }
+    model.read_done(turn, found_at(CARD_NOW, [], []))
+    assert CalendarModel.READ_AHEAD_MS >= CalendarModel.AHEAD_MS + 24 * HOUR_MS
+    model.keep_up(CARD_NOW + 23 * HOUR_MS)
+    assert model.next_read() is .None
+    model.keep_up(CARD_NOW + 24 * HOUR_MS)
+    assert model.next_read() is .Some(_)
+}
+
+// ADR 0017 D63
+test "the calendar is read again on a change and when asked and not once left" {
+    let model = CalendarModel {}
+    model.read_again()
+    assert model.next_read() is .None
+    model.follow()
+    let .Some(turn) = model.next_read() else { assert false; return }
+    assert model.next_read() is .None
+    model.read_done(turn, found_at(CARD_NOW, [work_account(), home_account()], []))
+    assert model.accounts == [work_account(), home_account()]
+    model.read_again()
+    let .Some(again) = model.next_read() else { assert false; return }
+    model.read_done(again, found_at(CARD_NOW, [home_account()], []))
+    assert model.accounts == [home_account()]
+    model.leave()
+    assert model.has_read()
+    model.read_again()
+    assert model.next_read() is .None
+}
+
+// ADR 0017 D63
+test "what is asked during a read ends in one more and never one beside it" {
+    let model = CalendarModel {}
+    model.follow()
+    let .Some(turn) = model.next_read() else { assert false; return }
+    for _ in 0..3 { model.read_again() }
+    assert model.next_read() is .None
+    model.read_done(turn, found_at(CARD_NOW, [], []))
+    let .Some(second) = model.next_read() else { assert false; return }
+    model.read_done(second, found_at(CARD_NOW, [], []))
+    assert model.next_read() is .None
+}
+
+// ADR 0017 D63
+test "a read that ends after the tab is left is dropped" {
+    let model = CalendarModel {}
+    model.follow()
+    let .Some(turn) = model.next_read() else { assert false; return }
+    model.leave()
+    model.read_done(turn, found_at(CARD_NOW, [work_account()], []))
+    assert !model.has_read() && model.accounts.is_empty()
+    model.follow()
+    model.read_done(turn, found_at(CARD_NOW, [work_account()], []))
+    assert !model.has_read()
+}
+
+// ADR 0017 D63
+test "access taken away and given back is no new account" {
+    let model = read_model([])
+    model.take(CalendarReading { now_ms: CARD_NOW, found: .None })
+    assert !model.has_read() && model.accounts.is_empty()
+    model.take(found_at(CARD_NOW, [work_account(), home_account()], []))
+    assert model.accounts == [work_account(), home_account()]
+    assert model.arrived.is_empty()
+}
+
+// ADR 0017 D64
+// ADR 0017 D65
+test "the wait for an account ends when one appears" {
+    let model = CalendarModel {}
+    model.take(found_at(CARD_NOW, [home_account()], []))
+    model.add_account()
+    assert model.adding == .Some(.Steps) && !model.is_waiting()
+    assert model.open_accounts() == "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"
+    assert model.is_waiting()
+    let grown = home_account()
+    grown.calendars.push(CalendarAccount.Listed { id: "team", name: "Team", color: 0x00FF00 })
+    model.take(found_at(CARD_NOW, [grown.clone()], []))
+    assert model.accounts == [grown.clone()]
+    assert model.is_waiting()
+    let _ = model.open_accounts()
+    assert model.is_waiting()
+    model.take(found_at(CARD_NOW, [work_account(), grown], []))
+    assert model.adding is .None
+    assert model.arrived == ["google"]
+    model.leave()
+    assert model.arrived.is_empty()
+}
+
+// ADR 0017 D64
+test "an account added without the card's button is noticed too" {
+    for steps_show in [true, false] {
+        let model = CalendarModel {}
+        model.take(found_at(CARD_NOW, [home_account()], []))
+        assert model.arrived.is_empty()
+        if steps_show { model.add_account() }
+        model.take(found_at(CARD_NOW, [work_account(), home_account()], []))
+        assert model.arrived == ["google"]
+        assert model.adding is .None
+    }
+}
+
+// ADR 0017 D64
+test "an account that goes and comes back arrives again" {
+    let model = CalendarModel {}
+    model.take(found_at(CARD_NOW, [home_account()], []))
+    for _ in 0..2 {
+        model.take(found_at(CARD_NOW, [work_account(), home_account()], []))
+        assert model.arrived == ["google"]
+        model.take(found_at(CARD_NOW, [home_account()], []))
+        assert model.arrived.is_empty()
+    }
+}
+
+// ADR 0017 D64
+test "leaving or cancel ends the wait" {
+    let model = read_model([])
+    model.add_account()
+    let _ = model.open_accounts()
+    model.stop_adding()
+    assert model.adding is .None
+    model.add_account()
+    let _ = model.open_accounts()
+    model.leave()
+    assert model.adding is .None
+}
+
+// ADR 0017 D65
+test "a refusal is undone in the calendars part of privacy settings" {
+    assert CalendarModel.PRIVACY_SETTINGS == "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+}

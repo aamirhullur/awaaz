@@ -1,0 +1,297 @@
+namespace awaaz.models
+
+// ADR 0016 D15
+/// A meeting's speakers once the call has ended, and whose each call line is.
+@derive(Eq)
+pub struct SpeakerAssignment {
+    pub speakers: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    pub lines: Map<i64, std.Uuid> = Map.new()
+}
+
+/// What can name a call's voices besides the voices themselves.
+pub struct NameSources {
+    pub marks: Option<awaaz.meetings.MeetMarks> = .None
+    /// The one other person the calendar event invited.
+    pub invited: Option<str> = .None
+    pub prints: KnownVoices = KnownVoices {}
+}
+
+/// A group of call lines that become one speaker.
+priv struct SpeakerGroup {
+    name: Option<str>
+    voices: Vec<u64> = []
+    /// Where the name of its first line with no voice came from.
+    unvoiced: Option<awaaz.store.MeetingSpeakerRecord.NameSource> = .None
+}
+
+// ADR 0017 D43
+/// Puts each call line with the voice that said it, and names the voices from Meet, voiceprints and the calendar in that order. The voices of one name are one speaker, and speakers are numbered in the order their lines begin.
+pub fn SpeakerAssignment.new(lines: [awaaz.store.MeetingLineRecord], sorting: Option<view awaaz.speakers.SpeakerSorting>, sources: NameSources) -> SpeakerAssignment needs { std.sys.Random } fails { std.os.Errno } {
+    let calls = call_lines(lines)
+    let voices: Vec<Option<u64>> = Vec.with_capacity(calls.len())
+    let marked: Vec<awaaz.meetings.MeetMarks.Line> = Vec.with_capacity(calls.len())
+    for i in calls {
+        let line = lines[i]
+        let voice: Option<u64> = if sorting is .Some(sorted) { sorted.speaker(line.start, line.end) } else { .None }
+        voices.push(voice)
+        marked.push(awaaz.meetings.MeetMarks.Line { start: line.start, end: line.end, voice })
+    }
+    let line_names: Vec<Option<str>> = []
+    let count: u64 = if sorting is .Some(sorted) { sorted.speakers() } else { 0 }
+    let named: Vec<Option<SpeakerName>> = Vec.filled(count, .None)
+    // ADR 0017 D55
+    let is_meet_named = false
+    if sources.marks is .Some(marks) {
+        let naming = marks.names(marked)
+        for voice in 0..count { if naming.voices.get_view(voice) is .Some(name) { named[voice] = .Some(SpeakerName { name: name.to_owned(), source: .Meet }) } }
+        is_meet_named = !naming.voices.is_empty()
+        for name in naming.lines {
+            is_meet_named = is_meet_named || name is .Some(_)
+            line_names.push(name.clone())
+        }
+    }
+    let calendar: Option<str> = if is_meet_named { .None } else { sources.invited.clone() }
+    if sorting is .Some(sorted) { name_by_prints(mut named, voices, sorted, sources.prints) }
+    if calendar is .Some(invited) { name_by_calendar(mut named, voices, invited) }
+
+    let groups: Vec<SpeakerGroup> = []
+    let assigned: Vec<(i64, u64)> = Vec.with_capacity(calls.len())
+    let unvoiced: u64 = 0
+    for c in 0..calls.len() {
+        let group = match voices[c] {
+            .Some(voice) => Option.Some(group_of_voice(mut groups, voice, named[voice]))
+            .None => {
+                let meet: Option<str> = if unvoiced < line_names.len() { line_names[unvoiced].clone() } else { .None }
+                unvoiced += 1
+                group_of_unvoiced(mut groups, meet, calendar)
+            }
+        }
+        if group is .Some(at) { assigned.push((lines[calls[c]].id, at)) }
+    }
+    let out = SpeakerAssignment {}
+    for g in 0..groups.len() { out.speakers.push(groups[g].record(g.to_i64() + 1, named, sorting)?) }
+    for (line, at) in assigned { out.lines.insert(line, out.speakers[at].id) }
+    out
+}
+
+/// The places of the call's lines, in time order.
+priv fn call_lines(lines: [awaaz.store.MeetingLineRecord]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let is_sorted = true
+    for i in 0..lines.len() {
+        if lines[i].track != .Call { continue }
+        if !out.is_empty() && begins_before(lines[i], lines[out[out.len() - 1]]) { is_sorted = false }
+        out.push(i)
+    }
+    if !is_sorted { out.sort_by { a, b => if begins_before(lines[a], lines[b]) { .Less } else if begins_before(lines[b], lines[a]) { .Greater } else { .Equal } } }
+    out
+}
+
+priv fn begins_before(a: awaaz.store.MeetingLineRecord, b: awaaz.store.MeetingLineRecord) -> bool { a.start < b.start || a.start == b.start && a.id < b.id }
+
+// ADR 0016 D23
+/// Names the voices nothing has named and that own a line.
+priv fn name_by_prints(mut named: Vec<Option<SpeakerName>>, voices: [Option<u64>], sorting: awaaz.speakers.SpeakerSorting, prints: KnownVoices) {
+    if prints.names.is_empty() { return }
+    let unnamed: Vec<u64> = []
+    let heard: Vec<awaaz.speakers.HeardVoice> = []
+    let given: Set<str> = Set.new()
+    for voice in 0..named.len() {
+        if named[voice] is .Some(name) {
+            given.insert(name.name.clone())
+        } else if owns_a_line(voices, voice) {
+            unnamed.push(voice)
+            heard.push(awaaz.speakers.HeardVoice { voice: sorting.centroids[voice].clone(), speech: sorting.speech[voice] })
+        }
+    }
+    let matches = awaaz.speakers.VoiceprintMatch.of_voices(heard, prints.embeddings, prints.taken(given))
+    for i in 0..unnamed.len() {
+        if matches[i] is .Named { index } { named[unnamed[i]] = .Some(SpeakerName { name: prints.names[index].clone(), source: .Voiceprint }) }
+    }
+}
+
+priv fn owns_a_line(voices: [Option<u64>], voice: u64) -> bool {
+    for one in voices { if one == .Some(voice) { return true } }
+    false
+}
+
+/// Gives the invited person's name to the unnamed voice with the most lines, the first-numbered of two alike.
+priv fn name_by_calendar(mut named: Vec<Option<SpeakerName>>, voices: [Option<u64>], invited: str) {
+    for one in named { if one is .Some(name) { if name.name == invited { return } } }
+    let counts: Vec<u64> = Vec.filled(named.len(), 0)
+    for one in voices { if one is .Some(voice) { if named[voice] is .None { counts[voice] += 1 } } }
+    let most: Option<u64> = .None
+    for voice in 0..counts.len() {
+        if counts[voice] == 0 { continue }
+        if most is .Some(best) { if counts[voice] <= counts[best] { continue } }
+        most = .Some(voice)
+    }
+    if most is .Some(voice) { named[voice] = .Some(SpeakerName { name: invited.clone(), source: .Calendar }) }
+}
+
+priv fn group_of_name(mut groups: Vec<SpeakerGroup>, name: str) -> u64 {
+    for g in 0..groups.len() { if groups[g].name is .Some(held) { if held == name { return g } } }
+    groups.push(SpeakerGroup { name: .Some(name.clone()) })
+    groups.len() - 1
+}
+
+priv fn group_of_voice(mut groups: Vec<SpeakerGroup>, voice: u64, name: Option<SpeakerName>) -> u64 {
+    for g in 0..groups.len() { if groups[g].voices.contains(voice) { return g } }
+    let at = groups.len()
+    if name is .Some(given) { at = group_of_name(mut groups, given.name) } else { groups.push(SpeakerGroup { name: .None }) }
+    groups[at].voices.push(voice)
+    at
+}
+
+priv fn group_of_unvoiced(mut groups: Vec<SpeakerGroup>, meet: Option<str>, calendar: Option<str>) -> Option<u64> {
+    let source: awaaz.store.MeetingSpeakerRecord.NameSource = if meet is .Some(_) { .Meet } else { .Calendar }
+    let .Some(name) = (if meet is .Some(_) { meet.clone() } else { calendar.clone() }) else { return .None }
+    let at = group_of_name(mut groups, name)
+    if groups[at].unvoiced is .None { groups[at].unvoiced = .Some(source) }
+    .Some(at)
+}
+
+priv fn SpeakerGroup.record(g: SpeakerGroup, label: i64, named: [Option<SpeakerName>], sorting: Option<view awaaz.speakers.SpeakerSorting>) -> awaaz.store.MeetingSpeakerRecord needs { std.sys.Random } fails { std.os.Errno } {
+    let source: Option<awaaz.store.MeetingSpeakerRecord.NameSource> = .None
+    // ADR 0007 D114
+    for voice in g.voices { if named[voice] is .Some(name) { source = .Some(better_source(source, name.source)) } }
+    if source is .None { source = g.unvoiced }
+    let out = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label, name: g.name.clone(), name_source: if g.name is .Some(_) { source } else { .None } }
+    if sorting is .Some(sorted) {
+        if SpeakerAssignment.voice(g.voices, sorted) is .Some(heard) {
+            out.voice = .Some(heard.voice.clone())
+            out.speech = .Some(heard.speech)
+        }
+    }
+    out
+}
+
+priv fn better_source(held: Option<awaaz.store.MeetingSpeakerRecord.NameSource>, source: awaaz.store.MeetingSpeakerRecord.NameSource) -> awaaz.store.MeetingSpeakerRecord.NameSource {
+    if held is .Some(one) { if name_rank(one) <= name_rank(source) { return one } }
+    source
+}
+
+// ADR 0016 D18
+/// Names the call lines when the voices were not sorted at the end: each line keeps the speaker the panel showed, `kept`, unless Meet or the calendar names it.
+pub fn SpeakerAssignment.keeping(lines: [awaaz.store.MeetingLineRecord], kept: [awaaz.store.MeetingSpeakerRecord], sources: NameSources) -> SpeakerAssignment needs { std.sys.Random } fails { std.os.Errno } {
+    let calls = call_lines(lines)
+    let meet: Vec<Option<str>> = []
+    let calendar = sources.invited.clone()
+    if sources.marks is .Some(given) {
+        let spans: Vec<awaaz.meetings.MeetMarks.Line> = [awaaz.meetings.MeetMarks.Line { start: lines[i].start, end: lines[i].end } for i in calls]
+        for name in given.names(spans).lines {
+            if name is .Some(_) { calendar = .None }
+            meet.push(name.clone())
+        }
+    }
+    let next: i64 = 0
+    for one in kept { next = std.num.max(next, one.label) }
+    let named: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    let out = SpeakerAssignment {}
+    for c in 0..calls.len() {
+        let line = lines[calls[c]]
+        let panel = panel_speaker(kept, line.speaker_id)
+        let given: Option<SpeakerName> = .None
+        if calendar is .Some(name) { given = .Some(SpeakerName { name: name.clone(), source: .Calendar }) }
+        if panel is .Some(at) { given = offered_by_panel(kept[at], given) }
+        if c < meet.len() { if meet[c] is .Some(name) { given = offered_by_meet(name, given) } }
+        let .Some(name) = given else {
+            if panel is .Some(at) { out.lines.insert(line.id, kept[at].id) }
+            continue
+        }
+        let at = named_place(mut named, kept, name.name, mut next)?
+        named[at].name_source = .Some(better_source(named[at].name_source, name.source))
+        out.lines.insert(line.id, named[at].id)
+    }
+    let used: Set<std.Uuid> = Set.new()
+    for id in out.lines.values_view() { used.insert(id) }
+    for one in kept { if one.name is .None && used.contains(one.id) { out.speakers.push(one.clone()) } }
+    for one in named { out.speakers.push(one.clone()) }
+    out.speakers.sort_by { a, b => a.label.cmp(b.label) }
+    out
+}
+
+priv fn panel_speaker(kept: [awaaz.store.MeetingSpeakerRecord], id: Option<std.Uuid>) -> Option<u64> {
+    let .Some(wanted) = id else { return .None }
+    for i in 0..kept.len() { if kept[i].id == wanted { return .Some(i) } }
+    .None
+}
+
+/// The panel's own name wins over the calendar's.
+priv fn offered_by_panel(speaker: awaaz.store.MeetingSpeakerRecord, given: Option<SpeakerName>) -> Option<SpeakerName> {
+    let .Some(name) = speaker.name else { return given.clone() }
+    let .Some(source) = speaker.name_source else { return given.clone() }
+    if source == .You { return given.clone() }
+    .Some(SpeakerName { name: name.clone(), source })
+}
+
+priv fn offered_by_meet(name: str, given: Option<SpeakerName>) -> Option<SpeakerName> {
+    if given is .Some(held) { if name_rank(held.source) < name_rank(.Meet) { return given.clone() } }
+    .Some(SpeakerName { name: name.clone(), source: .Meet })
+}
+
+/// The place in `named` of the speaker with this name, taken from `kept` or made when it is not there yet.
+priv fn named_place(mut named: Vec<awaaz.store.MeetingSpeakerRecord>, kept: [awaaz.store.MeetingSpeakerRecord], name: str, mut next: i64) -> u64 needs { std.sys.Random } fails { std.os.Errno } {
+    let wanted: Option<str> = .Some(name.clone())
+    for i in 0..named.len() { if named[i].name == wanted { return i } }
+    for one in kept {
+        if one.name == wanted {
+            named.push(awaaz.store.MeetingSpeakerRecord { id: one.id, label: one.label, name: wanted, voiceprint_id: one.voiceprint_id, voice: one.voice.clone(), speech: one.speech })
+            return named.len() - 1
+        }
+    }
+    next += 1
+    named.push(awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: next, name: wanted })
+    named.len() - 1
+}
+
+// ADR 0007 D114
+/// What `voices` together sound like: their unit embeddings weighted by speech.
+pub fn SpeakerAssignment.voice(voices: [u64], sorting: awaaz.speakers.SpeakerSorting) -> Option<awaaz.speakers.HeardVoice> {
+    let ordered = voices.to_vec()
+    ordered.sort()
+    let sum: Vec<f64> = []
+    let speech = 0.0
+    for voice in ordered {
+        if voice >= sorting.centroids.len() { continue }
+        let .Some(unit) = awaaz.speakers.VoiceprintMatch.unit(sorting.centroids[voice]) else { continue }
+        if sum.is_empty() { sum = Vec.filled(unit.len(), 0.0) }
+        if sum.len() != unit.len() { continue }
+        for i in 0..unit.len() { sum[i] = sum[i] + unit[i].to_f64() * sorting.speech[voice] }
+        speech += sorting.speech[voice]
+    }
+    if !(speech > 0.0) { return .None }
+    let .Some(voice) = awaaz.speakers.VoiceprintMatch.unit([x.to_f32() for x in sum]) else { return .None }
+    .Some(awaaz.speakers.HeardVoice { voice: move voice, speech })
+}
+
+// ADR 0017 D72
+/// The names the talk itself points at for the speakers that have none.
+pub fn SpeakerAssignment.suggested_names(a: SpeakerAssignment, talk: [awaaz.store.MeetingLineRecord], invites: awaaz.meetings.InviteList, dictionary: [awaaz.core.Replacement]) -> Map<std.Uuid, Vec<awaaz.meetings.NameSuggestion>> {
+    let named: Map<std.Uuid, str> = Map.new()
+    for one in a.speakers { if one.name is .Some(name) { named.insert(one.id, name.clone()) } }
+    let lines: Vec<awaaz.meetings.MeetingTalk.Line> = Vec.with_capacity(talk.len())
+    for line in talk {
+        let voice: Option<awaaz.meetings.MeetingTalk.Voice> = .None
+        if line.track == .You { voice = .Some(.You) } else if a.lines.get_view(line.id) is .Some(id) { voice = .Some(.Speaker { id: id.to_owned() }) }
+        lines.push(awaaz.meetings.MeetingTalk.Line { id: line.id, voice, start: line.start, end: line.end, text: line.text.clone() })
+    }
+    awaaz.meetings.MeetingTalk.new(lines, invites, named, dictionary).suggestions()
+}
+
+// ADR 0017 D72
+/// The speakers with a clue on each that `offered` has exactly one name for.
+pub fn SpeakerAssignment.asking(a: SpeakerAssignment, offered: Map<std.Uuid, Vec<awaaz.meetings.NameSuggestion>>) -> Vec<awaaz.store.MeetingSpeakerRecord> {
+    let out: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    for one in a.speakers {
+        let speaker = one.clone()
+        if offered.get_view(one.id) is .Some(names) { if names.len() == 1 { speaker.clue = .Some(clue_of(names[0])) } }
+        out.push(move speaker)
+    }
+    out
+}
+
+priv fn clue_of(suggestion: awaaz.meetings.NameSuggestion) -> awaaz.store.SpeakerClue {
+    let kind: awaaz.store.SpeakerClue.Kind = match suggestion.clue.kind { .Introduced => .Introduced, .Asked => .Asked, .Greeted => .Greeted, .Thanked => .Thanked, .Last => .Last }
+    awaaz.store.SpeakerClue { name: suggestion.name.clone(), kind, line: suggestion.clue.line, words: suggestion.clue.words.clone() }
+}

@@ -1,0 +1,263 @@
+namespace awaaz.meetings
+
+// ADR 0017 D34
+/// Decides, from the apps using a microphone, which are calls and whether to ask, start or stay silent for each: values in, decisions out.
+pub struct CallWatch {
+    /// The calls on the microphone now, by name, the ones the Record menu offers.
+    calls: Vec<CallWatch.Call> = []
+    /// The ask showing now, if any.
+    asking: Option<CallWatch.Call> = .None
+    priv own_bundle_id: str
+    priv recorders: Set<str>
+    priv known: Vec<Known.Call> = []
+    priv meeting_runs: bool = false
+    priv starting: bool = false
+    priv waiting: Vec<str> = []
+    priv steady: Set<str>
+    priv unnamed_in_browser: Set<str>
+}
+
+/// A call known since it took the microphone, and whether it has left it; kept in the order of the ids.
+priv struct Known.Call { id: str, call: CallWatch.Call, is_ending: bool = false }
+
+/// An app using a microphone, as the app reads it from the HAL and the running app.
+@derive(Eq, Hash, Show)
+pub struct CallWatch.MicUser {
+    bundle_id: str
+    name: str
+    is_browser: bool = false
+    /// The call service the browser's tab shows, none when none is known or for an app that is not a browser.
+    tab: Option<CallApps.Service> = .None
+    /// Whether it has held a microphone for 2 s in a row, as an app must before it is asked about or started.
+    is_steady: bool = false
+}
+
+/// A call on the microphone.
+@derive(Eq, Hash, Show)
+pub struct CallWatch.Call { bundle_id: str, app_name: str, service: Option<CallApps.Service> }
+
+/// How the call is named, as in Record Slack Huddle or Record Parley Call.
+pub fn CallWatch.Call.name(c: CallWatch.Call) -> str {
+    match c.service {
+        .Some(service) => service.call_name()
+        .None => "${c.app_name} Call"
+    }
+}
+
+// ADR 0017 D35
+/// The key its rule is kept under: the service for a call in a browser, so Always for Google Meet holds in any browser, else the app.
+pub fn CallWatch.Call.rule_key(c: CallWatch.Call) -> str {
+    if c.service is .Some(service) {
+        if CallApps.service_of_app(c.bundle_id) != c.service { return service.raw_value() }
+    }
+    c.bundle_id.clone()
+}
+
+// ADR 0017 D34
+/// The call's identity: its app and its service, so a browser tab that moves from one service to another is a new call.
+pub fn CallWatch.Call.id(c: CallWatch.Call) -> str {
+    let service = if c.service is .Some(one) { one.raw_value() } else { "" }
+    "${c.bundle_id}#$service"
+}
+
+/// What the app does about a call.
+@derive(Eq, Show)
+pub enum CallWatch.Decision {
+    /// Ask the person whether to record it.
+    Ask { call: CallWatch.Call }
+    /// Record it without asking.
+    Start { call: CallWatch.Call }
+    /// Take back the ask showing: a meeting started, its service changed or its rule became Never.
+    Withdraw { call: CallWatch.Call }
+    /// The call left the microphone: start the end grace, then tell `grace_ended`.
+    Grace { call: CallWatch.Call }
+    /// The call took the microphone back inside its grace: cancel the grace.
+    Resume { call: CallWatch.Call }
+    /// The call is over: its grace ran out off the microphone or its app quit; an ask about it goes, and so does its grace.
+    Ended { call: CallWatch.Call }
+}
+
+/// A watch that never takes `own_bundle_id`, a build of it, or an app in `recorders` for a call; recorders are matched without regard to case, and so are their Setapp builds, whose ids end in -setapp.
+pub fn CallWatch.new(own_bundle_id: str, recorders: [str]) -> CallWatch {
+    let lower: Set<str> = Set.new()
+    for recorder in recorders { lower.insert(recorder.lower()) }
+    CallWatch {
+        own_bundle_id: own_bundle_id.clone(), recorders: move lower, steady: Set.new(), unnamed_in_browser: Set.new()
+    }
+}
+
+/// Takes the apps using a microphone now and the person's rules, and returns what to do.
+pub fn CallWatch.mic_users(
+    mut w: CallWatch, users: [CallWatch.MicUser], rules: Map<str, awaaz.core.CallRule>
+) -> Vec<CallWatch.Decision> {
+    w.calls.clear()
+    w.steady.clear()
+    let present: Set<str> = Set.new()
+    for user in users {
+        if w.is_ignored(user.bundle_id) { continue }
+        let service = if user.is_browser { user.tab } else { CallApps.service_of_app(user.bundle_id) }
+        let call = CallWatch.Call { bundle_id: user.bundle_id.clone(), app_name: user.name.clone(), service }
+        let id = call.id()
+        // ADR 0017 D34
+        if user.is_steady { w.steady.insert(id.clone()) }
+        // ADR 0017 D35
+        if user.is_browser && service is .None { w.unnamed_in_browser.insert(id.clone()) }
+        present.insert(move id)
+        w.calls.push(move call)
+    }
+    if w.calls.len() > 1 { w.calls.sort_by { a, b => standard_compare(a.name(), b.name()) } }
+    let decisions: Vec<CallWatch.Decision> = []
+    // ADR 0017 D34
+    if w.asking is .Some(asked) {
+        let moved = !present.contains(asked.id()) && w.calls.any({ call => call.bundle_id == asked.bundle_id })
+        if moved || rules.lookup(asked.rule_key()) == Option.Some(awaaz.core.CallRule.Never) {
+            decisions.push(.Withdraw(asked.clone()))
+        }
+    }
+    if !decisions.is_empty() { w.asking = .None }
+    for known in mut w.known {
+        let is_here = present.contains(known.id)
+        if is_here == known.is_ending {
+            known.is_ending = !is_here
+            decisions.push(if is_here { .Resume(known.call.clone()) } else { .Grace(known.call.clone()) })
+        }
+    }
+    // ADR 0017 D34
+    for i in 0..w.calls.len() {
+        let id = w.calls[i].id()
+        if !w.steady.contains(id) { continue }
+        let at = w.known.view_of().partition_point { known => known.id < id }
+        if at < w.known.len() && w.known[at].id == id { continue }
+        w.known.insert(at, Known.Call { id: id.clone(), call: w.calls[i].clone() }) ?? ()
+        if !w.meeting_runs && !w.waiting.contains(id) { w.waiting.push(move id) }
+    }
+    w.next(rules, mut decisions)
+    decisions
+}
+
+/// Takes the end of a call's grace, and returns that the call is over if it is still off the microphone.
+pub fn CallWatch.grace_ended(
+    mut w: CallWatch, call: CallWatch.Call, rules: Map<str, awaaz.core.CallRule>
+) -> Vec<CallWatch.Decision> {
+    let id = call.id()
+    let .Some(at) = w.known.find_index({ known => known.is_ending && known.id == id }) else { return [] }
+    w.forget(at)
+    let decisions: Vec<CallWatch.Decision> = [.Ended(call.clone())]
+    w.next(rules, mut decisions)
+    decisions
+}
+
+// ADR 0017 D34
+/// Takes an app quitting: its calls are over at once, with no grace, so a relaunch is a new call.
+pub fn CallWatch.quit(
+    mut w: CallWatch, bundle_id: str, rules: Map<str, awaaz.core.CallRule>
+) -> Vec<CallWatch.Decision> {
+    let decisions: Vec<CallWatch.Decision> = []
+    while w.known.find_index({ known => known.call.bundle_id == bundle_id }) is .Some(at) {
+        decisions.push(.Ended(w.known[at].call.clone()))
+        w.forget(at)
+    }
+    w.calls.retain { call => call.bundle_id != bundle_id }
+    w.next(rules, mut decisions)
+    decisions
+}
+
+priv fn CallWatch.forget(mut w: CallWatch, at: u64) {
+    let .Ok(over) = try w.known.remove(at) else { return }
+    w.unnamed_in_browser.remove(over.id)
+    w.waiting.retain { id => id != over.id }
+    let is_asked = if w.asking is .Some(asked) { asked.id() == over.id } else { false }
+    if is_asked { w.asking = .None }
+}
+
+/// Takes whether a meeting is starting or recording, as it stands once a start the watch asked for or the person kept has begun or failed, and returns the ask it takes back while one runs, or else the ask for the next call waiting.
+pub fn CallWatch.meeting(
+    mut w: CallWatch, is_running: bool, rules: Map<str, awaaz.core.CallRule>
+) -> Vec<CallWatch.Decision> {
+    w.meeting_runs = is_running
+    w.starting = false
+    let decisions: Vec<CallWatch.Decision> = []
+    if !is_running {
+        w.next(rules, mut decisions)
+        return decisions
+    }
+    // ADR 0017 D34
+    w.waiting.clear()
+    if std.mem.replace(mut w.asking, .None) is .Some(asked) { decisions.push(.Withdraw(move asked)) }
+    decisions
+}
+
+/// Takes the person's answer to the ask showing, under the rules now: the card is gone either way, and unless the person kept the call, returns the ask for the next call waiting.
+pub fn CallWatch.answered(
+    mut w: CallWatch, call: CallWatch.Call, keeps: bool, rules: Map<str, awaaz.core.CallRule>
+) -> Vec<CallWatch.Decision> {
+    let is_asked = if w.asking is .Some(asked) { asked == call } else { false }
+    if !is_asked { return [] }
+    w.asking = .None
+    // ADR 0017 D40
+    if keeps {
+        w.starting = true
+        return []
+    }
+    let decisions: Vec<CallWatch.Decision> = []
+    w.next(rules, mut decisions)
+    decisions
+}
+
+// ADR 0017 D39
+/// Takes a start the watch asked for that was never made, as the call's rule was no longer Always once it could be: the call goes back to the head of the line, to be asked about while it holds the microphone, or passed over if its rule is now Never.
+pub fn CallWatch.not_started(mut w: CallWatch, call: CallWatch.Call) {
+    let id = call.id()
+    if w.known.any({ known => known.id == id }) && !w.waiting.contains(id) { w.waiting.insert(0, move id) ?? () }
+}
+
+// ADR 0017 D35
+/// Whether Always can hold for the call: not for a call in a browser with no service, whose rule would be the whole browser's.
+pub fn CallWatch.takes_always(w: CallWatch, call: CallWatch.Call) -> bool { !w.unnamed_in_browser.contains(call.id()) }
+
+// ADR 0017 D34
+priv fn CallWatch.next(
+    mut w: CallWatch, rules: Map<str, awaaz.core.CallRule>, mut decisions: Vec<CallWatch.Decision>
+) {
+    if w.asking is .Some(_) || w.meeting_runs || w.starting { return }
+    let index: u64 = 0
+    while index < w.waiting.len() {
+        let id: view str = w.waiting[index]
+        let at = if w.steady.contains(id) { w.calls.find_index { call => call.id() == id } } else { Option<u64>.None }
+        let .Some(i) = at else {
+            index += 1
+            continue
+        }
+        let taken = try w.waiting.remove(index)
+        if taken.is_err() { return }
+        let call = w.calls[i].clone()
+        match w.rule(call, rules) {
+            .Ask => {
+                w.asking = .Some(call.clone())
+                decisions.push(.Ask(move call))
+                return
+            }
+            .Always => {
+                w.starting = true
+                decisions.push(.Start(move call))
+                return
+            }
+            .Never => {}
+        }
+    }
+}
+
+// ADR 0017 D35
+priv fn CallWatch.rule(w: CallWatch, call: CallWatch.Call, rules: Map<str, awaaz.core.CallRule>) -> awaaz.core.CallRule {
+    let rule = rules.lookup(call.rule_key()) ?? .Ask
+    if rule == .Always && !w.takes_always(call) { .Ask } else { rule }
+}
+
+/// Whether the app is this one, a build of it or a recorder.
+priv fn CallWatch.is_ignored(w: CallWatch, bundle_id: str) -> bool {
+    let own: view str = w.own_bundle_id
+    if bundle_id.starts_with(own) && (bundle_id.len() == own.len() || bundle_id.byte(own.len()) == '.') { return true }
+    // ADR 0017 D24
+    let id = bundle_id.lower()
+    if id.ends_with("-setapp") { w.recorders.contains_str(id[..id.len() - 7]) } else { w.recorders.contains_str(id) }
+}

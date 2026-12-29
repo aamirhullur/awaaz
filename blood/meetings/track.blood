@@ -1,0 +1,21 @@
+namespace awaaz.meetings
+
+/// Which recording of a call something came from.
+@derive(Copy, Eq, Hash, Show)
+pub enum Track {
+    /// The person's microphone.
+    You
+    /// The call app's audio.
+    Call
+}
+
+pub fn Track.raw_value(t: Track) -> str {
+    match t {
+        .You => "you"
+        .Call => "call"
+    }
+}
+
+pub fn Track.from_raw(raw: str) -> Option<Track> {
+    if raw == "you" { .Some(.You) } else if raw == "call" { .Some(.Call) } else { .None }
+}

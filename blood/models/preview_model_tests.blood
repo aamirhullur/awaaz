@@ -1,0 +1,209 @@
+namespace awaaz.models
+
+fn announced(mut m: PreviewModel) -> Vec<str> {
+    let said: Vec<str> = []
+    for event in m.take_events() { if event is .Announce(text) { said.push(text.clone()) } }
+    said
+}
+
+test "a refusal ends on the password field caption as an error" {
+    let phase = PreviewPhase.delivered(.Refused)
+    assert phase == PreviewPhase.Error("Not inserted. The focused field is a password field.")
+    assert phase.caption(false) == PreviewPhase.PASSWORD_FIELD_CAPTION
+    assert phase.caption(true) == PreviewPhase.PASSWORD_FIELD_CAPTION
+    assert phase.indicator() == .Error
+    assert phase.hold_ms() == Option.Some(Timing.ERROR_HOLD)
+    assert phase.announcement() == Option.Some("Not inserted. The focused field is a password field.")
+}
+
+test "a clipboard delivery ends on the clipboard fallback" {
+    assert PreviewPhase.delivered(.Clipboard) == .ClipboardFallback
+}
+
+test "a paste ends inserted" { assert PreviewPhase.delivered(.Pasted) == .Inserted }
+
+test "a copy ends on copied with the clipboard mark" {
+    let phase: PreviewPhase = .Copied
+    assert phase.caption(false) == "Copied"
+    assert phase.indicator() == .Clipboard
+    assert phase.hold_ms() == Option.Some(Timing.INSERTED_HOLD)
+    assert phase.announcement() == Option.Some("Copied")
+}
+
+test "a carried take counts down where the clipboard mark was" {
+    let counting: Vec<PreviewPhase> = [.Carrying, .CarryMissed]
+    let copied: Vec<PreviewPhase> = [.Copied, .ClipboardFallback, .LeftOnClipboard]
+    assert counting.all { phase => phase.indicator() == .Countdown }
+    assert copied.all { phase => phase.indicator() == .Clipboard }
+}
+
+test "a second copied restarts the hold and announces again" {
+    let m = PreviewModel.new()
+    let hold = Timing.INSERTED_HOLD
+    m.show_alone(.Copied, NOW)
+    m.tick(NOW + hold - 100)
+    m.show_alone(.Copied, NOW + hold - 100)
+    m.tick(NOW + hold + 100)
+    assert m.phase == .Copied
+    assert announced(mut m) == ["Copied", "Copied"]
+    m.tick(NOW + 2 * hold - 100)
+    assert m.phase == .Idle
+}
+
+test "a notice hold wakes once while the pointer is away" {
+    let m = PreviewModel.new()
+    m.set_phase(.Notice(PreviewNotice.removed()), NOW)
+    assert m.next_ms() == Option.Some(NOW + PreviewNotice.REMOVED_HOLD)
+    m.tick(NOW + PreviewNotice.REMOVED_HOLD)
+    assert m.phase == .Idle
+    assert m.next_ms() is .None
+}
+
+test "a notice waits while the pointer is on the card" {
+    let m = PreviewModel.new()
+    let half = PreviewNotice.REMOVED_HOLD / 2
+    m.set_phase(.Notice(PreviewNotice.removed()), NOW)
+    m.tick(NOW + half)
+    m.set_pointer_on_card(true, NOW + half)
+    let back = NOW + half + 10_000
+    m.tick(back)
+    assert m.next_ms() is .None
+    assert m.phase is .Notice(_)
+    m.set_pointer_on_card(false, back)
+    m.tick(back + half - 1)
+    assert m.phase is .Notice(_)
+    m.tick(back + half)
+    assert m.phase == .Idle
+}
+
+test "a notice shown under the pointer waits for it to go" {
+    let m = PreviewModel.new()
+    m.set_pointer_on_card(true, NOW)
+    m.set_phase(.Notice(PreviewNotice.removed()), NOW)
+    m.tick(NOW + 10_000)
+    assert m.next_ms() is .None
+    assert m.phase is .Notice(_)
+    m.set_pointer_on_card(false, NOW + 10_000)
+    m.tick(NOW + 10_000 + PreviewNotice.REMOVED_HOLD)
+    assert m.phase == .Idle
+}
+
+// ADR 0011 D341
+test "a miss goes back to carrying" {
+    let m = PreviewModel.new()
+    m.set_phase(.Carrying, NOW)
+    assert m.carry_started_at_ms == Option.Some(NOW)
+    m.set_phase(.CarryMissed, NOW + 5)
+    assert m.caption() == PreviewPhase.CARRY_MISSED_CAPTION
+    assert m.carry_started_at_ms == Option.Some(NOW + 5)
+    m.tick(NOW + 5 + PreviewPhase.CARRY_MISSED_HOLD)
+    assert m.phase == .Carrying
+    assert m.carry_started_at_ms == Option.Some(NOW + 5)
+}
+
+test "Done runs only on its frame while carrying" {
+    let m = PreviewModel.new()
+    m.carry_done_frame = .Some(.{ x: 400.0, y: 100.0, width: 50.0, height: 22.0 })
+    assert !m.taps_carry_done(.{ x: 410.0, y: 110.0 })
+    m.set_phase(.Carrying, NOW)
+    assert !m.taps_carry_done(.{ x: 10.0, y: 110.0 })
+    assert m.taps_carry_done(.{ x: 410.0, y: 110.0 })
+}
+
+test "the card stands aside off Done" {
+    let card = awaaz.core.Rect { x: 0.0, y: 0.0, width: 480.0, height: 100.0 }
+    let done = awaaz.core.Rect { x: 400.0, y: 5.0, width: 60.0, height: 22.0 }
+    assert PreviewModel.should_stand_aside(.{ x: 100.0, y: 50.0 }, card, done)
+    assert !PreviewModel.should_stand_aside(.{ x: 420.0, y: 10.0 }, card, done)
+    assert !PreviewModel.should_stand_aside(.{ x: 600.0, y: 50.0 }, card, done)
+}
+
+// ADR 0011 D392
+test "inserted holds shorter only when the card flies" {
+    for one in [
+        (true, false, Timing.DISPATCH_HOLD), (true, true, Timing.INSERTED_HOLD), (false, false, Timing.INSERTED_HOLD)
+    ] {
+        let m = PreviewModel.new()
+        m.reduces_motion = one.1
+        m.dispatch_target = if one.0 { .Some(.{ x: 100.0, y: 100.0 }) } else { .None }
+        m.set_phase(.Inserted, NOW)
+        m.tick(NOW + one.2 - 1)
+        assert m.phase == .Inserted
+        m.tick(NOW + one.2)
+        assert m.phase == .Idle
+        assert m.leaves_by_dispatch == one.0
+    }
+}
+
+test "the card shows a moment after the key goes down or with the first word" {
+    let m = PreviewModel.new()
+    m.set_phase(.Armed, NOW)
+    m.tick(NOW + Timing.ARMED_SHOW_DELAY - 1)
+    assert !m.is_shown
+    m.tick(NOW + Timing.ARMED_SHOW_DELAY)
+    assert m.is_shown && !m.is_card
+    m.set_phase(.Idle, NOW + 1000)
+    assert !m.is_shown
+    m.set_phase(.Armed, NOW + 2000)
+    m.set_transcript("can", "you", NOW + 2010)
+    assert m.is_shown && m.is_card
+    assert m.next_ms() is .None
+}
+
+test "the status follows the take then permissions then pause" {
+    let cases: Vec<(bool, bool, TakeActivity, MiniPillStatus)> = [
+        (false, false, .Idle, .Ready), (true, false, .Idle, .Paused), (false, true, .Idle, .NeedsPermissions),
+        (true, true, .Idle, .NeedsPermissions), (false, false, .Error("Microphone unavailable"), .Ready),
+        (true, false, .Listening, .Listening), (false, true, .Writing, .Writing)
+    ]
+    for one in cases { assert MiniPillStatus.of(one.0, one.1, one.2, .None) == one.3 }
+}
+
+test "a click pauses resumes or nudges" {
+    let cases: Vec<(MiniPillStatus, MiniPillStatus.Click)> = [
+        (.Ready, .Pause), (.Paused, .Resume), (.NeedsPermissions, .GrantPermissions), (.Listening, .None), (.Writing, .None)
+    ]
+    for one in cases { assert one.0.click() == one.1 }
+}
+
+test "ready names the hotkey" {
+    let ready: MiniPillStatus = .Ready
+    let listening: MiniPillStatus = .Listening
+    assert ready.title() == "Ready"
+    assert ready.hint("Fn", false) == "Hold Fn"
+    assert ready.hint("Right Option", false) == "Hold Right Option"
+    assert ready.hint("Fn", true) == "Tap Fn"
+    assert listening.hint("Fn", true) == "Tap Fn to finish"
+    assert listening.hint("Fn", false) == "Let go to finish"
+}
+
+fn recorded(app: Option<str>) -> Option<Recording> {
+    let bundle: Option<str> = if app is .Some(name) { .Some("com.example.${name.lower()}") } else { .None }
+    .Some(Recording { id: .{ hi: 1, lo: 1 }, app_bundle_id: bundle, app_name: app.clone(), started_at_ms: 0 })
+}
+
+// ADR 0011 D357
+test "a take wins over a recording and a recording over everything else" {
+    let zoom = MiniPillStatus.Recording("Zoom call")
+    let cases: Vec<(bool, bool, TakeActivity, MiniPillStatus)> = [
+        (false, false, .Idle, zoom.clone()), (true, false, .Idle, zoom.clone()), (false, true, .Idle, zoom.clone()),
+        (false, false, .Error("Microphone unavailable"), zoom.clone()), (true, false, .Listening, .Listening),
+        (false, false, .Writing, .Writing)
+    ]
+    for one in cases { assert MiniPillStatus.of(one.0, one.1, one.2, recorded(.Some("Zoom"))) == one.3 }
+}
+
+test "recording names the call and ignores a click" {
+    let status = MiniPillStatus.of(false, false, .Idle, recorded(.Some("Zoom")))
+    assert status.title() == "Recording"
+    assert status.hint("Fn", false) == "Zoom call"
+    assert status.click() == .None
+    assert status.trace_style() == .Live
+}
+
+// ADR 0017 D50
+test "a meeting with no app still shows as recording" {
+    let status = MiniPillStatus.of(true, false, .Idle, recorded(.None))
+    assert status.title() == "Recording"
+    assert status.hint("Fn", false) == "Meeting"
+}

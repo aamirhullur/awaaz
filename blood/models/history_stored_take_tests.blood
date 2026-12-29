@@ -1,0 +1,291 @@
+/// A take just stored, read alone, against the whole list read again.
+// ADR 0011 D143
+namespace awaaz.models
+
+const NOON: i64 = MIDNIGHT + DAY_MS + 12 * HOUR_MS
+
+/// The generator and the draws of the Swift tests, so that a seed makes the same run.
+struct Dice { state: u64 }
+
+@overflow(wrap)
+fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407
+    d.state ^ (d.state >> 29)
+}
+
+fn Dice.below(mut d: Dice, bound: u64) -> u64 {
+    let drawn = d.next()
+    let least = (std.u64.MAX - bound + 1) % bound
+    while drawn.wrapping_mul(bound) < least { drawn = d.next() }
+    drawn.mul_hi(bound)
+}
+
+/// Two pages over one store: `short` hears of each take stored, `whole` reads everything again.
+struct Pair { short: HistoryModel, whole: HistoryModel, now_ms: i64 }
+
+fn a_said(index: i64, started_at_ms: i64, landed: bool) -> awaaz.store.TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    let texts = ["Move the plan.", "Yes.", "Look at the list again."]
+    a_text(index, started_at_ms, landed, texts[(index % 3).to_u64()])?
+}
+
+fn a_text(index: i64, started_at_ms: i64, landed: bool, text: str) -> awaaz.store.TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    let take = said(started_at_ms, text)?
+    take.raw_text = awaaz.core.lowercased(text)
+    take.duration_ms = 1000 + index % 7 * 900
+    take.app_name = if index % 3 == 0 { .Some("Notes") } else if index % 3 == 1 { .Some("Editor") } else { .None }
+    if landed { take.receipt = .Some(late_receipt("Notes", text)) }
+    take
+}
+
+fn late_receipt(app: str, text: str) -> awaaz.core.Receipt { awaaz.core.Receipt { app_name: .Some(app.clone()), text: text.clone(), inserted_at_ms: NOON } }
+
+fn Pair.new(d: Desk, count: i64, spacing_ms: i64, newest_ms: i64) -> Pair needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    for index in 0i64..count { d.store.save(a_said(index, newest_ms - index * spacing_ms, true)?, .None)? }
+    Pair { short: d.page(NOON), whole: d.page(NOON), now_ms: NOON }
+}
+
+fn Pair.reload(mut p: Pair, d: Desk) needs { awaaz.store.StoreHost } {
+    p.short.reload(.Some(d.store), p.now_ms)
+    p.whole.reload(.Some(d.store), p.now_ms)
+}
+
+fn Pair.load_older(mut p: Pair, d: Desk) needs { awaaz.store.StoreHost } {
+    p.short.load_older(.Some(d.store), p.now_ms)
+    p.whole.load_older(.Some(d.store), p.now_ms)
+}
+
+fn Pair.stored(mut p: Pair, d: Desk, id: std.Uuid) needs { awaaz.store.StoreHost } {
+    p.short.reload_after_take(.Some(d.store), id, p.now_ms)
+    p.whole.reload(.Some(d.store), p.now_ms)
+}
+
+fn Pair.save(mut p: Pair, d: Desk, take: awaaz.store.TakeRecord) needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    d.store.save(take, .None)?
+    p.stored(d, take.id)
+}
+
+/// What differs between the two pages; `.None` when nothing does.
+fn Pair.difference(p: Pair) -> Option<str> { page_difference(p.short, p.whole) }
+
+fn page_difference(a: HistoryModel, b: HistoryModel) -> Option<str> {
+    if a.rows != b.rows { return .Some("rows") }
+    if a.filtered != b.filtered { return .Some("filtered") }
+    if a.sections != b.sections { return .Some("sections") }
+    if a.has_older != b.has_older { return .Some("has_older") }
+    if a.found != b.found || a.found_has_older != b.found_has_older { return .Some("found") }
+    if !same_outcomes(a, b) { return .Some("outcomes") }
+    if a.today_stats != b.today_stats || a.week_stats != b.week_stats || a.stats() != b.stats() { return .Some("stats") }
+    if a.chips() != b.chips() { return .Some("chips") }
+    if !same_set(a.selection, b.selection) { return .Some("selection") }
+    if a.shown_day_ms != b.shown_day_ms { return .Some("shown day") }
+    if a.scroll_request != b.scroll_request { return .Some("scroll request") }
+    if a.has_stored_history != b.has_stored_history || a.error != b.error { return .Some("error") }
+    .None
+}
+
+test "a stored take leaves the older rows unread" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pair = Pair.new(desk, 260, HOUR_MS, NOON)?
+        pair.short.load_older(.Some(desk.store), NOON)
+        assert pair.short.rows.len() == 260
+        let old = pair.short.rows[259].clone()
+        desk.store.update_text(old.id, "changed with no word to the history")?
+        for index in 1i64..=3 {
+            let take = a_said(index, NOON + index * 1000, true)?
+            desk.store.save(take, .None)?
+            pair.short.reload_after_take(.Some(desk.store), take.id, NOON)
+            assert pair.short.rows[0].id == take.id
+            assert pair.short.rows.len().to_i64() == 260 + index
+            assert pair.short.rows[pair.short.rows.len() - 1] == old
+        }
+        pair.short.reload(.Some(desk.store), NOON)
+        assert pair.short.rows[pair.short.rows.len() - 1].final_text == "changed with no word to the history"
+    }
+}
+
+test "a change nobody reported is found by the count" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pair = Pair.new(desk, 260, HOUR_MS, NOON)?
+        pair.load_older(desk)
+        let old = pair.short.rows[200].clone()
+        desk.store.delete(old.id)?
+        pair.save(desk, a_said(1, NOON + 1000, true)?)?
+        assert pair.difference() == .None
+        pair.save(desk, a_said(2, old.started_at_ms + 7000, true)?)?
+        assert pair.difference() == .None
+    }
+}
+
+test "a take older than the whole list shows there is more" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pair = Pair.new(desk, 260, HOUR_MS, NOON)?
+        pair.load_older(desk)
+        assert !pair.short.has_older
+        pair.save(desk, a_said(1, NOON - 400 * HOUR_MS, true)?)?
+        assert pair.difference() == .None
+        assert pair.short.has_older
+    }
+}
+
+test "a late receipt on the older of two takes shows" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pair = Pair.new(desk, 260, HOUR_MS, NOON)?
+        pair.load_older(desk)
+        let older = a_said(1, NOON + 1000, false)?
+        let newer = a_said(2, NOON + 2000, true)?
+        desk.store.save(older, .None)?
+        desk.store.save(newer, .None)?
+        pair.stored(desk, newer.id)
+        assert pair.short.rows[1].id == older.id
+        assert pair.short.rows[1].did_not_land
+        desk.store.update_receipt(older.id, late_receipt("Mail", "late"), .None)?
+        pair.stored(desk, older.id)
+        assert pair.difference() == .None
+        assert !pair.short.rows[1].did_not_land
+    }
+}
+
+test "takes that started together keep the store's order" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pair = Pair.new(desk, 230, HOUR_MS, NOON)?
+        pair.load_older(desk)
+        let start = NOON + 5000
+        for index in 0i64..4 {
+            let take = a_said(index, start, true)?
+            desk.store.save(take, .None)?
+            if index == 1 { continue }
+            pair.stored(desk, take.id)
+            assert pair.difference() == .None
+        }
+        for i in 0..4 { assert pair.short.rows[i].started_at_ms == start }
+    }
+}
+
+test "the first take after midnight reads the whole list" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pair = Pair.new(desk, 260, MINUTE_MS, NOON)?
+        assert pair.short.rows.len() == 260
+        let morning = NOON + 18 * HOUR_MS
+        pair.now_ms = morning
+        pair.save(desk, a_said(1, morning, true)?)?
+        assert pair.difference() == .None
+        assert pair.short.rows.len() == LIMIT
+    }
+}
+
+test "a list of any size takes in a stored take" {
+    for count in [0i64, 1, 199, 200, 201] {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            let pair = Pair.new(desk, count, MINUTE_MS, NOON)?
+            for index in 1i64..=3 {
+                pair.save(desk, a_said(index, NOON + index * 1000, true)?)?
+                assert pair.difference() == .None
+            }
+        }
+    }
+}
+
+fn learned(id: std.Uuid) -> awaaz.store.FixOutcome { awaaz.store.FixOutcome { take_id: id, kind: .Learned, pasted: "a", typed: "b", at_ms: NOON } }
+
+test "any run of changes ends as a whole read does" {
+    for seed in [1u64, 2, 3, 4] {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            let pair = Pair.new(desk, 280, 2_700_000, NOON - 20 * HOUR_MS)?
+            pair.load_older(desk)
+            let dice = Dice { state: seed }
+            let clock = NOON - HOUR_MS
+            for step in 0i64..60 {
+                let picked: Option<std.Uuid> = if pair.whole.rows.is_empty() { .None } else { .Some(pair.whole.rows[dice.below(pair.whole.rows.len())].id) }
+                let act = dice.below(24)
+                if act == 0 {
+                    pair.save(desk, a_said(step, clock - 1000 - dice.below(89_999_000).to_i64(), true)?)?
+                } else if act == 6 {
+                    let filters: Vec<HistoryFilter> = [.App("Notes"), .Missed, .All]
+                    let filter = filters[dice.below(3)].clone()
+                    pair.short.set_filter(filter.clone())
+                    pair.whole.set_filter(filter)
+                } else if act == 7 {
+                    let query = if pair.short.query.is_empty() { "plan" } else { "" }
+                    pair.short.set_query(.Some(desk.store), query, NOON)
+                    pair.whole.set_query(.Some(desk.store), query, NOON)
+                } else if act == 9 {
+                    let days = dice.below(7).to_i64() - 3
+                    pair.short.show_day_by(.Some(desk.store), days, NOON)
+                    pair.whole.show_day_by(.Some(desk.store), days, NOON)
+                } else if act == 10 {
+                    pair.load_older(desk)
+                } else if act == 11 {
+                    let first = a_text(step, clock + 1000, false, "Said while the other was saved.")?
+                    let second = a_text(step, clock + 2000, false, "Said while the other was saved.")?
+                    clock += 2000
+                    desk.store.save(first, .None)?
+                    desk.store.save(second, .None)?
+                    pair.stored(desk, second.id)
+                    assert pair.difference() == .None
+                    desk.store.update_receipt(first.id, late_receipt("Mail", "late"), .None)?
+                    pair.stored(desk, first.id)
+                } else if act >= 12 {
+                    let waits = [0i64, 1000, 40_000, 4_000_000]
+                    clock += waits[dice.below(4)]
+                    let take = a_said(step, clock, step % 4 != 0)?
+                    desk.store.save(take, .None)?
+                    if step % 5 == 0 { desk.store.record_fix_outcome(learned(take.id))? }
+                    pair.stored(desk, take.id)
+                } else if picked is .Some(id) {
+                    pair.change(desk, act, id, step)?
+                }
+                assert pair.difference() == .None
+            }
+            pair.short.delete_all(.Some(desk.store), desk.key, NOON)
+            pair.whole.delete_all(.Some(desk.store), desk.key, NOON)
+            assert pair.difference() == .None
+            pair.save(desk, a_said(1, clock, true)?)?
+            assert pair.difference() == .None
+        }
+    }
+}
+
+fn Pair.change(mut p: Pair, d: Desk, act: u64, id: std.Uuid, step: i64) needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    if act == 1 {
+        d.store.update_text(id, "Fixed $step.")?
+        p.reload(d)
+    } else if act == 2 {
+        let removed = p.short.delete(.Some(d.store), [id], NOON)
+        let left = p.whole.selection.clone()
+        left.remove(id)
+        p.whole.set_selection(move left)
+        p.whole.reload(.Some(d.store), NOON)
+        assert p.difference() == .None
+        p.short.restore(.Some(d.store), move removed, NOON)
+        p.whole.reload(.Some(d.store), NOON)
+        p.whole.set_selection(p.short.selection.clone())
+    } else if act == 3 {
+        d.store.update_receipt(id, late_receipt("Mail", "late"), .None)?
+        p.reload(d)
+    } else if act == 4 {
+        d.store.record_fix_outcome(learned(id))?
+        p.reload(d)
+    } else if act == 5 {
+        d.store.delete_takes(p.whole.rows[p.whole.rows.len() - 1].started_at_ms + 9_000_000, .None)?
+        p.reload(d)
+    } else if act == 8 {
+        p.short.select(id, true)
+        p.whole.select(id, true)
+    }
+}

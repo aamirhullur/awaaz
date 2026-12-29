@@ -1,0 +1,92 @@
+namespace awaaz.meetings
+
+fn invites(attendees: [CalendarEvent.Attendee]) -> InviteList { context("Kestrel standup", attendees).invites }
+
+fn ines() -> CalendarEvent.Attendee { attendee("Ines Okafor", "ines@kestrel.example", is_you: true) }
+fn tom() -> CalendarEvent.Attendee { attendee("Tom Becker", "tom@kestrel.example", .{}) }
+
+fn people_of(list: InviteList) -> Vec<str> { list.people.map { one => one.name.clone() } }
+
+test "rooms and the person are left out and a decline is kept as one" {
+    let list = invites([
+        ines(), tom(), attendee("Ines at home", "INES@kestrel.example", .{}),
+        attendee("Studio 4B", "studio4b@rooms.kestrel.example", kind: .Room),
+        attendee("Lena Ruiz", "lena@kestrel.example", response: .Declined),
+        attendee("", "raj.patel@kestrel.example", response: .Unanswered), attendee("Tom B", "Tom@kestrel.example", .{})
+    ])
+    assert list == InviteList {
+        you: .Some("Ines Okafor"),
+        people: [.{ name: "Tom Becker" }, .{ name: "Raj Patel" }, .{ name: "Lena Ruiz", declined: true }]
+    }
+}
+
+test "someone of no known kind or name leaves the list open" {
+    assert invites([ines(), tom()]).is_whole
+    assert !invites([ines(), tom(), attendee("Pell Hanley", "pell@kestrel.example", kind: .Unknown)]).is_whole
+    assert !invites([ines(), tom(), attendee("", "jsmith@kestrel.example", .{})]).is_whole
+}
+
+test "a group that declined leaves the list open and a person who did leaves it whole" {
+    let group = attendee("Design list", "design@kestrel.example", kind: .Group, response: .Declined)
+    let lena = attendee("Lena Ruiz", "lena@kestrel.example", response: .Declined)
+    assert !invites([ines(), tom(), group]).is_whole
+    assert invites([ines(), tom(), lena]).is_whole
+}
+
+test "one name at two addresses is one person and the person's own is no guest" {
+    let again = attendee("Becker, Tom", "tom@mail.example", response: .Declined)
+    let twice = invites([ines(), again, tom()])
+    assert twice.people == [InviteList.Person { name: "Tom Becker" }]
+    assert !twice.is_whole
+    let own = invites([ines(), tom(), attendee("ines okafor", "ines@mail.example", .{})])
+    assert own.people == [InviteList.Person { name: "Tom Becker" }]
+    assert !own.is_whole
+}
+
+// ADR 0017 D59
+test "one first name is that person and another surname is not" {
+    let wrong = ""
+    for one in [
+        ("Tom", "Tom Becker", true), ("tom becker", "Tom Becker", true), ("Zoe Lindqvist", "Zo\u{EB} Lindqvist", true),
+        ("Becker, Tom", "Tom Becker", true), ("Becker, Tom", "Tom", true), ("Chris", "Christopher Lee", true),
+        ("Chris Lee", "Christopher Lee", true), ("Dr. Tom Becker", "Tom Becker", true), ("Tom A. Becker", "Tom Becker", true),
+        ("T. Becker", "Tom Becker", true), ("\u{1F98A}", "\u{1F98A}", true), ("Tom Becker", "Tom Okafor", false),
+        ("Raj Patel", "Ravi Patel", false), ("Tommy", "Tom Becker", false), ("Dan", "Dana Cole", false),
+        ("", "Tom Becker", false), ("(", "\u{1F98A}", false), ("Tom B", "Tom Becker", true),
+        ("Tom B.", "Tom A. Becker", true), ("Maria Garcia", "Maria Garcia Lopez", true),
+        ("Maria Garcia", "Maria Garcia-Lopez", true), ("Tom B", "Tom Okafor", false), ("Tom A. Becker", "Tom Archer", false),
+        ("Maria Garcia Lopez", "Maria Garcia Ruiz", false), ("Mike Becker", "Michael Becker", false),
+        ("Tom Becker, PhD", "Tom Becker", true), ("Becker, Tom, MD", "Tom Becker", true), ("Tom Becker, Jr.", "Tom", true),
+        ("Rahman, Md", "Md Rahman", true), ("Tom Becker | Platform Team", "Tom Becker", true),
+        ("Tom Becker - Kestrel", "Tom Archer - Kestrel", false), ("S\u{F8}ren Holm", "Soren Holm", true),
+        ("\u{141}ukasz Nowak", "Lukasz Nowak", true), ("\u{110}or\u{111}e Nowak", "Dorde Nowak", true)
+    ] {
+        if InviteList.is_same_person(one.0, one.1) != one.2 || InviteList.is_same_person(one.1, one.0) != one.2 {
+            wrong.push("${one.0}, ${one.1}\n")
+        }
+    }
+    assert wrong == ""
+}
+
+test "a group is nobody to name and leaves the list open" {
+    for group in [
+        attendee("Design list", "design@kestrel.example", kind: .Group),
+        attendee("Design Team", "design@kestrel.example", .{}), attendee("Kestrel - Data Team", "data@kestrel.example", .{}),
+        attendee("Product Design - All", "product@kestrel.example", .{}),
+        attendee("Customer Success | Team", "success@kestrel.example", .{}),
+        attendee("Product Design & Research Team", "research@kestrel.example", .{}),
+        attendee("", "all-staff@kestrel.example", .{}), attendee("", "all-staff@kestrel.example", kind: .Unknown)
+    ] {
+        let list = invites([tom(), group.clone()])
+        assert people_of(list) == ["Tom Becker"]
+        assert !list.is_whole
+    }
+}
+
+test "a team in the title after a name is no group" {
+    for name in ["Lena Ruiz - Staff Engineer", "Lena Ruiz | Platform Team"] {
+        let list = invites([ines(), tom(), attendee(name, "lena@kestrel.example", .{})])
+        assert people_of(list) == ["Tom Becker", name.clone()]
+        assert list.is_whole
+    }
+}

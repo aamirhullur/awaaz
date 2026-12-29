@@ -1,0 +1,104 @@
+namespace awaaz.models
+
+fn Desk.vocabulary(d: Desk) -> VocabularyModel needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    d.store.set_replacement(a_rule("sequel", "SQL"), LONG_AGO)?
+    d.store.set_replacement(a_rule("awaz", "awaaz"), LONG_AGO + 120_000)?
+    d.store.learn_replacement(a_rule("post grass", "Postgres"), awaaz.store.FixPlace {}, LONG_AGO + 60_000)?
+    d.store.add_word("GRDB", LONG_AGO - 60_000)?
+    d.store.set_snippet(awaaz.core.Snippet { trigger: "my email", text: "name@example.com" })?
+    d.store.record_firings(["sequel", "sequel", "post grass"], AFTERNOON)?
+    let model = VocabularyModel {}
+    model.reload(.Some(d.store))
+    model
+}
+
+fn VocabularyModel.shown_heard(m: VocabularyModel) -> Vec<str> { heard_at(m.replacement_rows, m.listing.replacements) }
+
+test "the store is listed as it is read" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let model = desk.vocabulary()?
+        assert heard_sides(model.replacement_rows) == ["awaz", "GRDB", "post grass", "sequel"]
+        assert model.listing.replacements == [0, 1, 2, 3]
+        assert heard_sides(model.snippet_rows) == ["my email"]
+        assert model.listing.counts == [4, 1, 1, 0]
+        assert model.word_count() == 4
+        assert model.learned_count == 1
+        assert model.learn_summary.counts_line() == .Some("1 learned from your fixes, 0 put back by you")
+    }
+}
+
+test "the tab, the search, the filter and the sort each list again" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let model = desk.vocabulary()?
+        model.set_sort(.MostUsed)
+        assert model.shown_heard() == ["sequel", "post grass", "awaz", "GRDB"]
+        model.set_sort(.Newest)
+        assert model.shown_heard() == ["awaz", "post grass", "sequel", "GRDB"]
+        model.set_filter(.Unused)
+        assert model.shown_heard() == ["awaz"]
+        model.set_filter(.All)
+        model.set_tab(.Learned)
+        assert model.shown_heard() == ["post grass"]
+        model.set_tab(.All)
+        model.set_query("s")
+        assert model.is_searching()
+        assert model.shown_heard() == ["post grass", "sequel"]
+        assert model.listing.count(.Snippets) == 0
+        assert model.replacement_rows.len() == 4
+        assert model.word_count() == 4
+    }
+}
+
+test "an edit is listed at once" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let model = desk.vocabulary()?
+        model.set_filter(.Words)
+        model.apply(.Some(desk.store), [DictionaryEdit.AddWord("Tidefield")], AFTERNOON)
+        assert model.shown_heard() == ["GRDB", "Tidefield"]
+        assert model.listing.filter_count(.Words) == 2
+        model.apply(.Some(desk.store), [DictionaryEdit.RemoveLearned("post grass")], AFTERNOON)
+        assert model.learned_count == 0
+        assert model.listing.count(.NeverLearn) == 1
+        assert [pair.heard.clone() for pair in model.never_learn] == ["post grass"]
+    }
+}
+
+test "a change that lists the same leaves the lists alone" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let model = desk.vocabulary()?
+        let rows = model.replacement_rows.clone()
+        let listing = model.listing.clone()
+        let summary = model.learn_summary.clone()
+        model.reload(.Some(desk.store))
+        assert model.replacement_rows == rows
+        assert model.listing == listing
+        assert model.learn_summary == summary
+        model.set_tab(.Snippets)
+        assert model.listing.replacements == listing.replacements
+        model.set_query("a")
+        assert model.listing.snippets == listing.snippets
+        model.set_query("aw")
+        assert model.listing.replacements != listing.replacements
+    }
+}
+
+test "without a store nothing is listed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let model = desk.vocabulary()?
+        model.reload(.None)
+        assert model.replacement_rows.is_empty()
+        assert model.listing.replacements.is_empty()
+        assert model.listing.counts == [0, 0, 0, 0]
+        assert model.learn_summary == .HowTo
+    }
+}

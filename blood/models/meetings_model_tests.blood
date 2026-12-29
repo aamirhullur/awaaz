@@ -1,0 +1,570 @@
+namespace awaaz.models
+
+/// 18:30 on 6 October 2026.
+const EVENING: i64 = MIDNIGHT + 18 * HOUR_MS + 30 * MINUTE_MS
+const NAMED_MEETING: std.Uuid = std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9000_0000_0000_0001 }
+const UNSORTED_MEETING: std.Uuid = std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9000_0000_0000_0002 }
+const INTERRUPTED_MEETING: std.Uuid = std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9000_0000_0000_0003 }
+
+/// The person's track, or the call's with the place of its speaker.
+const NAMED_LINES: [(bool, u64, f64, str); 8] = [
+    (true, 0, 4.0, "Hi both, can you hear me all right?"), (false, 1, 8.0, "Loud and clear. Shall we start with the release date?"),
+    (true, 0, 72.0, "Yes. I think we can ship the beta on the twentieth."), (true, 0, 80.0, "The installer still needs signing, though."),
+    (false, 2, 206.0, "I can take the signing work this week."), (false, 1, 331.0, "Great. Then the twentieth it is."),
+    (false, 2, 756.0, "Should we send the notes to the whole team?"), (true, 0, 1420.0, "Yes, I will write them up after this call."),
+]
+
+const DINNER: [str; 13] = [
+    "Seven is perfect, your father likes to eat early anyway.", "He has talked about the new grill all week.", "So we will cook outside if the weather holds.",
+    "If it rains we can move everything into the kitchen.", "Your aunt is coming too, with the cousins.", "That makes nine of us, so we need the big table.",
+    "Could you bring the folding chairs from the garage?", "The key is under the blue pot by the back door.", "And the street is closed on Saturday",
+    "for the market, so park by the library instead,", "it is a short walk from there.", "Oh, and bring a coat, it gets cold in the garden.",
+    "Last time everyone was shivering by nine.",
+]
+
+/// The lines of the seeded meetings, whose ids run through all three.
+struct SeedLines { next: i64, lines: Vec<awaaz.store.MeetingLineRecord> }
+
+fn SeedLines.add(mut s: SeedLines, track: awaaz.store.MeetingLineRecord.Track, speaker_id: Option<std.Uuid>, start: f64, text: str) -> f64 {
+    s.next += 1
+    let words: i64 = 0
+    for word in text.split(" ") { if !word.is_empty() { words += 1 } }
+    let end = start + words.to_f64() * 0.4
+    s.lines.push(awaaz.store.MeetingLineRecord { id: s.next, track, speaker_id, start, end, heard: awaaz.core.lowercased(text), text: text.clone() })
+    end
+}
+
+fn SeedLines.stretch(mut s: SeedLines, from: f64, texts: [str]) {
+    let start = from
+    for text in texts { start = s.add(.Call, .None, start, text) + 0.5 }
+}
+
+fn SeedLines.taken(mut s: SeedLines) -> Vec<awaaz.store.MeetingLineRecord> { std.mem.take(mut s.lines) }
+
+fn seed_speaker(n: u64) -> std.Uuid { std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9100_0000_0000_0000 + n } }
+fn seed_speakers() -> Vec<awaaz.store.MeetingSpeakerRecord> {
+    [
+        awaaz.store.MeetingSpeakerRecord { id: seed_speaker(1), label: 1, name: .Some("You"), name_source: .Some(.You) },
+        awaaz.store.MeetingSpeakerRecord { id: seed_speaker(2), label: 2, name: .Some("Priya"), name_source: .Some(.Meet) }, awaaz.store.MeetingSpeakerRecord { id: seed_speaker(3), label: 3 },
+    ]
+}
+
+fn seed_meeting(id: std.Uuid, started_at_ms: i64, minutes: Option<i64>, bundle_id: str, name: str) -> awaaz.store.MeetingRecord {
+    awaaz.store.MeetingRecord {
+        id, started_at_ms, ended_at_ms: if minutes is .Some(n) { .Some(started_at_ms + n * MINUTE_MS) } else { .None }
+        app_bundle_id: .Some(bundle_id.clone()), app_name: .Some(name.clone()), state: if minutes is .None { .Interrupted } else { .Ready }, locale: "en_US"
+    }
+}
+
+/// The three meetings the end-to-end tests are seeded with.
+fn seed_meetings() -> Vec<awaaz.store.StoredMeeting> {
+    let s = SeedLines { next: 0, lines: [] }
+    let speakers = seed_speakers()
+    for (is_yours, at, start, text) in NAMED_LINES { let _ = s.add(if is_yours { .You } else { .Call }, .Some(speakers[at].id), start, text) }
+    let named = awaaz.store.StoredMeeting {
+        meeting: seed_meeting(NAMED_MEETING, MIDNIGHT + 14 * HOUR_MS, .Some(24), "com.apple.Safari", "Safari"), speakers, lines: s.taken()
+        names: [awaaz.store.MeetingName { name: "Priya", source: .Meet }], marks: [], bookmarks: [207.0]
+    }
+    let _ = s.add(.Call, .None, 3.0, "Morning! Did the parcel arrive?")
+    let _ = s.add(.You, .None, 6.0, "It did, thank you. The lamp is lovely.")
+    let _ = s.add(.Call, .None, 11.0, "Good. Does dinner on Saturday still work?")
+    let _ = s.add(.You, .None, 15.0, "Saturday works. Seven o'clock?")
+    s.stretch(18.0, DINNER)
+    s.stretch(74.0, ["Now, what was I going to ask you?", "Oh yes, dessert.", "Could you make the lemon tart again?"])
+    let _ = s.add(.You, .None, 83.0, "Of course. I will bring the tart and the chairs.")
+    let _ = s.add(.Call, .None, 470.0, "Lovely. See you on Saturday, then.")
+    let unsorted = awaaz.store.StoredMeeting {
+        meeting: seed_meeting(UNSORTED_MEETING, MIDNIGHT - DAY_MS + 10 * HOUR_MS + 30 * MINUTE_MS, .Some(8), "com.apple.FaceTime", "FaceTime"), speakers: [], lines: s.taken(), names: [], marks: [], bookmarks: []
+    }
+    let _ = s.add(.Call, .None, 5.0, "Let us go through the budget line by line.")
+    let _ = s.add(.You, .None, 160.0, "The travel line looks high to me.")
+    let _ = s.add(.Call, .None, 310.0, "Agreed, we can cut it by a third.")
+    let interrupted = awaaz.store.StoredMeeting {
+        meeting: seed_meeting(INTERRUPTED_MEETING, MIDNIGHT - 3 * DAY_MS + 16 * HOUR_MS, .None, "com.apple.Safari", "Safari"), speakers: [], lines: s.taken(), names: [], marks: [], bookmarks: []
+    }
+    [named, unsorted, interrupted]
+}
+
+/// The Meetings page over the desk's store at 18:30.
+fn Desk.meetings(d: Desk) -> MeetingsModel needs { awaaz.store.StoreHost } {
+    let m = MeetingsModel.new(Calendar { zone: time.TimeZone.utc() })
+    m.reload(.Some(d.store), EVENING)
+    m
+}
+fn Desk.seeded(d: Desk) -> MeetingsModel needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    for one in seed_meetings() { d.store.restore_meeting(one)? }
+    d.meetings()
+}
+fn Desk.open_seeded(d: Desk, id: std.Uuid) -> MeetingsModel needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    let m = d.seeded()?
+    m.open(.Some(d.store), id, EVENING)
+    m
+}
+fn Desk.record(d: Desk, id: std.Uuid) -> Option<awaaz.store.MeetingTranscript> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } { d.store.meeting(id, true)? }
+fn Desk.rename(d: Desk, mut m: MeetingsModel, voice: MeetingConversation.Voice, name: str) -> Option<SpeakerNames> needs { awaaz.store.StoreHost, std.sys.Random } { m.rename(.Some(d.store), voice, name, EVENING) }
+fn Desk.put(d: Desk, mut m: MeetingsModel, names: Option<SpeakerNames>) -> Option<SpeakerNames> needs { awaaz.store.StoreHost } {
+    let .Some(old) = names else { return .None }
+    m.put(.Some(d.store), old, EVENING)
+}
+
+fn section_titles(m: MeetingsModel) -> Vec<str> { [one.title.clone() for one in m.sections] }
+fn listed_ids(m: MeetingsModel) -> Vec<std.Uuid> { [row.id for row in m.rows] }
+fn listed_titles(m: MeetingsModel) -> Vec<str> { [row.title.clone() ?? "none" for row in m.rows] }
+fn open_speakers(m: MeetingsModel) -> Vec<str> { if m.conversation is .Some(c) { turn_speakers(c) } else { [] } }
+fn open_people(m: MeetingsModel) -> Vec<str> { if m.conversation is .Some(c) { people_names(c) } else { [] } }
+fn open_clocks(m: MeetingsModel) -> Vec<str> { if m.conversation is .Some(c) { turn_clocks(c) } else { [] } }
+fn open_texts(m: MeetingsModel) -> Vec<str> { if m.conversation is .Some(c) { turn_texts(c) } else { [] } }
+fn found_texts(m: MeetingsModel) -> Vec<str> { if m.conversation is .Some(c) { [c.text(turn) for turn in m.found] } else { [] } }
+fn voice_named(m: MeetingsModel, name: str) -> MeetingConversation.Voice {
+    if m.conversation is .Some(c) { for one in c.people { if one.name == name { return one.voice } } }
+    .Them
+}
+fn row_people(m: MeetingsModel, id: std.Uuid) -> Vec<str> {
+    for row in m.rows { if row.id == id { return row.people.clone() } }
+    []
+}
+fn copied(m: MeetingsModel) -> str { m.markdown() ?? "" }
+
+test "meetings are listed by day newest first" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.seeded()?
+        assert section_titles(m) == ["Today", "Yesterday", "Saturday, October 3"]
+        assert listed_ids(m) == [NAMED_MEETING, UNSORTED_MEETING, INTERRUPTED_MEETING]
+        assert m.calendar.time(m.rows[0].started_at_ms) == "2:00\u{202F}PM"
+        assert m.rows[0].app_name == "Safari"
+        assert m.rows[0].duration_label() == "24 min"
+        assert m.rows[0].preview == .Some("Hi both, can you hear me all right?")
+        assert m.rows[0].people == ["Priya", "Speaker 3"]
+        assert m.rows[2].state is .Interrupted
+        assert m.rows[2].duration_label() == "5 min"
+    }
+}
+
+// ADR 0011 D423
+test "a row leads with the title the calendar gave the call" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.seeded()?
+        assert listed_titles(m) == ["none", "none", "none"]
+        assert desk.store.title_untitled_meeting(NAMED_MEETING, "Kestrel weekly sync")?
+        m.reload(.Some(desk.store), EVENING)
+        assert listed_titles(m) == ["Kestrel weekly sync", "none", "none"]
+        assert m.rows[0].preview == .Some("Hi both, can you hear me all right?")
+        assert m.rows[0].app_name == "Safari"
+    }
+}
+
+test "no meetings leaves an empty list" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.meetings()
+        assert !m.has_meetings()
+        assert m.sections.is_empty()
+    }
+}
+
+test "an open meeting reads who said what and when" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let .Some(c) = m.conversation else { assert false; return }
+        assert c.title() == "Safari call"
+        assert people_names(c) == ["You", "Priya", "Speaker 3"]
+        assert turn_speakers(c) == ["You", "Priya", "You", "Speaker 3", "Priya", "Speaker 3", "You"]
+        assert turn_clocks(c) == ["0:04", "0:08", "1:12", "3:26", "5:31", "12:36", "23:40"]
+        assert turn_texts(c)[2] == "Yes. I think we can ship the beta on the twentieth. The installer still needs signing, though."
+        assert c.transcript.lines.len() == 8
+    }
+}
+
+test "call lines with no sorted voice are Them" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(UNSORTED_MEETING)?
+        assert open_people(m) == ["You", "Them"]
+        assert open_speakers(m) == ["Them", "You", "Them", "You", "Them", "Them", "You", "Them"]
+    }
+}
+
+// ADR 0011 D361
+test "a long stretch from Them reads as paragraphs each with its time" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(UNSORTED_MEETING)?
+        assert open_clocks(m) == ["0:03", "0:06", "0:11", "0:15", "0:18", "1:03", "1:23", "7:50"]
+        let .Some(c) = m.conversation else { assert false; return }
+        assert turn_sizes(c) == [1u64, 1, 1, 1, 11, 5, 1, 1]
+        assert holds_every_line(c)
+        let parts = paragraphs(copied(m))
+        let theirs = parts.filter({ p => p.starts_with("**Them** (") })
+        assert [p[0..16].clone() for p in theirs] == ["**Them** (0:03):", "**Them** (0:11):", "**Them** (0:18):", "**Them** (1:03):", "**Them** (7:50):"]
+        let page = ["**${turn.speaker}** (${MeetingConversation.clock(turn.start)}): ${c.text(turn)}" for turn in c.turns]
+        // Copy as Markdown has the page's paragraphs, times and words.
+        assert copied(m).ends_with("\n\n${std.text.join(page, "\n\n")}\n")
+        assert parts.contains("**Them** (1:03): Oh, and bring a coat, it gets cold in the garden. Last time everyone was shivering by nine. Now, what was I going to ask you? Oh yes, dessert. Could you make the lemon tart again?")
+    }
+}
+
+test "an interrupted meeting says so and keeps its lines" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(INTERRUPTED_MEETING)?
+        let .Some(c) = m.conversation else { assert false; return }
+        assert c.transcript.meeting.state is .Interrupted
+        assert c.turns.len() == 3
+        assert c.note() == .Some("awaaz stopped 5 min in. The lines before that are kept.")
+        assert copied(m).contains("_awaaz stopped 5 min in. The lines before that are kept._")
+        assert meeting_note(.Interrupted, .None, 0.0) == .Some("awaaz stopped before a line was heard.")
+        assert meeting_note(.Ready, .None, 60.0) is .None
+        // ADR 0017 D53
+        assert meeting_note(.Ready, .Some(.Quiet), 46.0 * 60.0) == .Some("Recording stopped on its own after 15 minutes with no speech.")
+    }
+}
+
+// ADR 0011 D362
+test "search finds the line and shows it in the meeting" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        m.set_query("SIGNING")
+        assert m.is_searching()
+        assert [turn.speaker.clone() for turn in m.found] == ["You", "Speaker 3"]
+        assert found_texts(m) == ["The installer still needs signing, though.", "I can take the signing work this week."]
+        // Each line shows the time of the turn that holds it.
+        assert [MeetingConversation.clock(turn.start) for turn in m.found] == ["1:12", "3:26"]
+        let line = first_found_line(m)
+        m.reveal(line)
+        assert m.query.is_empty()
+        assert m.revealed == .Some(line)
+        assert m.scroll_request == third_turn(m) && m.scroll_request is .Some(_)
+        m.set_query("zebra")
+        assert m.found.is_empty()
+        assert m.revealed is .None
+    }
+}
+fn first_found_line(m: MeetingsModel) -> i64 { if m.conversation is .Some(c) { c.transcript.lines[m.found[0].lo].id } else { -1 } }
+fn third_turn(m: MeetingsModel) -> Option<i64> { if m.conversation is .Some(c) { .Some(c.turns[2].id) } else { .None } }
+
+// ADR 0011 D362
+test "search ignores accents as the highlight does" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = std.Uuid.v4()?
+        desk.store.create_meeting(awaaz.store.MeetingRecord { id, started_at_ms: EVENING, ended_at_ms: .Some(EVENING + 60_000), app_name: .Some("Zoom"), state: .Ready, locale: "en_US" }, [])?
+        let _ = desk.store.append_line(id, awaaz.store.NewLine { track: .Call, start: 1.0, end: 3.0, heard: "Jos\u{E9} said", text: "Jos\u{E9} will send the r\u{E9}sum\u{E9}." })?
+        let m = desk.meetings()
+        m.open(.Some(desk.store), id, EVENING)
+        m.set_query("jose")
+        assert found_texts(m) == ["Jos\u{E9} will send the r\u{E9}sum\u{E9}."]
+        m.set_query("RESUME")
+        assert m.found.len() == 1
+    }
+}
+
+test "opening another meeting clears the search" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        m.set_query("signing")
+        m.open(.Some(desk.store), UNSORTED_MEETING, EVENING)
+        assert m.query.is_empty()
+        assert m.found.is_empty()
+        m.close()
+        assert m.open_id is .None
+        assert m.conversation is .None
+    }
+}
+
+// ADR 0011 D363
+test "Markdown reads as a heading and one paragraph per turn" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let parts = paragraphs(copied(m))
+        assert parts == [
+            "# Safari call", "Tuesday, October 6, 2026 at 2:00\u{202F}PM, 24 min. With You, Priya, and Speaker 3.", "**You** (0:04): Hi both, can you hear me all right?",
+            "**Priya** (0:08): Loud and clear. Shall we start with the release date?",
+            "**You** (1:12): Yes. I think we can ship the beta on the twentieth. The installer still needs signing, though.",
+            "**Speaker 3** (3:26): I can take the signing work this week.", "**Priya** (5:31): Great. Then the twentieth it is.",
+            "**Speaker 3** (12:36): Should we send the notes to the whole team?", "**You** (23:40): Yes, I will write them up after this call.\n",
+        ]
+    }
+}
+
+// ADR 0011 D365
+test "a deleted meeting is gone and undo brings it back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let before = m.conversation.clone()
+        let stored = desk.store.stored_meeting(NAMED_MEETING)?
+        let undo = m.delete_open(.Some(desk.store), EVENING)
+        assert m.open_id is .None
+        assert !listed_ids(m).contains(NAMED_MEETING)
+        assert desk.record(NAMED_MEETING)? is .None
+        assert DELETE_MEETING_ACTION == "Delete Meeting"
+        let .Some(removed) = undo else { assert false; return }
+        m.restore(.Some(desk.store), removed, EVENING)
+        assert m.error is .None
+        assert m.open_id == .Some(NAMED_MEETING)
+        assert m.conversation == before
+        assert m.rows[0].id == NAMED_MEETING
+        assert desk.store.stored_meeting(NAMED_MEETING)? == stored
+    }
+}
+
+struct TwoVoices { meeting: std.Uuid, two: std.Uuid }
+
+/// A finished call of two unnamed voices and the person, opened.
+fn Desk.two_voices(d: Desk) -> TwoVoices needs { awaaz.store.StoreHost, std.sys.Random } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let one = std.Uuid.v4()?
+    let two = std.Uuid.v4()?
+    let meeting = std.Uuid.v4()?
+    d.store.create_meeting(
+        awaaz.store.MeetingRecord { id: meeting, started_at_ms: EVENING - 600_000, ended_at_ms: .Some(EVENING - 60_000), app_name: .Some("Zoom"), state: .Ready, locale: "en_US" },
+        [awaaz.store.MeetingSpeakerRecord { id: one, label: 1 }, awaaz.store.MeetingSpeakerRecord { id: two, label: 2 }]
+    )?
+    let lines: Vec<(Option<std.Uuid>, str)> = [
+        (.Some(two), "Can everyone see my screen?"), (.None, "Yes, go ahead."), (.Some(one), "The numbers are up this week."), (.Some(two), "Good, then we ship on Monday."),
+        (.Some(two), "I will write the notes."),
+    ]
+    let start = 0.0f64
+    for (speaker_id, text) in lines {
+        let _ = d.store.append_line(meeting, awaaz.store.NewLine { track: if speaker_id is .None { .You } else { .Call }, speaker_id, start, end: start + 9.0, heard: awaaz.core.lowercased(text), text: text.clone() })?
+        start += 10.0
+    }
+    TwoVoices { meeting, two }
+}
+fn Desk.open_meeting(d: Desk, id: std.Uuid) -> MeetingsModel needs { awaaz.store.StoreHost } {
+    let m = d.meetings()
+    m.open(.Some(d.store), id, EVENING)
+    m
+}
+fn last_name(t: Option<awaaz.store.MeetingTranscript>) -> str { if t is .Some(found) { found.speakers[found.speakers.len() - 1].name.clone() ?? "" } else { "" } }
+fn name_sources(t: Option<awaaz.store.MeetingTranscript>) -> Vec<Option<awaaz.store.MeetingSpeakerRecord.NameSource>> { if t is .Some(found) { [one.name_source for one in found.speakers] } else { [] } }
+
+// ADR 0011 D373
+test "renaming a voice names every line of it and the name is kept" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let v = desk.two_voices()?
+        let m = desk.open_meeting(v.meeting)
+        assert m.can_change_open()
+        assert open_speakers(m) == ["Speaker 2", "You", "Speaker 1", "Speaker 2"]
+        let _ = desk.rename(mut m, .Speaker { id: v.two }, "  Priya ")
+        assert m.error is .None
+        assert open_speakers(m) == ["Priya", "You", "Speaker 1", "Priya"]
+        assert open_people(m) == ["You", "Speaker 1", "Priya"]
+        assert copied(m).contains("**Priya** (0:00): Can everyone see my screen?")
+        assert copied(m).contains("**Priya** (0:30): Good, then we ship on Monday.")
+        assert row_people(m, v.meeting) == ["Speaker 1", "Priya"]
+        assert last_name(desk.record(v.meeting)?) == "Priya"
+        assert name_sources(desk.record(v.meeting)?)[1] == .Some(.Person)
+        assert open_speakers(desk.open_meeting(v.meeting))[0] == "Priya"
+    }
+}
+
+// ADR 0011 D373
+test "undo puts the old name back and redo names it again" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let v = desk.two_voices()?
+        let original = desk.record(v.meeting)?
+        let m = desk.open_meeting(v.meeting)
+        let undo = desk.rename(mut m, .Speaker { id: v.two }, "Priya")
+        assert undo is .Some(_)
+        assert RENAME_SPEAKER_ACTION == "Rename Speaker"
+        let redo = desk.put(mut m, undo)
+        assert m.error is .None
+        assert open_speakers(m) == ["Speaker 2", "You", "Speaker 1", "Speaker 2"]
+        assert desk.record(v.meeting)? == original
+        assert redo is .Some(_)
+        let _ = desk.put(mut m, redo)
+        assert open_speakers(m)[0] == "Priya"
+    }
+}
+
+// ADR 0011 D373
+test "you can be renamed and still read as you" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let undo = desk.rename(mut m, .You, "Robin")
+        assert open_speakers(m) == ["Robin", "Priya", "Robin", "Speaker 3", "Priya", "Speaker 3", "Robin"]
+        assert (m.conversation is .Some(c) && c.turns[0].voice == .You)
+        assert open_people(m) == ["Robin", "Priya", "Speaker 3"]
+        assert m.rows[0].people == ["Priya", "Speaker 3"]
+        let stored = desk.record(NAMED_MEETING)?
+        assert (stored is .Some(t) && t.speakers[0].name == .Some("Robin") && t.speakers[0].name_source == .Some(.Person))
+        let _ = desk.put(mut m, undo)
+        assert open_speakers(m)[0] == "You"
+        assert open_people(m) == ["You", "Priya", "Speaker 3"]
+    }
+}
+
+// ADR 0011 D373
+test "you and Them with no speaker of their own can be renamed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(UNSORTED_MEETING)?
+        let first = desk.rename(mut m, .You, "Robin")
+        let second = desk.rename(mut m, .Them, "Mum")
+        assert m.error is .None
+        assert open_speakers(m) == ["Mum", "Robin", "Mum", "Robin", "Mum", "Mum", "Robin", "Mum"]
+        assert (m.conversation is .Some(c) && c.turns[1].voice == .You)
+        assert open_people(m) == ["Robin", "Mum"]
+        assert row_people(m, UNSORTED_MEETING) == ["Mum"]
+        assert name_sources(desk.record(UNSORTED_MEETING)?) == [Option.Some(.Person), .Some(.Person)]
+        let _ = desk.put(mut m, second)
+        let _ = desk.put(mut m, first)
+        assert open_speakers(m) == ["Them", "You", "Them", "You", "Them", "Them", "You", "Them"]
+        assert name_sources(desk.record(UNSORTED_MEETING)?).is_empty()
+    }
+}
+
+// ADR 0011 D373
+test "a name another voice has shows both as that name" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let _ = desk.rename(mut m, voice_named(m, "Speaker 3"), "Priya")
+        assert open_speakers(m) == ["You", "Priya", "You", "Priya", "Priya", "Priya", "You"]
+        assert open_people(m) == ["You", "Priya", "Priya"]
+    }
+}
+
+// ADR 0011 D373
+test "a blank or unchanged name changes nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let before = desk.record(NAMED_MEETING)?
+        let priya = voice_named(m, "Priya")
+        assert desk.rename(mut m, priya, "  \n") is .None
+        assert desk.rename(mut m, priya, "Priya ") is .None
+        assert desk.rename(mut m, .You, "You") is .None
+        assert desk.record(NAMED_MEETING)? == before
+    }
+}
+
+// ADR 0011 D374
+test "a name is kept as one line of at most eighty characters" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let v = desk.two_voices()?
+        let m = desk.open_meeting(v.meeting)
+        let _ = desk.rename(mut m, .Speaker { id: v.two }, " Priya\n\tSharma  \r\n")
+        assert open_speakers(m)[0] == "Priya Sharma"
+        assert last_name(desk.record(v.meeting)?) == "Priya Sharma"
+        let _ = desk.rename(mut m, .Speaker { id: v.two }, many("Priya Sharma ", 10))
+        let stored = last_name(desk.record(v.meeting)?)
+        assert stored == "${many("Priya Sharma ", 6)}Pr"
+        assert stored.len() == 80
+    }
+}
+
+// ADR 0011 D363
+test "copy as Markdown keeps a name that looks like markup" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let v = desk.two_voices()?
+        let m = desk.open_meeting(v.meeting)
+        let _ = desk.rename(mut m, .Speaker { id: v.two }, "*Dev* _ops_ `lead` [team] \\o/")
+        let escaped = "\\*Dev\\* \\_ops\\_ \\`lead\\` \\[team] \\\\o/"
+        assert copied(m).contains("**$escaped** (0:00)")
+        assert copied(m).contains("With You, Speaker 1, and $escaped.")
+    }
+}
+
+fn page_lines(m: MeetingsModel) -> Vec<str> {
+    if m.conversation is .Some(c) { ["${turn.speaker} ${MeetingConversation.clock(turn.start)} ${c.transcript.lines[turn.lo].text}" for turn in c.turns] } else { [] }
+}
+fn Desk.live(d: Desk) -> std.Uuid needs { awaaz.store.StoreHost, std.sys.Random } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let id = std.Uuid.v4()?
+    d.store.create_meeting(awaaz.store.MeetingRecord { id, started_at_ms: EVENING, app_name: .Some("FaceTime"), locale: "en_US" }, [])?
+    id
+}
+fn Desk.say(d: Desk, meeting: std.Uuid, track: awaaz.store.MeetingLineRecord.Track, start: f64, length: f64, text: str) -> i64 needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    d.store.append_line(meeting, awaaz.store.NewLine { track, start, end: start + length, heard: awaaz.core.lowercased(text), text: text.clone() })?
+}
+
+// ADR 0011 D361
+test "a late line never moves a paragraph the open meeting already shows" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let live = desk.live()?
+        for i in 0i64..7 { let _ = desk.say(live, .Call, i.to_f64() * 5.5, 5.0, "Line ${i + 1} of the update.")? }
+        let _ = desk.say(live, .Call, 39.0, 1.5, "That is all for the build.")?
+        let _ = desk.say(live, .Call, 41.0, 4.0, "Now the release notes.")?
+        let m = desk.open_meeting(live)
+        assert page_lines(m) == ["Them 0:00 Line 1 of the update.", "Them 0:41 Now the release notes."]
+        let _ = desk.say(live, .You, 38.0, 0.6, "Right.")?
+        m.reload(.Some(desk.store), EVENING)
+        // The late line splits the paragraph it lands in, and 0:41 still starts one.
+        assert page_lines(m) == ["Them 0:00 Line 1 of the update.", "You 0:38 Right.", "Them 0:39 That is all for the build.", "Them 0:41 Now the release notes."]
+        assert copied(m).contains("**Them** (0:41): Now the release notes.")
+        // Opened afresh, the meeting reads by time.
+        assert page_lines(desk.open_meeting(live)) == ["Them 0:00 Line 1 of the update.", "You 0:38 Right.", "Them 0:39 That is all for the build."]
+    }
+}
+
+test "a meeting still recording cannot be renamed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let live = desk.live()?
+        let _ = desk.say(live, .Call, 0.0, 1.0, "Hi")?
+        let m = desk.open_meeting(live)
+        assert !m.can_change_open()
+        assert desk.rename(mut m, .Them, "Mum") is .None
+        assert name_sources(desk.record(live)?).is_empty()
+        assert open_speakers(m)[0] == "Them"
+    }
+}
+
+test "a meeting still recording cannot be deleted" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let live = desk.live()?
+        let m = desk.open_seeded(live)?
+        assert !m.can_change_open()
+        assert m.delete(.Some(desk.store), live, EVENING) is .None
+        assert desk.record(live)? is .Some(_)
+        m.open(.Some(desk.store), UNSORTED_MEETING, EVENING)
+        assert m.can_change_open()
+    }
+}
+
+test "the route opens a gone meeting as the list" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(std.Uuid.v4()?)?
+        assert m.open_id is .None
+        assert m.conversation is .None
+        assert m.has_meetings()
+    }
+}

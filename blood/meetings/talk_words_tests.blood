@@ -1,0 +1,10 @@
+namespace awaaz.meetings
+
+test "a word is in the sets that hold it" {
+    let hello = known("hello")
+    assert OPENERS.holds(hello.kinds) && GREETINGS.holds(hello.kinds) && NEVER_NAMES.holds(hello.kinds)
+    assert !WONDERS.holds(hello.kinds)
+    assert ALSO_WORDS.holds(known("will").kinds) && HELPERS.holds(known("will").kinds)
+    assert known("kestrel") == Known {}
+    assert HANDOFFS.count == 28
+}

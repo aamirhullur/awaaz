@@ -1,0 +1,256 @@
+namespace awaaz.models
+
+// ADR 0011 D235
+/// The preview card. It holds no timers: the app draws again and calls `tick` at `next_ms`.
+pub struct PreviewModel {
+    text: PreviewText = PreviewText {}
+    levels: LevelHistory = LevelHistory {}
+    device_name: str = ""
+    is_locked: bool = false
+    lock_hint: str = ""
+    is_raw_mode: bool = false
+    phase: PreviewPhase = .Idle
+    // ADR 0011 D236
+    /// The last phase that was not idle, which the card shows as it leaves.
+    shown_phase: PreviewPhase = .Armed
+    auto_hides: bool = true
+    card_width: f64 = Panel.CARD_WIDTH
+    is_presented: bool = false
+    // ADR 0011 D237
+    dispatch: DispatchFrame = DispatchFrame {}
+    text_height: f64 = 0.0
+    // ADR 0011 D238
+    /// Where the text went, for the card to fly to.
+    dispatch_target: Option<awaaz.core.Point> = .None
+    // ADR 0013 D73
+    carry_started_at_ms: Option<i64> = .None
+    is_shown: bool = false
+    is_card: bool = false
+    leaves_by_dispatch: bool = false
+    /// Whether the app has set what the notice's button does.
+    has_notice_action: bool = false
+    // ADR 0011 D239
+    notice_action_frame: Option<awaaz.core.Rect> = .None
+    // ADR 0011 D240
+    carry_done_frame: Option<awaaz.core.Rect> = .None
+    // ADR 0011 D241
+    stands_aside: bool = false
+    // ADR 0011 D392
+    reduces_motion: bool = false
+    /// What the app has yet to do, oldest first; `take_events` empties it.
+    priv events: Vec<PreviewEvent> = []
+    priv is_pointer_on_card: bool = false
+    priv show_at_ms: Option<i64> = .None
+    priv hold: Option<Hold> = .None
+    priv notice_left_ms: Option<i64> = .None
+}
+
+/// What the preview asks of the app.
+@derive(Eq, Show)
+pub enum PreviewEvent {
+    // ADR 0011 D242
+    /// VoiceOver should say this.
+    Announce { text: str }
+    // ADR 0011 D389
+    WentIdle
+}
+
+/// When the phase ends by itself, and what follows it.
+priv struct Hold { at_ms: i64, next: PreviewPhase, by_dispatch: bool = false, is_notice: bool = false }
+
+pub fn PreviewModel.new() -> PreviewModel { PreviewModel {} }
+
+/// What the app has to do since it last asked.
+pub fn PreviewModel.take_events(mut m: PreviewModel) -> Vec<PreviewEvent> { std.mem.take(mut m.events) }
+
+/// When `tick` is next due; none when nothing waits.
+pub fn PreviewModel.next_ms(m: PreviewModel) -> Option<i64> {
+    let hold: Option<i64> = if m.hold is .Some(hold) { .Some(hold.at_ms) } else { .None }
+    let .Some(show) = m.show_at_ms else { return hold }
+    .Some(if hold is .Some(at) { std.num.min(at, show) } else { show })
+}
+
+/// Does what was due by `now_ms`.
+pub fn PreviewModel.tick(mut m: PreviewModel, now_ms: i64) {
+    if m.show_at_ms is .Some(at) { if at <= now_ms { m.show() } }
+    let is_due = if m.hold is .Some(hold) { hold.at_ms <= now_ms } else { false }
+    if !is_due { return }
+    let .Some(hold) = std.mem.take(mut m.hold) else { return }
+    let Hold { next, by_dispatch, is_notice, .. } = move hold
+    if !is_notice { m.leaves_by_dispatch = by_dispatch }
+    m.set_phase(move next, now_ms)
+}
+
+pub fn PreviewModel.caption(m: PreviewModel) -> str { m.shown_phase.caption(m.is_raw_mode) }
+
+pub fn PreviewModel.shows_lock_badge(m: PreviewModel) -> bool {
+    m.is_locked && m.shown_phase is .Armed | .Listening
+}
+
+pub fn PreviewModel.hint(m: PreviewModel) -> view str {
+    if m.shown_phase is .Listening { if m.is_locked { m.lock_hint } else { m.device_name } } else { "" }
+}
+
+pub fn PreviewModel.set_transcript(mut m: PreviewModel, committed: str, volatile: str, now_ms: i64) {
+    m.text.show(committed, volatile, now_ms, m.motion(WordMotion.FIRM), m.motion(WordMotion.ARRIVE))
+    m.text_changed()
+}
+
+pub fn PreviewModel.write(mut m: PreviewModel, written: str, is_final: bool, now_ms: i64) {
+    m.text.write(written, is_final, now_ms, m.motion(WordMotion.SETTLE_OUT), m.motion(WordMotion.SETTLE_IN))
+    m.text_changed()
+}
+
+/// When the words stop moving under the motion in use.
+pub fn PreviewModel.settles_at(m: PreviewModel) -> i64 {
+    m.text.settles_at(m.motion(WordMotion.FIRM), m.motion(WordMotion.ARRIVE), m.motion(WordMotion.SETTLE_IN))
+}
+
+/// Shows an outcome that no take on the card led to.
+pub fn PreviewModel.show_alone(mut m: PreviewModel, move outcome: PreviewPhase, now_ms: i64) {
+    m.clear()
+    m.auto_hides = true
+    m.set_phase(move outcome, now_ms)
+}
+
+// ADR 0011 D244
+/// Whether a click at `at` is on the notice's button; the app then runs its action.
+pub fn PreviewModel.taps_notice(m: PreviewModel, at: awaaz.core.Point) -> bool {
+    m.phase.has_action() && m.has_notice_action && holds(m.notice_action_frame, at)
+}
+
+/// Whether a click at `at` is on Done while the text is carried.
+pub fn PreviewModel.taps_carry_done(m: PreviewModel, at: awaaz.core.Point) -> bool {
+    m.shown_phase.is_carrying() && m.phase.is_carrying() && holds(m.carry_done_frame, at)
+}
+
+priv fn holds(frame: Option<awaaz.core.Rect>, at: awaaz.core.Point) -> bool {
+    if frame is .Some(rect) { rect.contains(at) } else { false }
+}
+
+// ADR 0011 D245
+/// Whether the card lets clicks through to what is under it.
+pub fn PreviewModel.should_stand_aside(pointer: awaaz.core.Point, card: awaaz.core.Rect, done: awaaz.core.Rect) -> bool {
+    card.contains(pointer) && !done.contains(pointer)
+}
+
+// ADR 0011 D356
+/// Notes whether the pointer is on the card: a notice waits while it is.
+pub fn PreviewModel.set_pointer_on_card(mut m: PreviewModel, is_on: bool, now_ms: i64) {
+    if is_on == m.is_pointer_on_card { return }
+    m.is_pointer_on_card = is_on
+    if !is_on {
+        m.run_notice_hold(now_ms)
+    } else if m.notice_left_ms.is_some() && m.hold is .Some(hold) {
+        m.notice_left_ms = .Some(std.num.max(0, hold.at_ms - now_ms))
+        m.hold = .None
+    }
+}
+
+// ADR 0011 D246
+pub fn PreviewModel.push_levels(mut m: PreviewModel, heights: [f64], now_ms: i64) { m.levels.push(heights, now_ms) }
+
+pub fn PreviewModel.show_levels(mut m: PreviewModel, heights: [f64]) { m.levels = LevelHistory.settled(heights) }
+
+pub fn PreviewModel.dispatch_finished(mut m: PreviewModel) {
+    m.leaves_by_dispatch = false
+    m.dispatch = DispatchFrame {}
+}
+
+pub fn PreviewModel.set_phase(mut m: PreviewModel, move phase: PreviewPhase, now_ms: i64) {
+    // ADR 0011 D247
+    if phase == m.phase && phase.hold_ms() is .None { return }
+    let previous = std.mem.replace(mut m.phase, move phase)
+    m.hold = .None
+    m.notice_left_ms = .None
+    if m.phase != .Idle { m.shown_phase = m.phase.clone() }
+    // ADR 0011 D248
+    if m.phase is .CarryMissed || (m.phase is .Carrying && !(previous is .CarryMissed)) {
+        m.carry_started_at_ms = .Some(now_ms)
+    }
+    if !m.phase.is_carrying() { m.stands_aside = false }
+    if !m.phase.has_action() {
+        m.has_notice_action = false
+        m.notice_action_frame = .None
+    }
+    match m.phase {
+        .Idle => {
+            m.show_at_ms = .None
+            m.is_shown = false
+        }
+        .Armed => {
+            m.clear()
+            m.schedule_show(now_ms)
+        }
+        .Listening => if m.text.is_empty() { m.schedule_show(now_ms) } else { m.show() }
+        .Finalizing | .Writing => {
+            if previous is .Armed | .Listening {
+                m.levels.release(now_ms)
+                m.text.firm_all(now_ms, m.motion(WordMotion.FIRM))
+            }
+            // ADR 0011 D249
+            if m.is_shown || !m.text.is_empty() { m.show() } else { m.show_at_ms = .None }
+        }
+        .Notice(notice) => {
+            let hold = notice.hold_ms
+            m.show()
+            if m.auto_hides {
+                m.notice_left_ms = .Some(hold)
+                m.run_notice_hold(now_ms)
+            }
+        }
+        _ => {
+            if m.is_shown || !(m.phase is .NothingHeard) { m.show() }
+            m.hold_outcome(now_ms)
+        }
+    }
+    if m.phase.announcement() is .Some(text) { m.events.push(.Announce(text.clone())) }
+    // ADR 0011 D389
+    if m.phase is .Idle { m.events.push(.WentIdle) }
+}
+
+priv fn PreviewModel.hold_outcome(mut m: PreviewModel, now_ms: i64) {
+    if !m.auto_hides { return }
+    let by_dispatch = m.phase.dispatches() && m.dispatch_target.is_some()
+    // ADR 0011 D392
+    let is_quick = m.phase is .Inserted && by_dispatch && !m.reduces_motion
+    let .Some(hold) = m.phase.hold_ms() else { return }
+    m.hold = .Some(Hold {
+        at_ms: now_ms + (if is_quick { Timing.DISPATCH_HOLD } else { hold }), by_dispatch
+        next: if m.phase is .CarryMissed { .Carrying } else { .Idle }
+    })
+}
+
+priv fn PreviewModel.run_notice_hold(mut m: PreviewModel, now_ms: i64) {
+    if m.is_pointer_on_card || m.hold.is_some() { return }
+    if m.notice_left_ms is .Some(left) { m.hold = .Some(Hold { at_ms: now_ms + left, next: .Idle, is_notice: true }) }
+}
+
+priv fn PreviewModel.clear(mut m: PreviewModel) {
+    m.is_card = false
+    m.text.reset()
+    m.text_height = 0.0
+    m.levels.reset()
+    m.dispatch_target = .None
+    m.leaves_by_dispatch = false
+}
+
+priv fn PreviewModel.text_changed(mut m: PreviewModel) {
+    if m.text.is_empty() || m.phase is .Idle { return }
+    m.is_card = true
+    m.show()
+}
+
+// ADR 0011 D250
+priv fn PreviewModel.schedule_show(mut m: PreviewModel, now_ms: i64) {
+    if !m.is_shown && m.show_at_ms is .None { m.show_at_ms = .Some(now_ms + Timing.ARMED_SHOW_DELAY) }
+}
+
+priv fn PreviewModel.show(mut m: PreviewModel) {
+    m.show_at_ms = .None
+    m.is_shown = true
+}
+
+priv fn PreviewModel.motion(m: PreviewModel, standard: WordMotion) -> WordMotion {
+    if m.reduces_motion { WordMotion.REDUCED } else { standard }
+}

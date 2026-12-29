@@ -1,0 +1,196 @@
+namespace awaaz.models
+
+priv fn segment(kind: WordChanges.Kind, text: str, spaced: bool) -> WordChanges.Segment { WordChanges.Segment { kind, text: text.clone(), spaced } }
+
+priv fn change_token(text: str) -> WordChanges.Token { WordChanges.Token { text: text.clone(), spaced: text != "." && text != "?" } }
+
+priv fn tokens_of(words: [str]) -> Vec<WordChanges.Token> {
+    let out: Vec<WordChanges.Token> = []
+    for word in words { out.push(change_token(word)) }
+    out
+}
+
+/// The changes as a table of every longest common run gives them, which the packed rows must match.
+priv fn whole_table(said: [WordChanges.Token], written: [WordChanges.Token]) -> Vec<WordChanges.Segment> {
+    let heard: Vec<str> = []
+    for t in said { heard.push(awaaz.core.lowercased(t.text)) }
+    let kept: Vec<str> = []
+    for t in written { kept.push(awaaz.core.lowercased(t.text)) }
+    let width = kept.len() + 1
+    let lengths: Vec<u32> = Vec.filled((heard.len() + 1) * width, 0)
+    for back in 0..heard.len() {
+        let i = heard.len() - 1 - back
+        for over in 0..kept.len() {
+            let j = kept.len() - 1 - over
+            lengths[i * width + j] = if heard[i] == kept[j] {
+                lengths[(i + 1) * width + j + 1] + 1
+            } else {
+                std.num.max(lengths[(i + 1) * width + j], lengths[i * width + j + 1])
+            }
+        }
+    }
+    let segments: Vec<WordChanges.Segment> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < heard.len() || j < kept.len() {
+        if i < heard.len() && j < kept.len() && heard[i] == kept[j] {
+            add(mut segments, .Kept, written[j])
+            i += 1
+            j += 1
+        } else if j == kept.len() || (i < heard.len() && lengths[(i + 1) * width + j] >= lengths[i * width + j + 1]) {
+            add(mut segments, .Removed, said[i])
+            i += 1
+        } else {
+            add(mut segments, .Added, written[j])
+            j += 1
+        }
+    }
+    segments
+}
+
+priv fn reads_the_same(said: [str], written: [str]) -> bool {
+    let heard = tokens_of(said)
+    let kept = tokens_of(written)
+    WordChanges.of_tokens(heard, kept).segments == whole_table(heard, kept)
+}
+
+priv fn texts_up_to(words: [str], length: u64) -> Vec<Vec<str>> {
+    let texts: Vec<Vec<str>> = [[]]
+    let longest: Vec<Vec<str>> = [[]]
+    for _ in 0..length {
+        let next: Vec<Vec<str>> = []
+        for text in longest {
+            for word in words {
+                let more = text.clone()
+                more.push(word.clone())
+                next.push(more)
+            }
+        }
+        for text in next { texts.push(text.clone()) }
+        longest = next
+    }
+    texts
+}
+
+test "punctuation that closes a word is its own token" {
+    let found: Vec<(str, bool)> = []
+    for t in WordChanges.tokens("near the Dock? Look.") { found.push((t.text.clone(), t.spaced)) }
+    assert found == [("near", true), ("the", true), ("Dock", true), ("?", false), ("Look", true), (".", false)]
+}
+
+test "a lone punctuation mark stays a word" {
+    assert WordChanges.tokens("a - b ?").map({ t => t.text.clone() }) == ["a", "-", "b", "?"]
+}
+
+test "a capital the writer added is not a change" {
+    assert WordChanges.new("can you", "Can you").segments == [segment(.Kept, "Can you", true)]
+}
+
+test "fillers are removed and punctuation added" {
+    assert WordChanges.new("um so can you uh check", "Can you check?").segments == [
+        segment(.Removed, "um so", true), segment(.Kept, "Can you", true), segment(.Removed, "uh", true),
+        segment(.Kept, "check", true), segment(.Added, "?", false),
+    ]
+}
+
+test "a swap lists the dropped words before the written ones" {
+    assert WordChanges.new("look at it first", "start with it").segments == [
+        segment(.Removed, "look at", true), segment(.Added, "start with", true), segment(.Kept, "it", true),
+        segment(.Removed, "first", true),
+    ]
+}
+
+test "what was heard keeps the removed runs" {
+    assert heard_text(WordChanges.new("um so can you uh check", "Can you check?")) == "um so Can you uh check"
+}
+
+test "empty text on either side is all one change" {
+    assert WordChanges.new("", "Hello.").segments == [segment(.Added, "Hello.", true)]
+    assert WordChanges.new("um", "").segments == [segment(.Removed, "um", true)]
+    assert WordChanges.new("", "").segments.is_empty()
+}
+
+test "every short pair reads as the whole table reads it" {
+    let three = texts_up_to(["a", "b", "c"], 4)
+    for said in three { for written in three { assert reads_the_same(said, written) } }
+    let two = texts_up_to(["a", "b"], 5)
+    for said in two { for written in two { assert reads_the_same(said, written) } }
+}
+
+test "a short pair reads the same across the edge of 64 words" {
+    let texts = texts_up_to(["a", "b"], 4)
+    for more in [61u64, 63, 126] {
+        for said in texts {
+            let longer = said.clone()
+            for _ in 0..more { longer.push("x") }
+            for written in texts {
+                assert reads_the_same(longer, written)
+                let with_x = written.clone()
+                with_x.push("x")
+                assert reads_the_same(longer, with_x)
+            }
+        }
+    }
+}
+
+priv struct SeededDice { state: u64 }
+
+@overflow(wrap)
+priv fn SeededDice.below(mut d: SeededDice, n: u64) -> u64 {
+    d.state += 0x9E37_79B9_7F4A_7C15
+    let mixed = d.state
+    mixed = (mixed ^ (mixed >> 30)) * 0xBF58_476D_1CE4_E5B9
+    mixed = (mixed ^ (mixed >> 27)) * 0x94D0_49BB_1331_11EB
+    (mixed ^ (mixed >> 31)) % n
+}
+
+priv fn random_words(mut dice: SeededDice, count: u64, vocabulary: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for _ in 0..count {
+        let n = dice.below(vocabulary)
+        out.push(if dice.below(2) == 0 { "w$n" } else { "W$n" })
+    }
+    out
+}
+
+test "long texts read as the whole table reads them" {
+    for vocabulary in [1u64, 2, 3, 30, 400] {
+        let dice = SeededDice { state: vocabulary }
+        for count in [1u64, 63, 64, 65, 127, 128, 129, 150] {
+            let said = random_words(mut dice, count, vocabulary)
+            assert reads_the_same(said, said)
+            let more = dice.below(151)
+            assert reads_the_same(said, random_words(mut dice, more, vocabulary))
+            let fewer = dice.below(151)
+            assert reads_the_same(random_words(mut dice, fewer, vocabulary), said)
+            let edited: Vec<str> = []
+            for word in said {
+                let roll = dice.below(20)
+                if roll == 0 { continue }
+                if roll != 1 { edited.push(word.clone()) }
+                if roll == 1 || roll == 2 { edited.append_move(random_words(mut dice, 1, vocabulary)) }
+            }
+            assert reads_the_same(said, edited)
+            assert reads_the_same(edited, said)
+        }
+    }
+}
+
+test "words match as their lowercase strings do" {
+    let words: Vec<str> = [
+        "Caf\u{E9}", "cafe\u{301}", "CAFE\u{301}", "cafe", "Stra\u{DF}e", "STRASSE", "strasse", "\u{130}stanbul", "istanbul",
+        "i\u{307}stanbul", "Istanbul", "\u{131}stanbul", "\u{39F}\u{394}\u{39F}\u{3A3}", "\u{3BF}\u{3B4}\u{3BF}\u{3C2}",
+        "\u{3BF}\u{3B4}\u{3BF}\u{3C3}", "\u{212A}", "k", "K", "\u{FB01}n", "fin", "\u{1F44B}", "\u{1F44B}\u{1F3FD}",
+        "\u{4F60}\u{597D}", "?", ".",
+    ]
+    for said in words { for written in words { assert reads_the_same([said.clone()], [written.clone()]) } }
+    let backwards: Vec<str> = []
+    for i in 0..words.len() { backwards.push(words[words.len() - 1 - i].clone()) }
+    assert reads_the_same(words, backwards)
+    assert reads_the_same(words, words.map { w => w.upper() })
+}
+
+test "a text with no spaces is one word" {
+    let text = "nospaces".repeat(500)
+    assert WordChanges.new(text, "${text.upper()}.").segments == [segment(.Kept, text.upper(), true), segment(.Added, ".", false)]
+}

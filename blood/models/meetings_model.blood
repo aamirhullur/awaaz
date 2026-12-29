@@ -1,0 +1,428 @@
+namespace awaaz.models
+
+// ADR 0011 D364
+/// The Meetings page: the list by day, the meeting that is open, its search, and the names offered for its voices.
+pub struct MeetingsModel {
+    pub rows: Vec<MeetingListRow> = []
+    pub sections: Vec<MeetingSection> = []
+    pub has_older: bool = false
+    pub open_id: Option<std.Uuid> = .None
+    pub conversation: Option<MeetingConversation> = .None
+    pub query: str = ""
+    pub found: Vec<MeetingConversation.Turn> = []
+    // ADR 0011 D402
+    pub suggestions: Map<std.Uuid, SuggestedName> = Map.new()
+    /// The read of the voiceprints that is wanted or under way; the answer to any other is dropped.
+    pub suggesting: Option<u64> = .None
+    /// The line a search or a reason was followed to, which the page marks.
+    pub revealed: Option<i64> = .None
+    /// The paragraph to scroll to, by its first line; the page clears it once it has.
+    pub scroll_request: Option<i64> = .None
+    pub error: Option<str> = .None
+    pub calendar: Calendar
+    priv shown: i64 = MeetingsModel.LIMIT
+    // ADR 0011 D424
+    /// Counts every change to what is shown, so a read that began before one is made again.
+    priv version: u64 = 0
+    priv tickets: u64 = 0
+    priv followed: Option<MeetingProgress> = .None
+}
+
+/// Meetings listed at first, and more each time the end of the list is reached.
+pub const MeetingsModel.LIMIT: i64 = 200
+pub const DELETE_MEETING_ACTION: str = "Delete Meeting"
+pub const RENAME_SPEAKER_ACTION: str = "Rename Speaker"
+
+/// How far the call being recorded is: the page reads again when any of it changes.
+@derive(Eq, Show)
+pub struct MeetingProgress {
+    pub phase: MeetingPhase
+    /// Lines stored so far.
+    pub lines: u64
+    // ADR 0016 D28
+    /// Times the live speakers were stored.
+    pub speakers: u64
+    // ADR 0011 D423
+    pub title: Option<str>
+}
+
+// ADR 0011 D424
+/// A read of what the page shows, which can run off the main thread.
+pub struct MeetingsRead {
+    version: u64
+    limit: i64
+    open: Option<std.Uuid>
+    /// The paragraph starts that stay where they are.
+    starts: Set<i64>
+    error: Option<str>
+}
+
+/// What a read found.
+pub struct MeetingsPage {
+    rows: Vec<MeetingListRow>
+    has_older: bool
+    conversation: Option<MeetingConversation>
+}
+
+/// A meeting's speakers and whose each line is, to put back when a name is undone.
+@derive(Eq)
+pub struct SpeakerNames {
+    pub meeting: std.Uuid
+    pub speakers: Vec<awaaz.store.MeetingSpeakerRecord>
+    pub lines: Map<i64, std.Uuid>
+}
+
+pub fn SpeakerNames.new(transcript: awaaz.store.MeetingTranscript) -> SpeakerNames {
+    let lines: Map<i64, std.Uuid> = Map.new()
+    for line in transcript.lines { if line.speaker_id is .Some(id) { lines.insert(line.id, id) } }
+    SpeakerNames { meeting: transcript.meeting.id, speakers: transcript.speakers.clone(), lines }
+}
+
+pub fn MeetingsModel.new(move calendar: Calendar) -> MeetingsModel { MeetingsModel { calendar } }
+
+pub fn MeetingsModel.has_meetings(m: MeetingsModel) -> bool { !m.rows.is_empty() }
+pub fn MeetingsModel.is_searching(m: MeetingsModel) -> bool { !awaaz.core.is_blank(m.query) }
+
+/// Whether the open meeting is over, so it can be deleted and its speakers named.
+pub fn MeetingsModel.can_change_open(m: MeetingsModel) -> bool { if m.conversation is .Some(open) { open.transcript.meeting.state.is_settled() } else { false } }
+
+pub fn MeetingsModel.markdown(m: MeetingsModel) -> Option<str> { if m.conversation is .Some(open) { .Some(open.markdown(m.calendar)) } else { .None } }
+
+/// The rows of a day.
+pub fn MeetingsModel.rows_of(m: MeetingsModel, section: MeetingSection) -> [MeetingListRow] from { m } { m.rows[section.lo..section.hi] }
+
+/// Reads what is shown at once; without a store the page is empty.
+pub fn MeetingsModel.reload(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.db.Db } {
+    let .Some(open) = store else {
+        m.version += 1
+        m.rows = []
+        m.sections = []
+        m.has_older = false
+        m.forget_conversation()
+        return
+    }
+    let page = m.asked().run(open)
+    match move page {
+        .Ok(found) => {
+            m.show_page(move found, now_ms)
+            m.error = .None
+        }
+        .Err(e) => m.fail_with("Meetings could not be read", e)
+    }
+}
+
+// ADR 0011 D424
+/// The read a refresh makes.
+pub fn MeetingsModel.asked(m: MeetingsModel) -> MeetingsRead {
+    MeetingsRead { version: m.version, limit: m.shown, open: m.open_id, starts: if m.conversation is .Some(open) { open.starts() } else { Set.new() }, error: m.error.clone() }
+}
+
+pub fn MeetingsRead.run(r: MeetingsRead, store: awaaz.store.TakeStore) -> Result<MeetingsPage, awaaz.store.TakeStoreError> needs { awaaz.db.Db } {
+    try {
+        let summaries = store.meetings(r.limit + 1, .None, .None)?
+        let rows: Vec<MeetingListRow> = Vec.with_capacity(summaries.len())
+        let has_older = summaries.len().to_i64() > r.limit
+        for summary in move summaries { if rows.len().to_i64() < r.limit { rows.push(MeetingListRow.new(move summary)) } }
+        let conversation: Option<MeetingConversation> = .None
+        if r.open is .Some(id) { conversation = read_conversation(store, id, r.starts)? }
+        MeetingsPage { rows, has_older, conversation }
+    }
+}
+
+// ADR 0011 D361
+priv fn read_conversation(store: awaaz.store.TakeStore, id: std.Uuid, starts: Set<i64>) -> Option<MeetingConversation> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let read = store.meeting(id, false)?
+    match move read {
+        .Some(transcript) => .Some(MeetingConversation.new(move transcript, starts))
+        .None => .None
+    }
+}
+
+/// Shows what a refresh read. False when the page changed since it was asked: it must be asked again.
+pub fn MeetingsModel.answered(mut m: MeetingsModel, asked: MeetingsRead, move page: Result<MeetingsPage, awaaz.store.TakeStoreError>, now_ms: i64) -> bool {
+    if asked.version != m.version { return false }
+    match move page {
+        .Ok(found) => {
+            m.show_page(move found, now_ms)
+            // An error shown while the read was under way stays.
+            if m.error == asked.error { m.error = .None }
+        }
+        .Err(e) => m.fail_with("Meetings could not be read", e)
+    }
+    true
+}
+
+/// Asks and answers in one call.
+pub fn MeetingsModel.refresh(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.db.Db } {
+    let .Some(open) = store else {
+        m.reload(store, now_ms)
+        return
+    }
+    let asked = m.asked()
+    let page = asked.run(open)
+    let _ = m.answered(asked, move page, now_ms)
+}
+
+priv fn MeetingsModel.show_page(mut m: MeetingsModel, move page: MeetingsPage, now_ms: i64) {
+    let MeetingsPage { rows, has_older, conversation } = move page
+    m.version += 1
+    m.has_older = has_older
+    m.sections = meeting_sections(rows, m.calendar, now_ms)
+    m.rows = move rows
+    if m.open_id is .None { return }
+    match move conversation {
+        .None => m.close()
+        .Some(read) => {
+            let is_same = if m.conversation is .Some(shown) { shown == read } else { false }
+            if !is_same { m.show_conversation(move read) }
+        }
+    }
+}
+
+/// Lists more when the end of the list is reached; true when the page must be refreshed for them.
+pub fn MeetingsModel.load_older(mut m: MeetingsModel) -> bool {
+    if !m.has_older || m.rows.len().to_i64() < m.shown { return false }
+    m.shown += MeetingsModel.LIMIT
+    true
+}
+
+/// Opens a meeting, reading only it; one that is gone leaves the list, read again.
+pub fn MeetingsModel.open(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, id: std.Uuid, now_ms: i64) needs { awaaz.db.Db } {
+    m.turn_to(id)
+    let .Some(open) = store else { return }
+    let read = try { read_conversation(open, id, Set.new())? }
+    match move read {
+        .Err(e) => m.fail_with("Meetings could not be read", e)
+        .Ok(found) => match move found {
+            .None => m.reload(store, now_ms)
+            .Some(conversation) => {
+                m.show_conversation(move conversation)
+                m.error = .None
+            }
+        }
+    }
+}
+
+priv fn MeetingsModel.turn_to(mut m: MeetingsModel, id: std.Uuid) {
+    m.version += 1
+    m.query = ""
+    m.found = []
+    m.revealed = .None
+    m.open_id = .Some(id)
+    m.conversation = .None
+}
+
+pub fn MeetingsModel.close(mut m: MeetingsModel) {
+    m.version += 1
+    m.open_id = .None
+    m.query = ""
+    m.revealed = .None
+    m.forget_conversation()
+}
+
+priv fn MeetingsModel.forget_conversation(mut m: MeetingsModel) {
+    m.conversation = .None
+    m.found = []
+    m.suggestions = Map.new()
+    m.suggesting = .None
+}
+
+// ADR 0011 D362
+pub fn MeetingsModel.set_query(mut m: MeetingsModel, query: str) {
+    if m.query == query { return }
+    m.query = query.clone()
+    m.found = if m.conversation is .Some(open) { open.found(query) } else { [] }
+    if !query.is_empty() { m.revealed = .None }
+}
+
+// ADR 0011 D366
+/// Shows a line in the meeting, ending the search.
+pub fn MeetingsModel.reveal(mut m: MeetingsModel, line: i64) {
+    m.query = ""
+    m.found = []
+    m.revealed = .Some(line)
+    m.scroll_request = .None
+    if m.conversation is .Some(open) { if open.turn_holding(line) is .Some(at) { m.scroll_request = .Some(open.turns[at].id) } }
+}
+
+// ADR 0011 D365
+/// Deletes the open meeting; what it gives back undoes it.
+pub fn MeetingsModel.delete_open(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, now_ms: i64) -> Option<awaaz.store.StoredMeeting> needs { awaaz.db.Db } {
+    let .Some(id) = m.open_id else { return .None }
+    m.delete(store, id, now_ms)
+}
+
+/// Deletes a meeting that is over.
+pub fn MeetingsModel.delete(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, id: std.Uuid, now_ms: i64) -> Option<awaaz.store.StoredMeeting> needs { awaaz.db.Db } {
+    let .Some(open) = store else { return .None }
+    let removed: Result<Option<awaaz.store.StoredMeeting>, awaaz.store.TakeStoreError> = try { delete_settled(open, id)? }
+    match move removed {
+        .Err(e) => {
+            m.fail_with("The meeting could not be deleted", e)
+            .None
+        }
+        .Ok(stored) => {
+            if stored is .None { return .None }
+            if m.open_id == .Some(id) { m.close() }
+            m.error = .None
+            m.reload(store, now_ms)
+            move stored
+        }
+    }
+}
+
+priv fn delete_settled(store: awaaz.store.TakeStore, id: std.Uuid) -> Option<awaaz.store.StoredMeeting> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let stored = store.stored_meeting(id)?
+    let is_settled = if stored is .Some(found) { found.meeting.state.is_settled() } else { false }
+    if !is_settled { return .None }
+    store.delete_meeting(id)?
+    stored
+}
+
+/// Puts a deleted meeting back and opens it.
+pub fn MeetingsModel.restore(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, stored: awaaz.store.StoredMeeting, now_ms: i64) needs { awaaz.db.Db } {
+    let .Some(open) = store else { return }
+    let put: Result<(), awaaz.store.TakeStoreError> = try { open.restore_meeting(stored)? }
+    match move put {
+        .Ok(_) => m.error = .None
+        .Err(e) => m.fail_with("The meeting could not be put back", e)
+    }
+    m.turn_to(stored.meeting.id)
+    m.reload(store, now_ms)
+}
+
+// ADR 0011 D373
+/// Names a voice of the open meeting; what it gives back undoes it, `.None` when nothing changed.
+pub fn MeetingsModel.rename(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, voice: MeetingConversation.Voice, typed: str, now_ms: i64) -> Option<SpeakerNames> needs { awaaz.db.Db, std.sys.Random } {
+    let .Some(open) = store else { return .None }
+    let name = typed_name(typed)
+    if name.is_empty() || !m.can_change_open() || m.name_of(voice) == .Some(name.clone()) { return .None }
+    let .Some(names) = m.names_now() else { return .None }
+    let you: Option<std.Uuid> = if m.conversation is .Some(shown) { shown.you } else { .None }
+    let named: Result<(), awaaz.store.TakeStoreError> = try { name_voice(open, names.meeting, voice, you, name)? }
+    if named is .Err(e) {
+        m.fail_with("The speaker could not be renamed", e)
+        return .None
+    }
+    m.error = .None
+    m.reload(store, now_ms)
+    .Some(names)
+}
+
+priv fn name_voice(store: awaaz.store.TakeStore, meeting: std.Uuid, voice: MeetingConversation.Voice, you: Option<std.Uuid>, name: str) needs { awaaz.db.Db, std.sys.Random } fails { awaaz.store.TakeStoreError } {
+    match voice {
+        .Speaker { id } => store.rename_speaker(id, .Some(name.clone()), .Person)?
+        .You => { let _ = store.name_unsorted_lines(meeting, .You, you, name)? }
+        .Them => { let _ = store.name_unsorted_lines(meeting, .Call, .None, name)? }
+    }
+}
+
+priv fn MeetingsModel.name_of(m: MeetingsModel, voice: MeetingConversation.Voice) -> Option<str> { if m.conversation is .Some(open) { open.name(voice) } else { .None } }
+
+// ADR 0011 D402
+/// Gives a voice the name it is offered: what undoes it, and what VoiceOver says of it.
+pub fn MeetingsModel.accept(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, speaker: std.Uuid, now_ms: i64) -> (Option<SpeakerNames>, Option<str>) needs { awaaz.db.Db, std.sys.Random } {
+    let offered: Option<str> = if m.suggestions.get_view(speaker) is .Some(name) { .Some(name.name.clone()) } else { .None }
+    let was = m.name_of(.Speaker { id: speaker })
+    let .Some(name) = offered else { return (.None, .None) }
+    let .Some(before) = was else { return (.None, .None) }
+    let undo = m.rename(store, .Speaker { id: speaker }, name, now_ms)
+    if m.name_of(.Speaker { id: speaker }) != .Some(name.clone()) { return (undo, .None) }
+    (undo, .Some("${before} named ${name}"))
+}
+
+/// Puts a meeting's speakers back as `names` has them, opening it if another is open; what it gives back undoes that in turn.
+pub fn MeetingsModel.put(mut m: MeetingsModel, store: Option<view awaaz.store.TakeStore>, names: SpeakerNames, now_ms: i64) -> Option<SpeakerNames> needs { awaaz.db.Db } {
+    let .Some(open) = store else { return .None }
+    let put: Result<Option<SpeakerNames>, awaaz.store.TakeStoreError> = try { put_speakers(open, names)? }
+    match move put {
+        .Err(e) => {
+            m.fail_with("The speaker's name could not be put back", e)
+            .None
+        }
+        .Ok(was) => {
+            if was is .None { return .None }
+            m.error = .None
+            if m.open_id != .Some(names.meeting) { m.turn_to(names.meeting) }
+            m.reload(store, now_ms)
+            move was
+        }
+    }
+}
+
+priv fn MeetingsModel.names_now(m: MeetingsModel) -> Option<SpeakerNames> {
+    if m.conversation is .Some(shown) { return .Some(SpeakerNames.new(shown.transcript)) }
+    .None
+}
+
+priv fn put_speakers(store: awaaz.store.TakeStore, names: SpeakerNames) -> Option<SpeakerNames> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let read = store.meeting(names.meeting, false)?
+    let .Some(now) = read else { return .None }
+    store.replace_speakers(names.meeting, names.speakers, names.lines)?
+    .Some(SpeakerNames.new(now))
+}
+
+// ADR 0011 D367
+/// Takes how far the call being recorded is; true when that changed, so the page must be refreshed.
+pub fn MeetingsModel.follow(mut m: MeetingsModel, move progress: MeetingProgress) -> bool {
+    if m.followed is .Some(was) { if was == progress { return false } }
+    m.followed = .Some(progress)
+    true
+}
+
+/// The day changed, so Today is another day.
+pub fn MeetingsModel.day_changed(mut m: MeetingsModel, now_ms: i64) {
+    m.version += 1
+    m.sections = meeting_sections(m.rows, m.calendar, now_ms)
+}
+
+priv fn MeetingsModel.show_conversation(mut m: MeetingsModel, move conversation: MeetingConversation) {
+    m.found = conversation.found(m.query)
+    m.suggest(conversation)
+    m.conversation = .Some(move conversation)
+}
+
+// ADR 0011 D402
+priv fn MeetingsModel.suggest(mut m: MeetingsModel, conversation: MeetingConversation) {
+    m.suggesting = .None
+    if !conversation.transcript.meeting.state.is_settled() {
+        m.suggestions = Map.new()
+        return
+    }
+    // ADR 0011 D422
+    let is_judged = false
+    for speaker in conversation.transcript.speakers { is_judged = is_judged || SuggestedName.is_judged(speaker) }
+    if !is_judged {
+        m.suggestions = SuggestedName.names(conversation, .None)
+        return
+    }
+    m.suggestions = SuggestedName.still_asked(m.suggestions, conversation)
+    m.tickets += 1
+    m.suggesting = .Some(m.tickets)
+}
+
+/// Takes the voiceprints read for `ticket`, `.None` when they could not be: then no judged voice is given a name.
+pub fn MeetingsModel.voiceprints_read(mut m: MeetingsModel, ticket: u64, prints: Option<view KnownVoices>) {
+    if m.suggesting != .Some(ticket) { return }
+    m.suggesting = .None
+    if m.conversation is .Some(open) { m.suggestions = SuggestedName.names(open, prints) }
+}
+
+/// Reads the voiceprints that are wanted and takes them, in one call.
+pub fn MeetingsModel.finish_suggesting(mut m: MeetingsModel, store: awaaz.store.TakeStore) needs { awaaz.db.Db } {
+    let .Some(ticket) = m.suggesting else { return }
+    let read = try store.voiceprints()
+    match move read {
+        .Ok(prints) => m.voiceprints_read(ticket, .Some(KnownVoices.new(move prints)))
+        .Err(_) => m.voiceprints_read(ticket, .None)
+    }
+}
+
+priv fn MeetingsModel.fail_with(mut m: MeetingsModel, what: str, e: awaaz.store.TakeStoreError) { m.error = .Some("${what}: $e") }
+
+/// The name a voice of the open meeting is offered, `.None` where it may not take one.
+pub fn MeetingsModel.offer(m: MeetingsModel, voice: MeetingConversation.Voice) -> Option<view SuggestedName> from { m } {
+    if !m.can_change_open() { return .None }
+    let .Speaker { id } = voice else { return .None }
+    m.suggestions.get_view(id)
+}

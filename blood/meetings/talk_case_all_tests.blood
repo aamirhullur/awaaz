@@ -1,0 +1,2044 @@
+namespace awaaz.meetings
+
+// The cases of Tests/AwaazMeetingsTests/TalkCase+All.swift, in its groups and order.
+
+priv fn naming_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "thanks right after a voice stops"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green and the notes are out.",
+                "Y: Thanks, Tom.",
+                "B: I have one more thing."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "a question to someone names who answers"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, what do you think?",
+                "B: I would wait a week."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Asked, line: 1, words: "Lena, what do you think" }
+            ]
+        }
+        TalkCase {
+            name: "a voice says who it is"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, this is Tom.",
+                "B: Hello."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Introduced, line: 1, words: "this is Tom" }
+            ]
+        }
+        TalkCase {
+            name: "I'm Lena, and my name is Tom"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "B: Hi everyone, I'm Lena, I run support.",
+                "A: My name is Tom and I look after billing."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Introduced, line: 2, words: "My name is Tom" },
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Introduced, line: 1, words: "I'm Lena" }
+            ]
+        }
+        TalkCase {
+            name: "the name closes the question"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: How is the migration going, Tom?",
+                "A: Slowly but well."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "How is the migration going, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "no comma where the recognizer leaves it out"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom can you share the numbers?",
+                "A: Sure, one second."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom can you share the numbers" }
+            ]
+        }
+        TalkCase {
+            name: "thanks with no comma"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: That is all from me.",
+                "Y: Great, thanks Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Great, thanks Tom" }
+            ]
+        }
+        TalkCase {
+            name: "no capitals"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: lena, what do you think?",
+                "B: i would wait a week."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Asked, line: 1, words: "lena, what do you think" }
+            ]
+        }
+        TalkCase {
+            name: "the full name"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: That is the plan.",
+                "Y: Thank you, Tom Becker."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thank you, Tom Becker" }
+            ]
+        }
+        TalkCase {
+            name: "a hand-over"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: That is all I have. Over to you, Lena.",
+                "B: Thanks. Two updates from support."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Asked, line: 1, words: "Over to you, Lena" }
+            ]
+        }
+        TalkCase {
+            name: "a hand-over that speaks of the person"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Next up is Lena.",
+                "B: Two updates from support."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Asked, line: 1, words: "Next up is Lena" }
+            ]
+        }
+        TalkCase {
+            name: "credit for a point"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: We could ship it behind a flag.",
+                "Y: That's a great point, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "That's a great point, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "one turn thanks one voice and asks the next"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom. Lena, what about support?",
+                "B: Quiet week."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks, Tom" },
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Asked, line: 2, words: "Lena, what about support" }
+            ]
+        }
+        TalkCase {
+            name: "a mm-hmm in between only weakens it, twice is enough"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "Y: Tom, how did it go?",
+                "B: Mm-hmm.",
+                "A: It went well.",
+                "B: Right.",
+                "Y: Thanks, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom, how did it go" }
+            ]
+        }
+        TalkCase {
+            name: "Tom here"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Tom here, sorry I'm late.",
+                "Y: No problem at all."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Introduced, line: 1, words: "Tom here" }
+            ]
+        }
+        TalkCase {
+            name: "Tom here, who is this?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Tom here, who is this?",
+                "Y: Hello."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Introduced, line: 1, words: "Tom here" }
+            ]
+        }
+        TalkCase {
+            name: "Tom here from billing"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi all, Tom here from billing.",
+                "Y: Hello."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Introduced, line: 1, words: "Tom here" }
+            ]
+        }
+        TalkCase {
+            name: "a short answer to the one who thanks"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "C: Support is quiet, nothing new this week.",
+                "Y: And what about billing?",
+                "A: All done.",
+                "Y: Thanks, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 4, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "a short idea while someone else presents"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: So that is the whole billing move, and the numbers look steady.",
+                "B: We could cache it.",
+                "Y: Good idea, Tom."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Tom Becker"], kind: .Thanked, line: 3, words: "Good idea, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "taking care of something is no goodbye"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: I'll take care of it.",
+                "Y: Thanks, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "see, you can filter is no goodbye"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: See, you can filter by week, and the numbers load at once. That is all from me.",
+                "Y: Thanks, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "take care of the page is no goodbye"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Take care of the page first, the rest can wait.",
+                "Y: Thanks, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "an accent the recognizer drops"
+            invited: ["Zo\u{eb} Lindqvist", "Tom Becker"]
+            talk: [
+                "Y: Zoe, can you take this one?",
+                "A: Yes, I can."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Zo\u{eb} Lindqvist"], kind: .Asked, line: 1, words: "Zoe, can you take this one" }
+            ]
+        }
+        TalkCase {
+            name: "letters with a stroke"
+            invited: ["S\u{f8}ren Holm", "\u{141}ukasz Nowak"]
+            talk: [
+                "Y: Soren, can you take this one?",
+                "A: Yes, I can.",
+                "Y: Lukasz, can you take the next?",
+                "B: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["S\u{f8}ren Holm"], kind: .Asked, line: 1, words: "Soren, can you take this one" },
+                Answer { voice: 'B', names: ["\u{141}ukasz Nowak"], kind: .Asked, line: 3, words: "Lukasz, can you take the next" }
+            ]
+        }
+        TalkCase {
+            name: "a title after the name"
+            invited: ["Tom Becker, PhD", "Lena Ruiz - Staff Engineer"]
+            talk: [
+                "Y: Tom, can you take this one?",
+                "A: Yes, I can.",
+                "Y: Lena, can you take the next?",
+                "B: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker, PhD"], kind: .Asked, line: 1, words: "Tom, can you take this one" },
+                Answer { voice: 'B', names: ["Lena Ruiz - Staff Engineer"], kind: .Asked, line: 3, words: "Lena, can you take the next" }
+            ]
+        }
+        TalkCase {
+            name: "last name first, as some calendars write it"
+            invited: ["Becker, Tom", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Becker, Tom"], kind: .Thanked, line: 2, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "the dictionary's spelling"
+            invited: ["Siobhan Keane", "Tom Becker"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Shivon."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Siobhan Keane"], kind: .Thanked, line: 2, words: "Thanks, Shivon" }
+            ]
+            dictionary: [awaaz.core.Replacement { spoken: "Shivon", written: "Siobhan" }]
+        }
+        TalkCase {
+            name: "a voice of the call asks another"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "A: Raj, can you walk us through it?",
+                "C: Sure, sharing now."
+            ]
+            answers: [
+                Answer { voice: 'C', names: ["Raj Patel"], kind: .Asked, line: 1, words: "Raj, can you walk us through it" }
+            ]
+        }
+        TalkCase {
+            name: "hey Tom, this is Lena"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Hey Tom, this is Lena, can you hear me?",
+                "A: Yes, loud and clear.",
+                "B: Good."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom, this is Lena, can you hear me" },
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Introduced, line: 1, words: "this is Lena" }
+            ]
+        }
+        TalkCase {
+            name: "you're on mute"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, you're on mute.",
+                "A: Sorry, can you hear me now?"
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom, you're on mute" }
+            ]
+        }
+        TalkCase {
+            name: "the name comes before the thanks"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: That is all from me.",
+                "Y: Okay, Tom, thank you."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Okay, Tom, thank you" }
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: naming" { assert heard_wrong(naming_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: naming" { assert misquoted(naming_cases()) == "" }
+
+priv fn asked_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Can you give us a quick update Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Can you give us a quick update Tom?",
+                "A: Sure, sharing now."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Can you give us a quick update Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Are you taking this one Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Are you taking this one Tom?",
+                "A: Yes, today."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Are you taking this one Tom" }
+            ]
+        }
+        TalkCase {
+            name: "What is it Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: What is it Tom?",
+                "A: The build broke."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "What is it Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Tom could we get your numbers?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom could we get your numbers?",
+                "A: Sure, one second."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom could we get your numbers" }
+            ]
+        }
+        TalkCase {
+            name: "What do you think Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: What do you think Tom?",
+                "A: I would wait a week."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "What do you think Tom" }
+            ]
+        }
+        TalkCase {
+            name: "What do you think, uh, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: What do you think, uh, Tom?",
+                "A: I would wait a week."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "What do you think, uh, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Do you want to go next, um, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Do you want to go next, um, Tom?",
+                "A: Sure, two updates."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Do you want to go next, um, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Over to you, uh, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Over to you, uh, Tom.",
+                "A: Thanks. Two updates from billing."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Over to you, uh, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Thanks, Lena, and now over to you, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Thanks, Lena, and now over to you, Tom.",
+                "A: Sure, two updates."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Thanks, Lena, and now over to you, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Go ahead, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Go ahead, Tom.",
+                "A: Sure, two updates."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Go ahead, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Should Lena go first, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Should Lena go first, Tom?",
+                "A: Yes, I need a minute."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Should Lena go first, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "What are you saying, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: What are you saying, Tom?",
+                "A: That we need a week."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "What are you saying, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "How did it go with the client, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: How did it go with the client, Tom?",
+                "A: Quite well."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "How did it go with the client, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Tom, our numbers look off, can you check?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, our numbers look off, can you check?",
+                "A: Sure, one second."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom, our numbers look off, can you check" }
+            ]
+        }
+        TalkCase {
+            name: "Tom, did Lena send her notes?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, did Lena send her notes?",
+                "A: Yes, this morning."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom, did Lena send her notes" }
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: asked" { assert heard_wrong(asked_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: asked" { assert misquoted(asked_cases()) == "" }
+
+priv fn thanked_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Thanks for that, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The numbers are in the sheet now.",
+                "Y: Thanks for that, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks for that, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Got it Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The numbers are in the sheet now.",
+                "Y: Got it Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Got it Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Thanks for the update, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The numbers are in the sheet now.",
+                "Y: Thanks for the update, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks for the update, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "Thanks for walking us through it, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The numbers are in the sheet now.",
+                "Y: Thanks for walking us through it, Tom."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks for walking us through it, Tom" }
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: thanked" { assert heard_wrong(thanked_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: thanked" { assert misquoted(thanked_cases()) == "" }
+
+priv fn word_names_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Will is asked with a comma and a you"
+            invited: ["Will Archer", "Lena Ruiz"]
+            talk: [
+                "Y: Will, can you take that?",
+                "A: Yes, I can."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Will Archer"], kind: .Asked, line: 1, words: "Will, can you take that" }
+            ]
+        }
+        TalkCase {
+            name: "thanks, Mark"
+            invited: ["Mark Olsen", "Lena Ruiz"]
+            talk: [
+                "A: Shipped this morning.",
+                "Y: Thanks, Mark."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Mark Olsen"], kind: .Thanked, line: 2, words: "Thanks, Mark" }
+            ]
+        }
+        TalkCase {
+            name: "thanks, will do"
+            invited: ["Will Archer", "Lena Ruiz"]
+            talk: [
+                "A: Please send it over.",
+                "Y: Thanks, will do.",
+                "B: Same here."
+            ]
+        }
+        TalkCase {
+            name: "will as a verb"
+            invited: ["Will Archer", "Lena Ruiz"]
+            talk: [
+                "Y: Will you send it?",
+                "A: Yes, today.",
+                "Y: Great, will that work for everyone?",
+                "B: It will."
+            ]
+        }
+        TalkCase {
+            name: "mark it down"
+            invited: ["Mark Olsen", "Lena Ruiz"]
+            talk: [
+                "A: We are at ninety percent.",
+                "Y: Great, mark that down.",
+                "B: Okay."
+            ]
+        }
+        TalkCase {
+            name: "grace period"
+            invited: ["Grace Kim", "Lena Ruiz"]
+            talk: [
+                "Y: What about the grace period?",
+                "A: Thirty days.",
+                "Y: Okay, Grace period ends Friday."
+            ]
+        }
+        TalkCase {
+            name: "Grace is asked after an um"
+            invited: ["Grace Kim", "Lena Ruiz"]
+            talk: [
+                "Y: So, um, Grace, can you share?",
+                "A: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Grace Kim"], kind: .Asked, line: 1, words: "Grace, can you share" }
+            ]
+        }
+        TalkCase {
+            name: "the month of May"
+            invited: ["May Lindgren", "Lena Ruiz"]
+            talk: [
+                "A: We ship in April or later.",
+                "Y: So, May, right?",
+                "B: Yes.",
+                "Y: Perfect, May.",
+                "A: May, I think, is when we are ready."
+            ]
+        }
+        TalkCase {
+            name: "thanks, man"
+            invited: ["Man Ho", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, man."
+            ]
+        }
+        TalkCase {
+            name: "one min"
+            invited: ["Min Park", "Lena Ruiz"]
+            talk: [
+                "Y: One min?",
+                "A: Sure."
+            ]
+        }
+        TalkCase {
+            name: "dev, staging and prod"
+            invited: ["Dev Raman", "Lena Ruiz"]
+            talk: [
+                "Y: Okay, dev, staging and prod?",
+                "A: Yes."
+            ]
+        }
+        TalkCase {
+            name: "Dev is asked"
+            invited: ["Dev Raman", "Lena Ruiz"]
+            talk: [
+                "Y: Dev, can you share?",
+                "A: Yes, one second."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Dev Raman"], kind: .Asked, line: 1, words: "Dev, can you share" }
+            ]
+        }
+        TalkCase {
+            name: "ah and yo are no names"
+            invited: ["Ah Young Kim", "Yo Sato"]
+            talk: [
+                "Y: Ah, can you share that again?",
+                "A: Sure.",
+                "Y: Yo, can you hear me?",
+                "B: Yes."
+            ]
+        }
+        TalkCase {
+            name: "a place as the answer"
+            invited: ["Austin Reyes", "Lena Ruiz"]
+            talk: [
+                "Y: Where are you based now, Austin?",
+                "A: Yes, for a year."
+            ]
+        }
+        TalkCase {
+            name: "a month as the answer"
+            invited: ["April Stone", "Lena Ruiz"]
+            talk: [
+                "Y: When do you want to ship, April?",
+                "A: Yes, or sooner."
+            ]
+        }
+        TalkCase {
+            name: "Austin is asked what they think"
+            invited: ["Austin Reyes", "Lena Ruiz"]
+            talk: [
+                "Y: What do you think, Austin?",
+                "A: I would wait a week."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Austin Reyes"], kind: .Asked, line: 1, words: "What do you think, Austin" }
+            ]
+        }
+        TalkCase {
+            name: "May is asked"
+            invited: ["May Lindgren", "Lena Ruiz"]
+            talk: [
+                "Y: May, what do you think?",
+                "A: I think we are ready."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["May Lindgren"], kind: .Asked, line: 1, words: "May, what do you think" }
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: word names" { assert heard_wrong(word_names_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: word names" { assert misquoted(word_names_cases()) == "" }
+
+priv fn about_someone_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "introduced, then spoken to"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi everyone, this is Tom from billing. Tom, do you want to say a few words?",
+                "B: Sure. I started two weeks ago."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Tom Becker"], kind: .Asked, line: 1, words: "Tom, do you want to say a few words" }
+            ]
+        }
+        TalkCase {
+            name: "introduced, greeted by the room, then spoken to"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi everyone, this is Tom Becker from billing.",
+                "C: Hi all.",
+                "A: Tom, do you want to say a few words?",
+                "B: Sure. I started two weeks ago."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Tom Becker"], kind: .Asked, line: 3, words: "Tom, do you want to say a few words" }
+            ]
+        }
+        TalkCase {
+            name: "introduced, then spoken of in the next sentence"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hello. It's Tom. I think he's joining from the train.",
+                "Y: Okay."
+            ]
+        }
+        TalkCase {
+            name: "introduced as him"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi Lena, this is Tom, I mentioned him last week.",
+                "B: Nice to meet you."
+            ]
+        }
+        TalkCase {
+            name: "Tom here will walk us through it"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: So Tom here from billing will walk us through it.",
+                "Y: Great."
+            ]
+        }
+        TalkCase {
+            name: "one voice calls the whole roll"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "A: Okay. Tom here, Lena here, Raj is out.",
+                "Y: Great."
+            ]
+        }
+        TalkCase {
+            name: "someone not invited at the same microphone"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, this is Tom and Dana from billing.",
+                "Y: Hello both."
+            ]
+        }
+        TalkCase {
+            name: "Tom and Lena's manager"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, I'm Tom and Lena's manager.",
+                "Y: Hello."
+            ]
+        }
+        TalkCase {
+            name: "Tom said yesterday"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Tom said yesterday that it slipped.",
+                "Y: Right.",
+                "B: I heard that too."
+            ]
+        }
+        TalkCase {
+            name: "ask Tom"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Can you ask Tom?",
+                "A: I will after this."
+            ]
+        }
+        TalkCase {
+            name: "did you talk to Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Did you talk to Tom?",
+                "A: Not yet."
+            ]
+        }
+        TalkCase {
+            name: "thanks to Tom"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is fixed.",
+                "Y: That is thanks to Tom.",
+                "B: Agreed."
+            ]
+        }
+        TalkCase {
+            name: "Tom's idea"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: We could cache it.",
+                "Y: That was Tom's idea.",
+                "Y: Is this Tom's laptop?",
+                "B: I think so."
+            ]
+        }
+        TalkCase {
+            name: "Lena, who is out today"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, who is out today, sent her notes.",
+                "A: I read them.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 3, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "who is that?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Who is that on the left?",
+                "A: This is Tom."
+            ]
+        }
+        TalkCase {
+            name: "is that you, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Is that you, Tom?",
+                "A: No, wrong guess."
+            ]
+        }
+        TalkCase {
+            name: "hi, this is Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, this is Tom?",
+                "Y: No, wrong number."
+            ]
+        }
+        TalkCase {
+            name: "hi, this is Tom, right?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, this is Tom, right?",
+                "Y: No, wrong number."
+            ]
+        }
+        TalkCase {
+            name: "the roll is called"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Is everyone on? Tom here?",
+                "B: Yes, hi."
+            ]
+        }
+        TalkCase {
+            name: "Tom here, who runs billing"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Tom here, who runs billing, will take it.",
+                "Y: Great."
+            ]
+        }
+        TalkCase {
+            name: "two people at one microphone"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, this is Tom and Lena from billing.",
+                "Y: Hello both."
+            ]
+        }
+        TalkCase {
+            name: "a question that wanders on after a name"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: And I agree with what you were saying, Tom, that the old report is hard to read, so does it not have a way to filter by week?",
+                "B: It does."
+            ]
+        }
+        TalkCase {
+            name: "an introduction of someone else"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi everyone, this is Tom, he joined on Monday.",
+                "B: Welcome."
+            ]
+        }
+        TalkCase {
+            name: "introduced, then named in the next sentence"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi all, this is Tom from billing. He joined on Monday.",
+                "Y: Good to meet you."
+            ]
+        }
+        TalkCase {
+            name: "a story with a greeting in it"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: So the man at the desk said hi, this is Tom, and hung up.",
+                "Y: Odd."
+            ]
+        }
+        TalkCase {
+            name: "a question told in a story"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: And she goes, Tom, can you fix it? And I said no.",
+                "A: That was brave."
+            ]
+        }
+        TalkCase {
+            name: "what would Tom say"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: What do you think Tom would say?",
+                "A: He would wait."
+            ]
+        }
+        TalkCase {
+            name: "a list of names"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "Y: Tom, Lena and Raj, can you all look at it?",
+                "A: Yes."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: about someone" { assert heard_wrong(about_someone_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: about someone" { assert misquoted(about_someone_cases()) == "" }
+
+priv fn asked_about_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Who set that up, was it Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Who set that up, was it Tom?",
+                "A: I think so, yes."
+            ]
+        }
+        TalkCase {
+            name: "Is it Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Is it Tom?",
+                "A: Yes, it is."
+            ]
+        }
+        TalkCase {
+            name: "Are you doing that, or is it Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Are you doing that, or is it Tom?",
+                "A: That one is mine."
+            ]
+        }
+        TalkCase {
+            name: "Is the second one Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Is the second one Tom?",
+                "A: I think so."
+            ]
+        }
+        TalkCase {
+            name: "Was it Tom, do you know?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Was it Tom, do you know?",
+                "A: I think so."
+            ]
+        }
+        TalkCase {
+            name: "Is it you, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Is it you, Tom?",
+                "A: No, wrong guess."
+            ]
+        }
+        TalkCase {
+            name: "Tom, right?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, right?",
+                "A: Yes."
+            ]
+        }
+        TalkCase {
+            name: "Who set that up, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Who set that up, Tom?",
+                "A: I think so, yes."
+            ]
+        }
+        TalkCase {
+            name: "Sorry, who, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Sorry, who, Tom?",
+                "A: Yes."
+            ]
+        }
+        TalkCase {
+            name: "And Tom, is he joining today?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: And Tom, is he joining today?",
+                "A: I think so."
+            ]
+        }
+        TalkCase {
+            name: "No Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: No Tom?",
+                "A: Not today."
+            ]
+        }
+        TalkCase {
+            name: "Did you call Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Did you call Tom?",
+                "A: Not yet."
+            ]
+        }
+        TalkCase {
+            name: "Can you update Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Can you update Tom?",
+                "A: I will."
+            ]
+        }
+        TalkCase {
+            name: "Can you thank Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Can you thank Tom?",
+                "A: I will."
+            ]
+        }
+        TalkCase {
+            name: "Tom will send you the notes, okay?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom will send you the notes, okay?",
+                "A: Great, thanks."
+            ]
+        }
+        TalkCase {
+            name: "Tom would have told you, right?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom would have told you, right?",
+                "A: I think so."
+            ]
+        }
+        TalkCase {
+            name: "Lena, who is out today, sent her notes, right?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, who is out today, sent her notes, right?",
+                "A: Yes, I read them."
+            ]
+        }
+        TalkCase {
+            name: "Next up is Lena, but she is out today."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Next up is Lena, but she is out today.",
+                "A: I can go then."
+            ]
+        }
+        TalkCase {
+            name: "Have you met our new designer, Lena?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Have you met our new designer, Lena?",
+                "A: Not yet."
+            ]
+        }
+        TalkCase {
+            name: "Did you talk to your manager, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Did you talk to your manager, Tom?",
+                "A: Not yet."
+            ]
+        }
+        TalkCase {
+            name: "Is the new guy, Tom, joining?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Is the new guy, Tom, joining?",
+                "A: I think so."
+            ]
+        }
+        TalkCase {
+            name: "Did you talk to, um, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Did you talk to, um, Tom?",
+                "A: Not yet."
+            ]
+        }
+        TalkCase {
+            name: "And Tom, where is he today?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: And Tom, where is he today?",
+                "A: No idea."
+            ]
+        }
+        TalkCase {
+            name: "And Lena, does anyone know if she is coming?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: And Lena, does anyone know if she is coming?",
+                "A: No."
+            ]
+        }
+        TalkCase {
+            name: "Tom, our billing lead, is joining later, right?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, our billing lead, is joining later, right?",
+                "A: Yes."
+            ]
+        }
+        TalkCase {
+            name: "I think Tom, can you check?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: I think Tom, can you check?",
+                "A: Sure."
+            ]
+        }
+        TalkCase {
+            name: "So the client keeps asking, Tom, where is my report?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: So the client keeps asking, Tom, where is my report?",
+                "A: Classic."
+            ]
+        }
+        TalkCase {
+            name: "Whose turn is it, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Whose turn is it, Tom?",
+                "A: No, mine."
+            ]
+        }
+        TalkCase {
+            name: "Oh, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Oh, Tom?",
+                "A: Yes, I think so."
+            ]
+        }
+        TalkCase {
+            name: "And, um, Tom?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: And, um, Tom?",
+                "A: Yes, I think so."
+            ]
+        }
+        TalkCase {
+            name: "Lena can go first, Tom, you're after that."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena can go first, Tom, you're after that.",
+                "A: Sure, two updates."
+            ]
+        }
+        TalkCase {
+            name: "Lena will go first, um, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena will go first, um, Tom.",
+                "A: Sure, two updates."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: asked about" { assert heard_wrong(asked_about_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: asked about" { assert misquoted(asked_about_cases()) == "" }
+
+priv fn thanked_before_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Thanks for the deck, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks for the deck, Tom."
+            ]
+        }
+        TalkCase {
+            name: "Thanks for the notes, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks for the notes, Tom."
+            ]
+        }
+        TalkCase {
+            name: "Thanks for sending the update, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks for sending the update, Tom."
+            ]
+        }
+        TalkCase {
+            name: "Thanks for sending that over, Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks for sending that over, Tom."
+            ]
+        }
+        TalkCase {
+            name: "We should thank Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: We should thank Tom."
+            ]
+        }
+        TalkCase {
+            name: "Thanks, I will call Tom."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks, I will call Tom."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: thanked before" { assert heard_wrong(thanked_before_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: thanked before" { assert misquoted(thanked_before_cases()) == "" }
+
+priv fn answered_for_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Tom, what do you think?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, what do you think?",
+                "B: You're on mute."
+            ]
+        }
+        TalkCase {
+            name: "Tom, can you hear us?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, can you hear us?",
+                "B: We can't hear you."
+            ]
+        }
+        TalkCase {
+            name: "Tom, can you share?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, can you share?",
+                "B: I don't see him on the call."
+            ]
+        }
+        TalkCase {
+            name: "Tom, are you with us?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, are you with us?",
+                "B: Let me ping him."
+            ]
+        }
+        TalkCase {
+            name: "Tom, can you go first?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, can you go first?",
+                "B: His mic is off."
+            ]
+        }
+        TalkCase {
+            name: "Tom, are you there?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, are you there?",
+                "B: Not sure, I think he dropped."
+            ]
+        }
+        TalkCase {
+            name: "Tom, can you give us an update?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, can you give us an update?",
+                "B: On vacation this week."
+            ]
+        }
+        TalkCase {
+            name: "Tom, are you there? I guess not. Who wants to go first?"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, are you there? I guess not. Who wants to go first?",
+                "B: I can go first."
+            ]
+        }
+        TalkCase {
+            name: "Tom, do you want to start? He might be on mute."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Tom, do you want to start? He might be on mute.",
+                "B: I can start."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: answered for" { assert heard_wrong(answered_for_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: answered for" { assert misquoted(answered_for_cases()) == "" }
+
+priv fn other_answers_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "someone answers for the person asked"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, what do you think?",
+                "A: She's on mute I think."
+            ]
+        }
+        TalkCase {
+            name: "the answer names the person asked"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, what do you think?",
+                "A: Lena dropped off a minute ago."
+            ]
+        }
+        TalkCase {
+            name: "someone jumps in"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, can you start?",
+                "A: Can I jump in before that?"
+            ]
+        }
+        TalkCase {
+            name: "nobody answers for a while"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, are you there?",
+                "A: Let us start with the budget."
+            ]
+            waits: [(2, 20.0)]
+        }
+        TalkCase {
+            name: "the person answers a question to someone else"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Lena, what do you think?",
+                "Y: I would wait a week."
+            ]
+        }
+        TalkCase {
+            name: "a question asked long before the turn ends"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, did you see that? Anyway, the plan for this week is the same as the last one, and I will send the notes after the call.",
+                "A: Sounds fine."
+            ]
+        }
+        TalkCase {
+            name: "a short remark after the one who is thanked"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: So that is the whole billing move, and the numbers look steady.",
+                "B: Awesome.",
+                "Y: Thanks, Tom."
+            ]
+        }
+        TalkCase {
+            name: "thanks after a goodbye"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Great, see you all next week.",
+                "Y: Thanks, Tom."
+            ]
+        }
+        TalkCase {
+            name: "two people asked in one breath"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Lena, what do you think? And, uh, Tom?",
+                "A: I would wait a week."
+            ]
+        }
+        TalkCase {
+            name: "thanks after take care of yourselves"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Okay, take care of yourselves, everyone.",
+                "Y: Thanks, Tom."
+            ]
+        }
+        TalkCase {
+            name: "thanks said long after the voice stopped"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: So the plan for this week is the same as the last one and I will send notes after the call. Thanks, Tom.",
+                "B: Bye."
+            ]
+        }
+        TalkCase {
+            name: "thanks for coming"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: See you next week.",
+                "Y: Thanks for coming, Tom."
+            ]
+        }
+        TalkCase {
+            name: "thanks for something done before"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks Tom for the deck."
+            ]
+        }
+        TalkCase {
+            name: "thanks for something done before, with commas"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "B: Morning.",
+                "Y: Thanks, Tom, for the deck."
+            ]
+        }
+        TalkCase {
+            name: "two clues of which one is weaker"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "A: One more thing.",
+                "Y: Thanks Lena for the deck."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: other answers" { assert heard_wrong(other_answers_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: other answers" { assert misquoted(other_answers_cases()) == "" }
+
+priv fn contrary_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "the voice says the name of another"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: I sent it.",
+                "Y: Thanks, Tom.",
+                "A: Tom sent the other one."
+            ]
+        }
+        TalkCase {
+            name: "the same voice is called two names"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "Y: Lena, is that right?",
+                "A: Yes."
+            ]
+        }
+        TalkCase {
+            name: "one name points at two voices"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "B: Same here.",
+                "Y: Thanks, Tom."
+            ]
+        }
+        TalkCase {
+            name: "a voice says it is someone not invited"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Hi, this is Sam.",
+                "Y: Tom, can you start?",
+                "A: I think that is for someone else."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: contrary" { assert heard_wrong(contrary_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: contrary" { assert misquoted(contrary_cases()) == "" }
+
+priv fn who_may_be_named_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "a person who declined"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom."
+            ]
+            declined: ["Tom Becker"]
+        }
+        TalkCase {
+            name: "a name already given"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "B: Hello."
+            ]
+            given: [('B', "Tom")]
+        }
+        TalkCase {
+            name: "a name already given, spelled another way"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "B: Hello."
+            ]
+            given: [('B', "Tommy Becker")]
+        }
+        TalkCase {
+            name: "a name already given, with an initial"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Tom.",
+                "C: Hello."
+            ]
+            given: [('C', "Tom B")]
+        }
+        TalkCase {
+            name: "a name already given, with one surname of two"
+            invited: ["Maria Garcia Lopez", "Lena Ruiz"]
+            talk: [
+                "A: Done on my side.",
+                "Y: Thanks, Maria.",
+                "C: Hello."
+            ]
+            given: [('C', "Maria Garcia")]
+        }
+        TalkCase {
+            name: "a mailing list invited as a person"
+            invited: ["All Staff", "Tom Becker"]
+            talk: [
+                "B: The build is green.",
+                "Y: Thanks, all."
+            ]
+        }
+        TalkCase {
+            name: "the person's own name"
+            invited: ["Ines Duarte", "Lena Ruiz"]
+            talk: [
+                "A: Ines, what do you think?",
+                "B: I would wait."
+            ]
+        }
+        TalkCase {
+            name: "the person's own short form"
+            you: "Christopher Dunn"
+            invited: ["Chris Vale", "Lena Ruiz"]
+            talk: [
+                "A: Chris, can you share?",
+                "B: Sure."
+            ]
+        }
+        TalkCase {
+            name: "nobody is invited"
+            invited: []
+            talk: [
+                "A: Hi, this is Tom.",
+                "Y: Thanks, Tom."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: who may be named" { assert heard_wrong(who_may_be_named_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: who may be named" { assert misquoted(who_may_be_named_cases()) == "" }
+
+priv fn short_forms_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Chris is the only Christopher"
+            invited: ["Christopher Dunn", "Tom Becker"]
+            talk: [
+                "Y: Chris, can you share?",
+                "A: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Christopher Dunn"], kind: .Asked, line: 1, words: "Chris, can you share" }
+            ]
+        }
+        TalkCase {
+            name: "Chris is Christopher or Christina"
+            invited: ["Christopher Dunn", "Christina Vale"]
+            talk: [
+                "Y: Chris, can you share?",
+                "A: Sure."
+            ]
+        }
+        TalkCase {
+            name: "Mark is not Markus"
+            invited: ["Markus Holm", "Tom Becker"]
+            talk: [
+                "Y: Mark, can you share?",
+                "A: Sure."
+            ]
+        }
+        TalkCase {
+            name: "Will is William, will is not"
+            invited: ["William Archer", "Tom Becker"]
+            talk: [
+                "A: Please send it over.",
+                "Y: Thanks, will do.",
+                "B: The build is green.",
+                "Y: Thanks, Will."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["William Archer"], kind: .Thanked, line: 4, words: "Thanks, Will" }
+            ]
+        }
+        TalkCase {
+            name: "mic is not Michael"
+            invited: ["Michael Holt", "Tom Becker"]
+            talk: [
+                "Y: Okay, mic, can you hear me?",
+                "A: Yes."
+            ]
+        }
+        TalkCase {
+            name: "the is not Theodore"
+            invited: ["Theodore Lind", "Tom Becker"]
+            talk: [
+                "Y: The, what do you call it, dashboard?",
+                "A: Yes."
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: short forms" { assert heard_wrong(short_forms_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: short forms" { assert misquoted(short_forms_cases()) == "" }
+
+priv fn two_people_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "two people share the first name"
+            invited: ["Priya Raman", "Priya Nair", "Tom Becker"]
+            talk: [
+                "Y: Priya, can you share?",
+                "A: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Priya Raman", "Priya Nair"], kind: .Asked, line: 1, words: "Priya, can you share" }
+            ]
+        }
+        TalkCase {
+            name: "the full name settles which"
+            invited: ["Priya Raman", "Priya Nair", "Tom Becker"]
+            talk: [
+                "Y: Priya, can you share?",
+                "A: Sure.",
+                "Y: Thank you, Priya Nair."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Priya Nair"], kind: .Thanked, line: 3, words: "Thank you, Priya Nair" }
+            ]
+        }
+        TalkCase {
+            name: "one of the two is already named"
+            invited: ["Priya Raman", "Priya Nair", "Tom Becker"]
+            talk: [
+                "Y: Priya, can you share?",
+                "A: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Priya Nair"], kind: .Asked, line: 1, words: "Priya, can you share" }
+            ]
+            given: [('B', "Priya Raman")]
+        }
+        TalkCase {
+            name: "both of them are asked, one already named"
+            invited: ["Priya Raman", "Priya Nair", "Tom Becker"]
+            talk: [
+                "Y: Priya, can you share?",
+                "B: Sure.",
+                "Y: Priya, can you go next?",
+                "A: Yes."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Priya Nair"], kind: .Asked, line: 3, words: "Priya, can you go next" }
+            ]
+            given: [('B', "Priya Raman")]
+        }
+        TalkCase {
+            name: "Chris may be Christopher"
+            invited: ["Chris Vale", "Christopher Dunn", "Tom Becker"]
+            talk: [
+                "Y: Chris, can you share?",
+                "A: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Chris Vale", "Christopher Dunn"], kind: .Asked, line: 1, words: "Chris, can you share" }
+            ]
+        }
+        TalkCase {
+            name: "Dan is not Dana"
+            invited: ["Dana Cole", "Dan Ortiz", "Tom Becker"]
+            talk: [
+                "Y: Dan, can you share?",
+                "A: Sure."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Dan Ortiz"], kind: .Asked, line: 1, words: "Dan, can you share" }
+            ]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: two people" { assert heard_wrong(two_people_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: two people" { assert misquoted(two_people_cases()) == "" }
+
+priv fn last_left_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "the last voice while another name is only offered"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            answers: [
+                Answer { voice: 'A', names: ["Tom Becker"], kind: .Thanked, line: 2, words: "Thanks, Tom" }
+            ]
+        }
+        TalkCase {
+            name: "the last voice is the last person once every other has a name"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            answers: [
+                Answer { voice: 'B', names: ["Lena Ruiz"], kind: .Last, line: 2, words: "Thanks, Tom" }
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "the last voice when someone else declined"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+            declined: ["Raj Patel"]
+        }
+        TalkCase {
+            name: "the last voice when one name fits two people"
+            invited: ["Tom Becker", "Tom Archer", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom")]
+        }
+        TalkCase {
+            name: "the last voice when a no answers for the last person"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Lena. And, uh, Tom?",
+                "A: No, not today.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Lena Ruiz")]
+        }
+        TalkCase {
+            name: "no clue that the list fits the call"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Good.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "a voice was given a name nobody invited has"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "C: Hello.",
+                "Y: Thanks, Raj.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover.",
+                "D: Hello."
+            ]
+            given: [('A', "Tom Becker"), ('C', "Raj Patel"), ('D', "Sam")]
+        }
+        TalkCase {
+            name: "a group was invited too"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+            is_whole: false
+        }
+        TalkCase {
+            name: "someone not invited is on the call"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover.",
+                "Y: Thanks, Sam."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "the last person is away"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green, and Lena's out today.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "is Lena joining? No"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "Y: Is Lena joining?",
+                "A: No, not today.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "a last voice that said a word or two"
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Okay then."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "two voices and two people left"
+            invited: ["Tom Becker", "Lena Ruiz", "Raj Patel"]
+            talk: [
+                "A: The build is green.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover.",
+                "C: Sales is quiet too. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: last left" { assert heard_wrong(last_left_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: last left" { assert misquoted(last_left_cases()) == "" }
+
+priv fn left_out_cases() -> Vec<TalkCase> {
+    [
+        TalkCase {
+            name: "Lena's on PTO this week."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green. Lena's on PTO this week.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "Lena is not coming today."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green. Lena is not coming today.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "Lena is on parental leave."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green. Lena is on parental leave.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+        TalkCase {
+            name: "Lena had to drop."
+            invited: ["Tom Becker", "Lena Ruiz"]
+            talk: [
+                "A: The build is green. Lena had to drop.",
+                "Y: Thanks, Tom.",
+                "B: Support is quiet. It took most of last week and the numbers look steady across every region we cover."
+            ]
+            given: [('A', "Tom Becker")]
+        }
+    ]
+}
+
+test "the talk names the voices it points at and no other: left out" { assert heard_wrong(left_out_cases()) == "" }
+
+test "a clue is words of the line it names and of the voice that said it: left out" { assert misquoted(left_out_cases()) == "" }

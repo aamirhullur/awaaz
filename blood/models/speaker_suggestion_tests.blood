@@ -1,0 +1,628 @@
+// ADR 0011 D402
+namespace awaaz.models
+
+const PEOPLE: [str; 20] = [
+    "Cy", "Dee", "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard", "Bo", "Ana", "Eli", "Fay", "Gil", "Hal", "Ivy", "Jo", "Kai \u{14C}tomo-Delacroix", "Liesl", "Mo", "Nell", "Oskar", "Pia",
+    "Quill", "Rhea", "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team",
+]
+
+fn voice_near(person: u64, distance: f64, size: u64) -> Vec<f32> {
+    let cosine = 1.0 - distance
+    let out: Vec<f32> = []
+    for axis in 0..size { out.push(if axis == person { cosine.to_f32() } else if axis == size - 1 { std.f64.sqrt(1.0 - cosine * cosine).to_f32() } else { 0.0f32 }) }
+    out
+}
+
+/// A finished call in which each of `names` spoke for a minute, each with an axis of its own for a voice.
+fn Desk.learn(d: Desk, names: [str], size: u64, source: awaaz.store.MeetingSpeakerRecord.NameSource) needs { awaaz.store.StoreHost, std.sys.Random } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let speakers: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    for i in 0..names.len() {
+        speakers.push(awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: i.to_i64() + 1, name: .Some(names[i].clone()), name_source: .Some(source), voice: .Some(voice_near(i, 0.0, size)), speech: .Some(60.0) })
+    }
+    d.store.create_meeting(awaaz.store.MeetingRecord { id: std.Uuid.v4()?, started_at_ms: EVENING - 90_000_000, ended_at_ms: .Some(EVENING - 89_000_000), app_name: .Some("Zoom"), state: .Ready, locale: "en_US" }, speakers)?
+}
+
+fn Desk.call_of(d: Desk, speakers: [awaaz.store.MeetingSpeakerRecord], state: awaaz.store.MeetingRecord.State) -> std.Uuid needs { awaaz.store.StoreHost, std.sys.Random } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let id = std.Uuid.v4()?
+    let is_over = !(state is .Recording)
+    d.store.create_meeting(awaaz.store.MeetingRecord { id, started_at_ms: EVENING - 600_000, ended_at_ms: if is_over { .Some(EVENING - 60_000) } else { .None }, app_name: .Some("Zoom"), state, locale: "en_US" }, speakers)?
+    for i in 0..speakers.len() {
+        let start = i.to_f64() * 10.0
+        let _ = d.store.append_line(id, awaaz.store.NewLine { track: .Call, speaker_id: .Some(speakers[i].id), start, end: start + 9.0, heard: "we ship on monday", text: "We ship on Monday." })?
+    }
+    id
+}
+
+fn unnamed_speaker(label: i64, person: u64, distance: f64, speech: f64) -> awaaz.store.MeetingSpeakerRecord needs { std.sys.Random } fails { std.os.Errno } {
+    awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label, voice: .Some(voice_near(person, distance, 3)), speech: .Some(speech) }
+}
+
+/// Opens a meeting and reads the voiceprints its offers wait for.
+fn Desk.open_offered(d: Desk, id: std.Uuid) -> MeetingsModel needs { awaaz.store.StoreHost } {
+    let m = d.open_meeting(id)
+    m.finish_suggesting(d.store)
+    m
+}
+fn Desk.accept(d: Desk, mut m: MeetingsModel, speaker: std.Uuid) -> (Option<SpeakerNames>, Option<str>) needs { awaaz.store.StoreHost, std.sys.Random } {
+    let (undo, said) = m.accept(.Some(d.store), speaker, EVENING)
+    (undo, said)
+}
+/// The offers as "label name" in label order.
+fn offers(m: MeetingsModel) -> Vec<str> {
+    let out: Vec<str> = []
+    if m.conversation is .Some(c) { for one in c.transcript.speakers { if m.suggestions.get_view(one.id) is .Some(offered) { out.push("${one.label} ${offered.name}") } } }
+    out
+}
+fn why_of(m: MeetingsModel, speaker: std.Uuid) -> str { if m.suggestions.get_view(speaker) is .Some(offered) { offered.why() } else { "" } }
+fn stored_speaker(t: Option<awaaz.store.MeetingTranscript>, id: std.Uuid) -> awaaz.store.MeetingSpeakerRecord {
+    if t is .Some(found) { for one in found.speakers { if one.id == id { return one.clone() } } }
+    awaaz.store.MeetingSpeakerRecord { id, label: -1 }
+}
+fn Desk.speech_of(d: Desk, name: str) -> Option<f64> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    for print in d.store.voiceprints()? { if print.name == name { return .Some(print.speech) } }
+    .None
+}
+
+test "an unsure voice is offered the name it sounds like" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy", "Dee"], 3, .Person)?
+        let unsure = unnamed_speaker(1, 0, 0.35, 40.0)?
+        let far = unnamed_speaker(2, 1, 0.8, 40.0)?
+        let quiet = unnamed_speaker(3, 1, 0.05, 10.0)?
+        let m = desk.open_offered(desk.call_of([unsure.clone(), far, quiet], .Ready)?)
+        assert offers(m) == ["1 Cy"]
+        assert (m.suggestions.get_view(unsure.id) is .Some(offered) && offered.reason is .SoundsLike)
+        assert why_of(m, unsure.id) == "This voice sounds like Cy."
+        assert open_speakers(m)[0] == "Speaker 1"
+    }
+}
+
+test "accepting the name teaches its voiceprint and undo takes it back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy", "Dee"], 3, .Person)?
+        let unsure = unnamed_speaker(1, 0, 0.35, 40.0)?
+        let meeting = desk.call_of([unsure.clone()], .Ready)?
+        let m = desk.open_offered(meeting)
+        let (undo, said) = desk.accept(mut m, unsure.id)
+        m.finish_suggesting(desk.store)
+        assert m.error is .None
+        let stored = stored_speaker(desk.record(meeting)?, unsure.id)
+        assert stored.name == .Some("Cy")
+        // A name the person took is stored as typed.
+        assert stored.name_source == .Some(.Person)
+        assert open_speakers(m)[0] == "Cy"
+        assert m.suggestions.is_empty()
+        assert said == .Some("Speaker 1 named Cy")
+        // Taking the offer teaches Cy's voiceprint this voice.
+        assert desk.speech_of("Cy")? == .Some(100.0)
+        let _ = desk.put(mut m, undo)
+        m.finish_suggesting(desk.store)
+        assert open_speakers(m)[0] == "Speaker 1"
+        assert desk.speech_of("Cy")? == .Some(60.0)
+        assert offers(m) == ["1 Cy"]
+    }
+}
+
+test "taking a name only Meet taught relearns it from the taken voice" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Meet)?
+        let unsure = unnamed_speaker(1, 0, 0.35, 40.0)?
+        let m = desk.open_offered(desk.call_of([unsure.clone()], .Ready)?)
+        assert offers(m) == ["1 Cy"]
+        let (undo, _) = desk.accept(mut m, unsure.id)
+        // The person's own naming replaces what Meet taught.
+        assert desk.speech_of("Cy")? == .Some(40.0)
+        let prints = desk.store.voiceprints()?
+        let taken = voice_near(0, 0.35, 3)
+        for i in 0u64..3 { assert (prints[0].embedding[i] - taken[i]).abs() < 0.00001 }
+        let _ = desk.put(mut m, undo)
+        assert desk.speech_of("Cy")? == .Some(60.0)
+    }
+}
+
+test "the offer a view shows takes the name through the model" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let unsure = unnamed_speaker(1, 0, 0.3, 40.0)?
+        let meeting = desk.call_of([unsure.clone()], .Ready)?
+        let m = desk.open_offered(meeting)
+        assert m.offer(.Them) is .None
+        assert (m.offer(.Speaker { id: unsure.id }) is .Some(offered) && offered.name == "Cy")
+        let (_, said) = desk.accept(mut m, unsure.id)
+        let stored = stored_speaker(desk.record(meeting)?, unsure.id)
+        assert stored.name == .Some("Cy") && stored.name_source == .Some(.Person)
+        assert said == .Some("Speaker 1 named Cy")
+        assert m.offer(.Speaker { id: unsure.id }) is .None
+    }
+}
+
+test "two voices that sound like one person lose the offer once one takes the name" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let first = unnamed_speaker(1, 0, 0.25, 40.0)?
+        let second = unnamed_speaker(2, 0, 0.4, 40.0)?
+        let meeting = desk.call_of([first.clone(), second.clone()], .Ready)?
+        let m = desk.open_offered(meeting)
+        assert offers(m) == ["1 Cy", "2 Cy"]
+        let _ = desk.accept(mut m, second.id)
+        assert m.suggestions.is_empty()
+        m.finish_suggesting(desk.store)
+        assert m.suggestions.is_empty()
+        assert stored_speaker(desk.record(meeting)?, first.id).name is .None
+        assert stored_speaker(desk.record(meeting)?, second.id).name == .Some("Cy")
+    }
+}
+
+test "a voice a nearer one kept from the name is offered it once that one is renamed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let holder = awaaz.store.MeetingSpeakerRecord {
+            id: std.Uuid.v4()?, label: 1, name: .Some("Cy"), name_source: .Some(.Voiceprint), voice: .Some([0.95f32, std.f32.sqrt(1.0f32 - 0.95f32 * 0.95f32), 0.0f32]), speech: .Some(40.0)
+        }
+        let kept = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2, voice: .Some([0.85f32, 0.0f32 - std.f32.sqrt(1.0f32 - 0.85f32 * 0.85f32), 0.0f32]), speech: .Some(40.0) }
+        let m = desk.open_offered(desk.call_of([holder.clone(), kept], .Ready)?)
+        // Within 0.20 of Cy, but the nearer voice has Cy.
+        assert m.suggestions.is_empty()
+        let _ = desk.rename(mut m, .Speaker { id: holder.id }, "Bo")
+        m.finish_suggesting(desk.store)
+        assert offers(m) == ["2 Cy"]
+    }
+}
+
+test "typing another name replaces the offer" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let unsure = unnamed_speaker(1, 0, 0.3, 40.0)?
+        let meeting = desk.call_of([unsure.clone()], .Ready)?
+        let m = desk.open_offered(meeting)
+        assert offers(m) == ["1 Cy"]
+        let _ = desk.rename(mut m, .Speaker { id: unsure.id }, "Bo")
+        m.finish_suggesting(desk.store)
+        assert m.suggestions.is_empty()
+        let stored = stored_speaker(desk.record(meeting)?, unsure.id)
+        assert stored.name == .Some("Bo") && stored.name_source == .Some(.Person)
+    }
+}
+
+fn Desk.prints(d: Desk) -> KnownVoices needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } { KnownVoices.new(d.store.voiceprints()?) }
+
+test "offers read for a meeting no longer open are dropped" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let first = desk.call_of([unnamed_speaker(1, 0, 0.3, 40.0)?], .Ready)?
+        let second = desk.call_of([awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Bo"), name_source: .Some(.Person) }], .Ready)?
+        let m = desk.open_meeting(first)
+        let .Some(stale) = m.suggesting else { assert false; return }
+        m.open(.Some(desk.store), second, EVENING)
+        m.voiceprints_read(stale, .Some(desk.prints()?))
+        assert m.open_id == .Some(second)
+        assert m.suggestions.is_empty()
+    }
+}
+
+test "offers read for an older conversation are dropped" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let unsure = unnamed_speaker(1, 0, 0.3, 40.0)?
+        let m = desk.open_meeting(desk.call_of([unsure.clone()], .Ready)?)
+        let .Some(stale) = m.suggesting else { assert false; return }
+        let _ = desk.rename(mut m, .Speaker { id: unsure.id }, "Bo")
+        m.voiceprints_read(stale, .Some(desk.prints()?))
+        assert open_speakers(m)[0] == "Bo"
+        assert m.suggestions.is_empty()
+    }
+}
+
+test "a newer read replaces the ones before it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let unsure = unnamed_speaker(1, 0, 0.3, 40.0)?
+        let other = unnamed_speaker(2, 1, 0.05, 40.0)?
+        let m = desk.open_meeting(desk.call_of([unsure.clone(), other.clone()], .Ready)?)
+        let .Some(opened) = m.suggesting else { assert false; return }
+        let undo = desk.rename(mut m, .Speaker { id: other.id }, "Bo")
+        let .Some(renamed) = m.suggesting else { assert false; return }
+        let _ = desk.put(mut m, undo)
+        let .Some(undone) = m.suggesting else { assert false; return }
+        assert opened != undone && renamed != undone
+        let prints = desk.prints()?
+        m.voiceprints_read(opened, .Some(prints))
+        m.voiceprints_read(renamed, .Some(prints))
+        assert m.suggestions.is_empty() && m.suggesting == .Some(undone)
+        m.voiceprints_read(undone, .Some(prints))
+        assert offers(m) == ["1 Cy"]
+    }
+}
+
+test "voices too short to judge read no voiceprints" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let m = desk.open_meeting(desk.call_of([unnamed_speaker(1, 0, 0.1, 29.0)?], .Ready)?)
+        assert m.suggesting is .None
+        assert m.suggestions.is_empty()
+    }
+}
+
+test "with no voiceprints nothing is offered" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_offered(desk.call_of([unnamed_speaker(1, 0, 0.1, 40.0)?], .Ready)?)
+        assert m.suggestions.is_empty()
+        assert m.error is .None
+    }
+}
+
+test "a name the meeting already has is not offered" {
+    for name in ["Cy", "Cy Lindqvist", "Lindqvist, Cy"] {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            desk.learn(["Cy"], 3, .Person)?
+            let named = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some(name.clone()), name_source: .Some(.Calendar), voice: .Some(voice_near(0, 0.6, 3)), speech: .Some(40.0) }
+            let m = desk.open_offered(desk.call_of([named, unnamed_speaker(2, 0, 0.1, 40.0)?], .Ready)?)
+            assert m.suggestions.is_empty()
+        }
+    }
+}
+
+test "a voice nearest a person the meeting has is not said to sound like the next" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy", "Dee"], 3, .Person)?
+        let cy = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Cy"), name_source: .Some(.Meet) }
+        let between = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2, voice: .Some([0.8f32, 0.6, 0.0]), speech: .Some(40.0) }
+        assert desk.open_offered(desk.call_of([cy, between], .Ready)?).suggestions.is_empty()
+    }
+}
+
+test "a call still recording offers nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let m = desk.open_meeting(desk.call_of([unnamed_speaker(1, 0, 0.3, 40.0)?], .Recording)?)
+        assert m.suggesting is .None
+        assert m.suggestions.is_empty()
+    }
+}
+
+test "twenty voices with long and accented names are each offered" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let size: u64 = 21
+        desk.learn(PEOPLE, size, .Person)?
+        let voices: Vec<awaaz.store.MeetingSpeakerRecord> = []
+        for i in 0u64..20 { voices.push(awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: i.to_i64() + 1, voice: .Some(voice_near(i, 0.3, size)), speech: .Some(40.0) }) }
+        let meeting = desk.call_of(voices, .Ready)?
+        let m = desk.open_offered(meeting)
+        assert m.suggestions.len() == 20
+        for i in 0u64..20 { assert offers(m)[i] == "${i + 1} ${PEOPLE[i]}" }
+        let (_, said) = desk.accept(mut m, voices[2].id)
+        m.finish_suggesting(desk.store)
+        assert stored_speaker(desk.record(meeting)?, voices[2].id).name == .Some("Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard")
+        assert m.suggestions.len() == 19
+        assert said == .Some("Speaker 3 named Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard")
+    }
+}
+
+// ADR 0011 D421
+// ADR 0011 D422
+
+const TOM: str = "Tom Becker"
+const THANKED_WHY: str = "Priya said \"Thanks, Tom\" right after this voice."
+
+struct AskedCall { meeting: std.Uuid, asked: std.Uuid, beside: std.Uuid, thanks: i64 }
+
+/// A call whose talk points at the second voice, as `call_with` has it by default.
+struct AskedCallWith {
+    kind: awaaz.store.SpeakerClue.Kind = .Thanked
+    words: str = "Thanks, Tom"
+    voice: Option<Vec<f32>> = .None
+    speech: f64 = 40.0
+    beside: Option<awaaz.store.MeetingSpeakerRecord> = .None
+}
+
+fn Desk.asked_call(d: Desk, with: AskedCallWith) -> AskedCall needs { awaaz.store.StoreHost, std.sys.Random } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let meeting = std.Uuid.v4()?
+    d.store.create_meeting(awaaz.store.MeetingRecord { id: meeting, started_at_ms: EVENING - 600_000, ended_at_ms: .Some(EVENING - 60_000), app_name: .Some("Zoom"), state: .Sorting, locale: "en_US" }, [])?
+    let lines: Vec<i64> = []
+    for text in ["The report is done.", "Thanks, Tom. What about the totals?", "They match."] { lines.push(d.say(meeting, .Call, lines.len().to_f64() * 5.0, 4.0, text)?) }
+    let clue = awaaz.store.SpeakerClue { name: TOM.clone(), kind: with.kind, line: lines[1], words: with.words.clone() }
+    let asked = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2, voice: with.voice.clone(), speech: if with.voice is .None { .None } else { .Some(with.speech) }, clue: .Some(clue) }
+    let beside = with.beside.clone() ?? awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Priya"), name_source: .Some(.Meet) }
+    let owners: Map<i64, std.Uuid> = Map.new()
+    owners.insert(lines[0], asked.id)
+    owners.insert(lines[1], beside.id)
+    owners.insert(lines[2], asked.id)
+    d.store.complete_speaker_sorting(meeting, [beside.clone(), asked.clone()], owners)?
+    AskedCall { meeting, asked: asked.id, beside: beside.id, thanks: lines[1] }
+}
+
+test "each clue has its own sentence" {
+    let cases: Vec<(awaaz.store.SpeakerClue.Kind, str)> = [
+        (.Introduced, "This voice said \"Thanks, Tom\"."), (.Asked, "You said \"Thanks, Tom\" and this voice answered."),
+        (.Greeted, "You said \"Thanks, Tom\" right before this voice."), (.Thanked, "You said \"Thanks, Tom\" right after this voice."),
+        (.Last, "Everyone else invited is matched to a voice, so this may be Tom Becker."),
+    ]
+    for (kind, why) in cases {
+        let clue = awaaz.store.SpeakerClue { name: TOM.clone(), kind, line: 4, words: "Thanks, Tom" }
+        let suggested = SuggestedName { name: TOM.clone(), reason: .Said { clue, by: "You" } }
+        assert suggested.why() == why
+        // With no words of its own the last one left has no line to show.
+        assert suggested.line() == (if kind is .Last { .None } else { .Some(4) })
+    }
+}
+
+test "a voice the talk points at is asked about with the real words" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith {})?
+        let m = desk.open_meeting(call.meeting)
+        assert offers(m) == ["2 Tom Becker"]
+        assert why_of(m, call.asked) == THANKED_WHY
+        assert (m.suggestions.get_view(call.asked) is .Some(asked) && asked.line() == .Some(call.thanks))
+        // With no voice to judge no voiceprint is read.
+        assert m.suggesting is .None
+        // Nobody is named until the person says so.
+        assert open_speakers(m) == ["Speaker 2", "Priya", "Speaker 2"]
+    }
+}
+
+test "one click names the voice and undo takes back the name and what it taught" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith { voice: .Some([1.0f32, 0.0, 0.0]) })?
+        let m = desk.open_offered(call.meeting)
+        assert why_of(m, call.asked) == THANKED_WHY
+        let (undo, said) = desk.accept(mut m, call.asked)
+        m.finish_suggesting(desk.store)
+        assert open_speakers(m) == [TOM.clone(), "Priya", TOM.clone()]
+        assert m.suggestions.is_empty()
+        assert said == .Some("Speaker 2 named Tom Becker")
+        assert [print.name.clone() for print in desk.store.voiceprints()?] == [TOM.clone()]
+        let named = stored_speaker(desk.record(call.meeting)?, call.asked)
+        assert named.name_source == .Some(.Person)
+        // An answered question is not kept.
+        assert named.clue is .None
+        let _ = desk.put(mut m, undo)
+        m.finish_suggesting(desk.store)
+        assert open_speakers(m) == ["Speaker 2", "Priya", "Speaker 2"]
+        assert desk.store.voiceprints()?.is_empty()
+        assert why_of(m, call.asked) == THANKED_WHY
+    }
+}
+
+test "the question is there in the next launch until it is answered" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith {})?
+        let m = desk.open_meeting(call.meeting)
+        for _ in 0u64..2 { assert offers(desk.open_meeting(call.meeting)) == ["2 Tom Becker"] }
+        let _ = desk.rename(mut m, .Speaker { id: call.asked }, "Raj")
+        assert m.suggestions.is_empty()
+        // A name typed over the question answers it.
+        assert desk.open_meeting(call.meeting).suggestions.is_empty()
+    }
+}
+
+test "nothing is asked when the voice sounds like someone else" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let call = desk.asked_call(AskedCallWith { voice: .Some(voice_near(0, 0.3, 3)) })?
+        let m = desk.open_meeting(call.meeting)
+        // Not even until the voiceprints are read.
+        assert m.suggestions.is_empty()
+        m.finish_suggesting(desk.store)
+        assert m.suggestions.is_empty()
+    }
+}
+
+test "nothing is asked when the voice is not the one known by that name" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Tom"], 3, .Person)?
+        let call = desk.asked_call(AskedCallWith { voice: .Some(voice_near(1, 0.05, 3)) })?
+        assert desk.open_offered(call.meeting).suggestions.is_empty()
+    }
+}
+
+test "a voice and a talk that agree ask one question under the known name" {
+    for known in ["Tom", "Becker, Tom", "Dr. Tom A. Becker"] {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            desk.learn([known.clone()], 3, .Person)?
+            let call = desk.asked_call(AskedCallWith { voice: .Some(voice_near(0, 0.3, 3)) })?
+            let m = desk.open_offered(call.meeting)
+            // The name already taught, not a second voiceprint.
+            assert offers(m) == ["2 $known"]
+            assert why_of(m, call.asked) == THANKED_WHY
+        }
+    }
+}
+
+test "a voice near someone the meeting has is still asked about" {
+    let sources: [awaaz.store.MeetingSpeakerRecord.NameSource; 2] = [.Meet, .Calendar]
+    for source in sources {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            desk.learn(["Nadia"], 3, .Person)?
+            let nadia = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Nadia"), name_source: .Some(source), voice: .Some([1.0f32, 0.0, 0.0]), speech: .Some(40.0) }
+            let call = desk.asked_call(AskedCallWith { voice: .Some(voice_near(0, 0.35, 3)), beside: .Some(nadia) })?
+            assert offers(desk.open_offered(call.meeting)) == ["2 Tom Becker"]
+        }
+    }
+}
+
+test "naming one voice leaves the question about another" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let other = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, voice: .Some([1.0f32, 0.0, 0.0]), speech: .Some(40.0) }
+        let call = desk.asked_call(AskedCallWith { voice: .Some(voice_near(0, 0.35, 3)), beside: .Some(other.clone()) })?
+        let m = desk.open_offered(call.meeting)
+        assert offers(m) == ["2 Tom Becker"]
+        let _ = desk.rename(mut m, .Speaker { id: other.id }, "Nadia")
+        m.finish_suggesting(desk.store)
+        assert [print.name.clone() for print in desk.store.voiceprints()?] == ["Nadia"]
+        assert offers(m) == ["2 Tom Becker"]
+    }
+}
+
+test "a person the talk points at one voice for is not offered to another" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Tom"], 3, .Person)?
+        let near = unnamed_speaker(1, 0, 0.3, 40.0)?
+        let call = desk.asked_call(AskedCallWith { voice: .Some([0.0f32, 1.0, 0.0]), speech: 10.0, beside: .Some(near) })?
+        let m = desk.open_offered(call.meeting)
+        assert offers(m) == ["2 Tom Becker"]
+        let _ = desk.rename(mut m, .Speaker { id: call.asked }, "Raj")
+        m.finish_suggesting(desk.store)
+        assert offers(m) == ["1 Tom"]
+    }
+}
+
+test "the questions of a meeting show together" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let call = desk.asked_call(AskedCallWith { beside: .Some(unnamed_speaker(1, 0, 0.3, 40.0)?) })?
+        let m = desk.open_meeting(call.meeting)
+        // One alone would move as the other came.
+        assert m.suggestions.is_empty()
+        m.finish_suggesting(desk.store)
+        assert offers(m) == ["1 Cy", "2 Tom Becker"]
+    }
+}
+
+test "the last one left is asked about until the names it rests on are corrected" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith { kind: .Last, voice: .Some([1.0f32, 0.0, 0.0]) })?
+        let _ = desk.say(call.meeting, .You, 20.0, 2.0, "Good.")?
+        let m = desk.open_offered(call.meeting)
+        let _ = desk.rename(mut m, .You, "Ines")
+        m.finish_suggesting(desk.store)
+        assert why_of(m, call.asked) == "Everyone else invited is matched to a voice, so this may be Tom Becker."
+        let undo = desk.rename(mut m, .Speaker { id: call.beside }, "Raj")
+        // Priya was invited and has no voice now.
+        assert m.suggestions.is_empty()
+        m.finish_suggesting(desk.store)
+        assert m.suggestions.is_empty()
+        let _ = desk.put(mut m, undo)
+        m.finish_suggesting(desk.store)
+        assert m.suggestions.len() == 1
+        assert (m.suggestions.get_view(call.asked) is .Some(asked) && asked.name == TOM)
+    }
+}
+
+test "a cut quote is asked with its dots and checked without them" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith { words: "...Tom. What about the..." })?
+        let m = desk.open_meeting(call.meeting)
+        assert why_of(m, call.asked) == "Priya said \"...Tom. What about the...\" right after this voice."
+        desk.store.update_line(call.thanks, "Thanks, Tim. What about the totals?")?
+        m.reload(.Some(desk.store), EVENING)
+        assert m.suggestions.is_empty()
+    }
+}
+
+test "a voice like nobody known is asked about once the voiceprints are read" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.learn(["Cy"], 3, .Person)?
+        let call = desk.asked_call(AskedCallWith { voice: .Some(voice_near(1, 0.05, 3)) })?
+        let m = desk.open_meeting(call.meeting)
+        assert m.suggestions.is_empty()
+        m.finish_suggesting(desk.store)
+        assert why_of(m, call.asked) == THANKED_WHY && m.suggestions.len() == 1
+    }
+}
+
+test "with voiceprints unreadable a judged voice is not asked about" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let judged = desk.asked_call(AskedCallWith { voice: .Some([1.0f32, 0.0, 0.0]) })?
+        let m = desk.open_meeting(judged.meeting)
+        let .Some(ticket) = m.suggesting else { assert false; return }
+        m.voiceprints_read(ticket, .None)
+        // Who it sounds like is not known.
+        assert m.suggestions.is_empty()
+        let short = desk.asked_call(AskedCallWith { voice: .Some([1.0f32, 0.0, 0.0]), speech: 10.0 })?
+        assert offers(desk.open_meeting(short.meeting)) == ["2 Tom Becker"]
+    }
+}
+
+test "a person the meeting already has is not asked about again" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith {})?
+        let m = desk.open_meeting(call.meeting)
+        for known in ["tom", "Becker, Tom", "Tom A. Becker"] {
+            let _ = desk.rename(mut m, .Speaker { id: call.beside }, known)
+            assert m.suggestions.is_empty()
+        }
+        let _ = desk.rename(mut m, .Speaker { id: call.beside }, "Tom Okafor")
+        // The reason names its speaker as the page does.
+        assert why_of(m, call.asked) == "Tom Okafor said \"Thanks, Tom\" right after this voice."
+    }
+}
+
+test "choosing the reason goes to the line" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let call = desk.asked_call(AskedCallWith {})?
+        let m = desk.open_meeting(call.meeting)
+        let line: Option<i64> = if m.offer(.Speaker { id: call.asked }) is .Some(offered) { offered.line() } else { .None }
+        assert line == .Some(call.thanks)
+        m.reveal(call.thanks)
+        assert m.revealed == .Some(call.thanks)
+        assert (m.conversation is .Some(c) && c.turn_holding(call.thanks) is .Some(at) && m.scroll_request == .Some(c.turns[at].id))
+        // Looking answers nothing.
+        assert offers(m) == ["2 Tom Becker"]
+        let _ = desk.accept(mut m, call.asked)
+        assert (m.conversation is .Some(c) && c.name(.Speaker { id: call.asked }) == .Some(TOM.clone()))
+    }
+}

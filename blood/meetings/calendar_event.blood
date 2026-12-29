@@ -1,0 +1,161 @@
+namespace awaaz.meetings
+
+/// One event from the person's calendar, as a meeting is matched to it; it lives in memory only.
+@derive(Eq)
+pub struct CalendarEvent {
+    title: str
+    start_ms: i64
+    end_ms: i64
+    origin: CalendarEvent.Origin
+    is_all_day: bool = false
+    is_canceled: bool = false
+    /// Whether it leaves the person free, as a hold or a lunch does.
+    is_free: bool = false
+    attendees: Vec<CalendarEvent.Attendee> = []
+    /// The calendar server's identifier for the event: the same in each calendar that shows it, and in every occurrence of a repeating one.
+    external_id: Option<str> = .None
+    // ADR 0017 D60
+    /// The identifier of the calendar it is on, as the person's off switches keep it.
+    calendar_id: Option<str> = .None
+    // ADR 0017 D27
+    // ADR 0017 D31
+    /// The call services its location, link or notes name, from `CalendarEvent.services_in`; the texts themselves are not kept.
+    services: CallServices = CallServices {}
+}
+
+/// Someone or something invited to the event.
+@derive(Eq, Show)
+pub struct CalendarEvent.Attendee {
+    name: Option<str>
+    email: Option<str>
+    kind: CalendarEvent.Kind
+    /// The person whose calendar it is.
+    is_you: bool
+    response: CalendarEvent.Response
+}
+
+/// What an invitee is; only people have names worth hearing.
+@derive(Copy, Eq, Show)
+pub enum CalendarEvent.Kind {
+    Person
+    // ADR 0017 D55
+    /// A room or a thing booked, or a shared calendar, which Google names as the organizer of the events on it.
+    Room
+    Group
+    // ADR 0017 D55
+    /// An invitee the calendar does not say the kind of.
+    Unknown
+}
+
+/// What an invitee answered the invite with.
+@derive(Copy, Eq, Show)
+pub enum CalendarEvent.Response { Accepted, Tentative, Unanswered, Declined }
+
+/// What an attendee has besides a name and an address.
+@derive(Copy)
+pub struct CalendarEvent.Part {
+    kind: CalendarEvent.Kind = .Person
+    is_you: bool = false
+    response: CalendarEvent.Response = .Accepted
+}
+
+// ADR 0017 D55
+/// Creates an attendee; an address of a calendar rather than a person makes it a room, whatever `kind` says.
+pub fn CalendarEvent.Attendee.new(
+    move name: Option<str>, move email: Option<str>, part: CalendarEvent.Part
+) -> CalendarEvent.Attendee {
+    let is_calendar = if email is .Some(address) { is_calendar_address(address) } else { false }
+    CalendarEvent.Attendee {
+        name: move name, email: move email, kind: if is_calendar { .Room } else { part.kind }, is_you: part.is_you,
+        response: part.response
+    }
+}
+
+/// The calendar an event is on, as far as it says whose the event is.
+@derive(Copy, Eq, Show)
+pub struct CalendarEvent.Origin {
+    /// Subscribed to, or the built-in birthdays: nobody's own events.
+    is_subscribed: bool = false
+    allows_changes: bool = true
+    /// The calendar the person's new events go to.
+    is_default: bool = false
+    /// Kept only on this Mac.
+    is_local: bool = false
+}
+
+/// The calendar the person's new events go to.
+pub const CalendarEvent.Origin.OWN: CalendarEvent.Origin = CalendarEvent.Origin { is_default: true }
+
+// ADR 0017 D60
+/// Whether an event on it can name a call: the person can change it, and it is not subscribed to.
+pub fn CalendarEvent.Origin.can_name_calls(o: CalendarEvent.Origin) -> bool { !o.is_subscribed && o.allows_changes }
+
+// ADR 0017 D31
+/// The call services an event's location, link and notes name.
+pub fn CalendarEvent.services_in(location: Option<str>, url: Option<str>, notes: Option<str>) -> CallServices {
+    let services = CallServices {}
+    if location is .Some(text) { services = CallService.placed(text).union(CallService.linked(text)) }
+    if url is .Some(text) { services = services.union(CallService.linked(text)) }
+    if notes is .Some(text) { services = services.union(CallService.linked(text)) }
+    services
+}
+
+// ADR 0017 D60
+/// Whether the calendar it is on is one of those the person turned `off`.
+pub fn CalendarEvent.is_off(e: CalendarEvent, off: Set<str>) -> bool {
+    if e.calendar_id is .Some(id) { off.contains(id) } else { false }
+}
+
+/// Whether the person said no to it.
+pub fn CalendarEvent.you_declined(e: CalendarEvent) -> bool {
+    e.attendees.any { one => one.is_you && one.response == .Declined }
+}
+
+/// Whether the person said yes, or it lists them with nothing to answer, as their own block does.
+pub fn CalendarEvent.you_accepted(e: CalendarEvent) -> bool {
+    !e.attendees.any { one => one.is_you && one.response != .Accepted }
+}
+
+// ADR 0017 D26
+/// Whether it is the person's own: on a calendar they can change, it lists them as an invitee or the organizer, or lists no one on their default calendar or one on this Mac.
+pub fn CalendarEvent.is_yours(e: CalendarEvent) -> bool {
+    if !e.origin.can_name_calls() { return false }
+    if e.attendees.is_empty() { return e.origin.is_default || e.origin.is_local }
+    e.attendees.any { one => one.is_you }
+}
+
+/// Whether it invites anyone besides the person; a room booked is no one.
+pub fn CalendarEvent.invites_others(e: CalendarEvent) -> bool {
+    e.attendees.any { one => !one.is_you && one.kind != .Room }
+}
+
+/// The invited people, without rooms or groups; an invitee of no known kind counts as one.
+pub fn CalendarEvent.people(e: CalendarEvent) -> Vec<view CalendarEvent.Attendee> {
+    let people: Vec<view CalendarEvent.Attendee> = Vec.new()
+    for i in 0..e.attendees.len() {
+        let one: view CalendarEvent.Attendee = e.attendees[i]
+        if one.kind is .Person | .Unknown { people.push(one) }
+    }
+    people
+}
+
+// ADR 0017 D55
+/// Those invited besides the person, but for rooms and the person's own addresses.
+pub fn CalendarEvent.guests(e: CalendarEvent) -> Vec<view CalendarEvent.Attendee> {
+    let guests: Vec<view CalendarEvent.Attendee> = Vec.new()
+    for i in 0..e.attendees.len() {
+        let one: view CalendarEvent.Attendee = e.attendees[i]
+        if one.kind != .Room && !one.is_you && !e.is_your_address(one.email) { guests.push(one) }
+    }
+    guests
+}
+
+priv fn CalendarEvent.is_your_address(e: CalendarEvent, email: Option<str>) -> bool {
+    let .Some(address) = email else { return false }
+    for you in e.attendees {
+        if you.is_you && you.email is .Some(yours) {
+            if yours.lower() == address.lower() { return true }
+        }
+    }
+    false
+}

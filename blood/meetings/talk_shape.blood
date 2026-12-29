@@ -1,0 +1,202 @@
+namespace awaaz.meetings
+
+/// How a sentence turns to someone by name.
+@derive(Copy, Eq)
+pub enum Shape { Leading, Trailing, Inside, Handed }
+
+priv const LONGEST_LEAD: u64 = 8
+priv const LONGEST_PLACE: u64 = 4
+
+// ADR 0017 D59
+/// How the sentence speaks to the one it names, or none when it speaks about them.
+pub fn shape_of(name: Found, s: TalkSentence) -> Option<Shape> {
+    let count = s.len()
+    let lead = name.start
+    while lead > 0 && FILLERS.holds(s.kinds(lead - 1)) { lead -= 1 }
+    if is_report(s, lead) || is_role(s, lead) { return .None }
+    let opens = s.all(0, lead, OPENERS)
+    let is_left = opens || s.holds_near(0, lead, HANDOFFS, 0)
+    let is_apart = lead == 0 || (s.ends_before(name.start) && (lead == name.start || is_left))
+    let is_closed = s.ends(name.stop - 1)
+    let is_greeted = (lead > 0 && GREETINGS.holds(s.kinds(lead - 1))) || s.holds_near(0, lead, THANKS, 0)
+    if name.is_word && !(s.words[name.start].is_capital && is_closed && (is_apart || is_greeted)) {
+        return .None
+    }
+    let after = name.stop
+    if after >= count {
+        if lead == 0 { return .None }
+        return if is_apart || is_greeted || is_lead_in(s, lead) { .Some(.Trailing) } else { .None }
+    }
+    let next = s.kinds(after)
+    if opens {
+        if is_closed {
+            let is_about = if s.is_question {
+                s.is_tagged(name.stop - 1) || (s.tag() is .Some(_) && GOING_ON.holds(next))
+                    || is_aside(name.stop, s)
+            } else {
+                OTHERS.holds(next)
+            }
+            let is_listed = s.is_word(after, "and") || s.is_word(after, "or")
+            return if is_about || is_listed || (name.is_word && !s.any(after, count, YOU)) {
+                .None
+            } else {
+                .Some(.Leading)
+            }
+        }
+        let is_near = s.any(after, after + 4, YOU)
+        let is_turned = HELPERS.holds(next) && SUBJECTS.holds(s.kinds(after + 1))
+        let is_asked = ((ASKS.holds(next) || is_turned) && is_near)
+            || (WONDERS.holds(next) && (s.is_question || is_near))
+        return if is_asked { .Some(.Leading) } else { .None }
+    }
+    if is_closed && (is_apart || is_greeted || is_lead_in(s, lead)) {
+        return if GOING_ON.holds(next) { .None } else { .Some(.Inside) }
+    }
+    if is_greeted && (s.is_word(after, "for") || s.is_word(after, "that")) { .Some(.Inside) } else { .None }
+}
+
+/// Whether the name is one of several in a row.
+pub fn is_listed(name: Found, found: [Found], s: TalkSentence) -> bool {
+    for other in found {
+        if other.start == name.stop || other.stop == name.start
+            || (other.start == name.stop + 1 && joins(s, name.stop))
+            || (other.stop + 1 == name.start && joins(s, other.stop))
+        {
+            return true
+        }
+    }
+    false
+}
+
+priv fn joins(s: TalkSentence, index: u64) -> bool { s.is_word(index, "and") || s.is_word(index, "or") }
+
+/// Whether the sentence hands over to the one it names, as in Next up is Lena.
+pub fn is_handed(name: Found, s: TalkSentence) -> bool {
+    if name.is_word || !s.ends(name.stop - 1) || s.holds(name.stop, s.len(), AWAY) { return false }
+    for i in 0..TURNS.count {
+        let size = TURNS.sizes[i]
+        if size <= name.start && TURNS.opens(i, s.words[name.start - size].ahead)
+            && s.all(0, name.start - size, OPENERS)
+        {
+            return true
+        }
+    }
+    false
+}
+
+// ADR 0017 D70
+/// Whether the one named may be another than the one who answers.
+pub fn is_guess(name: Found, shape: Shape, s: TalkSentence, is_alone: bool) -> bool {
+    let count = s.len()
+    if !is_alone && !s.is_question && s.holds(0, name.start, HANDOFFS) && !s.any(0, name.start, YOU) {
+        return true
+    }
+    match shape {
+        .Trailing => {
+            let first = s.opening(0)
+            let has_first = first < name.start
+            let asks = if has_first { WHOM.holds(s.kinds(first)) } else { s.is_question }
+            asks || (name.start > 0 && WHOM.holds(s.kinds(name.start - 1)))
+                || (name.is_word && has_first && WHERE_OR_WHEN.holds(s.kinds(first)))
+        }
+        .Leading => is_alone && s.any(name.stop, count, HE_OR_SHE) && !s.any(name.stop, count, YOU)
+        .Inside | .Handed => false
+    }
+}
+
+// ADR 0017 D70
+/// Whether thanks are for something done before, not for what was just said; `s` is the sentence without the name.
+pub fn is_for_something(s: TalkSentence) -> bool {
+    let count = s.len()
+    let start: u64 = 0
+    while start < count && s.words[start].key != "for" { start += 1 }
+    if start == count || !s.holds_near(0, start, THANKS, 2) { return false }
+    let reason = start + 1
+    if s.is_phrase(reason, count, TOLD_THAT) { return false }
+    for at in reason..std.num.min(reason + 3, count) {
+        if TOLD.holds(s.kinds(at)) { return false }
+        if s.words[at].key.ends_with("ing") { return true }
+    }
+    true
+}
+
+// ADR 0017 D70
+pub fn is_goodbye(s: TalkSentence) -> bool {
+    let count = s.len()
+    for index in 0..count {
+        if !s.ends_before(index) { continue }
+        let start = s.opening(index)
+        if start == count { continue }
+        for i in 0..GOODBYES.count {
+            let stop = start + GOODBYES.sizes[i]
+            if stop <= count && GOODBYES.opens(i, s.words[start].ahead) && !s.is_word(stop, "of") {
+                let is_broken = false
+                for at in start..stop - 1 { is_broken = is_broken || s.words[at].ends }
+                if !is_broken { return true }
+            }
+        }
+    }
+    false
+}
+
+// ADR 0017 D70
+/// Whether the word at `index` says that the one named before it is speaking, as in Tom here.
+pub fn speaks(index: u64, s: TalkSentence) -> bool {
+    if index >= s.len() || s.ends_before(index) { return false }
+    if !s.is_word(index, "here") && !s.is_word(index, "speaking") { return false }
+    for at in index + 1..s.len() { if s.words[at].key == "here" { return false } }
+    if s.ends(index) { return true }
+    let from = index + 1
+    let stop = s.clause_stop(from)
+    stop - from <= LONGEST_PLACE && AFTER_HERE.holds(s.kinds(from)) && !s.any(from, stop, HELPERS)
+}
+
+// ADR 0017 D70
+/// Whether the word at `index` is someone's name.
+pub fn is_someone(index: u64, found: [Found], s: TalkSentence) -> bool {
+    if index >= s.len() { return false }
+    for name in found { if name.start == index { return true } }
+    let word = s.words[index]
+    word.is_capital && word.key != "i" && !word.key.starts_with("i'")
+}
+
+/// Whether the words before `lead` thank or agree.
+pub fn credits(s: TalkSentence, lead: u64, is_word: bool) -> bool {
+    lead <= LONGEST_LEAD
+        && (s.holds(0, lead, THANKS) || s.holds_near(0, lead, CREDIT, 2)
+            || (!is_word && s.holds_near(0, lead, ASSENT, 2)))
+}
+
+priv fn is_report(s: TalkSentence, lead: u64) -> bool {
+    lead > 0 && REPORTS.holds(s.kinds(lead - 1))
+        && !(s.is_question && lead > 1 && s.is_word(lead - 2, "you"))
+}
+
+priv fn is_role(s: TalkSentence, lead: u64) -> bool {
+    lead > 0 && ROLES.holds(s.kinds(lead - 1)) && s.any(if lead > 3 { lead - 3 } else { 0 }, lead - 1, WHOSE_ROLE)
+}
+
+priv fn is_aside(start: u64, s: TalkSentence) -> bool {
+    let .Some(tag) = s.tag() else { return false }
+    (OURS.holds(s.kinds(start)) || ARTICLES.holds(s.kinds(start))) && s.clause_stop(start) < tag
+}
+
+priv fn is_lead_in(s: TalkSentence, lead: u64) -> bool {
+    if lead == 0 { return false }
+    let before = lead - 1
+    let last = s.kinds(before)
+    if ALSO_VERBS.holds(last) { return before > 0 && BEFORE_NOUN.holds(s.kinds(before - 1)) }
+    if s.is_word(before, "think") && !s.any(0, before, WONDERS) { return false }
+    BEFORE_NAME.holds(last) && !(s.is_word(before, "it") && is_who_it_is(s, before, 1))
+        && !(s.is_word(before, "one") && is_who_it_is(s, before, 3))
+}
+
+priv fn is_who_it_is(s: TalkSentence, before: u64, reach: u64) -> bool {
+    let least = if before > reach { before - reach } else { 0 }
+    let at = before
+    while at > least {
+        at -= 1
+        if BEING.holds(s.kinds(at)) { return at == 0 || !WONDERS.holds(s.kinds(at - 1)) }
+    }
+    false
+}

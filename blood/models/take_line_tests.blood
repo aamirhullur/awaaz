@@ -1,0 +1,148 @@
+// ADR 0009 D159
+namespace awaaz.models
+
+const OCTOBER_2: i64 = MIDNIGHT - 4 * DAY_MS + 12 * HOUR_MS
+
+fn rule_record(spoken: str, written: str, origin: awaaz.store.ReplacementOrigin, created_at_ms: Option<i64>, app: Option<str>) -> awaaz.store.ReplacementRecord {
+    awaaz.store.ReplacementRecord { replacement: a_rule(spoken, written), origin, created_at_ms, app_name: app.clone() }
+}
+
+fn a_rule(spoken: str, written: str) -> awaaz.core.Replacement { awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() } }
+
+fn etme_rule() -> awaaz.store.ReplacementRecord { rule_record("etme", "Aetme", .Learned, .Some(OCTOBER_2), .Some("Slack")) }
+
+fn weighed(kind: awaaz.store.FixOutcome.Kind, pasted: str, typed: str, spoken: str, written: str, range: Option<awaaz.core.Range>) -> awaaz.store.FixOutcome {
+    awaaz.store.FixOutcome {
+        take_id: uuid_at(1), kind, pasted: pasted.clone(), typed: typed.clone(), range, at_ms: AFTERNOON
+        spoken: if spoken.is_empty() { .None } else { .Some(spoken.clone()) }, written: if written.is_empty() { .None } else { .Some(written.clone()) }
+    }
+}
+
+fn units(lo: u64, hi: u64) -> Option<awaaz.core.Range> { .Some(awaaz.core.Range { lo, hi }) }
+fn span_of(lo: u64, len: u64) -> awaaz.core.Range { awaaz.core.Range { lo, hi: lo + len } }
+
+fn noticed(o: awaaz.store.FixOutcome) -> awaaz.store.FixOutcome {
+    let own = o.clone()
+    own.noticed = true
+    own
+}
+
+fn outcome_lines(text: str, o: awaaz.store.FixOutcome, records: [awaaz.store.ReplacementRecord], words: [str]) -> Vec<TakeLine> { TakeLine.lines(text, [], [o.clone()], records, words) }
+
+test "a word learned with no notice says so with undo" {
+    let text = "I will send the Etme renewal draft by Friday."
+    let learned = weighed(.Learned, "Etme", "Aetme", "etme", "Aetme", units(16, 20))
+    assert outcome_lines(text, learned, [etme_rule()], []) == [TakeLine {
+        text: "You changed this to Aetme after it was pasted. It is in your Dictionary now."
+        action: .Some(("Undo", TakeLine.Action.UndoLearned("etme"))), underlines: [span_of(16, 4)]
+    }]
+    assert outcome_lines(text, noticed(learned), [etme_rule()], []).is_empty()
+    assert outcome_lines(text, learned, [], []).is_empty()
+    let respelled = etme_rule()
+    respelled.replacement.written = "Aitme"
+    assert outcome_lines(text, learned, [respelled], []).is_empty()
+}
+
+test "an everyday heard word says the word was added with always write" {
+    let text = "Thanks Mark, I will send it tonight."
+    let word = weighed(.AddedWord, "Mark", "Marc", "Mark", "Marc", units(7, 11))
+    let action: Option<(str, TakeLine.Action)> = .Some(("Always write Marc", TakeLine.Action.SetReplacement(a_rule("Mark", "Marc"))))
+    assert outcome_lines(text, word, [], ["Marc"]) == [TakeLine {
+        text: "You changed this to Marc. Mark is an everyday word, so awaaz will not change it everywhere. Marc is in your Dictionary as a word."
+        action: action.clone(), underlines: [span_of(7, 4)]
+    }]
+    assert outcome_lines(text, noticed(word), [], ["Marc"]) == [TakeLine { text: "Marc is in your Dictionary as a word.", action, underlines: [span_of(7, 4)] }]
+    assert outcome_lines(text, word, [rule_record("mark", "Marc", .Typed, .None, .None)], ["Marc"]).is_empty()
+    assert outcome_lines(text, word, [], []).is_empty()
+}
+
+// ADR 0009 D160
+test "a word added for a digit says so with undo" {
+    let text = "So I changed 5 trox to 5 trox"
+    let word = weighed(.AddedDigitWord, "5 trox", "5TROX", "5 trox", "5TROX", units(13, 19))
+    assert outcome_lines(text, word, [], ["5TROX"]) == [TakeLine {
+        text: "You changed this to 5TROX after it was pasted. 5TROX is in your Dictionary as a word."
+        action: .Some(("Undo", TakeLine.Action.UndoAddedWord { word: "5TROX", heard: "5 trox" })), underlines: [span_of(13, 6)]
+    }]
+    let quiet = outcome_lines(text, noticed(word), [], ["5TROX"])
+    assert quiet.len() == 1
+    assert quiet[0].text == "5TROX is in your Dictionary as a word."
+    assert outcome_lines(text, word, [], []).is_empty()
+}
+
+test "everyday words on both sides learn nothing and say so" {
+    let both = weighed(.EverydayWords, "cash", "cache", "", "", units(10, 14))
+    assert outcome_lines("Clear the cash before you deploy.", both, [], []) == [TakeLine {
+        text: "You changed this to cache. Both are everyday words, so nothing was learned.", action: .None, underlines: [span_of(10, 4)]
+    }]
+}
+
+test "a phrase of everyday words is plural" {
+    let word = weighed(.AddedWord, "a carrot", "Acare", "a carrot", "Acare", .None)
+    let lines = outcome_lines("ask a carrot", word, [], ["Acare"])
+    assert lines[0].text.contains("a carrot are everyday words, so")
+    assert lines[0].underlines == [span_of(4, 8)]
+}
+
+fn a_change(heard: str, written: str, lo: u64, hi: u64, move origin: awaaz.core.ShapedSpan.Origin) -> awaaz.core.DictionaryChange {
+    awaaz.core.DictionaryChange { heard: heard.clone(), written: written.clone(), range: awaaz.core.Range { lo, hi }, origin }
+}
+
+test "each rule or word that changed the take has a line with remove" {
+    let text = "The Aetme eruption is all over the news, see cvix and Postgres."
+    let changes = [
+        a_change("Etme", "Aetme", 4, 9, .Replacement(a_rule("etme", "Aetme")))
+        a_change("see vix", "cvix", 45, 49, .Matcher("cvix"))
+        a_change("post grass", "Postgres", 54, 62, .Matcher("Postgres"))
+    ]
+    let postgres = rule_record("post grass", "Postgres", .Typed, .Some(OCTOBER_2), .None)
+    assert TakeLine.lines(text, changes, [], [etme_rule(), postgres], ["cvix"]) == [
+        TakeLine { text: "Changed by your dictionary: Etme to Aetme, learned in Slack, 2 Oct", action: .Some(("Remove", TakeLine.Action.RemoveLearned("etme"))), underlines: [span_of(4, 5)] }
+        TakeLine { text: "Changed by your dictionary: see vix to cvix, a word in your Dictionary", action: .Some(("Remove", TakeLine.Action.RemoveWord("cvix"))), underlines: [span_of(45, 4)] }
+        TakeLine { text: "Changed by your dictionary: post grass to Postgres, added by you, 2 Oct", action: .Some(("Remove", TakeLine.Action.RemoveTyped("post grass"))), underlines: [span_of(54, 8)] }
+    ]
+}
+
+test "a rule gone since says so with nothing to remove" {
+    let change = a_change("Etme", "Aetme", 4, 9, .Replacement(a_rule("etme", "Aetme")))
+    let gone = TakeLine.lines("The Aetme eruption", [change.clone()], [], [], [])
+    assert gone.len() == 1
+    assert gone[0].text == "Changed by your dictionary: Etme to Aetme, no longer in your Dictionary"
+    assert gone[0].action == .None
+    let respelled = etme_rule()
+    respelled.replacement.written = "Aitme"
+    assert TakeLine.lines("The Aetme eruption", [change], [], [respelled], [])[0].action == .None
+}
+
+test "the same change twice is one line with both underlined" {
+    let changes = [a_change("Etme", "Aetme", 0, 5, .Replacement(a_rule("etme", "Aetme"))), a_change("Etme", "Aetme", 10, 15, .Replacement(a_rule("etme", "Aetme")))]
+    let found = TakeLine.lines("Aetme and Aetme", changes, [], [etme_rule()], [])
+    assert found.len() == 1
+    assert found[0].underlines == [span_of(0, 5), span_of(10, 5)]
+}
+
+test "a rule removed for being changed back says so with add it back" {
+    let text = "The Aetme eruption is all over the news."
+    let removed = weighed(.RuleRemoved, "Aetme", "Etme", "etme", "Aetme", units(4, 9))
+    removed.reverts = 2
+    let changes = [a_change("Etme", "Aetme", 4, 9, .Replacement(a_rule("etme", "Aetme")))]
+    assert TakeLine.lines(text, changes, [removed.clone()], [], []) == [TakeLine {
+        text: "You changed Aetme back in two takes, so etme to Aetme is out of your Dictionary."
+        action: .Some(("Add it back", TakeLine.Action.SetReplacement(a_rule("etme", "Aetme")))), underlines: [span_of(4, 5)]
+    }]
+    assert TakeLine.lines(text, changes, [removed], [rule_record("etme", "Aetme", .Typed, .None, .None)], []).is_empty()
+}
+
+test "words moved since are found once or not at all" {
+    assert TakeLine.place("Etme", units(0, 4), "Etme") == .Some(span_of(0, 4))
+    assert TakeLine.place("Etme", units(0, 4), "So, Etme") == .Some(span_of(4, 4))
+    assert TakeLine.place("Etme", .None, "Etme and Etme") == .None
+    assert TakeLine.place("Etme", units(0, 4), "Aetme") == .None
+    assert TakeLine.place("Etme", units(40, 44), "Etme") == .Some(span_of(0, 4))
+    assert TakeLine.place("Etme", units(5, 9), "caf\u{e9} Etme Etme") == .Some(span_of(6, 4))
+}
+
+test "a count is spelled out" {
+    let cases: [(i64, str); 9] = [(2, "two"), (13, "thirteen"), (20, "twenty"), (21, "twenty-one"), (100, "one hundred"), (101, "one hundred one"), (342, "three hundred forty-two"), (2000, "two thousand"), (12_045, "twelve thousand forty-five")]
+    for (n, words) in cases { assert spelled(n) == words }
+}

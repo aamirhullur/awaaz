@@ -1,0 +1,389 @@
+namespace awaaz.meetings
+
+/// Someone the words of a talk may name is an invitee by index, or, from here up, a name nobody invited has, in the order they were heard.
+pub const STRANGERS: u64 = 1 << 32
+
+// ADR 0017 D59
+/// The names a meeting's invite gives, in each form they may be said. A form is its words' keys with a space between each.
+pub struct InvitedNames {
+    people: Vec<InviteList.Person>
+    named: Set<std.Uuid>
+    is_whole: bool
+    priv yours: Set<str>
+    priv forms: Map<str, Heard>
+    priv firsts: Set<str>
+    priv longest: u64
+    priv taken: Vec<Vec<std.Uuid>>
+    priv nobody: Vec<u64> = []
+}
+
+/// Whom a form names, and whether it is a first name cut short, which only a capital makes a name.
+priv struct Heard { who: Vec<u64>, is_short: bool }
+
+/// A name in a sentence: its words from `start` to `stop`.
+pub struct Found { start: u64, stop: u64, form: str, is_word: bool }
+
+pub fn InvitedNames.new(
+    invites: InviteList, named: Map<std.Uuid, str>, dictionary: [awaaz.core.Replacement]
+) -> InvitedNames {
+    let rules: Vec<(str, str)> = []
+    for rule in dictionary { rules.push((whole(rule.spoken), whole(rule.written))) }
+    let forms: Map<str, Heard> = Map.new()
+    let firsts: Vec<str> = []
+    for index in 0..invites.people.len() {
+        let parts = name_parts(invites.people[index].name)
+        let own = forms_of(parts)
+        for rule in rules {
+            if own.contains(rule.1) {
+                own.push(rule.0.clone())
+            } else if own.contains(rule.0) {
+                own.push(rule.1.clone())
+            }
+        }
+        for form in own { if is_heard(form) { note(mut forms, form, index, false) } }
+        firsts.push(if parts.is_empty() { "" } else { parts[0].clone() })
+    }
+    let longest: u64 = 0
+    for i in 0..forms.len() {
+        let form: view str = forms.keys_view()[i]
+        longest = std.num.max(longest, word_count(form))
+        let more: Vec<u64> = []
+        for person in 0..firsts.len() {
+            if !forms.values_view()[i].who.contains(person) && is_short(form, firsts[person]) {
+                more.push(person)
+            }
+        }
+        let heard = forms.values_view_mut()
+        for person in more { heard[i].who.push(person) }
+    }
+    let shorts: Map<str, Heard> = Map.new()
+    for person in 0..firsts.len() {
+        for form in shorts_of(firsts[person]) {
+            if !forms.contains(form) && is_heard(form) { note(mut shorts, form, person, true) }
+        }
+    }
+    for (form, heard) in move shorts.into_entries() {
+        if heard.who.len() == 1 { forms.insert(move form, move heard) }
+    }
+    let yours: Set<str> = Set.new()
+    if invites.you is .Some(you) {
+        let parts = name_parts(you)
+        for form in move forms_of(parts) { yours.insert(move form) }
+        if !parts.is_empty() { for form in move shorts_of(parts[0]) { yours.insert(move form) } }
+    }
+    let starts: Set<str> = Set.new()
+    for form in forms.keys_view() { starts.insert(first_word(form).to_owned()) }
+    let names = InvitedNames {
+        people: invites.people.clone(), named: Set.new(), is_whole: invites.is_whole, yours: move yours,
+        forms: move forms, firsts: move starts, longest,
+        taken: Vec.filled(invites.people.len(), [])
+    }
+    for i in 0..named.len() {
+        let voice = named.keys_view()[i]
+        names.named.insert(voice)
+        let who = names.indices(named.values_view()[i])
+        if who.len() != 1 { names.is_whole = false }
+        for person in who { names.taken[person].push(voice) }
+    }
+    names
+}
+
+priv fn note(mut forms: Map<str, Heard>, form: str, person: u64, is_short: bool) {
+    let i = forms.ensure_str(form, Heard { who: [], is_short })
+    let heard = forms.values_view_mut()
+    if !heard[i].who.contains(person) { heard[i].who.push(person) }
+}
+
+pub fn InvitedNames.is_taken(n: InvitedNames, person: u64) -> bool { !n.taken[person].is_empty() }
+
+pub fn InvitedNames.is_free(n: InvitedNames, person: u64) -> bool {
+    !n.people[person].declined && !n.is_taken(person)
+}
+
+pub fn InvitedNames.is_yours(n: InvitedNames, form: str) -> bool { n.yours.contains_str(form) }
+
+priv fn InvitedNames.who(n: InvitedNames, form: str) -> [u64] {
+    match n.forms.index_of_str_opt(form) {
+        .Some(i) => n.forms.values_view()[i].who.view_of()
+        .None => n.nobody.view_of()
+    }
+}
+
+pub fn InvitedNames.is_shared(n: InvitedNames, one: str, other: str) -> bool {
+    let others = n.who(other)
+    for person in n.who(one) { if others.any({ other => other == person }) { return true } }
+    false
+}
+
+pub fn InvitedNames.holds(n: InvitedNames, candidate: u64, voice: std.Uuid) -> bool {
+    candidate < STRANGERS && n.taken[candidate].contains(voice)
+}
+
+pub fn InvitedNames.only_person(n: InvitedNames, form: str) -> Option<u64> {
+    let who = n.who(form)
+    if who.len() == 1 && !n.is_yours(form) { .Some(who[0]) } else { .None }
+}
+
+/// The people a form may name for a voice, in order; none when nobody invited has it.
+pub fn InvitedNames.candidates(n: InvitedNames, form: str, voice: std.Uuid) -> Vec<u64> {
+    let who = n.who(form)
+    let own: Vec<u64> = []
+    let free: Vec<u64> = []
+    for person in who {
+        if n.taken[person].contains(voice) { own.push(person) }
+        if n.is_free(person) { free.push(person) }
+    }
+    let best = if !own.is_empty() { own } else if !free.is_empty() { free } else { who.to_vec() }
+    best.sort_u64()
+    best
+}
+
+/// The names said in a sentence, the longest at each place.
+pub fn InvitedNames.found(n: InvitedNames, s: TalkSentence, mut form: str) -> Vec<Found> {
+    let found: Vec<Found> = []
+    let start: u64 = 0
+    while start < s.len() {
+        let stop = if n.firsts.contains_str(s.words[start].key) { n.longest_at(s, start, mut form) } else { start }
+        if stop > start {
+            found.push(Found {
+                start, stop, form: form.clone(),
+                is_word: stop == start + 1 && ALSO_WORDS.holds(s.words[start].kinds)
+            })
+            start = stop
+        } else {
+            start += 1
+        }
+    }
+    found
+}
+
+priv fn InvitedNames.longest_at(n: InvitedNames, s: TalkSentence, start: u64, mut form: str) -> u64 {
+    let stop = std.num.min(start + n.longest, s.clause_stop(start))
+    while stop > start {
+        form.clear()
+        for i in start..stop {
+            if i > start { form.push(" ") }
+            form.push(s.words[i].key)
+        }
+        if n.forms.index_of_str_opt(form) is .Some(i) {
+            if s.words[start].is_capital || !n.forms.values_view()[i].is_short { return stop }
+        }
+        stop -= 1
+    }
+    start
+}
+
+// ADR 0017 D57
+/// Whether a name the calendar gives a person is a group's, by its words or by the title after a dash.
+pub fn InvitedNames.is_group(name: str) -> bool {
+    let scratch: Vec<Word> = []
+    let cuts: Vec<Cut> = []
+    let words = name_words(name)
+    let last: u64 = 0
+    for i in 0..words.len() { if is_break(words[i], mut scratch, mut cuts) { last = i + 1 } }
+    scratch.clear()
+    for word in words[last..] { split(word, mut scratch, mut cuts) }
+    let title = !scratch.is_empty()
+    for word in scratch { title = title && GROUPS.holds(word.kinds) }
+    if title { return true }
+    for word in std.text.words_views(whole(name)) { if GROUPS.holds(known(word).kinds) { return true } }
+    false
+}
+
+priv fn is_heard(form: str) -> bool {
+    form.contains(" ") || (!form.is_empty() && !NEVER_NAMES.holds(known(form).kinds))
+}
+
+pub fn InvitedNames.is_stranger(word: Word) -> bool {
+    word.is_capital && !NEVER_NAMES.holds(word.kinds) && !ALSO_WORDS.holds(word.kinds)
+        && std.text.grapheme_count(word.key) > 1 && !word.key.contains("'")
+}
+
+// ADR 0017 D59
+/// The parts of a name, given name first, each as a form; a title before it, letters after it and what follows a dash are left out.
+pub fn name_parts(name: str) -> Vec<str> {
+    let scratch: Vec<Word> = []
+    let cuts: Vec<Cut> = []
+    let words = name_words(name)
+    for i in 2..words.len() {
+        if is_break(words[i], mut scratch, mut cuts) {
+            words.truncate(i)
+            break
+        }
+    }
+    let sides: Vec<Vec<str>> = []
+    let side: Vec<str> = []
+    for word in words {
+        let pieces = word.split(",")
+        for i in 0..pieces.len() {
+            if i > 0 && !side.is_empty() { sides.push(std.mem.take(mut side)) }
+            scratch.clear()
+            split(pieces[i], mut scratch, mut cuts)
+            if !scratch.is_empty() { side.push(form_of(scratch)) }
+        }
+    }
+    if !side.is_empty() { sides.push(move side) }
+    let count: u64 = 0
+    for part in sides { if !is_credentials(part) { count += part.len() } }
+    if count > 1 { sides.retain { part => !is_credentials(part) } }
+    if sides.len() == 2 { sides.swap(0, 1) }
+    let parts: Vec<str> = []
+    for side in move sides { parts.append_move(move side) }
+    let skipped: u64 = 0
+    while skipped + 1 < parts.len() && HONORIFICS.holds(known(parts[skipped]).kinds) { skipped += 1 }
+    if skipped > 0 { parts = parts[skipped..].to_vec() }
+    parts
+}
+
+priv fn is_credentials(side: Vec<str>) -> bool {
+    for part in side { if !CREDENTIALS.holds(known(squeezed(part)).kinds) { return false } }
+    true
+}
+
+priv fn form_of(words: [Word]) -> str {
+    let form = ""
+    for word in words {
+        if !form.is_empty() { form.push(" ") }
+        form.push(word.key)
+    }
+    form
+}
+
+/// The words of a name, without what it has in brackets.
+priv fn name_words(name: str) -> Vec<str> {
+    let bytes: [u8] = name
+    let open = ""
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < bytes.len() {
+        let closing: u8 = if bytes[at] == '(' { ')' } else if bytes[at] == '[' { ']' } else { 0 }
+        if closing != 0 {
+            let end = at + 1
+            while end < bytes.len() && bytes[end] != closing { end += 1 }
+            if end < bytes.len() {
+                open.push(name[from..at])
+                open.push(" ")
+                at = end
+                from = end + 1
+            }
+        }
+        at += 1
+    }
+    open.push(name[from..])
+    let words: Vec<str> = []
+    for piece in pieces(open) { words.push(piece.to_owned()) }
+    words
+}
+
+priv fn is_break(word: str, mut scratch: Vec<Word>, mut cuts: Vec<Cut>) -> bool {
+    if word == "&" || word == "+" { return false }
+    scratch.clear()
+    split(word, mut scratch, mut cuts)
+    scratch.is_empty()
+}
+
+/// The whole name as one form.
+pub fn whole(name: str) -> str { joined(name_parts(name)) }
+
+priv fn joined(parts: [str]) -> str {
+    let form = ""
+    for part in parts {
+        if !form.is_empty() { form.push(" ") }
+        form.push(part)
+    }
+    form
+}
+
+/// A form with no spaces.
+priv fn squeezed(form: str) -> str { form.replace(" ", "") }
+
+priv fn word_count(form: str) -> u64 { form.count(" ") + 1 }
+
+priv fn first_word(form: view str) -> view str {
+    let at = form.find(" ") ?? form.len()
+    form[..at]
+}
+
+/// Whether two names in parts are one person's.
+pub fn InvitedNames.is_same(one: [str], other: [str]) -> bool {
+    if one.is_empty() || other.is_empty() { return false }
+    if one.len() == 1 || other.len() == 1 {
+        return one[0] == other[0] || is_short(one[0], other[0]) || is_short(other[0], one[0])
+    }
+    let given = squeezed(one[0])
+    let other_given = squeezed(other[0])
+    (given.starts_with(other_given) || other_given.starts_with(given))
+        && (has_last(one, other) || has_last(other, one))
+}
+
+priv fn has_last(short: [str], name: [str]) -> bool {
+    let part = short[short.len() - 1]
+    let last: view str = part[(part.rfind(" ") ?? 0)..].trim_view()
+    let is_initial = std.text.grapheme_count(last) == 1
+    for part in name[1..] {
+        for word in std.text.words_views(part) {
+            if word == last || (is_initial && word.starts_with(last)) { return true }
+        }
+    }
+    false
+}
+
+/// The forms a name in parts may be said in: its first part, all of it, first and last, the first two.
+priv fn forms_of(parts: [str]) -> Vec<str> {
+    if parts.is_empty() { return [] }
+    let forms: Vec<str> = []
+    let last = parts.len() - 1
+    let spellings: [str; 4] = [
+        parts[0].clone(), joined(parts), if last > 0 { "${parts[0]} ${parts[last]}" } else { parts[0].clone() },
+        joined(parts[..std.num.min(2, parts.len())])
+    ]
+    for form in spellings {
+        if std.text.grapheme_count(squeezed(form)) > 1 && !forms.contains(form) { forms.push(form.clone()) }
+    }
+    forms
+}
+
+priv const LEAST_SHORT: u64 = 3
+priv const LEAST_SHORTENED: u64 = 3
+
+/// The first name cut short, each way it may be.
+priv fn shorts_of(first_part: str) -> Vec<str> {
+    let shorts: Vec<str> = []
+    let first: view str = first_word(first_part)
+    let count = std.text.grapheme_count(first)
+    let at: u64 = 0
+    let taken: u64 = 0
+    while at < first.len() {
+        at = std.text.next_grapheme(first, at)
+        taken += 1
+        if taken + LEAST_SHORTENED > count { break }
+        if taken >= LEAST_SHORT { shorts.push(first[..at].clone()) }
+    }
+    shorts
+}
+
+priv fn is_short(short: str, long: str) -> bool {
+    if short.is_empty() || short.contains(" ") { return false }
+    let first: view str = first_word(long)
+    if first.len() <= short.len() || !first.starts_with(short) { return false }
+    let count = std.text.grapheme_count(short)
+    count >= LEAST_SHORT && std.text.grapheme_count(first) >= count + LEAST_SHORTENED
+}
+
+priv fn InvitedNames.indices(n: InvitedNames, name: str) -> Vec<u64> {
+    let parts = name_parts(name)
+    if parts.is_empty() { return [] }
+    let full = joined(parts)
+    let exact: Vec<u64> = []
+    let same: Vec<u64> = []
+    for person in 0..n.people.len() {
+        let others = name_parts(n.people[person].name)
+        if joined(others) == full { exact.push(person) }
+        if InvitedNames.is_same(parts, others)
+            || ((parts.len() == 1 || others.len() == 1) && n.who(parts[0]).any({ one => one == person }))
+        {
+            same.push(person)
+        }
+    }
+    if exact.is_empty() { same } else { exact }
+}

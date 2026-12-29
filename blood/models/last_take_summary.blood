@@ -1,0 +1,169 @@
+namespace awaaz.models
+
+/// The two lines the menu shows of the last take.
+@derive(Eq, Show)
+pub struct LastTakeSummary {
+    pub header: str
+    pub first_line: str
+}
+
+/// The width a take's line may have in the menu, in points.
+pub const TAKE_LINE_WIDTH: f64 = 210.0
+
+/// `width` measures a line in the menu's font.
+pub fn LastTakeSummary.of(row: HistoryRow, calendar: Calendar, width: (str) -> f64) -> LastTakeSummary { LastTakeSummary.new(calendar.time(row.started_at_ms), row.app_name, row.final_text, width) }
+
+// ADR 0010 D53
+pub fn LastTakeSummary.new(time: str, app: Option<str>, text: str, width: (str) -> f64) -> LastTakeSummary {
+    let header = "Last take, $time"
+    if app is .Some(name) { if !name.is_empty() { header = "Last take, $time in $name" } }
+    LastTakeSummary { header, first_line: LastTakeSummary.first_line(text, TAKE_LINE_WIDTH, width) }
+}
+
+/// The first line with words, cut at a word to fit `room`; one word too wide is cut by character.
+pub fn LastTakeSummary.first_line(text: str, room: f64, width: (str) -> f64) -> str {
+    let head = head_of(text, 2.0 * room, width)
+    if head.is_whole && width(head.line) <= room { return head.line.clone() }
+    let words = head.words
+    let shown = ""
+    for left in 1..words.ends.len() {
+        words.cut(mut shown, words.ends[words.ends.len() - 1 - left])
+        if width(shown) <= room { return shown }
+    }
+    for left in 1..(words.first_len() + 1) {
+        words.cut(mut shown, words.first_len() - left)
+        if width(shown) <= room { return shown }
+    }
+    ELLIPSIS.clone()
+}
+
+priv struct Head { line: str, words: HeadWords, is_whole: bool }
+
+// ADR 0010 D108
+/// The first line with words, read only as far as is surely more than fits: measuring a long take whole held the menu up.
+priv fn head_of(text: str, plenty: f64, width: (str) -> f64) -> Head {
+    let bytes: [u8] = text
+    let from: u64 = 0
+    let reach: u64 = FIRST_REACH
+    let shown = ""
+    loop {
+        let (end, next) = line_end(bytes, from, reach)
+        let line = trimmed_spaces(text[from..end])
+        if next > end {
+            if !line.is_empty() { return Head { line: line.to_owned(), words: HeadWords.of(line), is_whole: true } }
+            from = next
+            reach = FIRST_REACH
+            continue
+        }
+        let words = HeadWords.of(line)
+        if end == bytes.len() { return Head { line: line.to_owned(), words, is_whole: true } }
+        words.cut(mut shown, words.starts.len())
+        if width(shown) > plenty { return Head { line: line.to_owned(), words, is_whole: false } }
+        reach += reach / 2
+    }
+}
+
+/// Where the line at `from` ends, looking at `reach` characters at most, and where the next begins; the two are the same when no line ended.
+priv fn line_end(bytes: [u8], from: u64, reach: u64) -> (u64, u64) {
+    let at = from
+    for _ in 0..reach {
+        if at >= bytes.len() { break }
+        let next = std.text.next_grapheme_bytes(bytes, at)
+        if is_newline(scalar_at(bytes, at)) { return (at, next) }
+        at = next
+    }
+    (at, at)
+}
+
+/// A line's words with one space between them, and where its characters start, so that a cut copies a prefix.
+priv struct HeadWords {
+    text: str
+    starts: Vec<u64>
+    /// The characters up to the end of each word.
+    ends: Vec<u64>
+}
+
+priv fn HeadWords.of(line: str) -> HeadWords {
+    let bytes: [u8] = line
+    let text = ""
+    let ends: Vec<u64> = []
+    let starts: Vec<u64> = Vec.with_capacity(bytes.len() + 1)
+    let (at, lo) = (0u64, 0u64)
+    while at <= bytes.len() {
+        let next = if at < bytes.len() { std.text.next_grapheme_bytes(bytes, at) } else { at + 1 }
+        // A space with a mark on it is no space.
+        if at == bytes.len() || (next == at + 1 && bytes[at] == 32) {
+            if at > lo {
+                if !text.is_empty() { text.push(" ") }
+                text.push(line[lo..at])
+                add_starts(mut starts, text)
+                ends.push(starts.len())
+            }
+            lo = next
+        }
+        at = next
+    }
+    HeadWords { text, starts, ends }
+}
+
+/// Adds the characters `text` has past those in `starts`.
+priv fn add_starts(mut starts: Vec<u64>, text: str) {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    if starts.len() > 0 { at = std.text.next_grapheme_bytes(bytes, starts[starts.len() - 1]) }
+    while at < bytes.len() {
+        starts.push(at)
+        at = std.text.next_grapheme_bytes(bytes, at)
+    }
+}
+
+priv fn HeadWords.first_len(w: HeadWords) -> u64 { if w.ends.is_empty() { 0 } else { w.ends[0] } }
+
+/// The first `count` characters without the space and punctuation at their end, then three periods.
+priv fn HeadWords.cut(w: HeadWords, mut out: str, count: u64) {
+    let bytes: [u8] = w.text
+    let left = count
+    while left > 0 {
+        let c = scalar_at(bytes, w.starts[left - 1])
+        if !std.text.is_whitespace(std.text.Char(c)) && !is_punctuation(c) { break }
+        left -= 1
+    }
+    out.clear()
+    out.push(w.text[0..(if left < w.starts.len() { w.starts[left] } else { bytes.len() })])
+    out.push(ELLIPSIS)
+}
+
+priv fn scalar_at(b: [u8], at: u64) -> u32 {
+    let first = b[at].to_u32()
+    if first < 0x80 { return first }
+    let next = (b[at + 1] & 0x3F).to_u32()
+    if first < 0xE0 { return (first & 0x1F) << 6 | next }
+    let third = (b[at + 2] & 0x3F).to_u32()
+    if first < 0xF0 { return (first & 0xF) << 12 | next << 6 | third }
+    (first & 7) << 18 | next << 12 | third << 6 | (b[at + 3] & 0x3F).to_u32()
+}
+
+priv fn is_newline(c: u32) -> bool { (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+/// Foundation's `CharacterSet.whitespaces`, which holds the zero width space and no line end.
+priv fn is_space_or_tab(c: u32) -> bool { c == 32 || c == 9 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000 }
+
+priv fn trimmed_spaces(s: view str) -> view str from { s } {
+    let b: [u8] = s
+    let (lo, hi) = (0u64, b.len())
+    while lo < hi && is_space_or_tab(scalar_at(b, lo)) {
+        lo += 1
+        while lo < hi && b[lo] & 0xC0 == 0x80 { lo += 1 }
+    }
+    while hi > lo {
+        let at = hi - 1
+        while at > lo && b[at] & 0xC0 == 0x80 { at -= 1 }
+        if !is_space_or_tab(scalar_at(b, at)) { break }
+        hi = at
+    }
+    s[lo..hi]
+}
+
+const ELLIPSIS: str = "..."
+/// Characters read at first; more are read while they may still fit.
+const FIRST_REACH: u64 = 32

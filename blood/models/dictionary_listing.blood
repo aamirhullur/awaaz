@@ -1,0 +1,204 @@
+/// What the Dictionary page lists: its tabs, its filter, its order and its search.
+namespace awaaz.models
+
+@derive(Copy, Eq, Show)
+pub enum DictionaryTab { All, Learned, Snippets, NeverLearn }
+
+pub const DictionaryTab.EVERY: [DictionaryTab; 4] = [.All, .Learned, .Snippets, .NeverLearn]
+
+pub fn DictionaryTab.accessibility_key(t: DictionaryTab) -> str { match t { .All => "all", .Learned => "learned", .Snippets => "snippets", .NeverLearn => "neverLearn" } }
+
+pub fn DictionaryTab.title(t: DictionaryTab) -> str { match t { .All => "All", .Learned => "Learned", .Snippets => "Snippets", .NeverLearn => "Never learn" } }
+
+pub fn DictionaryTab.shows_replacements(t: DictionaryTab) -> bool { t == .All || t == .Learned }
+
+pub fn DictionaryTab.sorts(t: DictionaryTab) -> Vec<DictionarySort> {
+    match t { .All | .Learned => [DictionarySort.Name, DictionarySort.Newest, DictionarySort.MostUsed], .Snippets => [DictionarySort.Name], .NeverLearn => [DictionarySort.Name, DictionarySort.Newest] }
+}
+
+/// The order in force: the chosen one where the tab can take it.
+pub fn DictionaryTab.sort(t: DictionaryTab, chosen: DictionarySort) -> DictionarySort { if t.sorts().contains(chosen) { chosen } else { DictionarySort.FRESH } }
+
+pub fn DictionaryTab.includes(t: DictionaryTab, row: DictionaryRow) -> bool { t == .All || t == .Learned && row.is_learned() }
+
+@derive(Copy, Eq, Show)
+pub enum DictionaryFilter { All, Words, Replacements, Unused }
+
+pub const DictionaryFilter.EVERY: [DictionaryFilter; 4] = [.All, .Words, .Replacements, .Unused]
+
+pub fn DictionaryFilter.admits(f: DictionaryFilter, row: DictionaryRow) -> bool {
+    match f { .All => true, .Words => row.is_word(), .Replacements => !row.is_word(), .Unused => row.fired_count() == .Some(0) }
+}
+
+pub fn DictionaryFilter.accessibility_key(f: DictionaryFilter) -> str { match f { .All => "all", .Words => "words", .Replacements => "replacements", .Unused => "unused" } }
+
+pub fn DictionaryFilter.title(f: DictionaryFilter) -> str { match f { .All => "All kinds", .Words => "Words", .Replacements => "Replacements", .Unused => "Never used" } }
+
+pub fn DictionaryFilter.menu_title(f: DictionaryFilter, count: u64) -> str { if f == .All { f.title() } else { "${f.title()} (${grouped(count.to_i64())})" } }
+
+@derive(Copy, Eq, Show)
+pub enum DictionarySort { Name, Newest, MostUsed }
+
+pub const DictionarySort.FRESH: DictionarySort = .Name
+
+pub fn DictionarySort.title(s: DictionarySort) -> str { match s { .Name => "A to Z", .Newest => "Newest added", .MostUsed => "Most used" } }
+
+/// The name the setting is saved under.
+pub fn DictionarySort.raw_value(s: DictionarySort) -> str { match s { .Name => "name", .Newest => "newest", .MostUsed => "mostUsed" } }
+
+/// The saved setting, A to Z for one unknown.
+pub fn DictionarySort.from_raw(raw: Option<str>) -> DictionarySort {
+    let .Some(raw) = raw else { return DictionarySort.FRESH }
+    match raw { "newest" => .Newest, "mostUsed" => .MostUsed, _ => DictionarySort.FRESH }
+}
+
+/// Orders `places`, which are A to Z, of rows.
+pub fn DictionarySort.order_rows(s: DictionarySort, rows: [DictionaryRow], mut places: Vec<u64>) {
+    match s {
+        .Name => {}
+        .Newest => places.sort_by { a, b => descending(rows[a].created_at_ms(), rows[b].created_at_ms()) }
+        .MostUsed => places.sort_by { a, b => descending(rows[a].fired_count(), rows[b].fired_count()) }
+    }
+}
+
+/// Orders `places` of never learn pairs, which no one uses.
+pub fn DictionarySort.order_pairs(s: DictionarySort, pairs: [awaaz.core.NeverLearnPair], mut places: Vec<u64>) {
+    if s == .Newest { places.sort_by { a, b => descending(pairs[a].at_ms, pairs[b].at_ms) } }
+}
+
+/// The highest first, and what has none last.
+priv fn descending(a: Option<i64>, b: Option<i64>) -> Ordering {
+    match (a, b) {
+        (.Some(a), .Some(b)) => b.cmp(a)
+        (.Some(_), .None) => .Less
+        (.None, .Some(_)) => .Greater
+        (.None, .None) => .Equal
+    }
+}
+
+/// What the page lists, by places in the model's rows, and each tab's and filter's count, in the order of `EVERY`.
+@derive(Eq, Show)
+pub struct DictionaryListing {
+    pub replacements: Vec<u64> = []
+    pub snippets: Vec<u64> = []
+    pub never_learn: Vec<u64> = []
+    pub counts: [u64; 4] = [0, 0, 0, 0]
+    pub filter_counts: [u64; 4] = [0, 0, 0, 0]
+}
+
+pub fn DictionaryListing.count(l: DictionaryListing, tab: DictionaryTab) -> u64 { l.counts[place_of_tab(tab)] }
+pub fn DictionaryListing.filter_count(l: DictionaryListing, filter: DictionaryFilter) -> u64 { l.filter_counts[place_of_filter(filter)] }
+
+priv fn place_of_tab(t: DictionaryTab) -> u64 { match t { .All => 0, .Learned => 1, .Snippets => 2, .NeverLearn => 3 } }
+priv fn place_of_filter(f: DictionaryFilter) -> u64 { match f { .All => 0, .Words => 1, .Replacements => 2, .Unused => 3 } }
+
+/// Which rows the page shows, and in which order.
+@derive(Eq, Show)
+pub struct DictionaryView {
+    pub tab: DictionaryTab = .All
+    pub filter: DictionaryFilter = .All
+    pub sort: DictionarySort = .Name
+    pub query: str = ""
+}
+
+pub fn DictionaryListing.make(replacements: [DictionaryRow], snippets: [DictionaryRow], never_learn: [awaaz.core.NeverLearnPair], shown: DictionaryView) -> DictionaryListing {
+    let listing = DictionaryListing {}
+    let needle = Needle.loose(awaaz.core.trimmed(shown.query).to_owned())
+    let is_open = needle.is_empty()
+    for i in 0..replacements.len() {
+        let row = replacements[i]
+        if !is_open && !needle.is_in(row.heard) && !needle.is_in(row.written) { continue }
+        let is_learned = row.is_learned()
+        let is_admitted = shown.filter.admits(row)
+        if is_admitted {
+            listing.counts[0] += 1
+            if is_learned { listing.counts[1] += 1 }
+        }
+        if shown.tab == .Learned && !is_learned { continue }
+        if is_admitted { listing.replacements.push(i) }
+        for f in 0..4 { if DictionaryFilter.EVERY[f].admits(row) { listing.filter_counts[f] += 1 } }
+    }
+    for i in 0..snippets.len() { if is_open || needle.is_in(snippets[i].heard) || needle.is_in(snippets[i].written) { listing.snippets.push(i) } }
+    for i in 0..never_learn.len() { if is_open || needle.is_in(never_learn[i].heard) || needle.is_in(never_learn[i].written) { listing.never_learn.push(i) } }
+    listing.counts[2] = listing.snippets.len()
+    listing.counts[3] = listing.never_learn.len()
+    shown.sort.order_rows(replacements, mut listing.replacements)
+    shown.sort.order_pairs(never_learn, mut listing.never_learn)
+    listing
+}
+
+/// The rule learned last.
+@derive(Eq, Show)
+pub struct DictionaryLearnSummary.Latest {
+    // ADR 0009 D53
+    pub heard: str
+    pub written: str
+    pub at_ms: i64
+}
+
+/// What the strip over the list says of learning: how to teach a word, or what was learned.
+@derive(Eq, Show)
+pub enum DictionaryLearnSummary {
+    HowTo
+    Learned { count: u64, put_back: u64, latest: Option<DictionaryLearnSummary.Latest> }
+}
+
+pub const DictionaryLearnSummary.HOW_TO_LINE: str = "Fix a word where it landed, or in Takes. When you fix the same word twice, awaaz learns it."
+pub const DictionaryLearnSummary.HOW_TO_HEARD: str = "flicker"
+pub const DictionaryLearnSummary.HOW_TO_WRITTEN: str = "Flickr"
+
+// ADR 0009 D54
+pub fn DictionaryLearnSummary.make(health: awaaz.store.LearnHealth, records: [awaaz.store.ReplacementRecord], replacements: [DictionaryRow], put_back: u64) -> DictionaryLearnSummary {
+    let latest = DictionaryLearnSummary.latest_in(records)
+    let count: u64 = 0
+    for row in replacements { if row.is_learned() { count += 1 } }
+    if health.learned <= 0 && count == 0 && put_back == 0 && latest is .None { .HowTo } else { .Learned { count, put_back, latest } }
+}
+
+pub fn DictionaryLearnSummary.latest_in(records: [awaaz.store.ReplacementRecord]) -> Option<DictionaryLearnSummary.Latest> {
+    let best: Option<(i64, u64)> = .None
+    for i in 0..records.len() {
+        if records[i].origin != .Learned { continue }
+        let .Some(at) = records[i].created_at_ms else { continue }
+        let is_newer = if best is .Some(found) { at > found.0 } else { true }
+        if is_newer { best = .Some((at, i)) }
+    }
+    let .Some(found) = best else { return .None }
+    let rule = records[found.1].replacement
+    .Some(DictionaryLearnSummary.Latest { heard: rule.spoken.clone(), written: rule.written.clone(), at_ms: found.0 })
+}
+
+/// "3 learned" and "1 put back".
+pub fn DictionaryLearnSummary.count_phrases(s: DictionaryLearnSummary) -> Option<(str, str)> {
+    match s {
+        .HowTo => .None
+        .Learned { count, put_back, .. } => .Some(("${grouped(count.to_i64())} learned", "${grouped(put_back.to_i64())} put back"))
+    }
+}
+
+pub fn DictionaryLearnSummary.counts_line(s: DictionaryLearnSummary) -> Option<str> {
+    let .Some(phrases) = s.count_phrases() else { return .None }
+    .Some("${phrases.0} from your fixes, ${phrases.1} by you")
+}
+
+pub fn DictionaryLearnSummary.latest(s: DictionaryLearnSummary) -> Option<DictionaryLearnSummary.Latest> { match s { .HowTo => .None, .Learned { latest, .. } => latest.clone() } }
+
+// ADR 0009 D55
+/// The health line's other counts, each with its word.
+pub fn other_counts(health: awaaz.store.LearnHealth) -> [(i64, str); 4] { [(health.undone, "undone"), (health.removed, "removed"), (health.fired, "fired"), (health.reverted, "reverted")] }
+
+/// How long ago, in the largest unit there is one of: "just now", "5 minutes ago", "yesterday", "2 weeks ago".
+pub fn how_long_ago(ms: i64, now_ms: i64, calendar: Calendar) -> str {
+    if now_ms - ms < MINUTE_MS { return "just now" }
+    let months = calendar.months_between(ms, now_ms)
+    if months >= 12 { return ago(months / 12, "year", "last year") }
+    if months > 0 { return ago(months, "month", "last month") }
+    let days = calendar.day_number(now_ms) - calendar.day_number(ms)
+    if calendar.add_days(ms, days) > now_ms { days -= 1 }
+    if days >= 7 { return ago(days / 7, "week", "last week") }
+    if days > 0 { return ago(days, "day", "yesterday") }
+    let minutes = (now_ms - ms) / MINUTE_MS
+    if minutes >= 60 { ago(minutes / 60, "hour", "1 hour ago") } else { ago(minutes, "minute", "1 minute ago") }
+}
+
+priv fn ago(count: i64, unit: str, one: str) -> str { if count == 1 { one.clone() } else { "$count ${unit}s ago" } }

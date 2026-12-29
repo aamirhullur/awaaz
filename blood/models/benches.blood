@@ -1,0 +1,186 @@
+namespace awaaz.models
+
+const BENCH_SAID: [str; 8] = [
+    "Can we do Thursday instead? I have the doctor on Wednesday afternoon and would rather not rush it."
+    "Thanks, that works for me.", "The build is green, so we can ship it on Tuesday."
+    "I think we should wait for the review before we change the price, since the numbers are from last quarter."
+    "Please move the launch to the second week.", "Let me look at the invoice and get back to you tomorrow."
+    "It went well, and the last team moves on Monday.", "Two things. First, the tests. Second, the changelog."
+]
+
+priv const BENCH_NOW: i64 = 1_791_295_200_000
+
+priv fn bench_said(words: u64) -> str {
+    let out = std.text.with_capacity(words * 7)
+    let count: u64 = 0
+    let i: u64 = 0
+    while count < words {
+        if i > 0 { out.push(" ") }
+        out.push(BENCH_SAID[(i * 5 + i / 8) % 8])
+        count += PreviewText.tokenize(BENCH_SAID[(i * 5 + i / 8) % 8]).len()
+        i += 1
+    }
+    out
+}
+
+priv layer BenchLayout: LineLayout {
+    fn lines(text: str, width: f64) -> Vec<LaidLine> {
+        let out: Vec<LaidLine> = [LaidLine { at: 0, begins_paragraph: true, is_right_to_left: false }]
+        let bytes: [u8] = text
+        let columns = (width / 7.5).to_u64()
+        let line: u64 = 0
+        let word: u64 = 0
+        for at in 0..bytes.len() {
+            if bytes[at] == 0x20 { word = at + 1 }
+            if at - line >= columns && word > line {
+                line = word
+                out.push(LaidLine { at: line, begins_paragraph: false, is_right_to_left: false })
+            }
+        }
+        out
+    }
+}
+
+/// One partial result shown after an hour's take: 9000 words, the last three still open.
+pub fn bench_preview_show(mut b: std.perf.Bencher) -> u64 {
+    let said = bench_said(9000)
+    let text = PreviewText {}
+    let made: u64 = 0
+    let round: i64 = 0
+    while b.step() {
+        round += 1
+        text.show(said, if round % 2 == 0 { "and one more" } else { "and one more word" }, round, WordMotion.FIRM, WordMotion.ARRIVE)
+        made += text.words.len()
+    }
+    made
+}
+
+/// The lines drawn for one more word at the end of 9000.
+pub fn bench_preview_tail(mut b: std.perf.Bencher) -> u64 {
+    let said = bench_said(9000)
+    let text = PreviewText {}
+    let lines = PreviewLines.new()
+    let made: u64 = 0
+    let round: i64 = 0
+    provide { BenchLayout } {
+        while b.step() {
+            round += 1
+            text.show(said, if round % 2 == 0 { "and one" } else { "and two" }, round, WordMotion.FIRM, WordMotion.ARRIVE)
+            made += lines.tail(text.words, 452.0).words.len()
+        }
+    }
+    made
+}
+
+/// One token more of the written text settling in over 400 words heard.
+pub fn bench_preview_write(mut b: std.perf.Bencher) -> u64 {
+    let said = bench_said(400)
+    let text = PreviewText {}
+    text.show(said, "", 0, WordMotion.FIRM, WordMotion.ARRIVE)
+    let made: u64 = 0
+    while b.step() {
+        text.write(said, false, 1000, WordMotion.SETTLE_OUT, WordMotion.SETTLE_IN)
+        made += text.words.len()
+    }
+    made
+}
+
+priv fn bench_history() -> HistoryModel {
+    let m = HistoryModel.new(Calendar.utc(), BENCH_NOW)
+    let text = bench_said(60)
+    for i in 0u64..200 {
+        let take = awaaz.store.TakeRecord {
+            id: std.Uuid { hi: 1, lo: i }, started_at_ms: BENCH_NOW - i.to_i64() * 1_380_000, duration_ms: 9000, raw_text: text.lower(), final_text: text.clone()
+            mode: .Dictate, app_name: .Some(if i % 3 == 0 { "Slack" } else { "Notes" })
+        }
+        m.rows.push(HistoryRow.new(take))
+    }
+    m
+}
+
+/// The Takes page's list of 200 takes in days, with the quiet between them.
+pub fn bench_history_days(mut b: std.perf.Bencher) -> u64 {
+    let m = bench_history()
+    let made: u64 = 0
+    while b.step() {
+        m.set_filter(.All)
+        made += m.sections.len()
+    }
+    made
+}
+
+/// One key typed into the search over 200 takes of 60 words, which no take holds.
+pub fn bench_history_search(mut b: std.perf.Bencher) -> u64 {
+    let m = bench_history()
+    m.listed_query = "thursdaz"
+    let made: u64 = 0
+    while b.step() {
+        m.set_filter(.All)
+        made += m.filtered.len()
+    }
+    made
+}
+
+/// The dictionary page over 2000 rules, one key typed.
+pub fn bench_dictionary_search(mut b: std.perf.Bencher) -> u64 {
+    let rows = [DictionaryRow.new("heard word $i", "Written Word $i") for i in 0u64..2000]
+    let shown = DictionaryView { query: "word 17", sort: .Newest }
+    let made: u64 = 0
+    while b.step() { made += DictionaryListing.make(rows, [], [], shown).replacements.len() }
+    made
+}
+
+/// What was heard against what was written, 1000 words of each.
+pub fn bench_word_changes(mut b: std.perf.Bencher) -> u64 {
+    let written = bench_said(1000)
+    let said = awaaz.core.lowercased(written).replace("doctor", "dock tor")
+    let made: u64 = 0
+    while b.step() { made += WordChanges.new(said, written).segments.len() }
+    made
+}
+
+/// The menu's line for a take of 9000 words with no break in it.
+pub fn bench_last_take_line(mut b: std.perf.Bencher) -> u64 {
+    let text = bench_said(9000)
+    let made: u64 = 0
+    while b.step() { made += LastTakeSummary.first_line(text, TAKE_LINE_WIDTH, { line => line.len().to_f64() * 7.0 }).len() }
+    made
+}
+
+priv fn bench_transcript() -> awaaz.store.MeetingTranscript {
+    let speakers = [awaaz.store.MeetingSpeakerRecord { id: std.Uuid { hi: 2, lo: i }, label: i.to_i64() + 1 } for i in 0u64..5]
+    let lines: Vec<awaaz.store.MeetingLineRecord> = []
+    for i in 0u64..600 {
+        let who = (i / 2) * 5 % 6
+        let text = BENCH_SAID[(i * 5 + i / 8) % 8]
+        let start = i.to_f64() * 6.0
+        lines.push(awaaz.store.MeetingLineRecord {
+            id: i.to_i64(), track: if who == 5 { .You } else { .Call }, speaker_id: if who == 5 { .None } else { .Some(std.Uuid { hi: 2, lo: who }) }
+            start, end: start + 5.5, heard: text.clone(), text: text.clone()
+        })
+    }
+    awaaz.store.MeetingTranscript { meeting: awaaz.store.MeetingRecord { id: std.Uuid { hi: 1, lo: 1 }, started_at_ms: BENCH_NOW, locale: "en-US" }, speakers, lines }
+}
+
+/// An hour's meeting of 600 lines and six voices read into paragraphs.
+pub fn bench_conversation(mut b: std.perf.Bencher) -> u64 {
+    let transcript = bench_transcript()
+    let starts: Set<i64> = Set.new()
+    let made: u64 = 0
+    while b.step() {
+        let read = MeetingConversation.new(transcript, starts)
+        made += read.turns.len()
+        let MeetingConversation { transcript: back, .. } = move read
+        transcript = back
+    }
+    made
+}
+
+/// The search field over that meeting's paragraphs.
+pub fn bench_conversation_search(mut b: std.perf.Bencher) -> u64 {
+    let starts: Set<i64> = Set.new()
+    let read = MeetingConversation.new(bench_transcript(), starts)
+    let made: u64 = 0
+    while b.step() { made += read.found("invoicf").len() }
+    made
+}

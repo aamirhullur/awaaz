@@ -1,0 +1,135 @@
+namespace awaaz.meetings
+
+fn mark(name: str, start: f64, end: f64) -> MeetMarks.Mark { MeetMarks.Mark { name: name.clone(), start, end } }
+
+fn spoken(start: f64, end: f64, voice: Option<u64>) -> MeetMarks.Line { MeetMarks.Line { start, end, voice } }
+
+fn voices_of(naming: MeetMarks.Naming) -> str {
+    let all: Vec<(u64, str)> = []
+    for i in 0..naming.voices.len() { all.push((naming.voices.keys_view()[i], naming.voices.values_view()[i].clone())) }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    let text = ""
+    for one in all { text.push("${one.0} ${one.1};") }
+    text
+}
+
+fn said_by(marks: MeetMarks, lines: [MeetMarks.Line], lag: f64) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in lines { names.push(marks.name(line.start, line.end, lag) ?? "none") }
+    names
+}
+
+test "marks that run late are lined up before they name a line" {
+    let said = ["Tamsin", "Odile", "Tamsin", "Bram", "Odile", "Bram"]
+    let lines = [
+        spoken(0.5, 4.0, .None), spoken(4.4, 6.0, .None), spoken(6.5, 12.0, .None), spoken(12.3, 13.1, .None),
+        spoken(13.6, 20.0, .None), spoken(20.4, 22.0, .None)
+    ]
+    for late in [0.5f64, 1.0, 1.5] {
+        let parts: Vec<MeetMarks.Mark> = []
+        for i in 0..6 { parts.push(mark(said[i], lines[i].start + late, lines[i].end + late)) }
+        let marks = MeetMarks.new(parts)
+        assert said_by(marks, lines, 0.0) != said
+        let lag = marks.lag(lines)
+        assert (lag - late).abs() <= 0.25
+        assert said_by(marks, lines, lag) == said
+    }
+}
+
+test "two names with no clear winner name no one" {
+    let marks = MeetMarks.new([mark("Tamsin", 0.0, 2.1), mark("Odile", 1.9, 4.0)])
+    assert marks.name(0.0, 4.0, 0.0) is .None
+    assert marks.name(0.0, 2.5, 0.0) == Option.Some("Tamsin")
+}
+
+test "a line marked over too little of it names no one" {
+    let marks = MeetMarks.new([mark("Tamsin", 0.0, 1.0)])
+    assert marks.name(0.0, 4.0, 0.0) is .None
+    assert marks.name(0.0, 3.0, 0.0) == Option.Some("Tamsin")
+    assert MeetMarks.new([]).name(0.0, 3.0, 0.0) is .None
+}
+
+// ADR 0017 D43
+test "a voice takes the name marked over most of its lines" {
+    let marks = MeetMarks.new([
+        mark("Tamsin", 0.0, 4.0), mark("Odile", 4.0, 5.0), mark("Tamsin", 5.0, 10.0), mark("Bram", 10.0, 12.0)
+    ])
+    let naming = marks.names([
+        spoken(0.0, 5.2, .Some(0)), spoken(5.2, 10.0, .Some(0)), spoken(10.0, 12.0, .Some(1)), spoken(12.0, 14.0, .Some(2))
+    ])
+    assert voices_of(naming) == "0 Tamsin;1 Bram;"
+    assert naming.lines.is_empty()
+}
+
+test "a voice split between names takes none" {
+    let marks = MeetMarks.new([mark("Tamsin", 0.0, 4.0), mark("Odile", 4.0, 7.0), mark("Bram", 7.0, 10.0)])
+    let naming = marks.names([spoken(0.0, 4.0, .Some(0)), spoken(4.0, 7.0, .Some(0)), spoken(7.0, 10.0, .Some(0))])
+    assert naming.voices.is_empty()
+}
+
+test "a voice marked over too little of its lines takes no name" {
+    let marks = MeetMarks.new([mark("Tamsin", 0.0, 2.0)])
+    let lines = [spoken(0.0, 2.0, .Some(0)), spoken(3.0, 6.0, .Some(0)), spoken(7.0, 10.0, .Some(0))]
+    assert marks.names(lines).voices.is_empty()
+    assert voices_of(marks.names(lines[..2])) == "0 Tamsin;"
+}
+
+test "a line no voice covers takes its own name" {
+    let marks = MeetMarks.new([mark("Tamsin", 0.0, 4.0), mark("Odile", 4.0, 7.0)])
+    let naming = marks.names([spoken(0.0, 4.0, .Some(0)), spoken(4.2, 7.0, .None), spoken(8.0, 9.0, .None)])
+    assert voices_of(naming) == "0 Tamsin;"
+    assert naming.lines == [Option.Some("Odile"), Option.None]
+}
+
+// ADR 0017 D42
+test "a name marked through everyone else's turns names no one" {
+    let names = ["Tamsin", "Odile", "Bram"]
+    let lines: Vec<MeetMarks.Line> = []
+    let parts: Vec<MeetMarks.Mark> = []
+    for i in 0..15 {
+        let start = i.to_f64() * 8.0
+        lines.push(spoken(start, start + 7.0, .Some(i % 3)))
+        parts.push(mark(names[i % 3], start + 0.3, start + 8.0))
+    }
+    let clean = MeetMarks.new(parts.clone())
+    parts.push(mark("Juno", 0.0, 120.0))
+    let stuck = MeetMarks.new(parts)
+    assert voices_of(stuck.names(lines)) == "0 Tamsin;1 Odile;2 Bram;"
+    assert stuck.name(8.0, 15.0, 0.0) == Option.Some("Odile")
+    assert stuck.lag(lines) == clean.lag(lines)
+}
+
+test "someone who talks most still names their voice" {
+    let lines: Vec<MeetMarks.Line> = []
+    let parts: Vec<MeetMarks.Mark> = []
+    for turn in 0..6 {
+        let start = turn.to_f64() * 30.0
+        lines.push(spoken(start, start + 20.0, .Some(0)))
+        parts.push(mark("Bram", start + 0.3, start + 22.0))
+        lines.push(spoken(start + 20.5, start + 21.5, .Some(1)))
+        parts.push(mark("Tamsin", start + 20.8, start + 22.5))
+        lines.push(spoken(start + 23.0, start + 29.0, .Some(1)))
+        parts.push(mark("Tamsin", start + 23.3, start + 30.0))
+    }
+    assert voices_of(MeetMarks.new(parts).names(lines)) == "0 Bram;1 Tamsin;"
+}
+
+test "a record's marks are seconds from the meeting's start and an open turn ends now" {
+    let start: i64 = 1_000_000_000
+    let signals = MeetSignals.new()
+    signals.list(["Tamsin", "Odile"], .Some("abc-defg-hij"))
+    signals.speaking("Tamsin", start + 2000)
+    signals.stopped("Tamsin", start + 5000)
+    signals.speaking("Odile", start + 6000)
+    let marks = MeetMarks.from_signals(signals, start, start + 9000)
+    let odile = MeetMarks.Mark { name: "Odile", start: 6.0, end: 9.0, open: true }
+    assert marks.marks == [mark("Tamsin", 2.0, 5.0), odile]
+    assert marks.speaking.len() == 1 && marks.speaking.contains("Odile")
+    assert marks.closed().marks == [mark("Tamsin", 2.0, 5.0)]
+    assert marks.closed().speaking.is_empty()
+    assert marks.is_open(7.0, 8.0, 0.0)
+    assert !marks.is_open(3.0, 4.0, 0.0)
+    assert !marks.is_open(4.0, 5.5, 0.0)
+    assert marks.is_open(4.0, 5.5, 1.0)
+    assert signals.everyone() == ["Odile", "Tamsin"]
+}

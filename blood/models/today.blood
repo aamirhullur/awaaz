@@ -1,0 +1,227 @@
+/// The Today page's figures.
+namespace awaaz.models
+
+// ADR 0011 D303
+@derive(Eq, Show)
+pub struct TodaySummary.Headline { pub lead: str, pub spoken: Option<str>, pub tail: str }
+
+@derive(Eq, Show)
+pub struct TodaySummary.Figure { pub value: str, pub label: str }
+
+@derive(Eq, Show)
+pub struct TodaySummary.LearnedWord { pub heard: str, pub written: str, pub app_name: Option<str> }
+
+pub fn TodaySummary.LearnedWord.origin(w: TodaySummary.LearnedWord) -> str {
+    if w.app_name is .Some(app) && !app.is_empty() { "From your fix in $app" } else { "From your fix" }
+}
+
+/// One line of the week: its label and its figure.
+@derive(Eq, Show)
+pub struct TodaySummary.Fact { pub label: str, pub value: str }
+
+// ADR 0011 D302
+/// What was said on the day of `now`.
+pub struct TodaySummary {
+    /// The day's takes, by their places in the rows it was made from.
+    pub takes: Vec<u64>
+    pub take_count: i64
+    pub words: i64
+    pub speaking_ms: i64
+    pub top_app: Option<str>
+    // ADR 0011 D304
+    pub top_app_share: f64
+    pub not_landed: i64
+    pub learned: Vec<TodaySummary.LearnedWord>
+    pub span: TodaySpan
+    pub week: Vec<TodaySummary.Fact>
+    priv teaching: Set<std.Uuid>
+}
+
+/// What the store counted for the day and the week, where it has.
+pub struct TodaySummary.Counted {
+    pub today: Option<awaaz.store.TakeStats> = .None
+    pub week: Option<awaaz.store.TakeStats> = .None
+}
+
+priv struct AppTally { app: str, words: i64, takes: i64 }
+
+pub fn TodaySummary.new(
+    rows: [HistoryRow], outcomes: Map<std.Uuid, Vec<awaaz.store.FixOutcome>>, records: [awaaz.store.ReplacementRecord], counted: TodaySummary.Counted, now_ms: i64
+    calendar: Calendar
+) -> TodaySummary {
+    let day = calendar.day(now_ms)
+    let takes: Vec<u64> = []
+    let (words, speaking_ms, not_landed) = (0i64, 0i64, 0i64)
+    let apps: Vec<AppTally> = []
+    let teaching: Set<std.Uuid> = Set.new()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if !day.contains(row.started_at_ms) { continue }
+        takes.push(i)
+        words += row.word_count
+        speaking_ms += row.duration_ms
+        if row.did_not_land { not_landed += 1 }
+        if teaches(outcomes, row.id) { teaching.insert(row.id) }
+        let .Some(app) = row.app_name else { continue }
+        if app.is_empty() { continue }
+        let at: u64 = 0
+        while at < apps.len() && apps[at].app != app { at += 1 }
+        if at == apps.len() { apps.push(AppTally { app: app.clone(), words: 0, takes: 0 }) }
+        apps[at].words += row.word_count
+        apps[at].takes += 1
+    }
+    let take_count = takes.len().to_i64()
+    if counted.today is .Some(stats) && stats.covers(now_ms) {
+        take_count = stats.takes
+        words = stats.words
+        speaking_ms = stats.duration_ms
+        not_landed = stats.not_landed
+    }
+    let top: Option<u64> = .None
+    for i in 0..apps.len() { if top is .None || leads(apps[i], apps[top ?? 0]) { top = .Some(i) } }
+    let top_words = if top is .Some(at) { apps[at].words } else { 0 }
+    let learned: Vec<(i64, TodaySummary.LearnedWord)> = []
+    for record in records {
+        let .Some(at) = record.created_at_ms else { continue }
+        if record.origin != .Learned || !day.contains(at) { continue }
+        learned.push((at, TodaySummary.LearnedWord { heard: record.replacement.spoken.clone(), written: record.replacement.written.clone(), app_name: record.app_name.clone() }))
+    }
+    learned.sort_by { a, b => b.0.cmp(a.0) }
+    TodaySummary {
+        span: TodaySpan.new(rows, takes, now_ms, calendar)
+        takes
+        take_count
+        words
+        speaking_ms
+        top_app: if top is .Some(at) { .Some(apps[at].app.clone()) } else { .None }
+        top_app_share: if words > 0 { top_words.to_f64() / words.to_f64() } else { 0.0 }
+        not_landed
+        learned: learned.map { one => one.1.clone() }
+        week: TodaySummary.week(rows, counted.week, now_ms, calendar)
+        teaching
+    }
+}
+
+priv fn leads(a: AppTally, b: AppTally) -> bool {
+    if a.words != b.words { return a.words > b.words }
+    if a.takes != b.takes { return a.takes > b.takes }
+    a.app < b.app
+}
+
+pub fn TodaySummary.is_empty(s: TodaySummary) -> bool { s.takes.is_empty() }
+
+pub fn TodaySummary.words_per_minute(s: TodaySummary) -> Option<i64> {
+    if s.speaking_ms < 1000 { return .None }
+    .Some((s.words.to_f64() / (s.speaking_ms.to_f64() / 60_000.0)).round().to_i64())
+}
+
+pub fn TodaySummary.headline(s: TodaySummary) -> TodaySummary.Headline {
+    if s.words <= 0 { return TodaySummary.Headline { lead: "Nothing said yet today", spoken: .None, tail: "" } }
+    let spoken = "${grouped(s.words)} ${if s.words == 1 { "word" } else { "words" }}"
+    let tail = if s.top_app is .Some(app) {
+        if s.words == 1 { ", to $app" }
+        else if s.top_app_share >= 1.0 { ", all of them to $app" }
+        else if s.top_app_share > 0.5 { ", most of them to $app" }
+        else { ", the most to $app" }
+    } else { "" }
+    TodaySummary.Headline { lead: "Today you said ", spoken: .Some(spoken), tail }
+}
+
+pub fn TodaySummary.figures(s: TodaySummary) -> Vec<TodaySummary.Figure> {
+    if s.is_empty() { return [] }
+    let figures: Vec<TodaySummary.Figure> = [TodaySummary.Figure { value: grouped(s.take_count), label: if s.take_count == 1 { "take" } else { "takes" } }]
+    if s.words_per_minute() is .Some(speed) { figures.push(TodaySummary.Figure { value: grouped(speed), label: "wpm" }) }
+    figures.push(TodaySummary.Figure { value: grouped(s.not_landed), label: "did not land" })
+    let learned = s.learned.len().to_i64()
+    figures.push(TodaySummary.Figure { value: grouped(learned), label: if learned == 1 { "word learned" } else { "words learned" } })
+    figures
+}
+
+pub fn TodaySummary.taught_a_word(s: TodaySummary, id: std.Uuid) -> bool { s.teaching.contains(id) }
+
+pub fn TodaySummary.week(rows: [HistoryRow], stats: Option<awaaz.store.TakeStats>, now_ms: i64, calendar: Calendar) -> Vec<TodaySummary.Fact> {
+    let (takes, words) = (0i64, 0i64)
+    let hours: Vec<i64> = []
+    if stats is .Some(stats) && stats.covers(now_ms) {
+        takes = stats.takes
+        words = stats.words
+        hours = stats.takes_by_hour[0..].to_vec()
+    } else {
+        let span = calendar.week(now_ms)
+        hours = Vec.filled(24, 0)
+        for row in rows {
+            if !span.contains(row.started_at_ms) { continue }
+            takes += 1
+            words += row.word_count
+            hours[calendar.hour(row.started_at_ms)] += 1
+        }
+    }
+    if takes <= 0 { return [] }
+    let facts: Vec<TodaySummary.Fact> = [TodaySummary.Fact { label: "Words", value: grouped(words) }, TodaySummary.Fact { label: "Takes", value: grouped(takes) }]
+    if busiest_hour(hours) is .Some(hour) { facts.push(TodaySummary.Fact { label: "Busiest hour", value: calendar.hour_label(calendar.at_hour(now_ms, hour)) }) }
+    facts
+}
+
+/// The hour with the most takes, the earliest of two alike.
+pub fn busiest_hour(counts: [i64]) -> Option<u64> {
+    let best: u64 = 0
+    for i in 0..counts.len() { if counts[i] > counts[best] { best = i } }
+    if counts.is_empty() || counts[best] <= 0 { .None } else { .Some(best) }
+}
+
+/// The hours the day's trace runs over.
+@derive(Eq, Show)
+pub struct TodaySpan {
+    pub start_ms: i64
+    pub end_ms: i64
+    pub now_ms: i64
+    pub marks: Vec<i64>
+}
+
+pub const TodaySpan.FIRST_HOUR: i64 = 9
+// ADR 0011 D305
+pub const TodaySpan.LAST_HOUR: i64 = 25
+pub const TodaySpan.LABEL_GAPS: i64 = 4
+
+/// The span of the takes at `places` in `rows`: nine to one the next morning, wider when a take is outside it.
+pub fn TodaySpan.new(rows: [HistoryRow], places: [u64], now_ms: i64, calendar: Calendar) -> TodaySpan {
+    let day = calendar.start_of_day(now_ms)
+    let (first, last) = (now_ms, now_ms)
+    for place in places {
+        let row = rows[place]
+        first = std.num.min(first, row.started_at_ms)
+        last = std.num.max(last, row.started_at_ms + row.duration_ms)
+    }
+    let start_ms = std.num.min(day + TodaySpan.FIRST_HOUR * HOUR_MS, calendar.hour_span(first).lo_ms)
+    let end_ms = std.num.max(day + TodaySpan.LAST_HOUR * HOUR_MS, calendar.hour_span(last).hi_ms)
+    let hours = std.num.max(1, (end_ms - start_ms + HOUR_MS / 2) / HOUR_MS)
+    let step = std.num.max(1, (hours + TodaySpan.LABEL_GAPS - 1) / TodaySpan.LABEL_GAPS)
+    let marks: Vec<i64> = []
+    let at: i64 = 0
+    while at <= hours {
+        marks.push(start_ms + at * HOUR_MS)
+        at += step
+    }
+    TodaySpan { start_ms, end_ms, now_ms, marks }
+}
+
+/// How far along the span a time is, 0 to 1.
+pub fn TodaySpan.fraction(s: TodaySpan, ms: i64) -> f64 {
+    if s.end_ms <= s.start_ms { return 0.0 }
+    ((ms - s.start_ms).to_f64() / (s.end_ms - s.start_ms).to_f64()).max(0.0).min(1.0)
+}
+
+pub const Today.TRACE_BASELINE: f64 = 36.0
+pub const Today.TRACE_HEIGHT: f64 = 48.0
+
+/// Names the page's sizes.
+pub struct Today {}
+
+/// The width and height a take's burst is drawn at: longer for a longer take.
+pub fn Today.burst_size(duration_ms: i64) -> (f64, f64) {
+    let seconds = duration_ms.to_f64() / 1000.0
+    ((seconds * 2.2).max(10.0).min(120.0), (10.0 + seconds * 0.6).min(32.0))
+}
+
+/// The top of a burst whose silence lies on the baseline.
+pub fn Today.burst_top(height: f64) -> f64 { Today.TRACE_BASELINE - (height + 1.0 - LevelHistory.SILENCE * height) }

@@ -1,0 +1,116 @@
+namespace awaaz.meetings
+
+/// A turn's voice: a voice of the call by its index in `Talk.voices`, the person, or no one known.
+@derive(Copy, Eq)
+pub enum Speaker { Call { index: u64 }, You, Unknown }
+
+// ADR 0017 D58
+/// A meeting's lines as turns of sentences of words, each list flat, in the order things were said.
+pub struct Talk {
+    turns: Vec<TalkTurn> = []
+    said: Vec<Said> = []
+    words: Vec<Word> = []
+    /// The voices of the call that take a turn, as they first do.
+    voices: Vec<std.Uuid> = []
+}
+
+/// What one voice said until another spoke or it was quiet a while: its sentences from `first` to `stop` in `Talk.said`.
+@derive(Copy)
+pub struct TalkTurn {
+    voice: Speaker
+    start: f64
+    end: f64
+    first: u64
+    stop: u64
+    words: u64
+}
+
+/// One sentence of a turn: its words in `Talk.words`, its line's index, and how many words the turn had before it.
+@derive(Copy)
+pub struct Said { first: u64, stop: u64, is_question: bool, line: u64, before: u64 }
+
+/// The most seconds between two turns, or two lines of one, that follow each other.
+pub const NEAR: f64 = 8.0
+priv const QUOTED: u64 = 12
+priv const CUT_MARK: str = "..."
+priv const LONGEST_ACKNOWLEDGEMENT: u64 = 3
+
+@inline
+pub fn Talk.sentence(t: Talk, said: u64) -> TalkSentence {
+    let one = t.said[said]
+    TalkSentence { words: t.words.view_of()[one.first..one.stop], is_question: one.is_question }
+}
+
+pub fn Talk.of(lines: [MeetingTalk.Line]) -> Talk {
+    let order: Vec<u64> = Vec.with_capacity(lines.len())
+    let bytes: u64 = 0
+    for i in 0..lines.len() {
+        order.push(i)
+        bytes += lines[i].text.len()
+    }
+    order.sort_by { a, b =>
+        let by_start = by_time(lines[a].start, 0.0, lines[b].start, 0.0)
+        if by_start != .Equal { by_start } else { lines[a].id.cmp(lines[b].id) }
+    }
+    let talk = Talk { words: Vec.with_capacity(bytes / 5) }
+    let cuts: Vec<Cut> = []
+    for index in order {
+        let line = lines[index]
+        let first = talk.words.len()
+        cuts.clear()
+        split(line.text, mut talk.words, mut cuts)
+        if cuts.is_empty() { continue }
+        let voice = talk.speaker(line.voice)
+        let count = talk.turns.len()
+        if count == 0 || talk.turns[count - 1].voice != voice || line.start - talk.turns[count - 1].end > NEAR {
+            let at = talk.said.len()
+            talk.turns.push(TalkTurn { voice, start: line.start, end: line.end, first: at, stop: at, words: 0 })
+            count += 1
+        }
+        let turn = talk.turns[count - 1]
+        turn.end = std.num.max(turn.end, line.end)
+        for cut in cuts {
+            talk.said.push(Said { first, stop: cut.stop, is_question: cut.is_question, line: index, before: turn.words })
+            turn.words += cut.stop - first
+            first = cut.stop
+        }
+        turn.stop = talk.said.len()
+        talk.turns[count - 1] = turn
+    }
+    talk
+}
+
+priv fn Talk.speaker(mut t: Talk, voice: Option<MeetingTalk.Voice>) -> Speaker {
+    match voice {
+        .None => .Unknown
+        .Some(.You) => .You
+        .Some(.Speaker(id)) => {
+            for i in 0..t.voices.len() { if t.voices[i] == id { return .Call(i) } }
+            t.voices.push(id)
+            .Call(t.voices.len() - 1)
+        }
+    }
+}
+
+pub fn Talk.is_acknowledgement(t: Talk, turn: TalkTurn) -> bool {
+    if turn.words > LONGEST_ACKNOWLEDGEMENT { return false }
+    for said in turn.first..turn.stop {
+        let s = t.sentence(said)
+        if !s.all(0, s.len(), ACKNOWLEDGEMENTS) { return false }
+    }
+    true
+}
+
+/// The line's own text for the words from `lo` to `hi`, cut to a dozen around the name from `name_lo` to `name_hi`.
+pub fn Talk.quote(t: Talk, lines: [MeetingTalk.Line], said: u64, lo: u64, hi: u64, name_lo: u64, name_hi: u64) -> str {
+    let start = std.num.max(lo, std.num.min(name_lo, if hi > QUOTED { hi - QUOTED } else { 0 }))
+    let stop = std.num.min(hi, std.num.max(name_hi, start + QUOTED))
+    if start >= stop { return "" }
+    let s = t.sentence(said)
+    let text: view str = lines[t.said[said].line].text[s.words[start].lo..s.words[stop - 1].hi]
+    let quote = std.text.with_capacity(text.len() + 6)
+    if start > lo { quote.push(CUT_MARK) }
+    quote.push(text)
+    if stop < hi { quote.push(CUT_MARK) }
+    quote
+}

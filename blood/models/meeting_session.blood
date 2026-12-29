@@ -1,0 +1,499 @@
+namespace awaaz.models
+
+// ADR 0017 D9
+/// The call being recorded, as every window shows it: whether it records, pauses or ends itself, what the panel lists, and what the host must do for it. The host records, hears and stores; it tells what happened and when, and does what waits in `wants`.
+pub struct MeetingSession {
+    pub phase: MeetingPhase = .Idle
+    // ADR 0017 D52
+    /// The start that failed last, until the next.
+    pub failed: Option<FailedStart> = .None
+    /// Lines stored since the app opened.
+    pub lines_stored: u64 = 0
+    pub is_paused: bool = false
+    /// Whole minutes since the call began.
+    pub minute: i64 = 0
+    // ADR 0017 D21
+    /// The minute a mark was just made in, shown for a moment.
+    pub marked_minute: Option<i64> = .None
+    pub excerpt: MeetingExcerpt = MeetingExcerpt.new()
+    // ADR 0017 D46
+    pub hearing: CallHearing = .Waiting
+    // ADR 0017 D45
+    /// The names Meet has on the call, the person's own left out.
+    pub people: Vec<str> = []
+    // ADR 0011 D423
+    pub event_title: Option<str> = .None
+    // ADR 0017 D60
+    /// The calendars the person turned off, kept up to date by the host.
+    pub calendars_off: Set<str> = Set.new()
+    pub uses_screen_words: bool = true
+    /// What the host does next, in order; it empties the list.
+    pub wants: Vec<MeetingSession.Want> = []
+    priv is_live: bool = false
+    priv live: LiveMeeting = LiveMeeting {}
+    priv tickets: u64 = 0
+}
+
+// ADR 0017 D46
+/// Whether awaaz hears the call: silence is checked once for a refused permission.
+@derive(Copy, Eq, Show)
+pub enum CallHearing {
+    Waiting
+    Checking
+    /// Silent, though awaaz may hear it.
+    Quiet
+    Unheard
+    Heard
+}
+
+@derive(Eq, Show)
+pub enum MeetingSession.Want {
+    /// End the call, saying why when it ended on its own.
+    Stop { ending: Option<awaaz.store.MeetingRecord.Ending> }
+    /// May awaaz hear other apps? `grant_checked` answers.
+    CheckGrant { ticket: u64 }
+    /// Nobody waits for that answer any more: its tone and its tap end.
+    DropGrantCheck
+    // ADR 0017 D25
+    /// Read the words in the call app's window; `window_read` answers.
+    ReadWindow { ticket: u64 }
+    // ADR 0017 D19
+    /// Leave out what a track hears from here on.
+    Skip { track: awaaz.meetings.Track, at_ms: i64 }
+    /// Hear the track again.
+    Keep { track: awaaz.meetings.Track, at_ms: i64 }
+}
+
+priv struct LiveMeeting {
+    started_at_ms: i64 = 0
+    call_app: Option<str> = .None
+    is_browser: bool = false
+    reads_window: bool = false
+    words: MeetingWords = MeetingWords {}
+    dictations: i64 = 0
+    is_ending: bool = false
+    // ADR 0017 D50
+    /// Whether the app has been on the microphone since the call began; until then the call ends by quiet, not by the app leaving.
+    app_seen: bool = false
+    app_left: bool = false
+    app_plays: bool = false
+    grace_due: Option<i64> = .None
+    /// Whether the grace waits out the app's playing as well.
+    grace_held: bool = false
+    counts_quiet: bool = false
+    next_minute_ms: i64 = 0
+    tag_due: Option<i64> = .None
+    call_spoke_ms: i64 = 0
+    spoke_ms: i64 = 0
+    grant_check: Option<GrantCheck> = .None
+    window_read: Option<WindowRead> = .None
+    event: Option<MatchedEvent> = .None
+}
+
+@derive(Copy)
+priv struct GrantCheck { ticket: u64, due_ms: i64 }
+@derive(Copy)
+priv struct WindowRead { ticket: u64, crossed_pause: bool }
+// ADR 0017 D60
+priv struct MatchedEvent { context: awaaz.meetings.MeetingEventContext, calendar_id: Option<str> }
+
+// ADR 0017 D10
+/// How long a call app off the microphone holds the meeting while it still plays, since the call was last heard.
+pub const PLAYING_HEARD_WITHIN_MS: i64 = 120_000
+// ADR 0017 D53
+/// How long without speech ends a call whose app has not been on the microphone.
+pub const QUIET_END_MS: i64 = 900_000
+// ADR 0017 D21
+pub const TAG_HOLD_MS: i64 = 1500
+// ADR 0017 D46
+/// How long the check of the permission may take before it counts as unknown.
+pub const GRANT_CHECK_LIMIT_MS: i64 = 3000
+pub const AUDIO_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
+// ADR 0017 D52
+pub const MICROPHONE_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+priv const MINUTE_STEP_MS: i64 = 60_000
+
+pub fn MeetingSession.new() -> MeetingSession { MeetingSession {} }
+
+pub fn MeetingSession.recording(s: MeetingSession) -> Option<MeetingRecording> { s.phase.recording() }
+pub fn MeetingSession.is_recording(s: MeetingSession) -> bool { s.phase is .Recording(_) }
+pub fn MeetingSession.call_unheard(s: MeetingSession) -> bool { s.hearing == .Unheard }
+pub fn MeetingSession.can_mark(s: MeetingSession) -> bool { s.is_recording() && !s.is_paused }
+/// Whether a read of the call's window is under way.
+pub fn MeetingSession.reads_window(s: MeetingSession) -> bool { s.live.window_read is .Some(_) }
+
+/// The host begins to start the tracks; false when a call is already under way.
+pub fn MeetingSession.starting(mut s: MeetingSession, source: MeetingSource) -> bool {
+    if !(s.phase is .Idle) { return false }
+    s.phase = .Starting { app_name: source.name() }
+    s.failed = .None
+    true
+}
+
+pub fn MeetingSession.start_failed(mut s: MeetingSession, failure: StartFailure, source: MeetingSource) {
+    s.failed = .Some(FailedStart { failure, source: source.clone() })
+    s.phase = .Idle
+}
+
+/// What a call that began is.
+pub struct MeetingSession.Begun {
+    pub recording: MeetingRecording
+    /// Whether the call was found on the microphone, not started by hand.
+    pub was_found: bool
+    pub is_browser: bool
+    /// Dictations open already, whose words stay out of the transcript.
+    pub dictations: i64 = 0
+    /// Whether the call's language takes words from the dictionary.
+    pub uses_dictionary: bool = true
+}
+
+pub fn MeetingSession.began(mut s: MeetingSession, begun: MeetingSession.Begun, now_ms: i64) {
+    let recording = begun.recording.clone()
+    s.live = LiveMeeting {
+        started_at_ms: recording.started_at_ms, call_app: recording.app_bundle_id.clone(), is_browser: begun.is_browser
+        reads_window: begun.uses_dictionary && !begun.is_browser && recording.app_bundle_id is .Some(_)
+        dictations: begun.dictations, app_seen: begun.was_found, counts_quiet: !begun.was_found
+        next_minute_ms: now_ms + MINUTE_STEP_MS, call_spoke_ms: now_ms, spoke_ms: now_ms
+    }
+    s.is_live = true
+    s.is_paused = false
+    s.minute = 0
+    s.marked_minute = .None
+    s.excerpt = MeetingExcerpt.new()
+    // ADR 0017 D51
+    if begun.dictations > 0 {
+        s.wants.push(.Skip { track: .You, at_ms: now_ms })
+        s.excerpt.add_dictation(0.0)
+    }
+    s.hearing = .Waiting
+    s.people = []
+    s.event_title = .None
+    s.phase = .Recording(recording)
+    s.read_window()
+}
+
+// ADR 0017 D25
+/// Gives the call's lines the names they are fixed with.
+pub fn MeetingSession.know(mut s: MeetingSession, names: [str]) { if s.is_live { s.live.words.know(names) } }
+
+/// The words the next line is fixed with.
+pub fn MeetingSession.screen(s: MeetingSession) -> view awaaz.words.ScreenWords from { s } { s.live.words.screen(s.uses_screen_words) }
+
+// ADR 0017 D25
+priv fn MeetingSession.read_window(mut s: MeetingSession) {
+    if !s.is_live || s.live.is_ending || s.live.window_read is .Some(_) || s.is_paused || !s.uses_screen_words || !s.live.reads_window { return }
+    s.tickets += 1
+    s.live.window_read = .Some(WindowRead { ticket: s.tickets, crossed_pause: false })
+    s.wants.push(.ReadWindow { ticket: s.tickets })
+}
+
+// ADR 0017 D25
+/// The words a `ReadWindow` found. Those of another call are dropped, and those a pause crossed are read again.
+pub fn MeetingSession.window_read(mut s: MeetingSession, ticket: u64, move words: awaaz.words.ScreenWords) -> bool {
+    let .Some(read) = s.live.window_read else { return false }
+    if !s.is_live || read.ticket != ticket { return false }
+    s.live.window_read = .None
+    if read.crossed_pause {
+        s.read_window()
+        return false
+    }
+    s.live.words.read(move words)
+    true
+}
+
+// ADR 0017 D19
+pub fn MeetingSession.pause(mut s: MeetingSession, now_ms: i64) {
+    if !s.is_recording() || s.is_paused { return }
+    s.is_paused = true
+    if s.live.window_read is .Some(read) { s.live.window_read = .Some(WindowRead { ticket: read.ticket, crossed_pause: true }) }
+    s.wants.push(.Skip { track: .Call, at_ms: now_ms })
+    if s.live.dictations == 0 { s.wants.push(.Skip { track: .You, at_ms: now_ms }) }
+    s.live.grace_due = .None
+    // ADR 0017 D53
+    s.live.counts_quiet = false
+}
+
+// ADR 0017 D19
+pub fn MeetingSession.resume(mut s: MeetingSession, now_ms: i64) {
+    if !s.is_recording() || !s.is_paused { return }
+    s.is_paused = false
+    s.wants.push(.Keep { track: .Call, at_ms: now_ms })
+    if s.live.dictations == 0 { s.wants.push(.Keep { track: .You, at_ms: now_ms }) }
+    if s.live.app_left { s.start_grace(now_ms) }
+    // ADR 0017 D53
+    if !s.live.app_seen {
+        s.live.spoke_ms = now_ms
+        s.live.counts_quiet = true
+    }
+    s.read_window()
+}
+
+// ADR 0017 D21
+/// The moment a mark made now is at, in seconds since the call began, to store before `marked`; `.None` when none can be made.
+pub fn MeetingSession.mark_offset(s: MeetingSession, now_ms: i64) -> Option<f64> { if s.can_mark() { .Some(std.f64.max((now_ms - s.live.started_at_ms).to_f64() / 1000.0, 0.0)) } else { .None } }
+
+/// A mark was stored; `minute` is the one shown when it was made.
+pub fn MeetingSession.marked(mut s: MeetingSession, offset: f64, minute: i64, now_ms: i64) {
+    if !s.is_live { return }
+    s.excerpt.mark(offset)
+    s.marked_minute = .Some(minute)
+    s.live.tag_due = .Some(now_ms + TAG_HOLD_MS)
+}
+
+// ADR 0017 D15
+/// A dictation began, whose words stay out of the transcript.
+pub fn MeetingSession.dictation_began(mut s: MeetingSession, pressed_ms: i64) {
+    if !s.is_live { return }
+    s.live.dictations += 1
+    if s.live.dictations > 1 || s.is_paused { return }
+    s.wants.push(.Skip { track: .You, at_ms: pressed_ms })
+    s.excerpt.add_dictation((pressed_ms - s.live.started_at_ms).to_f64() / 1000.0)
+}
+
+pub fn MeetingSession.dictation_ended(mut s: MeetingSession, stopped_ms: i64) {
+    if !s.is_live || s.live.dictations == 0 { return }
+    s.live.dictations -= 1
+    // ADR 0017 D19
+    if s.live.dictations == 0 && !s.is_paused { s.wants.push(.Keep { track: .You, at_ms: stopped_ms }) }
+}
+
+/// Speech was heard on a track.
+pub fn MeetingSession.spoke(mut s: MeetingSession, track: awaaz.meetings.Track, now_ms: i64) {
+    if !s.is_live { return }
+    // ADR 0017 D53
+    s.live.spoke_ms = now_ms
+    if track != .Call { return }
+    // ADR 0017 D10
+    s.live.call_spoke_ms = now_ms
+    if s.live.grace_due is .Some(_) && s.is_recording() { s.start_grace(now_ms) }
+}
+
+// ADR 0017 D46
+/// The call's track went silent, or sounds.
+pub fn MeetingSession.heard(mut s: MeetingSession, change: awaaz.audio.ZeroChange, now_ms: i64) {
+    if !s.is_live { return }
+    match change {
+        .Sounding => {
+            s.drop_grant_check()
+            s.hearing = .Heard
+        }
+        .Silent => {
+            if s.live.is_ending || !s.is_recording() || s.hearing != .Waiting { return }
+            s.hearing = .Checking
+            s.tickets += 1
+            s.live.grant_check = .Some(GrantCheck { ticket: s.tickets, due_ms: now_ms + GRANT_CHECK_LIMIT_MS })
+            s.wants.push(.CheckGrant { ticket: s.tickets })
+        }
+    }
+}
+
+priv fn MeetingSession.drop_grant_check(mut s: MeetingSession) {
+    if s.live.grant_check is .None { return }
+    s.live.grant_check = .None
+    s.wants.push(.DropGrantCheck)
+}
+
+/// The answer to a `CheckGrant`, `.None` when it is not known.
+pub fn MeetingSession.grant_checked(mut s: MeetingSession, ticket: u64, allowed: Option<bool>) {
+    let .Some(check) = s.live.grant_check else { return }
+    if check.ticket != ticket || s.hearing != .Checking { return }
+    s.live.grant_check = .None
+    s.hearing = if allowed == .Some(false) { .Unheard } else { .Quiet }
+}
+
+// ADR 0017 D10
+/// Whether the call's app is on the microphone and playing, at each report of the watch.
+pub fn MeetingSession.call_app(mut s: MeetingSession, is_recording: bool, is_playing: bool, now_ms: i64) {
+    if !s.is_recording() { return }
+    // ADR 0017 D50
+    if !s.live.app_seen {
+        if !is_recording { return }
+        s.live.app_seen = true
+        // ADR 0017 D53
+        s.live.counts_quiet = false
+    }
+    let playing_changed = is_playing != s.live.app_plays
+    s.live.app_left = !is_recording
+    s.live.app_plays = is_playing
+    if is_recording {
+        s.live.grace_due = .None
+        return
+    }
+    // ADR 0017 D19
+    if s.is_paused { return }
+    if s.live.grace_due is .None || playing_changed && (s.live.grace_held || s.playing_hold(now_ms) > 0) { s.start_grace(now_ms) }
+}
+
+// ADR 0017 D10
+priv fn MeetingSession.playing_hold(s: MeetingSession, now_ms: i64) -> i64 { if s.live.app_plays { std.num.max(0i64, PLAYING_HEARD_WITHIN_MS - (now_ms - s.live.call_spoke_ms)) } else { 0 } }
+
+priv fn MeetingSession.start_grace(mut s: MeetingSession, now_ms: i64) {
+    let hold = s.playing_hold(now_ms)
+    s.live.grace_held = hold > 0
+    s.live.grace_due = .Some(now_ms + hold + CALL_END_GRACE_MS)
+}
+
+priv fn MeetingSession.quiet_due(s: MeetingSession) -> Option<i64> { if s.live.counts_quiet { .Some(s.live.spoke_ms + QUIET_END_MS) } else { .None } }
+
+/// When `tick` is next due; nothing is between calls.
+pub fn MeetingSession.next_due(s: MeetingSession) -> Option<i64> {
+    if !s.is_recording() || s.live.is_ending { return .None }
+    let due = s.live.next_minute_ms
+    if s.live.grace_due is .Some(at) { due = std.num.min(due, at) }
+    if s.quiet_due() is .Some(at) { due = std.num.min(due, at) }
+    if s.live.tag_due is .Some(at) { due = std.num.min(due, at) }
+    if s.live.grant_check is .Some(check) { due = std.num.min(due, check.due_ms) }
+    .Some(due)
+}
+
+/// Fires every timer due by `now_ms`, each at its own time.
+pub fn MeetingSession.tick(mut s: MeetingSession, now_ms: i64) {
+    loop {
+        let .Some(due) = s.next_due() else { return }
+        if due > now_ms { return }
+        s.fire(due)
+    }
+}
+
+priv fn MeetingSession.fire(mut s: MeetingSession, now_ms: i64) {
+    if s.live.tag_due == .Some(now_ms) {
+        s.live.tag_due = .None
+        s.marked_minute = .None
+        return
+    }
+    if s.live.grant_check is .Some(check) {
+        if check.due_ms == now_ms {
+            s.drop_grant_check()
+            s.hearing = .Quiet
+            return
+        }
+    }
+    // ADR 0017 D20
+    if s.live.next_minute_ms == now_ms {
+        s.live.next_minute_ms += MINUTE_STEP_MS
+        s.minute += 1
+        s.read_window()
+        return
+    }
+    let is_quiet = s.quiet_due() == .Some(now_ms)
+    s.stop(if is_quiet && s.live.grace_due != .Some(now_ms) { .Some(.Quiet) } else { .None })
+}
+
+// ADR 0017 D13
+/// Ends the call: the host stops the tracks, hears what is left, then tells `sorting` or `ended`.
+pub fn MeetingSession.stop(mut s: MeetingSession, ending: Option<awaaz.store.MeetingRecord.Ending>) {
+    let recording: Option<MeetingRecording> = if s.phase is .Recording(r) { .Some(r.clone()) } else { .None }
+    let .Some(ended) = recording else { return }
+    s.phase = .Stopping(ended)
+    s.marked_minute = .None
+    s.drop_grant_check()
+    s.live.is_ending = true
+    s.wants.push(.Stop { ending })
+}
+
+/// Every line is stored: the panel lets go of the call. What it gives back names the lines the voices leave.
+pub fn MeetingSession.closed(mut s: MeetingSession) -> Option<awaaz.meetings.MeetingEventContext> {
+    let context = s.event_context()
+    s.is_live = false
+    s.live = LiveMeeting {}
+    s.hearing = .Waiting
+    s.people = []
+    // ADR 0017 D22
+    s.excerpt = MeetingExcerpt.new()
+    context
+}
+
+// ADR 0016 D16
+/// The voices are being sorted.
+pub fn MeetingSession.sorting(mut s: MeetingSession) {
+    let recording: Option<MeetingRecording> = if s.phase is .Stopping(r) { .Some(r.clone()) } else { .None }
+    if recording is .Some(ended) { s.phase = .Sorting(ended.clone()) }
+}
+
+/// The meeting `id` is saved, or its end could not be; an end told late of an earlier call changes nothing.
+pub fn MeetingSession.ended(mut s: MeetingSession, id: std.Uuid) -> bool {
+    let is_shown = if s.recording() is .Some(shown) { shown.id == id } else { false }
+    if !is_shown { return false }
+    s.is_paused = false
+    s.event_title = .None
+    s.phase = .Idle
+    true
+}
+
+// ADR 0017 D14
+/// Quit ends the call at once.
+pub fn MeetingSession.end_at_quit(mut s: MeetingSession) {
+    s.drop_grant_check()
+    let _ = s.closed()
+    s.is_paused = false
+    s.marked_minute = .None
+    s.phase = .Idle
+}
+
+/// Lines were stored under `ids`; `meet` is the call's record in Meet, when it has one.
+pub fn MeetingSession.stored(mut s: MeetingSession, lines: [awaaz.meetings.HeardLine], ids: [i64], meet: Option<view awaaz.meetings.MeetSignals>, now_ms: i64) {
+    s.lines_stored += lines.len()
+    if !s.is_live { return }
+    s.excerpt.add(lines, ids)
+    let _ = s.meet_changed(meet, now_ms)
+}
+
+// ADR 0017 D45
+/// Meet's record of the call changed: its names go to the panel and to the lines they spoke. True when the panel changed.
+pub fn MeetingSession.meet_changed(mut s: MeetingSession, meet: Option<view awaaz.meetings.MeetSignals>, now_ms: i64) -> bool {
+    if !s.is_live || !s.is_recording() || !s.live.is_browser { return false }
+    let .Some(call) = meet else { return false }
+    let people: Vec<str> = []
+    for name in call.roster { if name != MeetingConversation.YOU { people.push(name.clone()) } }
+    let changed = people != s.people
+    if changed { s.people = move people }
+    if s.offer_calendar(meet) { changed = true }
+    if call.turns.is_empty() { return changed }
+    s.excerpt.name(awaaz.meetings.MeetMarks.from_signals(call, s.live.started_at_ms, now_ms)) || changed
+}
+
+// ADR 0017 D55
+priv fn MeetingSession.offer_calendar(mut s: MeetingSession, meet: Option<view awaaz.meetings.MeetSignals>) -> bool {
+    let invited: Option<str> = if s.event_context() is .Some(context) { context.invited.clone() } else { .None }
+    let name = if s.live.is_browser { invited_name(invited, meet) } else { invited }
+    s.excerpt.invite(name)
+}
+
+// ADR 0017 D60
+/// The calendar event the call is, unless its calendar was turned off since.
+pub fn MeetingSession.event_context(s: MeetingSession) -> Option<awaaz.meetings.MeetingEventContext> {
+    let .Some(event) = s.live.event else { return .None }
+    if event.calendar_id is .Some(id) { if s.calendars_off.contains(id) { return .None } }
+    .Some(event.context.clone())
+}
+
+/// Whether the call still has no event, so that a calendar just allowed or turned on is read.
+pub fn MeetingSession.wants_event(s: MeetingSession) -> bool { s.is_recording() && s.live.event is .None }
+
+// ADR 0017 D28
+/// The call is this event. What it gives back is the title to store, to be told with `titled`.
+pub fn MeetingSession.matched(mut s: MeetingSession, move context: awaaz.meetings.MeetingEventContext, calendar_id: Option<str>, meet: Option<view awaaz.meetings.MeetSignals>) -> Option<str> {
+    if !s.is_live { return .None }
+    let title = context.title.clone()
+    s.live.event = .Some(MatchedEvent { context, calendar_id: calendar_id.clone() })
+    s.use_event(meet)
+    title
+}
+
+// ADR 0017 D60
+/// The event's names are used, or taken back, after `calendars_off` changed.
+pub fn MeetingSession.use_event(mut s: MeetingSession, meet: Option<view awaaz.meetings.MeetSignals>) {
+    if !s.is_live || s.live.event is .None { return }
+    let names: Vec<str> = if s.event_context() is .Some(context) { context.known_names() } else { [] }
+    s.live.words.know(names)
+    let _ = s.offer_calendar(meet)
+}
+
+/// The calendar's title was stored for the call `id`.
+pub fn MeetingSession.titled(mut s: MeetingSession, id: std.Uuid, title: str) {
+    let is_shown = if s.recording() is .Some(shown) { shown.id == id } else { false }
+    if is_shown { s.event_title = .Some(title.clone()) }
+}
+
+/// What the Meetings page follows.
+pub fn MeetingSession.progress(s: MeetingSession, speakers_kept: u64) -> MeetingProgress { MeetingProgress { phase: s.phase.clone(), lines: s.lines_stored, speakers: speakers_kept, title: s.event_title.clone() } }

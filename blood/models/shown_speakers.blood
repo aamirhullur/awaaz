@@ -1,0 +1,120 @@
+namespace awaaz.models
+
+/// A name for a voice, and where it came from.
+@derive(Eq, Show)
+pub struct SpeakerName { pub name: str, pub source: awaaz.store.MeetingSpeakerRecord.NameSource }
+
+// ADR 0017 D55
+/// Which source's name wins, the least first; a name from no source in the order is never shown.
+fn name_rank(source: awaaz.store.MeetingSpeakerRecord.NameSource) -> u64 {
+    match source { .Person => 0, .Meet => 1, .Voiceprint => 2, .Calendar => 3, .You => 4 }
+}
+
+// ADR 0017 D55
+/// The one other person the event invited, unless Meet lists more than one other on the call.
+pub fn invited_name(invited: Option<str>, meet: Option<view awaaz.meetings.MeetSignals>) -> Option<str> {
+    if meet is .Some(signals) {
+        let others: u64 = 0
+        for name in signals.everyone() { if name != MeetingConversation.YOU { others += 1 } }
+        if others > 1 { return .None }
+    }
+    invited.clone()
+}
+
+/// The voiceprints a call's voices are matched with.
+pub struct KnownVoices { pub names: Vec<str> = [], pub embeddings: Vec<Vec<f32>> = [] }
+
+pub fn KnownVoices.new(move prints: Vec<awaaz.store.Voiceprint>) -> KnownVoices {
+    let out = KnownVoices {}
+    for print in move prints {
+        let awaaz.store.Voiceprint { name, embedding, .. } = move print
+        out.names.push(move name)
+        out.embeddings.push(move embedding)
+    }
+    out
+}
+
+/// The places of the voiceprints whose name `given` has.
+fn KnownVoices.taken(v: KnownVoices, given: Set<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..v.names.len() { if given.contains(v.names[i]) { out.push(i) } }
+    out
+}
+
+@derive(Eq, Hash, Show)
+pub enum ShownSpeaker {
+    Number(u64)
+    Name(str)
+}
+
+// ADR 0016 D28
+/// The speakers the meeting panel shows on the lines that are stored.
+@derive(Eq, Show)
+pub struct ShownSpeakers {
+    pub speakers: Vec<ShownSpeaker> = []
+    /// Where each speaker's name came from, `.None` for a number.
+    pub sources: Vec<Option<awaaz.store.MeetingSpeakerRecord.NameSource>> = []
+    /// Each stored line and its speaker's place in `speakers`.
+    pub lines: Vec<(i64, u64)> = []
+}
+
+/// What of them is written to the store.
+@derive(Eq)
+pub struct KeptSpeakers {
+    /// Counts the writes, so an older one never lands over a newer.
+    pub reading: i64
+    pub speakers: Vec<awaaz.store.MeetingSpeakerRecord>
+    pub lines: Map<i64, std.Uuid>
+}
+
+pub fn ShownSpeakers.add(mut s: ShownSpeakers, stored: [i64], number: Option<u64>, name: Option<SpeakerName>) {
+    if stored.is_empty() { return }
+    let place = s.place_of(number, name)
+    let .Some(at) = place else { return }
+    for line in stored { s.lines.push((line, at)) }
+}
+
+priv fn ShownSpeakers.place_of(mut s: ShownSpeakers, number: Option<u64>, name: Option<SpeakerName>) -> Option<u64> {
+    if name is .Some(given) {
+        for i in 0..s.speakers.len() { if s.speakers[i] is .Name(held) { if held == given.name { return .Some(i) } } }
+        s.speakers.push(.Name(given.name.clone()))
+        s.sources.push(.Some(given.source))
+        return .Some(s.speakers.len() - 1)
+    }
+    let .Some(n) = number else { return .None }
+    for i in 0..s.speakers.len() { if s.speakers[i] is .Number(held) { if held == n { return .Some(i) } } }
+    s.speakers.push(.Number(n))
+    s.sources.push(.None)
+    .Some(s.speakers.len() - 1)
+}
+
+/// The speakers as the store keeps them, each under the id `ids` holds for it, a new one the first time.
+pub fn ShownSpeakers.kept(s: ShownSpeakers, mut ids: Map<ShownSpeaker, std.Uuid>, reading: i64) -> KeptSpeakers needs { std.sys.Random } fails { std.os.Errno } {
+    let next: i64 = 0
+    for speaker in s.speakers { if speaker is .Number(n) { next = std.num.max(next, n.to_i64()) } }
+    let speakers: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    let places: Vec<std.Uuid> = []
+    for i in 0..s.speakers.len() {
+        let speaker: view ShownSpeaker = s.speakers[i]
+        let id = id_for(speaker, mut ids)?
+        places.push(id)
+        match speaker {
+            .Number(n) => speakers.push(awaaz.store.MeetingSpeakerRecord { id, label: n.to_i64() })
+            .Name(name) => {
+                next += 1
+                speakers.push(awaaz.store.MeetingSpeakerRecord { id, label: next, name: .Some(name.clone()), name_source: s.sources[i] })
+            }
+        }
+    }
+    speakers.sort_by { a, b => a.label.cmp(b.label) }
+    let lines: Map<i64, std.Uuid> = Map.new()
+    for (line, at) in s.lines { lines.insert(line, places[at]) }
+    KeptSpeakers { reading, speakers, lines }
+}
+
+priv fn id_for(speaker: ShownSpeaker, mut ids: Map<ShownSpeaker, std.Uuid>) -> std.Uuid needs { std.sys.Random } fails { std.os.Errno } {
+    if ids.get_view(speaker) is .Some(held) { return held.to_owned() }
+    let id = std.Uuid.v4()?
+    ids.insert(speaker.clone(), id)
+    id
+}

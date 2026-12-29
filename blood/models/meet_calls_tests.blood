@@ -1,0 +1,73 @@
+namespace awaaz.models
+
+const MEET_CODE: str = "abc-defg-hij"
+
+fn roster_in(code: str, names: [str]) -> MeetSignal { .Roster { names: [name.clone() for name in names], code: .Some(code.clone()) } }
+fn meet_roster(names: [str]) -> MeetSignal { roster_in(MEET_CODE, names) }
+fn meet_speaking(name: str, start_ms: i64) -> MeetSignal { .Speaking { name: name.clone(), start_ms } }
+fn meet_stopped(name: str, end_ms: i64) -> MeetSignal { .Stopped { name: name.clone(), end_ms } }
+fn meet_turn(name: str, start_ms: i64, end_ms: Option<i64>) -> awaaz.meetings.MeetSignals.Turn { awaaz.meetings.MeetSignals.Turn { name: name.clone(), start_ms, end_ms } }
+
+test "two tabs on one call feed one record" {
+    let calls = MeetCalls.new()
+    let told: Vec<(i64, MeetSignal)> = [
+        (1, meet_roster(["Ada Ode", "Rin Kato"])), (2, meet_roster(["Ada Ode", "Rin Kato", "Tomas Vel"])), (1, meet_speaking("Ada Ode", 1000)), (2, meet_speaking("Ada Ode", 1250)),
+        (2, meet_speaking("Rin Kato", 1500)), (1, meet_stopped("Ada Ode", 2000)), (2, meet_stopped("Ada Ode", 2250)), (1, meet_speaking("Rin Kato", 900)), (2, meet_stopped("Rin Kato", 1800)),
+    ]
+    for (call, signal) in told { calls.receive(signal, call, 0) }
+    let .Some(live) = calls.live() else { assert false; return }
+    assert live.roster == ["Ada Ode", "Rin Kato", "Tomas Vel"]
+    assert live.turns == [meet_turn("Ada Ode", 1000, .Some(2000)), meet_turn("Rin Kato", 1500, .Some(1800))]
+    assert calls.len() == 1
+}
+
+test "a peer that speaks before its roster joins the call when the roster comes" {
+    let calls = MeetCalls.new()
+    calls.receive(meet_roster(["Ada Ode", "Rin Kato"]), 1, 0)
+    calls.receive(meet_speaking("Ada Ode", 1000), 1, 0)
+    calls.receive(.Muted { value: true }, 2, 0)
+    calls.receive(meet_speaking("Rin Kato", 3000), 2, 0)
+    calls.receive(meet_roster(["Ada Ode", "Rin Kato", "Tomas Vel"]), 2, 0)
+    assert calls.len() == 1
+    let .Some(live) = calls.live() else { assert false; return }
+    assert live.muted == .Some(true)
+    assert live.roster == ["Ada Ode", "Rin Kato", "Tomas Vel"]
+    assert [turn.name.clone() for turn in live.turns] == ["Ada Ode", "Rin Kato"]
+}
+
+test "the call ends when the last peer leaves" {
+    let calls = MeetCalls.new()
+    calls.receive(meet_roster(["Ada Ode"]), 1, 5000)
+    calls.receive(meet_roster(["Ada Ode"]), 2, 5000)
+    calls.receive(meet_speaking("Ada Ode", 1000), 1, 5000)
+    calls.receive(.Left, 1, 5000)
+    assert (calls.live() is .Some(live) && live.turns == [meet_turn("Ada Ode", 1000, .None)])
+    calls.receive(.Left, 2, 5000)
+    assert calls.live() is .None
+    assert calls.at(0).turns == [meet_turn("Ada Ode", 1000, .Some(5000))]
+}
+
+test "different codes stay separate and a left from nobody is ignored" {
+    let calls = MeetCalls.new()
+    calls.receive(.Left, 7, 0)
+    assert calls.len() == 0
+    calls.receive(meet_roster(["Ada Ode"]), 1, 0)
+    calls.receive(roster_in("xyz-wvut-srq", ["Rin Kato"]), 2, 0)
+    assert calls.len() == 2
+    assert (calls.live() is .Some(live) && live.roster == ["Rin Kato"])
+}
+
+test "turning names from Meet off ends every call at once" {
+    let calls = MeetCalls.new()
+    calls.receive(meet_roster(["Ada Ode"]), 1, 0)
+    calls.receive(meet_speaking("Ada Ode", 1000), 1, 0)
+    calls.receive(roster_in("xyz-wvut-srq", ["Rin Kato"]), 2, 0)
+    calls.receive(meet_speaking("Rin Kato", 2000), 2, 0)
+    calls.end(5000)
+    assert calls.live() is .None
+    assert calls.len() == 2
+    for i in 0..calls.len() {
+        assert calls.at(i).left_at_ms == .Some(5000)
+        for turn in calls.at(i).turns { assert turn.end_ms == .Some(5000) }
+    }
+}

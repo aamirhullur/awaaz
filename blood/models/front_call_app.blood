@@ -1,0 +1,58 @@
+namespace awaaz.models
+
+/// An app that came forward or quit.
+@derive(Eq, Show)
+pub struct FrontApp { pub pid: i32, pub bundle_id: str, pub name: str }
+
+// ADR 0017 D50
+/// The app a meeting started by hand records: the one in front, while it can hold a call.
+pub struct FrontCallApp {
+    pub app: Option<CallApp> = .None
+    priv following: Option<i32> = .None
+    /// The app whose browser check is out, by the check's ticket.
+    priv reading: Option<(u64, CallApp)> = .None
+    priv tickets: u64 = 0
+}
+
+/// Whether an app is awaaz, in any of its builds.
+pub fn is_awaaz(bundle_id: str) -> bool { bundle_id == AWAAZ_ID || bundle_id.starts_with("com.razah.awaaz.") }
+pub const AWAAZ_ID: str = "com.razah.awaaz"
+
+pub fn FrontCallApp.new() -> FrontCallApp { FrontCallApp {} }
+
+pub fn FrontCallApp.start(f: FrontCallApp) -> ManualStart { if f.app is .Some(app) { .App(app.clone()) } else { .EveryApp } }
+
+/// Takes the app that came forward. What it gives back asks whether that app is a browser, for `browser_read` to answer.
+pub fn FrontCallApp.activated(mut f: FrontCallApp, front: FrontApp) -> Option<u64> {
+    if is_awaaz(front.bundle_id) { return .None }
+    f.reading = .None
+    f.following = .Some(front.pid)
+    f.app = .None
+    if CallApp.is_never_in_a_call(front.bundle_id) { return .None }
+    let app = CallApp.new(front.bundle_id, front.name)
+    if awaaz.meetings.CallApps.service_of_app(front.bundle_id) is .Some(_) || awaaz.core.Browsers.contains(front.bundle_id) {
+        f.app = .Some(app)
+        return .None
+    }
+    f.tickets += 1
+    f.reading = .Some((f.tickets, app))
+    .Some(f.tickets)
+}
+
+/// The answer to a browser check; one asked before another app came forward or this one quit is dropped.
+pub fn FrontCallApp.browser_read(mut f: FrontCallApp, ticket: u64, is_browser: bool) {
+    let app: Option<CallApp> = .None
+    if f.reading is .Some((asked, of)) {
+        if asked != ticket { return }
+        if is_browser { app = .Some(of.clone()) }
+    } else { return }
+    f.app = app
+    f.reading = .None
+}
+
+pub fn FrontCallApp.quit(mut f: FrontCallApp, front: FrontApp) {
+    if f.following != .Some(front.pid) { return }
+    f.following = .None
+    f.reading = .None
+    f.app = .None
+}

@@ -1,0 +1,234 @@
+namespace awaaz.models
+
+fn grapheme_count(s: str) -> f64 { let b: [u8] = s; let n = 0i64; let at: u64 = 0; while at < b.len() { at = std.text.next_grapheme_bytes(b, at); n += 1 }; n.to_f64() }
+/// The menu's font cannot be measured here: 7 points a character.
+fn menu_width(s: str) -> f64 { 7.0 * grapheme_count(s) }
+
+fn take_line(text: str, characters: f64) -> str { LastTakeSummary.first_line(text, characters, { s => grapheme_count(s) }) }
+fn menu_take_line(text: str) -> str { LastTakeSummary.first_line(text, TAKE_LINE_WIDTH, { s => menu_width(s) }) }
+fn many(text: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(text) }
+    out
+}
+
+test "an unknown app leaves it out" {
+    let apps: Vec<Option<str>> = [.None, .Some("")]
+    for app in apps { assert LastTakeSummary.new("9:38 AM", app, "Hi.", { s => menu_width(s) }).header == "Last take, 9:38 AM" }
+}
+
+test "a short take shows whole" {
+    let text = "Can you send the invoice to Priya by Friday?"
+    assert take_line(text, 60.0) == text
+}
+
+test "a line that just fits is not cut" {
+    let text = many("a", 60)
+    assert take_line(text, 60.0) == text
+}
+
+test "a long take is cut at a word with three periods" {
+    let line = take_line("Can you send the invoice to Priya by Friday and copy me on it? Thanks, and see you then.", 60.0)
+    assert line == "Can you send the invoice to Priya by Friday and copy me..."
+    assert line.len() <= 60
+}
+
+test "punctuation before the cut is dropped" { assert take_line("Can we do Thursday instead? I have the doctor on Wednesday.", 30.0) == "Can we do Thursday instead..." }
+
+test "a first word too wide is cut by character" {
+    let line = take_line("Antidisestablishmentarianism again", 12.0)
+    assert line == "Antidises..."
+    assert line.len() <= 12
+}
+
+test "only the first line with words is shown" { assert take_line("\n  Dear Priya,  \nThe invoice is attached.", 60.0) == "Dear Priya," }
+
+test "the menu measure cuts a long line" {
+    let text = many("word ", 40)
+    let line = menu_take_line(text)
+    assert line.ends_with("...")
+    assert menu_width(line) <= TAKE_LINE_WIDTH
+    assert line.len() < text.len()
+}
+
+test "a row gives its time app and text" {
+    let row = a_row(1, AFTERNOON, 2)
+    row.final_text = "Pushing the fix now."
+    row.app_name = .Some("Slack")
+    let calendar = Calendar { zone: time.TimeZone.utc() }
+    let summary = LastTakeSummary.of(row, calendar, { s => menu_width(s) })
+    assert summary.header == "Last take, ${calendar.time(AFTERNOON)} in Slack"
+    assert summary.first_line == "Pushing the fix now."
+}
+
+// ADR 0010 D108
+test "the line is the one the whole search gives" {
+    for kind in 0u64..MADE_KINDS {
+        for seed in 0u64..40 {
+            let text = made_text(kind, seed, 1 + seed * 2)
+            assert menu_take_line(text) == whole_search(text, TAKE_LINE_WIDTH, { s => menu_width(s) })
+            for room in [0.0f64, 1.0, 4.0, 12.0, 30.0, 60.0] { assert take_line(text, room) == whole_search(text, room, { s => grapheme_count(s) }) }
+        }
+    }
+}
+
+test "odd text gives the line the whole search gives" {
+    let dashes = many("-", 500)
+    let spaces = many(" ", 500)
+    let blanks = many("\u{200B}", 300)
+    let texts: Vec<str> = [
+        "", " ", "\n", " \n\t\n ", "a", "...", "\r\nHi", " \u{301}a b", dashes.clone(), "say hello$dashes world", "hello${dashes}x world", "a\n$dashes",
+        "a${spaces}b", "${spaces}a", "a$spaces", "$spaces\n${spaces}a b\n", "${blanks}a b",
+    ]
+    for text in texts { assert menu_take_line(text) == whole_search(text, TAKE_LINE_WIDTH, { s => menu_width(s) }) }
+}
+
+test "a long take is measured only at its start" {
+    let texts: Vec<str> = [many("careful words ", 3000), many("a", 6000), many("\u{8349}", 6000), "\n\n${many("b ", 6000)}"]
+    for text in texts {
+        let measured: Vec<f64> = []
+        let line = LastTakeSummary.first_line(text, TAKE_LINE_WIDTH, { s => { measured.push(grapheme_count(s)); menu_width(s) } })
+        assert line.ends_with("...")
+        assert measured.len() < 150
+        assert measured.all({ n => n < 250.0 })
+    }
+}
+
+/// The search that measures the whole line, which the cut one must match.
+fn whole_search(text: str, room: f64, width: (str) -> f64) -> str {
+    let line = first_full_line(text)
+    if width(line) <= room { return line }
+    let words = plain_words(line)
+    while words.len() > 1 {
+        words.truncate(words.len() - 1)
+        let cut = "${end_trimmed(std.text.join(words, " "))}..."
+        if width(cut) <= room { return cut }
+    }
+    let first = if words.is_empty() { "" } else { words[0].clone() }
+    while !first.is_empty() {
+        first = first[0..last_grapheme(first)].clone()
+        let cut = "${end_trimmed(first)}..."
+        if width(cut) <= room { return cut }
+    }
+    "..."
+}
+
+fn first_full_line(text: str) -> str {
+    let b: [u8] = text
+    let (lo, at) = (0u64, 0u64)
+    while at <= b.len() {
+        let is_end = at == b.len() || is_newline(scalar_at(b, at))
+        if is_end {
+            let line = trimmed_spaces(text[lo..at])
+            if !line.is_empty() { return line.to_owned() }
+        }
+        let next = if at < b.len() { std.text.next_grapheme_bytes(b, at) } else { at + 1 }
+        if is_end { lo = next }
+        at = next
+    }
+    ""
+}
+
+fn plain_words(line: str) -> Vec<str> {
+    let b: [u8] = line
+    let out: Vec<str> = []
+    let (lo, at) = (0u64, 0u64)
+    while at <= b.len() {
+        let next = if at < b.len() { std.text.next_grapheme_bytes(b, at) } else { at + 1 }
+        if at == b.len() || (line[at..next] == " ") {
+            if at > lo { out.push(line[lo..at].clone()) }
+            lo = next
+        }
+        at = next
+    }
+    out
+}
+
+fn last_grapheme(s: str) -> u64 {
+    let b: [u8] = s
+    let (at, last) = (0u64, 0u64)
+    while at < b.len() {
+        last = at
+        at = std.text.next_grapheme_bytes(b, at)
+    }
+    last
+}
+
+fn end_trimmed(s: str) -> str {
+    let out = s.clone()
+    while !out.is_empty() {
+        let at = last_grapheme(out)
+        let c = scalar_of(out, at)
+        if !std.text.is_whitespace(std.text.Char(c)) && !is_punctuation(c) { break }
+        out = out[0..at].clone()
+    }
+    out
+}
+fn scalar_of(s: str, at: u64) -> u32 { let b: [u8] = s; scalar_at(b, at) }
+
+const MADE_KINDS: u64 = 17
+
+fn made_text(kind: u64, seed: u64, count: u64) -> str {
+    let state = seed
+    let pieces = made_pieces(kind)
+    let gaps = made_gaps(kind)
+    let out = ""
+    for _ in 0..count {
+        out.push(pieces[any_index(mut state, pieces.len())])
+        out.push(gaps[any_index(mut state, gaps.len())])
+    }
+    out
+}
+
+/// Swift's `randomElement(using:)` over the tests' SplitMix.
+fn any_index(mut state: u64, count: u64) -> u64 {
+    let drawn = split_mix(mut state)
+    let least = (std.u64.MAX - count + 1) % count
+    while drawn.wrapping_mul(count) < least { drawn = split_mix(mut state) }
+    drawn.mul_hi(count)
+}
+
+@overflow(wrap)
+fn split_mix(mut state: u64) -> u64 {
+    state += 0x9E37_79B9_7F4A_7C15
+    let mixed = state
+    mixed = (mixed ^ (mixed >> 30)) * 0xBF58_476D_1CE4_E5B9
+    mixed = (mixed ^ (mixed >> 27)) * 0x94D0_49BB_1331_11EB
+    mixed ^ (mixed >> 31)
+}
+
+/// english, punctuated, marks, emoji, hebrew, arabic, arabicUnspaced, mixed, chinese, japanese, hindi, thai, tabs, spaces, zeroWidth, oneWord, lines
+fn made_pieces(kind: u64) -> Vec<str> {
+    match kind {
+        1 => ["-", "...", "?!", "(", ")", "yes,", "\"so\"", "&", "--", "Tea", "P.", "$$5"],
+        2 => ["e\u{301}", "\u{301}", "a\u{308}\u{323}", "n\u{303}o", "o\u{20DD}", "Z\u{335}"],
+        3 => ["\u{1F600}", "\u{1F469}\u{200D}\u{1F4BB}", "\u{1F1EB}\u{1F1F7}", "\u{1F1EB}", "\u{1F44D}\u{1F3FD}", "\u{2764}\u{FE0F}", "ok", "1\u{FE0F}\u{20E3}"],
+        4 => ["\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "\u{5D2}\u{5DF},", "\u{5D0}\u{5B8}", "(\u{5DB}\u{5DF})"],
+        5 | 6 => [
+            "\u{645}\u{631}\u{62D}\u{628}\u{627}", "\u{644}\u{627}", "\u{643}", "\u{627}\u{644}\u{644}\u{647}", "\u{633}\u{644}\u{627}\u{645}\u{60C}",
+            "\u{628}\u{64E}\u{64A}\u{652}\u{62A}", "\u{635}\u{644}\u{649}",
+        ]
+        7 => [
+            "plan", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "\u{645}\u{631}\u{62D}\u{628}\u{627}", "42,", "\u{8349}\u{539F}", "\u{202E}back\u{202C}", "\u{1F600}",
+            "e\u{301}t\u{E9}",
+        ]
+        8 => ["\u{8349}", "\u{539F}", "\u{4F1A}", "\u{8BAE}", "\u{FF0C}", "\u{3002}", "\u{3000}"],
+        9 => ["\u{304B}", "\u{3099}", "\u{30AB}", "\u{FF76}", "\u{FF9E}", "\u{4F1A}", "\u{3001}"],
+        10 => ["\u{915}\u{94D}\u{937}", "\u{928}\u{92E}\u{938}\u{94D}\u{924}\u{947}", "\u{93F}", "\u{930}\u{94D}"],
+        11 => ["\u{E2A}\u{E27}\u{E31}\u{E2A}", "\u{E14}\u{E35}", "\u{E19}\u{E49}\u{E33}"],
+        14 => ["\u{200B}", "\u{200D}", "\u{FEFF}", "\u{AD}", "\u{2060}", "\u{200F}", "at", "seven"],
+        15 => ["https://", "example", ".com/", "f", "i", "ffi", "AV", "-", "_", "?q=", "%20", "T."],
+        _ => ["I", "will", "move", "the", "garden", "review", "to", "Friday.", "Well,", "(maybe)"],
+    }
+}
+
+fn made_gaps(kind: u64) -> Vec<str> {
+    match kind {
+        6 | 8 | 9 | 11 | 15 => [""],
+        10 | 14 | 2 | 3 => ["", "", " "],
+        12 => [" ", "\t", "\t\t", " \t "],
+        13 => [" ", "  ", "          ", "\u{A0}", "\u{2003}"],
+        16 => [" ", " ", " ", " ", " ", " ", "\n", " \n\n ", "\r\n", "\u{2028}"],
+        _ => [" "],
+    }
+}

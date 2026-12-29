@@ -1,0 +1,164 @@
+namespace awaaz.models
+
+/// What changed between what was said and what was written, word by word.
+@derive(Eq, Show)
+pub struct WordChanges {
+    pub segments: Vec<WordChanges.Segment>
+}
+
+/// A word, or the punctuation that closes one, with whether a space goes before it.
+@derive(Eq, Show)
+pub struct WordChanges.Token {
+    pub text: str
+    pub spaced: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum WordChanges.Kind {
+    Kept
+    Removed
+    Added
+}
+
+@derive(Eq, Show)
+pub struct WordChanges.Segment {
+    pub kind: WordChanges.Kind
+    pub text: str
+    pub spaced: bool
+}
+
+pub fn WordChanges.new(said: str, written: str) -> WordChanges { WordChanges.of_tokens(WordChanges.tokens(said), WordChanges.tokens(written)) }
+
+// ADR 0011 D215
+pub fn WordChanges.of_tokens(said: [WordChanges.Token], written: [WordChanges.Token]) -> WordChanges {
+    let common = CommonRun.new(said, written)
+    let segments: Vec<WordChanges.Segment> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < said.len() || j < written.len() {
+        if i < said.len() && j < written.len() && common.said[i] == common.written[j] {
+            add(mut segments, .Kept, written[j])
+            i += 1
+            j += 1
+        } else if j == written.len() || (i < said.len() && common.can_drop(i, j)) {
+            add(mut segments, .Removed, said[i])
+            i += 1
+        } else {
+            add(mut segments, .Added, written[j])
+            j += 1
+        }
+    }
+    WordChanges { segments }
+}
+
+priv fn add(mut segments: Vec<WordChanges.Segment>, kind: WordChanges.Kind, token: WordChanges.Token) {
+    let count = segments.len()
+    if count > 0 && segments[count - 1].kind == kind {
+        if token.spaced { segments[count - 1].text.push(" ") }
+        segments[count - 1].text.push(token.text)
+    } else {
+        segments.push(WordChanges.Segment { kind, text: token.text.clone(), spaced: token.spaced })
+    }
+}
+
+// ADR 0011 D216
+/// The text's words, the punctuation that closes one a token of its own.
+pub fn WordChanges.tokens(text: str) -> Vec<WordChanges.Token> {
+    let tokens: Vec<WordChanges.Token> = []
+    for word in awaaz.meetings.pieces(text) {
+        let bytes: [u8] = word
+        let end = bytes.len()
+        while end > 1 && closes(bytes[end - 1]) { end -= 1 }
+        tokens.push(WordChanges.Token { text: word[0..end].clone(), spaced: true })
+        for at in end..bytes.len() { tokens.push(WordChanges.Token { text: word[at..at + 1].clone(), spaced: false }) }
+    }
+    tokens
+}
+
+priv fn closes(c: u8) -> bool { c == '.' || c == ',' || c == '?' || c == '!' || c == ';' || c == ':' }
+
+const UNWRITTEN: u32 = 0xFFFF_FFFF
+
+// ADR 0011 D215
+/// For every place in the two texts, whether dropping the next said word keeps the longest run of common words, a bit for each said word.
+priv struct CommonRun {
+    said: Vec<u32>
+    written: Vec<u32>
+    width: u64
+    rows: Vec<u64>
+}
+
+@overflow(wrap)
+priv fn CommonRun.new(said: [WordChanges.Token], written: [WordChanges.Token]) -> CommonRun {
+    let numbers: Map<str, u32> = Map.new()
+    let kept: Vec<u32> = Vec.with_capacity(written.len())
+    for token in written {
+        let next = numbers.len().to_u32()
+        let word = awaaz.core.lowercased(token.text)
+        let number = numbers.get(word) ?? next
+        if number == next { numbers.insert(word, number) }
+        kept.push(number)
+    }
+    let heard: Vec<u32> = Vec.with_capacity(said.len())
+    for token in said { heard.push(numbers.get(awaaz.core.lowercased(token.text)) ?? UNWRITTEN) }
+    let width = (said.len() + 63) / 64
+    let places: Vec<u64> = Vec.filled(numbers.len() * width, 0)
+    for at in 0..heard.len() {
+        if heard[at] == UNWRITTEN { continue }
+        let place = heard.len() - 1 - at
+        places[heard[at].to_u64() * width + place / 64] |= 1u64 << (place % 64).to_u32()
+    }
+    let rows: Vec<u64> = Vec.filled((written.len() + 1) * width, std.u64.MAX)
+    let j = written.len()
+    while j > 0 {
+        j -= 1
+        let word = kept[j].to_u64() * width
+        let carry: u64 = 0
+        for part in 0..width {
+            let below = rows[(j + 1) * width + part]
+            let hits = below & places[word + part]
+            let sum = below + hits
+            let carried = sum + carry
+            carry = if sum < below || carried < sum { 1 } else { 0 }
+            rows[j * width + part] = carried | (below & ~hits)
+        }
+    }
+    CommonRun { said: heard, written: kept, width, rows }
+}
+
+priv fn CommonRun.can_drop(c: CommonRun, i: u64, j: u64) -> bool {
+    let place = c.said.len() - 1 - i
+    (c.rows[j * c.width + place / 64] >> (place % 64).to_u32()) & 1 == 1
+}
+
+// ADR 0011 D136
+/// Whether a word changed, and not only the punctuation, so the page says what was heard.
+pub fn WordChanges.differ_in_words(c: WordChanges) -> bool {
+    for segment in c.segments {
+        if segment.kind != .Kept && awaaz.meetings.any_character(segment.text, { c => awaaz.meetings.is_letter_or_number(c) }) { return true }
+    }
+    false
+}
+
+/// A run of what was heard, struck through when it was not written.
+@derive(Eq, Show)
+pub struct HeardRun {
+    pub text: str
+    pub is_removed: bool
+}
+
+pub fn heard_runs(changes: WordChanges) -> Vec<HeardRun> {
+    let runs: Vec<HeardRun> = []
+    for segment in changes.segments {
+        if segment.kind == .Added { continue }
+        if segment.spaced && !runs.is_empty() { runs.push(HeardRun { text: " ", is_removed: false }) }
+        runs.push(HeardRun { text: segment.text.clone(), is_removed: segment.kind == .Removed })
+    }
+    runs
+}
+
+pub fn heard_text(changes: WordChanges) -> str {
+    let out = ""
+    for run in heard_runs(changes) { out.push(run.text) }
+    out
+}
