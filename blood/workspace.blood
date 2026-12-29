@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "bench", "mac", "unicode", "words", "writing"]
+    members: ["core", "bench", "mac", "unicode", "words", "writing", "cli"]
 }
