@@ -1,0 +1,807 @@
+namespace awaaz.fixes
+
+/// A spell checker that corrects only the words it is given.
+priv struct Spelling {
+    misspelled: Vec<(str, Vec<str>)> = []
+    // ADR 0009 D162
+    known: Vec<str> = []
+}
+
+priv layer FakeSpelling(move s: Spelling): awaaz.words.SpellChecking {
+    fn guesses(word: str) -> Option<Vec<str>> {
+        for pair in s.misspelled {
+            if pair.0 == word { return .Some(pair.1.clone()) }
+        }
+        .None
+    }
+    fn knows(word: str) -> bool { s.known.contains(word) }
+}
+
+priv const NOW_MS: i64 = 1_758_307_200_000
+priv const DAY_MS: i64 = 86_400_000
+
+priv fn take_id() -> std.Uuid { id(1) }
+priv fn id(n: u64) -> std.Uuid { std.Uuid { hi: 7, lo: n } }
+
+/// One take and the edit made to it: what the engine heard, and the text after the edit.
+priv struct Case {
+    heard: str
+    after: str
+    knowing: FixKnowledge = FixKnowledge {}
+    over: Vec<awaaz.core.HeardTranscript> = []
+    locale: str = "en_US"
+    from_fallback: bool = false
+    from_writing_mode: bool = false
+    spelling: Spelling = Spelling {}
+}
+
+priv fn shaped(transcript: str, k: FixKnowledge, locale: str) -> awaaz.core.ShapedText {
+    let rules = k.typed.clone()
+    for r in k.learned { rules.push(r.clone()) }
+    let matcher = awaaz.words.DictionaryMatcher.with_replacements(k.words, rules, [], awaaz.words.ScreenWords.new())
+    awaaz.writing.Shaper.new(rules, k.snippets).shaped_with_provenance(transcript, .Dictate, locale, .Some(matcher))
+}
+
+priv fn decide(move c: Case) -> Vec<FixDecision> {
+    let text = shaped(c.heard, c.knowing, c.locale)
+    let fix = ObservedFix {
+        before: text.text.clone(), after: c.after.clone(), shaped: text, take_id: take_id(), locale: c.locale.clone()
+        from_fallback: c.from_fallback, from_writing_mode: c.from_writing_mode, at_ms: NOW_MS
+    }
+    [move x.decision for x in move candidates(fix, c.knowing, c.over, move c.spelling)]
+}
+
+priv fn candidates(
+    fix: ObservedFix, knowing: FixKnowledge, over: Vec<awaaz.core.HeardTranscript>, move spelling: Spelling,
+) -> Vec<FixCandidate> {
+    provide { FakeSpelling(move spelling) } {
+        FixLearner.decide<std.Malformed>(fix, knowing, { _ => over.clone() })
+    }
+}
+
+/// A fix to a take shaped with no dictionary at all, `before` being what was pasted.
+priv fn fix_of(heard: str, before: Option<str>, after: str) -> ObservedFix {
+    let text = shaped(heard, FixKnowledge {}, "en_US")
+    ObservedFix {
+        before: match before { .Some(b) => b.clone(), .None => text.text.clone() }, after: after.clone(), shaped: text, take_id: take_id(), locale: "en_US"
+        at_ms: NOW_MS
+    }
+}
+
+priv fn decided(fix: ObservedFix, knowing: FixKnowledge, move spelling: Spelling) -> Vec<FixDecision> {
+    [move x.decision for x in move candidates(fix, knowing, [], move spelling)]
+}
+
+priv fn rule(spoken: str, written: str) -> awaaz.core.Replacement {
+    awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }
+}
+
+priv fn transcript(text: str, days_ago: i64, n: u64) -> awaaz.core.HeardTranscript {
+    awaaz.core.HeardTranscript { take_id: id(n), started_at_ms: NOW_MS - days_ago * DAY_MS, text: text.clone() }
+}
+
+priv fn pending(heard: str, written: str, days_ago: i64, take: std.Uuid) -> awaaz.core.PendingFix {
+    awaaz.core.PendingFix.new(awaaz.core.PendingFix {
+        heard: heard.clone(), written: written.clone(), take_id: take, at_ms: NOW_MS - days_ago * DAY_MS
+    })
+}
+
+priv fn pendings(heard: str, written: str, days: [i64]) -> Vec<awaaz.core.PendingFix> {
+    [pending(heard, written, d, id(500 + d.to_u64())) for d in days]
+}
+
+priv fn expect(got: Vec<FixDecision>, want: Vec<FixDecision>) needs { std.test.Asserts } {
+    std.test.assert_eq("decision", got, want)
+}
+
+test "oneFixOfAnUncommonHeardWordLearns" {
+    expect(
+        decide(Case { heard: "log into Etme and check the claim", after: "log into Aetme and check the claim" })
+        [.Learn { heard: "etme", written: "Aetme", kind: .OneFix }])
+}
+
+test "fixesLikeTheFirstTryOfAwaaz" {
+    expect(
+        decide(Case {
+            heard: "So you're saying now this should work with Avas"
+            after: "So you're saying now this should work with awaaz?"
+        })
+        [.Learn { heard: "avas", written: "awaaz", kind: .OneFix }])
+    expect(
+        decide(Case {
+            heard: "So you're saying now this should work with Avas"
+            after: "So you're saying now this should work with awaaz?"
+            spelling: Spelling { misspelled: [("awaaz", ["awaits", "away"])] }
+        })
+        [.Learn { heard: "avas", written: "awaaz", kind: .OneFix }])
+    expect(
+        decide(Case {
+            heard: "we only kept it for the gimbal sync step"
+            after: "we only kept it for the gimbax sync step"
+            spelling: Spelling { known: ["gimbal"] }
+        })
+        [.Pending { heard: "gimbal", written: "gimbax", reason: .NeedsSecondFix }])
+    expect(
+        decide(Case {
+            heard: "so the app name came out as Abyss again in my last note"
+            after: "so the app name came out as awaaz again in my last note"
+        })
+        [.Reject(.AddWrittenAsWord { word: "awaaz", because: .CommonHeard })])
+}
+
+test "aPossessiveIsStrippedFromBothSides" {
+    expect(
+        decide(Case { heard: "check Etme's portal for the claim", after: "check Aetme's portal for the claim" })
+        [.Learn { heard: "etme", written: "Aetme", kind: .OneFix }])
+    expect(
+        decide(Case { heard: "check Etme portal for the claim", after: "check Etme's portal for the claim" })
+        [.Reject(.FormattingOnly)])
+}
+
+test "aPluralIsKeptOnBothSides" {
+    expect(
+        decide(Case { heard: "both Etmes sent the claim today", after: "both Aetmes sent the claim today" })
+        [.Learn { heard: "etmes", written: "Aetmes", kind: .OneFix }])
+    expect(
+        decide(Case { heard: "the postgres server is down again", after: "the Postgres server is down again" })
+        [.Learn { heard: "postgres", written: "Postgres", kind: .OneFix }])
+}
+
+test "aFixInARuleIsAMisfire" {
+    let rule = rule("post grass", "Postgres")
+    expect(
+        decide(Case {
+            heard: "the post grass server is down again today"
+            after: "the post grass server is down again today"
+            knowing: FixKnowledge { learned: [rule.clone()] }
+        })
+        [.Misfire { by: .Replacement(rule.clone()), typed: "post grass" }])
+}
+
+test "recasingWhatARuleWroteIsNeither" {
+    let rule = rule("see vix", "cvix")
+    expect(
+        decide(Case {
+            heard: "open see vix and the other pane"
+            after: "open CVIX and the other pane"
+            knowing: FixKnowledge { typed: [rule.clone()] }
+        })
+        [.Reject(.RuleCaseOnly)])
+}
+
+test "aSnippetIsNeverLearnedFrom" {
+    let knowledge = FixKnowledge {
+        snippets: [awaaz.core.Snippet { trigger: "my email", text: "sam at example dot com" }]
+    }
+    expect(
+        decide(Case {
+            heard: "send it to my email please and thanks"
+            after: "send it to sam at exemple dot com please and thanks"
+            knowing: knowledge.clone()
+        })
+        [.Reject(.Snippet)])
+}
+
+test "wordsAcrossARemovedWordWereNotHeardTogether" {
+    let knowledge = FixKnowledge { typed: [rule("um", "")] }
+    expect(
+        decide(Case {
+            heard: "we use Zed um Fokus for the editor now"
+            after: "we use Zedfokus for the editor now"
+            knowing: knowledge.clone()
+        })
+        [.Reject(.NotHeardTogether)])
+}
+
+test "aFixToTheWordThatTookACapitalLearns" {
+    expect(
+        decide(Case { heard: "Um, etme has the claim", after: "Aetme has the claim" })
+        [.Learn { heard: "etme", written: "Aetme", kind: .OneFix }])
+    expect(decide(Case { heard: "Um, quorvel is up", after: "quorvel is up" }), [.Reject(.RuleCaseOnly)])
+}
+
+test "aWordThatSoundsDifferentIsNotAdded" {
+    expect(
+        decide(Case { heard: "tell a carrot the build is ready now", after: "tell Grindlow the build is ready now" })
+        [.Reject(.SoundsDifferent)])
+    let never = FixKnowledge {
+        never_learn: [awaaz.core.NeverLearnPair.new("a carrot", "Acare", .UndoneTwice, .None)]
+    }
+    expect(
+        decide(Case {
+            heard: "tell a carrot the build is ready now"
+            after: "tell Acare the build is ready now"
+            knowing: never.clone()
+        })
+        [.Reject(.NeverLearn)])
+}
+
+test "aCommonWordAloneNeverBecomesARule" {
+    expect(
+        decide(Case {
+            heard: "check the logs, cash. Then rebuild it"
+            after: "check the logs, cache. Then rebuild it"
+        })
+        [.Reject(.CommonHeard)])
+    let knowledge = FixKnowledge { typed: [rule("clean", "purge")] }
+    expect(
+        decide(Case {
+            heard: "first clean, cash then rebuild it"
+            after: "first purge, cache then rebuild it"
+            knowing: knowledge.clone()
+        })
+        [.Pending { heard: "cash then", written: "cache then", reason: .NeedsRepeatedFix }])
+    expect(
+        decide(Case {
+            heard: "first clean cash, then rebuild it"
+            after: "first purge cache, then rebuild it"
+            knowing: knowledge.clone()
+        })
+        [.Reject(.CommonHeard)])
+}
+
+test "wordsRunTogetherTeachNothingFromOneFix" {
+    expect(
+        decide(Case {
+            heard: "what do you think about packaging this unproductionalizing this"
+            after: "what do you think about packaging this and productionalizing this"
+        })
+        [
+            .Pending {
+                heard: "this unproductionalizing"
+                written: "this and productionalizing"
+                reason: .NeedsRepeatedFix
+            }
+        ])
+    expect(
+        decide(Case {
+            heard: "we could package this. Unproductionalizing it comes after that though"
+            after: "we could package this. And productionalizing it comes after that though"
+        })
+        [.Pending { heard: "unproductionalizing it", written: "and productionalizing it", reason: .NeedsRepeatedFix }])
+    expect(
+        decide(Case {
+            heard: "we could package this. Unproductionalizing, it comes after that though"
+            after: "we could package this. And productionalizing, it comes after that though"
+        })
+        [.Reject(.EverydayWritten)])
+    expect(
+        decide(Case {
+            heard: "ask in the clawd code channel about the build"
+            after: "ask in the clawde code channel about the build"
+        })
+        [.Learn { heard: "clawd", written: "clawde", kind: .OneFix }])
+    expect(
+        decide(Case {
+            heard: "ask in the clawd code channel about the build"
+            after: "ask in the Clawde code. channel about the build"
+        })
+        [.Learn { heard: "clawd", written: "Clawde", kind: .OneFix }])
+    expect(
+        decide(Case {
+            heard: "ask in the claud coad channel about the build"
+            after: "ask in the Claude Code channel about the build"
+        })
+        [.Learn { heard: "claud coad", written: "Claude Code", kind: .OneFix }])
+}
+
+test "aSecondFixOfACommonWordStillTeachesNothing" {
+    let knowledge = FixKnowledge {
+        pending: [pending("the cash", "the cache", 1, id(101)), pending("cash", "cache", 1, id(102))]
+    }
+    expect(
+        decide(Case {
+            heard: "clear the cash before you build it"
+            after: "clear the cache before you build it"
+            knowing: knowledge.clone()
+        })
+        [.Pending { heard: "the cash", written: "the cache", reason: .NeedsRepeatedFix }])
+}
+
+test "squashMergeIsLearnedInTheThirdTake" {
+    let first = decide(Case { heard: "Yes, you can squash more jet now", after: "Yes, you can squash merge now" })
+    expect(first.clone(), [.Pending { heard: "squash more jet", written: "squash merge", reason: .NeedsRepeatedFix }])
+    let once = FixKnowledge { pending: [pending("squash more jet", "squash merge", 1, id(103))] }
+    expect(
+        decide(Case {
+            heard: "Okay, so squash more jet it"
+            after: "Okay, so squash merge it"
+            knowing: once.clone()
+        })
+        [.Pending { heard: "squash more jet", written: "squash merge", reason: .NeedsRepeatedFix }])
+    let twice = FixKnowledge {
+        pending: [
+            pending("squash more jet", "squash merge", 3, id(104))
+            pending("squash more jet", "squash merge", 1, id(105))
+        ]
+    }
+    expect(
+        decide(Case {
+            heard: "fine then squash more jet it"
+            after: "fine then squash merge it"
+            knowing: twice.clone()
+        })
+        [.Learn { heard: "squash more jet", written: "squash merge", kind: .RepeatedFix }])
+    let same_take = FixKnowledge {
+        pending: [
+            pending("squash more jet", "squash merge", 1, take_id())
+            pending("squash more jet", "squash merge", 1, id(107))
+        ]
+    }
+    expect(
+        decide(Case {
+            heard: "fine then squash more jet it"
+            after: "fine then squash merge it"
+            knowing: same_take.clone()
+        })
+        [.Pending { heard: "squash more jet", written: "squash merge", reason: .NeedsRepeatedFix }])
+    let march = FixKnowledge {
+        pending: [
+            pending("squash march", "squash merge", 9, id(108))
+            pending("squash march", "squash merge", 2, id(109))
+        ]
+    }
+    expect(
+        decide(Case {
+            heard: "you can squash march. Then ship it"
+            after: "you can squash merge. Then ship it"
+            knowing: march.clone()
+        })
+        [.Learn { heard: "squash march", written: "squash merge", kind: .RepeatedFix }])
+    let merge_it = FixKnowledge {
+        pending: [
+            pending("squash more jet", "squash merge it", 4, id(110))
+            pending("squash more jet", "squash merge it", 2, id(111))
+        ]
+    }
+    expect(
+        decide(Case {
+            heard: "Yes, squash more jet and clean it up"
+            after: "Yes, squash merge it and clean it up"
+            knowing: merge_it.clone()
+        })
+        [.Learn { heard: "squash more jet", written: "squash merge it", kind: .RepeatedFix }])
+    expect(
+        decide(Case { heard: "I'm good to squash merchet", after: "I'm good to squash merge it" })
+        [.Pending { heard: "squash merchet", written: "squash merge it", reason: .NeedsRepeatedFix }])
+    expect(
+        decide(Case { heard: "you can squash mode now", after: "you can squash merge now" })
+        [.Reject(.SoundsDifferent)])
+}
+
+test "aCommonWordFixedIntoADictionaryWordIsLearnedInTheThirdTake" {
+    let words: Vec<str> = ["ayvon"]
+    let first = decide(Case {
+        heard: "check the git status of my evan notes please"
+        after: "check the git status of my ayvon notes please"
+        knowing: FixKnowledge { words: words.clone() }
+    })
+    expect(first.clone(), [.Pending { heard: "my evan", written: "my ayvon", reason: .NeedsRepeatedFix }])
+    let twice = FixKnowledge {
+        words: words.clone()
+        pending: [pending("my evan", "my ayvon", 3, id(112)), pending("my evan", "my ayvon", 1, id(113))]
+    }
+    expect(
+        decide(Case {
+            heard: "are there any worktrees in my evan notes"
+            after: "are there any worktrees in my ayvon notes"
+            knowing: twice.clone()
+        })
+        [.Learn { heard: "my evan", written: "my ayvon", kind: .RepeatedFix }])
+    expect(
+        decide(Case {
+            heard: "check the git status of my evan notes please"
+            after: "check the git status of my ayvon notes please"
+        })
+        [.Reject(.AddWrittenAsWord { word: "ayvon", because: .CommonHeard })])
+}
+
+test "aCapitalTheRuleBringsBackIsLowered" {
+    expect(
+        decide(Case {
+            heard: "March it now and then ship the release"
+            after: "Merge it now and then ship the release"
+        })
+        [.Pending { heard: "march it", written: "merge it", reason: .NeedsRepeatedFix }])
+}
+
+test "digitsNeverTeachARule" {
+    expect(
+        decide(Case { heard: "we need 15 more chairs for the hall", after: "we need 50 more chairs for the hall" })
+        [.Reject(.Digits)])
+    expect(
+        decide(Case { heard: "I called 8 now about the claim today", after: "I called Aetme about the claim today" })
+        [.Reject(.AddWrittenAsWord { word: "Aetme", because: .Digits })])
+}
+
+test "aDigitFixOnNeverLearnOrATypoIsNotAdded" {
+    let never = FixKnowledge { never_learn: [awaaz.core.NeverLearnPair.new("8 now", "Aetme", .Removed, .None)] }
+    expect(
+        decide(Case {
+            heard: "I called 8 now about the claim today"
+            after: "I called Aetme about the claim today"
+            knowing: never.clone()
+        })
+        [.Reject(.NeverLearn)])
+    let written = FixKnowledge {
+        never_learn: [awaaz.core.NeverLearnPair.new("gpt for oh", "gpt4o", .Removed, .None)]
+    }
+    expect(
+        decide(Case {
+            heard: "please switch the model over to gpt for oh for this run"
+            after: "please switch the model over to gpt4o for this run"
+            knowing: written.clone()
+        })
+        [.Reject(.NeverLearn)])
+    expect(
+        decide(Case {
+            heard: "I called 8 now about the claim today"
+            after: "I called Aetem about the claim today"
+            spelling: Spelling { misspelled: [("Aetem", ["Aetme", "Satan"])] }
+        })
+        [.Reject(.Typo)])
+}
+
+test "hinglishIsNeverLearned" {
+    expect(
+        decide(Case {
+            heard: "log into Etme and check the claim"
+            after: "log into Aetme and check the claim"
+            locale: "hi_IN"
+        })
+        [.Reject(.NotEnglish)])
+    expect(
+        decide(Case {
+            heard: "please book the Etme room for today"
+            after: "please book the \u{90F}\u{91F}\u{92E}\u{93E} room for today"
+        })
+        [.Reject(.OtherScript)])
+}
+
+test "neverFromTheFallbackEngineOrAWritingMode" {
+    expect(
+        decide(Case {
+            heard: "log into Etme and check the claim"
+            after: "log into Aetme and check the claim"
+            from_fallback: true
+        })
+        [.Reject(.FallbackEngine)])
+    expect(
+        decide(Case {
+            heard: "log into Etme and check the claim"
+            after: "log into Aetme and check the claim"
+            from_writing_mode: true
+        })
+        [.Reject(.WritingMode)])
+}
+
+test "aSwappedLetterTypoIsRejectedEvenCapitalised" {
+    let spelling = Spelling { misspelled: [("Aetem", ["Aetme", "Satan"])] }
+    expect(
+        decide(Case {
+            heard: "log into Etme and check the claim"
+            after: "log into Aetem and check the claim"
+            spelling: spelling.clone()
+        })
+        [.Reject(.Typo)])
+}
+
+test "aLowercaseWordTheCheckerCorrectsToACommonWordIsATypo" {
+    let spelling = Spelling { misspelled: [("atena", ["athena", "arena"])] }
+    expect(
+        decide(Case {
+            heard: "log into Etena and check the claim"
+            after: "log into atena and check the claim"
+            spelling: spelling.clone()
+        })
+        [.Reject(.Typo)])
+}
+
+test "aCapitalisedNameTheCheckerDoesNotKnowIsNotATypo" {
+    let spelling = Spelling { misspelled: [("Aetme", ["Etme", "Aetmes"])] }
+    expect(
+        decide(Case {
+            heard: "log into Etme and check the claim"
+            after: "log into Aetme and check the claim"
+            spelling: spelling.clone()
+        })
+        [.Learn { heard: "etme", written: "Aetme", kind: .OneFix }])
+}
+
+test "caseOnlyCountsForAnUncommonOrInnerCapitalForm" {
+    expect(
+        decide(Case { heard: "open the claude md file in the repo", after: "open the Claude MD file in the repo" })
+        [.Pending { heard: "claude md", written: "Claude MD", reason: .NeedsSecondFix }])
+    expect(
+        decide(Case { heard: "talk to mark later about the plan", after: "talk to Mark later about the plan" })
+        [.Reject(.CaseOnlyCommon)])
+}
+
+test "aSecondFixInAnotherTakeLearns" {
+    let knowledge = FixKnowledge { pending: [pending("claude md", "Claude MD", 1, id(114))] }
+    expect(
+        decide(Case {
+            heard: "open the claude md file in the repo"
+            after: "open the Claude MD file in the repo"
+            knowing: knowledge.clone()
+        })
+        [.Learn { heard: "claude md", written: "Claude MD", kind: .SecondFix }])
+}
+
+test "aSingleWordPasteNeverTeaches" {
+    expect(decide(Case { heard: "Etme", after: "Aetme" }), [.Reject(.TooMuchChanged { percent: 100 })])
+}
+
+test "commonHeardOffersTheWrittenWord" {
+    for c in [
+        ("this is thick enough for now", "this is theek enough for now", "theek"),
+        ("ping Atlas about the release plan", "ping Athlas about the release plan", "Athlas"),
+        ("tell a carrot the build is ready now", "tell Acare the build is ready now", "Acare"),
+        ("the post grass server is down again today", "the Postgres server is down again today", "Postgres"),
+    ] {
+        expect(
+            decide(Case { heard: c.0.clone(), after: c.1.clone() })
+            [.Reject(.AddWrittenAsWord { word: c.2.clone(), because: .CommonHeard })])
+    }
+}
+
+test "homophonesWaitForRepeatedFixes" {
+    for c in [
+        ("clear the cash before you build it", "clear the cache before you build it", "the cash", "the cache"),
+        ("I put it over their by the door", "I put it over there by the door", "over their", "over there"),
+        ("send it to Mark before lunch today", "send it to Marc before lunch today", "to mark", "to Marc"),
+        ("send it to John before lunch today", "send it to Jon before lunch today", "to john", "to Jon"),
+    ] {
+        expect(
+            decide(Case { heard: c.0.clone(), after: c.1.clone() })
+            [.Pending { heard: c.2.clone(), written: c.3.clone(), reason: .NeedsRepeatedFix }])
+    }
+}
+
+test "shapeGates" {
+    let rows: Vec<(str, str, FixRejection)> = [
+        ("log into Etme and check the claim", "log into Etme and check the claim", .Unchanged),
+        ("log into Etme and check the claim", "log into Etme, and check the claim!", .Unchanged),
+        ("log into Etme and check the claim", "log into Etme now and check the claim", .NotASubstitution),
+        ("log into Etme and check the claim", "log into and check the claim", .NotASubstitution),
+        ("one two three four five six seven eight nine ten eleven twelve", "one two three four the big red dog nine ten eleven twelve", .TooManyWords),
+        ("one two three four five six seven eight nine ten eleven twelve", "uno two tres four cinco six siete eight nine ten eleven twelve", .TooManyChanges(4)),
+        ("log into Etme and check", "sign into Aetme and check", .TooMuchChanged { percent: 40 }),
+        ("its going to rain later today", "it's going to rain later today", .FormattingOnly),
+        ("it is going to rain later today", "it's going to rain later today", .FormattingOnly),
+        ("send an e mail to the team now", "send an email to the team now", .FormattingOnly),
+        ("send an e-mail to the team now", "send an email to the team now", .FormattingOnly),
+        ("clear the cache before you build", "clear the caches before you build", .FormattingOnly),
+        ("we do not ship on fridays here", "we don't ship on fridays here", .FormattingOnly),
+    ]
+    for c in rows {
+        if c.2 is .TooMuchChanged { percent: _ } {
+            assert decide(Case { heard: c.0.clone(), after: "sign into Aetme and check" }).len() == 2
+            expect(
+                decide(Case { heard: c.0.clone(), after: "sign onto Aetme and check" })
+                [.Reject(.TooMuchChanged { percent: 60 })])
+        } else {
+            expect(decide(Case { heard: c.0.clone(), after: c.1.clone() }), [.Reject(c.2.clone())])
+        }
+    }
+}
+
+test "conflictsReject" {
+    let fix = fix_of("log into Etme and check the claim", .None, "log into Aetme and check the claim")
+    let rows: Vec<(FixKnowledge, FixRejection)> = [
+        (FixKnowledge { never_learn: [awaaz.core.NeverLearnPair.new("Etme", "AETME", .Removed, .None)] }, .NeverLearn),
+        (FixKnowledge { typed: [rule("ETME", "Mount Etme")] }, .TypedRule(rule("ETME", "Mount Etme"))),
+        (FixKnowledge { learned: [rule("etme", "Aetme")] }, .AlreadyLearned),
+        (FixKnowledge { typed: [rule("aetme", "Aetme Inc")] }, .WrittenIsHeardSide),
+        (FixKnowledge { snippets: [awaaz.core.Snippet { trigger: "Etme", text: "Mount Etme, Sicily" }] }, .SnippetTrigger),
+    ]
+    for c in rows { expect(decided(fix, c.0, Spelling {}), [.Reject(c.1.clone())]) }
+}
+
+test "aFixInAMatcherWordIsAMisfireNotAnInverseRule" {
+    let heard = "log into Etme and check the claim"
+    let knowledge = FixKnowledge { words: ["Aetme"] }
+    assert shaped(heard, knowledge, "en_US").text.contains("Aetme")
+    expect(
+        decide(Case { heard: heard.clone(), after: heard, knowing: knowledge })
+        [.Misfire { by: .Matcher("Aetme"), typed: "Etme" }])
+}
+
+test "aPairOnNeverLearnIsNotLearnedAsAPhrase" {
+    let never = FixKnowledge {
+        never_learn: [awaaz.core.NeverLearnPair.new("a carrot", "Acare", .UndoneTwice, .None)]
+        pending: [pending("tell a carrot", "tell Acare", 1, id(41)), pending("tell a carrot", "tell Acare", 2, id(42))]
+    }
+    expect(
+        decide(Case {
+            heard: "tell a carrot the build is ready now", after: "tell Acare the build is ready now", knowing: never
+        })
+        [.Reject(.NeverLearn)])
+}
+
+test "commonWordsLeftAsHeardAreNeverLearned" {
+    let after = "you can squash merge now"
+    let heard = "you can squash march now"
+    let learned: FixDecision = .Learn { heard: "squash march", written: "squash merge", kind: .RepeatedFix }
+    let left = pendings("squash march", "squash merge", [1, 2])
+    let said: Vec<awaaz.core.HeardTranscript> = [transcript("then squash march it", 5, 71)]
+    expect(
+        decide(Case { heard: heard.clone(), after: after.clone(), knowing: FixKnowledge { pending: left }, over: said.clone() })
+        [.Pending { heard: "squash march", written: "squash merge", reason: .FixRatio }])
+    let many = pendings("squash march", "squash merge", [1, 2, 4, 5, 6, 7, 8])
+    expect(
+        decide(Case { heard: heard.clone(), after: after.clone(), knowing: FixKnowledge { pending: many }, over: said })
+        [learned.clone()])
+    let old: Vec<awaaz.core.HeardTranscript> = [
+        transcript("squash march it", 40, 72)
+        transcript("squash march it", 41, 73)
+    ]
+    let fixes = pendings("squash march", "squash merge", [1, 2, 3])
+    expect(
+        decide(Case {
+            heard: heard.clone(), after: after.clone(), knowing: FixKnowledge { pending: fixes.clone() }, over: old.clone()
+        })
+        [learned])
+    old.push(transcript("squash march it", 42, 74))
+    expect(
+        decide(Case { heard, after, knowing: FixKnowledge { pending: fixes }, over: old }), [.Reject(.BlastRadius(3))])
+}
+
+priv fn read_to_reed(over: Vec<awaaz.core.HeardTranscript>) -> Vec<FixDecision> {
+    decide(Case {
+        heard: "I want to read the review today", after: "I want to reed the review today"
+        knowing: FixKnowledge { pending: pendings("to read", "to reed", [1, 2, 3, 4, 5]) }, over: over.clone()
+    })
+}
+
+// ADR 0009 D168
+test "readIsNeverRewrittenToReed" {
+    let said: Vec<awaaz.core.HeardTranscript> = [
+        transcript("I want to read it first", d, 80 + d.to_u64()) for d in 0i64..4i64
+    ]
+    expect(read_to_reed(said), [.Reject(.BlastRadius(4))])
+    let elsewhere: Vec<awaaz.core.HeardTranscript> = [
+        transcript("I read it already", 2, 91)
+        transcript("did you read the doc", 6, 92)
+    ]
+    expect(read_to_reed(elsewhere), [.Pending { heard: "to read", written: "to reed", reason: .FixRatio }])
+    elsewhere.truncate(1)
+    expect(read_to_reed(elsewhere), [.Learn { heard: "to read", written: "to reed", kind: .RepeatedFix }])
+}
+
+test "atlasAndAthlasSoundAlikeByTheirSpelling" {
+    assert awaaz.words.PhoneticKey.of("atlas") != awaaz.words.PhoneticKey.of("athlas")
+    assert FixLearner.sound_alike("Atlas", "Athlas") == .Some(true)
+    assert FixLearner.sound_alike("Etme", "Aetme") == .Some(true)
+    assert FixLearner.sound_alike("post grass", "Postgres") == .Some(true)
+    assert FixLearner.sound_alike("Zorbo", "Pleffin") == .Some(false)
+    assert FixLearner.sound_alike("\u{920}\u{940}\u{915}", "\u{920}\u{940}\u{915}") == .None
+    assert FixLearner.sound_alike("15", "50") == .None
+}
+
+test "aMisspellingOfADictionaryWordIsATypo" {
+    let fix = fix_of("run kubctl on the cluster now", .None, "run Kubectll on the cluster now")
+    expect(
+        decided(fix, FixKnowledge { words: ["kubectl"] }, Spelling { misspelled: [("Kubectll", ["Kubectl"])] })
+        [.Reject(.Typo)])
+    expect(
+        decided(fix, FixKnowledge {}, Spelling { misspelled: [("Kubectll", ["Kubectl"])] })
+        [.Learn { heard: "kubctl", written: "Kubectll", kind: .OneFix }])
+}
+
+test "aSecondFixInTheSameTakeOrTooLongAgoIsNotEnough" {
+    for one in [pending("claude md", "Claude MD", 1, take_id()), pending("claude md", "Claude MD", 31, id(43))] {
+        expect(
+            decide(Case {
+                heard: "open the claude md file in the repo", after: "open the Claude MD file in the repo"
+                knowing: FixKnowledge { pending: [one.clone()] }
+            })
+            [.Pending { heard: "claude md", written: "Claude MD", reason: .NeedsSecondFix }])
+    }
+}
+
+test "untouchedExposuresHoldBackASecondFix" {
+    let said: Vec<awaaz.core.HeardTranscript> = [
+        transcript("the claude md", 1, 501), transcript("edit claude md again", 3, 44)
+        transcript("the claude md file", 60, 45)
+    ]
+    let heard = "open the claude md file in the repo"
+    let after = "open the Claude MD file in the repo"
+    expect(
+        decide(Case {
+            heard: heard.clone(), after: after.clone(), over: said.clone()
+            knowing: FixKnowledge { pending: pendings("claude md", "Claude MD", [1]) }
+        })
+        [.Pending { heard: "claude md", written: "Claude MD", reason: .FixRatio }])
+    let more = pendings("claude md", "Claude MD", [1])
+    for n in 0u64..3u64 { more.push(pending("claude md", "Claude MD", 2, id(46 + n))) }
+    expect(
+        decide(Case { heard, after, over: said, knowing: FixKnowledge { pending: more } })
+        [.Learn { heard: "claude md", written: "Claude MD", kind: .SecondFix }])
+}
+
+test "anotherSpellingResetsToTwoFixes" {
+    let heard = "log into Etme and check the claim"
+    let after = "log into Aetme and check the claim"
+    let other: Vec<awaaz.core.PendingFix> = [pending("etme", "Aitme", 1, id(47))]
+    expect(
+        decide(Case { heard: heard.clone(), after: after.clone(), knowing: FixKnowledge { pending: other.clone() } })
+        [.Pending { heard: "etme", written: "Aetme", reason: .ConflictingSpelling }])
+    other.push(pending("etme", "Aetme", 1, id(48)))
+    expect(
+        decide(Case { heard, after, knowing: FixKnowledge { pending: other } })
+        [.Learn { heard: "etme", written: "Aetme", kind: .SecondFix }])
+}
+
+test "aLearnedRuleWithAnotherSpellingNeedsTwoFixes" {
+    let fix = fix_of("log into Etme and check the claim", .None, "log into Aetme and check the claim")
+    expect(
+        decided(fix, FixKnowledge { learned: [rule("etme", "Etme Inc")] }, Spelling {})
+        [.Pending { heard: "etme", written: "Aetme", reason: .ConflictingSpelling }])
+}
+
+test "aRuleThatWouldChangeManyPastTakesIsRejected" {
+    let past = [transcript("Etme again", 40 + d, 100 + d.to_u64()) for d in 0i64..11i64]
+    let heard = "log into Etme and check the claim"
+    let after = "log into Aetme and check the claim"
+    expect(
+        decide(Case { heard: heard.clone(), after: after.clone(), over: past.clone() }), [.Reject(.BlastRadius(11))])
+    past.truncate(10)
+    expect(
+        decide(Case { heard, after, over: past }), [.Learn { heard: "etme", written: "Aetme", kind: .OneFix }])
+}
+
+test "eachChangeIsDecidedOnItsOwn" {
+    let fix = fix_of(
+        "log into Etme and check the claim with Zorbo in the portal later today", .None
+        "log into Aetme and check the claim with Pleffin in the portal later today")
+    std.test.assert_eq("candidates", candidates(fix, FixKnowledge {}, [], Spelling {}), [
+        FixCandidate {
+            pasted: "Etme", typed: "Aetme", decision: .Learn { heard: "etme", written: "Aetme", kind: .OneFix }
+            range: .Some(awaaz.core.Range { lo: 9, hi: 13 }), heard: .Some("Etme")
+        }
+        FixCandidate {
+            pasted: "Zorbo", typed: "Pleffin", decision: .Reject(.SoundsDifferent)
+            range: .Some(awaaz.core.Range { lo: 39, hi: 44 }), heard: .Some("Zorbo")
+        }
+    ])
+}
+
+// ADR 0009 D169
+test "aCandidateKnowsWhereItsWordsWerePastedAndHeard" {
+    let knowledge = FixKnowledge { typed: [rule("etme", "Aetme")] }
+    let text = shaped("thanks Mark's team, log into etme today", knowledge, "en_US")
+    std.test.assert_eq("text", text.text, "thanks Mark's team, log into Aetme today")
+    let fix = ObservedFix {
+        before: text.text.clone(), after: "thanks Marc's team, log into Etme today", shaped: text, take_id: take_id()
+        locale: "en_US", at_ms: NOW_MS
+    }
+    let found = candidates(fix, knowledge, [], Spelling {})
+    assert found.len() == 2
+    assert found[0].range == .Some(awaaz.core.Range { lo: 7, hi: 13 }) && found[0].heard == .Some("Mark")
+    assert found[1].range == .Some(awaaz.core.Range { lo: 29, hi: 34 }) && found[1].heard == .None
+}
+
+/// Swift counts UTF-16 units, which a curly apostrophe does not shift; bytes it does.
+test "aCandidatesRangeIsInTheTextAsPasted" {
+    let text = awaaz.core.ShapedText.from_heard("it\u{2019}s in Etme and\u{A0}the claim is open")
+    let fix = ObservedFix {
+        before: text.text.clone(), after: "it\u{2019}s in Aetme and\u{A0}the claim is open", shaped: text
+        take_id: take_id(), locale: "en_US", at_ms: NOW_MS
+    }
+    let found = candidates(fix, FixKnowledge {}, [], Spelling {})
+    assert found[0].range == .Some(awaaz.core.Range { lo: 10, hi: 14 }) && found[0].heard == .Some("Etme")
+}
+
+test "textThatIsNotWhatWasPastedIsNotJudged" {
+    let fix = fix_of("log into Etme and check the claim", .Some("something else entirely"), "something else")
+    expect(decided(fix, FixKnowledge {}, Spelling {}), [.Reject(.ProvenanceMismatch)])
+}
+
+test "browserCharactersAreNormalised" {
+    let fix = fix_of(
+        "it's in Etme and the claim is open", .Some("it\u{2019}s in Etme and\u{A0}the claim is open")
+        "it\u{2019}s in Aetme and\u{A0}the claim is open")
+    expect(
+        decided(fix, FixKnowledge {}, Spelling {}), [.Learn { heard: "etme", written: "Aetme", kind: .OneFix }])
+}

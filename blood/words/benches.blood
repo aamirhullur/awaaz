@@ -1,0 +1,175 @@
+namespace awaaz.words
+
+// The inputs come from one small generator and no file, so that another implementation can make the
+// same ones: `BenchRandom` is `x = x * 1664525 + 1013904223` in 32 bits, read from its high half.
+
+priv struct BenchRandom { state: u32 }
+
+@overflow(wrap)
+priv fn BenchRandom.below(mut r: BenchRandom, n: u64) -> u64 {
+    r.state = r.state * 1664525 + 1013904223
+    (r.state >> 16).to_u64() % n
+}
+
+priv const FREQUENT: str = """
+the of and to in a is that it for was on are as with they be at this have from or one had by words
+but not what all were we when your can said there use an each which she do how their if will up
+other about out many then them these so some her would make like him into time has look two more
+write go see number no way could people my than first water been call who its now find long down day
+did get come made may part over new sound take only little work know place year live me back give
+most very after thing our just name good sentence man think say great where help through much before
+line right too mean old any same tell boy follow came want show also around form three small set put
+end does another well large must big even such because turn here why ask went men read need land
+different home us move try kind hand picture again change off play spell air away animal house point
+page letter mother answer found study still learn should
+"""
+
+priv const ONSET_PARTS: [str; 20] = [
+    "b", "d", "f", "g", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z", "br", "dr", "kr", "st", "tr", "pl",
+]
+priv const VOWEL_PARTS: [str; 8] = ["a", "e", "i", "o", "u", "ai", "ee", "oo"]
+priv const CODA_PARTS: [str; 10] = ["", "n", "r", "l", "s", "x", "k", "m", "sk", "nd"]
+
+priv fn made_up(mut r: BenchRandom, capital: bool) -> str {
+    let word = ""
+    for _ in 0..2 + r.below(2) {
+        word.push(ONSET_PARTS[r.below(20)])
+        word.push(VOWEL_PARTS[r.below(8)])
+        word.push(CODA_PARTS[r.below(10)])
+    }
+    if capital { capitalized_first(word) } else { word }
+}
+
+/// A dictionary of `n` made-up words, every tenth one two words.
+pub fn bench_dictionary(n: u64) -> Vec<str> {
+    let r = BenchRandom { state: 7 }
+    let out: Vec<str> = Vec.with_capacity(n)
+    for i in 0..n {
+        let word = made_up(mut r, i % 3 != 0)
+        if i % 10 == 0 {
+            word.push(" ")
+            word.push(made_up(mut r, i % 3 != 0))
+        }
+        out.push(word)
+    }
+    out
+}
+
+/// A take of `n` words: of a hundred, about 70 frequent, 24 common, 3 uncommon, 2 dictionary words
+/// heard with one letter wrong and 1 number, in sentences of 14 words.
+pub fn bench_take(n: u64, dictionary: Vec<str>) -> str {
+    let r = BenchRandom { state: 11 }
+    let frequent = list_words(FREQUENT)
+    let common = list_words(COMMON_LIST)
+    let out = std.text.with_capacity(n * 6)
+    for i in 0..n {
+        if i > 0 { out.push(if i % 14 == 0 { ". " } else if i % 14 == 7 { ", " } else { " " }) }
+        let pick = r.below(100)
+        let word: str = if pick < 70 {
+            frequent[r.below(frequent.len())].clone()
+        } else if pick < 94 {
+            common[r.below(common.len())].clone()
+        } else if pick < 97 {
+            made_up(mut r, false)
+        } else if pick < 99 {
+            misheard(mut r, dictionary[r.below(dictionary.len())])
+        } else {
+            "{r.below(2000)}"
+        }
+        out.push(if i % 14 == 0 { capitalized_first(word) } else { word })
+    }
+    out.push(".")
+    out
+}
+
+priv fn misheard(mut r: BenchRandom, word: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(lowercased(word))
+    let at = r.below(out.len())
+    let b = out.slice_mut(0, out.len())
+    if b[at] == 'k' { b[at] = 'c' } else if b[at] == 'z' { b[at] = 's' } else if b[at] == 'i' { b[at] = 'e' }
+    out.to_str() ?? ""
+}
+
+/// The dictionary pass over an hour's take: 9,000 words with a 500-word dictionary.
+pub fn bench_matcher_long_take_500(mut b: std.perf.Bencher) -> u64 {
+    let words = bench_dictionary(500)
+    let m = DictionaryMatcher.new(words)
+    let text = bench_take(9000, words)
+    let made: u64 = 0
+    while b.step() { made += m.correct(text).len() }
+    made
+}
+
+/// The dictionary pass over a usual take: 60 words with a 50-word dictionary.
+pub fn bench_matcher_short_take_50(mut b: std.perf.Bencher) -> u64 {
+    let words = bench_dictionary(50)
+    let m = DictionaryMatcher.new(words)
+    let text = bench_take(60, words)
+    let made: u64 = 0
+    while b.step() { made += m.correct(text).len() }
+    made
+}
+
+/// The same long take with the words of a screen beside the dictionary's.
+pub fn bench_matcher_long_take_screen(mut b: std.perf.Bencher) -> u64 {
+    let words = bench_dictionary(500)
+    let m = DictionaryMatcher.with_screen(words, ScreenWords.from_text(bench_screen()))
+    let text = bench_take(9000, words)
+    let made: u64 = 0
+    while b.step() { made += m.correct(text).len() }
+    made
+}
+
+priv fn bench_screen() -> str {
+    let names = bench_dictionary(40)
+    bench_take(2000, names)
+}
+
+/// Making a matcher for a 500-word dictionary.
+pub fn bench_matcher_build_500(mut b: std.perf.Bencher) -> u64 {
+    let words = bench_dictionary(500)
+    let made: u64 = 0
+    while b.step() { made += DictionaryMatcher.new(words).terms.len() }
+    made
+}
+
+/// Cutting the long take into words and what lies between them.
+pub fn bench_tokenize_long_take(mut b: std.perf.Bencher) -> u64 {
+    let text = bench_take(9000, bench_dictionary(500))
+    let made: u64 = 0
+    while b.step() { made += TextToken.tokenize(text).len() }
+    made
+}
+
+/// Checking a rewrite of a 300-word take against what was said.
+pub fn bench_said_words_300(mut b: std.perf.Bencher) -> u64 {
+    let words = bench_dictionary(50)
+    let said = bench_take(300, words)
+    let written = said.replace("sound ", "").replace(", ", " ")
+    let made: u64 = 0
+    while b.step() { made += if SaidWords.keeps(written, said) { 1 } else { 2 } }
+    made
+}
+
+/// The names of a full screen of text, 2,000 words.
+pub fn bench_screen_words_2000(mut b: std.perf.Bencher) -> u64 {
+    let text = bench_screen()
+    let made: u64 = 0
+    while b.step() { made += ScreenWords.from_text(text).names.len() + 1 }
+    made
+}
+
+/// Looking up 1,000 words among the 29,665 common ones.
+pub fn bench_common_words_1000(mut b: std.perf.Bencher) -> u64 {
+    let text = bench_take(1000, bench_dictionary(50))
+    let words: Vec<str> = []
+    for t in TextToken.tokenize(text) {
+        if t.is_word { words.push(lowercased(text[t.lo..t.hi])) }
+    }
+    let made: u64 = 0
+    while b.step() {
+        for w in words { made += if CommonWords.contains(w) { 1 } else { 0 } }
+    }
+    made
+}

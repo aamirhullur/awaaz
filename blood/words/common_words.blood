@@ -4,7 +4,7 @@ namespace awaaz.words
 // ADR 0008 D16
 @inline
 pub fn CommonWords.contains(word: [u8]) -> bool {
-    in_word_table(COMMON_TABLE, COMMON_LIST, word)
+    if word.len() <= 8 { in_short_table(packed_word(word)) } else { in_word_table(COMMON_TABLE, COMMON_LIST, word) }
 }
 
 /// Whether `word`, lowercase, is one of the most frequent English words, which a word read from a

@@ -26,3 +26,19 @@ test "keys by hand" {
     }
     assert PhoneticKey.accent_folded("AWS") == "AFS"
 }
+
+test "aKeysHashIsTheHashOfTheKey" {
+    let words = list_words(COMMON_LIST)
+    let last = ""
+    for word in words {
+        let low = std.bytes.Bytes.new()
+        push_ascii_letters(mut low, word)
+        for _ in 0..2 {
+            let key = std.bytes.Bytes.new()
+            PhoneticKey.push(mut key, low)
+            std.test.assert_eq(word, hash_of_sound(low).hash, hash_of_key(key))
+            low.push_str(last)
+        }
+        last = word.replace("'", "")
+    }
+}
