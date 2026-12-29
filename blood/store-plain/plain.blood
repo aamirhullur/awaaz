@@ -47,7 +47,7 @@ priv fn bind(stmt: u64, params: [awaaz.db.Param]) fails { awaaz.db.DbError } {
             .Null => bsqlite.c_bs_bind_null(stmt, at)
             .Int(value) => bsqlite.c_bs_bind_int64(stmt, at, value)
             .Real(value) => bsqlite.c_bs_bind_double(stmt, at, value)
-            .Text(text) => bsqlite.c_bs_bind_text(stmt, at, text)
+            .Text(text) => bsqlite.c_bs_bind_text(stmt, at, awaaz.db.until_nul(text))
             .Blob(data) => bsqlite.c_bs_bind_blob(stmt, at, data)
         }
         if code != bsqlite.ABI_OK { fail failure(stmt, code) }
