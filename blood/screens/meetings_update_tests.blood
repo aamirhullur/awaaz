@@ -1,0 +1,141 @@
+namespace awaaz.screens
+
+bundle Shelf = { awaaz.store.Files.Live, awaaz.db.plain.Live }
+
+/// The sample meetings in a store of their own, and the page's model over it.
+struct Room { dir: std.r#test.TempDir, store: awaaz.store.TakeStore, m: awaaz.models.MeetingsModel }
+
+fn Room.new() -> Room needs { std.sys.Env, awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("awaaz-meetings-page")?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), awaaz.store.DataKey { bytes: [7; 32] }, true)?
+    for one in Sample.meetings() { let _ = try store.restore_meeting(one) }
+    let _ = try store.restore_meeting(Sample.asking_meeting())
+    let m = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+    m.reload(.Some(store), Sample.NOW_MS)
+    Room { dir, store, m }
+}
+
+fn Room.close(move r: Room) needs { std.sys.Env, awaaz.store.StoreHost } {
+    let Room { dir, store, .. } = move r
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+fn told(mut page: MeetingsPage, mut r: Room, move msg: MeetingsMsg) -> MeetingsWish needs { awaaz.store.StoreHost } { meetings_update(mut page, mut r.m, .Some(r.store), move msg, Sample.NOW_MS) }
+
+fn third() -> awaaz.models.MeetingConversation.Voice { .Speaker { id: Sample.speaker_id(3) } }
+
+// MeetingsFeatureTests.clickingAMeetingOpensItAndBackReturnsToTheList
+test "clicking a meeting opens it, and back returns to the list" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { Shelf } {
+        let r = Room.new()?
+        let page = MeetingsPage { copied: true }
+        let _ = told(mut page, mut r, .Open(Sample.meeting_id(Sample.NAMED_MEETING)))
+        assert r.m.conversation is .Some(open) && open.title() == "Safari call"
+        assert meeting_subtitle(r.m, Sample.NOW_MS) == "Today, 2:00\u{202F}PM, 24 min"
+        assert !page.copied
+        let _ = told(mut page, mut r, .Back)
+        assert r.m.open_id is .None && meetings_subtitle(r.m) == "4 meetings"
+        r.close()
+    } }
+}
+
+// MeetingsFeatureTests.deleteIsOffUntilTheCallStops, deleteOnThePageRemovesTheOpenMeeting
+test "delete does nothing until the call stops, then gives back the meeting" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { Shelf } {
+        let r = Room.new()?
+        let page = MeetingsPage {}
+        let live = start_call(r.store, Sample.NOW_MS)
+        let _ = told(mut page, mut r, .Open(live))
+        assert meeting_subtitle(r.m, Sample.NOW_MS) == "Recording since 6:18\u{202F}PM"
+        assert told(mut page, mut r, .Delete) is .None
+        assert r.m.open_id == .Some(live)
+        assert told(mut page, mut r, .AskName { voice: .Them, place: .People }) is .None
+        let named = Sample.meeting_id(Sample.NAMED_MEETING)
+        let _ = told(mut page, mut r, .Open(named))
+        assert told(mut page, mut r, .Delete) is .Deleted(removed) && removed.meeting.id == named
+        assert r.m.open_id is .None
+        for row in r.m.rows { assert row.id != named }
+        let left = try r.store.meeting(named, false)
+        assert left is .Ok(found) && found is .None
+        r.close()
+    } }
+}
+
+test "a name is asked for with its voice's lines, and the old name gives nothing to undo" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { Shelf } {
+        let r = Room.new()?
+        let page = MeetingsPage {}
+        let _ = told(mut page, mut r, .Open(Sample.meeting_id(Sample.NAMED_MEETING)))
+        assert told(mut page, mut r, .AskName { voice: third(), place: .Turn(5) }) is .FocusName
+        assert page.renaming == .Some(Renaming { voice: third(), place: .Turn(5), draft: "Speaker 3", lines: 2 })
+        assert told(mut page, mut r, .Rename) is .None
+        assert page.renaming is .None
+        let _ = told(mut page, mut r, .AskName { voice: third(), place: .People })
+        let _ = told(mut page, mut r, .Draft("  "))
+        assert told(mut page, mut r, .Rename) is .None
+        assert page.renaming is .Some(_)
+        let _ = told(mut page, mut r, .Draft(" Dev  Rao "))
+        assert told(mut page, mut r, .Rename) is .Renamed { was, spoken } && was.speakers.len() == 3 && spoken is .None
+        assert page.renaming is .None
+        assert r.m.conversation is .Some(open) && open.name(third()) == .Some("Dev Rao")
+        r.close()
+    } }
+}
+
+test "a suggestion names its voice, and its reason leads to the line" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { Shelf } {
+        let r = Room.new()?
+        let page = MeetingsPage {}
+        let _ = told(mut page, mut r, .Open(Sample.meeting_id(Sample.ASKING_MEETING)))
+        r.m.finish_suggesting(r.store)
+        let tom = Sample.asking_speaker_id(3)
+        assert r.m.offer(.Speaker { id: tom }) is .Some(name) && name.name == "Tom Becker"
+        let line: i64 = 1001 + ASKING_TALK.len().to_i64()
+        let _ = told(mut page, mut r, .AskName { voice: .Speaker { id: tom }, place: .People })
+        assert told(mut page, mut r, .Reveal(line)) is .None
+        assert page.renaming is .None && r.m.revealed == .Some(line) && r.m.scroll_request is .Some(_)
+        assert r.m.offer(.Speaker { id: tom }) is .Some(_)
+        assert told(mut page, mut r, .Accept(tom)) is .Renamed { spoken, .. } && spoken == .Some("Speaker 3 named Tom Becker")
+        assert r.m.conversation is .Some(open) && open.name(.Speaker { id: tom }) == .Some("Tom Becker")
+        r.close()
+    } }
+}
+
+test "escape closes the popover, then clears a search that has the focus, then closes the meeting" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { Shelf } {
+        let r = Room.new()?
+        let page = MeetingsPage {}
+        let _ = told(mut page, mut r, .Open(Sample.meeting_id(Sample.NAMED_MEETING)))
+        let _ = told(mut page, mut r, .Query("signing"))
+        assert r.m.found.len() == 2 && meeting_subtitle(r.m, Sample.NOW_MS) == "2 results"
+        page.search_focused = true
+        let _ = told(mut page, mut r, .AskName { voice: .You, place: .People })
+        let _ = told(mut page, mut r, .Escape)
+        assert page.renaming is .None && r.m.query == "signing"
+        let _ = told(mut page, mut r, .Escape)
+        assert r.m.query == "" && r.m.open_id is .Some(_)
+        page.search_focused = false
+        let _ = told(mut page, mut r, .Escape)
+        assert r.m.open_id is .None
+        r.close()
+    } }
+}
+
+test "the app is asked to copy, to start and to open the settings" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { Shelf } {
+        let r = Room.new()?
+        let page = MeetingsPage {}
+        assert told(mut page, mut r, .Copy) is .None
+        assert !page.copied
+        let _ = told(mut page, mut r, .Open(Sample.meeting_id(Sample.NAMED_MEETING)))
+        assert told(mut page, mut r, .Copy) is .CopyText(text) && text.starts_with("# Safari call\n")
+        assert page.copied
+        assert told(mut page, mut r, .Start(.RecordByHand(.EveryApp))) is .Start(press) && press == .RecordByHand(.EveryApp)
+        assert told(mut page, mut r, .MicrophoneSettings) is .OpenMicrophoneSettings
+        assert told(mut page, mut r, .Calendar) is .OpenCalendarSettings
+        assert told(mut page, mut r, .LoadOlder) is .None
+        r.close()
+    } }
+}

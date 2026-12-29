@@ -79,6 +79,7 @@ pub fn Sample.fill(store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost }
     store.set_snippet(awaaz.core.Snippet { trigger: "my address", text: "12 Lantern Row, Brookfield" })?
     store.set_snippet(awaaz.core.Snippet { trigger: "sign off", text: "Best, Sam" })?
     store.add_never_learn(awaaz.core.NeverLearnPair { heard: "their", written: "there" })?
+    for stored in Sample.meetings() { store.restore_meeting(stored)? }
 }
 
 fn place_in(app: SampleApp) -> awaaz.store.FixPlace { awaaz.store.FixPlace { app_bundle_id: .Some(app.bundle_id.clone()), app_name: .Some(app.name.clone()) } }

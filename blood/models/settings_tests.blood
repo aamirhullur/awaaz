@@ -199,3 +199,9 @@ test "a day a clock changes on is an hour longer or shorter" {
         assert c.time(c.add_days(autumn.lo_ms + 10 * HOUR_MS, 1)) == "9:00\u{202F}AM"
     }
 }
+
+test "a search gives every place it is found, in the text's own bytes" {
+    assert Needle.loose("cafe").places("Caf\u{E9}, cafe\u{301} and CAFE") == [TextPart { lo: 0, hi: 5 }, TextPart { lo: 7, hi: 13 }, TextPart { lo: 18, hi: 22 }]
+    assert Needle.loose("aa").places("aaaa a") == [TextPart { lo: 0, hi: 2 }, TextPart { lo: 2, hi: 4 }]
+    assert Needle.loose("").places("anything").is_empty()
+}

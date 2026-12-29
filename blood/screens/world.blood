@@ -11,6 +11,10 @@ pub struct World {
     pub status: awaaz.models.MiniPillStatus = .Ready
     pub history: awaaz.models.HistoryModel
     pub takes: TakesPage = TakesPage {}
+    pub transcripts: awaaz.models.MeetingsModel
+    pub meetings: MeetingsPage = MeetingsPage {}
+    /// What the Meetings page's record button does.
+    pub start: awaaz.models.MeetingStartControl = awaaz.models.MeetingStartControl.new(.Idle, [], .EveryApp, .None, 0)
 }
 
 /// A picture answers to nothing.
@@ -21,5 +25,7 @@ pub enum SnapMsg { Ignored }
 pub fn World.of(store: awaaz.store.TakeStore, look: awaaz.look.Look, width: f32, height: f32) -> World needs { awaaz.store.StoreHost } {
     let history = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
     history.reload(.Some(store), Sample.NOW_MS)
-    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history }
+    let transcripts = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+    transcripts.reload(.Some(store), Sample.NOW_MS)
+    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history, transcripts }
 }

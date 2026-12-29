@@ -1,0 +1,68 @@
+/// The Meetings page's pictures of MainWindowSnapshotTests and CalendarCardSnapshotTests.
+namespace awaaz.screens
+
+fn screen_meetings_empty(mut w: World) {
+    w.page = .Meetings
+    w.history = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), w.now_ms)
+    w.transcripts = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+}
+
+fn screen_meeting_open(mut w: World, store: awaaz.store.TakeStore, number: u64) needs { awaaz.db.Db } {
+    w.page = .Meetings
+    w.transcripts.open(.Some(store), Sample.meeting_id(number), w.now_ms)
+}
+
+fn screen_meeting_offers_calendar(mut w: World, store: awaaz.store.TakeStore) needs { awaaz.db.Db } {
+    screen_meeting_open(mut w, store, Sample.NAMED_MEETING)
+    w.meetings.calendar_is_undecided = true
+}
+
+fn screen_meetings_searched(mut w: World, store: awaaz.store.TakeStore) needs { awaaz.db.Db } {
+    screen_meeting_open(mut w, store, Sample.NAMED_MEETING)
+    w.transcripts.set_query("signing")
+}
+
+fn screen_meetings_renamed(mut w: World, store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost } {
+    screen_meeting_open(mut w, store, Sample.NAMED_MEETING)
+    let _ = w.transcripts.rename(.Some(store), .Speaker { id: Sample.speaker_id(3) }, "Dev", w.now_ms)
+    let _ = w.transcripts.rename(.Some(store), .You, "Robin", w.now_ms)
+}
+
+/// No Swift picture has the popover over the page.
+fn screen_meetings_renaming(mut w: World, store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost } {
+    let _ = try store.restore_meeting(Sample.asking_meeting())
+    screen_meeting_open(mut w, store, Sample.ASKING_MEETING)
+    w.transcripts.finish_suggesting(store)
+    let _ = meetings_update(mut w.meetings, mut w.transcripts, .Some(store), .AskName { voice: .Speaker { id: Sample.asking_speaker_id(3) }, place: .People }, w.now_ms)
+}
+
+/// Starts the call the pictures record, and gives its id.
+fn start_call(store: awaaz.store.TakeStore, now_ms: i64) -> std.Uuid needs { awaaz.db.Db } {
+    let id = Sample.meeting_id(9)
+    let app = Sample.face_time()
+    let call = awaaz.store.MeetingRecord { id, started_at_ms: now_ms - 12 * 60_000, app_bundle_id: .Some(app.bundle_id), app_name: .Some(app.name), locale: "en_US" }
+    let _ = try store.create_meeting(call, [])
+    let said: [(f64, awaaz.store.MeetingLineRecord.Track, str); 3] = [
+        (2.0, .Call, "Are you around for a quick one about the launch?"), (5.5, .You, "Sure, go ahead."), (690.0, .Call, "The press kit is ready, we just need the final screenshots.")
+    ]
+    for (start, track, text) in said {
+        let _ = try store.append_line(id, awaaz.store.NewLine { track, start, end: start + 2.0, heard: text.clone(), text: text.clone() })
+    }
+    id
+}
+
+fn screen_meetings_recording(mut w: World, store: awaaz.store.TakeStore, is_open: bool) needs { awaaz.db.Db } {
+    w.page = .Meetings
+    let call = start_call(store, w.now_ms)
+    w.transcripts.reload(.Some(store), w.now_ms)
+    if is_open { w.transcripts.open(.Some(store), call, w.now_ms) }
+}
+
+fn screen_meetings_titled(mut w: World, store: awaaz.store.TakeStore, is_open: bool) needs { awaaz.db.Db } {
+    w.page = .Meetings
+    let _ = try store.title_untitled_meeting(Sample.meeting_id(Sample.NAMED_MEETING), "Kestrel weekly sync")
+    let _ = try store.title_untitled_meeting(Sample.meeting_id(Sample.INTERRUPTED_MEETING), "Planning the spring release with design, support and the two partner teams in Lisbon and Osaka")
+    let _ = try store.title_untitled_meeting(start_call(store, w.now_ms), "Launch check")
+    w.transcripts.reload(.Some(store), w.now_ms)
+    if is_open { w.transcripts.open(.Some(store), Sample.meeting_id(Sample.INTERRUPTED_MEETING), w.now_ms) }
+}
