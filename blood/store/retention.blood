@@ -1,0 +1,231 @@
+namespace awaaz.store
+
+/// How many takes started before `date_ms`, leaving out `kept`: what `delete_takes` would remove now.
+pub fn TakeStore.count_takes_before(s: TakeStore, date_ms: i64, kept: Option<std.Uuid>) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    let id = opt_uuid_text(kept)
+    s.queue.read { mut tx => try {
+        tx.int("SELECT COUNT(*) FROM takes WHERE startedAt < ? AND id IS NOT ?", [.Real(reference_s(date_ms)), awaaz.db.Param.of_opt_text(id)])?
+    } }?
+}
+
+/// A take whose row is gone, and where its audio was.
+priv struct Gone { id: str, audio: Option<str> }
+
+// ADR 0007 D124
+pub const TakeStore.MOST_TAKES_PER_HOLD: i64 = 50
+// ADR 0007 D122
+/// How long one hold of the store works before others get their turn.
+priv const LONGEST_HOLD_NS: u64 = 4_000_000
+priv const ROWS_PER_READ: i64 = 500
+
+// ADR 0007 D96
+/// Removes every take that started before `date_ms` but `kept`, with its fix outcomes and sealed audio, and returns how many it removed.
+pub fn TakeStore.delete_takes(s: TakeStore, date_ms: i64, kept: Option<std.Uuid>) -> u64 needs { StoreHost } fails { TakeStoreError } {
+    let cutoff = reference_s(date_ms)
+    let keep = opt_uuid_text(kept)
+    let removed: u64 = 0
+    while true {
+        let gone = s.delete_oldest_takes(cutoff, keep)?
+        if gone.len() == 0 { break }
+        removed += gone.len()
+        s.remove_audio(gone)?
+    }
+    // ADR 0007 D72
+    s.queue.wait_for_others()
+    let _ = s.queue.write<i64> { mut tx => try {
+        tx.run("DELETE FROM fix_outcomes WHERE at < ? AND takeID NOT IN (SELECT id FROM takes)", [.Real(cutoff)])?
+    } }?
+    let _ = s.remove_unclaimed_audio(.None, .None, { _ => () })?
+    removed
+}
+
+priv fn TakeStore.delete_oldest_takes(s: TakeStore, cutoff: f64, keep: Option<str>) -> Vec<Gone> needs { StoreHost } fails { TakeStoreError } {
+    // ADR 0007 D124
+    s.queue.wait_for_others()
+    if s.queue.is_closing() { fail .Closed }
+    s.queue.write<Vec<Gone>> { mut tx => try {
+        let oldest = tx.fetch("SELECT id, audioPath FROM takes WHERE startedAt < ? AND id IS NOT ? ORDER BY startedAt LIMIT ?", [.Real(cutoff), awaaz.db.Param.of_opt_text(keep), .Int(TakeStore.MOST_TAKES_PER_HOLD)])?
+        let end = std.sys.Clock.now() + LONGEST_HOLD_NS
+        let gone: Vec<Gone> = []
+        for row in 0..oldest.len() {
+            if row > 0 && std.sys.Clock.now() >= end { break }
+            let id = oldest.text(row, 0)
+            tx.run("DELETE FROM fix_outcomes WHERE takeID = ?", [.Text(id)])?
+            tx.run("DELETE FROM takes WHERE id = ?", [.Text(id)])?
+            gone.push(Gone { id, audio: oldest.opt_text(row, 1) })
+        }
+        gone
+    } }?
+}
+
+// ADR 0007 D124
+/// Removes the audio of takes deleted a moment ago, but for one saved again since. Another connection that writes leaves it to the sweep.
+priv fn TakeStore.remove_audio(s: TakeStore, gone: [Gone]) needs { StoreHost } fails { TakeStoreError } {
+    if !s.sweeps_audio { return }
+    let next: u64 = 0
+    while next < gone.len() {
+        s.queue.wait_for_others()
+        let step = try s.queue.write<u64> { mut tx => try { s.remove_some_audio(mut tx, gone, next)? } }
+        match step {
+            .Ok(reached) => next = reached
+            .Err(e) => if e.is_busy() { return } else { fail e.clone() }
+        }
+    }
+}
+
+priv fn TakeStore.remove_some_audio(s: TakeStore, mut tx: Tx, gone: [Gone], from: u64) -> u64 needs { StoreHost } fails { TakeStoreError } {
+    let end = std.sys.Clock.now() + LONGEST_HOLD_NS
+    let next = from
+    while next < gone.len() && (next == from || std.sys.Clock.now() < end) {
+        let take = gone[next]
+        next += 1
+        let .Some(audio) = take.audio else { continue }
+        if tx.int("SELECT EXISTS (SELECT 1 FROM takes WHERE id = ?)", [.Text(take.id)])? != 0 { continue }
+        let _ = try std.sys.Fs.remove(s.path(audio))
+    }
+    next
+}
+
+// ADR 0007 D122
+/// Where a sweep is, for a test that acts between its steps.
+@derive(Copy, Eq, Show)
+pub enum HousekeepingPoint { Walking, Listed, ReadingClaims, Removing, Removed }
+
+// ADR 0007 D101
+/// Removes the sealed audio no take names, of `among` or of every sealed file; with `changed_before_ns`, only files last changed before that. Returns how many went, none while another connection writes.
+pub fn TakeStore.remove_unclaimed_audio(s: TakeStore, among: Option<[str]>, changed_before_ns: Option<i64>, reached: |HousekeepingPoint| -> () from { reached }) -> u64 needs { StoreHost } fails { TakeStoreError } {
+    if !s.sweeps_audio { return 0 }
+    let every: Vec<str> = if among is .None { s.sealed_audio_files()? } else { [] }
+    let listed: [str] = if among is .Some(some) { some } else { every.view_of() }
+    match try s.sweep_unclaimed_audio(listed, changed_before_ns, true, reached) {
+        .Ok(swept) => swept.removed
+        .Err(e) => if e.is_busy() { 0 } else { fail e.clone() }
+    }
+}
+
+/// What a sweep did: how many files went, and the first that would not.
+pub struct Swept { pub removed: u64 = 0, pub failure: Option<TakeStoreError> = .None }
+
+// ADR 0007 D101
+pub fn TakeStore.sweep_unclaimed_audio(s: TakeStore, listed: [str], changed_before_ns: Option<i64>, giving_way: bool, reached: |HousekeepingPoint| -> () from { reached }) -> Swept needs { StoreHost } fails { TakeStoreError } {
+    if s.queue.is_closing() { fail .Closed }
+    let left = s.unclaimed(listed, giving_way, reached)?
+    let next: u64 = 0
+    let out = Swept {}
+    while next < left.len() {
+        reached(.Removing)
+        if giving_way { s.queue.wait_for_others() }
+        let before = out.removed
+        next = s.queue.write<u64> { mut tx => try { s.sweep_some(mut tx, left, next, changed_before_ns, mut out)? } }?
+        for _ in before..out.removed { reached(.Removed) }
+    }
+    out
+}
+
+priv fn TakeStore.sweep_some(s: TakeStore, mut tx: Tx, left: [str], from: u64, changed_before_ns: Option<i64>, mut out: Swept) -> u64 needs { StoreHost } fails { TakeStoreError } {
+    let end = std.sys.Clock.now() + LONGEST_HOLD_NS
+    let next = from
+    while next < left.len() && (next == from || std.sys.Clock.now() < end) {
+        let name = left[next]
+        next += 1
+        let id: view str = name[0..name.len() - TakeStore.SEALED_AUDIO_SUFFIX.len()]
+        if tx.int("SELECT EXISTS (SELECT 1 FROM takes WHERE id = ?)", [.Text(id)])? != 0 { continue }
+        let path = s.path("${TakeStore.TAKES_PREFIX}$name")
+        if changed_before_ns is .Some(limit) && !was_changed_before(path, limit) { continue }
+        match try std.sys.Fs.remove(path) {
+            .Ok(_) => out.removed += 1
+            .Err(e) => if !(e.kind is .NotFound) && out.failure is .None { out.failure = .Some(file_error(e)) }
+        }
+    }
+    next
+}
+
+/// The names of `listed` no take claims, sorted. A take claims the file of its id, and the one its row names.
+priv fn TakeStore.unclaimed(s: TakeStore, listed: [str], giving_way: bool, reached: |HousekeepingPoint| -> () from { reached }) -> Vec<str> needs { StoreHost } fails { TakeStoreError } {
+    let left: std.Set<str> = std.Set.new()
+    for name in listed { left.insert(name.clone()) }
+    let last_id = ""
+    while left.len() > 0 {
+        reached(.ReadingClaims)
+        if giving_way { s.queue.wait_for_others() }
+        let ids = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT id FROM takes WHERE id > ? ORDER BY id LIMIT ?", [.Text(last_id), .Int(ROWS_PER_READ)])? } }?
+        for row in 0..ids.len() { let _ = left.remove("${ids.text(row, 0)}${TakeStore.SEALED_AUDIO_SUFFIX}") }
+        if ids.len().to_i64() != ROWS_PER_READ { break }
+        last_id = ids.text(ids.len() - 1, 0)
+    }
+    // ADR 0007 D101
+    let last_row: i64 = 0
+    while left.len() > 0 {
+        reached(.ReadingClaims)
+        if giving_way { s.queue.wait_for_others() }
+        let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT rowid, audioPath FROM takes WHERE rowid > ? ORDER BY rowid LIMIT ?", [.Int(last_row), .Int(ROWS_PER_READ)])? } }?
+        for row in 0..rows.len() {
+            let path = rows.text(row, 1)
+            if path.starts_with(TakeStore.TAKES_PREFIX) {
+                let name: view str = path[TakeStore.TAKES_PREFIX.len()..path.len()]
+                let _ = left.remove(name)
+            }
+        }
+        if rows.len().to_i64() != ROWS_PER_READ { break }
+        last_row = rows.int(rows.len() - 1, 0)
+    }
+    let out: Vec<str> = []
+    for name in listed { if left.contains(name) { out.push(name.clone()) } }
+    out.sort()
+    out
+}
+
+// ADR 0007 D122
+/// Whether the file was both made and last written before `limit_ns`; a file system that keeps no time of making has only the other.
+priv fn was_changed_before(path: str, limit_ns: i64) -> bool needs { std.os.Libc } {
+    let stat = match try std.os.lstat(path) {
+        .Ok(stat) => stat
+        .Err(_) => return false
+    }
+    let written = std.sys.stat_mtime(stat)
+    let made = std.sys.stat_birth(stat) ?? written
+    ns_of(written) < limit_ns && ns_of(made) < limit_ns
+}
+
+priv fn ns_of(t: std.os.Timespec) -> i64 { t.sec * 1_000_000_000 + t.nsec }
+
+pub fn is_sealed_audio(name: str) -> bool { name.ends_with(TakeStore.SEALED_AUDIO_SUFFIX) }
+
+/// The names of the sealed files in takes/, none when the folder is not there.
+pub fn TakeStore.sealed_audio_files(s: TakeStore) -> Vec<str> needs { std.sys.Fs } fails { TakeStoreError } {
+    let items = match try std.sys.Fs.list(s.path(TakeStore.TAKES_DIRECTORY_NAME)) {
+        .Ok(items) => items
+        .Err(e) => if e.kind is .NotFound { return [] } else { fail file_error(e) }
+    }
+    let out: Vec<str> = Vec.with_capacity(items.len())
+    for item in items { if is_sealed_audio(item.name) { out.push(item.name.clone()) } }
+    out
+}
+
+// ADR 0007 D95
+/// When the oldest stored take started, `.None` with none.
+pub fn TakeStore.oldest_take_start(s: TakeStore) -> Option<i64> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT MIN(startedAt) FROM takes", [])? } }?
+    if rows.is_null(0, 0) { .None } else { .Some(unix_ms(rows.real(0, 0))) }
+}
+
+// ADR 0007 D122
+/// Checks every file's permissions and removes the audio no take names, for a task that runs after the store is in use; returns how many files it removed, once it is done or the store closes.
+pub fn TakeStore.keep_house(s: TakeStore, reached: |HousekeepingPoint| -> () from { reached }) -> u64 needs { StoreHost } {
+    let sealed: Vec<str> = []
+    let _ = FolderLock.apply(s.directory, {
+        =>
+        // ADR 0007 D122
+        s.queue.wait_for_others()
+        !s.queue.is_closing()
+    }, { (folder: str, name: str) -> () =>
+        if s.sweeps_audio && folder == TakeStore.TAKES_DIRECTORY_NAME && is_sealed_audio(name) {
+            reached(.Walking)
+            sealed.push(name.clone())
+        }
+    })
+    reached(.Listed)
+    // ADR 0007 D122
+    let among: Option<[str]> = if sealed.len() == 0 { .None } else { .Some(sealed.view_of()) }
+    (try s.remove_unclaimed_audio(among, .Some(s.opened_at_ns), reached)).unwrap_or(0)
+}

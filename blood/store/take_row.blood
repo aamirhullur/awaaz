@@ -1,0 +1,122 @@
+namespace awaaz.store
+
+/// Every column of a take but its words, in the order `record_at` reads them.
+// ADR 0007 D118
+pub const LISTED: str = "id, startedAt, durationMs, mode, rawText, finalText, appBundleID, appName, windowTitle, audioPath, receipt, levels, liveText, microphone, microphoneTransport, bridgedMs, dictionaryChanges, landing"
+/// Where a query for `LISTED, words` has the words.
+pub const WORDS_COLUMN: u64 = 18
+/// Started before the first argument and holds the next three, all the one pattern.
+pub const HOLDING: str = "startedAt < ? AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\' OR appName LIKE ? ESCAPE '\\')"
+
+// ADR 0007 D56
+/// A take as its row has it: what must be encoded, made before the transaction begins, beside the record's own fields.
+pub struct TakeRow {
+    take: TakeRecord
+    pub audio_path: Option<str>
+    created_at: f64
+    mode: str
+    receipt: Option<str>
+    changes: Option<str>
+    landing: Option<str>
+    words: Option<std.bytes.Bytes>
+}
+
+pub fn receipt_json(r: awaaz.core.Receipt) -> str {
+    let w = JsonWriter.compact()
+    write_receipt(mut w, r)
+    w.finish()
+}
+
+pub fn landing_json(l: awaaz.core.Landing) -> str {
+    let w = JsonWriter.compact()
+    write_landing(mut w, l)
+    w.finish()
+}
+
+pub fn TakeRow.of(take: TakeRecord, created_at_ms: i64) -> TakeRow {
+    let mode = JsonWriter.compact()
+    write_mode(mut mode, take.mode)
+    let changes: Option<str> = .None
+    if take.dictionary_changes.len() > 0 {
+        let w = JsonWriter.compact()
+        write_changes(mut w, take.dictionary_changes)
+        changes = .Some(w.finish())
+    }
+    let receipt: Option<str> = if take.receipt is .Some(r) { .Some(receipt_json(r)) } else { .None }
+    let landing: Option<str> = if take.landing is .Some(l) { .Some(landing_json(l)) } else { .None }
+    // ADR 0007 D118
+    let words: Option<std.bytes.Bytes> = if take.words is .Some(some) { (try stored_heard_words(some)).ok() } else { .None }
+    TakeRow { take: take.clone(), audio_path: take.audio_path.clone(), created_at: reference_s(created_at_ms), mode: mode.finish(), receipt, changes, landing, words }
+}
+
+pub fn TakeRow.insert(r: TakeRow, mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let t = r.take
+    let levels: awaaz.db.Param = if t.levels.len() == 0 { .Null } else { .Blob(t.levels) }
+    let words: awaaz.db.Param = if r.words is .Some(data) { .Blob(data.view_of()) } else { .Null }
+    let _ = tx.run("INSERT INTO takes (id, startedAt, durationMs, mode, rawText, finalText, appBundleID, appName, windowTitle, audioPath, receipt, createdAt, levels, liveText, microphone, microphoneTransport, bridgedMs, dictionaryChanges, landing, words) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        .Text(awaaz.core.uuid_text(t.id))
+        .Real(reference_s(t.started_at_ms))
+        .Int(t.duration_ms)
+        .Text(r.mode)
+        .Text(t.raw_text)
+        .Text(t.final_text)
+        awaaz.db.Param.of_opt_text(t.app_bundle_id)
+        awaaz.db.Param.of_opt_text(t.app_name)
+        awaaz.db.Param.of_opt_text(t.window_title)
+        awaaz.db.Param.of_opt_text(r.audio_path)
+        awaaz.db.Param.of_opt_text(r.receipt)
+        .Real(r.created_at)
+        levels
+        awaaz.db.Param.of_opt_text(t.live_text)
+        awaaz.db.Param.of_opt_text(t.microphone)
+        awaaz.db.Param.of_opt_text(t.microphone_transport)
+        awaaz.db.Param.of_opt_int(t.bridged_ms)
+        awaaz.db.Param.of_opt_text(r.changes)
+        awaaz.db.Param.of_opt_text(r.landing)
+        words
+    ])?
+}
+
+pub fn records(rows: awaaz.db.Rows) -> Vec<TakeRecord> fails { TakeStoreError } {
+    let out: Vec<TakeRecord> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() { out.push(record_at(rows, row)?) }
+    out
+}
+
+/// The take of one row of `LISTED`, its words left out.
+pub fn record_at(rows: awaaz.db.Rows, row: u64) -> TakeRecord fails { TakeStoreError } {
+    let id = rows.text(row, 0)
+    let uuid = match parse_uuid(id) {
+        .Some(uuid) => uuid
+        .None => fail .CorruptRow { id, reason: "id is not a UUID" }
+    }
+    try { read_record(rows, row, uuid)? } catch { e => fail .CorruptRow { id, reason: e.format() } }
+}
+
+priv fn read_record(rows: awaaz.db.Rows, row: u64, id: std.Uuid) -> TakeRecord fails { std.json.Bad } {
+    let mode = mode_of(std.json.Cursor.new(rows.data(row, 3)))?
+    let receipt: Option<awaaz.core.Receipt> = if rows.is_null(row, 10) { .None } else { .Some(receipt_of(std.json.Cursor.new(rows.data(row, 10)))?) }
+    let changes: Vec<awaaz.core.DictionaryChange> = if rows.is_null(row, 16) { [] } else { std.json.decode_bytes(rows.data(row, 16))? }
+    // ADR 0007 D57
+    let landing: Option<awaaz.core.Landing> = if rows.is_null(row, 17) { .None } else { (try std.json.decode_bytes<awaaz.core.Landing>(rows.data(row, 17))).ok() }
+    TakeRecord {
+        id
+        started_at_ms: unix_ms(rows.real(row, 1))
+        duration_ms: rows.int(row, 2)
+        raw_text: rows.text(row, 4)
+        live_text: rows.opt_text(row, 12)
+        final_text: rows.text(row, 5)
+        mode
+        app_bundle_id: rows.opt_text(row, 6)
+        app_name: rows.opt_text(row, 7)
+        window_title: rows.opt_text(row, 8)
+        audio_path: rows.opt_text(row, 9)
+        receipt
+        levels: rows.data(row, 11).to_vec()
+        microphone: rows.opt_text(row, 13)
+        microphone_transport: rows.opt_text(row, 14)
+        bridged_ms: rows.opt_int(row, 15)
+        dictionary_changes: changes
+        landing
+    }
+}

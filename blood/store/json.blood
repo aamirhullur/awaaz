@@ -1,0 +1,264 @@
+/// The two JSON shapes the store writes: compact with Swift's default dates, as its JSON columns and `JSONEncoder` have them, and the export's, indented with ISO 8601 dates.
+namespace awaaz.store
+
+pub struct JsonWriter {
+    pub out: std.bytes.Bytes
+    /// Indented by two, `"key" : value`, as `prettyPrinted` writes; every record already gives its keys sorted.
+    pretty: bool
+    /// ISO 8601 with milliseconds, else seconds since 1 January 2001.
+    iso_dates: bool
+    depth: u64
+    /// Whether the open object or array has nothing in it yet.
+    empty: bool
+}
+
+pub fn JsonWriter.compact() -> JsonWriter {
+    JsonWriter { out: std.bytes.Bytes.new(), pretty: false, iso_dates: false, depth: 0, empty: true }
+}
+
+pub fn JsonWriter.exporting() -> JsonWriter {
+    JsonWriter { out: std.bytes.Bytes.new(), pretty: true, iso_dates: true, depth: 0, empty: true }
+}
+
+priv const SPACES: str = "                                                                "
+
+priv fn JsonWriter.new_line(mut w: JsonWriter) {
+    w.out.push_byte(10)
+    let left = w.depth * 2
+    while left > 0 {
+        let some = std.num.min(left, SPACES.len())
+        w.out.push_str_range(SPACES, 0, some)
+        left -= some
+    }
+}
+
+pub fn JsonWriter.open(mut w: JsonWriter, bracket: u8) {
+    w.out.push_byte(bracket)
+    w.depth += 1
+    w.empty = true
+}
+
+pub fn JsonWriter.close(mut w: JsonWriter, bracket: u8) {
+    w.depth -= 1
+    if w.pretty {
+        if w.empty { w.out.push_byte(10) }
+        w.new_line()
+    }
+    w.out.push_byte(bracket)
+    w.empty = false
+}
+
+/// Goes before each element of an array.
+pub fn JsonWriter.item(mut w: JsonWriter) {
+    if !w.empty { w.out.push_byte(44) }
+    if w.pretty { w.new_line() }
+    w.empty = false
+}
+
+pub fn JsonWriter.key(mut w: JsonWriter, name: str) {
+    w.item()
+    w.out.push_byte(34)
+    w.out.push_str(name)
+    w.out.push_str(if w.pretty { "\" : " } else { "\":" })
+}
+
+pub fn JsonWriter.text(mut w: JsonWriter, s: str) { std.json.push_str_with(mut w.out, s, .{}) }
+pub fn JsonWriter.int(mut w: JsonWriter, x: i64) { w.out.push_i64(x) }
+pub fn JsonWriter.bool(mut w: JsonWriter, x: bool) { w.out.push_str(if x { "true" } else { "false" }) }
+
+/// Swift writes a whole `Double` without a fraction.
+pub fn JsonWriter.real(mut w: JsonWriter, x: f64) {
+    if x == x.trunc() && x.abs() < 9007199254740992.0 {
+        w.out.push_i64(x.to_i64())
+    } else {
+        let digits: [u8; 40] = [0; 40]
+        let at: u64 = 0
+        std.json.put_f64(mut digits, mut at, x)
+        w.out.push_bytes(digits[0..at])
+    }
+}
+
+pub fn JsonWriter.single(mut w: JsonWriter, x: f32) {
+    if x == x.trunc() && x.abs() < 16777216.0 {
+        w.out.push_i64(x.to_i64())
+    } else {
+        let digits: [u8; 40] = [0; 40]
+        let at: u64 = 0
+        std.json.put_f32(mut digits, mut at, x)
+        w.out.push_bytes(digits[0..at])
+    }
+}
+
+pub fn JsonWriter.date(mut w: JsonWriter, ms: i64) {
+    if w.iso_dates {
+        w.out.push_byte(34)
+        push_iso(mut w.out, ms)
+        w.out.push_byte(34)
+    } else {
+        w.real(reference_s(ms))
+    }
+}
+
+pub fn JsonWriter.uuid(mut w: JsonWriter, id: std.Uuid) {
+    w.out.push_byte(34)
+    w.out.push_str(awaaz.core.uuid_text(id))
+    w.out.push_byte(34)
+}
+
+pub fn JsonWriter.opt_text(mut w: JsonWriter, name: str, x: Option<str>) {
+    if x is .Some(s) {
+        w.key(name)
+        w.text(s)
+    }
+}
+
+pub fn JsonWriter.opt_int(mut w: JsonWriter, name: str, x: Option<i64>) {
+    if x is .Some(i) {
+        w.key(name)
+        w.int(i)
+    }
+}
+
+pub fn JsonWriter.opt_date(mut w: JsonWriter, name: str, x: Option<i64>) {
+    if x is .Some(ms) {
+        w.key(name)
+        w.date(ms)
+    }
+}
+
+pub fn JsonWriter.opt_uuid(mut w: JsonWriter, name: str, x: Option<std.Uuid>) {
+    if x is .Some(id) {
+        w.key(name)
+        w.uuid(id)
+    }
+}
+
+pub fn JsonWriter.texts(mut w: JsonWriter, xs: [str]) {
+    w.open(91)
+    for x in xs {
+        w.item()
+        w.text(x)
+    }
+    w.close(93)
+}
+
+pub fn JsonWriter.range(mut w: JsonWriter, r: awaaz.core.Range) {
+    w.open(91)
+    w.item()
+    w.int(r.lo.to_i64())
+    w.item()
+    w.int(r.hi.to_i64())
+    w.close(93)
+}
+
+pub fn JsonWriter.finish(move w: JsonWriter) -> str { w.out.into_str_lossy() }
+
+/// Milliseconds from 1970 to Swift's reference date, 1 January 2001.
+priv const REFERENCE_MS: i64 = 978_307_200_000
+
+/// What the store keeps for a date: seconds since 1 January 2001.
+pub fn reference_s(ms: i64) -> f64 { (ms.to_f64() - REFERENCE_MS.to_f64()) / 1000.0 }
+
+/// The millisecond a stored date falls in. A date the Swift app stored with more digits is rounded down, never up, so paging by the last date read never gives a row twice.
+pub fn unix_ms(seconds: f64) -> i64 { (seconds * 1000.0 + 0.001).floor().to_i64() + REFERENCE_MS }
+
+priv const DAY_MS: i64 = 86_400_000
+
+priv fn push_digits(mut out: std.bytes.Bytes, value: i64, width: u64) {
+    let digits: [u8; 8] = [48; 8]
+    let rest = value.to_u64()
+    let i = width
+    while i > 0 {
+        i -= 1
+        digits[i] = 48 + (rest % 10).to_u8()
+        rest /= 10
+    }
+    out.push_bytes(digits[0..width])
+}
+
+/// `ms` as `2025-09-19T21:20:00.125Z`.
+pub fn push_iso(mut out: std.bytes.Bytes, ms: i64) {
+    let day = floor_div(ms, DAY_MS)
+    let left = ms - day * DAY_MS
+    let date = std.time.civil_from_days(std.num.clamp(day, FIRST_DAY, LAST_DAY))
+    out.push_str(std.time.format_date(date))
+    out.push_byte(84)
+    push_digits(mut out, left / 3_600_000, 2)
+    out.push_byte(58)
+    push_digits(mut out, left / 60_000 % 60, 2)
+    out.push_byte(58)
+    push_digits(mut out, left / 1000 % 60, 2)
+    out.push_byte(46)
+    push_digits(mut out, left % 1000, 3)
+    out.push_byte(90)
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b < 0 { q - 1 } else { q }
+}
+
+/// 1 January of year 1 and 31 December 9999, in days from 1970: the dates an export's four-digit years can say.
+priv const FIRST_DAY: i64 = -719_162
+priv const LAST_DAY: i64 = 2_932_896
+
+pub fn can_export_date(ms: i64) -> bool {
+    let day = floor_div(ms, DAY_MS)
+    day >= FIRST_DAY && day <= LAST_DAY
+}
+
+/// A date in either shape.
+pub fn date_of(c: std.json.Cursor) -> i64 fails { std.json.Bad } {
+    if c.kind()? is .Number { return unix_ms(c.as_f64()?) }
+    let text = c.as_str()?
+    let parsed = try { std.time.parse_rfc3339(text)? } catch { _ => fail std.json.Bad { at: c.offset(), expected: "a date", found: .Str } }
+    floor_div(parsed.ns, 1_000_000)
+}
+
+pub fn uuid_of(c: std.json.Cursor) -> std.Uuid fails { std.json.Bad } {
+    let text = c.as_str()?
+    try { std.Uuid.parse(text)? } catch { _ => fail std.json.Bad { at: c.offset(), expected: "a UUID", found: .Str } }
+}
+
+pub fn opt_date_of(c: std.json.Cursor, key: str) -> Option<i64> fails { std.json.Bad } {
+    match c.opt_field(key)? {
+        .Some(field) => .Some(date_of(field)?)
+        .None => .None
+    }
+}
+
+pub fn opt_uuid_of(c: std.json.Cursor, key: str) -> Option<std.Uuid> fails { std.json.Bad } {
+    match c.opt_field(key)? {
+        .Some(field) => .Some(uuid_of(field)?)
+        .None => .None
+    }
+}
+
+/// The value thousandths of a second or a share is kept as; one that is not a finite number is refused.
+pub fn whole_thousandths(value: f64) -> i64 fails { TakeStoreError } {
+    let scaled = (value * 1000.0).round()
+    if !(scaled.abs() < 9223372036854775808.0) { fail .InvalidWord }
+    scaled.to_i64()
+}
+
+pub fn opt_uuid_text(id: Option<std.Uuid>) -> Option<str> {
+    if id is .Some(known) { .Some(awaaz.core.uuid_text(known)) } else { .None }
+}
+
+pub fn opt_reference_s(ms: Option<i64>) -> Option<f64> {
+    if ms is .Some(known) { .Some(reference_s(known)) } else { .None }
+}
+
+/// The ids as the JSON array `json_each` reads, so one statement takes any number of them.
+pub fn id_list(ids: [std.Uuid]) -> str {
+    let w = JsonWriter.compact()
+    w.open(91)
+    for id in ids {
+        w.item()
+        w.uuid(id)
+    }
+    w.close(93)
+    w.finish()
+}
+
+pub fn parse_uuid(text: str) -> Option<std.Uuid> { (try std.Uuid.parse(text)).ok() }

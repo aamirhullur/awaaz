@@ -1,0 +1,472 @@
+/// What the store learns from the fixes a person makes.
+namespace awaaz.store
+
+/// What saving a learned rule did.
+@derive(Eq, Show)
+pub enum LearnOutcome {
+    /// The rule is new.
+    Added
+    /// It replaced a learned rule for the same heard words, whose written side undo puts back.
+    Replaced { previous: awaaz.core.Replacement }
+    /// The same rule was already there.
+    Unchanged
+    /// The person typed a rule for the same heard words, which learning never overwrites.
+    KeptTyped(awaaz.core.Replacement)
+}
+
+/// What undoing a learned rule did.
+@derive(Eq, Show)
+pub enum LearnUndoOutcome {
+    /// No learned rule has that spoken form; a typed one is never undone.
+    NotLearned
+    // ADR 0009 D186
+    /// The learned rule is gone and `restored`, the learned rule it replaced, is back when there was one.
+    Undone { rule: awaaz.core.Replacement, restored: Option<awaaz.core.Replacement>, never_learn: bool }
+}
+
+// ADR 0007 D94
+/// What merging an exported vocabulary brought in: how many of each the file held and were saved, and how many rules went.
+@derive(Eq, Show)
+pub struct VocabularyMerge {
+    pub words: i64 = 0
+    pub replacements: i64 = 0
+    pub snippets: i64 = 0
+    pub never_learn: i64 = 0
+    /// Rules deleted because the file never learns their pair.
+    pub removed: i64 = 0
+}
+
+// ADR 0009 D176
+/// What learning from fixes has done since it first did anything, for the Dictionary page's health line.
+@derive(Eq, Show)
+pub struct LearnHealth {
+    /// Rules learned, a new spelling of a learned rule's heard words included.
+    pub learned: i64 = 0
+    /// Learned rules undone from the notice or the Takes line.
+    pub undone: i64 = 0
+    /// Learned rules removed on the Dictionary page, which puts their pair on never learn.
+    pub removed: i64 = 0
+    /// Fixed words put back as they were heard, after an undo.
+    pub put_back: i64 = 0
+    /// Times a learned rule changed a take's text.
+    pub fired: i64 = 0
+    /// Times the person changed what a learned rule wrote back.
+    pub reverted: i64 = 0
+    /// When the first of these was counted; `.None` while learning has done nothing.
+    pub since_ms: Option<i64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum LearnHealth.Count { Learned, Undone, Removed, PutBack, Fired, Reverted }
+
+pub fn LearnHealth.Count.raw_value(c: LearnHealth.Count) -> str {
+    match c {
+        .Learned => "learned"
+        .Undone => "undone"
+        .Removed => "removed"
+        .PutBack => "putBack"
+        .Fired => "fired"
+        .Reverted => "reverted"
+    }
+}
+
+/// Every replacement with its history, sorted by spoken form.
+pub fn TakeStore.replacement_records(s: TakeStore) -> Vec<ReplacementRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<ReplacementRecord>> { mut tx => try { replacement_records_of(tx.fetch("SELECT $RULE FROM replacements ORDER BY spoken", [])?) } }?
+}
+
+priv const RULE: str = "spoken, written, origin, createdAt, appBundleID, appName, takeID, firedCount, lastFiredAt, timesReverted, previousWritten"
+
+priv fn replacement_records_of(rows: awaaz.db.Rows) -> Vec<ReplacementRecord> {
+    let out: Vec<ReplacementRecord> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() {
+        out.push(ReplacementRecord {
+            replacement: awaaz.core.Replacement { spoken: rows.text(row, 0), written: rows.text(row, 1) }
+            origin: ReplacementOrigin.from_raw(rows.text(row, 2)) ?? .Typed
+            created_at_ms: opt_date_at(rows, row, 3)
+            app_bundle_id: rows.opt_text(row, 4)
+            app_name: rows.opt_text(row, 5)
+            take_id: opt_uuid_at(rows, row, 6)
+            fired_count: rows.int(row, 7)
+            last_fired_at_ms: opt_date_at(rows, row, 8)
+            times_reverted: rows.int(row, 9)
+            previous_written: rows.opt_text(row, 10)
+        })
+    }
+    out
+}
+
+/// The rules whose spoken form has `key`.
+pub fn replacements_of(mut tx: Tx, key: str) -> Vec<ReplacementRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let out: Vec<ReplacementRecord> = []
+    for row in replacement_records_of(tx.fetch("SELECT $RULE FROM replacements", [])?) {
+        if awaaz.core.Replacement.key(row.replacement.spoken) == key { out.push(row.clone()) }
+    }
+    out
+}
+
+// ADR 0009 D185
+/// Saves a rule learned from a fix made at `place`.
+pub fn TakeStore.learn_replacement(s: TakeStore, rule: awaaz.core.Replacement, place: FixPlace, at_ms: i64) -> LearnOutcome needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<LearnOutcome> { mut tx => try {
+        let outcome = learn(mut tx, rule, place, at_ms)?
+        if outcome is .Added || outcome is .Replaced { .. } { count_health(mut tx, .Learned, at_ms)? }
+        outcome
+    } }?
+}
+
+// ADR 0007 D58
+priv fn learn(mut tx: Tx, rule: awaaz.core.Replacement, place: FixPlace, at_ms: i64) -> LearnOutcome needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.Replacement.key(rule.spoken)
+    let existing = replacements_of(mut tx, key)?
+    for row in existing { if row.origin == .Typed { return .KeptTyped(row.replacement.clone()) } }
+    if existing.len() == 1 && existing[0].replacement == rule { return .Unchanged }
+    for row in existing { tx.run("DELETE FROM replacements WHERE spoken = ?", [.Text(row.replacement.spoken)])? }
+    let take = opt_uuid_text(place.take_id)
+    let mine: [awaaz.db.Param; 6] = [.Text(rule.spoken), .Text(rule.written), .Real(reference_s(at_ms)), awaaz.db.Param.of_opt_text(place.app_bundle_id), awaaz.db.Param.of_opt_text(place.app_name), awaaz.db.Param.of_opt_text(take)]
+    if existing.len() == 0 {
+        tx.run("INSERT INTO replacements (spoken, written, origin, createdAt, appBundleID, appName, takeID) VALUES (?, ?, 'learned', ?, ?, ?, ?)", mine)?
+    } else {
+        let before = existing[0]
+        let taught = opt_uuid_text(before.take_id)
+        tx.run("INSERT INTO replacements (spoken, written, origin, createdAt, appBundleID, appName, takeID, previousWritten, previousCreatedAt, previousAppBundleID, previousAppName, previousTakeID, previousTimesReverted) VALUES (?, ?, 'learned', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            mine[0]
+            mine[1]
+            mine[2]
+            mine[3]
+            mine[4]
+            mine[5]
+            .Text(before.replacement.written)
+            awaaz.db.Param.of_opt_real(opt_reference_s(before.created_at_ms))
+            awaaz.db.Param.of_opt_text(before.app_bundle_id)
+            awaaz.db.Param.of_opt_text(before.app_name)
+            awaaz.db.Param.of_opt_text(taught)
+            .Int(before.times_reverted)
+        ])?
+    }
+    tx.run("DELETE FROM pending_fixes WHERE heard = ?", [.Text(key)])?
+    if existing.len() == 0 { .Added } else { .Replaced { previous: existing[0].replacement.clone() } }
+}
+
+// ADR 0009 D184
+/// Undoes the learned rule for `spoken`: removes it, and puts back the learned rule it replaced when there was one.
+pub fn TakeStore.undo_learned(s: TakeStore, spoken: str, at_ms: i64) -> LearnUndoOutcome needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<LearnUndoOutcome> { mut tx => try { undo_rule(mut tx, spoken, at_ms)? } }?
+}
+
+priv fn undo_rule(mut tx: Tx, spoken: str, at_ms: i64) -> LearnUndoOutcome needs { awaaz.db.Db } fails { TakeStoreError } {
+    for row in replacements_of(mut tx, awaaz.core.Replacement.key(spoken))? {
+        if row.replacement.spoken != spoken || row.origin != .Learned { continue }
+        let restored: Option<awaaz.core.Replacement> = .None
+        if row.previous_written is .Some(written) {
+            restored = .Some(awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() })
+            tx.run("UPDATE replacements SET written = ?, previousWritten = NULL, firedCount = 0, lastFiredAt = NULL, createdAt = previousCreatedAt, appBundleID = previousAppBundleID, appName = previousAppName, takeID = previousTakeID, timesReverted = COALESCE(previousTimesReverted, 0), previousCreatedAt = NULL, previousAppBundleID = NULL, previousAppName = NULL, previousTakeID = NULL, previousTimesReverted = NULL WHERE spoken = ?", [.Text(written), .Text(spoken)])?
+        } else {
+            tx.run("DELETE FROM replacements WHERE spoken = ?", [.Text(spoken)])?
+        }
+        let never_learn = count_undo(mut tx, spoken, row.replacement.written, at_ms)?
+        return .Undone { rule: row.replacement.clone(), restored, never_learn }
+    }
+    .NotLearned
+}
+
+// ADR 0009 D183
+/// Undoes a dictionary word a fix added for `heard`; returns whether this was the second undo, which adds the pair to never learn.
+pub fn TakeStore.undo_added_word(s: TakeStore, word: str, heard: str, at_ms: i64) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<bool> { mut tx => try {
+        tx.run("DELETE FROM vocabulary_words WHERE word = ?", [.Text(word)])?
+        count_undo(mut tx, heard, word, at_ms)?
+    } }?
+}
+
+// ADR 0007 D59
+priv fn count_undo(mut tx: Tx, heard: str, written: str, at_ms: i64) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    let pair = awaaz.core.NeverLearnPair.new(heard, written, .UndoneTwice, .Some(at_ms))
+    tx.run("INSERT INTO learn_undos (heard, written, count) VALUES (?, ?, 1) ON CONFLICT (heard, written) DO UPDATE SET count = count + 1", [.Text(pair.heard), .Text(pair.written)])?
+    let undos: i64 = 0
+    for row in undos_of(mut tx, pair)? { undos += row.count }
+    let never_learn = undos >= 2
+    if never_learn { insert_never_learn(mut tx, pair)? }
+    count_health(mut tx, .Undone, at_ms)?
+    never_learn
+}
+
+// ADR 0009 D182
+/// Removes the replacement for a spoken form, as Remove on the Dictionary page does; `never_learn` adds its pair to never learn.
+pub fn TakeStore.remove_replacement_on_page(s: TakeStore, spoken: str, never_learn: bool, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try {
+        let row = tx.fetch("SELECT written, origin FROM replacements WHERE spoken = ?", [.Text(spoken)])?
+        tx.run("DELETE FROM replacements WHERE spoken = ?", [.Text(spoken)])?
+        if never_learn && row.len() > 0 {
+            insert_never_learn(mut tx, awaaz.core.NeverLearnPair.new(spoken, row.text(0, 0), .Removed, .Some(at_ms)))?
+            if row.text(0, 1) == "learned" { count_health(mut tx, .Removed, at_ms)? }
+        }
+    } }?
+}
+
+// ADR 0009 D181
+/// Removes every learned rule and every word a fix added, and returns how many went.
+pub fn TakeStore.remove_learned_replacements(s: TakeStore) -> u64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<u64> { mut tx => try {
+        let rules = tx.fetch("SELECT spoken FROM replacements WHERE origin = 'learned'", [])?
+        // ADR 0007 D60
+        for row in 0..rules.len() { tx.run("DELETE FROM learn_undos WHERE heard = ?", [.Text(awaaz.core.Replacement.key(rules.text(row, 0)))])? }
+        tx.run("DELETE FROM replacements WHERE origin = 'learned'", [])?
+        let words = tx.fetch("SELECT heard FROM vocabulary_words WHERE origin = 'learned'", [])?
+        for row in 0..words.len() {
+            if words.is_null(row, 0) { continue }
+            tx.run("DELETE FROM learn_undos WHERE heard = ?", [.Text(awaaz.core.Replacement.key(words.text(row, 0)))])?
+        }
+        tx.run("DELETE FROM vocabulary_words WHERE origin = 'learned'", [])?
+        rules.len() + words.len()
+    } }?
+}
+
+/// The pairs never to learn, sorted.
+pub fn TakeStore.never_learn_pairs(s: TakeStore) -> Vec<awaaz.core.NeverLearnPair> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<awaaz.core.NeverLearnPair>> { mut tx => try { read_never_learn(mut tx)? } }?
+}
+
+pub fn read_never_learn(mut tx: Tx) -> Vec<awaaz.core.NeverLearnPair> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT heard, written, reason, at FROM never_learn ORDER BY heard, written", [])?
+    let out: Vec<awaaz.core.NeverLearnPair> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() {
+        out.push(awaaz.core.NeverLearnPair.new(rows.text(row, 0), rows.text(row, 1), awaaz.core.NeverLearnReason.from_raw(rows.text(row, 2)) ?? .Removed, opt_date_at(rows, row, 3)))
+    }
+    out
+}
+
+/// Adds a pair never to learn, or updates its reason and date.
+pub fn TakeStore.add_never_learn(s: TakeStore, pair: awaaz.core.NeverLearnPair) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try { insert_never_learn(mut tx, pair)? } }?
+}
+
+pub fn insert_never_learn(mut tx: Tx, pair: awaaz.core.NeverLearnPair) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = tx.run("INSERT INTO never_learn (heard, written, reason, at) VALUES (?, ?, ?, ?) ON CONFLICT (heard, written) DO UPDATE SET reason = excluded.reason, at = excluded.at", [.Text(pair.heard), .Text(pair.written), .Text(pair.reason.raw_value()), awaaz.db.Param.of_opt_real(opt_reference_s(pair.at_ms))])?
+}
+
+/// Lets a pair be learned again, its undos forgotten with it; one that is not there is not an error.
+pub fn TakeStore.remove_never_learn(s: TakeStore, heard: str, written: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try { delete_never_learn(mut tx, heard, written)? } }?
+}
+
+// ADR 0007 D61
+pub fn delete_never_learn(mut tx: Tx, heard: str, written: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let pair = awaaz.core.NeverLearnPair.new(heard, written, .Removed, .None)
+    tx.run("DELETE FROM never_learn WHERE heard = ? AND written = ?", [.Text(pair.heard), .Text(pair.written)])?
+    // ADR 0007 D62
+    for row in undos_of(mut tx, pair)? { tx.run("DELETE FROM learn_undos WHERE heard = ? AND written = ?", [.Text(row.heard), .Text(row.written)])? }
+}
+
+priv struct Undo { heard: str, written: str, count: i64 }
+
+// ADR 0007 D63
+priv fn undos_of(mut tx: Tx, pair: awaaz.core.NeverLearnPair) -> Vec<Undo> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT heard, written, count FROM learn_undos", [])?
+    let out: Vec<Undo> = []
+    for row in 0..rows.len() {
+        let undo = Undo { heard: rows.text(row, 0), written: rows.text(row, 1), count: rows.int(row, 2) }
+        if pair.matches(undo.heard, undo.written) { out.push(undo) }
+    }
+    out
+}
+
+/// Keeps a fix that was not yet enough to learn from.
+pub fn TakeStore.record_pending_fix(s: TakeStore, fix: awaaz.core.PendingFix) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try { insert_pending(mut tx, fix)? } }?
+}
+
+pub fn insert_pending(mut tx: Tx, fix: awaaz.core.PendingFix) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = tx.run("INSERT INTO pending_fixes (heard, written, takeID, appBundleID, appName, at) VALUES (?, ?, ?, ?, ?, ?)", [.Text(fix.heard), .Text(fix.written), .Text(awaaz.core.uuid_text(fix.take_id)), awaaz.db.Param.of_opt_text(fix.app_bundle_id), awaaz.db.Param.of_opt_text(fix.app_name), .Real(reference_s(fix.at_ms))])?
+}
+
+priv const PENDING: str = "heard, written, takeID, appBundleID, appName, at"
+
+/// The pending fixes, oldest first; with `heard`, only those of the same heard words in any case.
+pub fn TakeStore.pending_fixes(s: TakeStore, heard: Option<str>) -> Vec<awaaz.core.PendingFix> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try {
+        match heard {
+            .Some(words) => tx.fetch("SELECT $PENDING FROM pending_fixes WHERE heard = ? ORDER BY at, id", [.Text(awaaz.core.Replacement.key(words))])?
+            .None => tx.fetch("SELECT $PENDING FROM pending_fixes ORDER BY at, id", [])?
+        }
+    } }?
+    pending_of(rows)?
+}
+
+/// The pending fixes made to the takes `ids`, oldest first.
+pub fn TakeStore.pending_fixes_of(s: TakeStore, ids: [std.Uuid]) -> Vec<awaaz.core.PendingFix> needs { awaaz.db.Db } fails { TakeStoreError } {
+    if ids.len() == 0 { return [] }
+    // ADR 0007 D123
+    let list = id_list(ids)
+    pending_of(s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT $PENDING FROM pending_fixes WHERE takeID IN (SELECT value FROM json_each(?)) ORDER BY at, id", [.Text(list)])? } }?)?
+}
+
+priv fn pending_of(rows: awaaz.db.Rows) -> Vec<awaaz.core.PendingFix> fails { TakeStoreError } {
+    let out: Vec<awaaz.core.PendingFix> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() {
+        let id = rows.text(row, 2)
+        let take_id = match parse_uuid(id) {
+            .Some(take) => take
+            .None => fail .CorruptRow { id, reason: "takeID is not a UUID" }
+        }
+        out.push(awaaz.core.PendingFix { heard: awaaz.core.Replacement.key(rows.text(row, 0)), written: rows.text(row, 1), take_id, app_bundle_id: rows.opt_text(row, 3), app_name: rows.opt_text(row, 4), at_ms: unix_ms(rows.real(row, 5)) })
+    }
+    out
+}
+
+/// Drops the pending fixes made before `date_ms`, which are too old to count, and returns how many went.
+pub fn TakeStore.expire_pending_fixes(s: TakeStore, date_ms: i64) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<i64> { mut tx => try { tx.run("DELETE FROM pending_fixes WHERE at < ?", [.Real(reference_s(date_ms))])? } }?
+}
+
+/// Keeps what a fix to a take's paste did, for the line under the take's text.
+pub fn TakeStore.record_fix_outcome(s: TakeStore, outcome: FixOutcome) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try { insert_outcome(mut tx, outcome)? } }?
+}
+
+pub fn insert_outcome(mut tx: Tx, o: FixOutcome) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let start: Option<i64> = if o.range is .Some(range) { .Some(range.lo.to_i64()) } else { .None }
+    let end: Option<i64> = if o.range is .Some(range) { .Some(range.hi.to_i64()) } else { .None }
+    let _ = tx.run("INSERT INTO fix_outcomes (takeID, kind, pasted, typed, spoken, written, rangeStart, rangeEnd, reverts, noticed, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [.Text(awaaz.core.uuid_text(o.take_id)), .Text(o.kind.raw_value()), .Text(o.pasted), .Text(o.typed), awaaz.db.Param.of_opt_text(o.spoken), awaaz.db.Param.of_opt_text(o.written), awaaz.db.Param.of_opt_int(start), awaaz.db.Param.of_opt_int(end), .Int(o.reverts), awaaz.db.Param.of_bool(o.noticed), .Real(reference_s(o.at_ms))])?
+}
+
+/// What the fixes to the takes `ids` did, oldest first, skipping outcomes of a kind this build does not know.
+pub fn TakeStore.fix_outcomes(s: TakeStore, ids: [std.Uuid]) -> Vec<FixOutcome> needs { awaaz.db.Db } fails { TakeStoreError } {
+    if ids.len() == 0 { return [] }
+    // ADR 0007 D123
+    let list = id_list(ids)
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT takeID, kind, pasted, typed, spoken, written, rangeStart, rangeEnd, reverts, noticed, at FROM fix_outcomes WHERE takeID IN (SELECT value FROM json_each(?)) ORDER BY at, id", [.Text(list)])? } }?
+    let out: Vec<FixOutcome> = []
+    for row in 0..rows.len() {
+        let .Some(take_id) = parse_uuid(rows.text(row, 0)) else { continue }
+        let .Some(kind) = FixOutcome.Kind.from_raw(rows.text(row, 1)) else { continue }
+        let range: Option<awaaz.core.Range> = .None
+        if !rows.is_null(row, 6) && !rows.is_null(row, 7) {
+            let lo = std.num.max(rows.int(row, 6), 0)
+            range = .Some(awaaz.core.Range { lo: lo.to_u64(), hi: std.num.max(lo, rows.int(row, 7)).to_u64() })
+        }
+        out.push(FixOutcome { take_id, kind, pasted: rows.text(row, 2), typed: rows.text(row, 3), spoken: rows.opt_text(row, 4), written: rows.opt_text(row, 5), range, reverts: rows.int(row, 8), noticed: rows.bool(row, 9), at_ms: unix_ms(rows.real(row, 10)) })
+    }
+    out
+}
+
+// ADR 0009 D180
+/// Notes whether a notice said what the fixes to the takes `ids` taught.
+pub fn TakeStore.set_fix_outcomes_noticed(s: TakeStore, noticed: bool, ids: [std.Uuid]) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try {
+        for id in ids {
+            tx.run("UPDATE fix_outcomes SET noticed = ? WHERE takeID = ? AND kind IN ('learned', 'addedWord')", [awaaz.db.Param.of_bool(noticed), .Text(awaaz.core.uuid_text(id))])?
+        }
+    } }?
+}
+
+// ADR 0009 D179
+/// Counts one firing of each rule in `spoken`, the spoken forms of the rules that changed a take's text.
+pub fn TakeStore.record_firings(s: TakeStore, spoken: [str], at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try {
+        for form in spoken {
+            tx.run("UPDATE replacements SET firedCount = firedCount + 1, lastFiredAt = ? WHERE spoken = ?", [.Real(reference_s(at_ms)), .Text(form)])?
+            if is_learned(mut tx, form)? { count_health(mut tx, .Fired, at_ms)? }
+        }
+    } }?
+}
+
+// ADR 0009 D178
+/// Counts one revert of the rule for `spoken` and returns how many it now has; 0 when there is no such rule.
+pub fn TakeStore.record_revert(s: TakeStore, spoken: str, at_ms: i64) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<i64> { mut tx => try {
+        tx.run("UPDATE replacements SET timesReverted = timesReverted + 1 WHERE spoken = ?", [.Text(spoken)])?
+        if is_learned(mut tx, spoken)? { count_health(mut tx, .Reverted, at_ms)? }
+        tx.int("SELECT timesReverted FROM replacements WHERE spoken = ?", [.Text(spoken)])?
+    } }?
+}
+
+/// Counts one Put back: fixed words returned to what was heard after an undo.
+pub fn TakeStore.record_put_back(s: TakeStore, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try { count_health(mut tx, .PutBack, at_ms)? } }?
+}
+
+/// What learning has done since it first did anything, for the Dictionary page.
+pub fn TakeStore.learn_health(s: TakeStore) -> LearnHealth needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT name, count, since FROM learn_health", [])? } }?
+    let out = LearnHealth {}
+    for row in 0..rows.len() {
+        let count = rows.int(row, 1)
+        match rows.text(row, 0) {
+            "learned" => out.learned = count
+            "undone" => out.undone = count
+            "removed" => out.removed = count
+            "putBack" => out.put_back = count
+            "fired" => out.fired = count
+            "reverted" => out.reverted = count
+            _ => continue
+        }
+        let since = unix_ms(rows.real(row, 2))
+        out.since_ms = .Some(std.num.min(out.since_ms ?? since, since))
+    }
+    out
+}
+
+// ADR 0009 D203
+/// The stored takes' transcripts as heard that hold every one of `pieces`, in either case of their ASCII letters, newest first; with none, every transcript. With `since_ms`, only the takes that started then or later.
+pub fn TakeStore.heard_transcripts(s: TakeStore, pieces: [str], since_ms: Option<i64>) -> Vec<awaaz.core.HeardTranscript> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let sql = "SELECT id, startedAt, rawText FROM takes WHERE startedAt >= ?"
+    let patterns: Vec<str> = []
+    for piece in pieces {
+        sql.push(" AND rawText LIKE ? ESCAPE '\\'")
+        patterns.push(like_pattern(piece))
+    }
+    sql.push(" ORDER BY startedAt DESC")
+    let params: Vec<awaaz.db.Param> = [.Real(opt_reference_s(since_ms) ?? -std.f64.MAX)]
+    for pattern in patterns { params.push(.Text(pattern)) }
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch(sql, params)? } }?
+    let out: Vec<awaaz.core.HeardTranscript> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() {
+        if parse_uuid(rows.text(row, 0)) is .Some(take_id) { out.push(awaaz.core.HeardTranscript { take_id, started_at_ms: unix_ms(rows.real(row, 1)), text: rows.text(row, 2) }) }
+    }
+    out
+}
+
+// ADR 0007 D93
+/// Merges an exported vocabulary into this store, as `--import-vocabulary` does.
+pub fn TakeStore.merge(s: TakeStore, v: Vocabulary, at_ms: i64) -> VocabularyMerge needs { awaaz.db.Db } fails { TakeStoreError } {
+    let out = VocabularyMerge {}
+    for word in v.words {
+        s.add_word(word, at_ms)?
+        out.words += 1
+    }
+    for rule in v.replacements {
+        if v.learned.contains(rule.spoken) {
+            let outcome = s.queue.write<LearnOutcome> { mut tx => try { learn(mut tx, rule, FixPlace {}, at_ms)? } }?
+            if outcome is .KeptTyped(_) { continue }
+        } else {
+            s.set_replacement(rule, at_ms)?
+        }
+        out.replacements += 1
+    }
+    for snippet in v.snippets {
+        s.set_snippet(snippet)?
+        out.snippets += 1
+    }
+    for pair in v.never_learn {
+        out.removed += s.queue.write<i64> { mut tx => try {
+            insert_never_learn(mut tx, pair)?
+            let gone: i64 = 0
+            for row in replacements_of(mut tx, pair.heard)? {
+                if awaaz.core.Replacement.key(row.replacement.written) != pair.written { continue }
+                gone += tx.run("DELETE FROM replacements WHERE spoken = ?", [.Text(row.replacement.spoken)])?
+            }
+            gone
+        } }?
+        out.never_learn += 1
+    }
+    out
+}
+
+pub fn count_health(mut tx: Tx, count: LearnHealth.Count, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = tx.run("INSERT INTO learn_health (name, count, since) VALUES (?, 1, ?) ON CONFLICT (name) DO UPDATE SET count = count + 1", [.Text(count.raw_value()), .Real(reference_s(at_ms))])?
+}
+
+priv fn is_learned(mut tx: Tx, spoken: str) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    tx.text("SELECT origin FROM replacements WHERE spoken = ?", [.Text(spoken)])? == Option.Some("learned")
+}

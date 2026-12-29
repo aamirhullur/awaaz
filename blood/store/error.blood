@@ -1,0 +1,65 @@
+namespace awaaz.store
+
+/// Why TakeStore could not complete an operation.
+@derive(Eq, Show)
+pub enum TakeStoreError {
+    /// No take has this id.
+    NotFound { id: std.Uuid }
+    /// The take was saved without audio.
+    NoAudio { id: std.Uuid }
+    /// No meeting has this id.
+    MeetingNotFound { id: std.Uuid }
+    /// The meeting is no longer being sorted.
+    MeetingNotSorting { id: std.Uuid }
+    /// The meeting is no longer recording.
+    MeetingNotRecording { id: std.Uuid }
+    /// A newer reading of the meeting's live speakers is already kept.
+    LiveSpeakersOutdated { id: std.Uuid }
+    /// No speaker of that meeting has this id.
+    SpeakerNotFound { id: std.Uuid }
+    /// No line of that meeting has this id.
+    LineNotFound { id: i64 }
+    /// A meeting date or time cannot be exported.
+    InvalidMeetingTime
+    /// awaaz.sqlite exists but does not open with the key the custody provided.
+    UnreadableDatabase { path: str }
+    /// A stored row could not be turned back into its record.
+    CorruptRow { id: str, reason: str }
+    /// The store was closed, so nothing reads or writes it any more.
+    Closed
+    /// The database refused, with SQLite's result code and message.
+    Database { code: i32, message: str }
+    /// A file of the store or of an export could not be read, written or removed.
+    File { path: str, code: i32 }
+    /// A sealed file would not open.
+    Sealed { why: SealedFileError }
+    /// The custody gave no key.
+    Custody { why: KeyCustodyError }
+    /// A word's time or score is not a finite number.
+    InvalidWord
+}
+
+pub fn TakeStoreError.is_busy(e: TakeStoreError) -> bool {
+    e is .Database { code, .. } && code == awaaz.db.BUSY
+}
+
+pub fn file_error(e: std.sys.IoError) -> TakeStoreError {
+    TakeStoreError.File { path: e.path.clone(), code: io_code(e.kind) }
+}
+
+/// The system's number for a kind of failure, so an error reads the same wherever it was raised.
+pub fn io_code(kind: std.sys.IoKind) -> i32 {
+    match kind {
+        .Other { code } => code
+        .NotFound => std.os.ENOENT
+        .Denied => std.os.EACCES
+        .Exists => std.os.EEXIST
+        .NotDir => std.os.ENOTDIR
+        .IsDir => std.os.EISDIR
+        .Invalid => std.os.EINVAL
+        .NotEmpty => std.os.ENOTEMPTY
+        .NotPermitted => std.os.EPERM
+        .WouldBlock => std.os.EAGAIN
+        _ => std.os.EIO
+    }
+}
