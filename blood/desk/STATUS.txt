@@ -1,7 +1,7 @@
 awaaz.desk: the app itself, on one ui.app.Runner loop
 
 STATE
-  Linux: checked, and tested with `blood test desk/` (9 tests): a whole take over the real encrypted
+  Linux: checked, and tested with `blood test desk/` in <work>/workspace, which snap_build.py makes (9 tests): a whole take over the real encrypted
   store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
   script that plays two takes; a person who clicks through every page, adds a word, turns two settings
   and finds them stored, dictates, sees the take on Today and Takes, deletes it and takes it back;
@@ -76,6 +76,8 @@ FILES
   meeting_panel.blood   the panel's window, and the item's minutes
   meeting_live.blood    the Mac's side of all that, and the thread that watches who uses the microphone
   host.blood       the loop          steps.blood  the script          main.blood  the flags
+                   takes <n> fills the store; cmd-click, shift-click, double-click, press-at, point, drag
+                   and resize are a person's hand
   aim.blood        finds a control by its name, for the script's clicks
 
 RULES LEARNED
@@ -102,7 +104,7 @@ LEFT OUT
     spoken announcements do nothing. CutWords gives the text back uncut.
   - Recording a new push-to-talk key ("cannot record a new key yet") and the global shortcuts.
   - Other apps' requests, the downloads of models, crash reports and updates.
-  - Of meetings: the calendar (EventKit), so no title, people or names; the names on Google Meet's
+  - Of meetings: older ones when the end of the list shows, and scrolling to a line; the calendar (EventKit), so no title, people or names; the names on Google Meet's
     page; the check whether system audio is allowed, which answers that it is not known; the cards
     that ask about a call and say it was kept or saved, so a call starts itself only by its rule; the
     shortcut for Mark; the panel's opening motion, its highlight and its place when the item moves.

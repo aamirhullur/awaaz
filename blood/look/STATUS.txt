@@ -23,6 +23,8 @@ ADD A SCREEN
 
 TEXT
   look.text(mut v, key, text, type, color) is one line, as tall as SwiftUI makes it: 10.5 13, 11 and 11.5 14 (mono 11 is 13), 12 15, 13 16, 15 19, 17 20, 19 23, 20 24, 26 30.
+  look.one_line and look.wrapped give a line's box a point more below than the layout counts (FEET): the engine clips text to its box and puts the baseline on a whole pixel, so
+  g, y and p lost their feet on a row that starts at a half point. Use them, never a text_box as tall as its text.
   look.paragraph wraps, with SwiftUI's lineSpacing. The engine puts that spacing around the lines too, so the gaps above and below are arguments and give it back.
   look.broken gives the lines a text breaks into and look.fitted the text cut to a width. Both add up single words or letters, which the second pass has measured; a chain of
   prefixes would need a pass each. A last line of one word takes the word before it along, as SwiftUI does.
@@ -56,11 +58,11 @@ WELCOME WINDOW AND FIX A WORD
   - The try-it box is one line: Blood's plain field has no other, and its many-line ones need a document or a platform editor.
   - Swift keeps a lone last word from a line of its own ("sent anywhere."); the engine does not. A symbol has one tone where Swift's are hierarchical.
   - No step slide, crossfade, granted motion, bar fade or fading of the fixed words. The app ends their light with FixMsg.MarkEnded.
-  - A bar stays when one clicks outside the text or scrolls, and nothing moves it with the text. The popover never opens above the words.
+  - A bar stays when one clicks outside the text. It moves with the text when the list scrolls. The popover never opens above the words.
   - Left out: "Always write as..." in the right-click menu, shift and arrow selection, giving the text focus for "Fix a word", the underlines of a take's dictionary words.
   - Recording a key (HotkeyRecorderModel, HotkeyCapture) and the window itself (OnboardingWindow) are the app's.
   - FixableTextViewFocusTests, all four: they test NSWindow's focus.
-  The presses themselves were not tried in a running window: the tests send the messages and check the lines and hits.
+  Drag, double click, the bar and the popover were tried in deskshot. "Always" corrects the take, but the app does not keep the rule yet.
 
 CHECKED
   blood test screens/: SidebarTests.swift, the header's arithmetic, and the page's messages.
@@ -75,10 +77,13 @@ LEFT OUT
   - PageHeaderTests, all four: page_header does not wrap a long title or subtitle, and has no TitleFirst.frames. TraceDrawingTests compares two Mac drawings.
   - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn.
     Nothing uses Move yet: no animation is wired. DownloadProgress and TakeLineView are not drawn.
-  - Takes: the filter's menu (the page answers OpenFilterMenu), the right-click menu, scrolling to scroll_request and following the day while scrolling, load_older at the end, a click
-    with Command or Shift, the Delete, Space, Cmd-C and Cmd-F keys, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark, and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second.
-  - The list draws every loaded row. HistoryModel reads 200 at a time; a list that builds only what shows is not done.
-  - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps it and shortens the others.
+  - Takes: the right-click menu, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark,
+    and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second. A search does not scroll the list to its top.
+  - Takes draws only the rows in view (takes_rows.blood). The host scrolls: it calls takes_list_seen with the list's place each frame and does what the ListTurn says.
+    A frame, blood bench -k bench_takes, x86-64, no GPU: 300 takes 0.34 ms (4.87 with all rows), 2,000 takes 0.76 ms (38.0).
+    Today, Dictionary and Meetings still draw every row.
+  - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps every title, and at that size the row of
+    buttons reaches into the gutter.
 
 THE PILL (screens/pill_*.blood, mini_pill.blood, snap_pill.blood; the window's calls in appkit/pill_window.blood)
   Each change or frame, in this order: PreviewModel.tick, PillPanel.step, Pill.follow (needs TextWidth: provide WindowText(runner.window_handle(id))), then draw pill_view
@@ -112,7 +117,7 @@ THE MEETINGS PAGE
   LEFT OUT
   - Scrolling: to scroll_request, to the end of a recording when it opens, and after new lines. The engine has no effect for it, so MeetingsFeatureTests' scroll cases are not ported.
     The app has to send LoadOlder when the end of the list shows. Every row is drawn, not only those in view.
-  - The Delete key and Cmd-F, tooltips, fades, selecting words of a paragraph, and the 4 points a name's click reaches above and below it.
+  - Tooltips, fades, selecting words of a paragraph, and the 4 points a name's click reaches above and below it.
   - The popover is drawn in the window: no arrow, it does not turn upward near the bottom (the scroll view cuts it), and its field's text is not selected.
   - A failure to start is one line where Swift allows two.
   - SpeakerRenameSnapshotTests' check of the popover's height is not ported. MeetingLiveSnapshots is the menu bar's panel, not this page.
@@ -121,7 +126,6 @@ SETTINGS AND PRIVACY
   privacy_page.blood (PrivacyPage, PrivacyMsg, privacy_update, privacy_page), screen_settings.blood (the samples of every picture).
   Checked: settings_update_tests.blood has the messages. snap drew all 92 pictures of the seven tabs, their special states, the calendar card, the other apps card and privacy.
   NOT RUN on a Mac.
-  - At one pixel to the point, the low part of g, y and p is cut on a row that starts at a half point, which the half point dividers cause. Every text box in look has this.
   - A Mac's 1x pictures show only every other divider; ours show all of them.
   - The sheets keep_takes_sheet and delete_all_sheet are written but nothing shows them and no picture was compared.
   - Menus are the app's to show (SettingsWish.ShowMenu). MoveMicrophone is handled, but no drag sends it.
@@ -138,7 +142,7 @@ THE MENU BAR'S PANEL AND CARDS (screens/meeting_*.blood, menu_cards, drop_card, 
   A wheel has no end, so LinesList takes 150 ms without one as rest.
   Pictures: snap meeting-<name of the Swift picture>, 35 of them, light and dark, looked at beside Swift's. meeting-panel-unheard has no Swift picture.
 
-  Tests: 159 pass with blood test screens/ run in <work folder>/workspace, which snap_build.py makes. In blood/ itself they are refused: ui cannot see wgpu's header there.
+  Tests: 247 pass with blood test screens/ run in <work folder>/workspace, which snap_build.py makes. In blood/ itself they are refused: ui cannot see wgpu's header there.
 
   Pictures that differ: the phone and the marked flag are outlines, not filled. The half point lines beside "Your dictation, not kept" and over the buttons show, where Swift's
     one pixel picture drops them. Meet names that just overflow stand 3 points higher. The wifi and battery beside the item are thinner.

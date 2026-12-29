@@ -7,6 +7,8 @@ const DETAIL_INSET: f32 = awaaz.look.Window.PAGE_MARGIN - awaaz.look.Journal.ROW
 // ADR 0011 D370
 fn meeting_detail(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, width: f32, now_ms: i64) {
     v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch)
+    if page.renaming is .None && !page.search_focused && m.can_change_open() { v.key(ui.KeyIn.Backspace, ui.Mods {}, .Delete) }
     if page.renaming is .Some(_) {
         v.key(ui.KeyIn.Enter, ui.Mods {}, .Rename)
         // A click anywhere else closes the popover, which lies over this.

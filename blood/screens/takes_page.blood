@@ -374,8 +374,10 @@ fn actions(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awa
     let words = v.measure_text("Paste again", font) + v.measure_text(copy, font) + v.measure_text("Fix a word", font) + v.measure_text("Delete", font)
     let symbols = 3.0 * (awaaz.look.symbol_box(awaaz.look.Control.FONT.size * awaaz.look.SMALL_SYMBOL) + awaaz.look.Control.SYMBOL_GAP)
     // ADR 0011 D129
-    let roomy = words + 8.0 * awaaz.look.Control.PADDING + symbols + 4.0 * awaaz.look.Spacing.SM <= inner
-    v.row("actions", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v =>
+    let bare = words + 8.0 * awaaz.look.Control.PADDING + 4.0 * awaaz.look.Spacing.SM
+    let roomy = bare + symbols <= inner
+    // In the smallest window they reach into the gutter, which is empty. Swift draws Delete there with no title.
+    v.row("actions", ui.Box { w: if bare > inner { .Fixed(std.num.min(bare.ceil(), inner + awaaz.look.Journal.ACTIONS_GUTTER)) } else { .Fill }, gap: awaaz.look.Spacing.SM }) { mut v =>
         l.button(mut v, "paste", "Paste again", awaaz.look.ButtonSpec { kind: if row.did_not_land { .Primary } else { .Secondary }, enabled: m.pasting_again is .None, symbol: shown_if(roomy, awaaz.look.Symbol.PASTE_AGAIN) }, .PasteAgain(row.id))
         l.button(mut v, "copy", copy, awaaz.look.ButtonSpec { symbol: shown_if(roomy, if copied { awaaz.look.Symbol.COPIED } else { awaaz.look.Symbol.COPY }) }, .Copy(row.id))
         l.button(mut v, "fix", "Fix a word", awaaz.look.ButtonSpec { symbol: shown_if(roomy, awaaz.look.Symbol.FIX_AWORD) }, .FixAWord(row.id))

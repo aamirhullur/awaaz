@@ -40,6 +40,8 @@ pub enum MeetingsMsg {
     Back
     Escape
     Query(str)
+    /// Cmd-F.
+    FocusSearch
     Copy
     Delete
     Calendar
@@ -67,6 +69,7 @@ pub enum MeetingsWish {
     Renamed { was: awaaz.models.SpeakerNames, spoken: Option<str> }
     /// Gives the field in the popover the focus, its text selected.
     FocusName
+    FocusSearch
 }
 
 /// The page over `m`, `width` wide. `start` is what the record button does now.

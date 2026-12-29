@@ -340,6 +340,7 @@ pub fn Desk.meetings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Meet
         .Deleted(stored) => d.undo.push(.Meeting(move stored))
         .Renamed { was, .. } => d.undo.push(.Names(move was))
         .FocusName => d.field_wish = .Some(.Lowest)
+        .FocusSearch => d.field_wish = .Some(.First)
     }
     d.settle(hands)
 }

@@ -166,9 +166,9 @@ fn Desk.field_has_caret(mut d: Desk, window: WinId, is_there: bool) {
     let page = d.app.stored.page
     let main = window == .Main && is_there
     let main = main && !d.has_sheet()
-    // The fix's own field shows its ring by itself.
+    // A popover's own field shows its ring by itself.
     d.page.search_focused = main && page == .Takes && d.page.fix.popover is .None
     d.dictionary.search_focused = main && page == .Dictionary
-    d.meetings.search_focused = main && page == .Meetings
+    d.meetings.search_focused = main && page == .Meetings && d.meetings.renaming is .None
     d.welcome_page.field_focused = window == .Onboarding && is_there
 }

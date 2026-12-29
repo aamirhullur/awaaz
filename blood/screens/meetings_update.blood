@@ -24,6 +24,7 @@ pub fn meetings_update(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel
             }
             .None
         }
+        .FocusSearch => .FocusSearch
         .Query(text) => {
             page.renaming = .None
             m.set_query(text)
