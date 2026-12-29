@@ -23,6 +23,7 @@ import Testing
         let pastes: PasteLog
         let recognizer: FakeRecognizer
         let store: TakeStore
+        let history: HistoryModel
         let ownWindow: OwnWindowCover
         let front: FrontCover
         let accessibility: MovableAccessibility
@@ -67,6 +68,7 @@ import Testing
         settings: AwaazCore.Settings = AwaazCore.Settings(
             locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
         front: FrontApp = LandingTakeTests.app, landingSettle: Duration = .milliseconds(1),
+        saves: HeldSaves? = nil,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -109,6 +111,7 @@ import Testing
             let outline = FakeOutline()
             parts.carryOutline = { outline }
             parts.landingSettle = landingSettle
+            if let saves { parts.save = { try await saves.save($0, audio: $1, to: $2) } }
             // ADR 0013 D410
             parts.carryDuration = .seconds(3600)
             let ownWindow = OwnWindowCover()
@@ -129,8 +132,9 @@ import Testing
             // ADR 0013 D410
             let preview = PreviewModel(clock: clock)
             preview.announce = { _ in }
+            let history = HistoryModel()
             let coordinator = TakeCoordinator(
-                preview: preview, history: HistoryModel(),
+                preview: preview, history: history,
                 vocabulary: VocabularyModel(), settings: settings, parts: parts)
             coordinator.store = store
             leftovers = Leftovers(coordinator, store)
@@ -138,7 +142,7 @@ import Testing
                 Rig(
                     coordinator: coordinator, preview: preview, focus: focus, landing: landing,
                     events: events, outline: outline, pastes: pastes, recognizer: recognizer,
-                    store: store,
+                    store: store, history: history,
                     ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
                     panel: panel, fronts: fronts, pressNotes: pressNotes))
         }
