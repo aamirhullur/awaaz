@@ -865,6 +865,11 @@ def check_registries(repo):
     return registries.check(registries.Tree(repo.paths, repo.text))
 
 
+# ADR 0014 D144
+def check_past_bugs(repo):
+    return script_module("past-bugs").problems(repo.paths, repo.text)
+
+
 MUTATING_FUNC = re.compile(r"\bmutating\s+func\s+([A-Za-z_]\w*)\s*(?:<[^>(]*>)?\s*\(")
 CONDITION_MACRO = re.compile(r"#(expect|require)\s*\(")
 ARGUMENT_LABEL = re.compile(r"\s*([A-Za-z_]\w*)\s*:(?!:)")
@@ -1831,6 +1836,7 @@ TREE_RULES = {
     "doc-refs": check_doc_refs,
     "python-isolated": check_python_isolated,
     "registry": check_registries,
+    "past-bug": check_past_bugs,
     "expect-mutating": check_expect_mutating,
     "try-in-expect": check_try_in_expect,
     "test-only": check_test_only,
@@ -2081,6 +2087,25 @@ def rule_order_self_test():
     return failures
 
 
+def past_bug_cases():
+    """`past-bugs.py --replay` shows that each rule fails on its own bugs, from history. These show
+    that the lint runs the rules, and that they leave the right form alone."""
+    note = "func note(at time: Date = %s) {}\n"
+    child = "func start() {\n    let child = Process()\n    child.standardOutput = pipe\n%s}\n"
+    lint = "jobs:\n  lint:\n    steps:\n      - run: python3 -I script/a.py%s\n"
+    asks = 'if sys.argv[1:] == ["--self-test"]:\n    pass\n'
+    return [
+        ("past-bug", {"Sources/Awaaz/A.swift": "// Date() is the wall clock\n" + note % "AppClock.now"},
+         {"Sources/Awaaz/A.swift": note % "Date()"}),
+        ("past-bug", {"Sources/AwaazCore/A.swift": child % "    child.standardError = pipe\n"},
+         {"Sources/AwaazCore/A.swift": child % ""}),
+        ("past-bug", {"Sources/AwaazCore/A.swift": "let read = Task.detached { await load() }\n"},
+         {"Sources/AwaazCore/A.swift": "let read = Task.detached { load() }\n"}),
+        ("past-bug", {"script/a.py": asks, ".github/workflows/lint.yml": lint % " --self-test"},
+         {"script/a.py": asks, ".github/workflows/lint.yml": lint % ""}),
+    ]
+
+
 def self_test():
     pointer = "// ADR" + " 0001 D"
     home = "/Us" + "ers/"
@@ -2168,6 +2193,7 @@ def self_test():
         ("registry", {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held},
          {"Tests/AwaazTests/IdleFreeTests.swift": idle % "1", "Sources/Awaaz/A.swift": held + looped}),
     ]
+    cases += past_bug_cases()
     cases += expect_mutating_cases()
     cases += try_in_expect_cases()
     cases += snapshot_samples()
