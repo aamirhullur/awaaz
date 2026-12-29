@@ -1,0 +1,9 @@
+/// CoreML from Blood: compiled models, multi arrays and predictions, and the live `Models` layer.
+Package {
+    name: "awaaz.coreml"
+    deps: [Dep { name: "awaaz.parakeet" }]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["Foundation", "CoreML"] }
+    }
+}

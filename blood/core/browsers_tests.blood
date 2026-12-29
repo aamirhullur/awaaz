@@ -1,0 +1,70 @@
+namespace awaaz.core
+
+priv fn test_app(root: str, name: str, framework: str, loader: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let app = "$root/$name.app"
+    let helpers = "$app/Contents/Frameworks/$framework.framework/Versions/140.0.1/Helpers"
+    std.sys.Fs.make_dir_all(helpers)?
+    if loader {
+        let fd = std.sys.Fs.open("$helpers/app_mode_loader", .Truncate)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.set_file_mode(fd, 0o755)?
+    }
+    app
+}
+
+// ADR 0005 D13
+test "a listed browser and its helpers are browsers" {
+    let ids: Vec<str> = [
+        "com.google.Chrome.helper.renderer", "com.google.Chrome.app.meetapp",
+        "company.thebrowser.dia", "org.chromium.Chromium", "org.mozilla.firefox",
+    ]
+    provide { std.sys.Host } {
+        let browsers = Browsers.new()
+        for id in ids {
+            assert Browsers.contains(id)
+            assert browsers.contains_at(id, .None)
+        }
+    }
+}
+
+// ADR 0005 D13
+test "a Chromium browser off the list is a browser and so are its helpers" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("awaaz-browsers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let ember = test_app(dir.path(), "Ember", "Chromium Framework", true)?
+        let browsers = Browsers.new()
+        assert !Browsers.contains("com.example.ember")
+        assert browsers.contains_at("com.example.ember", .Some(ember.clone()))
+        let helper = "$ember/Contents/Frameworks/Chromium Framework.framework/Versions/140.0.1/Helpers/Chromium Helper (Renderer).app"
+        assert browsers.contains_at("com.example.ember.helper.renderer", .Some(helper))
+    }
+}
+
+// ADR 0005 D13
+test "a bundle is probed once until it changes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("awaaz-browsers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let ember = test_app(dir.path(), "Ember", "Chromium Framework", true)?
+        let browsers = Browsers.new()
+        assert browsers.contains_at("com.example.ember", .Some(ember.clone()))
+        std.sys.Fs.remove("$ember/Contents/Frameworks/Chromium Framework.framework/Versions/140.0.1/Helpers/app_mode_loader")?
+        assert browsers.contains_at("com.example.ember", .Some(ember.clone()))
+        // A new entry in the bundle changes its date, as Swift's test sets it.
+        std.sys.Fs.make_dir_all("$ember/Changed")?
+        assert !browsers.contains_at("com.example.ember", .Some(ember.clone()))
+    }
+}
+
+// ADR 0005 D13
+test "an Electron app is not a browser" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("awaaz-browsers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let chatter = test_app(dir.path(), "Chatterbox", "Electron Framework", false)?
+        let browsers = Browsers.new()
+        assert !browsers.contains_at("com.example.chatterbox", .Some(chatter))
+        assert !browsers.contains_at("us.zoom.xos", .Some("${dir.path()}/Missing.app"))
+    }
+}

@@ -1,0 +1,60 @@
+namespace awaaz.audio
+
+/// A WAV file's audio, its channels averaged into one.
+pub struct WavAudio {
+    pub sample_rate: f64
+    pub samples: Vec<f32>
+}
+
+/// Why a file is not a WAV `read_wav` can read.
+@derive(Eq, Show)
+pub struct WavError { pub reason: str }
+
+priv fn u16_at(b: [u8], at: u64) -> u64 { b[at].to_u64() | (b[at + 1].to_u64() << 8) }
+priv fn u32_at(b: [u8], at: u64) -> u64 { u16_at(b, at) | (u16_at(b, at + 2) << 16) }
+priv fn is_tag(b: [u8], at: u64, tag: str) -> bool { b[at..at + 4] == std.bytes.of_str(tag) }
+
+/// Reads 16-bit PCM and 32-bit float WAV, `WAVE_FORMAT_EXTENSIBLE` too.
+pub fn read_wav(bytes: [u8]) -> WavAudio fails { WavError } {
+    if bytes.len() < 12 || !is_tag(bytes, 0, "RIFF") || !is_tag(bytes, 8, "WAVE") { fail WavError { reason: "not a WAV file" } }
+    let at: u64 = 12
+    let format: u64 = 0
+    let channels: u64 = 0
+    let rate: u64 = 0
+    let bits: u64 = 0
+    while at + 8 <= bytes.len() {
+        let start = at + 8
+        // A recorder that never closed the file leaves the size of its data unwritten.
+        let size = std.num.min(u32_at(bytes, at + 4), bytes.len() - start)
+        if is_tag(bytes, at, "fmt ") && size >= 16 {
+            format = u16_at(bytes, start)
+            channels = u16_at(bytes, start + 2)
+            rate = u32_at(bytes, start + 4)
+            bits = u16_at(bytes, start + 14)
+            if format == 0xFFFE && size >= 26 { format = u16_at(bytes, start + 24) }
+        }
+        if is_tag(bytes, at, "data") {
+            if channels == 0 || rate == 0 { fail WavError { reason: "its data comes before its format" } }
+            let is_float = format == 3 && bits == 32
+            if !is_float && !(format == 1 && bits == 16) { fail WavError { reason: "format $format with $bits bits is not read" } }
+            let width = bits / 8
+            let count = size / (width * channels)
+            let samples: Vec<f32> = Vec.with_capacity(count)
+            let share = 1.0f32 / channels.to_f32()
+            for i in 0..count {
+                let sum: f32 = 0.0
+                for c in 0..channels {
+                    let p = start + (i * channels + c) * width
+                    sum += if is_float { std.f32.from_bits(u32_at(bytes, p).to_u32()) } else {
+                        let v = u16_at(bytes, p).to_i64()
+                        (if v >= 32_768 { v - 65_536 } else { v }).to_f32() / 32_768.0
+                    }
+                }
+                samples.push(sum * share)
+            }
+            return WavAudio { sample_rate: rate.to_f64(), samples }
+        }
+        at = start + size + size % 2
+    }
+    fail WavError { reason: "it holds no data" }
+}

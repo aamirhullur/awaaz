@@ -1,0 +1,52 @@
+namespace awaaz.core
+
+test "failures describe themselves in one sentence" {
+    let cases: Vec<(TakeFailure, str)> = [
+        (.CaptureFailed("no device"), "Microphone capture failed: no device"),
+        (.RecognitionFailed("assets missing"), "Speech recognition failed: assets missing"),
+        (.NoEditableTarget, "No text field is focused"),
+        (.StoreFailed("disk full"), "Saving the take failed: disk full"),
+        (.EnginePreparing, "The English model is still being prepared"),
+        (.Stuck, "The take did not finish"),
+    ]
+    for (failure, expected) in cases { assert failure.description() == expected }
+}
+
+test "a receipt stored before the pid was recorded still decodes" {
+    let receipt = std.json.decode<Receipt>("{\"text\":\"Hello\",\"insertedAt\":5,\"bundleID\":\"com.apple.Notes\",\"anchorCaret\":5}")?
+    assert receipt.text == "Hello"
+    assert receipt.pid is .None
+    assert receipt.inserted_at_ms == 978307205000
+}
+
+test "take modes round trip through JSON" {
+    let modes: Vec<TakeMode> = [.Dictate, .Raw, .Rewrite("make it shorter")]
+    for mode in modes { assert std.json.decode<TakeMode>(std.json.encode(mode))? == mode }
+    assert std.json.encode(TakeMode.Raw) == "{\"raw\":{}}"
+    assert std.json.encode(TakeMode.Rewrite("a \"b\"")) == "{\"rewrite\":{\"selection\":\"a \\\"b\\\"\"}}"
+}
+
+test "the insertion point is the caret when its bounds are believable" {
+    let focus = FocusSnapshot {
+        pid: 1, role: "AXTextArea", is_editable: true, is_secure: false
+        frame: .Some(Rect { x: 100.0, y: 200.0, width: 400.0, height: 300.0 })
+        caret_frame: .Some(Rect { x: 180.0, y: 420.0, width: 2.0, height: 20.0 })
+    }
+    assert focus.insertion_point() == .Some(Point { x: 181.0, y: 430.0 })
+}
+
+test "caret bounds far outside the frame fall back to the frame" {
+    let focus = FocusSnapshot {
+        pid: 1, role: "AXTextField", is_editable: true, is_secure: false
+        frame: .Some(Rect { x: 100.0, y: 200.0, width: 400.0, height: 30.0 })
+        caret_frame: .Some(Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 })
+    }
+    assert focus.insertion_point() == .Some(Point { x: 200.0, y: 215.0 })
+}
+
+test "no frame and no caret bounds means no insertion point" {
+    let focus = FocusSnapshot { pid: 1, role: "AXTextField", is_editable: true, is_secure: false }
+    assert focus.insertion_point() is .None
+    focus.frame = .Some(Rect { x: 0.0, y: 0.0, width: 80.0, height: 20.0 })
+    assert focus.insertion_point() == .Some(Point { x: 20.0, y: 10.0 })
+}

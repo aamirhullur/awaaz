@@ -22,16 +22,6 @@ pub fn SegmentationOutput.window_weights(s: SegmentationOutput, window: u64) -> 
     s.speaker_weights.view_of()[window * size..(window + 1) * size]
 }
 
-/// A segment window emitted while the model processes audio.
-pub struct SegmentationChunk {
-    pub chunk_index: u64
-    pub chunk_offset_seconds: f64
-    pub frame_duration: f64
-    /// `speakers` values a frame.
-    pub speaker_weights: Vec<f32>
-    pub speakers: u64
-}
-
 /// Intermediate representation of an embedding associated with its timeline.
 pub struct TimedEmbedding {
     pub chunk_index: u64

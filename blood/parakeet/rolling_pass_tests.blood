@@ -1,0 +1,340 @@
+namespace awaaz.parakeet
+
+priv fn tok(text: str, start: f64, end: f64) -> Token { Token { text: text.clone(), start, end } }
+
+priv fn heard_text(tokens: [Token]) -> str {
+    let out = ""
+    for t in tokens { out.push(t.text) }
+    out.trim()
+}
+
+priv fn we_use_it() -> Vec<Token> {
+    [tok(" we", 0.4, 0.6), tok(" use", 0.6, 0.9), tok(" it", 0.9, 1.2), tok(".", 1.2, 1.3), tok(" And", 2.4, 2.6), tok(" then", 2.6, 2.7)]
+}
+
+test "keeps the words after the committed ones" {
+    let commit = Commit { text: "We use it.", until: 2.0, boundary: 0.9, tail: ["use", "it"] }
+    let kept = RollingPass.keep(we_use_it(), commit)
+    assert kept.words == "And then"
+    assert kept.punctuation == .Some(".")
+    assert kept.last_start == .Some(2.6)
+    assert kept.keys == ["and", "then"]
+}
+
+test "a committed word emitted later in the next window is not kept again" {
+    // ADR 0002 D122
+    let window: Vec<Token> = [tok(" once", 2.1, 2.2), tok(",", 3.12, 3.2), tok(" the", 3.36, 3.44), tok(" icon", 4.24, 4.4)]
+    let commit = Commit { text: "once, the", until: 3.56, boundary: 3.28, tail: ["once", "the"] }
+    assert RollingPass.keep(window, commit).words == "icon"
+    // ADR 0002 D123
+    let other = Commit { text: "once, a", until: 3.56, boundary: 3.28, tail: ["once", "a"] }
+    assert RollingPass.keep(window, other).words == "icon"
+    let early = Commit { text: "once,", until: 3.0, boundary: 2.1, tail: ["once"] }
+    assert RollingPass.keep(window, early).words == "the icon"
+}
+
+test "the match is the nearest to the boundary" {
+    let window: Vec<Token> = [tok(" the", 1.0, 1.1), tok(" cat", 1.2, 1.3), tok(" the", 2.0, 2.1), tok(" dog", 2.2, 2.3)]
+    let commit = Commit { text: "the", until: 2.3, boundary: 2.05, tail: ["the"] }
+    assert RollingPass.keep(window, commit).words == "dog"
+}
+
+test "a continuation token never starts the kept words" {
+    let split: Vec<Token> = [tok("ction", 1.2, 1.4), tok(" now", 1.9, 2.1)]
+    let kept = RollingPass.keep(split, Commit { until: 1.3, boundary: 1.0, tail: ["x"] })
+    assert kept.words == "now"
+    assert kept.punctuation == .Some("")
+}
+
+test "a window with no context leaves the punctuation" {
+    let kept = RollingPass.keep(we_use_it(), Commit { })
+    assert kept.words == "we use it. And then"
+    assert kept.punctuation == .None
+}
+
+test "join keeps punctuation unless the later window has some" {
+    assert RollingPass.join("We use it.", .Some(","), "and then") == "We use it, and then"
+    assert RollingPass.join("We use it.", .Some(""), "and then") == "We use it. And then"
+    assert RollingPass.join("We use it", .Some(""), "and then") == "We use it and then"
+    assert RollingPass.join("We use it.", .None, "And then") == "We use it. And then"
+    assert RollingPass.join("", .None, "And then") == "And then"
+    assert RollingPass.join("We use it.", .Some("."), "") == "We use it."
+}
+
+test "commit carries the last three words" {
+    let kept = RollingPass.keep(we_use_it(), Commit { })
+    let commit = RollingPass.commit_kept(kept, Commit { }, 3.0)
+    assert commit.text == "we use it. And then"
+    assert commit.until == 3.0
+    assert commit.boundary == 2.6
+    assert commit.tail == ["it", "and", "then"]
+}
+
+test "window starts a window back or at the context" {
+    assert (RollingPass.window_start(20.0, Commit { until: 18.0, boundary: 17.8 }) - 5.04).abs() < 0.001
+    assert (RollingPass.window_start(20.0, Commit { until: 3.0, boundary: 2.8 }) - 0.8).abs() < 0.001
+    assert RollingPass.window_start(4.0, Commit { }) == 0.0
+}
+
+test "cut commits at the widest gap before the margin" {
+    let commit = RollingPass.cut(we_use_it(), 4.0, Commit { }, false).get()?
+    assert commit.text == "we use it."
+    assert commit.until == 1.3
+    assert commit.boundary == 0.9
+    assert commit.tail == ["we", "use", "it"]
+    assert RollingPass.cut(we_use_it(), 4.0, commit, false) == .None
+}
+
+test "the window is one encoder run exactly" {
+    // ADR 0002 D124
+    let layout = UnifiedBatchLayout { config: UnifiedConfig { } }
+    assert layout.chunk_starts(RollingPass.WINDOW_SAMPLES) == [0]
+    assert layout.chunk_starts(RollingPass.WINDOW_SAMPLES + 640).len() == 2
+}
+
+// ADR 0002 D125
+fn counted_name(index: u64) -> str {
+    let letters = "b"
+    let rest = index
+    loop {
+        letters.push_byte((97 + rest % 26).to_u8())
+        rest /= 26
+        if rest == 0 { return letters }
+    }
+}
+
+// ADR 0002 D126
+priv fn counted_words(count: u64, every: f64, length: f64, pause_at: u64, pause: f64) -> Vec<Token> {
+    let out: Vec<Token> = []
+    let start: f64 = 0.0
+    for index in 0..count {
+        if index == pause_at { start += pause }
+        out.push(tok(" ${counted_name(index)}", start, start + length))
+        start += every
+    }
+    out
+}
+
+priv fn within(words: [Token], from: u64, to: u64) -> Vec<Token> {
+    let lo = from.to_f64() / 16000.0
+    let hi = to.to_f64() / 16000.0
+    let out: Vec<Token> = []
+    for w in words { if w.start >= lo && w.end <= hi { out.push(w.clone()) } }
+    out
+}
+
+struct HeardInWindows {
+    text: str
+    windows: Vec<(u64, u64)>
+    /// Whether every window was at most one encoder run, the words join into the text and go forward.
+    is_sound: bool
+}
+
+priv fn hear(words: [Token], total: u64, start: u64, move after: Commit) -> HeardInWindows {
+    let windows: Vec<(u64, u64)> = []
+    let pass = RollingPass.new(start, total, move after)
+    loop {
+        let (from, to) = pass.next_window()
+        windows.push((from, to))
+        if pass.hear(within(words, from, to)) is .Some(heard) {
+            let is_sound = heard.text.is_empty() == heard.words.is_empty()
+            if !heard.text.is_empty() { is_sound = is_sound && awaaz.core.HeardWord.aligned(heard.words, heard.text).is_some() }
+            for i in 1..std.num.max(heard.words.len(), 1u64) { is_sound = is_sound && heard.words[i - 1].start < heard.words[i].start }
+            for (lo, hi) in windows { is_sound = is_sound && hi - lo <= RollingPass.WINDOW_SAMPLES }
+            return HeardInWindows { text: heard.text.clone(), windows, is_sound }
+        }
+    }
+}
+
+test "a take of one window is heard once and whole" {
+    let words = counted_words(20, 0.5, 0.3, 99, 0.0)
+    let heard = hear(words, 160_000, 0, Commit { })
+    assert heard.is_sound
+    assert heard.windows == [(0, 160_000)]
+    assert heard.text == heard_text(words)
+}
+
+test "every window is one encoder run and every word is heard once" {
+    for seconds in [15.0f64, 15.04, 17.0, 39.6, 61.3] {
+        let total = (seconds * 16_000.0).to_u64()
+        let words = counted_words((seconds / 0.5).to_u64() - 1, 0.5, 0.3, 999, 0.0)
+        let heard = hear(words, total, 0, Commit { })
+        assert heard.is_sound
+        let (_, end) = heard.windows[heard.windows.len() - 1]
+        assert end == total
+        assert heard.text == heard_text(words)
+    }
+}
+
+test "a long pause loses no word" {
+    let words = counted_words(40, 0.5, 0.3, 20, 20.0)
+    let heard = hear(words, 640_000, 0, Commit { })
+    assert heard.is_sound
+    assert heard.text == heard_text(words)
+}
+
+test "words with no gap are committed whole" {
+    let words = counted_words(100, 0.3, 0.3, 999, 0.0)
+    let heard = hear(words, 496_000, 0, Commit { })
+    assert heard.is_sound
+    assert heard.text == heard_text(words)
+}
+
+// ADR 0002 D195
+test "full windows heard ahead of the release change nothing" {
+    for pause in [0.0f64, 9.0, 14.0, 25.0, 50.0] {
+        let words = counted_words(80, 0.5, 0.3, 20, pause)
+        let total = ((41.0 + pause) * 16_000.0).to_u64()
+        let at_once = hear(words, total, 0, Commit { })
+        let commit = Commit { }
+        let start: u64 = 0
+        let windows: Vec<(u64, u64)> = []
+        while start + RollingPass.WINDOW_SAMPLES < total {
+            let end = start + RollingPass.WINDOW_SAMPLES
+            windows.push((start, end))
+            let (next, resume) = RollingPass.go_on(start, commit, within(words, start, end))
+            commit = next
+            start = resume
+        }
+        let ahead = hear(words, total, start, move commit)
+        assert at_once.is_sound && ahead.is_sound
+        assert ahead.windows.len() == 1
+        windows.append_copy(ahead.windows)
+        assert windows == at_once.windows
+        assert ahead.text == at_once.text
+    }
+}
+
+fn runner_up(text: str, score: f32) -> awaaz.core.HeardWord.Alternative { awaaz.core.HeardWord.Alternative { text: text.clone(), score } }
+
+fn alternative_texts(word: awaaz.core.HeardWord) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in word.alternatives { out.push(a.text.clone()) }
+    out
+}
+
+priv fn spoken_word(text: str, start: f64, end: f64, confidence: f32, move alternatives: Vec<awaaz.core.HeardWord.Alternative>) -> awaaz.core.HeardWord {
+    awaaz.core.HeardWord { text: text.clone(), start, end, confidence, alternatives }
+}
+
+// ADR 0002 D193
+test "a word keeps its weakest piece's runners up" {
+    let tokens: Vec<Token> = [
+        Token { text: " pl", start: 0.4, end: 0.5, confidence: 0.9 },
+        Token { text: "im", start: 0.5, end: 0.6, confidence: 0.4, alternatives: [runner_up("um", 0.35), runner_up(" im", 0.1)] },
+        Token { text: ",", start: 0.6, end: 0.7, confidence: 0.8 },
+        Token { text: " the", start: 0.9, end: 1.0, confidence: 0.99 },
+    ]
+    assert heard_words_of(tokens) == [
+        spoken_word("plim,", 0.4, 0.7, 0.4, [runner_up("plum", 0.35)]), spoken_word("the", 0.9, 1.0, 0.99, []),
+    ]
+}
+
+// ADR 0002 D193
+test "punctuation never sets a word's confidence or runners up" {
+    let tokens: Vec<Token> = [
+        Token { text: " plim", start: 0.4, end: 0.6, confidence: 0.95, alternatives: [runner_up(" plum", 0.03)] },
+        Token { text: ",", start: 0.6, end: 0.7, confidence: 0.4, alternatives: [runner_up(".", 0.35)] },
+        Token { text: " the", start: 0.9, end: 1.0, confidence: 0.99 },
+    ]
+    assert heard_words_of(tokens) == [
+        spoken_word("plim,", 0.4, 0.7, 0.95, [runner_up("plum", 0.03)]), spoken_word("the", 0.9, 1.0, 0.99, []),
+    ]
+}
+
+test "a word's first spelled token sets its confidence" {
+    let tokens: Vec<Token> = [
+        Token { text: " ", start: 0.2, end: 0.3, confidence: 0.3, alternatives: [runner_up(" ", 0.2)] },
+        Token { text: "5", start: 0.3, end: 0.4, confidence: 0.9, alternatives: [runner_up("6", 0.05)] },
+    ]
+    assert heard_words_of(tokens) == [spoken_word("5", 0.2, 0.4, 0.9, [runner_up("6", 0.05)])]
+}
+
+test "a word keeps three runners up that fit its boundary" {
+    let alternatives: Vec<awaaz.core.HeardWord.Alternative> = [
+        runner_up("um", 0.2), runner_up("im", 0.1), runner_up("am", 0.05), runner_up(" plum", 0.04), runner_up(" plam", 0.03),
+        runner_up(" plom", 0.02), runner_up(" plem", 0.015),
+    ]
+    let tokens: Vec<Token> = [Token { text: " plim", start: 0.4, end: 0.6, confidence: 0.6, alternatives }]
+    assert alternative_texts(heard_words_of(tokens)[0]) == ["plum", "plam", "plom"]
+}
+
+test "a release hears on from the commit" {
+    let words = counted_words(80, 0.5, 0.3, 999, 0.0)
+    let commit = RollingPass.cut(within(words, 0, 192_000), 14.0, Commit { }, false).get()?
+    let start = (RollingPass.window_start(40.0, commit) * 16_000.0).to_u64()
+    let heard = hear(words, 640_000, start, move commit)
+    assert heard.is_sound
+    assert heard.text == heard_text(words)
+}
+
+// DecoderAlternativesTests.swift
+
+const BLANK: i32 = 1024
+
+test "runners up score from the emitted token's probability skipping blank" {
+    let kept = runners_up([41, BLANK, 87, 12, 300, 5], [4.0, 3.5, 3.0, 2.0, 1.5, 1.0], 41, 0.5, BLANK)
+    assert kept.len() == 4
+    assert kept[0].token == 87 && kept[1].token == 12 && kept[2].token == 300 && kept[3].token == 5
+    assert (kept[0].prob - (0.5 * std.f64.exp(-1.0)).to_f32()).abs() < 1e-6
+    assert (kept[1].prob - (0.5 * std.f64.exp(-2.0)).to_f32()).abs() < 1e-6
+}
+
+test "runners up below a hundredth are left out" {
+    assert runners_up([41, 87, 12], [9.0, 4.0, 1.0], 41, 0.98, BLANK).is_empty()
+}
+
+test "no runners up when the emitted token is not ranked" {
+    assert runners_up([87, 12], [4.0, 3.0], 41, 0.5, BLANK).is_empty()
+}
+
+test "timings carry runners up as their pieces' text" {
+    let emission = Emission { token: 7, frame: 10, prob: 0.4, alternatives: [RunnerUp { token: 8, prob: 0.3 }, RunnerUp { token: 99, prob: 0.2 }] }
+    let vocabulary = Tokenizer.from_pieces([(7, "\u{2581}sink"), (8, "\u{2581}sync")])
+    let timings = token_timings([emission], 0.08, vocabulary, .None)
+    assert timings[0].alternatives == [runner_up(" sync", 0.3)]
+}
+
+priv fn six_candidates() -> Vec<RunnerUp> {
+    let probs: Vec<f32> = [0.3, 0.2, 0.1, 0.08, 0.05, 0.04]
+    let out: Vec<RunnerUp> = []
+    for i in 0..6u64 { out.push(RunnerUp { token: i.to_i64(), prob: probs[i] }) }
+    out
+}
+
+test "special entries and punctuation are never runners up" {
+    let vocabulary = Tokenizer.from_pieces([(0, "<unk>"), (1, ","), (2, "\u{2581}."), (3, "\u{2581}"), (4, "<|en|>"), (5, "um")])
+    assert vocabulary.alternatives(six_candidates()) == [runner_up("um", 0.04)]
+}
+
+test "every spelled runner up is kept in order for the word to cap" {
+    let vocabulary = Tokenizer.from_pieces([
+        (0, "<unk>"), (1, "\u{2581}plum"), (2, ","), (3, "um"), (4, "\u{2581}plim"), (5, "am"),
+    ])
+    let texts: Vec<str> = []
+    for a in vocabulary.alternatives(six_candidates()) { texts.push(a.text.clone()) }
+    assert texts == [" plum", "um", " plim", "am"]
+}
+
+test "a vocabulary reads from its JSON" {
+    let vocabulary = Tokenizer.from_json("{\"0\": \"\\u2581plim\", \"1\": \",\", \"12\": \"rel\", \"x\": \"y\"}")?
+    assert (vocabulary.piece(0) ?? "") == "\u{2581}plim"
+    assert (vocabulary.text(12) ?? "") == "rel"
+    assert vocabulary.piece(5).is_none() && vocabulary.piece(13).is_none() && vocabulary.piece(-1).is_none()
+}
+
+priv fn at(token: i64, frame: u64) -> Emission { Emission { token, frame, prob: 1.0 } }
+
+// The seam collapse, which has no Swift test of its own.
+test "a word said twice with another case at a seam is kept once" {
+    let vocabulary = Tokenizer.from_pieces([(0, "\u{2581}have"), (1, "\u{2581}Have"), (2, "\u{2581}a"), (3, ".")])
+    let seam: Vec<Emission> = [at(0, 10), at(1, 20), at(2, 22)]
+    collapse_seam_word_duplicates(mut seam, vocabulary)
+    assert vocabulary.decode(seam) == "have a"
+    let sentence: Vec<Emission> = [at(0, 10), at(3, 11), at(1, 20)]
+    collapse_seam_word_duplicates(mut sentence, vocabulary)
+    assert vocabulary.decode(sentence) == "have. Have"
+    let apart: Vec<Emission> = [at(0, 10), at(1, 36)]
+    collapse_seam_word_duplicates(mut apart, vocabulary)
+    assert vocabulary.decode(apart) == "have Have"
+}

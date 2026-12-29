@@ -1,0 +1,73 @@
+namespace awaaz.core
+
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: f64, pub y: f64 }
+
+/// A `CGRect`; `width` and `height` may be negative, as CoreGraphics allows.
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+pub fn Rect.min_x(r: Rect) -> f64 { r.x.min(r.x + r.width) }
+pub fn Rect.max_x(r: Rect) -> f64 { r.x.max(r.x + r.width) }
+pub fn Rect.min_y(r: Rect) -> f64 { r.y.min(r.y + r.height) }
+pub fn Rect.max_y(r: Rect) -> f64 { r.y.max(r.y + r.height) }
+pub fn Rect.mid_x(r: Rect) -> f64 { r.x + r.width / 2.0 }
+pub fn Rect.mid_y(r: Rect) -> f64 { r.y + r.height / 2.0 }
+
+/// `CGRect.isNull`: the rectangle CoreGraphics returns for no intersection.
+pub fn Rect.is_null(r: Rect) -> bool { r.x == std.f64.INFINITY || r.y == std.f64.INFINITY }
+/// `CGRect.infinite`: its origin is half of the lowest `CGFloat`, its size the highest.
+pub fn Rect.is_infinite(r: Rect) -> bool {
+    r.x == -std.f64.MAX / 2.0 && r.y == -std.f64.MAX / 2.0 && r.width == std.f64.MAX && r.height == std.f64.MAX
+}
+pub fn Rect.is_empty(r: Rect) -> bool { r.is_null() || r.width == 0.0 || r.height == 0.0 }
+pub fn Rect.is_zero(r: Rect) -> bool { r.x == 0.0 && r.y == 0.0 && r.width == 0.0 && r.height == 0.0 }
+
+/// The left and bottom edges count, the right and top ones do not.
+pub fn Rect.contains(r: Rect, p: Point) -> bool {
+    !r.is_empty() && p.x >= r.min_x() && p.x < r.max_x() && p.y >= r.min_y() && p.y < r.max_y()
+}
+
+/// `r` with each edge moved in by `dx` and `dy`, or out when they are negative.
+pub fn Rect.inset_by(r: Rect, dx: f64, dy: f64) -> Rect {
+    if r.is_null() { return r }
+    Rect { x: r.min_x() + dx, y: r.min_y() + dy, width: r.width.abs() - 2.0 * dx, height: r.height.abs() - 2.0 * dy }
+}
+
+/// The focused Accessibility element at one moment, enough to tell whether pasting is safe and where on screen the text will land.
+@derive(Eq, Show)
+pub struct FocusSnapshot {
+    /// The process that owns the element.
+    pub pid: i32
+    /// The element's Accessibility role, such as AXTextField.
+    pub role: str
+    /// Whether the element accepts typed text.
+    pub is_editable: bool
+    /// Whether the element hides its contents, such as a password field.
+    pub is_secure: bool
+    /// The insertion point within the element, in UTF-16 units as Accessibility counts, when known.
+    pub caret: Option<i64> = .None
+    /// The element's frame in AppKit screen coordinates (origin at the bottom left of the primary display, y up), when it reports one.
+    pub frame: Option<Rect> = .None
+    /// The insertion point's bounds in the same coordinates, when the read asked for them and the element reports them.
+    pub caret_frame: Option<Rect> = .None
+}
+
+// ADR 0005 D41
+priv const CARET_REACH: f64 = 40.0
+
+// ADR 0005 D210
+/// Where inserted text lands on screen: the caret when the element reports bounds for it near its frame; `.None` when it reports neither.
+pub fn FocusSnapshot.insertion_point(f: FocusSnapshot) -> Option<Point> {
+    if f.caret_frame is .Some(c) && !c.is_null() && !c.is_infinite() && !c.is_zero() {
+        let caret = Point { x: c.mid_x(), y: c.mid_y() }
+        let near = match f.frame {
+            .Some(frame) => frame.inset_by(-CARET_REACH, -CARET_REACH).contains(caret)
+            .None => true
+        }
+        if near { return .Some(caret) }
+    }
+    let .Some(frame) = f.frame else { return .None }
+    if frame.is_empty() { return .None }
+    .Some(Point { x: frame.min_x() + frame.width.abs() / 4.0, y: frame.mid_y() })
+}

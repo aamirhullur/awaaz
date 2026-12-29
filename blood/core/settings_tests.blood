@@ -1,0 +1,216 @@
+namespace awaaz.core
+
+/// What loads after `stored` was put under the settings key.
+priv fn loaded_from(stored: str) -> Settings {
+    provide { Defaults.Memory(DefaultsStore {}), std.Log.Null } {
+        Defaults.set_json(Settings.DEFAULTS_KEY, stored)
+        Settings.load(Settings {})
+    }
+}
+
+/// What saving `s` stores.
+priv fn stored_from(s: Settings) -> str {
+    provide { Defaults.Memory(DefaultsStore {}) } {
+        s.save()
+        Defaults.json(Settings.DEFAULTS_KEY) ?? ""
+    }
+}
+
+priv fn text_field(stored: str, key: str) -> Option<str> {
+    std.json.Cursor.new(stored).opt_str(key) ?? Option<str>.None
+}
+
+priv fn rule_map(move pairs: Vec<(str, CallRule)>) -> Map<str, CallRule> {
+    let m: Map<str, CallRule> = Map.new()
+    for (k, v) in move pairs { m.insert(k, v) }
+    m
+}
+
+priv fn string_set(ids: [str]) -> Set<str> {
+    let s: Set<str> = Set.new()
+    for id in ids { let _ = s.insert(id.clone()) }
+    s
+}
+
+test "the defaults are the shipped values" {
+    let s = Settings {}
+    assert s.hotkey == Hotkey.fn_globe()
+    assert s.microphone_priority.is_empty()
+    assert s.locale is .None
+    assert s.keep_writer_warm
+    assert s.preview_position.is_empty()
+    assert !s.launch_at_login
+    assert s.keep_takes == .Forever
+    assert s.keep_meetings == .Forever
+    assert s.call_rules.is_empty()
+    assert s.calendars_off.is_empty()
+    assert s.save_audio
+    assert s.learn_from_fixes
+    assert s.mutes_other_audio
+    assert s.never_mute.is_empty()
+    assert s.taps_to_toggle
+    assert s.hears_long_takes_as_you_go
+    assert s.other_apps_may.is_empty()
+}
+
+test "loading from an empty suite gives the fallback when one is passed" {
+    provide { Defaults.Memory(DefaultsStore {}), std.Log.Null } {
+        assert Settings.load(Settings { hotkey: Hotkey.right_option() }) == Settings { hotkey: Hotkey.right_option() }
+    }
+}
+
+test "save then load round trips every field under one key" {
+    let positions: Map<str, Settings.PreviewPosition> = Map.new()
+    positions.insert("display-1", Settings.PreviewPosition { x: 40.0, y: -12.5 })
+    let settings = Settings {
+        hotkey: Hotkey.right_option()
+        microphone_priority: ["AppleUSBAudioEngine:Shure", "BuiltInMicrophoneDevice"]
+        mutes_other_audio: false
+        never_mute: [Settings.MuteException { bundle_id: "us.zoom.xos", name: "zoom.us" }]
+        locale: .Some(Locale.new("en_GB"))
+        keep_writer_warm: false
+        preview_position: positions
+        launch_at_login: true
+        keep_takes: .ThirtyDays
+        keep_meetings: .SevenDays
+        call_rules: rule_map([("us.zoom.xos", .Always), ("meet", .Never)])
+        calendars_off: string_set(["calendar-home", "calendar-choir"])
+        save_audio: false
+        learn_from_fixes: false
+        taps_to_toggle: false
+        hears_long_takes_as_you_go: false
+        other_apps_may: Access.Set.of([.HearFiles, .ReadTakes])
+    }
+    let stored = stored_from(settings)
+    assert loaded_from(stored) == settings
+    let c = std.json.Cursor.new(stored)
+    assert std.text.from_utf8_slice(c.field("hotkey")?.raw()?)? == "{\"modifierKeys\":[\"rightOption\"]}"
+    assert c.opt_bool("launchAtLogin")? == .Some(true)
+    assert c.opt_str("keepTakes")? == .Some("thirtyDays")
+    assert c.opt_str("keepMeetings")? == .Some("sevenDays")
+    assert std.text.from_utf8_slice(c.field("callRules")?.raw()?)? == "{\"us.zoom.xos\":\"always\",\"meet\":\"never\"}"
+    assert std.text.from_utf8_slice(c.field("locale")?.raw()?)? == "{\"identifier\":\"en_GB\",\"current\":0}"
+    assert c.opt_bool("learnFromFixes")? == .Some(false)
+    assert c.opt_bool("mutesOtherAudio")? == .Some(false)
+    assert c.opt_bool("tapsToToggle")? == .Some(false)
+    assert std.text.from_utf8_slice(c.field("otherAppsMay")?.raw()?)? == "[\"hearFiles\",\"readTakes\"]"
+    assert c.get_field("answersOtherApps")? is .None
+}
+
+// ADR 0017 D35
+test "call rules round trip" {
+    let rules = rule_map([("com.tinyspeck.slackmacgap", .Always)])
+    assert loaded_from(stored_from(Settings { call_rules: rules.clone() })).call_rules == rules
+    assert loaded_from("{\"hotkey\":{\"modifierKeys\":[\"fn\"]},\"callRules\":{\"us.zoom.xos\":\"sometimes\"}}").call_rules.is_empty()
+}
+
+// ADR 0017 D60
+test "damaged calendars off keep every other setting" {
+    let stored = stored_from(Settings {
+        hotkey: Hotkey.right_option()
+        call_rules: rule_map([("meet", .Never)])
+        calendars_off: string_set(["calendar-home"])
+        save_audio: false
+    }).replace("\"calendarsOff\":[\"calendar-home\"]", "\"calendarsOff\":42")
+    assert stored.contains("\"calendarsOff\":42")
+    assert loaded_from(stored) == Settings { hotkey: Hotkey.right_option(), call_rules: rule_map([("meet", .Never)]), save_audio: false }
+}
+
+test "settings stored before other apps could ask keep other apps out" {
+    assert loaded_from("{\"hotkey\":\"fnGlobe\",\"saveAudio\":true}").other_apps_may.is_empty()
+    let loaded = loaded_from("{\"hotkey\":\"fnGlobe\",\"answersOtherApps\":\"yes\"}")
+    assert loaded.other_apps_may.is_empty()
+    assert loaded.hotkey == Hotkey.fn_globe()
+}
+
+// ADR 0010 D104
+test "the one old switch on lets other apps hear files and nothing else" {
+    let loaded = loaded_from("{\"hotkey\":\"fnGlobe\",\"answersOtherApps\":true}")
+    assert loaded.other_apps_may == Access.Set.of([.HearFiles])
+    assert loaded.hotkey == Hotkey.fn_globe()
+    let stored = stored_from(loaded)
+    assert !stored.contains("answersOtherApps")
+    assert loaded_from(stored).other_apps_may == Access.Set.of([.HearFiles])
+    assert loaded_from("{\"answersOtherApps\":true,\"otherAppsMay\":[\"readTakes\"]}").other_apps_may == Access.Set.of([.ReadTakes])
+    assert loaded_from("{\"answersOtherApps\":false,\"otherAppsMay\":[\"readTakes\",\"flyToTheMoon\"]}").other_apps_may == Access.Set.of([.ReadTakes])
+}
+
+test "unreadable stored settings fall back to the defaults" {
+    assert loaded_from("\"not a dictionary\"") == Settings {}
+    assert loaded_from("{\"hotkey\":42}") == Settings {}
+}
+
+test "keys missing from older stored settings take their defaults" {
+    assert loaded_from("{\"hotkey\":\"rightOption\",\"saveAudio\":false}") == Settings { hotkey: Hotkey.right_option(), save_audio: false }
+}
+
+test "settings stored before tap to toggle existed tap, and hear long takes as they go" {
+    let loaded = loaded_from("{\"hotkey\":\"fnGlobe\",\"saveAudio\":true}")
+    assert loaded.taps_to_toggle
+    assert loaded.hears_long_takes_as_you_go
+}
+
+test "settings stored before learning from fixes existed learn from fixes" {
+    assert loaded_from("{\"hotkey\":\"fnGlobe\",\"retentionDays\":7,\"saveAudio\":true}").learn_from_fixes
+}
+
+test "settings stored before muting existed mute other audio, with no exceptions" {
+    let loaded = loaded_from("{\"hotkey\":\"fnGlobe\",\"saveAudio\":true}")
+    assert loaded.mutes_other_audio
+    assert loaded.never_mute.is_empty()
+}
+
+test "the three-way choice an older build stored becomes the switch and exceptions" {
+    let cases: Vec<(str, bool, Vec<Settings.MuteException>)> = [
+        ("mute", true, []),
+        ("muteExceptCalls", true, Settings.legacy_call_apps()),
+        ("keepPlaying", false, []),
+    ]
+    for (choice, mutes, never_mute) in cases {
+        let loaded = loaded_from("{\"hotkey\":\"rightOption\",\"otherAudio\":\"$choice\"}")
+        assert loaded.hotkey == Hotkey.right_option()
+        assert loaded.mutes_other_audio == mutes
+        assert loaded.never_mute == never_mute
+    }
+}
+
+test "an unreadable exception list keeps every other setting" {
+    let loaded = loaded_from("{\"hotkey\":\"rightOption\",\"neverMute\":\"zoom\",\"mutesOtherAudio\":false}")
+    assert loaded.hotkey == Hotkey.right_option()
+    assert !loaded.mutes_other_audio
+    assert loaded.never_mute.is_empty()
+}
+
+test "days an older build stored become the nearest choice that keeps as much" {
+    let cases: Vec<(i64, TakeRetention)> = [(0, .Forever), (7, .SevenDays), (30, .ThirtyDays), (90, .Forever), (1, .OneDay), (14, .ThirtyDays)]
+    for (days, expected) in cases {
+        let loaded = loaded_from("{\"retentionDays\":$days}")
+        assert loaded.keep_takes == expected
+        let stored = stored_from(loaded)
+        assert !stored.contains("retentionDays")
+        assert text_field(stored, "keepTakes") == .Some(expected.raw_value())
+    }
+}
+
+test "a stored choice wins over the days an older build left" {
+    assert loaded_from("{\"retentionDays\":30,\"keepTakes\":\"dontKeep\"}").keep_takes == .DontKeep
+}
+
+// ADR 0007 D109
+test "settings stored before meetings keep meetings for ever" {
+    let loaded = loaded_from("{\"keepTakes\":\"sevenDays\"}")
+    assert loaded.keep_takes == .SevenDays
+    assert loaded.keep_meetings == .Forever
+}
+
+test "keep takes for orders its choices by how long they keep" {
+    let now: i64 = 1_778_307_200_000
+    assert TakeRetention.Forever.cutoff(now) is .None
+    assert TakeRetention.DontKeep.cutoff(now) == .Some(now)
+    assert TakeRetention.OneDay.cutoff(now) == .Some(now - 86_400_000)
+    assert TakeRetention.SevenDays.is_shorter(.ThirtyDays)
+    assert TakeRetention.ThirtyDays.is_shorter(.Forever)
+    assert TakeRetention.DontKeep.is_shorter(.OneDay)
+    assert !TakeRetention.Forever.is_shorter(.DontKeep)
+    assert !TakeRetention.SevenDays.is_shorter(.SevenDays)
+}

@@ -1,0 +1,9 @@
+namespace awaaz.core
+
+/// A stored take's transcript as the engine heard it, before any pass: what learning from fixes replays a candidate rule over.
+@derive(Eq, Hash)
+pub struct HeardTranscript {
+    pub take_id: std.Uuid
+    pub started_at_ms: i64
+    pub text: str
+}

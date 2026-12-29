@@ -1,0 +1,41 @@
+namespace awaaz.core
+
+/// Picks the profile for a bundle identifier: exact match, then the longest `.*` wildcard, then the default.
+@derive(Eq)
+pub struct AppProfileResolver {
+    priv profiles: Vec<AppProfile>
+    priv fallback: AppProfile
+}
+
+/// A resolver over `profiles`; `fallback` answers when nothing matches.
+pub fn AppProfileResolver.new(move profiles: Vec<AppProfile>, move fallback: AppProfile) -> AppProfileResolver {
+    AppProfileResolver { profiles, fallback }
+}
+
+/// The profile for `bundle_id`, or the default when it is missing, empty or unknown.
+pub fn AppProfileResolver.profile(r: AppProfileResolver, bundle_id: Option<str>) -> view AppProfile {
+    let .Some(id) = bundle_id else { return r.fallback }
+    if id.is_empty() { return r.fallback }
+    let wanted = lowercased(id)
+    for i in 0..r.profiles.len() {
+        for known in r.profiles[i].bundle_ids {
+            if lowercased(known) == wanted { return r.profiles[i] }
+        }
+    }
+    let best: Option<u64> = .None
+    let best_len: u64 = 0
+    for i in 0..r.profiles.len() {
+        for pattern in r.profiles[i].bundle_ids {
+            if !pattern.ends_with("*") { continue }
+            let prefix = lowercased(pattern[0..pattern.len() - 1])
+            if !wanted.starts_with(prefix) { continue }
+            if best is .Some && best_len >= prefix.len() { continue }
+            best = .Some(i)
+            best_len = prefix.len()
+        }
+    }
+    match best {
+        .Some(i) => r.profiles[i]
+        .None => r.fallback
+    }
+}

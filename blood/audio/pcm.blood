@@ -1,0 +1,150 @@
+/// The parts of AVFAudio's types the capture code reads: a format, a buffer and a time stamp.
+namespace awaaz.audio
+
+@derive(Copy, Eq, Show)
+pub enum CommonFormat {
+    Float32
+    Float64
+    Int16
+    Int32
+}
+
+@derive(Copy, Eq, Show)
+pub struct AudioFormat {
+    pub common_format: CommonFormat = .Float32
+    pub sample_rate: f64
+    pub channel_count: u64 = 1
+    pub is_interleaved: bool = false
+}
+
+/// Audio in memory: the samples of each channel one after the other, or frame by frame when the
+/// format is interleaved. Int16 audio is in `ints`, everything else in `floats`.
+pub struct PcmBuffer {
+    pub format: AudioFormat
+    pub frame_length: u64
+    pub floats: Vec<f32>
+    pub ints: Vec<i16>
+}
+
+pub fn PcmBuffer.new(format: AudioFormat, frames: u64) -> PcmBuffer {
+    let count = frames * format.channel_count
+    if format.common_format == .Int16 {
+        PcmBuffer { format, frame_length: frames, floats: [], ints: Vec.filled(count, 0i16) }
+    } else {
+        PcmBuffer { format, frame_length: frames, floats: Vec.filled(count, 0.0f32), ints: [] }
+    }
+}
+
+/// Mono Float32 samples at `sample_rate`.
+pub fn PcmBuffer.mono(move samples: Vec<f32>, sample_rate: f64) -> PcmBuffer {
+    PcmBuffer { format: AudioFormat { sample_rate }, frame_length: samples.len(), floats: samples, ints: [] }
+}
+
+/// How far apart one channel's samples are.
+@inline
+pub fn PcmBuffer.stride(b: PcmBuffer) -> u64 { if b.format.is_interleaved { b.format.channel_count } else { 1 } }
+
+/// Where channel `channel` starts.
+@inline
+pub fn PcmBuffer.channel_start(b: PcmBuffer, channel: u64) -> u64 {
+    if b.format.is_interleaved { channel } else { channel * b.frame_length }
+}
+
+/// Every sample of a Float32 buffer's channel 0, read `stride` apart; empty for other formats.
+@inline
+pub fn PcmBuffer.channel_data(b: PcmBuffer) -> [f32] {
+    if b.format.is_interleaved { b.floats[0..] } else { b.floats[0..std.num.min(b.frame_length, b.floats.len())] }
+}
+
+pub fn PcmBuffer.seconds(b: PcmBuffer) -> f64 { b.frame_length.to_f64() / b.format.sample_rate }
+
+/// Whether any sample of any channel is not exactly zero.
+pub fn PcmBuffer.has_sound(b: PcmBuffer) -> bool {
+    let xs: [f32] = b.floats
+    let n = xs.len()
+    let i: u64 = 0
+    while i + 8 <= n {
+        if (std.simd.f32x8.load_slice(xs, i) != std.simd.f32x8.splat(0.0)).any() { return true }
+        i += 8
+    }
+    while i < n {
+        if xs[i] != 0.0 { return true }
+        i += 1
+    }
+    false
+}
+
+@inline
+pub fn PcmBuffer.is_exact_zero(b: PcmBuffer, frame: u64) -> bool {
+    let at = frame * b.stride()
+    if b.format.common_format == .Int16 { b.ints[at] == 0 } else { b.floats[at] == 0.0 }
+}
+
+/// A copy of `frames` frames from `offset`, `.None` when the buffer has fewer.
+pub fn PcmBuffer.slice(b: PcmBuffer, offset: u64, frames: u64) -> Option<PcmBuffer> {
+    if offset > b.frame_length || frames > b.frame_length - offset { return .None }
+    let count = b.format.channel_count
+    let floats: Vec<f32> = []
+    let ints: Vec<i16> = []
+    if b.format.is_interleaved {
+        copy_span(b, offset * count, frames * count, mut floats, mut ints)
+    } else {
+        for channel in 0..count { copy_span(b, channel * b.frame_length + offset, frames, mut floats, mut ints) }
+    }
+    .Some(PcmBuffer { format: b.format, frame_length: frames, floats, ints })
+}
+
+priv fn copy_span(b: PcmBuffer, from: u64, count: u64, mut floats: Vec<f32>, mut ints: Vec<i16>) {
+    if b.format.common_format == .Int16 {
+        append_slice(mut ints, b.ints[from..from + count])
+    } else {
+        append_slice(mut floats, b.floats[from..from + count])
+    }
+}
+
+/// When a buffer's first frame was captured: on the host clock, in frames of its stream, or both.
+@derive(Copy, Eq, Show)
+pub struct AudioTime {
+    pub host_time: Option<u64> = .None
+    pub sample_time: i64 = 0
+}
+
+/// One buffer of a take with its timestamp and level.
+pub struct CapturedBuffer {
+    pub buffer: PcmBuffer
+    /// When its first frame was captured: on the host clock, and out of `AudioCapturing` also in
+    /// frames since the take began.
+    pub time: AudioTime
+    /// Peak and RMS of channel 0.
+    pub level: AudioLevel
+}
+
+pub fn CapturedBuffer.new(move buffer: PcmBuffer, host_time: Option<u64>) -> CapturedBuffer {
+    let level = AudioLevel.measuring(buffer)
+    CapturedBuffer { buffer, time: AudioTime { host_time }, level }
+}
+
+/// The host time its last frame ends at, counted from zero when it has no host time.
+pub fn CapturedBuffer.end(c: CapturedBuffer) -> u64 { (c.time.host_time ?? 0) + host_time(c.buffer.seconds()) }
+
+/// The part of it from host time `instant` on, `.None` when nothing is left.
+pub fn CapturedBuffer.dropping(move c: CapturedBuffer, instant: u64) -> Option<CapturedBuffer> {
+    let start = c.time.host_time ?? 0
+    if instant <= start { return .Some(c) }
+    let rate = c.buffer.format.sample_rate
+    let cut = rounded(host_seconds(instant - start) * rate).to_u64()
+    if c.buffer.frame_length <= cut { return .None }
+    if cut == 0 { return .Some(c) }
+    let pcm = c.buffer.slice(cut, c.buffer.frame_length - cut)
+    match move pcm {
+        .Some(rest) => .Some(CapturedBuffer.new(move rest, .Some(start + host_time(cut.to_f64() / rate))))
+        .None => .None
+    }
+}
+
+/// Appends `more` to `v` in one copy.
+@inline
+pub fn append_slice<T: std.Copy>(mut v: Vec<T>, more: [T]) {
+    v.reserve(more.len())
+    std.buf.copy_from_slice(mut v.items, v.len(), more, 0, more.len())
+}

@@ -1,0 +1,223 @@
+namespace awaaz.audio
+
+// ADR 0003 D193
+/// Follows one call track as its buffers come: passes its audio on, says where each phrase opens and ends at the speaker's pauses (`PhraseRule`), and drops what a skip covers.
+pub struct PhraseCutter {
+    priv noise: NoiseFloor = NoiseFloor { }
+    priv rule: PhraseRule = PhraseRule { }
+    /// When each bucket from `times_base` on starts.
+    priv times: Vec<u64> = []
+    priv times_base: i64 = 0
+    /// The bucket filling: its frames so far, their sum of squares and when it starts.
+    priv partial_frames: u64 = 0
+    priv partial_power: f32 = 0.0
+    priv partial_start: u64 = 0
+    priv bucket_end: Option<u64> = .None
+    priv previous_buffer: Option<HeardSpan> = .None
+    priv last_end: Option<u64> = .None
+    priv skips: Vec<Skip> = []
+    priv found: Vec<PhraseRuleEvent> = []
+    // ADR 0017 D10
+    /// The host time the latest buffer holding speech ends at: a voice at least `AudioLevel.SPEECH_FLOOR` loud. `.None` before any.
+    pub last_speech: Option<u64> = .None
+}
+
+/// What the track did, in the order it did it.
+@derive(Eq, Show)
+pub enum PhraseEvent {
+    /// Samples of the track, mono Float32 at `PhraseCutter.SAMPLE_RATE`, the first at host time `start`.
+    Audio { start: u64, samples: Vec<f32> }
+    /// A phrase opened; its audio starts at this host time, a pad before its first voice.
+    Opened { at: u64 }
+    /// The open phrase ended at this host time, a pad after its last voice, with the RMS of its voice.
+    Ended { at: u64, level: f32 }
+    // ADR 0003 D197
+    /// A skip reached back to this host time: audio passed on from here was dictated and is not the call's.
+    Cut { at: u64 }
+}
+
+@derive(Copy)
+priv struct Skip {
+    start: u64
+    end: Option<u64>
+}
+
+@derive(Copy)
+priv struct HeardSpan {
+    start: u64
+    frames: u64
+}
+
+/// The rate the track is followed at, `CAPTURE_FORMAT`'s.
+pub const PhraseCutter.SAMPLE_RATE: f64 = 16_000.0
+
+// ADR 0003 D196
+pub const PhraseCutter.GAP: f64 = 0.1
+
+const BUCKET_FRAMES: u64 = 320
+
+pub fn PhraseCutter.new() -> PhraseCutter { PhraseCutter { } }
+
+/// The RMS of the open phrase's voice so far, `.None` when none is open.
+pub fn PhraseCutter.open_level(c: PhraseCutter) -> Option<f32> { c.rule.open_level() }
+
+/// Adds the track's next buffer, in `CAPTURE_FORMAT`, and appends what it did to `events`, oldest first.
+pub fn PhraseCutter.add(mut c: PhraseCutter, captured: CapturedBuffer, mut events: Vec<PhraseEvent>)
+    requires captured.buffer.format.sample_rate == PhraseCutter.SAMPLE_RATE
+        && captured.buffer.format.common_format == .Float32
+{
+    let frames = captured.buffer.frame_length
+    // ADR 0003 D204
+    let start = captured.time.host_time ?? match c.previous_buffer {
+        .Some(p) => p.start + ticks_of(p.frames)
+        .None => return
+    }
+    // ADR 0003 D197
+    let offset = match c.previous_buffer {
+        .Some(p) => frames_between(start, p.start + ticks_of(p.frames - 1) + 1)
+        .None => 0
+    }
+    if offset >= frames { return }
+    c.previous_buffer = .Some(HeardSpan { start, frames })
+    let samples = captured.buffer.channel_data()
+    while offset < frames {
+        let time = start + ticks_of(offset)
+        let before = c.skips.len()
+        c.skips.retain { s => match s.end { .Some(end) => end > time, .None => true } }
+        if c.skips.len() < before { c.close_at(.None, mut events) }
+        let covering: Option<Skip> = .None
+        let next = frames
+        for s in c.skips {
+            if s.start <= time {
+                if covering.is_none() { covering = .Some(s) }
+            } else {
+                next = std.num.min(next, frames_between(start, s.start))
+            }
+        }
+        if covering is .Some(skip) {
+            c.close_at(.None, mut events)
+            offset = match skip.end {
+                .Some(end) => std.num.min(frames_between(start, end), frames)
+                .None => frames
+            }
+            continue
+        }
+        c.append(samples[offset..next], time, mut events)
+        offset = next
+    }
+}
+
+// ADR 0003 D197
+/// Drops the track's audio from host time `start` until `keep`, as while the person dictates mid-call, and appends what that did: the open phrase ends there, at the latest, once the track's audio has reached it.
+pub fn PhraseCutter.skip(mut c: PhraseCutter, start: u64, mut events: Vec<PhraseEvent>) {
+    for s in c.skips { if s.end.is_none() { return } }
+    c.skips.push(Skip { start, end: .None })
+    // ADR 0003 D211
+    if c.last_end is .Some(last) {
+        if last <= start { return }
+        c.close_at(.Some(start), mut events)
+        events.push(.Cut { at: start })
+        c.last_end = .Some(start)
+    }
+}
+
+/// Keeps the track's audio again from host time `end`, after `skip`.
+pub fn PhraseCutter.keep(mut c: PhraseCutter, end: u64) {
+    for i in 0..c.skips.len() {
+        let s = c.skips[i]
+        if s.end.is_none() { c.skips[i] = Skip { start: s.start, end: .Some(std.num.max(end, s.start)) } }
+    }
+}
+
+// ADR 0003 D206
+/// The earliest host time a phrase not yet opened can start at; `.None` before any audio.
+pub fn PhraseCutter.settled(c: PhraseCutter) -> Option<u64> { c.time_of(c.rule.settled()) }
+
+/// Ends the track and appends what that did: the open phrase ends.
+pub fn PhraseCutter.finish(mut c: PhraseCutter, mut events: Vec<PhraseEvent>) { c.close_at(.None, mut events) }
+
+priv fn PhraseCutter.append(mut c: PhraseCutter, samples: [f32], time: u64, mut events: Vec<PhraseEvent>) {
+    if c.last_end is .Some(last) {
+        if time > last + host_time(PhraseCutter.GAP) { c.close_at(.None, mut events) }
+    }
+    if samples.is_empty() { return }
+    events.push(.Audio { start: time, samples: samples.to_vec() })
+    let has_speech = false
+    let index: u64 = 0
+    while index < samples.len() {
+        if c.partial_frames == 0 { c.partial_start = time + ticks_of(index) }
+        let taken = std.num.min(BUCKET_FRAMES - c.partial_frames, samples.len() - index)
+        let (_, power) = peak_and_power(samples[index..index + taken])
+        c.partial_power += power
+        c.partial_frames += taken
+        index += taken
+        if c.partial_frames == BUCKET_FRAMES { has_speech = c.end_bucket(mut events) || has_speech }
+    }
+    let end = time + ticks_of(samples.len())
+    c.last_end = .Some(end)
+    if has_speech { c.last_speech = .Some(end) }
+}
+
+/// Judges the bucket filling and says whether it holds speech.
+priv fn PhraseCutter.end_bucket(mut c: PhraseCutter, mut events: Vec<PhraseEvent>) -> bool {
+    let rms = (c.partial_power / c.partial_frames.to_f32()).sqrt()
+    let start = c.partial_start
+    c.bucket_end = .Some(start + ticks_of(c.partial_frames))
+    c.partial_frames = 0
+    c.partial_power = 0.0
+    let decibels = to_decibels(rms)
+    c.noise.add(decibels)
+    let is_voiced = decibels >= c.noise.voice_threshold()
+    c.times.push(start)
+    c.rule.add(rms, is_voiced, mut c.found)
+    c.handle(.None, mut events)
+    c.trim_times()
+    is_voiced && decibels >= AudioLevel.SPEECH_FLOOR
+}
+
+priv fn PhraseCutter.close_at(mut c: PhraseCutter, limit: Option<u64>, mut events: Vec<PhraseEvent>) {
+    if c.partial_frames > 0 { let _ = c.end_bucket(mut events) }
+    c.rule.close(mut c.found)
+    c.handle(limit, mut events)
+    c.trim_times()
+}
+
+priv fn PhraseCutter.handle(mut c: PhraseCutter, limit: Option<u64>, mut events: Vec<PhraseEvent>) {
+    for event in c.found {
+        match event {
+            .Opened { start } => if c.time_of(start) is .Some(at) { events.push(.Opened { at }) }
+            .Ended { end, level } => if c.time_of(end) is .Some(at) {
+                events.push(.Ended { at: std.num.min(at, limit ?? at), level })
+            }
+        }
+    }
+    c.found.truncate(0)
+}
+
+priv fn PhraseCutter.time_of(c: PhraseCutter, bucket: i64) -> Option<u64> {
+    let index = bucket - c.times_base
+    let count = c.times.len().to_i64()
+    if index >= count { return c.bucket_end }
+    if count == 0 { return .None }
+    .Some(c.times[std.num.max(index, 0).to_u64()])
+}
+
+priv fn PhraseCutter.trim_times(mut c: PhraseCutter) {
+    let keep = std.num.min(c.rule.settled(), c.rule.count - PhraseRule.QUIET_BUCKETS - 1) - c.times_base
+    if keep <= 64 { return }
+    let count = c.times.len()
+    let dropped = std.num.min(keep.to_u64(), count)
+    c.times.copy_within(0, dropped, count - dropped)
+    c.times.truncate(count - dropped)
+    c.times_base += dropped.to_i64()
+}
+
+priv fn ticks_of(frames: u64) -> u64 { host_time(frames.to_f64() / PhraseCutter.SAMPLE_RATE) }
+
+/// The first frame at or after `end`, counted from `start`.
+priv fn frames_between(start: u64, end: u64) -> u64 {
+    if end <= start { return 0 }
+    let elapsed = end - start
+    let nearest = rounded(host_seconds(elapsed) * PhraseCutter.SAMPLE_RATE).to_u64()
+    if ticks_of(nearest) < elapsed { nearest + 1 } else { nearest }
+}

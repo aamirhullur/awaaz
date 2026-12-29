@@ -1,0 +1,289 @@
+namespace awaaz.parakeet
+
+/// What the fake models were asked, and what they answer: each encoded window decodes to one token,
+/// whose probability is how many tokens its stream's decoder state has seen.
+priv struct Asked {
+    mels: Vec<Vec<f32>>
+    is_fresh: bool
+    is_broken: bool
+}
+
+priv layer FakeModels(state: std.sync.Shared<std.sync.Mutex<Asked>>): Models {
+    fn encode(input: EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { AsrError } {
+        let is_broken = std.sync.Shared.with_mutex<Asked, bool>(state, |mut s: Asked| -> bool {
+            s.mels.push(mel.to_vec())
+            s.is_fresh = true
+            s.is_broken
+        })
+        if is_broken { fail .ProcessingFailed { reason: "broken" } }
+        let frames = input.valid_frames / 8
+        out.truncate(0)
+        awaaz.audio.append_zeros(mut out, frames * 4)
+        frames
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { AsrError } {
+        next_h[0] = h[0] + 1.0
+        next_c[0] = c[0]
+        output[0] = next_h[0]
+    }
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> JointDecision fails { AsrError } {
+        let is_token = std.sync.Shared.with_mutex<Asked, bool>(state, |mut s: Asked| -> bool {
+            let was = s.is_fresh
+            s.is_fresh = false
+            was
+        })
+        JointDecision { token: if is_token { 0i32 } else { 1024i32 }, prob: decoder_step[0], ranked: 0, ids: [0i32; 8], logits: [0.0f32; 8] }
+    }
+}
+
+priv fn new_asked() -> std.sync.Shared<std.sync.Mutex<Asked>> {
+    std.sync.Shared.new_mutex<Asked>(Asked { mels: [], is_fresh: false, is_broken: false })
+}
+
+priv fn mels_of(asked: std.sync.Shared<std.sync.Mutex<Asked>>) -> Vec<Vec<f32>> {
+    std.sync.Shared.with_mutex<Asked, Vec<Vec<f32>>>(asked, |mut s: Asked| -> Vec<Vec<f32>> { s.mels.clone() })
+}
+
+priv fn windows_of(asked: std.sync.Shared<std.sync.Mutex<Asked>>) -> u64 { mels_of(asked).len() }
+
+priv fn engine() -> LiveUnifiedEngine {
+    LiveUnifiedEngine.new(UnifiedConfig { encoder_dim: 4 }, Tokenizer.from_pieces([(0, "a")]))
+}
+
+priv fn tone(seconds: f64, hertz: f64, first: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..(seconds * 16_000.0).to_u64() {
+        out.push(0.3f32 * std.f64.sin(2.0 * std.f64.PI * hertz * (first + i).to_f64() / 16_000.0).to_f32())
+    }
+    out
+}
+
+priv fn piece(index: u64, hertz: f64) -> Vec<f32> { tone(0.32, hertz, index * 5_120) }
+
+const CALL: LiveStream = .Preview { track: 0 }
+const YOU: LiveStream = .Preview { track: 1 }
+
+priv fn label(stream: LiveStream) -> str {
+    match stream {
+        .Take => "take"
+        .Preview { track: 0 } => "call"
+        .Preview { .. } => "you"
+    }
+}
+
+priv fn consumed(e: LiveUnifiedEngine) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in e.streams { out.push(s.windower.consumed_samples) }
+    out
+}
+
+/// Runs the engine until nothing waits, and names the stream of each encoder window it ran.
+priv fn run_all(mut e: LiveUnifiedEngine, asked: std.sync.Shared<std.sync.Mutex<Asked>>, mut done: Vec<LiveDone>) -> Vec<str> needs { Models } {
+    let labels: Vec<str> = []
+    loop {
+        let before = consumed(e)
+        let windows = windows_of(asked)
+        let is_more = e.step(mut done)
+        if windows_of(asked) > windows {
+            let after = consumed(e)
+            let name = "peek"
+            for i in 0..before.len() { if after[i] != before[i] { name = label(e.names[i]) } }
+            labels.push(name)
+        }
+        if !is_more { return labels }
+    }
+}
+
+// ADR 0002 D119
+test "a reset under a finish leaves the next take alone" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        e.append_audio(.Take, tone(0.5, 200.0, 0))
+        let abandoned = e.submit(.Take, .Finish)
+        let done: Vec<LiveDone> = []
+        assert e.step(mut done)
+        e.reset(.Take)
+        // ADR 0002 D120
+        e.append_audio(.Take, tone(3.0, 200.0, 0))
+        assert !e.step(mut done)
+        assert done.len() == 1
+        assert done[0].job == abandoned
+        assert done[0].answer is .Err(.Cancelled)
+        assert windows_of(asked) == 1
+        assert e.run_now(.Take, .Process)? == .Processed
+        assert windows_of(asked) == 2
+    }
+}
+
+priv fn heard_alone(hertz: f64) -> Vec<Vec<f32>> fails { AsrError } {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        for index in 0..13u64 {
+            e.append_audio(.Take, piece(index, hertz))
+            let _ = e.run_now(.Take, .Process)?
+        }
+        let _ = e.run_now(.Take, .Finish)?
+    }
+    mels_of(asked)
+}
+
+// ADR 0002 D189
+test "streams fed in turn send the encoder what each sends alone" {
+    let call = heard_alone(200.0)?
+    let you = heard_alone(330.0)?
+    assert call.len() == 4
+    assert call != you
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    let heard_call: Vec<Vec<f32>> = []
+    let heard_you: Vec<Vec<f32>> = []
+    provide { FakeModels(asked) } {
+        let e = engine()
+        let seen: u64 = 0
+        for index in 0..14u64 {
+            let work: LiveWork = if index == 13 { .Finish } else { .Process }
+            if index < 13 { e.append_audio(CALL, piece(index, 200.0)) }
+            let _ = e.run_now(CALL, work)?
+            let mels = mels_of(asked)
+            for i in seen..mels.len() { heard_call.push(mels[i].clone()) }
+            seen = mels.len()
+            if index < 13 { e.append_audio(YOU, piece(index, 330.0)) }
+            let _ = e.run_now(YOU, work)?
+            let more = mels_of(asked)
+            for i in seen..more.len() { heard_you.push(more[i].clone()) }
+            seen = more.len()
+        }
+    }
+    assert heard_call == call
+    assert heard_you == you
+}
+
+// ADR 0002 D190
+test "a take waits for at most one preview run then goes first" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        for stream in [CALL, YOU, LiveStream.Take] { e.append_audio(stream, tone(3.0, 200.0, 0)) }
+        let done: Vec<LiveDone> = []
+        let _ = e.submit(CALL, .Process)
+        let _ = e.step(mut done)
+        let _ = e.submit(YOU, .Process)
+        let _ = e.submit(.Take, .Process)
+        assert e.waiting() == 3
+        assert run_all(mut e, asked, mut done) == ["take", "you"]
+        assert done.len() == 3
+    }
+}
+
+// ADR 0002 D190
+test "two previews take turns on the encoder" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        for stream in [CALL, YOU] { e.append_audio(stream, tone(6.0, 200.0, 0)) }
+        let done: Vec<LiveDone> = []
+        let _ = e.submit(CALL, .Process)
+        let _ = e.submit(YOU, .Process)
+        assert run_all(mut e, asked, mut done) == ["call", "you", "call", "you", "call", "you", "call", "you"]
+    }
+}
+
+// ADR 0002 D189
+test "each stream decodes from its own state when streams are fed in turn" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let alone = engine()
+        for index in 0..13u64 {
+            alone.append_audio(.Take, piece(index, 200.0))
+            let _ = alone.run_now(.Take, .Process)?
+        }
+        let _ = alone.run_now(.Take, .Finish)?
+        let heard = alone.take_token_timings(.Take)
+        let e = engine()
+        for index in 0..13u64 {
+            for stream in [CALL, YOU] {
+                e.append_audio(stream, piece(index, 200.0))
+                let _ = e.run_now(stream, .Process)?
+            }
+        }
+        for stream in [CALL, YOU] { assert e.run_now(stream, .Finish)? == .Finished { text: "aaaa" } }
+        assert heard.len() == 4
+        for i in 0..4u64 { assert heard[i].confidence == (i + 1).to_f32() }
+        assert e.take_token_timings(CALL) == heard
+        assert e.take_token_timings(YOU) == heard
+    }
+}
+
+// ADR 0002 D190
+test "a take's flush keeps the encoder past a preview waiting" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        e.append_audio(CALL, tone(6.0, 200.0, 0))
+        e.append_audio(.Take, tone(4.0, 200.0, 0))
+        let done: Vec<LiveDone> = []
+        let _ = e.submit(CALL, .Process)
+        let _ = e.step(mut done)
+        let _ = e.submit(.Take, .Finish)
+        assert run_all(mut e, asked, mut done) == ["take", "take", "take", "call", "call", "call"]
+    }
+}
+
+// ADR 0002 D190
+test "a window queued across a reset of its stream never reaches the encoder" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        e.append_audio(CALL, tone(3.0, 200.0, 0))
+        e.append_audio(.Take, tone(3.0, 200.0, 0))
+        let done: Vec<LiveDone> = []
+        let _ = e.submit(CALL, .Process)
+        let _ = e.step(mut done)
+        let _ = e.submit(.Take, .Process)
+        e.reset(.Take)
+        assert run_all(mut e, asked, mut done).is_empty()
+        assert done.len() == 2
+        for one in done { assert one.answer is .Ok(.Processed) }
+    }
+}
+
+// ADR 0002 D190
+test "the preview that ran last waits behind the other track" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        for stream in [CALL, YOU] { e.append_audio(stream, tone(3.0, 200.0, 0)) }
+        let done: Vec<LiveDone> = []
+        let _ = e.submit(CALL, .Process)
+        let _ = e.step(mut done)
+        let _ = e.submit(CALL, .Peek)
+        let _ = e.submit(YOU, .Process)
+        assert run_all(mut e, asked, mut done) == ["you", "peek"]
+    }
+}
+
+test "a failed window answers its job and leaves the others in line" {
+    let asked = std.sync.Shared.new_mutex<Asked>(Asked { mels: [], is_fresh: false, is_broken: true })
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { FakeModels(asked) } {
+        let e = engine()
+        for stream in [CALL, YOU] { e.append_audio(stream, tone(3.0, 200.0, 0)) }
+        let done: Vec<LiveDone> = []
+        let call = e.submit(CALL, .Process)
+        let you = e.submit(YOU, .Process)
+        assert e.step(mut done)
+        assert done[0].job == call && done[0].answer is .Err(.ProcessingFailed { .. })
+        assert !e.step(mut done)
+        assert done[1].job == you && done[1].answer is .Err(.ProcessingFailed { .. })
+    }
+}

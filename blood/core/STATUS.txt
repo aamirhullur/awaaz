@@ -1,0 +1,25 @@
+awaaz.core: Sources/AwaazCore in Blood
+
+Ported, with every test of Tests/AwaazCoreTests that covers them:
+Access, AppProfile, AppProfileResolver, BoxMemory, BoxPrint, Browsers, CallRule, DataFolder, DictionaryChange,
+FocusSnapshot, HeardTranscript, HeardWord, Hotkey, Landing, NeverLearnPair, PendingFix, PersonKeys, Printable,
+Receipt, Replacement, Settings, ShapedText, Snippet, TakeContext, TakeEffect, TakeEvent, TakeFailure, TakeMachine,
+TakeMode, TakePhase, TakeRetention
+
+Not ported:
+- AccessibilityStart: macOS only, in the mac part.
+- Blocking: hops off Swift's concurrency pool onto a Dispatch queue. Blood tasks run on operating system threads.
+- Log: std.Log is the service; the app picks its layer.
+
+Differences a caller sees:
+- Ranges are UTF-8 bytes. DictionaryChange.range alone stays in UTF-16 units, because it is stored without its text.
+- Dates are whole milliseconds; Swift keeps fractions of one.
+- ShapedText and ShapedSpan have no JSON. Swift declares them Codable and never encodes them.
+- JSON has the members and values JSONEncoder writes, in a fixed order, and "/" is not written as "\/". Fractionless
+  doubles in HeardWord and Settings.PreviewPosition are written "2.0" where Swift writes "2".
+- Settings.load and save go through the Defaults service as JSON text; the Mac layer converts property lists.
+- PersonKeys.watch returns whether the watch changed instead of calling a stored handler, because a stored Blood closure
+  cannot capture. Its test counts those answers.
+- Browsers keeps its probe cache in a value the caller owns, not in a process-wide lock. Its cache test changes the
+  bundle's date by adding a folder to it, since std.sys.Fs cannot set a date.
+- Strings compare by bytes, not by canonical equivalence as Swift's String does.

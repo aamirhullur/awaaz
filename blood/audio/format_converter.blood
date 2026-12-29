@@ -1,0 +1,299 @@
+namespace awaaz.audio
+
+// ADR 0003 D165
+/// Resamples buffers to 16 kHz mono, keeping the resampler's state between calls so consecutive buffers join seamlessly.
+///
+/// Where Swift asks AVAudioConverter, this is a windowed-sinc filter bank: one row of taps for each
+/// place an output frame can fall between two input frames. Like AVAudioConverter without downmix
+/// it reads the source's first channel.
+pub struct FormatConverter {
+    /// The format buffers arrive in.
+    pub source: AudioFormat
+    /// The format buffers leave in.
+    pub target: AudioFormat
+    /// Output frame `k` sits at input frame `k * step / phases`.
+    priv phases: u64
+    priv step: u64
+    /// Taps a row, a multiple of 16; 0 when the rates agree and samples pass through.
+    priv taps: u64
+    priv table: Vec<f32>
+    /// The input an output frame can still need, `taps / 2 - 1` zeros before the stream's first frame.
+    priv history: Vec<f32>
+    /// Where the next output frame's taps start in `history`, and its phase.
+    priv position: u64 = 0
+    priv phase: u64 = 0
+    priv frames_in: u64 = 0
+    priv frames_out: u64 = 0
+}
+
+/// The sample rate every converted buffer has.
+pub const FormatConverter.SAMPLE_RATE: f64 = 16_000.0
+
+/// Zero crossings of the sinc on each side of an output frame.
+const LOBES: f64 = 16.0
+
+/// Where the filter starts to fall, as a part of the lower of the two Nyquist rates.
+const ROLLOFF: f64 = 0.945
+
+const KAISER_BETA: f64 = 8.0
+
+/// A converter to 16 kHz mono in `common_format`: Float32 for recognition, Int16 for the recorder.
+pub fn FormatConverter.new(source: AudioFormat, common_format: CommonFormat) -> FormatConverter fails { ConversionError } {
+    if common_format != .Float32 && common_format != .Int16 {
+        fail .UnsupportedSampleFormat { format: common_format }
+    }
+    FormatConverter.between(source, AudioFormat { common_format, sample_rate: FormatConverter.SAMPLE_RATE })?
+}
+
+/// A converter between two explicit formats, for when the target is dictated by a file.
+pub fn FormatConverter.between(source: AudioFormat, target: AudioFormat) -> FormatConverter fails { ConversionError } {
+    let from = rounded(source.sample_rate).to_u64()
+    let to = rounded(target.sample_rate).to_u64()
+    let reads = source.common_format == .Float32 || source.common_format == .Int16
+    let writes = target.common_format == .Float32 || target.common_format == .Int16
+    if from == 0 || to == 0 || source.channel_count == 0 || target.channel_count != 1 || !reads || !writes {
+        fail .NoConverter { from: source, to: target }
+    }
+    let shared = gcd(from, to)
+    let phases = to / shared
+    let step = from / shared
+    if phases > 4096 { fail .NoConverter { from: source, to: target } }
+    let (taps, table) = if from == to { (0u64, Vec.new<f32>()) } else { filter_bank(phases, step) }
+    let c = FormatConverter { source, target, phases, step, taps, table, history: Vec.new() }
+    c.reset()
+    c
+}
+
+priv fn gcd(a: u64, b: u64) -> u64 {
+    let x = a
+    let y = b
+    while y != 0 {
+        let rest = x % y
+        x = y
+        y = rest
+    }
+    x
+}
+
+/// `phases` rows of `taps` weights, each row summing to 1 so a level passes unchanged.
+priv fn filter_bank(phases: u64, step: u64) -> (u64, Vec<f32>) {
+    let stretch = std.f64.max(step.to_f64() / phases.to_f64(), 1.0)
+    let half = std.f64.ceil(LOBES * stretch / 8.0).to_u64() * 8
+    let taps = 2 * half
+    let cutoff = ROLLOFF / stretch
+    let table: Vec<f32> = Vec.with_capacity(phases * taps)
+    let edge = bessel(KAISER_BETA)
+    let row: Vec<f64> = Vec.filled(taps, 0.0)
+    for phase in 0..phases {
+        let sum: f64 = 0.0
+        for i in 0..taps {
+            let x = i.to_f64() - (half - 1).to_f64() - phase.to_f64() / phases.to_f64()
+            let angle = std.f64.PI * cutoff * x
+            let sinc = if angle == 0.0 { 1.0 } else { std.f64.sin(angle) / angle }
+            let along = x / half.to_f64()
+            let window = bessel(KAISER_BETA * std.f64.max(1.0 - along * along, 0.0).sqrt()) / edge
+            row[i] = sinc * window
+            sum += row[i]
+        }
+        for i in 0..taps { table.push((row[i] / sum).to_f32()) }
+    }
+    (taps, table)
+}
+
+/// The modified Bessel function I0 of the Kaiser window.
+priv fn bessel(x: f64) -> f64 {
+    let sum: f64 = 1.0
+    let term: f64 = 1.0
+    let k: f64 = 1.0
+    while term > sum * 1e-12 {
+        let half = x / (2.0 * k)
+        term *= half * half
+        sum += term
+        k += 1.0
+    }
+    sum
+}
+
+priv fn FormatConverter.reset(mut c: FormatConverter) {
+    c.history.truncate(0)
+    if c.taps > 0 {
+        for _ in 0..c.taps / 2 - 1 { c.history.push(0.0) }
+    }
+    c.position = 0
+    c.phase = 0
+    c.frames_in = 0
+    c.frames_out = 0
+}
+
+/// Converts one buffer. The filter looks ahead, so the first call returns somewhat fewer frames than the exact ratio; `flush` returns the remainder at the end.
+pub fn FormatConverter.convert(mut c: FormatConverter, buffer: PcmBuffer) -> PcmBuffer fails { ConversionError } {
+    if buffer.format != c.source { fail .WrongFormat { got: buffer.format, expected: c.source } }
+    let out: Vec<f32> = []
+    let count = buffer.frame_length
+    if c.source.common_format == .Float32 && buffer.stride() == 1 {
+        c.convert_samples(buffer.floats[0..count], mut out)
+    } else {
+        let step = buffer.stride()
+        let mono: Vec<f32> = Vec.with_capacity(count)
+        if c.source.common_format == .Int16 {
+            for i in 0..count { mono.push(buffer.ints[i * step].to_f32() / 32768.0) }
+        } else {
+            for i in 0..count { mono.push(buffer.floats[i * step]) }
+        }
+        c.convert_samples(mono, mut out)
+    }
+    c.packed(move out)
+}
+
+/// Appends to `out` what `samples` complete, mono Float32 in and out; for a caller with its own buffers.
+pub fn FormatConverter.convert_samples(mut c: FormatConverter, samples: [f32], mut out: Vec<f32>) {
+    c.frames_in += samples.len()
+    if c.taps == 0 {
+        append_slice(mut out, samples)
+        c.frames_out += samples.len()
+        return
+    }
+    append_slice(mut c.history, samples)
+    c.drain(mut out)
+}
+
+/// Drains the frames the resampler is still holding and resets it, so the next `convert` starts a fresh stream.
+pub fn FormatConverter.flush(mut c: FormatConverter) -> PcmBuffer {
+    let out: Vec<f32> = []
+    if c.taps > 0 && c.frames_in > 0 {
+        // A stream of n input frames is n * phases / step output frames, the last one started counted.
+        let total = (c.frames_in * c.phases + c.step - 1) / c.step
+        for _ in 0..c.taps { c.history.push(0.0) }
+        c.drain(mut out)
+        out.truncate(out.len() - std.num.min(c.frames_out - std.num.min(c.frames_out, total), out.len()))
+    }
+    c.reset()
+    c.packed(move out)
+}
+
+priv fn FormatConverter.packed(c: FormatConverter, move out: Vec<f32>) -> PcmBuffer {
+    let frames = out.len()
+    if c.target.common_format == .Float32 {
+        return PcmBuffer { format: c.target, frame_length: frames, floats: out, ints: [] }
+    }
+    let ints: Vec<i16> = Vec.with_capacity(frames)
+    for x in out { ints.push(std.f32.min(std.f32.max(std.f32.round(x * 32768.0), -32768.0), 32767.0).to_i16()) }
+    PcmBuffer { format: c.target, frame_length: frames, floats: [], ints }
+}
+
+/// Makes every output frame whose taps are all in `history` and drops the input none will need again.
+priv fn FormatConverter.drain(mut c: FormatConverter, mut out: Vec<f32>) {
+    let have = c.history.len()
+    let taps = c.taps
+    if c.position + taps <= have {
+        // The frames whose last tap is before `have`.
+        let count = ((have - taps - c.position) * c.phases + c.phases - 1 - c.phase) / c.step + 1
+        let start = out.len()
+        append_zeros(mut out, count)
+        resample(
+            c.history, c.table, taps, c.phases, c.step, mut c.position, mut c.phase,
+            mut out, start, count,
+        )
+        c.frames_out += count
+    }
+    let used = std.num.min(c.position, have)
+    let rest = have - used
+    std.buf.copy_within(mut c.history.items, 0, used, rest)
+    c.history.truncate(rest)
+    c.position -= used
+}
+
+/// `count` more zeros.
+pub fn append_zeros(mut v: Vec<f32>, count: u64) {
+    v.reserve(count)
+    let left = count
+    while left > 0 {
+        let some = std.num.min(left, ZEROS.len())
+        std.buf.copy_from_slice(mut v.items, v.len(), ZEROS, 0, some)
+        left -= some
+    }
+}
+
+const ZEROS: [f32; 512] = [0.0f32; 512]
+
+/// Writes `count` output frames from `out[start]` on, four at a time where the filter has one phase:
+/// loads bound it, and four frames share the loads of the weights.
+priv fn resample(
+    history: [f32], table: [f32], taps: u64, phases: u64, step: u64, mut position: u64, mut phase: u64,
+    mut out: [f32], start: u64, count: u64
+) {
+    let at = position
+    let k: u64 = 0
+    if phases == 1 {
+        let row = table[0..taps]
+        while k + 4 <= count {
+            let (a, b, c, d) = dot4(history[at..at + 3 * step + taps], step, row)
+            let to = start + k
+            out[to + 0] = a
+            out[to + 1] = b
+            out[to + 2] = c
+            out[to + 3] = d
+            at += 4 * step
+            k += 4
+        }
+    }
+    let turn = phase
+    while k < count {
+        out[start + k] = dot(history[at..at + taps], table[turn * taps..(turn + 1) * taps])
+        turn += step
+        at += turn / phases
+        turn = turn % phases
+        k += 1
+    }
+    position = at
+    phase = turn
+}
+
+@inline(always)
+priv fn dot(xs: [f32], row: [f32]) -> f32 {
+    let a = std.simd.f32x8.splat(0.0)
+    let b = a
+    let i: u64 = 0
+    while i + 16 <= row.len() {
+        a = std.simd.f32x8.fma(std.simd.f32x8.load_slice(xs, i), std.simd.f32x8.load_slice(row, i), a)
+        b = std.simd.f32x8.fma(std.simd.f32x8.load_slice(xs, i + 8), std.simd.f32x8.load_slice(row, i + 8), b)
+        i += 16
+    }
+    std.simd.f32x8.reduce_add(a + b)
+}
+
+/// `row` against `xs` from 0, `step`, `2 * step` and `3 * step` on.
+@inline(always)
+priv fn dot4(xs: [f32], step: u64, row: [f32]) -> (f32, f32, f32, f32) {
+    let n = row.len()
+    let x0 = xs[0..n]
+    let x1 = xs[step..step + n]
+    let x2 = xs[2 * step..2 * step + n]
+    let x3 = xs[3 * step..3 * step + n]
+    let a = std.simd.f32x8.splat(0.0)
+    let b = a
+    let c = a
+    let d = a
+    let e = a
+    let f = a
+    let g = a
+    let h = a
+    let i: u64 = 0
+    while i + 16 <= n {
+        let v = std.simd.f32x8.load_slice(row, i)
+        let w = std.simd.f32x8.load_slice(row, i + 8)
+        a = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x0, i), v, a)
+        b = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x0, i + 8), w, b)
+        c = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x1, i), v, c)
+        d = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x1, i + 8), w, d)
+        e = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x2, i), v, e)
+        f = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x2, i + 8), w, f)
+        g = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x3, i), v, g)
+        h = std.simd.f32x8.fma(std.simd.f32x8.load_slice(x3, i + 8), w, h)
+        i += 16
+    }
+    (
+        std.simd.f32x8.reduce_add(a + b), std.simd.f32x8.reduce_add(c + d),
+        std.simd.f32x8.reduce_add(e + f), std.simd.f32x8.reduce_add(g + h),
+    )
+}

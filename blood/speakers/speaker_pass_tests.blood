@@ -203,20 +203,35 @@ test "the script's lines hold two speakers or more before the call ends" {
         let pass = SpeakerPass.new("/models")
         let speakers = LiveSpeakers.new()
         let shown: Vec<Option<Label>> = Vec.filled(turns.len(), .None)
+        let fed: f64 = 0.0
         for t in turns {
-            let first = (t.start * 16_000.0).round().to_u64()
-            let last = std.num.min((t.end * 16_000.0).round().to_u64(), audio.len())
+            let first = std.num.max((t.start * 16_000.0).to_u64(), (fed * 16_000.0).to_u64())
+            let last = std.num.min((t.end * 16_000.0).to_u64(), audio.len())
+            if first >= last { continue }
             pass.add(audio.view_of()[first..last], first.to_f64() / 16_000.0)?
-            let live = pass.voices_so_far() ?? LiveVoices.new()
-            for i in 0..turns.len() {
-                let label = speakers.label(turns[i].start, turns[i].end, shown[i], live)
-                if shown[i] is .Some(held) { if held.holds { assert label == shown[i] } }
-                shown[i] = label
-            }
+            fed = last.to_f64() / 16_000.0
+            show_lines(turns, pass, mut speakers, mut shown)
         }
+        pass.add([], fed + 12.0)?
+        show_lines(turns, pass, mut speakers, mut shown)
         let held: Vec<u64> = []
-        for label in shown { if label is .Some(l) { if l.holds { if l.speaker is .Some(s) { if !held.contains(s) { held.push(s) } } } } }
+        for label in shown {
+            let .Some(l) = label else { assert false; return }
+            assert l.holds
+            if l.speaker is .Some(s) { if !held.contains(s) { held.push(s) } }
+        }
         assert held.len() >= 2
+        let _ = pass.finish()?
+    }
+}
+
+/// A line that holds its label never changes it.
+fn show_lines(turns: Vec<Turn>, pass: SpeakerPass, mut speakers: LiveSpeakers, mut shown: Vec<Option<Label>>) needs { std.test.Asserts } {
+    let live = pass.voices_so_far() ?? LiveVoices.new()
+    for i in 0..turns.len() {
+        let label = speakers.label(turns[i].start, turns[i].end, shown[i], live)
+        if shown[i] is .Some(held) { if held.holds { assert label == shown[i] } }
+        shown[i] = label
     }
 }
 

@@ -1,0 +1,36 @@
+/// Text from another program, made safe to show: no control, format or line breaking character survives but the joiners.
+namespace awaaz.core
+
+/// Whether `c` is one of the joiners that shape emoji and scripts, the only format characters shown as they are.
+pub fn is_joiner(c: u32) -> bool { c == 0x200C || c == 0x200D }
+
+/// The scalars of general category Format, as sorted closed ranges.
+priv const FORMAT: [(u32, u32); 21] = [
+    (0xAD, 0xAD), (0x600, 0x605), (0x61C, 0x61C), (0x6DD, 0x6DD), (0x70F, 0x70F), (0x890, 0x891), (0x8E2, 0x8E2),
+    (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0x2066, 0x206F), (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x13430, 0x1343F), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0001, 0xE0001), (0xE0020, 0xE007F),
+]
+
+/// Whether a scalar is a control, format or line breaking character that is never shown as is.
+pub fn Printable.hides(c: u32) -> bool {
+    if c < 0xAD { return c < 0x20 || (c >= 0x7F && c < 0xA0) }
+    if c == 0x2028 || c == 0x2029 { return true }
+    for (lo, hi) in FORMAT {
+        if c < lo { return false }
+        if c <= hi { return !is_joiner(c) }
+    }
+    false
+}
+
+// ADR 0015 D17
+/// The text with each hidden scalar as U+FFFD and newlines kept or turned into spaces; tabs stay.
+pub fn Printable.cleaned(text: str, keeping_lines: bool) -> str {
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() {
+        if c == '\n' { out.push_byte(if keeping_lines { '\n' } else { ' ' }) }
+        else if c != '\t' && Printable.hides(c) { out.push("\u{FFFD}") }
+        else { out.push_scalar(c) }
+    }
+    out
+}

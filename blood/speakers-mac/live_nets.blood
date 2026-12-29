@@ -1,0 +1,175 @@
+/// `SpeakerNets` over the four Core ML models of FluidInference/speaker-diarization-coreml, at the
+/// commit script/fetch-models.sh pins.
+///
+/// `awaaz.coreml` tells no output's shape, so the shapes below are this file's word for that commit's
+/// models. An output with another number of values fails; one with as many in another order would not.
+namespace awaaz.speakers.mac
+
+const AUDIO_SAMPLES: u64 = 160_000
+const SEGMENT_FRAMES: u64 = 589
+const SEGMENT_CLASSES: u64 = 7
+const BANDS: u64 = 80
+const FEATURE_FRAMES: u64 = 998
+const VOICE: u64 = 256
+const RHO: u64 = 128
+
+@derive(Copy)
+priv struct Nets {
+    segmentation: awaaz.coreml.Model
+    fbank: awaaz.coreml.Model
+    embedding: awaaz.coreml.Model
+    plda: awaaz.coreml.Model
+    window: awaaz.coreml.Tensor
+    window_inputs: awaaz.coreml.Features
+    features: awaaz.coreml.Tensor
+    weights: awaaz.coreml.Tensor
+    voice_inputs: awaaz.coreml.Features
+}
+
+/// Loads the models of any number of passes; each pass has arrays of its own to feed them with.
+pub layer LiveNets(): awaaz.speakers.SpeakerNets needs { awaaz.coreml.CoreMl } {
+    let loaded: std.sync.Mutex<Vec<Option<Nets>>> = std.sync.Mutex.new(no_nets())
+
+    fn load(directory: str) -> awaaz.speakers.LoadedNets fails { awaaz.speakers.OfflineDiarizationError } {
+        let nets = load_nets(directory)?
+        let id = loaded.with { all =>
+            all.push(.Some(nets))
+            all.len() - 1
+        }
+        awaaz.speakers.LoadedNets { id, audio_samples: AUDIO_SAMPLES, weight_frames: SEGMENT_FRAMES }
+    }
+
+    fn unload(id: u64) {
+        let gone = loaded.with { all =>
+            let nets = all[id]
+            all[id] = .None
+            nets
+        }
+        if gone is .Some(nets) { release(nets) }
+    }
+
+    fn segment(id: u64, audio: [f32], windows: u64) -> awaaz.speakers.NetOutput fails { awaaz.speakers.OfflineDiarizationError } {
+        let nets = held(loaded.with { all => all[id] })?
+        match try segment_windows(nets, audio, windows) { .Ok(values) => awaaz.speakers.NetOutput { values, shape: [windows, SEGMENT_FRAMES, SEGMENT_CLASSES] }, .Err(e) => fail processing(e) }
+    }
+
+    fn fbank(id: u64, audio: [f32], windows: u64) -> awaaz.speakers.NetOutput fails { awaaz.speakers.OfflineDiarizationError } {
+        let nets = held(loaded.with { all => all[id] })?
+        match try filter_windows(nets, audio, windows) { .Ok(values) => awaaz.speakers.NetOutput { values, shape: [windows, BANDS, FEATURE_FRAMES] }, .Err(e) => fail processing(e) }
+    }
+
+    fn embed(id: u64, features: [f32], bands: u64, weights: [f32]) -> Vec<f32> fails { awaaz.speakers.OfflineDiarizationError } {
+        let nets = held(loaded.with { all => all[id] })?
+        if bands != BANDS || features.len() != BANDS * FEATURE_FRAMES || weights.len() != SEGMENT_FRAMES {
+            fail .ProcessingFailed { message: "the embedding model takes $BANDS by $FEATURE_FRAMES features and $SEGMENT_FRAMES weights" }
+        }
+        match try embed_window(nets, features, weights) { .Ok(voice) => voice, .Err(e) => fail processing(e) }
+    }
+
+    fn plda(id: u64, embeddings: [f32], count: u64) -> Vec<f32> fails { awaaz.speakers.OfflineDiarizationError } {
+        let nets = held(loaded.with { all => all[id] })?
+        match try project(nets, embeddings, count) { .Ok(rho) => rho, .Err(e) => fail processing(e) }
+    }
+}
+
+priv fn no_nets() -> Vec<Option<Nets>> { [] }
+
+priv fn held(nets: Option<Nets>) -> Nets fails { awaaz.speakers.OfflineDiarizationError } {
+    nets ?? { fail .ModelNotLoaded { name: "Segmentation" } }
+}
+
+priv fn processing(e: awaaz.coreml.CoreMlError) -> awaaz.speakers.OfflineDiarizationError {
+    .ProcessingFailed { message: "${e.action}: ${e.reason}" }
+}
+
+priv fn model(directory: str, name: str, units: awaaz.coreml.ComputeUnits) -> awaaz.coreml.Model needs { awaaz.coreml.CoreMl } fails { awaaz.speakers.OfflineDiarizationError } {
+    awaaz.coreml.Model.load("$directory/$name.mlmodelc", units, .None) catch { _ => { fail awaaz.speakers.OfflineDiarizationError.ModelNotLoaded { name: name.clone() } } }
+}
+
+/// ADR 0016 D9
+priv fn load_nets(directory: str) -> Nets needs { awaaz.coreml.CoreMl } fails { awaaz.speakers.OfflineDiarizationError } {
+    let segmentation = model(directory, "Segmentation", .CpuAndNeuralEngine)?
+    errdefer segmentation.release()
+    let embedding = model(directory, "Embedding", .CpuAndNeuralEngine)?
+    errdefer embedding.release()
+    let plda = model(directory, "PldaRho", .CpuAndNeuralEngine)?
+    errdefer plda.release()
+    let fbank = model(directory, "FBank", .CpuOnly)?
+    errdefer fbank.release()
+    match try make_inputs(segmentation, fbank, embedding, plda) { .Ok(nets) => nets, .Err(e) => fail processing(e) }
+}
+
+priv fn make_inputs(segmentation: awaaz.coreml.Model, fbank: awaaz.coreml.Model, embedding: awaaz.coreml.Model, plda: awaaz.coreml.Model) -> Nets needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    let window = awaaz.coreml.Tensor.new([1, 1, AUDIO_SAMPLES], .Float32)?
+    let features = awaaz.coreml.Tensor.new([1, 1, BANDS, FEATURE_FRAMES], .Float32)?
+    let weights = awaaz.coreml.Tensor.new([1, SEGMENT_FRAMES], .Float32)?
+    Nets {
+        segmentation, fbank, embedding, plda, window, features, weights,
+        window_inputs: awaaz.coreml.Features.new(["audio"], [window])?,
+        voice_inputs: awaaz.coreml.Features.new(["fbank_features", "weights"], [features, weights])?
+    }
+}
+
+priv fn release(n: Nets) needs { awaaz.coreml.CoreMl } {
+    for f in [n.window_inputs, n.voice_inputs] { f.release() }
+    for t in [n.window, n.features, n.weights] { t.release() }
+    for m in [n.segmentation, n.fbank, n.embedding, n.plda] { m.release() }
+}
+
+/// Reads all `out.len()` values of an output, and fails when it holds more.
+priv fn read_all(o: awaaz.coreml.Outputs, name: str, mut out: [f32]) needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    o.floats(name, mut out)?
+    let more: Vec<f32> = Vec.filled(out.len() + 1, 0.0f32)
+    let longer = try { o.floats(name, mut more)?; true } catch { _ => false }
+    if longer { fail awaaz.coreml.CoreMlError { action: "reading $name", reason: "more than ${out.len()} values" } }
+}
+
+priv fn segment_windows(n: Nets, audio: [f32], windows: u64) -> Vec<f32> needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    let input = awaaz.coreml.Tensor.new([windows, 1, audio.len() / windows], .Float32)?
+    defer input.release()
+    input.write(audio)
+    let named = awaaz.coreml.Features.new(["audio"], [input])?
+    defer named.release()
+    let outputs = n.segmentation.predict(named)?
+    defer outputs.end()
+    let out: Vec<f32> = Vec.filled(windows * SEGMENT_FRAMES * SEGMENT_CLASSES, 0.0f32)
+    let found = try { read_all(outputs, "segments", mut out)?; true } catch { _ => false }
+    if !found { read_all(outputs, "log_probs", mut out)? }
+    out
+}
+
+/// Upstream hands Core ML a batch of single windows; one after the other gives the same values.
+priv fn filter_windows(n: Nets, audio: [f32], windows: u64) -> Vec<f32> needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    let size = BANDS * FEATURE_FRAMES
+    let out: Vec<f32> = Vec.filled(windows * size, 0.0f32)
+    for w in 0..windows {
+        n.window.write(audio[w * AUDIO_SAMPLES..(w + 1) * AUDIO_SAMPLES])
+        let outputs = n.fbank.predict(n.window_inputs)?
+        defer outputs.end()
+        read_all(outputs, "fbank_features", mut out[w * size..(w + 1) * size])?
+    }
+    out
+}
+
+priv fn embed_window(n: Nets, features: [f32], weights: [f32]) -> Vec<f32> needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    n.features.write(features)
+    n.weights.write(weights)
+    let outputs = n.embedding.predict(n.voice_inputs)?
+    defer outputs.end()
+    let out: Vec<f32> = Vec.filled(VOICE, 0.0f32)
+    read_all(outputs, "embedding", mut out)?
+    out
+}
+
+priv fn project(n: Nets, embeddings: [f32], count: u64) -> Vec<f32> needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    let input = awaaz.coreml.Tensor.new([count, VOICE], .Float32)?
+    defer input.release()
+    input.write(embeddings)
+    let named = awaaz.coreml.Features.new(["embeddings"], [input])?
+    defer named.release()
+    let outputs = n.plda.predict(named)?
+    defer outputs.end()
+    let out: Vec<f32> = Vec.filled(count * RHO, 0.0f32)
+    read_all(outputs, "rho", mut out)?
+    out
+}

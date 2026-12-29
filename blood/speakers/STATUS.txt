@@ -1,0 +1,85 @@
+awaaz.speakers: Sources/AwaazSpeakers in Blood
+
+Nothing here has run on a Mac or with the real models. The tests that need the models run against a fake layer
+(below). Swift was not run either: no number here compares the two languages.
+
+Ported whole:
+CloseRows, FeedAudio, Findings, WindowAnalysis, LiveSpeakers, LiveVoices, SpeakerModels, SpeakerPass, SpeakerSorting,
+VoiceSorting (a service, and the layer PassSorting over a pass), VoiceprintMatch, WindowFeed, AHCClustering,
+AudioSampleSource, CentroidLinkage, ConstrainedClusterAssignment, HungarianAssignment, KMeansClustering,
+OfflineReconstruction, PreparedDiarization, SilenceAwareFbank, SpeakerCountConstraints, VBxClustering,
+ZeroVoteReembedder. BLAS, LAPACK and vDSP calls are std.simd loops in vdsp_operations.blood.
+
+Ported in part, with what is left out:
+- OfflineDiarizerModels: the PLDA parameters are read here; loading the models is SpeakerNets.load.
+- OfflineSegmentationProcessor, OfflineEmbeddingExtractor, PLDATransform: all but the Core ML calls and the reading of
+  model descriptions, which are the service SpeakerNets. embedSpans, spanPieces and PLDATransform.score have no
+  caller in Awaaz. PLDA warms up once a pass, not before every transform.
+- OfflineDiarizerManager: segmentation and embedding run one after the other in `prepare`, not side by side. The
+  values are the same; the app's pass runs them in turn too.
+- OfflineDiarizerTypes: the flat accessors over the nested settings are left out.
+- DiarizerTypes: DiarizerConfig, ModelPaths, AudioValidationResult and the timing percentages have no caller.
+- VDSPOperations: matrixVectorMultiply, matrixMultiply, pairwiseEuclideanDistances and sum over Double have no caller.
+- WeightInterpolation: resample2D and zoom have no caller.
+
+Not ported:
+- ANEMemoryOptimizer, ANEMemoryUtils, MLModel+Now: Core ML memory and calls, in blood/coreml and speakers-mac.
+- BlasIndex: there is no BLAS index to check.
+- Log, and every log line, signpost and progress print.
+
+Differences a caller sees:
+- Embeddings and responsibilities are flat matrices with a row length, not arrays of arrays.
+- A segment holds its speaker's number; `speaker_id` gives upstream's name, and the segment does not carry a copy of
+  the centroid.
+- Cancellation is `.Cancelled`, one of OfflineDiarizationError's cases.
+- KMeansClustering and the tests' generators follow Swift's documented shuffle and random(in:) as remembered. Nothing
+  here could check them against Swift, so a K-Means start may differ from the app's.
+- VBx keeps one row a frame at a time and sums in another order than vDSP, so values agree to rounding, not to the bit.
+- The linkage drops far rows by a 16-number sketch of each row before the single precision scan (sketches.blood gives
+  the proof). The rows it returns are the ordered sums' to the bit.
+
+Tests, 104, all passing (Swift file: ported cases of its cases):
+- CentroidLinkageTests: 8 of 8, with fastcluster's fixtures to the bit. LiveSpeakersTests 8 of 8. LiveVoicesTests
+  8 of 8. NoAudioFileTests 1 of 1, over these sources with Blood's names for writing. ReconstructionTests 1 of 1, its
+  arguments as 17 tests, against NestedReconstruction. ScoringTests 1 of 1. SpeakerModelsTests 3 of 3.
+  SpeakerPassCancellationTests 2 of 2. SpeakerSortingTests 5 of 5. VoiceprintMatchTests 12 of 12. WindowFeedTests 14
+  of 14.
+- SpeakerPassTests: 7 of 8, and NOT with the real models. The samples of a made-up track, on synth.rttm's timing, say
+  who speaks, and the fake layer in speaker_pass_tests.blood turns that into scores, features, embeddings and rho. So
+  they prove the windows, masks, clustering, reconstruction and cancellation, and say nothing of how well the models
+  hear. The eighth has looser bounds for a Mac with no Neural Engine.
+- RealCallTests, EndSortBenchTests and LiveVoicesBenchTests: not ported. They need the models and a real or spoken
+  call.
+- Not from Swift: clustering_tests.blood holds the linkage at 256 dimensions to the ordered sums, VBx to a plain
+  version, the assignment to every order, and K-Means, bounds, resampling and a six-voice call to cases by hand.
+
+The made-up call (synthetic.blood), to write the same in Swift:
+  state = 7 (UInt64). next(): SplitMix64: state &+= 0x9E3779B97F4A7C15; z = state;
+    z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31)
+  signed() = Double(next() >> 11) * 2.220446049250313e-16 - 1
+  centers: 6 voices of 256 signed() values, voice by voice.
+  For each window: first = next() % 6; second = (first + 1 + next() % 5) % 6; then for first, then for second, 256
+  values x = Float(centers[voice][k] + 0.65 * signed()).
+  rho = 4 * Double(x) for k < 128. psi[k] = 8 / (1 + 0.1 * Double(k)), k < 128.
+  An hour is 1800 windows, 3600 embeddings. The linkage gets each row, as Double, times 1 / sqrt(its sum of squares,
+  added in order).
+  For the end sort, window w starts at 2w seconds with 589 frames of 10/589 s and 3 slots: the first voice has weight 1
+  in slot 0 for frames 0 to 329, the second in slot 1 for 300 to 588.
+
+Measured on a shared 4-core Linux cloud machine with other work on it, so least-of-runs is the number to read
+(awaaz.speakers.bench.main, -O3; check values prove the same result):
+                                         before      after
+  linkage, 1 h, 1 thread                 240.7 ms    76.7 ms    check 4606562429382513884
+  linkage, 1 h, 4 threads                207.1 ms    65.9 ms
+  bench_scan_rows (blood bench)          64155 ns    5606 ns
+  bench_first_candidates                 467873 ns   258397 ns
+  bench_reconstruction, 5 min            1195786 ns  933264 ns
+"before" is this port with the Swift code's single precision scan, already in std.simd; "after" adds the sketches, and
+for the reconstruction places each window's frames once. First timings, not tuned since:
+  end sort (linkage, VBx, assignment, reconstruction), 1 h: 112.6 ms on 1 thread, 86.8 ms on 4
+  3 h, 4 threads: linkage 768 ms, end sort 913 ms. 8 h, one run: linkage 8.3 s, end sort 9.5 s
+  peak memory of the program: 51 MiB for 1 h, 149 MiB for 3 h, 394 MiB for 8 h
+  bench_vbx, 5 min: 0.32 ms. bench_kmeans, 10 starts: 2.6 ms. bench_live_voices: 0.69 ms. bench_window_masks: 0.25 ms
+ADR 0016 D32 has Swift's linkage at 0.22 s, 1.1 s and 14.9 s for 1, 3 and 8 hours, on another call and another machine
+(GitHub's M1 runner), so it is no comparison.
+Only the first neighbors run on many threads, as in Swift; the merges are one thread's work and bound the gain.
