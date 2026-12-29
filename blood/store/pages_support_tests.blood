@@ -134,7 +134,7 @@ fn set_page_count(path: str, key: DataKey, count: u32, trusted: bool) needs { st
     let a = Aes.new(secret)
     let plain: Vec<u8> = []
     open_page(a, bytes[0..PAGE], 16, mut plain)
-    for i in 0..4u64 { plain[12 + i] = (count >> (24 - 8 * i.to_u32())).trunc_u8() }
+    for i in 0..4u64 { plain[12 + i] = ((count >> (24 - 8 * i.to_u32())) & 0xff).to_u8() }
     if !trusted { plain[76] ^= 0xff }
     let end = PAGE - RESERVED
     let before = bytes[end..end + 16].to_vec()

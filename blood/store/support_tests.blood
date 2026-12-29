@@ -1,13 +1,13 @@
 namespace awaaz.store
 
 /// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
-bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, Files, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, Files.Live, FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
 
 /// What a test may do with a store and the folder it is in.
 bundle Hands = { StoreHost, std.sys.Env }
 
 /// A store in a new folder of its own, `store` inside `dir`.
-linear struct Desk { dir: std.r#test.TempDir, store: TakeStore, key: DataKey }
+struct Desk { dir: std.r#test.TempDir, store: TakeStore, key: DataKey }
 
 fn Desk.new() -> Desk needs { Hands } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
     let dir = std.r#test.TempDir.new()?
@@ -102,7 +102,7 @@ const FAR_FUTURE: i64 = 64_092_211_200_000
 /// 1 January of year 1, its distant past.
 const FAR_PAST: i64 = -62_135_596_800_000
 
-fn give_mode(path: str, mode: u32) needs { Hands } { assert set_mode(std.os.AT_FDCWD, path, mode, 0) }
+fn give_mode(path: str, mode: u32) needs { Hands } fails { std.os.Errno } { Files.set_mode(std.os.AT_FDCWD, path, mode, 0)? }
 
 /// Every cell of every row of the store's tables, and what the schema says, as text to compare two stores by.
 fn contents_of(s: TakeStore) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {

@@ -119,14 +119,8 @@ pub fn TakeStore.cut_deleted_pages(s: TakeStore) needs { StoreHost } {
     let _ = try s.queue.write<()> { mut tx => try {
         let size = tx.int("PRAGMA page_count", [])? * tx.int("PRAGMA page_size", [])?
         let length = (try std.sys.Fs.stat(path)).map { move stat => stat.len.to_i64() }.unwrap_or(0)
-        if size > 0 && length > size && tx.text("PRAGMA journal_mode", [])? == Option.Some("delete") { cut(path, size)? }
+        if size > 0 && length > size && tx.text("PRAGMA journal_mode", [])? == Option.Some("delete") {
+            try { Files.cut(path, size)? } catch { std.os.Errno { code } => fail TakeStoreError.File { path: path.clone(), code } }
+        }
     } }
-}
-
-/// By its path: closing a descriptor of the database would drop the locks SQLite holds on it.
-priv fn cut(path: str, size: i64) needs { Files } fails { TakeStoreError } {
-    provide { std.mem.Arena } {
-        let text = try { std.ffi.CStr.from_str(path)? } catch { _ => fail .File { path: path.clone(), code: std.os.EINVAL } }
-        let _ = try { Files.truncate(text, size)? } catch { std.os.Errno { code } => fail .File { path: path.clone(), code } }
-    }
 }

@@ -66,15 +66,6 @@ priv fn tighten(folder: i32, name: str, mode: u32, flags: i32, mut changed: u64)
     let kind = mode & FORMAT
     if kind != FOLDER && kind != REGULAR { return .None }
     let wanted = if kind == FOLDER { FolderLock.DIRECTORY_MODE } else { FolderLock.FILE_MODE }
-    if mode & 0o7777 != wanted && set_mode(folder, name, wanted, flags) { changed += 1 }
+    if mode & 0o7777 != wanted && (try Files.set_mode(folder, name, wanted, flags)) is .Ok(_) { changed += 1 }
     .Some(kind)
-}
-
-priv fn set_mode(folder: i32, name: str, mode: u32, flags: i32) -> bool needs { Files } {
-    provide { std.mem.Arena } {
-        match try std.ffi.CStr.from_str(name) {
-            .Ok(text) => (try Files.fchmodat(folder, text, mode, flags)) is .Ok(_)
-            .Err(_) => false
-        }
-    }
 }

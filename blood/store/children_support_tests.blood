@@ -1,0 +1,71 @@
+/// Children of the test's own process, to end at any moment, and a database that counts what each commit deleted.
+namespace awaaz.store
+
+extern service Kin {
+    fn fork() -> i32 = "fork"
+    fn waitpid(pid: i32, mut status: std.sys.SpawnStatus, options: i32) -> i32 fails { std.os.Errno } = "waitpid"
+    fn kill(pid: i32, signal: i32) -> i32 = "kill"
+    fn getpid() -> i32 = "getpid"
+    fn quit(code: i32) -> i32 = "_exit"
+}
+
+const SIGKILL: i32 = 9
+const FINISHED: i32 = 3
+const FAILED: i32 = 4
+
+@derive(Copy, Eq, Show)
+enum End { Killed, Finished, Other(i32) }
+
+fn end_now() needs { Kin } {
+    let _ = Kin.kill(Kin.getpid(), SIGKILL)
+    while true {}
+}
+
+/// Runs `body` in a child, killed after `delay_ns` when that is given, and says how it ended.
+fn in_child(delay_ns: Option<u64>, body: || -> bool from { body }) -> End needs { Kin, std.sys.Clock } fails { std.os.Errno } {
+    let pid = Kin.fork()
+    if pid == 0 {
+        let _ = Kin.quit(if body() { FINISHED } else { FAILED })
+    }
+    if delay_ns is .Some(delay) {
+        std.sys.Clock.sleep(std.time.nanos(delay))
+        let _ = Kin.kill(pid, SIGKILL)
+    }
+    ended(pid)?
+}
+
+/// Waits for the child and says how it ended.
+fn ended(pid: i32) -> End needs { Kin } fails { std.os.Errno } {
+    let status = std.sys.SpawnStatus { value: 0 }
+    let _ = Kin.waitpid(pid, mut status, 0)?
+    if status.value & 0x7f == SIGKILL { .Killed } else if status.value == FINISHED << 8 { .Finished } else { .Other(status.value) }
+}
+
+/// How many rows of one table each commit deleted, and how long to stand still after the first.
+struct Commits { table: str, rows: i64 = 0, each: Vec<i64> = [], pause_ns: u64 = 0 }
+
+layer Counting(log: std.sync.Shared<std.sync.Mutex<Commits>>): awaaz.db.Db needs { awaaz.db.Db, std.sys.Clock } {
+    fn open(path: str, key: [u8], mode: awaaz.db.OpenMode) -> awaaz.db.Conn fails { awaaz.db.DbError } { awaaz.db.Db.open(path, key, mode)? }
+    fn close(mut conn: awaaz.db.Conn) fails { awaaz.db.DbError } { awaaz.db.Db.close(mut conn)? }
+    fn exec(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param]) -> i64 fails { awaaz.db.DbError } {
+        let changed = awaaz.db.Db.exec(mut conn, sql, params)?
+        let pause_ns = std.sync.Shared.with_mutex(log) { mut c =>
+            if sql.starts_with("DELETE FROM ${c.table} WHERE") { c.rows += changed }
+            if sql == "ROLLBACK" { c.rows = 0 }
+            if sql == "COMMIT" && c.rows > 0 {
+                c.each.push(c.rows)
+                c.rows = 0
+                if c.each.len() == 1 { c.pause_ns } else { 0 }
+            } else {
+                0
+            }
+        }
+        if pause_ns > 0 { std.sys.Clock.sleep(std.time.nanos(pause_ns)) }
+        changed
+    }
+    fn script(mut conn: awaaz.db.Conn, sql: str) fails { awaaz.db.DbError } { awaaz.db.Db.script(mut conn, sql)? }
+    fn query(mut conn: awaaz.db.Conn, sql: str, params: [awaaz.db.Param], mut rows: awaaz.db.Rows) fails { awaaz.db.DbError } { awaaz.db.Db.query(mut conn, sql, params, mut rows)? }
+    fn last_insert_rowid(conn: awaaz.db.Conn) -> i64 { awaaz.db.Db.last_insert_rowid(conn) }
+    fn backup(mut from: awaaz.db.Conn, mut to: awaaz.db.Conn) fails { awaaz.db.DbError } { awaaz.db.Db.backup(mut from, mut to)? }
+    fn encrypts() -> bool { awaaz.db.Db.encrypts() }
+}

@@ -2,8 +2,9 @@
 Package {
     name: "awaaz.store"
     caps: [.Clock, .Fs, .Random]
-    test_caps: [.Env, .Stdio]
-    ffi: Ffi { symbols: ["truncate", "fchmodat"] }
+    test_caps: [.Env, .Scheduler, .Stdio]
+    // The last five are for the tests that end a child of their own in the middle of a write.
+    ffi: Ffi { symbols: ["truncate", "fchmodat", "fork", "waitpid", "kill", "getpid", "_exit"] }
     deps: [
         Dep { name: "awaaz.core" }
         Dep { name: "awaaz.db" }
