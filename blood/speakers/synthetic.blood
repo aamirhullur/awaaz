@@ -67,3 +67,29 @@ pub fn SyntheticCall.unit_rows(call: SyntheticCall) -> Vec<f64> {
     }
     out
 }
+
+/// The call as the models would hand it to the end sort: a window every 2 s, 589 frames of 10/589 s,
+/// the window's first voice in frames 0 to 329 of slot 0 and its second in 300 to 588 of slot 1.
+pub fn SyntheticCall.prepared(call: SyntheticCall) -> PreparedDiarization {
+    let windows = call.count / 2
+    let frames: u64 = 589
+    let segmentation = SegmentationOutput {
+        speaker_weights: Vec.filled(windows * frames * 3, 0.0f32), num_chunks: windows, num_frames: frames, num_speakers: 3,
+        chunk_offsets: Vec.from_fn(windows, { w => 2.0 * w.to_f64() }), frame_duration: 10.0 / frames.to_f64()
+    }
+    let timed: Vec<TimedEmbedding> = Vec.with_capacity(call.count)
+    for i in 0..call.count {
+        let slot = i % 2
+        let first: u64 = if slot == 0 { 0 } else { 300 }
+        let last: u64 = if slot == 0 { 330 } else { frames }
+        for f in first..last { segmentation.speaker_weights[(i / 2 * frames + f) * 3 + slot] = 1.0 }
+        let start = 2.0 * (i / 2).to_f64()
+        timed.push(TimedEmbedding {
+            chunk_index: i / 2, speaker_index: slot, start_frame: first, end_frame: last, frame_weights: [],
+            start_time: start + first.to_f64() * segmentation.frame_duration, end_time: start + last.to_f64() * segmentation.frame_duration,
+            embedding256: call.embeddings.view_of()[i * SYNTHETIC_DIMENSION..(i + 1) * SYNTHETIC_DIMENSION].to_vec(),
+            rho128: call.rho.view_of()[i * SYNTHETIC_RHO_DIMENSION..(i + 1) * SYNTHETIC_RHO_DIMENSION].to_vec()
+        })
+    }
+    PreparedDiarization { segmentation, timed_embeddings: timed }
+}

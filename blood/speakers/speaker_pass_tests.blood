@@ -345,3 +345,18 @@ test "models without their parameters are let go" {
         assert state.loads == 1 && state.unloads == 1
     }
 }
+
+test "a sorter over the pass sorts as the pass does" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks, PassSorting("/models") } {
+        write_parameters()?
+        let audio = synth()
+        let pass = SpeakerPass.new("/models")
+        pass.add(audio, 0.0)?
+        VoiceSorting.add(audio, 0.0)?
+        let a = VoiceSorting.voices_so_far() ?? LiveVoices.new()
+        let b = pass.voices_so_far() ?? LiveVoices.new()
+        assert a.windows == b.windows && a.voices.len() == b.voices.len() && a.voices.len() > 0
+        assert VoiceSorting.finish()? == pass.finish()?
+        assert VoiceSorting.voices_so_far().is_none()
+    }
+}
