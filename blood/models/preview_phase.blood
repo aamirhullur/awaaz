@@ -35,6 +35,14 @@ pub enum Delivery {
     Held
 }
 
+/// The landing a take keeps for its line in Takes.
+pub fn Delivery.landing(d: Delivery) -> Option<awaaz.core.Landing> {
+    match d {
+        .Landed(landing) => .Some(landing.clone())
+        _ => .None
+    }
+}
+
 @derive(Copy, Eq, Show)
 pub enum TraceStyle { Live, Draining, Resting }
 

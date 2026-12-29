@@ -17,9 +17,9 @@ pub struct PreviousAppFocus {
     pub previous: Option<i32>
 }
 
-const FOCUS_BUDGET_NS: u64 = 600 * MS
+const FOCUS_BUDGET_NS: u64 = 600 * NS_PER_MS
 // ADR 0005 D21
-const FOCUS_SETTLE_NS: u64 = 120 * MS
+const FOCUS_SETTLE_NS: u64 = 120 * NS_PER_MS
 
 pub fn PreviousAppFocus.new(own: i32, front: Option<i32>) -> PreviousAppFocus {
     PreviousAppFocus { own, previous: if front == .Some(own) { .None } else { front } }

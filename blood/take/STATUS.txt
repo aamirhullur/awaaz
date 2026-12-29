@@ -5,13 +5,10 @@ AudioPump.swift          partly: AudioPump.receive keeps the samples, the levels
 BoxesModel.swift         ported: box_keys.blood, boxes_model.blood. The store is an argument, so record changes memory and save writes it.
 Delivery.swift           ported: delivery.blood
 FocusReturn.swift        ported: focus_return.blood over `service AppActivation`, which the Mac layer implements. The end-to-end mode's "stay in the background" check is the caller's.
-GlobeKeyUsage.swift      ported: globe_key_usage.blood; reading the preference and opening Settings are the Mac layer's
 Landing.swift            ported: FrontApp in delivery.blood; asking NSWorkspace is the Mac layer's
-LevelHistory.swift       ported: level_history.blood. Times are f64 seconds, not milliseconds: frames and the glide fall between milliseconds.
 LineBreaks.swift         ported
 LineDictionary.swift, TextRules.swift   ported: text_rules.blood. TextRules builds its two shapers once, where Swift builds one for every text.
 MissedTake, RecordedAudio, RemovedTake, TakeAudio   ported: delivery.blood
-PasteAgainOutcome.swift  ported: paste_again.blood
 RecognizerLine.swift, Turn.swift   ported as one state machine: recognizer_line.blood. The waiting, hearing and cancelling tasks are the caller's, driven by free, piece_gate, next_due and tick.
 TakePruner.swift         ported: take_pruner.blood. It runs where it is called and returns whether the pages reload and when to wake. The evidence window repeats FixLearner's 30 days.
 TakeSamples.swift        ported: take_samples.blood
