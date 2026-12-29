@@ -1,4 +1,4 @@
-import AwaazParakeet
+@testable import AwaazParakeet
 import Foundation
 
 @testable import AwaazSpeakers

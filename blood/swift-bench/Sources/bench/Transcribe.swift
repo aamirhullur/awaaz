@@ -1,5 +1,5 @@
 import AVFoundation
-import AwaazParakeet
+@testable import AwaazParakeet
 import Darwin
 import Foundation
 

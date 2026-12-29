@@ -181,7 +181,7 @@ watched() {
 
 echo "== launches"
 sleep 15
-for app in swift blood; do watched "$app" first 1 "await-item 60000; quiet 60000 launch_quiet_ms; sleep 1000"; done
+for app in swift blood; do watched "$app" first 1 "await-ax 60000; quiet 60000 launch_quiet_ms; sleep 1000"; done
 for app in swift blood; do watched "$app" settle 1 "await-window 60000; sleep 3000" --open takes; done
 can_purge=1
 sudo -n purge || { can_purge=0; echo "no purge, so no cold launches"; }
@@ -189,13 +189,12 @@ for ((round = 1; round <= launch_rounds; round++)); do
   for app in $(turns "$round"); do
     if [ "$can_purge" = 1 ]; then
       sudo -n purge; sleep 1
-      watched "$app" cold "$round" "await-item 30000; sleep 300"
+      watched "$app" cold "$round" "await-ax 30000; sleep 300"
       sudo -n purge; sleep 1
       watched "$app" cold "$round" "await-window 30000; sleep 300" --open takes
     fi
     # One launch between, so that these find their files in memory.
-    watched "$app" settle "$round" "await-item 30000; sleep 300"
-    watched "$app" warm "$round" "await-item 30000; sleep 300"
+    watched "$app" settle "$round" "await-ax 30000; sleep 300"
     watched "$app" warm "$round" "await-ax 30000; sleep 300"
     watched "$app" settle "$round" "await-window 30000; sleep 300" --open takes
     watched "$app" warm "$round" "await-window 30000; sleep 300" --open takes
@@ -205,7 +204,7 @@ done
 echo "== idle"
 for ((round = 1; round <= idle_rounds; round++)); do
   for app in $(turns "$round"); do
-    watched "$app" idle "$round" "await-item 30000; quiet 20000 launch_quiet_ms; sleep 2000; sample; idle $idle_ms; hook"
+    watched "$app" idle "$round" "await-ax 30000; quiet 20000 launch_quiet_ms; sleep 2000; sample; idle $idle_ms; hook"
     watched "$app" window-open "$round" "await-window 30000; quiet 20000 launch_quiet_ms; sleep 2000; sample; idle $idle_ms; hook" --open takes
   done
 done
