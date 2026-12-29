@@ -482,6 +482,30 @@ extension MicrophoneLossTests {
         #expect(await numbers(another) == [3])
         #expect(first.stops == 0)
     }
+
+    @Test func aStopThatReturnsDuringTheNextTakeLeavesThatTakeAlone() async throws {
+        let (old, new) = (ScriptedSource(holdsStop: true), ScriptedSource())
+        defer { old.releaseStop() }
+        let sources = Mutex([old, new])
+        let capture = MicrophoneCapture(
+            open: { _ in sources.withLock { $0.removeFirst() } }, bridge: { _ in nil },
+            authorization: { .authorized }, stopLimit: .milliseconds(10))
+        let stream = try await start(capture, on: Self.desk)
+        old.deliver(try block(1))
+        #expect(await capture.stop() == CaptureSummary(device: Self.desk))
+        let another = try await start(capture, on: Self.desk)
+        new.deliver(try block(2))
+        old.deliver(try block(9))
+        old.end(.gone)
+        old.releaseStop()
+        #expect(await eventually { old.stops == 1 })
+        new.deliver(try block(3))
+        #expect(await capture.stop() == CaptureSummary(device: Self.desk))
+        #expect(capture.failure == nil)
+        #expect(await numbers(stream) == [1])
+        #expect(await numbers(another) == [2, 3])
+        #expect(new.stops == 1)
+    }
 }
 
 // ADR 0003 D228
