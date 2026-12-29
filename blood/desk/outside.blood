@@ -64,7 +64,7 @@ pub struct PretendMac {
     pub starts_at_login: bool = false
     /// The folder an export goes to; `.None` cancels it.
     pub export_folder: Option<str> = .None
-    pub permissions: awaaz.models.Permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted }
+    pub permissions: awaaz.models.Permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Unsupported), has_apple_speech: false }
     /// The app in front, whose field the text goes to; an undo needs its name.
     pub front: Option<awaaz.take.FrontApp> = .None
     /// The part of the field that is selected, and how often it is asked for before it shows.

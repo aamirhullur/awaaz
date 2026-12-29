@@ -159,9 +159,14 @@ pub fn OnboardingModel.speech_row(m: OnboardingModel) -> PermissionRowState {
     }
 }
 
-pub fn OnboardingModel.speech_row_title(m: OnboardingModel) -> str { "Speech model, ${m.language_name}" }
+pub fn OnboardingModel.speech_row_title(m: OnboardingModel) -> str { if m.permissions.has_apple_speech { "Speech model, ${m.language_name}" } else { "Speech model, other languages" } }
 
-pub fn OnboardingModel.speech_row_detail(m: OnboardingModel) -> str { speech_detail(m.permissions.speech, m.has_speech_failed()) }
+pub fn OnboardingModel.speech_row_detail(m: OnboardingModel) -> str { if m.permissions.has_apple_speech { speech_detail(m.permissions.speech, m.has_speech_failed()) } else { NO_APPLE_SPEECH.clone() } }
+
+pub const NO_APPLE_SPEECH: str = "Apple's recogniser is not in this build, so only English is heard."
+
+/// What hears English while its own model is not here.
+pub fn until_english(has_apple_speech: bool) -> str { if has_apple_speech { "English uses Apple's recogniser until then." } else { "Nothing is heard until then." } }
 
 pub fn speech_detail(speech: Option<SpeechAssetStatus>, has_failed: bool) -> str {
     match speech {
@@ -187,10 +192,11 @@ pub fn OnboardingModel.english_row(m: OnboardingModel) -> PermissionRowState {
 }
 
 pub fn OnboardingModel.english_row_detail(m: OnboardingModel) -> str {
+    let meanwhile = until_english(m.permissions.has_apple_speech)
     match m.english {
         .NotNeeded | .Ready => "On this Mac. Nothing you say leaves it."
-        .Failed(reason) => "$reason English uses Apple's recogniser until then."
-        .Waiting | .Downloading(_) | .Preparing => "Downloading once, ${m.english_size}. English uses Apple's recogniser until then."
+        .Failed(reason) => "$reason $meanwhile"
+        .Waiting | .Downloading(_) | .Preparing => "Downloading once, ${m.english_size}. $meanwhile"
     }
 }
 

@@ -244,6 +244,8 @@ fn Desk.settings_opened(mut d: Desk) needs { DeskHost } {
     d.settings.language_name = "English (United States)"
     let is_on = Outside.starts_at_login()
     if is_on != d.app.stored.main.launch_at_login && !d.app.is_e2e { awaaz.screens.login_item_answered(mut d.settings, mut d.app, is_on, .None, wall_ms()) }
+    // An end-to-end run reads nothing at its launch, and the rows would wait for it for ever.
+    if d.app.permissions.speech is .None { d.app.permissions_read(Outside.permissions()) }
     d.look_up_apps()
 }
 

@@ -133,7 +133,12 @@ LEFT OUT
   - Of the shortcut recorder: a click beside the field that hits no control leaves it waiting, where the
     package ends it at each mouse up outside. A key held down does not beep again. An end-to-end run
     registers no shortcut and shows no alert.
-  - Apple's speech model: no row, and InstallSpeech does nothing. Crash reports and updates.
+  - Apple's speech model, so every language but English. Sources/AwaazSpeech hears through SpeechAnalyzer,
+    SpeechTranscriber and AssetInventory of the Speech framework: Swift actors and structs, fed with an
+    AsyncStream and read as an AsyncSequence, with async functions throughout, so no C or Objective-C entry
+    reaches them. SFSpeechRecognizer, which has one, is another recognizer and Swift does not use it.
+    The rows say that it is not in this build. The languages to choose from are English alone.
+  - Crash reports and updates.
   - Of the learning: a watch does not end when only the screen sleeps, the screen locks or another
     person's session comes forward; it ends when the Mac sleeps. A run with the pretend Mac watches
     nothing. Swift's log lines are shorter here.
@@ -150,7 +155,6 @@ LEFT OUT
     Swift cancels a speaker step under way; here the step ends first and its result is dropped, and
     quitting waits for it.
     Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
-  - The language list has English only, and the speech rows spin: nobody asks for the speech model's state.
   - The menu for Never mute offers only the app in front. The browsers for call rules are a fixed list.
   - Scrolling to a take from Today; app icons on the Mac.
   - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.

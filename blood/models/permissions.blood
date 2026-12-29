@@ -52,6 +52,8 @@ pub struct Permissions {
     microphone: PermissionStatus = .Unknown
     accessibility: PermissionStatus = .Unknown
     speech: Option<SpeechAssetStatus> = .None
+    /// Whether Apple's recognizer can be asked at all: SpeechAnalyzer speaks Swift only, so the app written in Blood hears English alone.
+    has_apple_speech: bool = true
     last_error: Option<str> = .None
     // ADR 0010 D71
     /// Whether the accessibility prompt was shown, which macOS shows once.

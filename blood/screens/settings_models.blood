@@ -4,13 +4,15 @@ namespace awaaz.screens
 fn models_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState) {
     let settings = s.stored.main.clone()
     let downloads = s.english.downloads()
-    let note = "English is heard by Parakeet Unified, ${if downloads { "downloaded once" } else { "bundled with the app" }}. Every other language is heard by Apple's recogniser."
+    let has_apple = s.permissions.has_apple_speech
+    let others = if has_apple { "Every other language is heard by Apple's recogniser." } else { "No other language is heard in this build." }
+    let note = "English is heard by Parakeet Unified, ${if downloads { "downloaded once" } else { "bundled with the app" }}. $others"
     l.card_rows(mut v, "models", "", note) { mut v =>
         if downloads {
-            english_row(l, mut v, s.english.phase, page.english_size)
+            english_row(l, mut v, s.english.phase, page.english_size, has_apple)
             l.card_divider(mut v, "line0")
         }
-        l.setting_row(mut v, "speech", "Speech", "Apple's on-device recogniser, downloaded once.") { mut v =>
+        l.setting_row(mut v, "speech", "Speech", if has_apple { "Apple's on-device recogniser, downloaded once." } else { awaaz.models.NO_APPLE_SPEECH }) { mut v =>
             match s.permissions.speech {
                 .None => spinner(l, mut v, "status")
                 .Some(.Installed) => success_label(l, mut v, "status", "Installed", awaaz.look.Font.SETTINGS_BODY, l.success())
@@ -55,17 +57,18 @@ pub fn SettingsPage.language_choices(page: SettingsPage, chosen: str) -> Vec<Lan
     choices
 }
 
-pub fn english_detail(phase: awaaz.models.EnglishPhase, size: str) -> str {
+pub fn english_detail(phase: awaaz.models.EnglishPhase, size: str, has_apple: bool) -> str {
+    let meanwhile = awaaz.models.until_english(has_apple)
     match phase {
         .NotNeeded | .Ready => "Parakeet Unified, on this Mac."
         .Waiting => "Parakeet Unified, $size, downloaded once."
-        .Downloading { .. } | .Preparing => "Parakeet Unified, $size, downloaded once. English uses Apple's recogniser until then."
-        .Failed { reason } => "$reason English uses Apple's recogniser until then."
+        .Downloading { .. } | .Preparing => "Parakeet Unified, $size, downloaded once. $meanwhile"
+        .Failed { reason } => "$reason $meanwhile"
     }
 }
 
-fn english_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, phase: awaaz.models.EnglishPhase, size: str) {
-    l.setting_row(mut v, "english", "English", english_detail(phase, size)) { mut v =>
+fn english_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, phase: awaaz.models.EnglishPhase, size: str, has_apple: bool) {
+    l.setting_row(mut v, "english", "English", english_detail(phase, size, has_apple)) { mut v =>
         match phase {
             .NotNeeded | .Ready => success_label(l, mut v, "status", "Ready", awaaz.look.Font.SETTINGS_BODY, l.success())
             .Waiting => l.button(mut v, "status", "Download", awaaz.look.ButtonSpec { small: true }, .DownloadEnglish)

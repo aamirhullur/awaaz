@@ -215,6 +215,11 @@ test "the English model is downloaded from the Models tab, which shows how far i
             // What came was damaged, twice: the row says so, and its button tries again.
             assert run_until(mut d, rig.hands, { d => d.app.english.phase is .Failed { .. } })
             assert drawn(d).contains("The download was damaged.")
+            assert drawn(d).contains("Nothing is heard until then.")
+            // Apple's recognizer is not asked about, so its row says that and does not spin.
+            assert drawn(d).contains("Apple's recogniser is not in this build, so only English is heard.")
+            assert drawn(d).contains("Not supported")
+            assert drawn(d).contains("No other language is heard in this build.")
             assert (try std.sys.Fs.write(there, bytes)).is_ok()
             d.settings_did(rig.hands, .DownloadEnglish)
             let fractions: Vec<f64> = []
