@@ -1,0 +1,37 @@
+namespace awaaz.unicode
+
+priv fn nfc(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    push_nfc(mut out, s)
+    text_of(out)
+}
+
+test "classes follow Swift's Character" {
+    assert is_letter('a') && is_letter(0xE9) && is_letter(0x6771) && is_letter(0x2167)
+    assert !is_letter('1') && !is_letter('\'') && !is_letter(0x1F600)
+    assert is_number('7') && is_number(0xBD) && is_number(0x4E00) && !is_number('a')
+    assert is_digit('7') && is_digit(0xB2) && !is_digit(0xBD)
+    assert is_upper('A') && is_upper(0xC9) && !is_upper(0x1C5) && is_title(0x1C5)
+    assert is_lower('a') && is_lower(0xDF) && !is_lower('A')
+    assert is_space(0xA0) && is_space(0x3000) && !is_space(0x200B)
+    assert is_newline(10) && is_newline(0x2028) && !is_newline(32)
+}
+
+test "case mappings" {
+    assert lowered("CAF\u{C9} \u{130}\u{212A}") == "caf\u{E9} i\u{307}k"
+    assert uppered("caf\u{E9} stra\u{DF}e \u{FB03}") == "CAF\u{C9} STRASSE FFI"
+}
+
+test "form C composes, orders marks and leaves the rest" {
+    assert nfc("cafe\u{301}") == "caf\u{E9}"
+    assert nfc("plain caf\u{E9}") == "plain caf\u{E9}"
+    assert nfc("\u{1112}\u{1161}\u{11AB}") == "\u{D55C}"
+    assert nfc("a\u{301}\u{327}") == "\u{E1}\u{327}"
+    assert nfc("\u{212B}\u{226E}<\u{338}") == "\u{C5}\u{226E}\u{226E}"
+    assert nfc("\u{306F}\u{3099}") == "\u{3070}"
+    assert nfc("\u{958}\u{301}\u{301}x\u{301}\u{301}") == "\u{915}\u{93C}\u{301}\u{301}x\u{301}\u{301}"
+}
+
+test "UTF-16 lengths" {
+    assert utf16_len("caf\u{E9} \u{1F600}") == 7
+}

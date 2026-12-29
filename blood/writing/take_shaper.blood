@@ -1,0 +1,31 @@
+namespace awaaz.writing
+
+/// The passes from an engine's transcript to the text a take pastes, for one person's words.
+pub struct TakeShaper {
+    shaper: Shaper
+    dictionary: Option<awaaz.words.DictionaryMatcher>
+}
+
+/// The passes for a vocabulary, as the app builds them for a take in dictation.
+// ADR 0008 D132
+pub fn TakeShaper.new(
+    words: Vec<str>, replacements: Vec<awaaz.core.Replacement>, snippets: Vec<awaaz.core.Snippet>, locale: str,
+) -> TakeShaper {
+    let shaper = Shaper.new(replacements, snippets)
+    if !awaaz.words.DictionaryMatcher.applies(locale) { return TakeShaper { shaper, dictionary: .None } }
+    let holding: Vec<str> = []
+    for r in replacements { holding.push(r.spoken.clone()) }
+    for s in snippets { holding.push(s.trigger.clone()) }
+    let matcher = awaaz.words.DictionaryMatcher.with_replacements(
+        words, replacements, holding, awaaz.words.ScreenWords.new())
+    TakeShaper { shaper, dictionary: .Some(matcher) }
+}
+
+/// The shaped text of `transcript` with its spoken list laid out: cleanup, the dictionary, the
+/// spoken commands, replacements and snippets, then the list.
+pub fn TakeShaper.shape(
+    t: TakeShaper, transcript: str, mode: awaaz.core.TakeMode, locale: str,
+) -> awaaz.core.ShapedText {
+    let shaped = t.shaper.shaped_with_provenance(transcript, mode, locale, t.dictionary)
+    SpokenLists.laid_out(shaped, mode, locale)
+}

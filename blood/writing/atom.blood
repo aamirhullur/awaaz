@@ -1,0 +1,340 @@
+namespace awaaz.writing
+
+/// A run of characters without white space: bytes `lo..hi` of the text, and what the passes ask of it.
+@derive(Copy)
+pub struct Atom {
+    pub lo: u64
+    pub hi: u64
+    /// The key's first 16 bytes. The key is the letters and numbers of the atom, in lowercase.
+    pub k0: u64
+    pub k1: u64
+    pub set: WordSet
+    /// Where the mark at the atom's end sits, before any closing quotes; `hi` without one.
+    pub mark_at: u64
+    /// Where the first character that is no part of the key sits; `hi` without one.
+    pub other_at: u64
+    /// Where the first full stop sits; `hi` without one.
+    pub dot_at: u64
+    /// The key's length in bytes.
+    pub key_len: u32
+    /// The key's length in characters.
+    pub key_count: u32
+    /// The key's last four bytes, the last one lowest.
+    pub tail: u32
+    /// The mark at `mark_at`, one of `.?!,;:`, or 0.
+    pub mark: u8
+    pub is_capitalized: bool
+    pub has_ascii_digit: bool
+    pub is_all_digits: bool
+    /// Whether there is a line break between this atom and the one before it.
+    pub has_break_before: bool
+    /// Whether no part of it was written by the dictionary, a replacement or a snippet.
+    pub is_heard: bool
+}
+
+const NO_ATOM: Atom = Atom {
+    lo: 0, hi: 0, k0: 0, k1: 0, set: NO_SETS, mark_at: 0, other_at: 0, dot_at: 0, key_len: 0,
+    key_count: 0, tail: 0, mark: 0, is_capitalized: false, has_ascii_digit: false,
+    is_all_digits: false, has_break_before: false, is_heard: false,
+}
+
+const BYTE_SPACE: u8 = 1
+const BYTE_ALNUM: u8 = 2
+const BYTE_WIDE: u8 = 4
+const BYTE_UPPER: u8 = 8
+const BYTE_NEWLINE: u8 = 16
+const BYTE_MARK: u8 = 32
+const BYTE_CLOSER: u8 = 64
+
+priv fn build_byte_kinds() -> [u8; 256] {
+    let out: [u8; 256] = [0; 256]
+    for i in 0..256 {
+        let b = i.to_u8()
+        if b >= 128 { out[i] = BYTE_WIDE }
+        else if b == 32 || b == 9 { out[i] = BYTE_SPACE }
+        else if b >= 10 && b <= 13 { out[i] = BYTE_SPACE | BYTE_NEWLINE }
+        else if std.text.is_ascii_upper(b) { out[i] = BYTE_ALNUM | BYTE_UPPER }
+        else if std.text.is_ascii_alnum(b) { out[i] = BYTE_ALNUM }
+        else if b == '.' || b == '?' || b == '!' || b == ',' || b == ';' || b == ':' { out[i] = BYTE_MARK }
+        else if b == '"' || b == '\'' || b == ')' || b == ']' { out[i] = BYTE_CLOSER }
+    }
+    out
+}
+
+const BYTE_KINDS: [u8; 256] = build_byte_kinds()
+
+/// Adds a lowercase scalar to the key.
+@overflow(wrap)
+priv fn add_wide(mut atom: Atom, c: u32) {
+    let bytes = std.bytes.Bytes.new()
+    awaaz.unicode.push_scalar(mut bytes, c)
+    for b in bytes.view_of() {
+        if atom.key_len < 8 { atom.k0 |= b.to_u64() << (atom.key_len * 8).to_u64() }
+        else if atom.key_len < 16 { atom.k1 |= b.to_u64() << ((atom.key_len - 8) * 8).to_u64() }
+        atom.key_len += 1
+        atom.tail = (atom.tail << 8) | b.to_u32()
+    }
+    atom.key_count += 1
+}
+
+/// The atoms of `text` in order, into a buffer the caller keeps. An atom ends where white space starts.
+@overflow(wrap)
+pub fn Atom.scan(text: str, mut out: Vec<Atom>) {
+    out.clear()
+    let b: [u8] = text
+    let n = b.len()
+    out.reserve(n / 5 + 2)
+    let at: u64 = 0
+    let breaks = false
+    while true {
+        while at < n {
+            let kind = BYTE_KINDS[b[at]]
+            if (kind & BYTE_SPACE) != 0 {
+                breaks = breaks || (kind & BYTE_NEWLINE) != 0
+                at = if at + 1 < n && b[at + 1] >= 128 { awaaz.unicode.char_end(b, at) } else { at + 1 }
+            } else if kind == BYTE_WIDE {
+                let c = awaaz.unicode.scalar_at(b, at).c
+                if !awaaz.unicode.is_space(c) { break }
+                breaks = breaks || awaaz.unicode.is_newline(c)
+                at = awaaz.unicode.char_end(b, at)
+            } else {
+                break
+            }
+        }
+        if at >= n { break }
+        let atom = scan_one(b, at)
+        atom.has_break_before = breaks && !out.is_empty()
+        breaks = false
+        at = atom.hi
+        out.push(atom)
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn scan_one(b: [u8], start: u64) -> Atom {
+    let n = b.len()
+    let at = start
+    let none = n + 1
+    let k0: u64 = 0
+    let k1: u64 = 0
+    let len: u64 = 0
+    let tail: u32 = 0
+    let digits: u32 = 0
+    let other = none
+    let dot = none
+    while at < n {
+        let byte = b[at]
+        let kind = BYTE_KINDS[byte]
+        if (kind & BYTE_ALNUM) != 0 {
+            let low = byte | ((kind & BYTE_UPPER) << 2)
+            if len < 8 { k0 |= low.to_u64() << (len * 8) } else if len < 16 { k1 |= low.to_u64() << ((len - 8) * 8) }
+            len += 1
+            tail = (tail << 8) | low.to_u32()
+            if byte <= '9' { digits += 1 }
+        } else if (kind & (BYTE_SPACE | BYTE_WIDE)) != 0 {
+            break
+        } else {
+            if other == none { other = at }
+            if byte == '.' && dot == none { dot = at }
+        }
+        at += 1
+    }
+    let atom = Atom {
+        lo: start, hi: at, k0, k1, set: NO_SETS, mark_at: at, other_at: other, dot_at: dot,
+        key_len: len.to_u32(), key_count: len.to_u32(), tail, mark: 0, is_capitalized: false,
+        has_ascii_digit: digits != 0, is_all_digits: digits.to_u64() == len, has_break_before: false,
+        is_heard: true,
+    }
+    if at < n && b[at] >= 128 { scan_wide(b, mut atom) }
+    if atom.other_at == none { atom.other_at = atom.hi }
+    if atom.dot_at == none { atom.dot_at = atom.hi }
+    atom.mark_at = atom.hi
+    if atom.key_len <= 16 && atom.key_len > 0 { atom.set = sets_of(atom.k0, atom.k1) }
+    find_mark(b, mut atom)
+    atom.is_capitalized = opens_with_capital(b, atom)
+    atom
+}
+
+/// The rest of an atom from its first character that is not ASCII.
+@cold
+@overflow(wrap)
+priv fn scan_wide(b: [u8], mut atom: Atom) {
+    let none = b.len() + 1
+    while atom.hi < b.len() {
+        let first = awaaz.unicode.scalar_at(b, atom.hi)
+        if awaaz.unicode.is_space(first.c) { break }
+        let end = awaaz.unicode.char_end(b, atom.hi)
+        let at = atom.hi
+        while at < end {
+            let s = awaaz.unicode.scalar_at(b, at)
+            if s.c == 0x130 {
+                add_wide(mut atom, 'i')
+                atom.is_all_digits = false
+                if atom.other_at == none { atom.other_at = at }
+            } else {
+                let low = std.text.lower_char(std.text.Char(s.c))
+                if awaaz.unicode.is_alphanumeric(low) {
+                    add_wide(mut atom, low)
+                    if low >= '0' && low <= '9' { atom.has_ascii_digit = true } else { atom.is_all_digits = false }
+                } else if atom.other_at == none {
+                    atom.other_at = at
+                }
+                if s.c == '.' && atom.dot_at == none { atom.dot_at = at }
+            }
+            at += s.len
+        }
+        atom.hi = end
+    }
+}
+
+@inline
+priv fn find_mark(b: [u8], mut atom: Atom) {
+    let end = atom.hi
+    while end > atom.lo {
+        let kind = BYTE_KINDS[b[end - 1]]
+        if kind == BYTE_CLOSER { end -= 1; continue }
+        if kind == BYTE_MARK { atom.mark = b[end - 1]; atom.mark_at = end - 1 }
+        break
+    }
+}
+
+/// Whether the first character after opening quotes is a capital.
+@inline
+priv fn opens_with_capital(b: [u8], atom: Atom) -> bool {
+    let at = atom.lo
+    while at < atom.hi && (b[at] == '"' || b[at] == '\'' || b[at] == '(') { at += 1 }
+    if at >= atom.hi { return false }
+    let c = b[at]
+    if c < 128 { return std.text.is_ascii_upper(c) }
+    awaaz.unicode.is_upper(awaaz.unicode.scalar_at(b, at).c)
+}
+
+@inline
+pub fn Atom.among(a: Atom, set: WordSet) -> bool { a.set.meets(set) }
+
+/// Whether the key is the word of up to eight letters that `short` made `word` from.
+@inline
+pub fn Atom.reads(a: Atom, word: u64) -> bool { a.k0 == word && a.k1 == 0 }
+
+@inline
+pub fn Atom.ends_sentence(a: Atom) -> bool { a.mark == '.' || a.mark == '?' || a.mark == '!' }
+
+@inline
+pub fn Atom.ends_in_pause(a: Atom) -> bool { a.mark == ',' || a.mark == ';' || a.mark == ':' }
+
+/// Whether two atoms of `b` have one key.
+@inline
+pub fn Atom.same_key(a: Atom, other: Atom, b: [u8]) -> bool {
+    a.k0 == other.k0 && a.k1 == other.k1 && a.key_len == other.key_len
+        && (a.key_len <= 16 || long_key(b[a.lo..a.hi]) == long_key(b[other.lo..other.hi]))
+}
+
+priv fn long_key(b: [u8]) -> str {
+    let low = std.bytes.Bytes.new()
+    awaaz.unicode.push_lower(mut low, b)
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < low.len() {
+        let s = awaaz.unicode.scalar_at(low, at)
+        if awaaz.unicode.is_alphanumeric(s.c) { awaaz.unicode.push_scalar(mut out, s.c) }
+        at += s.len
+    }
+    awaaz.unicode.text_of(out)
+}
+
+/// The atom in lowercase from its first letter or number to its last, with straight apostrophes.
+pub fn Atom.word(a: Atom, b: [u8]) -> str {
+    let low = std.bytes.Bytes.new()
+    awaaz.unicode.push_lower(mut low, b[a.lo..a.hi])
+    let straight = awaaz.unicode.text_of(low).replace("\u{2019}", "'")
+    let bytes: [u8] = straight
+    let from: Option<u64> = .None
+    let to: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = awaaz.unicode.char_end(bytes, at)
+        if awaaz.unicode.is_wordy(awaaz.unicode.scalar_at(bytes, at).c) {
+            if from is .None { from = .Some(at) }
+            to = end
+        }
+        at = end
+    }
+    if from is .Some(start) { straight[start..to].clone() } else { "" }
+}
+
+/// Whether the atom has two letters or more and every one a capital.
+pub fn Atom.is_all_caps(a: Atom, b: [u8]) -> bool {
+    let letters: u64 = 0
+    let capitals: u64 = 0
+    let at = a.lo
+    while at < a.hi {
+        let s = awaaz.unicode.scalar_at(b, at)
+        if awaaz.unicode.is_letter_category(s.c) {
+            letters += 1
+            if awaaz.unicode.is_upper(s.c) { capitals += 1 }
+            if awaaz.unicode.is_lower(s.c) || awaaz.unicode.is_title(s.c) { return false }
+        }
+        at += s.len
+    }
+    letters >= 2 && capitals > 0
+}
+
+pub fn Atom.has_digit(a: Atom, b: [u8]) -> bool {
+    let at = a.lo
+    while at < a.hi {
+        let s = awaaz.unicode.scalar_at(b, at)
+        if awaaz.unicode.is_digit(s.c) { return true }
+        at += s.len
+    }
+    false
+}
+
+priv fn is_stripped(c: u8) -> bool {
+    c == '"' || c == '\'' || c == '(' || c == ',' || c == ';' || c == ':' || c == '.' || c == '?'
+        || c == '!'
+}
+
+/// "I", or "I" with a contraction: "I'm", "I'll".
+pub fn Atom.is_pronoun_i(a: Atom, b: [u8]) -> bool {
+    let lo = a.lo
+    let hi = a.hi
+    while lo < hi && is_stripped(b[lo]) { lo += 1 }
+    while hi > lo && is_stripped(b[hi - 1]) { hi -= 1 }
+    if hi == lo || b[lo] != 'I' { return false }
+    if hi == lo + 1 { return true }
+    let rest = if b[lo + 1] == '\'' { lo + 2 }
+        else if hi >= lo + 4 && b[lo + 1] == 0xE2 && b[lo + 2] == 0x80 && b[lo + 3] == 0x99 { lo + 4 }
+        else { hi }
+    if rest >= hi { return false }
+    for c in b[rest..hi] { if !std.text.is_ascii_lower(c) { return false } }
+    true
+}
+
+/// `b` with its first letter or number a capital, `.None` when that changes nothing, `b` has a
+/// capital already, or the capital takes another number of UTF-16 units.
+// ADR 0008 D146
+pub fn capitalized(b: [u8]) -> Option<str> {
+    let first: Option<awaaz.unicode.Scalar> = .None
+    let place: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        let s = awaaz.unicode.scalar_at(b, at)
+        if first is .None && awaaz.unicode.is_alphanumeric(s.c) {
+            if !awaaz.unicode.is_lower(s.c) { return .None }
+            first = .Some(s)
+            place = at
+        }
+        if awaaz.unicode.is_upper(s.c) || awaaz.unicode.is_title(s.c) { return .None }
+        at += s.len
+    }
+    let .Some(letter) = first else { return .None }
+    let out = std.bytes.Bytes.with_capacity(b.len() + 4)
+    out.push_bytes(b[0..place])
+    awaaz.unicode.push_upper_scalar(mut out, letter.c)
+    if awaaz.unicode.utf16_len(out.view_of()[place..]) != awaaz.unicode.utf16_len(b[place..place + letter.len]) {
+        return .None
+    }
+    out.push_bytes(b[place + letter.len..])
+    .Some(awaaz.unicode.text_of(out))
+}

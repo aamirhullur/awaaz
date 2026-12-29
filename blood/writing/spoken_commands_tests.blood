@@ -1,0 +1,140 @@
+namespace awaaz.writing
+
+test "SpokenCommandsTests: commands apply left to right, whole phrases only" {
+    let cases: [[str; 2]; 36] = [
+        ["Hello there. New paragraph. How are you?",
+         "Hello there.\n\nHow are you?"],
+        ["Hello there new paragraph How are you",
+         "Hello there\n\nHow are you"],
+        ["First line. New line. Second line.",
+         "First line.\nSecond line."],
+        ["First line newline Second line",
+         "First line\nSecond line"],
+        ["First line. Newline. Second line.",
+         "First line.\nSecond line."],
+        ["Dear Sam, new line, thanks for the notes.",
+         "Dear Sam,\nthanks for the notes."],
+        ["Hello. NEW PARAGRAPH. World",
+         "Hello.\n\nWorld"],
+        ["Hello new  paragraph World",
+         "Hello\n\nWorld"],
+        ["A. New line. New line. B.",
+         "A.\n\nB."],
+        ["Hello new paragraph",
+         "Hello\n\n"],
+        ["Hello new paragraph ",
+         "Hello\n\n"],
+        ["New paragraph. Hello",
+         "\n\nHello"],
+        ["Is that it... New line... Yes.",
+         "Is that it...\nYes."],
+        ["I can come Monday. Actually Tuesday, scratch that. Wednesday works.",
+         "I can come Monday. Wednesday works."],
+        ["I can come Monday. Actually Tuesday. Scratch that. Wednesday works.",
+         "I can come Monday. Wednesday works."],
+        ["Call Sam. Send it today, scratch that,",
+         "Call Sam."],
+        ["Is it done? Not yet, scratch that! Yes.",
+         "Is it done? Yes."],
+        ["Monday. Tuesday scratch that Wednesday",
+         "Monday. Wednesday"],
+        ["Line one\nLine two scratch that",
+         "Line one\n"],
+        ["Hello. Scratch that",
+         ""],
+        ["Scratch that. Hello.",
+         "Hello."],
+        ["scratch that",
+         ""],
+        ["Wait scratch that, scratch that. Done.",
+         "Done."],
+        ["Really?! Scratch that. Fine.",
+         "Fine."],
+        ["One. Two. New paragraph. Scratch that. Three.",
+         "One. Three."],
+        ["One. New line. Scratch that. Two.",
+         "Two."],
+        ["scratch that idea is good",
+         "scratch that idea is good"],
+        ["The scratch that remains",
+         "The scratch that remains"],
+        ["We need a new line of code",
+         "We need a new line of code"],
+        ["Start a new paragraph here",
+         "Start a new paragraph here"],
+        ["The newline character",
+         "The newline character"],
+        ["Renew line items. Newlines matter.",
+         "Renew line items. Newlines matter."],
+        ["Scratch that's fine",
+         "Scratch that's fine"],
+        ["a new line-based format",
+         "a new line-based format"],
+        ["",
+         ""],
+        ["Plain text with no commands.",
+         "Plain text with no commands."],
+    ]
+    for c in cases {
+        assert SpokenCommands.apply(c[0]) == c[1]
+        assert SpokenCommands.apply_shaped(awaaz.core.ShapedText.from_heard(c[0].clone())).text == c[1]
+    }
+}
+
+test "ScratchThatTests: scratch that takes the whole sentence, whatever full stops it holds" {
+    let cases: [[str; 2]; 10] = [
+        ["Send the notes. The price is 3.5 dollars. Scratch that. Call Sam.",
+         "Send the notes. Call Sam."],
+        ["Send the notes. Write to sam@example.com today. Scratch that. Call Sam.",
+         "Send the notes. Call Sam."],
+        ["Send the notes. Ask Dr. Smith. Scratch that. Call Sam.",
+         "Send the notes. Call Sam."],
+        ["Send the notes. Meet at 3 p.m. on Friday. Scratch that. Call Sam.",
+         "Send the notes. Call Sam."],
+        ["Send the notes. Bring fruit, e.g. Fuji apples. Scratch that. Call Sam.",
+         "Send the notes. Call Sam."],
+        ["The price is 3.5 dollars, scratch that. Call Sam.",
+         "Call Sam."],
+        ["Send the notes. Bring pens, etc. to class. Scratch that.",
+         "Send the notes."],
+        ["She said \"go now.\" It was 2.5 miles. Scratch that. Call Sam.",
+         "She said \"go now.\" Call Sam."],
+        ["Send the notes. She said \"go now.\" Scratch that. Call Sam.",
+         "Send the notes. Call Sam."],
+        ["Line one\nVersion 2.0 is out. Scratch that. Call Sam.",
+         "Line one\nCall Sam."],
+    ]
+    for c in cases {
+        assert SpokenCommands.apply(c[0]) == c[1]
+        assert SpokenCommands.apply_shaped(awaaz.core.ShapedText.from_heard(c[0].clone())).text == c[1]
+    }
+}
+
+test "ScratchThatTests: a sentence that ends still stops it" {
+    let cases: [[str; 2]; 10] = [
+        ["Meet at 3 p.m. Then go home. Scratch that.",
+         "Meet at 3 p.m."],
+        ["Keep this. iPhone is broken. Scratch that.",
+         "Keep this."],
+        ["Keep this. eBay is down. Scratch that.",
+         "Keep this."],
+        ["Keep this. then drop this. Scratch that.",
+         "Keep this."],
+        ["Meet at 3 p.m. iPhone sales rose. Scratch that.",
+         "Meet at 3 p.m."],
+        ["Visit example.com. then call. Scratch that.",
+         "Visit example.com."],
+        ["Wait... no, the other one. Scratch that.",
+         "Wait..."],
+        ["Is it 3.5? No. Scratch that. Yes.",
+         "Is it 3.5? Yes."],
+        ["Say no. 3 people came. Scratch that.",
+         "Say no."],
+        ["Really?! It is. Scratch that. Fine.",
+         "Really?! Fine."],
+    ]
+    for c in cases {
+        assert SpokenCommands.apply(c[0]) == c[1]
+        assert SpokenCommands.apply_shaped(awaaz.core.ShapedText.from_heard(c[0].clone())).text == c[1]
+    }
+}

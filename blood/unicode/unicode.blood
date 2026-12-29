@@ -1,0 +1,226 @@
+namespace awaaz.unicode
+
+/// General category L.
+const CAT_LETTER: u32 = 1
+/// Swift's Character.isLetter: the Alphabetic property.
+const ALPHABETIC: u32 = 2
+/// Swift's Character.isNumber: any numeric type.
+const NUMERIC: u32 = 4
+/// Numeric type decimal or digit.
+const DIGIT: u32 = 8
+const UPPER: u32 = 16
+const LOWER: u32 = 32
+/// General category Lt.
+const TITLE: u32 = 64
+/// General category N.
+const CAT_NUMBER: u32 = 128
+
+@derive(Copy, Eq, Show)
+pub struct Scalar { pub c: u32, pub len: u64 }
+
+@overflow(wrap)
+priv fn build_ascii() -> [u8; 128] {
+    let out: [u8; 128] = [0; 128]
+    for i in 0..26 {
+        out[65 + i] = (CAT_LETTER | ALPHABETIC | UPPER).to_u8()
+        out[97 + i] = (CAT_LETTER | ALPHABETIC | LOWER).to_u8()
+    }
+    for i in 48..58 { out[i] = (NUMERIC | DIGIT | CAT_NUMBER).to_u8() }
+    out
+}
+
+const ASCII: [u8; 128] = build_ascii()
+
+/// The value of the last run in `runs` that starts at or before `c`.
+priv fn run_value(runs: [u32], c: u32) -> u32 {
+    let key = (c << 8) | 255
+    let low: u64 = 0
+    let high = runs.len()
+    while high - low > 1 {
+        let middle = (low + high) >> 1
+        if runs[middle] <= key { low = middle } else { high = middle }
+    }
+    runs[low] & 255
+}
+
+@inline
+pub fn class_bits(c: u32) -> u32 {
+    if c < 128 { ASCII[c.to_u64()].to_u32() } else { run_value(CLASS_RUNS, c) }
+}
+
+/// The scalar that starts at byte `at` of UTF-8 text.
+@inline
+@overflow(wrap)
+pub fn scalar_at(b: [u8], at: u64) -> Scalar {
+    let first = b[at]
+    if first < 128 { return Scalar { c: first.to_u32(), len: 1 } }
+    wide_scalar_at(b, at)
+}
+
+@overflow(wrap)
+priv fn wide_scalar_at(b: [u8], at: u64) -> Scalar {
+    let first = b[at].to_u32()
+    let left = b.len() - at
+    if first < 0xE0 && left >= 2 {
+        Scalar { c: ((first & 31) << 6) | (b[at + 1].to_u32() & 63), len: 2 }
+    } else if first < 0xF0 && left >= 3 {
+        Scalar {
+            c: ((first & 15) << 12) | ((b[at + 1].to_u32() & 63) << 6) | (b[at + 2].to_u32() & 63),
+            len: 3,
+        }
+    } else if left >= 4 {
+        Scalar {
+            c: ((first & 7) << 18) | ((b[at + 1].to_u32() & 63) << 12)
+                | ((b[at + 2].to_u32() & 63) << 6) | (b[at + 3].to_u32() & 63),
+            len: 4,
+        }
+    } else {
+        Scalar { c: 0xFFFD, len: 1 }
+    }
+}
+
+/// The scalar that ends at byte `end`.
+@inline
+pub fn scalar_before(b: [u8], end: u64) -> Scalar {
+    let last = b[end - 1]
+    if last < 128 { return Scalar { c: last.to_u32(), len: 1 } }
+    let at = end - 1
+    while at > 0 && (b[at] & 192) == 128 { at -= 1 }
+    scalar_at(b, at)
+}
+
+/// The end of the Swift Character that starts at byte `at`.
+@inline
+pub fn char_end(b: [u8], at: u64) -> u64 { std.text.next_grapheme_bytes(b, at) }
+
+/// The start of the Swift Character that ends at byte `end`.
+@inline
+pub fn char_start(b: [u8], end: u64) -> u64 { std.text.prev_grapheme_bytes(b, end) }
+
+@inline
+pub fn is_letter(c: u32) -> bool { (class_bits(c) & ALPHABETIC) != 0 }
+
+@inline
+pub fn is_number(c: u32) -> bool { (class_bits(c) & NUMERIC) != 0 }
+
+@inline
+pub fn is_wordy(c: u32) -> bool { (class_bits(c) & (ALPHABETIC | NUMERIC)) != 0 }
+
+/// A letter by general category, or anything with a numeric type.
+@inline
+pub fn is_alphanumeric(c: u32) -> bool { (class_bits(c) & (CAT_LETTER | NUMERIC)) != 0 }
+
+@inline
+pub fn is_letter_category(c: u32) -> bool { (class_bits(c) & CAT_LETTER) != 0 }
+
+@inline
+pub fn is_number_category(c: u32) -> bool { (class_bits(c) & CAT_NUMBER) != 0 }
+
+@inline
+pub fn is_digit(c: u32) -> bool { (class_bits(c) & DIGIT) != 0 }
+
+@inline
+pub fn is_upper(c: u32) -> bool { (class_bits(c) & UPPER) != 0 }
+
+@inline
+pub fn is_lower(c: u32) -> bool { (class_bits(c) & LOWER) != 0 }
+
+@inline
+pub fn is_title(c: u32) -> bool { (class_bits(c) & TITLE) != 0 }
+
+@inline
+pub fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+@inline
+pub fn is_newline(c: u32) -> bool {
+    (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029
+}
+
+@overflow(wrap)
+pub fn push_scalar(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xC0 | (c >> 6)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 | (c >> 12)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    } else {
+        out.push_byte((0xF0 | (c >> 18)).to_u8())
+        out.push_byte((0x80 | ((c >> 12) & 63)).to_u8())
+        out.push_byte((0x80 | ((c >> 6) & 63)).to_u8())
+        out.push_byte((0x80 | (c & 63)).to_u8())
+    }
+}
+
+/// Appends the lowercase of `b`, as Swift's String.lowercased() writes it.
+@overflow(wrap)
+pub fn push_lower(mut out: std.bytes.Bytes, b: [u8]) {
+    let at: u64 = 0
+    while at < b.len() {
+        let first = b[at]
+        if first < 128 {
+            out.push_byte(if first >= 65 && first <= 90 { first + 32 } else { first })
+            at += 1
+        } else {
+            let s = wide_scalar_at(b, at)
+            if s.c == 0x130 {
+                out.push_str("i\u{307}")
+            } else {
+                push_scalar(mut out, std.text.lower_char(std.text.Char(s.c)))
+            }
+            at += s.len
+        }
+    }
+}
+
+/// Appends the uppercase of `b`, as Swift's String.uppercased() writes it.
+pub fn push_upper(mut out: std.bytes.Bytes, b: [u8]) {
+    let at: u64 = 0
+    while at < b.len() {
+        let s = scalar_at(b, at)
+        push_upper_scalar(mut out, s.c)
+        at += s.len
+    }
+}
+
+pub fn push_upper_scalar(mut out: std.bytes.Bytes, c: u32) {
+    if c >= 0xDF {
+        for row in WIDE_UPPER {
+            if (row >> 48) == c.to_u64() {
+                push_scalar(mut out, ((row >> 32) & 0xFFFF).to_u32())
+                push_scalar(mut out, ((row >> 16) & 0xFFFF).to_u32())
+                if (row & 0xFFFF) != 0 { push_scalar(mut out, (row & 0xFFFF).to_u32()) }
+                return
+            }
+        }
+    }
+    push_scalar(mut out, std.text.upper_char(std.text.Char(c)))
+}
+
+pub fn lowered(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    push_lower(mut out, s)
+    text_of(out)
+}
+
+pub fn uppered(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    push_upper(mut out, s)
+    text_of(out)
+}
+
+/// Bytes known to be UTF-8, as text.
+pub fn text_of(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+/// How many UTF-16 code units `b` takes.
+@overflow(wrap)
+pub fn utf16_len(b: [u8]) -> u64 {
+    let count: u64 = 0
+    for byte in b {
+        if (byte & 192) != 128 { count += if byte >= 0xF0 { 2 } else { 1 } }
+    }
+    count
+}
