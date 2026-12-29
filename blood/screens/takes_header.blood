@@ -29,6 +29,20 @@ fn filter_title(m: awaaz.models.HistoryModel) -> str {
     "All apps"
 }
 
+fn takes_header_fit(mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel, width: f32) -> HeaderFit {
+    let figures = awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }
+    let title_width = awaaz.look.tracked_width(mut v, m.shown_day_title(), awaaz.look.Journal.TITLE, awaaz.look.Journal.TITLE_TRACKING)
+    let day = std.num.max(title_width + 2.0 * awaaz.look.Spacing.XXS + awaaz.look.Window.DAY_ARROW_SIZE, v.measure_text(takes_subtitle(m), figures.font(0.0)))
+    let filter_width = v.measure_text(filter_title(m), awaaz.look.Control.FONT.font(0.0)) + 2.0 * awaaz.look.Control.PADDING + awaaz.look.Spacing.SM + awaaz.look.symbol_box(awaaz.look.Journal.CHEVRON.size)
+    HeaderFit.of(width - 2.0 * awaaz.look.Window.PAGE_MARGIN, day, filter_width)
+}
+
+/// How tall the header is, with its line.
+fn takes_header_height(mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel, width: f32) -> f32 {
+    let day = awaaz.look.PageHeader.TOP + awaaz.look.Journal.TITLE.line() + awaaz.look.Journal.SUBTITLE_GAP + awaaz.look.PageHeader.SUBTITLE.line() + awaaz.look.Journal.HEADER_BOTTOM
+    if takes_header_fit(mut v, m, width).is_stacked { day + awaaz.look.Spacing.MD + awaaz.look.Control.HEIGHT } else { day }
+}
+
 // ADR 0011 D137
 fn takes_header(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, width: f32) {
     let arrow = awaaz.look.Window.DAY_ARROW_SIZE
@@ -36,11 +50,8 @@ fn takes_header(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m
     let title = m.shown_day_title()
     let subtitle = takes_subtitle(m)
     let figures = awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }
-    let title_width = awaaz.look.tracked_width(mut v, title, awaaz.look.Journal.TITLE, awaaz.look.Journal.TITLE_TRACKING)
-    let day = std.num.max(title_width + 2.0 * awaaz.look.Spacing.XXS + arrow, v.measure_text(subtitle, figures.font(0.0)))
     let filter = filter_title(m)
-    let filter_width = v.measure_text(filter, awaaz.look.Control.FONT.font(0.0)) + 2.0 * awaaz.look.Control.PADDING + awaaz.look.Spacing.SM + awaaz.look.symbol_box(awaaz.look.Journal.CHEVRON.size)
-    let fit = HeaderFit.of(width - 2.0 * margin, day, filter_width)
+    let fit = takes_header_fit(mut v, m, width)
     v.col("header", ui.Box { pad: ui.Insets { top: awaaz.look.PageHeader.TOP } }) { mut v =>
         // The arrow before the day hangs in the margin.
         v.row("line", ui.Box { align: .End, pad: ui.Insets { left: margin - arrow, right: margin, bottom: if fit.is_stacked { awaaz.look.Spacing.MD } else { awaaz.look.Journal.HEADER_BOTTOM - awaaz.look.Panel.EDGE_WIDTH } } }) { mut v =>

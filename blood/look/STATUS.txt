@@ -42,6 +42,24 @@ PITFALLS
   - AppKit's list stops a point short of its right edge: LIST_END.
   - snap keeps its store beside the picture, in <out>.store, and removes it.
 
+WELCOME WINDOW AND FIX A WORD
+  onboarding_page, onboarding_steps, onboarding_update, permission_row     over awaaz.models.OnboardingModel. The app fills OnboardingPage (key recorder, clock, icon, focus,
+    spinner turn), does what onboarding_update answers, then empties the model's wants.
+  fix_text, fix_bar, fix_update     the open take's words, the bar, the popover. TakesPage.fix holds them; TakesWish.Fixed gives the app the rule to keep.
+  look/system_controls     macOS's capsule button, link, spinner and download bar.
+  Pictures: snap onboarding-<downloading|failed|ready|welcome|asked|changed|key|keyUndone|keyRecording|keyHeld|tryIt|done> at 560 480, takes-fixBar and takes-fixPopover.
+  Swift has pictures only of the first three. The others are from the view code alone. Guesses there: the large button is 28 high, the link's blue, a disabled
+    capsule button, the spinner, the popover's corner, edge, arrow and shadow (NSPopover draws its own).
+  Not the same as Swift:
+  - The try-it box is one line: Blood's plain field has no other, and its many-line ones need a document or a platform editor.
+  - Swift keeps a lone last word from a line of its own ("sent anywhere."); the engine does not. A symbol has one tone where Swift's are hierarchical.
+  - No step slide, crossfade, granted motion, bar fade or fading of the fixed words. The app ends their light with FixMsg.MarkEnded.
+  - A bar stays when one clicks outside the text or scrolls, and nothing moves it with the text. The popover never opens above the words.
+  - Left out: "Always write as..." in the right-click menu, shift and arrow selection, giving the text focus for "Fix a word", the underlines of a take's dictionary words.
+  - Recording a key (HotkeyRecorderModel, HotkeyCapture) and the window itself (OnboardingWindow) are the app's.
+  - FixableTextViewFocusTests, all four: they test NSWindow's focus.
+  The presses themselves were not tried in a running window: the tests send the messages and check the lines and hits.
+
 CHECKED
   blood test screens/: SidebarTests.swift, the header's arithmetic, and the page's messages.
   snap: takes, takes-selected, takes-severalSelected and takes-didNotLand, light and dark, at both sizes, looked at beside Swift's.
@@ -53,8 +71,7 @@ LEFT OUT
   - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn, Today.burstDash (2 on, 2.5 off).
     Nothing uses Move yet: no animation is wired. DownloadProgress and TakeLineView are not drawn.
   - Takes: the filter's menu (the page answers OpenFilterMenu), the right-click menu, scrolling to scroll_request and following the day while scrolling, load_older at the end, a click
-    with Command or Shift, the Delete, Space, Cmd-C and Cmd-F keys, the day swipe, selecting words and the fix popover, the dictionary lines under an open take, HistoryHeard, and
-    the hint "Select the words to fix.". The empty page shows a waveform where Swift has the menu bar's mark, and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second.
+    with Command or Shift, the Delete, Space, Cmd-C and Cmd-F keys, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark, and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second.
   - The list draws every loaded row. HistoryModel reads 200 at a time; a list that builds only what shows is not done.
   - sample.blood has the takes and the vocabulary, not the meetings of E2EFixture.
   - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps it and shortens the others.

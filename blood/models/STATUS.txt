@@ -55,8 +55,8 @@ Swift files
             LandingSettings (rows and texts, no views). Not: Settings+App, SettingsKey, SettingsCommand (stored settings and AppState),
             AppPicker, SuccessLabel, SettingsPage and the *Section, *Card views.
   Onboarding Ported: OnboardingFlow OnboardingGrants OnboardingLaunch OnboardingMode OnboardingModel OnboardingStep OnboardingTravel.
-            Partly: OnboardingKeyCap. Not: the views and OnboardingWindow.
-  Permissions Ported: PermissionRowState PermissionStatus. Partly: PermissionsModel (its rules; asking macOS is not here). Not: PermissionRow.
+            Partly: OnboardingKeyCap. The views are in awaaz.screens. Not: OnboardingWindow.
+  Permissions Ported: PermissionRowState PermissionStatus. Partly: PermissionsModel (its rules; asking macOS is not here). PermissionRow is in awaaz.screens.
   Take      Ported here because the pages need it: Delivery GlobeKeyUsage LevelHistory PasteAgainOutcome RemovedTake. Partly: MissedTake.
   Meetings  Ported: MeetingConversation MeetingExcerpt MeetingListRow MeetingWords MeetingsModel MeetCalls NextCall SavedMeeting ShownSpeakers
             SpeakerAssignment SpeakerAssignment+Talk SpeakerNameOrder SuggestedName SuggestionReason CalendarModel MeetingStartControl.
