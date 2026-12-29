@@ -71,11 +71,9 @@ pub struct Stored {
     pub model_source: Option<str> = .None
 }
 
-/// Reads them all. `flavor` says what the main ones are when nothing is stored.
-pub fn Stored.load(flavor: AppFlavor) -> Stored needs { awaaz.core.Defaults, std.Log } {
-    let in_menu_bar = strict_bool(SettingsKey.SHOWS_IN_MENU_BAR) ?? true
-    let in_dock = strict_bool(SettingsKey.SHOWS_IN_DOCK) ?? true
-    let s = Stored {
+/// Reads them all and writes nothing. `flavor` says what the main ones are when nothing is stored.
+pub fn Stored.read(flavor: AppFlavor) -> Stored needs { awaaz.core.Defaults, std.Log } {
+    Stored {
         main: awaaz.core.Settings.load(flavor.default_settings())
         page: Page.stored()
         settings_tab: tab_from_raw(text(SettingsKey.SETTINGS_TAB) ?? "") ?? .General
@@ -84,15 +82,23 @@ pub fn Stored.load(flavor: AppFlavor) -> Stored needs { awaaz.core.Defaults, std
         onboarding_completed: flag(SettingsKey.ONBOARDING_COMPLETED)
         fix_completed: flag(SettingsKey.FIX_COMPLETED)
         legacy_recordings_swept: flag(SettingsKey.LEGACY_RECORDINGS_SWEPT)
-        shows_in_menu_bar: awaaz.appkit.PresencePolicy.launch_shows_in_menu_bar(awaaz.appkit.Places { shows_in_dock: in_dock, shows_in_menu_bar: in_menu_bar })
-        shows_in_dock: in_dock
+        shows_in_menu_bar: strict_bool(SettingsKey.SHOWS_IN_MENU_BAR) ?? true
+        shows_in_dock: strict_bool(SettingsKey.SHOWS_IN_DOCK) ?? true
         pill_in_screenshots: flag(SettingsKey.PILL_IN_SCREENSHOTS)
         pastes: !flavor.has_lab() || (strict_bool(SettingsKey.PASTES) ?? true)
         first_notice_shown: flag(SettingsKey.FIRST_NOTICE_SHOWN)
         crashes_told_s: stored_value(SettingsKey.CRASHES_TOLD).as_f64() ?? 0.0
         model_source: text(SettingsKey.MODEL_SOURCE)
     }
-    if s.shows_in_menu_bar != in_menu_bar {
+}
+
+// ADR 0010 D94
+/// Reads them at launch, and puts the menu bar icon back when the Dock icon is off as well.
+pub fn Stored.load(flavor: AppFlavor) -> Stored needs { awaaz.core.Defaults, std.Log } {
+    let s = Stored.read(flavor)
+    let shows = awaaz.appkit.PresencePolicy.launch_shows_in_menu_bar(awaaz.appkit.Places { shows_in_dock: s.shows_in_dock, shows_in_menu_bar: s.shows_in_menu_bar })
+    if shows != s.shows_in_menu_bar {
+        s.shows_in_menu_bar = shows
         std.Log.info("presence: menu bar icon back on, the Dock icon was off too")
         s.save(.ShowsInMenuBar)
     }

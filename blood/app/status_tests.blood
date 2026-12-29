@@ -24,4 +24,9 @@ test "a call shows its minutes and keeps the item in the menu bar" {
     let meeting = awaaz.models.MeetingSession.new()
     assert StatusLook.of(.Idle, meeting, true, false) == StatusLook { status: .Idle, meeting: .None, is_visible: true }
     assert !StatusLook.of(.Idle, meeting, false, false).is_visible
+    meeting.phase = .Recording(awaaz.models.MeetingRecording { id: PARLEY_CALL, app_bundle_id: .None, app_name: .None, started_at_ms: NOON })
+    meeting.minute = 12
+    let look = StatusLook.of(.Idle, meeting, false, true)
+    assert look.is_visible
+    assert look.meeting == .Some(awaaz.appkit.MeetingLabel { minute: 12, is_paused: false, is_open: true })
 }

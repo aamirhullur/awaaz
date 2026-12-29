@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["app", "appkit", "audio", "bench", "capture", "capture_check", "cli", "command", "context", "core", "coreml", "cuts", "cuts-mac", "fixes", "hotkey", "input", "insert", "live", "meetings", "models", "parakeet", "probe", "relaunch", "relaunch-mac", "remote", "shell", "speakers", "speakers-bench", "speakers-mac", "speech", "store", "store-bench", "store-cipher", "store-db", "store-mac", "store-plain", "take", "transcribe", "unicode", "words", "writing"]
+    members: ["app", "app-mac", "appkit", "audio", "bench", "capture", "capture_check", "cli", "command", "context", "core", "coreml", "cuts", "cuts-mac", "fixes", "hotkey", "input", "insert", "live", "meetings", "models", "parakeet", "probe", "relaunch", "relaunch-mac", "remote", "shell", "speakers", "speakers-bench", "speakers-mac", "speech", "store", "store-bench", "store-cipher", "store-db", "store-mac", "store-plain", "take", "transcribe", "unicode", "words", "writing"]
 }
