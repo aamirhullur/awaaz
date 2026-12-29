@@ -139,11 +139,16 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    func settlesAt(firm: Brand.Motion.WordMotion, in arrival: Brand.Motion.WordMotion) -> Date {
+    // ADR 0011 D443
+    func settlesAt(
+        firm: Brand.Motion.WordMotion, arrive: Brand.Motion.WordMotion,
+        in arrival: Brand.Motion.WordMotion
+    ) -> Date {
         words.reduce(leavingEnds) { latest, word in
             let firmed = word.firmStart?.addingTimeInterval(firm.duration) ?? .distantPast
             let appeared = word.appearStart?.addingTimeInterval(arrival.duration) ?? .distantPast
-            return max(latest, firmed, appeared)
+            let arrived = word.arriveStart?.addingTimeInterval(arrive.duration) ?? .distantPast
+            return max(latest, firmed, appeared, arrived)
         }
     }
 

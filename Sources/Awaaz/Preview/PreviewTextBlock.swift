@@ -24,15 +24,10 @@ struct PreviewTextBlock: View, Equatable {
     var body: some View {
         let leaving = leavingTail
         let words = lines.words.tail(of: text.words, width: width)
-        TimelineView(.animation(minimumInterval: nil, paused: !isRunning)) { timeline in
-            let tail = text.isLeaving(at: timeline.date) ? leaving : words
-            PreviewDrawnWords(tail: tail, now: timeline.date)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { natural in
-                    onNaturalHeight(natural)
-                }
-        }
+        PreviewSettlingWords(
+            text: text, words: words, leaving: leaving, isRunning: isRunning,
+            onNaturalHeight: onNaturalHeight
+        )
         .frame(height: min(height, Self.maxHeight), alignment: .bottom)
         .clipped()
         .accessibilityElement(children: .ignore)
