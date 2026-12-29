@@ -1,0 +1,165 @@
+namespace awaaz.fixes
+
+/// A word of a text: its characters in form C, which is how two spellings of one accent compare
+/// equal, and where it sits in the text.
+// ADR 0009 D76
+@derive(Eq, Show)
+struct FixWord {
+    text: str
+    range: awaaz.core.Range
+}
+
+/// Words that changed: a range of the words before over a range of the words after.
+// ADR 0009 D77
+@derive(Copy, Eq, Show)
+struct FixHunk {
+    before: awaaz.core.Range
+    after: awaaz.core.Range
+}
+
+/// Lines up the words of a text before and after an edit.
+// ADR 0009 D75
+struct FixAlignment {}
+
+// ADR 0009 D78
+priv const MOST_CELLS: u64 = 1_000_000
+
+fn FixAlignment.words(text: str) -> Vec<FixWord> {
+    let out: Vec<FixWord> = []
+    for token in awaaz.words.TextToken.tokenize(text) {
+        if !token.is_word { continue }
+        let word = std.bytes.Bytes.with_capacity(token.hi - token.lo)
+        awaaz.unicode.push_nfc(mut word, text[token.lo..token.hi])
+        out.push(FixWord { text: awaaz.unicode.text_of(word), range: awaaz.core.Range { lo: token.lo, hi: token.hi } })
+    }
+    out
+}
+
+fn texts_of(words: [FixWord]) -> Vec<str> { [w.text.clone() for w in words] }
+
+/// The changes that turn `before` into `after`, or `.None` when too many words lie between the first
+/// and the last to line them up.
+// ADR 0009 D79
+fn FixAlignment.hunks(before: [str], after: [str]) -> Option<Vec<FixHunk>> {
+    let shorter = std.num.min(before.len(), after.len())
+    let prefix: u64 = 0
+    while prefix < shorter && before[prefix] == after[prefix] { prefix += 1 }
+    let suffix: u64 = 0
+    while suffix < shorter - prefix && before[before.len() - 1 - suffix] == after[after.len() - 1 - suffix] {
+        suffix += 1
+    }
+    let old = before[prefix..before.len() - suffix]
+    let new = after[prefix..after.len() - suffix]
+    let hunks: Vec<FixHunk> = []
+    if old.len() == 0 && new.len() == 0 { return .Some(hunks) }
+    let width = new.len() + 1
+    if (old.len() + 1) * width > MOST_CELLS { return .None }
+    let lengths: Vec<u32> = Vec.filled((old.len() + 1) * width, 0)
+    let i = old.len()
+    while i > 0 {
+        i -= 1
+        let j = new.len()
+        while j > 0 {
+            j -= 1
+            lengths[i * width + j] = if old[i] == new[j] {
+                lengths[(i + 1) * width + j + 1] + 1
+            } else {
+                std.num.max(lengths[(i + 1) * width + j], lengths[i * width + j + 1])
+            }
+        }
+    }
+    let at: u64 = 0
+    let to: u64 = 0
+    let start: Option<(u64, u64)> = .None
+    while true {
+        let is_end = at == old.len() && to == new.len()
+        if is_end || (at < old.len() && to < new.len() && old[at] == new[to]) {
+            if start is .Some((from, into)) {
+                hunks.push(FixHunk {
+                    before: awaaz.core.Range { lo: prefix + from, hi: prefix + at }
+                    after: awaaz.core.Range { lo: prefix + into, hi: prefix + to }
+                })
+                start = .None
+            }
+            if is_end { break }
+            at += 1
+            to += 1
+        } else {
+            if start is .None { start = .Some((at, to)) }
+            if to < new.len() && (at == old.len() || lengths[at * width + to + 1] >= lengths[(at + 1) * width + to]) {
+                to += 1
+            } else {
+                at += 1
+            }
+        }
+    }
+    .Some(hunks)
+}
+
+/// Whether the two sides say the same words, written otherwise: another apostrophe, a plural, a
+/// contraction or its long form, or words joined.
+// ADR 0009 D80
+fn FixAlignment.same_words(before: [str], after: [str]) -> bool {
+    let a = plain(before)
+    let b = plain(after)
+    if a == b { return true }
+    if is_plural(a, b) || is_plural(b, a) { return true }
+    expanded(before) == expanded(after)
+}
+
+priv fn is_plural(one: str, many: str) -> bool {
+    awaaz.words.character_count(one) >= 2 && many.starts_with(one)
+        && (many.len() == one.len() + 1 && many.ends_with("s") || many.len() == one.len() + 2 && many.ends_with("es"))
+}
+
+fn FixAlignment.case_only(before: [str], after: [str]) -> bool {
+    let a = plain(before)
+    let b = plain(after)
+    a != b && awaaz.unicode.lowered(a) == awaaz.unicode.lowered(b)
+}
+
+priv fn plain(words: [str]) -> str { without_marks(words, false) }
+
+priv fn without_marks(words: [str], drops_spaces: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    for word in words {
+        let b: [u8] = word
+        for c in b {
+            if c != 39 && !(drops_spaces && c == 32) { out.push_byte(c) }
+        }
+    }
+    awaaz.unicode.text_of(out)
+}
+
+priv fn expanded(words: [str]) -> str { without_marks([expansion(w) for w in words], true) }
+
+priv const SPECIAL_CONTRACTIONS: [(str, str); 5] = [
+    ("won't", "will not"), ("can't", "can not"), ("shan't", "shall not"), ("ain't", "is not"),
+    ("cannot", "can not"),
+]
+
+priv const CONTRACTION_ENDINGS: [(str, str); 7] = [
+    ("n't", " not"), ("'re", " are"), ("'ve", " have"), ("'ll", " will"), ("'d", " would"),
+    ("'m", " am"), ("'s", " is"),
+]
+
+// ADR 0009 D81
+priv fn expansion(word: str) -> str {
+    let lowered = awaaz.unicode.lowered(word)
+    for (short, long) in SPECIAL_CONTRACTIONS {
+        if lowered == short {
+            return if starts_upper(word) { awaaz.words.capitalized_first(long) } else { long.clone() }
+        }
+    }
+    for (ending, written) in CONTRACTION_ENDINGS {
+        if lowered.ends_with(ending) {
+            let out = word[0..word.len() - ending.len()].clone()
+            out.push(written)
+            return out
+        }
+    }
+    word.clone()
+}
+
+/// Whether `s` opens with a capital letter.
+fn starts_upper(s: str) -> bool { !s.is_empty() && awaaz.unicode.is_upper(awaaz.words.first_scalar(s)) }
