@@ -1142,7 +1142,7 @@ With nothing focused, a copy the pasteboard refused ends the take on a failure, 
 
 ### D190. Click off fields drops nothing
 
-Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aClickOffEveryFieldDropsNothingIntoTheOldFocus)
+Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aCheckOvertakenByANewerClickDoesNotPaste)
 
 A click on a title bar or plain text brings back an earlier focus; nothing drops there.
 

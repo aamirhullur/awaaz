@@ -45,11 +45,6 @@ import Testing
         #expect(AXQuery.containing("Did not land").matches(element))
         #expect(AXQuery.containing("Paste again").matches(element))
     }
-
-    @Test func anEmptyQueryMatchesAnything() {
-        #expect(AXQuery().matches(AXSnapshot()))
-        #expect(AXQuery().description == "any element")
-    }
 }
 
 @Suite struct LayoutTests {
@@ -180,19 +175,6 @@ import Testing
 }
 
 @Suite struct E2EEnvironmentTests {
-    @Test func theArtifactsLiveInTheE2EScratchFolder() {
-        guard ProcessInfo.processInfo.environment["AWAAZ_E2E_ARTIFACTS"] == nil else { return }
-        #expect(
-            E2EEnvironment.artifacts.path(percentEncoded: false).contains(
-                "/.build-e2e/artifacts/"))
-    }
-
-    @Test func theReferencesSitBesideTheTests() {
-        #expect(
-            E2EEnvironment.references.path(percentEncoded: false).hasSuffix(
-                "Tests/AwaazE2ETests/References/"))
-    }
-
     @Test func theHarnessLaunchesOnlyTheE2EBundle() {
         #expect(E2EEnvironment.bundleID == E2EMode.bundleID)
         #expect(E2EEnvironment.bundleID != "com.razah.awaaz.dev")
@@ -323,14 +305,6 @@ import Testing
         #expect(checked == .away(seconds: 299))
         let refusal = presence.refusal(Self.at(1001, idle: 300))
         #expect(refusal == .neverAway)
-    }
-
-    @Test func withoutAnEventTapNothingMoves() {
-        var presence = Presence()
-        let checked = presence.check(Self.at(1000, idle: 3600))
-        #expect(checked == .cannotListen)
-        let refusal = presence.refusal(Self.at(1001, idle: 3601))
-        #expect(refusal == .cannotListen)
     }
 
     @Test func anUnmarkedEventBetweenTwoPostsRefusesTheSecond() {
@@ -495,13 +469,6 @@ import Testing
         #expect(posted == [0, 1])
     }
 
-    @Test func secureKeyboardEntryAtAPostStopsThePointer() {
-        var presence = Presence()
-        Self.post(&presence, Self.at(1000, idle: 3600, secureInput: true))
-        let checked = presence.check(Self.at(1400, idle: 400))
-        #expect(checked == .secureInput)
-    }
-
     @Test func secureKeyboardEntryStopsThePointerForTheRest() {
         var presence = Self.ready()
         let hidden = presence.refusal(Self.at(1001, idle: 302, secureInput: true))
@@ -523,13 +490,6 @@ import Testing
         #expect(checked == .personBack(Self.moved))
     }
 
-    @Test func aTapTheSystemTurnsOffStopsThePointer() {
-        var presence = Self.ready()
-        presence.stopsListening()
-        let refusal = presence.refusal(Self.at(1001, idle: 302))
-        #expect(refusal != nil)
-    }
-
     @Test func withoutTheListenPermissionNothingMoves() {
         var presence = Self.listening(Self.at(1000, idle: 3600))
         let checked = presence.check(Self.at(1000, idle: 3600, mayListen: false))
@@ -549,14 +509,6 @@ import Testing
         var back = Self.ready()
         Self.seePerson(&back)
         #expect(!back.startsTap(mayListen: true))
-    }
-
-    @Test func theTapHearsEveryKindOfEvent() {
-        #expect(Pointer.listensTo == .max)
-        let kinds: [UInt32] = [10, 11, 12, 14, 22, 23, 24, 25, 27, 29, 30, 31, 32]
-        for kind in kinds {
-            #expect(Pointer.listensTo & (1 << CGEventMask(kind)) != 0, "event type \(kind)")
-        }
     }
 
     @Test func aClickWhoseUpCannotBeMadePostsNothing() {

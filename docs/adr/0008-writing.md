@@ -548,7 +548,7 @@ Letters and digits make words; an apostrophe does too when it sits between two o
 
 ### D94. Typed rule counts when matcher writes it
 
-Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (aTypedRuleTheMatcherWroteForCountsAFiring)
+Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring)
 
 A typed rule is given to the matcher too: when the matcher writes its word first, the rule still counts as fired.
 

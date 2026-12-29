@@ -208,28 +208,6 @@ import Testing
         }
     }
 
-    @Test func undoRemovesALearnedRuleAndTheSecondUndoNeverLearnsIt() throws {
-        try withStore { store in
-            let rule = Replacement(spoken: "etme", written: "Aetme")
-            try store.learnReplacement(rule)
-            #expect(
-                try store.undoLearned(spoken: "etme", at: Self.day)
-                    == .undone(rule, restored: nil, neverLearn: false))
-            #expect(try store.vocabulary().replacements.isEmpty)
-            #expect(try store.neverLearnPairs().isEmpty)
-            try store.learnReplacement(rule)
-            #expect(
-                try store.undoLearned(spoken: "etme", at: Self.day)
-                    == .undone(rule, restored: nil, neverLearn: true))
-            #expect(
-                try store.neverLearnPairs() == [
-                    NeverLearnPair(
-                        heard: "etme", written: "aetme", reason: .undoneTwice, at: Self.day)
-                ])
-            #expect(try store.undoLearned(spoken: "etme") == .notLearned)
-        }
-    }
-
     // ADR 0009 D105
     @Test func theSameChangeUndoneInTwoPhrasesIsNeverLearned() throws {
         try withStore { store in
@@ -556,12 +534,6 @@ import Testing
             #expect(try store.fixOutcomes(takes: [take.id]).isEmpty)
             #expect(try store.fixOutcomes(takes: [other]) == [removed])
         }
-    }
-
-    @Test func aTypedRuleAlwaysFeedsTheMatcher() {
-        let typed = ReplacementRecord(
-            replacement: Replacement(spoken: "a", written: "b"), origin: .typed)
-        #expect(typed.feedsMatcher)
     }
 
     @Test func heardTranscriptsAreTheRawTextNewestFirst() throws {

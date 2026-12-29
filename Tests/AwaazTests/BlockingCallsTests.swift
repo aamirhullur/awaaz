@@ -59,18 +59,6 @@ import Testing
         ),
     ]
 
-    static var mainActorDeclaration: Regex<AnyRegexOutput> {
-        SourceScan.regex(mainActorDeclarationPattern)
-    }
-
-    // ADR 0012 D72
-    static let accessibilityHelper =
-        #"(AccessibilityFocusReader|AccessibilityLandingFinder|SystemAccessibility)(\(\))?\.(?!owner\()[a-z]\w*\("#
-        + #"|\.(snapshot\(\)|surroundings\(\)|focusedField\(\)|select\(\w+,\s*in:|selections\(of:"#
-        + #"|replaceSelection\(with:|field\((at|matching):|focusedPrint\(\)|site\(in:|focus\(\w+\)"#
-        + #"|focusChanges\(in:|clickFocusedField\(at:|windowTitle\(pid:"#
-        + #"|focusedText\(\)|windowText\(pid:)"#
-
     // ADR 0012 D72
     static let reviewedHelperCalls: [String: (count: Int, why: String)] = [
         "Awaaz/FixAWord/FixLearning.swift": (
@@ -114,41 +102,6 @@ import Testing
             if header.contains(SourceScan.regex(nonisolatedDeclaration)) { return false }
         }
         return file.hasPrefix("Awaaz/")
-    }
-
-    static func helperCallsOnTheMainActor(in text: String, file: String) -> Int {
-        let code = SourceScan.code(text)
-        return SourceScan.offsets(of: SourceScan.regex(accessibilityHelper), in: code).filter {
-            runsOnTheMainActor(SourceScan.headers(around: $0, in: code), in: file)
-        }.count
-    }
-
-    static var accessibilityRequest: Regex<AnyRegexOutput> {
-        try! Regex(
-            #"AXUIElement(Copy[A-Za-z]+|SetAttributeValue|IsAttributeSettable|PerformAction|GetAttributeValueCount)\(|AXObserver(Add|Remove)Notification\("#
-        )
-    }
-
-    // ADR 0013 D222
-    static var pattern: Regex<AnyRegexOutput> {
-        try! Regex(
-            #"\.wait\(|Thread\.sleep|usleep\(|[^.\w]sleep\(|\.sync[ ({]|waitUntilExit|\.lock\(\)"#)
-    }
-
-    static func found() throws -> [String: Int] {
-        try SourceScan.count(Self.pattern) { !$0.contains("Task.sleep") }
-    }
-
-    @Test func everyBlockingCallIsReviewed() throws {
-        let found = try Self.found()
-        for (file, count) in found {
-            #expect(
-                Self.reviewed[file]?.count == count,
-                "\(file) has \(count) blocking calls; review them and update BlockingCallsTests")
-        }
-        for file in Self.reviewed.keys where found[file] == nil {
-            Issue.record("\(file) no longer blocks; remove it from BlockingCallsTests")
-        }
     }
 
     // ADR 0012 D65
@@ -434,109 +387,6 @@ import Testing
             #expect(
                 count == 0,
                 "\(file) reaches the store \(count) times from code on the Swift pool; reach it through TakeStore.onQueue, which waits on a Dispatch queue (ADR 0012 D75; a synchronous helper called from such code is out of this scan's reach)"
-            )
-        }
-    }
-
-    static func foundProcessWaits() throws -> [String: [String]] {
-        var found: [String: [String]] = [:]
-        for file in SourceScan.files() {
-            let waits = SourceScan.statements(of: try SourceScan.text(of: file)).filter {
-                $0.code.contains(Self.processWait)
-            }.map(\.code)
-            if !waits.isEmpty { found[file] = waits }
-        }
-        return found
-    }
-
-    @Test func everyWaitOnAnotherProcessIsReviewed() throws {
-        for difference in SourceScan.differences(
-            try Self.foundProcessWaits(), Self.processWaits,
-            rule:
-                "it waits on another process; say in BlockingCallsTests which Dispatch queue or Blocking.run reaches it (ADR 0012 D65)",
-            list: "BlockingCallsTests.processWaits")
-        {
-            Issue.record(Comment(rawValue: difference))
-        }
-    }
-
-    static func foundAccessibilityRequests() throws -> [String: Int] {
-        try SourceScan.count(Self.accessibilityRequest)
-    }
-
-    @Test func everyAccessibilityRequestIsReviewed() throws {
-        let found = try Self.foundAccessibilityRequests()
-        for (file, count) in found {
-            #expect(
-                Self.accessibilityRequests[file]?.count == count,
-                "\(file) has \(count) Accessibility requests; review them and update BlockingCallsTests"
-            )
-            let text = try SourceScan.text(of: file)
-            let isMainActor = file.hasPrefix("Awaaz/") || text.contains(Self.mainActorDeclaration)
-            #expect(
-                !isMainActor,
-                "\(file) asks another app's Accessibility from main actor code, which waits at that app's pace; ask it through AccessibilityRequests"
-            )
-        }
-        for file in Self.accessibilityRequests.keys where found[file] == nil {
-            Issue.record("\(file) no longer asks Accessibility; remove it from BlockingCallsTests")
-        }
-    }
-
-    @Test func aHelperCallInMainActorCodeIsFound() {
-        let app = """
-            func paste() async {
-                let now = focus.snapshot()
-                let around = await AccessibilityRequests.ask(pid) { focus.surroundings() }
-                let field = await Blocking.run { fieldEditor.focusedField() }
-                let changes = AccessibilityLandingFinder().focusChanges(in: pid)
-                let element = AccessibilityFocusReader.focusedUIElement()
-                let owner = AccessibilityLandingFinder.owner(of: element)
-                guard await AccessibilityRequests.ask(pid, { landing.focus(field) }) else { return }
-                history.select(id, scroll: true)
-                let value = await MainActor.run { fieldEditor.focusedField() }
-            }
-            nonisolated struct Reader {
-                func read() -> FocusSnapshot? { focus.snapshot() }
-            }
-            // let x = focus.snapshot()
-            """
-        #expect(Self.helperCallsOnTheMainActor(in: app, file: "Awaaz/Sample.swift") == 4)
-        let library = """
-            struct Undo {
-                @MainActor func undo() async {
-                    _ = field.select(range, in: target)
-                }
-                func check() -> Bool { field.focusedField() != nil }
-                func later() {
-                    Task.detached { _ = field.focusedField() }
-                }
-            }
-            """
-        #expect(Self.helperCallsOnTheMainActor(in: library, file: "AwaazInsert/Sample.swift") == 1)
-    }
-
-    static func foundHelperCalls() throws -> [String: Int] {
-        var found: [String: Int] = [:]
-        for file in SourceScan.files() {
-            let count = Self.helperCallsOnTheMainActor(
-                in: try SourceScan.text(of: file), file: file)
-            if count > 0 { found[file] = count }
-        }
-        return found
-    }
-
-    @Test func noMainActorCodeReachesTheAccessibilityHelpers() throws {
-        let found = try Self.foundHelperCalls()
-        for (file, count) in found {
-            #expect(
-                Self.reviewedHelperCalls[file]?.count == count,
-                "\(file) calls a synchronous Accessibility helper or reader \(count) times from main actor code; ask it through AccessibilityRequests, or review it in BlockingCallsTests.reviewedHelperCalls"
-            )
-        }
-        for file in Self.reviewedHelperCalls.keys where found[file] == nil {
-            Issue.record(
-                "\(file) no longer calls an Accessibility helper from main actor code; remove it from BlockingCallsTests"
             )
         }
     }

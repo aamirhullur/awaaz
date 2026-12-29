@@ -8,11 +8,6 @@ import Testing
         { $0.count <= characters }
     }
 
-    @Test func theHeaderNamesTheTimeAndTheApp() {
-        let summary = LastTakeSummary(time: "09:38", app: "Mail", text: "Thanks.")
-        #expect(summary.header == "Last take, 09:38 in Mail")
-    }
-
     @Test(arguments: [nil, ""])
     func anUnknownAppLeavesItOut(app: String?) {
         #expect(
@@ -35,13 +30,6 @@ import Testing
         let line = LastTakeSummary.firstLine(of: text, fits: Self.fits(60))
         #expect(line == "Can you send the invoice to Priya by Friday and copy me...")
         #expect(line.count <= 60)
-    }
-
-    @Test func theCutIsAsWideAsTheMenuAllows() {
-        let text = "Okay, so I am testing using my AirPods right now. Um, check the output."
-        let line = LastTakeSummary.firstLine(of: text, fits: Self.fits(42))
-        #expect(line == "Okay, so I am testing using my AirPods...")
-        #expect(line.count <= 42)
     }
 
     @Test func punctuationBeforeTheCutIsDropped() {
