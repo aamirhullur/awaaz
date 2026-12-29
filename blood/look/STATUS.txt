@@ -129,3 +129,22 @@ SETTINGS AND PRIVACY
     the announcement of a new account, and HotkeyRecorderModel's capture and conflict rules. meetingBeforeTheCalendarWasAsked and the onboarding model pictures belong to other pages.
   - A switch that is on and disabled is clearly paler than Swift's, light and dark: Style.opacity blends in linear light. See settings-general-dockHeld.
   - blood lint screens/ refuses 7 definitions of the external objc package, as it did before these pages.
+THE MENU BAR'S PANEL AND CARDS (screens/meeting_*.blood, menu_cards, drop_card, lines_*, short_names, window_motion, menu_bar_item)
+  meeting_panel(look, v, panel) draws MeetingPanel, and panel_update(mut panel, msg, now_ms) answers with a PanelWish for the app. The host measures with
+    lines_height(mut v, excerpt), gives it to panel.list.resized with panel.lines_visible(), and calls panel.list.frame while panel.list.moves_now().
+  MenuCards holds the question, the notices and the saved card: the host empties its steps and wishes, and calls tick at next_due. card_view draws a card, mark_tag the tag.
+  meeting_item draws the menu bar item of a call for the pictures. The real item is appkit's StatusItem with the four PNGs in appkit/icons.blood.
+  A line is broken by hand (broken): AppKit moves a word down rather than leave the last one alone, and the engine does not.
+  A wheel has no end, so LinesList takes 150 ms without one as rest.
+  Pictures: snap meeting-<name of the Swift picture>, 35 of them, light and dark, looked at beside Swift's. meeting-panel-unheard has no Swift picture.
+
+  Tests: 159 pass with blood test screens/ run in <work folder>/workspace, which snap_build.py makes. In blood/ itself they are refused: ui cannot see wgpu's header there.
+
+  Pictures that differ: the phone and the marked flag are outlines, not filled. The half point lines beside "Your dictation, not kept" and over the buttons show, where Swift's
+    one pixel picture drops them. Meet names that just overflow stand 3 points higher. The wifi and battery beside the item are thinner.
+  LEFT OUT
+  - LinesFollowTests.eachScrollPhaseSaysWhoMovedTheList: SwiftUI's phases. The tests of NSScrollView and its scroller (LinesScroller): style, VoiceOver's calls, a flight that ends
+    when the list leaves its window. CardAnchorTests' watching of AppKit windows, and MeetingWindowReachTests.
+  - AskCardTests and SavedCardTests that run the whole coordinator or the calendar.
+  - The rise of a new row, the fade of Jump to Latest, a pressed button's scale, the blur behind the window.
+  - Nothing here was shown in a floating window, and none of it ran on a Mac.

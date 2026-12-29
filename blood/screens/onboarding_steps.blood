@@ -50,7 +50,7 @@ fn key_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingP
     v.row("caps", ui.Box { justify: .Center, gap: awaaz.look.Spacing.MD, pad: ui.Insets { top: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, bottom: below } }) { mut v =>
         let faces = shown_faces(recorder, m.hotkey)
         if faces.is_empty() { waiting_cap(l, mut v) }
-        for i in 0..faces.len() { key_cap(l, mut v, i, faces[i]) }
+        for i in 0..faces.len() { welcome_key_cap(l, mut v, i, faces[i]) }
     }
     v.describe_label(if recorder.is_recording { "Recording a new key" } else { m.hotkey.name() })
     if recorder.problem is .Some(problem) {
@@ -76,7 +76,7 @@ pub fn shown_faces(recorder: KeyRecorder, hotkey: awaaz.core.Hotkey) -> Vec<awaa
 const CAP: f32 = awaaz.look.Window.ONBOARDING_KEY_CAP_SIZE
 const CAP_RADIUS: f32 = awaaz.look.Window.ONBOARDING_KEY_CAP_RADIUS
 
-fn key_cap(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, index: u64, face: awaaz.models.KeyCapFace) {
+fn welcome_key_cap(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, index: u64, face: awaaz.models.KeyCapFace) {
     let label = awaaz.look.Font.ONBOARDING_KEY_CAP
     let glyph = awaaz.look.Window.ONBOARDING_KEY_CAP_SYMBOL_SIZE
     // A named key such as Space is smaller than a letter.

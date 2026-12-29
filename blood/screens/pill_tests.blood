@@ -4,7 +4,7 @@ namespace awaaz.screens
 
 priv layer SevenPoints: TextWidth { fn width(text: view str, _t: awaaz.look.Type) -> f32 { text.len().to_f32() * 7.0 } }
 
-const T0: i64 = 1_000_000
+const PILL_T0: i64 = 1_000_000
 const BIG: PillScreen = PillScreen { name: "one", visible: awaaz.core.Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } }
 
 priv struct Stage { m: awaaz.models.PreviewModel, p: Pill, w: PillPanel, now: i64, sent: Vec<PillMsg> = [] }
@@ -12,7 +12,7 @@ priv struct Stage { m: awaaz.models.PreviewModel, p: Pill, w: PillPanel, now: i6
 priv fn staged() -> Stage {
     let m = awaaz.models.PreviewModel.new()
     m.auto_hides = false
-    Stage { m, p: Pill.new(), w: PillPanel.new(), now: T0 }
+    Stage { m, p: Pill.new(), w: PillPanel.new(), now: PILL_T0 }
 }
 
 priv fn Stage.frame(mut s: Stage) {
@@ -41,7 +41,7 @@ priv fn listening(committed: str, volatile: str) -> Stage {
     s
 }
 
-priv fn words_of(n: u64) -> str {
+priv fn pill_words_of(n: u64) -> str {
     let out = ""
     for i in 0..n { out.push(if i == 0 { "words" } else { " words" }) }
     out
@@ -71,7 +71,7 @@ test "each line makes the card twenty points taller, up to five" {
     // 452 points hold ten words of five letters and nine spaces, and one word more.
     let expected: [(u64, u64, f32); 6] = [(10, 1, 63.0), (11, 2, 83.0), (22, 3, 103.0), (33, 4, 123.0), (44, 5, 143.0), (55, 6, 144.0)]
     for (words, lines, height) in expected {
-        let s = listening(words_of(words), "")
+        let s = listening(pill_words_of(words), "")
         assert s.p.line_count() == lines
         assert s.p.resting_size().h == height
         assert s.p.size().h == height
@@ -79,15 +79,15 @@ test "each line makes the card twenty points taller, up to five" {
 }
 
 test "the words' block never grows past what shows" {
-    let s = listening(words_of(900), "")
+    let s = listening(pill_words_of(900), "")
     assert s.p.line_count() == 90
     assert s.p.size() == ui.Size { w: 480.0, h: 144.0 }
     assert s.p.words.ends.len() < 40
 }
 
 test "the label holds the whole take" {
-    let s = listening(words_of(600), "")
-    assert s.p.spoken == words_of(600)
+    let s = listening(pill_words_of(600), "")
+    assert s.p.spoken == pill_words_of(600)
 }
 
 test "the card's edges only move outward while it opens" {
@@ -97,7 +97,7 @@ test "the card's edges only move outward while it opens" {
         s.m.set_phase(.Armed, s.now)
         s.pass(1000)
         s.m.set_phase(.Listening, s.now)
-        s.says(words_of(12), "")
+        s.says(pill_words_of(12), "")
         let before = s.p.size()
         let steps: u64 = 0
         for _ in 0..200 {
@@ -114,8 +114,8 @@ test "the card's edges only move outward while it opens" {
 }
 
 test "the card grows by itself while a line is added, without a step back" {
-    let s = listening(words_of(10), "")
-    s.says(words_of(11), "")
+    let s = listening(pill_words_of(10), "")
+    s.says(pill_words_of(11), "")
     let before = s.p.size()
     for _ in 0..100 {
         s.pass(8)
@@ -126,15 +126,15 @@ test "the card grows by itself while a line is added, without a step back" {
 }
 
 test "the first line stays where it was while a second comes" {
-    let s = listening(words_of(10), "")
-    s.says(words_of(11), "")
+    let s = listening(pill_words_of(10), "")
+    s.says(pill_words_of(11), "")
     for _ in 0..60 {
         s.pass(8)
         assert s.p.above.at(s.now) == 0.0
     }
-    let long = listening(words_of(50), "")
+    let long = listening(pill_words_of(50), "")
     assert long.p.above.at(long.now) == 0.0
-    long.says(words_of(51), "")
+    long.says(pill_words_of(51), "")
     long.pass(60)
     let moved = long.p.above.at(long.now)
     assert moved > 0.0 && moved < 19.0
@@ -353,6 +353,6 @@ priv fn count_frames(mut s: Stage, frames: u64) -> (u64, u64) {
 }
 
 test "a frame while the person speaks allocates nothing" {
-    let s = listening(words_of(30), " and more")
+    let s = listening(pill_words_of(30), " and more")
     assert count_frames(mut s, 100) == (0, 0)
 }

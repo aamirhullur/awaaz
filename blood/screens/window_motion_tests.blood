@@ -1,0 +1,44 @@
+namespace awaaz.screens
+
+test "a turn while dropping lands at the new rest in the time left" {
+    let motion = WindowMotion {}
+    let drop = motion.drop(10_000, 240)
+    let turned = motion.turn(10_100)
+    assert turned is .Some(_)
+    let turn = turned ?? drop
+    assert turn.lasts_ms == 140
+    assert drop.curve == .Settle && turn.curve == .Turn
+    assert !motion.lands(drop)
+    assert motion.phase != .Still
+    assert motion.lands(turn)
+    assert motion.phase == .Still
+}
+
+test "a burst of turns never stretches the drop" {
+    let motion = WindowMotion {}
+    let _ = motion.drop(10_000, 240)
+    let lasts: Vec<i64> = []
+    for now_ms in [10_100i64, 10_200, 10_300] { if motion.turn(now_ms) is .Some(turn) { lasts.push(turn.lasts_ms) } }
+    assert lasts == [140, 40, 0]
+}
+
+test "a lift during a drop is never snapped back by the drop" {
+    let motion = WindowMotion {}
+    let drop = motion.drop(10_000, 240)
+    motion.lift()
+    assert !motion.lands(drop)
+    assert motion.phase == .Lifting
+    assert motion.turn(10_100) is .None
+}
+
+test "nothing turns while still" {
+    let motion = WindowMotion {}
+    assert motion.turn(1000) is .None
+    motion.stand()
+    assert motion.turn(1000) is .None
+}
+
+test "a drop settles fast and a turn eases in" {
+    for curve in [WindowMotion.Curve.Settle, .Turn] { assert curve.at(0.0) == 0.0 && curve.at(1.0) == 1.0 && curve.at(0.5) > 0.8 }
+    assert WindowMotion.Curve.Settle.at(0.1) > WindowMotion.Curve.Turn.at(0.1)
+}

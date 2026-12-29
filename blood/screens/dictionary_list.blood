@@ -151,7 +151,7 @@ fn list_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, row: ListRow, is
     let here = v.scope_id().child("row")
     let is_hovered = v.hover_within(here)
     let on = if is_hovered && !is_selected { l.hover(l.card()) } else { ground }
-    let mark = MarkLook.of(t, on)
+    let mark = PageMarkLook.of(t, on)
     v.row("row", ui.Box { h: .Fixed(awaaz.look.Window.DICTIONARY_ROW_HEIGHT), align: .Center, gap: CELL_GAP, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, 0.0), style }) { mut v =>
         v.row("heard", ui.Box { w: .Fixed(columns.word) }) { mut v =>
             if row.heard is .Some(heard) { word_mark(l, mut v, "mark", heard, true, mark, columns.word) } else { l.text(mut v, "any", "Any spelling", t, l.text_tertiary()) }

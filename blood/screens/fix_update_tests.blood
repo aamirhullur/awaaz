@@ -127,7 +127,7 @@ test "opening another take lets go of the words" {
 }
 
 /// Every character is ten points wide.
-fn laid(text: str, width: f32) -> LaidText { lay_text(text, width) { range => (range.hi - range.lo).to_f32() * 10.0 } }
+fn laid(text: str, width: f32) -> WelcomeLaidText { lay_text(text, width) { range => (range.hi - range.lo).to_f32() * 10.0 } }
 
 fn lines_of(text: str, width: f32) -> Vec<str> { laid(text, width).lines.map { r => text[r.lo..r.hi].clone() } }
 

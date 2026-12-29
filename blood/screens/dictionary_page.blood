@@ -77,7 +77,7 @@ pub fn dictionary_page(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: 
         dictionary_header(l, mut v, page, m, inner)
         v.col("sections", ui.Box { gap: awaaz.look.Window.CARD_GAP }) { mut v =>
             learn_strip(l, mut v, m, calendar, now_ms, inner)
-            tab_bar(l, mut v, m, inner)
+            page_tab_bar(l, mut v, m, inner)
             word_list(l, mut v, page, m, calendar, now_ms, inner)
             if m.shown.tab.shows_replacements() {
                 if awaaz.models.health_lead(m.health, now_ms, calendar) is .Some(lead) { health_line(l, mut v, m, lead, inner) }
@@ -163,7 +163,7 @@ fn learn_strip(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.model
     let t = awaaz.look.Font.SETTINGS_BODY
     let font = t.font(0.0)
     let small = awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS
-    let mark = MarkLook.of(t, l.well())
+    let mark = PageMarkLook.of(t, l.well())
     let style = v.style(ui.Style { bg: .Some(l.well()), radius: awaaz.look.Radius.MD, squircle: true })
     let pad = ui.Insets.xy(side, awaaz.look.Spacing.MD)
     let .Some(phrases) = m.learn_summary.count_phrases() else {
@@ -206,7 +206,7 @@ fn learn_strip(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.model
     }
 }
 
-fn latest_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, latest: awaaz.models.DictionaryLearnSummary.Latest, when: str, mark: MarkLook, gap: f32, room: f32) {
+fn latest_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, latest: awaaz.models.DictionaryLearnSummary.Latest, when: str, mark: PageMarkLook, gap: f32, room: f32) {
     let t = awaaz.look.Font.SETTINGS_BODY
     v.row("latest", ui.Box { gap, align: .Center }) { mut v =>
         l.text(mut v, "label", "Latest:", t, l.text_secondary())
@@ -224,7 +224,7 @@ fn latest_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, latest: awaaz.
 /// How far the small count sits below the top of its larger title, for one baseline.
 const COUNT_DROP: f32 = 1.0
 
-fn tab_bar(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, width: f32) {
+fn page_tab_bar(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, width: f32) {
     let has_button = m.shown.tab.shows_replacements()
     let edge = awaaz.look.Panel.EDGE_WIDTH
     let below = awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS

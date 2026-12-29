@@ -1,0 +1,146 @@
+namespace awaaz.screens
+
+// ADR 0011 D384
+/// The list's own move to its newest line, which keeps its deadline while the line it goes to moves.
+@derive(Eq, Show)
+pub struct LinesLanding {
+    reduce_motion: bool = false
+    priv is_armed: bool = false
+    priv flight: Option<LinesLanding.Flight> = .None
+    priv bottom: Option<f64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum LinesLanding.Kind { CatchUp, Jump }
+
+@derive(Copy, Eq, Show)
+priv struct LinesLanding.Flight { target: f64, at: f64, start_ms: i64, end_ms: i64, last_ms: i64 }
+
+const ROW_MS: i64 = 160
+const JUMP_MS: i64 = 300
+
+pub fn LinesLanding.is_flying(l: LinesLanding) -> bool { l.flight is .Some(_) }
+
+fn LinesLanding.follow(mut l: LinesLanding, on: bool, bottom: f64) {
+    if on && !l.is_armed { l.bottom = .Some(bottom) }
+    l.is_armed = on
+    if !on { l.flight = .None }
+}
+
+fn LinesLanding.hold(mut l: LinesLanding) { l.flight = .None }
+
+fn LinesLanding.land(mut l: LinesLanding, kind: LinesLanding.Kind, offset: f64, bottom: f64, now_ms: i64) {
+    l.is_armed = true
+    l.bottom = .Some(bottom)
+    l.go(kind, offset, bottom, now_ms)
+}
+
+/// The rows or the view were measured again.
+fn LinesLanding.resized(mut l: LinesLanding, offset: f64, bottom: f64, now_ms: i64) {
+    let old = l.bottom ?? bottom
+    l.bottom = .Some(bottom)
+    if !l.is_armed { return }
+    if l.flight is .Some(flight) {
+        let next = flight
+        next.at = offset
+        next.target = bottom
+        l.flight = .Some(next)
+        return
+    }
+    if offset < (if old < bottom { old } else { bottom }) - 1.0 { return }
+    l.go(.CatchUp, offset, bottom, now_ms)
+}
+
+/// Lands on the next frame.
+fn LinesLanding.hurry(mut l: LinesLanding) {
+    if l.flight is .Some(flight) {
+        let next = flight
+        next.end_ms = next.start_ms
+        l.flight = .Some(next)
+    }
+}
+
+/// Where the list is at `now_ms`, or `.None` while it does not fly.
+fn LinesLanding.frame(mut l: LinesLanding, offset: f64, now_ms: i64) -> Option<f64> {
+    let .Some(flight) = l.flight else { return .None }
+    let next = flight
+    if now_ms >= next.end_ms {
+        l.flight = .None
+        return .Some(next.target)
+    }
+    let span = (next.end_ms - next.start_ms).to_f64()
+    let before = settle_curve((next.last_ms - next.start_ms).to_f64() / span)
+    let after = settle_curve((now_ms - next.start_ms).to_f64() / span)
+    if before >= 1.0 {
+        l.flight = .None
+        return .Some(next.target)
+    }
+    let share = (after - before) / (1.0 - before)
+    next.at = offset + (next.target - offset) * (if share > 0.0 { share } else { 0.0 })
+    if now_ms > next.last_ms { next.last_ms = now_ms }
+    l.flight = .Some(next)
+    .Some(next.at)
+}
+
+priv fn LinesLanding.go(mut l: LinesLanding, kind: LinesLanding.Kind, offset: f64, target: f64, now_ms: i64) {
+    if l.flight is .Some(flight) {
+        let next = flight
+        next.target = target
+        l.flight = .Some(next)
+        return
+    }
+    if (target - offset).abs() < 0.5 { return }
+    let lasts = if l.reduce_motion { 0i64 } else if kind == .Jump { JUMP_MS } else { ROW_MS }
+    l.flight = .Some(LinesLanding.Flight { target, at: offset, start_ms: now_ms, end_ms: now_ms + lasts, last_ms: now_ms })
+}
+
+/// How the panel's rows and its list settle.
+fn settle_curve(x: f64) -> f64 { bezier(0.23, 1.0, 0.32, 1.0, x) }
+
+/// The cubic curve from (0, 0) to (1, 1) with these two handles, at `x`.
+fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    if x >= 1.0 { return 1.0 }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for _ in 0..40 {
+        let t = (lo + hi) / 2.0
+        if along(x1, x2, t) < x { lo = t } else { hi = t }
+    }
+    along(y1, y2, (lo + hi) / 2.0)
+}
+
+priv fn along(a: f64, b: f64, t: f64) -> f64 {
+    let rest = 1.0 - t
+    3.0 * rest * rest * t * a + 3.0 * rest * t * t * b + t * t * t
+}
+
+// ADR 0011 D384
+/// Tells the list's own steps from moves of someone else while it flies.
+@derive(Eq, Show)
+struct LinesMoves {
+    priv is_open: bool = false
+    priv moved: bool = false
+    priv resized: bool = false
+    priv outside: bool = false
+}
+
+fn LinesMoves.open(mut m: LinesMoves) { m.is_open = true }
+fn LinesMoves.move_noted(mut m: LinesMoves) { if m.is_open { m.moved = true } }
+fn LinesMoves.resize_noted(mut m: LinesMoves) { if m.is_open { m.resized = true } }
+
+fn LinesMoves.frame(mut m: LinesMoves) {
+    if m.moved && !m.resized { m.outside = true }
+    m.moved = false
+    m.resized = false
+}
+
+/// Who moved the list since the last report, or `.None` when it did not fly.
+fn LinesMoves.report(mut m: LinesMoves, is_flying: bool) -> Option<LinesFollow.Mover> {
+    if !m.is_open { return .None }
+    let mover: LinesFollow.Mover = if m.outside || (m.moved && !m.resized) { .Nobody } else { .List }
+    m.outside = false
+    m.moved = false
+    if !is_flying { m = LinesMoves {} }
+    .Some(mover)
+}

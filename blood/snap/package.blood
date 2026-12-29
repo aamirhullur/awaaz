@@ -1,0 +1,14 @@
+/// `awaaz.snap`: the program that draws awaaz.screens' pictures.
+Package {
+    name: "awaaz.snap"
+    entry: "awaaz.snap.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "awaaz.screens", caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.db" }
+        Dep { name: "awaaz.db.plain", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

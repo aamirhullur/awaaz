@@ -32,18 +32,18 @@ fn row_words<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, spec: RowSpec) {
     if spec.is_fact { l.symbol_in(mut v, "check", awaaz.look.Symbol.GRANTED, awaaz.look.Type { size: awaaz.look.Window.FACT_SYMBOL_SIZE }, awaaz.look.Window.FACT_SYMBOL_COLUMN, l.success()) }
     v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
         l.text(mut v, "title", spec.title, awaaz.look.Card.ROW_TITLE, l.text_primary())
-        wrapped(mut v, "detail", spec.detail, if spec.mono { awaaz.look.Font.MONO_META } else { awaaz.look.Card.ROW_DETAIL }, spec.ink ?? l.text_tertiary())
+        settings_wrapped(mut v, "detail", spec.detail, if spec.mono { awaaz.look.Font.MONO_META } else { awaaz.look.Card.ROW_DETAIL }, spec.ink ?? l.text_tertiary())
     }
 }
 
 /// Text that wraps in the width it gets.
-fn wrapped<Msg>(mut v: ui.View<Msg>, key: str, text: str, t: awaaz.look.Type, ink: ui.Color) {
+fn settings_wrapped<Msg>(mut v: ui.View<Msg>, key: str, text: str, t: awaaz.look.Type, ink: ui.Color) {
     let style = v.style(ui.Style { font: t.font(0.0), color: .Some(ink) })
     v.text_box(key, text, .Fill, .Hug, style)
 }
 
 /// `text` as it fits in `width`, cut with an ellipsis; `in_middle` keeps both ends.
-fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32, in_middle: bool = false) -> str {
+fn settings_fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32, in_middle: bool = false) -> str {
     let font = t.font(0.0)
     if v.measure_text(text, font) <= width { return text.clone() }
     let keep = text.len()

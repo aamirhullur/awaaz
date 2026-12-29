@@ -45,7 +45,7 @@ fn draw_side(d: Desk, mut v: ui.View<Msg>) {
         awaaz.screens.sidebar(d.look, mut v, awaaz.screens.Sidebar {
             page: shown_page(d.app.stored.page), missed_today: d.app.history.missed_today_count(), status: d.mini_status()
             key_name: d.app.stored.main.hotkey.name(), taps_to_toggle: d.app.stored.main.taps_to_toggle
-            levels: d.takes.preview.levels.buckets.clone(), tag: d.app.flavor.tag() ?? ""
+            tag: d.app.flavor.tag() ?? ""
         })
     }
 }

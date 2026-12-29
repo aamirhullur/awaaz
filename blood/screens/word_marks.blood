@@ -2,7 +2,7 @@
 namespace awaaz.screens
 
 @derive(Copy)
-struct MarkLook {
+struct PageMarkLook {
     t: awaaz.look.Type
     pad: f32
     radius: f32
@@ -12,12 +12,12 @@ struct MarkLook {
 }
 
 /// The Dictionary page's marks.
-fn MarkLook.of(t: awaaz.look.Type, on: ui.Color) -> MarkLook { MarkLook { t, pad: awaaz.look.Window.PAIR_TINT_INSET, radius: awaaz.look.Radius.XS, opacity: awaaz.look.Window.PAIR_TINT_OPACITY, on } }
+fn PageMarkLook.of(t: awaaz.look.Type, on: ui.Color) -> PageMarkLook { PageMarkLook { t, pad: awaaz.look.Window.PAIR_TINT_INSET, radius: awaaz.look.Radius.XS, opacity: awaaz.look.Window.PAIR_TINT_OPACITY, on } }
 
 /// How far down its line the line through a word is.
 const STRIKE_SHARE: f32 = 0.6
 
-fn word_mark<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, text: str, is_heard: bool, look: MarkLook, room: f32) {
+fn word_mark<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, text: str, is_heard: bool, look: PageMarkLook, room: f32) {
     let ink = if is_heard { l.listening() } else { l.writing() }
     let shown = awaaz.look.fitted(mut v, text, look.t, room - 2.0 * look.pad)
     let wide = v.measure_text(shown, look.t.font(0.0))
@@ -36,7 +36,7 @@ fn pair_arrow<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str) {
 }
 
 /// Both marks with the arrow between them, `gap` apart, in at most `room`.
-fn word_pair<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, heard: str, written: str, look: MarkLook, gap: f32, room: f32) {
+fn word_pair<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, heard: str, written: str, look: PageMarkLook, gap: f32, room: f32) {
     let left = room - 2.0 * gap - awaaz.look.symbol_box(awaaz.look.Window.PAIR_ARROW_SIZE)
     let font = look.t.font(0.0)
     let heard_wide = v.measure_text(heard, font) + 2.0 * look.pad

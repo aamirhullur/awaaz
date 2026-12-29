@@ -10,7 +10,7 @@ pub struct TextPiece {
 }
 
 /// The text broken into lines, each `Leading.TAKE_TEXT` high.
-pub struct LaidText {
+pub struct WelcomeLaidText {
     pub lines: Vec<awaaz.core.Range> = []
     pub pieces: Vec<TextPiece> = []
 }
@@ -23,8 +23,8 @@ fn piece_at(text: str, at: u64) -> awaaz.core.Range {
 }
 
 /// Breaks `text` into lines no wider than `width`; `measure` gives how wide the bytes of a range are on one line.
-pub fn lay_text(text: str, width: f32, measure: |awaaz.core.Range| -> f32) -> LaidText {
-    let laid = LaidText {}
+pub fn lay_text(text: str, width: f32, measure: |awaaz.core.Range| -> f32) -> WelcomeLaidText {
+    let laid = WelcomeLaidText {}
     let line = awaaz.core.Range { lo: 0, hi: 0 }
     let first: u64 = 0
     let at: u64 = 0
@@ -64,7 +64,7 @@ pub fn lay_text(text: str, width: f32, measure: |awaaz.core.Range| -> f32) -> La
 }
 
 /// The piece under a point of the text's box, or the nearest one on its line; an empty range where there is no text.
-pub fn LaidText.at(t: LaidText, x: f32, y: f32) -> awaaz.core.Range {
+pub fn WelcomeLaidText.at(t: WelcomeLaidText, x: f32, y: f32) -> awaaz.core.Range {
     let last = t.lines.len() - 1
     let line = std.num.min((std.num.max(y, 0.0) / awaaz.look.Leading.TAKE_TEXT).floor().to_u64(), last)
     let found = awaaz.core.Range { lo: t.lines[line].lo, hi: t.lines[line].lo }
@@ -77,7 +77,7 @@ pub fn LaidText.at(t: LaidText, x: f32, y: f32) -> awaaz.core.Range {
 }
 
 /// The rectangles behind `range`, one a line, in the text's box.
-pub fn LaidText.rects(t: LaidText, range: awaaz.core.Range) -> Vec<awaaz.fixes.Rect> {
+pub fn WelcomeLaidText.rects(t: WelcomeLaidText, range: awaaz.core.Range) -> Vec<awaaz.fixes.Rect> {
     let found: Vec<awaaz.fixes.Rect> = []
     let height = awaaz.look.Leading.TAKE_TEXT.to_f64()
     let shown: Option<u64> = .None
@@ -95,7 +95,7 @@ pub fn LaidText.rects(t: LaidText, range: awaaz.core.Range) -> Vec<awaaz.fixes.R
 }
 
 /// The rectangle around all of `range`.
-pub fn LaidText.bounds(t: LaidText, range: awaaz.core.Range) -> awaaz.fixes.Rect {
+pub fn WelcomeLaidText.bounds(t: WelcomeLaidText, range: awaaz.core.Range) -> awaaz.fixes.Rect {
     let rects = t.rects(range)
     if rects.is_empty() { return awaaz.fixes.Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 } }
     let out = rects[0]
@@ -106,7 +106,7 @@ pub fn LaidText.bounds(t: LaidText, range: awaaz.core.Range) -> awaaz.fixes.Rect
     out
 }
 
-fn take_text_laid(mut v: ui.View<TakesMsg>, text: str, width: f32) -> LaidText {
+fn take_text_laid(mut v: ui.View<TakesMsg>, text: str, width: f32) -> WelcomeLaidText {
     let font = awaaz.look.Font.TAKE_TEXT.font(0.0)
     lay_text(text, width) { range => v.measure_text(text[range.lo..range.hi], font) }
 }
@@ -138,7 +138,7 @@ fn fixable_text(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, key: str, text: st
     v.on_input { move e => fix_input(e, laid, fix) }
 }
 
-fn fix_input(e: ui.InputEvent, laid: LaidText, fix: TakeFix) -> ui.Reply<TakesMsg> {
+fn fix_input(e: ui.InputEvent, laid: WelcomeLaidText, fix: TakeFix) -> ui.Reply<TakesMsg> {
     let at = laid.at(e.x - e.rect.x, e.y - e.rect.y)
     match e.kind {
         .Down { button, clicks } => if button == .Left {

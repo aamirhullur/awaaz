@@ -38,7 +38,7 @@ fn learned_card(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, word: awaaz.models
     let gap = awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS
     let style = v.style(ui.Style { bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH / 2.0, border: .Some(l.separator()), radius: awaaz.look.Radius.MD, squircle: true })
     v.col("card", ui.Box { gap: awaaz.look.Spacing.XS, pad, style }) { mut v =>
-        let mark = MarkLook { t: awaaz.look.Font.HISTORY_ROW, pad: awaaz.look.Today.LEARNED_WASH_PADDING, radius: awaaz.look.Today.LEARNED_WASH_RADIUS, opacity: awaaz.look.Today.LEARNED_WASH_OPACITY, on: face }
+        let mark = PageMarkLook { t: awaaz.look.Font.HISTORY_ROW, pad: awaaz.look.Today.LEARNED_WASH_PADDING, radius: awaaz.look.Today.LEARNED_WASH_RADIUS, opacity: awaaz.look.Today.LEARNED_WASH_OPACITY, on: face }
         word_pair(l, mut v, "pair", word.heard, word.written, mark, gap, width - pad.left - pad.right)
         v.describe_label("Heard ${word.heard}, now written ${word.written}")
         let t = awaaz.look.Today.LEARNED_ORIGIN

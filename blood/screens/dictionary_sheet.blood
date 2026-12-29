@@ -46,7 +46,7 @@ fn sheet_preview(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, draft: awaaz
     let gap = awaaz.look.Spacing.SM
     let t = awaaz.look.Sheet.PREVIEW
     let room = width - 2.0 * side
-    let mark = MarkLook.of(t, l.well())
+    let mark = PageMarkLook.of(t, l.well())
     let shown = draft.preview()
     v.row("preview", ui.Box { h: .Fixed(awaaz.look.Sheet.PREVIEW_HEIGHT), align: .Center, gap, pad: ui.Insets.xy(side, 0.0), style }) { mut v =>
         match shown {

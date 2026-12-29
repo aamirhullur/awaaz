@@ -1,0 +1,189 @@
+/// The panel a call has while it records: what it is called, who is on it, the last lines, and the buttons.
+namespace awaaz.screens
+
+@derive(Copy, Eq, Show)
+pub enum PanelMsg {
+    Mark
+    Pause
+    End
+    /// The item's menu, from the panel's corner.
+    Menu
+    AudioSettings
+    /// Latest was pressed.
+    Latest
+    /// The wheel over the lines, `dy` positive toward the newest.
+    Wheel { dx: f32, dy: f32, precise: bool }
+}
+
+// ADR 0011 D378
+/// What the panel is drawn from.
+pub struct MeetingPanel {
+    // ADR 0017 D50
+    /// The call app, `.None` when every app's sound is recorded.
+    pub app_name: Option<str> = .None
+    /// The path its icon is drawn from, empty for none.
+    pub app_icon: str = ""
+    pub minute: i64 = 0
+    pub is_paused: bool = false
+    pub excerpt: awaaz.models.MeetingExcerpt = awaaz.models.MeetingExcerpt.new()
+    // ADR 0011 D423
+    /// The title the calendar gave the call.
+    pub title: Option<str> = .None
+    pub call_unheard: bool = false
+    // ADR 0011 D397
+    pub people: Vec<str> = []
+    pub mark_keys: Vec<awaaz.models.KeyCapFace> = mark_keys(false)
+    pub list: LinesList = LinesList {}
+}
+
+// ADR 0004 D86
+/// Control Option M, and Shift with them in Awaaz Dev.
+pub fn mark_keys(is_dev: bool) -> Vec<awaaz.models.KeyCapFace> {
+    let faces: Vec<awaaz.models.KeyCapFace> = [awaaz.models.modifier_face(.Control), awaaz.models.modifier_face(.Option)]
+    if is_dev { faces.push(awaaz.models.modifier_face(.Shift)) }
+    faces.push(awaaz.models.KeyCapFace { symbol: .None, label: "M", spoken: "M" })
+    faces
+}
+
+/// What a press in the panel asks of the app.
+@derive(Copy, Eq, Show)
+pub enum PanelWish { None, Mark, SetPaused(bool), End, OpenMenu, OpenAudioSettings }
+
+/// Moves the list, or says what the app has to do.
+pub fn panel_update(mut p: MeetingPanel, msg: PanelMsg, now_ms: i64) -> PanelWish {
+    match msg {
+        .Mark => if p.is_paused { .None } else { .Mark }
+        .Pause => .SetPaused(!p.is_paused)
+        .End => .End
+        .Menu => .OpenMenu
+        .AudioSettings => .OpenAudioSettings
+        .Latest => {
+            p.list.jump(now_ms)
+            .None
+        }
+        .Wheel { dx, dy, precise } => {
+            p.list.wheeled(dx.to_f64(), dy.to_f64(), precise, now_ms)
+            .None
+        }
+    }
+}
+
+pub fn MeetingPanel.call(p: MeetingPanel) -> str { if p.app_name is .Some(app) { "${app} call" } else { "Meeting" } }
+
+pub fn MeetingPanel.short_names(p: MeetingPanel) -> ShortNames {
+    let all = p.people.clone()
+    for row in p.excerpt.rows { if row.name() is .Some(name) { all.push(name.clone()) } }
+    ShortNames.of(all)
+}
+
+/// The height the lines have on the panel.
+pub fn MeetingPanel.lines_visible(p: MeetingPanel) -> f32 {
+    awaaz.look.Meeting.LINES_HEIGHT + awaaz.look.Meeting.SECTION_GAP + awaaz.look.Meeting.LINES_END - (if p.call_unheard { awaaz.look.Meeting.UNHEARD_SECTION } else { 0.0 })
+}
+
+/// The panel, `Meeting.WIDTH` wide.
+pub fn meeting_panel(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, p: MeetingPanel) {
+    let gap = awaaz.look.Meeting.SECTION_GAP
+    let names = p.short_names()
+    meeting_surface(l, mut v, "panel", .Fixed(awaaz.look.Meeting.WIDTH), awaaz.look.Meeting.RADIUS, ui.Insets.xy(awaaz.look.Meeting.PADDING, awaaz.look.Meeting.PADDING_VERTICAL)) { mut v =>
+        panel_header(l, mut v, p)
+        if !p.people.is_empty() {
+            v.col("people", ui.Box { pad: ui.Insets { top: awaaz.look.Meeting.PEOPLE_GAP } }) { mut v => panel_people_line(l, mut v, p.people, names) }
+        }
+        v.col("gap", ui.Box { h: .Fixed(gap - 1.0) }) { mut _ => {} }
+        if p.call_unheard {
+            thin_line(l, mut v, "unheardLine")
+            v.col("unheardSection", ui.Box { pad: ui.Insets { top: gap, bottom: gap - 1.0 } }) { mut v => unheard_row(l, mut v) }
+        }
+        thin_line(l, mut v, "linesLine")
+        panel_lines(l, mut v, p, names)
+        thin_line(l, mut v, "controlsLine")
+        v.col("controlsSection", ui.Box { pad: ui.Insets { top: gap } }) { mut v => panel_controls(l, mut v, p) }
+    }
+}
+
+priv fn inner_width() -> f32 { awaaz.look.Meeting.WIDTH - 2.0 * awaaz.look.Meeting.PADDING }
+
+priv fn panel_header(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, p: MeetingPanel) {
+    let side = awaaz.look.Meeting.APP_ICON_SIZE
+    let gap = awaaz.look.Meeting.HEADER_GAP
+    let state = if p.is_paused { "Paused" } else { "${p.minute}m" }
+    let ink = if p.is_paused { l.text_primary() } else { l.text_secondary() }
+    v.row("header", ui.Box { gap, align: .Center }) { mut v =>
+        if p.app_icon.is_empty() {
+            l.symbol_in(mut v, "icon", awaaz.look.Symbol.MEETING_FALLBACK_APP, awaaz.look.Type { size: 13.0 }, side, l.text_secondary())
+        } else {
+            v.icon("icon", p.app_icon, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File })
+            v.decorative()
+        }
+        let menu = awaaz.look.symbol_box(awaaz.look.Meeting.MORE.size)
+        let room = inner_width() - side - menu - 4.0 * gap - v.measure_text(state, awaaz.look.Meeting.STATE.font(0.0))
+        let call = p.call()
+        let title = if p.title is .Some(given) { given.clone() } else { call.clone() }
+        let shown = panel_fitted(mut v, title, awaaz.look.Meeting.TITLE, room, false)
+        l.text(mut v, "title", shown, awaaz.look.Meeting.TITLE, l.text_primary())
+        v.describe_label(if p.title is .Some(_) { "${title}, ${call}" } else { call })
+        v.row("space", ui.Box {}) { mut _ => {} }
+        l.text(mut v, "state", state, awaaz.look.Meeting.STATE, ink)
+        v.describe_label(if p.is_paused { state } else { "${p.minute} minutes" })
+        v.row("menu", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(menu, menu) }) { mut v =>
+            l.symbol(mut v, "symbol", awaaz.look.Symbol.MEETING_MENU, awaaz.look.Meeting.MORE, l.text_tertiary())
+        }
+        v.describe_label("Awaaz Menu")
+        v.on_click(.Menu)
+    }
+}
+
+// ADR 0011 D396
+priv fn unheard_row(l: awaaz.look.Look, mut v: ui.View<PanelMsg>) {
+    let on = l.background()
+    v.stack("unheard", ui.Box { h: .Fixed(awaaz.look.Meeting.UNHEARD_HEIGHT) }) { mut v =>
+        let style = v.style(ui.Style { hover_bg: .Some(l.selection(on)), pressed_bg: .Some(l.meeting_highlight(on)), radius: awaaz.look.Meeting.UNHEARD_RADIUS, squircle: true })
+        v.row("row", ui.Box { h: .Fill, gap: awaaz.look.Meeting.HEADER_GAP, style }) { mut v =>
+            l.symbol_in(mut v, "symbol", awaaz.look.Symbol.MEETING_UNHEARD, awaaz.look.Meeting.UNHEARD_GLYPH, awaaz.look.Meeting.APP_ICON_SIZE, l.text_secondary())
+            v.col("words", ui.Box { gap: awaaz.look.Meeting.LINE_SPACING }) { mut v =>
+                l.text(mut v, "title", awaaz.models.MeetingMenu.UNHEARD_LINE, awaaz.look.Meeting.LINE, l.text_primary())
+                v.row("action", ui.Box { gap: awaaz.look.Meeting.KEYCAP_GAP * 2.0, align: .Center }) { mut v =>
+                    l.text(mut v, "text", "Turn on System Audio Recording", awaaz.look.Meeting.LINE, l.text_secondary())
+                    l.symbol(mut v, "arrow", awaaz.look.Symbol.MEETING_OPEN_SETTINGS, awaaz.look.Meeting.DIVIDER.weighing(.Semibold), l.text_secondary())
+                }
+            }
+        }
+        v.describe_label("Awaaz can't hear the call. Turn on System Audio Recording")
+        v.on_click(.AudioSettings)
+    }
+}
+
+priv fn panel_controls(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, p: MeetingPanel) {
+    let on = l.control()
+    v.row("controls", ui.Box { gap: awaaz.look.Meeting.FLAG_GAP, align: .Center }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(on), pressed_bg: .Some(l.well_deep()), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.hairline(on))
+            radius: awaaz.look.Control.RADIUS, squircle: true, opacity: if p.is_paused { awaaz.look.Control.DISABLED_OPACITY } else { 1.0 }
+        })
+        let font = awaaz.look.Control.SMALL_FONT
+        v.row("mark", ui.Box { w: .Hug, h: .Fixed(awaaz.look.Control.SMALL_HEIGHT), align: .Center, gap: awaaz.look.Control.SYMBOL_GAP, pad: ui.Insets.xy(awaaz.look.Control.SMALL_PADDING, 0.0), style }) { mut v =>
+            l.symbol(mut v, "flag", awaaz.look.Symbol.MEETING_MARK_BUTTON, awaaz.look.Type { size: font.size * awaaz.look.SMALL_SYMBOL, weight: font.weight }, l.accent())
+            l.text(mut v, "title", "Mark", font, l.text_primary())
+            v.row("keys", ui.Box { w: .Hug, gap: awaaz.look.Meeting.KEYCAP_GAP }) { mut v => for i in 0..p.mark_keys.len() { key_cap(l, mut v, i, p.mark_keys[i], on) } }
+        }
+        let spoken: Vec<str> = [face.spoken.clone() for face in p.mark_keys]
+        v.describe_label("Mark. ${std.text.join(spoken, " ")}")
+        if !p.is_paused { v.on_click(.Mark) }
+        v.row("space", ui.Box {}) { mut _ => {} }
+        l.button(mut v, "pause", if p.is_paused { "Resume" } else { "Pause" }, awaaz.look.ButtonSpec { small: true }, .Pause)
+        l.button(mut v, "end", "End", awaaz.look.ButtonSpec { small: true }, .End)
+    }
+}
+
+priv fn key_cap(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, index: u64, face: awaaz.models.KeyCapFace, on: ui.Color) {
+    let side = awaaz.look.Meeting.KEYCAP_SIZE
+    let fill = l.selection(on)
+    let style = v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(wash_half(l.hairline(fill), fill)), radius: awaaz.look.Meeting.KEYCAP_RADIUS, squircle: true })
+    v.row_ix(index, ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v =>
+        if face.symbol is .Some(name) {
+            l.symbol(mut v, "face", name, awaaz.look.Meeting.KEYCAP, l.text_secondary())
+        } else { l.text(mut v, "face", face.label, awaaz.look.Meeting.KEYCAP, l.text_secondary()) }
+    }
+    v.decorative()
+}

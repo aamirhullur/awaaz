@@ -1,0 +1,15 @@
+namespace awaaz.screens
+
+test "each person is their first name unless another shares it" {
+    let zoe = "Zo\u{EB} \u{C5}ngstr\u{F6}m"
+    let names = ShortNames.of(["Tamsin Rook", "Odile Fenwick", "Odile Marsh", "Bram Kessler", "Bram Kline", "Bram", zoe.clone()])
+    assert names.at("Tamsin Rook") == "Tamsin"
+    assert names.at("Odile Fenwick") == "Odile F."
+    assert names.at("Odile Marsh") == "Odile M."
+    // The same initial is no help.
+    assert names.at("Bram Kessler") == "Bram Kessler"
+    assert names.at("Bram Kline") == "Bram Kline"
+    assert names.at("Bram") == "Bram"
+    assert names.at(zoe) == "Zo\u{EB}"
+    assert names.at("Someone Unknown") == "Someone Unknown"
+}

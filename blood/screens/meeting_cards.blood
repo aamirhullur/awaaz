@@ -1,0 +1,132 @@
+/// The cards that hang from the menu bar item, and the tag that says a moment was marked.
+namespace awaaz.screens
+
+/// The call app's icon on a card, or a phone where it has none.
+fn card_icon<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, icon: str) {
+    let side = awaaz.look.Meeting.ASK_ICON_SIZE
+    if icon == DRAWN_ICON {
+        v.canvas_static("icon", ui.Size { w: side, h: side }) { mut c => stand_in_icon(mut c, side) }
+    } else if !icon.is_empty() {
+        v.icon("icon", icon, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File })
+    } else {
+        let tile = v.style(ui.Style { bg: .Some(l.selection(l.background())), radius: awaaz.look.Meeting.ASK_ICON_RADIUS, squircle: true })
+        v.row("icon", ui.Box { align: .Center, justify: .Center, style: tile, ..ui.Box.fixed(side, side) }) { mut v =>
+            l.symbol(mut v, "phone", awaaz.look.Symbol.MEETING_FALLBACK_APP, awaaz.look.Meeting.ASK_FALLBACK_GLYPH, l.text_secondary())
+        }
+    }
+    v.decorative()
+}
+
+/// The made-up icon of the Swift pictures.
+const DRAWN_ICON: str = "drawn"
+
+priv fn stand_in_icon(mut c: ui.canvas.Ctx, side: f32) {
+    let unit = side / 64.0
+    let ink = srgb(0.29, 0.12, 0.36)
+    let (lo, hi, r) = (4.0 * unit, 60.0 * unit, 14.0 * unit)
+    for (x, y) in [(lo + r, lo + r), (hi - r, lo + r), (lo + r, hi - r), (hi - r, hi - r)] { awaaz.look.disc(mut c, ui.canvas.Pt.new(x, y), r, ink) }
+    c.line(ui.canvas.Pt.new(lo + r, side / 2.0), ui.canvas.Pt.new(hi - r, side / 2.0), ui.canvas.StrokeStyle { width: hi - lo, ink })
+    c.line(ui.canvas.Pt.new(lo, side / 2.0), ui.canvas.Pt.new(hi, side / 2.0), ui.canvas.StrokeStyle { width: hi - lo - 2.0 * r, ink })
+    awaaz.look.disc(mut c, ui.canvas.Pt.new(side / 2.0, side / 2.0), 12.0 * unit, srgb(0.96, 0.76, 0.27))
+}
+
+/// How wide the small buttons are, as the texts beside them need to know.
+const KEEP_WIDTH: f32 = 48.0
+const STOP_WIDTH: f32 = 46.0
+
+// ADR 0011 D387
+/// An icon, two texts and what `controls` draws, which is `reserved` wide.
+priv fn call_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, icon: str, title: str, detail: str, reserved: f32, controls: |mut ui.View<CardMsg>| -> ()) {
+    let side = awaaz.look.Meeting.PADDING
+    let pad = ui.Insets { left: side, top: side, right: side, bottom: awaaz.look.Meeting.CARD_PADDING_BOTTOM }
+    meeting_surface(l, mut v, "card", .Fixed(awaaz.look.Meeting.ASK_WIDTH), awaaz.look.Meeting.RADIUS, pad) { mut v =>
+        v.row("row", ui.Box { gap: awaaz.look.Meeting.CARD_GAP, align: .Center }) { mut v =>
+            card_icon(l, mut v, icon)
+            let room = awaaz.look.Meeting.ASK_WIDTH - 2.0 * side - awaaz.look.Meeting.ASK_ICON_SIZE - 3.0 * awaaz.look.Meeting.CARD_GAP - reserved
+            let shown_title = two_lines(mut v, title, awaaz.look.Meeting.TITLE, room)
+            let shown_detail = stacked(broken(mut v, detail, awaaz.look.Meeting.CARD_DETAIL, room))
+            v.col("words", ui.Box { gap: awaaz.look.Meeting.CARD_TEXT_GAP }) { mut v =>
+                l.paragraph(mut v, "title", shown_title, awaaz.look.Meeting.TITLE, 0.0, 0.0, 0.0, l.text_primary())
+                l.paragraph(mut v, "detail", shown_detail, awaaz.look.Meeting.CARD_DETAIL, 0.0, 0.0, 0.0, l.text_secondary())
+            }
+            v.row("controls", ui.Box { w: .Hug, gap: awaaz.look.Meeting.CARD_BUTTON_GAP, align: .Center }) { mut v => controls(mut v) }
+        }
+    }
+}
+
+/// Asks whether to keep a call. `icon` is the path of the app the call is known by, empty for none.
+pub fn ask_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, ask: CallAsk, icon: str) {
+    call_card(l, mut v, icon, ask.title(), ask.detail(), KEEP_WIDTH + awaaz.look.Meeting.CARD_BUTTON_GAP + awaaz.look.Meeting.CLOSE_SIZE) { mut v =>
+        l.button(mut v, "keep", "Keep", awaaz.look.ButtonSpec { kind: .Primary, small: true }, .Keep)
+        v.describe_label("Keep. ${ask.keep_hint()}")
+        // ADR 0017 D56
+        let round = v.style(ui.Style { bg: .Some(l.selection(l.background())), corners: .Circle })
+        let side = awaaz.look.Meeting.CLOSE_SIZE
+        v.row("notNow", ui.Box { align: .Center, justify: .Center, style: round, ..ui.Box.fixed(side, side) }) { mut v =>
+            l.symbol(mut v, "symbol", "xmark", awaaz.look.Meeting.CLOSE_GLYPH, l.text_secondary())
+        }
+        v.describe_label(CallAsk.NOT_NOW)
+        v.on_click(.NotNow)
+    }
+}
+
+// ADR 0017 D56
+/// Says that a call is kept by its rule, with a way to stop.
+pub fn keeping_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, title: str, icon: str) {
+    call_card(l, mut v, icon, title, CallAsk.PROMISE, STOP_WIDTH) { mut v =>
+        l.button(mut v, "stop", "Stop", awaaz.look.ButtonSpec { small: true }, .Stop)
+        v.describe_label("Stop. ${CallAsk.STOP_HINT}")
+    }
+}
+
+// ADR 0011 D386
+/// A meeting that was just saved.
+pub fn saved_card(l: awaaz.look.Look, mut v: ui.View<CardMsg>, saved: awaaz.models.SavedMeeting) {
+    let side = awaaz.look.Meeting.PADDING
+    let pad = ui.Insets { left: side, top: side, right: side, bottom: awaaz.look.Meeting.CARD_PADDING_BOTTOM }
+    meeting_surface(l, mut v, "card", .Fixed(awaaz.look.Meeting.CARD_WIDTH), awaaz.look.Meeting.RADIUS, pad) { mut v =>
+        v.row("row", ui.Box { gap: awaaz.look.Meeting.CARD_GAP, align: .Center }) { mut v =>
+            let check = awaaz.look.Meeting.CHECK_SIZE
+            v.canvas_static("check", ui.Size { w: check, h: check }) { mut c =>
+                awaaz.look.disc(mut c, ui.canvas.Pt.new(check / 2.0, check / 2.0), check / 2.0, l.success())
+                let pen = ui.canvas.StrokeStyle { width: 1.6, ink: l.on_accent(), caps: ui.CAP_ROUND }
+                c.line(ui.canvas.Pt.new(5.0, 8.4), ui.canvas.Pt.new(7.1, 10.8), pen)
+                c.line(ui.canvas.Pt.new(7.1, 10.8), ui.canvas.Pt.new(11.0, 5.2), pen)
+            }
+            v.decorative()
+            v.col("words", ui.Box { gap: awaaz.look.Meeting.CARD_TEXT_GAP }) { mut v =>
+                l.text(mut v, "title", "Saved", awaaz.look.Meeting.TITLE, l.text_primary())
+                l.text(mut v, "summary", saved.summary(), awaaz.look.Meeting.CARD_DETAIL, l.text_secondary())
+                // ADR 0017 D53
+                if saved.reason() is .Some(reason) { l.text(mut v, "reason", reason, awaaz.look.Meeting.CARD_DETAIL, l.text_secondary()) }
+            }
+            l.button(mut v, "open", "Open", awaaz.look.ButtonSpec { kind: .Primary, small: true }, .Open)
+            v.describe_label("Open. Shows the meeting")
+        }
+    }
+}
+
+/// The card `content` is; `icon` finds the path of the first app that is here among these.
+pub fn card_view(l: awaaz.look.Look, mut v: ui.View<CardMsg>, content: CardContent, icon: ([str]) -> str) {
+    match content {
+        .Ask { ask, call } => ask_card(l, mut v, ask, icon(icon_apps(call)))
+        .Keeping { title, call } => keeping_card(l, mut v, title, icon(icon_apps(call)))
+        .Saved(saved) => saved_card(l, mut v, saved)
+    }
+}
+
+// ADR 0011 D379
+/// Shown for a moment under the item when the person marks one.
+pub fn mark_tag(l: awaaz.look.Look, mut v: ui.View<CardMsg>, minute: i64) {
+    let t = awaaz.look.Meeting.TAG
+    let pad = ui.Insets.xy(awaaz.look.Meeting.TAG_PADDING, (awaaz.look.Meeting.TAG_HEIGHT - t.line()) / 2.0)
+    meeting_surface(l, mut v, "tag", .Hug, awaaz.look.Meeting.TAG_RADIUS, pad) { mut v => tag_row(l, mut v, minute) }
+}
+
+priv fn tag_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, minute: i64) {
+    let t = awaaz.look.Meeting.TAG
+    v.row("row", ui.Box { w: .Hug, gap: awaaz.look.Meeting.TAG_GAP, align: .Center }) { mut v =>
+        l.symbol(mut v, "flag", awaaz.look.Symbol.MEETING_MARK, awaaz.look.Type { size: t.size * awaaz.look.SMALL_SYMBOL, weight: t.weight }, l.accent())
+        l.text(mut v, "text", "Marked at ${minute}m", t, l.text_primary())
+    }
+}

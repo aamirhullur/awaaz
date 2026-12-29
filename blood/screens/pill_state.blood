@@ -274,7 +274,7 @@ priv fn Pill.take_hint(mut p: Pill, m: awaaz.models.PreviewModel, still: bool, n
     if p.hint_of != hint {
         p.hint_of = hint.to_owned()
         let row = m.card_width.to_f32() - 2.0 * awaaz.look.Panel.PADDING_HORIZONTAL
-        p.hint = fitted(hint, row * awaaz.look.Panel.HINT_MAX_WIDTH_FRACTION)
+        p.hint = pill_fitted(hint, row * awaaz.look.Panel.HINT_MAX_WIDTH_FRACTION)
         p.hint_width = tracked_line(p.hint, awaaz.look.Font.PANEL_HINT, awaaz.look.Tracking.PANEL_CAPTION)
     }
     let shows: f64 = if m.is_card && !hint.is_empty() { 1.0 } else { 0.0 }
@@ -282,7 +282,7 @@ priv fn Pill.take_hint(mut p: Pill, m: awaaz.models.PreviewModel, still: bool, n
 }
 
 /// The hint, cut short at its end where it is wider than `width`.
-priv fn fitted(text: view str, width: f32) -> str needs { TextWidth } {
+priv fn pill_fitted(text: view str, width: f32) -> str needs { TextWidth } {
     let (font, tracking) = (awaaz.look.Font.PANEL_HINT, awaaz.look.Tracking.PANEL_CAPTION)
     if tracked_line(text, font, tracking) <= width { return text.to_owned() }
     let kept: u64 = 0

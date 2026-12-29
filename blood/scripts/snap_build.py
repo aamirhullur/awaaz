@@ -66,7 +66,7 @@ def main() -> int:
     members = []
     library = folders_by_name(checkout / "pkg")
     ours = folders_by_name(HERE)
-    wanted = needed(["awaaz.screens"], library | ours)
+    wanted = needed(["awaaz.snap"], library | ours)
     for name in sorted(wanted & library.keys()):
         folder = library[name]
         inner = {p for p in library.values() if p != folder and folder in p.parents}
@@ -81,7 +81,7 @@ def main() -> int:
     text = f'Workspace {{\n    toolchain: "0.0.26"\n    members: [{listed}]\n}}\n'
     if not (workspace / "workspace.blood").exists() or (workspace / "workspace.blood").read_text() != text:
         (workspace / "workspace.blood").write_text(text)
-    return subprocess.run([shutil.which("blood") or "blood", "build", "screens/", "-o", str(work / "snap")], cwd=workspace).returncode
+    return subprocess.run([shutil.which("blood") or "blood", "build", "snap/", "-o", str(work / "snap")], cwd=workspace).returncode
 
 
 if __name__ == "__main__":

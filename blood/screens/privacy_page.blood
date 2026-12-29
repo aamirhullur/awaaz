@@ -65,7 +65,7 @@ pub fn privacy_page(l: awaaz.look.Look, mut v: ui.View<PrivacyMsg>, page: Privac
         }
         if s.history.error is .Some(error) {
             // The gap to the error is smaller than the page's bottom margin, which stands above it here.
-            v.row("error", ui.Box { pad: ui.Insets { left: margin, right: margin, bottom: margin } }) { mut v => wrapped(mut v, "text", error, awaaz.look.Font.HISTORY_META, l.danger()) }
+            v.row("error", ui.Box { pad: ui.Insets { left: margin, right: margin, bottom: margin } }) { mut v => settings_wrapped(mut v, "text", error, awaaz.look.Font.HISTORY_META, l.danger()) }
         }
     }
 }

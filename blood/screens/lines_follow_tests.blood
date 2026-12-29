@@ -1,0 +1,1100 @@
+/// The follow rule against every order of marks, moves and measurements the list was seen to report.
+namespace awaaz.screens
+
+const BOTTOM: LinesFollow.Place = LinesFollow.Place { offset: 867.0, content: 1000.0, visible: 133.0 }
+
+fn at(offset: f64) -> LinesFollow.Place { spot(offset, 1000.0) }
+fn spot(offset: f64, content: f64) -> LinesFollow.Place { LinesFollow.Place { offset, content, visible: 133.0 } }
+
+test "a new line at the bottom is followed" {
+    let follow = LinesFollow {}
+    let grew = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    // The list scrolls to the new line.
+    assert grew == .Bottom
+    let step = follow.moved(spot(867.0, 1040.0), spot(880.0, 1040.0), .List)
+    let arrived = follow.moved(spot(880.0, 1040.0), spot(907.0, 1040.0), .Nobody)
+    assert step == .Stay && arrived == .Stay
+    assert follow.is_following
+}
+
+// ADR 0011 D396
+test "a shorter view while following still ends at the newest line" {
+    let follow = LinesFollow {}
+    let shorter = LinesFollow.Place { offset: 867.0, content: 1000.0, visible: 81.0 }
+    assert follow.moved(BOTTOM, shorter, .Nobody) == .Bottom
+    let back = LinesFollow {}
+    let was_short = LinesFollow.Place { offset: 919.0, content: 1000.0, visible: 81.0 }
+    assert back.moved(was_short, BOTTOM, .Nobody) == .Stay
+    // The taller view is at the bottom and keeps following.
+    assert back.is_following
+}
+
+test "scrolling up stops following and new lines leave the place alone" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let up = follow.moved(BOTTOM, at(600.0), .Person)
+    assert up == .Stay && !follow.is_following
+    let grew = follow.moved(at(600.0), spot(600.0, 1040.0), .Nobody)
+    let rested = follow.settled(spot(600.0, 1040.0))
+    // Nothing scrolls the person away.
+    assert grew == .Stay && rested == .Hold
+    assert !follow.is_following
+}
+
+test "a scroller set stops following and holds where it leaves the list" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let set = follow.marked(.Scroller, at(0.0))
+    assert set == .Hold && !follow.is_following
+    follow.went(.Bottom)
+    let again = follow.marked(.Scroller, at(300.0))
+    // Each set holds where it leaves the list.
+    assert again == .Hold && !follow.is_following
+    follow.went(.Bottom)
+    let end = follow.marked(.Scroller, BOTTOM)
+    // A set to the end follows again.
+    assert end == .Hold && follow.is_following
+    let grew = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    assert grew == .Bottom
+}
+
+test "a knob drag stops following until it is let go at the bottom" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    assert !follow.is_following && !follow.shows_latest(BOTTOM)
+    let _ = follow.moved(BOTTOM, at(500.0), .Nobody)
+    // Away from the BOTTOM, Latest shows.
+    assert follow.shows_latest(at(500.0))
+    let grew = follow.moved(at(500.0), spot(500.0, 1040.0), .Nobody)
+    // A line that comes while the knob is held moves nothing.
+    assert grew == .Stay
+    let down = spot(907.0, 1040.0)
+    follow.went(.Bottom)
+    let _ = follow.moved(spot(500.0, 1040.0), down, .Nobody)
+    let up = follow.live_ended(down)
+    // Let go at the BOTTOM, the list follows again.
+    assert up == .Stay && follow.is_following
+}
+
+test "a move with no marker never stops following" {
+    let follow = LinesFollow {}
+    let grew = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    assert grew == .Bottom
+    let up = follow.moved(spot(880.0, 1040.0), spot(270.0, 1040.0), .Nobody)
+    // With no marker, the catch-up goes on.
+    assert up == .Bottom && follow.is_following
+    let _ = follow.moved(spot(270.0, 1040.0), spot(907.0, 1040.0), .Nobody)
+    let again = follow.moved(spot(907.0, 1040.0), spot(300.0, 1040.0), .Nobody)
+    // At the bottom too, it is the list's.
+    assert again == .Bottom && follow.is_following
+    let rested = follow.settled(spot(300.0, 1040.0))
+    assert rested == .Bottom && follow.is_following
+}
+
+test "a move with no marker never turns following back on" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(600.0), .Person)
+    assert follow.settled(at(600.0)) == .Hold
+    let down = follow.moved(at(600.0), BOTTOM, .Nobody)
+    // Only a person's scroll follows again.
+    assert down == .Stay && !follow.is_following
+    // Latest shows only where its scroll moves.
+    assert !follow.shows_latest(BOTTOM)
+    let grew = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    assert grew == .Stay && follow.shows_latest(spot(867.0, 1040.0))
+}
+
+test "a nudge up within the slack still stops following" {
+    let follow = LinesFollow {}
+    let nudged = at(867.0 - LinesFollow.SLACK)
+    follow.went(.Top)
+    let nudge = follow.moved(BOTTOM, nudged, .Person)
+    // Latest stays hidden.
+    assert nudge == .Stay && !follow.shows_latest(nudged)
+    let rested = follow.settled(nudged)
+    // The person moved up, so nothing pulls back.
+    assert rested == .Hold && !follow.is_following
+    let line = spot(nudged.offset, 1040.0)
+    let grew = follow.moved(nudged, line, .Nobody)
+    // The new line lands below, one press of Latest away.
+    assert grew == .Stay && follow.shows_latest(line)
+}
+
+test "scrolling back to the bottom follows again" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(600.0), .Person)
+    follow.went(.Bottom)
+    let back = follow.moved(at(600.0), BOTTOM, .Person)
+    assert back == .Stay && !follow.shows_latest(BOTTOM)
+    assert follow.settled(BOTTOM) == .Stay && follow.is_following
+}
+
+test "the jump follows at once and its own moves do not stop it" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(100.0), .Person)
+    let _ = follow.jump(at(100.0))
+    assert follow.is_following
+    let _ = follow.moved(at(100.0), at(400.0), .Nobody)
+    // A step of the jump is not the person scrolling.
+    assert follow.is_following
+    let mid_jump = follow.moved(at(400.0), spot(500.0, 1040.0), .List)
+    assert mid_jump == .Stay
+    let rested = follow.settled(spot(867.0, 1040.0))
+    // A line came mid-jump, so it scrolls on to it.
+    assert rested == .Bottom
+    let _ = follow.moved(spot(867.0, 1040.0), spot(907.0, 1040.0), .Nobody)
+    assert follow.is_following
+    follow.went(.Top)
+    let _ = follow.marked(.Live, spot(907.0, 1040.0))
+    let _ = follow.moved(spot(907.0, 1040.0), spot(500.0, 1040.0), .Nobody)
+    // Once at the BOTTOM, a person's scroll up stops it again.
+    assert !follow.is_following
+}
+
+test "a wheel step up that also measures rows above stops following" {
+    let follow = LinesFollow {}
+    let measured = spot(827.0, 1060.0)
+    follow.went(.Top)
+    let up = follow.moved(BOTTOM, measured, .Person)
+    // The step up is the reader's, not a new line.
+    assert up == .Stay && !follow.is_following
+    let rested = follow.settled(measured)
+    // Nothing pulls the reader back down.
+    assert rested == .Hold
+}
+
+test "a row measured while catching up is caught up too" {
+    let follow = LinesFollow {}
+    let grew = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    assert grew == .Bottom
+    let measured = follow.moved(spot(867.0, 1040.0), spot(907.0, 1060.0), .Nobody)
+    // The list goes on to the new bottom.
+    assert measured == .Bottom
+    assert follow.is_following
+}
+
+test "a line that arrives as the person scrolls back down is followed" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(600.0), .Person)
+    follow.went(.Bottom)
+    let _ = follow.moved(at(600.0), BOTTOM, .Person)
+    let line = spot(867.0, 1040.0)
+    let grew = follow.moved(BOTTOM, line, .Person)
+    // A line arriving is not the person scrolling up.
+    assert grew == .Stay
+    let rested = follow.settled(line)
+    // The person's last move left the list at the BOTTOM, so it goes on to the new line.
+    assert rested == .Bottom && follow.is_following
+}
+
+test "a coast down that a line outruns still follows once it rests" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(600.0), .Person)
+    follow.went(.Bottom)
+    let _ = follow.moved(at(600.0), BOTTOM, .Person)
+    let _ = follow.moved(BOTTOM, spot(867.0, 1040.0), .Person)
+    let coasted = spot(872.0, 1040.0)
+    let _ = follow.moved(spot(867.0, 1040.0), coasted, .Person)
+    let rested = follow.settled(coasted)
+    // The scroll reached the bottom and only went down after, 35 pt short of a new line.
+    assert rested == .Bottom && follow.is_following
+}
+
+test "a notch down at the bottom that a line outruns still follows once it ends" {
+    let follow = LinesFollow {}
+    follow.went(.Bottom)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    let line = spot(867.0, 1044.0)
+    assert follow.moved(BOTTOM, line, .Person) == .Stay
+    let down = spot(877.0, 1044.0)
+    assert follow.moved(line, down, .Person) == .Stay
+    // The notch is still under way.
+    assert !follow.is_following
+    let ended = follow.live_ended(down)
+    // A move down from the bottom is not a move away from it, so the list goes on.
+    assert ended == .Bottom && follow.is_following
+}
+
+test "a live scroll up whose report comes after its end still stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.marked(.Live, BOTTOM)
+    let up = follow.live_ended(at(700.0))
+    // The end's own offset shows the move up before any report of it.
+    assert up == .Hold && !follow.is_following
+}
+
+test "a scroll up then part way back down leaves latest showing" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.marked(.Live, BOTTOM)
+    let _ = follow.moved(BOTTOM, at(830.0), .Person)
+    let back = at(850.0)
+    follow.went(.Bottom)
+    let _ = follow.moved(at(830.0), back, .Person)
+    let ended = follow.live_ended(back)
+    // The last move away from the bottom was up, and the way back stopped short.
+    assert ended == .Hold && !follow.is_following && follow.shows_latest(back)
+}
+
+test "a notch up that rows measured taller above carry down still stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    let up = spot(927.0, 1100.0)
+    assert follow.moved(BOTTOM, up, .Person) == .Stay
+    let ended = follow.live_ended(up)
+    // The notch left the list 40 pt from the BOTTOM, though rows above raised its offset.
+    assert ended == .Hold && !follow.is_following && follow.shows_latest(up)
+}
+
+test "a notch up in the same report as rows measured shorter below still stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    let taller = spot(867.0, 1080.0)
+    assert follow.moved(BOTTOM, taller, .Person) == .Stay
+    let up = spot(827.0, 1020.0)
+    assert follow.moved(taller, up, .Person) == .Stay
+    let ended = follow.live_ended(up)
+    // The offset went up 40 pt, though a shrink below brought the bottom 20 pt nearer.
+    assert ended == .Hold && !follow.is_following && follow.shows_latest(up)
+}
+
+test "a notch up that rows above carry down as rows below shrink still stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    let taller = spot(867.0, 1080.0)
+    assert follow.moved(BOTTOM, taller, .Person) == .Stay
+    let up = spot(877.0, 1070.0)
+    assert follow.moved(taller, up, .Person) == .Stay
+    let ended = follow.live_ended(up)
+    // The offset and the distance both say down, but the bottom fell, so neither is sure.
+    assert ended == .Hold && !follow.is_following && follow.shows_latest(up)
+}
+
+test "rows measured taller above during a scroll at the bottom keep it following" {
+    let follow = LinesFollow {}
+    follow.went(.Bottom)
+    let _ = follow.marked(.Live, BOTTOM)
+    let shifted = spot(967.0, 1100.0)
+    let _ = follow.moved(BOTTOM, shifted, .Person)
+    let ended = follow.live_ended(shifted)
+    // The offset moved with the rows, not the reader.
+    assert ended == .Stay && follow.is_following
+}
+
+test "a scroller move during a live scroll is part of it" {
+    let follow = LinesFollow {}
+    let _ = follow.marked(.Live, BOTTOM)
+    follow.went(.Top)
+    let up = follow.marked(.Scroller, at(500.0))
+    assert up == .Hold && !follow.is_following && follow.shows_latest(at(500.0))
+    follow.went(.Bottom)
+    let back = follow.marked(.Scroller, BOTTOM)
+    // The live scroll is still under way.
+    assert back == .Hold && !follow.is_following
+    let ended = follow.live_ended(BOTTOM)
+    // Its last move left the list at the bottom.
+    assert ended == .Stay && follow.is_following
+}
+
+test "no scroll is asked for that would not move" {
+    let follow = LinesFollow {}
+    let flush = at(867.0 - LinesFollow.LEAST / 2.0)
+    let rested = follow.settled(flush)
+    // Already at the bottom.
+    assert rested == .Stay
+    let grew = follow.moved(flush, spot(flush.offset, 1000.0 + LinesFollow.LEAST), .Nobody)
+    // A row that grows by a point is scrolled to.
+    assert grew == .Bottom
+}
+
+test "a scroll that rests just short of the bottom goes the rest of the way" {
+    let follow = LinesFollow {}
+    let short = at(867.0 - LinesFollow.SLACK)
+    follow.went(.Bottom)
+    let _ = follow.moved(at(600.0), short, .Person)
+    // Within the slack the reader is at the bottom.
+    assert !follow.shows_latest(short)
+    let rested = follow.settled(short)
+    // The list scrolls the last points to the newest line.
+    assert rested == .Bottom && follow.is_following
+}
+
+test "a catch up that lands short and never rests goes the rest of the way" {
+    let follow = LinesFollow {}
+    let _ = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    let measured = follow.moved(spot(867.0, 1040.0), spot(867.0, 1100.0), .Nobody)
+    // Rows measured before it lands ask for the new bottom.
+    assert measured == .Bottom
+    let landed = follow.moved(spot(867.0, 1100.0), spot(907.0, 1100.0), .Nobody)
+    // It stopped at the first target, 60 pt short, with no rest.
+    assert landed == .Bottom
+    let arrived = follow.moved(spot(907.0, 1100.0), spot(967.0, 1100.0), .Nobody)
+    assert arrived == .Stay && follow.is_following
+}
+
+test "a catch ups animation restarting from its start is the lists own move" {
+    let follow = LinesFollow {}
+    let grew = follow.moved(spot(0.0, 114.0), spot(0.0, 202.0), .Nobody)
+    assert grew == .Bottom
+    let target = spot(54.0, 187.0)
+    let landed = follow.moved(spot(0.0, 202.0), target, .Nobody)
+    assert landed == .Stay && follow.is_following
+    let restart = follow.moved(target, spot(0.0, 187.0), .Nobody)
+    // The animation starts over from where the scroll began, before its phase is reported.
+    assert restart == .Stay && follow.is_following
+    let _ = follow.moved(spot(0.0, 187.0), spot(69.0, 209.0), .List)
+    let rested = follow.settled(spot(69.0, 209.0))
+    // Rows measured on the way, so it goes the last 7 pt.
+    assert rested == .Bottom
+}
+
+test "a scroll that never came then a wheel notch up stops following" {
+    let follow = LinesFollow {}
+    let asked = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    // The list asks to scroll to the new line.
+    assert asked == .Bottom
+    follow.went(.Top)
+    let notch = follow.moved(spot(867.0, 1040.0), spot(827.0, 1040.0), .Person)
+    // The scroll never came, and the notch up wins.
+    assert notch == .Stay && !follow.is_following
+}
+
+test "a wheel notch up during the lists own scroll stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(100.0), .Person)
+    let _ = follow.jump(at(100.0))
+    let _ = follow.moved(at(100.0), at(500.0), .List)
+    follow.went(.Top)
+    let notch = follow.moved(at(500.0), at(460.0), .Person)
+    // The reader wins over the list's own scroll.
+    assert notch == .Stay && !follow.is_following
+    let rested = follow.settled(at(460.0))
+    // Nothing pulls the reader back down.
+    assert rested == .Hold
+}
+
+test "a jump asks for nothing until it lands" {
+    let follow = LinesFollow {}
+    let top = spot(0.0, 120_000.0)
+    follow.went(.Top)
+    let _ = follow.moved(spot(119_867.0, 120_000.0), top, .Person)
+    let _ = follow.jump(top)
+    let measured = follow.moved(top, spot(0.0, 128_000.0), .Nobody)
+    // Before the jump has moved, its own request is still on its way.
+    assert measured == .Stay
+    let short = spot(120_000.0, 128_000.0)
+    let step = follow.moved(spot(0.0, 128_000.0), short, .Nobody)
+    // A step of the jump short of the end asks nothing.
+    assert step == .Stay && follow.is_following
+    let landed = spot(127_867.0, 128_000.0)
+    let end = follow.moved(short, landed, .Nobody)
+    assert end == .Stay && follow.is_following
+    let line = follow.moved(landed, spot(127_867.0, 128_040.0), .Nobody)
+    // Once landed, the next line is followed.
+    assert line == .Bottom
+}
+
+test "a jump that lands short and never rests still follows the next line" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(0.0), .Person)
+    let _ = follow.jump(at(0.0))
+    let short = at(867.0 - 26.0)
+    let landed = follow.moved(at(0.0), short, .Nobody)
+    // 26 pt short, with no rest to report.
+    assert landed == .Stay && follow.is_following
+    let line = follow.moved(short, spot(short.offset, 1040.0), .Nobody)
+    // The next line sends the jump's own target again.
+    assert line == .End
+    let arrived = follow.moved(spot(short.offset, 1040.0), spot(907.0, 1040.0), .Nobody)
+    assert arrived == .Stay && follow.is_following
+    let next = follow.moved(spot(907.0, 1040.0), spot(907.0, 1080.0), .Nobody)
+    // Once at the end, lines are followed by a point again.
+    assert next == .Bottom
+}
+
+test "a notch up during the lists scroll stops following though the scroll ends at the bottom" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(100.0), .Person)
+    let _ = follow.jump(at(100.0))
+    let _ = follow.moved(at(100.0), at(500.0), .List)
+    follow.went(.Top)
+    let _ = follow.moved(at(500.0), at(460.0), .Person)
+    assert !follow.is_following
+    let _ = follow.moved(at(460.0), BOTTOM, .List)
+    let rested = follow.settled(BOTTOM)
+    // The person's last move was up, so the list stays put and Latest stays hidden.
+    assert rested == .Hold && !follow.is_following && !follow.shows_latest(BOTTOM)
+    let line = spot(867.0, 1040.0)
+    let grew = follow.moved(BOTTOM, line, .Nobody)
+    // The next line is one press away.
+    assert grew == .Stay && follow.shows_latest(line)
+}
+
+test "latest pressed at the bottom asks nothing and the next line is followed" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(100.0), .Person)
+    let _ = follow.jump(at(100.0))
+    let _ = follow.moved(at(100.0), at(500.0), .List)
+    follow.went(.Top)
+    let _ = follow.moved(at(500.0), at(460.0), .Person)
+    let _ = follow.moved(at(460.0), BOTTOM, .List)
+    // The person's scroll has not ended, and at the bottom Latest stays hidden.
+    assert !follow.is_following && !follow.shows_latest(BOTTOM)
+    let jumped = follow.jump(BOTTOM)
+    // A press there has nothing to move.
+    assert jumped == .Stay && follow.is_following
+    let line = follow.moved(BOTTOM, spot(867.0, 1040.0), .Nobody)
+    // The next line is followed.
+    assert line == .Bottom
+}
+
+test "rows measured shorter above during the lists scroll keep following" {
+    for mover in [LinesFollow.Mover.List, .Nobody] {
+        let follow = LinesFollow {}
+        let _ = follow.jump(at(500.0))
+        let shifted = follow.moved(at(500.0), spot(480.0, 980.0), mover)
+        // The offset moved with the rows, not the reader.
+        assert shifted == .Stay && follow.is_following
+    }
+}
+
+test "latest pressed wherever it shows asks for a scroll" {
+    let shown: u64 = 0
+    for content in [1000.0f64, 1020.0] {
+        for step in 0..69 {
+            let offset = content - 150.0 + step.to_f64() * 0.25
+            let here = spot(offset, content)
+            let follow = LinesFollow {}
+            follow.went(.Top)
+            let _ = follow.marked(.Scroller, here)
+            if follow.shows_latest(here) {
+                shown += 1
+                assert follow.jump(here) == .End
+            }
+        }
+    }
+    // Latest shows near the bottom once following is off.
+    assert shown > 0
+}
+
+fn catch_up_after_a_scroll_down() -> LinesFollow {
+    let follow = LinesFollow {}
+    follow.went(.Bottom)
+    let _ = follow.moved(spot(1300.0, 1552.0), spot(1416.0, 1552.0), .Person)
+    assert follow.settled(spot(1416.0, 1552.0)) == .Bottom
+    let _ = follow.moved(spot(1416.0, 1552.0), spot(1416.0, 1575.0), .Nobody)
+    let _ = follow.moved(spot(1416.0, 1575.0), spot(1419.0, 1575.0), .Nobody)
+    return follow
+}
+
+test "rows above measured again in two steps during a catch up keep it following" {
+    let follow = catch_up_after_a_scroll_down()
+    let shrank = follow.moved(spot(1419.0, 1575.0), spot(1419.0, 1552.0), .Nobody)
+    assert shrank == .Stay
+    let shifted = follow.moved(spot(1419.0, 1552.0), spot(1396.0, 1552.0), .Nobody)
+    // The offset moved with the rows above, the reader did not.
+    assert follow.is_following
+    // The catch-up goes on to the bottom.
+    assert shifted == .Bottom
+    let grew = follow.moved(spot(1396.0, 1552.0), spot(1396.0, 1583.0), .Nobody)
+    assert grew == .Bottom
+    let _ = follow.moved(spot(1396.0, 1583.0), spot(1396.0, 1585.0), .Nobody)
+    let _ = follow.moved(spot(1396.0, 1585.0), spot(1419.0, 1585.0), .Nobody)
+    let _ = follow.moved(spot(1419.0, 1585.0), spot(1419.0, 1552.0), .Nobody)
+    let again = follow.moved(spot(1419.0, 1552.0), spot(1394.0, 1552.0), .Nobody)
+    // 33 pt from the bottom before the rows were measured, 25 pt after: no further.
+    assert follow.is_following && again == .Bottom
+}
+
+test "an offset that follows the rows in two steps keeps it following" {
+    let follow = catch_up_after_a_scroll_down()
+    let _ = follow.moved(spot(1419.0, 1575.0), spot(1419.0, 1552.0), .Nobody)
+    let _ = follow.moved(spot(1419.0, 1552.0), spot(1409.0, 1552.0), .Nobody)
+    let rest = follow.moved(spot(1409.0, 1552.0), spot(1396.0, 1552.0), .Nobody)
+    // A shrink of 23, shifts of 10 and 13.
+    assert follow.is_following && rest == .Bottom
+}
+
+fn shrunk_during_a_catch_up() -> LinesFollow {
+    let follow = catch_up_after_a_scroll_down()
+    let _ = follow.moved(spot(1419.0, 1575.0), spot(1419.0, 1552.0), .Nobody)
+    return follow
+}
+
+test "a shift that comes with a new line keeps it following" {
+    let follow = shrunk_during_a_catch_up()
+    let shifted = follow.moved(spot(1419.0, 1552.0), spot(1396.0, 1583.0), .Nobody)
+    // The rows shrank 23 pt, then the offset fell 23 as a new line arrived.
+    assert follow.is_following && shifted == .Bottom
+}
+
+test "a shift that comes with a small regrow keeps it following" {
+    let follow = shrunk_during_a_catch_up()
+    let shifted = follow.moved(spot(1419.0, 1552.0), spot(1396.0, 1554.0), .Nobody)
+    // The rows shrank 23 pt, then the offset fell 23 as another row grew 2.
+    assert follow.is_following && shifted == .Bottom
+}
+
+test "a shift split across the shrink and the next update keeps it following" {
+    let follow = catch_up_after_a_scroll_down()
+    let _ = follow.moved(spot(1419.0, 1575.0), spot(1409.0, 1552.0), .Nobody)
+    let rest = follow.moved(spot(1409.0, 1552.0), spot(1396.0, 1552.0), .Nobody)
+    // A shrink of 23 with a shift of 10 in one update, then the other 13.
+    assert follow.is_following && rest == .Bottom
+}
+
+test "a shift after the visible height changed keeps it following" {
+    let follow = shrunk_during_a_catch_up()
+    let wider = LinesFollow.Place { offset: 1419.0, content: 1552.0, visible: 140.0 }
+    let _ = follow.moved(spot(1419.0, 1552.0), wider, .Nobody)
+    let shifted = follow.moved(wider, LinesFollow.Place { offset: 1396.0, content: 1552.0, visible: 140.0 }, .Nobody)
+    // The panel grew 7 pt between the rows' shrink and the offset's shift.
+    assert follow.is_following && shifted == .Bottom
+}
+
+test "a move with no marker away from the bottom is held while not following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let _ = follow.moved(BOTTOM, at(600.0), .Person)
+    let _ = follow.settled(at(600.0))
+    let _ = follow.moved(at(600.0), spot(600.0, 977.0), .Nobody)
+    let up = follow.moved(spot(600.0, 977.0), spot(590.0, 977.0), .Nobody)
+    // The position is set to where the move left it, so the next size change keeps it.
+    assert up == .Hold && !follow.is_following
+}
+
+test "a scroll at the bottom keeps latest hidden and follows when it ends" {
+    let follow = LinesFollow {}
+    follow.went(.Bottom)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    assert follow.marked(.Phase, BOTTOM) == .Stay
+    assert !follow.is_following && !follow.shows_latest(BOTTOM)
+    // The live scroll has not ended.
+    assert follow.settled(BOTTOM) == .Stay
+    let ended = follow.live_ended(BOTTOM)
+    // A notch down at the bottom moves nothing.
+    assert ended == .Stay && follow.is_following
+}
+
+test "a live scroll whose end never comes shows latest once a line arrives" {
+    let follow = LinesFollow {}
+    let _ = follow.marked(.Live, BOTTOM)
+    let _ = follow.settled(BOTTOM)
+    let line = spot(867.0, 1040.0)
+    let grew = follow.moved(BOTTOM, line, .Nobody)
+    // The new line is one press away.
+    assert grew == .Stay && follow.shows_latest(line)
+    assert follow.jump(line) == .End && follow.is_following
+    let next = follow.moved(line, spot(907.0, 1040.0), .Nobody)
+    assert next == .Stay && follow.is_following
+    let rested = follow.settled(spot(907.0, 1040.0))
+    // Latest ends the scroll that never ended.
+    assert rested == .Stay && follow.is_following
+}
+
+fn catching_up() -> LinesFollow {
+    let follow = LinesFollow {}
+    let asked = follow.moved(spot(1444.0, 1577.0), spot(1444.0, 1650.0), .Nobody)
+    // A new line at the bottom starts a catch-up.
+    assert asked == .Bottom
+    return follow
+}
+
+test "a shift bigger than the shrink it reported keeps a catch up following" {
+    let follow = catching_up()
+    let _ = follow.moved(spot(1444.0, 1650.0), spot(1444.0, 1577.0), .Nobody)
+    let _ = follow.moved(spot(1444.0, 1577.0), spot(1371.0, 1577.0), .Nobody)
+    let merged = follow.moved(spot(1444.0, 1576.0), spot(1369.0, 1576.0), .Nobody)
+    // The rows shrank 73 pt, then one report fell 75 from a place it never reported.
+    assert follow.is_following && merged == .Bottom
+}
+
+test "a new line in the same report as a remeasure keeps a catch up following" {
+    let follow = catching_up()
+    let _ = follow.moved(spot(1444.0, 1650.0), spot(1480.0, 1650.0), .Nobody)
+    let merged = follow.moved(spot(1480.0, 1650.0), spot(1454.0, 1664.0), .Nobody)
+    // Rows above shrank 26 pt as a 40 pt line came, so the list grew 14 and fell 26.
+    assert follow.is_following && merged == .Bottom
+}
+
+test "a shift that comes before the rest of its shrink keeps a catch up following" {
+    let follow = catching_up()
+    let _ = follow.moved(spot(1444.0, 1650.0), spot(1444.0, 1640.0), .Nobody)
+    let shifted = follow.moved(spot(1444.0, 1640.0), spot(1418.0, 1640.0), .Nobody)
+    let rest = follow.moved(spot(1418.0, 1640.0), spot(1418.0, 1624.0), .Nobody)
+    // A shrink of 26 reported as 10, then the whole shift, then the other 16.
+    assert follow.is_following && shifted == .Bottom && rest == .Bottom
+}
+
+test "a step back of latests own scroll keeps it following" {
+    let follow = LinesFollow {}
+    let top = spot(0.0, 2000.0)
+    follow.went(.Top)
+    let _ = follow.moved(spot(1867.0, 2000.0), top, .Person)
+    assert follow.jump(top) == .End
+    let _ = follow.moved(top, spot(1200.0, 2000.0), .List)
+    let back = follow.moved(spot(1200.0, 2000.0), spot(1177.5, 2000.0), .List)
+    // Latest's own scroll stepped back 22.5 pt as rows on its way were measured.
+    assert follow.is_following && back == .Stay
+}
+
+test "a persons scroll up during a remeasure still stops following" {
+    let follow = catching_up()
+    let _ = follow.moved(spot(1444.0, 1650.0), spot(1444.0, 1577.0), .Nobody)
+    follow.went(.Top)
+    let up = follow.moved(spot(1444.0, 1577.0), spot(1404.0, 1577.0), .Person)
+    // A wheel notch reports a person's phase.
+    assert up == .Stay && !follow.is_following
+    let measured = follow.moved(spot(1404.0, 1577.0), spot(1404.0, 1650.0), .Nobody)
+    let rested = follow.settled(spot(1404.0, 1650.0))
+    // Rows measured again below the reader pull nothing back down.
+    assert measured == .Stay && rested == .Hold && !follow.is_following
+}
+
+fn reading_above(offset: f64, content: f64) -> LinesFollow {
+    let follow = LinesFollow {}
+    let read = spot(offset, content)
+    follow.went(.Top)
+    let _ = follow.moved(spot(content - 133.0, content), read, .Person)
+    assert follow.settled(read) == .Hold
+    return follow
+}
+
+test "a wheel notch during latests jump stops following though its report carries the jump" {
+    let follow = reading_above(30_000.0, 104_700.0)
+    assert follow.jump(spot(30_000.0, 104_700.0)) == .End
+    let flying = spot(31_500.0, 104_700.0)
+    let _ = follow.moved(spot(30_000.0, 104_700.0), flying, .List)
+    follow.went(.Top)
+    let notch = follow.marked(.Live, flying)
+    let after = spot(50_550.0, 104_700.0)
+    let merged = follow.moved(flying, after, .Person)
+    let idle = follow.settled(after)
+    assert notch == .Stay && merged == .Stay && idle == .Stay
+    // The notch's live scroll began before its report, which still went down with the jump.
+    assert !follow.is_following
+    let ended = follow.live_ended(after)
+    // Nothing takes the list on to the bottom.
+    assert ended == .Hold && !follow.is_following
+}
+
+test "a knob drag whose phase goes idle while held leaves the list where the knob puts it" {
+    let follow = reading_above(31_000.0, 104_000.0)
+    let _ = follow.jump(spot(31_000.0, 104_000.0))
+    let flying = spot(45_000.0, 104_000.0)
+    let _ = follow.moved(spot(31_000.0, 104_000.0), flying, .List)
+    follow.went(.Top)
+    let down = follow.marked(.Live, flying)
+    let interacting = follow.marked(.Phase, flying)
+    let idle = follow.settled(flying)
+    assert down == .Stay && interacting == .Stay
+    // The knob is still held, so its phase going idle asks nothing.
+    assert idle == .Stay && !follow.is_following
+    let at = flying
+    for step in 1..7 {
+        let next = spot(45_000.0 - step.to_f64() * 1_000.0, 104_000.0)
+        let drag = follow.moved(at, next, .Nobody)
+        // Each drag is the person's, with no phase.
+        assert drag == .Stay && !follow.is_following
+        at = next
+    }
+    let up = follow.live_ended(at)
+    // Let go, the list stays where the knob left it.
+    assert up == .Hold && !follow.is_following
+}
+
+test "a scroller set during latests jump stops the jump where the set left the list" {
+    let follow = reading_above(31_200.0, 104_600.0)
+    let _ = follow.jump(spot(31_200.0, 104_600.0))
+    let flying = spot(31_400.0, 104_600.0)
+    let _ = follow.moved(spot(31_200.0, 104_600.0), flying, .List)
+    let set = spot(52_300.0, 104_600.0)
+    follow.went(.Bottom)
+    let marked = follow.marked(.Scroller, set)
+    // Accessibility's set stops the jump's animation where it left the list.
+    assert marked == .Hold && !follow.is_following
+    let report = follow.moved(flying, set, .List)
+    let rested = follow.settled(set)
+    assert report == .Stay && rested == .Hold && !follow.is_following
+}
+
+test "a scroller set during a catch up stops its animation where the set left the list" {
+    for landed in [false, true] {
+        let follow = LinesFollow {}
+        let grew = spot(102_353.0, 102_534.0)
+        let asked = follow.moved(spot(102_353.0, 102_486.0), grew, .Nobody)
+        assert asked == .Bottom
+        let here = spot(102_375.0, 102_534.0)
+        let _ = follow.moved(grew, here, .Nobody)
+        if landed {
+            let bottom = spot(102_401.0, 102_534.0)
+            let _ = follow.moved(here, BOTTOM, .Nobody)
+            here = bottom
+        }
+        let set = spot(51_190.0, 102_534.0)
+        follow.went(.Top)
+        let marked = follow.marked(.Scroller, set)
+        // The catch-up's animation, still in flight, stops where the set left the list.
+        assert marked == .Hold && !follow.is_following
+        let report = follow.moved(here, set, .Nobody)
+        assert report != .Bottom && !follow.is_following
+        let back = follow.moved(set, spot(102_401.0, 102_534.0), .Nobody)
+        assert back == .Stay && !follow.is_following
+    }
+}
+
+test "a following list that a clamp leaves short of the bottom goes the rest of the way" {
+    let follow = LinesFollow {}
+    let rested = follow.settled(at(863.0))
+    // At rest 4 pt short, the list asks for the bottom.
+    assert rested == .Bottom
+    let shrank = spot(863.0, 893.0)
+    let measured = follow.moved(at(863.0), shrank, .Nobody)
+    // Rows measured shorter put the bottom above the list.
+    assert measured == .Stay
+    let clamped = spot(758.0, 893.0)
+    let short = follow.moved(shrank, clamped, .Nobody)
+    // The scroll view clamped the list 2 pt above the new BOTTOM, so it goes on.
+    assert short == .Bottom && follow.is_following
+    let arrived = follow.moved(clamped, spot(760.0, 893.0), .List)
+    assert arrived == .Stay && follow.is_following
+    let still = LinesFollow {}
+    let nudged = still.moved(BOTTOM, at(865.0), .Nobody)
+    // A move with no marker that leaves the list 2 pt up is the list's to finish.
+    assert nudged == .Bottom && still.is_following
+}
+
+test "a loaded remeasure cycle with nobody scrolling never stops following" {
+    let follow = LinesFollow {}
+    let grew = spot(1_444.0, 1_650.0)
+    assert follow.moved(spot(1_444.0, 1_577.0), grew, .Nobody) == .Bottom
+    let here = spot(1_517.0, 1_650.0)
+    let landed = follow.moved(grew, here, .Nobody)
+    // The catch-up reached the bottom.
+    assert landed == .Stay && follow.is_following
+    for bounce in [26.0f64, 73.0, 131.0, 40.0, 104.0, 55.0, 88.0, 31.0, 117.0, 62.0] {
+        let shrank = spot(here.offset, 1_650.0 - bounce)
+        let shifted = spot(here.offset - bounce - 12.0, 1_650.0 - bounce)
+        let regrown = spot(shifted.offset, 1_650.0)
+        for (old, new) in [(here, shrank), (shrank, shifted), (shifted, regrown)] {
+            let request = follow.moved(old, new, .Nobody)
+            assert follow.is_following && request != .Hold
+        }
+        here = spot(1_517.0, 1_650.0)
+        let _ = follow.moved(regrown, here, .List)
+    }
+    let short = spot(1_480.0, 1_650.0)
+    let rested = follow.settled(short)
+    // At rest short of the BOTTOM, the list goes the rest of the way.
+    assert rested == .Bottom && follow.is_following
+}
+
+test "an unmarked move up stops following while an assistive tool is on" {
+    let follow = LinesFollow {}
+    follow.assisted = true
+    let up = follow.moved(BOTTOM, at(800.0), .Nobody)
+    // A row scrolled into view above is the person's, though nothing marked it.
+    assert up == .Hold && !follow.is_following
+    let line = spot(800.0, 1040.0)
+    let grew = follow.moved(at(800.0), line, .Nobody)
+    let rested = follow.settled(line)
+    // The next line pulls nothing back.
+    assert grew == .Stay && rested == .Hold && follow.shows_latest(line)
+}
+
+test "a shift up during latests flight keeps it following while an assistive tool is on" {
+    let follow = reading_above(30_000.0, 104_700.0)
+    follow.assisted = true
+    assert follow.jump(spot(30_000.0, 104_700.0)) == .End
+    let flying = spot(31_500.0, 104_700.0)
+    let _ = follow.moved(spot(30_000.0, 104_700.0), flying, .List)
+    let shifted = follow.moved(flying, spot(31_499.0, 104_700.0), .List)
+    // A 1 pt shift of the scroll view during the pin's flight is the list's own move.
+    assert shifted != .Hold && follow.is_following
+}
+
+test "a wheel notch up stops following before the scroll view moves" {
+    let follow = LinesFollow {}
+    let notch = follow.heard(.Wheel(.Top), BOTTOM)
+    assert notch == .Hold && !follow.is_following && follow.shows_latest(at(800.0))
+}
+
+test "a wheel up on lines shorter than the panel leaves them following" {
+    let follow = LinesFollow {}
+    let short = LinesFollow.Place { offset: 0.0, content: 90.0, visible: 133.0 }
+    let wheel = follow.heard(.Wheel(.Top), short)
+    // Nothing above to scroll to, so the next line that overflows is still followed.
+    assert wheel == .Stay && follow.is_following
+}
+
+test "with an assistive tool on a shift up from rows measured again stops following" {
+    let follow = catching_up()
+    follow.assisted = true
+    let _ = follow.moved(spot(1444.0, 1650.0), spot(1444.0, 1577.0), .Nobody)
+    let shifted = follow.moved(spot(1444.0, 1577.0), spot(1371.0, 1577.0), .Nobody)
+    // The cost: the list stops short, one press of Latest away, and is never pulled back.
+    assert shifted == .Hold && !follow.is_following
+}
+
+test "with an assistive tool on rows shrinking at the bottom keep following" {
+    let follow = LinesFollow {}
+    follow.assisted = true
+    let shrunk = spot(847.0, 980.0)
+    let request = follow.moved(BOTTOM, shrunk, .Nobody)
+    // Still at the BOTTOM, nobody moved away.
+    assert request != .Hold && follow.is_following
+}
+
+test "latests jump that lands while the phase stays animating follows the next line" {
+    let follow = reading_above(30_000.0, 104_700.0)
+    assert follow.jump(spot(30_000.0, 104_700.0)) == .End
+    let flying = spot(31_500.0, 104_700.0)
+    let _ = follow.moved(spot(30_000.0, 104_700.0), flying, .List)
+    let landed = spot(104_567.0, 104_700.0)
+    let end = follow.moved(flying, landed, .List)
+    assert end == .Stay && follow.is_following
+    let line = spot(104_567.0, 104_740.0)
+    let next = follow.moved(landed, line, .List)
+    // The phase never left animating, and the next line is still caught up.
+    assert next == .Bottom && follow.is_following
+    let caught = spot(104_607.0, 104_740.0)
+    assert follow.moved(line, caught, .List) == .Stay
+    let after = spot(104_607.0, 104_780.0)
+    // And so is every line after it.
+    assert follow.moved(caught, after, .List) == .Bottom
+}
+
+test "a catch up cut short while the phase stays animating is asked for again" {
+    let follow = catching_up()
+    let on = spot(1_480.0, 1_650.0)
+    let step = follow.moved(spot(1_444.0, 1_650.0), on, .List)
+    // A step on toward the bottom is the catch-up on its way.
+    assert step == .Stay
+    let shifted = spot(1_454.0, 1_624.0)
+    let cut = follow.moved(on, shifted, .List)
+    // Rows above measured shorter moved the list up with no marker, so it asks again.
+    assert cut == .Bottom && follow.is_following
+    let line = spot(1_454.0, 1_664.0)
+    let next = follow.moved(shifted, line, .List)
+    // The catch-up asked again never moved, and the next line asks once more.
+    assert next == .Bottom && follow.is_following
+}
+
+test "a marked move while the phase stays animating still stops following" {
+    for marker in [LinesFollow.Marker.Scroller, .Live] {
+        let follow = LinesFollow {}
+        let line = spot(1_517.0, 1_690.0)
+        let _ = follow.moved(spot(1_517.0, 1_650.0), line, .List)
+        let on = spot(1_530.0, 1_690.0)
+        let _ = follow.moved(line, on, .List)
+        let up = spot(1_397.0, 1_690.0)
+        follow.went(.Top)
+        let stop = LinesFollow.Scroll.Stay
+        let report = LinesFollow.Scroll.Stay
+        if marker == .Live {
+            let _ = follow.marked(.Live, on)
+            report = follow.moved(on, up, .List)
+            stop = follow.live_ended(up)
+        } else {
+            stop = follow.marked(marker, up)
+            report = follow.moved(on, up, .List)
+        }
+        let next = spot(1_397.0, 1_730.0)
+        let after = follow.moved(up, next, .List)
+        assert stop == .Hold && report == .Stay && after == .Stay
+        // The next line pulls nothing back.
+        assert !follow.is_following && follow.shows_latest(next)
+    }
+}
+
+test "a notch up in the same report as a fallback shrink below still stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    assert follow.marked(.Live, BOTTOM) == .Stay
+    let shrunk = spot(827.0, 869.0)
+    assert follow.moved(BOTTOM, shrunk, .Person) == .Stay
+    let regrown = at(827.0)
+    assert follow.moved(shrunk, regrown, .Person) == .Stay
+    let ended = follow.live_ended(regrown)
+    // The report read as at the BOTTOM, but the person's last move was up.
+    assert ended == .Hold && !follow.is_following && follow.shows_latest(regrown)
+}
+
+test "a notch up that a fallback shrink below clamps still stops following" {
+    for apart in [false, true] {
+        let follow = LinesFollow {}
+        follow.went(.Top)
+        let _ = follow.marked(.Live, BOTTOM)
+        let notch = at(827.0)
+        let _ = follow.moved(BOTTOM, notch, .Person)
+        let here = notch
+        if apart {
+            let shrunk = spot(827.0, 869.0)
+            let _ = follow.moved(here, shrunk, .Person)
+            here = shrunk
+        }
+        let clamped = spot(736.0, 869.0)
+        let _ = follow.moved(here, clamped, .Person)
+        let regrown = at(736.0)
+        let _ = follow.moved(clamped, regrown, .Person)
+        let ended = follow.live_ended(regrown)
+        assert ended == .Hold && !follow.is_following
+    }
+}
+
+test "a scroller move up within the slack stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let up = at(864.0)
+    assert follow.marked(.Scroller, up) == .Hold && !follow.is_following
+    // Within the slack Latest stays hidden.
+    assert !follow.shows_latest(up)
+}
+
+test "a scroll that reaches the bottom then goes up stops following" {
+    let follow = LinesFollow {}
+    follow.went(.Bottom)
+    let _ = follow.marked(.Live, at(500.0))
+    let _ = follow.moved(at(500.0), BOTTOM, .Person)
+    follow.went(.Top)
+    let up = at(827.0)
+    let _ = follow.moved(BOTTOM, up, .Person)
+    assert follow.live_ended(up) == .Hold && !follow.is_following
+}
+
+test "rows shifting the list after a scroll reached the bottom still follow" {
+    let follow = LinesFollow {}
+    follow.went(.Bottom)
+    let _ = follow.marked(.Live, at(500.0))
+    let _ = follow.moved(at(500.0), BOTTOM, .Person)
+    let shifted = at(840.0)
+    let _ = follow.moved(BOTTOM, shifted, .Person)
+    let line = spot(840.0, 1040.0)
+    let _ = follow.moved(shifted, line, .Person)
+    let ended = follow.live_ended(line)
+    // The person brought the list to the BOTTOM, and rows moved it after.
+    assert ended == .Bottom && follow.is_following
+}
+
+test "a gesture with no input that ends at the bottom leaves following as it was" {
+    let follow = LinesFollow {}
+    let _ = follow.marked(.Live, BOTTOM)
+    let shifted = spot(841.0, 974.0)
+    let _ = follow.moved(BOTTOM, shifted, .Person)
+    let _ = follow.moved(shifted, BOTTOM, .Person)
+    // Fingers resting on the trackpad move nothing.
+    assert follow.live_ended(BOTTOM) == .Stay && follow.is_following
+    follow.went(.Top)
+    let above = at(600.0)
+    let _ = follow.moved(BOTTOM, above, .Person)
+    let _ = follow.settled(above)
+    assert !follow.is_following
+    let _ = follow.marked(.Live, above)
+    let shrunk = spot(600.0, 736.0)
+    let _ = follow.moved(above, shrunk, .Person)
+    let ended = follow.live_ended(shrunk)
+    // Rows below measured shorter brought the bottom to the list, not the person.
+    assert ended == .Hold && !follow.is_following
+}
+
+test "a gesture with no input that ends away from the bottom stops following" {
+    let follow = LinesFollow {}
+    let _ = follow.marked(.Live, BOTTOM)
+    let up = at(600.0)
+    let _ = follow.moved(BOTTOM, up, .Person)
+    let ended = follow.live_ended(up)
+    // A scroll up the monitor missed is never pulled back down.
+    assert ended == .Hold && !follow.is_following && follow.shows_latest(up)
+    let phased = LinesFollow {}
+    let _ = phased.moved(BOTTOM, up, .Person)
+    assert phased.settled(up) == .Hold && !phased.is_following
+}
+
+test "a way recorded before a gesture began is not read for it" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    follow.began()
+    let _ = follow.marked(.Live, BOTTOM)
+    let shifted = spot(841.0, 974.0)
+    let _ = follow.moved(BOTTOM, shifted, .Person)
+    let _ = follow.moved(shifted, BOTTOM, .Person)
+    // A wheel over the header before the touch says nothing about it.
+    assert follow.live_ended(BOTTOM) == .Stay && follow.is_following
+}
+
+test "a touch during a coast keeps the coasts way" {
+    let follow = LinesFollow {}
+    follow.went(.Top)
+    let above = at(600.0)
+    let _ = follow.marked(.Live, BOTTOM)
+    let _ = follow.moved(BOTTOM, above, .Person)
+    follow.began()
+    let ended = follow.live_ended(above)
+    // The touch that stops a flick up.
+    assert ended == .Hold && !follow.is_following
+    follow.went(.Bottom)
+    let _ = follow.marked(.Live, above)
+    let _ = follow.moved(above, BOTTOM, .Person)
+    follow.began()
+    // The touch that ends a flick down to the bottom.
+    assert follow.live_ended(BOTTOM) == .Stay && follow.is_following
+}
+
+test "a touch that lifts without scrolling follows the lines that came during it" {
+    let follow = LinesFollow {}
+    follow.began()
+    let _ = follow.marked(.Live, BOTTOM)
+    let _ = follow.marked(.Phase, BOTTOM)
+    let grown = spot(867.0, 1106.0)
+    assert follow.moved(BOTTOM, grown, .Person) == .Stay
+    let ended = follow.live_ended(grown)
+    // Fingers that began a gesture and lifted without moving the list leave it following.
+    assert ended == .Bottom && follow.is_following && !follow.shows_latest(grown)
+    assert follow.settled(grown) == .Bottom
+}
+
+test "a touch that settles under the jitter still follows" {
+    let follow = LinesFollow {}
+    follow.began()
+    let _ = follow.marked(.Live, BOTTOM)
+    let nudged = spot(866.0, 1106.0)
+    let _ = follow.moved(BOTTOM, nudged, .Person)
+    // 1 pt up as fingers settle is not a scroll up.
+    assert follow.live_ended(nudged) == .Bottom && follow.is_following
+}
+
+test "a touch that moves the list up past the jitter stops following" {
+    let follow = LinesFollow {}
+    follow.began()
+    let _ = follow.marked(.Live, BOTTOM)
+    let up = spot(860.0, 1106.0)
+    let _ = follow.moved(BOTTOM, up, .Person)
+    // A move up no wheel mark named is still the person's.
+    assert follow.live_ended(up) == .Hold && !follow.is_following && follow.shows_latest(up)
+}
+
+test "a touch on a list that was not following leaves it where it is" {
+    let follow = LinesFollow {}
+    let above = at(600.0)
+    let _ = follow.moved(BOTTOM, above, .Person)
+    let _ = follow.settled(above)
+    follow.began()
+    let _ = follow.marked(.Live, above)
+    let grown = spot(600.0, 1106.0)
+    let _ = follow.moved(above, grown, .Person)
+    assert follow.live_ended(grown) == .Hold && !follow.is_following
+}

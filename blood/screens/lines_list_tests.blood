@@ -1,0 +1,274 @@
+/// The flights of the panel's list, alone and with the follow rule that asks for them.
+namespace awaaz.screens
+
+/// The landing over rows 1000 points tall in a view of 133, at the top, and following as a new panel does.
+struct Pin { landing: LinesLanding, offset: f64 = 0.0, content: f64 = 1000.0 }
+
+fn Pin.new(reduce_motion: bool) -> Pin {
+    let p = Pin { landing: LinesLanding { reduce_motion } }
+    p.landing.follow(true, p.bottom())
+    p
+}
+fn Pin.bottom(p: Pin) -> f64 { p.content - 133.0 }
+fn Pin.land(mut p: Pin, kind: LinesLanding.Kind, now_ms: i64) { p.landing.land(kind, p.offset, p.bottom(), now_ms) }
+fn Pin.frame(mut p: Pin, now_ms: i64) {
+    let was_flying = p.landing.is_flying()
+    p.offset = p.landing.frame(p.offset, now_ms) ?? p.offset
+    if was_flying && !p.landing.is_flying() { p.landing.resized(p.offset, p.bottom(), now_ms) }
+}
+fn Pin.grow(mut p: Pin, by: f64, now_ms: i64) {
+    p.content += by
+    p.landing.resized(p.offset, p.bottom(), now_ms)
+}
+
+const T0: i64 = 1_000_000
+
+test "a landed list whose rows grow after the landing goes to the new bottom" {
+    let p = Pin.new(true)
+    p.land(.CatchUp, T0)
+    // The list moves on the next frame.
+    assert p.offset == 0.0
+    p.frame(T0)
+    assert p.offset == p.bottom()
+    for by in [46.0f64, -20.0] {
+        p.grow(by, T0)
+        p.frame(T0)
+        assert p.offset == p.bottom()
+    }
+}
+
+test "a move with no marker is not pulled back when rows grow" {
+    let p = Pin.new(true)
+    p.land(.CatchUp, T0)
+    p.frame(T0)
+    let moved = p.bottom() - 50.0
+    p.offset = moved
+    p.grow(46.0, T0)
+    p.frame(T0)
+    assert p.offset == moved
+}
+
+test "a list a move with no marker brings back to the bottom follows the next line" {
+    let p = Pin.new(true)
+    p.land(.CatchUp, T0)
+    p.frame(T0)
+    p.offset = p.bottom() - 50.0
+    p.grow(46.0, T0)
+    p.frame(T0)
+    p.offset = p.bottom()
+    p.grow(46.0, T0)
+    p.frame(T0)
+    assert p.offset == p.bottom()
+}
+
+test "a hold lets a landed list go" {
+    let p = Pin.new(true)
+    p.land(.CatchUp, T0)
+    p.frame(T0)
+    let landed = p.offset
+    p.landing.hold()
+    p.landing.follow(false, p.bottom())
+    p.grow(46.0, T0)
+    p.frame(T0)
+    assert p.offset == landed
+}
+
+test "a reopened panel follows its rows from the start" {
+    let p = Pin.new(true)
+    p.offset = p.bottom()
+    p.grow(46.0, T0)
+    p.frame(T0)
+    assert p.offset == p.bottom()
+}
+
+test "a list scrolled back to the bottom follows again" {
+    let p = Pin.new(true)
+    p.landing.follow(false, p.bottom())
+    p.offset = p.bottom()
+    p.grow(46.0, T0)
+    p.frame(T0)
+    // While the person reads, rows that grow move nothing.
+    assert p.offset < p.bottom()
+    p.offset = p.bottom()
+    p.landing.follow(true, p.bottom())
+    p.grow(46.0, T0)
+    p.frame(T0)
+    assert p.offset == p.bottom()
+}
+
+test "a hold stops a flight where the hold left it" {
+    for follows in [false, true] {
+        let p = Pin.new(false)
+        p.land(.Jump, T0)
+        p.frame(T0 + 50)
+        let held = p.offset
+        assert held > 0.0 && held < p.bottom()
+        p.landing.hold()
+        p.landing.follow(follows, p.bottom())
+        p.frame(T0 + 450)
+        assert p.offset == held
+    }
+}
+
+test "rows that grow during a flight move its target not its deadline" {
+    let p = Pin.new(false)
+    p.land(.Jump, T0)
+    p.frame(T0 + 100)
+    p.grow(46.0, T0 + 100)
+    p.frame(T0 + 200)
+    assert p.offset < p.bottom()
+    p.frame(T0 + 300)
+    assert p.offset == p.bottom()
+}
+
+test "Reduce Motion turned on in a flight lands at once" {
+    let p = Pin.new(false)
+    p.land(.Jump, T0)
+    p.frame(T0 + 50)
+    p.landing.reduce_motion = true
+    p.landing.hurry()
+    p.frame(T0 + 50)
+    assert p.offset == p.bottom()
+    p.grow(46.0, T0 + 50)
+    p.frame(T0 + 50)
+    assert p.offset == p.bottom()
+}
+
+/// The same rows under the whole list, scrolled to the top.
+fn a_list(reduce_motion: bool) -> LinesList {
+    let at = LinesFollow.Place { offset: 0.0, content: 1000.0, visible: 133.0 }
+    let l = LinesList { place: at, told: at, is_measured: true, landing: LinesLanding { reduce_motion } }
+    l.landing.follow(true, at.bottom())
+    l
+}
+
+fn landed() -> LinesList {
+    let l = a_list(true)
+    l.apply(.Bottom, T0)
+    l.frame(T0)
+    l
+}
+
+fn LinesList.grow(mut l: LinesList, by: f64, now_ms: i64) { l.resized(l.place.content + by, l.place.visible, now_ms) }
+
+test "a mouse wheel down at the bottom still follows the next line" {
+    let l = landed()
+    l.wheeled(0.0, 3.0, false, T0)
+    l.grow(46.0, T0)
+    l.frame(T0)
+    assert l.place.offset == l.place.bottom() && !l.shows_latest()
+}
+
+test "a touch that lifts without scrolling leaves the line that came during it in view" {
+    let l = landed()
+    l.wheeled(0.0, 0.0, true, T0)
+    l.grow(46.0, T0)
+    l.frame(T0)
+    l.wheeled(0.0, 0.0, true, T0)
+    l.frame(T0)
+    assert l.place.offset == l.place.bottom() && !l.shows_latest()
+}
+
+test "a scroll under way keeps the list where it is when rows grow" {
+    let l = landed()
+    l.wheeled(0.0, -30.0, true, T0)
+    let at = l.place.offset
+    l.grow(46.0, T0)
+    l.frame(T0 + 20)
+    assert l.place.offset == at
+    l.frame(T0 + WHEEL_REST_MS)
+    l.frame(T0 + WHEEL_REST_MS + 200)
+    assert l.place.offset == at && l.shows_latest() && !l.moves_now()
+}
+
+test "a wheel up stops a flight where it is" {
+    let l = a_list(false)
+    l.jump(T0)
+    l.frame(T0 + 50)
+    let reached = l.place.offset
+    l.wheeled(0.0, -3.0, false, T0 + 50)
+    // The step itself is the wheel's; nothing after it moves the list.
+    assert l.place.offset == reached - 3.0
+    l.frame(T0 + 450)
+    l.frame(T0 + 900)
+    assert l.place.offset == reached - 3.0 && l.shows_latest()
+}
+
+test "a flight lands at once when the panel is hidden" {
+    let l = a_list(false)
+    l.jump(T0)
+    l.frame(T0 + 50)
+    assert l.place.offset < l.place.bottom()
+    l.hidden(T0 + 66)
+    assert l.place.offset == l.place.bottom() && !l.moves_now()
+}
+
+test "an unmarked move up during a flight stops it while an assistive tool is on" {
+    let l = a_list(false)
+    l.follow.assisted = true
+    l.jump(T0)
+    l.frame(T0 + 50)
+    // The flight's own step is the list's.
+    assert l.follow.is_following
+    l.moved_to(l.place.offset - 40.0, T0 + 50)
+    let moved = l.place.offset
+    l.frame(T0 + 450)
+    assert !l.follow.is_following && l.place.offset == moved
+}
+
+test "a shift with a resize during Latest's flight still lands while an assistive tool is on" {
+    let l = a_list(false)
+    l.follow.assisted = true
+    l.jump(T0)
+    l.frame(T0 + 50)
+    l.grow(-1.0, T0 + 50)
+    l.moves.resize_noted()
+    l.moved_to(l.place.offset - 1.0, T0 + 50)
+    l.frame(T0 + 100)
+    l.frame(T0 + 300)
+    assert l.follow.is_following && l.place.offset == l.place.bottom()
+}
+
+test "scrolling back to the bottom follows again once the wheel rests" {
+    let l = landed()
+    l.wheeled(0.0, -200.0, true, T0)
+    l.frame(T0 + 200)
+    assert l.shows_latest()
+    l.wheeled(0.0, 500.0, true, T0 + 300)
+    assert l.place.offset == l.place.bottom()
+    l.frame(T0 + 500)
+    l.grow(46.0, T0 + 600)
+    l.frame(T0 + 600)
+    assert l.follow.is_following && l.place.offset == l.place.bottom()
+}
+
+test "the list opens at its newest line and Latest brings it back" {
+    let l = LinesList {}
+    l.resized(400.0, 133.0, T0)
+    assert l.place.offset == 267.0 && !l.moves_now()
+    l.wheeled(0.0, -100.0, false, T0)
+    assert l.shows_latest()
+    l.jump(T0 + 10)
+    assert !l.shows_latest() && l.moves_now()
+    l.frame(T0 + 310)
+    assert l.place.offset == 267.0
+}
+
+/// A wheel's steps, each with the way the list takes it for.
+fn ways(steps: [(f64, f64, bool)]) -> Vec<Option<LinesFollow.Toward>> {
+    let l = a_list(true)
+    [l.way_of(dx, dy, precise) for (dx, dy, precise) in steps]
+}
+
+test "a wheel step has its way, and none says nothing" {
+    assert ways([(0.0, -3.0, false), (0.0, 0.0, false), (0.0, 1.5, false)]) == [Option.Some(LinesFollow.Toward.Top), .None, .Some(.Bottom)]
+    // A wheel without precise steps does not jitter.
+    assert ways([(0.0, -0.1, false)]) == [Option.Some(LinesFollow.Toward.Top)]
+}
+
+test "a slow drag the other way counts once it adds up past the jitter" {
+    let up: (f64, f64, bool) = (0.0, -0.5, true)
+    assert ways([(0.0, 8.0, true), up, up, up, up]) == [Option.Some(LinesFollow.Toward.Bottom), .None, .None, .None, .Some(.Top)]
+}
+
+test "a mostly sideways swipe is no way" { assert ways([(8.0, 3.0, true), (8.0, 3.0, false)]) == [Option<LinesFollow.Toward>.None, .None] }

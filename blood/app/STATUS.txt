@@ -11,8 +11,13 @@ PORTED
   E2EMode (folders, arguments, key)                    e2e
   KeepTakesQuestion (its words)                        keep_takes
   AppState                                             app_state (state and events), effect (what each asks of which part), launch (arguments)
+  MenuContent (every entry, its order and its state)    menu_content: `MenuContent.of` for StatusItem.set_menu, `menu_chose` for a choice
 
 PARTLY
+  MenuContent  What AppState does not hold comes in MenuFacts (a stuck recognizer, whether undo can work, the chosen shortcuts) and goes
+               out as a MenuWish. Option is read when the menu opens only, not while it is open. Swift waits for the answer about the
+               calendar before it opens the settings; here the host does the two wants in order. Swift has no test of MenuContent:
+               menu_content_tests is new. The menu itself was not shown on a Mac.
   AppState     No host empties `wants` yet: the take coordinator, the meeting pipeline, the recognizer and the views are other
                packages. The host also calls the models' own lists. replayTarget (an app's shown name) is the host's.
   AppStatus    The image names only; awaaz.appkit.StatusItem draws them.
@@ -21,7 +26,7 @@ PARTLY
   E2EMode      Seeding (E2EFixture), noteStoredTakes and the fake microphone, calendar and call are not here.
 
 NOT PORTED
-  AwaazApp, AppDelegate, scenes and menus: the windows' part.
+  AwaazApp, AppDelegate, scenes and the app's main menu: the windows' part.
   Clipboard, EnglishModels, LaunchAtLogin, OwnWindows, WindowFront, Signposts, Logger+Awaaz, AppClock, Browsers+Running,
     Duration+Seconds: system calls and small helpers, not part of this work. RecentRequests is in awaaz.models, PresencePolicy in awaaz.appkit.
 

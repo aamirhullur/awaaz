@@ -1,0 +1,8 @@
+/// Draws one of the app's screens into a PNG. STATUS.txt of awaaz.look says how.
+namespace awaaz.snap
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls, ui.WindowHost } {
+        provide { awaaz.store.Files.Live, awaaz.db.plain.Live } { awaaz.screens.snap_run(std.os.args()) }
+    }
+}

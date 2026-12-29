@@ -1,7 +1,6 @@
-/// `awaaz.screens`: the main window and its pages, and `snap`, which draws any of them into a PNG. STATUS.txt of awaaz.look says how to add one.
+/// `awaaz.screens`: the main window and its pages, and what awaaz.snap draws into PNGs. STATUS.txt of awaaz.look says how to add one.
 Package {
     name: "awaaz.screens"
-    entry: "awaaz.screens.main"
     caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
     test_caps: [.Env, .Stdio]
     ffi: Ffi {}
@@ -12,8 +11,8 @@ Package {
         Dep { name: "awaaz.audio" }
         Dep { name: "awaaz.meetings" }
         Dep { name: "awaaz.core" }
-        Dep { name: "awaaz.meetings" }
         Dep { name: "awaaz.fixes" }
+        Dep { name: "awaaz.speakers", caps: [.Scheduler, .Fs] }
         Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
         Dep { name: "awaaz.db" }

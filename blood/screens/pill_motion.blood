@@ -14,18 +14,18 @@ pub struct Lane {
 pub fn Lane.still(at: f64) -> Lane { Lane { to: at, from: at } }
 
 /// CSS's cubic curve through (x1, y1) and (x2, y2), which SwiftUI's named curves are.
-priv fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+priv fn pill_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     let lo: f64 = 0.0
     let hi: f64 = 1.0
     for _ in 0..30 {
         let t = (lo + hi) / 2.0
-        if along(x1, x2, t) < x { lo = t } else { hi = t }
+        if pill_along(x1, x2, t) < x { lo = t } else { hi = t }
     }
-    along(y1, y2, (lo + hi) / 2.0)
+    pill_along(y1, y2, (lo + hi) / 2.0)
 }
 
 @inline
-priv fn along(a: f64, b: f64, t: f64) -> f64 {
+priv fn pill_along(a: f64, b: f64, t: f64) -> f64 {
     let u = 1.0 - t
     3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
 }
@@ -35,9 +35,9 @@ fn eased(curve: awaaz.look.Curve, x: f64) -> f64 {
     if x <= 0.0 { return 0.0 }
     if x >= 1.0 { return 1.0 }
     match curve {
-        .Settle => bezier(0.23, 1.0, 0.32, 1.0, x)
-        .EaseOut => bezier(0.0, 0.0, 0.58, 1.0, x)
-        .EaseInOut => bezier(0.42, 0.0, 0.58, 1.0, x)
+        .Settle => pill_bezier(0.23, 1.0, 0.32, 1.0, x)
+        .EaseOut => pill_bezier(0.0, 0.0, 0.58, 1.0, x)
+        .EaseInOut => pill_bezier(0.42, 0.0, 0.58, 1.0, x)
         .Linear | .Spring { .. } => x
     }
 }

@@ -47,7 +47,7 @@ fn calendar_refused(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, why: str) {
 
 fn calendar_note(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, key: str, text: str, top: f32) {
     v.row(key, ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, top, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.CalendarCard.NOTE_BOTTOM } }) { mut v =>
-        wrapped(mut v, "text", text, awaaz.look.Card.NOTE, l.text_tertiary())
+        settings_wrapped(mut v, "text", text, awaaz.look.Card.NOTE, l.text_tertiary())
     }
 }
 
@@ -116,7 +116,7 @@ fn calendar_next(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, next: awaaz.mo
             v.col("time", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH) }) { mut v => next_time(l, mut v, "--:--", l.text_tertiary()) }
             v.col("words", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
                 l.text(mut v, "title", words.title, awaaz.look.CalendarCard.TITLE, l.text_primary())
-                wrapped(mut v, "note", words.note, awaaz.look.Card.NOTE, l.text_secondary())
+                settings_wrapped(mut v, "note", words.note, awaaz.look.Card.NOTE, l.text_secondary())
             }
         }
     }
@@ -138,15 +138,15 @@ fn next_meeting(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, meeting: awaaz.
         }
     }
     let note = awaaz.look.Card.NOTE
-    let name = match source { .Some(one) => fitted(mut v, one.name, note, awaaz.look.CalendarCard.SOURCE_WIDTH), .None => "" }
+    let name = match source { .Some(one) => settings_fitted(mut v, one.name, note, awaaz.look.CalendarCard.SOURCE_WIDTH), .None => "" }
     let beside = if source is .Some(_) { v.measure_text(name, note.font(0.0)).ceil() + awaaz.look.CalendarCard.SQUARE + awaaz.look.CalendarCard.SOURCE_GAP + awaaz.look.Spacing.MD } else { 0.0 }
     v.col("words", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
         v.col("what", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
-            let title = fitted(mut v, meeting.title ?? "No title", awaaz.look.CalendarCard.TITLE, inner - beside)
+            let title = settings_fitted(mut v, meeting.title ?? "No title", awaaz.look.CalendarCard.TITLE, inner - beside)
             l.text(mut v, "title", title, awaaz.look.CalendarCard.TITLE, l.text_primary())
-            if awaaz.models.NextCall.with(meeting.people, meeting.unnamed) is .Some(people) { wrapped(mut v, "people", people, awaaz.look.Font.SETTINGS_BODY, l.text_primary()) }
+            if awaaz.models.NextCall.with(meeting.people, meeting.unnamed) is .Some(people) { settings_wrapped(mut v, "people", people, awaaz.look.Font.SETTINGS_BODY, l.text_primary()) }
         }
-        wrapped(mut v, "note", awaaz.models.NextCall.promise(meeting.title is .Some(_), meeting.invited, meeting.people.len()), note, l.text_secondary())
+        settings_wrapped(mut v, "note", awaaz.models.NextCall.promise(meeting.title is .Some(_), meeting.invited, meeting.people.len()), note, l.text_secondary())
     }
     if source is .Some(one) {
         v.row("source", ui.Box { w: .Hug, min_h: awaaz.look.CalendarCard.NEXT_LINE, align: .Center, gap: awaaz.look.CalendarCard.SOURCE_GAP, pad: ui.Insets { left: awaaz.look.Spacing.MD } }) { mut v =>
@@ -194,7 +194,7 @@ fn calendar_accounts(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, shown: [aw
         let style = v.style(ui.Style { bg: if is_new { .Some(ground) } else { .None } })
         v.col("account.${account.id}", ui.Box { style }) { mut v =>
             v.row("name", ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, top: awaaz.look.CalendarCard.ACCOUNT_TOP, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
-                let name = fitted(mut v, account.name, awaaz.look.CalendarCard.ACCOUNT, width - 2.0 * awaaz.look.Card.ROW_PADDING, true)
+                let name = settings_fitted(mut v, account.name, awaaz.look.CalendarCard.ACCOUNT, width - 2.0 * awaaz.look.Card.ROW_PADDING, true)
                 l.text(mut v, "text", name, awaaz.look.CalendarCard.ACCOUNT, l.text_tertiary())
             }
             for one in account.calendars { calendar_switch(l, mut v, one, account.name, week.count(one.id), !off.contains(one.id), ground, width) }
@@ -210,7 +210,7 @@ fn calendar_switch(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, one: awaaz.m
         let color = ui.Color.from_rgb(one.color, 1.0)
         calendar_square(mut v, if is_on { color } else { awaaz.look.wash(color, awaaz.look.CalendarCard.OFF_SQUARE, ground) })
         let room = width - 2.0 * awaaz.look.Card.ROW_PADDING - awaaz.look.CalendarCard.SQUARE - 3.0 * gap - v.measure_text(words, note.font(0.0)) - awaaz.look.SWITCH.w
-        let name = fitted(mut v, one.name, awaaz.look.Font.SETTINGS_BODY, room)
+        let name = settings_fitted(mut v, one.name, awaaz.look.Font.SETTINGS_BODY, room)
         l.text(mut v, "name", name, awaaz.look.Font.SETTINGS_BODY, if is_on { l.text_primary() } else { awaaz.look.wash(l.text_primary(), awaaz.look.CalendarCard.OFF_NAME, ground) })
         v.spacer("space", .Fill, .Fixed(1.0))
         l.text(mut v, "count", words, note, l.text_tertiary())
@@ -245,7 +245,7 @@ fn step_words(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, number: str, titl
     v.row("number", ui.Box { align: .Center, justify: .Center, style: disc, ..ui.Box.fixed(side, side) }) { mut v => l.text(mut v, "text", number, awaaz.look.CalendarCard.ACCOUNT, l.text_primary()) }
     v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
         l.text(mut v, "title", title, if is_next { awaaz.look.Card.ROW_TITLE } else { awaaz.look.Font.SETTINGS_BODY }, if is_next { l.text_primary() } else { l.text_secondary() })
-        wrapped(mut v, "detail", detail, awaaz.look.Card.ROW_DETAIL, l.text_secondary())
+        settings_wrapped(mut v, "detail", detail, awaaz.look.Card.ROW_DETAIL, l.text_secondary())
     }
 }
 

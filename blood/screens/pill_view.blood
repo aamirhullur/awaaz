@@ -52,7 +52,7 @@ priv fn card(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.Pre
     let group = v.style(ui.Style { scale, anchor_y })
     v.stack("card", ui.Box { style: group, ..ui.Box.fixed(size.w + 2.0 * RING, total) }) { mut v =>
         surface(paint, mut v, size)
-        at(mut v, "content", RING, HEADROOM + RING) { mut v =>
+        pill_at(mut v, "content", RING, HEADROOM + RING) { mut v =>
             v.stack("body", ui.Box.fixed(size.w, size.h)) { mut v =>
                 if m.shown_phase is .Notice(notice) { notice_body(paint, mut v, p, notice, size) } else { content(paint, mut v, p, m, size) }
             }
@@ -65,7 +65,7 @@ priv fn card(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.Pre
 
 /// `body` at a place in the box around it, from its top left.
 @inline
-priv fn at(mut v: ui.View<PillMsg>, key: str, x: f32, y: f32, body: |mut ui.View<PillMsg>| -> ()) {
+priv fn pill_at(mut v: ui.View<PillMsg>, key: str, x: f32, y: f32, body: |mut ui.View<PillMsg>| -> ()) {
     v.col(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v => body(mut v) }
 }
 
@@ -85,9 +85,9 @@ priv fn surface(paint: Paint, mut v: ui.View<PillMsg>, size: ui.Size) {
     })
     let edge: f32 = if paint.contrast { if l.dark { 0.8 } else { 0.4 } } else if l.dark { awaaz.look.Panel.OUTER_EDGE_DARK } else { awaaz.look.Panel.OUTER_EDGE_LIGHT }
     let ring = v.style(ui.Style { radius: radius + RING, squircle: true, border_w: RING, border: .Some(BLACK.with_alpha(edge)) })
-    at(mut v, "deep", RING, HEADROOM + RING) { mut v => v.rect("r", ui.Box { style: deep, ..ui.Box.fixed(size.w, size.h) }) }
-    at(mut v, "edge", 0.0, HEADROOM) { mut v => v.rect("r", ui.Box { style: ring, ..ui.Box.fixed(size.w + 2.0 * RING, size.h + 2.0 * RING) }) }
-    at(mut v, "face", RING, HEADROOM + RING) { mut v => v.rect("r", ui.Box { style: contact, ..ui.Box.fixed(size.w, size.h) }) }
+    pill_at(mut v, "deep", RING, HEADROOM + RING) { mut v => v.rect("r", ui.Box { style: deep, ..ui.Box.fixed(size.w, size.h) }) }
+    pill_at(mut v, "edge", 0.0, HEADROOM) { mut v => v.rect("r", ui.Box { style: ring, ..ui.Box.fixed(size.w + 2.0 * RING, size.h + 2.0 * RING) }) }
+    pill_at(mut v, "face", RING, HEADROOM + RING) { mut v => v.rect("r", ui.Box { style: contact, ..ui.Box.fixed(size.w, size.h) }) }
 }
 
 /// A box that shows only what is inside it of a child that begins `top` below its top, or above it when `top` is negative.
@@ -180,14 +180,14 @@ priv fn caption_row(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.mod
     let text_y = (size.h - line) / 2.0
     v.stack("caption-row", ui.Box.fixed(size.w, size.h)) { mut v =>
         let (new_mark, old_mark) = p.indicator.now(now)
-        if old_mark > 0.001 { at(mut v, "mark-before", side, 0.0) { mut v => indicator(paint, mut v, p, m, p.indicator_before, slot, old_mark * kept, 0.0) } }
-        at(mut v, "mark", side, 0.0) { mut v => indicator(paint, mut v, p, m, p.said.indicator, slot, new_mark * kept, p.indicator.rise(p.calm, now)) }
+        if old_mark > 0.001 { pill_at(mut v, "mark-before", side, 0.0) { mut v => indicator(paint, mut v, p, m, p.indicator_before, slot, old_mark * kept, 0.0) } }
+        pill_at(mut v, "mark", side, 0.0) { mut v => indicator(paint, mut v, p, m, p.said.indicator, slot, new_mark * kept, p.indicator.rise(p.calm, now)) }
 
         let (new_words, old_words) = p.caption.now(now)
         if old_words > 0.001 && !p.said_before.text.is_empty() {
-            at(mut v, "said-before", side + indicator_width(p.said_before.indicator, slot) + gap, text_y) { mut v => caption(paint, mut v, p.said_before, old_words * kept) }
+            pill_at(mut v, "said-before", side + indicator_width(p.said_before.indicator, slot) + gap, text_y) { mut v => caption(paint, mut v, p.said_before, old_words * kept) }
         }
-        at(mut v, "said", side + indicator_width(p.said.indicator, slot) + gap, text_y + p.caption.rise(p.calm, now)) { mut v => caption(paint, mut v, p.said, new_words * kept) }
+        pill_at(mut v, "said", side + indicator_width(p.said.indicator, slot) + gap, text_y + p.caption.rise(p.calm, now)) { mut v => caption(paint, mut v, p.said, new_words * kept) }
 
         let (new_end, old_end) = p.trailing_swap.now(now)
         let right = right_end - side
@@ -199,13 +199,13 @@ priv fn caption_row(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.mod
 priv fn trailing(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, what: Trailing, right: f32, height: f32, shown: f32, rise: f32) {
     match what {
         .Done => {
-            at(mut v, "done", right - p.done_width, (height - DONE_HEIGHT) / 2.0 + rise) { mut v => done_button(paint, mut v, p.done_width, shown, what == p.trailing) }
+            pill_at(mut v, "done", right - p.done_width, (height - DONE_HEIGHT) / 2.0 + rise) { mut v => done_button(paint, mut v, p.done_width, shown, what == p.trailing) }
         }
         .Hint => {
             let share = p.hint_in.at(p.now_ms).max(0.0).min(1.0).to_f32() * shown
             if share <= 0.001 || p.hint.is_empty() { return }
             let line = awaaz.look.Font.PANEL_HINT.line()
-            at(mut v, "hint", right - p.hint_width, (height - line) / 2.0 + rise) { mut v =>
+            pill_at(mut v, "hint", right - p.hint_width, (height - line) / 2.0 + rise) { mut v =>
                 let color = paint.on_card(paint.hint(), share)
                 v.col_rev("text", stamp(color, p.hint.len()), ui.Box { w: .Hug }) { mut v =>
                     paint.look.tracked(mut v, "letters", p.hint, awaaz.look.Font.PANEL_HINT, awaaz.look.Tracking.PANEL_CAPTION, color)
@@ -318,7 +318,7 @@ priv fn done_button(paint: Paint, mut v: ui.View<PillMsg>, width: f32, shown: f3
     let row = ui.Box { gap: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, align: .Center, pad: ui.Insets { left: DONE_LEADING, right: DONE_TRAILING }, style, ..ui.Box.fixed(width, DONE_HEIGHT) }
     v.row("button", row) { mut v =>
         l.text(mut v, "title", "Done", DONE_FONT, paint.over(l.text_primary(), shown, l.surface()))
-        key_cap(paint, mut v, "esc", "esc", shown, l.surface())
+        pill_key_cap(paint, mut v, "esc", "esc", shown, l.surface())
     }
     v.describe_label("Done, keep it copied")
     if answers { v.on_click(.CarryDone) }
@@ -333,7 +333,7 @@ priv fn capsule(paint: Paint, shown: f32) -> ui.Style {
 }
 
 /// A key's name in its outline, on what it stands on.
-priv fn key_cap(paint: Paint, mut v: ui.View<PillMsg>, key: str, name: str, shown: f32, on: ui.Color) {
+priv fn pill_key_cap(paint: Paint, mut v: ui.View<PillMsg>, key: str, name: str, shown: f32, on: ui.Color) {
     let style = v.style(ui.Style { radius: awaaz.look.Radius.XS, squircle: true, border_w: 1.0, border: .Some(paint.over(paint.look.separator(), shown, on)) })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(KEY_SIZE), min_w: KEY_SIZE, align: .Center, justify: .Center, pad: ui.Insets.xy(KEY_PADDING, 0.0), style }) { mut v =>
         let ink = paint.over(paint.hint(), shown, on)
@@ -358,7 +358,7 @@ priv fn lock_badge(paint: Paint, mut v: ui.View<PillMsg>, size: ui.Size, shown: 
     let face = v.style(ui.Style { bg: .Some(paint.on_card(l.listening(), 1.0)), corners: .Circle })
     let x = RING + size.w - awaaz.look.Panel.LOCK_BADGE_TRAILING - side - ring
     let y = HEADROOM + RING - awaaz.look.Panel.LOCK_BADGE_OVERHANG - ring
-    at(mut v, "badge", x, y) { mut v =>
+    pill_at(mut v, "badge", x, y) { mut v =>
         v.stack("lock", ui.Box { style: group, ..ui.Box.fixed(whole, whole) }) { mut v =>
             v.row("ring", ui.Box { pad: ui.Insets.all(ring), style: back, ..ui.Box.fixed(whole, whole) }) { mut v =>
                 v.row("face", ui.Box { style: face, align: .Center, justify: .Center, ..ui.Box.fixed(side, side) }) { mut v =>
@@ -407,9 +407,9 @@ priv fn notice_body(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, n: awaaz.mod
             if n.shows_keys {
                 v.row("keys", ui.Box { w: .Hug, gap: awaaz.look.Spacing.XXS }) { mut v =>
                     let card = l.surface_elevated()
-                    key_cap(paint, mut v, "control", "control", 1.0, card)
-                    key_cap(paint, mut v, "option", "option", 1.0, card)
-                    key_cap(paint, mut v, "z", "Z", 1.0, card)
+                    pill_key_cap(paint, mut v, "control", "control", 1.0, card)
+                    pill_key_cap(paint, mut v, "option", "option", 1.0, card)
+                    pill_key_cap(paint, mut v, "z", "Z", 1.0, card)
                 }
             }
             if n.action is .Some(title) {

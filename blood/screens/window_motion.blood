@@ -1,0 +1,54 @@
+namespace awaaz.screens
+
+// ADR 0011 D385
+/// How the panel and the cards drop from the menu bar and lift back; one move at a time counts.
+@derive(Eq, Show)
+pub struct WindowMotion {
+    phase: WindowMotion.Phase = .Still
+    priv moves: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum WindowMotion.Phase { Still, Dropping { end_ms: i64 }, Lifting }
+
+/// `Settle` is `settle_curve`; `Turn` is the curve of a drop whose rest moved.
+@derive(Copy, Eq, Show)
+pub enum WindowMotion.Curve { Settle, Turn }
+
+@derive(Copy, Eq, Show)
+pub struct WindowMotion.Move { pub id: u64, pub lasts_ms: i64, pub curve: WindowMotion.Curve }
+
+pub fn WindowMotion.Curve.at(c: WindowMotion.Curve, x: f64) -> f64 { if c == .Settle { settle_curve(x) } else { bezier(0.32, 0.72, 0.0, 1.0, x) } }
+
+pub fn WindowMotion.drop(mut m: WindowMotion, now_ms: i64, lasts_ms: i64) -> WindowMotion.Move {
+    m.phase = .Dropping { end_ms: now_ms + lasts_ms }
+    m.next(lasts_ms, .Settle)
+}
+
+/// The rest moved while the window drops: it goes there in the time that is left.
+pub fn WindowMotion.turn(mut m: WindowMotion, now_ms: i64) -> Option<WindowMotion.Move> {
+    let .Dropping { end_ms } = m.phase else { return .None }
+    .Some(m.next(if end_ms > now_ms { end_ms - now_ms } else { 0 }, .Turn))
+}
+
+pub fn WindowMotion.stand(mut m: WindowMotion) {
+    m.phase = .Still
+    m.moves += 1
+}
+
+pub fn WindowMotion.lift(mut m: WindowMotion) {
+    m.phase = .Lifting
+    m.moves += 1
+}
+
+/// Whether the end of `move` is the end of the drop.
+pub fn WindowMotion.lands(mut m: WindowMotion, one: WindowMotion.Move) -> bool {
+    if one.id != m.moves || !(m.phase is .Dropping { .. }) { return false }
+    m.phase = .Still
+    true
+}
+
+priv fn WindowMotion.next(mut m: WindowMotion, lasts_ms: i64, curve: WindowMotion.Curve) -> WindowMotion.Move {
+    m.moves += 1
+    WindowMotion.Move { id: m.moves, lasts_ms, curve }
+}

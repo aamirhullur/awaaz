@@ -22,7 +22,7 @@ fn general_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsP
         switch_row(l, mut v, .LaunchAtLogin, "Launch at login", "Start awaaz when you log in.", settings.launch_at_login)
         if page.login_item_error is .Some(error) {
             v.row("error", ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Card.ROW_VERTICAL_PADDING } }) { mut v =>
-                wrapped(mut v, "text", error, awaaz.look.Card.ROW_DETAIL, l.danger())
+                settings_wrapped(mut v, "text", error, awaaz.look.Card.ROW_DETAIL, l.danger())
             }
         }
         l.card_divider(mut v, "line")

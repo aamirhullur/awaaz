@@ -1,0 +1,210 @@
+/// The card under the menu bar item: where it hangs, how long it stays, and what replaces it.
+namespace awaaz.screens
+
+const T: i64 = 50_000
+
+fn a_meeting(n: u64) -> CardContent { .Saved(awaaz.models.SavedMeeting { id: std.Uuid { hi: 1, lo: n }, duration: 2760.0, marks: 0 }) }
+fn a_spot(x: f64, display: u32) -> CardSpot {
+    CardSpot { item: .Some(CardRect { x, y: 861.0, w: 66.0, h: 22.0 }), visible: CardRect { x: 0.0, y: 0.0, w: 1512.0, h: 944.0 }, display }
+}
+
+fn a_card() -> DropCard { DropCard { spot: .Some(a_spot(735.0, 1)) } }
+fn DropCard.put(mut c: DropCard, now_ms: i64) { let _ = c.show(a_meeting(1), 8000, now_ms) }
+
+/// The steps in short words, and the list emptied.
+fn DropCard.did(mut c: DropCard) -> str {
+    let out: Vec<str> = []
+    for step in std.mem.take(mut c.steps) {
+        match step {
+            .Hang { id, .. } => out.push("hang ${id}")
+            .Move { id, .. } => out.push("move ${id}")
+            .Lift { id } => out.push("lift ${id}")
+            .Vanish { id } => out.push("vanish ${id}")
+            .Highlight { on } => out.push(if on { "lit" } else { "unlit" })
+            .Watch { on } => out.push(if on { "watch" } else { "unwatch" })
+        }
+    }
+    std.text.join(out, ", ")
+}
+
+test "a card hangs where it is placed and lights the item, and goes after its time" {
+    let c = a_card()
+    c.put(T)
+    let at = a_spot(735.0, 1).rest(336.0, 55.0)
+    assert at == CardRect { x: 600.0, y: 800.0, w: 336.0, h: 55.0 }
+    assert c.did() == "hang 1, lit, watch" && c.is_shown()
+    assert !c.hold.ends(T + 7999)
+    assert c.hold.ends(T + 8000)
+    let _ = c.dismiss()
+    assert c.did() == "unlit, unwatch, lift 1" && !c.is_shown()
+}
+
+test "a card follows the item when it moves and keeps its hold" {
+    let c = a_card()
+    c.put(T)
+    let _ = c.did()
+    let moved = a_spot(772.0, 1)
+    moved.item = .None
+    c.spot = .Some(moved)
+    assert c.follow(false, T + 10) is .None
+    assert c.did() == "move 1, unlit"
+    assert c.hold.next_due() == .Some(T + 8000) && c.is_shown()
+}
+
+test "a card that moves under a still pointer waits for it" {
+    let c = a_card()
+    c.put(T)
+    c.spot = .Some(a_spot(772.0, 1))
+    let _ = c.follow(true, T)
+    assert !c.hold.ends(T + 9000) && c.is_shown()
+}
+
+test "an item that moves to another screen lifts the card" {
+    let c = a_card()
+    c.put(T)
+    let _ = c.did()
+    c.spot = .Some(a_spot(735.0, 2))
+    assert c.follow(false, T) is .Some(_)
+    assert c.did() == "unlit, unwatch, lift 1" && !c.is_shown()
+}
+
+test "the item is watched only while a card is up" {
+    let c = a_card()
+    c.put(T)
+    let _ = c.dismiss()
+    c.put(T)
+    let _ = c.vanish()
+    c.put(T)
+    c.spot = .None
+    c.put(T)
+    let watched: Vec<bool> = []
+    for step in c.steps { if step is .Watch { on } { watched.push(on) } }
+    assert watched == [true, false, true, false, true, false]
+}
+
+test "nothing follows when no card is up" {
+    let c = a_card()
+    assert c.follow(false, T) is .None && c.did() == ""
+}
+
+test "a card away from the item lights nothing" {
+    let c = a_card()
+    let hidden = a_spot(0.0, 1)
+    hidden.item = .None
+    c.spot = .Some(hidden)
+    c.put(T)
+    let _ = c.dismiss()
+    assert c.did() == "hang 1, watch, unwatch, lift 1"
+}
+
+test "a card with nowhere to hang shows nothing" {
+    let c = DropCard {}
+    c.put(T)
+    assert !c.is_shown() && c.did() == "" && !c.hold.is_holding()
+}
+
+test "a second card replaces one that is up at once" {
+    let c = a_card()
+    c.put(T)
+    let _ = c.did()
+    assert c.show(a_meeting(2), 8000, T) == .Some(a_meeting(1))
+    // The item stays lit, no flicker.
+    assert c.did() == "vanish 1, hang 2, watch" && c.is_shown()
+}
+
+test "a second card replaces one that is leaving" {
+    let c = a_card()
+    c.put(T)
+    let _ = c.dismiss()
+    let _ = c.did()
+    c.put(T)
+    assert c.did() == "vanish 1, hang 2, lit, watch"
+    // The old lift ending leaves the new card alone.
+    c.lifted(1)
+    assert c.is_shown() && c.did() == ""
+}
+
+test "dismissing under the pointer lifts once and the hold never ends" {
+    let c = a_card()
+    c.put(T)
+    c.pointer(1, true, T)
+    assert c.hold.next_due() is .None
+    let _ = c.did()
+    let _ = c.dismiss()
+    c.pointer(1, false, T)
+    assert !c.hold.ends(T + 30_000) && c.dismiss() is .None
+    assert c.did() == "unlit, unwatch, lift 1"
+}
+
+test "vanish takes the card and one leaving at once" {
+    let c = a_card()
+    c.put(T)
+    let _ = c.dismiss()
+    c.put(T)
+    let _ = c.did()
+    let _ = c.vanish()
+    assert c.did() == "unlit, vanish 2, unwatch" && !c.is_shown()
+    c.put(T)
+    let _ = c.dismiss()
+    let _ = c.did()
+    let _ = c.vanish()
+    assert c.did() == "vanish 3"
+}
+
+test "the hold ends once after its time" {
+    let hold = CardHold {}
+    hold.start(8000, T)
+    assert !hold.ends(T + 7999)
+    assert hold.ends(T + 8000)
+    assert !hold.is_holding() && !hold.ends(T + 8001)
+}
+
+test "the pointer on the card pauses the hold and it runs on for what is left" {
+    let hold = CardHold {}
+    hold.start(8000, T)
+    hold.pointer(true, T + 5000)
+    assert !hold.ends(T + 65_000)
+    hold.pointer(false, T + 65_000)
+    assert !hold.ends(T + 67_999)
+    assert hold.ends(T + 68_000)
+}
+
+test "a card shown under the pointer waits for it to leave" {
+    let hold = CardHold {}
+    hold.pointer(true, T)
+    hold.start(8000, T)
+    assert !hold.ends(T + 30_000) && hold.next_due() is .None
+    hold.pointer(false, T + 30_000)
+    assert hold.ends(T + 38_000)
+}
+
+test "a cancelled hold never ends" {
+    let hold = CardHold {}
+    hold.start(8000, T)
+    hold.cancel()
+    assert !hold.ends(T + 20_000)
+    hold.pointer(true, T + 20_000)
+    hold.pointer(false, T + 20_000)
+    assert !hold.ends(T + 40_000) && hold.next_due() is .None
+}
+
+const SCREEN: CardRect = CardRect { x: 0.0, y: 0.0, w: 1512.0, h: 944.0 }
+
+fn hung(item: Option<CardRect>) -> CardRect { CardSpot { item, visible: SCREEN }.rest(336.0, 72.0) }
+
+test "a card hangs centered under where the shrinking item settles" {
+    let shrunk = ItemSpot { button: CardRect { x: 1062.0, y: 950.0, w: 66.0, h: 22.0 }, window: CardRect { x: 1062.0, y: 944.0, w: 66.0, h: 34.0 } }
+    let moved = ItemSpot { button: CardRect { x: 1099.0, y: 950.0, w: 66.0, h: 22.0 }, window: CardRect { x: 1099.0, y: 944.0, w: 66.0, h: 34.0 } }
+    let early = hung(.Some(shrunk.settled(.Some(1165.0))))
+    assert early.mid_x() == moved.button.mid_x()
+    assert early == hung(.Some(moved.settled(.None)))
+    // An item the system already moved stays where it is.
+    assert moved.settled(.Some(1165.0)) == moved.button && moved.settled(.None) == moved.button
+}
+
+test "a hidden item hangs the card at the screen's top right" { assert hung(.None).right() == SCREEN.right() - 8.0 }
+
+test "a card stays inside the screen's sides" {
+    assert hung(.Some(CardRect { x: 1500.0, y: 950.0, w: 10.0, h: 22.0 })).right() == SCREEN.right() - 8.0
+    assert hung(.Some(CardRect { x: 0.0, y: 950.0, w: 10.0, h: 22.0 })).x == 8.0
+}
