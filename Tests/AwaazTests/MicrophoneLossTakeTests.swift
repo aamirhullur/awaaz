@@ -66,6 +66,11 @@ nonisolated final class PluggedMicrophone: CaptureSource {
     func leave() {
         state.withLock { $0.ended }?(.gone)
     }
+
+    // ADR 0003 D234
+    func changeRate() {
+        state.withLock { $0.ended }?(.formatChanged)
+    }
 }
 
 // ADR 0003 D225
@@ -74,7 +79,8 @@ nonisolated final class PluggedCapture: AudioCapturing {
     private let first: AudioDevice?
 
     init(
-        _ microphones: [PluggedMicrophone], tail: ReleaseTail, clock: TestClock, time: HostTime
+        _ microphones: [PluggedMicrophone], tail: ReleaseTail, stopLimit: DispatchTimeInterval,
+        clock: TestClock, time: HostTime
     ) {
         first = microphones.first?.device
         real = MicrophoneCapture(
@@ -86,7 +92,7 @@ nonisolated final class PluggedCapture: AudioCapturing {
             },
             bridge: { _ in nil }, authorization: { .authorized },
             next: { _, left in microphones.map(\.device).first { !left.contains($0.uid) } },
-            tail: { _ in tail }, clock: clock, hostTime: { time.now })
+            tail: { _ in tail }, stopLimit: stopLimit, clock: clock, hostTime: { time.now })
     }
 
     func start(device: AudioDevice?) async throws -> AsyncStream<CapturedBuffer> {
@@ -122,6 +128,9 @@ nonisolated struct NothingFocused: FocusReading {
 // ADR 0001 D81
 @MainActor @Suite struct MicrophoneLossTakeTests {
     static let inserted = PreviewPhase.error("The microphone went away. Your words are inserted.")
+    // ADR 0001 D82
+    static let insertedInPart = PreviewPhase.error(
+        "The microphone went away. What was heard is inserted.")
     static let missed = PreviewPhase.error("Some words were not heard. The rest is inserted.")
     static let copied = PreviewPhase.error("The microphone went away. Your words are copied.")
 
@@ -151,7 +160,8 @@ nonisolated struct NothingFocused: FocusReading {
     func withRig(
         laptopPlugged: Bool = false, tail: ReleaseTail = .fixed(.zero),
         focus: any FocusReading = FakeFocus(), stopsHang: Bool = false,
-        finishHangs: Bool = false, _ body: (Rig) async throws -> Void
+        finishHangs: Bool = false, says: [String] = ["hello there", "and again"],
+        _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
             path: "awaaz-microphone-loss-tests-\(UUID().uuidString)")
@@ -174,8 +184,7 @@ nonisolated struct NothingFocused: FocusReading {
                 AudioDevice(
                     id: 3, uid: "laptop", name: "Laptop Microphone", isDefault: false,
                     transport: .builtIn), time: time)
-            let recognizer = FakeRecognizer(
-                takes: ["hello there", "and again"], finishHangs: finishHangs)
+            let recognizer = FakeRecognizer(takes: says, finishHangs: finishHangs)
             let otherAudio = FakeOtherAudio()
             let pastes = PasteLog()
             let key = PostedHotkey(hotkey: HotkeyTakeTests.hotkey)
@@ -184,8 +193,9 @@ nonisolated struct NothingFocused: FocusReading {
             var parts = TakeCoordinator.Parts()
             parts.quietLanding()
             parts.capture = PluggedCapture(
-                laptopPlugged ? [desk, laptop] : [desk], tail: tail, clock: captureClock,
-                time: time)
+                laptopPlugged ? [desk, laptop] : [desk], tail: tail,
+                stopLimit: stopsHang ? MicrophoneCapture.stopLimit : .seconds(60),
+                clock: captureClock, time: time)
             parts.recognizer = recognizer
             parts.otherAudio = otherAudio
             parts.focus = focus
@@ -462,9 +472,10 @@ nonisolated struct NothingFocused: FocusReading {
             rig.desk.speak()
             rig.desk.leave()
             try #require(await eventually { rig.preview.deviceName == "Laptop Microphone" })
+            rig.time.pass(4)
             #expect(await rig.clock.run(budget: .seconds(30)) { !rig.laptop.isRunning })
             try #require(await eventually { rig.stored().count == 1 })
-            #expect(await eventually { rig.preview.phase == Self.inserted })
+            #expect(await eventually { rig.preview.phase == Self.insertedInPart })
             #expect(rig.pastes.strokes == 1)
             #expect(await eventually { rig.otherAudio.unmutes == 1 })
         }
@@ -482,6 +493,58 @@ nonisolated struct NothingFocused: FocusReading {
             try #require(await eventually { rig.stored().count == 1 })
             #expect(rig.preview.phase == Self.missed)
             #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    @Test func aGapBeforeTheLastMicrophoneLeavesIsStillTold() async throws {
+        try await withRig(laptopPlugged: true) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.leave()
+            try #require(await eventually { rig.preview.deviceName == "Laptop Microphone" })
+            rig.time.pass(2)
+            rig.laptop.speak()
+            rig.laptop.leave()
+            try #require(await eventually { rig.stored().count == 1 })
+            #expect(await eventually { rig.preview.phase == Self.insertedInPart })
+            #expect(rig.pastes.strokes == 1)
+        }
+    }
+
+    // ADR 0003 D234
+    @Test(arguments: [
+        (0.6, "Nothing heard"), (3.0, "The microphone fell silent. Nothing was heard."),
+    ])
+    func aRateChangeWithNothingSaidDoesNotSayTheMicrophoneWentAway(
+        silence: Double, caption: String
+    ) async throws {
+        try await withRig(says: [""]) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.changeRate()
+            try #require(await eventually { rig.desk.starts == 2 && rig.desk.isRunning })
+            rig.time.pass(silence)
+            rig.desk.speak()
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(await eventually { !rig.coordinator.hasTakeInFlight })
+            #expect(rig.preview.phase.caption(rawMode: false) == caption)
+            #expect(rig.stored().isEmpty)
+        }
+    }
+
+    @Test func missedWordsWithNoTextFieldAreToldAndTheRestIsCopied() async throws {
+        try await withRig(laptopPlugged: true, focus: NothingFocused()) { rig in
+            try await press(rig)
+            rig.desk.speak()
+            rig.desk.leave()
+            try #require(await eventually { rig.laptop.isRunning })
+            rig.time.pass(2)
+            rig.coordinator.hotkeyEvent(.up)
+            try #require(await eventually { rig.stored().count == 1 })
+            #expect(
+                rig.preview.phase == .error("Some words were not heard. The rest is copied."))
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.pastes.texts.last?.lowercased().contains("hello there") == true)
         }
     }
 
