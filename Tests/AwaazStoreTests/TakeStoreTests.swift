@@ -33,7 +33,7 @@ import Testing
             #expect(throws: TakeStoreError.closed) {
                 try store.deleteTakes(startedBefore: .distantFuture)
             }
-            #expect(throws: TakeStoreError.closed) { try store.sweepUnclaimedAudio() }
+            #expect(throws: TakeStoreError.closed) { try store.sweepUnclaimedAudio(among: []) }
             #expect(throws: TakeStoreError.closed) { try store.queue.read { _ in } }
             #expect(throws: TakeStoreError.closed) { try store.queue.write { _ in } }
             #expect(throws: TakeStoreError.closed) {

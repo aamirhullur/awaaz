@@ -380,7 +380,7 @@ final class FakeFocusReturn: FocusReturning {
 }
 
 struct SecureFocus: FocusReading {
-    func snapshot() -> FocusSnapshot? {
+    func snapshot(locatingCaret: Bool) -> FocusSnapshot? {
         FocusSnapshot(pid: 42, role: "AXTextField", isEditable: true, isSecure: true, caret: 0)
     }
 }

@@ -98,7 +98,7 @@ import Testing
 
     @Test func expiringTheLastMeetingRefreshesPrivacyActions() async throws {
         try await withPruner { pruner, store, _ in
-            try store.deleteAllTakes()
+            try store.deleteTakes(startedBefore: .distantFuture)
             let meeting = MeetingRecord(
                 startedAt: Self.now.addingTimeInterval(-10 * 86_400), locale: "en_US")
             try store.createMeeting(meeting)
@@ -120,7 +120,7 @@ import Testing
 
     @Test func expiringTheLastPendingFixRefreshesPrivacyActions() async throws {
         try await withPruner { pruner, store, _ in
-            try store.deleteAllTakes()
+            try store.deleteTakes(startedBefore: .distantFuture)
             try store.recordPendingFix(
                 PendingFix(
                     heard: "etme", written: "Aetme", takeID: UUID(),

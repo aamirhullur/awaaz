@@ -222,11 +222,13 @@ import Testing
                 "meeting.id.uuidString", "meeting.uuidString", "track.rawValue",
                 "meeting.uuidString", "id.uuidString",
             ], "meeting and take ids, states and tracks"),
+        "AwaazStore/TakeStore+DeleteAll.swift": .init(
+            ["file.lastPathComponent"], "the name of an audio file not removed"),
         "AwaazStore/TakeStore+Retention.swift": .init(
-            ["file.lastPathComponent"], "the name of an audio file removed"),
+            ["name"], "the name of an audio file not removed"),
         "AwaazStore/FolderLock.swift": .init(
-            ["url.path(percentEncoded: false)", "path", "path"],
-            "the store's folder, in the app's own data"),
+            ["action", "path"],
+            "list, read or lock, and a path in the store's folder, in the app's own data"),
         "AwaazRelaunch/RelaunchWatch.swift": .init(
             ["reason", "reason", "reason", "error", "error.localizedDescription"],
             "why the relaunch refused or failed"),

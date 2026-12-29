@@ -17,12 +17,23 @@ import Testing
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),
+        "AwaazStore/StoreQueue.swift": (
+            1,
+            "work done in many short accesses lets the access in flight and those waiting go "
+                + "first, off the main actor but for Don't keep's delete at quit, which waited "
+                + "for the store's lock the same"
+        ),
         "Awaaz/Reliability/HangWatchdog.swift": (
             3,
             "the watchdog's own thread, outside Swift concurrency: its sleep, sample and footprint"
         ),
         "Awaaz/App/AwaazApp.swift": (
             1, "the freeze drill, Dev only, blocks the main thread on purpose"
+        ),
+        "AwaazStore/TakeStore.swift": (
+            1,
+            "a search over takes asks for a pause of 100 microseconds when a save or a read waits for the "
+                + "store, on a Dispatch queue, never on the main thread or the pool (ADR 0007 D99)"
         ),
         "AwaazRelaunch/RelaunchWatch.swift": (
             3,
@@ -48,7 +59,7 @@ import Testing
             2, "the undo's select and delete, asked through AccessibilityRequests"
         ),
         "AwaazInsert/AccessibilityFocusReader.swift": (
-            4,
+            5,
             "the reads every reader shares, asked through AccessibilityRequests or on the "
                 + "watcher thread; the take's context at hotkey down on the main actor (#4)"
         ),
@@ -133,7 +144,8 @@ import Testing
         "AwaazInsert/AccessibilityFocusReader.swift": .init(
             [
                 "guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {",
-                "AXUIElementCopyParameterizedAttributeValue(element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &value)",
+                "let result = AXUIElementCopyMultipleAttributeValues(element, names, [], &answers)",
+                "let result = AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &value)",
             ],
             "the focus reader's reads, each bounded by its 0.2 s messaging timeout (ADR 0005 D213)"),
         "AwaazInsert/AccessibilityWatchedField.swift": .init(

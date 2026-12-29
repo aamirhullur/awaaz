@@ -109,7 +109,7 @@ nonisolated final class PluggedCapture: AudioCapturing {
 }
 
 nonisolated struct NothingFocused: FocusReading {
-    func snapshot() -> FocusSnapshot? { nil }
+    func snapshot(locatingCaret: Bool) -> FocusSnapshot? { nil }
     func surroundings() -> CaretSurroundings? { nil }
     func classNames() -> [String]? { nil }
 }

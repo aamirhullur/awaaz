@@ -1114,8 +1114,15 @@ extension OffscreenUI {
                 #expect(throws: (any Error).self) {
                     try page.find(text: PrivacyPage.deleteWaitsDetail)
                 }
+                appState.transcripts.reload()
+                let listed = try #require(appState.transcripts.rows.first)
+                appState.transcripts.open(listed.id)
+                #expect(appState.transcripts.conversation != nil)
                 appState.deleteEverything()
                 #expect(try world.store.meetings(limit: 5).isEmpty)
+                #expect(!appState.transcripts.hasMeetings)
+                #expect(appState.transcripts.rows.isEmpty)
+                #expect(appState.transcripts.conversation == nil)
             }
         }
 
