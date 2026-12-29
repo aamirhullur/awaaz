@@ -1,0 +1,64 @@
+namespace awaaz.models
+
+// ADR 0017 D55
+// ADR 0017 D72
+/// Whether anything besides the voices could name a call's speakers.
+pub fn can_name(sources: NameSources, invites: Option<view awaaz.meetings.InviteList>) -> bool {
+    if sources.invited is .Some(_) { return true }
+    if sources.marks is .Some(marks) { if !marks.is_empty() { return true } }
+    if invites is .Some(list) { return !list.people.is_empty() }
+    false
+}
+
+// ADR 0016 D16
+/// Writes a call's speakers and whose each line is, and makes the meeting ready. Without `sorting` the lines keep the speakers the panel showed. A sorting that cannot be written leaves the lines as they are, and the meeting is ready all the same.
+pub fn complete_sorting(store: awaaz.store.TakeStore, meeting: std.Uuid, sorting: Option<view awaaz.speakers.SpeakerSorting>, sources: NameSources, invites: Option<view awaaz.meetings.InviteList>) needs { awaaz.db.Db, std.sys.Random } fails { awaaz.store.TakeStoreError } {
+    if sorting is .Some(_) || can_name(sources, invites) {
+        let written: Result<(), awaaz.store.TakeStoreError> = try { store.sort_speakers(meeting, sorting, sources, invites)? }
+        if written is .Ok(_) { return }
+    }
+    store.complete_unsorted_meeting(meeting)?
+}
+
+priv fn awaaz.store.TakeStore.sort_speakers(store: awaaz.store.TakeStore, meeting: std.Uuid, sorting: Option<view awaaz.speakers.SpeakerSorting>, sources: NameSources, invites: Option<view awaaz.meetings.InviteList>) needs { awaaz.db.Db, std.sys.Random } fails { awaaz.store.TakeStoreError } {
+    let stored = store.meeting(meeting, false)?
+    let lines: Vec<awaaz.store.MeetingLineRecord> = []
+    let speakers: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    if stored is .Some(transcript) {
+        lines = transcript.lines.clone()
+        speakers = transcript.speakers.clone()
+    }
+    // ADR 0016 D18
+    let made = try { if sorting is .Some(_) { SpeakerAssignment.new(lines, sorting, sources)? } else { SpeakerAssignment.keeping(lines, speakers, sources)? } }
+    let .Ok(assignment) = made else {
+        store.complete_unsorted_meeting(meeting)?
+        return
+    }
+    // ADR 0017 D72
+    let sorted = assignment.speakers.clone()
+    if invites is .Some(list) {
+        let dictionary = (try store.vocabulary()).ok() ?? awaaz.store.Vocabulary {}
+        sorted = assignment.asking(assignment.suggested_names(lines, list, dictionary.replacements))
+    }
+    store.complete_speaker_sorting(meeting, sorted, assignment.lines)?
+}
+
+// ADR 0016 D26
+/// The voiceprints that name voices; none when they cannot be read.
+pub fn live_voiceprints(store: awaaz.store.TakeStore) -> KnownVoices needs { awaaz.db.Db } {
+    let read = try store.voiceprints()
+    match move read {
+        .Ok(prints) => KnownVoices.new(move prints)
+        .Err(_) => KnownVoices {}
+    }
+}
+
+// ADR 0017 D44
+/// Keeps the names Meet showed on the call and when it marked each speaking.
+pub fn keep_meet(store: awaaz.store.TakeStore, meet: awaaz.meetings.MeetSignals, marks: awaaz.meetings.MeetMarks, meeting: std.Uuid) needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let names: Vec<awaaz.store.MeetingName> = []
+    for name in meet.everyone() { if name != MeetingConversation.YOU { names.push(awaaz.store.MeetingName { name: name.clone(), source: .Meet }) } }
+    let spoken: Vec<awaaz.store.SpeakingMark> = [awaaz.store.SpeakingMark { name: one.name.clone(), start: one.start, end: one.end } for one in marks.marks]
+    store.add_meeting_names(names, meeting)?
+    store.add_speaking_marks(spoken, meeting)?
+}

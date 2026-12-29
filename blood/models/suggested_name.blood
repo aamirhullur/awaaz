@@ -1,0 +1,184 @@
+namespace awaaz.models
+
+// ADR 0011 D421
+/// A name offered for a voice that has none, and why.
+@derive(Eq, Show)
+pub struct SuggestedName { pub name: str, pub reason: SuggestedName.Reason }
+
+@derive(Eq, Show)
+pub enum SuggestedName.Reason {
+    /// Its voice sounds like a saved voiceprint.
+    SoundsLike
+    /// The talk points at the name; `by` is who said the words, as the page names them.
+    Said { clue: awaaz.store.SpeakerClue, by: str }
+}
+
+/// The whole reason in a sentence.
+pub fn SuggestedName.why(s: SuggestedName) -> str {
+    match s.reason {
+        .SoundsLike => "This voice sounds like ${s.name}."
+        .Said { clue, by } => match clue.kind {
+            .Introduced => "This voice said \"${clue.words}\"."
+            .Asked => "${by} said \"${clue.words}\" and this voice answered."
+            .Greeted => "${by} said \"${clue.words}\" right before this voice."
+            .Thanked => "${by} said \"${clue.words}\" right after this voice."
+            .Last => "Everyone else invited is matched to a voice, so this may be ${s.name}."
+        }
+    }
+}
+
+/// The words it quotes, which the page marks.
+pub fn SuggestedName.words(s: SuggestedName) -> Option<str> {
+    if s.reason is .Said { clue, .. } { if clue.kind != .Last { return .Some(clue.words.clone()) } }
+    .None
+}
+
+/// The line the words are in, to show in the meeting.
+pub fn SuggestedName.line(s: SuggestedName) -> Option<i64> {
+    if s.reason is .Said { clue, .. } { if clue.kind != .Last { return .Some(clue.line) } }
+    .None
+}
+
+// ADR 0011 D422
+/// Whether the voice has no name and enough speech to match with voiceprints.
+pub fn SuggestedName.is_judged(speaker: awaaz.store.MeetingSpeakerRecord) -> bool {
+    speaker.name is .None && speaker.voice is .Some(_) && (speaker.speech ?? 0.0) >= awaaz.speakers.LEAST_SPEECH
+}
+
+/// A name for each voice that can be asked about. `prints` are `.None` when they cannot be read: a judged voice is then not asked about, since who it sounds like is not known.
+pub fn SuggestedName.names(c: MeetingConversation, prints: Option<view KnownVoices>) -> Map<std.Uuid, SuggestedName> {
+    let held = held_names(c)
+    let found: Vec<(std.Uuid, SuggestedName)> = []
+    for speaker in c.transcript.speakers {
+        if speaker.name is .Some(_) { continue }
+        let said = SuggestedName.from_clue(speaker, c)
+        let name = if SuggestedName.is_judged(speaker) { judged(speaker, said, prints, held) } else { move said }
+        if name is .Some(offer) { if is_free(offer.name, held) { found.push((speaker.id, offer.clone())) } }
+    }
+    let out: Map<std.Uuid, SuggestedName> = Map.new()
+    for i in 0..found.len() {
+        let is_taken = false
+        for j in 0..found.len() {
+            if i != j && found[j].1.reason != .SoundsLike && awaaz.meetings.InviteList.is_same_person(found[j].1.name, found[i].1.name) { is_taken = true }
+        }
+        if !is_taken { out.insert(found[i].0, found[i].1.clone()) }
+    }
+    out
+}
+
+priv fn judged(speaker: awaaz.store.MeetingSpeakerRecord, said: Option<SuggestedName>, prints: Option<view KnownVoices>, held: [str]) -> Option<SuggestedName> {
+    let .Some(known) = prints else { return .None }
+    if said is .None { return SuggestedName.from_voice(speaker, said, known) }
+    let others = KnownVoices {}
+    for i in 0..known.names.len() {
+        if !is_free(known.names[i], held) { continue }
+        others.names.push(known.names[i].clone())
+        others.embeddings.push(known.embeddings[i].clone())
+    }
+    SuggestedName.from_voice(speaker, said, others)
+}
+
+/// The names of `shown` that still stand, for while the voiceprints are read again.
+pub fn SuggestedName.still_asked(shown: Map<std.Uuid, SuggestedName>, c: MeetingConversation) -> Map<std.Uuid, SuggestedName> {
+    let held = held_names(c)
+    let out: Map<std.Uuid, SuggestedName> = Map.new()
+    for speaker in c.transcript.speakers {
+        if speaker.name is .Some(_) { continue }
+        let .Some(name) = shown.get_view(speaker.id) else { continue }
+        if !is_free(name.name, held) { continue }
+        if name.reason == .SoundsLike {
+            out.insert(speaker.id, name.to_owned())
+        } else if SuggestedName.from_clue(speaker, c) is .Some(said) {
+            out.insert(speaker.id, SuggestedName { name: name.name.clone(), reason: said.reason.clone() })
+        }
+    }
+    out
+}
+
+priv fn held_names(c: MeetingConversation) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in c.transcript.speakers { if one.name_source != .Some(.You) { if one.name is .Some(name) { out.push(name.clone()) } } }
+    out
+}
+
+priv fn is_free(name: str, held: [str]) -> bool {
+    for one in held { if awaaz.meetings.InviteList.is_same_person(one, name) { return false } }
+    true
+}
+
+/// The name the talk gives the voice, while the line still has the words.
+priv fn SuggestedName.from_clue(speaker: awaaz.store.MeetingSpeakerRecord, c: MeetingConversation) -> Option<SuggestedName> {
+    let .Some(clue) = speaker.clue else { return .None }
+    let name = typed_name(clue.name)
+    if name.is_empty() { return .None }
+    let .Some(at) = c.turn_holding(clue.line) else { return .None }
+    let turn: view MeetingConversation.Turn = c.turns[at]
+    if !has_words(c, turn, clue) || clue.kind == .Last && is_corrected(c) { return .None }
+    .Some(SuggestedName { name, reason: .Said { clue: clue.clone(), by: turn.speaker.clone() } })
+}
+
+priv fn has_words(c: MeetingConversation, turn: MeetingConversation.Turn, clue: awaaz.store.SpeakerClue) -> bool {
+    let words = without_dots(clue.words)
+    for line in c.lines(turn) { if line.id == clue.line { return words.is_empty() || line.text.contains(words) } }
+    false
+}
+
+/// A cut quote is checked without the dots it was cut with.
+priv fn without_dots(words: str) -> view str from { words } {
+    let bytes: [u8] = words
+    let (lo, hi) = (0u64, bytes.len())
+    while lo < hi && bytes[lo] == 0x2E { lo += 1 }
+    while hi > lo && bytes[hi - 1] == 0x2E { hi -= 1 }
+    words[lo..hi]
+}
+
+/// Whether the person named another voice, so who is left over is no longer known.
+priv fn is_corrected(c: MeetingConversation) -> bool {
+    for one in c.transcript.speakers { if one.name_source == .Some(.Person) && c.you != .Some(one.id) { return true } }
+    false
+}
+
+/// The name its voice gives, unless the talk gives another.
+priv fn SuggestedName.from_voice(speaker: awaaz.store.MeetingSpeakerRecord, said: Option<SuggestedName>, known: KnownVoices) -> Option<SuggestedName> {
+    let .Some(voice) = speaker.voice else { return .None }
+    let .Some(speech) = speaker.speech else { return .None }
+    match awaaz.speakers.VoiceprintMatch.of_voice(voice, speech, known.embeddings) {
+        .Named { index } => SuggestedName.known_as(known.names[index], said)
+        .Ask { index, .. } => SuggestedName.known_as(known.names[index], said)
+        .Unknown => SuggestedName.unknown(said, known)
+        .TooLittleSpeech => SuggestedName.unknown(said, known)
+    }
+}
+
+priv fn SuggestedName.known_as(name: str, said: Option<SuggestedName>) -> Option<SuggestedName> {
+    let .Some(talk) = said else { return .Some(SuggestedName { name: name.clone(), reason: .SoundsLike }) }
+    if !awaaz.meetings.InviteList.is_same_person(talk.name, name) { return .None }
+    .Some(SuggestedName { name: name.clone(), reason: talk.reason.clone() })
+}
+
+priv fn SuggestedName.unknown(said: Option<SuggestedName>, known: KnownVoices) -> Option<SuggestedName> {
+    let .Some(talk) = said else { return .None }
+    if !is_free(talk.name, known.names) { return .None }
+    .Some(talk.clone())
+}
+
+// ADR 0011 D374
+/// The most characters of a speaker's name that are kept.
+pub const NAME_LIMIT: u64 = 80
+
+/// A name as it is stored: one line, single spaces, at most `NAME_LIMIT` characters.
+pub fn typed_name(typed: str) -> str {
+    let out = awaaz.core.single_spaced(typed)
+    if out.len() <= NAME_LIMIT { return out }
+    cut_name(out)
+}
+
+priv fn cut_name(name: str) -> str {
+    let bytes: [u8] = name
+    let (at, count) = (0u64, 0u64)
+    while at < bytes.len() && count < NAME_LIMIT {
+        at = std.text.next_grapheme_bytes(bytes, at)
+        count += 1
+    }
+    awaaz.core.trimmed(name[0..at]).clone()
+}

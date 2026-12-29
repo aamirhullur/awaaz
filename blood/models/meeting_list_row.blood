@@ -1,0 +1,145 @@
+namespace awaaz.models
+
+/// One meeting in the list of meetings.
+@derive(Eq, Show)
+pub struct MeetingListRow {
+    pub id: std.Uuid
+    pub started_at_ms: i64
+    // ADR 0011 D423
+    /// The title the calendar gave the call.
+    pub title: Option<str>
+    pub app_name: str
+    pub app_bundle_id: Option<str>
+    pub state: awaaz.store.MeetingRecord.State
+    /// Seconds.
+    pub duration: f64
+    pub people: Vec<str>
+    /// Its first line, or its latest while it records.
+    pub preview: Option<str>
+}
+
+/// The meetings of one day.
+@derive(Eq, Show)
+pub struct MeetingSection {
+    /// The day's midnight.
+    pub day_ms: i64
+    pub title: str
+    /// Its rows are `lo` up to `hi` of the list's.
+    pub lo: u64
+    pub hi: u64
+}
+
+pub fn MeetingListRow.new(move summary: awaaz.store.MeetingSummary) -> MeetingListRow {
+    let awaaz.store.MeetingSummary { meeting, duration, speakers, first_line, last_line, you, .. } = move summary
+    let people = listed_people(speakers, you)
+    let is_recording = meeting.state is .Recording
+    MeetingListRow {
+        id: meeting.id, started_at_ms: meeting.started_at_ms, title: meeting.title.clone(), app_name: meeting.app_name.clone() ?? "Call",
+        app_bundle_id: meeting.app_bundle_id.clone(), state: meeting.state, duration, people,
+        preview: if is_recording { last_line } else { first_line },
+    }
+}
+
+pub fn MeetingListRow.is_recording(r: MeetingListRow) -> bool { r.state is .Recording }
+pub fn MeetingListRow.time(r: MeetingListRow, calendar: Calendar) -> str { calendar.time(r.started_at_ms) }
+pub fn MeetingListRow.duration_label(r: MeetingListRow) -> str { duration_label(r.duration) }
+pub fn MeetingListRow.empty_line(r: MeetingListRow) -> str { empty_line(r.is_recording()) }
+
+/// What a meeting with no lines says.
+pub fn empty_line(is_recording: bool) -> str { if is_recording { "Listening for the first line." } else { "Nothing was heard." } }
+
+/// Everyone on the call but the person.
+pub fn listed_people(speakers: [awaaz.store.MeetingSpeakerRecord], you: Option<std.Uuid>) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in speakers { if one.name_source != .Some(.You) && you != .Some(one.id) { out.push(speaker_name(one)) } }
+    out
+}
+
+pub fn meeting_title(meeting: awaaz.store.MeetingRecord) -> str {
+    // ADR 0017 D50
+    if meeting.title is .Some(title) { return title.clone() }
+    if meeting.app_name is .Some(app) { "${app} call" } else { "Meeting" }
+}
+
+/// "45 s", "24 min", "2 h 5 min".
+pub fn duration_label(duration: f64) -> str {
+    let seconds = whole_seconds(std.f64.round(duration))
+    if seconds < 60 { return "${seconds} s" }
+    minutes_label(seconds / 60)
+}
+
+fn minutes_label(minutes: i64) -> str {
+    if minutes < 60 { return "${minutes} min" }
+    if minutes % 60 == 0 { "${minutes / 60} h" } else { "${minutes / 60} h ${minutes % 60} min" }
+}
+
+/// What to say of a meeting that did not end as the person ended it, or is not ready yet.
+pub fn meeting_note(state: awaaz.store.MeetingRecord.State, ending: Option<awaaz.store.MeetingRecord.Ending>, duration: f64) -> Option<str> {
+    match state {
+        .Interrupted => if duration < 1.0 { .Some("awaaz stopped before a line was heard.") } else { .Some("awaaz stopped ${duration_label(duration)} in. The lines before that are kept.") }
+        .Sorting => .Some("Sorting out who said what.")
+        // ADR 0017 D53
+        .Ready => if ending is .Some(_) { .Some("Recording stopped on its own after 15 minutes with no speech.") } else { .None }
+        .Recording => .None
+    }
+}
+
+/// The rows, newest first, cut into days.
+pub fn meeting_sections(rows: [MeetingListRow], calendar: Calendar, today_ms: i64) -> Vec<MeetingSection> {
+    let out: Vec<MeetingSection> = []
+    for i in 0..rows.len() {
+        let day_ms = calendar.start_of_day(rows[i].started_at_ms)
+        if !out.is_empty() && out[out.len() - 1].day_ms == day_ms {
+            out[out.len() - 1].hi = i + 1
+        } else {
+            out.push(MeetingSection { day_ms, title: HistorySection.title_of(day_ms, today_ms, calendar), lo: i, hi: i + 1 })
+        }
+    }
+    out
+}
+
+// ADR 0011 D386
+/// The meeting that was just saved, as the card says it.
+@derive(Eq, Show)
+pub struct SavedMeeting {
+    pub id: std.Uuid
+    /// Seconds.
+    pub duration: f64
+    /// How many moments the person marked.
+    pub marks: u64
+    // ADR 0017 D53
+    /// Why recording stopped on its own.
+    pub ending: Option<awaaz.store.MeetingRecord.Ending> = .None
+}
+
+priv fn SavedMeeting.minutes(m: SavedMeeting) -> i64 { whole_seconds(m.duration / 60.0) }
+
+/// "24 min, 2 marked".
+pub fn SavedMeeting.summary(m: SavedMeeting) -> str {
+    let minutes = m.minutes()
+    let length = if minutes == 0 { "Under a minute" } else { minutes_label(minutes) }
+    if m.marks > 0 { "${length}, ${m.marks} marked" } else { length }
+}
+
+// ADR 0017 D53
+pub fn SavedMeeting.reason(m: SavedMeeting) -> Option<str> { if m.ending is .Some(_) { .Some("Stopped after 15 min with no speech") } else { .None } }
+
+/// What VoiceOver says.
+pub fn SavedMeeting.announcement(m: SavedMeeting) -> str {
+    let out = "Meeting saved, ${m.spoken_length()}"
+    if m.marks > 0 { out.push(", ${m.marks} marked") }
+    out.push(".")
+    if m.ending is .Some(_) { out.push(" It stopped after 15 minutes with no speech.") }
+    out.push(" It is first on the Meetings page.")
+    out
+}
+
+priv fn SavedMeeting.spoken_length(m: SavedMeeting) -> str {
+    let (hours, rest) = (m.minutes() / 60, m.minutes() % 60)
+    if hours == 0 && rest == 0 { return "under a minute" }
+    if hours == 0 { return unit_count(rest, "minute") }
+    if rest == 0 { return unit_count(hours, "hour") }
+    "${unit_count(hours, "hour")} ${unit_count(rest, "minute")}"
+}
+
+priv fn unit_count(value: i64, unit: str) -> str { if value == 1 { "1 ${unit}" } else { "${value} ${unit}s" } }

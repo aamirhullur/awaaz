@@ -1,0 +1,235 @@
+namespace awaaz.models
+
+// ADR 0017 D22
+/// The call as the meeting panel shows it while it records: its lines in time order, who says each, and where the person dictated.
+pub struct MeetingExcerpt {
+    pub rows: Vec<ExcerptRow> = []
+    // ADR 0017 D55
+    /// The one other person the calendar event invited.
+    pub invited: Option<str> = .None
+    priv speakers: awaaz.speakers.LiveSpeakers = awaaz.speakers.LiveSpeakers.new()
+    priv meet_named: bool = false
+    priv marks: Vec<f64> = []
+    priv made: u64 = 0
+}
+
+@derive(Eq)
+pub struct ExcerptRow {
+    pub id: u64
+    /// Seconds from the meeting's start.
+    pub start: f64
+    pub end: f64
+    pub content: ExcerptContent
+    pub phrase: Option<u64> = .None
+    // ADR 0017 D45
+    /// The name Meet's ended turns give it.
+    pub settled: Option<str> = .None
+    /// The name a turn that is still open gives it, for as long as the turn is.
+    pub provisional: Option<str> = .None
+    // ADR 0016 D25
+    pub voice: Option<awaaz.speakers.Label> = .None
+    // ADR 0017 D55
+    pub invited: Option<str> = .None
+    // ADR 0016 D26
+    pub voiceprint: Option<str> = .None
+    // ADR 0016 D28
+    /// The store's ids of its lines.
+    pub stored: Vec<i64> = []
+}
+
+@derive(Eq, Show)
+pub enum ExcerptContent {
+    Line { track: awaaz.meetings.Track, text: str }
+    /// The person dictated here, which the meeting does not hear.
+    Dictation
+}
+
+pub fn ExcerptContent.track(c: ExcerptContent) -> Option<awaaz.meetings.Track> { if c is .Line { track, .. } { .Some(track) } else { .None } }
+
+pub fn ExcerptRow.is_call(r: ExcerptRow) -> bool { r.content.track() == .Some(.Call) }
+
+/// The name Meet gives the row.
+pub fn ExcerptRow.speaker(r: ExcerptRow) -> Option<str> { if r.provisional is .Some(name) { .Some(name.clone()) } else { r.settled.clone() } }
+
+/// The row's name with where it came from.
+pub fn ExcerptRow.naming(r: ExcerptRow) -> Option<SpeakerName> {
+    if r.speaker() is .Some(name) { return .Some(SpeakerName { name: name.clone(), source: .Meet }) }
+    if r.voiceprint is .Some(name) { return .Some(SpeakerName { name: name.clone(), source: .Voiceprint }) }
+    if r.invited is .Some(name) { return .Some(SpeakerName { name: name.clone(), source: .Calendar }) }
+    .None
+}
+
+// ADR 0017 D55
+pub fn ExcerptRow.name(r: ExcerptRow) -> Option<str> { if r.naming() is .Some(naming) { .Some(naming.name.clone()) } else { .None } }
+
+pub fn MeetingExcerpt.new() -> MeetingExcerpt { MeetingExcerpt {} }
+
+/// Adds what was heard, `ids` the store's ids of the lines; the lines of one phrase are one row.
+pub fn MeetingExcerpt.add(mut e: MeetingExcerpt, lines: [awaaz.meetings.HeardLine], ids: [i64]) {
+    for i in 0..lines.len() {
+        let line: view awaaz.meetings.HeardLine = lines[i]
+        let stored: Vec<i64> = if i < ids.len() { [ids[i]] } else { [] }
+        if e.row_of_phrase(line) is .Some(at) {
+            e.rows[at].join(line, stored)
+        } else {
+            e.insert_row(line.start, line.end, .Line { track: line.track, text: line.text.clone() }, line.phrase, move stored)
+        }
+    }
+}
+
+priv fn MeetingExcerpt.row_of_phrase(e: MeetingExcerpt, line: awaaz.meetings.HeardLine) -> Option<u64> {
+    if line.phrase is .None { return .None }
+    let at = e.rows.len()
+    while at > 0 {
+        at -= 1
+        if e.rows[at].phrase == line.phrase && e.rows[at].content.track() == .Some(line.track) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn ExcerptRow.join(mut r: ExcerptRow, line: awaaz.meetings.HeardLine, stored: [i64]) {
+    if r.content is .Line { track, text } { r.content = .Line { track, text: "${text} ${line.text}" } }
+    for id in stored { r.stored.push(id) }
+    if line.end <= r.end { return }
+    // ADR 0016 D25
+    if r.voice is .Some(voice) { r.voice = .Some(awaaz.speakers.Label { speaker: voice.speaker, holds: false }) }
+    r.end = line.end
+}
+
+// ADR 0016 D28
+/// The speakers its stored lines show.
+pub fn MeetingExcerpt.shown(e: MeetingExcerpt) -> ShownSpeakers {
+    let out = ShownSpeakers {}
+    for row in e.rows {
+        if row.is_call() { out.add(row.stored, if row.voice is .Some(voice) { voice.speaker } else { .None }, row.naming()) }
+    }
+    out
+}
+
+// ADR 0017 D45
+/// Names the latest call rows from Meet's marks; returns whether any row changed.
+pub fn MeetingExcerpt.name(mut e: MeetingExcerpt, marks: awaaz.meetings.MeetMarks) -> bool {
+    let first = e.rows.len()
+    let lines: Vec<awaaz.meetings.MeetMarks.Line> = []
+    while first > 0 && lines.len() < awaaz.meetings.MeetMarks.LAG_LINES {
+        first -= 1
+        if e.rows[first].is_call() { lines.push(awaaz.meetings.MeetMarks.Line { start: e.rows[first].start, end: e.rows[first].end }) }
+    }
+    lines.reverse()
+    let lag = marks.lag(lines)
+    let closed = marks.closed()
+    let changed = false
+    for i in first..e.rows.len() {
+        if e.rows[i].is_call() { changed = e.rows[i].take_name(marks, closed, lag) || changed }
+    }
+    if !e.meet_named { for i in first..e.rows.len() { if e.rows[i].provisional is .Some(_) || e.rows[i].settled is .Some(_) { e.meet_named = true } } }
+    e.offer_calendar() || changed
+}
+
+priv fn ExcerptRow.take_name(mut r: ExcerptRow, marks: awaaz.meetings.MeetMarks, closed: awaaz.meetings.MeetMarks, lag: f64) -> bool {
+    let name = marks.name(r.start, r.end, lag)
+    let sure: Option<str> = if marks.is_open(r.start, r.end, lag) { .None } else { closed.name(r.start, r.end, lag) }
+    let provisional = r.provisional.clone()
+    if provisional is .Some(held) { if !marks.speaking.contains(held) { provisional = .None } }
+    if name is .Some(_) { provisional = if name == sure { .None } else { name } }
+    let changed = provisional != r.provisional
+    r.provisional = provisional
+    if sure is .Some(_) {
+        changed = changed || r.settled != sure
+        r.settled = sure
+    }
+    changed
+}
+
+// ADR 0016 D25
+/// Labels the call rows no window can change any more, and names the voices `prints` knows; returns whether any row changed.
+pub fn MeetingExcerpt.label(mut e: MeetingExcerpt, live: awaaz.speakers.LiveVoices, prints: KnownVoices) -> bool {
+    let changed = false
+    for i in 0..e.rows.len() {
+        if !e.rows[i].is_call() { continue }
+        if e.rows[i].voice is .Some(held) { if held.holds { continue } }
+        let voice = e.speakers.label(e.rows[i].start, e.rows[i].end, e.rows[i].voice, live)
+        if voice == e.rows[i].voice { continue }
+        e.rows[i].voice = voice
+        changed = true
+    }
+    // ADR 0016 D26
+    if !prints.names.is_empty() {
+        let given: Set<str> = Set.new()
+        for row in e.rows { if row.speaker() is .Some(name) { given.insert(name.clone()) } }
+        let _ = e.speakers.name(live, prints.embeddings, prints.taken(given))
+        for i in 0..e.rows.len() {
+            if !e.rows[i].is_call() { continue }
+            let name: Option<str> = .None
+            if e.rows[i].voice is .Some(voice) { if voice.speaker is .Some(number) { if e.speakers.voiceprint(number) is .Some(print) { name = .Some(prints.names[print].clone()) } } }
+            if name == e.rows[i].voiceprint { continue }
+            e.rows[i].voiceprint = name
+            changed = true
+        }
+    }
+    e.offer_calendar() || changed
+}
+
+// ADR 0017 D55
+/// Takes the name of the one other person invited; returns whether it changed.
+pub fn MeetingExcerpt.invite(mut e: MeetingExcerpt, name: Option<str>) -> bool {
+    if name == e.invited { return false }
+    e.invited = name.clone()
+    let _ = e.offer_calendar()
+    true
+}
+
+// ADR 0017 D55
+/// The invited person's name while it can still be anyone's: Meet has named no one and no voiceprint is theirs.
+priv fn MeetingExcerpt.calendar_name(e: MeetingExcerpt) -> Option<str> {
+    let .Some(invited) = e.invited else { return .None }
+    if e.meet_named { return .None }
+    for row in e.rows { if row.voiceprint is .Some(name) { if name == invited { return .None } } }
+    .Some(invited.clone())
+}
+
+priv fn MeetingExcerpt.offer_calendar(mut e: MeetingExcerpt) -> bool {
+    let name = e.calendar_name()
+    let changed = false
+    for i in 0..e.rows.len() {
+        if e.rows[i].is_call() && e.rows[i].invited != name {
+            e.rows[i].invited = name.clone()
+            changed = true
+        }
+    }
+    changed
+}
+
+/// Marks where the person dictated, once for dictations with nothing heard between them.
+pub fn MeetingExcerpt.add_dictation(mut e: MeetingExcerpt, start: f64) { e.insert_row(start, start, .Dictation, .None, []) }
+
+/// The person marked this moment.
+pub fn MeetingExcerpt.mark(mut e: MeetingExcerpt, offset: f64) { e.marks.push(offset) }
+
+/// The rows the person's marks fall on: each the latest line begun by then.
+pub fn MeetingExcerpt.flagged(e: MeetingExcerpt) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    for offset in e.marks {
+        let at = e.rows.len()
+        while at > 0 {
+            at -= 1
+            if e.rows[at].start <= offset && e.rows[at].content != .Dictation {
+                out.insert(e.rows[at].id)
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn MeetingExcerpt.insert_row(mut e: MeetingExcerpt, start: f64, end: f64, move content: ExcerptContent, phrase: Option<u64>, move stored: Vec<i64>) {
+    let at = e.rows.len()
+    while at > 0 && !(e.rows[at - 1].start <= start) { at -= 1 }
+    if content == .Dictation {
+        if at > 0 && e.rows[at - 1].content == .Dictation { return }
+        if at < e.rows.len() && e.rows[at].content == .Dictation { return }
+    }
+    e.made += 1
+    let invited: Option<str> = if content.track() == .Some(.Call) { e.calendar_name() } else { .None }
+    e.rows.insert(at, ExcerptRow { id: e.made, start, end, content: move content, phrase, invited, stored: move stored }) ?? ()
+}

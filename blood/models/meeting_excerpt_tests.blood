@@ -1,0 +1,262 @@
+namespace awaaz.models
+
+fn heard_line(track: awaaz.meetings.Track, start: f64, text: str, phrase: Option<u64>) -> awaaz.meetings.HeardLine {
+    awaaz.meetings.HeardLine { track, start, end: start + 2.0, words: [], text: text.clone(), level: 0.3f32, phrase }
+}
+
+fn line_content(track: awaaz.meetings.Track, text: str) -> ExcerptContent { .Line { track, text: text.clone() } }
+
+fn contents(e: MeetingExcerpt) -> Vec<ExcerptContent> { [row.content.clone() for row in e.rows] }
+
+/// The rows' names from Meet, "-" where there is none.
+fn row_speakers(e: MeetingExcerpt) -> Vec<str> { [row.speaker() ?? "-" for row in e.rows] }
+
+fn e_row_ids(e: MeetingExcerpt) -> Vec<u64> { [row.id for row in e.rows] }
+
+// ADR 0017 D22
+test "the lines of one phrase show as one row on its track" {
+    let e = MeetingExcerpt.new()
+    e.add([heard_line(.Call, 1.0, "so the plan", .Some(4))], [])
+    e.add([heard_line(.You, 3.0, "right", .Some(4))], [])
+    e.add([heard_line(.Call, 13.0, "is to ship friday", .Some(4))], [])
+    e.add([heard_line(.Call, 20.0, "any questions", .Some(5))], [])
+    e.add([heard_line(.Call, 24.0, "no phrase", .None), heard_line(.Call, 25.0, "given", .None)], [])
+    assert contents(e) == [
+        line_content(.Call, "so the plan is to ship friday"), line_content(.You, "right"), line_content(.Call, "any questions"),
+        line_content(.Call, "no phrase"), line_content(.Call, "given"),
+    ]
+}
+
+test "rows stay in time order and every row is kept" {
+    let e = MeetingExcerpt.new()
+    e.add([heard_line(.Call, 10.0, "ten", .None), heard_line(.You, 2.0, "two", .None)], [])
+    e.add_dictation(6.0)
+    e.add([heard_line(.Call, 14.0, "fourteen", .None), heard_line(.You, 12.0, "twelve", .None)], [])
+    assert contents(e) == [line_content(.You, "two"), .Dictation, line_content(.Call, "ten"), line_content(.You, "twelve"), line_content(.Call, "fourteen")]
+    for i in 1u64..601 { e.add([heard_line(.You, 20.0 + i.to_f64(), "later", .None)], []) }
+    assert e.rows.len() == 605
+    assert e.rows[0].content == line_content(.You, "two")
+    for i in 1..e.rows.len() { assert e.rows[i - 1].start <= e.rows[i].start }
+}
+
+test "dictations in a row show one divider" {
+    let e = MeetingExcerpt.new()
+    e.add([heard_line(.Call, 1.0, "one", .None)], [])
+    e.add_dictation(4.0)
+    e.add_dictation(7.0)
+    e.add([heard_line(.Call, 9.0, "nine", .None)], [])
+    e.add_dictation(3.5)
+    assert contents(e) == [line_content(.Call, "one"), .Dictation, line_content(.Call, "nine")]
+    e.add([heard_line(.You, 5.0, "five", .None)], [])
+    e.add_dictation(6.0)
+    assert contents(e) == [line_content(.Call, "one"), .Dictation, line_content(.You, "five"), .Dictation, line_content(.Call, "nine")]
+}
+
+test "a mark flags the latest line begun by then even one heard later" {
+    let e = MeetingExcerpt.new()
+    e.add([heard_line(.Call, 1.0, "one", .None)], [])
+    e.add_dictation(5.0)
+    e.mark(6.0)
+    assert e.flagged().len() == 1 && e.flagged().contains(e.rows[0].id)
+    e.add([heard_line(.You, 5.5, "said before the mark, heard after", .None)], [])
+    let later = e.rows[e.rows.len() - 1].id
+    assert e.flagged().len() == 1 && e.flagged().contains(later)
+}
+
+test "a mark before every line flags nothing and a mark stays on its line" {
+    let e = MeetingExcerpt.new()
+    e.mark(0.5)
+    e.add([heard_line(.Call, 1.0, "one", .None)], [])
+    assert e.flagged().is_empty()
+    e.add([heard_line(.Call, 3.0, "three", .None)], [])
+    e.mark(3.5)
+    let three = e.rows[e.rows.len() - 1].id
+    let start: f64 = 5.0
+    while start <= 505.0 {
+        e.add([heard_line(.Call, start, "later", .None)], [])
+        start += 2.0
+    }
+    // Its line is still in the panel.
+    assert e.flagged().len() == 1 && e.flagged().contains(three)
+}
+
+fn a_mark(name: str, start: f64, end: f64) -> awaaz.meetings.MeetMarks.Mark { awaaz.meetings.MeetMarks.Mark { name: name.clone(), start, end } }
+fn an_open_mark(name: str, start: f64, end: f64) -> awaaz.meetings.MeetMarks.Mark { awaaz.meetings.MeetMarks.Mark { name: name.clone(), start, end, open: true } }
+fn marks_of(marks: [awaaz.meetings.MeetMarks.Mark]) -> awaaz.meetings.MeetMarks { awaaz.meetings.MeetMarks.new(marks.to_vec()) }
+
+fn MeetingExcerpt.said_at(mut e: MeetingExcerpt, track: awaaz.meetings.Track, start: f64, phrase: Option<u64>) { e.add([heard_line(track, start, "words", phrase)], []) }
+
+// ADR 0017 D45
+test "a call row takes the name marked over it and your rows none" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .None)
+    e.said_at(.You, 4.0, .None)
+    e.said_at(.Call, 7.0, .None)
+    let marks = marks_of([a_mark("Tamsin Rook", 1.4, 3.4), a_mark("Odile Fenwick", 4.0, 9.4)])
+    assert e.name(marks)
+    assert row_speakers(e) == ["Tamsin Rook", "-", "Odile Fenwick"]
+    // Naming again changes nothing.
+    assert !e.name(marks)
+}
+
+test "a row named later changes in place and keeps its name when marks go quiet" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .None)
+    let ids = e_row_ids(e)
+    assert !e.name(marks_of([]))
+    assert row_speakers(e) == ["-"]
+    assert e.name(marks_of([a_mark("Bram Kessler", 1.0, 3.0)]))
+    assert e_row_ids(e) == ids
+    assert row_speakers(e) == ["Bram Kessler"]
+    assert !e.name(marks_of([a_mark("Bram Kessler", 1.0, 1.2)]))
+    // Too little to name is no reason to unname.
+    assert row_speakers(e) == ["Bram Kessler"]
+    assert e.name(marks_of([a_mark("Juno Achterberg", 1.0, 3.0)]))
+    assert row_speakers(e) == ["Juno Achterberg"]
+}
+
+test "a name only an open turn gave goes when the turn ends before the row" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .None)
+    e.said_at(.Call, 7.0, .None)
+    let ids = e_row_ids(e)
+    assert e.name(marks_of([an_open_mark("Odile Fenwick", 1.0, 10.0)]))
+    assert row_speakers(e) == ["Odile Fenwick", "Odile Fenwick"]
+    assert e.name(marks_of([a_mark("Odile Fenwick", 1.0, 3.5)]))
+    assert e_row_ids(e) == ids
+    // Her turn ran to now only until Meet said it ended at 3.5 s.
+    assert row_speakers(e) == ["Odile Fenwick", "-"]
+}
+
+test "a row inside a turn keeps its name when the turn ends" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .None)
+    let _ = e.name(marks_of([an_open_mark("Odile Fenwick", 0.5, 2.6)]))
+    assert row_speakers(e) == ["Odile Fenwick"]
+    let _ = e.name(marks_of([a_mark("Odile Fenwick", 0.5, 4.0)]))
+    assert row_speakers(e) == ["Odile Fenwick"]
+    assert !e.name(marks_of([a_mark("Odile Fenwick", 0.5, 0.9)]))
+    // An ended turn's name stays, never back to none.
+    assert row_speakers(e) == ["Odile Fenwick"]
+}
+
+test "a row goes back to its name from ended turns when an open turn over it ends before it" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .None)
+    let tamsin = a_mark("Tamsin Rook", 1.0, 1.8)
+    let _ = e.name(marks_of([tamsin.clone()]))
+    assert row_speakers(e) == ["Tamsin Rook"]
+    let _ = e.name(marks_of([tamsin.clone(), an_open_mark("Odile Fenwick", 1.8, 3.5)]))
+    assert row_speakers(e) == ["Odile Fenwick"]
+    let _ = e.name(marks_of([tamsin, a_mark("Odile Fenwick", 1.8, 2.0)]))
+    assert row_speakers(e) == ["Tamsin Rook"]
+}
+
+// ADR 0013 D457
+test "a row an open turn overlaps takes no name from ended turns until it ends" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 8.0, .None)
+    let odile = a_mark("Odile Fenwick", 0.0, 9.1)
+    let _ = e.name(marks_of([odile.clone(), an_open_mark("Tamsin Rook", 9.0, 12.0)]))
+    // Tamsin's open turn covers half the line.
+    assert row_speakers(e) == ["-"]
+    let _ = e.name(marks_of([odile, a_mark("Tamsin Rook", 9.0, 12.0)]))
+    // Both turns ended, the line is still too evenly split to name.
+    assert row_speakers(e) == ["-"]
+}
+
+test "a phrase heard in pieces is named over its whole span" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .Some(3))
+    e.said_at(.Call, 3.0, .Some(3))
+    assert e.rows.len() == 1 && e.rows[0].end == 5.0
+    let _ = e.name(marks_of([a_mark("Wren Halloway", 2.5, 5.0)]))
+    assert row_speakers(e) == ["Wren Halloway"]
+}
+
+/// A window of 10 s ending at `end`, in which `speaker` talks from `start`.
+fn voice_window(end: f64, start: f64, speaker: Option<u64>) -> awaaz.speakers.WindowAnalysis {
+    let weights: Vec<f32> = []
+    for frame in 0u64..20 {
+        let time = end - 10.0 + frame.to_f64() * 0.5
+        for local in 0u64..3 { weights.push(if local == 0 && speaker is .Some(_) && time + 0.5 > start && time < end { 1.0f32 } else { 0.0f32 }) }
+    }
+    let embeddings: Vec<awaaz.speakers.TimedEmbedding> = []
+    if speaker is .Some(voice) {
+        let embedding: Vec<f32> = [if axis == voice { 1.0f32 } else { 0.0f32 } for axis in 0u64..3]
+        embeddings.push(awaaz.speakers.TimedEmbedding { chunk_index: 0, speaker_index: 0, start_frame: 0, end_frame: 20, frame_weights: [], start_time: 0.0, end_time: 0.0, embedding256: embedding, rho128: [] })
+    }
+    awaaz.speakers.WindowAnalysis.of_segmentation(awaaz.speakers.SegmentationOutput {
+        speaker_weights: weights, num_chunks: 1, num_frames: 20, num_speakers: 3, chunk_offsets: [end - 10.0], frame_duration: 0.5,
+    }, embeddings)
+}
+
+// ADR 0016 D25
+test "a held row its phrase goes on follows its windows again until they have run" {
+    let e = MeetingExcerpt.new()
+    let live = awaaz.speakers.LiveVoices.new()
+    e.said_at(.Call, 1.0, .Some(3))
+    live.take(voice_window(3.0, 1.0, .Some(0)))
+    live.take(voice_window(13.0, 13.0, .None))
+    assert e.label(live, KnownVoices {})
+    assert e.rows[0].voice == .Some(awaaz.speakers.Label { speaker: .Some(1), holds: true })
+    e.said_at(.Call, 3.0, .Some(3))
+    // No window has run over the end its phrase added.
+    assert e.rows[0].voice == .Some(awaaz.speakers.Label { speaker: .Some(1), holds: false })
+    live.take(voice_window(15.0, 15.0, .None))
+    assert e.label(live, KnownVoices {})
+    assert e.rows[0].voice == .Some(awaaz.speakers.Label { speaker: .Some(1), holds: true })
+}
+
+test "only the latest call rows are named again" {
+    let e = MeetingExcerpt.new()
+    for i in 0u64..40 { e.said_at(.Call, i.to_f64() * 3.0, .None) }
+    let _ = e.name(marks_of([a_mark("Tamsin Rook", 0.0, 120.0)]))
+    for i in 0u64..40 {
+        let named: Option<str> = if i < 40 - awaaz.meetings.MeetMarks.LAG_LINES { .None } else { .Some("Tamsin Rook") }
+        assert e.rows[i].speaker() == named
+    }
+}
+
+// ADR 0016 D28
+test "the stored speakers are the ones each line shows" {
+    provide { Machine } {
+        let e = MeetingExcerpt.new()
+        let lines: Vec<awaaz.meetings.HeardLine> = [heard_line(.Call, i.to_f64(), "line", .None) for i in 0u64..4]
+        e.add(lines, [10, 11, 12, 13])
+        // A line no voice has labelled stays Them.
+        assert e.shown().lines.is_empty()
+        e.rows[0].voice = .Some(awaaz.speakers.Label { speaker: .Some(2), holds: true })
+        e.rows[1].voice = .Some(awaaz.speakers.Label { speaker: .Some(1), holds: false })
+        e.rows[2].voice = .Some(awaaz.speakers.Label { speaker: .Some(2), holds: true })
+        e.rows[2].voiceprint = .Some("Odile Brun")
+        e.rows[3].voice = .Some(awaaz.speakers.Label { speaker: .Some(2), holds: true })
+        let shown = e.shown()
+        let ids: Map<ShownSpeaker, std.Uuid> = Map.new()
+        let kept = shown.kept(mut ids, 1)?
+        let read: Vec<str> = []
+        for line in [10i64, 11, 12, 13] {
+            let id = kept.lines.get(line)?
+            for one in kept.speakers { if one.id == id { read.push(speaker_name(one)) } }
+        }
+        assert read == ["Speaker 2", "Speaker 1", "Odile Brun", "Speaker 2"]
+        assert [one.label for one in kept.speakers] == [1i64, 2, 3]
+        assert kept.speakers[2].name_source == .Some(.Voiceprint)
+        // A speaker keeps its id from one write to the next.
+        assert shown.kept(mut ids, 1)? == kept
+    }
+}
+
+test "the calendar's name is on call rows until Meet or a voiceprint gives one" {
+    let e = MeetingExcerpt.new()
+    e.said_at(.Call, 1.0, .None)
+    e.said_at(.You, 4.0, .None)
+    assert e.invite(.Some("Tamsin Hale"))
+    assert !e.invite(.Some("Tamsin Hale"))
+    e.said_at(.Call, 7.0, .None)
+    let names: Vec<str> = [row.name() ?? "-" for row in e.rows]
+    assert names == ["Tamsin Hale", "-", "Tamsin Hale"]
+    assert e.name(marks_of([a_mark("Tam Hale", 1.0, 3.0)]))
+    let after: Vec<str> = [row.name() ?? "-" for row in e.rows]
+    assert after == ["Tam Hale", "-", "-"]
+}

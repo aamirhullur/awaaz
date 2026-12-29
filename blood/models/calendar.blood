@@ -135,6 +135,9 @@ pub fn Calendar.day_month(c: Calendar, ms: i64) -> str {
     "${date.day.to_i64()} ${british_month(date)}"
 }
 
+/// "Tuesday, October 6, 2026 at 9:41 AM".
+pub fn Calendar.full(c: Calendar, ms: i64) -> str { "${c.long_day(ms)}${if c.style == .American { "," } else { "" }} ${c.date(ms).year} at ${c.time(ms)}" }
+
 /// "9:41 AM", with the narrow space macOS writes before AM and PM.
 pub fn Calendar.time(c: Calendar, ms: i64) -> str {
     let wall = floor_mod(c.wall_ms(ms), DAY_MS)
