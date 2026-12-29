@@ -32,6 +32,7 @@ enum PreviewPhase: Equatable {
     static let notCopiedCaption = "The text could not be copied"
     static let nothingToCopyCaption = "Nothing to copy"
     static let cutShortUnheardCaption = "The microphone went away. Nothing was heard."
+    static let silentUnheardCaption = "The microphone fell silent. Nothing was heard."
 
     static func afterUndo(_ outcome: UndoOutcome) -> PreviewPhase {
         switch outcome {
@@ -42,13 +43,20 @@ enum PreviewPhase: Equatable {
     }
 
     // ADR 0001 D82
-    enum Lapse {
-        case endedByItself
-        case missedWords
+    struct Lapse: Equatable {
+        var endedByItself = false
+        var missedWords = false
+
+        var isNone: Bool { !endedByItself && !missedWords }
     }
 
-    static func delivered(_ delivery: Delivery, after lapse: Lapse? = nil) -> PreviewPhase {
-        if let lapse { return .error(caption(for: lapse, delivery)) }
+    static func unheard(after lapse: Lapse) -> PreviewPhase {
+        if lapse.endedByItself { return .error(cutShortUnheardCaption) }
+        return lapse.missedWords ? .error(silentUnheardCaption) : .nothingHeard
+    }
+
+    static func delivered(_ delivery: Delivery, after lapse: Lapse = Lapse()) -> PreviewPhase {
+        if !lapse.isNone { return .error(caption(for: lapse, delivery)) }
         return switch delivery {
         case .refused: .error(passwordFieldCaption)
         case .rejected: .error(notCopiedCaption)
@@ -62,11 +70,12 @@ enum PreviewPhase: Equatable {
 
     private static func caption(for lapse: Lapse, _ delivery: Delivery) -> String {
         let (reason, words, verb) =
-            switch lapse {
+            switch (lapse.endedByItself, lapse.missedWords) {
             // ADR 0001 D81
-            case .endedByItself: ("The microphone went away.", "Your words", "are")
+            case (true, false): ("The microphone went away.", "Your words", "are")
             // ADR 0001 D82
-            case .missedWords: ("Some words were not heard.", "The rest", "is")
+            case (true, true): ("The microphone went away.", "What was heard", "is")
+            case (false, _): ("Some words were not heard.", "The rest", "is")
             }
         let ending =
             switch delivery {

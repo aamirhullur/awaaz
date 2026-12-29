@@ -35,7 +35,7 @@ import Testing
     func aTakeWhoseMicrophoneWentAwaySaysSoAndWhereItsWordsAre(
         delivery: Delivery, caption: String
     ) {
-        expect(.delivered(delivery, after: .endedByItself), says: caption)
+        expect(.delivered(delivery, after: .init(endedByItself: true)), says: caption)
     }
 
     // ADR 0001 D82
@@ -47,7 +47,36 @@ import Testing
             (.refused, "Some words were not heard. Not inserted in a password field."),
         ])
     func aTakeThatMissedWordsSaysSoAndWhereTheRestIs(delivery: Delivery, caption: String) {
-        expect(.delivered(delivery, after: .missedWords), says: caption)
+        expect(.delivered(delivery, after: .init(missedWords: true)), says: caption)
+    }
+
+    // ADR 0001 D82
+    @Test(
+        arguments: [
+            (Delivery.pasted, "The microphone went away. What was heard is inserted."),
+            (.clipboard, "The microphone went away. What was heard is copied."),
+            (.rejected, "The microphone went away. What was heard could not be copied."),
+            (.refused, "The microphone went away. Not inserted in a password field."),
+        ])
+    func aTakeThatEndedByItselfAndMissedWordsDoesNotClaimThemAll(
+        delivery: Delivery, caption: String
+    ) {
+        expect(
+            .delivered(delivery, after: .init(endedByItself: true, missedWords: true)),
+            says: caption)
+    }
+
+    // ADR 0001 D82
+    @Test func aTakeWithNoWordsSaysWhyOnlyWhenItKnows() {
+        #expect(PreviewPhase.unheard(after: .init()) == .nothingHeard)
+        expect(
+            .unheard(after: .init(missedWords: true)),
+            says: "The microphone fell silent. Nothing was heard.")
+        for missedWords in [false, true] {
+            expect(
+                .unheard(after: .init(endedByItself: true, missedWords: missedWords)),
+                says: "The microphone went away. Nothing was heard.")
+        }
     }
 
     private func expect(_ phase: PreviewPhase, says caption: String) {

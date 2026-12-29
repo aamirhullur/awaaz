@@ -172,7 +172,7 @@ final class TakeCoordinator {
         var screen = ScreenWords()
         let isLocked: Bool
         // ADR 0001 D82
-        var lapse: PreviewPhase.Lapse?
+        var lapse = PreviewPhase.Lapse()
         let audioURL: URL?
         let interval: OSSignpostIntervalState
         let pressedAt: ContinuousClock.Instant
@@ -1072,9 +1072,7 @@ final class TakeCoordinator {
             if event == .escape {
                 preview.phase = .idle
             } else if case .transcriptFinished = event {
-                preview.phase =
-                    session?.lapse != nil
-                    ? .error(PreviewPhase.cutShortUnheardCaption) : .nothingHeard
+                preview.phase = .unheard(after: session?.lapse ?? .init())
             }
             activity = .idle
         case .armed:
@@ -1107,7 +1105,7 @@ final class TakeCoordinator {
             activity = .writing
         case .storing:
             preview.phase = .delivered(
-                session?.delivery ?? .pasted, after: session?.lapse)
+                session?.delivery ?? .pasted, after: session?.lapse ?? .init())
             activity = .writing
         case .failed:
             break
@@ -1241,7 +1239,7 @@ final class TakeCoordinator {
     // ADR 0001 D81
     private func captureEnded(_ reason: String, heard: Bool, take id: UUID) {
         if heard, let phase = sessions[id]?.machine.phase, Self.records(phase) {
-            sessions[id]?.lapse = .endedByItself
+            sessions[id]?.lapse.endedByItself = true
             // ADR 0004 D88
             if id == currentID {
                 decoder.endTake()
@@ -1289,9 +1287,7 @@ final class TakeCoordinator {
                 let summary = await capture.stop()
                 sessions[id]?.capture.microphone = summary
                 // ADR 0001 D82
-                if summary?.missedWords == true, sessions[id]?.lapse == nil {
-                    sessions[id]?.lapse = .missedWords
-                }
+                sessions[id]?.lapse.missedWords = summary?.missedWords == true
             }
             // ADR 0003 D17
             if mutedOthers != nil { otherAudio.unmute() }
@@ -1685,7 +1681,7 @@ final class TakeCoordinator {
             do {
                 try paster.copy(text)
                 // ADR 0001 D81
-                if settings.carriesToClick, sessions[id]?.lapse == nil {
+                if settings.carriesToClick, sessions[id]?.lapse.isNone ?? true {
                     carry(text, mode: mode, takes: joined + [id])
                     sessions[id]?.delivery = .carried
                     handle(.inserted(nil), take: id)

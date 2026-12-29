@@ -44,10 +44,21 @@ extension OffscreenUI {
             card("leftOnClipboard") { $0.phase = .leftOnClipboard },
             card("clipboardFallback") { $0.phase = .clipboardFallback },
             card("password field") { $0.phase = .error(PreviewPhase.passwordFieldCaption) },
-            card("microphone gone") { $0.phase = .delivered(.rejected, after: .endedByItself) },
-            card("words missed") { $0.phase = .delivered(.refused, after: .missedWords) },
+            card("microphone gone") {
+                $0.phase = .delivered(.refused, after: .init(endedByItself: true))
+            },
+            card("words missed") {
+                $0.phase = .delivered(.refused, after: .init(missedWords: true))
+            },
+            card("microphone gone, words missed") {
+                $0.phase = .delivered(
+                    .rejected, after: .init(endedByItself: true, missedWords: true))
+            },
             card("microphone gone, nothing heard") {
-                $0.phase = .error(PreviewPhase.cutShortUnheardCaption)
+                $0.phase = .unheard(after: .init(endedByItself: true))
+            },
+            card("microphone silent, nothing heard") {
+                $0.phase = .unheard(after: .init(missedWords: true))
             },
             pill("armed") { $0.phase = .armed },
             pill("listening") { $0.phase = .listening },

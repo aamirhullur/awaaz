@@ -818,7 +818,7 @@ public final class MicrophoneCapture: AudioCapturing {
         } else {
             Log.audio.info("capture stopped")
         }
-        let missed = take.releasedAt.map { take.stream.missed(by: $0) } ?? .zero
+        let missed = take.stream.missed(by: take.releasedAt ?? hostTime())
         let summary = CaptureSummary(
             device: take.opened, bridged: take.isBridged ? .seconds(bridged) : nil,
             missedWords: missed >= Self.missedLimit)
