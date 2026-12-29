@@ -1096,9 +1096,9 @@ From the welcome step, so the model downloads while the person grants permission
 
 ### D186. Speech download only where its row shows
 
-Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.startSpeechDownload)
+Where: `Sources/Awaaz/Onboarding/OnboardingModel.swift` (OnboardingModel.speechDownloadLocale, OnboardingModel.startSpeechDownload)
 
-Starts the download for the chosen language once, in the background; it carries on through the later steps. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
+Starts the download for the chosen language once, in the background; it carries on through the later steps. Another language chosen in Settings while the window is open starts its own, so the row never says Downloading for a language nothing downloads. A sample opening only shows the row, and Something changed downloads only a model whose row it shows, so a failure never shows without the row.
 
 ### D187. Step transition reads travel live from model
 
@@ -1260,9 +1260,9 @@ The five segments sit under the row's title, where its line keeps one line.
 
 ### D219. Microphone ranking is a List inside the card
 
-Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body), `Sources/Awaaz/Pages/Settings/MicrophoneList.swift` (MicrophoneList.unknownName, MicrophoneList.rankedNames), `Sources/AwaazCore/Settings.swift` (Settings.microphoneNames)
+Where: `Sources/Awaaz/Pages/Settings/SettingsMicrophoneSection.swift` (SettingsMicrophoneSection.body), `Sources/Awaaz/Pages/Settings/MicrophoneList.swift` (MicrophoneList.unknownName, MicrophoneList.rankedNames), `Sources/Awaaz/App/AppState.swift` (AppState.watchMicrophoneNames), `Sources/AwaazCore/Settings.swift` (Settings.microphoneNames)
 
-A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's. A ranked microphone keeps its place while it is unplugged, and Core Audio names only what is connected, so each one's last name is stored beside the ranking. One ranked and unplugged before names were stored reads Unknown microphone until it is next connected, never its identifier.
+A List inside the card, for drag to reorder and the arrow keys; its own background and separators give way to the card's. A ranked microphone keeps its place while it is unplugged, and Core Audio names only what is connected, so each one's last name is stored beside the ranking. The app keeps the names at launch and whenever a device comes or goes, and the tab when the ranking changes, so a microphone has its name whether or not the tab was ever open. One ranked and unplugged before names were stored reads Unknown microphone until it is next connected, never its identifier.
 
 ### D220. Locale picker always includes the chosen one
 

@@ -70,9 +70,8 @@ struct SettingsMicrophoneSection: View {
             }
         }
         // ADR 0011 D219
-        .onChange(of: list.rankedNames, initial: true) { _, names in
-            guard names != appState.settings.microphoneNames else { return }
-            appState.settings.microphoneNames = names
+        .onChange(of: list.rankedNames, initial: true) {
+            appState.keepMicrophoneNames(devices)
         }
     }
 

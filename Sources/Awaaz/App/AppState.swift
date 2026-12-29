@@ -243,6 +243,7 @@ final class AppState {
         // ADR 0013 D14
         guard !E2EMode.isActive else { return }
         coordinator.startMicrophoneReadiness()
+        watchMicrophoneNames()
         coordinator.startMutingOtherAudio()
         coordinator.startUndoShortcut()
         coordinator.startCopyShortcut()
@@ -404,6 +405,24 @@ final class AppState {
                 self?.menuOpened()
             }
         }
+    }
+
+    // ADR 0011 D219
+    func watchMicrophoneNames() {
+        let changes = microphoneChanges()
+        Task { [weak self] in
+            for await devices in changes {
+                self?.keepMicrophoneNames(devices)
+            }
+        }
+    }
+
+    func keepMicrophoneNames(_ devices: [AudioDevice]) {
+        let names = MicrophoneList(
+            devices: devices, priority: settings.microphonePriority, names: settings.microphoneNames
+        ).rankedNames
+        guard names != settings.microphoneNames else { return }
+        settings.microphoneNames = names
     }
 
     // ADR 0010 D102
