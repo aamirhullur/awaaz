@@ -1,0 +1,108 @@
+/// Playing a kept take's audio. `Players` is the system's player: awaaz.live answers it on macOS.
+namespace awaaz.audio
+
+/// Why the audio cannot be played.
+@derive(Eq, Show)
+pub struct PlayerError { pub reason: str }
+
+/// Players by number, each from `make` until `release`. When one reaches its end its layer tells the owner, who calls `AudioPlayback.finished`.
+pub service Players {
+    fn make(audio: [u8]) -> u64 fails { PlayerError };
+    fn current_time(player: u64) -> f64;
+    fn set_current_time(player: u64, seconds: f64);
+    fn duration(player: u64) -> f64;
+    fn is_playing(player: u64) -> bool;
+    fn play(player: u64);
+    fn pause(player: u64);
+    fn stop(player: u64);
+    fn release(player: u64);
+}
+
+// ADR 0007 D13
+/// The one take that plays or is paused. `close` it to let its player go.
+pub linear struct AudioPlayback {
+    pub take_id: Option<std.Uuid>
+    pub is_playing: bool
+    pub duration: f64
+    priv position: f64
+    priv player: Option<u64>
+}
+
+pub fn AudioPlayback.new() -> AudioPlayback {
+    AudioPlayback { take_id: .None, is_playing: false, duration: 0.0, position: 0.0, player: .None }
+}
+
+pub fn AudioPlayback.close(move p: AudioPlayback) needs { Players } {
+    p.stop()
+    let AudioPlayback { .. } = p
+}
+
+pub fn AudioPlayback.elapsed(p: AudioPlayback) -> f64 needs { Players } {
+    if p.is_playing && p.player is .Some(player) { Players.current_time(player) } else { p.position }
+}
+
+pub fn AudioPlayback.progress(p: AudioPlayback) -> f64 needs { Players } {
+    if p.duration > 0.0 { p.elapsed() / p.duration } else { 0.0 }
+}
+
+/// Pauses or resumes the take, or stops the one before and plays this one; `audio` is asked for only then.
+pub fn AudioPlayback.toggle<E>(mut p: AudioPlayback, take: std.Uuid, audio: () -> Vec<u8> fails E) needs { Players } fails { E, PlayerError } {
+    if p.take_id == .Some(take) && p.player is .Some(player) {
+        if Players.is_playing(player) { p.pause() } else { p.resume() }
+        return
+    }
+    p.stop()
+    let player = Players.make(audio()?)?
+    p.player = .Some(player)
+    p.take_id = .Some(take)
+    p.duration = Players.duration(player)
+    p.position = 0.0
+    p.resume()
+}
+
+/// `fraction` of the whole take, 0 to 1.
+pub fn AudioPlayback.seek(mut p: AudioPlayback, fraction: f64) needs { Players } {
+    let .Some(player) = p.player else { return }
+    Players.set_current_time(player, fraction * Players.duration(player))
+    p.position = Players.current_time(player)
+}
+
+pub fn AudioPlayback.stop(mut p: AudioPlayback) needs { Players } {
+    if p.player is .Some(player) {
+        Players.stop(player)
+        Players.release(player)
+    }
+    p.player = .None
+    p.take_id = .None
+    p.is_playing = false
+    p.position = 0.0
+    p.duration = 0.0
+}
+
+priv fn AudioPlayback.pause(mut p: AudioPlayback) needs { Players } {
+    let .Some(player) = p.player else { return }
+    Players.pause(player)
+    p.position = Players.current_time(player)
+    p.is_playing = false
+}
+
+priv fn AudioPlayback.resume(mut p: AudioPlayback) needs { Players } {
+    let .Some(player) = p.player else { return }
+    Players.play(player)
+    p.is_playing = Players.is_playing(player)
+}
+
+/// Notices a player the system stopped by itself. The page calls it with each frame it draws.
+pub fn AudioPlayback.reconcile(mut p: AudioPlayback) needs { Players } {
+    let .Some(player) = p.player else { return }
+    if !p.is_playing || Players.is_playing(player) { return }
+    p.position = Players.current_time(player)
+    p.is_playing = false
+}
+
+/// `player` reached its end; one of an earlier take changes nothing.
+pub fn AudioPlayback.finished(mut p: AudioPlayback, player: u64) {
+    if p.player != .Some(player) { return }
+    p.is_playing = false
+    p.position = 0.0
+}

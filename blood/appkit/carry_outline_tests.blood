@@ -1,0 +1,64 @@
+namespace awaaz.appkit
+
+priv fn field() -> Option<Rect> { .Some(Rect.new(10.0, 20.0, 100.0, 30.0)) }
+
+test "the ring stands three points off the box and moves only when the box does" {
+    let l = RingLook {}
+    assert !l.moved()
+    l.start()
+    assert l.moved()
+    assert l.pointed(false) == .Keep
+    assert l.found(field()) == .Show(Rect.new(7.0, 17.0, 106.0, 36.0))
+    assert !l.wants_look()
+    assert l.moved()
+    assert l.pointed(false) == .Keep
+    assert l.found(field()) == .Keep
+    assert l.pointed(false) == .Keep
+    assert l.found(.None) == .Hide
+    assert l.found(field()) == .Show(Rect.new(7.0, 17.0, 106.0, 36.0))
+}
+
+test "a move during a look asks for one more look, however many there were" {
+    let l = RingLook {}
+    l.start()
+    assert l.moved()
+    let _ = l.pointed(false)
+    assert !l.moved()
+    assert !l.moved()
+    let _ = l.found(field())
+    assert l.wants_look()
+    assert !l.wants_look()
+    assert l.moved()
+}
+
+test "over a window of awaaz's own the ring hides and nothing is looked for" {
+    let l = RingLook {}
+    l.start()
+    let _ = l.pointed(false)
+    let _ = l.found(field())
+    assert l.moved()
+    assert l.pointed(true) == .Hide
+    assert l.moved()
+}
+
+test "an answer after the carry ended shows nothing" {
+    let l = RingLook {}
+    l.start()
+    let _ = l.pointed(false)
+    assert !l.moved()
+    l.stop()
+    assert l.found(field()) == .Keep
+    assert !l.wants_look()
+    assert !l.moved()
+}
+
+test "a carry that starts during the last one's look waits for its answer" {
+    let l = RingLook {}
+    l.start()
+    let _ = l.pointed(false)
+    l.stop()
+    l.start()
+    assert !l.moved()
+    assert l.found(field()) == .Show(Rect.new(7.0, 17.0, 106.0, 36.0))
+    assert l.wants_look()
+}

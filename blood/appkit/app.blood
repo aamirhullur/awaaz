@@ -3,39 +3,6 @@
 /// `front_app` and `running_app`.
 namespace awaaz.appkit
 
-@derive(Copy, Eq, Show)
-pub enum ActivationPolicy { Regular, Accessory, Prohibited }
-
-// ADR 0010 D45
-@derive(Copy)
-pub struct PresencePolicy {}
-
-// ADR 0010 D46
-pub fn PresencePolicy.activation_policy(shows_in_dock: bool) -> ActivationPolicy {
-    if shows_in_dock { .Regular } else { .Accessory }
-}
-
-@derive(Copy)
-pub struct WindowState { is_titled: bool, is_panel: bool, is_visible: bool, is_miniaturized: bool }
-
-// ADR 0010 D47
-pub fn PresencePolicy.counts_as_open(w: WindowState) -> bool {
-    w.is_titled && !w.is_panel && (w.is_visible || w.is_miniaturized)
-}
-
-@derive(Copy)
-pub struct Places { shows_in_dock: bool, shows_in_menu_bar: bool }
-
-// ADR 0010 D48
-pub fn PresencePolicy.holds_menu_bar(p: Places) -> bool { p.shows_in_menu_bar && !p.shows_in_dock }
-
-pub fn PresencePolicy.holds_dock(p: Places) -> bool { p.shows_in_dock && !p.shows_in_menu_bar }
-
-// ADR 0010 D49
-pub fn PresencePolicy.launch_shows_in_menu_bar(p: Places) -> bool {
-    p.shows_in_menu_bar || !p.shows_in_dock
-}
-
 pub extern service AppSys {
     @objc_class("NSApplication") priv fn ns_application() -> Class
     @objc_class("NSWorkspace") priv fn ns_workspace() -> Class

@@ -1,0 +1,84 @@
+/// The open panel that chooses where an export goes. Main thread only.
+namespace awaaz.appkit
+
+pub extern service PanelSys {
+    @objc_class("NSOpenPanel") priv fn ns_open_panel() -> Class
+    @objc("openPanel") priv fn open_panel(c: Class) -> Obj
+    @objc("setCanChooseDirectories:") priv fn set_directories(p: Obj, v: bool)
+    @objc("setCanChooseFiles:") priv fn set_files(p: Obj, v: bool)
+    @objc("setCanCreateDirectories:") priv fn set_creates(p: Obj, v: bool)
+    @objc("setPrompt:") priv fn set_prompt(p: Obj, s: Obj)
+    @objc("setMessage:") priv fn set_message(p: Obj, s: Obj)
+    @objc("runModal") priv fn run_modal(p: Obj) -> i64
+    @objc("URL") priv fn url(p: Obj) -> Option<Obj>
+    @objc("performSelector:withObject:afterDelay:inModes:") priv fn perform_later(o: Obj, s: Sel, with: Option<Obj>, seconds: f64, modes: Obj)
+}
+
+pub const EXPORT_ALL_MESSAGE: str = "Choose where to save unencrypted takes, audio, meeting transcripts, dictionary and fixes."
+pub const EXPORT_TAKES_MESSAGE: str = "Choose where the takes are exported as JSON and m4a."
+
+priv const MODAL_OK: i64 = 1
+
+// ADR 0012 D69
+/// The panel runs the app's loop until it closes, so a button only asks for it: the main loop calls
+/// `choose` when `EVENT_FOLDER_ASKED` comes. One request at a time, and none during an export of
+/// everything.
+pub struct ExportPanel {
+    priv asked: Option<ExportKind> = .None
+    priv is_exporting_all: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum ExportKind { All, Takes }
+
+pub fn ExportPanel.new() -> ExportPanel { ExportPanel {} }
+
+/// False when it is asked already or an export of everything runs.
+pub fn ExportPanel.ask(mut e: ExportPanel, kind: ExportKind, pipe: EventPipe) -> bool needs { PipeSys } {
+    if e.asked is .Some(_) || (kind is .All && e.is_exporting_all) { return false }
+    if !post_event(pipe.write_fd, Event { kind: EVENT_FOLDER_ASKED, tag: 0, at: 0.0, seen_ns: 0, extra: 0 }) { return false }
+    e.asked = .Some(kind)
+    true
+}
+
+/// The person's answer to what was asked; `choose` calls it, and a run with a folder set beforehand may in its place.
+pub fn ExportPanel.answered(mut e: ExportPanel, folder: Option<str>) -> Option<ExportFolder> {
+    let .Some(kind) = std.mem.take(mut e.asked) else { return .None }
+    let .Some(path) = folder else { return .None }
+    if kind is .All { e.is_exporting_all = true }
+    .Some(ExportFolder { kind, path: path.clone() })
+}
+
+@derive(Eq, Show)
+pub struct ExportFolder { kind: ExportKind, path: str }
+
+/// Shows the panel and waits for the person; none when they cancel or nothing was asked.
+pub fn ExportPanel.choose(mut e: ExportPanel) -> Option<ExportFolder> needs { Objc, AppSys, PanelSys } {
+    let .Some(kind) = e.asked else { return .None }
+    e.answered(choose_folder(if kind is .All { EXPORT_ALL_MESSAGE } else { EXPORT_TAKES_MESSAGE }, .None))
+}
+
+/// The export of everything ended, well or not.
+pub fn ExportPanel.finished_all(mut e: ExportPanel) { e.is_exporting_all = false }
+
+// ADR 0013 D65
+/// `gives_up_after` cancels the panel after that many seconds, for a self-test.
+pub fn choose_folder(message: str, gives_up_after: Option<f64>) -> Option<str> needs { Objc, AppSys, PanelSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let panel = PanelSys.open_panel(PanelSys.ns_open_panel())
+    PanelSys.set_directories(panel, true)
+    PanelSys.set_files(panel, false)
+    PanelSys.set_creates(panel, true)
+    PanelSys.set_prompt(panel, ns("Export"))
+    PanelSys.set_message(panel, ns(message))
+    activate_app()
+    if gives_up_after is .Some(seconds) {
+        let modes = ns_array()
+        Objc.add(modes, ns("NSModalPanelRunLoopMode"))
+        PanelSys.perform_later(panel, Objc.sel(c"cancel:"), .None, seconds, modes)
+    }
+    if PanelSys.run_modal(panel) != MODAL_OK { return .None }
+    let .Some(url) = PanelSys.url(panel) else { return .None }
+    text_or_none(AppSys.path(url))
+}

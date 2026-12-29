@@ -18,8 +18,12 @@ pub extern service TargetSys {
     @c_symbol("awaaz_kit_screens") priv fn screens_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
     @c_symbol("awaaz_kit_calendar") priv fn calendar_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
 
+    @c_symbol("awaaz_kit_window") priv fn window_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("awaaz_kit_window_closes") priv fn window_closes_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+
     priv fn ivars(o: u64) -> u64 = "object_getIndexedIvars"
     @objc("tag") priv fn tag(o: Obj) -> i64
+    @objc("object") priv fn note_object(o: Obj) -> Option<Obj>
     @objc("userInfo") priv fn user_info(o: Obj) -> Option<Obj>
     @objc("processIdentifier") priv fn pid(o: Obj) -> i32
     @objc_class("NSApplication") priv fn ns_application() -> Class
@@ -62,6 +66,8 @@ priv fn target_class() -> Class needs { Objc, TargetSys } {
     let _ = Objc.class_method(class, Objc.sel(c"awaazWakes:"), TargetSys.wakes_imp(), one)
     let _ = Objc.class_method(class, Objc.sel(c"awaazScreens:"), TargetSys.screens_imp(), one)
     let _ = Objc.class_method(class, Objc.sel(c"awaazCalendar:"), TargetSys.calendar_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazWindow:"), TargetSys.window_imp(), one)
+    let _ = Objc.class_method(class, Objc.sel(c"awaazWindowCloses:"), TargetSys.window_closes_imp(), one)
     Objc.class_register(class)
     class
 }
@@ -145,4 +151,23 @@ pub fn on_screens(this: u64, _cmd: u64, _note: u64) {
 @c_fn("awaaz_kit_calendar")
 pub fn on_calendar(this: u64, _cmd: u64, _note: u64) {
     provide { std.Unsafe } { provide { TargetSys, PipeSys } { send(this, EVENT_CALENDAR_CHANGED, 0) } }
+}
+
+/// Tells of a real window only, read here since a closed one may be gone when the event is.
+priv fn send_window(this: u64, kind: u32, note: u64) needs { Objc, TargetSys, WindowSys, PipeSys, std.Unsafe } {
+    let .Some(n) = Obj.at(note) else { return }
+    let .Some(window) = TargetSys.note_object(n) else { return }
+    if !is_real_window(window) { return }
+    let fd = std.ffi.Ptr.from_raw<i32>(TargetSys.ivars(this)).read()
+    let _ = post_event(fd, Event { kind, tag: 0, at: 0.0, seen_ns: uptime_ns(), extra: window.address() })
+}
+
+@c_fn("awaaz_kit_window")
+pub fn on_window(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, WindowSys, PipeSys } { send_window(this, EVENT_WINDOW_CHANGED, note) } }
+}
+
+@c_fn("awaaz_kit_window_closes")
+pub fn on_window_closes(this: u64, _cmd: u64, note: u64) {
+    provide { std.Unsafe } { provide { Objc, TargetSys, WindowSys, PipeSys } { send_window(this, EVENT_WINDOW_CLOSES, note) } }
 }

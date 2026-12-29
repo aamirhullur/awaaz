@@ -1,0 +1,50 @@
+namespace awaaz.insert
+
+/// A text field a take could land in when nothing has focus: where it is and what it is.
+@derive(Eq, Show)
+pub struct LandingField {
+    /// The process that owns the field.
+    pub pid: i32
+    /// What the field is remembered by.
+    pub print: awaaz.core.BoxPrint
+    /// Whether the field hides its contents, such as a password field.
+    pub is_secure: bool = false
+    /// The field's frame in Accessibility coordinates (the top left of the primary display, y down), when it reports one.
+    pub frame: Option<awaaz.core.Rect> = .None
+    // ADR 0005 D123
+    pub element: Option<FieldRef> = .None
+}
+
+// ADR 0005 D241
+/// The smallest box a take lands in by itself, in points.
+pub const SMALLEST_LANDING_WIDTH: f64 = 24.0
+pub const SMALLEST_LANDING_HEIGHT: f64 = 12.0
+
+/// Whether a take may land here without a click: a box with a frame at least the smallest size.
+pub fn LandingField.is_landable(f: LandingField) -> bool {
+    let .Some(r) = f.frame else { return f.element.is_none() }
+    r.width.abs() >= SMALLEST_LANDING_WIDTH && r.height.abs() >= SMALLEST_LANDING_HEIGHT
+}
+
+/// Finds a text field for a take when nothing has focus, and moves the focus to it. Points are in Accessibility coordinates.
+pub service LandingFinding {
+    /// The text field at `point` in the app `pid`.
+    fn field_at(point: awaaz.core.Point, pid: i32) -> Option<LandingField>;
+    /// The one text field in the front window of `pid` most like a print, trying prints in order; `.None` when none or a tie.
+    fn field_matching(prints: [awaaz.core.BoxPrint], pid: i32) -> Option<LandingField>;
+    /// The print of the focused element, for remembering where a paste went.
+    fn focused_print() -> Option<awaaz.core.BoxPrint>;
+    /// The host of the page in the front window of a browser `pid`.
+    fn site(pid: i32) -> Option<str>;
+    // ADR 0005 D240
+    /// Asks the field's app to focus it; true when the app took the request.
+    fn focus(f: LandingField) -> bool;
+    /// Hears each change of the focused element in the app `pid` from now until `unwatch_focus`, in place of any watch before; false when the app cannot be watched.
+    fn watch_focus(pid: i32) -> bool;
+    /// Waits for a change heard since `watch_focus` or the last wait; false when none came in time.
+    fn wait_focus_change(timeout_ns: u64) -> bool;
+    fn unwatch_focus();
+    // ADR 0005 D239
+    /// Whether a click at `point` put the focus in the text field there with nothing selected.
+    fn click_focused_field(point: awaaz.core.Point) -> bool;
+}

@@ -1,0 +1,81 @@
+/// `SystemPlayer` over AVAudioPlayer. It posts `EVENT_PLAYER_ENDED` with its id as the tag when it
+/// reaches the end. Main thread only, whose run loop brings the end.
+namespace awaaz.appkit
+
+priv const PLAYER_CLASS: std.ffi.CStr = c"AwaazBloodPlayerDelegate"
+
+pub extern service PlayerSys {
+    @c_symbol("awaaz_kit_player_ended") priv fn ended_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    priv fn ivars(o: u64) -> u64 = "object_getIndexedIvars"
+    @objc_class("AVAudioPlayer") priv fn av_audio_player() -> Class
+    @objc("initWithData:error:") priv fn init_data(o: Obj, data: Obj, mut error: u64) -> Option<Obj>
+    @objc("setDelegate:") priv fn set_delegate(p: Obj, d: Option<Obj>)
+    @objc("prepareToPlay") priv fn prepare(p: Obj) -> bool
+    @objc("play") priv fn play(p: Obj) -> bool
+    @objc("pause") priv fn pause(p: Obj)
+    @objc("stop") priv fn stop(p: Obj)
+    @objc("isPlaying") priv fn is_playing(p: Obj) -> bool
+    @objc("currentTime") priv fn current_time(p: Obj) -> f64
+    @objc("setCurrentTime:") priv fn set_current_time(p: Obj, seconds: f64)
+    @objc("duration") priv fn duration(p: Obj) -> f64
+}
+
+/// Give it back with `release`.
+@derive(Copy)
+pub struct SystemPlayer { priv player: Obj, priv delegate: Obj }
+
+pub fn SystemPlayer.new(audio: [u8], id: i32, pipe: EventPipe) -> SystemPlayer needs { Objc, PlayerSys, std.Unsafe } fails { SystemRefused } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let error: u64 = 0
+    let .Some(player) = PlayerSys.init_data(Objc.alloc(PlayerSys.av_audio_player()), ns_data(audio), mut error) else {
+        let why: Option<str> = if Obj.at(error) is .Some(e) { text_or_none(Objc.error_text(e)) } else { .None }
+        fail SystemRefused { message: why ?? "refused" }
+    }
+    let delegate = Objc.instance(delegate_class(), 8)
+    Objc.indexed_ivars(delegate).write(pipe.write_fd)
+    std.ffi.MutPtr.from_raw<i32>(PlayerSys.ivars(delegate.address()) + 4).write(id)
+    PlayerSys.set_delegate(player, .Some(delegate))
+    let _ = PlayerSys.prepare(player)
+    SystemPlayer { player, delegate }
+}
+
+priv fn delegate_class() -> Class needs { Objc, PlayerSys } {
+    if Objc.class_named(PLAYER_CLASS) is .Some(made) { return made }
+    let .Some(class) = Objc.class_pair(Objc.ns_object(), PLAYER_CLASS, 0) else { return Objc.ns_object() }
+    let _ = Objc.class_method(class, Objc.sel(c"audioPlayerDidFinishPlaying:successfully:"), PlayerSys.ended_imp(), c"v@:@B")
+    Objc.class_register(class)
+    class
+}
+
+@c_fn("awaaz_kit_player_ended")
+pub fn on_player_ended(this: u64, _cmd: u64, _player: u64) {
+    provide { std.Unsafe } { provide { PlayerSys, PipeSys } {
+        let at = PlayerSys.ivars(this)
+        let fd = std.ffi.Ptr.from_raw<i32>(at).read()
+        let id = std.ffi.Ptr.from_raw<i32>(at + 4).read()
+        let _ = post_event(fd, Event { kind: EVENT_PLAYER_ENDED, tag: id, at: 0.0, seen_ns: uptime_ns(), extra: 0 })
+    } }
+}
+
+pub fn SystemPlayer.release(p: SystemPlayer) needs { Objc, PlayerSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    PlayerSys.set_delegate(p.player, .None)
+    Objc.release(p.player)
+    Objc.release(p.delegate)
+}
+
+pub fn SystemPlayer.current_time(p: SystemPlayer) -> f64 needs { PlayerSys } { PlayerSys.current_time(p.player) }
+pub fn SystemPlayer.set_current_time(p: SystemPlayer, seconds: f64) needs { PlayerSys } { PlayerSys.set_current_time(p.player, seconds) }
+pub fn SystemPlayer.duration(p: SystemPlayer) -> f64 needs { PlayerSys } { PlayerSys.duration(p.player) }
+pub fn SystemPlayer.is_playing(p: SystemPlayer) -> bool needs { PlayerSys } { PlayerSys.is_playing(p.player) }
+
+pub fn SystemPlayer.play(p: SystemPlayer) needs { Objc, PlayerSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let _ = PlayerSys.play(p.player)
+}
+
+pub fn SystemPlayer.pause(p: SystemPlayer) needs { PlayerSys } { PlayerSys.pause(p.player) }
+pub fn SystemPlayer.stop(p: SystemPlayer) needs { PlayerSys } { PlayerSys.stop(p.player) }

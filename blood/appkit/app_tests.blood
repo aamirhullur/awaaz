@@ -18,48 +18,6 @@ test "globe key done follows the hotkey" {
     for u in others { assert GlobeKeyUsage.is_done(u, false) }
 }
 
-test "the dock icon follows the setting alone" {
-    assert PresencePolicy.activation_policy(true) == .Regular
-    assert PresencePolicy.activation_policy(false) == .Accessory
-}
-
-priv fn window(is_titled: bool, is_panel: bool, is_visible: bool, is_miniaturized: bool) -> WindowState {
-    WindowState { is_titled, is_panel, is_visible, is_miniaturized }
-}
-
-test "a titled window on screen counts" {
-    assert PresencePolicy.counts_as_open(window(true, false, true, false))
-}
-
-test "a miniaturized window still counts" {
-    assert PresencePolicy.counts_as_open(window(true, false, false, true))
-}
-
-test "a closed window does not count" {
-    assert !PresencePolicy.counts_as_open(window(true, false, false, false))
-}
-
-test "the pill and other panels never count" {
-    for c in [(false, false), (false, true), (true, true)] {
-        assert !PresencePolicy.counts_as_open(window(c.0, c.1, true, false))
-    }
-}
-
-test "the last place left is held on" {
-    for c in [(true, true, false, false), (false, true, true, false), (true, false, false, true)] {
-        let p = Places { shows_in_dock: c.0, shows_in_menu_bar: c.1 }
-        assert PresencePolicy.holds_menu_bar(p) == c.2
-        assert PresencePolicy.holds_dock(p) == c.3
-    }
-}
-
-test "a launch with both off turns the icon back on" {
-    for c in [(true, true, true), (false, true, true), (true, false, false), (false, false, true)] {
-        let p = Places { shows_in_dock: c.0, shows_in_menu_bar: c.1 }
-        assert PresencePolicy.launch_shows_in_menu_bar(p) == c.2
-    }
-}
-
 test "permission states map as the system numbers them" {
     assert PermissionStatus.from_capture(0) == .NotDetermined
     assert PermissionStatus.from_capture(1) == .Denied

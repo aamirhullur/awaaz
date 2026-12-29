@@ -148,7 +148,7 @@ test "an attempt of an earlier carry changes nothing" {
 }
 
 test "a button that comes up where it went down is a click, further off a drag" {
-    let t = ClickTracker {}
+    let t = ClickTracker.new()
     assert t.up(HERE) is .None
     t.down(HERE)
     assert t.up(awaaz.core.Point { x: 14.0, y: 20.0 }) == .Some(awaaz.core.Point { x: 14.0, y: 20.0 })

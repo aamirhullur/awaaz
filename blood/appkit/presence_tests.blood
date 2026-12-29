@@ -1,0 +1,216 @@
+namespace awaaz.appkit
+
+test "the dock icon follows the setting alone" {
+    assert PresencePolicy.activation_policy(true) == .Regular
+    assert PresencePolicy.activation_policy(false) == .Accessory
+}
+
+priv fn window(is_titled: bool, is_panel: bool, is_visible: bool, is_miniaturized: bool) -> WindowState {
+    WindowState { is_titled, is_panel, is_visible, is_miniaturized }
+}
+
+test "a titled window on screen counts" {
+    assert PresencePolicy.counts_as_open(window(true, false, true, false))
+}
+
+test "a miniaturized window still counts" {
+    assert PresencePolicy.counts_as_open(window(true, false, false, true))
+}
+
+test "a closed window does not count" {
+    assert !PresencePolicy.counts_as_open(window(true, false, false, false))
+}
+
+test "the pill and other panels never count" {
+    for c in [(false, false), (false, true), (true, true)] {
+        assert !PresencePolicy.counts_as_open(window(c.0, c.1, true, false))
+    }
+}
+
+test "the last place left is held on" {
+    for c in [(true, true, false, false), (false, true, true, false), (true, false, false, true)] {
+        let p = Places { shows_in_dock: c.0, shows_in_menu_bar: c.1 }
+        assert PresencePolicy.holds_menu_bar(p) == c.2
+        assert PresencePolicy.holds_dock(p) == c.3
+    }
+}
+
+test "a launch with both off turns the icon back on" {
+    for c in [(true, true, true), (false, true, true), (true, false, false), (false, false, true)] {
+        let p = Places { shows_in_dock: c.0, shows_in_menu_bar: c.1 }
+        assert PresencePolicy.launch_shows_in_menu_bar(p) == c.2
+    }
+}
+
+/// A Mac in memory that writes down what it was asked, in order.
+priv struct FakeMac {
+    policy: ActivationPolicy = .Accessory
+    is_active: bool = false
+    is_hidden: bool = false
+    /// The addresses of the open windows.
+    windows: Vec<u64> = []
+    front: Option<i32> = .None
+    running: Vec<i32> = []
+    asked: Vec<str> = []
+}
+
+priv service MacControl {
+    fn set(change: |mut FakeMac| -> ());
+    /// What was asked since the last call.
+    fn asked() -> str;
+}
+
+priv layer FakePresence(move start: FakeMac): PresenceHost, MacControl {
+    let mac: std.sync.Mutex<FakeMac> = std.sync.Mutex.new(move start)
+
+    fn set(change: |mut FakeMac| -> ()) { mac.with { mut m => change(mut m) } }
+    fn asked() -> str { mac.with { mut m => std.text.join(std.mem.take(mut m.asked), ", ") } }
+    fn is_hidden() -> bool { mac.with { m => m.is_hidden } }
+    fn has_open_window(closing: u64) -> bool { mac.with { m => m.windows.find_index({ w => w != closing }).is_some() } }
+    fn is_active() -> bool { mac.with { m => m.is_active } }
+    fn policy() -> ActivationPolicy { mac.with { m => m.policy } }
+    fn set_policy(p: ActivationPolicy) { mac.with { mut m => m.policy = p; m.asked.push(if p is .Regular { "regular" } else { "accessory" }) } }
+    fn front_other() -> Option<i32> { mac.with { m => m.front } }
+    fn is_running(pid: i32) -> bool { mac.with { m => m.running.contains(pid) } }
+    fn activate() { mac.with { mut m => m.asked.push("activate") } }
+    fn activate_from(pid: i32) { mac.with { mut m => m.asked.push("activate from $pid") } }
+    fn activate_dock() { mac.with { mut m => m.asked.push("dock") } }
+    fn deactivate() { mac.with { mut m => m.asked.push("deactivate") } }
+    fn give_front(pid: i32) { mac.with { mut m => m.asked.push("give $pid") } }
+    fn raise_windows(name: Option<str>) { mac.with { mut m => m.asked.push("raise ${name ?? "all"}") } }
+}
+
+priv fn saved(menu_bar: Option<str>, dock: Option<str>) -> awaaz.core.DefaultsStore {
+    let s = awaaz.core.DefaultsStore {}
+    if menu_bar is .Some(v) { s.json.insert_str_view(SHOWS_IN_MENU_BAR, v.clone()) }
+    if dock is .Some(v) { s.json.insert_str_view(SHOWS_IN_DOCK, v.clone()) }
+    s
+}
+
+test "both are on when nothing is stored" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null } {
+        let p = Presence.load(PresenceMode {})
+        assert p.shows_in_menu_bar && p.shows_in_dock
+    }
+}
+
+test "the menu bar setting is saved and read back" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null } {
+        let p = Presence.load(PresenceMode {})
+        p.set_shows_in_menu_bar(false)
+        let again = Presence.load(PresenceMode {})
+        assert !again.shows_in_menu_bar
+        assert again.shows_in_dock
+    }
+}
+
+test "the dock setting is read back" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .Some("false"))), std.Log.Null } {
+        assert !Presence.load(PresenceMode {}).shows_in_dock
+    }
+}
+
+// ADR 0010 D94
+test "both off at launch turns the icon back on" {
+    provide { awaaz.core.Defaults.Memory(move saved(.Some("false"), .Some("false"))), std.Log.Null } {
+        let p = Presence.load(PresenceMode { applies_policy: false })
+        assert p.shows_in_menu_bar
+        assert !p.shows_in_dock
+        assert awaaz.core.Defaults.json(SHOWS_IN_MENU_BAR) == .Some("true")
+    }
+}
+
+test "the icon off with the dock on is kept" {
+    provide { awaaz.core.Defaults.Memory(move saved(.Some("false"), .None)), std.Log.Null } {
+        let p = Presence.load(PresenceMode { applies_policy: false })
+        assert !p.shows_in_menu_bar
+        assert p.shows_in_dock
+    }
+}
+
+test "the dock icon comes with a hop over the dock, once" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null, FakePresence(move FakeMac { windows: [7], front: .Some(9) }) } {
+        let p = Presence.load(PresenceMode {})
+        p.start(1_000)
+        assert MacControl.asked() == "dock"
+        assert p.has_open_window
+        assert p.next_due() == .Some(200_001_000)
+        p.tick(200_000_999)
+        assert MacControl.asked() == ""
+        p.tick(200_001_000)
+        assert MacControl.asked() == "activate from 9, regular, activate, raise all"
+        assert p.next_due() is .None
+        p.set_shows_in_dock(false, 5)
+        assert MacControl.asked() == "accessory, activate, raise all"
+        p.set_shows_in_dock(true, 6)
+        assert MacControl.asked() == "activate from 9, regular, activate, raise all"
+    }
+}
+
+test "the dock icon turned off during the hop stays off" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null, FakePresence(move FakeMac { windows: [7] }) } {
+        let p = Presence.load(PresenceMode {})
+        p.start(0)
+        p.set_shows_in_dock(false, 1)
+        p.tick(300_000_000)
+        assert MacControl.asked() == "dock, activate"
+    }
+}
+
+test "with no window and another app active the dock icon comes without activating" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null, FakePresence(move FakeMac {}) } {
+        let p = Presence.load(PresenceMode {})
+        p.start(0)
+        assert MacControl.asked() == "regular"
+        assert p.next_due() is .None
+    }
+}
+
+test "the last window to close gives the focus to the app before" {
+    let closing = Event { kind: EVENT_WINDOW_CLOSES, tag: 0, at: 0.0, seen_ns: 0, extra: 7 }
+    let changed = Event { kind: EVENT_WINDOW_CHANGED, tag: 0, at: 0.0, seen_ns: 0, extra: 7 }
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null, FakePresence(move FakeMac { policy: .Regular, front: .Some(9), running: [9] }) } {
+        let p = Presence.load(PresenceMode {})
+        p.start(0)
+        p.open_window("Home")
+        assert MacControl.asked() == "activate"
+        MacControl.set({ mut m => m.windows = [7]; m.is_active = true; m.front = .None })
+        assert p.next_due() == .Some(0)
+        p.tick(1)
+        assert MacControl.asked() == "activate, raise Home"
+        assert p.event(changed) && p.has_open_window
+        assert p.event(closing) && !p.has_open_window
+        assert MacControl.asked() == "give 9"
+        // The app before is forgotten, so the next close only steps back.
+        assert p.event(changed) && p.event(closing)
+        assert MacControl.asked() == "deactivate"
+        MacControl.set({ mut m => m.is_hidden = true })
+        assert p.event(changed) && !p.has_open_window
+        assert !p.event(Event { kind: EVENT_MENU, ..changed })
+    }
+}
+
+test "an app that quit gets no focus back" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null, FakePresence(move FakeMac { policy: .Regular, front: .Some(9), windows: [7], is_active: true }) } {
+        let p = Presence.load(PresenceMode {})
+        p.start(0)
+        p.remember_front_app()
+        MacControl.set({ mut m => m.windows = [] })
+        let _ = p.event(Event { kind: EVENT_WINDOW_CHANGED, tag: 0, at: 0.0, seen_ns: 0, extra: 7 })
+        assert MacControl.asked() == "deactivate"
+    }
+}
+
+test "a run in the background never takes the focus" {
+    provide { awaaz.core.Defaults.Memory(move saved(.None, .None)), std.Log.Null, FakePresence(move FakeMac { windows: [7], is_active: true, front: .Some(9), running: [9] }) } {
+        let p = Presence.load(PresenceMode { stays_in_background: true })
+        p.start(0)
+        assert MacControl.asked() == "regular"
+        p.open_window("Home")
+        p.bring_forward(.None)
+        MacControl.set({ mut m => m.windows = [] })
+        p.bring_forward(.None)
+        assert !p.has_open_window
+        assert MacControl.asked() == ""
+    }
+}

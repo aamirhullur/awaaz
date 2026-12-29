@@ -1,0 +1,28 @@
+namespace awaaz.appkit
+
+priv service AskedIcons { fn asked() -> str; }
+
+/// Knows Safari alone.
+priv layer SafariOnly: IconSource, AskedIcons {
+    let names: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
+    fn app_icon(bundle_id: str, side: u64) -> Option<IconPixels> {
+        names.with { mut n => n.push(bundle_id.clone()) }
+        if bundle_id == "com.apple.Safari" { .Some(IconPixels { side, rgba: Vec.filled(side * side * 4, 9) }) } else { .None }
+    }
+    fn asked() -> str { names.with { n => std.text.join(n, ", ") } }
+}
+
+test "an icon is asked for once, a missing one too, and never for no app" {
+    provide { SafariOnly } {
+        let icons = AppIcons.new(2)
+        assert icons.icon(.None) is .None
+        assert icons.icon(.Some("")) is .None
+        assert AskedIcons.asked() == ""
+        for _ in 0..2 {
+            let found = icons.icon(.Some("com.apple.Safari"))
+            assert found is .Some(i) && i.side == 2 && i.rgba.len() == 16
+            assert icons.icon(.Some("com.example.nowhere")) is .None
+        }
+        assert AskedIcons.asked() == "com.apple.Safari, com.example.nowhere"
+    }
+}

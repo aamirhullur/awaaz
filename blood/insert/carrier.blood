@@ -187,6 +187,8 @@ pub struct ClickTracker {
     priv pressed: Option<awaaz.core.Point> = .None
 }
 
+pub fn ClickTracker.new() -> ClickTracker { ClickTracker {} }
+
 pub fn ClickTracker.down(mut t: ClickTracker, point: awaaz.core.Point) { t.pressed = .Some(point) }
 
 /// The click a button coming up makes, or `.None` for a drag.

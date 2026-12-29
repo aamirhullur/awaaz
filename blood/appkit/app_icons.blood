@@ -1,0 +1,149 @@
+/// The icons of apps by bundle identifier, and this app's own, as pixels for `ui`. Main thread only.
+namespace awaaz.appkit
+
+/// A square image: rows from the top, four bytes a pixel, red first, premultiplied by alpha, sRGB.
+@derive(Eq)
+pub struct IconPixels { side: u64, rgba: Vec<u8> }
+
+pub service IconSource {
+    /// The icon of an installed app, `side` pixels wide; none when it is not installed.
+    fn app_icon(bundle_id: str, side: u64) -> Option<IconPixels>;
+}
+
+// ADR 0011 D316
+/// Every icon asked for once, an app that is not installed included.
+pub struct AppIcons { priv side: u64, priv icons: Map<str, Option<IconPixels>> }
+
+pub fn AppIcons.new(side: u64) -> AppIcons { AppIcons { side, icons: Map.new() } }
+
+pub fn AppIcons.icon(mut a: AppIcons, bundle_id: Option<str>) -> Option<view IconPixels> needs { IconSource } {
+    let .Some(id) = bundle_id else { return .None }
+    if id.is_empty() { return .None }
+    if a.icons.get_view_str(id) is .None { a.icons.insert_str_view(id, IconSource.app_icon(id, a.side)) }
+    let .Some(known) = a.icons.get_view_str(id) else { return .None }
+    if known is .Some(icon) { .Some(icon) } else { .None }
+}
+
+pub extern service IconSys {
+    @objc_class("NSImage") priv fn ns_image() -> Class
+    @objc_class("NSBundle") priv fn ns_bundle() -> Class
+    @objc_class("NSGraphicsContext") priv fn ns_graphics_context() -> Class
+    @objc_class("NSBezierPath") priv fn ns_bezier_path() -> Class
+    @objc_class("NSGradient") priv fn ns_gradient() -> Class
+    @objc_class("NSColor") priv fn ns_color() -> Class
+    @objc("iconForFile:") priv fn icon_for_file(workspace: Obj, path: Obj) -> Obj
+    @objc("URLForResource:withExtension:") priv fn resource(bundle: Obj, name: Obj, kind: Obj) -> Option<Obj>
+    @objc("initWithContentsOfURL:") priv fn init_url(o: Obj, url: Obj) -> Option<Obj>
+    @objc("initWithData:") priv fn init_data(o: Obj, data: Obj) -> Option<Obj>
+    @objc("drawInRect:fromRect:operation:fraction:") priv fn draw(image: Obj, move into: Rect, move from: Rect, operation: u64, fraction: f64)
+    @objc("graphicsContextWithCGContext:flipped:") priv fn graphics(c: Class, context: Obj, flipped: bool) -> Option<Obj>
+    @objc("saveGraphicsState") priv fn save(c: Class)
+    @objc("restoreGraphicsState") priv fn restore(c: Class)
+    @objc("setCurrentContext:") priv fn set_current(c: Class, g: Obj)
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") priv fn rounded(c: Class, move r: Rect, x: f64, y: f64) -> Obj
+    @objc("initWithStartingColor:endingColor:") priv fn init_gradient(o: Obj, from: Obj, to: Obj) -> Option<Obj>
+    @objc("drawInBezierPath:angle:") priv fn draw_gradient(g: Obj, path: Obj, angle: f64)
+    @objc("colorWithSRGBRed:green:blue:alpha:") priv fn color(c: Class, r: f64, g: f64, b: f64, a: f64) -> Obj
+    @objc("set") priv fn set_color(color: Obj)
+    priv fn fill_rect(move r: Rect, operation: u64) = "NSRectFillUsingOperation"
+
+    priv fn named_space(name: Obj) -> Option<Obj> = "CGColorSpaceCreateWithName"
+    priv fn bitmap(data: u64, width: u64, height: u64, bits: u64, row_bytes: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    priv fn scale(context: Obj, x: f64, y: f64) = "CGContextScaleCTM"
+    priv fn begin_layer(context: Obj, info: u64) = "CGContextBeginTransparencyLayer"
+    priv fn end_layer(context: Obj) = "CGContextEndTransparencyLayer"
+    priv fn snapshot(context: Obj) -> Option<Obj> = "CGBitmapContextCreateImage"
+    priv fn provider(image: Obj) -> Option<Obj> = "CGImageGetDataProvider"
+    priv fn provider_data(p: Obj) -> Option<Obj> = "CGDataProviderCopyData"
+}
+
+/// Alpha last and premultiplied, bytes in the order red, green, blue, alpha.
+priv const RGBA_BYTES: u32 = 0x4001
+priv const OVER: u64 = 2
+priv const ATOP: u64 = 5
+
+/// Draws into a clear square of `side` pixels, `points` units wide with y up, and takes its pixels.
+priv fn drawn(side: u64, points: f64, draw: |Obj| -> ()) -> Option<IconPixels> needs { Objc, IconSys } {
+    if side == 0 { return .None }
+    // The value of `kCGColorSpaceSRGB`.
+    let .Some(space) = IconSys.named_space(ns("kCGColorSpaceSRGB")) else { return .None }
+    let made = IconSys.bitmap(0, side, side, 8, side * 4, space, RGBA_BYTES)
+    Objc.release(space)
+    let .Some(context) = made else { return .None }
+    defer Objc.release(context)
+    let .Some(graphics) = IconSys.graphics(IconSys.ns_graphics_context(), context, false) else { return .None }
+    IconSys.scale(context, side.to_f64() / points, side.to_f64() / points)
+    IconSys.save(IconSys.ns_graphics_context())
+    IconSys.set_current(IconSys.ns_graphics_context(), graphics)
+    draw(context)
+    IconSys.restore(IconSys.ns_graphics_context())
+    let .Some(image) = IconSys.snapshot(context) else { return .None }
+    defer Objc.release(image)
+    let .Some(provider) = IconSys.provider(image) else { return .None }
+    let .Some(data) = IconSys.provider_data(provider) else { return .None }
+    let rgba = bytes_of(data)
+    Objc.release(data)
+    if rgba.len() == side * side * 4 { .Some(IconPixels { side, rgba }) } else { .None }
+}
+
+priv fn draw_whole(image: Obj, move into: Rect) needs { IconSys } {
+    IconSys.draw(image, move into, move Rect.new(0.0, 0.0, 0.0, 0.0), OVER, 1.0)
+}
+
+pub layer WorkspaceIcons: IconSource needs { Objc, AppSys, IconSys } {
+    fn app_icon(bundle_id: str, side: u64) -> Option<IconPixels> {
+        let pool = Objc.pool_push()
+        defer Objc.pool_pop(pool)
+        let .Some(url) = AppSys.app_url(workspace(), ns(bundle_id)) else { return .None }
+        let .Some(path) = AppSys.path(url) else { return .None }
+        let icon = IconSys.icon_for_file(workspace(), path)
+        drawn(side, side.to_f64(), { _context => draw_whole(icon, move Rect.new(0.0, 0.0, side.to_f64(), side.to_f64())) })
+    }
+}
+
+/// `Brand.Window.onboardingIconSize`.
+priv const OWN_ICON_POINTS: f64 = 88.0
+priv const PLATE_TOP: u32 = 0x34312D
+priv const PLATE_BOTTOM: u32 = 0x1E1C1A
+/// `Brand.Color.listening`.
+priv const LISTENING_LIGHT: u32 = 0xCF701A
+priv const LISTENING_DARK: u32 = 0xF0A94A
+
+// ADR 0011 D314
+/// This app's icon: the bundle's, or a drawn one for a program outside a bundle.
+pub fn own_icon(side: u64, is_dark: bool) -> Option<IconPixels> needs { Objc, AppSys, IconSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if IconSys.resource(AppSys.main_bundle(AppSys.ns_bundle()), ns("AppIcon"), ns("icns")) is .Some(url) {
+        if IconSys.init_url(Objc.alloc(IconSys.ns_image()), url) is .Some(image) {
+            let _ = Objc.autorelease(image)
+            return drawn(side, side.to_f64(), { _context => draw_whole(image, move Rect.new(0.0, 0.0, side.to_f64(), side.to_f64())) })
+        }
+    }
+    drawn(side, OWN_ICON_POINTS, { context => draw_plate(context, is_dark) })
+}
+
+priv fn sys_color(hex: u32) -> Obj needs { IconSys } {
+    IconSys.color(IconSys.ns_color(), channel(hex >> 16), channel(hex >> 8), channel(hex), 1.0)
+}
+
+// ADR 0011 D315
+priv fn draw_plate(context: Obj, is_dark: bool) needs { Objc, IconSys } {
+    let plate = OWN_ICON_POINTS * 0.8
+    let left = OWN_ICON_POINTS * 0.1
+    let path = IconSys.rounded(IconSys.ns_bezier_path(), move Rect.new(left, left, plate, plate), plate * 0.22, plate * 0.22)
+    if IconSys.init_gradient(Objc.alloc(IconSys.ns_gradient()), sys_color(PLATE_BOTTOM), sys_color(PLATE_TOP)) is .Some(g) {
+        IconSys.draw_gradient(g, path, 90.0)
+        Objc.release(g)
+    }
+    let side = plate * 0.58
+    let at = OWN_ICON_POINTS / 2.0 - side / 2.0
+    let .Some(mark) = IconSys.init_data(Objc.alloc(IconSys.ns_image()), ns_data(ICON_IDLE_2X)) else { return }
+    // A layer of its own, so the color fills the mark and not the plate behind it.
+    IconSys.begin_layer(context, 0)
+    draw_whole(mark, move Rect.new(at, at, side, side))
+    IconSys.set_color(sys_color(if is_dark { LISTENING_DARK } else { LISTENING_LIGHT }))
+    IconSys.fill_rect(move Rect.new(at, at, side, side), ATOP)
+    IconSys.end_layer(context)
+    Objc.release(mark)
+}

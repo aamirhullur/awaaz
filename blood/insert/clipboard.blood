@@ -1,0 +1,25 @@
+namespace awaaz.insert
+
+// ADR 0005 D3
+/// Copies `text` as an ordinary copy; a refusal is only logged.
+pub fn copy_text(text: str) needs { Pasteboard, std.Log } {
+    if (try Pasteboard.write(PasteboardContents.plain(text))) is .Err(e) { std.Log.error("copy to the clipboard failed: $e") }
+}
+
+priv struct PrivateBoard { contents: PasteboardContents, change_count: i64 }
+
+// ADR 0013 D62
+/// A clipboard of its own in memory, for a run that must leave the person's alone.
+pub layer Pasteboard.Private: Pasteboard {
+    let board: std.sync.Mutex<PrivateBoard> = std.sync.Mutex.new(PrivateBoard { contents: PasteboardContents {}, change_count: 0 })
+
+    fn change_count() -> i64 { board.with { b => b.change_count } }
+    fn contents() -> PasteboardContents { board.with { b => b.contents.clone() } }
+    fn write(contents: PasteboardContents) -> i64 {
+        board.with { mut b =>
+            b.contents = contents.clone()
+            b.change_count += 1
+            b.change_count
+        }
+    }
+}

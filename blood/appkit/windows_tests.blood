@@ -1,0 +1,20 @@
+namespace awaaz.appkit
+
+test "a press with the panel open and no key window gives way" { assert press_gives_way(true, .None) }
+test "a press while the panel is key gives way" { assert press_gives_way(true, .MeetingPanel) }
+
+test "a press into an awaaz window is read at once" {
+    assert !press_gives_way(false, .Other)
+    assert !press_gives_way(true, .Other)
+}
+
+test "a press with no awaaz window is read at once" { assert !press_gives_way(false, .None) }
+
+test "a point inside an own window is covered" {
+    let frames = [Rect.new(50.0, 100.0, 400.0, 300.0)]
+    assert frames_cover(Point { x: 60.0, y: 610.0 }, frames, 1000.0)
+    assert frames_cover(Point { x: 449.0, y: 899.0 }, frames, 1000.0)
+    assert !frames_cover(Point { x: 60.0, y: 110.0 }, frames, 1000.0)
+    assert !frames_cover(Point { x: 460.0, y: 700.0 }, frames, 1000.0)
+    assert !frames_cover(Point { x: 60.0, y: 610.0 }, [], 1000.0)
+}

@@ -38,6 +38,17 @@ pub const EVENT_SCREENS_CHANGED: u32 = 10
 pub const EVENT_MICROPHONE_ANSWERED: u32 = 11
 pub const EVENT_CALENDAR_ANSWERED: u32 = 12
 pub const EVENT_CALENDAR_CHANGED: u32 = 13
+/// A titled window of this app became key, or was covered, uncovered or put in the Dock.
+/// `Presence.event` reads it and the next.
+pub const EVENT_WINDOW_CHANGED: u32 = 14
+/// One is about to close. `extra` is its address, to compare and never to call.
+pub const EVENT_WINDOW_CLOSES: u32 = 15
+/// The pointer moved, dragged or scrolled while a `CarryOutline` follows it.
+pub const EVENT_POINTER_MOVED: u32 = 16
+/// `tag` is the `SystemPlayer`'s id.
+pub const EVENT_PLAYER_ENDED: u32 = 17
+/// Time to call `ExportPanel.choose`.
+pub const EVENT_FOLDER_ASKED: u32 = 18
 /// The first kind that belongs to `awaaz.input`.
 pub const EVENT_INPUT_FIRST: u32 = 100
 
