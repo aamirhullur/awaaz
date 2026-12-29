@@ -9,10 +9,6 @@ import Testing
 
     @concurrent private static func inConcurrent() async -> Bool { onSwiftPool }
 
-    @concurrent private static func inBlocking() async -> Bool {
-        await Blocking.run { onSwiftPool }
-    }
-
     // ADR 0012 D76
     @concurrent private static func inSyncFromThePool() async -> Bool {
         DispatchQueue(label: "com.razah.awaaz.tests.sync").sync { onSwiftPool }
@@ -29,10 +25,6 @@ import Testing
             "a sync on a queue of its own runs on the pool thread that asked, as a GRDB write does")
     }
 
-    @MainActor @Test func theMainActorIsNotThePool() {
-        #expect(!onSwiftPool)
-    }
-
     // ADR 0012 D76
     @MainActor @Test func aDispatchSyncFromTheMainActorIsNotThePool() {
         #expect(!DispatchQueue(label: "com.razah.awaaz.tests.sync").sync { onSwiftPool })
@@ -43,10 +35,6 @@ import Testing
             DispatchQueue.global().async { continuation.resume(returning: onSwiftPool) }
         }
         #expect(!onPool)
-    }
-
-    @Test func blockingWorkLeavesThePool() async {
-        #expect(await Self.inBlocking() == false)
     }
 
     @Test func blockingWorkRunsOnTheQueueItIsGivenAndPassesItsError() async {

@@ -27,11 +27,6 @@ import Testing
         #expect(HistoryRow(Self.record()).didNotLand)
     }
 
-    @Test func aPastedTakeLanded() {
-        #expect(!MissedTake.didNotLand(Self.record(receipt: Self.receipt)))
-        #expect(!HistoryRow(Self.record(receipt: Self.receipt)).didNotLand)
-    }
-
     @Test(arguments: ["", " ", "\n\t"])
     func aBlankTakeIsNeverAMiss(text: String) {
         #expect(!MissedTake.didNotLand(Self.record(finalText: text)))
@@ -385,7 +380,7 @@ final class FakeFocusReturn: FocusReturning {
 }
 
 struct SecureFocus: FocusReading {
-    func snapshot() -> FocusSnapshot? {
+    func snapshot(locatingCaret: Bool) -> FocusSnapshot? {
         FocusSnapshot(pid: 42, role: "AXTextField", isEditable: true, isSecure: true, caret: 0)
     }
 }

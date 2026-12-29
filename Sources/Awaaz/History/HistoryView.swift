@@ -128,25 +128,29 @@ struct HistoryView: View {
         }
         let entries = model.entries(of: section)
         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            switch entry {
-            case .take(let row):
-                HistoryRowView(
-                    row: row, model: model, playback: playback,
-                    display: display(of: row, at: index, in: entries),
-                    showsCopied: copiedTake == row.id,
-                    copy: { copy(row.finalText, of: row.id) }, delete: { delete([row.id]) }
-                )
-                .tag(row.id)
-                .id(row.id)
-                .onAppear {
-                    rowVisibility(row.id, isVisible: true)
-                    if row.id == model.filteredRows.last?.id { model.loadOlder() }
+            // ADR 0011 D157
+            VStack(spacing: 0) {
+                switch entry {
+                case .take(let row):
+                    HistoryRowView(
+                        row: row, model: model, playback: playback,
+                        display: display(of: row, at: index, in: entries),
+                        showsCopied: copiedTake == row.id,
+                        copy: { copy(row.finalText, of: row.id) }, delete: { delete([row.id]) }
+                    )
+                    .onAppear {
+                        rowVisibility(row.id, isVisible: true)
+                        if row.id == model.filteredRows.last?.id { model.loadOlder() }
+                    }
+                    .onDisappear { rowVisibility(row.id, isVisible: false) }
+                case .quiet(let gap):
+                    HistoryQuietRow(gap: gap)
                 }
-                .onDisappear { rowVisibility(row.id, isVisible: false) }
-                .contextMenu { menu(for: row) }
-            case .quiet(let gap):
-                HistoryQuietRow(gap: gap)
-                    .selectionDisabled()
+            }
+            .tag(entry.row?.id ?? Self.noTake)
+            .selectionDisabled(entry.row == nil)
+            .contextMenu {
+                if let row = entry.row { menu(for: row) }
             }
         }
     }
@@ -176,6 +180,9 @@ struct HistoryView: View {
         Divider()
         Button("Delete", role: .destructive) { delete([row.id]) }
     }
+
+    // ADR 0011 D157
+    private static let noTake = UUID()
 
     private static func top(of day: Date) -> String {
         "empty.\(day.timeIntervalSinceReferenceDate)"
@@ -215,7 +222,7 @@ struct HistoryView: View {
                 // ADR 0011 D162
                 if day == model.sections.first?.day {
                     if let first = model.sections.first?.rows.first {
-                        proxy.scrollTo(first.id, anchor: .top)
+                        proxy.scrollTo(HistoryEntry.take(first).id, anchor: .top)
                     } else {
                         proxy.scrollTo(Self.top(of: day), anchor: .top)
                     }
@@ -223,7 +230,7 @@ struct HistoryView: View {
                     proxy.scrollTo(day, anchor: .top)
                 }
             case .take(let id):
-                proxy.scrollTo(id, anchor: .center)
+                proxy.scrollTo(id.uuidString, anchor: .center)
             }
         }
         model.scrollRequest = nil

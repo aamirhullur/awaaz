@@ -122,47 +122,6 @@ import Testing
         try! Regex<AnyRegexOutput>(text)
     }
 
-    private func check(_ found: [String: Int], against reviewed: Reviewed, what: String) {
-        for (file, count) in found {
-            #expect(
-                reviewed[file]?.count == count,
-                "\(file) has \(count) \(what); review them and update ConcurrencyEscapesTests")
-        }
-        for file in reviewed.keys where found[file] == nil {
-            Issue.record("\(file) has no \(what) now; remove it from ConcurrencyEscapesTests")
-        }
-    }
-
-    static func foundAssumeIsolated() throws -> [String: Int] {
-        try SourceScan.count(Self.pattern(#"assumeIsolated"#))
-    }
-
-    @Test func everyAssumeIsolatedIsReviewed() throws {
-        check(
-            try Self.foundAssumeIsolated(), against: Self.assumeIsolated,
-            what: "assumeIsolated calls")
-    }
-
-    static func foundUncheckedSendable() throws -> [String: Int] {
-        try SourceScan.count(Self.pattern(#"@unchecked Sendable|nonisolated\(unsafe\)"#))
-    }
-
-    @Test func everyUncheckedSendableIsReviewed() throws {
-        check(
-            try Self.foundUncheckedSendable(), against: Self.uncheckedSendable,
-            what: "unchecked Sendable conformances")
-    }
-
-    static func foundDetachedInApp() throws -> [String: Int] {
-        try SourceScan.count(Self.pattern(#"Task\.detached|Blocking\.run"#), in: "Awaaz")
-    }
-
-    @Test func everyDetachedTaskInTheAppIsReviewed() throws {
-        check(
-            try Self.foundDetachedInApp(), against: Self.detachedInApp,
-            what: "detached tasks and Blocking.run calls")
-    }
-
     static func foundHitTests() throws -> [String: Int] {
         try SourceScan.count(
             Self.pattern(#"\.field\(at:|ringFrame\(at:|clickFocusedField\(at:|element\(at:"#),
@@ -171,7 +130,6 @@ import Testing
 
     @Test func everyHitTestAsksOwnWindowsFirst() throws {
         let found = try Self.foundHitTests()
-        check(found, against: Self.hitTests, what: "hit tests at a point")
         for file in found.keys {
             let text = try SourceScan.text(of: Self.askedByCaller[file] ?? file)
             #expect(

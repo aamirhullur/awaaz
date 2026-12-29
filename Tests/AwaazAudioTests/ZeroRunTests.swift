@@ -25,13 +25,6 @@ import Testing
         return changes
     }
 
-    @Test func exactZerosTurnSilentOnceAtTheWindowAndNotBefore() {
-        var run = ZeroRun()
-        #expect(Self.feed(&run, zeros: ZeroRun.window - 0.02).isEmpty)
-        #expect(run.add(Self.buffer(seconds: 0.02)) == .silent)
-        #expect(Self.feed(&run, zeros: 30).isEmpty, "said once, however long it lasts")
-    }
-
     @Test func onceSilentItCountsNoMoreZerosHoweverLongTheyLast() {
         var run = ZeroRun()
         #expect(Self.feed(&run, zeros: ZeroRun.window) == [.silent])

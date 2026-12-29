@@ -131,6 +131,7 @@ struct PrivacyPage: View {
 
     private var canManageHistory: Bool {
         appState.history.hasStoredHistory && !appState.history.isExportingAll
+            && !appState.history.isDeletingAll
     }
 
     // ADR 0011 D217

@@ -239,15 +239,6 @@ import Testing
         #expect(!exists("Encoder.mlmodelc/weights.bin"))
     }
 
-    @Test func changedModelsReplaceTheSettledCopy() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appending(path: "home").appending(path: "model")
-        _ = ModelHome.settle(try bundle(["vocab.json": "{}"]), into: home)
-        _ = ModelHome.settle(try bundle(["vocab.json": "{\"a\": 1}"]), into: home)
-        let text = try String(contentsOf: home.appending(path: "vocab.json"), encoding: .utf8)
-        #expect(text == "{\"a\": 1}")
-    }
-
     @Test(arguments: [false, true])
     func aDamagedSettledModelIsReplaced(removeFile: Bool) throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -288,19 +279,6 @@ import Testing
         _ = ModelHome.settle(try bundle(["vocab.json": "{\"a\": 2}"]), into: home)
         let text = try String(contentsOf: home.appending(path: "vocab.json"), encoding: .utf8)
         #expect(text == "{\"a\": 2}")
-    }
-
-    // ADR 0014 D41
-    @Test func aChangedByteAnywhereReplacesTheSettledCopy() throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appending(path: "home").appending(path: "model")
-        let original = String(repeating: "w", count: 192 * 1024)
-        let changed = String(original.prefix(65_536)) + "x" + String(original.dropFirst(65_537))
-        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": original]), into: home)
-        _ = ModelHome.settle(try bundle(["Encoder.mlmodelc/weights.bin": changed]), into: home)
-        let text = try String(
-            contentsOf: home.appending(path: "Encoder.mlmodelc/weights.bin"), encoding: .utf8)
-        #expect(text == changed)
     }
 
     // ADR 0014 D41

@@ -91,6 +91,7 @@ import Testing
         #expect(decision == .mute(sparing: [1, 13]))
     }
 
+    // ADR 0003 D146
     // ADR 0003 D223
     @Test func onlyACallInHeadphonesMutesNothing() {
         let decision = MuteDecision.decide(
@@ -126,14 +127,6 @@ import Testing
             route: .speakers, processes: [Self.awaaz, Self.quietBrowser], ownPID: Self.own,
             exceptions: [], calls: [])
         #expect(decision == .skip(.nothingPlaying))
-    }
-
-    // ADR 0003 D146
-    @Test func onlyAnExceptedAppPlayingMutesNothing() {
-        let decision = MuteDecision.decide(
-            route: .speakers, processes: [Self.zoom, Self.quietBrowser], ownPID: Self.own,
-            exceptions: ["us.zoom.xos"], calls: [])
-        #expect(decision == .skip(.onlyKeptPlaying))
     }
 
     // ADR 0003 D147

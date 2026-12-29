@@ -10,17 +10,37 @@ import os
 public final class TakeStore: Sendable {
     static let databaseName = "awaaz.sqlite"
     static let takesDirectoryName = "takes"
+    static let takesPrefix = "\(takesDirectoryName)/"
+    static let sealedAudioSuffix = ".m4a.enc"
 
     /// The store's root directory.
     public let directory: URL
     let queue: StoreQueue
     let sweepsAudio: Bool
+    // ADR 0007 D122
+    let openedAt = Date.now
     private let fileKey: SymmetricKey
+    // ADR 0007 D108
+    let savedMeanwhile = Mutex<Set<String>?>(nil)
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
+    // ADR 0007 D121
+    let listed = Mutex(ListedMeetings())
 
-    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
-    public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
+    /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `startHousekeeping()` then checks the files in it. `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
+    public convenience init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true
+    ) throws {
+        try self.init(
+            directory: directory, custody: custody, sweepsAudio: sweepsAudio,
+            cutting: { truncate($0, $1) })
+    }
+
+    // ADR 0007 D108
+    init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool,
+        cutting: (_ file: String, _ size: off_t) -> Int32
+    ) throws {
         self.directory = directory
         self.sweepsAudio = sweepsAudio
         let key = try custody.loadOrCreate()
@@ -35,14 +55,23 @@ public final class TakeStore: Sendable {
             let database = try DatabaseQueue(
                 path: path, configuration: Self.configuration(key: key))
             try Migrations.migrator.migrate(database)
+            try database.writeWithoutTransaction(ListedMeetings.watch)
             queue = StoreQueue(database)
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
+        cutDeletedPages(cutting)
         // ADR 0007 D65
-        FolderLock.apply(to: directory)
-        try removeUnclaimedAudio()
+        FolderLock.applyToTop(of: directory)
         Log.store.info("Opened the store at \(path)")
+    }
+
+    // ADR 0007 D123
+    init(_ live: TakeStore, reading copy: StoreQueue) {
+        directory = live.directory
+        sweepsAudio = false
+        fileKey = live.fileKey
+        queue = copy
     }
 
     // ADR 0012 D73
@@ -67,30 +96,48 @@ public final class TakeStore: Sendable {
 
     /// `save(_:audio:)` with the m4a already in memory, sealed from there so no plaintext copy ever touches the disk.
     public func save(_ take: TakeRecord, audioData: Data?) throws {
-        var stored = take
-        var sealed: (url: URL, data: Data)?
-        if let audioData {
-            let relative = Self.audioPath(for: take.id)
-            let url = directory.appending(path: relative)
-            sealed = (url, SealedFile.seal(audioData, key: fileKey))
-            stored.audioPath = relative
+        try restore([(take, audioData)])
+        Log.store.info("Saved take \(take.id.uuidString, privacy: .public)")
+    }
+
+    // ADR 0007 D125
+    /// Saves `takes` as `save(_:audioData:)` does, in their order and with what the fixes to them did, all in one transaction: a failure leaves none of them behind.
+    public func restore(
+        _ takes: [(record: TakeRecord, audio: Data?)], outcomes: [FixOutcome] = [],
+        pendingFixes: [PendingFix] = []
+    ) throws {
+        let entries = try takes.map { take in
+            var stored = take.record
+            var sealed: (url: URL, data: Data)?
+            if let audio = take.audio {
+                let relative = Self.audioPath(for: take.record.id)
+                let url = directory.appending(path: relative)
+                sealed = (url, SealedFile.seal(audio, key: fileKey))
+                stored.audioPath = relative
+            }
+            return (row: try TakeRow(stored, createdAt: .now), sealed: sealed)
         }
-        let row = try TakeRow(stored, createdAt: .now)
         // ADR 0007 D101
-        var sealing = false
+        var begun: [URL] = []
         do {
             try queue.write { db in
-                try row.insert(db)
-                if let sealed {
-                    sealing = true
-                    try removeIfPresent(sealed.url)
-                    try Self.writeOwnerOnly(sealed.data, to: sealed.url)
+                for entry in entries {
+                    try entry.row.insert(db)
+                    if let sealed = entry.sealed {
+                        begun.append(sealed.url)
+                        // ADR 0007 D108
+                        savedMeanwhile.withLock { _ = $0?.insert(sealed.url.lastPathComponent) }
+                        try removeIfPresent(sealed.url)
+                        try Self.writeOwnerOnly(sealed.data, to: sealed.url)
+                    }
                 }
+                for outcome in outcomes { try Self.insert(outcome, db) }
+                for fix in pendingFixes { try Self.insert(fix, db) }
             }
         } catch {
-            if sealing, let sealed {
+            for url in begun {
                 do {
-                    try removeIfPresent(sealed.url)
+                    try removeIfPresent(url)
                 } catch {
                     Log.store.error(
                         "sealed audio of a failed save not removed: \(error)")
@@ -98,7 +145,6 @@ public final class TakeStore: Sendable {
             }
             throw error
         }
-        Log.store.info("Saved take \(take.id.uuidString, privacy: .public)")
     }
 
     // ADR 0007 D108
@@ -143,29 +189,108 @@ public final class TakeStore: Sendable {
         }
     }
 
+    /// How many takes started at `since` or later: how many `takes(since:)` would return.
+    public func countTakes(since: Date) throws -> Int {
+        try queue.read { db in
+            try TakeRow.filter(
+                TakeRow.Columns.startedAt >= since.timeIntervalSinceReferenceDate
+            ).fetchCount(db)
+        }
+    }
+
     // ADR 0007 D99
-    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it.
-    public func takes(matching query: String, limit: Int, before: Date) throws -> [TakeRecord] {
-        let pattern = Self.likePattern(query)
+    /// The newest `limit` takes that started before `before` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread: `words` is nil whether or not the take has any; read one take with `take(id:)` before saving or exporting it. Reads `searchSlice` takes at a time and lets go of the store after each, standing back for at least `searchPause` when something else wants it, so other reads and writes wait for one slice and never for the whole search; a cancelled search ends after the slice it is in.
+    @concurrent public func takes(
+        matching query: String, limit: Int, before: Date
+    ) async throws -> [TakeRecord] {
+        try await takes(matching: query, limit: limit, before: before) { store in
+            if store.queue.isWanted { usleep(Self.searchPause) }
+        }
+    }
+
+    // ADR 0007 D99
+    @concurrent func takes(
+        matching query: String, limit: Int, before: Date, inSlicesOf size: Int = searchSlice,
+        afterEach: @escaping @Sendable (TakeStore) throws -> Void
+    ) async throws -> [TakeRecord] {
+        var found: [TakeRecord] = []
+        var end: Double? = before.timeIntervalSinceReferenceDate
+        while let before = end, found.count < limit {
+            try Task.checkCancellation()
+            let left = limit - found.count
+            let slice = try await onQueue { store in
+                let slice = try store.slice(of: size, matching: query, limit: left, before: before)
+                try afterEach(store)
+                return slice
+            }
+            found += slice.takes
+            end = slice.start
+        }
+        return found
+    }
+
+    static let searchSlice = 500
+    private static let searchPause: useconds_t = 100
+
+    private func slice(
+        of size: Int, matching query: String, limit: Int, before: Double
+    ) throws -> (takes: [TakeRecord], start: Double?) {
+        try queue.read { db in
+            let start = try Double.fetchOne(
+                db,
+                sql: """
+                    SELECT startedAt FROM takes WHERE startedAt < ?
+                    ORDER BY startedAt DESC LIMIT 1 OFFSET ?
+                    """,
+                arguments: [before, size - 1])
+            var request = Self.holding(query, before: before)
+            if let start {
+                request = request.filter(TakeRow.Columns.startedAt >= start)
+            }
+            return (try request.limit(limit).fetchAll(db).map { try $0.record() }, start)
+        }
+    }
+
+    // ADR 0011 D144
+    /// Those of the takes `ids` that `takes(matching:limit:before:)` finds, in the same order, read by id and so without a search.
+    public func takes(
+        _ ids: [UUID], matching query: String, before: Date
+    ) throws -> [TakeRecord] {
+        let list = try TakeRow.json(ids.map(\.uuidString))
         return try queue.read { db in
-            try TakeRow.listed
-                .filter(
-                    sql: """
-                        startedAt < ?
-                          AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
-                               OR appName LIKE ? ESCAPE '\\')
-                        """,
-                    arguments: [before.timeIntervalSinceReferenceDate, pattern, pattern, pattern]
-                )
-                .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
-                .limit(limit)
+            try Self.holding(query, before: before.timeIntervalSinceReferenceDate)
+                .filter(sql: "id IN (SELECT value FROM json_each(?))", arguments: [list])
                 .fetchAll(db).map { try $0.record() }
         }
+    }
+
+    private static func holding(
+        _ query: String, before: Double
+    ) -> QueryInterfaceRequest<TakeRow> {
+        let pattern = likePattern(query)
+        return TakeRow.listed
+            .filter(
+                sql: """
+                    startedAt < ?
+                      AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\'
+                           OR appName LIKE ? ESCAPE '\\')
+                    """,
+                arguments: [before, pattern, pattern, pattern]
+            )
+            .order(TakeRow.Columns.startedAt.desc, TakeRow.Columns.createdAt.desc)
     }
 
     /// One take by id with its words, or nil.
     public func take(id: UUID) throws -> TakeRecord? {
         try row(for: id)?.record()
+    }
+
+    // ADR 0007 D125
+    /// The takes `ids` with their words, in that order; an unknown id is left out.
+    public func storedTakes(among ids: [UUID]) throws -> [TakeRecord] {
+        try queue.read { db in
+            try ids.compactMap { try TakeRow.fetchOne(db, key: $0.uuidString)?.record() }
+        }
     }
 
     /// Replaces one take's final text, as a fix in the take's detail does; an unknown id throws `notFound`.
@@ -203,46 +328,51 @@ public final class TakeStore: Sendable {
 
     /// Removes the row, its fix outcomes, its pending fixes and its sealed audio; an unknown id is not an error.
     public func delete(id: UUID) throws {
-        try delete(rowID: id.uuidString)
+        if let failure = try delete(ids: [id]) { throw failure }
     }
 
-    // ADR 0007 D108
-    /// Removes all takes with their fix outcomes, pending fixes and sealed audio.
-    public func deleteAllTakes() throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID IN (SELECT id FROM takes)")
-            try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID IN (SELECT id FROM takes)")
-            try db.execute(sql: "DELETE FROM takes")
+    // ADR 0007 D125
+    /// Removes the takes `ids` as `delete(id:)` does, all in one transaction, then their audio; returns the first error of a file that would not go, whose take is gone all the same.
+    public func delete(ids: [UUID]) throws -> (any Error)? {
+        let audioPaths = try queue.write { db in
+            try ids.map(\.uuidString).compactMap { id in
+                try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [id])
+                // ADR 0007 D66
+                try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [id])
+                let path = try String.fetchOne(
+                    db, sql: "SELECT audioPath FROM takes WHERE id = ?", arguments: [id])
+                try db.execute(sql: "DELETE FROM takes WHERE id = ?", arguments: [id])
+                return path
+            }
         }
-        if let failure = try sweepUnclaimedAudio().failure { throw failure }
-    }
-
-    private func delete(rowID: String) throws {
-        let audioPath = try queue.write { db -> String? in
-            try db.execute(
-                sql: "DELETE FROM fix_outcomes WHERE takeID = ?", arguments: [rowID])
-            // ADR 0007 D66
-            try db.execute(
-                sql: "DELETE FROM pending_fixes WHERE takeID = ?", arguments: [rowID])
-            let path = try String.fetchOne(
-                db, sql: "SELECT audioPath FROM takes WHERE id = ?", arguments: [rowID])
-            try db.execute(sql: "DELETE FROM takes WHERE id = ?", arguments: [rowID])
-            return path
+        var failure: (any Error)?
+        for path in audioPaths {
+            do {
+                try removeIfPresent(directory.appending(path: path))
+            } catch {
+                Log.store.error("sealed audio of a deleted take not removed: \(error)")
+                failure = failure ?? error
+            }
         }
-        if let audioPath {
-            try removeIfPresent(directory.appending(path: audioPath))
-        }
-        Log.store.info("Deleted take \(rowID)")
+        Log.store.info("Deleted \(ids.count) takes")
+        return failure
     }
 
     /// The decrypted audio of one take, an m4a.
     public func audio(for id: UUID) throws -> Data {
-        guard let row = try row(for: id) else {
+        guard let take = try take(id: id) else {
             throw TakeStoreError.notFound(id)
         }
-        guard let audioPath = row.audioPath else {
+        guard let audio = try audio(of: take) else {
             throw TakeStoreError.noAudio(id)
         }
+        return audio
+    }
+
+    // ADR 0007 D125
+    /// The decrypted audio of a take already read, nil without any.
+    public func audio(of take: TakeRecord) throws -> Data? {
+        guard let audioPath = take.audioPath else { return nil }
         let sealed = try Data(contentsOf: directory.appending(path: audioPath))
         return try SealedFile.open(sealed, key: fileKey)
     }
@@ -263,8 +393,25 @@ public final class TakeStore: Sendable {
         return "%\(escaped)%"
     }
 
+    // ADR 0007 D99
+    /// Whether `text` holds `query` by the rule the search uses, for takes already read.
+    public static func holds(_ text: String, _ query: String) -> Bool {
+        func folded(_ text: String) -> [UInt8] {
+            text.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
+        }
+        let text = folded(text)
+        let query = folded(query)
+        guard query.count <= text.count else { return false }
+        for start in 0...(text.count - query.count) {
+            var length = 0
+            while length < query.count, text[start + length] == query[length] { length += 1 }
+            if length == query.count { return true }
+        }
+        return false
+    }
+
     static func audioPath(for id: UUID) -> String {
-        "\(takesDirectoryName)/\(id.uuidString).m4a.enc"
+        "\(takesPrefix)\(id.uuidString)\(sealedAudioSuffix)"
     }
 
     // ADR 0007 D101
@@ -285,9 +432,7 @@ public final class TakeStore: Sendable {
     }
 
     func removeIfPresent(_ url: URL) throws {
-        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
-            return
-        }
-        try FileManager.default.removeItem(at: url)
+        // ADR 0007 D122
+        do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
     }
 }
