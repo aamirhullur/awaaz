@@ -1,0 +1,117 @@
+namespace awaaz.take
+
+// ADR 0001 D58
+/// Which takes and meetings are past their keeping. The task that saves takes owns it.
+pub struct TakePruner {
+    pub retention: awaaz.core.TakeRetention = .Forever
+    // ADR 0007 D109
+    pub meeting_retention: awaaz.core.TakeRetention = .Forever
+    // ADR 0007 D29
+    pub last_stored: Option<std.Uuid> = .None
+}
+
+@derive(Copy, Eq, Show, std.Default)
+pub struct TakePruner.Pruned {
+    /// Whether the pages should read the history again.
+    pub changed_history: bool = false
+    // ADR 0007 D31
+    /// When to prune next, in milliseconds from now.
+    pub wake_after_ms: Option<i64> = .None
+}
+
+// ADR 0001 D59
+const LEAST_WAIT_MS: i64 = 60_000
+
+/// How long a fix waits for a second one, FixLearner's evidence window.
+const EVIDENCE_MS: i64 = 30 * 24 * 60 * 60 * 1000
+
+fn TakePruner.kept(p: TakePruner, retention: awaaz.core.TakeRetention) -> Option<std.Uuid> {
+    if retention == .DontKeep { p.last_stored } else { .None }
+}
+
+/// How many takes `retention` would remove now.
+pub fn TakePruner.count(
+    p: TakePruner, store: awaaz.store.TakeStore, retention: awaaz.core.TakeRetention, now_ms: i64
+) -> i64 needs { awaaz.db.Db, std.Log } {
+    let .Some(cutoff) = retention.cutoff(now_ms) else { return 0 }
+    match try store.count_takes_before(cutoff, p.kept(retention)) {
+        .Ok(count) => count
+        .Err(why) => {
+            std.Log.error("takes past keeping not counted: $why")
+            0
+        }
+    }
+}
+
+/// Prunes after a save.
+pub fn TakePruner.stored(
+    mut p: TakePruner, store: awaaz.store.TakeStore, id: std.Uuid, take_in_flight: bool, now_ms: i64
+) -> TakePruner.Pruned needs { awaaz.store.StoreHost, std.Log } {
+    p.last_stored = .Some(id)
+    p.prune(store, take_in_flight, now_ms)
+}
+
+/// Removes what is past its keeping. With a take in flight it removes nothing: the caller prunes again when that take is stored.
+// ADR 0007 D30
+pub fn TakePruner.prune(
+    p: TakePruner, store: awaaz.store.TakeStore, take_in_flight: bool, now_ms: i64
+) -> TakePruner.Pruned needs { awaaz.store.StoreHost, std.Log } {
+    let cutoff = p.retention.cutoff(now_ms)
+    let meeting_cutoff = p.meeting_retention.cutoff(now_ms)
+    let out = TakePruner.Pruned {}
+    if take_in_flight {
+        if cutoff.is_some() || meeting_cutoff.is_some() { std.Log.info("prune waits for the take in flight") }
+        return out
+    }
+    match try store.expire_pending_fixes(now_ms - EVIDENCE_MS) {
+        .Ok(expired) => if expired > 0 {
+            std.Log.info("dropped $expired pending fixes too old to count")
+            out.changed_history = true
+        }
+        .Err(why) => std.Log.error("old pending fixes not dropped: $why")
+    }
+    if meeting_cutoff is .Some(before) {
+        match try store.delete_meetings(before) {
+            .Ok(removed) => if removed > 0 {
+                std.Log.info("removed $removed meetings past keeping (${p.meeting_retention.raw_value()})")
+                out.changed_history = true
+            }
+            .Err(why) => {
+                std.Log.error("meetings past keeping not removed: $why")
+                // ADR 0007 D124
+                out.changed_history = true
+            }
+        }
+    }
+    let .Some(before) = cutoff else { return out }
+    match try store.delete_takes(before, p.kept(p.retention)) {
+        .Ok(removed) => {
+            if removed > 0 {
+                std.Log.info("removed $removed takes past keeping (${p.retention.raw_value()})")
+                out.changed_history = true
+            }
+            out.wake_after_ms = p.wake_after(store, now_ms)
+        }
+        .Err(why) => {
+            std.Log.error("takes past keeping not removed: $why")
+            // ADR 0007 D124
+            out.changed_history = true
+        }
+    }
+    out
+}
+
+// ADR 0007 D32
+fn TakePruner.wake_after(p: TakePruner, store: awaaz.store.TakeStore, now_ms: i64) -> Option<i64> needs { awaaz.db.Db } {
+    let .Some(window) = p.retention.window_ms() else { return .None }
+    if window <= 0 { return .None }
+    match try store.oldest_take_start() {
+        .Ok(.Some(oldest)) => .Some(std.num.max(oldest + window - now_ms, LEAST_WAIT_MS))
+        _ => .None
+    }
+}
+
+pub fn TakePruner.prune_at_quit(p: TakePruner, store: awaaz.store.TakeStore, now_ms: i64) needs { awaaz.store.StoreHost, std.Log } {
+    if p.retention != .DontKeep { return }
+    if (try store.delete_takes(now_ms, .None)) is .Err(why) { std.Log.error("takes not removed at quit: $why") }
+}

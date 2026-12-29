@@ -1,0 +1,63 @@
+namespace awaaz.core
+
+/// One fix the person made to pasted words that was not yet enough to learn a rule from: the evidence a second fix in another take adds to.
+@derive(Eq, Hash)
+pub struct PendingFix {
+    /// The heard side, as `Replacement.key` gives it.
+    pub heard: str
+    /// The written side, exactly as the person typed it.
+    pub written: str
+    /// The take whose pasted words were fixed.
+    pub take_id: std.Uuid
+    /// The app the fix was made in.
+    pub app_bundle_id: Option<str> = .None
+    pub app_name: Option<str> = .None
+    /// When the fix was made.
+    pub at_ms: i64
+}
+
+/// `fix` with its heard side normalised.
+pub fn PendingFix.new(move fix: PendingFix) -> PendingFix {
+    fix.heard = Replacement.key(fix.heard)
+    fix
+}
+
+@derive(std.Json)
+priv struct PendingFixWire {
+    heard: str
+    written: str
+    takeID: SwiftUuid
+    appBundleID: Option<str>
+    appName: Option<str>
+    at: SwiftDate
+}
+
+impl std.Json for PendingFix {
+    fn to_json(x: PendingFix, mut out: [u8], mut at: u64) {
+        let o = JsonObject {}
+        o.put(mut out, mut at, "heard", x.heard)
+        o.put(mut out, mut at, "written", x.written)
+        o.put(mut out, mut at, "takeID", SwiftUuid { id: x.take_id })
+        o.put_some(mut out, mut at, "appBundleID", x.app_bundle_id)
+        o.put_some(mut out, mut at, "appName", x.app_name)
+        o.put(mut out, mut at, "at", SwiftDate { ms: x.at_ms })
+        o.end(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> PendingFix fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> PendingFix fails { std.json.Bad } {
+        let w: PendingFixWire = std.Json.from_json_at(bytes, mut at, depth)?
+        PendingFix {
+            heard: w.heard
+            written: w.written
+            take_id: w.takeID.id
+            app_bundle_id: w.appBundleID
+            app_name: w.appName
+            at_ms: w.at.ms
+        }
+    }
+    fn absent() -> PendingFix fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a pending fix", found: .Missing }
+    }
+}

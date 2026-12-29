@@ -1,0 +1,32 @@
+namespace awaaz.take
+
+/// What Paste again did.
+@derive(Eq, Show)
+pub enum PasteAgainOutcome {
+    Pasted
+    Copied { focus_returned: bool }
+    Refused
+    Failed(str)
+}
+
+// ADR 0011 D296
+pub fn PasteAgainOutcome.caption(o: PasteAgainOutcome) -> Option<str> {
+    match o {
+        .Pasted => .None
+        .Copied(_) => .Some("Copied, paste with Cmd-V")
+        .Refused => .Some("Not pasted. The focused field is a password field.")
+        .Failed(message) => .Some(message.clone())
+    }
+}
+
+pub fn PasteAgainOutcome.pill(o: PasteAgainOutcome) -> Option<PreviewPhase> {
+    match o {
+        .Pasted => .Some(.Inserted)
+        .Copied(focus_returned) => if focus_returned { .Some(.ClipboardFallback) } else { .None }
+        .Refused => .Some(.Error(PreviewPhase.PASSWORD_FIELD_CAPTION))
+        .Failed(_) => .None
+    }
+}
+
+@derive(Eq, Show)
+pub struct PasteAgainNote { pub take: std.Uuid, pub caption: str }

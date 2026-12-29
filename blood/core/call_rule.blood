@@ -1,0 +1,15 @@
+namespace awaaz.core
+
+// ADR 0017 D35
+/// What Awaaz does when a call starts in an app: ask, record without asking, or stay silent.
+@derive(Copy, Eq, Hash, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum CallRule { Ask, Always, Never }
+
+pub fn CallRule.raw_value(r: CallRule) -> str {
+    match r { .Ask => "ask", .Always => "always", .Never => "never" }
+}
+
+pub fn CallRule.from_raw(raw: str) -> Option<CallRule> {
+    match raw { "ask" => .Some(.Ask), "always" => .Some(.Always), "never" => .Some(.Never), _ => .None }
+}

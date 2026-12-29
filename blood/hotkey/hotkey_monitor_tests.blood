@@ -1,0 +1,103 @@
+namespace awaaz.hotkey
+
+const APPLE_SILICON: Timebase = Timebase { numer: 125, denom: 3 }
+const NOW_NS: u64 = 1_000_000_000_000
+
+priv fn read_at(s: f64, unit: KeyTime.Unit) -> Option<KeyTime> { .Some(KeyTime { seconds: s, unit }) }
+
+priv fn key_down(tagged: bool, timestamp: u64) -> TapEvent {
+    TapEvent { event_type: EVENT_KEY_DOWN, user_data: if tagged { awaaz.core.PersonKeys.AWAAZ_TAG } else { 0 }, timestamp }
+}
+
+priv fn monitor() -> KeyEdgeReader { KeyEdgeReader.new(awaaz.core.Hotkey.fn_globe()) }
+
+priv fn hears(mut r: KeyEdgeReader, keys: awaaz.core.PersonKeys, event: TapEvent) -> TapAnswer { r.handle(keys, event, NOW_NS, 5, APPLE_SILICON) }
+
+test "the long-lived tap sees modifier changes and no keystrokes" {
+    assert HOTKEY_MASK == 1u64 << EVENT_FLAGS_CHANGED.to_u64()
+    assert KEY_MASK == 1u64 << EVENT_KEY_DOWN.to_u64()
+}
+
+test "a key is recorded when it went down, not when the tap got to it" {
+    let stamps: Vec<u64> = [998_000_000_000, 23_952_000_000]
+    for stamp in stamps {
+        let keys = awaaz.core.PersonKeys.new()
+        let r = monitor()
+        let _ = hears(mut r, keys, key_down(false, stamp))
+        assert keys.downs() == 1
+        assert keys.last_down() == 998.0
+    }
+}
+
+test "a recent nanosecond stamp reads on the uptime clock" {
+    assert uptime_of(998_000_000_000, NOW_NS, APPLE_SILICON) == read_at(998.0, .Nanoseconds)
+    assert uptime_of(NOW_NS, NOW_NS, APPLE_SILICON) == read_at(1000.0, .Nanoseconds)
+}
+
+test "a recent host tick stamp reads on the uptime clock" {
+    assert uptime_of(23_952_000_000, NOW_NS, APPLE_SILICON) == read_at(998.0, .HostTicks)
+    assert uptime_of(24_000_000_000, NOW_NS, APPLE_SILICON) == read_at(1000.0, .HostTicks)
+}
+
+test "on a Mac whose tick is a nanosecond both readings agree" {
+    assert uptime_of(998_000_000_000, NOW_NS, Timebase { numer: 1, denom: 1 }) == read_at(998.0, .Nanoseconds)
+}
+
+test "a stamp outside the window either way gets no time" {
+    let stamps: Vec<u64> = [0, 989_000_000_000, NOW_NS + 1, std.u64.MAX, 23_736_000_000, 24_000_000_001]
+    for stamp in stamps { assert uptime_of(stamp, NOW_NS, APPLE_SILICON) is .None }
+}
+
+test "just after boot a stamp in the window both ways takes the earlier reading" {
+    assert uptime_of(96_000_000, 5_000_000_000, APPLE_SILICON) == read_at(0.096, .Nanoseconds)
+}
+
+test "a key stamped on neither clock counts with no time" {
+    let stamps: Vec<u64> = [0, NOW_NS + 3_600_000_000_000]
+    for stamp in stamps {
+        let keys = awaaz.core.PersonKeys.new()
+        let r = monitor()
+        let _ = hears(mut r, keys, key_down(false, stamp))
+        assert keys.downs() == 1
+        assert keys.last_down() == -std.f64.INFINITY
+    }
+}
+
+test "Awaaz's own key while the push-to-talk key is held is no other key" {
+    let keys = awaaz.core.PersonKeys.new()
+    let r = monitor()
+    assert hears(mut r, keys, TapEvent { event_type: EVENT_FLAGS_CHANGED, key_code: 63, flags: FLAG_FN }) == .Edge(.Down { at: 1000.0, seen_ns: 5 })
+    let paste = TapEvent { key_code: 9, flags: FLAG_COMMAND, ..key_down(true, NOW_NS) }
+    assert hears(mut r, keys, paste) == .Nothing
+    assert hears(mut r, keys, key_down(false, NOW_NS)) == .Edge(.OtherKey)
+}
+
+test "only the person's key downs and repeats move their last key" {
+    let keys = awaaz.core.PersonKeys.new()
+    let r = monitor()
+    let _ = hears(mut r, keys, key_down(true, NOW_NS))
+    assert keys.downs() == 0
+    assert keys.last_down() == -std.f64.INFINITY
+    let _ = hears(mut r, keys, key_down(false, 999_000_000_000))
+    assert keys.downs() == 1
+    assert keys.last_down() == 999.0
+    let _ = hears(mut r, keys, TapEvent { is_autorepeat: true, ..key_down(false, 999_500_000_000) })
+    assert keys.downs() == 2
+    assert keys.last_down() == 999.5
+    let _ = hears(mut r, keys, TapEvent { event_type: EVENT_FLAGS_CHANGED, key_code: 56 })
+    assert keys.downs() == 2
+}
+
+test "a disabled tap is turned on again" {
+    let keys = awaaz.core.PersonKeys.new()
+    let r = monitor()
+    assert hears(mut r, keys, TapEvent { event_type: EVENT_TAP_DISABLED_BY_TIMEOUT }) == .EnableTaps
+}
+
+test "the key tap is up while a paste is watched" {
+    let keys = awaaz.core.PersonKeys.new()
+    let r = monitor()
+    assert !r.needs_key_tap(keys)
+    let _ = keys.watch(true)
+    assert r.needs_key_tap(keys)
+}

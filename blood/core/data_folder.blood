@@ -1,0 +1,23 @@
+namespace awaaz.core
+
+/// The data folder each installed Awaaz app keeps under Application Support, by bundle id.
+@derive(Copy, Eq, Show)
+pub enum DataFolder { Awaaz, AwaazDev }
+
+pub fn DataFolder.bundle_id(f: DataFolder) -> str {
+    match f { .Awaaz => "com.razah.awaaz", .AwaazDev => "com.razah.awaaz.dev" }
+}
+
+/// The folder's name under Application Support.
+pub fn DataFolder.name(f: DataFolder) -> str {
+    match f { .Awaaz => "Awaaz", .AwaazDev => "Awaaz Dev" }
+}
+
+/// The folder of the app with exactly this bundle id, or `.None` for any other app.
+pub fn DataFolder.from_bundle_id(bundle_id: str) -> Option<DataFolder> {
+    match bundle_id {
+        "com.razah.awaaz" => .Some(.Awaaz)
+        "com.razah.awaaz.dev" => .Some(.AwaazDev)
+        _ => .None
+    }
+}

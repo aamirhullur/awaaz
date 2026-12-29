@@ -1,0 +1,14 @@
+/// `awaaz.db.cipher`: SQLCipher behind `awaaz.db.Db`, the library the Swift app reaches through GRDB, so both apps read and write the same encrypted files.
+///
+/// Linux links the distribution's libsqlcipher (`apt install libsqlcipher-dev`). macOS links the static library `scripts/build-sqlcipher.sh` makes in `vendor/lib`.
+Package {
+    name: "awaaz.db.cipher"
+    caps: []
+    test_caps: [.Env, .Fs]
+    deps: [Dep { name: "awaaz.db" }]
+    ffi: Ffi {
+        symbols: ["sqlite3_*", "memcpy"]
+        linux: Link { libs: ["sqlcipher"] }
+        macos: Link { libs: ["sqlcipher"], lib_dirs: ["vendor/lib"], frameworks: ["Security", "CoreFoundation"] }
+    }
+}

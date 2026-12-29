@@ -1,0 +1,419 @@
+/// The encrypted history: a SQLCipher database plus sealed audio files under one directory.
+namespace awaaz.store
+
+pub const TakeStore.DATABASE_NAME: str = "awaaz.sqlite"
+pub const TakeStore.TAKES_DIRECTORY_NAME: str = "takes"
+pub const TakeStore.TAKES_PREFIX: str = "takes/"
+pub const TakeStore.SEALED_AUDIO_SUFFIX: str = ".m4a.enc"
+
+/// Every service a store works with; `Files` and `std.os.Libc` are C calls on files that `std.sys.Fs` has no operation for.
+pub bundle StoreHost = { awaaz.db.Db, Files, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random }
+
+/// The C calls no std service has.
+pub shareable extern service Files {
+    fn truncate(path: std.ffi.CStr, size: i64) -> i32 fails { std.os.Errno } = "truncate"
+    fn fchmodat(folder: i32, name: std.ffi.CStr, mode: u32, flags: i32) -> i32 fails { std.os.Errno } = "fchmodat"
+}
+
+// ADR 0007 D100
+/// The encrypted history. It is linear: `release` ends it. `close` shuts the database while others may still hold it.
+pub linear struct TakeStore {
+    /// The store's root directory.
+    pub directory: str
+    pub queue: StoreQueue
+    sweeps_audio: bool
+    // ADR 0007 D122
+    /// Nanoseconds since 1970 when it was opened; audio changed after it is a running save's.
+    opened_at_ns: i64
+    file_key: SealedFile
+    // ADR 0007 D108
+    saved_meanwhile: std.sync.Mutex<Option<Vec<str>>>
+    // ADR 0016 D28
+    live_readings: std.sync.Mutex<Map<std.Uuid, i64>>
+    // ADR 0007 D121
+    listed: std.sync.Mutex<ListedMeetings>
+}
+
+/// Opens or creates the store in `directory` with the key the custody provides and brings the schema to the current version; `keep_house` then checks the files in it. `sweeps_audio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
+pub fn TakeStore.open(directory: str, sweeps_audio: bool) -> TakeStore needs { StoreHost, KeyCustody } fails { TakeStoreError } {
+    let key = try { KeyCustody.load_or_create()? } catch { why => fail .Custody { why } }
+    TakeStore.open_with(directory, key, sweeps_audio)?
+}
+
+// ADR 0007 D108
+pub fn TakeStore.open_with(directory: str, key: DataKey, sweeps_audio: bool) -> TakeStore needs { StoreHost } fails { TakeStoreError } {
+    let opened_at_ns = std.sys.Clock.wall().ns
+    make_folder(directory)?
+    make_folder(std.path.join(directory, TakeStore.TAKES_DIRECTORY_NAME))?
+    let path = std.path.join(directory, TakeStore.DATABASE_NAME)
+    let conn = try { awaaz.db.Db.open(path, database_key(key), .ReadWrite)? } catch { awaaz.db.DbError { code, message } =>
+        if code == awaaz.db.NOTADB { fail .UnreadableDatabase { path } } else { fail .Database { code, message } }
+    }
+    let tx = Tx { conn }
+    let ready = try { prepare(mut tx)? }
+    if ready is .Err(e) {
+        let _ = try awaaz.db.Db.close(mut tx.conn)
+        fail e.clone()
+    }
+    let file_key = try { SealedFile.new(key.file_key())? } catch { why => fail .Sealed { why } }
+    let Tx { conn } = move tx
+    let store = TakeStore {
+        directory: directory.clone()
+        queue: StoreQueue.new(move conn)
+        sweeps_audio
+        opened_at_ns
+        file_key
+        saved_meanwhile: std.sync.Mutex.new(Option.None)
+        live_readings: std.sync.Mutex.new(Map.new())
+        listed: std.sync.Mutex.new(ListedMeetings.new())
+    }
+    store.cut_deleted_pages()
+    // ADR 0007 D65
+    let _ = FolderLock.apply_to_top(directory)
+    store
+}
+
+priv fn prepare(mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    migrate(mut tx, .None)?
+    ListedMeetings.watch(mut tx)?
+}
+
+/// The key the database layer is given: none for one that cannot encrypt, which only tests and benchmarks provide.
+priv fn database_key(key: DataKey) -> Vec<u8> needs { awaaz.db.Db } {
+    if awaaz.db.Db.encrypts() { key.database_key().to_vec() } else { [] }
+}
+
+/// Makes `path` and what leads to it, open to the owner only.
+pub fn make_folder(path: str) needs { std.sys.Fs } fails { TakeStoreError } {
+    if (std.sys.Fs.exists(path) ?? false) { return }
+    if (try std.path.parent(path)) is .Ok(up) && up.len() > 0 && up != path { make_folder(up)? }
+    match (try std.sys.Fs.create_dir_mode(path, FolderLock.DIRECTORY_MODE)) {
+        .Ok(_) => {}
+        .Err(e) => if !(e.kind is .Exists) { fail file_error(e) }
+    }
+}
+
+// ADR 0012 D73
+/// Closes the database once the access in flight ends; every later access fails with `Closed` before it reaches the database.
+pub fn TakeStore.close(s: TakeStore) needs { awaaz.db.Db } fails { TakeStoreError } { s.queue.close()? }
+
+/// Closes the store and frees what it holds.
+pub fn TakeStore.release(move s: TakeStore) needs { awaaz.db.Db } {
+    let TakeStore { queue, saved_meanwhile, live_readings, listed, .. } = move s
+    queue.release()
+    let _ = std.sync.Mutex.into_inner(move saved_meanwhile)
+    let _ = std.sync.Mutex.into_inner(move live_readings)
+    let _ = std.sync.Mutex.into_inner(move listed)
+}
+
+pub fn TakeStore.path(s: TakeStore, name: str) -> str { std.path.join(s.directory, name) }
+
+/// A take with its audio, an m4a, for `restore`.
+pub struct TakeToSave { pub record: TakeRecord, pub audio: Option<Vec<u8>> = .None }
+
+/// Seals the m4a at `audio` into takes/ and inserts the row in one transaction: a failed insert or file write leaves neither behind.
+pub fn TakeStore.save_file(s: TakeStore, take: TakeRecord, audio: Option<str>) needs { StoreHost } fails { TakeStoreError } {
+    match audio {
+        .None => s.save(take, .None)?
+        .Some(path) => {
+            let data = try { std.sys.Fs.read(path)? } catch { e => fail file_error(e) }
+            s.save(take, .Some(data))?
+        }
+    }
+}
+
+/// `save_file` with the m4a already in memory, sealed from there so no plaintext copy ever touches the disk.
+pub fn TakeStore.save(s: TakeStore, take: TakeRecord, audio: Option<Vec<u8>>) needs { StoreHost } fails { TakeStoreError } {
+    let entry = match audio {
+        .Some(data) => s.entry(take, .Some(data.view_of()))?
+        .None => s.entry(take, .None)?
+    }
+    s.write_entries([entry], [], [])?
+}
+
+// ADR 0007 D125
+/// Saves `takes` as `save` does, in their order and with what the fixes to them did, all in one transaction: a failure leaves none of them behind.
+pub fn TakeStore.restore(s: TakeStore, takes: [TakeToSave], outcomes: [FixOutcome], pending: [awaaz.core.PendingFix]) needs { StoreHost } fails { TakeStoreError } {
+    let entries: Vec<Entry> = Vec.with_capacity(takes.len())
+    for take in takes {
+        entries.push(match take.audio {
+            .Some(data) => s.entry(take.record, .Some(data.view_of()))?
+            .None => s.entry(take.record, .None)?
+        })
+    }
+    s.write_entries(entries, outcomes, pending)?
+}
+
+/// A take made ready before the transaction: its row, and its sealed audio.
+priv struct Entry { row: TakeRow, sealed: Option<Vec<u8>> }
+
+priv fn TakeStore.entry(s: TakeStore, take: TakeRecord, audio: Option<[u8]>) -> Entry needs { std.sys.Clock, std.sys.Random } fails { TakeStoreError } {
+    let sealed: Option<Vec<u8>> = match audio {
+        .Some(data) => .Some(try { s.file_key.seal(data)? } catch { why => fail .Sealed { why } })
+        .None => .None
+    }
+    let row = TakeRow.of(take, std.sys.Clock.wall().ns / 1_000_000)
+    if sealed is .Some(_) { row.audio_path = .Some(audio_path(take.id)) }
+    Entry { row, sealed }
+}
+
+// ADR 0007 D101
+priv fn TakeStore.write_entries(s: TakeStore, entries: [Entry], outcomes: [FixOutcome], pending: [awaaz.core.PendingFix]) needs { StoreHost } fails { TakeStoreError } {
+    let begun: Vec<str> = []
+    let done = try {
+        s.queue.write<()> { mut tx => try { s.write_all(mut tx, entries, outcomes, pending, mut begun)? } }?
+    }
+    if done is .Err(e) {
+        for path in begun { let _ = try remove_if_present(path) }
+        fail e.clone()
+    }
+}
+
+priv fn TakeStore.write_all(s: TakeStore, mut tx: Tx, entries: [Entry], outcomes: [FixOutcome], pending: [awaaz.core.PendingFix], mut begun: Vec<str>) needs { StoreHost } fails { TakeStoreError } {
+    for entry in entries {
+        entry.row.insert(mut tx)?
+        if entry.sealed is .Some(data) && entry.row.audio_path is .Some(relative) {
+            let path = s.path(relative)
+            begun.push(path.clone())
+            // ADR 0007 D108
+            s.saved_meanwhile.with { mut saved => if saved is .Some(names) { saved = .Some(added(names, relative)) } }
+            remove_if_present(path)?
+            write_owner_only(data, path)?
+        }
+    }
+    for outcome in outcomes { insert_outcome(mut tx, outcome)? }
+    for fix in pending { insert_pending(mut tx, fix)? }
+}
+
+priv fn added(names: [str], more: str) -> Vec<str> {
+    let out = names.to_vec()
+    out.push(more.clone())
+    out
+}
+
+// ADR 0007 D108
+/// Whether the store has takes, meetings, pending fixes or sealed audio left to delete.
+pub fn TakeStore.has_history(s: TakeStore) -> bool needs { StoreHost } fails { TakeStoreError } {
+    let has_rows = s.queue.read<bool> { mut tx => try {
+        tx.int("SELECT EXISTS (SELECT 1 FROM takes) OR EXISTS (SELECT 1 FROM meetings) OR EXISTS (SELECT 1 FROM pending_fixes)", [])? != 0
+    } }?
+    if has_rows { return true }
+    match try s.sealed_audio_files() {
+        .Ok(files) => files.len() > 0
+        .Err(_) => true
+    }
+}
+
+/// The newest `limit` takes, or with `before_ms` the newest that started before that date, their words left unread: `words` is `.None` whether or not the take has any; read one with `take` before saving or exporting it.
+pub fn TakeStore.takes(s: TakeStore, limit: i64, before_ms: Option<i64>) -> Vec<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let before = if before_ms is .Some(ms) { reference_s(ms) } else { std.f64.INFINITY }
+    s.queue.read { mut tx => try {
+        records(tx.fetch("SELECT $LISTED FROM takes WHERE startedAt < ? ORDER BY startedAt DESC, createdAt DESC LIMIT ?", [.Real(before), .Int(limit)])?)?
+    } }?
+}
+
+/// Every take that started at `since_ms` or later, newest first, their words left unread.
+pub fn TakeStore.takes_since(s: TakeStore, since_ms: i64) -> Vec<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read { mut tx => try {
+        records(tx.fetch("SELECT $LISTED FROM takes WHERE startedAt >= ? ORDER BY startedAt DESC, createdAt DESC", [.Real(reference_s(since_ms))])?)?
+    } }?
+}
+
+/// How many takes `takes_since` would return.
+pub fn TakeStore.count_takes_since(s: TakeStore, since_ms: i64) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read { mut tx => try { tx.int("SELECT COUNT(*) FROM takes WHERE startedAt >= ?", [.Real(reference_s(since_ms))])? } }?
+}
+
+pub const TakeStore.SEARCH_SLICE: i64 = 500
+priv const SEARCH_PAUSE_NS: u64 = 100_000
+
+// ADR 0007 D99
+/// The newest `limit` takes that started before `before_ms` and hold `query` in their final text, raw transcript or app name, newest first, their words left unread. Reads `SEARCH_SLICE` takes at a time and lets go of the store after each, standing back a moment when something else wants it, so other reads and writes wait for one slice and never for the whole search. It ends early, with `.None`, once `goes_on` says no.
+pub fn TakeStore.search(s: TakeStore, query: str, limit: i64, before_ms: i64, goes_on: || -> bool from { goes_on }) -> Option<Vec<TakeRecord>> needs { awaaz.db.Db, std.sys.Clock } fails { TakeStoreError } {
+    s.search_in_slices(query, limit, before_ms, TakeStore.SEARCH_SLICE, goes_on)?
+}
+
+pub fn TakeStore.search_in_slices(s: TakeStore, query: str, limit: i64, before_ms: i64, size: i64, goes_on: || -> bool from { goes_on }) -> Option<Vec<TakeRecord>> needs { awaaz.db.Db, std.sys.Clock } fails { TakeStoreError } {
+    let found: Vec<TakeRecord> = []
+    let end: Option<f64> = .Some(reference_s(before_ms))
+    let pattern = like_pattern(query)
+    while end is .Some(before) && found.len().to_i64() < limit {
+        if !goes_on() { return .None }
+        let left = limit - found.len().to_i64()
+        let slice = s.queue.read<Slice> { mut tx => try { read_slice(mut tx, size, pattern, left, before)? } }?
+        let Slice { takes, start } = move slice
+        found.append_move(move takes)
+        end = start
+        if s.queue.is_wanted() { std.sys.Clock.sleep(std.time.nanos(SEARCH_PAUSE_NS)) }
+    }
+    .Some(found)
+}
+
+/// The takes of one slice that match, and where it started; `.None` for the last.
+priv struct Slice { takes: Vec<TakeRecord>, start: Option<f64> }
+
+priv fn read_slice(mut tx: Tx, size: i64, pattern: str, limit: i64, before: f64) -> Slice needs { awaaz.db.Db } fails { TakeStoreError } {
+    let edge = tx.fetch("SELECT startedAt FROM takes WHERE startedAt < ? ORDER BY startedAt DESC LIMIT 1 OFFSET ?", [.Real(before), .Int(size - 1)])?
+    let start: Option<f64> = if edge.len() > 0 { .Some(edge.real(0, 0)) } else { .None }
+    let from = start ?? -std.f64.INFINITY
+    let rows = tx.fetch("SELECT $LISTED FROM takes WHERE $HOLDING AND startedAt >= ? ORDER BY startedAt DESC, createdAt DESC LIMIT ?", [.Real(before), .Text(pattern), .Text(pattern), .Text(pattern), .Real(from), .Int(limit)])?
+    Slice { takes: records(rows)?, start }
+}
+
+// ADR 0011 D144
+/// Those of the takes `ids` that `search` finds, in the same order, read by id and so without a search.
+pub fn TakeStore.takes_among(s: TakeStore, ids: [std.Uuid], query: str, before_ms: i64) -> Vec<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let list = id_list(ids)
+    let pattern = like_pattern(query)
+    s.queue.read { mut tx => try {
+        records(tx.fetch("SELECT $LISTED FROM takes WHERE $HOLDING AND id IN (SELECT value FROM json_each(?)) ORDER BY startedAt DESC, createdAt DESC", [.Real(reference_s(before_ms)), .Text(pattern), .Text(pattern), .Text(pattern), .Text(list)])?)?
+    } }?
+}
+
+/// One take by id with its words, or `.None`.
+pub fn TakeStore.take(s: TakeStore, id: std.Uuid) -> Option<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read { mut tx => try { read_take(mut tx, id)? } }?
+}
+
+pub fn read_take(mut tx: Tx, id: std.Uuid) -> Option<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT $LISTED, words FROM takes WHERE id = ?", [.Text(awaaz.core.uuid_text(id))])?
+    if rows.len() == 0 { return .None }
+    let take = record_at(rows, 0)?
+    if !rows.is_null(0, WORDS_COLUMN) {
+        // ADR 0007 D118
+        take.words = (try heard_words_of(rows.data(0, WORDS_COLUMN))).ok()
+    }
+    .Some(take)
+}
+
+// ADR 0007 D125
+/// The takes `ids` with their words, in that order; an unknown id is left out.
+pub fn TakeStore.stored_takes(s: TakeStore, ids: [std.Uuid]) -> Vec<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<TakeRecord>> { mut tx => try {
+        let out: Vec<TakeRecord> = []
+        for id in ids {
+            if read_take(mut tx, id)? is .Some(take) { out.push(take.clone()) }
+        }
+        out
+    } }?
+}
+
+/// Replaces one take's final text, as a fix in the take's detail does; an unknown id fails with `NotFound`.
+pub fn TakeStore.update_text(s: TakeStore, id: std.Uuid, final_text: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(id)
+    let changed = s.queue.write<i64> { mut tx => try { tx.run("UPDATE takes SET finalText = ? WHERE id = ?", [.Text(final_text), .Text(key)])? } }?
+    if changed == 0 { fail .NotFound { id } }
+}
+
+// ADR 0007 D98
+/// Records a paste of one take made after it was stored; an unknown id fails with `NotFound`.
+pub fn TakeStore.update_receipt(s: TakeStore, id: std.Uuid, receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(id)
+    let json = receipt_json(receipt)
+    let changed = s.queue.write<i64> { mut tx => try {
+        match landing {
+            .Some(where_it_went) => tx.run("UPDATE takes SET receipt = ?, landing = ? WHERE id = ?", [.Text(json), .Text(landing_json(where_it_went)), .Text(key)])?
+            .None => tx.run("UPDATE takes SET receipt = ? WHERE id = ?", [.Text(json), .Text(key)])?
+        }
+    } }?
+    if changed == 0 { fail .NotFound { id } }
+}
+
+/// Removes the row, its fix outcomes, its pending fixes and its sealed audio; an unknown id is not an error.
+pub fn TakeStore.delete(s: TakeStore, id: std.Uuid) needs { StoreHost } fails { TakeStoreError } {
+    if s.delete_all_of([id])? is .Some(failure) { fail failure.clone() }
+}
+
+// ADR 0007 D125
+/// Removes the takes `ids` as `delete` does, all in one transaction, then their audio; returns the first failure of a file that would not go, whose take is gone all the same.
+pub fn TakeStore.delete_all_of(s: TakeStore, ids: [std.Uuid]) -> Option<TakeStoreError> needs { StoreHost } fails { TakeStoreError } {
+    let paths = s.queue.write<Vec<str>> { mut tx => try {
+        let out: Vec<str> = []
+        for id in ids {
+            let key = awaaz.core.uuid_text(id)
+            tx.run("DELETE FROM fix_outcomes WHERE takeID = ?", [.Text(key)])?
+            // ADR 0007 D66
+            tx.run("DELETE FROM pending_fixes WHERE takeID = ?", [.Text(key)])?
+            if tx.text("SELECT audioPath FROM takes WHERE id = ?", [.Text(key)])? is .Some(path) { out.push(path.clone()) }
+            tx.run("DELETE FROM takes WHERE id = ?", [.Text(key)])?
+        }
+        out
+    } }?
+    let failure: Option<TakeStoreError> = .None
+    for path in paths {
+        match try remove_if_present(s.path(path)) {
+            .Ok(_) => {}
+            .Err(e) => if failure is .None { failure = .Some(e) }
+        }
+    }
+    failure
+}
+
+/// The decrypted audio of one take, an m4a.
+pub fn TakeStore.audio(s: TakeStore, id: std.Uuid) -> Vec<u8> needs { awaaz.db.Db, std.sys.Fs } fails { TakeStoreError } {
+    let take = match s.take(id)? {
+        .Some(take) => take
+        .None => fail .NotFound { id }
+    }
+    match s.audio_of(take)? {
+        .Some(audio) => audio
+        .None => fail .NoAudio { id }
+    }
+}
+
+// ADR 0007 D125
+/// The decrypted audio of a take already read, `.None` without any.
+pub fn TakeStore.audio_of(s: TakeStore, take: TakeRecord) -> Option<Vec<u8>> needs { std.sys.Fs } fails { TakeStoreError } {
+    let .Some(relative) = take.audio_path else { return .None }
+    let sealed = try { std.sys.Fs.read(s.path(relative))? } catch { e => fail file_error(e) }
+    .Some(try { s.file_key.open(sealed)? } catch { why => fail .Sealed { why } })
+}
+
+// ADR 0007 D99
+/// `query` anywhere, its own wildcards taken as they are.
+pub fn like_pattern(query: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(query.len() + 2)
+    out.push_byte(37)
+    for i in 0..query.len() {
+        let c = query.byte(i)
+        if c == 92 || c == 37 || c == 95 { out.push_byte(92) }
+        out.push_byte(c)
+    }
+    out.push_byte(37)
+    out.into_str_lossy()
+}
+
+priv fn folded(c: u8) -> u8 { if c >= 65 && c <= 90 { c + 32 } else { c } }
+
+// ADR 0007 D99
+/// Whether `text` holds `query` by the rule the search uses, for takes already read.
+pub fn TakeStore.holds(text: str, query: str) -> bool {
+    if query.len() > text.len() { return false }
+    for start in 0..=(text.len() - query.len()) {
+        let length: u64 = 0
+        while length < query.len() && folded(text.byte(start + length)) == folded(query.byte(length)) { length += 1 }
+        if length == query.len() { return true }
+    }
+    false
+}
+
+pub fn audio_path(id: std.Uuid) -> str { "${TakeStore.TAKES_PREFIX}${awaaz.core.uuid_text(id)}${TakeStore.SEALED_AUDIO_SUFFIX}" }
+
+// ADR 0007 D101
+/// Writes a file that must not be there yet, open to the owner only from its first moment.
+pub fn write_owner_only(data: [u8], path: str) needs { std.sys.Fs } fails { TakeStoreError } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, FolderLock.FILE_MODE)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, data)?
+    } catch { e => fail file_error(e) }
+}
+
+/// Removes the file at `path`; one that is not there is not an error.
+pub fn remove_if_present(path: str) needs { std.sys.Fs } fails { TakeStoreError } {
+    // ADR 0007 D122
+    match try std.sys.Fs.remove(path) {
+        .Ok(_) => {}
+        .Err(e) => if !(e.kind is .NotFound) { fail file_error(e) }
+    }
+}

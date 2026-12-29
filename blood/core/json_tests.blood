@@ -1,0 +1,86 @@
+/// The JSON of the persisted types, against what Swift's `JSONEncoder` writes for the same values (key order and `\/` aside).
+namespace awaaz.core
+
+test "a dictionary change is stored with its origin's payload and a UTF-16 range" {
+    let shaped = ShapedText {
+        heard: "caf\u{e9} \u{1F600} cube cuttle now"
+        text: "caf\u{e9} \u{1F600} kubectl now"
+        spans: [
+            ShapedSpan { range: Range { lo: 0, hi: 11 }, origin: .Heard, heard_range: Range { lo: 0, hi: 11 } },
+            ShapedSpan { range: Range { lo: 11, hi: 18 }, origin: .Matcher("kubectl"), heard_range: Range { lo: 11, hi: 22 } },
+            ShapedSpan { range: Range { lo: 18, hi: 22 }, origin: .Heard, heard_range: Range { lo: 22, hi: 26 } },
+        ]
+    }
+    let changes = shaped.dictionary_changes()
+    let text = std.json.encode(changes)
+    assert text == "[{\"heard\":\"cube cuttle\",\"written\":\"kubectl\",\"range\":[8,15],\"origin\":{\"matcher\":{\"term\":\"kubectl\"}}}]"
+    assert std.json.decode<Vec<DictionaryChange>>(text)? == changes
+}
+
+test "each origin reads and writes Swift's shape" {
+    let cases: Vec<(ShapedSpan.Origin, str)> = [
+        (.Heard, "{\"heard\":{}}"),
+        (.Matcher("x"), "{\"matcher\":{\"term\":\"x\"}}"),
+        (.Replacement(Replacement { spoken: "a", written: "b" }), "{\"replacement\":{\"_0\":{\"spoken\":\"a\",\"written\":\"b\"}}}"),
+        (.Snippet(Snippet { trigger: "t", text: "s" }), "{\"snippet\":{\"_0\":{\"trigger\":\"t\",\"text\":\"s\"}}}"),
+        (.Command, "{\"command\":{}}"),
+        (.Cleanup, "{\"cleanup\":{}}"),
+    ]
+    for (origin, text) in cases {
+        assert std.json.encode(origin) == text
+        assert std.json.decode<ShapedSpan.Origin>(text)? == origin
+    }
+}
+
+test "landings read and write Swift's shape" {
+    let cases: Vec<(Landing, str)> = [
+        (.Pointed, "{\"pointed\":{}}"),
+        (.Remembered("Notes"), "{\"remembered\":{\"app\":\"Notes\"}}"),
+        (.Dropped("Notes"), "{\"dropped\":{\"app\":\"Notes\"}}"),
+    ]
+    for (landing, text) in cases {
+        assert std.json.encode(landing) == text
+        assert std.json.decode<Landing>(text)? == landing
+    }
+}
+
+test "a pending fix keeps its take and its moment to the millisecond" {
+    let fix = PendingFix.new(PendingFix {
+        heard: " Cube  Cuttle"
+        written: "kubectl"
+        take_id: std.Uuid.parse("e621e1f8-c36c-495a-93fc-0c247a3e6e5f")?
+        app_name: .Some("Notes")
+        at_ms: 1_800_000_000_250
+    })
+    let text = std.json.encode(fix)
+    assert text == "{\"heard\":\"cube cuttle\",\"written\":\"kubectl\",\"takeID\":\"E621E1F8-C36C-495A-93FC-0C247A3E6E5F\",\"appName\":\"Notes\",\"at\":821692800.25}"
+    assert std.json.decode<PendingFix>(text)? == fix
+}
+
+// ADR 0007 D77
+test "a never learn pair with a missing or unknown reason reads as removed" {
+    let bare = std.json.decode<NeverLearnPair>("{\"heard\":\"A  b\",\"written\":\"C\"}")?
+    assert bare == NeverLearnPair { heard: "a b", written: "c" }
+    assert std.json.decode<NeverLearnPair>("{\"heard\":\"a\",\"written\":\"c\",\"reason\":\"later\"}")?.reason == .Removed
+    let undone = NeverLearnPair.new("a", "c", .UndoneTwice, .Some(978307200000))
+    assert std.json.encode(undone) == "{\"heard\":\"a\",\"written\":\"c\",\"reason\":\"undoneTwice\",\"at\":0}"
+    assert std.json.decode<NeverLearnPair>(std.json.encode(undone))? == undone
+}
+
+test "a never learn pair matches the change alone" {
+    let pair = NeverLearnPair.new("the cube cuttle pod", "the kubectl pod", .Removed, .None)
+    assert pair.matches("cube cuttle", "kubectl")
+    assert pair.matches("my Cube cuttle", "my kubectl")
+    assert !pair.matches("cube", "kubectl")
+    assert !pair.matches("same", "same")
+    let shorter = NeverLearnPair.new("a b", "a", .Removed, .None)
+    assert shorter.matches("b", "")
+    assert shorter.matches("x b", "x")
+}
+
+test "a heard word round trips" {
+    let word = HeardWord { text: "caf\u{e9},", start: 1.25, end: 2.0, confidence: 0.9f32, alternatives: [HeardWord.Alternative { text: "cafe", score: 0.1f32 }] }
+    let text = std.json.encode(word)
+    assert text == "{\"text\":\"caf\u{e9},\",\"start\":1.25,\"end\":2.0,\"confidence\":0.9,\"alternatives\":[{\"text\":\"cafe\",\"score\":0.1}]}"
+    assert std.json.decode<HeardWord>(text)? == word
+}

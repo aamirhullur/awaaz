@@ -1,0 +1,125 @@
+// ADR 0007 D108
+namespace awaaz.store
+
+// ADR 0007 D14
+/// What Clear history empties; every other table is kept.
+pub const HISTORY_TABLES: [str; 9] = ["takes", "fix_outcomes", "pending_fixes", "meetings", "meeting_speakers", "meeting_lines", "meeting_names", "meeting_marks", "meeting_bookmarks"]
+
+priv fn is_history(table: str) -> bool {
+    for name in HISTORY_TABLES { if name == table { return true } }
+    false
+}
+
+/// Removes every take, fix outcome, pending fix and meeting in one transaction, and gives their space back; `remove_deleted_audio` then removes the takes' sealed audio.
+pub fn TakeStore.delete_history(s: TakeStore, key: DataKey) needs { StoreHost } fails { TakeStoreError } {
+    s.queue.replace { mut tx =>
+        // ADR 0007 D121
+        s.listed.with { mut listed => listed = ListedMeetings.new() }
+        try kept_of(mut tx, key)
+    }?
+}
+
+/// A private database in memory with the same schema and every kept row, to put in the store's place.
+priv fn kept_of(mut tx: Tx, key: DataKey) -> Tx needs { awaaz.db.Db } fails { TakeStoreError } {
+    let conn = try { awaaz.db.Db.open("", database_key(key), .ReadWrite)? } catch { awaaz.db.DbError { code, message } => fail .Database { code, message } }
+    let copy = Tx { conn }
+    match try copy_kept(mut tx, mut copy) {
+        .Ok(_) => copy
+        .Err(e) => {
+            let _ = try awaaz.db.Db.close(mut copy.conn)
+            fail e.clone()
+        }
+    }
+}
+
+priv fn copy_kept(mut tx: Tx, mut copy: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let schema = tx.fetch("SELECT sql FROM main.sqlite_master WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' ORDER BY type = 'table' DESC, rowid", [])?
+    let tables = tx.fetch("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'", [])?
+    copy.write_all<()> { mut inner => try {
+        for row in 0..schema.len() { inner.script(schema.text(row, 0))? }
+        for row in 0..tables.len() {
+            let name = tables.text(row, 0)
+            if !is_history(name) { copy_rows(name, mut tx, mut inner)? }
+        }
+        inner.script("DELETE FROM sqlite_sequence")?
+        copy_rows("sqlite_sequence", mut tx, mut inner)?
+    } }?
+}
+
+priv fn quoted(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
+
+priv fn copy_rows(table: str, mut tx: Tx, mut copy: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let name = quoted(table)
+    let columns = tx.fetch("SELECT name FROM pragma_table_info(?)", [.Text(table)])?
+    let names = "rowid"
+    let marks = "?"
+    for row in 0..columns.len() {
+        names.push(", ")
+        names.push(quoted(columns.text(row, 0)))
+        marks.push(", ?")
+    }
+    let rows = tx.fetch("SELECT $names FROM main.$name ORDER BY rowid", [])?
+    let insert = "INSERT INTO $name ($names) VALUES ($marks)"
+    for row in 0..rows.len() {
+        let values: Vec<awaaz.db.Param> = Vec.with_capacity(rows.width)
+        let texts: Vec<str> = []
+        for column in 0..rows.width { texts.push(if rows.cell(row, column) is .Text { .. } { rows.text(row, column) } else { "" }) }
+        for column in 0..rows.width {
+            values.push(match rows.cell(row, column) {
+                .Null => .Null
+                .Int(value) => .Int(value)
+                .Real(value) => .Real(value)
+                .Text { .. } => .Text(texts[column])
+                .Blob { .. } => .Blob(rows.data(row, column))
+            })
+        }
+        copy.run(insert, values)?
+    }
+}
+
+/// Removes the sealed audio no take names, holding the store only while it reads which files the takes name; tries every file, then fails with the first failure.
+pub fn TakeStore.remove_deleted_audio(s: TakeStore, between_steps: || -> () from { between_steps }) needs { StoreHost } fails { TakeStoreError } {
+    let listed = s.sealed_audio_files()?
+    between_steps()
+    defer s.stop_noting_saves()
+    let claimed: std.Set<str> = std.Set.new()
+    s.queue.write<()> { mut tx => try {
+        let rows = tx.fetch("SELECT audioPath FROM takes WHERE audioPath IS NOT NULL", [])?
+        for row in 0..rows.len() { claimed.insert(rows.text(row, 0)) }
+        s.saved_meanwhile.with { mut saved => saved = .Some([]) }
+    } }?
+    between_steps()
+    let failure: Option<TakeStoreError> = .None
+    for name in listed {
+        let relative = "${TakeStore.TAKES_PREFIX}$name"
+        if claimed.contains(relative) { continue }
+        let gone = s.saved_meanwhile.with { mut saved =>
+            if saved is .Some(names) && names.contains(relative) { Result.Ok(()) } else { try std.sys.Fs.remove(s.path(relative)) }
+        }
+        if gone is .Err(e) && !(e.kind is .NotFound) && failure is .None { failure = .Some(file_error(e)) }
+    }
+    if failure is .Some(first) { fail first.clone() }
+}
+
+priv fn TakeStore.stop_noting_saves(s: TakeStore) { s.saved_meanwhile.with { mut saved => saved = .None } }
+
+// ADR 0007 D108
+/// Cuts off pages past the end the database gives itself, which a crash in the middle of `delete_history` can leave with the history still in them.
+pub fn TakeStore.cut_deleted_pages(s: TakeStore) needs { StoreHost } {
+    if !s.sweeps_audio { return }
+    let path = s.path(TakeStore.DATABASE_NAME)
+    // What fails here is tried again at the next open.
+    let _ = try s.queue.write<()> { mut tx => try {
+        let size = tx.int("PRAGMA page_count", [])? * tx.int("PRAGMA page_size", [])?
+        let length = (try std.sys.Fs.stat(path)).map { move stat => stat.len.to_i64() }.unwrap_or(0)
+        if size > 0 && length > size && tx.text("PRAGMA journal_mode", [])? == Option.Some("delete") { cut(path, size)? }
+    } }
+}
+
+/// By its path: closing a descriptor of the database would drop the locks SQLite holds on it.
+priv fn cut(path: str, size: i64) needs { Files } fails { TakeStoreError } {
+    provide { std.mem.Arena } {
+        let text = try { std.ffi.CStr.from_str(path)? } catch { _ => fail .File { path: path.clone(), code: std.os.EINVAL } }
+        let _ = try { Files.truncate(text, size)? } catch { std.os.Errno { code } => fail .File { path: path.clone(), code } }
+    }
+}

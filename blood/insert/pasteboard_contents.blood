@@ -1,0 +1,73 @@
+namespace awaaz.insert
+
+/// The UTF-8 plain text type, `NSPasteboard.PasteboardType.string`.
+pub const STRING_TYPE: str = "public.utf8-plain-text"
+/// Marks the item as transient so clipboard managers skip it.
+pub const TRANSIENT_TYPE: str = "org.nspasteboard.TransientType"
+/// Marks the item as concealed so clipboard managers and history skip it.
+pub const CONCEALED_TYPE: str = "org.nspasteboard.ConcealedType"
+/// Marks a take awaaz left on the clipboard for the person to paste, so a later paste puts it back.
+pub const TAKE_TYPE: str = "com.razah.awaaz.take"
+
+/// One type of a pasteboard item, with its data.
+@derive(Eq, Show)
+pub struct PasteboardData { pub kind: str, pub data: Vec<u8> }
+
+/// One pasteboard item: at most one entry of each type.
+@derive(Show)
+pub struct PasteboardItem { pub types: Vec<PasteboardData> = [] }
+
+/// Where in `types` the data of one type is, or `.None` when the item has none.
+pub fn PasteboardItem.index_of(i: PasteboardItem, kind: str) -> Option<u64> {
+    for at in 0..i.types.len() {
+        if i.types[at].kind == kind { return .Some(at) }
+    }
+    .None
+}
+
+pub fn PasteboardItem.has(i: PasteboardItem, kind: str) -> bool { i.index_of(kind) is .Some(_) }
+
+/// The order of an item's types does not matter.
+impl std.Eq for PasteboardItem {
+    fn eq(a: PasteboardItem, b: PasteboardItem) -> bool {
+        if a.types.len() != b.types.len() { return false }
+        for t in a.types {
+            let .Some(other) = b.index_of(t.kind) else { return false }
+            if b.types[other].data != t.data { return false }
+        }
+        true
+    }
+}
+
+/// Everything on a pasteboard: one item per entry, pasteboard type to data.
+@derive(Eq, Show)
+pub struct PasteboardContents { pub items: Vec<PasteboardItem> = [] }
+
+// ADR 0005 D141
+/// The contents, or nothing when an item is concealed and is not a take of awaaz's.
+pub fn PasteboardContents.restorable(move c: PasteboardContents) -> PasteboardContents {
+    for i in c.items {
+        if i.has(CONCEALED_TYPE) && !i.has(TAKE_TYPE) { return PasteboardContents {} }
+    }
+    c
+}
+
+/// One text item carrying the transient and concealed markers.
+pub fn PasteboardContents.text(text: str) -> PasteboardContents {
+    marked(text, [TRANSIENT_TYPE, CONCEALED_TYPE])
+}
+
+/// A take left on the clipboard: the text item, also marked as awaaz's take.
+pub fn PasteboardContents.copied_take(text: str) -> PasteboardContents {
+    marked(text, [TRANSIENT_TYPE, CONCEALED_TYPE, TAKE_TYPE])
+}
+
+/// One ordinary text item.
+pub fn PasteboardContents.plain(text: str) -> PasteboardContents { marked(text, []) }
+
+priv fn marked(text: str, marks: [str]) -> PasteboardContents {
+    let bytes: [u8] = text
+    let types: Vec<PasteboardData> = [PasteboardData { kind: STRING_TYPE, data: bytes.to_vec() }]
+    for m in marks { types.push(PasteboardData { kind: m.clone(), data: [] }) }
+    PasteboardContents { items: [PasteboardItem { types }] }
+}

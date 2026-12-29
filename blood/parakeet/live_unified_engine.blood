@@ -1,0 +1,322 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/ASR/Parakeet/Unified/StreamingUnifiedAsrManager.swift, by way of Awaaz's
+// LiveUnifiedEngine, which adds the peek its live preview needs and streams that share the models.
+namespace awaaz.parakeet
+
+/// One stream the engine hears: the dictation take, or a meeting track's preview.
+@derive(Copy, Eq, Show)
+pub enum LiveStream {
+    Take
+    Preview { track: u32 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum LiveWork {
+    /// Hear every window the audio so far fills.
+    Process
+    /// Hear what is left too, and give the stream's transcript.
+    Finish
+    /// Hear what the audio holds past the transcript, and keep nothing.
+    Peek
+}
+
+@derive(Eq, Show)
+pub enum LiveAnswer {
+    Processed
+    Finished { text: str }
+    Peeked { tail: LiveTail }
+}
+
+/// The words past the committed transcript: what `Finish` would add were the take to end now.
+@derive(Eq, Show)
+pub struct LiveTail {
+    pub text: str
+    /// When each word began, in seconds.
+    pub word_starts: Vec<f64>
+    /// The lowest confidence in each word.
+    pub confidence: Vec<f32>
+}
+
+pub struct LiveDone {
+    pub job: u64
+    pub answer: std.Result<LiveAnswer, AsrError>
+}
+
+@derive(Copy)
+priv struct LiveJob {
+    id: u64
+    stream: LiveStream
+    work: LiveWork
+    generation: u64
+}
+
+/// Streaming ASR for Parakeet Unified 0.6B (FastConformer-RNNT).
+///
+/// The unified model's encoder
+/// is stateless: each step re-encodes a `[left | chunk | right]` audio window
+/// whose chunked attention mask was baked in at conversion time. Only the
+/// RNNT decoder LSTM state and the last emitted token persist across chunks,
+/// so the streamed transcript matches the model's offline output closely
+/// (word-for-word on validation audio).
+///
+/// Swift's version is an actor whose callers wait in line for the encoder. Here one task owns the
+/// engine: callers `submit` work and `step` runs one encoder window, of the job whose turn it is,
+/// so between two windows the owner can append audio, reset a stream or take new work.
+// ADR 0002 D189
+pub struct LiveUnifiedEngine {
+    pub config: UnifiedConfig
+    pub tokenizer: Tokenizer
+    priv extractor: UnifiedMelExtractor
+    priv decoder: UnifiedRnntDecoder
+    priv mel: Vec<f32>
+    priv encoded: Vec<f32>
+    priv emissions: Vec<Emission>
+    priv names: Vec<LiveStream>
+    priv streams: Vec<Stream>
+    priv jobs: Vec<LiveJob>
+    priv next_job: u64
+    priv generation: u64
+    priv last_preview: Option<u32>
+}
+
+/// One stream's state, apart from the loaded models every stream shares.
+priv struct Stream {
+    /// Rolling audio storage. `samples[0]` corresponds to global sample index
+    /// `samples_start`; audio older than one window behind the consumed
+    /// position is trimmed.
+    samples: Vec<f32>
+    samples_start: u64
+    windower: UnifiedStreamingWindower
+    // ADR 0002 D189
+    decoder: RnntState
+    /// The transcript is appended per chunk instead of re-decoding the full
+    /// token history (which would be O(n^2) over a long session: this
+    /// engine is intended to run for hours).
+    transcript: str
+    /// Per-token timings (start/end in seconds) since the last `take_token_timings`, which
+    /// drains them so they stay bounded over hour-long streams.
+    pending: Vec<TokenTiming>
+    // ADR 0002 D119
+    generation: u64
+}
+
+pub fn LiveUnifiedEngine.new(config: UnifiedConfig, move tokenizer: Tokenizer) -> LiveUnifiedEngine {
+    let extractor = UnifiedMelExtractor.new(config.window_samples(), config.mel_features)
+    let mel = Vec.filled(extractor.len(), 0.0f32)
+    LiveUnifiedEngine {
+        config, tokenizer, extractor, decoder: UnifiedRnntDecoder.new(config), mel, encoded: [], emissions: [],
+        names: [], streams: [], jobs: [], next_job: 0, generation: 0, last_preview: .None,
+    }
+}
+
+/// The mel frames of one encoder window.
+pub fn LiveUnifiedEngine.mel_frames(e: LiveUnifiedEngine) -> u64 { e.extractor.total_frames }
+
+/// Appends 16 kHz mono samples to a stream, beginning it when there is none.
+pub fn LiveUnifiedEngine.append_audio(mut e: LiveUnifiedEngine, stream: LiveStream, samples: [f32]) {
+    let at = e.index_of(stream)
+    awaaz.audio.append_slice(mut e.streams[at].samples, samples)
+}
+
+/// Forgets what the stream heard. Work submitted for it before never reaches the encoder again, and
+/// a `Finish` among it is answered `.Cancelled`: the transcript is the next take's.
+pub fn LiveUnifiedEngine.reset(mut e: LiveUnifiedEngine, stream: LiveStream) {
+    let at = e.index_of(stream)
+    e.generation += 1
+    e.streams[at] = Stream.new(e.config, e.generation)
+}
+
+pub fn LiveUnifiedEngine.partial_transcript(mut e: LiveUnifiedEngine, stream: LiveStream) -> str {
+    let at = e.index_of(stream)
+    e.streams[at].transcript.trim()
+}
+
+/// The per-token timings accumulated since the previous call. The last may carry a
+/// provisional one-frame end (the next emission's start is not yet known).
+pub fn LiveUnifiedEngine.take_token_timings(mut e: LiveUnifiedEngine, stream: LiveStream) -> Vec<TokenTiming> {
+    let at = e.index_of(stream)
+    std.mem.take(mut e.streams[at].pending)
+}
+
+/// Puts work in line for the encoder and returns its number, which `step` answers under.
+pub fn LiveUnifiedEngine.submit(mut e: LiveUnifiedEngine, stream: LiveStream, work: LiveWork) -> u64 {
+    let at = e.index_of(stream)
+    e.next_job += 1
+    e.jobs.push(LiveJob { id: e.next_job, stream, work, generation: e.streams[at].generation })
+    e.next_job
+}
+
+pub fn LiveUnifiedEngine.waiting(e: LiveUnifiedEngine) -> u64 { e.jobs.len() }
+
+/// Runs the next encoder window in line and appends the answers of the jobs it ended to `done`.
+/// Returns whether work is left.
+pub fn LiveUnifiedEngine.step(mut e: LiveUnifiedEngine, mut done: Vec<LiveDone>) -> bool needs { Models } {
+    while !e.jobs.is_empty() {
+        let turn = e.next_turn()
+        let job = e.jobs[turn]
+        let _ = e.jobs.remove_copy(turn) ?? job
+        match try e.run(job) {
+            .Err(error) => {
+                done.push(LiveDone { job: job.id, answer: .Err(move error) })
+                return !e.jobs.is_empty()
+            }
+            .Ok(.Ended { answer }) => {
+                let is_peek = job.work == .Peek
+                done.push(LiveDone { job: job.id, answer: .Ok(answer.clone()) })
+                if is_peek { return !e.jobs.is_empty() }
+            }
+            .Ok(.Goes) => {
+                // The next window of the same work waits behind what was in line meanwhile.
+                e.jobs.push(job)
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Runs `work` for `stream` and whatever goes before it, and gives its answer; the answers of the others are dropped.
+pub fn LiveUnifiedEngine.run_now(mut e: LiveUnifiedEngine, stream: LiveStream, work: LiveWork) -> LiveAnswer
+    needs { Models } fails { AsrError }
+{
+    let id = e.submit(stream, work)
+    let done: Vec<LiveDone> = []
+    loop {
+        let _ = e.step(mut done)
+        for one in move std.mem.take(mut done) {
+            if one.job == id { return one.answer? }
+        }
+    }
+}
+
+@derive(Eq)
+priv enum Progress {
+    /// It ran a window and may have more.
+    Goes
+    Ended { answer: LiveAnswer }
+}
+
+// ADR 0002 D190
+/// The take goes first, for as long as it has windows; then the preview that did not run last.
+priv fn LiveUnifiedEngine.next_turn(e: LiveUnifiedEngine) -> u64 {
+    let other: Option<u64> = .None
+    for i in 0..e.jobs.len() {
+        match e.jobs[i].stream {
+            .Take => { return i }
+            .Preview { track } => {
+                if other.is_none() && e.last_preview != .Some(track) { other = .Some(i) }
+            }
+        }
+    }
+    other ?? 0
+}
+
+priv fn LiveUnifiedEngine.run(mut e: LiveUnifiedEngine, job: LiveJob) -> Progress needs { Models } fails { AsrError } {
+    let at = e.index_of(job.stream)
+    if job.work == .Peek {
+        e.note_turn(job.stream)
+        return .Ended { answer: .Peeked { tail: e.peek(at)? } }
+    }
+    let is_final = job.work == .Finish
+    // Reset meanwhile, the windows left are the next take's.
+    if e.streams[at].generation != job.generation {
+        if is_final { fail .Cancelled }
+        return .Ended { answer: .Processed }
+    }
+    let total = e.streams[at].samples_start + e.streams[at].samples.len()
+    if e.streams[at].windower.next_window(total, is_final) is .Some(plan) {
+        e.note_turn(job.stream)
+        e.process_window(plan, at)?
+        e.trim_samples(at)
+        return .Goes
+    }
+    if is_final { .Ended { answer: .Finished { text: e.streams[at].transcript.trim() } } } else { .Ended { answer: .Processed } }
+}
+
+priv fn LiveUnifiedEngine.note_turn(mut e: LiveUnifiedEngine, stream: LiveStream) {
+    if stream is .Preview { track } { e.last_preview = .Some(track) }
+}
+
+priv fn LiveUnifiedEngine.index_of(mut e: LiveUnifiedEngine, stream: LiveStream) -> u64 {
+    for i in 0..e.names.len() { if e.names[i] == stream { return i } }
+    e.generation += 1
+    e.names.push(stream)
+    e.streams.push(Stream.new(e.config, e.generation))
+    e.names.len() - 1
+}
+
+priv fn Stream.new(config: UnifiedConfig, generation: u64) -> Stream {
+    Stream {
+        samples: [], samples_start: 0, windower: UnifiedStreamingWindower { config }, decoder: RnntState.new(config),
+        transcript: "", pending: [], generation,
+    }
+}
+
+/// Runs the encoder over the plan's window and returns its frames.
+priv fn LiveUnifiedEngine.encode(mut e: LiveUnifiedEngine, plan: WindowPlan, at: u64) -> u64 needs { Models } fails { AsrError } {
+    let start = e.streams[at].samples_start
+    if plan.buffer_start < start || plan.buffer_end - start > e.streams[at].samples.len() {
+        fail .ProcessingFailed { reason: "Streaming window out of range (trimmed too aggressively)" }
+    }
+    let audio = e.streams[at].samples[plan.buffer_start - start..plan.buffer_end - start]
+    let valid_frames = e.extractor.features(audio, mut e.mel)
+    let input = EncoderInput { encoder: .Live, n_mels: e.config.mel_features, frames: e.extractor.total_frames, valid_frames }
+    std.num.min(Models.encode(input, e.mel, mut e.encoded)?, e.encoded.len() / e.config.encoder_dim)
+}
+
+/// Greedy RNNT decode over the window's new frames only.
+priv fn LiveUnifiedEngine.process_window(mut e: LiveUnifiedEngine, plan: WindowPlan, at: u64) needs { Models } fails { AsrError } {
+    let length = e.encode(plan, at)?
+    let (from, to) = e.streams[at].windower.decode_range(length, plan) ?? return
+    e.emissions.truncate(0)
+    e.decoder.decode(mut e.streams[at].decoder, e.encoded, from, to, plan.buffer_start_frame, mut e.emissions)?
+    let seconds_per_frame = e.config.seconds_per_frame()
+    for emission in e.emissions {
+        if append_timing(mut e.streams[at].pending, e.tokenizer, emission, seconds_per_frame) {
+            e.streams[at].transcript.push(e.tokenizer.text(emission.token) ?? "")
+        }
+    }
+}
+
+/// The words the audio so far holds past the committed transcript, decoded with no
+/// look-ahead and nothing kept. Awaaz
+/// shows them greyed while the committed words, which wait for their look-ahead, catch up.
+priv fn LiveUnifiedEngine.peek(mut e: LiveUnifiedEngine, at: u64) -> LiveTail needs { Models } fails { AsrError } {
+    let tail = LiveTail { text: "", word_starts: [], confidence: [] }
+    let probe = e.streams[at].windower
+    let start = e.streams[at].samples_start
+    let plan = probe.next_window(start + e.streams[at].samples.len(), true) ?? return tail
+    if plan.buffer_start < start || plan.buffer_end <= plan.buffer_start { return tail }
+    let length = e.encode(plan, at)?
+    let (from, to) = probe.decode_range(length, plan) ?? return tail
+    let state = e.streams[at].decoder.clone()
+    e.emissions.truncate(0)
+    e.decoder.decode(mut state, e.encoded, from, to, plan.buffer_start_frame, mut e.emissions)?
+    let seconds_per_frame = e.config.seconds_per_frame()
+    for emission in e.emissions {
+        let piece = e.tokenizer.piece(emission.token) ?? continue
+        let is_word = piece.starts_with(WORD_BOUNDARY)
+        if is_word { tail.word_starts.push(emission.frame.to_f64() * seconds_per_frame) }
+        if is_word || tail.confidence.is_empty() {
+            tail.confidence.push(emission.prob)
+        } else {
+            let last = tail.confidence.len() - 1
+            tail.confidence[last] = std.f32.min(tail.confidence[last], emission.prob)
+        }
+        tail.text.push(e.tokenizer.text(emission.token) ?? "")
+    }
+    tail
+}
+
+/// Drop audio that can no longer appear in any future window.
+priv fn LiveUnifiedEngine.trim_samples(mut e: LiveUnifiedEngine, at: u64) {
+    let consumed = e.streams[at].windower.consumed_samples
+    let window = e.config.window_samples()
+    if consumed <= window || consumed - window <= e.streams[at].samples_start { return }
+    let count = consumed - window - e.streams[at].samples_start
+    let have = e.streams[at].samples.len()
+    if count > have { return }
+    std.buf.copy_within(mut e.streams[at].samples.items, 0, count, have - count)
+    e.streams[at].samples.truncate(have - count)
+    e.streams[at].samples_start = consumed - window
+}

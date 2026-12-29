@@ -1,0 +1,103 @@
+namespace awaaz.store
+
+/// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, Files, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
+
+/// What a test may do with a store and the folder it is in.
+bundle Hands = { StoreHost, std.sys.Env }
+
+/// A store in a new folder of its own, `store` inside `dir`.
+linear struct Desk { dir: std.r#test.TempDir, store: TakeStore, key: DataKey }
+
+fn Desk.new() -> Desk needs { Hands } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let key = DataKey.random()?
+    let store = TakeStore.open_with(std.path.join(dir.path(), "store"), key, true)?
+    Desk { dir, store, key }
+}
+
+fn Desk.path(d: Desk, name: str) -> str { std.path.join(d.dir.path(), name) }
+
+fn Desk.audio_file(d: Desk, id: std.Uuid) -> str { d.store.path(audio_path(id)) }
+
+fn Desk.release(move d: Desk) needs { Hands } {
+    let Desk { dir, store, .. } = move d
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+/// 780,000,000 seconds after the start of 2001, when most of the tests' takes start.
+const START: i64 = 1_758_307_200_000
+
+fn a_take(id: std.Uuid, started_at_ms: i64) -> TakeRecord {
+    TakeRecord { id, started_at_ms, duration_ms: 1500, raw_text: "um hello world", final_text: "Hello, world.", mode: .Dictate, app_bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), window_title: .Some("Untitled") }
+}
+
+fn new_take(started_at_ms: i64) -> TakeRecord needs { std.sys.Random } fails { std.os.Errno } { a_take(std.Uuid.v4()?, started_at_ms) }
+
+fn random_bytes(count: u64) -> Vec<u8> needs { std.sys.Random } fails { std.os.Errno } { std.sys.Random.bytes(count)? }
+
+fn refusal<T>(r: Result<T, TakeStoreError>) -> Option<TakeStoreError> {
+    match r {
+        .Ok(_) => .None
+        .Err(e) => .Some(e.clone())
+    }
+}
+
+fn mode_bits(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(path)?.mode.to_u32() & 0o7777 }
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Puts a folder with something in it where a file is wanted, which stops both a write and a removal, as a folder without the write permission does for anyone but root.
+fn obstruct(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = try std.sys.Fs.remove(path)
+    std.sys.Fs.create_dir(path)?
+    std.sys.Fs.write(std.path.join(path, "held"), [1])?
+}
+
+fn ids_of(takes: [TakeRecord]) -> Vec<std.Uuid> {
+    let out: Vec<std.Uuid> = []
+    for take in takes { out.push(take.id) }
+    out
+}
+
+fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for item in std.sys.Fs.list(path)? { out.push(item.name.clone()) }
+    out.sort()
+    out
+}
+
+/// Runs SQL of the test's own.
+fn Desk.script(d: Desk, sql: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    d.store.queue.write<()> { mut tx => try { tx.script(sql)? } }?
+}
+
+fn Desk.number(d: Desk, sql: str) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    d.store.queue.read<i64> { mut tx => try { tx.int(sql, [])? } }?
+}
+
+fn Desk.words(d: Desk, sql: str) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = d.store.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch(sql, [])? } }?
+    let out: Vec<str> = []
+    for row in 0..rows.len() { out.push(rows.text(row, 0)) }
+    out
+}
+
+/// A store folder whose database an older build made, up to the migration `version` and with `sql` run on it.
+fn old_store(folder: str, key: DataKey, version: str, sql: str) needs { Hands } fails { TakeStoreError, awaaz.db.DbError } {
+    make_folder(folder)?
+    let tx = Tx { conn: awaaz.db.Db.open(std.path.join(folder, TakeStore.DATABASE_NAME), database_key(key), .ReadWrite)? }
+    let done = try {
+        migrate(mut tx, .Some(version.clone()))?
+        tx.script(sql)?
+    }
+    awaaz.db.Db.close(mut tx.conn)?
+    done?
+}
+
+/// 1 January 4001, Swift's distant future.
+const FAR_FUTURE: i64 = 64_092_211_200_000
+/// 1 January of year 1, its distant past.
+const FAR_PAST: i64 = -62_135_596_800_000

@@ -1,0 +1,229 @@
+namespace awaaz.store
+
+/// One schema version, as the SQL that GRDB writes for the Swift migration of the same name, so both apps make byte-equal schemas.
+priv struct Migration {
+    name: str
+    /// Off while the change runs and checked at its end, as GRDB does unless told otherwise.
+    defers_foreign_keys: bool
+    sql: str
+}
+
+priv const MIGRATIONS: [Migration; 18] = [
+    Migration {
+        name: "v1"
+        defers_foreign_keys: true
+        sql: r#"
+            CREATE TABLE "takes" ("id" TEXT PRIMARY KEY NOT NULL, "startedAt" DOUBLE NOT NULL, "durationMs" INTEGER NOT NULL, "mode" TEXT NOT NULL, "rawText" TEXT NOT NULL, "finalText" TEXT NOT NULL, "appBundleID" TEXT, "appName" TEXT, "windowTitle" TEXT, "audioPath" TEXT, "receipt" TEXT, "createdAt" DOUBLE NOT NULL);
+            CREATE INDEX "index_takes_on_startedAt" ON "takes"("startedAt");
+            CREATE TABLE "vocabulary_words" ("word" TEXT PRIMARY KEY NOT NULL);
+            CREATE TABLE "replacements" ("spoken" TEXT PRIMARY KEY NOT NULL, "written" TEXT NOT NULL);
+            CREATE TABLE "snippets" ("trigger" TEXT PRIMARY KEY NOT NULL, "text" TEXT NOT NULL);
+            CREATE TABLE "app_profiles" ("id" TEXT PRIMARY KEY NOT NULL, "json" TEXT NOT NULL);
+        "#
+    }
+    Migration {
+        name: "v2"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "takes" ADD COLUMN "levels" BLOB;
+        "#
+    }
+    Migration {
+        name: "v3"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "takes" ADD COLUMN "liveText" TEXT;
+        "#
+    }
+    // ADR 0007 D46
+    Migration {
+        name: "v4"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "replacements" ADD COLUMN "origin" TEXT NOT NULL DEFAULT 'typed';
+            ALTER TABLE "replacements" ADD COLUMN "createdAt" DOUBLE;
+            ALTER TABLE "replacements" ADD COLUMN "appBundleID" TEXT;
+            ALTER TABLE "replacements" ADD COLUMN "appName" TEXT;
+            ALTER TABLE "replacements" ADD COLUMN "takeID" TEXT;
+            ALTER TABLE "replacements" ADD COLUMN "firedCount" INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE "replacements" ADD COLUMN "lastFiredAt" DOUBLE;
+            ALTER TABLE "replacements" ADD COLUMN "timesReverted" INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE "replacements" ADD COLUMN "previousWritten" TEXT;
+            CREATE TABLE "never_learn" ("heard" TEXT NOT NULL, "written" TEXT NOT NULL, "reason" TEXT NOT NULL, "at" DOUBLE, PRIMARY KEY ("heard", "written"));
+            CREATE TABLE "learn_undos" ("heard" TEXT NOT NULL, "written" TEXT NOT NULL, "count" INTEGER NOT NULL, PRIMARY KEY ("heard", "written"));
+            CREATE TABLE "pending_fixes" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "heard" TEXT NOT NULL, "written" TEXT NOT NULL, "takeID" TEXT NOT NULL, "appBundleID" TEXT, "appName" TEXT, "at" DOUBLE NOT NULL);
+            CREATE INDEX "index_pending_fixes_on_heard" ON "pending_fixes"("heard");
+        "#
+    }
+    Migration {
+        name: "v5"
+        defers_foreign_keys: true
+        sql: r#"
+            CREATE TABLE "learn_health" ("name" TEXT PRIMARY KEY NOT NULL, "count" INTEGER NOT NULL, "since" DOUBLE NOT NULL);
+        "#
+    }
+    // ADR 0007 D47
+    Migration {
+        name: "v6"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "takes" ADD COLUMN "microphone" TEXT;
+            ALTER TABLE "takes" ADD COLUMN "microphoneTransport" TEXT;
+            ALTER TABLE "takes" ADD COLUMN "bridgedMs" INTEGER;
+        "#
+    }
+    // ADR 0007 D48
+    Migration {
+        name: "v7"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "takes" ADD COLUMN "dictionaryChanges" TEXT;
+            CREATE TABLE "fix_outcomes" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "takeID" TEXT NOT NULL, "kind" TEXT NOT NULL, "pasted" TEXT NOT NULL, "typed" TEXT NOT NULL, "spoken" TEXT, "written" TEXT, "rangeStart" INTEGER, "rangeEnd" INTEGER, "reverts" INTEGER NOT NULL DEFAULT 0, "noticed" BOOLEAN NOT NULL DEFAULT 0, "at" DOUBLE NOT NULL);
+            CREATE INDEX "index_fix_outcomes_on_takeID" ON "fix_outcomes"("takeID");
+        "#
+    }
+    // ADR 0007 D49
+    Migration {
+        name: "v8"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "takes" ADD COLUMN "landing" TEXT;
+        "#
+    }
+    // ADR 0007 D50
+    Migration {
+        name: "v9"
+        defers_foreign_keys: true
+        sql: r#"
+            CREATE TABLE "landing_boxes" ("key" TEXT PRIMARY KEY NOT NULL, "json" TEXT NOT NULL);
+        "#
+    }
+    // ADR 0007 D51
+    Migration {
+        name: "v10"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "replacements" ADD COLUMN "previousCreatedAt" DOUBLE;
+            ALTER TABLE "replacements" ADD COLUMN "previousAppBundleID" TEXT;
+            ALTER TABLE "replacements" ADD COLUMN "previousAppName" TEXT;
+            ALTER TABLE "replacements" ADD COLUMN "previousTakeID" TEXT;
+            ALTER TABLE "replacements" ADD COLUMN "previousTimesReverted" INTEGER;
+        "#
+    }
+    // ADR 0007 D52
+    Migration {
+        name: "v11"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "vocabulary_words" ADD COLUMN "origin" TEXT;
+            ALTER TABLE "vocabulary_words" ADD COLUMN "heard" TEXT;
+            ALTER TABLE "vocabulary_words" ADD COLUMN "createdAt" DOUBLE;
+            ALTER TABLE "vocabulary_words" ADD COLUMN "appBundleID" TEXT;
+            ALTER TABLE "vocabulary_words" ADD COLUMN "appName" TEXT;
+            ALTER TABLE "vocabulary_words" ADD COLUMN "takeID" TEXT;
+        "#
+    }
+    // ADR 0007 D102
+    Migration {
+        name: "v12"
+        defers_foreign_keys: true
+        sql: r#"
+            CREATE TABLE "meetings" ("id" TEXT PRIMARY KEY NOT NULL, "startedAt" DOUBLE NOT NULL, "endedAt" DOUBLE, "title" TEXT, "appBundleID" TEXT, "appName" TEXT, "state" TEXT NOT NULL, "locale" TEXT NOT NULL);
+            CREATE INDEX "index_meetings_on_startedAt" ON "meetings"("startedAt");
+            CREATE TABLE "meeting_speakers" ("id" TEXT PRIMARY KEY NOT NULL, "meetingID" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE, "label" INTEGER NOT NULL, "name" TEXT, "nameSource" TEXT, "voiceprintID" TEXT);
+            CREATE UNIQUE INDEX "index_meeting_speakers_on_meetingID_label" ON "meeting_speakers"("meetingID", "label");
+            CREATE TABLE "meeting_lines" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "meetingID" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE, "track" TEXT NOT NULL, "speakerID" TEXT REFERENCES "meeting_speakers"("id") ON DELETE SET NULL, "startSeconds" DOUBLE NOT NULL, "endSeconds" DOUBLE NOT NULL, "heard" TEXT NOT NULL, "text" TEXT NOT NULL, "words" BLOB, "edited" BOOLEAN NOT NULL DEFAULT 0);
+            CREATE INDEX "index_meeting_lines_on_meetingID_startSeconds" ON "meeting_lines"("meetingID", "startSeconds");
+            CREATE INDEX "index_meeting_lines_on_speakerID" ON "meeting_lines"("speakerID");
+            CREATE TABLE "meeting_names" ("meetingID" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE, "name" TEXT NOT NULL, "source" TEXT NOT NULL, PRIMARY KEY ("meetingID", "name"));
+            CREATE TABLE "meeting_marks" ("meetingID" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE, "name" TEXT NOT NULL, "startSeconds" DOUBLE NOT NULL, "endSeconds" DOUBLE NOT NULL);
+            CREATE INDEX "index_meeting_marks_on_meetingID_startSeconds" ON "meeting_marks"("meetingID", "startSeconds");
+        "#
+    }
+    // ADR 0007 D112
+    Migration {
+        name: "v13"
+        defers_foreign_keys: true
+        sql: r#"
+            CREATE TABLE "meeting_bookmarks" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "meetingID" TEXT NOT NULL REFERENCES "meetings"("id") ON DELETE CASCADE, "offsetSeconds" DOUBLE NOT NULL);
+            CREATE INDEX "index_meeting_bookmarks_on_meetingID_offsetSeconds" ON "meeting_bookmarks"("meetingID", "offsetSeconds");
+        "#
+    }
+    // ADR 0007 D114
+    Migration {
+        name: "v14"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "meeting_speakers" ADD COLUMN "voice" BLOB;
+            ALTER TABLE "meeting_speakers" ADD COLUMN "speechSeconds" DOUBLE;
+        "#
+    }
+    // ADR 0007 D115
+    Migration {
+        name: "v15"
+        defers_foreign_keys: true
+        sql: r#"
+            ALTER TABLE "meetings" ADD COLUMN "ending" TEXT;
+        "#
+    }
+    // ADR 0007 D116
+    Migration {
+        name: "v16"
+        defers_foreign_keys: true
+        sql: r#"
+            CREATE TABLE "imports" ("name" TEXT PRIMARY KEY NOT NULL);
+        "#
+    }
+    // ADR 0007 D118
+    Migration {
+        name: "v17"
+        defers_foreign_keys: false
+        sql: r#"
+            ALTER TABLE "takes" ADD COLUMN "words" BLOB;
+        "#
+    }
+    // ADR 0007 D120
+    Migration {
+        name: "v18"
+        defers_foreign_keys: false
+        sql: r#"
+            ALTER TABLE "meeting_speakers" ADD COLUMN "clueName" TEXT;
+            ALTER TABLE "meeting_speakers" ADD COLUMN "clueKind" TEXT;
+            ALTER TABLE "meeting_speakers" ADD COLUMN "clueLine" INTEGER;
+            ALTER TABLE "meeting_speakers" ADD COLUMN "clueWords" TEXT;
+        "#
+    }
+]
+
+/// Brings the schema to version `up_to`, or the newest, as GRDB's migrator does: each version in its own transaction, noted in `grdb_migrations`, and never twice.
+pub fn migrate(mut tx: Tx, up_to: Option<str>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    tx.run("CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)", [])?
+    let done = tx.fetch("SELECT identifier FROM grdb_migrations", [])?
+    for migration in MIGRATIONS {
+        let applied = false
+        for row in 0..done.len() {
+            if std.bytes.eq(done.data(row, 0), migration.name) { applied = true }
+        }
+        if !applied { apply(mut tx, migration)? }
+        if up_to is .Some(last) && last == migration.name { return }
+    }
+}
+
+priv fn apply(mut tx: Tx, migration: Migration) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if migration.defers_foreign_keys { tx.run("PRAGMA foreign_keys = OFF", [])? }
+    let done: Result<(), TakeStoreError> = try tx.write_all { mut inner => try {
+        inner.script(migration.sql)?
+        inner.run("INSERT INTO grdb_migrations (identifier) VALUES (?)", [.Text(migration.name)])?
+        if migration.defers_foreign_keys {
+            let broken = inner.fetch("PRAGMA foreign_key_check", [])?
+            if broken.len() > 0 {
+                fail TakeStoreError.Database { code: awaaz.db.CONSTRAINT, message: "FOREIGN KEY constraint failed" }
+            }
+        }
+    } }
+    if migration.defers_foreign_keys { tx.run("PRAGMA foreign_keys = ON", [])? }
+    match move done {
+        .Ok(_) => {}
+        .Err(e) => fail e
+    }
+}

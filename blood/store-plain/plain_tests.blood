@@ -1,0 +1,36 @@
+namespace awaaz.db.plain
+
+test "rows come back as they went in" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        provide { Live } {
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("a.sqlite")?
+            let db = awaaz.db.Db.open(path, [], .ReadWrite)?
+            awaaz.db.Db.script(mut db, "CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT, data BLOB, x DOUBLE); CREATE INDEX i ON t(text);")?
+            assert awaaz.db.Db.exec(mut db, "INSERT INTO t (text, data, x) VALUES (?, ?, ?)", [.Text("hello there"), .Blob(b"\x01\x02"), .Real(1.5)])? == 1
+            let _ = awaaz.db.Db.exec(mut db, "INSERT INTO t (text, data, x) VALUES (?, ?, ?)", [.Null, .Blob([]), .Null])?
+            assert awaaz.db.Db.last_insert_rowid(db) == 2
+            let rows = awaaz.db.Rows.new()
+            awaaz.db.Db.query(mut db, "SELECT id, text, data, x FROM t ORDER BY id", [], mut rows)?
+            assert rows.len() == 2
+            assert rows.text(0, 1) == "hello there"
+            assert rows.data(0, 2) == b"\x01\x02"
+            assert rows.real(0, 3) == 1.5
+            assert rows.is_null(1, 1)
+            assert !rows.is_null(1, 2)
+            awaaz.db.Db.close(mut db)?
+        }
+    }
+}
+
+test "a key is refused" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        provide { Live } {
+            match move (try awaaz.db.Db.open("", [1], .ReadWrite)) {
+                .Ok(_) => assert false
+                .Err(e) => assert e.code == awaaz.db.UNSUPPORTED
+            }
+        }
+    }
+}

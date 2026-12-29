@@ -1,0 +1,205 @@
+namespace awaaz.audio
+
+const SPEECH: f32 = 0.0316
+const MURMUR: f32 = 0.0018
+const QUIET: f32 = 0.0003
+
+@derive(Copy)
+priv enum Sound {
+    Speech { count: i64 }
+    Murmur { count: i64 }
+    Quiet { count: i64 }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Heard {
+    at: i64
+    event: PhraseRuleEvent
+}
+
+priv fn play(sounds: [Sound], mut rule: PhraseRule) -> Vec<Heard> {
+    let heard: Vec<Heard> = []
+    for sound in sounds {
+        let (rms, voiced, count) = match sound {
+            .Speech { count } => (SPEECH, true, count)
+            .Murmur { count } => (MURMUR, true, count)
+            .Quiet { count } => (QUIET, false, count)
+        }
+        for _ in 0..count {
+            let at = rule.count
+            let events: Vec<PhraseRuleEvent> = []
+            rule.add(rms, voiced, mut events)
+            for event in events { heard.push(Heard { at, event }) }
+        }
+    }
+    heard
+}
+
+priv fn close(mut rule: PhraseRule) -> Vec<PhraseRuleEvent> {
+    let events: Vec<PhraseRuleEvent> = []
+    rule.close(mut events)
+    events
+}
+
+priv fn end_of_event(event: PhraseRuleEvent) -> i64 {
+    match event {
+        .Ended { end, .. } => end
+        .Opened { .. } => -1
+    }
+}
+
+priv fn level_of_event(event: PhraseRuleEvent) -> f32 {
+    match event {
+        .Ended { level, .. } => level
+        .Opened { .. } => -1.0
+    }
+}
+
+// ADR 0003 D210
+test "a phrase opens on its speech with a pad before its first voice" {
+    let rule = PhraseRule { }
+    let heard = play([.Quiet { count: 20 }, .Murmur { count: 3 }, .Speech { count: 30 }], mut rule)
+    assert heard[0] == Heard { at: 24, event: .Opened { start: 10 } }
+    assert rule.is_open()
+}
+
+test "a pause after a second of voice ends the phrase a pad after its last voice" {
+    let rule = PhraseRule { }
+    let heard = play([.Quiet { count: 10 }, .Speech { count: 60 }, .Quiet { count: 29 }], mut rule)
+    assert heard.len() == 1
+    assert heard[0].event == .Opened { start: 0 }
+    let ended = play([.Quiet { count: 1 }], mut rule)
+    assert ended.len() == 1
+    assert ended[0].at == 99
+    assert end_of_event(ended[0].event) == 80
+}
+
+test "under a second of voice a pause keeps it open and more speech joins it" {
+    let rule = PhraseRule { }
+    let events = play([.Speech { count: 25 }, .Quiet { count: 35 }, .Speech { count: 40 }, .Quiet { count: 31 }], mut rule)
+    assert events.len() == 2
+    assert events[0].event == .Opened { start: 0 }
+    assert end_of_event(events[1].event) == 110
+}
+
+test "a short phrase ends after quiet longer than its pause" {
+    let rule = PhraseRule { }
+    let heard = play([.Speech { count: 25 }, .Quiet { count: 59 }], mut rule)
+    assert heard.len() == 1
+    assert heard[0].event == .Opened { start: 0 }
+    let ended = play([.Quiet { count: 1 }], mut rule)
+    assert ended[0].at == 84
+    assert end_of_event(ended[0].event) == 35
+    assert !rule.is_open()
+}
+
+test "a long phrase with short dips stays one phrase" {
+    let rule = PhraseRule { }
+    let minute: Vec<Sound> = []
+    for _ in 0..75u64 {
+        minute.push(.Speech { count: 25 })
+        minute.push(.Quiet { count: 15 })
+    }
+    let heard = play(minute, mut rule)
+    assert heard.len() == 1
+    assert heard[0].event == .Opened { start: 0 }
+    assert rule.is_open()
+    assert close(mut rule).len() == 1
+}
+
+// ADR 0003 D209
+test "a murmur under the speech floor opens nothing and is forgotten" {
+    let rule = PhraseRule { }
+    assert play([.Quiet { count: 10 }, .Murmur { count: 100 }, .Quiet { count: 60 }], mut rule).is_empty()
+    assert rule.settled() == rule.count - 10
+    assert close(mut rule).is_empty()
+}
+
+test "a break ends the open phrase where the track stops" {
+    let rule = PhraseRule { }
+    let _ = play([.Quiet { count: 5 }, .Speech { count: 30 }], mut rule)
+    let ended = close(mut rule)
+    assert ended.len() == 1
+    assert end_of_event(ended[0]) == 35
+    assert (level_of_event(ended[0]) - SPEECH).abs() < 0.0001
+    let after = play([.Speech { count: 10 }], mut rule)
+    assert after[0].event == .Opened { start: 35 }
+}
+
+test "a break opens and ends a phrase that spoke only in its last partial group" {
+    let rule = PhraseRule { }
+    let _ = play([.Quiet { count: 10 }, .Murmur { count: 5 }, .Speech { count: 2 }], mut rule)
+    assert !rule.is_open()
+    let events = close(mut rule)
+    assert events.len() == 2
+    assert events[0] == .Opened { start: 0 }
+    assert end_of_event(events[1]) == 17
+}
+
+test "a phrase's level is its voices only" {
+    let rule = PhraseRule { }
+    let events = play([
+        .Quiet { count: 30 }, .Speech { count: 30 }, .Quiet { count: 20 }, .Speech { count: 30 }, .Quiet { count: 40 },
+    ], mut rule)
+    assert (level_of_event(events[events.len() - 1].event) - SPEECH).abs() < 0.0001
+}
+
+test "the open level is known while the phrase goes on" {
+    let rule = PhraseRule { }
+    assert rule.open_level() == .None
+    let _ = play([.Speech { count: 20 }], mut rule)
+    assert ((rule.open_level() ?? 0.0) - SPEECH).abs() < 0.0001
+}
+
+// ADR 0003 D209
+test "a pad loud enough to open the phrase still says it opened" {
+    let rule = PhraseRule { }
+    let events: Vec<PhraseRuleEvent> = []
+    for _ in 0..10u64 { rule.add(0.005, false, mut events) }
+    rule.add(SPEECH, true, mut events)
+    for h in play([.Quiet { count: 70 }], mut rule) { events.push(h.event) }
+    assert events.len() == 2
+    assert events[0] == .Opened { start: 0 }
+    assert end_of_event(events[1]) == 21
+}
+
+// ADR 0003 D210
+test "exactly a second of voice ends at the pause" {
+    let rule = PhraseRule { }
+    let heard = play([.Speech { count: 50 }, .Quiet { count: 30 }], mut rule)
+    assert heard.len() == 2
+    assert heard[0].at == 4
+    assert heard[1].at == 79
+    let end = end_of_event(heard[1].event)
+    assert end == 60
+    assert rounded(end.to_f64() * PhraseRule.BUCKET * 16_000.0) == 19_200.0
+}
+
+priv fn group_level(rms: f32) -> f32 {
+    let power: f32 = 0.0
+    for _ in 0..5u64 { power += rms * rms }
+    to_decibels((power / 5.0).sqrt())
+}
+
+// ADR 0003 D209
+test "a group exactly at the speech floor opens a phrase" {
+    let floor: Option<f32> = .None
+    let bits = (0.003_162_277_6f32).to_bits()
+    for step in 0..100_000u32 {
+        let below = std.f32.from_bits(bits - step)
+        let above = std.f32.from_bits(bits + step)
+        if group_level(below) == AudioLevel.SPEECH_FLOOR {
+            floor = .Some(below)
+            break
+        }
+        if group_level(above) == AudioLevel.SPEECH_FLOOR {
+            floor = .Some(above)
+            break
+        }
+    }
+    let rms = floor.get()?
+    let rule = PhraseRule { }
+    let events: Vec<PhraseRuleEvent> = []
+    for _ in 0..5u64 { rule.add(rms, true, mut events) }
+    assert events == [.Opened { start: 0 }]
+}

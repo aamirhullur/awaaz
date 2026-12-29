@@ -1,0 +1,174 @@
+namespace awaaz.take
+
+const ENGLISH: str = "en_US"
+
+fn rule(spoken: str, written: str) -> awaaz.core.Replacement { awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() } }
+
+fn set_of(items: [str]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for item in items { out.insert(item.clone()) }
+    out
+}
+
+fn a_vocabulary() -> awaaz.store.Vocabulary {
+    awaaz.store.Vocabulary {
+        words: ["Quorvel", "Taliqa"]
+        replacements: [rule("zed bar", "Zedbar"), rule("brin dell", "Brindell"), rule("fen hollow", "Fenhollow")]
+        snippets: [awaaz.core.Snippet { trigger: "my sign off", text: "Warm wishes, Pell" }]
+        learned: ["brin dell", "fen hollow"]
+    }
+}
+
+fn corrected_by(dictionary: Option<awaaz.words.DictionaryMatcher>, heard: str) -> str {
+    if dictionary is .Some(matcher) { matcher.correct(heard) } else { "" }
+}
+
+fn some_rules() -> TextRules { TextRules.new(a_vocabulary(), set_of(["brin dell"])) }
+
+fn screens() -> Vec<awaaz.words.ScreenWords> {
+    [awaaz.words.ScreenWords.new(), awaaz.words.ScreenWords.from_text("Notes from Orvanta and Quorvel planning")]
+}
+
+const TRANSCRIPTS: [str; 5] = [
+    "send it to quorvel and taliqa",
+    "ask zed bar about brin dell and fen hollow",
+    "thanks for the update my sign off",
+    "the orvanta notes go to quorvell today",
+    "scratch that new line call RVA about the plan",
+]
+
+fn old_matcher(screen: awaaz.words.ScreenWords, holds_snippets: bool) -> awaaz.words.DictionaryMatcher {
+    let v = a_vocabulary()
+    let rules: Vec<awaaz.core.Replacement> = [rule("zed bar", "Zedbar"), rule("brin dell", "Brindell")]
+    let holding: Vec<str> = ["zed bar", "brin dell", "fen hollow"]
+    if holds_snippets { holding.push("my sign off") }
+    awaaz.words.DictionaryMatcher.with_replacements(v.words, rules, holding, screen)
+}
+
+test "a take cleans as the take did" {
+    let v = a_vocabulary()
+    let rules = some_rules()
+    let shaper = awaaz.writing.Shaper.new(v.replacements, v.snippets)
+    for heard in TRANSCRIPTS {
+        for screen in screens() {
+            let cleaned = rules.take(heard, .Dictate, ENGLISH, rules.dictionary(ENGLISH, screen, true)).text
+            assert cleaned == shaper.shaped_with_provenance(heard, .Dictate, ENGLISH, .Some(old_matcher(screen, true))).text
+        }
+    }
+}
+
+test "a remote request cleans as the remote request did" {
+    let rules = some_rules()
+    let shaper = awaaz.writing.Shaper.new(a_vocabulary().replacements, [])
+    for heard in TRANSCRIPTS {
+        let old = shaper.shaped_with_provenance(heard, .Dictate, ENGLISH, .Some(old_matcher(awaaz.words.ScreenWords.new(), false))).text
+        assert rules.remote(heard, ENGLISH) == old
+    }
+}
+
+fn old_line(heard: str, screen: awaaz.words.ScreenWords) -> str {
+    let corrected = old_matcher(awaaz.words.ScreenWords.new(), false).correct(heard)
+    if !screen.is_empty() {
+        let given = set_of([awaaz.core.lowercased(name) for name in screen.known])
+        corrected = old_matcher(screen, false).correct_keeping(heard, { said, written =>
+            !given.contains(awaaz.core.lowercased(written)) && awaaz.words.EverydayWords.make_up(said)
+        })
+    }
+    awaaz.writing.Shaper.new(a_vocabulary().replacements, []).shaped_line(corrected, .None).text
+}
+
+test "a meeting line cleans as the line did" {
+    provide { std.Log.Null } {
+        let rules = some_rules()
+        for heard in TRANSCRIPTS {
+            for screen in screens() {
+                let dictionary = rules.line_dictionary(ENGLISH, screen, .None)
+                assert rules.line(heard, dictionary, std.Uuid.nil()) == old_line(heard, screen)
+            }
+        }
+    }
+}
+
+// ADR 0008 D156
+test "a guest with an everyday name still fixes a line" {
+    provide { std.Log.Null } {
+        let rules = some_rules()
+        let window = awaaz.words.ScreenWords.from_text("ask Stephen about it, then ping Stephen")
+        let heard = "I told Steven he can do it"
+        let plain = rules.line_dictionary(ENGLISH, window, .None)
+        assert rules.line(heard, plain, std.Uuid.nil()) == heard
+        let roster = rules.line_dictionary(ENGLISH, awaaz.words.ScreenWords.from_known(["Stephen Okonji"], window), .None)
+        assert rules.line(heard, roster, std.Uuid.nil()) == "I told Stephen he can do it"
+    }
+}
+
+// ADR 0017 D25
+test "a window word never replaces a run of everyday words in a line" {
+    provide { std.Log.Null } {
+        let rules = some_rules()
+        let window = awaaz.words.ScreenWords.from_text("add a Goodstep here, then open the Goodstep again")
+        let heard = "that is a good step"
+        assert corrected_by(rules.dictionary(ENGLISH, window, false), heard) == "that is a Goodstep"
+        assert rules.line(heard, rules.line_dictionary(ENGLISH, window, .None), std.Uuid.nil()) == heard
+    }
+}
+
+test "only a take expands snippets" {
+    provide { std.Log.Null } {
+        let rules = some_rules()
+        let heard = "thanks my sign off"
+        let none = awaaz.words.ScreenWords.new()
+        assert rules.take(heard, .Dictate, ENGLISH, rules.dictionary(ENGLISH, none, true)).text.contains("Warm wishes, Pell")
+        assert !rules.remote(heard, ENGLISH).contains("Warm wishes")
+        assert !rules.line(heard, rules.line_dictionary(ENGLISH, none, .None), std.Uuid.nil()).contains("Warm wishes")
+    }
+}
+
+test "learned rules feed the matcher only in reach" {
+    assert [r.spoken.clone() for r in some_rules().replacements] == ["zed bar", "brin dell"]
+    let records = [
+        awaaz.store.ReplacementRecord { replacement: rule("brin dell", "Brindell"), origin: .Learned }
+        awaaz.store.ReplacementRecord { replacement: rule("fen hollow", "Fenhollow"), origin: .Learned, times_reverted: 1 }
+        awaaz.store.ReplacementRecord { replacement: rule("zed bar", "Zedbar"), origin: .Typed }
+    ]
+    assert TextRules.reach(records) == set_of(["brin dell"])
+}
+
+fn a_built_one() -> LineDictionary {
+    LineDictionary {
+        locale: ENGLISH, screen: screens()[1].clone(), vocabulary: a_vocabulary(), replacements: some_rules().replacements.clone()
+        given: set_of(["kept marker"]), plain: .None, with_screen: .None
+    }
+}
+
+test "a line dictionary is reused until its inputs change" {
+    let rules = some_rules()
+    let screen = screens()[1].clone()
+    assert rules.line_dictionary(ENGLISH, screen, .None).given.is_empty()
+    let again = rules.line_dictionary(ENGLISH, screen, .Some(a_built_one()))
+    assert again.given == set_of(["kept marker"])
+    assert again.plain is .None
+    let other = TextRules.new(a_vocabulary(), Set.new()).line_dictionary(ENGLISH, screen, .Some(a_built_one()))
+    assert [r.spoken.clone() for r in other.replacements] == ["zed bar"]
+    assert other.plain is .Some
+}
+
+// ADR 0008 D123
+test "a remote request does not hold snippet triggers" {
+    let vocabulary = awaaz.store.Vocabulary { words: ["Arvia"], snippets: [awaaz.core.Snippet { trigger: "RVA", text: "Regional Vendor Audit" }] }
+    let rules = TextRules.new(vocabulary, Set.new())
+    let heard = "open RVA now"
+    let none = awaaz.words.ScreenWords.new()
+    for (expands, wanted) in [(true, "open RVA now"), (false, "open Arvia now")] {
+        assert corrected_by(rules.dictionary(ENGLISH, none, expands), heard) == wanted
+    }
+    let remote = rules.remote(heard, ENGLISH)
+    assert remote.contains("Arvia")
+    assert !remote.contains("Regional")
+}
+
+test "changed words are counted in place, or as the longer text when the count differs" {
+    assert TextRules.changed_words("a b c", "a x c") == 1
+    assert TextRules.changed_words("a b c", "a bc") == 3
+    assert TextRules.changed_words("a b", "a  b") == 0
+}

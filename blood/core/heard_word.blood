@@ -1,0 +1,105 @@
+namespace awaaz.core
+
+/// A piece the engine nearly wrote in the word's place, and its probability, 0 to 1.
+@derive(Eq, Show, std.Json)
+pub struct HeardWord.Alternative { pub text: str, pub score: f32 }
+
+// ADR 0002 D192
+/// One word as the recognizer heard it, with when it was emitted, how sure the engine was, and what else it nearly wrote.
+@derive(Eq, Show, std.Json)
+pub struct HeardWord {
+    /// The word as the text writes it, with any punctuation the engine put after it.
+    pub text: str
+    /// When the engine emitted the word, in seconds from the audio's start: an emission time, which can sit a little after the word was spoken, not an alignment.
+    pub start: f64
+    /// When the word's last part was emitted, or the audio ended, in seconds from the audio's start.
+    pub end: f64
+    /// The engine's lowest token confidence in the word, 0 to 1.
+    pub confidence: f32
+    // ADR 0002 D193
+    /// The word as the engine nearly wrote it, most likely first; empty when the engine was sure or gave none.
+    pub alternatives: Vec<HeardWord.Alternative>
+}
+
+// ADR 0002 D192
+/// `heard` written as `text` writes them, or `.None` when they are not the same words in the same order or do not join with single spaces into `text`.
+pub fn HeardWord.aligned(heard: [HeardWord], text: str) -> Option<Vec<HeardWord>> {
+    let parts = part_ranges(text)
+    if heard.is_empty() || parts.is_empty() { return .None }
+    let next: u64 = 0
+    let out: Vec<HeardWord> = Vec.with_capacity(heard.len())
+    for word in heard {
+        let count = word_count(word.text)
+        if count == 0 || next + count > parts.len() { return .None }
+        let written: view str = text[parts[next].lo..parts[next + count - 1].hi]
+        if !same_letters(written, word.text) { return .None }
+        out.push(HeardWord {
+            text: written.to_owned()
+            start: word.start
+            end: word.end
+            confidence: word.confidence
+            alternatives: word.alternatives.clone()
+        })
+        next += count
+    }
+    if next == parts.len() { .Some(out) } else { .None }
+}
+
+/// Where the words of `text` are, or nothing when it is not words joined by single spaces.
+priv fn part_ranges(text: view str) -> Vec<Range> {
+    let out: Vec<Range> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let (space, len) = space_at(text, at)
+        if space {
+            if text.byte(at) != 32 || from == at { return [] }
+            out.push(Range { lo: from, hi: at })
+            from = at + 1
+        }
+        at += len
+    }
+    if from == at { return [] }
+    out.push(Range { lo: from, hi: at })
+    out
+}
+
+/// Whether the texts have the same letters and digits, in any case.
+priv fn same_letters(one: view str, other: view str) -> bool {
+    if one == other { return true }
+    if one.is_ascii() && other.is_ascii() { return same_ascii_letters(one, other) }
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        while i < one.len() && !starts_letter(one, i) { i = one.next_grapheme(i) }
+        while j < other.len() && !starts_letter(other, j) { j = other.next_grapheme(j) }
+        if i == one.len() || j == other.len() { break }
+        let a: view str = one[i..one.next_grapheme(i)]
+        let b: view str = other[j..other.next_grapheme(j)]
+        if a != b && lowercased(a) != lowercased(b) { return false }
+        i += a.len()
+        j += b.len()
+    }
+    i == one.len() && j == other.len()
+}
+
+priv fn same_ascii_letters(one: [u8], other: [u8]) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        while i < one.len() && !is_ascii_letter_or_digit(one[i]) { i += 1 }
+        while j < other.len() && !is_ascii_letter_or_digit(other[j]) { j += 1 }
+        if i == one.len() || j == other.len() { break }
+        // A letter and its capital differ in this bit alone; a digit already has it.
+        if one[i] | 0x20 != other[j] | 0x20 { return false }
+        i += 1
+        j += 1
+    }
+    i == one.len() && j == other.len()
+}
+
+priv fn is_ascii_letter_or_digit(c: u8) -> bool { (c >= 48 && c <= 57) || (c | 0x20 >= 97 && c | 0x20 <= 122) }
+
+priv fn starts_letter(s: view str, at: u64) -> bool {
+    std.text.is_alphanumeric(std.text.Char(s.decode_char(at).c))
+}

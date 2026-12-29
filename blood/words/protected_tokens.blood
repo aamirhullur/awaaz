@@ -1,0 +1,28 @@
+namespace awaaz.words
+
+// The negations a cleanup may never drop, from WriteRule.swift: said words are aligned with them,
+// so they live here and `awaaz.writing` reads them.
+// ADR 0008 D135
+priv const NEGATION_LIST: str = "not no never none nobody nothing nowhere neither nor without cannot"
+priv const NEGATION_TABLE: [u32; 32] = build_negation_table()
+
+priv fn build_negation_table() -> [u32; 32] {
+    let out: [u32; 32] = [0; 32]
+    fill_word_table(mut out, NEGATION_LIST)
+    out
+}
+
+/// Whether `word`, lowercase with straight apostrophes, turns a sentence round.
+pub fn ProtectedTokens.is_negation(word: [u8]) -> bool {
+    word.ends_with("n't") || in_word_table(NEGATION_TABLE, NEGATION_LIST, word)
+}
+
+/// The words of `text`, lowercase with straight apostrophes.
+pub fn ProtectedTokens.words(text: str) -> Vec<str> {
+    let straight = awaaz.core.lowercased(text).replace("\u{2019}", "'")
+    let out: Vec<str> = []
+    for t in TextToken.tokenize(straight) {
+        if t.is_word { out.push(straight[t.lo..t.hi].clone()) }
+    }
+    out
+}

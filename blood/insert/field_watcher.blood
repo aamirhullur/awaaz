@@ -1,0 +1,99 @@
+namespace awaaz.insert
+
+/// What the watcher's task is told, in the order it was sent.
+pub enum WatchMessage {
+    // ADR 0005 D229
+    /// Start watching the paste `receipt` records; sent right after the paste, with the time on the `InputClock`.
+    Watch { receipt: awaaz.core.Receipt, take: std.Uuid, at: f64 }
+    // ADR 0005 D228
+    /// The next take's hotkey went down: watches in the focused element re-read and go on, every other watch ends.
+    TakeWillStart
+    // ADR 0005 D227
+    /// Awaaz is about to write into `pid`'s focused element: a paste, a rewrite, Undo Last Take or Put back.
+    OwnWrite { pid: Option<i32>, at: f64 }
+    AppTerminated { pid: i32 }
+    // ADR 0005 D105
+    /// The Mac or its screen sleeps, the screen locks, or another person's session comes forward.
+    SystemAsleep
+    /// A notification of a field or its app.
+    Field(FieldEvent)
+}
+
+// ADR 0005 D102
+/// How often watched fields are looked at.
+pub const POLL_INTERVAL_NS: u64 = 250_000_000
+
+// ADR 0005 D230
+/// Watches each paste's region in the field it landed in until the person is done with it, then reports what it became. One task owns it: a loop of its own feeds it with `handle` and `tick`, or `run` is that loop.
+pub struct FieldWatcher {
+    pub engine: FieldWatchEngine = FieldWatchEngine {}
+    pub interval_ns: u64 = POLL_INTERVAL_NS
+    /// When the next `tick` is due on the monotonic clock; `.None` while nothing is watched.
+    pub due_ns: Option<u64> = .None
+}
+
+pub fn FieldWatcher.new(interval_ns: u64) -> FieldWatcher { FieldWatcher { interval_ns } }
+
+// ADR 0005 D104
+/// Does what one message asks at `now_ns`.
+pub fn FieldWatcher.handle(mut w: FieldWatcher, move message: WatchMessage, now_ns: u64) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    match message {
+        .Watch { receipt, take, at } => w.engine.begin(receipt, take, at)
+        .TakeWillStart => w.engine.take_will_start()
+        .OwnWrite { pid, at } => w.engine.own_write(pid, at)
+        .AppTerminated { pid } => w.engine.app_terminated(pid)
+        .SystemAsleep => w.engine.end_all(.SystemAsleep)
+        .Field(event) => w.engine.handle(event)
+    }
+    w.reschedule(now_ns)
+}
+
+/// Looks at the watched fields if that is due at `now_ns`.
+pub fn FieldWatcher.tick(mut w: FieldWatcher, now_ns: u64) needs { WatchedFields, InputClock, std.sys.Random, std.Log } {
+    let .Some(due) = w.due_ns else { return }
+    if now_ns < due { return }
+    w.engine.tick()
+    // A late tick skips the ones it missed.
+    w.due_ns = .Some(due + ((now_ns - due) / w.interval_ns + 1) * w.interval_ns)
+    w.reschedule(now_ns)
+}
+
+/// Ends every watch without a result.
+pub fn FieldWatcher.stop(mut w: FieldWatcher) needs { WatchedFields, InputClock, std.Log } {
+    w.engine.end_all(.Stopped)
+    w.due_ns = .None
+    InputClock.watch_keys(false)
+}
+
+// ADR 0005 D100
+/// Ticks only while something is watched, and watches the person's keys as long.
+priv fn FieldWatcher.reschedule(mut w: FieldWatcher, now_ns: u64) needs { InputClock } {
+    if w.engine.is_idle() {
+        w.due_ns = .None
+    } else if w.due_ns is .None {
+        w.due_ns = .Some(now_ns + w.interval_ns)
+    }
+    // ADR 0004 D87
+    InputClock.watch_keys(w.due_ns is .Some(_))
+}
+
+/// Runs the watcher on this task until the inbox closes, sending each result to `out`.
+pub fn FieldWatcher.run(mut w: FieldWatcher, inbox: std.sync.Receiver<WatchMessage>, out: std.sync.Sink<FieldWatchResult>) needs { WatchedFields, InputClock, std.sys.Clock, std.sys.Random, std.Log } {
+    while true {
+        match w.due_ns {
+            .None => match try inbox.recv() {
+                .Ok(message) => w.handle(move message, std.sys.Clock.now())
+                .Err(_) => break
+            }
+            .Some(due) => match move inbox.recv_timeout(due.saturating_sub(std.sys.Clock.now())) {
+                .Ok(message) => w.handle(move message, std.sys.Clock.now())
+                .Err(e) => if e != .Timeout { break }
+            }
+        }
+        w.tick(std.sys.Clock.now())
+        let results = w.engine.take_results()
+        for result in move results { let _ = out.send(result) }
+    }
+    w.stop()
+    std.Log.debug("field watcher finished")
+}

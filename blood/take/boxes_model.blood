@@ -1,0 +1,38 @@
+namespace awaaz.take
+
+// ADR 0005 D10
+/// The boxes each app's takes usually go into. Before `attach` it keeps them only in memory; after it, `save` writes the ones that changed.
+pub struct BoxesModel { pub memory: awaaz.core.BoxMemory }
+
+pub fn BoxesModel.new() -> BoxesModel { BoxesModel { memory: awaaz.core.BoxMemory.new() } }
+
+/// Notes a paste into a box, and says whether there is anything to save.
+pub fn BoxesModel.record(mut m: BoxesModel, move print: awaaz.core.BoxPrint, bundle_id: str, name: Option<str>, at_ms: i64) -> bool {
+    if BoxesModel.never_learns(bundle_id) { return false }
+    m.memory.record(move print, bundle_id, name, at_ms)
+    true
+}
+
+pub fn BoxesModel.trusted(m: BoxesModel, bundle_id: str) -> Vec<awaaz.core.BoxPrint> {
+    if BoxesModel.never_learns(bundle_id) { [] } else { m.memory.trusted(bundle_id) }
+}
+
+pub fn BoxesModel.forget(mut m: BoxesModel, bundle_id: str) { m.memory.forget(bundle_id) }
+
+pub fn BoxesModel.save(m: BoxesModel, store: awaaz.store.TakeStore, key: str) needs { awaaz.db.Db, std.Log } {
+    if (try store.save_boxes(key, m.memory)) is .Err(why) { std.Log.error("remembered boxes not saved: $why") }
+}
+
+// ADR 0007 D23
+pub fn BoxesModel.attach(mut m: BoxesModel, store: awaaz.store.TakeStore) needs { awaaz.db.Db, awaaz.core.Defaults, std.Log } {
+    let read = try {
+        store.import_legacy_boxes(awaaz.core.BoxMemory.legacy())?
+        awaaz.core.Defaults.remove(awaaz.core.BoxMemory.LEGACY_DEFAULTS_KEY)
+        for key in m.memory.boxes.keys() { store.save_boxes(key, m.memory)? }
+        store.box_memory()?
+    }
+    match move read {
+        .Ok(memory) => m.memory = memory
+        .Err(why) => std.Log.error("remembered boxes not read: $why")
+    }
+}

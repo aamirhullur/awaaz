@@ -1,0 +1,268 @@
+namespace awaaz.insert
+
+// ADR 0013 D199
+/// A text field in memory.
+pub struct FakeField {
+    pid: i32 = 42
+    units: Vec<u16>
+    caret: Option<u64>
+    is_secure: bool = false
+    is_composing: bool = false
+    is_focused: bool = true
+    is_invalid: bool = false
+    is_failing: bool = false
+    class_names: Vec<str> = []
+    count_reads: u64 = 0
+    ranged_reads: u64 = 0
+    write_after_count: Option<(awaaz.core.Range, str)> = .None
+}
+
+priv fn a_field(text: str) -> FakeField {
+    let units = std.utf16.utf8_to_utf16(text)
+    let count = units.len()
+    FakeField { units, caret: .Some(count) }
+}
+
+pub fn FakeField.text(f: FakeField) -> str { std.utf16.utf16_to_utf8_lossy(f.units) }
+
+pub fn FakeField.replace(mut f: FakeField, r: awaaz.core.Range, with: str) {
+    let inserted = std.utf16.utf8_to_utf16(with)
+    let units = f.units[0..r.lo].to_vec()
+    units.append_copy(inserted)
+    units.append_copy(f.units[r.hi..].to_vec())
+    f.units = units
+    f.caret = .Some(r.lo + inserted.len())
+}
+
+pub fn FakeField.range_of(f: FakeField, text: str) -> awaaz.core.Range {
+    let wanted = std.utf16.utf8_to_utf16(text)
+    for lo in 0..f.units.len() - wanted.len() + 1 {
+        if f.units[lo..lo + wanted.len()] == wanted[..] { return awaaz.core.Range { lo, hi: lo + wanted.len() } }
+    }
+    awaaz.core.Range { lo: 0, hi: 0 }
+}
+
+@derive(Eq, Show)
+pub enum PasteAction {
+    Snapshot
+    Write(PasteboardContents)
+    Post(KeyStroke)
+    Select(awaaz.core.Range)
+    ReplaceSelection(str)
+    OwnWrite(Option<i32>)
+}
+
+/// What another app or the person does at a point the test names.
+@derive(Copy)
+pub enum Meanwhile { Land, FocusMoves, TextChanges, AwaazComesForward, AwaazTakesFocus }
+
+/// The system as the insert logic sees it.
+pub struct Desk {
+    fields: Vec<FakeField>
+    focused: Option<u64> = .Some(0)
+    frontmost: Option<i32> = .Some(42)
+    notifies: bool = true
+    holds: i64 = 0
+
+    now: f64 = 1000.0
+    last_click: f64 = NEVER
+    last_down: f64 = NEVER
+    key_downs: u32 = 0
+    keys_watched: bool = false
+
+    bundle_id: Option<str> = .Some("com.apple.Notes")
+    editable: Option<EditableField> = .None
+    selects: bool = true
+    replaces: bool = true
+    selects_at_once: bool = true
+    selection: Option<awaaz.core.Range> = .None
+    selecting: Option<awaaz.core.Range> = .None
+    reads: u64 = 0
+    after_read: Option<(u64, Meanwhile)> = .None
+    on_select: Option<Meanwhile> = .None
+    /// What happens while a selection is waited for, first to last; then the wait times out.
+    on_wait: Vec<Meanwhile> = []
+    waits: Vec<u64> = []
+    selection_watches: i64 = 0
+    replaced_in: Vec<FieldRef> = []
+
+    contents: PasteboardContents = PasteboardContents {}
+    change_count: i64 = 5
+    rejects_writes: bool = false
+    rejects_next_write: bool = false
+    change_count_reads: u64 = 0
+    keys_fail: bool = false
+
+    log: Vec<PasteAction> = []
+}
+
+pub fn Desk.meanwhile(mut d: Desk, m: Meanwhile) {
+    match m {
+        .Land => {}
+        .FocusMoves => if d.editable is .Some(e) { d.editable = .Some(EditableField { element: .Some(OTHER_FIELD), ..e.clone() }) }
+        .TextChanges => if d.editable is .Some(e) { d.editable = .Some(EditableField { value: .Some("Hi. Hello, there. More"), ..e.clone() }) }
+        .AwaazComesForward => d.bundle_id = .Some("com.razah.awaaz")
+        .AwaazTakesFocus => {
+            d.bundle_id = .Some("com.razah.awaaz")
+            if d.editable is .Some(e) { d.editable = .Some(EditableField { element: .Some(OTHER_FIELD), ..e.clone() }) }
+        }
+    }
+}
+
+priv const FOCUSED_FIELD: FieldRef = FieldRef { pid: 1, id: 0 }
+priv const OTHER_FIELD: FieldRef = FieldRef { pid: 2, id: 1 }
+
+/// Lets a test read and change the desk.
+priv service DeskControl {
+    fn read() -> Desk;
+    fn put(d: Desk);
+}
+
+priv fn change(f: |mut Desk| -> ()) needs { DeskControl } {
+    let d = DeskControl.read()
+    f(mut d)
+    DeskControl.put(d)
+}
+
+priv layer FakeDesk(move start: Desk): WatchedFields, InputClock, FieldEditing, KeyEvents, Pasteboard, OwnWrites, DeskControl {
+    let desk: std.sync.Mutex<Desk> = std.sync.Mutex.new(move start)
+
+    fn read() -> Desk { desk.with { d => d.clone() } }
+    fn put(d: Desk) { desk.with { mut held => { held = d.clone() } } }
+
+    fn focused() -> Option<FieldRef> { desk.with { d => if d.focused is .Some(id) { .Some(FieldRef { pid: d.fields[id].pid, id }) } else { .None } } }
+    fn frontmost_pid() -> Option<i32> { desk.with { d => d.frontmost } }
+    fn observe(_f: FieldRef) -> bool {
+        desk.with { mut d => { d.holds += 1; d.notifies } }
+    }
+    fn unobserve(_f: FieldRef) { desk.with { mut d => { d.holds -= 1 } } }
+    fn character_count(f: FieldRef) -> u64 fails { FieldReadError } {
+        desk.with { mut d => {
+            can_read(d.fields[f.id])?
+            let count = d.fields[f.id].units.len()
+            d.fields[f.id].count_reads += 1
+            if std.mem.take(mut d.fields[f.id].write_after_count) is .Some(w) { d.fields[f.id].replace(w.0, w.1) }
+            count
+        } }
+    }
+    fn string_in(f: FieldRef, range: awaaz.core.Range) -> str fails { FieldReadError } {
+        desk.with { mut d => {
+            can_read(d.fields[f.id])?
+            d.fields[f.id].ranged_reads += 1
+            if range.hi > d.fields[f.id].units.len() { fail FieldReadError.Failed }
+            std.utf16.utf16_to_utf8_lossy(d.fields[f.id].units[range.lo..range.hi])
+        } }
+    }
+    fn value(f: FieldRef) -> str fails { FieldReadError } {
+        desk.with { d => {
+            can_read(d.fields[f.id])?
+            d.fields[f.id].text()
+        } }
+    }
+    fn selection(f: FieldRef) -> Option<awaaz.core.Range> {
+        desk.with { d => if d.fields[f.id].caret is .Some(at) { .Some(awaaz.core.Range { lo: at, hi: at }) } else { .None } }
+    }
+    fn is_secure(f: FieldRef) -> bool { desk.with { d => d.fields[f.id].is_secure } }
+    fn is_composing(f: FieldRef) -> bool { desk.with { d => d.fields[f.id].is_composing } }
+    fn is_focused(f: FieldRef) -> bool { desk.with { d => d.fields[f.id].is_focused } }
+    fn class_names(f: FieldRef) -> Vec<str> { desk.with { d => d.fields[f.id].class_names.clone() } }
+
+    fn now() -> f64 { desk.with { d => d.now } }
+    fn last_input() -> f64 { desk.with { d => std.num.max(d.last_down, d.last_click) } }
+    fn key_down_count() -> u32 { desk.with { d => d.key_downs } }
+    fn watch_keys(watched: bool) { desk.with { mut d => { d.keys_watched = watched } } }
+
+    fn frontmost_bundle_id() -> Option<str> { desk.with { d => d.bundle_id.clone() } }
+    fn focused_field(_pid: Option<i32>) -> Option<EditableField> {
+        desk.with { mut d => {
+            let read: Option<EditableField> = if d.editable is .Some(e) { .Some(EditableField { selection: d.selection, ..e.clone() }) } else { .None }
+            d.reads += 1
+            if d.after_read is .Some(a) && a.0 == d.reads {
+                let m = a.1.clone()
+                d.meanwhile(m)
+            }
+            read
+        } }
+    }
+    fn select(range: awaaz.core.Range, _f: FieldRef) -> bool {
+        desk.with { mut d => {
+            if !d.selects { return false }
+            d.log.push(.Select(range))
+            if std.mem.take(mut d.on_select) is .Some(m) { d.meanwhile(m) }
+            if d.selects_at_once { d.selection = .Some(range) } else { d.selecting = .Some(range) }
+            true
+        } }
+    }
+    fn watch_selection(_f: FieldRef) -> bool {
+        desk.with { mut d => { d.selection_watches += 1 } }
+        true
+    }
+    fn selected_range(_f: FieldRef) -> Option<awaaz.core.Range> { desk.with { d => d.selection } }
+    fn wait_selection_change(_f: FieldRef, timeout_ns: u64) -> bool {
+        desk.with { mut d => {
+            d.waits.push(timeout_ns)
+            let landed = false
+            for m in d.on_wait.clone() {
+                if m is .Land { landed = true } else { d.meanwhile(m) }
+            }
+            d.on_wait = []
+            if landed { d.selection = d.selecting }
+            landed
+        } }
+    }
+    fn unwatch_selection(_f: FieldRef) { desk.with { mut d => { d.selection_watches -= 1 } } }
+    fn replace_selection(text: str, f: FieldRef) -> bool {
+        desk.with { mut d => {
+            if !d.replaces { return false }
+            d.log.push(.ReplaceSelection(text.clone()))
+            d.replaced_in.push(f)
+            true
+        } }
+    }
+
+    fn post(stroke: KeyStroke) fails { PasteFailure } {
+        desk.with { mut d => {
+            if d.keys_fail { fail PasteFailure.KeyEventUnavailable(stroke.clone()) }
+            d.log.push(.Post(stroke.clone()))
+        } }
+    }
+
+    fn change_count() -> i64 {
+        desk.with { mut d => {
+            d.change_count_reads += 1
+            d.change_count
+        } }
+    }
+    fn contents() -> PasteboardContents {
+        desk.with { mut d => {
+            d.log.push(.Snapshot)
+            d.contents.clone()
+        } }
+    }
+    fn write(contents: PasteboardContents) -> i64 fails { PasteFailure } {
+        desk.with { mut d => {
+            if d.rejects_writes { fail PasteFailure.PasteboardRejected { item_count: contents.items.len() } }
+            // ADR 0013 D200
+            if d.rejects_next_write {
+                d.rejects_next_write = false
+                d.contents = PasteboardContents {}
+                d.change_count += 1
+                fail PasteFailure.PasteboardRejected { item_count: contents.items.len() }
+            }
+            d.contents = contents.clone()
+            d.change_count += 1
+            d.log.push(.Write(contents.clone()))
+            d.change_count
+        } }
+    }
+
+    fn awaaz_will_write(pid: Option<i32>) { desk.with { mut d => d.log.push(.OwnWrite(pid)) } }
+}
+
+priv fn can_read(f: FakeField) fails { FieldReadError } {
+    if f.is_invalid { fail FieldReadError.Invalid }
+    if f.is_failing { fail FieldReadError.Failed }
+}
+
+/// A desk with one focused field holding `text`.
+priv fn desk_with(text: str) -> Desk { Desk { fields: [a_field(text)] } }

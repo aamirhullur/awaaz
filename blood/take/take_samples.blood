@@ -1,0 +1,40 @@
+namespace awaaz.take
+
+// ADR 0003 D19
+/// A take's audio at 16 kHz mono, gathered as it arrives.
+pub struct TakeSamples {
+    pub take_id: std.Uuid
+    converter: Option<awaaz.audio.FormatConverter> = .None
+    values: Vec<f32> = []
+    failed: bool = false
+}
+
+pub fn TakeSamples.new(take_id: std.Uuid) -> TakeSamples { TakeSamples { take_id } }
+
+pub fn TakeSamples.append(mut s: TakeSamples, buffer: awaaz.audio.PcmBuffer) needs { std.Log } {
+    if s.failed { return }
+    let done = try {
+        let converter = match s.converter.take() { .Some(held) => held, .None => awaaz.audio.FormatConverter.new(buffer.format, .Float32)? }
+        let converted = converter.convert(buffer)?
+        awaaz.audio.append_slice(mut s.values, converted.channel_data())
+        s.converter = .Some(converter)
+    }
+    if done is .Err(why) { s.fail_with(why) }
+}
+
+/// Every sample heard, and none when a conversion failed.
+pub fn TakeSamples.finish(move s: TakeSamples) -> Vec<f32> {
+    let TakeSamples { converter, values, failed, .. } = move s
+    if failed { return [] }
+    if converter is .Some(last) {
+        let tail = last.flush()
+        awaaz.audio.append_slice(mut values, tail.channel_data())
+    }
+    values
+}
+
+fn TakeSamples.fail_with(mut s: TakeSamples, why: awaaz.audio.ConversionError) needs { std.Log } {
+    s.failed = true
+    s.values = []
+    std.Log.error("take ${s.take_id} samples dropped: ${why.description()}")
+}

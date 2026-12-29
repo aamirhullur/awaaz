@@ -1,0 +1,37 @@
+namespace awaaz.words
+
+priv fn shown(text: str) -> str {
+    let out = ""
+    for t in TextToken.tokenize(text) {
+        out.push(if t.is_word { "[" } else { "<" })
+        out.push(t.text(text))
+        out.push(if t.is_word { "]" } else { ">" })
+    }
+    out
+}
+
+test "words and what lies between them" {
+    assert shown("") == ""
+    assert shown("So, it's Q7.") == "[So]<, >[it's]< >[Q7]<.>"
+    assert shown("'tis the dogs' day") == "<'>[tis]< >[the]< >[dogs]<' >[day]"
+    assert shown("a''b") == "[a]<''>[b]"
+    assert shown("caf\u{E9}'s cafe\u{301}'s") == "[caf\u{E9}'s]< >[cafe\u{301}'s]"
+    assert shown("e\u{301}a \u{4E00}\u{2019}x") == "[e\u{301}a]< >[\u{4E00}]<\u{2019}>[x]"
+    assert shown("x'\u{E9}") == "[x'\u{E9}]"
+    assert shown("x'\u{301}y") == "[x]<'\u{301}>[y]"
+    assert shown("\r\n--") == "<\r\n-->"
+}
+
+test "a separator is one space or its marks" {
+    assert TextToken.normalize("  \n") == " "
+    assert TextToken.normalize("") == " "
+    assert TextToken.normalize(" - ") == "-"
+}
+
+test "case as Swift writes it" {
+    assert lowercased("\u{130}X \u{C9}") == "i\u{307}x \u{E9}"
+    assert uppercased("stra\u{DF}e \u{E9}") == "STRASSE \u{C9}"
+    assert capitalized_first("e\u{301}t") == "E\u{301}t"
+    assert is_uppercase(0xC9) && !is_uppercase(0xE9) && is_lowercase(0xE9) && is_lowercase(0xDF)
+    assert is_number(0xB2) && is_number(0x2163) && !is_number(0x41) && !is_letter(0xB2)
+}

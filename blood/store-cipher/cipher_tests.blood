@@ -1,0 +1,69 @@
+namespace awaaz.db.cipher
+
+priv const KEY: [u8; 4] = [1, 2, 3, 4]
+
+test "a file is encrypted, and only its key opens it" {
+    provide { Sqlite, std.sys.SystemEnv, std.sys.SystemFs } {
+        provide { Live } {
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("a.sqlite")?
+            let key: Vec<u8> = Vec.filled(32, 7)
+            let db = awaaz.db.Db.open(path, key, .ReadWrite)?
+            awaaz.db.Db.script(mut db, "CREATE TABLE t (id INTEGER PRIMARY KEY, text TEXT, data BLOB, x DOUBLE); CREATE INDEX i ON t(text);")?
+            assert awaaz.db.Db.exec(mut db, "INSERT INTO t (text, data, x) VALUES (?, ?, ?)", [.Text("hello there"), .Blob(KEY), .Real(1.5)])? == 1
+            let _ = awaaz.db.Db.exec(mut db, "INSERT INTO t (text, data, x) VALUES (?, ?, ?)", [.Null, .Blob([]), .Null])?
+            assert awaaz.db.Db.last_insert_rowid(db) == 2
+            let rows = awaaz.db.Rows.new()
+            awaaz.db.Db.query(mut db, "SELECT id, text, data, x FROM t ORDER BY id", [], mut rows)?
+            assert rows.len() == 2
+            assert rows.text(0, 1) == "hello there"
+            assert rows.data(0, 2) == KEY
+            assert rows.real(0, 3) == 1.5
+            assert rows.is_null(1, 1)
+            assert rows.data(1, 2).len() == 0
+            assert !rows.is_null(1, 2)
+            awaaz.db.Db.close(mut db)?
+
+            let bytes = std.sys.Fs.read(path)?
+            assert !std.bytes.starts_with(bytes, b"SQLite format 3")
+            assert std.bytes.find(bytes, 0, bytes.len(), b"hello there") == bytes.len()
+
+            let wrong: Vec<u8> = Vec.filled(32, 8)
+            let refused = try awaaz.db.Db.open(path, wrong, .ReadWrite)
+            match move refused {
+                .Ok(other) => {
+                    awaaz.db.Db.close(mut other)?
+                    assert false
+                }
+                .Err(e) => assert e.code == awaaz.db.NOTADB
+            }
+        }
+    }
+}
+
+test "a backup copies between two connections, and a failed statement says why" {
+    provide { Sqlite } {
+        provide { Live } {
+            let one = awaaz.db.Db.open("", [], .ReadWrite)?
+            let two = awaaz.db.Db.open("", [], .ReadWrite)?
+            awaaz.db.Db.script(mut one, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE); INSERT INTO t (name) VALUES ('a'), ('b')")?
+            awaaz.db.Db.backup(mut one, mut two)?
+            let rows = awaaz.db.Rows.new()
+            awaaz.db.Db.query(mut two, "SELECT COUNT(*) FROM t", [], mut rows)?
+            assert rows.int(0, 0) == 2
+            let taken = try awaaz.db.Db.exec(mut two, "INSERT INTO t (name) VALUES (?)", [.Text("a")])
+            match move taken {
+                .Ok(_) => assert false
+                .Err(e) => assert e.code == awaaz.db.CONSTRAINT
+            }
+            let missing = try awaaz.db.Db.exec(mut two, "INSERT INTO nowhere DEFAULT VALUES", [])
+            match move missing {
+                .Ok(_) => assert false
+                .Err(e) => assert e.message == "no such table: nowhere"
+            }
+            awaaz.db.Db.close(mut one)?
+            awaaz.db.Db.close(mut two)?
+        }
+    }
+}

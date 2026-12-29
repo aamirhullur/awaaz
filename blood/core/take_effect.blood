@@ -1,0 +1,26 @@
+namespace awaaz.core
+
+/// Work the coordinator performs after `TakeMachine.handle`, in the order returned.
+@derive(Eq, Show)
+pub enum TakeEffect {
+    /// Start the audio tap.
+    StartCapture
+    /// Stop the audio tap.
+    StopCapture
+    /// Start a recognition session biased toward these words.
+    StartRecognition { vocabulary: Vec<str> }
+    /// Flush the recognizer and collect the final transcript.
+    FinishRecognition
+    /// Run the shaping pass on the raw transcript: spoken commands in every mode, replacements and snippets outside raw.
+    Shape(str, TakeMode)
+    /// Paste the text into the focused field.
+    Insert(str, TakeContext)
+    /// Save the take: final text, raw transcript, context and receipt.
+    Store { text: str, raw: str, context: TakeContext, receipt: Option<Receipt> }
+    /// Show the preview panel.
+    ShowPreview
+    /// Hide the preview panel.
+    HidePreview
+    /// Stop capture and recognition, whichever are running.
+    CancelAll
+}

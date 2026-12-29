@@ -1,0 +1,30 @@
+namespace awaaz.audio
+
+/// 60 s of 48 kHz audio to 16 kHz, 100 ms at a time as capture hands it over.
+pub fn bench_resample_60s_48k(mut b: std.perf.Bencher) -> u64 { bench_resample(mut b, 48000.0) }
+
+/// 60 s of 44.1 kHz audio to 16 kHz, a filter of 160 phases.
+pub fn bench_resample_60s_44k(mut b: std.perf.Bencher) -> u64 { bench_resample(mut b, 44100.0) }
+
+priv fn bench_resample(mut b: std.perf.Bencher, rate: f64) -> u64 {
+    let chunk = (rate / 10.0).to_u64()
+    let samples: Vec<f32> = Vec.with_capacity(chunk)
+    for i in 0..chunk { samples.push(0.3 * std.f64.sin(i.to_f64() * 0.0576).to_f32()) }
+    let c = FormatConverter.new(AudioFormat { sample_rate: rate }, .Float32) ?? return 0
+    let out: Vec<f32> = Vec.with_capacity(970_000)
+    let made: u64 = 0
+    while b.step() {
+        out.truncate(0)
+        for _ in 0..600u64 { c.convert_samples(samples, mut out) }
+        made += out.len()
+    }
+    made
+}
+
+/// The level of one 100 ms buffer at 48 kHz.
+pub fn bench_level_100ms(mut b: std.perf.Bencher) -> u64 {
+    let samples: Vec<f32> = Vec.filled(4800, 0.25f32)
+    let sum: f32 = 0.0
+    while b.step() { sum += AudioLevel.measuring_samples(samples, 1).rms }
+    sum.to_u64()
+}

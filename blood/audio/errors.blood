@@ -1,0 +1,89 @@
+namespace awaaz.audio
+
+/// `AVAuthorizationStatus`, numbered as there.
+@derive(Copy, Eq, Show)
+pub enum MicrophoneAuthorization {
+    NotDetermined
+    Restricted
+    Denied
+    Authorized
+}
+
+/// Why capture could not start, or why a running stream ended on its own.
+@derive(Eq, Show)
+pub enum CaptureError {
+    /// The microphone grant is missing; the app asks for it, this module never does.
+    MicrophoneNotAuthorized { status: MicrophoneAuthorization }
+    /// `start` was called while a stream was already running.
+    AlreadyRunning
+    /// The requested device is no longer attached.
+    DeviceGone { device: AudioDevice }
+    /// The engine or its tap refused to start, with the underlying description.
+    EngineFailed { reason: str }
+    /// The engine's configuration changed mid take (device unplugged, rate changed) and the stream ended.
+    ConfigurationChanged
+}
+
+pub fn CaptureError.description(e: CaptureError) -> str {
+    match e {
+        .MicrophoneNotAuthorized { status } => {
+            let raw: u8 = match status {
+                .NotDetermined => 0
+                .Restricted => 1
+                .Denied => 2
+                .Authorized => 3
+            }
+            "microphone not authorized (status $raw)"
+        }
+        .AlreadyRunning => "capture already running"
+        .DeviceGone { device } => "input device ${device.name} is gone"
+        .EngineFailed { reason } => "audio engine failed: $reason"
+        .ConfigurationChanged => "audio configuration changed during capture"
+    }
+}
+
+/// Why a `FormatConverter` could not be built or could not convert a buffer.
+@derive(Copy, Eq, Show)
+pub enum ConversionError {
+    /// Only Float32 and Int16 targets are supported.
+    UnsupportedSampleFormat { format: CommonFormat }
+    /// There is no path between the two formats.
+    NoConverter { from: AudioFormat, to: AudioFormat }
+    /// A buffer came in another format than the converter's source.
+    WrongFormat { got: AudioFormat, expected: AudioFormat }
+}
+
+pub fn ConversionError.description(e: ConversionError) -> str {
+    match e {
+        .UnsupportedSampleFormat { format } => "unsupported sample format $format"
+        .NoConverter { from, to } => "no converter from $from to $to"
+        .WrongFormat { got, expected } => "conversion failed: a buffer in $got, not $expected"
+    }
+}
+
+/// Why a take's recorder could not create, extend or close its file.
+@derive(Eq, Show)
+pub enum RecordingError {
+    /// The m4a could not be created at the path.
+    CannotCreate { path: str, reason: str }
+    /// The source buffers cannot be converted to the recording format.
+    CannotConvert { error: ConversionError }
+    /// The encoder refused a buffer.
+    WriteFailed { path: str, reason: str }
+    /// The recorder was already finished.
+    Finished { path: str }
+}
+
+pub fn RecordingError.description(e: RecordingError) -> str {
+    match e {
+        .CannotCreate { path, reason } => "cannot create ${last_component(path)}: $reason"
+        .CannotConvert { error } => "cannot convert for recording: ${error.description()}"
+        .WriteFailed { path, reason } => "write to ${last_component(path)} failed: $reason"
+        .Finished { path } => "${last_component(path)} is already finished"
+    }
+}
+
+priv fn last_component(path: str) -> str {
+    let at = (path.rfind("/")) ?? return path.clone()
+    path[at + 1..]
+}

@@ -1,0 +1,103 @@
+namespace awaaz.core
+
+/// Why a pair is never learned.
+@derive(Copy, Eq, Hash, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum NeverLearnReason {
+    /// The person removed the learned rule on the Dictionary page.
+    Removed
+    /// The person undid the same learned rule twice.
+    UndoneTwice
+}
+
+pub fn NeverLearnReason.raw_value(r: NeverLearnReason) -> str {
+    match r { .Removed => "removed", .UndoneTwice => "undoneTwice" }
+}
+
+pub fn NeverLearnReason.from_raw(raw: str) -> Option<NeverLearnReason> {
+    match raw { "removed" => .Some(.Removed), "undoneTwice" => .Some(.UndoneTwice), _ => .None }
+}
+
+// ADR 0009 D171
+/// A heard and written pair that learning from fixes never turns into a rule again: the person removed the learned rule, or undid it twice.
+@derive(Eq, Hash, Show)
+pub struct NeverLearnPair {
+    /// The heard side, normalised.
+    pub heard: str
+    /// The written side, normalised.
+    pub written: str
+    pub reason: NeverLearnReason = .Removed
+    /// When the pair was added; `.None` in a file that did not say.
+    pub at_ms: Option<i64> = .None
+}
+
+/// A pair with both sides normalised.
+pub fn NeverLearnPair.new(heard: str, written: str, reason: NeverLearnReason, at_ms: Option<i64>) -> NeverLearnPair {
+    NeverLearnPair { heard: Replacement.key(heard), written: Replacement.key(written), reason, at_ms }
+}
+
+// ADR 0009 D170
+/// Whether a candidate rule from `heard` to `written` is this pair, as the change alone.
+pub fn NeverLearnPair.matches(p: NeverLearnPair, heard: str, written: str) -> bool {
+    let other_heard = Replacement.key(heard)
+    let other_written = Replacement.key(written)
+    let (a, b) = change(p.heard, p.written)
+    let (c, d) = change(other_heard, other_written)
+    a == c && b == d
+}
+
+/// The two sides, normalised, without the words they share at either end; unchanged when they are the same.
+priv fn change(heard: view str, written: view str) -> (view str, view str) {
+    if heard == written { return (heard, written) }
+    let one: Range = Range { lo: 0, hi: heard.len() }
+    let other: Range = Range { lo: 0, hi: written.len() }
+    while !one.is_empty() && !other.is_empty() {
+        let a = one.lo + first_word_len(heard[one.lo..one.hi])
+        let b = other.lo + first_word_len(written[other.lo..other.hi])
+        if heard[one.lo..a] != written[other.lo..b] { break }
+        one.lo = std.num.min(a + 1, one.hi)
+        other.lo = std.num.min(b + 1, other.hi)
+    }
+    while !one.is_empty() && !other.is_empty() {
+        let a = last_word_at(heard, one)
+        let b = last_word_at(written, other)
+        if heard[a..one.hi] != written[b..other.hi] { break }
+        one.hi = std.num.max(a, one.lo + 1) - 1
+        other.hi = std.num.max(b, other.lo + 1) - 1
+    }
+    (heard[one.lo..one.hi], written[other.lo..other.hi])
+}
+
+priv fn first_word_len(s: view str) -> u64 { s.find(" ") ?? s.len() }
+
+priv fn last_word_at(s: view str, r: Range) -> u64 {
+    match try s[r.lo..r.hi].rfind(" ") { .Ok(at) => r.lo + at + 1, .Err(_) => r.lo }
+}
+
+@derive(std.Json)
+priv struct NeverLearnPairWire { heard: str, written: str, reason: Option<str>, at: Option<SwiftDate> }
+
+impl std.Json for NeverLearnPair {
+    fn to_json(x: NeverLearnPair, mut out: [u8], mut at: u64) {
+        let o = JsonObject {}
+        o.put(mut out, mut at, "heard", x.heard)
+        o.put(mut out, mut at, "written", x.written)
+        o.put(mut out, mut at, "reason", x.reason)
+        if x.at_ms is .Some(ms) { o.put(mut out, mut at, "at", SwiftDate { ms }) }
+        o.end(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> NeverLearnPair fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    // ADR 0007 D77
+    /// A missing or unknown reason reads as `Removed`.
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> NeverLearnPair fails { std.json.Bad } {
+        let w: NeverLearnPairWire = std.Json.from_json_at(bytes, mut at, depth)?
+        let reason = match w.reason { .Some(raw) => NeverLearnReason.from_raw(raw) ?? NeverLearnReason.Removed, .None => NeverLearnReason.Removed }
+        let at_ms: Option<i64> = match w.at { .Some(d) => .Some(d.ms), .None => .None }
+        NeverLearnPair.new(w.heard, w.written, reason, at_ms)
+    }
+    fn absent() -> NeverLearnPair fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a pair", found: .Missing }
+    }
+}

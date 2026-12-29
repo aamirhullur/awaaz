@@ -1,0 +1,22 @@
+namespace awaaz.hotkey
+
+/// One press and release of Fn with a key between, read and decoded.
+pub fn bench_press_and_release(mut b: std.perf.Bencher) -> u64 {
+    let keys = awaaz.core.PersonKeys.new()
+    let reader = KeyEdgeReader.new(awaaz.core.Hotkey.fn_globe())
+    let decoder = HotkeyDecoder.new(true)
+    let same = Timebase { numer: 1, denom: 1 }
+    let now: u64 = 1_000_000_000_000
+    let events: u64 = 0
+    while b.step() {
+        for event in [
+            TapEvent { event_type: EVENT_FLAGS_CHANGED, key_code: 63, flags: FLAG_FN, timestamp: now }
+            TapEvent { event_type: EVENT_KEY_DOWN, key_code: 9, flags: FLAG_FN, timestamp: now }
+            TapEvent { event_type: EVENT_FLAGS_CHANGED, key_code: 63, timestamp: now }
+        ] {
+            now += 400_000_000
+            if reader.handle(keys, event, now, now, same) is .Edge(edge) && decoder.decode(edge) is .Some { events += 1 }
+        }
+    }
+    events
+}

@@ -1,0 +1,106 @@
+namespace awaaz.store
+
+test "random keys are 32 bytes and distinct" {
+    provide { Machine } {
+        let first = DataKey.random()?
+        assert first.bytes.len() == DataKey.BYTE_COUNT
+        assert first != DataKey.random()?
+    }
+}
+
+test "a key round trips through its bytes" {
+    provide { Machine } {
+        let key = DataKey.random()?
+        assert DataKey.from_data(key.bytes)? == key
+    }
+}
+
+test "anything but 32 bytes is refused" {
+    for count in [0u64, 5, 31, 33, 64] {
+        let data: Vec<u8> = Vec.filled(count, 1)
+        match try DataKey.from_data(data) {
+            .Ok(_) => assert false
+            .Err(e) => assert e == KeyCustodyError.CorruptKey { byte_count: count }
+        }
+    }
+}
+
+test "derived keys are stable and distinct" {
+    provide { Machine } {
+        let key = DataKey.random()?
+        assert key.database_key() == key.database_key()
+        assert key.file_key() == key.file_key()
+        assert key.database_key() != key.file_key()
+        assert key.database_key() != key.bytes
+        assert key.file_key() != key.bytes
+    }
+}
+
+test "derived keys are HKDF-SHA256's" {
+    let key = DataKey { bytes: [7; 32] }
+    assert std.enc.hex_str(key.database_key()) == "b2e4091d5d972ea695d6bd521817d1e24712fb30bd6960b6c86a88811409bb2a"
+    assert std.enc.hex_str(key.file_key()) == "fcbc769adb0d778d9bbc042cc324581db81094fd000ddd51805c873b3350bb63"
+}
+
+test "hex is lowercase and two digits per byte" {
+    assert std.enc.hex_str([0x00, 0xff, 0x10, 0xab]) == "00ff10ab"
+    assert std.enc.hex_str(DataKey { bytes: [7; 32] }.database_key()).len() == 64
+}
+
+fn a_sealer() -> SealedFile needs { std.sys.Random } fails { std.os.Errno, SealedFileError } { SealedFile.new(std.sys.Random.bytes(32)?)? }
+
+fn reason(r: Result<Vec<u8>, SealedFileError>) -> Option<SealedFileError> {
+    match r {
+        .Ok(_) => .None
+        .Err(e) => .Some(e.clone())
+    }
+}
+
+test "a seal round trips and adds a nonce and a tag" {
+    provide { Machine } {
+        let sealer = a_sealer()?
+        for count in [0u64, 1, 17, 4096, 70_000] {
+            let plain = random_bytes(count)?
+            let sealed = sealer.seal(plain)?
+            assert sealed.len() == count + SealedFile.NONCE_LENGTH + SealedFile.TAG_LENGTH
+            assert sealer.open(sealed)? == plain
+        }
+    }
+}
+
+test "every seal draws a fresh nonce" {
+    provide { Machine } {
+        let sealer = a_sealer()?
+        let first = sealer.seal("same words")?
+        let second = sealer.seal("same words")?
+        assert first != second
+        assert first[0..12] != second[0..12]
+    }
+}
+
+test "a flipped byte is refused" {
+    provide { Machine } {
+        let sealer = a_sealer()?
+        for offset in [0u64, 12, 20, 40] {
+            let sealed = sealer.seal(random_bytes(32)?)?
+            sealed[offset] ^= 1
+            assert reason(try sealer.open(sealed)) == Option.Some(SealedFileError.AuthenticationFailed)
+        }
+    }
+}
+
+test "the wrong key is refused" {
+    provide { Machine } {
+        let sealed = a_sealer()?.seal(random_bytes(64)?)?
+        assert reason(try a_sealer()?.open(sealed)) == Option.Some(SealedFileError.AuthenticationFailed)
+    }
+}
+
+test "a blob shorter than a nonce and a tag is refused" {
+    provide { Machine } {
+        let sealer = a_sealer()?
+        for count in [0u64, 11, 27] {
+            assert reason(try sealer.open(random_bytes(count)?)) == Option.Some(SealedFileError.Truncated { byte_count: count })
+        }
+    }
+}

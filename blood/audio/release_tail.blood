@@ -1,0 +1,82 @@
+namespace awaaz.audio
+
+// ADR 0003 D177
+/// How long a take keeps listening after the key is let go.
+@derive(Copy, Eq, Show)
+pub struct ReleaseTail {
+    /// Always heard past the release, whatever the level.
+    pub minimum_ns: u64
+    /// Past the minimum, the take ends once the voice has been quiet this long; `.None` for a tail of fixed length.
+    pub quiet_ns: Option<u64>
+    /// Never heard longer than this past the release.
+    pub maximum_ns: u64
+    /// A voice last heard this long before the release needs no tail at all; `.None` to always hear the minimum.
+    pub settled_ns: Option<u64> = .None
+}
+
+/// A tail of `length_ns` whatever the take sounds like.
+pub fn ReleaseTail.fixed(length_ns: u64) -> ReleaseTail {
+    ReleaseTail { minimum_ns: length_ns, quiet_ns: .None, maximum_ns: length_ns }
+}
+
+/// Whether a take released at host time `release` has heard enough: audio reaching `through`, voice last heard at `last_voice`.
+pub fn ReleaseTail.is_complete(tail: ReleaseTail, release: u64, through: u64, last_voice: u64) -> bool {
+    let heard = span(release, through)
+    if tail.settled_ns is .Some(settled) {
+        if through >= release && span(last_voice, release) >= ticks(settled) { return true }
+    }
+    if heard < ticks(tail.minimum_ns) { return false }
+    match tail.quiet_ns {
+        .None => true
+        .Some(quiet) => heard >= ticks(tail.maximum_ns) || span(last_voice, through) >= ticks(quiet)
+    }
+}
+
+priv fn span(start: u64, end: u64) -> u64 { if end > start { end - start } else { 0 } }
+
+priv fn ticks(ns: u64) -> u64 { host_time(ns.to_f64() * 1e-9) }
+
+// ADR 0003 D110
+/// How loud the room is under the voice: the level a fifth of the take stays under.
+@derive(Copy)
+pub struct NoiseFloor {
+    // ADR 0003 D111
+    priv counts: [u32; 101] = [0u32; 101]
+    priv total: u32 = 0
+}
+
+// ADR 0003 D112
+pub const NoiseFloor.IGNORED_BELOW: f32 = -90.0
+// ADR 0003 D113
+pub const NoiseFloor.ASSUMED: f32 = -50.0
+// ADR 0003 D114
+pub const NoiseFloor.MEASURED_AFTER: u32 = 10
+// ADR 0003 D115
+pub const NoiseFloor.VOICE_MARGIN: f32 = 8.0
+// ADR 0003 D116
+pub const NoiseFloor.VOICE_LOWEST: f32 = -60.0
+pub const NoiseFloor.VOICE_HIGHEST: f32 = -38.0
+
+pub fn NoiseFloor.add(mut n: NoiseFloor, decibels: f32) {
+    if !(decibels > NoiseFloor.IGNORED_BELOW) { return }
+    let at = std.f32.min(std.f32.max(std.f32.floor(decibels + 100.0), 0.0), 100.0)
+    n.counts[at.to_u64()] += 1
+    n.total += 1
+}
+
+// ADR 0003 D117
+pub fn NoiseFloor.floor(n: NoiseFloor) -> f32 {
+    if n.total < NoiseFloor.MEASURED_AFTER { return NoiseFloor.ASSUMED }
+    let target = std.num.max(n.total / 5, 1u32)
+    let seen: u32 = 0
+    for i in 0..101u64 {
+        seen += n.counts[i]
+        if seen >= target { return i.to_f32() - 100.0 }
+    }
+    0.0
+}
+
+pub fn NoiseFloor.voice_threshold(n: NoiseFloor) -> f32 {
+    let over = n.floor() + NoiseFloor.VOICE_MARGIN
+    std.f32.min(std.f32.max(over, NoiseFloor.VOICE_LOWEST), NoiseFloor.VOICE_HIGHEST)
+}

@@ -1,0 +1,5 @@
+/// `awaaz.db`: the one small service the store reaches a SQLite database through.
+Package {
+    name: "awaaz.db"
+    caps: []
+}
