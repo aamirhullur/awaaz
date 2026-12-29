@@ -29,7 +29,7 @@ pub struct CoreMlError {
     pub reason: str
 }
 
-pub extern service CoreMl {
+pub shareable extern service CoreMl {
     priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
     priv fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
     priv fn retain(o: Obj) -> Obj = "objc_retain"
