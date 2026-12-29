@@ -75,12 +75,14 @@ fn run_until(mut d: Desk, hands: Hands, is_done: |Desk| -> bool) -> bool needs {
 }
 
 /// All the text of the main window's frame.
-fn drawn(d: Desk) -> str {
+fn drawn(d: Desk) -> str { drawn_in(.Main, ui.Size { w: MAIN_WIDTH, h: 640.0 }, d) }
+
+fn drawn_in(id: WinId, size: ui.Size, d: Desk) -> str {
     let shell = ui.FakeShell {}
-    let scene = ui.Scene.open<Msg>(1024, MAIN_WIDTH, 640.0)
+    let scene = ui.Scene.open<Msg>(1024, size.w, size.h)
     for _ in 0..3 {
         scene.invalidate()
-        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(.Main, d, mut v) }
+        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(id, d, mut v) }
     }
     std.text.from_utf8_lossy(scene.slab.v.decl.bytes)
 }

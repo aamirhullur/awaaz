@@ -128,18 +128,19 @@ pub fn Desk.key(mut d: Desk, hands: Hands, event: awaaz.hotkey.HotkeyEvent) need
     d.settle(hands)
 }
 
-/// Takes in what the threads told since the last call; true when they told something.
+/// Takes in what the threads told since the last call; true when they told something that shows.
 pub fn Desk.hear_back(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let captured: Vec<EarAnswer> = []
     let heard: Vec<awaaz.hear.HearAnswer> = []
     let _ = hands.ear.drain(mut captured)
     let _ = hands.hearing.drain(mut heard)
-    let is_meeting = d.meeting_told(hands)
-    if captured.is_empty() && heard.is_empty() && !is_meeting { return false }
+    let is_quiet = captured.is_empty() && heard.is_empty()
+    let seen = d.meeting_seen()
+    if !d.meeting_told(hands) && is_quiet { return false }
     for one in move captured { d.ear_told(hands, move one) }
     for one in move heard { d.engine_told(hands, move one) }
     d.settle(hands)
-    true
+    !is_quiet || d.meeting_seen() != seen
 }
 
 fn Desk.ear_told(mut d: Desk, hands: Hands, move told: EarAnswer) needs { DeskHost } {

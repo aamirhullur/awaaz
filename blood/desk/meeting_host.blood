@@ -84,7 +84,7 @@ fn Desk.with_recorder(mut d: Desk, work: |mut awaaz.record.MeetingRecorder, awaa
 
 // What happened.
 
-/// Takes in what the tracks and the voices told; `is_seen` when the panel or a page may look different.
+/// Takes in what the tracks and the voices told; true when they told something.
 fn Desk.meeting_told(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let told: Vec<TrackAnswer> = []
     let voices: Vec<awaaz.record.VoicesAnswer> = []
@@ -259,6 +259,7 @@ fn Desk.settle_meeting(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let due: Option<i64> = .None
     d.with_recorder({ mut r, _now => due = r.next_due() })
     d.meeting.due = due
+    d.follow_panel()
     did
 }
 
@@ -370,7 +371,8 @@ fn Desk.do_watch(mut d: Desk, want: awaaz.models.CallWatcher.Want) needs { DeskH
 
 // Time.
 
-fn Desk.meeting_due(d: Desk) -> Option<i64> {
+fn Desk.meeting_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
+    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { return .Some(wall_ms() + FRAME_MS) }
     match (d.meeting.due, d.app.call_watcher.next_due()) {
         (.Some(a), .Some(b)) => .Some(std.num.min(a, b))
         (.Some(a), .None) => .Some(a)
@@ -379,6 +381,7 @@ fn Desk.meeting_due(d: Desk) -> Option<i64> {
 }
 
 fn Desk.meeting_tick(mut d: Desk, now: i64) needs { DeskHost } {
+    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { d.meeting.panel.view.list.frame(now) }
     if d.meeting.due is .Some(at) && at <= now { d.with_recorder({ mut r, moment => r.tick(moment) }) }
     if d.app.call_watcher.next_due() is .Some(at) && at <= now { d.app.call_watcher.tick(now) }
 }

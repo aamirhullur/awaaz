@@ -6,11 +6,11 @@
 ///     type <text>                       the Takes page's search
 ///     menu <id>                         a line of the menu bar item's menu, chosen through AppKit
 ///     pause | resume
-///     screenshot <file.png> [pill]
+///     screenshot <file.png> [pill|meeting]
 ///     wait <ms>
 ///     wait-for idle|listening|writing|error|model|window|stored <n>|text <words> [within <ms>]
 ///     meeting hear call|you <file.wav>  what one track of the next meetings hears
-///     meeting start|stop|pause|resume|mark
+///     meeting start|stop|pause|resume|mark|panel   panel opens or closes the one under the menu bar item
 ///     wait-for lines <n>|recording|sorted   the lines stored of this meeting; the meeting begun; the meeting over and in the store
 ///     quit
 namespace awaaz.desk
@@ -58,7 +58,7 @@ pub enum StepAct {
 }
 
 @derive(Copy, Eq, Show)
-pub enum MeetingAct { Start, Stop, Pause, Resume, Mark }
+pub enum MeetingAct { Start, Stop, Pause, Resume, Mark, Panel }
 
 pub struct Step { pub line: str, pub act: StepAct }
 
@@ -100,7 +100,7 @@ fn act_of(line: str) -> Option<StepAct> {
         "screenshot" => {
             let (path, window) = cut(rest)
             if path.is_empty() { return .None }
-            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, _ => return .None } })
+            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, "meeting" => .Meeting, _ => return .None } })
         }
         "meeting" => {
             let (what, after) = cut(rest)
@@ -110,6 +110,7 @@ fn act_of(line: str) -> Option<StepAct> {
                 "pause" => .Some(.Meeting(.Pause))
                 "resume" => .Some(.Meeting(.Resume))
                 "mark" => .Some(.Meeting(.Mark))
+                "panel" => .Some(.Meeting(.Panel))
                 "hear" => {
                     let (track, path) = cut(after)
                     if path.is_empty() { return .None }
@@ -177,7 +178,7 @@ pub struct Script {
 
 /// What only the loop can do for a step; it answers with `Script.answered`.
 @derive(Eq, Show)
-pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32) }
+pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32), Panel }
 
 pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
 pub fn Script.left(s: Script) -> u64 { s.steps.len() - s.at }
@@ -239,6 +240,7 @@ fn Desk.play_meeting(mut d: Desk, hands: Hands, act: MeetingAct) needs { DeskHos
         .Pause => return d.pause_meeting(hands, true)
         .Resume => return d.pause_meeting(hands, false)
         .Mark => return d.mark_meeting(hands)
+        .Panel => return
     }
     d.settle(hands)
 }
@@ -276,6 +278,7 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
             s.answered(is_read, if is_read { "" } else { "not a WAV file, or this run records the Mac's own sound" })
             return .None
         }
+        .Meeting(.Panel) => return .Some(.Panel)
         .Meeting(act) => d.play_meeting(hands, act)
         .Wait(ms) => if waited_ms < ms { return .None }
         .WaitFor { what, within_ms } => if !d.has(what, main_drawn) {

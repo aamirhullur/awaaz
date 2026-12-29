@@ -28,15 +28,17 @@ pub fn open_loop(mut runner: ui.app.Runner<WinId, Msg>, d: Desk, pipe: awaaz.app
     runner.wake_now()
     let inbox = Inbox {}
     let drawn: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
-    let is_on = turn(mut runner, mut inbox, d, pipe, .None, false, drawn)
+    let lines: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    let is_on = turn(mut runner, mut inbox, d, pipe, .None, false, drawn, lines)
     std.sync.Shared.release_atomic(move drawn)
-    for id in [WinId.Main, WinId.Pill, WinId.Onboarding] { let _ = runner.with_window(id) { mut w => awaaz.look.register_faces(mut w) } }
+    std.sync.Shared.release_atomic(move lines)
+    for id in [WinId.Main, WinId.Pill, WinId.Onboarding, WinId.Meeting] { let _ = runner.with_window(id) { mut w => awaaz.look.register_faces(mut w) } }
     // The loop opens an application as a regular one, whatever LSUIElement says.
     let _ = awaaz.appkit.set_activation_policy(.Accessory)
     is_on
 }
 
-fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut inbox: Inbox, d: Desk, pipe: awaaz.appkit.EventPipe, due_ns: Option<u64>, plays: bool, main_draws: std.sync.Shared<std.sync.Atomic<u64>>) -> bool needs { ui.WindowHost } {
+fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut inbox: Inbox, d: Desk, pipe: awaaz.appkit.EventPipe, due_ns: Option<u64>, plays: bool, main_draws: std.sync.Shared<std.sync.Atomic<u64>>, lines: std.sync.Shared<std.sync.Atomic<u64>>) -> bool needs { ui.WindowHost } {
     runner.next(
         mut inbox,
         { (_s, mut sh) -> () =>
@@ -46,6 +48,8 @@ fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut inbox: Inbox, d: Desk, pipe: 
         },
         { (id, _s, mut v) -> () =>
             draw_window(id, d, mut v)
+            // The height of the panel's lines, in thousandths.
+            if id == .Meeting { let height = (awaaz.screens.lines_height(mut v, d.meeting.panel.view.excerpt).to_f64() * 1000.0).to_u64(); lines.with({ n => n.store(height, .Relaxed) }) }
             if id == .Main { main_draws.with({ n => { let _ = n.fetch_add(1, .Relaxed) } }) }
         },
         { (mut s, move m, mut _cmds) -> () => s.messages.push(move m) },
@@ -67,6 +71,8 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
     let inbox = Inbox {}
     let events: Vec<awaaz.appkit.Event> = []
     let main_draws: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    let lines: std.sync.Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+    let shown_meeting: Option<awaaz.appkit.MeetingLabel> = .None
     // The draws before the main window was last opened, and when that was.
     let hidden_draws: u64 = 0
     let opened_ns: Option<u64> = .None
@@ -91,7 +97,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
             runner.wake_now()
             is_first = false
         }
-        if !turn(mut runner, mut inbox, d, pipe, due_ns, !script.is_over(), main_draws) { break }
+        if !turn(mut runner, mut inbox, d, pipe, due_ns, !script.is_over(), main_draws, lines) { break }
         let main_drawn = d.window_open && main_draws.with({ n => n.load(.Relaxed) }) > hidden_draws
         if is_script && main_drawn && !told_window {
             told_window = true
@@ -101,9 +107,15 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         let is_key = awaaz.appkit.has_key_window()
         Outside.own_window_is_key(is_key)
         let changed = inbox.messages.any({ m => !(m is .Woke || m is .Due) })
+        if d.panel_measured(lines.with({ n => n.load(.Relaxed) }).to_f64() / 1000.0) { changed = true }
         events.clear()
         let _ = pipe.drain(mut events)
-        for e in events { if d.told(hands, e) { changed = true } }
+        for e in events {
+            if e.kind == awaaz.appkit.EVENT_STATUS_CLICK {
+                d.item_clicked(item, e.tag)
+                changed = true
+            } else if d.told(hands, e) { changed = true }
+        }
         if d.hear_back(hands) { changed = true }
         if d.next_due() is .Some(at) && at <= wall_ms() {
             d.tick(hands)
@@ -117,7 +129,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         if !script.is_over() {
             let left = script.left()
             if script.turn(mut d, hands, wav, main_drawn) is .Some(ask) {
-                let (ok, value) = answer_ask(mut runner, item, d, ask)
+                let (ok, value) = answer_ask(mut runner, item, mut d, ask)
                 script.answered(ok, value)
             }
             if script.left() != left { changed = true }
@@ -125,13 +137,15 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         for line in std.mem.take(mut script.lines) { say_line(line) }
 
         let now_shown = Shown { icon: status_icon(d.app.status()), menu: menu_key(d) }
-        if now_shown.icon != shown.icon { item.show(now_shown.icon, "", "awaaz") }
-        if now_shown.menu != shown.menu { item.set_menu(menu_entries(d), true) }
+        if now_shown.icon != shown.icon && shown_meeting is .None { item.show(now_shown.icon, "", "awaaz") }
+        if now_shown.menu != shown.menu { item.set_menu(menu_entries(d), shown_meeting is .None) }
+        d.follow_item(mut item, mut shown_meeting)
         shown = move now_shown
         if changed { runner.invalidate_all() }
     }
     d.end_meeting_at_quit(hands)
     std.sync.Shared.release_atomic(move main_draws)
+    std.sync.Shared.release_atomic(move lines)
     awaaz.appkit.unwatch_system(target)
     awaaz.appkit.StatusItem.close(move item)
 }
@@ -164,12 +178,16 @@ fn place_pill(mut d: Desk) needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
     if awaaz.appkit.active_screen() is .Some(screen) { d.pill_at = pill_origin(screen.visible) }
 }
 
-fn answer_ask(mut runner: ui.app.Runner<WinId, Msg>, item: awaaz.appkit.StatusItem, d: Desk, ask: LoopAsk) -> (bool, str) needs { LoopHost } {
+fn answer_ask(mut runner: ui.app.Runner<WinId, Msg>, item: awaaz.appkit.StatusItem, mut d: Desk, ask: LoopAsk) -> (bool, str) needs { LoopHost } {
     match ask {
         .Screenshot { path, window } => {
             let took = false
             let is_there = runner.with_window(window) { mut w => took = w.screenshot(path) }
             (took, if took { path.clone() } else if is_there { "the window has no frame" } else { "the window is not open" })
+        }
+        .Panel => {
+            d.item_clicked(item, 0)
+            (d.app.meetings.is_recording(), if d.meeting.panel.is_open { "open" } else { "closed" })
         }
         .Menu(id) => {
             let entries = menu_entries(d)

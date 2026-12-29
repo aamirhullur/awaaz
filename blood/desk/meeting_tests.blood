@@ -132,3 +132,56 @@ test "quitting in a meeting keeps the last words, which no dictation covers here
         rig.release()
     }
 }
+
+const SCREEN: awaaz.appkit.Rect = awaaz.appkit.Rect { origin: awaaz.appkit.Point { x: 0.0, y: 0.0 }, size: awaaz.appkit.Size { width: 1440.0, height: 875.0 } }
+
+test "the panel hangs under the item, shows the lines, pauses, and closes with a dictation and with the call" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let call = std.path.join(root, "call.wav")
+        std.sys.Fs.write(call, tones_wav([(0.3, 0.0), (0.9, 30.0 * LEVEL), (1.2, 0.0)]))?
+        let steps = read_steps("meeting hear call $call\nmeeting start\nwait-for recording\nwait-for lines 1")?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let item = awaaz.appkit.Rect { origin: awaaz.appkit.Point { x: 1300.0, y: 876.0 }, size: awaaz.appkit.Size { width: 60.0, height: 24.0 } }
+            d.toggle_panel(.Some(item), SCREEN)
+            assert !d.meeting.panel.is_open
+
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            d.toggle_panel(.Some(item), SCREEN)
+            assert d.meeting.panel.is_open
+            assert d.meeting.panel.at == ui.app.Point { x: 1108.0, y: 658.0 }
+            let text = drawn_in(.Meeting, d.meeting.panel.size(), d)
+            assert text.contains("Parley call")
+            assert text.contains("welcome to the call")
+            assert text.contains("Pause")
+
+            d.did(rig.hands, .Meeting(.Pause))
+            assert d.app.meetings.is_paused
+            assert drawn_in(.Meeting, d.meeting.panel.size(), d).contains("Resume")
+            d.did(rig.hands, .Meeting(.Pause))
+            assert !d.app.meetings.is_paused
+
+            d.key(rig.hands, .Down)
+            assert !d.meeting.panel.is_open
+            d.toggle_panel(.Some(item), SCREEN)
+            assert !d.meeting.panel.is_open
+            d.key(rig.hands, .Escape)
+            assert run_until(mut d, rig.hands, { d => d.app.activity == .Idle })
+
+            d.toggle_panel(.None, SCREEN)
+            assert d.meeting.panel.at.x == 1108.0
+            d.did(rig.hands, .Meeting(.End))
+            assert !d.meeting.panel.is_open
+            assert run_until(mut d, rig.hands, { d => d.app.meetings.phase is .Idle && d.meeting.ended == 1 })
+            d.release()
+        }
+        rig.release()
+    }
+}
