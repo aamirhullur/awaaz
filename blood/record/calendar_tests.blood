@@ -1,0 +1,320 @@
+/// Tests/AwaazTests/MeetingCalendarTests.swift
+namespace awaaz.record
+
+const TITLE: str = "Kestrel weekly sync"
+const MISHEARD: str = "so okafer has the kestral numbers"
+
+fn invited() -> Vec<awaaz.meetings.CalendarEvent.Attendee> { [guest("Mira Castellanos", "mira@kestrel.example", true), guest("", "jonah.abernathy@kestrel.example", false), guest("Ines Okafor", "ines@orbitlabs.example", false)] }
+
+fn granted(events: [awaaz.meetings.CalendarEvent]) -> FakeCalendar { FakeCalendar { is_granted: true, events: events.to_vec() } }
+fn offsite() -> awaaz.meetings.CalendarEvent { awaaz.meetings.CalendarEvent { is_all_day: true, ..event_at("Offsite", -3600, 36_000, invited()) } }
+fn around() -> FakeCalendar { granted([offsite(), event_at(TITLE, -120, 1680, invited()), event_at("Later review", 1800, 3600, invited())]) }
+fn before() -> FakeCalendar { granted([event_at("Over already", -3600, 0, invited()), offsite()]) }
+fn on_calendar(title: str, id: str) -> awaaz.meetings.CalendarEvent { awaaz.meetings.CalendarEvent { calendar_id: .Some(id.clone()), ..event_at(title, -120, 1680, invited()) } }
+fn on_work() -> FakeCalendar { granted([on_calendar(TITLE, "work")]) }
+fn on_work_and_team() -> FakeCalendar { granted([on_calendar(TITLE, "work"), on_calendar("Design review", "team")]) }
+fn alone_with_ines() -> FakeCalendar {
+    let people = invited()
+    granted([awaaz.meetings.CalendarEvent { calendar_id: .Some("work"), services: awaaz.meetings.CalendarEvent.services_in(.None, zoom_link(), .None), ..event_at(TITLE, -60, 1740, [people[0].clone(), people[2].clone()]) }])
+}
+fn off_of(names: [str]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for one in names { out.insert(one.clone()) }
+    out
+}
+
+fn Call.talk(mut c: Call) {
+    c.them.pause(0.5)
+    c.them.say(2.0, 0.3)
+    c.them.pause(3.0)
+    c.you.pause(3.0)
+    c.you.say(1.5, 0.2)
+    c.you.pause(1.0)
+}
+
+test "a matching event names the meeting and gives it its people" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.calendar = around()
+        c.talk()
+        c.start()
+        assert c.event_title() == .Some(TITLE)
+        if c.r.session.event_context() is .Some(context) {
+            assert context.people == ["Mira Castellanos", "Jonah Abernathy", "Ines Okafor"]
+            assert context.companies == ["Kestrel"]
+        }
+        // ADR 0011 D423
+        assert c.r.session.event_title == .Some(TITLE)
+        assert c.calendar.reads.len() == 1
+        assert c.calendar.reads[0].0 == WALL_ORIGIN
+        assert (c.calendar.reads[0].1 - WALL_ORIGIN).to_f64() / 1000.0 >= awaaz.meetings.EventMatch.LEAD
+        c.play(6.5)
+        assert c.lines().len() == 2
+        c.stop()
+        assert c.title() == .Some(TITLE)
+        assert c.event_title() is .None
+        assert c.r.session.event_title is .None
+        assert c.heard() == ["welcome to awaz", "yes I hear you"]
+        c.close()
+    }
+}
+
+// ADR 0017 D60
+test "a calendar that is off names no meeting" {
+    provide { Machine } {
+        for turn in 0..4 {
+            let off: Vec<str> = if turn == 0 { [] } else if turn == 1 { ["home"] } else if turn == 2 { ["work"] } else { ["work", "home"] }
+            let c = Call.new()?
+            c.calendar = on_work()
+            c.turn_off(off)
+            c.start()
+            assert c.calendar.offs == [off_of(off)]
+            assert c.event_title() is .Some(_) == (turn < 2)
+            c.stop()
+            assert c.title() == if turn < 2 { Option.Some(TITLE) } else { .None }
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D60
+test "a calendar turned off while end waits for it names no meeting" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.calendar = on_work()
+        c.calendar.holds = true
+        c.start()
+        c.stop()
+        assert c.due_in() == .Some(3_000)
+        c.turn_off(["work"])
+        c.release_calendar()
+        assert c.calendar.offs == [off_of([])]
+        assert c.title() is .None
+        c.close()
+    }
+}
+
+// ADR 0017 D60
+test "turning off one of two overlapping calendars names the call being recorded" {
+    provide { Machine } {
+        for is_paused in [false, true] {
+            let c = Call.new()?
+            c.calendar = on_work_and_team()
+            c.start()
+            assert c.event_title() is .None
+            if is_paused { c.pause() }
+            c.turn_off(["team"])
+            assert c.event_title() == .Some(TITLE)
+            assert c.calendar.offs == [off_of([]), off_of(["team"])]
+            assert [from for (from, _) in c.calendar.reads] == [WALL_ORIGIN, WALL_ORIGIN]
+            c.stop()
+            assert c.title() == .Some(TITLE)
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D60
+test "a calendar turned on during a call names the call and the lines already heard" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.engine.script = [(30, MISHEARD)]
+        c.calendar = alone_with_ines()
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(5.5)
+        c.turn_off(["work"])
+        c.start_in(ZOOM)
+        c.play(5.5)
+        assert c.row_names() == [Option.None]
+        c.turn_off([])
+        assert c.row_names() == [Option.Some("Ines Okafor")]
+        c.stop()
+        assert c.title() == .Some(TITLE)
+        assert c.speaker_names() == [Option.Some("Ines Okafor")]
+        c.close()
+    }
+}
+
+// ADR 0017 D60
+test "switches flipped while the calendar is read end as the last one says" {
+    provide { Machine } {
+        for names in [false, true] {
+            let c = Call.new()?
+            c.calendar = on_work_and_team()
+            c.calendar.holds = true
+            c.turn_off([if names { "work" } else { "team" }])
+            c.start()
+            c.turn_off([])
+            if names { c.turn_off(["team"]) }
+            c.release_calendar()
+            let title: Option<str> = if names { .Some(TITLE) } else { .None }
+            assert c.event_title() == title
+            c.stop()
+            assert c.title() == title
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D60
+test "a calendar turned off during a call gives it nothing more until it is on again" {
+    provide { Machine } {
+        for is_on_again in [false, true] {
+            let c = Call.new()?
+            c.engine.script = [(30, MISHEARD)]
+            c.calendar = alone_with_ines()
+            for _ in 0..2 {
+                c.them.pause(0.5)
+                c.them.say(2.0, 0.3)
+                c.them.pause(3.0)
+            }
+            c.you.pause(11.0)
+            c.start_in(ZOOM)
+            assert c.event_title() is .Some(_)
+            c.play(5.5)
+            assert c.row_names() == [Option.Some("Ines Okafor")]
+            c.turn_off(["work"])
+            assert c.event_title() is .None
+            assert c.row_names() == [Option.None]
+            if is_on_again { c.turn_off([]) }
+            c.play(11.0)
+            let name: Option<str> = if is_on_again { .Some("Ines Okafor") } else { .None }
+            assert c.row_names() == [name.clone(), name.clone()]
+            c.stop()
+            assert c.speaker_names() == if is_on_again { [name.clone()] } else { [] }
+            let texts = c.texts()
+            assert texts[0].contains("Okafor has the Kestrel numbers")
+            assert texts[1].contains("Okafor has the Kestrel numbers") == is_on_again
+            assert c.title() == .Some(TITLE)
+            c.close()
+        }
+    }
+}
+
+test "a title the person typed is never replaced" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.calendar = around()
+        c.calendar.holds = true
+        c.start()
+        c.run_script("UPDATE meetings SET title = 'Pricing, my notes'")
+        c.release_calendar()
+        assert c.event_title() is .Some(_)
+        assert c.r.session.event_title is .None
+        c.stop()
+        assert c.title() == .Some("Pricing, my notes")
+        c.close()
+    }
+}
+
+test "without access or an event the meeting is saved as today" {
+    provide { Machine } {
+        for is_granted in [false, true] {
+            let c = Call.new()?
+            c.calendar = before()
+            c.calendar.is_granted = is_granted
+            c.talk()
+            c.start()
+            c.play(6.5)
+            c.stop()
+            let meeting = c.transcript().meeting
+            assert meeting.title is .None && meeting.app_name == .Some("Call")
+            assert awaaz.models.meeting_title(meeting) == "Call call"
+            assert meeting.state == .Ready
+            assert c.texts() == ["welcome to awaz", "yes I hear you"]
+            assert c.event_title() is .None
+            assert c.calendar.reads.is_empty() == !is_granted
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D30
+test "allowing the calendar mid call names the call" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.calendar = around()
+        c.calendar.is_granted = false
+        c.start()
+        assert c.event_title() is .None
+        c.calendar.is_granted = true
+        c.r.match_again()
+        c.settle()
+        assert c.event_title() == .Some(TITLE)
+        c.stop()
+        assert c.title() == .Some(TITLE)
+        c.close()
+    }
+}
+
+/// What the call's one line reads when the recognizer hears `heard`.
+fn read_as(heard: str, move calendar: FakeCalendar) -> str needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let c = Call.new()?
+    c.engine.script = [(30, heard.clone())]
+    c.calendar = move calendar
+    c.them.pause(0.5)
+    c.them.say(2.0, 0.3)
+    c.them.pause(3.0)
+    c.you.pause(5.5)
+    c.start()
+    c.play(5.5)
+    c.stop()
+    assert c.heard() == [heard.clone()]
+    let text = c.texts()[0].clone()
+    c.close()
+    text
+}
+fn weekly(others: [awaaz.meetings.CalendarEvent.Attendee]) -> FakeCalendar {
+    let people: Vec<awaaz.meetings.CalendarEvent.Attendee> = [guest("Mira Castellanos", "mira@kestrel.example", true)]
+    for one in others { people.push(one.clone()) }
+    granted([event_at("Weekly sync", -60, 1740, people)])
+}
+
+// ADR 0017 D28
+test "an invitee's name and company fix the words heard for them" {
+    provide { Machine } {
+        assert read_as(MISHEARD, around())?.contains("Okafor has the Kestrel numbers")
+        assert read_as(MISHEARD, before())?.contains("okafer has the kestral numbers")
+        assert read_as(MISHEARD, FakeCalendar {})?.contains("okafer has the kestral numbers")
+    }
+}
+
+// ADR 0017 D28
+test "a company only an invitee's address names changes no word" {
+    provide { Machine } { assert read_as("we use OrvanAI for the drafts", weekly([guest("Pat Example", "pat.example@orvanai.example", false)]))?.contains("use OrvanAI for the drafts") }
+}
+
+// ADR 0017 D28
+test "an invitee named like a common word never replaces it" {
+    provide { Machine } { assert read_as("we moved it to the cloud last week", weekly([guest("Claude", "claude@kestrel.example", false)]))?.contains("moved it to the cloud last week") }
+}
+
+// ADR 0017 D28
+test "short invitee names never replace common words" {
+    provide { Machine } { assert read_as("so we can be there by two to try it and then lie low", weekly([guest("Bo Li", "bo.li@kestrel.example", false), guest("Ty Ng", "ty.ng@kestrel.example", false)]))?.lower().contains("we can be there by two to try it and then lie low") }
+}
+
+// ADR 0017 D26
+// ADR 0013 D435
+test "end waits at most three seconds for the calendar" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.calendar = around()
+        c.calendar.holds = true
+        c.start()
+        c.stop()
+        assert c.running == [false, false]
+        c.advance(2_900)
+        assert c.due_in() == .Some(100)
+        assert !(c.r.session.phase is .Idle)
+        c.advance(100)
+        assert c.r.session.phase is .Idle
+        assert c.calendar.held.len() == 1
+        c.release_calendar()
+        assert c.title() is .None
+        assert c.event_title() is .None
+        c.close()
+    }
+}

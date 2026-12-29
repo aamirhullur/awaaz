@@ -1,0 +1,214 @@
+/// Tests/AwaazTests/MeetingByHandTests.swift
+namespace awaaz.record
+
+const EMBER: str = "com.example.ember"
+const DENIED: awaaz.audio.CaptureError = awaaz.audio.CaptureError.MicrophoneNotAuthorized { status: .Denied }
+const NEVER_ASKED: awaaz.audio.CaptureError = awaaz.audio.CaptureError.MicrophoneNotAuthorized { status: .NotDetermined }
+
+fn ember() -> awaaz.models.MeetingSource { .Chosen { app: EMBER, name: "Ember" } }
+fn failed_start(failure: awaaz.models.StartFailure) -> Option<awaaz.models.FailedStart> { .Some(awaaz.models.FailedStart { failure, source: .EveryApp }) }
+
+test "a meeting started in an app taps that app and is named for it" {
+    provide { Machine } {
+        let c = Call.new()?
+        assert c.start_from(ember())
+        assert c.tapped == [Option.Some(EMBER)]
+        assert c.running == [true, true]
+        assert (c.r.session.recording() is .Some(recording) && recording.app_bundle_id == .Some(EMBER) && recording.app_name == .Some("Ember"))
+        let meeting = c.transcript().meeting
+        assert meeting.app_bundle_id == .Some(EMBER) && meeting.app_name == .Some("Ember")
+        c.close()
+    }
+}
+
+test "an app chosen by hand ends by the microphone only once seen there" {
+    provide { Machine } {
+        let c = Call.new()?
+        assert c.start_from(ember())
+        assert c.watchers == 1
+        c.advance(301_000)
+        assert c.is_recording()
+        c.post(true, false)
+        c.advance(1_000)
+        c.post(false, false)
+        assert c.due_in() == .Some(15_000)
+        c.advance(15_000)
+        assert c.r.session.phase is .Idle
+        c.close()
+    }
+}
+
+test "a meeting of everything taps every app and follows no app" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.you.pause(5.0)
+        assert c.start_from(.EveryApp)
+        assert c.tapped == [Option.None]
+        let meeting = c.transcript().meeting
+        assert meeting.app_bundle_id is .None && meeting.app_name is .None
+        assert c.watchers == 0
+        c.play(5.0)
+        assert c.heard() == ["welcome to awaz"]
+        c.advance(600_000)
+        assert c.is_recording()
+        c.stop()
+        assert c.state() == .Ready
+        c.close()
+    }
+}
+
+// ADR 0017 D53
+test "a meeting no one speaks in for fifteen minutes ends on its own and says why" {
+    provide { Machine } {
+        let c = Call.new()?
+        assert c.start_from(.EveryApp)
+        c.advance(899_000)
+        assert c.is_recording()
+        c.advance(1_000)
+        assert c.r.session.phase is .Idle
+        assert c.transcript().meeting.ending == .Some(.Quiet)
+        assert c.state() == .Ready
+        assert c.saved.len() == 1 && c.saved[0].ending == .Some(.Quiet)
+        c.close()
+    }
+}
+
+// ADR 0017 D53
+test "speech on either track holds off the quiet end" {
+    provide { Machine } {
+        for is_you in [true, false] {
+            let c = Call.new()?
+            let speaker = Voice {}
+            speaker.pause(1.0)
+            speaker.say(2.0, 0.5)
+            speaker.pause(3.0)
+            let other = Voice {}
+            other.pause(6.0)
+            if is_you {
+                c.you = move speaker
+                c.them = move other
+            } else {
+                c.them = move speaker
+                c.you = move other
+            }
+            assert c.start_from(.EveryApp)
+            c.advance(600_000)
+            c.play(6.0)
+            assert c.lines().len() == 1
+            c.advance(600_000)
+            assert c.is_recording()
+            c.advance(300_000)
+            assert c.r.session.phase is .Idle
+            assert c.transcript().meeting.ending == .Some(.Quiet)
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D53
+test "a pause longer than the quiet end does not end the meeting, and the end counts from the resume" {
+    provide { Machine } {
+        let c = Call.new()?
+        assert c.start_from(.EveryApp)
+        c.pause()
+        c.advance(1_200_000)
+        assert c.is_recording()
+        c.stop()
+        assert c.transcript().meeting.ending is .None
+        assert c.start_from(.EveryApp)
+        c.pause()
+        c.advance(1_200_000)
+        c.resume()
+        c.advance(899_000)
+        assert c.is_recording()
+        c.advance(1_000)
+        assert c.r.session.phase is .Idle
+        assert c.transcript().meeting.ending == .Some(.Quiet)
+        c.close()
+    }
+}
+
+// ADR 0017 D53
+test "an app seen on the microphone ends by the microphone not by quiet" {
+    provide { Machine } {
+        let c = Call.new()?
+        assert c.start_from(ember())
+        c.post(true, false)
+        c.advance(1_200_000)
+        assert c.is_recording()
+        c.stop()
+        assert c.transcript().meeting.ending is .None
+        c.close()
+    }
+}
+
+// ADR 0017 D52
+test "a start when the microphone was never asked asks and records once allowed" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.you_fails = .Some(NEVER_ASKED)
+        c.you_failures = 1
+        c.allows_microphone = true
+        assert c.start_from(.EveryApp)
+        assert c.microphone_asks == 1
+        assert c.r.session.failed is .None
+        assert c.running[1]
+        c.stop()
+        c.close()
+    }
+}
+
+// ADR 0017 D52
+test "a microphone refused at the first ask says how to allow it" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.you_fails = .Some(NEVER_ASKED)
+        c.you_failures = 9
+        assert !c.start_from(.EveryApp)
+        assert c.microphone_asks == 1
+        assert c.r.session.phase is .Idle
+        assert c.r.session.failed == failed_start(.Microphone)
+        c.close()
+    }
+}
+
+// ADR 0017 D51
+test "a take still heard when a meeting starts stays out of its transcript" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(9.0)
+        c.you.say(2.0, 0.5)
+        c.you.pause(1.0)
+        c.you.say(2.0, 0.25)
+        c.you.pause(4.0)
+        c.press()
+        assert c.start_from(.EveryApp)
+        c.play(2.5)
+        c.release()
+        c.play(9.0)
+        assert c.lines().len() == 1
+        c.stop()
+        assert c.heard() == ["after the take"]
+        c.close()
+    }
+}
+
+// ADR 0011 D398
+// ADR 0017 D52
+test "a start the microphone was refused never asks and says which start failed" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.you_fails = .Some(DENIED)
+        c.you_failures = 9
+        c.allows_microphone = true
+        assert !c.start_from(.EveryApp)
+        assert c.microphone_asks == 0
+        assert c.r.session.phase is .Idle
+        assert c.r.session.failed == failed_start(.Microphone)
+        assert c.running == [false, false]
+        c.close()
+    }
+}

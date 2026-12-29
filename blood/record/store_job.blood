@@ -1,0 +1,82 @@
+namespace awaaz.record
+
+// ADR 0012 D75
+/// A read or a write for the store's own thread. Jobs run in the order they were given.
+pub enum StoreJob {
+    Create { meeting: awaaz.store.MeetingRecord }
+    Append { meeting: std.Uuid, lines: Vec<awaaz.meetings.HeardLine> }
+    Bookmark { meeting: std.Uuid, offset: f64 }
+    Title { meeting: std.Uuid, title: str }
+    // ADR 0016 D28
+    KeepSpeakers { meeting: std.Uuid, kept: awaaz.models.KeptSpeakers }
+    // ADR 0016 D26
+    ReadVoiceprints
+    // ADR 0017 D44
+    KeepMeet { meeting: std.Uuid, meet: awaaz.meetings.MeetSignals, marks: awaaz.meetings.MeetMarks }
+    End { meeting: std.Uuid, at_ms: i64, state: awaaz.store.MeetingRecord.State, ending: Option<awaaz.store.MeetingRecord.Ending> }
+    EndUnsorted { meeting: std.Uuid, at_ms: i64 }
+    // ADR 0016 D16
+    CompleteSorting { meeting: std.Uuid, sorting: Option<awaaz.speakers.SpeakerSorting>, marks: Option<awaaz.meetings.MeetMarks>, invited: Option<str>, invites: Option<awaaz.meetings.InviteList> }
+    // ADR 0011 D386
+    ReadSaved { meeting: std.Uuid }
+}
+
+pub enum StoreAnswer {
+    Done
+    Failed { reason: str }
+    Lines { ids: Vec<i64> }
+    /// Whether the meeting had no title yet and took this one.
+    Titled { taken: bool }
+    Voiceprints { prints: awaaz.models.KnownVoices }
+    Saved { meeting: Option<awaaz.models.SavedMeeting> }
+}
+
+pub fn StoreJob.run(job: StoreJob, store: awaaz.store.TakeStore) -> StoreAnswer needs { awaaz.db.Db, std.sys.Random } {
+    let done = try { job.tried(store)? }
+    match move done {
+        .Ok(answer) => answer
+        .Err(e) => StoreAnswer.Failed { reason: "$e" }
+    }
+}
+
+priv fn StoreJob.tried(job: StoreJob, store: awaaz.store.TakeStore) -> StoreAnswer needs { awaaz.db.Db, std.sys.Random } fails { awaaz.store.TakeStoreError } {
+    match job {
+        .Create { meeting } => store.create_meeting(meeting, [])?
+        .Append { meeting, lines } => { return .Lines { ids: append_lines(store, meeting, lines)? } }
+        .Bookmark { meeting, offset } => store.add_bookmark(offset, meeting)?
+        .Title { meeting, title } => { return .Titled { taken: store.title_untitled_meeting(meeting, title)? } }
+        .KeepSpeakers { meeting, kept } => store.keep_live_speakers(meeting, kept.reading, kept.speakers, kept.lines)?
+        .ReadVoiceprints => { return .Voiceprints { prints: awaaz.models.live_voiceprints(store) } }
+        .KeepMeet { meeting, meet, marks } => awaaz.models.keep_meet(store, meet, marks, meeting)?
+        .End { meeting, at_ms, state, ending } => store.end_meeting(meeting, at_ms, state, ending)?
+        .EndUnsorted { meeting, at_ms } => store.finish_unsorted_recording(meeting, at_ms)?
+        .CompleteSorting { meeting, sorting, marks, invited, invites } => {
+            let sources = awaaz.models.NameSources { marks: marks.clone(), invited: invited.clone(), prints: if sorting is .Some(_) { awaaz.models.live_voiceprints(store) } else { awaaz.models.KnownVoices {} } }
+            awaaz.models.complete_sorting(store, meeting, seen(sorting), sources, seen(invites))?
+        }
+        .ReadSaved { meeting } => { return .Saved { meeting: saved_meeting(store, meeting)? } }
+    }
+    .Done
+}
+
+priv fn seen<T>(held: Option<T>) -> Option<view T> from { held } { if held is .Some(value) { .Some(value) } else { .None } }
+
+/// Appends lines in their order and gives the ids the store gave them.
+pub fn append_lines(store: awaaz.store.TakeStore, meeting: std.Uuid, lines: [awaaz.meetings.HeardLine]) -> Vec<i64> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let ids: Vec<i64> = []
+    for line in lines {
+        ids.push(store.append_line(meeting, awaaz.store.NewLine {
+            track: if line.track == .You { .You } else { .Call }, start: line.start, end: line.end, heard: line.heard(), text: line.text.clone()
+            words: [awaaz.store.MeetingWord { text: word.text.clone(), start: word.start, end: word.end } for word in line.words]
+        })?)
+    }
+    ids
+}
+
+// ADR 0011 D386
+priv fn saved_meeting(store: awaaz.store.TakeStore, meeting: std.Uuid) -> Option<awaaz.models.SavedMeeting> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let .Some(record) = store.meeting_record(meeting)? else { return .None }
+    let .Some(ended_at_ms) = record.ended_at_ms else { return .None }
+    if record.state != .Ready { return .None }
+    .Some(awaaz.models.SavedMeeting { id: meeting, duration: (ended_at_ms - record.started_at_ms).to_f64() / 1000.0, marks: store.bookmarks(meeting)?.len(), ending: record.ending })
+}

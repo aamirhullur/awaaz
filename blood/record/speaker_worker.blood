@@ -1,0 +1,203 @@
+namespace awaaz.record
+
+// ADR 0016 D29
+/// Why a call's lines have no speakers from the voices.
+@derive(Copy, Eq, Show)
+pub enum Unsorted { NoModels, Failed, Deadline, Cancelled, Busy }
+
+pub fn Unsorted.reason(u: Unsorted) -> str {
+    match u {
+        .NoModels => "no speaker models in this build"
+        .Failed => "the speaker pass failed"
+        .Deadline => "the sorting deadline passed"
+        .Cancelled => "the speaker pass was cancelled"
+        .Busy => "the last meeting's speaker pass was still running when this one began"
+    }
+}
+
+/// How long the sorting may take once the call ended.
+pub const FINISH_BUDGET_MS: i64 = 5000
+
+/// The next thing for a call's voices, one at a time: `serve_voices` takes it and answers before it gets another.
+pub enum VoicesStep {
+    Start
+    Add { samples: Vec<f32>, start: f64 }
+    Finish
+}
+
+pub enum VoicesAnswer {
+    Ready
+    NoModels
+    /// The samples were added; the voices so far, when the sorter tells them.
+    Added { voices: Option<awaaz.speakers.LiveVoices> }
+    Sorted { sorting: awaaz.speakers.SpeakerSorting }
+    Failed { reason: str }
+    Cancelled
+}
+
+@derive(Copy, Eq)
+priv enum WorkerState { Busy, Waits, Over }
+
+@derive(Copy)
+priv struct DroppedPieces { start: f64, end: f64, seconds: f64 }
+
+// ADR 0016 D14
+/// The speaker pass of one call, which can outlive the call: the pieces that wait for it, and what it said. Its steps wait in `steps`.
+pub struct SpeakerWorker {
+    pub steps: Vec<VoicesStep> = []
+    /// Why it gave no sorting, the first reason only.
+    pub unsorted: Option<Unsorted> = .None
+    pub sorting: Option<awaaz.speakers.SpeakerSorting> = .None
+    /// Whether the step under way is to be cancelled; the host reads it once.
+    pub wants_cancel: bool = false
+    // ADR 0016 D21
+    priv queue: awaaz.meetings.PieceQueue = awaaz.meetings.PieceQueue.new()
+    priv is_open: bool = true
+    priv is_discarded: bool = false
+    priv state: WorkerState = .Over
+    priv told: u64 = 0
+    priv dropped: Option<DroppedPieces> = .None
+}
+
+/// The pass of a call that begins.
+pub fn SpeakerWorker.new() -> SpeakerWorker { SpeakerWorker { steps: [.Start], state: .Busy } }
+/// No pass.
+pub fn SpeakerWorker.none() -> SpeakerWorker { SpeakerWorker {} }
+pub fn SpeakerWorker.is_running(w: SpeakerWorker) -> bool { w.state != .Over }
+pub fn SpeakerWorker.can_finish(w: SpeakerWorker) -> bool { w.is_running() && !w.is_discarded }
+
+pub fn SpeakerWorker.set_unsorted(mut w: SpeakerWorker, why: Unsorted) { if w.unsorted is .None { w.unsorted = .Some(why) } }
+
+// ADR 0016 D21
+/// Queues a piece of the call; one offered after `close` is never fed.
+pub fn SpeakerWorker.offer(mut w: SpeakerWorker, move piece: awaaz.meetings.PieceQueue.Piece) needs { std.Log } {
+    let lost: Vec<awaaz.meetings.PieceQueue.Piece> = if w.is_open { w.queue.add(move piece) } else { [] }
+    if lost.is_empty() {
+        w.report_dropped()
+    } else {
+        let seconds: f64 = 0.0
+        for one in lost { seconds += one.duration }
+        let end = lost[lost.len() - 1].end()
+        let start = lost[0].start
+        if w.dropped is .Some(before) {
+            start = before.start
+            seconds += before.seconds
+        }
+        w.dropped = .Some(DroppedPieces { start, end, seconds })
+    }
+    w.advance()
+}
+
+// ADR 0016 D21
+priv fn SpeakerWorker.report_dropped(mut w: SpeakerWorker) needs { std.Log } {
+    let .Some(lost) = w.dropped else { return }
+    w.dropped = .None
+    std.Log.error("speaker backlog over ${awaaz.meetings.PieceQueue.LIMIT} s, dropped ${lost.seconds} s from ${lost.start} s to ${lost.end} s of the call; its lines there stay unsorted")
+}
+
+priv fn SpeakerWorker.advance(mut w: SpeakerWorker) {
+    if w.state != .Waits { return }
+    if w.queue.next() is .Some(piece) {
+        let awaaz.meetings.PieceQueue.Piece { samples, start, .. } = move piece
+        w.steps.push(.Add { samples, start })
+        w.state = .Busy
+    } else if !w.is_open {
+        w.steps.push(.Finish)
+        w.state = .Busy
+    }
+}
+
+/// The step under way is done. What it gives back is what the voices are so far, when that is news.
+pub fn SpeakerWorker.answered(mut w: SpeakerWorker, move answer: VoicesAnswer) -> Option<awaaz.speakers.LiveVoices> needs { std.Log } {
+    if w.state == .Over { return .None }
+    w.state = .Over
+    let news: Option<awaaz.speakers.LiveVoices> = .None
+    match move answer {
+        .Ready => { if !w.is_discarded { w.state = .Waits } }
+        .Added { voices } => {
+            if !w.is_discarded {
+                w.state = .Waits
+                if voices is .Some(live) { if live.windows > w.told { w.told = live.windows; news = .Some(live.clone()) } }
+            }
+        }
+        .NoModels => w.set_unsorted(.NoModels)
+        .Sorted { sorting } => { if !w.is_discarded { w.sorting = .Some(sorting) } }
+        .Failed { reason } => {
+            w.set_unsorted(.Failed)
+            std.Log.error("speaker pass failed, the call lines stay unsorted: $reason")
+        }
+        .Cancelled => w.set_unsorted(.Cancelled)
+    }
+    if w.state == .Over { w.let_go() } else { w.advance() }
+    news
+}
+
+priv fn SpeakerWorker.let_go(mut w: SpeakerWorker) {
+    w.is_open = false
+    let _ = w.queue.remove_all()
+}
+
+// ADR 0016 D16
+/// The call is over: what waits is fed, then the voices are sorted.
+pub fn SpeakerWorker.close(mut w: SpeakerWorker) needs { std.Log } {
+    w.report_dropped()
+    std.Log.info("speaker backlog closed with ${w.queue.seconds} s waiting")
+    w.is_open = false
+    w.advance()
+}
+
+// ADR 0016 D16
+/// Gives the sorting up. A step under way still has to answer before another call's voices are heard.
+pub fn SpeakerWorker.cancel(mut w: SpeakerWorker) needs { std.Log } {
+    if w.is_discarded { return }
+    w.is_discarded = true
+    w.set_unsorted(.Cancelled)
+    w.report_dropped()
+    w.let_go()
+    w.sorting = .None
+    w.steps.clear()
+    if w.is_running() { w.wants_cancel = true }
+    if w.state == .Waits { w.state = .Over }
+}
+
+/// Runs one step.
+pub fn VoicesStep.run(step: VoicesStep) -> VoicesAnswer needs { awaaz.speakers.VoiceSorting } {
+    try {
+        match step {
+            .Start => VoicesAnswer.Ready
+            .Add { samples, start } => {
+                awaaz.speakers.VoiceSorting.add(samples, start)?
+                // ADR 0016 D25
+                VoicesAnswer.Added { voices: awaaz.speakers.VoiceSorting.voices_so_far() }
+            }
+            .Finish => VoicesAnswer.Sorted { sorting: awaaz.speakers.VoiceSorting.finish()? }
+        }
+    } catch {
+        awaaz.speakers.OfflineDiarizationError.Cancelled => VoicesAnswer.Cancelled
+        e => VoicesAnswer.Failed { reason: e.description() }
+    }
+}
+
+/// Whether nothing follows this answer.
+pub fn VoicesAnswer.is_last(a: VoicesAnswer) -> bool { !(a is .Ready | .Added { .. }) }
+
+// ADR 0016 D30
+/// The body of one call's voices task: it runs each step and answers it, until the sorting is done, `steps` closes or the task is cancelled.
+pub fn serve_voices(steps: std.sync.Channel<VoicesStep>, answers: std.sync.Channel<VoicesAnswer>) needs { awaaz.speakers.VoiceSorting } {
+    loop {
+        let .Ok(step) = try steps.recv() else { return }
+        let answer = step.run()
+        let is_last = answer.is_last()
+        let _ = answers.try_send(move answer)
+        if is_last { return }
+    }
+}
+
+/// The entry point the app forks for a call: the speaker pass over the models in `directory`, or the answer that this build has none.
+pub fn run_voices(directory: Option<str>, steps: std.sync.Channel<VoicesStep>, answers: std.sync.Channel<VoicesAnswer>) needs { awaaz.speakers.SpeakerNets, std.sys.Fs, std.tasks.Tasks } {
+    let .Some(models) = directory else {
+        let _ = answers.try_send(.NoModels)
+        return
+    }
+    provide { awaaz.speakers.PassSorting(models) } { serve_voices(steps, answers) }
+}
