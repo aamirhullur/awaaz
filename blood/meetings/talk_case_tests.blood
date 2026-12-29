@@ -1,0 +1,87 @@
+namespace awaaz.meetings
+
+// ADR 0017 D57
+/// A made-up talk and the names it gives its voices, a letter each and Y for the person.
+struct TalkCase {
+    name: str
+    you: str = "Ines Okafor"
+    invited: Vec<str>
+    talk: Vec<str>
+    answers: Vec<Answer> = []
+    given: Vec<(u8, str)> = []
+    declined: Vec<str> = []
+    dictionary: Vec<awaaz.core.Replacement> = []
+    is_whole: bool = true
+    waits: Vec<(u64, f64)> = []
+}
+
+@derive(Eq, Show)
+struct Answer { voice: u8, names: Vec<str>, kind: NameClue.Kind, line: i64, words: str }
+
+fn letter_id(letter: u8) -> std.Uuid { std.Uuid { hi: 0, lo: letter.to_u64() } }
+
+fn TalkCase.lines(c: TalkCase) -> Vec<MeetingTalk.Line> {
+    let lines: Vec<MeetingTalk.Line> = []
+    let end = 0.0
+    for index in 0..c.talk.len() {
+        let said = c.talk[index]
+        let text = said[3..].clone()
+        let wait = 0.4
+        for w in c.waits { if w.0 == index + 1 { wait = w.1 } }
+        let start = end + wait
+        end = start + std.num.max(0.4, text.split(" ").len().to_f64() / 2.6)
+        let letter = said.byte(0)
+        let voice: MeetingTalk.Voice = if letter == 'Y' { .You } else { .Speaker(letter_id(letter)) }
+        lines.push(MeetingTalk.Line { id: index.to_i64() + 1, voice: .Some(voice), start, end, text })
+    }
+    lines
+}
+
+fn TalkCase.suggestions(c: TalkCase) -> Map<std.Uuid, Vec<NameSuggestion>> {
+    let people: Vec<InviteList.Person> = []
+    for name in c.invited {
+        people.push(InviteList.Person { name: name.clone(), declined: c.declined.contains(name) })
+    }
+    let named: Map<std.Uuid, str> = Map.new()
+    for one in c.given { named.insert(letter_id(one.0), one.1.clone()) }
+    let invited = InviteList { you: .Some(c.you.clone()), people, is_whole: c.is_whole }
+    MeetingTalk.new(c.lines(), invited, named, c.dictionary).suggestions()
+}
+
+/// The cases whose voices are given other names than theirs, with what was heard.
+fn heard_wrong(cases: Vec<TalkCase>) -> str {
+    let wrong = ""
+    for c in cases {
+        let heard: Vec<Answer> = []
+        let suggestions = c.suggestions()
+        for i in 0..suggestions.len() {
+            let offered = suggestions.values_view()[i]
+            let names: Vec<str> = []
+            for one in offered { names.push(one.name.clone()) }
+            let clue = offered[0].clue
+            heard.push(Answer {
+                voice: suggestions.keys_view()[i].lo.to_u8(), names, kind: clue.kind, line: clue.line,
+                words: clue.words.clone()
+            })
+        }
+        heard.sort_by { a, b => a.voice.cmp(b.voice) }
+        if heard != c.answers { wrong.push("${c.name}: $heard\n") }
+    }
+    wrong
+}
+
+fn misquoted(cases: Vec<TalkCase>) -> str {
+    let wrong = ""
+    for c in cases {
+        let lines = c.lines()
+        for offered in c.suggestions().values_view() {
+            for one in offered {
+                let line = lines[one.clue.line.to_u64() - 1]
+                if !line.text.contains(one.clue.words) || line.voice != Option.Some(one.clue.speaker) {
+                    wrong.push("${c.name}: ${one.clue}\n")
+                }
+            }
+        }
+    }
+    wrong
+}

@@ -1,0 +1,120 @@
+namespace awaaz.meetings
+
+priv const LEAST: u64 = 2
+priv const LEAD: u64 = 2
+priv const LAST_VOICE_WORDS: u64 = 15
+
+/// The points of one voice for one name, by index.
+priv struct Tally { voice: u64, name: u64, points: Vec<u64>, score: u64 }
+
+// ADR 0017 D71
+pub fn TalkClues.suggestions(c: TalkClues) -> Map<std.Uuid, Vec<NameSuggestion>> {
+    let tally = c.tallied()
+    let offers: Map<std.Uuid, Vec<NameSuggestion>> = Map.new()
+    for voice in 0..c.voices.len() {
+        if !c.names.named.contains(c.voices[voice]) {
+            let offer = c.offer(voice, tally)
+            if !offer.is_empty() { offers.insert(c.voices[voice], move offer) }
+        }
+    }
+    if offers.is_empty() {
+        if c.last_left(tally) is .Some(last) { offers.insert(last.0, [last.1.clone()]) }
+    }
+    offers
+}
+
+priv fn TalkClues.tallied(c: TalkClues) -> Vec<Tally> {
+    let tally: Vec<Tally> = []
+    for index in 0..c.points.len() {
+        let point = c.points[index]
+        for name in point.names {
+            let at = tally.find_index({ t => t.voice == point.voice && t.name == name }) ?? tally.len()
+            if at == tally.len() { tally.push(Tally { voice: point.voice, name, points: [], score: 0 }) }
+            tally[at].points.push(index)
+            tally[at].score += point.weight
+        }
+    }
+    tally
+}
+
+priv fn is_ahead(score: u64, rival: u64) -> bool { score >= rival + LEAD && score >= 2 * rival }
+
+/// The one or two people the voice clearly is, with the best clue for it.
+priv fn TalkClues.offer(c: TalkClues, voice: u64, tally: [Tally]) -> Vec<NameSuggestion> {
+    let top: u64 = 0
+    for t in tally { if t.voice == voice { top = std.num.max(top, t.score) } }
+    let next: u64 = 0
+    let best: Vec<u64> = []
+    for i in 0..tally.len() {
+        let t = tally[i]
+        if t.voice == voice {
+            if t.score == top { best.push(i) } else { next = std.num.max(next, t.score) }
+        }
+    }
+    if top < LEAST || !is_ahead(top, next) || best.is_empty() || best.len() > 2 { return [] }
+    let reason = tally[best[0]].points.view_of()
+    if best.len() == 2 && tally[best[1]].points.view_of() != reason { return [] }
+    let people: Vec<u64> = []
+    for i in best {
+        let name = tally[i].name
+        if name >= STRANGERS || !c.names.is_free(name) { return [] }
+        let rival = c.denials[voice][name]
+        for t in tally { if t.voice != voice && t.name == name { rival = std.num.max(rival, t.score) } }
+        if !is_ahead(top, rival) { return [] }
+        people.push(name)
+    }
+    people.sort_u64()
+    let clearest = reason[0]
+    for index in reason {
+        let one = c.points[index]
+        let so_far = c.points[clearest]
+        if one.weight > so_far.weight || (one.weight == so_far.weight && one.names.len() < so_far.names.len()) {
+            clearest = index
+        }
+    }
+    let offers: Vec<NameSuggestion> = []
+    for person in people {
+        offers.push(NameSuggestion { name: c.names.people[person].name.clone(), clue: c.points[clearest].clue.clone() })
+    }
+    offers
+}
+
+/// The last voice with no name and the last person with no voice, when the talk shows that the invite fits the call.
+priv fn TalkClues.last_left(c: TalkClues, tally: [Tally]) -> Option<(std.Uuid, NameSuggestion)> {
+    if !c.names.is_whole { return .None }
+    let voice = c.voices.len()
+    for i in 0..c.voices.len() {
+        if !c.names.named.contains(c.voices[i]) {
+            if voice < c.voices.len() { return .None }
+            voice = i
+        }
+    }
+    let person = c.names.people.len()
+    for i in 0..c.names.people.len() {
+        if !c.names.is_taken(i) {
+            if person < c.names.people.len() { return .None }
+            person = i
+        }
+    }
+    if voice == c.voices.len() || person == c.names.people.len() { return .None }
+    if !c.names.is_free(person) || c.words[voice] < LAST_VOICE_WORDS || c.away[person] { return .None }
+    if c.denials[voice][person] > 0 { return .None }
+    for t in tally { if t.voice == voice && t.name != person { return .None } }
+    let fits: Option<u64> = .None
+    for i in 0..c.points.len() {
+        let point = c.points[i]
+        let id = c.voices[point.voice]
+        if !point.names.any({ name => c.names.holds(name, id) }) { continue }
+        if fits is .Some(at) {
+            let first = c.points[at].clue
+            if point.clue.line > first.line || (point.clue.line == first.line && point.clue.words >= first.words) { continue }
+        }
+        fits = .Some(i)
+    }
+    let .Some(at) = fits else { return .None }
+    let clue = c.points[at].clue
+    .Some((c.voices[voice], NameSuggestion {
+        name: c.names.people[person].name.clone(),
+        clue: NameClue { kind: .Last, line: clue.line, words: clue.words.clone(), speaker: clue.speaker }
+    }))
+}

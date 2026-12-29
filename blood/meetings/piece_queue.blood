@@ -1,0 +1,71 @@
+namespace awaaz.meetings
+
+// ADR 0016 D21
+/// The pieces of a call waiting for the speaker pass, in the order they started, holding at most `PieceQueue.LIMIT` seconds of audio.
+pub struct PieceQueue {
+    /// The pieces, oldest start first.
+    pieces: std.VecDeque<PieceQueue.Piece>
+    /// The seconds of audio queued.
+    seconds: f64
+}
+
+/// One stretch of one track that turned final.
+@derive(Eq)
+pub struct PieceQueue.Piece {
+    track: Track
+    /// Seconds from the meeting's start to its first sample.
+    start: f64
+    /// Its samples, mono, at the rate it was cut at.
+    samples: Vec<f32>
+    /// How long it lasts, in seconds.
+    duration: f64
+    /// The RMS of its voiced stretches, to tell the call's echo from the person.
+    level: f32
+}
+
+/// Seconds from the meeting's start to its end.
+pub fn PieceQueue.Piece.end(p: PieceQueue.Piece) -> f64 { p.start + p.duration }
+
+// ADR 0016 D21
+/// The most audio the queue holds, in seconds: about 19 MB at 16 kHz. Past it the oldest pieces are dropped.
+pub const PieceQueue.LIMIT: f64 = 300.0
+
+/// Creates an empty queue.
+pub fn PieceQueue.new() -> PieceQueue { PieceQueue { pieces: std.VecDeque.new(), seconds: 0.0 } }
+
+/// Whether no piece waits.
+pub fn PieceQueue.is_empty(q: PieceQueue) -> bool { q.pieces.is_empty() }
+
+/// Adds a piece in start order and returns the oldest pieces dropped to keep within the limit, oldest first.
+pub fn PieceQueue.add(mut q: PieceQueue, move piece: PieceQueue.Piece) -> Vec<PieceQueue.Piece> {
+    q.seconds += piece.duration
+    let later: Vec<PieceQueue.Piece> = []
+    while q.pieces.back() is .Some(last) && last.start > piece.start {
+        if q.pieces.pop_back() is .Some(moved) { later.push(move moved) }
+    }
+    q.pieces.push_back(move piece)
+    while (try later.pop()).ok() is .Some(moved) { q.pieces.push_back(move moved) }
+    let dropped: Vec<PieceQueue.Piece> = []
+    while q.seconds > PieceQueue.LIMIT && q.pieces.len() > 1 {
+        if q.pieces.pop_front() is .Some(oldest) {
+            q.seconds -= oldest.duration
+            dropped.push(move oldest)
+        }
+    }
+    dropped
+}
+
+/// Takes the oldest piece out.
+pub fn PieceQueue.next(mut q: PieceQueue) -> Option<PieceQueue.Piece> {
+    let .Some(piece) = q.pieces.pop_front() else { return .None }
+    q.seconds -= piece.duration
+    .Some(move piece)
+}
+
+/// Takes every piece out, oldest first.
+pub fn PieceQueue.remove_all(mut q: PieceQueue) -> Vec<PieceQueue.Piece> {
+    let all: Vec<PieceQueue.Piece> = []
+    while q.pieces.pop_front() is .Some(piece) { all.push(move piece) }
+    q.seconds = 0.0
+    all
+}

@@ -1,0 +1,37 @@
+namespace awaaz.meetings
+
+/// One stretch of a call made final as text, heard and shaped, before the merger keeps or drops it.
+@derive(Eq, Show)
+pub struct HeardLine {
+    track: Track
+    /// Seconds from the meeting's start.
+    start: f64
+    end: f64
+    /// The words as the recognizer heard them, in order.
+    words: Vec<HeardLine.Word>
+    /// The text shaped from them, as the transcript shows it.
+    text: str
+    /// The RMS of its phrase's voiced stretches.
+    level: f32
+    // ADR 0017 D22
+    /// Which phrase of its track it ends or continues, the same for each line a long phrase makes; none when unknown. Kept in memory only.
+    phrase: Option<u64> = .None
+}
+
+/// One heard word and when it was said, in seconds from the meeting's start.
+@derive(Eq, Show)
+pub struct HeardLine.Word {
+    text: str
+    start: f64
+    end: f64
+}
+
+/// What the recognizer heard: its words with a space between each.
+pub fn HeardLine.heard(line: HeardLine) -> str {
+    let heard = ""
+    for i in 0..line.words.len() {
+        if i > 0 { heard.push(" ") }
+        heard.push(line.words[i].text)
+    }
+    heard
+}
