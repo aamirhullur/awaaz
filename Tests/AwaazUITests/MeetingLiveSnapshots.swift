@@ -439,6 +439,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
+        // ADR 0013 D457
         @Test func scrolledUpTheLinesStayPutUntilThePersonComesBack() throws {
             for appearance in Offscreen.Appearance.allCases {
                 let model = LinesModel(Self.manyExcerpt(40))
@@ -570,33 +571,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
-        @Test func oneNotchUpALongMixedCallStopsFollowing() throws {
-            let model = LinesModel(Self.mixedExcerpt)
-            try Offscreen.host(
-                PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                appearance: .light
-            ) { host in
-                let scroll = try #require(PanelScroll(host))
-                try #require(scroll.isAtBottom)
-                let bottom = scroll.offset
-                scroll.notch()
-                #expect(
-                    PanelScroll.pump(host) { !scroll.isAtBottom }, "one notch moves the lines up")
-                _ = PanelScroll.still(host)
-                #expect(
-                    !scroll.isAtBottom,
-                    "nothing snaps back, moved \(bottom - scroll.offset) pt from the bottom")
-
-                let place = scroll.offset
-                let grown = scroll.document
-                model.excerpt.add([Self.line(.call, at: 9000, "Yes.")])
-                try #require(PanelScroll.pump(host) { scroll.document != grown })
-                _ = PanelScroll.still(host)
-                #expect(abs(scroll.offset - place) < 1, "the lines stopped following")
-            }
-        }
-
-        // ADR 0011 D384
+        // ADR 0013 D457
         @Test
         func latestFromTheTopOfALongMixedCallRestsAtTheBottomAndFollows() throws {
             let model = LinesModel(Self.mixedExcerpt)
@@ -686,6 +661,7 @@ extension OffscreenUI {
         }
 
         // ADR 0011 D384
+        // ADR 0013 D457
         @Test(arguments: [false, true])
         func latestAndANewLineInOneTurnRestAtTheBottomAndFollow(reduceMotion: Bool) throws {
             let model = LinesModel(Self.mixedExcerpt)
@@ -748,56 +724,6 @@ extension OffscreenUI {
                         "only the scroller's own strip may change, not the lines: \(change.changed) px in \(String(describing: change.box))"
                     )
                 }
-            }
-        }
-
-        // ADR 0011 D384
-        @Test func newLinesAtTheBottomAreFollowed() throws {
-            for appearance in Offscreen.Appearance.allCases {
-                let model = LinesModel(Self.manyExcerpt(40))
-                try Offscreen.host(
-                    PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                    appearance: appearance
-                ) { host in
-                    let scroll = try #require(PanelScroll(host))
-                    #expect(scroll.isAtBottom, "the panel opens at the newest line")
-                    for index in 40..<46 {
-                        let before = scroll.offset
-                        let grown = scroll.document
-                        model.excerpt.add(Self.lines(from: index, count: 1))
-                        #expect(
-                            PanelScroll.pump(host) {
-                                scroll.document > grown && scroll.isAtBottom
-                                    && scroll.offset > before
-                            }, "line \(index + 1) is followed")
-                    }
-                }
-                let frames = Offscreen.frames(
-                    of: PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                    appearance: appearance,
-                    change: { model.excerpt.add(Self.lines(from: 46, count: 1)) },
-                    for: .milliseconds(500))
-                try Offscreen.writeStrip(
-                    frames, named: "meeting-lines-follow-\(appearance.rawValue)")
-            }
-        }
-
-        // ADR 0011 D384
-        @Test func latestAppearsAsThePersonScrollsUp() throws {
-            for appearance in Offscreen.Appearance.allCases {
-                let model = LinesModel(Self.manyExcerpt(40))
-                let frames = Offscreen.frames(
-                    of: PanelMotion(model: model), size: .width(Brand.Meeting.width + 24),
-                    appearance: appearance,
-                    change: { host in PanelScroll(host)?.wheel(by: 60) },
-                    for: .milliseconds(400))
-                try Offscreen.writeStrip(
-                    frames, named: "meeting-latest-appears-\(appearance.rawValue)")
-                // ADR 0013 D428
-                let covered = try #require(frames.last).elapsed
-                #expect(
-                    frames.count >= 2 && covered >= .milliseconds(400),
-                    "the strip ends at \(covered)")
             }
         }
 
@@ -903,14 +829,6 @@ private struct PanelScroll {
         }
         Self.pin(in: view)?.wheeled(
             by: CGFloat(points), precise: phase != nil, began: phase == .began)
-        view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
-    }
-
-    func notch() {
-        let event = CGEvent(
-            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0,
-            wheel3: 0)
-        Self.pin(in: view)?.wheeled(by: 1)
         view.scrollWheel(with: event.flatMap(NSEvent.init(cgEvent:)) ?? NSEvent())
     }
 

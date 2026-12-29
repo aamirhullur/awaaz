@@ -67,7 +67,8 @@ struct HistoryJournalHeader: View {
     private var meta: String {
         guard model.isSearching else { return model.stats.metaLine }
         let count = model.filteredRows.count
-        return count == 1 ? "1 result" : "\(count) results"
+        let results = count == 1 ? "1 result" : "\(count) results"
+        return model.searchIsSlow ? "\(results) so far" : results
     }
 
     private func startSwipe() {

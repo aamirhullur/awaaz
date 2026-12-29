@@ -84,7 +84,7 @@ import Testing
             let stored = try #require(try store.storedMeeting(id: meeting.id))
             let deletes: [() throws -> Void] = [
                 { try store.deleteMeeting(id: meeting.id) },
-                { _ = try store.deleteAllMeetings() },
+                { try store.deleteHistory() },
                 { _ = try store.deleteMeetings(startedBefore: .distantFuture) },
             ]
             for delete in deletes {
@@ -114,7 +114,7 @@ import Testing
             let meeting = MeetingStoreTests.meeting(state: .ready)
             try store.createMeeting(
                 meeting, speakers: [MeetingSpeakerRecord(label: 1, clue: Self.clue())])
-            let stored = try #require(try store.exportedMeetings().first)
+            let stored = try #require(try store.storedMeeting(id: meeting.id))
             let json = String(decoding: try Exporter.encoder.encode(stored), as: UTF8.self)
             #expect(json.contains("\"label\""))
             for left in ["clue", "Tom", "thanked"] {

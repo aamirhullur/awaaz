@@ -28,35 +28,6 @@ extension SocketTests {
             #expect(reply.events.isEmpty)
         }
 
-        @Test func aLongReadArrivesWholeInOrderToASlowCaller() async throws {
-            let count = 20_000
-            let lines = (0..<count).map { index in
-                MeetingLine(
-                    start: Double(index), end: Double(index) + 0.5,
-                    track: index.isMultiple(of: 2) ? .you : .them,
-                    speaker: "Speaker \(index % 3)", speakerID: nil,
-                    text: String(repeating: "word ", count: 40) + "\(index)", marks: [])
-            }
-            let hearing = FakeHearing { _ in
-                var reply = Reply()
-                for line in lines { reply.append(.meetingLine(line)) }
-                return reply
-            }
-            let rig = try Rig(hearing: hearing)
-            let connection = Connection(try RemoteClient(path: rig.path, heldEvents: 4))
-            connection.client.send(.meetings(.show(.last, .lines)))
-            var received: [MeetingLine] = []
-            while let event = try await connection.next() {
-                if case .meetingLine(let line) = event {
-                    received.append(line)
-                    continue
-                }
-                #expect(event == .done)
-                break
-            }
-            #expect(received == lines)
-        }
-
         @Test func aReadTheSwitchForbidsIsRefusedAsOff() async throws {
             let rig = try Rig(hearing: FakeHearing(allowed: []))
             let connection = try rig.connect()

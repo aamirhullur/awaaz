@@ -316,7 +316,7 @@ The one window: the sidebar and its pages, Settings among them.
 
 Where: `Sources/Awaaz/MenuBar/LastTakeSummary.swift` (LastTakeSummary.init)
 
-`fits` says whether a candidate line is short enough; the app measures it at the menu font against `Brand.MenuBar.takeLineWidth`, so the menu stays as wide as the mockup whatever the words are.
+A candidate line is short enough when its width at the menu font is within `Brand.MenuBar.takeLineWidth`, so the menu stays as wide as the mockup whatever the words are.
 
 ### D54. Menu bar icons are template images
 
@@ -638,6 +638,12 @@ Letting the Meet extension's helper hand over who is on a call is a smaller gran
 
 ### D107. The app's hearing holds the app weakly, since the app holds its door
 
-Where: `Sources/Awaaz/App/AppHearing.swift` (AppHearing.app), `Sources/Awaaz/App/AppState.swift` (AppState.remoteDoor), `Tests/AwaazTests/RemoteDoorTests.swift` (RemoteDoorTests.anAppWithItsOwnDoorIsGoneOnceItIs), `Tests/AwaazTests/OtherAppsTests.swift` (OtherAppsTests.World.run)
+Where: `Sources/Awaaz/App/AppHearing.swift` (AppHearing.app), `Sources/Awaaz/App/AppState.swift` (AppState.remoteDoor), `Tests/AwaazTests/OtherAppsTests.swift` (OtherAppsTests.World.run)
 
 The app owns its door to other apps: `AppState.remoteDoor` holds the `RemoteDoor`, whose `RemoteServer` holds the `AppHearing` it asks for every request. When that hearing also held the app strongly, the four made a cycle, and an app was never freed once it had a door: in the running app that is the whole run, but every test app made with a `remoteFolder` lived on, with its coordinators and store, until the test process exited (ADR 0013 D430), so the lifetime check had to let them off. With the cycle gone the check counts them too (ADR 0013 D434): each test closes the app's door and then waits until the app and its coordinator are gone. The hearing is the part that only reaches back to the app, so it is the weak edge; the server still holds the hearing, and the hearing stays a plain value the server can copy. While the app lives the hearing finds it, so the socket answers as before. A request that arrives once the app is gone is refused: a switch reads as off, reading or hearing fails `internal`, a Meet signal is dropped, and a status says the models are missing. Holding the app's parts (settings, coordinator, meetings) instead would have kept the app's whole graph alive the same way, only less visibly.
+
+### D108. The last take line is searched only as far as twice its room
+
+Where: `Sources/Awaaz/MenuBar/LastTakeSummary.swift` (LastTakeSummary.head), `Tests/AwaazTests/LastTakeSummaryTests.swift` (WholeSearch, LastTakeSummaryTests.theLineIsTheOneTheWholeSearchGives)
+
+The line is the longest start of the take that fits (D53), found by dropping words from the end, then characters of the first word. Starting from the end of the whole take made the time grow with the square of its length: 313 ms for 600 words and 1.9 s for 1,500 on a GitHub runner, on the main thread, each time the menu's body ran, which it does while the menu is closed. So the search starts from a head of the line: the first 32 characters, half as many again each time, until the head, cut and trimmed as it would be shown, is wider than twice the room. Reading stops there, so a long take, a long word and a text with no spaces all cost about the same. Going forward and stopping at the first cut that does not fit is not the same search, since a longer text can be narrower: an Arabic letter is wide at the end of a word and narrow inside it, and letters can join into one. Such a change is local, a few letters wide, so a whole room to spare rules out every longer cut. A count of characters or bytes would not, since many take no width. The tests keep the whole search and compare the two over made-up texts in many scripts.

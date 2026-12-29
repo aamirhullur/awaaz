@@ -1,4 +1,5 @@
 import AwaazCore
+import AwaazTestSupport
 import Foundation
 import GRDB
 import Testing
@@ -16,6 +17,17 @@ import Testing
         let history = HistoryModel()
         history.store = store
         try body(history, store)
+    }
+
+    func withHistory(_ body: (HistoryModel, TakeStore) async throws -> Void) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
+        let history = HistoryModel()
+        history.store = store
+        try await body(history, store)
     }
 
     func save(_ count: Int, endingAt newest: Date, in store: TakeStore) throws {
@@ -153,8 +165,8 @@ import Testing
         }
     }
 
-    @Test func aSearchReachesTakesOlderThanTheList() throws {
-        try withHistory { history, store in
+    @Test func aSearchReachesTakesOlderThanTheList() async throws {
+        try await withHistory { history, store in
             let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
                 .addingTimeInterval(-3600)
             try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
@@ -167,6 +179,7 @@ import Testing
             #expect(history.rows.count == HistoryModel.limit)
 
             history.query = "marrakesh"
+            await history.search?.value
             #expect(history.filteredRows.map(\.id) == [old.id])
             history.select(old.id, scroll: false)
             #expect(history.selected?.id == old.id)
@@ -174,8 +187,10 @@ import Testing
             #expect(history.selected?.id == old.id)
 
             history.query = "100%"
+            await history.search?.value
             #expect(history.filteredRows.map(\.id) == [old.id])
             history.query = "1%d"
+            await history.search?.value
             #expect(history.filteredRows.isEmpty)
 
             history.query = ""
@@ -185,19 +200,224 @@ import Testing
         }
     }
 
-    @Test func aSearchReadsItsOlderMatchesAPageAtATime() throws {
-        try withHistory { history, store in
+    @Test func aSearchReadsItsOlderMatchesAPageAtATime() async throws {
+        try await withHistory { history, store in
             let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
                 .addingTimeInterval(-3600)
             try save(2 * HistoryModel.limit + 30, endingAt: yesterday, in: store)
             history.reload()
             history.query = "take"
+            await history.search?.value
             #expect(history.filteredRows.count == 2 * HistoryModel.limit)
             #expect(history.foundHasOlder)
             history.loadOlder()
+            #expect(history.filteredRows.count == 2 * HistoryModel.limit)
+            await history.search?.value
             #expect(history.filteredRows.count == 2 * HistoryModel.limit + 30)
             #expect(!history.foundHasOlder)
             #expect(history.rows.count == HistoryModel.limit)
+        }
+    }
+
+    func saveTrips(in store: TakeStore) throws -> [TakeRecord] {
+        let yesterday = AppClock.calendar.startOfDay(for: AppClock.now).addingTimeInterval(-3600)
+        try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
+        let trips = ["Marrakesh in May", "Lisbon in May", "Marrakesh and Lisbon"].enumerated().map {
+            TakeRecord(
+                startedAt: yesterday.addingTimeInterval(-Double(90 + $0) * 86_400),
+                durationMs: 2000, rawText: $1, finalText: $1, mode: .dictate, appBundleID: nil,
+                appName: "Notes")
+        }
+        for trip in trips { try store.save(trip, audioData: nil) }
+        return trips
+    }
+
+    // ADR 0011 D144
+    @Test func thePageKeepsTheLastAnswerUntilTheNextOneOrASlowSearch() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            let sections = history.sections
+            history.query = "take 19"
+            history.loadOlder()
+            #expect(history.sections == sections)
+            #expect(history.rows.count == HistoryModel.limit)
+            #expect(!history.isSearching)
+            #expect(await eventually { history.searchIsSlow })
+            #expect(history.isSearching)
+            #expect(history.filteredRows.count == 11)
+            history.query = "marrakesh"
+            #expect(history.filteredRows.count == 11)
+            #expect(!history.searchIsSlow)
+            history.filter = .app("Notes")
+            #expect(history.filteredRows.isEmpty)
+            write.release()
+            #expect(await write.failure() == nil)
+            await history.search?.value
+            #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
+            #expect(!history.searchIsSlow)
+            #expect(history.error == nil)
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aSearchTypedOverNeverShowsItsAnswer() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            history.query = "marrakesh"
+            let first = try #require(history.search)
+            history.query = "lisbon"
+            let second = try #require(history.search)
+            history.query = ""
+            #expect(history.search == nil)
+            write.release()
+            await first.value
+            await second.value
+            #expect(history.found.isEmpty)
+            #expect(!history.searchIsSlow)
+
+            history.query = "marrakesh"
+            let third = try #require(history.search)
+            history.query = "lisbon"
+            await third.value
+            #expect(!history.found.contains { $0.id == trips[0].id })
+            await history.search?.value
+            #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
+            history.query = "marrakesh"
+            #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
+            await history.search?.value
+            #expect(history.found.map(\.id) == [trips[0].id, trips[2].id])
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aLongerWordNarrowsACompleteAnswerWithoutTheStore() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            history.query = "marrakesh"
+            await history.search?.value
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            history.query = "MARRAKESH and"
+            #expect(history.search == nil)
+            #expect(history.found.map(\.id) == [trips[2].id])
+            history.query = "marrakesh and x"
+            #expect(history.found.isEmpty)
+            history.query = "marrakesh"
+            #expect(history.search == nil)
+            #expect(history.found.map(\.id) == [trips[0].id, trips[2].id])
+            write.release()
+            #expect(await write.failure() == nil)
+
+            try store.update(id: trips[1].id, finalText: "Marrakesh and Rabat")
+            history.reload()
+            history.query = "marrakesh and"
+            await history.search?.value
+            #expect(history.found.map(\.id) == [trips[1].id, trips[2].id])
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aPageOfMatchesIsNotTakenForAllOfThem() async throws {
+        try await withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(3 * HistoryModel.limit, endingAt: yesterday, in: store)
+            history.reload()
+            history.query = "take"
+            await history.search?.value
+            #expect(history.foundHasOlder)
+            history.query = "take 59"
+            #expect(history.search != nil)
+            await history.search?.value
+            #expect(history.found.count == 10)
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func theEndReachedDuringASearchStillReadsTheNextPage() async throws {
+        try await withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            func take(_ app: String, minutesAgo: Double) -> TakeRecord {
+                TakeRecord(
+                    startedAt: yesterday.addingTimeInterval(-minutesAgo * 60), durationMs: 2000,
+                    rawText: "take", finalText: "take", mode: .dictate, appBundleID: nil,
+                    appName: app)
+            }
+            let listed = take("Notes", minutesAgo: 0)
+            let old = take("Notes", minutesAgo: 1000)
+            for record in [listed, old] { try store.save(record, audioData: nil) }
+            for index in 1...(2 * HistoryModel.limit + 10) {
+                try store.save(take("Mail", minutesAgo: Double(index)), audioData: nil)
+            }
+            history.reload()
+            history.filter = .app("Notes")
+            let write = QuitTests.HeldWrite(in: store)
+            await write.started()
+            history.query = "take"
+            #expect(await eventually { history.searchIsSlow })
+            #expect(history.filteredRows.map(\.id) == [listed.id])
+            let first = try #require(history.search)
+            history.loadOlder()
+            write.release()
+            #expect(await write.failure() == nil)
+            await first.value
+            await history.search?.value
+            #expect(history.filteredRows.map(\.id) == [listed.id, old.id])
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aChangeToAFoundTakeShowsAtOnce() async throws {
+        try await withHistory { history, store in
+            let trips = try saveTrips(in: store)
+            history.reload()
+            history.query = "marrakesh"
+            await history.search?.value
+            history.select(trips[0].id, scroll: false)
+
+            history.setFinalText(id: trips[0].id, text: "Marrakesh in June")
+            #expect(history.found.map(\.finalText) == ["Marrakesh in June", trips[2].finalText])
+            #expect(history.selected?.id == trips[0].id)
+
+            let removed = history.delete(ids: [trips[0].id])
+            #expect(history.filteredRows.map(\.id) == [trips[2].id])
+            history.restore(removed)
+            #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
+            #expect(history.selected?.id == trips[0].id)
+            await history.search?.value
+            #expect(history.filteredRows.map(\.id) == [trips[0].id, trips[2].id])
+            #expect(history.selected?.id == trips[0].id)
+
+            history.deleteAll()
+            #expect(history.search == nil)
+            #expect(history.filteredRows.isEmpty)
+        }
+    }
+
+    // ADR 0011 D144
+    @Test func aTakeSavedDuringASearchLosesNoMatch() async throws {
+        try await withHistory { history, store in
+            let yesterday = AppClock.calendar.startOfDay(for: AppClock.now)
+                .addingTimeInterval(-3600)
+            try save(HistoryModel.limit + 30, endingAt: yesterday, in: store)
+            history.reload()
+            history.query = "take"
+            await history.search?.value
+            #expect(history.filteredRows.count == HistoryModel.limit + 30)
+            try save(1, endingAt: yesterday.addingTimeInterval(60), in: store)
+            history.reload()
+            #expect(history.filteredRows.count == HistoryModel.limit + 31)
+            await history.search?.value
+            #expect(history.filteredRows.count == HistoryModel.limit + 31)
+            #expect(Set(history.filteredRows.map(\.id)).count == HistoryModel.limit + 31)
         }
     }
 
@@ -337,21 +557,8 @@ import Testing
         }
     }
 
-    @Test func deleteAllDropsThePendingFixes() throws {
-        try withHistory { history, store in
-            try save(2, endingAt: .now, in: store)
-            try store.recordPendingFix(
-                PendingFix(heard: "etme", written: "Aetme", takeID: UUID()))
-            history.reload()
-            history.deleteAll()
-            #expect(history.error == nil)
-            #expect(try store.takes(limit: 10).isEmpty)
-            #expect(try store.pendingFixes().isEmpty)
-        }
-    }
-
-    @Test func retainedPendingFixesKeepPrivacyActionsAvailable() throws {
-        try withHistory { history, store in
+    @Test func retainedPendingFixesKeepPrivacyActionsAvailable() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -366,6 +573,7 @@ import Testing
             #expect(history.hasStoredHistory)
 
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(try store.pendingFixes().isEmpty)
             #expect(!history.hasStoredHistory)
@@ -386,12 +594,13 @@ import Testing
         return meeting
     }
 
-    @Test func deleteAllDeletesEveryMeetingToo() throws {
-        try withHistory { history, store in
+    @Test func deleteAllDeletesEveryMeetingToo() async throws {
+        try await withHistory { history, store in
             try save(2, endingAt: .now, in: store)
             let meeting = try saveMeeting(in: store)
             history.reload()
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(try store.takes(limit: 10).isEmpty)
             #expect(try store.meetings(limit: 10).isEmpty)
@@ -402,8 +611,8 @@ import Testing
         }
     }
 
-    @Test func deleteAllCanRemoveAnUnreadableTakeAndTheMeetings() throws {
-        try withHistory { history, store in
+    @Test func deleteAllCanRemoveAnUnreadableTakeAndTheMeetings() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -415,13 +624,14 @@ import Testing
             try Data([4, 5, 6]).write(to: unrelated)
             let meeting = try saveMeeting(in: store)
             history.reload()
-            try store.queue.write { db in
+            try await store.queue.write { db in
                 try db.execute(
                     sql: "UPDATE takes SET mode = 'invalid JSON', audioPath = 'keep.txt'")
             }
             #expect(throws: TakeStoreError.self) { try store.takes(limit: 10) }
 
             history.deleteAll()
+            await history.audioRemoval?.value
 
             #expect(history.error == nil)
             #expect(try store.meeting(id: meeting.id) == nil)
@@ -431,11 +641,11 @@ import Testing
         }
     }
 
-    @Test func anUnreadableTakeAloneKeepsPrivacyActionsAvailable() throws {
-        try withHistory { history, store in
+    @Test func anUnreadableTakeAloneKeepsPrivacyActionsAvailable() async throws {
+        try await withHistory { history, store in
             #expect(!history.hasStoredHistory)
             try save(1, endingAt: .now, in: store)
-            try store.queue.write { db in
+            try await store.queue.write { db in
                 try db.execute(sql: "UPDATE takes SET mode = 'invalid JSON'")
             }
 
@@ -446,6 +656,7 @@ import Testing
             #expect(history.hasStoredHistory)
 
             history.deleteAll()
+            await history.audioRemoval?.value
 
             #expect(history.error == nil)
             #expect(!history.hasStoredHistory)
@@ -453,8 +664,8 @@ import Testing
         }
     }
 
-    @Test func orphanedAudioAloneKeepsDeleteAllAvailableUntilItIsRemoved() throws {
-        try withHistory { history, store in
+    @Test func orphanedAudioAloneKeepsDeleteAllAvailableUntilItIsRemoved() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -462,7 +673,7 @@ import Testing
             let path = try #require(try store.take(id: take.id)?.audioPath)
             let sealed = store.directory.appending(path: path)
             let folder = sealed.deletingLastPathComponent().path(percentEncoded: false)
-            try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
+            try await store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
             try #require(chmod(folder, 0o500) == 0)
             defer { chmod(folder, 0o700) }
 
@@ -471,20 +682,22 @@ import Testing
             #expect(history.hasStoredHistory)
 
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
             #expect(history.hasStoredHistory)
             #expect(FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
 
             try #require(chmod(folder, 0o700) == 0)
             history.deleteAll()
+            await history.audioRemoval?.value
             #expect(history.error == nil)
             #expect(!history.hasStoredHistory)
             #expect(!FileManager.default.fileExists(atPath: sealed.path(percentEncoded: false)))
         }
     }
 
-    @Test func deleteAllStillRemovesMeetingsAndFixesWhenAudioCannotGo() throws {
-        try withHistory { history, store in
+    @Test func deleteAllStillRemovesMeetingsAndFixesWhenAudioCannotGo() async throws {
+        try await withHistory { history, store in
             let take = TakeRecord(
                 startedAt: .now, durationMs: 2000, rawText: "take", finalText: "take",
                 mode: .dictate, appBundleID: nil, appName: nil)
@@ -495,16 +708,80 @@ import Testing
             let meeting = try saveMeeting(in: store)
             try store.recordPendingFix(
                 PendingFix(heard: "etme", written: "Aetme", takeID: UUID(), at: .now))
-            try store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
+            try await store.queue.write { db in try db.execute(sql: "DELETE FROM takes") }
             try #require(chmod(folder, 0o500) == 0)
             defer { chmod(folder, 0o700) }
 
             history.deleteAll()
+            await history.audioRemoval?.value
 
             #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
             #expect(try store.meeting(id: meeting.id) == nil)
             #expect(try store.pendingFixes().isEmpty)
         }
+    }
+
+    @Test func aTakeStoredWhileTheAudioGoesIsKeptAndNothingElseStarts() async throws {
+        try await withHistory { history, store in
+            let old = QuitTests.take("old")
+            try store.save(old, audioData: Data([1]))
+            history.reload()
+            history.selection = [old.id]
+
+            history.deleteAll()
+
+            #expect(history.isDeletingAll)
+            #expect(!history.hasTakes)
+            #expect(history.selection.isEmpty)
+            #expect(try store.take(id: old.id) == nil)
+            let new = QuitTests.take("new")
+            try store.save(new, audioData: Data([2]))
+            history.reload()
+            #expect(history.rows.map(\.id) == [new.id])
+            let removal = history.audioRemoval
+            history.deleteAll()
+            #expect(history.audioRemoval == removal)
+            await history.exportAll(to: store.directory) { _, _ in
+                Issue.record("exported while Delete All ran")
+                return store.directory
+            }
+            await removal?.value
+
+            #expect(!history.isDeletingAll)
+            #expect(history.audioRemoval == nil)
+            #expect(history.error == nil)
+            #expect(history.hasStoredHistory)
+            #expect(history.rows.map(\.id) == [new.id])
+            #expect(try store.audio(for: new.id) == Data([2]))
+            let gone = store.directory.appending(path: TakeStore.audioPath(for: old.id))
+            #expect(!FileManager.default.fileExists(atPath: gone.path(percentEncoded: false)))
+        }
+    }
+
+    @Test func aDeleteAllThatCannotCommitKeepsEverythingAndSaysSo() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(
+            path: "awaaz-history-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let custody = InMemoryKeyCustody()
+        let store = try TakeStore(directory: directory, custody: custody)
+        let reader = try TakeStore(directory: directory, custody: custody, sweepsAudio: false)
+        let take = QuitTests.take("kept")
+        try store.save(take, audioData: Data([1]))
+        _ = try saveMeeting(in: store)
+        let history = HistoryModel()
+        history.store = store
+        try reader.queue.inTransaction(.deferred) { db in
+            _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM takes")
+            history.deleteAll()
+            return .commit
+        }
+        await history.audioRemoval?.value
+        #expect(history.error?.hasPrefix("Not all history could be deleted") == true)
+        #expect(!history.isDeletingAll)
+        #expect(history.rows.map(\.id) == [take.id])
+        #expect(history.hasStoredHistory)
+        #expect(try store.audio(for: take.id) == Data([1]))
+        #expect(try store.meetings(limit: 5).count == 1)
     }
 
     @Test func exportAllRunsTheArchiveWorkOffTheMainThread() async throws {

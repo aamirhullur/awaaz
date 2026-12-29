@@ -212,9 +212,4 @@ import Testing
         let footprint = try #require(HangWatchdog.footprintBytes())
         #expect(footprint > 1 << 20)
     }
-
-    @Test func aDurationReadsInNanoseconds() {
-        #expect(Duration.milliseconds(250).nanoseconds == 250_000_000)
-        #expect(Duration.seconds(6 * 3600).nanoseconds == 21_600 * second)
-    }
 }

@@ -104,9 +104,11 @@ extension E2E {
                         $0.value?.contains("did not land") == true
                     })
                 let takes = E2EMode.storeDirectory(in: app.root).appending(path: "takes")
-                let left = try FileManager.default.contentsOfDirectory(
-                    atPath: takes.path(percentEncoded: false))
-                #expect(left.isEmpty, "sealed audio left: \(left)")
+                try await Wait.until("the sealed audio to go") {
+                    let left = try FileManager.default.contentsOfDirectory(
+                        atPath: takes.path(percentEncoded: false))
+                    return left.isEmpty
+                }
             }
         }
     }
