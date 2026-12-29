@@ -250,7 +250,8 @@ struct Call {
     window: Option<str> = .None
     window_reads: u64 = 0
     holds_window: bool = false
-    windows: Vec<u64> = []
+    /// The reads under way, each with the words its window had.
+    windows: Vec<(u64, str)> = []
     begins: u64 = 0
     ended: Vec<std.Uuid> = []
     saved: Vec<awaaz.models.SavedMeeting> = []
@@ -343,8 +344,8 @@ fn Call.act(mut c: Call, move effect: RecordEffect) needs { Hands } {
                 return
             }
             c.window_reads += 1
-            c.windows.push(ticket)
-            if !c.holds_window { c.release_window() }
+            c.windows.push((ticket, c.window.clone() ?? ""))
+            if !c.holds_window { for (one, text) in move std.mem.take(mut c.windows) { let _ = c.r.window_read(one, awaaz.words.ScreenWords.from_text(text), now) } }
         }
         .CheckGrant { ticket } => c.r.grant_checked(ticket, c.allows_system_audio)
         .DropGrantCheck => ()
@@ -376,7 +377,9 @@ fn Call.release_store(mut c: Call) needs { Hands } {
 }
 
 fn Call.release_window(mut c: Call) needs { Hands } {
-    for ticket in move std.mem.take(mut c.windows) { let _ = c.r.window_read(ticket, awaaz.words.ScreenWords.from_text(c.window ?? ""), c.now()) }
+    c.holds_window = false
+    for (ticket, text) in move std.mem.take(mut c.windows) { let _ = c.r.window_read(ticket, awaaz.words.ScreenWords.from_text(text), c.now()) }
+    c.settle()
 }
 
 fn Call.release_calendar(mut c: Call) needs { Hands } {
@@ -565,7 +568,7 @@ fn Call.shown(c: Call) -> Vec<str> {
     let out: Vec<str> = []
     for row in c.r.session.excerpt.rows {
         if !row.is_call() { continue }
-        if row.name() is .Some(name) { out.push(name.clone()) } else if row.voice is .Some(voice) { out.push("Speaker ${voice.speaker}") } else { out.push("Them") }
+        if row.name() is .Some(name) { out.push(name.clone()) } else if row.voice is .Some(voice) && voice.speaker is .Some(number) { out.push("Speaker $number") } else { out.push("Them") }
     }
     out
 }
@@ -629,3 +632,63 @@ fn Call.bookmarks(c: Call) -> Vec<f64> needs { Hands } {
     if read is .Ok(found) { found.clone() } else { [] }
 }
 fn Call.rows(c: Call) -> u64 { c.r.session.excerpt.rows.len() }
+
+fn Call.run_script(c: Call, sql: str) needs { Hands } {
+    let done = try c.script(sql)
+    assert done is .Ok(_)
+}
+fn Call.next_call(mut c: Call) needs { Hands } { assert c.start_from(.Found { app: CALL_APP, name: "Next call" }) }
+
+/// Three lines, the sorting ready, up to 14.5 s.
+fn Call.begin_three_lines(mut c: Call) needs { Hands } {
+    c.say_three_lines()
+    c.start()
+}
+fn Call.play_three_lines(mut c: Call) needs { Hands } {
+    c.play(14.5)
+    assert c.lines().len() == 4
+    assert !c.voices.exists || c.voices.added.len() == 3
+}
+fn Call.added_starts(c: Call) -> Vec<f64> { [start for (start, _) in c.voices.added] }
+
+/// The meetings page over the call's store.
+fn Call.page(c: Call) -> awaaz.models.MeetingsModel needs { Hands } {
+    let m = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+    m.reload(.Some(c.store), c.now_ms)
+    m.open(.Some(c.store), c.meeting, c.now_ms)
+    m
+}
+fn Call.follow(c: Call, mut m: awaaz.models.MeetingsModel) needs { Hands } {
+    if m.follow(c.r.progress()) { m.reload(.Some(c.store), c.now_ms) }
+}
+fn listed_state(m: awaaz.models.MeetingsModel, id: std.Uuid) -> Option<awaaz.store.MeetingRecord.State> {
+    for row in m.rows { if row.id == id { return .Some(row.state) } }
+    .None
+}
+
+const BROWSER: str = "com.google.Chrome"
+const ZOOM: str = "us.zoom.xos"
+
+fn Call.start_in(mut c: Call, app: str) needs { Hands } {
+    c.is_browser = app == BROWSER
+    assert c.start_from(.Found { app: app.clone(), name: "Call" })
+}
+
+/// An invitee, the person when `is_you`.
+fn guest(name: str, email: str, is_you: bool) -> awaaz.meetings.CalendarEvent.Attendee { awaaz.meetings.CalendarEvent.Attendee.new(if name.is_empty() { .None } else { .Some(name.clone()) }, .Some(email.clone()), awaaz.meetings.CalendarEvent.Part { is_you }) }
+
+/// An event `from` seconds after the call began until `to`.
+fn event_at(title: str, from: i64, to: i64, attendees: [awaaz.meetings.CalendarEvent.Attendee]) -> awaaz.meetings.CalendarEvent {
+    awaaz.meetings.CalendarEvent { title: title.clone(), start_ms: WALL_ORIGIN + from * 1000, end_ms: WALL_ORIGIN + to * 1000, origin: awaaz.meetings.CalendarEvent.Origin.OWN, attendees: attendees.to_vec() }
+}
+
+fn Call.turn_off(mut c: Call, calendars: [str]) needs { Hands } {
+    let off: Set<str> = Set.new()
+    for one in calendars { off.insert(one.clone()) }
+    c.r.set_calendars_off(off, c.now())
+    c.settle()
+}
+fn Call.event_title(c: Call) -> Option<str> { if c.r.session.event_context() is .Some(context) { context.title.clone() } else { .None } }
+fn Call.row_names(c: Call) -> Vec<Option<str>> { [row.name() for row in c.r.session.excerpt.rows] }
+fn Call.title(c: Call) -> Option<str> needs { Hands } { c.transcript().meeting.title.clone() }
+fn Call.clues(c: Call) -> Vec<Option<str>> needs { Hands } { [if one.clue is .Some(clue) { Option.Some(clue.name.clone()) } else { Option.None } for one in c.transcript().speakers] }

@@ -1,0 +1,416 @@
+/// Tests/AwaazTests/MeetingWordsTests.swift: the words of a call's lines, corrected
+namespace awaaz.record
+
+const CLAUDE_CHAT: str = "I asked Claude to look at it, then Claude fixed it"
+const TILES: str = "Orlen Pask\nVelsar Okonji\nChat\nOrlen Pask: the deck is up"
+const OTHER_TILES: str = "Orlen Pask\nBenkat Ruhl"
+const VILSAR: str = "so vilsar shared the deck"
+const VELSAR: str = "so Velsar shared the deck"
+
+fn words_call() -> Call needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let c = Call.new()?
+    c.engine.script = [(30, VILSAR), (40, "and binkut will ship it"), (50, "the cloud costs went up"), (60, "so Karim shared the deck"), (70, "deploy it to zersel today")]
+    c
+}
+fn Call.say_lines(mut c: Call, loudness: [f64]) {
+    c.them.pause(0.5)
+    for level in loudness {
+        c.them.say(2.0, level)
+        c.them.pause(3.0)
+    }
+    c.you.pause(0.5 + 5.0 * loudness.len().to_f64())
+}
+fn Call.use_vocabulary(mut c: Call, move vocabulary: awaaz.store.Vocabulary, reach: [str]) { c.rules = awaaz.take.TextRules.new(move vocabulary, off_of(reach)) }
+fn known(words: [str]) -> awaaz.store.Vocabulary { awaaz.store.Vocabulary { words: words.to_vec() } }
+
+test "a known name fixes a line heard with a near miss of it" {
+    provide { Machine } {
+        let c = words_call()?
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.r.session.know(["Velsar Okonji", "Benkat Ruhl"])
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == [VELSAR, "and Benkat will ship it"]
+        assert c.heard() == [VILSAR, "and binkut will ship it"]
+        c.close()
+    }
+}
+
+test "a name in the call window fixes a line" {
+    provide { Machine } {
+        for uses_screen_words in [true, false] {
+            let c = words_call()?
+            c.window = .Some(TILES)
+            c.r.session.uses_screen_words = uses_screen_words
+            c.say_lines([0.3, 0.4])
+            c.start()
+            assert c.window_reads == if uses_screen_words { 1 } else { 0 }
+            assert !c.r.session.reads_window()
+            c.play(10.5)
+            c.stop()
+            assert c.texts() == [if uses_screen_words { VELSAR } else { VILSAR }, "and binkut will ship it"]
+            assert c.heard() == [VILSAR, "and binkut will ship it"]
+            assert c.window_reads == if uses_screen_words { 1 } else { 0 }
+            c.close()
+        }
+    }
+}
+
+test "the call window is read again each minute" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some("Orlen Pask")
+        c.say_lines([0.3, 0.3])
+        c.start()
+        assert c.window_reads == 1
+        c.play(5.5)
+        assert c.texts() == [VILSAR]
+        c.window = .Some(TILES)
+        c.advance(59_000)
+        assert c.window_reads == 1
+        c.advance(1_000)
+        assert c.window_reads == 2
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == [VILSAR, VELSAR]
+        assert c.heard()[1] == VILSAR
+        c.advance(600_000)
+        assert c.window_reads == 2
+        c.close()
+    }
+}
+
+test "a window read never holds up a press" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.start()
+        assert c.windows.len() == 1
+        c.press()
+        assert c.begins == 1
+        c.release()
+        assert c.windows.len() == 1
+        c.release_window()
+        c.stop()
+        assert c.window_reads == 1
+        c.close()
+    }
+}
+
+test "a line heard while the window is read again is corrected with the words read before" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.holds_window = true
+        c.window = .Some(OTHER_TILES)
+        c.advance(60_000)
+        assert c.windows.len() == 1
+        c.play(5.5)
+        assert c.texts() == [VELSAR]
+        assert c.windows.len() == 1
+        c.release_window()
+        c.play(10.5)
+        c.stop()
+        assert c.texts()[1] == "and Benkat will ship it"
+        c.close()
+    }
+}
+
+// ADR 0017 D14
+test "a quit while the window is read keeps the last line" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.you.pause(2.5)
+        c.start()
+        c.play(2.5)
+        assert c.drain()
+        assert c.r.is_drained()
+        c.quit()
+        c.release_window()
+        assert c.texts() == [VILSAR]
+        assert c.state() == .Interrupted
+        c.close()
+    }
+}
+
+// ADR 0017 D13
+test "a stop while the window is read ends without it" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.play(10.5)
+        c.stop()
+        assert c.r.session.phase is .Idle
+        assert c.windows.len() == 1
+        c.release_window()
+        assert c.lines().len() == 2
+        assert c.state() == .Ready
+        c.close()
+    }
+}
+
+test "a paused meeting does not read the call window" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some("Orlen Pask")
+        c.say_lines([0.3, 0.3])
+        c.start()
+        c.play(5.5)
+        c.pause()
+        c.advance(60_000)
+        assert c.r.session.minute == 1
+        c.stop()
+        assert c.window_reads == 1
+        c.close()
+    }
+}
+
+test "resume reads the call window again" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some("Orlen Pask")
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(5.0)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(12.5)
+        c.start()
+        c.play(5.5)
+        assert c.texts() == [VILSAR]
+        c.window = .Some(TILES)
+        c.pause()
+        c.resume()
+        assert c.window_reads == 2
+        c.play(12.5)
+        c.stop()
+        assert c.window_reads == 2
+        assert c.texts() == [VILSAR, VELSAR]
+        c.close()
+    }
+}
+
+test "a call in a browser, and one in a language the dictionary skips, never read the window" {
+    provide { Machine } {
+        for is_french in [false, true] {
+            let c = words_call()?
+            c.window = .Some(TILES)
+            if is_french {
+                c.r.locale = "fr_FR"
+                c.start()
+            } else {
+                c.start_in(BROWSER)
+            }
+            c.stop()
+            assert c.window_reads == 0
+            c.close()
+        }
+    }
+}
+
+test "turning names on screen off mid call stops using the window" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some("$TILES\nBenkat Ruhl")
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.play(5.5)
+        assert c.texts() == [VELSAR]
+        c.r.session.uses_screen_words = false
+        c.play(10.5)
+        c.stop()
+        assert c.texts()[1] == "and binkut will ship it"
+        c.close()
+    }
+}
+
+test "a read for an earlier call does not apply to the next one" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.start()
+        let earlier = std.mem.take(mut c.windows)
+        c.stop()
+        c.window = .Some("Orlen Pask")
+        c.holds_window = false
+        c.say_lines([0.3, 0.3])
+        c.start()
+        c.play(5.5)
+        assert c.texts() == [VILSAR]
+        assert !c.r.window_read(earlier[0].0, awaaz.words.ScreenWords.from_text(TILES), c.now())
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == [VILSAR, VILSAR]
+        c.close()
+    }
+}
+
+test "a word added to the dictionary mid call corrects the next line" {
+    provide { Machine } {
+        let c = words_call()?
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.r.session.know(["Velsar Okonji"])
+        c.play(5.5)
+        c.use_vocabulary(known(["Benkat"]), [])
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == [VELSAR, "and Benkat will ship it"]
+        c.close()
+    }
+}
+
+fn one_line(level: f64, move window: Option<str>, words: [str], names: [str]) -> Vec<str> needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let c = words_call()?
+    c.window = move window
+    c.use_vocabulary(known(words), [])
+    c.say_lines([level])
+    c.start()
+    if !names.is_empty() { c.r.session.know(names) }
+    c.play(5.5)
+    c.stop()
+    let texts = c.texts()
+    c.close()
+    texts
+}
+
+test "a window word never replaces a common heard word, and still fixes a rare hearing" {
+    provide { Machine } {
+        assert one_line(0.5, .Some(CLAUDE_CHAT), [], [])? == ["the cloud costs went up"]
+        assert one_line(0.6, .Some("ask Kerim about it, then Kerim replied"), [], [])? == ["so Kerim shared the deck"]
+    }
+}
+
+test "a dictionary word in the window, and a given name, still correct a common hearing" {
+    provide { Machine } {
+        assert one_line(0.5, .Some("$CLAUDE_CHAT\nVelsar Okonji"), ["Claude"], [])? == ["the Claude costs went up"]
+        assert one_line(0.5, .None, [], ["Clowd Ferris"])? == ["the Clowd costs went up"]
+    }
+}
+
+test "a read that lands while paused is not used" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(8.0)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(15.5)
+        c.start()
+        c.engine.holds = true
+        c.play(5.5)
+        assert c.engine.inside is .Some(_)
+        c.pause()
+        c.release_window()
+        c.release_pieces()
+        assert c.texts() == [VILSAR]
+        c.window = .Some(OTHER_TILES)
+        c.resume()
+        assert c.window_reads == 2
+        c.play(15.5)
+        c.stop()
+        assert c.window_reads == 2
+        assert c.texts() == [VILSAR, "and Benkat will ship it"]
+        c.close()
+    }
+}
+
+test "a read in flight across pause and resume is dropped and the window read again" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.pause()
+        c.window = .Some(OTHER_TILES)
+        c.resume()
+        assert c.window_reads == 1
+        c.release_window()
+        assert c.window_reads == 2 && !c.r.session.reads_window()
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == [VILSAR, "and Benkat will ship it"]
+        c.close()
+    }
+}
+
+test "a read that crossed a pause starts no read while the meeting stops" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some(TILES)
+        c.holds_window = true
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.pause()
+        c.resume()
+        c.engine.holds = true
+        c.play(5.5)
+        c.stop()
+        assert c.r.session.phase is .Stopping(_)
+        c.release_window()
+        assert c.window_reads == 1
+        c.release_pieces()
+        c.close()
+    }
+}
+
+test "names given mid call correct the next line" {
+    provide { Machine } {
+        let c = words_call()?
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.play(5.5)
+        c.r.session.know(["Benkat Ruhl"])
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == [VILSAR, "and Benkat will ship it"]
+        c.close()
+    }
+}
+
+test "a learned rule leaving the matcher mid call stops correcting" {
+    provide { Machine } {
+        let c = words_call()?
+        let learned = awaaz.store.Vocabulary { replacements: [awaaz.core.Replacement { spoken: "zersell", written: "Zercel" }], learned: ["zersell"] }
+        c.use_vocabulary(learned.clone(), ["zersell"])
+        c.say_lines([0.7, 0.7])
+        c.start()
+        c.play(5.5)
+        c.use_vocabulary(learned, [])
+        c.play(10.5)
+        c.stop()
+        assert c.texts() == ["deploy it to Zercel today", "deploy it to zersel today"]
+        c.close()
+    }
+}
+
+test "with no names and an empty window a line is shaped as before" {
+    provide { Machine } {
+        let c = words_call()?
+        c.window = .Some("")
+        c.use_vocabulary(awaaz.store.Vocabulary { words: ["Benkat"], replacements: [awaaz.core.Replacement { spoken: "shared the deck", written: "sent the slides" }] }, [])
+        c.say_lines([0.3, 0.4])
+        c.start()
+        c.play(10.5)
+        c.stop()
+        assert c.window_reads == 1
+        assert c.texts() == ["so vilsar sent the slides", "and Benkat will ship it"]
+        c.close()
+    }
+}

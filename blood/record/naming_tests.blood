@@ -1,0 +1,427 @@
+/// Tests/AwaazTests/MeetNamingTests.swift, and the calls of MeetingLiveNamesTests.swift and MeetingLiveSpeakersTests.swift
+namespace awaaz.record
+
+const TAMSIN_ODILE: [(str, f64, f64); 3] = [("Tamsin Rook", 0.5, 2.5), ("Odile Fenwick", 5.0, 7.0), ("Tamsin Rook", 9.5, 11.5)]
+
+// ADR 0017 D47
+/// Meet says who speaks when, 0.3 s late, and never before what was played.
+fn Call.mark_meet(mut c: Call, turns: [(str, f64, f64)], from: f64) needs { Hands } {
+    if turns.is_empty() { return }
+    let .Some(recording) = c.r.session.recording() else { assert false; return }
+    let start = recording.started_at_ms
+    c.say_meet(.Roster { names: ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"], code: .Some("abc-defg-hij") }, start)
+    for (name, begins, ends) in turns {
+        c.say_meet(.Speaking { name: name.clone(), start_ms: start + late(begins) }, start + late(std.f64.max(begins, c.played - from)))
+        c.say_meet(.Stopped { name: name.clone(), end_ms: start + late(ends) }, start + late(std.f64.max(ends, c.played - from)))
+    }
+}
+fn late(seconds: f64) -> i64 { awaaz.audio.rounded((seconds + 0.3) * 1000.0).to_i64() }
+fn Call.say_meet(mut c: Call, signal: awaaz.models.MeetSignal, at_ms: i64) needs { Hands } {
+    c.r.meet_said(signal, 1, Moment { ms: at_ms, host: c.now().host })
+    c.settle()
+}
+
+/// Records three lines and one of the person's in `app`, and stops.
+fn Call.record(mut c: Call, app: str, turns: [(str, f64, f64)]) needs { Hands } {
+    let base = c.them.at
+    c.say_three_lines()
+    c.start_in(app)
+    c.mark_meet(turns, base)
+    c.play(base + 14.5)
+    assert c.lines().len() == 4
+    c.stop()
+    assert c.state() == .Ready
+    // The next call begins a minute later.
+    c.now_ms += 60_000
+}
+
+fn Call.rename(c: Call, label: i64, name: str) needs { Hands } {
+    for one in c.transcript().speakers {
+        if one.label == label {
+            let m = c.page()
+            assert m.rename(.Some(c.store), .Speaker { id: one.id }, name, c.now_ms) is .Some(_)
+            return
+        }
+    }
+    assert false
+}
+
+test "each voice of a browser call takes the name Meet marked over its lines" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.record(BROWSER, TAMSIN_ODILE)
+        assert c.speakers() == ["Tamsin Rook", "You", "Odile Fenwick", "Tamsin Rook"]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Meet), .Some(.Meet)]
+        assert c.labels() == [1, 2]
+        let (names, marks) = c.meet_kept()
+        assert names == ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"]
+        assert marks == ["Tamsin Rook", "Odile Fenwick", "Tamsin Rook"]
+        c.close()
+    }
+}
+
+/// The names and the marks of Meet the store kept.
+fn Call.meet_kept(c: Call) -> (Vec<str>, Vec<str>) needs { Hands } {
+    let read = try c.store.stored_meeting(c.meeting)
+    if read is .Ok(.Some(stored)) {
+        let names = [one.name.clone() for one in stored.names]
+        names.sort()
+        return (names, [one.name.clone() for one in stored.marks])
+    }
+    assert false
+    ([], [])
+}
+
+test "a voice keeps its name on a line Meet marked mostly for someone else" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0, 1])
+        c.say_three_lines()
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.0)
+        c.you.pause(5.0)
+        c.start_in(BROWSER)
+        c.mark_meet([("Tamsin Rook", 0.5, 2.5), ("Odile Fenwick", 5.0, 7.0), ("Tamsin Rook", 9.5, 11.5), ("Odile Fenwick", 14.5, 15.0), ("Tamsin Rook", 15.0, 17.0)], 0.0)
+        c.play(19.5)
+        assert c.lines().len() == 5 && c.voices.added.len() == 4
+        c.stop()
+        assert c.speakers() == ["Tamsin Rook", "You", "Odile Fenwick", "Tamsin Rook", "Odile Fenwick"]
+        c.close()
+    }
+}
+
+test "without speaker models each line takes its own Meet name" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.record(BROWSER, TAMSIN_ODILE)
+        assert c.speakers() == ["Tamsin Rook", "You", "Odile Fenwick", "Tamsin Rook"]
+        assert c.speaker_names() == [Option.Some("Tamsin Rook"), .Some("Odile Fenwick")]
+        c.close()
+    }
+}
+
+test "a browser call keeps its roster when Meet marked no one speaking" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.say_three_lines()
+        c.start_in(BROWSER)
+        c.say_meet(.Roster { names: ["Odile Fenwick", "You"], code: .Some("abc-defg-hij") }, c.now_ms)
+        c.play(14.5)
+        c.stop()
+        assert c.state() == .Ready
+        assert c.meet_kept() == (["Odile Fenwick"], [])
+        assert c.transcript().speakers.is_empty()
+        c.close()
+    }
+}
+
+test "a call outside a browser ignores Meet" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.record(CALL_APP, TAMSIN_ODILE)
+        assert c.speakers() == ["Speaker 1", "You", "Speaker 2", "Speaker 1"]
+        assert c.meet_kept() == ([], [])
+        c.close()
+    }
+}
+
+// ADR 0011 D373
+test "renaming a Meet name renames every line of its voice" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.record(BROWSER, TAMSIN_ODILE)
+        c.rename(1, "Tam")
+        assert c.speakers() == ["Tam", "You", "Odile Fenwick", "Tam"]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Person), .Some(.Meet)]
+        c.close()
+    }
+}
+
+// ADR 0007 D114
+test "a voice Meet named is named by its voiceprint on a later call outside Meet" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { centroids: [[1.0, 0.1, 0.0], [0.0, 1.0, 0.1]], speech: [60.0, 45.0], ..some_voices([0, 1, 0]) }
+        c.record(BROWSER, TAMSIN_ODILE)
+        assert c.speakers() == ["Tamsin Rook", "You", "Odile Fenwick", "Tamsin Rook"]
+        c.voices = FakeVoices { centroids: [[0.05, 1.0, 0.1], [1.0, 0.12, 0.02]], speech: [40.0, 50.0], ..some_voices([0, 1, 0]) }
+        c.record(CALL_APP, [])
+        assert c.speakers() == ["Odile Fenwick", "You", "Tamsin Rook", "Odile Fenwick"]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Voiceprint), .Some(.Voiceprint)]
+        c.close()
+    }
+}
+
+// ADR 0007 D114
+test "a name the person gave is remembered on the next call and Meet still wins" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { centroids: [[0.2, 0.0, 1.0]], speech: [50.0], ..some_voices([0, 0, 0]) }
+        c.record(CALL_APP, [])
+        assert c.speakers() == ["Speaker 1", "You", "Speaker 1", "Speaker 1"]
+        c.rename(1, "Wren Halloway")
+        c.voices = FakeVoices { centroids: [[0.25, 0.05, 1.0]], speech: [40.0], ..some_voices([0, 0, 0]) }
+        c.record(CALL_APP, [])
+        assert c.speakers() == ["Wren Halloway", "You", "Wren Halloway", "Wren Halloway"]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Voiceprint)]
+        c.voices = FakeVoices { centroids: [[0.2, 0.02, 1.0]], speech: [40.0], ..some_voices([0, 0, 0]) }
+        c.record(BROWSER, [("Juno Achterberg", 0.5, 2.5), ("Juno Achterberg", 5.0, 7.0), ("Juno Achterberg", 9.5, 11.5)])
+        assert c.speakers() == ["Juno Achterberg", "You", "Juno Achterberg", "Juno Achterberg"]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Meet)]
+        c.close()
+    }
+}
+
+fn Call.row_speakers(c: Call) -> Vec<Option<str>> { [row.speaker() for row in c.r.session.excerpt.rows] }
+
+// ADR 0017 D45
+test "a browser call's lines show the name Meet marks as they are heard" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.say_three_lines()
+        c.start_in(BROWSER)
+        c.mark_meet(TAMSIN_ODILE, 0.0)
+        assert c.r.session.people == ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"]
+        c.play(14.5)
+        assert c.row_speakers() == [Option.Some("Tamsin Rook"), .None, .Some("Odile Fenwick"), .Some("Tamsin Rook")]
+        c.stop()
+        assert c.r.session.people.is_empty()
+        c.close()
+    }
+}
+
+// ADR 0017 D45
+test "a line heard before its mark is named in place when the mark arrives" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.say_three_lines()
+        c.start_in(BROWSER)
+        c.play(14.5)
+        let ids = [row.id for row in c.r.session.excerpt.rows]
+        assert c.row_speakers() == [Option.None, .None, .None, .None]
+        c.mark_meet([("Odile Fenwick", 5.0, 7.0)], 0.0)
+        assert [row.id for row in c.r.session.excerpt.rows] == ids
+        assert c.row_speakers() == [Option.None, .None, .Some("Odile Fenwick"), .None]
+        c.close()
+    }
+}
+
+test "a call outside a browser shows no Meet names while it records" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.say_three_lines()
+        c.start()
+        c.mark_meet(TAMSIN_ODILE, 0.0)
+        c.play(14.5)
+        assert c.r.session.people.is_empty()
+        assert c.row_speakers() == [Option.None, .None, .None, .None]
+        c.close()
+    }
+}
+
+// The calls of MeetingLiveSpeakersTests.
+
+fn Call.say_and_settle(mut c: Call) {
+    c.them.pause(0.5)
+    c.them.say(2.0, 0.3)
+    c.them.pause(2.5)
+    c.them.say(2.0, 0.4)
+    c.them.pause(2.5)
+    c.them.say(2.0, 0.25)
+    c.them.pause(15.0)
+    c.you.pause(27.0)
+}
+
+const ONE_TWO_ONE: [str; 3] = ["Speaker 1", "Speaker 2", "Speaker 1"]
+
+/// A call whose panel shows its three lines' speakers, each held.
+fn Call.show_speakers(mut c: Call) needs { Hands } {
+    c.voices = FakeVoices { tells: true, ..some_voices([1, 0, 1]) }
+    c.say_and_settle()
+    c.start()
+    c.play(26.0)
+    assert c.shown() == ONE_TWO_ONE
+    assert c.holds_all()
+}
+
+// ADR 0016 D25
+test "call lines read their speaker before the call ends as the saved meeting does" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.show_speakers()
+        let silences = c.voices.silences.clone()
+        assert !silences.is_empty()
+        for i in 1..silences.len() { assert silences[i - 1] <= silences[i] }
+        for (start, end) in c.voices.added { for at in silences { assert !(at > start + 0.000001 && at < end) } }
+        let offers = c.voices.offers.clone()
+        for i in 0..offers.len() {
+            if offers[i].0 != offers[i].1 { continue }
+            for later in offers[i + 1..] { assert later.0 >= offers[i].0 - 0.000001 }
+        }
+        c.stop()
+        assert c.line_labels() == [1, 2, 1]
+        c.close()
+    }
+}
+
+// ADR 0016 D28
+test "the meeting page reads the speakers the panel shows while the call records" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.show_speakers()
+        assert c.speakers() == ONE_TWO_ONE
+        assert c.state() == .Recording
+        c.close()
+    }
+}
+
+// ADR 0016 D28
+test "a meeting ended at quit keeps the speakers the panel showed" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.show_speakers()
+        c.quit()
+        assert c.state() == .Interrupted
+        assert c.speakers() == ONE_TWO_ONE
+        c.close()
+    }
+}
+
+// The calls of MeetingLiveNamesTests.
+
+fn invite(title: str, link: Option<str>, others: [awaaz.meetings.CalendarEvent.Attendee]) -> FakeCalendar {
+    let attendees: Vec<awaaz.meetings.CalendarEvent.Attendee> = [guest("Mira Castellanos", "mira@kestrel.example", true)]
+    for one in others { attendees.push(one.clone()) }
+    FakeCalendar { is_granted: true, events: [awaaz.meetings.CalendarEvent { services: awaaz.meetings.CalendarEvent.services_in(.None, link, .None), ..event_at(title, -60, 1800, attendees) }] }
+}
+fn zoom_link() -> Option<str> { .Some("https://zoom.us/j/4155550123") }
+fn one_on_one(link: Option<str>) -> FakeCalendar { invite("Tamsin and Mira", link, [guest("Tamsin Hale", "tamsin@orbitlabs.example", false)]) }
+fn three_of_us() -> FakeCalendar { invite("Three of us", zoom_link(), [guest("Tamsin Hale", "tamsin@orbitlabs.example", false), guest("Ines Okafor", "ines@orbitlabs.example", false)]) }
+fn Call.invited(c: Call) -> Option<str> { if c.r.session.event_context() is .Some(context) { context.invited.clone() } else { .None } }
+
+test "a call with one other invitee names every call line live and in the saved meeting" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { tells: true, ..some_voices([0, 0, 0]) }
+        c.calendar = one_on_one(zoom_link())
+        c.say_and_settle()
+        c.start_in(ZOOM)
+        assert c.invited() == .Some("Tamsin Hale")
+        c.play(3.5)
+        assert c.shown() == ["Tamsin Hale"]
+        c.play(26.0)
+        assert c.holds_all()
+        assert c.shown() == ["Tamsin Hale", "Tamsin Hale", "Tamsin Hale"]
+        c.stop()
+        assert c.speaker_names() == [Option.Some("Tamsin Hale")]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Calendar)]
+        assert c.line_labels() == [1, 1, 1]
+        c.close()
+    }
+}
+
+test "a call with two other invitees names no one from the calendar" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { tells: true, ..some_voices([0, 1, 0]) }
+        c.calendar = three_of_us()
+        c.say_and_settle()
+        c.start_in(ZOOM)
+        assert c.event_title() is .Some(_)
+        c.play(26.0)
+        assert c.shown() == ONE_TWO_ONE
+        c.stop()
+        assert c.speaker_names() == [Option.None, .None]
+        c.close()
+    }
+}
+
+fn Call.talk_of_three(mut c: Call) needs { Hands } {
+    c.engine.script = [(30, "the build is green"), (40, "thanks Tamsin"), (25, "the notes are out"), (35, "the rest can wait")]
+    c.calendar = three_of_us()
+    c.say_and_settle()
+    c.start_in(ZOOM)
+    assert c.event_title() is .Some(_)
+    c.play(26.0)
+    assert c.shown() == ONE_TWO_ONE
+}
+
+// ADR 0016 D18
+// ADR 0017 D72
+test "a call of several whose end sort fails still reads the talk for names" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { tells: true, finish_fails: true, ..some_voices([0, 1, 0]) }
+        c.talk_of_three()
+        c.stop()
+        assert c.state() == .Ready
+        assert c.speaker_names() == [Option.None, .None]
+        assert c.clues() == [Option.Some("Tamsin Hale"), .None]
+        c.close()
+    }
+}
+
+// ADR 0016 D18
+// ADR 0017 D72
+test "a call of several whose voice pass dies mid call still reads the talk for names" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { tells: true, fails_after: .Some(3), ..some_voices([0, 1, 0]) }
+        c.talk_of_three()
+        c.them.say(2.0, 0.35)
+        c.them.pause(3.0)
+        c.you.pause(5.0)
+        c.play(31.0)
+        assert c.lines().len() == 4 && !c.r.has_running_worker()
+        assert c.is_recording()
+        assert c.voices.log == ["added", "added", "added", "failed"]
+        c.stop()
+        assert c.voices.finishes == 0
+        assert c.state() == .Ready
+        assert [line.speaker_id is .Some(_) for line in c.lines()] == [true, true, true, false]
+        assert c.speaker_names() == [Option.None, .None]
+        assert c.clues() == [Option.Some("Tamsin Hale"), .None]
+        c.close()
+    }
+}
+
+test "an event with no call link names no one" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = FakeVoices { tells: true, ..some_voices([0, 0, 0]) }
+        c.calendar = one_on_one(.None)
+        c.say_and_settle()
+        c.start_in(ZOOM)
+        assert c.event_title() is .Some(_) && c.invited() is .None
+        c.play(26.0)
+        assert c.holds_all()
+        assert c.shown() == ["Speaker 1", "Speaker 1", "Speaker 1"]
+        c.stop()
+        assert c.speaker_names() == [Option.None]
+        c.close()
+    }
+}
+
+// ADR 0013 D424
+test "an invitee alone names the saved lines with no sort and no marks" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices.holds_start = true
+        c.calendar = one_on_one(zoom_link())
+        c.say_and_settle()
+        c.start_in(ZOOM)
+        assert c.invited() == .Some("Tamsin Hale")
+        c.play(26.0)
+        assert c.shown() == ["Tamsin Hale", "Tamsin Hale", "Tamsin Hale"]
+        c.release_voices()
+        assert !c.r.has_running_worker()
+        c.stop()
+        assert c.speaker_names() == [Option.Some("Tamsin Hale")]
+        assert c.sources() == [Option.Some(awaaz.store.MeetingSpeakerRecord.NameSource.Calendar)]
+        assert c.line_labels() == [1, 1, 1]
+        c.close()
+    }
+}

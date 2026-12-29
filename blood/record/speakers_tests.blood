@@ -1,0 +1,436 @@
+/// Tests/AwaazTests/MeetingSpeakersTests.swift
+namespace awaaz.record
+
+const UNSORTED_LINES: [str; 4] = ["Them", "You", "Them", "Them"]
+
+// ADR 0016 D16
+test "a call ends with its lines sorted into speakers" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([1, 0, 1])
+        c.begin_three_lines()
+        c.play_three_lines()
+        assert c.transcript().speakers.is_empty()
+        c.stop()
+        assert c.state() == .Ready
+        assert c.labels() == [1, 2]
+        for one in c.transcript().speakers { assert one.name is .None && one.name_source is .None }
+        assert [line.track for line in c.lines()] == [awaaz.store.MeetingLineRecord.Track.Call, .You, .Call, .Call]
+        assert c.line_labels() == [1, 0, 2, 1]
+        assert c.speakers() == ["Speaker 1", "You", "Speaker 2", "Speaker 1"]
+        assert c.added_starts() == [line.start for line in c.lines() if line.track == .Call]
+        assert c.voices.log == ["added", "added", "added"]
+        assert c.voices.finishes == 1
+        assert c.r.last_unsorted is .None
+        assert c.has_no_audio()
+        c.close()
+    }
+}
+
+test "a call sorted into speakers is shown in the list of meetings" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([1, 0, 1])
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        let m = c.page()
+        assert m.rows.len() == 1
+        assert m.rows[0].id == c.meeting && m.rows[0].state == .Ready && m.rows[0].app_name == "Call"
+        assert m.rows[0].preview == .Some("welcome to awaz")
+        assert m.can_change_open()
+        c.close()
+    }
+}
+
+// ADR 0016 D15
+test "a line no voice covers stays unsorted" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, -1, 0])
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        assert c.state() == .Ready
+        assert c.labels() == [1]
+        assert c.speakers() == ["Speaker 1", "You", "Them", "Speaker 1"]
+        c.close()
+    }
+}
+
+// ADR 0016 D16
+test "the meeting is sorting until its voices are sorted" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_finish = true
+        c.begin_three_lines()
+        c.play_three_lines()
+        let m = c.page()
+        assert listed_state(m, c.meeting) == .Some(.Recording)
+        c.follow(mut m)
+        c.stop()
+        assert c.voices.is_finishing()
+        assert c.state() == .Sorting
+        assert c.transcript().meeting.ended_at_ms is .Some(_)
+        assert !(c.r.session.phase is .Idle)
+        assert c.speakers() == UNSORTED_LINES
+        assert !c.start_from(found())
+        c.follow(mut m)
+        assert listed_state(m, c.meeting) == .Some(.Sorting)
+        assert !m.can_change_open()
+        let _ = m.rename(.Some(c.store), .Them, "Mum", c.now_ms)
+        assert c.transcript().speakers.is_empty()
+        c.release_voices()
+        assert c.state() == .Ready
+        assert c.speakers() == ["Speaker 1", "You", "Speaker 2", "Speaker 1"]
+        c.follow(mut m)
+        assert listed_state(m, c.meeting) == .Some(.Ready) && m.can_change_open()
+        c.close()
+    }
+}
+
+// ADR 0016 D16
+test "a name given once sorted stays" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([1, 0, 1])
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        let m = c.page()
+        assert m.can_change_open()
+        let _ = m.rename(.Some(c.store), .Speaker { id: c.transcript().speakers[0].id }, "Priya", c.now_ms)
+        assert c.speakers() == ["Priya", "You", "Speaker 2", "Priya"]
+        c.stop()
+        c.quit()
+        c.r = MeetingRecorder.new()
+        assert c.r.open(c.store)
+        assert c.voices.finishes == 1
+        assert c.state() == .Ready
+        assert c.speakers() == ["Priya", "You", "Speaker 2", "Priya"]
+        c.close()
+    }
+}
+
+// ADR 0016 D17
+test "dictation while the voices are sorted never waits" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_finish = true
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        assert c.voices.is_finishing()
+        c.press()
+        c.release()
+        assert c.voices.is_finishing()
+        c.release_voices()
+        assert c.state() == .Ready
+        c.close()
+    }
+}
+
+// ADR 0016 D17
+test "a held speaker pass holds no line of the call" {
+    provide { Machine } {
+        for is_warmed in [false, true] {
+            let c = Call.new()?
+            c.voices = some_voices([0, 1, 0])
+            c.begin_three_lines()
+            if is_warmed {
+                c.play(4.0)
+                assert c.voices.added.len() == 1
+            }
+            c.voices.holds_adds = true
+            c.play(if is_warmed { 8.5 } else { 4.0 })
+            assert c.voices.is_adding()
+            c.press()
+            c.release()
+            assert c.voices.is_adding()
+            c.release_voices()
+            c.play(14.5)
+            c.stop()
+            assert [line.id for line in c.lines() if line.track == .Call].len() == 3
+            c.close()
+        }
+    }
+}
+
+// ADR 0016 D17
+test "a held start of the speaker pass costs no piece of the call" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_start = true
+        c.begin_three_lines()
+        assert c.voices.held is .Some(.Start)
+        c.press()
+        c.release()
+        assert c.voices.held is .Some(.Start)
+        c.play(14.5)
+        c.release_voices()
+        c.stop()
+        assert [line.id for line in c.lines() if line.track == .Call].len() == 3
+        assert c.voices.added.len() == 3
+        assert c.voices.starts == 1
+        c.close()
+    }
+}
+
+// ADR 0016 D16
+test "a stuck worker times out without holding the meeting" {
+    provide { Machine } {
+        for holds_finish in [false, true] {
+            let c = Call.new()?
+            c.voices = some_voices([0, 1, 0])
+            if holds_finish { c.voices.holds_finish = true } else { c.voices.holds_adds = true }
+            c.begin_three_lines()
+            c.play(9.0)
+            assert c.engine.pieces_heard == 3
+            c.engine.holds = true
+            c.play(14.5)
+            assert c.engine.inside is .Some(_)
+            c.stop()
+            assert c.r.session.phase is .Stopping(_)
+            assert c.r.next_due() is .None
+            c.advance(3_000)
+            c.release_pieces()
+            assert c.r.session.phase is .Sorting(_)
+            assert if holds_finish { c.voices.is_finishing() } else { c.voices.is_adding() }
+            assert c.due_in() == .Some(5_000)
+            assert c.lines().len() == 4
+            assert c.state() == .Sorting
+            c.advance(4_999)
+            assert c.r.session.phase is .Sorting(_)
+            assert c.state() == .Sorting
+            c.advance(1)
+            assert c.r.next_due() is .None
+            assert c.r.session.phase is .Idle
+            assert c.state() == .Ready
+            assert c.lines().len() == 4
+            assert c.speakers() == UNSORTED_LINES
+            assert c.r.last_unsorted == .Some(.Deadline)
+
+            let m = c.page()
+            let _ = m.rename(.Some(c.store), .Them, "Priya", c.now_ms)
+            let first = c.meeting
+            let renamed = c.transcript()
+            assert c.speaker_names() == [Option.Some("Priya")]
+
+            c.them.pause(1.0)
+            c.them.say(2.0, 0.5)
+            c.them.pause(2.5)
+            c.next_call()
+            assert c.meeting != first
+            c.play(20.0)
+            assert c.heard() == ["this is dictation"]
+            let next = c.transcript()
+            assert c.voices.cancellations == 1
+            c.release_voices()
+            assert !c.r.has_running_worker()
+            assert c.transcript_of(first) == renamed
+            assert c.transcript() == next
+            c.stop()
+            assert c.r.last_unsorted == .Some(.Busy)
+            assert c.state() == .Ready
+            assert c.lines() == next.lines
+            assert c.transcript().speakers == next.speakers
+            assert c.voices.finishes == if holds_finish { 1 } else { 0 }
+            c.close()
+        }
+    }
+}
+
+test "a cancelled step that never answers cannot hold stop" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_finish = true
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        assert c.voices.is_finishing()
+        c.advance(FINISH_BUDGET_MS)
+        assert c.state() == .Ready
+        assert c.lines().len() == 4
+        c.next_call()
+        assert c.voices.cancellations == 1
+        assert c.voices.is_finishing()
+        c.close()
+    }
+}
+
+test "a rejected sorting write falls back to ready with every line" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.run_script("CREATE TRIGGER reject_sorting BEFORE UPDATE OF state ON meetings WHEN NEW.state = 'sorting' BEGIN SELECT RAISE(ABORT, 'test sorting write'); END")
+        c.begin_three_lines()
+        c.play_three_lines()
+        let lines = c.lines()
+        c.stop()
+        assert c.state() == .Ready
+        assert c.transcript().meeting.ended_at_ms is .Some(_)
+        assert c.transcript().speakers.is_empty()
+        assert c.lines() == lines
+        c.close()
+    }
+}
+
+test "the sorting write consumes the original deadline" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_finish = true
+        c.begin_three_lines()
+        c.play_three_lines()
+        let lines = c.lines()
+        c.holds_store = true
+        c.stop()
+        assert c.jobs.len() == 1
+        c.now_ms += FINISH_BUDGET_MS + 1_000
+        c.release_store()
+        assert c.r.session.phase is .Idle
+        c.release_voices()
+        assert c.state() == .Ready
+        assert c.transcript().speakers.is_empty()
+        assert c.lines() == lines
+        c.close()
+    }
+}
+
+// ADR 0016 D21
+test "a backlog of heard pieces is still sorted" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0; 12])
+        for _ in 0..12 {
+            c.them.say(2.0, 0.3)
+            c.them.pause(2.0)
+        }
+        c.voices.holds_adds = true
+        c.start()
+        c.play(4.0)
+        assert c.voices.is_adding()
+        c.play(48.0)
+        assert c.lines().len() == 12
+        c.release_voices()
+        c.stop()
+        assert c.state() == .Ready
+        assert c.lines().len() == 12
+        assert c.added_starts() == [line.start for line in c.lines()]
+        assert c.voices.cancellations == 0
+        assert c.labels() == [1]
+        for line in c.lines() { assert line.speaker_id is .Some(_) }
+        c.close()
+    }
+}
+
+test "without speaker models the call lines stay unsorted" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        assert c.state() == .Ready
+        assert c.transcript().speakers.is_empty()
+        assert c.speakers() == UNSORTED_LINES
+        assert c.r.last_unsorted == .Some(.NoModels)
+        assert Unsorted.NoModels.reason() == "no speaker models in this build"
+        c.close()
+    }
+}
+
+// ADR 0016 D18
+test "a pass that fails leaves the lines unsorted and the meeting ready" {
+    provide { Machine } {
+        for add_fails in [true, false] {
+            let c = Call.new()?
+            c.voices = some_voices([0, 1, 0])
+            if add_fails { c.voices.fails_after = .Some(0) } else { c.voices.finish_fails = true }
+            c.begin_three_lines()
+            c.play(14.5)
+            assert c.lines().len() == 4
+            c.stop()
+            assert c.state() == .Ready
+            assert c.transcript().speakers.is_empty()
+            assert c.lines().len() == 4
+            assert c.speakers() == UNSORTED_LINES
+            assert c.voices.log == if add_fails { ["failed"] } else { ["added", "added", "added"] }
+            assert c.voices.finishes == if add_fails { 0 } else { 1 }
+            assert c.r.last_unsorted == .Some(.Failed)
+            c.close()
+        }
+    }
+}
+
+// ADR 0017 D14
+test "a quit during assignment keeps the whole meeting" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_finish = true
+        c.begin_three_lines()
+        c.play_three_lines()
+        c.stop()
+        c.holds_store = true
+        c.release_voices()
+        assert c.jobs.len() == 1
+        // The app runs what the store was asked before it quits; the answer comes too late.
+        for one in c.jobs { let _ = one.job.run(c.store) }
+        c.jobs.clear()
+        c.quit()
+        let kept = c.transcript()
+        assert kept.meeting.state == .Ready
+        assert kept.speakers.len() == 2
+        assert kept.lines.len() == 4
+        for line in kept.lines { assert line.track != .Call || line.speaker_id is .Some(_) }
+        assert c.r.open(c.store)
+        assert c.transcript() == kept
+        c.close()
+    }
+}
+
+test "finishing after the cutoff or a quit does not publish" {
+    provide { Machine } {
+        for quits in [false, true] {
+            let c = Call.new()?
+            c.voices = some_voices([0, 1, 0])
+            c.voices.holds_finish = true
+            c.begin_three_lines()
+            c.play_three_lines()
+            c.stop()
+            assert c.voices.is_finishing()
+            // The cutoff passed and its timer has not fired.
+            if quits { c.quit() } else { c.now_ms += FINISH_BUDGET_MS + 1_000 }
+            c.release_voices()
+            assert c.state() == if quits { awaaz.store.MeetingRecord.State.Sorting } else { .Ready }
+            assert c.transcript().speakers.is_empty()
+            assert c.lines().len() == 4
+            if quits {
+                assert c.r.open(c.store)
+                assert c.state() == .Interrupted
+            }
+            c.close()
+        }
+    }
+}
+
+test "a failed assignment falls back to ready with every line" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.run_script("CREATE TRIGGER reject_speakers BEFORE INSERT ON meeting_speakers BEGIN SELECT RAISE(ABORT, 'test speaker write'); END")
+        c.begin_three_lines()
+        c.play_three_lines()
+        let lines = c.lines()
+        c.stop()
+        assert c.voices.finishes == 1
+        assert c.state() == .Ready
+        assert c.transcript().speakers.is_empty()
+        assert c.lines() == lines
+        c.close()
+    }
+}
