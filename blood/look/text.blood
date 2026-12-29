@@ -5,7 +5,10 @@ const MONO: u8 = 16
 const MONO_MEDIUM: u8 = 17
 const MONO_SEMIBOLD: u8 = 18
 
-const LINUX: u8 = 0
+/// Linux's face for large type: San Francisco sets large letters closer than Inter does, and so does Inter Display.
+const DISPLAY_SEMIBOLD: u8 = 19
+const DISPLAY_FROM: f32 = 19.0
+
 const MAC: u8 = 1
 
 /// Gives a window the monospaced weights the system faces lack. Call it once, just after opening the window.
@@ -14,6 +17,7 @@ pub fn register_faces(mut window: ui.Window) needs { ui.WindowHost } {
     let _ = window.font(MONO, family, 0)
     let _ = window.font(MONO_MEDIUM, family, 1)
     let _ = window.font(MONO_SEMIBOLD, family, 2)
+    if std.os.target_os() != MAC { let _ = window.font(DISPLAY_SEMIBOLD, "Inter Display", 2) }
 }
 
 pub fn Type.face(t: Type) -> u8 {
@@ -24,6 +28,7 @@ pub fn Type.face(t: Type) -> u8 {
             .Semibold | .Bold => MONO_SEMIBOLD
         }
     }
+    if t.weight == .Semibold && t.size >= DISPLAY_FROM && std.os.target_os() != MAC { return DISPLAY_SEMIBOLD }
     match t.weight {
         .Light => ui.FACE_LIGHT
         .Regular => ui.FACE_REGULAR
@@ -36,6 +41,7 @@ pub fn Type.face(t: Type) -> u8 {
 /// How tall SwiftUI makes a line of this type, read off the Swift pictures.
 pub fn Type.line(t: Type) -> f32 {
     let s = t.size
+    if t.mono && s == 11.0 { return 13.0 }
     if s >= 26.0 { 30.0 * s / 26.0 } else if s >= 20.0 { (s * 1.19).ceil() } else if s >= 19.0 { 23.0 } else if s >= 17.0 { 21.0 }
     else if s >= 15.0 { 19.0 } else if s >= 13.0 { 16.0 } else if s >= 12.0 { 15.0 } else if s >= 11.0 { 14.0 } else if s >= 10.5 { 13.0 } else { (s * 1.2).ceil() }
 }
@@ -48,7 +54,10 @@ pub fn Type.font(t: Type, spacing: f32) -> ui.Font {
 /// One line of text as tall as SwiftUI makes it.
 pub fn Look.text<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, color: ui.Color) {
     let style = v.style(ui.Style { font: t.font(0.0), color: .Some(color) })
-    v.text_box(key, text, .Hug, .Fixed(t.line()), style)
+    // JetBrains Mono has no narrow space, which macOS writes before AM and PM.
+    if t.mono && std.os.target_os() != MAC {
+        v.text_box(key, std.text.replace(text, "\u{202F}", " "), .Hug, .Fixed(t.line()), style)
+    } else { v.text_box(key, text, .Hug, .Fixed(t.line()), style) }
 }
 
 /// How much of `spacing` the engine puts above the first line; SwiftUI puts none there.

@@ -86,4 +86,4 @@ pub fn Move.token(m: Move) -> motion.Token {
 }
 
 /// A SwiftUI shadow's radius times this is `Style.shadow_blur`.
-pub const SHADOW_BLUR: f32 = 1.0
+pub const SHADOW_BLUR: f32 = 2.0

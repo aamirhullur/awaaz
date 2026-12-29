@@ -106,13 +106,13 @@ pub fn Look.trace<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, levels: [f64], w
     }
 }
 
-/// A line of dashes across what its row leaves.
+/// A line of dashes `width` long, in a box two points high whose lower one it fills, so that it stands on whole pixels in a row of even height.
 pub fn Look.dashes<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, width: f32, color: ui.Color) {
     let period = 2.0 * Journal.QUIET_DASH
-    v.canvas_static(key, ui.Size { w: width, h: 1.0 }) { mut c =>
+    v.canvas_static(key, ui.Size { w: width, h: 2.0 }) { mut c =>
         let x: f32 = 0.0
         while x < width {
-            c.line(ui.canvas.Pt.new(x, 0.5), ui.canvas.Pt.new(std.num.min(x + Journal.QUIET_DASH, width), 0.5), ui.canvas.StrokeStyle { width: 1.0, ink: color })
+            c.line(ui.canvas.Pt.new(x, 1.5), ui.canvas.Pt.new(std.num.min(x + Journal.QUIET_DASH, width), 1.5), ui.canvas.StrokeStyle { width: 1.0, ink: color })
             x += period
         }
     }

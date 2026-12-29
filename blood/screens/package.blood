@@ -3,6 +3,7 @@ Package {
     name: "awaaz.screens"
     entry: "awaaz.screens.main"
     caps: [.Clock, .Env, .Fs, .Random, .Scheduler, .Stdio]
+    test_caps: [.Env, .Stdio]
     ffi: Ffi {}
     deps: [
         Dep { name: "awaaz.look", allow_ffi: true }

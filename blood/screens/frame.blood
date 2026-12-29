@@ -109,7 +109,7 @@ fn row(l: awaaz.look.Look, mut v: ui.View<FrameMsg>, side: Sidebar, p: Page) {
     let style = v.style(ui.Style {
         bg: if is_selected { .Some(l.selection(on)) } else { .None }
         hover_bg: .Some(if is_selected { l.selection(on) } else { l.hover(on) })
-        radius: awaaz.look.Sidebar.ROW_RADIUS, squircle: true
+        radius: awaaz.look.Sidebar.ROW_RADIUS
     })
     let left = awaaz.look.Sidebar.PADDING.left
     v.row(p.key(), ui.Box { pad: ui.Insets { left, right: awaaz.look.Sidebar.PADDING.right + LIST_END, bottom: awaaz.look.Sidebar.ROW_GAP } }) { mut v =>

@@ -130,6 +130,8 @@ pub fn Look.toggle<Msg>(l: Look, mut v: ui.View<Msg>, key: str, name: str, is_on
     if enabled { v.on_click(move msg) }
 }
 
+const FIELD_SYMBOL: f32 = 15.0
+
 pub struct FieldLook {
     pub invalid: bool = false
     /// Draws the ring of a field that has the focus.
@@ -149,7 +151,7 @@ pub fn Look.field<Msg>(l: Look, mut v: ui.View<Msg>, key: str, hint: str, value:
             v.rect("ring", ui.Box { style: halo, ..ui.Box.fixed(width + 2.0 * ring, Field.HEIGHT + 2.0 * ring) })
         }
         v.row("face", ui.Box { h: .Fixed(Field.HEIGHT), align: .Center, gap: Spacing.SM, pad: ui.Insets.xy(Field.PADDING, 0.0), style: face }) { mut v =>
-            if !look.symbol.is_empty() { l.symbol(mut v, "symbol", look.symbol, Font.SETTINGS_BODY, l.text_tertiary()) }
+            if !look.symbol.is_empty() { l.symbol_in(mut v, "symbol", look.symbol, Font.SETTINGS_BODY, FIELD_SYMBOL, l.text_tertiary()) }
             let bare = v.style(ui.Style { font: Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_primary()), pad: ui.Insets.xy(0.0, 0.0) })
             v.field("input", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(Font.SETTINGS_BODY.line()), style: bare }, send)
         }

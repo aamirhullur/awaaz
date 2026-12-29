@@ -1,0 +1,62 @@
+namespace awaaz.screens
+
+fn opened() -> awaaz.models.HistoryModel {
+    let m = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
+    for record in Sample.takes() { m.rows.push(awaaz.models.HistoryRow.new(record.clone())) }
+    m.set_filter(.All)
+    m
+}
+
+/// Sends `msgs` to a page without a store.
+fn sent(mut page: TakesPage, mut m: awaaz.models.HistoryModel, move msg: TakesMsg) -> TakesWish needs { awaaz.store.StoreHost } { takes_update(mut page, mut m, .None, move msg, Sample.NOW_MS) }
+
+test "a click selects one take, and a click with Command adds another" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = opened()
+        let _ = sent(mut page, mut m, .Select(Sample.take_id(2)))
+        let _ = sent(mut page, mut m, .Select(Sample.take_id(3)))
+        assert m.selection.len() == 1
+        let _ = sent(mut page, mut m, .AddToSelection(Sample.take_id(5)))
+        assert m.selection.len() == 2 && m.selection.contains(Sample.take_id(3))
+        let _ = sent(mut page, mut m, .AddToSelection(Sample.take_id(3)))
+        assert m.selection.len() == 1 && m.selection.contains(Sample.take_id(5))
+        let _ = sent(mut page, mut m, .ClearSelection)
+        assert m.selection.len() == 0
+    } }
+}
+
+test "changing the selection stops what plays" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage { playback: Playback { take: .Some(Sample.take_id(6)), is_playing: true } }
+        let m = opened()
+        assert sent(mut page, mut m, .Select(Sample.take_id(2))) is .StopPlaying
+        assert page.playback == Playback {}
+        assert sent(mut page, mut m, .Select(Sample.take_id(3))) is .None
+    } }
+}
+
+test "copying gives the text and marks the take" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = opened()
+        let wish = sent(mut page, mut m, .Copy(Sample.take_id(5)))
+        assert wish is .CopyText(text) && text == "On my way, see you soon."
+        assert page.copied == .Some(Sample.take_id(5))
+    } }
+}
+
+test "deleting several asks first, and one take is pasted at a time" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = opened()
+        let _ = sent(mut page, mut m, .Select(Sample.take_id(2)))
+        let _ = sent(mut page, mut m, .AddToSelection(Sample.take_id(3)))
+        assert sent(mut page, mut m, .DeleteSelection) is .None
+        assert page.deleting is .Some(ids) && ids.len() == 2
+        let _ = sent(mut page, mut m, .DeleteCancelled)
+        assert page.deleting is .None
+        assert sent(mut page, mut m, .PasteAgain(Sample.take_id(4))) is .PasteAgain(_)
+        assert sent(mut page, mut m, .PasteAgain(Sample.take_id(8))) is .None
+    } }
+}
