@@ -27,6 +27,17 @@ def folders_by_name(root: Path) -> dict[str, Path]:
     return found
 
 
+def needed(roots: list[str], folders: dict[str, Path]) -> set[str]:
+    """What these packages depend on, with their dependencies' own: the rest of the workspace has nothing to do with drawing."""
+    found, waiting = set(), list(roots)
+    while waiting:
+        name = waiting.pop()
+        if name in folders and name not in found:
+            found.add(name)
+            waiting += re.findall(r'Dep \{ name: "([^"]+)"', (folders[name] / "package.blood").read_text())
+    return found
+
+
 def refresh(source: Path, target: Path, skip: set[Path]) -> None:
     """Copies what changed, and removes what is gone; a file left alone keeps the compiler's cache good."""
     kept = set()
@@ -54,15 +65,16 @@ def main() -> int:
     workspace = work / "workspace"
     members = []
     library = folders_by_name(checkout / "pkg")
-    for name in re.findall(r'name: "([^"]+)"', (HERE / "package.lock").read_text()):
-        if name not in library:
-            continue
+    ours = folders_by_name(HERE)
+    wanted = needed(["awaaz.screens"], library | ours)
+    for name in sorted(wanted & library.keys()):
         folder = library[name]
         inner = {p for p in library.values() if p != folder and folder in p.parents}
         refresh(folder, workspace / "library" / name, inner)
         members.append(f"library/{name}")
-    ours = folders_by_name(HERE)
     for name, folder in ours.items():
+        if name not in wanted:
+            continue
         refresh(folder, workspace / folder.name, set())
         members.append(folder.name)
     listed = ", ".join(f'"{member}"' for member in members)
