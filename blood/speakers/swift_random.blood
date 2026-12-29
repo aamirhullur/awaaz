@@ -1,0 +1,31 @@
+/// The draws Swift's standard library makes from a generator, so a seed gives the choices it gave
+/// the Swift app.
+namespace awaaz.speakers
+
+pub trait SwiftGenerator {
+    fn next(mut g: Self) -> u64
+}
+
+/// Lemire's draw below `upper`, as `RandomNumberGenerator.next(upperBound:)` makes it.
+pub fn random_below<G: SwiftGenerator>(mut g: G, upper: u64) -> u64 requires upper > 0 {
+    let m = g.next().mul_wide(upper)
+    if m.lo < upper {
+        let t = (0u64).wrapping_sub(upper) % upper
+        while m.lo < t { m = g.next().mul_wide(upper) }
+    }
+    m.hi
+}
+
+/// `shuffle(using:)`.
+pub fn shuffle<G: SwiftGenerator>(mut xs: Vec<u64>, mut g: G) {
+    let amount = xs.len()
+    let at: u64 = 0
+    while amount > 1 {
+        let other = at + random_below(mut g, amount)
+        let x = xs[at]
+        xs[at] = xs[other]
+        xs[other] = x
+        amount -= 1
+        at += 1
+    }
+}

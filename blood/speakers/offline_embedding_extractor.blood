@@ -1,0 +1,209 @@
+/// One voice embedding for each local speaker of each window, from the frames that speaker has alone
+/// where there are enough of them.
+namespace awaaz.speakers
+
+priv const OVERLAP_THRESHOLD: f32 = 1e-3
+priv const MIN_ACTIVE_RATIO: f32 = 0.2
+
+/// A cached speaker embedding and the mask that generated it, for skip strategy comparisons.
+priv struct CachedEmbedding { mask: Vec<f32>, embedding: Vec<f32> }
+
+priv struct Extraction {
+    out: Vec<TimedEmbedding>
+    /// Embeddings end to end that still need their rho; the last of `out` are theirs.
+    pending: Vec<f32>
+    /// By local speaker. Cleared between FBANK batches: speaker indices are local to each window. Within
+    /// a batch, consecutive overlapping windows share audio, so their speakers keep their order; across
+    /// batches the audio shifts and the order may change.
+    cache: Vec<Option<CachedEmbedding>>
+    coefficients: Option<InterpolationCoefficients>
+}
+
+/// `warmup` runs the models once first, on silence.
+pub fn OfflineEmbeddingExtractor.extract<S: AudioSampleSource>(source: S, segmentation: SegmentationOutput, nets: LoadedNets, config: OfflineDiarizerConfig, warmup: bool) -> Vec<TimedEmbedding> needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let limit = std.num.max(1, std.num.min(config.embedding.batch_size, 32)).to_u64()
+    if warmup { let _ = try { warm_up(nets)?; true } catch { _ => false } }
+    let state = Extraction { out: [], pending: [], cache: [], coefficients: .None }
+    let total = source.sample_count()
+    let size = config.samples_per_window()
+    let taken = std.num.min(size, nets.audio_samples)
+    let audio: Vec<f32> = Vec.with_capacity(std.num.min(limit, segmentation.num_chunks) * nets.audio_samples)
+    let batch: Vec<u64> = Vec.with_capacity(limit)
+    for chunk in 0..segmentation.num_chunks {
+        check_cancellation()?
+        if segmentation.window_weights(chunk).len() == 0 { continue }
+        let at = (chunk_start_time(segmentation, chunk, config) * config.segmentation.sample_rate.to_f64()).round().to_i64()
+        let start = std.num.max(0, at).to_u64()
+        if start >= total { continue }
+        let from = audio.len()
+        for _ in 0..nets.audio_samples { audio.push(0.0) }
+        let held = std.num.min(taken, total - start)
+        source.copy_samples(start, mut audio[from..from + held])?
+        batch.push(chunk)
+        if batch.len() == limit { state.run_batch(segmentation, mut audio, mut batch, limit, nets, config)? }
+    }
+    state.run_batch(segmentation, mut audio, mut batch, limit, nets, config)?
+    state.add_rho(nets)?
+    state.out
+}
+
+priv fn warm_up(nets: LoadedNets) needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let silence: Vec<f32> = Vec.filled(nets.audio_samples, 0.0f32)
+    let features = features_of(silence, 1, nets)?
+    let weights: Vec<f32> = Vec.filled(nets.weight_frames, 0.0f32)
+    let _ = SpeakerNets.embed(nets.id, features.values, features.shape[1], weights)?
+    let voice: Vec<f32> = Vec.filled(EMBEDDING_DIMENSION, 0.0f32)
+    let _ = SpeakerNets.plda(nets.id, voice, 1)?
+}
+
+/// Each window's FBANK features, re-centered on its signal.
+priv fn features_of(audio: [f32], windows: u64, nets: LoadedNets) -> NetOutput needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let features = SpeakerNets.fbank(nets.id, audio, windows)?
+    if features.shape.len() != 3 || features.shape[0] != windows {
+        fail .ProcessingFailed { message: "FBANK batch produced ${features.shape} outputs for $windows inputs" }
+    }
+    let frames = features.shape[2]
+    let size = features.shape[1] * frames
+    for w in 0..windows {
+        let silent = SilenceAwareFbank.silent_frames(audio[w * nets.audio_samples..(w + 1) * nets.audio_samples], frames)
+        let _ = SilenceAwareFbank.recenter(mut features.values[w * size..(w + 1) * size], silent)
+    }
+    features
+}
+
+priv fn Extraction.run_batch(mut e: Extraction, segmentation: SegmentationOutput, mut audio: Vec<f32>, mut batch: Vec<u64>, limit: u64, nets: LoadedNets, config: OfflineDiarizerConfig) needs { SpeakerNets } fails { OfflineDiarizationError } {
+    if batch.len() == 0 { return }
+    let features = features_of(audio, batch.len(), nets)?
+    let bands = features.shape[1]
+    let size = bands * features.shape[2]
+    for i in 0..batch.len() {
+        e.run_window(segmentation, batch[i], features.values.view_of()[i * size..(i + 1) * size], bands, limit, nets, config)?
+    }
+    e.cache.clear()
+    audio.clear()
+    batch.clear()
+}
+
+priv fn Extraction.run_window(mut e: Extraction, segmentation: SegmentationOutput, chunk: u64, features: [f32], bands: u64, limit: u64, nets: LoadedNets, config: OfflineDiarizerConfig) needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let weights = segmentation.window_weights(chunk)
+    let speakers = segmentation.num_speakers
+    let frames = segmentation.num_frames
+    let frame_duration = if segmentation.frame_duration > 0.0 { segmentation.frame_duration } else { config.segmentation.window_duration_seconds / frames.to_f64() }
+    let offset = chunk_start_time(segmentation, chunk, config)
+    let min_frames = std.num.max(1, (config.embedding.min_segment_duration_seconds / frame_duration).ceil().to_i64()).to_f32()
+    let base: Vec<f32> = Vec.with_capacity(frames)
+    let clean: Vec<f32> = Vec.with_capacity(frames)
+    for speaker in 0..speakers {
+        base.clear()
+        clean.clear()
+        for frame in 0..frames {
+            let row = weights[frame * speakers..(frame + 1) * speakers]
+            let active: u64 = 0
+            if config.embedding.exclude_overlap { for w in row { if w > OVERLAP_THRESHOLD { active += 1 } } }
+            base.push(row[speaker])
+            clean.push(if active > 1 { 0.0 } else { row[speaker] })
+        }
+        if VDSPOperations.sum(base) <= 0.0 { continue }
+        let clean_sum = VDSPOperations.sum(clean)
+        if clean_sum < frames.to_f32() * MIN_ACTIVE_RATIO { continue }
+        let mask = if clean_sum >= min_frames { clean.clone() } else { base.clone() }
+        if VDSPOperations.sum(mask) <= 0.0 { continue }
+        let resampled = e.resample(mask, nets.weight_frames)
+        if VDSPOperations.sum(resampled) <= 0.0 { continue }
+        let embedding = e.embed(speaker, mask, features, bands, resampled, nets, config)?
+
+        let first = 0u64
+        while first < frames && !(mask[first] > OVERLAP_THRESHOLD) { first += 1 }
+        let last = frames
+        while last > 0 && !(mask[last - 1] > OVERLAP_THRESHOLD) { last -= 1 }
+        if last == 0 {
+            first = 0
+            last = 1
+        }
+        for x in embedding { e.pending.push(x) }
+        e.out.push(TimedEmbedding {
+            chunk_index: chunk, speaker_index: speaker, start_frame: first, end_frame: last - 1, frame_weights: mask,
+            start_time: offset + first.to_f64() * frame_duration, end_time: offset + last.to_f64() * frame_duration,
+            embedding256: embedding, rho128: []
+        })
+        if e.pending.len() == limit * EMBEDDING_DIMENSION { e.add_rho(nets)? }
+    }
+}
+
+priv fn Extraction.resample(mut e: Extraction, mask: [f32], length: u64) -> Vec<f32> {
+    if mask.len() == length { return mask.to_vec() }
+    let out: Vec<f32> = Vec.with_capacity(length)
+    if e.coefficients.is_none() { e.coefficients = .Some(InterpolationCoefficients.of_lengths(mask.len(), length)) }
+    if e.coefficients is .Some(c) { c.interpolate(mask, mut out) }
+    out
+}
+
+/// The model's embedding, or with a skip strategy the last one for this speaker where the mask that
+/// produced it is close enough. Pinning to that mask, not the previous one, detects cumulative drift.
+priv fn Extraction.embed(mut e: Extraction, speaker: u64, mask: Vec<f32>, features: [f32], bands: u64, resampled: [f32], nets: LoadedNets, config: OfflineDiarizerConfig) -> Vec<f32> needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let threshold = match config.embedding.skip_strategy {
+        .None => { return SpeakerNets.embed(nets.id, features, bands, resampled)? }
+        .MaskSimilarity { threshold } => threshold,
+    }
+    while e.cache.len() <= speaker { e.cache.push(.None) }
+    if e.cache[speaker] is .Some(cached) {
+        if mask_cosine_similarity(mask, cached.mask) >= threshold { return cached.embedding.clone() }
+    }
+    let embedding = SpeakerNets.embed(nets.id, features, bands, resampled)?
+    e.cache[speaker] = .Some(CachedEmbedding { mask: mask.clone(), embedding: embedding.clone() })
+    embedding
+}
+
+priv fn mask_cosine_similarity(a: [f32], b: [f32]) -> f32 {
+    if a.len() != b.len() || a.len() == 0 { return 0.0 }
+    let lengths = VDSPOperations.dot_product(a, a).sqrt() * VDSPOperations.dot_product(b, b).sqrt()
+    if lengths > 0.0 { VDSPOperations.dot_product(a, b) / lengths } else { 0.0 }
+}
+
+priv fn Extraction.add_rho(mut e: Extraction, nets: LoadedNets) needs { SpeakerNets } fails { OfflineDiarizationError } {
+    if e.pending.len() == 0 { return }
+    let rho = PLDATransform.transform(nets, e.pending)?
+    let count = rho.len() / RHO_DIMENSION
+    let first = e.out.len() - count
+    for i in 0..count { e.out[first + i].rho128 = rho.view_of()[i * RHO_DIMENSION..(i + 1) * RHO_DIMENSION].to_vec() }
+    e.pending.clear()
+}
+
+/// Samples `start..end` of a time span, clamped to `0..<sample_count`. Spans come from callers'
+/// timestamps, so one that is not finite, reversed or past the audio fails `InvalidSpan`, and one with no
+/// samples left fails `ProcessingFailed`.
+pub fn OfflineEmbeddingExtractor.sample_range(start_seconds: f64, end_seconds: f64, sample_rate: i64, sample_count: u64) -> FrameRun fails { OfflineDiarizationError } {
+    if !(start_seconds.is_finite() && end_seconds.is_finite()) { fail .InvalidSpan { message: "span [${start_seconds}s, ${end_seconds}s) is not finite" } }
+    if end_seconds < start_seconds { fail .InvalidSpan { message: "span [${start_seconds}s, ${end_seconds}s) ends before it starts" } }
+    let rate = sample_rate.to_f64()
+    let total = sample_count.to_f64()
+    if start_seconds >= total / rate { fail .InvalidSpan { message: "span [${start_seconds}s, ${end_seconds}s) starts after the audio ends (${total / rate}s)" } }
+    let start = std.f64.min(std.f64.max((start_seconds * rate).round(), 0.0), total).to_u64()
+    let end = std.f64.min(std.f64.max((end_seconds * rate).round(), 0.0), total).to_u64()
+    if end <= start { fail .ProcessingFailed { message: "embedSpan: empty span [${start_seconds}s, ${end_seconds}s)" } }
+    FrameRun { start, end }
+}
+
+/// Repeats `span` end to end until it fills `out`.
+pub fn OfflineEmbeddingExtractor.tile_window(span: [f32], mut out: [f32]) {
+    for i in 0..out.len() { out[i] = if span.len() == 0 { 0.0 } else { span[i % span.len()] } }
+}
+
+/// A single raw 256-dim embedding over an exact time span of the audio, for the zero-vote re-embed
+/// post-pass. The span's samples are repeated to fill the model window and every frame is weighted, so
+/// the embedding reflects the span's speaker exclusively. A longer span is cut to one window.
+///
+/// The window is not zero-padded: the bundled FBank subtracts the mean log-mel over the whole window,
+/// and zero samples sit at the log floor, so for a span much shorter than the window that mean is mostly
+/// padding and the speaker is lost (#968).
+pub fn OfflineEmbeddingExtractor.embed_span<S: AudioSampleSource>(source: S, start_seconds: f64, end_seconds: f64, nets: LoadedNets, config: OfflineDiarizerConfig) -> Vec<f32> needs { SpeakerNets } fails { OfflineDiarizationError } {
+    let range = OfflineEmbeddingExtractor.sample_range(start_seconds, end_seconds, config.segmentation.sample_rate, source.sample_count())?
+    let size = config.samples_per_window()
+    let span: Vec<f32> = Vec.filled(std.num.min(range.end - range.start, size), 0.0f32)
+    source.copy_samples(range.start, mut span)?
+    let audio: Vec<f32> = Vec.filled(nets.audio_samples, 0.0f32)
+    OfflineEmbeddingExtractor.tile_window(span, mut audio[0..std.num.min(size, nets.audio_samples)])
+    let features = features_of(audio, 1, nets)?
+    let weights: Vec<f32> = Vec.filled(nets.weight_frames, 1.0f32)
+    SpeakerNets.embed(nets.id, features.values, features.shape[1], weights)?
+}

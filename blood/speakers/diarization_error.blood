@@ -1,0 +1,34 @@
+namespace awaaz.speakers
+
+/// Errors surfaced by the offline diarization pipeline.
+@derive(Eq)
+pub enum OfflineDiarizationError {
+    ModelNotLoaded { name: str },
+    InvalidConfiguration { message: str },
+    InvalidBatchSize { message: str },
+    ProcessingFailed { message: str },
+    NoSpeechDetected,
+    ExportFailed { message: str },
+    /// A time span to embed is not finite, ends before it starts, or starts after the audio ends.
+    InvalidSpan { message: str },
+    /// The task was cancelled: Swift's `CancellationError`.
+    Cancelled,
+}
+
+pub fn OfflineDiarizationError.description(e: OfflineDiarizationError) -> str {
+    match e {
+        .ModelNotLoaded { name } => "Model not loaded: $name",
+        .InvalidConfiguration { message } => "Invalid configuration: $message",
+        .InvalidBatchSize { message } => "Invalid batch size: $message",
+        .ProcessingFailed { message } => "Processing failed: $message",
+        .NoSpeechDetected => "No speech detected in audio",
+        .ExportFailed { message } => "Failed to export data: $message",
+        .InvalidSpan { message } => "Invalid span: $message",
+        .Cancelled => "Cancelled",
+    }
+}
+
+/// Fails once the task is cancelled: `Task.checkCancellation()`.
+priv fn check_cancellation() fails { OfflineDiarizationError } {
+    if std.tasks.scope_cancelled() { fail OfflineDiarizationError.Cancelled }
+}

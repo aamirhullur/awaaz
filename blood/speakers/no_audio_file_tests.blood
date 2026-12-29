@@ -1,0 +1,27 @@
+/// ADR 0016 D2
+namespace awaaz.speakers
+
+fn writes() -> Vec<str> {
+    ["Fs.write", "Fs.append", "Fs.create", "Fs.open", "Fs.rename", "Fs.copy", "Fs.remove", "VolumeSwap", "MemFs", "AVAudioFile", "ExtAudioFile", "AudioFileCreate", "FileHandle", "NSFileHandle", "std.fs."]
+}
+
+test "the speaker module writes no file" {
+    provide { std.sys.Host } {
+        let near = "speakers"
+        let folder = if std.sys.Fs.exists("$near/speaker_pass.blood") ?? false { near } else { "blood/speakers" }
+        let scanned: u64 = 0
+        let found: Vec<str> = []
+        for entry in std.sys.Fs.list(folder)? {
+            let name = entry.name.clone()
+            if !name.ends_with(".blood") || name.ends_with("_tests.blood") { continue }
+            scanned += 1
+            for line in std.sys.Fs.read_text("$folder/$name")?.lines() {
+                let code = line.trim()
+                if code.starts_with("//") { continue }
+                for write in writes() { if code.contains(write) { found.push("$name $write") } }
+            }
+        }
+        assert scanned > 10
+        assert found == Vec.new<str>()
+    }
+}

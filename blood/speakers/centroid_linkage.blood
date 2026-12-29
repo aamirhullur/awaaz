@@ -1,0 +1,332 @@
+// Ported from FluidAudio 0.18.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FastClusterWrapper/, which carries fastcluster (BSD 2-Clause License, Copyright Daniel
+// Muellner until package version 1.1.23 and Google Inc. from 1.1.24; the license is in
+// THIRD_PARTY_LICENSES.md).
+/// The one path AHCClustering runs, fastcluster's `generic_linkage_vector_alternative` for the
+/// centroid method with its SciPy output. The sums run in the C++ order, so the rows match to the
+/// bit (ADR 0016 D4). `CloseRows` picks the few points each sum has to run for.
+namespace awaaz.speakers
+
+/// Below this many points the first neighbors are found on the calling task alone.
+priv const PARALLEL_POINTS: u64 = 512
+
+@derive(Copy)
+priv struct Nearest { node: u64, distance: f64 }
+
+@derive(Copy)
+priv struct Merge { left: u64, right: u64, distance: f64 }
+
+/// The active nodes' values, each in a row of its own: a merge writes the new centroid over its
+/// first half's row, so the points' own room is all the linkage needs.
+priv struct Points {
+    priv dimension: u64
+    priv values: Vec<f64>
+    priv slots: Vec<u64>
+}
+
+priv fn Points.row(p: Points, node: u64) -> [f64] from { p } {
+    let at = p.slots[node] * p.dimension
+    p.values.view_of()[at..at + p.dimension]
+}
+
+/// The nearest of `others`, the first of them on a tie.
+priv fn Points.nearest(p: Points, node: u64, others: [u64]) -> Nearest {
+    let row = p.row(node)
+    let best = Nearest { node: others[0], distance: ordered_distance(row, p.row(others[0])) }
+    let i: u64 = 1
+    while i + 4 <= others.len() {
+        let four = ordered_distances(row, p.row(others[i]), p.row(others[i + 1]), p.row(others[i + 2]), p.row(others[i + 3]))
+        for q in 0u64..4 {
+            if four[q] < best.distance { best = Nearest { node: others[i + q], distance: four[q] } }
+        }
+        i += 4
+    }
+    while i < others.len() {
+        let distance = ordered_distance(row, p.row(others[i]))
+        if distance < best.distance { best = Nearest { node: others[i], distance } }
+        i += 1
+    }
+    best
+}
+
+/// `node`'s values become the weighted mean of its halves' (ADR 0016 D4).
+priv fn Points.merge(mut p: Points, first: u64, second: u64, node: u64, first_members: f64, second_members: f64) {
+    let d = p.dimension
+    let a = p.slots[first] * d
+    let b = p.slots[second] * d
+    let fm = std.simd.f64x4.splat(first_members)
+    let sm = std.simd.f64x4.splat(second_members)
+    let all = std.simd.f64x4.splat(first_members + second_members)
+    let k: u64 = 0
+    while k + 4 <= d {
+        let y = std.simd.f64x4.load_slice(p.values, b + k) * sm
+        let x = std.simd.f64x4.load_slice(p.values, a + k).fma(fm, y) / all
+        x.store_slice(mut p.values, a + k)
+        k += 4
+    }
+    while k < d {
+        p.values[a + k] = p.values[a + k].fma(first_members, p.values[b + k] * second_members) / (first_members + second_members)
+        k += 1
+    }
+    p.slots[node] = p.slots[first]
+}
+
+/// The squared distance as one chain of fused sums in order, as fastcluster adds it.
+priv fn ordered_distance(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() {
+    let sum: f64 = 0.0
+    for k in 0..a.len() {
+        let x = a[k] - b[k]
+        sum = x.fma(x, sum)
+    }
+    sum
+}
+
+/// Four such chains side by side.
+priv fn ordered_distances(a: [f64], b0: [f64], b1: [f64], b2: [f64], b3: [f64]) -> [f64; 4]
+requires b0.len() == a.len() && b1.len() == a.len() && b2.len() == a.len() && b3.len() == a.len() {
+    let s0: f64 = 0.0
+    let s1: f64 = 0.0
+    let s2: f64 = 0.0
+    let s3: f64 = 0.0
+    for k in 0..a.len() {
+        let x0 = a[k] - b0[k]
+        let x1 = a[k] - b1[k]
+        let x2 = a[k] - b2[k]
+        let x3 = a[k] - b3[k]
+        s0 = x0.fma(x0, s0)
+        s1 = x1.fma(x1, s1)
+        s2 = x2.fma(x2, s2)
+        s3 = x3.fma(x3, s3)
+    }
+    [s0, s1, s2, s3]
+}
+
+priv struct Linkage {
+    priv n: u64
+    priv points: Points
+    /// Whether `close` answers; the ordered sums run for every active point where not.
+    priv bounded: bool
+    priv close: CloseRows
+    priv scan: CloseScan
+    priv members: Vec<f64>
+    priv succ: Vec<u64>
+    priv pred: Vec<u64>
+    priv start: u64
+    priv neighbor: Vec<u64>
+    priv min_distance: Vec<f64>
+    priv heap_size: u64
+    priv heap: Vec<u64>
+    priv position: Vec<u64>
+    priv others: Vec<u64>
+}
+
+/// SciPy linkage rows (left, right, distance, size) for `count` points of `dimension` values,
+/// row-major. None where the wrapper fails: no dimension, or a value that is not finite (on the
+/// unit rows AHCClustering passes, that is where the C++ throws its NaN error). Fails `Cancelled`
+/// soon after its task is cancelled.
+pub fn CentroidLinkage.linkage(move data: Vec<f64>, count: u64, dimension: u64) -> Option<Vec<f64>> needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    assert data.len() == count * dimension
+    if count == 0 { return .Some([]) }
+    if dimension == 0 { return .None }
+    if count == 1 { return .Some([]) }
+    for x in data { if !x.is_finite() { return .None } }
+    let n = count
+    let nodes = 2 * n - 1
+    let rows = CloseRows.from_points(data, n, dimension)
+    let bounded = rows.is_some()
+    let close = rows.unwrap_or(no_close_rows())
+    let slots: Vec<u64> = Vec.with_capacity(nodes)
+    let succ: Vec<u64> = Vec.with_capacity(nodes + 1)
+    let pred: Vec<u64> = Vec.with_capacity(nodes + 1)
+    pred.push(0)
+    for i in 0..nodes {
+        slots.push(if i < n { i } else { 0 })
+        succ.push(i + 1)
+        pred.push(i)
+    }
+    succ.push(0)
+    let heap: Vec<u64> = Vec.with_capacity(n - 1)
+    let position: Vec<u64> = Vec.filled(nodes, 0u64)
+    for slot in 0..n - 1 {
+        heap.push(slot + 1)
+        position[slot + 1] = slot
+    }
+    let state = Linkage {
+        n, points: Points { dimension, values: move data, slots }, bounded, close, members: Vec.filled(nodes, 1.0),
+        succ, pred, start: 0, neighbor: Vec.filled(nodes, 0u64), min_distance: Vec.filled(nodes, 0.0),
+        heap_size: n - 1, heap, position, scan: CloseScan.new(), others: []
+    }
+    .Some(state.run()?)
+}
+
+priv fn Linkage.nearest_before(mut s: Linkage, node: u64) -> Nearest needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    if s.bounded {
+        s.close.candidates(node, mut s.scan, mut s.others)
+    } else {
+        s.others.clear()
+        let j = s.start
+        while j < node {
+            s.others.push(j)
+            j = s.succ[j]
+        }
+    }
+    s.points.nearest(node, s.others)
+}
+
+priv fn Linkage.find_first_neighbors(mut s: Linkage) needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    let firsts: Vec<Nearest> = Vec.filled(s.n, Nearest { node: 0, distance: 0.0 })
+    let chunk = if s.n < PARALLEL_POINTS { s.n } else { CLOSE_BLOCK }
+    let points: view Points = s.points
+    let close: view CloseRows = s.close
+    let bounded = s.bounded
+    std.tasks.par_for_chunks_mut<Nearest>(mut firsts.view_of_mut(), chunk, { at: u64, mut out: [Nearest] =>
+        if std.tasks.scope_cancelled() { return }
+        let from = at * chunk
+        if bounded {
+            close.first_candidates(from, from + out.len(), { node: u64, others: [u64] =>
+                out[node - from] = points.nearest(node, others)
+            })
+        } else {
+            let others: Vec<u64> = []
+            for i in 0..out.len() {
+                while others.len() < from + i { others.push(others.len()) }
+                if from + i > 0 { out[i] = points.nearest(from + i, others) }
+            }
+        }
+    })
+    if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    for i in 1..s.n {
+        s.neighbor[i] = firsts[i].node
+        s.min_distance[i] = firsts[i].distance
+    }
+}
+
+priv fn Linkage.deactivate(mut s: Linkage, i: u64) {
+    let next = s.succ[i]
+    if i == s.start {
+        s.start = next
+    } else {
+        let before = s.pred[i]
+        s.succ[before] = next
+        s.pred[next] = before
+    }
+    s.succ[i] = 0
+}
+
+@inline(always)
+priv fn Linkage.key_at(s: Linkage, slot: u64) -> f64 { s.min_distance[s.heap[slot]] }
+
+priv fn Linkage.swap_slots(mut s: Linkage, i: u64, j: u64) {
+    let a = s.heap[i]
+    let b = s.heap[j]
+    s.heap[i] = b
+    s.heap[j] = a
+    s.position[b] = i
+    s.position[a] = j
+}
+
+priv fn Linkage.sift_up(mut s: Linkage, from: u64) {
+    let i = from
+    while i > 0 {
+        let parent = (i - 1) >> 1
+        if !(s.key_at(i) < s.key_at(parent)) { break }
+        s.swap_slots(i, parent)
+        i = parent
+    }
+}
+
+priv fn Linkage.sift_down(mut s: Linkage, from: u64) {
+    let i = from
+    while true {
+        let j = 2 * i + 1
+        if j >= s.heap_size { break }
+        if s.key_at(j) >= s.key_at(i) {
+            j += 1
+            if j >= s.heap_size || s.key_at(j) >= s.key_at(i) { break }
+        } else if j + 1 < s.heap_size && s.key_at(j + 1) < s.key_at(j) {
+            j += 1
+        }
+        s.swap_slots(i, j)
+        i = j
+    }
+}
+
+priv fn Linkage.raise(mut s: Linkage, node: u64, distance: f64) {
+    s.min_distance[node] = distance
+    s.sift_down(s.position[node])
+}
+
+priv fn Linkage.lower(mut s: Linkage, node: u64, distance: f64) {
+    s.min_distance[node] = distance
+    s.sift_up(s.position[node])
+}
+
+priv fn Linkage.remove_from_heap(mut s: Linkage, node: u64) {
+    s.heap_size -= 1
+    let last = s.heap[s.heap_size]
+    let at = s.position[node]
+    s.position[last] = at
+    s.heap[at] = last
+    if s.min_distance[last] <= s.min_distance[node] {
+        s.sift_up(s.position[node])
+    } else {
+        s.sift_down(s.position[node])
+    }
+}
+
+priv fn Linkage.replace_in_heap(mut s: Linkage, old: u64, node: u64, distance: f64) {
+    let at = s.position[old]
+    s.position[node] = at
+    s.heap[at] = node
+    if distance <= s.min_distance[old] {
+        s.lower(node, distance)
+    } else {
+        s.raise(node, distance)
+    }
+}
+
+priv fn Linkage.run(mut s: Linkage) -> Vec<f64> needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+    s.find_first_neighbors()?
+    let slot = s.heap_size >> 1
+    while slot > 0 {
+        slot -= 1
+        s.sift_down(slot)
+    }
+    let n = s.n
+    let merges: Vec<Merge> = Vec.with_capacity(n - 1)
+    for i in n..2 * n - 1 {
+        let first = s.heap[0]
+        while s.succ[s.neighbor[first]] == 0 {
+            let best = s.nearest_before(first)?
+            s.neighbor[first] = best.node
+            s.raise(first, best.distance)
+            first = s.heap[0]
+        }
+        let second = s.neighbor[first]
+        s.deactivate(first)
+        s.deactivate(second)
+        merges.push(Merge { left: first, right: second, distance: s.min_distance[first] })
+        if i >= 2 * (n - 1) { continue }
+        let first_members = s.members[first]
+        let second_members = s.members[second]
+        s.points.merge(first, second, i, first_members, second_members)
+        s.members[i] = first_members + second_members
+        if s.bounded { s.close.merge(first, second, i, s.points.row(i)) }
+        let best = s.nearest_before(i)?
+        s.neighbor[i] = best.node
+        s.remove_from_heap(if second < s.start { s.start } else { second })
+        s.replace_in_heap(first, i, best.distance)
+    }
+
+    let rows: Vec<f64> = Vec.with_capacity((n - 1) * 4)
+    for m in merges {
+        let left = if m.left < n { 1.0 } else { rows[(m.left - n) * 4 + 3] }
+        let right = if m.right < n { 1.0 } else { rows[(m.right - n) * 4 + 3] }
+        rows.push(std.num.min(m.left, m.right).to_f64())
+        rows.push(std.num.max(m.left, m.right).to_f64())
+        rows.push(m.distance.sqrt())
+        rows.push(left + right)
+    }
+    rows
+}

@@ -1,0 +1,75 @@
+/// Pure decision logic for the zero-vote re-embed post-pass.
+///
+/// During reconstruction, aggregated timeline frames collect per-cluster "votes" (activation sums)
+/// from every covering window. When the active local speaker slot received no embedding in any
+/// covering window (assignment -2 everywhere), a speech-active frame ends up with zero votes across
+/// all clusters and the per-frame cluster ranking tie-breaks it arbitrarily to cluster 0, silently
+/// absorbing whole speaker turns into the surrounding speaker's segment.
+///
+/// This detects maximal contiguous zero-vote runs and, given a fresh embedding extracted over the
+/// run's exact audio span, picks the closest speaker centroid. Because zero votes means there is no
+/// incumbent evidence at all, assignment ignores any margin: the best centroid simply wins.
+namespace awaaz.speakers
+
+/// Frames `start..end`.
+@derive(Copy, Eq)
+pub struct FrameRun { pub start: u64, pub end: u64 }
+
+pub struct ZeroVoteAssignment {
+    /// Zero-based cluster index of the winning centroid.
+    pub cluster: u64
+    /// Cosine similarity between the span embedding and each centroid, by index.
+    pub cosines: Vec<f64>
+}
+
+/// Maximal contiguous zero-vote runs of at least `min_duration_seconds` over the aggregated frame
+/// timeline, in ascending order. Runs are naturally bounded by non-speech gaps and voted frames.
+pub fn ZeroVoteReembedder.detect_runs(speaker_count_per_frame: [u64], activation_sums: Matrix, frame_duration: f64, min_duration_seconds: f64) -> Vec<FrameRun> {
+    if !(frame_duration > 0.0) { return [] }
+    let frames = std.num.min(speaker_count_per_frame.len(), activation_sums.rows)
+    let runs: Vec<FrameRun> = []
+    let start: Option<u64> = .None
+    for frame in 0..frames + 1 {
+        // Single-speaker frames only: an overlap frame (2+ active speakers) with zero votes must
+        // keep the existing behavior: re-embedding would collapse the overlap to one speaker and
+        // silently change overlap semantics.
+        let voteless = frame < frames && speaker_count_per_frame[frame] == 1 && activation_sums.row(frame).all { v => v == 0.0 }
+        if voteless {
+            if start.is_none() { start = .Some(frame) }
+        } else if start is .Some(from) {
+            if (frame - from).to_f64() * frame_duration >= min_duration_seconds { runs.push(FrameRun { start: from, end: frame }) }
+            start = .None
+        }
+    }
+    runs
+}
+
+/// The closest speaker centroid to a re-extracted span embedding. Ties resolve to the lowest
+/// cluster index for determinism. None when the embedding is empty or not finite or the centroids
+/// are empty or of another width (callers fall back to the existing tie-break behavior).
+pub fn ZeroVoteReembedder.assignment(embedding: [f64], centroids: Matrix) -> Option<ZeroVoteAssignment> {
+    if embedding.len() == 0 || centroids.rows == 0 || centroids.width != embedding.len() { return .None }
+    for x in embedding { if !x.is_finite() { return .None } }
+    let cosines: Vec<f64> = []
+    let best: u64 = 0
+    for c in 0..centroids.rows {
+        let cosine = ZeroVoteReembedder.cosine_similarity(embedding, centroids.row(c))
+        if !cosine.is_finite() { return .None }
+        cosines.push(cosine)
+        if cosine > cosines[best] { best = c }
+    }
+    .Some(ZeroVoteAssignment { cluster: best, cosines })
+}
+
+/// Scale-invariant; not finite when either vector has zero magnitude.
+pub fn ZeroVoteReembedder.cosine_similarity(a: [f64], b: [f64]) -> f64 {
+    let dot: f64 = 0.0
+    let norm_a: f64 = 0.0
+    let norm_b: f64 = 0.0
+    for i in 0..a.len() {
+        dot += a[i] * b[i]
+        norm_a += a[i] * a[i]
+        norm_b += b[i] * b[i]
+    }
+    dot / (norm_a * norm_b).sqrt()
+}

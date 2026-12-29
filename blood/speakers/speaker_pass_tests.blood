@@ -1,0 +1,377 @@
+/// The Swift suite runs the real models over synthesized speech, which needs a Mac. Here a fake layer
+/// hears a made-up track whose samples say who speaks, so the pass's own work is the same.
+namespace awaaz.speakers
+
+fn RATE() -> u64 { 16_000 }
+
+fn FAKE_FRAMES() -> u64 { 589 }
+
+/// The voices of a sample: `(first + 8 * second) / 64`, 0 for nobody.
+fn voices_in(sample: f32) -> [u64; 2] {
+    let code = (sample * 64.0).to_u64()
+    [code % 8, code / 8]
+}
+
+struct FakeState { loads: u64 = 0, unloads: u64 = 0, calls: u64 = 0, centers: Vec<f64> = [] }
+
+service FakeNetsCtrl { fn state() -> FakeState; }
+
+fn fake_state() -> FakeState {
+    let g = SplitMix { state: 7 }
+    FakeState { centers: Vec.from_fn(8 * 256, { _ => g.signed() }) }
+}
+
+fn voice_of_frame(audio: [f32], frame: u64, frames: u64) -> [u64; 2] {
+    voices_in(audio[(2 * frame + 1) * audio.len() / (2 * frames)])
+}
+
+layer FakeNets(): SpeakerNets, FakeNetsCtrl {
+    let kept: std.sync.Mutex<FakeState> = std.sync.Mutex.new(fake_state())
+
+    fn state() -> FakeState { kept.with { s => s.clone() } }
+
+    fn load(directory: str) -> LoadedNets fails { OfflineDiarizationError } {
+        if directory != "/models" { fail OfflineDiarizationError.ModelNotLoaded { name: "Segmentation" } }
+        kept.with { s => s.loads += 1 }
+        LoadedNets { id: 1, audio_samples: 160_000, weight_frames: FAKE_FRAMES() }
+    }
+
+    fn unload(_id: u64) { kept.with { s => s.unloads += 1 } }
+
+    fn segment(_id: u64, audio: [f32], windows: u64) -> NetOutput fails { OfflineDiarizationError } {
+        let size = audio.len() / windows
+        let out: Vec<f32> = []
+        for w in 0..windows {
+            let window = audio[w * size..(w + 1) * size]
+            let local: Vec<u64> = []
+            for frame in 0..FAKE_FRAMES() {
+                let bits: u8 = 0
+                for v in voice_of_frame(window, frame, FAKE_FRAMES()) {
+                    if v == 0 { continue }
+                    if !local.contains(v) && local.len() < 3 { local.push(v) }
+                    for i in 0..local.len() { if local[i] == v { bits = bits | (1u8 << i.to_u8()) } }
+                }
+                for class in POWERSET { out.push(if class == bits { 4.0 } else { -4.0 }) }
+            }
+        }
+        NetOutput { values: out, shape: [windows, FAKE_FRAMES(), 8] }
+    }
+
+    /// A band a voice, one up and one down while it speaks, so its mean says nothing.
+    fn fbank(_id: u64, audio: [f32], windows: u64) -> NetOutput fails { OfflineDiarizationError } {
+        let size = audio.len() / windows
+        let out: Vec<f32> = Vec.filled(windows * 8 * FAKE_FRAMES(), 0.0f32)
+        for w in 0..windows {
+            for frame in 0..FAKE_FRAMES() {
+                for v in voice_of_frame(audio[w * size..(w + 1) * size], frame, FAKE_FRAMES()) {
+                    out[(w * 8 + v) * FAKE_FRAMES() + frame] = if frame % 2 == 0 { 1.0 } else { -1.0 }
+                }
+            }
+        }
+        NetOutput { values: out, shape: [windows, 8, FAKE_FRAMES()] }
+    }
+
+    fn embed(_id: u64, features: [f32], bands: u64, weights: [f32]) -> Vec<f32> fails { OfflineDiarizationError } {
+        let frames = features.len() / bands
+        let share: Vec<f64> = []
+        let noise = SplitMix { state: 0 }
+        for v in 0..bands {
+            let sum: f64 = 0.0
+            for f in 0..frames { sum += (features[v * frames + f].abs() * weights[f]).to_f64() }
+            share.push(if v == 0 { 0.0 } else { sum })
+            noise.state = noise.state.wrapping_mul(31).wrapping_add((sum * 1000.0).to_u64())
+        }
+        let whole = std.f64.max(share.fold(0.0, { a, b => a + b }), 1e-9)
+        kept.with { s =>
+            s.calls += 1
+            Vec.from_fn(256, { k =>
+                let x: f64 = 0.0
+                for v in 0..bands { x += share[v] / whole * s.centers[v * 256 + k] }
+                (x + 0.1 * noise.signed()).to_f32()
+            })
+        }
+    }
+
+    fn plda(_id: u64, embeddings: [f32], count: u64) -> Vec<f32> fails { OfflineDiarizationError } {
+        let out: Vec<f32> = []
+        for i in 0..count { for k in 0u64..128 { out.push(4.0 * embeddings[i * 256 + k]) } }
+        out
+    }
+}
+
+/// The folder's PLDA parameters: 128 falling variances.
+fn write_parameters() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: Vec<u8> = []
+    for k in 0u64..128 {
+        let word = (8.0 / (1.0 + 0.1 * k.to_f32())).to_bits()
+        for shift in [0u32, 8, 16, 24] { bytes.push(((word >> shift) & 255).to_u8()) }
+    }
+    std.sys.Fs.create_dir("/models")?
+    std.sys.Fs.write("/models/plda-parameters.json", std.bytes.of_str("{\"tensors\": {\"psi\": {\"shape\": [128], \"data_base64\": \"${std.enc.base64_str(bytes, .Standard)}\"}}}"))?
+}
+
+/// Tests/AwaazSpeakersTests/Fixtures/synth.rttm
+fn script() -> Vec<Turn> {
+    [
+        Turn { start: 0.0, end: 6.285, speaker: 0 }, Turn { start: 6.685, end: 13.609, speaker: 1 },
+        Turn { start: 14.009, end: 20.31, speaker: 2 }, Turn { start: 20.711, end: 28.092, speaker: 3 },
+        Turn { start: 28.492, end: 32.752, speaker: 0 },
+    ]
+}
+
+fn track_of(turns: Vec<Turn>, seconds: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled((seconds * 16_000.0).to_u64(), 0.0f32)
+    for t in turns {
+        for i in (t.start * 16_000.0).round().to_u64()..std.num.min(out.len(), (t.end * 16_000.0).round().to_u64()) {
+            let code = (t.speaker + 1).to_f32() / 64.0
+            out[i] = if out[i] == 0.0 { code } else { out[i] + 8.0 * code }
+        }
+    }
+    out
+}
+
+fn synth() -> Vec<f32> { track_of(script(), 32.752) }
+
+fn feed_pass(mut pass: SpeakerPass, audio: Vec<f32>, start: u64) needs { SpeakerNets, std.sys.Fs } fails { OfflineDiarizationError } {
+    let pieces: Vec<f64> = [1.3f64, 7.9, 4.2, 10.0, 2.6, 5.5, 9.1, 0.4, 6.0, 3.3]
+    let at: u64 = 0
+    let turn: u64 = 0
+    while at < audio.len() {
+        let end = std.num.min(audio.len(), at + (pieces[turn % pieces.len()] * 16_000.0).to_u64())
+        pass.add(audio.view_of()[at..end], (start + at).to_f64() / 16_000.0)?
+        at = end
+        turn += 1
+    }
+}
+
+fn whole_track(audio: Vec<f32>) -> SpeakerSorting needs { SpeakerNets, std.sys.Fs, std.tasks.Tasks } fails { OfflineDiarizationError } {
+    let models = OfflineDiarizerModels.load("/models")?
+    let end = audio.len().to_f64() / 16_000.0
+    let windows: u64 = 0
+    let result = OfflineDiarizerManager.process(audio.clone(), models, OfflineDiarizerConfig {}, { done, total =>
+        assert done == windows + 1 && done <= total
+        windows = done
+    })?
+    assert windows == (audio.len() + 31_999) / 32_000
+    models.unload()
+    SpeakerSorting.of_result(result, end)
+}
+
+test "uneven pieces sort as the whole track does" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        write_parameters()?
+        let audio = synth()
+        let pass = SpeakerPass.new("/models")
+        feed_pass(mut pass, audio, 0)?
+        assert pass.holds_models()
+        assert pass.windows() == 12
+        let sorting = pass.finish()?
+        let whole = whole_track(audio)?
+        assert der(turns_of(whole), turns_of(sorting)) < 0.005
+        assert sorting.speakers() == whole.speakers()
+        assert sorting.centroids.all { c => c.len() == 256 }
+        assert pass.most_held_seconds() <= 20.0
+        assert pass.skipped_windows() == 0
+        assert !pass.holds_models()
+        assert pass.windows() == 0
+        let state = FakeNetsCtrl.state()
+        assert state.loads == 2 && state.unloads == 2
+    }
+}
+
+/// ADR 0016 D22
+test "the voices heard so far are told before the call ends" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        write_parameters()?
+        let pass = SpeakerPass.new("/models")
+        feed_pass(mut pass, synth(), 0)?
+        let live = pass.voices_so_far() ?? LiveVoices.new()
+        assert live.windows == pass.windows()
+        assert live.voices.len() >= 2
+        for t in script() { assert live.voice(t.start, t.end).is_some() }
+        let _ = pass.finish()?
+        assert pass.voices_so_far().is_none()
+    }
+}
+
+/// ADR 0016 D25
+test "the script's lines hold two speakers or more before the call ends" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        write_parameters()?
+        let audio = synth()
+        let turns = script()
+        let pass = SpeakerPass.new("/models")
+        let speakers = LiveSpeakers.new()
+        let shown: Vec<Option<Label>> = Vec.filled(turns.len(), .None)
+        let fed: f64 = 0.0
+        for t in turns {
+            let first = std.num.max((t.start * 16_000.0).to_u64(), (fed * 16_000.0).to_u64())
+            let last = std.num.min((t.end * 16_000.0).to_u64(), audio.len())
+            if first >= last { continue }
+            pass.add(audio.view_of()[first..last], first.to_f64() / 16_000.0)?
+            fed = last.to_f64() / 16_000.0
+            show_lines(turns, pass, mut speakers, mut shown)
+        }
+        pass.add([], fed + 12.0)?
+        show_lines(turns, pass, mut speakers, mut shown)
+        let held: Vec<u64> = []
+        for label in shown {
+            let .Some(l) = label else { assert false; return }
+            assert l.holds
+            if l.speaker is .Some(s) { if !held.contains(s) { held.push(s) } }
+        }
+        assert held.len() >= 2
+        let _ = pass.finish()?
+    }
+}
+
+/// A line that holds its label never changes it.
+fn show_lines(turns: Vec<Turn>, pass: SpeakerPass, mut speakers: LiveSpeakers, mut shown: Vec<Option<Label>>) needs { std.test.Asserts } {
+    let live = pass.voices_so_far() ?? LiveVoices.new()
+    for i in 0..turns.len() {
+        let label = speakers.label(turns[i].start, turns[i].end, shown[i], live)
+        if shown[i] is .Some(held) { if held.holds { assert label == shown[i] } }
+        shown[i] = label
+    }
+}
+
+/// ADR 0016 D20
+test "the four voices of the script are heard" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        write_parameters()?
+        let pass = SpeakerPass.new("/models")
+        feed_pass(mut pass, synth(), 0)?
+        let sorting = pass.finish()?
+        assert sorting.speakers() == 4
+        assert der(script(), turns_of(sorting)) < 0.1
+    }
+}
+
+/// ADR 0016 D6
+test "a long silence skips windows and changes nothing" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        write_parameters()?
+        let audio = synth()
+        let cut = 10 * RATE()
+        let gap = 40 * RATE()
+        let pass = SpeakerPass.new("/models")
+        feed_pass(mut pass, part(audio, 0, cut), 0)?
+        feed_pass(mut pass, part(audio, cut, audio.len()), cut + gap)?
+        let sorting = pass.finish()?
+        let track = part(audio, 0, cut)
+        track.append_copy(silence(gap))
+        track.append_copy(part(audio, cut, audio.len()))
+        let whole = whole_track(track)?
+        assert pass.skipped_windows() == 8
+        assert der(turns_of(whole), turns_of(sorting)) < 0.005
+        assert sorting.speakers() == whole.speakers()
+        assert pass.most_held_seconds() <= 20.0
+    }
+}
+
+/// ADR 0016 D6
+test "silence hears no one" {
+    provide { std.sys.MemFs, FakeNets } {
+        write_parameters()?
+        let config = OfflineDiarizerConfig {}
+        let models = OfflineDiarizerModels.load("/models")?
+        assert models.plda_psi.len() == 128 && models.plda_psi[0] == 8.0
+        let audio = FeedAudio { start: 0, samples: silence(3 * config.samples_per_window()) }
+        let analysis = SpeakerPass.analyze(audio, [0, config.samples_per_step(), 2 * config.samples_per_window()], models.nets, config, true)?
+        assert analysis.windows == 3
+        assert analysis.masks.len() == 3 * FAKE_FRAMES()
+        assert analysis.masks.all { bits => bits == 0 }
+        assert analysis.embeddings.len() == 0
+    }
+}
+
+/// ADR 0016 D5
+test "a precancelled piece can be sent again" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        write_parameters()?
+        let audio = synth()
+        let cuts: Vec<u64> = [0, 9 * RATE(), 21 * RATE(), audio.len()]
+        let unbroken = SpeakerPass.new("/models")
+        for i in 0u64..3 { unbroken.add(audio.view_of()[cuts[i]..cuts[i + 1]], cuts[i].to_f64() / 16_000.0)? }
+        let expected = unbroken.finish()?
+        let held = SpeakerPass.new("/models")
+        held.add(audio.view_of()[0..cuts[1]], 0.0)?
+        assert cancelled_add(mut held, audio.view_of()[cuts[1]..cuts[2]], 9.0)
+        for i in 1u64..3 { held.add(audio.view_of()[cuts[i]..cuts[i + 1]], cuts[i].to_f64() / 16_000.0)? }
+        assert held.finish()? == expected
+    }
+}
+
+fn cancelled_add(mut pass: SpeakerPass, samples: [f32], start: f64) -> bool needs { SpeakerNets, std.sys.Fs, std.tasks.Tasks } {
+    scope {
+        std.tasks.scope_token().cancel()
+        try { pass.add(samples, start)?; false } catch { OfflineDiarizationError.Cancelled => true, _ => false }
+    }
+}
+
+test "a cancelled short piece does not reach the feed" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        let held = SpeakerPass.new("/tmp")
+        assert cancelled_add(mut held, [1.0f32], 0.0)
+        assert held.most_held_seconds() == 0.0
+    }
+}
+
+test "a cancelled empty finish leaves the pass open" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks } {
+        let held = SpeakerPass.new("/tmp")
+        let stopped = scope {
+            std.tasks.scope_token().cancel()
+            try { let _ = held.finish()?; false } catch { OfflineDiarizationError.Cancelled => true, _ => false }
+        }
+        assert stopped
+        held.add([1.0f32], 0.0)?
+        assert held.most_held_seconds() > 0.0
+    }
+}
+
+/// ADR 0016 D9
+test "the bundled models are found in Resources/Models" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("/app")?
+        std.sys.Fs.create_dir("/app/Models")?
+        std.sys.Fs.create_dir("/app/Models/speaker-diarization")?
+        assert SpeakerModels.bundled("/app") == .Some("/app/Models/speaker-diarization")
+    }
+}
+
+test "a build without the models has none" {
+    provide { std.sys.MemFs } { assert SpeakerModels.bundled("/app") == .None }
+}
+
+test "a folder without the models fails to load" {
+    provide { std.sys.MemFs, FakeNets } {
+        let refused = try { let _ = OfflineDiarizerModels.load("/empty")?; false } catch { _ => true }
+        assert refused
+    }
+}
+
+/// The models load before the parameters are read, so a folder with no parameters lets go of them.
+test "models without their parameters are let go" {
+    provide { std.sys.MemFs, FakeNets } {
+        let refused = try { let _ = OfflineDiarizerModels.load("/models")?; false } catch { OfflineDiarizationError.ProcessingFailed { .. } => true, _ => false }
+        assert refused
+        let state = FakeNetsCtrl.state()
+        assert state.loads == 1 && state.unloads == 1
+    }
+}
+
+test "a sorter over the pass sorts as the pass does" {
+    provide { std.sys.MemFs, FakeNets, std.tasks.PoolTasks, PassSorting("/models") } {
+        write_parameters()?
+        let audio = synth()
+        let pass = SpeakerPass.new("/models")
+        pass.add(audio, 0.0)?
+        VoiceSorting.add(audio, 0.0)?
+        let a = VoiceSorting.voices_so_far() ?? LiveVoices.new()
+        let b = pass.voices_so_far() ?? LiveVoices.new()
+        assert a.windows == b.windows && a.voices.len() == b.voices.len() && a.voices.len() > 0
+        assert VoiceSorting.finish()? == pass.finish()?
+        assert VoiceSorting.voices_so_far().is_none()
+    }
+}

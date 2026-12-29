@@ -1,0 +1,22 @@
+/// Who speaks when in a file of 16 kHz mono f32 samples: `awaaz.speakers.mac.main <models> <samples>`.
+namespace awaaz.speakers.mac
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, awaaz.speakers.OfflineDiarizationError } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.write_out("usage: awaaz.speakers.mac.main <models> <samples>\n")?
+        return
+    }
+    let bytes = std.sys.Fs.read(args[1])?
+    let samples: Vec<f32> = Vec.with_capacity(bytes.len() / 4)
+    for i in 0..bytes.len() / 4 {
+        let word: u32 = 0
+        for k in 0u64..4 { word = word | (bytes[i * 4 + k].to_u32() << (8 * k).to_u32()) }
+        samples.push(std.f32.from_bits(word))
+    }
+    provide { awaaz.coreml.CoreMl, LiveNets, std.tasks.PoolTasks } {
+        let pass = awaaz.speakers.SpeakerPass.new(args[0])
+        pass.add(samples, 0.0)?
+        for s in pass.finish()?.spans { std.sys.Stdio.write_out("${s.start} ${s.end} voice ${s.speaker + 1}\n")? }
+    }
+}

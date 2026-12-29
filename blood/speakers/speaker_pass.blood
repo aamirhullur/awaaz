@@ -1,0 +1,102 @@
+namespace awaaz.speakers
+
+/// Sorts one call's voices from its audio as it arrives, keeping no audio past the windows that need it.
+/// One task owns it.
+pub struct SpeakerPass {
+    priv directory: str
+    priv config: OfflineDiarizerConfig
+    priv feed: WindowFeed
+    priv findings: Findings
+    priv live: LiveVoices
+    priv models: Option<OfflineDiarizerModels>
+    priv warmed: bool
+    priv finishing: bool
+    priv done: bool
+}
+
+/// A pass for one call, with the speaker models in the folder `models`.
+pub fn SpeakerPass.new(models: str, config: OfflineDiarizerConfig = OfflineDiarizerConfig {}) -> SpeakerPass {
+    SpeakerPass {
+        directory: models.clone(), config, feed: WindowFeed.new(config.samples_per_window(), config.samples_per_step()),
+        findings: Findings {}, live: LiveVoices.new(), models: .None, warmed: false, finishing: false, done: false
+    }
+}
+
+/// The largest retained rolling audio tail, in seconds.
+pub fn SpeakerPass.most_held_seconds(p: SpeakerPass) -> f64 { p.feed.most_held.to_f64() / SAMPLE_RATE.to_f64() }
+
+pub fn SpeakerPass.holds_models(p: SpeakerPass) -> bool { p.models.is_some() }
+pub fn SpeakerPass.skipped_windows(p: SpeakerPass) -> u64 { p.feed.skipped }
+pub fn SpeakerPass.windows(p: SpeakerPass) -> u64 { p.findings.windows }
+
+/// The voices heard so far, before the call ends; none once it has finished. ADR 0016 D22
+pub fn SpeakerPass.voices_so_far(p: SpeakerPass) -> Option<LiveVoices> { if p.done { .None } else { .Some(p.live.clone()) } }
+
+/// Adds 16 kHz mono samples that start `start` seconds into the call; a gap before them is silence, and a
+/// part before the call's start or before what already came is dropped. Fails `Cancelled` once its task is
+/// cancelled, and the same samples can be added again.
+pub fn SpeakerPass.add(mut p: SpeakerPass, samples: [f32], start: f64) needs { SpeakerNets, std.sys.Fs } fails { OfflineDiarizationError } {
+    check_cancellation()?
+    assert !p.done && !p.finishing
+    let first = WindowFeed.sample_at(start)
+    for slice in p.feed.slices(samples, first) {
+        p.run(false, first, samples.len() == 0)?
+        p.feed.append(slice, samples)
+    }
+    p.run(false, first, samples.len() == 0)?
+    check_cancellation()?
+}
+
+/// Runs the last windows and sorts the call's voices, then lets go of the models.
+pub fn SpeakerPass.finish(mut p: SpeakerPass) -> SpeakerSorting needs { SpeakerNets, std.sys.Fs, std.tasks.Tasks } fails { OfflineDiarizationError } {
+    check_cancellation()?
+    assert !p.done
+    p.finishing = true
+    p.run(true, 0, false)?
+    let end = p.feed.received.to_f64() / SAMPLE_RATE.to_f64()
+    let sorting = SpeakerSorting {}
+    if p.models is .Some(models) {
+        if p.findings.embeddings.len() > 0 {
+            // The findings stay until the sorting is done, so a cancelled finish can run again.
+            let segmentation = p.findings.segmentation()
+            check_cancellation()?
+            let none = Findings.prepared(Findings {})
+            sorting = SpeakerSorting.of_result(cluster_found(segmentation, p.findings.embeddings, none, models, p.config)?, end)
+        }
+    }
+    check_cancellation()?
+    // ADR 0016 D9
+    if p.models is .Some(models) { models.unload() }
+    p.models = .None
+    p.findings = Findings {}
+    p.live = LiveVoices.new()
+    p.done = true
+    sorting
+}
+
+/// ADR 0016 D8
+priv fn SpeakerPass.run(mut p: SpeakerPass, final: bool, silent_until: i64, silence_goes_on: bool) needs { SpeakerNets, std.sys.Fs } fails { OfflineDiarizationError } {
+    let ready = p.feed.ready(final, silent_until, silence_goes_on)
+    if ready.run.len() > 0 {
+        check_cancellation()?
+        if p.models.is_none() { p.models = .Some(OfflineDiarizerModels.load(p.directory)?) }
+        if p.models is .Some(models) {
+            let analysis = SpeakerPass.analyze(p.feed.tail, ready.run, models.nets, p.config, !p.warmed)?
+            check_cancellation()?
+            p.warmed = true
+            // ADR 0016 D22
+            p.live.take(analysis)
+            p.findings.keep(move analysis)
+        }
+    }
+    p.feed.advance(ready)
+}
+
+/// ADR 0016 D8
+pub fn SpeakerPass.analyze(audio: FeedAudio, windows: [u64], nets: LoadedNets, config: OfflineDiarizerConfig, warmup: bool) -> WindowAnalysis needs { SpeakerNets } fails { OfflineDiarizationError } {
+    check_cancellation()?
+    let segmentation = OfflineSegmentationProcessor.process(audio, nets, config, windows, warmup, false, { _ => () })?
+    check_cancellation()?
+    let embeddings = OfflineEmbeddingExtractor.extract(audio, segmentation, nets, config, warmup)?
+    WindowAnalysis.of_segmentation(segmentation, move embeddings)
+}

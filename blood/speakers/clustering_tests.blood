@@ -1,0 +1,194 @@
+/// Checks of the clustering that upstream and the Swift suites leave to the real calls: each part
+/// against a plain version of itself or a case worked by hand.
+namespace awaaz.speakers
+
+fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-9 * (1.0 + b.abs()) }
+
+/// 256 values a row is what the row sketches are for, and no Swift case is so wide.
+test "a wide call's linkage matches the ordered sums to the bit" {
+    provide { std.tasks.PoolTasks } {
+        let call = SyntheticCall.of_windows(200, 3)
+        let voices = call.unit_rows()
+        let random = SeededRandom { state: 19 }
+        for (points, count, dimension) in [(voices, call.count, 256u64), (spread(300, 128, mut random), 300u64, 128u64)] {
+            let linkage = CentroidLinkage.linkage(points.clone(), count, dimension)?
+            let ordered = OrderedLinkage.linkage(points, count, dimension)
+            assert (ordered is .Some(a)) && (linkage is .Some(b)) && same_bits(a, b)
+        }
+    }
+}
+
+test "a cancelled clustering never splits into singles" {
+    let features = Matrix { values: [1.0, 0.0, 1.0, 0.0, 0.0, 1.0], rows: 3, width: 2 }
+    provide { std.tasks.PoolTasks } {
+        assert AHCClustering.cluster(features, 0.6)? == [0, 0, 1]
+        let stopped = scope {
+            std.tasks.scope_token().cancel()
+            try AHCClustering.cluster(features, 0.6)
+        }
+        assert stopped.is_err()
+    }
+}
+
+struct PlainVBx { gamma: Vec<f64>, pi: Vec<f64>, elbos: Vec<f64> }
+
+/// The published update, a sum at a time.
+fn plain_vbx(x: Matrix, psi: [f64], initial: [u64], speakers: u64, fa: f64, fb: f64, iterations: u64) -> PlainVBx {
+    let n = x.rows
+    let d = x.width
+    let gamma: Vec<f64> = Vec.filled(n * speakers, 0.0)
+    let whole = (7.0f64).exp() + (speakers - 1).to_f64()
+    for t in 0..n { for s in 0..speakers { gamma[t * speakers + s] = (if s == initial[t] { (7.0f64).exp() } else { 1.0 }) / whole } }
+    let pi: Vec<f64> = Vec.filled(speakers, 1.0 / speakers.to_f64())
+    let elbos: Vec<f64> = []
+    for turn in 0..iterations {
+        let penalty: f64 = 0.0
+        let logs: Vec<f64> = Vec.filled(n * speakers, 0.0)
+        for s in 0..speakers {
+            let weight: f64 = 0.0
+            for t in 0..n { weight += gamma[t * speakers + s] }
+            for k in 0..d {
+                let inv = 1.0 / (1.0 + fa / fb * weight * psi[k])
+                let sum: f64 = 0.0
+                for t in 0..n { sum += gamma[t * speakers + s] * x.values[t * d + k] * psi[k].sqrt() }
+                let alpha = fa / fb * inv * sum
+                penalty += inv.ln() - inv - alpha * alpha + 1.0
+                for t in 0..n {
+                    logs[t * speakers + s] = logs[t * speakers + s] + x.values[t * d + k] * psi[k].sqrt() * alpha - 0.5 * (inv + alpha * alpha) * psi[k]
+                }
+            }
+        }
+        let likelihood: f64 = 0.0
+        for t in 0..n {
+            let square: f64 = 0.0
+            for k in 0..d { square += x.values[t * d + k] * x.values[t * d + k] }
+            let g = -0.5 * (square + d.to_f64() * (2.0 * std.f64.PI).ln())
+            let most = -std.f64.INFINITY
+            for s in 0..speakers {
+                logs[t * speakers + s] = fa * (logs[t * speakers + s] + g) + std.f64.max(pi[s], 1e-8).ln()
+                most = std.f64.max(most, logs[t * speakers + s])
+            }
+            let sum: f64 = 0.0
+            for s in 0..speakers { sum += (logs[t * speakers + s] - most).exp() }
+            for s in 0..speakers { gamma[t * speakers + s] = (logs[t * speakers + s] - most).exp() / sum }
+            likelihood += most + sum.ln()
+        }
+        for s in 0..speakers {
+            let sum: f64 = 0.0
+            for t in 0..n { sum += gamma[t * speakers + s] }
+            pi[s] = sum / n.to_f64()
+        }
+        elbos.push(likelihood + 0.5 * fb * penalty)
+        if turn > 0 && (elbos[turn] - elbos[turn - 1]).abs() < 1e-4 { break }
+    }
+    PlainVBx { gamma, pi, elbos }
+}
+
+test "vbx matches the plain update" {
+    let random = SplitMix { state: 23 }
+    for speakers in [1u64, 2, 3, 4, 7] {
+        let x = Matrix { width: 10 }
+        let initial: Vec<u64> = []
+        for i in 0u64..60 {
+            let voice = i % 3
+            x.push(Vec.from_fn(10, { k => random.signed() + if k == voice { 3.0 } else { 0.0 } }))
+            initial.push(i % speakers)
+        }
+        let psi: Vec<f64> = Vec.from_fn(10, { k => 4.0 / (1.0 + k.to_f64()) })
+        let plain = plain_vbx(x, psi, initial, speakers, 0.15, 0.8, 20)
+        let found = VBxClustering.refine(x, psi, initial, OfflineDiarizerConfig {})
+        assert found.num_clusters == speakers && found.elbos.len() == plain.elbos.len()
+        for i in 0..plain.gamma.len() { assert close(found.gamma.values[i], plain.gamma[i]) }
+        for i in 0..plain.pi.len() { assert close(found.pi[i], plain.pi[i]) }
+        for i in 0..plain.elbos.len() { assert close(found.elbos[i], plain.elbos[i]) }
+    }
+}
+
+test "a speaker with weight and no embedding of its own is not assigned" {
+    let output = VBxOutput {
+        gamma: Matrix { values: [0.6, 0.4, 0.7, 0.3], rows: 2, width: 2 }, pi: [0.65, 0.35], hard_clusters: [0, 0], num_clusters: 2
+    }
+    assert output.active_cluster_count() == 2
+    assert output.assigned_cluster_count() == 1
+    let training = Matrix { values: [1.0, 0.0, 0.0, 1.0], rows: 2, width: 2 }
+    let bounds = SpeakerCountConstraints.resolve(2, .Some(2), .None, .None)
+    let adjusted = VBxClustering.apply_constraints(move output, training, .Some(bounds))
+    assert adjusted.was_adjusted && adjusted.num_clusters == 2 && adjusted.original_cluster_count == .Some(1)
+}
+
+test "speaker bounds are clamped" {
+    let exact = SpeakerCountConstraints.resolve(10, .Some(3), .Some(1), .Some(9))
+    assert exact.min_speakers == 3 && exact.max_speakers == 3
+    let crossed = SpeakerCountConstraints.resolve(10, .None, .Some(5), .Some(2))
+    assert crossed.num_speakers == .Some(2) && crossed.min_speakers == 2
+    let few = SpeakerCountConstraints.resolve(4, .None, .None, .Some(99))
+    assert few.min_speakers == 1 && few.max_speakers == 4
+    assert few.needs_adjustment(5) && !few.needs_adjustment(4) && few.needs_adjustment(0)
+    assert few.target_count(5) == 4 && few.target_count(0) == 1
+}
+
+test "k-means parts three groups and says the same each time" {
+    let random = SplitMix { state: 31 }
+    let rows = Matrix { width: 8 }
+    for i in 0u64..90 { rows.push(Vec.from_fn(8, { k => 0.2 * random.signed() + if k == i % 3 { 1.0 } else { 0.0 } })) }
+    let found = KMeansClustering.cluster_n_init(rows, 3, 100, 10, 0)
+    for i in 0u64..90 { assert found.clusters[i] == found.clusters[i % 3] }
+    assert found.clusters[0] != found.clusters[1] && found.clusters[1] != found.clusters[2] && found.clusters[0] != found.clusters[2]
+    assert KMeansClustering.cluster_n_init(rows, 3, 100, 10, 0).clusters == found.clusters
+    assert KMeansClustering.cluster(rows, 200).clusters == Vec.from_fn(90, { i => i })
+}
+
+/// Every order of `left`, tried against `cost`.
+fn least_cost(cost: [i64], n: u64, row: u64, used: u64) -> i64 {
+    if row == n { return 0 }
+    let least = std.i64.MAX
+    for c in 0..n {
+        if (used >> c) & 1 == 0 { least = std.num.min(least, cost[row * n + c] + least_cost(cost, n, row + 1, used | (1u64 << c))) }
+    }
+    least
+}
+
+test "the assignment costs the least of every order" {
+    let random = SplitMix { state: 41 }
+    for n in [1u64, 2, 3, 5, 6] {
+        for _ in 0..20 {
+            let cost: Vec<i64> = Vec.from_fn(n * n, { _ => (random.next() % 50).to_i64() - 25 })
+            let columns = HungarianAssignment.solve(cost, n)
+            let sum: i64 = 0
+            let used: u64 = 0
+            for r in 0..n {
+                sum += cost[r * n + columns[r].to_u64()]
+                used = used | (1u64 << columns[r].to_u64())
+            }
+            assert used == (1u64 << n) - 1
+            assert sum == least_cost(cost, n, 0, 0)
+        }
+    }
+}
+
+test "speakers of one chunk get clusters of their own" {
+    let scores = Matrix { values: [0.9, 0.8, 0.7, 0.1, 0.9, 0.2, 0.5, 0.4, 0.3, 0.2], rows: 5, width: 2 }
+    // Rows 0 and 1 share a chunk and both like cluster 0; row 2 is alone; rows 3 and 4 share one.
+    assert ConstrainedClusterAssignment.assign(scores, [4, 4, 0, 7, 7]) == [1, 0, 0, 0, 1]
+    let crowded = Matrix { values: [0.9, 0.5, 0.1], rows: 3, width: 1 }
+    assert ConstrainedClusterAssignment.assign(crowded, [0, 0, 0]) == [0, -2, -2]
+}
+
+test "weights keep a constant and a line's halves" {
+    assert WeightInterpolation.resample([1.0f32, 1.0, 1.0, 1.0, 1.0], 9) == Vec.filled(9u64, 1.0f32)
+    assert WeightInterpolation.resample([0.0f32, 1.0, 2.0, 3.0], 2) == [0.5, 2.5]
+    assert WeightInterpolation.resample([0.25f32, 0.5, 0.75], 3) == [0.25, 0.5, 0.75]
+}
+
+test "a call with six voices sorts to six" {
+    provide { std.tasks.PoolTasks, FakeNets } {
+        let call = SyntheticCall.of_windows(150, 7)
+        let models = OfflineDiarizerModels { nets: LoadedNets { id: 0, audio_samples: 160_000, weight_frames: 589 }, plda_psi: call.psi.clone(), compilation_seconds: 0.0 }
+        let result = OfflineDiarizerManager.cluster(call.prepared(), models, OfflineDiarizerConfig { expose_chunk_embeddings: true })?
+        assert result.centroids.len() == 6
+        let .Some(chunks) = result.chunk_embeddings else { assert false; return }
+        for a in 0..call.count { for b in 0..a { assert (call.voices[a] == call.voices[b]) == (chunks[a].cluster == chunks[b].cluster) } }
+        let four = OfflineDiarizerManager.cluster(call.prepared(), models, OfflineDiarizerConfig {}.with_exact_speakers(4))?
+        assert four.centroids.len() == 4
+    }
+}
