@@ -5,6 +5,8 @@ pub const EVENT_HEARD: u32 = 900
 pub const EVENT_CAPTURED: u32 = 901
 pub const EVENT_KEY_EDGES: u32 = 902
 pub const EVENT_KEPT: u32 = 903
+/// The model's download told something, or another app asked something.
+pub const EVENT_BESIDE: u32 = 904
 
 /// `Waking` over the loop's pipe. The event says only that a channel holds something, so one a full pipe drops loses nothing: the pipe wakes the loop anyway.
 pub layer PipeWaking(write_fd: i32, kind: u32): awaaz.speech.Waking needs { awaaz.appkit.PipeSys } {

@@ -12,8 +12,6 @@ pub service Outside {
     fn own_window_covers(point: awaaz.core.Point) -> bool
     /// Whether Awaaz's own panel held the keys and gives way now.
     fn gives_way(in_meeting: bool) -> bool
-    /// The shortcut that writes the raw words is down.
-    fn raw_shortcut_held() -> bool
     /// Mutes the other apps' audio when some plays; where it played.
     fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute>
     fn unmute()
@@ -72,6 +70,10 @@ pub struct PretendMac {
     /// Whether the field is a web page's, where only the Delete key deletes.
     pub is_web: bool = false
     playing: bool = false
+    /// The combinations the system was asked for, and the one a person holds.
+    pub registered: Map<i32, awaaz.hotkey.Shortcut> = Map.new()
+    pub held: Option<awaaz.hotkey.Shortcut> = .None
+    pub is_active: bool = true
 }
 
 pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone(), export_folder: .Some(std.path.join(root, "exports")) } }
@@ -106,7 +108,7 @@ priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
 }
 
 pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
-    Outside, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    Outside, KeySide, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
     needs { std.sys.Fs, std.sys.Clock, std.Log }
 {
     fn is_browser(app: str) -> bool { awaaz.core.Browsers.contains(app) }
@@ -123,11 +125,20 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn pointer() -> Option<awaaz.core.Point> { .None }
     fn own_window_covers(point: awaaz.core.Point) -> bool { false }
     fn gives_way(in_meeting: bool) -> bool { false }
-    fn raw_shortcut_held() -> bool { false }
     fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute> { .None }
     fn unmute() {}
     fn prepare_muting() {}
     fn start_key(hotkey: awaaz.core.Hotkey) -> bool { true }
+    fn register(name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) -> bool {
+        std.sync.Shared.with_mutex(m, { mut p => if keys is .Some(k) { p.registered.insert(combo_id(name), k) } else { let _ = p.registered.remove(combo_id(name)) } })
+        true
+    }
+    fn is_held(keys: awaaz.hotkey.Shortcut) -> bool { std.sync.Shared.with_mutex(m, { mut p => p.held == .Some(keys) }) }
+    fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool { keys == awaaz.hotkey.Shortcut { key_code: 49, flags: awaaz.hotkey.FLAG_COMMAND } }
+    fn record_keys(on: bool) { noted(m, "record keys $on") }
+    fn stop_key() { noted(m, "stop key") }
+    fn printed(key_code: i64) -> str { us_letter(key_code) }
+    fn app_is_active() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.is_active }) }
     fn watch_keys(watched: bool, read: u64) {}
     fn start_carry() {}
     fn stop_carry() {}

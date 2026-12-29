@@ -63,11 +63,12 @@ pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, std.Unsafe, Own, ui.WindowHost
         awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
-        awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
+        awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.RecordSys
         awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
         awaaz.store.mac.SecuritySys, awaaz.defaults.mac.PreferencesSys, awaaz.db.cipher.Sqlite, awaaz.store.FileCalls, objc.BlockSys, std.tasks.PoolTasks
+        std.sys.Net.Live, std.sys.Dns.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.TlsRoots.Live, awaaz.remote.Messages
     } {
-        provide { objc.DarwinBlockRuntime, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.mac.SystemKeychain, awaaz.store.mac.SecureEnclave, ErrorLog, awaaz.insert.OwnWrites.None } { app(std.os.args()) }
+        provide { http.DnsLookup, objc.DarwinBlockRuntime, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.mac.SystemKeychain, awaaz.store.mac.SecureEnclave, ErrorLog, awaaz.insert.OwnWrites.None } { app(std.os.args()) }
     }
 }
 
@@ -75,9 +76,10 @@ pub fn main() -> u8 {
 bundle Mac = {
     std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Threads, std.tasks.Tasks, std.os.Libc, std.Unsafe, Own, ui.WindowHost, objc.BlockRuntime, std.Log
     awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
-    awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
+    awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.RecordSys
     awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
     awaaz.defaults.mac.PreferencesSys, awaaz.store.StoreHost, awaaz.store.KeychainItems, awaaz.store.Enclave, awaaz.insert.OwnWrites
+    std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.TlsRoots, http.HostLookup, awaaz.remote.Messages
 }
 
 /// How this run differs from the app a person starts.
@@ -170,18 +172,30 @@ priv fn local_calendar() -> awaaz.models.Calendar needs { std.sys.Fs } {
     if move zone is .Some(z) { awaaz.models.Calendar { zone: z } } else { awaaz.models.Calendar.utc() }
 }
 
-priv fn desk_start(run: Run) -> DeskStart needs { std.sys.Env, std.sys.Fs } {
+/// Names another place for the English model's archive.
+const MODEL_URL: str = "AWAAZ_MODEL_URL"
+
+priv fn desk_start(run: Run) -> DeskStart needs { std.sys.Env, std.sys.Fs, std.Log, awaaz.core.Defaults, awaaz.appkit.Objc, awaaz.appkit.AppSys } {
     let support = std.path.join(std.sys.Env.var("HOME") ?? "/", "Library/Application Support")
     let place = awaaz.app.StorePlace.new(.Dev, support, "/tmp", run.root, false)
     if run.root is .None { place.directory = std.path.join(support, SUPPORT_FOLDER) }
     let folder = match run.models { .Some(given) => given.clone(), .None => std.path.join(place.directory, awaaz.parakeet.MODELS_FOLDER) }
     let has_models = (try std.sys.Fs.exists(std.path.join(folder, awaaz.parakeet.VOCAB_FILE))).ok() ?? false
+    // ADR 0014 D12
+    let downloaded = std.path.join(place.directory, "models")
+    let contents = if awaaz.appkit.app_path(BUNDLE_ID) is .Some(app) { std.path.join(app, "Contents") } else { "" }
+    let english: awaaz.parakeet.ModelLocation = if has_models { .Downloaded { path: folder } } else if run.models is .Some(_) { .Missing } else { awaaz.download.locate_english(std.path.join(contents, "Resources"), downloaded) }
+    let named = std.sys.Env.var(MODEL_URL)
+    // An end-to-end run asks nothing of the network by itself.
+    let downloads = run.models is .None && (run.root is .None || named is .Some(_))
+    let info: Option<str> = try std.sys.Fs.read_text(std.path.join(contents, "Info.plist"))
     DeskStart {
         app: awaaz.app.AppStart {
             flavor: .Dev, bundle_id: BUNDLE_ID, is_e2e: run.root is .Some(_), calendar: local_calendar()
-            english: if has_models { .Downloaded { path: folder } } else { .Missing }
+            english, downloads_english: downloads
         }
-        place, icons: awaaz.screens.AppIcons { paths: Map.new() }, is_dark: run.is_dark
+        place, icons: awaaz.screens.AppIcons { paths: Map.new() }, is_dark: run.is_dark, version: version_in(info ?? "") ?? "unknown"
+        model_source: if downloads { .Some(english_source(downloaded, named, awaaz.app.Stored.load(.Dev).model_source)) } else { .None }
     }
 }
 
@@ -195,7 +209,9 @@ priv fn speaker_models(run: Run) -> Option<str> needs { std.sys.Fs, awaaz.appkit
 priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.Defaults } {
     let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return 2 }
     let starting = desk_start(run)
-    let is_fixed = run.root is .Some(_) && run.models is .None
+    let is_fixed = run.root is .Some(_) && run.models is .None && starting.model_source is .None
+    let folder = starting.place.directory.clone()
+    let calendar = starting.app.calendar.clone()
     if run.models is .Some(folder) && starting.app.english is .Missing { return refuse("no models in $folder") }
     let d = Desk.new(awaaz.app.Stored.load(.Dev), move starting)
 
@@ -224,7 +240,7 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
         Option.Some(move shared)
     }
     crew.add(if speaker_models(run) is .Some(folder) { start_live_voices(move voices_seat, folder, pipe.write_fd) } else { start_no_voices(move voices_seat, pipe.write_fd) })
-    let hands = Hands { hearing, ear, meeting: MeetingHands { tracks, voices, files }, keeper }
+    let hands = Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files }, move keeper)
     if is_fixed {
         load_seat.release()
         crew.add(start_fixed_engine(move hear_seat, run.heard, pipe.write_fd))
@@ -233,6 +249,9 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
         crew.add(start_english_engine(move hear_seat, shelf.share(), pipe.write_fd))
     }
     crew.add(if run.has_microphone { start_live_ear(move ear_seat, pipe.write_fd) } else { start_wav_ear(move ear_seat, wav.share(), pipe.write_fd) })
+
+    crew.add(start_downloads(mut hands, awaaz.download.ARCHIVE_TOOL, pipe.write_fd))
+    crew.add(hands.open_door(folder, calendar, pipe.write_fd))
 
     let script = Script.new(run.steps.clone(), born)
     let is_on = drive(mut d, hands, pipe, wav, mut script, run, args)
@@ -280,7 +299,7 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
     let shelf = PlayerShelf.new()
     provide {
         LivePlayers(shelf, pipe), awaaz.live.LiveFields(side.fields), awaaz.live.LiveFieldEditing(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
-        awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveOutside(side, run.root, run.plays_key, ears)
+        awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveKeySide(side, pipe, run.plays_key), LiveOutside(side, run.root, run.plays_key, ears)
     } {
         run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() })
     }

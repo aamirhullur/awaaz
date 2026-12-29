@@ -1,0 +1,363 @@
+/// The global shortcuts and the recording of new keys: Swift's `HotkeyRecorderModel`, and what its KeyboardShortcuts package does.
+namespace awaaz.desk
+
+/// What the keys need of the Mac beside the push-to-talk key's own tap.
+pub service KeySide {
+    /// Has the system deliver a combination under the name, in place of the one before; `.None` takes it back. False when the system refuses it.
+    fn register(name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) -> bool
+    /// Whether the combination is held now.
+    fn is_held(keys: awaaz.hotkey.Shortcut) -> bool
+    fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool
+    /// Takes the keys of the app's own windows, which come as `EVENT_RECORDED_KEY` and `EVENT_RECORDED_FLAGS`.
+    fn record_keys(on: bool)
+    /// Stops listening for the push-to-talk key.
+    fn stop_key()
+    /// What the key types with nothing held, in capitals; empty when it types nothing.
+    fn printed(key_code: i64) -> str
+    fn app_is_active() -> bool
+}
+
+@derive(Copy, Eq, Show)
+enum KeyField { Dictate, Welcome, Shortcut(awaaz.hotkey.ShortcutName) }
+
+/// The keys as the loop knows them.
+pub struct KeyWork {
+    /// The field that waits for a key, and what it has met.
+    recording: Option<KeyField> = .None
+    capture: HotkeyCapture = HotkeyCapture {}
+    /// The push-to-talk key was heard before the recording.
+    resumes: bool = false
+    /// The stored shortcuts, read once and after each change.
+    raw_mode: Option<awaaz.hotkey.Shortcut> = .None
+    undo_last_take: Option<awaaz.hotkey.Shortcut> = .None
+    copy_last_take: Option<awaaz.hotkey.Shortcut> = .None
+    mark_meeting: Option<awaaz.hotkey.Shortcut> = .None
+    are_read: bool = false
+    /// Those the app listens for, by the place in `NAMES`.
+    listens: [bool; 4] = [false; 4]
+    menu_undo: Option<awaaz.app.MenuShortcut> = .None
+    menu_copy: Option<awaaz.app.MenuShortcut> = .None
+}
+
+/// The place of a name is its combination's number with the system, after `FIRST_SHORTCUT`.
+const NAMES: [awaaz.hotkey.ShortcutName; 4] = [.RawMode, .UndoLastTake, .CopyLastTake, .MarkMeeting]
+/// The push-to-talk key's combination is 1.
+const FIRST_SHORTCUT: i32 = 2
+
+fn place_of(name: awaaz.hotkey.ShortcutName) -> u64 { match name { .RawMode => 0, .UndoLastTake => 1, .CopyLastTake => 2, .MarkMeeting => 3 } }
+pub fn combo_id(name: awaaz.hotkey.ShortcutName) -> i32 { FIRST_SHORTCUT + place_of(name).to_i32() }
+
+fn KeyWork.keys_of(k: KeyWork, name: awaaz.hotkey.ShortcutName) -> Option<awaaz.hotkey.Shortcut> {
+    match name { .RawMode => k.raw_mode, .UndoLastTake => k.undo_last_take, .CopyLastTake => k.copy_last_take, .MarkMeeting => k.mark_meeting }
+}
+
+// What is stored, as the KeyboardShortcuts package stores it: a text of JSON, or false for one that was cleared.
+
+fn stored_key(name: awaaz.hotkey.ShortcutName) -> str { "KeyboardShortcuts_${name.raw_value()}" }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct CarbonShortcut { carbon_key_code: i64, carbon_modifiers: i64 }
+
+const CARBON_COMMAND: i64 = 0x100
+const CARBON_SHIFT: i64 = 0x200
+const CARBON_OPTION: i64 = 0x800
+const CARBON_CONTROL: i64 = 0x1000
+
+fn stored_shortcut(name: awaaz.hotkey.ShortcutName, is_dev: bool) -> Option<awaaz.hotkey.Shortcut> needs { awaaz.core.Defaults } {
+    let .Some(json) = awaaz.core.Defaults.json(stored_key(name)) else {
+        let initial = name.initial(is_dev)
+        if initial is .Some(keys) { store_shortcut(name, .Some(keys)) }
+        return initial
+    }
+    let text: Option<str> = try std.json.decode<str>(json)
+    let .Some(text) = text else { return .None }
+    let carbon: Option<CarbonShortcut> = try std.json.decode<CarbonShortcut>(text)
+    let .Some(c) = carbon else { return .None }
+    let flags: u64 = 0
+    for (bit, flag) in [(CARBON_COMMAND, awaaz.hotkey.FLAG_COMMAND), (CARBON_SHIFT, awaaz.hotkey.FLAG_SHIFT), (CARBON_OPTION, awaaz.hotkey.FLAG_OPTION), (CARBON_CONTROL, awaaz.hotkey.FLAG_CONTROL)] {
+        if c.carbon_modifiers & bit != 0 { flags |= flag }
+    }
+    .Some(awaaz.hotkey.Shortcut { key_code: c.carbon_key_code, flags })
+}
+
+fn store_shortcut(name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) needs { awaaz.core.Defaults } {
+    let .Some(k) = keys else {
+        // One without a first value goes away; false keeps the first value from coming back.
+        if name.initial(true) is .None { awaaz.core.Defaults.remove(stored_key(name)) } else { awaaz.core.Defaults.set_json(stored_key(name), "false") }
+        return
+    }
+    let carbon = CarbonShortcut { carbon_key_code: k.key_code, carbon_modifiers: awaaz.input.carbon_modifiers(k.flags).to_i64() }
+    awaaz.core.Defaults.set_json(stored_key(name), std.json.encode(std.json.encode(carbon)))
+}
+
+// How a shortcut is written.
+
+/// The modifiers in the order macOS writes them, then the key.
+pub fn shortcut_text(keys: awaaz.hotkey.Shortcut, printed: str) -> str {
+    let out = ""
+    for (flag, sign) in [(awaaz.hotkey.FLAG_CONTROL, "\u{2303}"), (awaaz.hotkey.FLAG_OPTION, "\u{2325}"), (awaaz.hotkey.FLAG_SHIFT, "\u{21E7}"), (awaaz.hotkey.FLAG_COMMAND, "\u{2318}")] {
+        if keys.flags & flag != 0 { out.push(sign) }
+    }
+    out.push(key_sign(keys.key_code, printed))
+    out
+}
+
+fn key_sign(key_code: i64, printed: str) -> str {
+    match key_code {
+        36 => "\u{21A9}"
+        76 => "\u{2305}"
+        48 => "\u{21E5}"
+        51 => "\u{232B}"
+        117 => "\u{2326}"
+        53 => "\u{238B}"
+        123 => "\u{2190}"
+        124 => "\u{2192}"
+        125 => "\u{2193}"
+        126 => "\u{2191}"
+        115 => "\u{2196}"
+        119 => "\u{2198}"
+        116 => "\u{21DE}"
+        121 => "\u{21DF}"
+        _ => special_name(key_code) ?? (if printed.is_empty() { "Key $key_code" } else { printed.clone() })
+    }
+}
+
+/// What the letter keys type on an American keyboard, for where no layout is read.
+const US_LETTERS: [(i64, str); 26] = [
+    (0, "A"), (11, "B"), (8, "C"), (2, "D"), (14, "E"), (3, "F"), (5, "G"), (4, "H"), (34, "I"), (38, "J"), (40, "K"), (37, "L"), (46, "M")
+    (45, "N"), (31, "O"), (35, "P"), (12, "Q"), (15, "R"), (1, "S"), (17, "T"), (32, "U"), (9, "V"), (13, "W"), (7, "X"), (16, "Y"), (6, "Z")
+]
+
+pub fn us_letter(key_code: i64) -> str {
+    for (code, letter) in US_LETTERS { if code == key_code { return letter.clone() } }
+    ""
+}
+
+fn menu_shortcut(keys: Option<awaaz.hotkey.Shortcut>) -> Option<awaaz.app.MenuShortcut> needs { KeySide } {
+    let k = keys?
+    let key = KeySide.printed(k.key_code).lower()
+    if key.is_empty() { return .None }
+    .Some(awaaz.app.MenuShortcut { key, mods: awaaz.appkit.KeyMods {
+        control: k.flags & awaaz.hotkey.FLAG_CONTROL != 0, option: k.flags & awaaz.hotkey.FLAG_OPTION != 0, shift: k.flags & awaaz.hotkey.FLAG_SHIFT != 0, command: k.flags & awaaz.hotkey.FLAG_COMMAND != 0
+    } })
+}
+
+/// Reads the stored shortcuts into the desk, and what the Settings page and the menu show of them.
+fn Desk.read_shortcuts(mut d: Desk) needs { DeskHost } {
+    let is_dev = d.app.flavor == .Dev
+    d.keys.raw_mode = stored_shortcut(.RawMode, is_dev)
+    d.keys.undo_last_take = stored_shortcut(.UndoLastTake, is_dev)
+    d.keys.copy_last_take = stored_shortcut(.CopyLastTake, is_dev)
+    d.keys.mark_meeting = stored_shortcut(.MarkMeeting, is_dev)
+    d.keys.menu_undo = menu_shortcut(d.keys.undo_last_take)
+    d.keys.menu_copy = menu_shortcut(d.keys.copy_last_take)
+    d.settings.shortcuts.raw_mode = shown_shortcut(d.keys.raw_mode)
+    d.settings.shortcuts.undo_last_take = shown_shortcut(d.keys.undo_last_take)
+    d.settings.shortcuts.copy_last_take = shown_shortcut(d.keys.copy_last_take)
+    d.keys.are_read = true
+}
+
+fn shown_shortcut(keys: Option<awaaz.hotkey.Shortcut>) -> Option<str> needs { KeySide } { if keys is .Some(k) { .Some(shortcut_text(k, KeySide.printed(k.key_code))) } else { .None } }
+
+/// What the menu shows beside its lines.
+fn Desk.menu_facts(d: Desk) -> awaaz.app.MenuFacts {
+    awaaz.app.MenuFacts { can_undo: d.takes.can_undo(), undo_shortcut: d.keys.menu_undo.clone(), copy_shortcut: d.keys.menu_copy.clone() }
+}
+
+/// The keys the meeting's panel shows for Mark; Swift writes M whatever the key is.
+fn Desk.mark_faces(d: Desk) -> Vec<awaaz.models.KeyCapFace> {
+    let .Some(k) = d.keys.mark_meeting else { return awaaz.screens.mark_keys(d.app.flavor == .Dev) }
+    let held = awaaz.hotkey.modifiers_held(k.flags)
+    let faces: Vec<awaaz.models.KeyCapFace> = []
+    for m in [awaaz.core.Hotkey.Modifier.Control, .Option, .Shift, .Command] { if held.contains(m) { faces.push(awaaz.models.modifier_face(m)) } }
+    faces.push(awaaz.models.KeyCapFace { symbol: .None, label: "M", spoken: "M" })
+    faces
+}
+
+// Listening.
+
+/// Listens for the shortcut, or no longer.
+fn Desk.listen_for(mut d: Desk, name: awaaz.hotkey.ShortcutName, on: bool) needs { DeskHost } {
+    if !d.keys.are_read { d.read_shortcuts() }
+    d.keys.listens[place_of(name)] = on
+    let keys: Option<awaaz.hotkey.Shortcut> = if on && !d.shortcuts_rest() { d.keys.keys_of(name) } else { .None }
+    if !KeySide.register(name, keys) { std.Log.error("macOS does not give ${name.raw_value()} its shortcut") }
+}
+
+/// None is heard while one is recorded.
+fn Desk.shortcuts_rest(d: Desk) -> bool { d.keys.recording is .Some(.Shortcut(_)) }
+
+fn Desk.listen_again(mut d: Desk) needs { DeskHost } { for name in NAMES { if d.keys.listens[place_of(name)] { d.listen_for(name, true) } } }
+
+// ADR 0001 D28
+/// Whether the shortcut that keeps a take as it was heard is held.
+fn Desk.raw_key_held(mut d: Desk) -> bool needs { DeskHost } {
+    if !d.keys.are_read { d.read_shortcuts() }
+    if d.keys.raw_mode is .Some(k) { KeySide.is_held(k) } else { false }
+}
+
+/// A combination the system delivered; false for one that is not a shortcut's.
+fn Desk.shortcut_pressed(mut d: Desk, hands: Hands, id: i32) -> bool needs { DeskHost } {
+    let at = id - FIRST_SHORTCUT
+    if at < 0 || at.to_u64() >= NAMES.len() { return false }
+    match NAMES[at.to_u64()] {
+        .RawMode => {}
+        .UndoLastTake => d.menu_chose(hands, .UndoLastTake)
+        .CopyLastTake => d.menu_chose(hands, .CopyLastTake)
+        .MarkMeeting => if d.app.meetings.can_mark() {
+            d.meeting.panel.is_open = false
+            d.mark_meeting(hands)
+        }
+    }
+    true
+}
+
+// Recording.
+
+/// Whether the push-to-talk key has to wait for the end of a recording, which starts it.
+fn Desk.key_waits(mut d: Desk) -> bool {
+    if !(d.keys.recording is .Some(.Dictate | .Welcome)) { return false }
+    d.keys.resumes = true
+    true
+}
+
+/// Starts the recording of a key in a field, or ends it when that field records already.
+fn Desk.toggle_recording(mut d: Desk, hands: Hands, field: KeyField) needs { DeskHost } {
+    let was = d.keys.recording
+    d.stop_recording(hands)
+    if was == .Some(field) { return }
+    d.keys.recording = .Some(field)
+    d.keys.capture = HotkeyCapture {}
+    d.tell_problem(.None)
+    if field is .Shortcut(_) {
+        for name in NAMES { if d.keys.listens[place_of(name)] { let _ = KeySide.register(name, .None) } }
+    } else {
+        d.keys.resumes = d.app.hotkey_active
+        KeySide.stop_key()
+        d.app.hotkey_active = false
+        if (try std.Uuid.v7()) is .Ok(fresh) { d.carry_out(hands, d.takes.hotkey_stopped(fresh, wall_ms())) }
+    }
+    KeySide.record_keys(true)
+    d.show_recording()
+}
+
+fn Desk.stop_recording(mut d: Desk, hands: Hands) needs { DeskHost } {
+    let field = d.keys.recording ?? return
+    d.keys.recording = .None
+    d.keys.capture = HotkeyCapture {}
+    KeySide.record_keys(false)
+    if field is .Shortcut(_) { d.listen_again() } else if std.mem.replace(mut d.keys.resumes, false) { d.start_key(hands) }
+    d.show_recording()
+}
+
+/// The field shows what is held.
+fn Desk.show_recording(mut d: Desk) {
+    let held = d.keys.capture.held
+    d.settings.recording = if d.keys.recording is .Some(.Dictate) { .Some(awaaz.screens.KeyRecording { held: held.items() }) } else { .None }
+    d.welcome_page.recorder.is_recording = d.keys.recording is .Some(.Welcome)
+    d.welcome_page.recorder.held = held
+    d.settings.shortcuts.recording = if d.keys.recording is .Some(.Shortcut(name)) { page_shortcut(name) } else { .None }
+}
+
+fn page_shortcut(name: awaaz.hotkey.ShortcutName) -> Option<awaaz.screens.Shortcut> {
+    match name { .RawMode => .Some(.RawMode), .UndoLastTake => .Some(.UndoLastTake), .CopyLastTake => .Some(.CopyLastTake), .MarkMeeting => .None }
+}
+
+fn shortcut_name(which: awaaz.screens.Shortcut) -> awaaz.hotkey.ShortcutName { match which { .RawMode => .RawMode, .UndoLastTake => .UndoLastTake, .CopyLastTake => .CopyLastTake } }
+
+fn Desk.tell_problem(mut d: Desk, problem: Option<str>) {
+    match d.keys.recording {
+        .Some(.Dictate) => d.settings.key_problem = problem.clone()
+        .Some(.Welcome) => d.welcome_page.recorder.problem = problem.clone()
+        .Some(.Shortcut(name)) => d.settings.shortcuts.problem = if problem is .Some(why) && page_shortcut(name) is .Some(which) { .Some((which, why.clone())) } else { .None }
+        .None => {}
+    }
+}
+
+/// A key or modifiers pressed while a field records.
+fn Desk.key_recorded(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) needs { DeskHost } {
+    let field = d.keys.recording ?? return
+    let is_key = e.kind == awaaz.input.EVENT_RECORDED_KEY
+    if field is .Shortcut(name) {
+        if is_key { d.shortcut_recorded(hands, name, shortcut_key(e.tag.to_i64(), e.extra)) }
+        return
+    }
+    let outcome = if is_key {
+        let code = e.tag.to_i64()
+        let printed = KeySide.printed(code)
+        let key = special_name(code) ?? (if printed.is_empty() { "Key $code" } else { printed })
+        d.keys.capture.key_down(code, key, awaaz.hotkey.modifiers_held(e.extra))
+    } else { d.keys.capture.flags_changed(e.extra) }
+    match outcome {
+        .Recording => {}
+        .Cancelled => d.stop_recording(hands)
+        .Rejected(reason) => d.tell_problem(.Some(reason))
+        .Recorded(hotkey) => if d.conflict_of(hotkey) is .Some(reason) { d.tell_problem(.Some(reason)) } else {
+            d.tell_problem(.None)
+            let settings = d.app.stored.main.clone()
+            settings.hotkey = hotkey.clone()
+            d.app.change_settings(move settings, wall_ms())
+            d.stop_recording(hands)
+        }
+    }
+    d.show_recording()
+    d.settle(hands)
+}
+
+/// Why the key cannot be the push-to-talk key, if it cannot.
+fn Desk.conflict_of(mut d: Desk, hotkey: awaaz.core.Hotkey) -> Option<str> needs { DeskHost } {
+    let keys = awaaz.hotkey.shortcut(hotkey)?
+    d.read_shortcuts()
+    for (name, title) in [(awaaz.hotkey.ShortcutName.RawMode, "Raw mode"), (.UndoLastTake, "Undo last take"), (.CopyLastTake, "Copy last take"), (.MarkMeeting, "Mark")] {
+        if d.keys.keys_of(name) == .Some(keys) { return .Some("${hotkey.name()} is already the $title shortcut.") }
+    }
+    if KeySide.is_taken_by_system(keys) { .Some("macOS already uses ${hotkey.name()}.") } else { .None }
+}
+
+fn Desk.shortcut_recorded(mut d: Desk, hands: Hands, name: awaaz.hotkey.ShortcutName, key: ShortcutKey) needs { DeskHost } {
+    match key {
+        .Refused => return
+        .Cancelled => {}
+        .Cleared => d.change_shortcut(name, .None)
+        .Recorded(keys) => if KeySide.is_taken_by_system(keys) {
+            d.tell_problem(.Some("This keyboard shortcut cannot be used as it's already a system-wide keyboard shortcut."))
+        } else { d.change_shortcut(name, .Some(keys)) }
+    }
+    d.stop_recording(hands)
+    d.settle(hands)
+}
+
+fn Desk.change_shortcut(mut d: Desk, name: awaaz.hotkey.ShortcutName, keys: Option<awaaz.hotkey.Shortcut>) needs { DeskHost } {
+    store_shortcut(name, keys)
+    d.read_shortcuts()
+    if d.keys.listens[place_of(name)] { d.listen_for(name, true) }
+}
+
+/// What the Keys tab asks for.
+fn Desk.keys_did(mut d: Desk, hands: Hands, wish: awaaz.screens.SettingsWish) needs { DeskHost } {
+    match wish {
+        .StartRecordingKey => d.toggle_recording(hands, .Dictate)
+        .StopRecordingKey => d.stop_recording(hands)
+        .RecordShortcut(which) => d.toggle_recording(hands, .Shortcut(shortcut_name(which)))
+        .ClearShortcut(which) => {
+            d.stop_recording(hands)
+            d.change_shortcut(shortcut_name(which), .None)
+        }
+        _ => {}
+    }
+}
+
+/// Ends a recording whose field is gone or whose app went to the back, and listens for Mark while a meeting records.
+fn Desk.follow_keys(mut d: Desk, hands: Hands) needs { DeskHost } {
+    if d.keys.recording is .Some(field) {
+        let is_shown = match field {
+            .Welcome => d.onboarding_open && d.welcome.flow.step == .Key
+            .Dictate | .Shortcut(_) => d.window_open && d.app.stored.page == .Settings && d.app.stored.settings_tab == .Keys
+        }
+        if !is_shown || !KeySide.app_is_active() { d.stop_recording(hands) }
+    }
+    // ADR 0004 D86
+    let marks = d.app.meetings.can_mark() && !d.app.is_e2e
+    if marks != d.keys.listens[place_of(.MarkMeeting)] { d.listen_for(.MarkMeeting, marks) }
+}

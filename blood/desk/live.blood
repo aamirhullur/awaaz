@@ -120,6 +120,13 @@ priv fn MacSide.want_key(s: MacSide, hotkey: awaaz.core.Hotkey) -> bool needs { 
     s.register(hotkey) && awaaz.appkit.accessibility_permission() is .Granted
 }
 
+/// Stops listening for the key, and forgets one asked for and not listened for yet.
+fn MacSide.drop_key(s: MacSide) needs { MacCalls } {
+    s.wanted.with({ mut w => w = .None })
+    let _ = s.register_combo(HOTKEY_ID, .None)
+    end_watch(move s.watch.with({ mut w => std.mem.replace(mut w, Option<KeyWatch>.None) }))
+}
+
 /// Listens for the key asked for since the last call; false when macOS refused it.
 pub fn MacSide.follow_key(s: MacSide) -> bool needs { KeyCalls } {
     let wanted = s.wanted.with({ mut w => std.mem.take(mut w) })
@@ -128,12 +135,16 @@ pub fn MacSide.follow_key(s: MacSide) -> bool needs { KeyCalls } {
 
 /// Registers the system's hotkey for a key combo, which has no tap to come through.
 priv fn MacSide.register(s: MacSide, hotkey: awaaz.core.Hotkey) -> bool needs { awaaz.input.Carbon } {
-    let combo = awaaz.hotkey.shortcut(hotkey)
+    s.register_combo(HOTKEY_ID, awaaz.hotkey.shortcut(hotkey))
+}
+
+/// Puts a combination in the place of the one with the same number; none leaves it empty.
+fn MacSide.register_combo(s: MacSide, id: i32, combo: Option<awaaz.hotkey.Shortcut>) -> bool needs { awaaz.input.Carbon } {
     let registered = combo is .None
     if move s.combos.with({ mut held => std.mem.replace(mut held, Option<awaaz.input.Combos>.None) }) is .Some(found) {
         let c = move found
-        c.unregister(HOTKEY_ID)
-        if combo is .Some(k) { registered = c.register(HOTKEY_ID, k.key_code, k.flags) }
+        c.unregister(id)
+        if combo is .Some(k) { registered = c.register(id, k.key_code, k.flags) }
         s.combos.with({ mut held => held = .Some(move c) })
     }
     registered
@@ -189,8 +200,6 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
     }
     fn own_window_covers(point: awaaz.core.Point) -> bool { awaaz.appkit.own_windows_cover(awaaz.appkit.Point { x: point.x, y: point.y }) }
     fn gives_way(in_meeting: bool) -> bool { in_meeting && awaaz.appkit.press_gives_way_now(PANEL_TITLE) }
-    // The shortcut for raw words is not joined yet.
-    fn raw_shortcut_held() -> bool { false }
     fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute> { if s.muter is .Some(m) { m.mute_if_audible(which.sparing, which.calls) } else { .None } }
     fn unmute() { if s.muter is .Some(m) { m.unmute() } }
     fn prepare_muting() { if s.muter is .Some(m) { m.prepare() } }
@@ -223,8 +232,8 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
     }
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> {
         match event.kind {
-            awaaz.input.EVENT_COMBO_DOWN => s.tell_key(.Combo { is_down: true, at: event.at, seen_ns: event.seen_ns })
-            awaaz.input.EVENT_COMBO_UP => s.tell_key(.Combo { is_down: false, at: event.at, seen_ns: event.seen_ns })
+            awaaz.input.EVENT_COMBO_DOWN if event.tag == HOTKEY_ID => s.tell_key(.Combo { is_down: true, at: event.at, seen_ns: event.seen_ns })
+            awaaz.input.EVENT_COMBO_UP if event.tag == HOTKEY_ID => s.tell_key(.Combo { is_down: false, at: event.at, seen_ns: event.seen_ns })
             awaaz.appkit.EVENT_APP_ACTIVATED => if event.tag != s.own_pid { s.previous.with({ mut p => p = .Some(event.tag) }) }
             // Read so that its element is let go; the learning from fixes will want it.
             _ => { let _ = s.fields.event(event) }

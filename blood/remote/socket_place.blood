@@ -6,6 +6,8 @@ pub const SOCKET_NAME: str = "remote.sock"
 
 /// The socket path for the Awaaz app with this bundle id under the person's home folder, or none for any other app.
 pub fn socket_path(bundle_id: str, home: str) -> Option<str> {
+    // The app of blood/desk, which never opens the Swift app's folder.
+    if bundle_id == "com.razah.awaaz.blood" { return .Some("$home/Library/Application Support/Awaaz-Blood/$SOCKET_NAME") }
     let folder = awaaz.core.DataFolder.from_bundle_id(bundle_id)?
     .Some("$home/Library/Application Support/${folder.name()}/$SOCKET_NAME")
 }

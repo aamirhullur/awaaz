@@ -21,7 +21,7 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             let gives_way = Outside.gives_way(!(d.app.meetings.phase is .Idle))
             let context = if gives_way { awaaz.core.TakeContext { started_at_ms: now } } else { the_context() }
             let muted: Option<awaaz.audio.OutputRoute> = if mute is .Some(which) { Outside.mute(which) } else { .None }
-            d.takes.press_read(take, awaaz.take.PressRead { context, gives_way, raw_shortcut_held: Outside.raw_shortcut_held(), muted }, now)
+            d.takes.press_read(take, awaaz.take.PressRead { context, gives_way, raw_shortcut_held: d.raw_key_held(), muted }, now)
         }
         .ReadPressLater { take } => d.takes.context_read(take, the_context(), now)
         .ReadScreen { take } => {
@@ -200,6 +200,7 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             []
         }
         .RestartHotkey => {
+            if d.key_waits() { return [] }
             d.app.hotkey_active = Outside.start_key(d.takes.settings.hotkey)
             if d.app.hotkey_active { d.takes.hotkey_started(now) } else { [] }
         }
@@ -216,8 +217,12 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.with_recorder({ mut r, now => r.dictation_ended(at_ms, now) })
             []
         }
-        // The learning from fixes and the other apps' requests are not joined yet.
-        .PrepareCutter | .CancelRemote { .. } | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
+        .CancelRemote { request } => {
+            d.cancel_outsider(hands, request)
+            []
+        }
+        // The learning from fixes is not joined yet.
+        .PrepareCutter | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
     }
 }
 

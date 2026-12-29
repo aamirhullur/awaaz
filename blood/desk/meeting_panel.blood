@@ -58,7 +58,7 @@ fn Desk.follow_panel(mut d: Desk) {
     }
     let view_ = awaaz.screens.MeetingPanel {
         app_name: recording.app_name.clone(), minute: d.app.meetings.minute, is_paused: d.app.meetings.is_paused, excerpt: d.app.meetings.excerpt.clone(), title: d.app.meetings.event_title.clone()
-        call_unheard: d.app.meetings.call_unheard(), people: d.app.meetings.people.clone(), mark_keys: awaaz.screens.mark_keys(true), list: d.meeting.panel.view.list.clone()
+        call_unheard: d.app.meetings.call_unheard(), people: d.app.meetings.people.clone(), mark_keys: d.mark_faces(), list: d.meeting.panel.view.list.clone()
         app_icon: if recording.app_bundle_id is .Some(id) { d.icons.paths.get_cloned(id) ?? "" } else { "" }
     }
     d.meeting.panel.view = move view_

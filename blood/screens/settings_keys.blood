@@ -22,11 +22,11 @@ fn keys_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage
         }
     }
     l.card_rows(mut v, "shortcuts", "Shortcuts", "") { mut v =>
-        l.setting_row(mut v, "raw", "Raw mode", "Held with the key: the transcript goes in as heard, no writer.") { mut v => shortcut_field(l, mut v, .RawMode, "Raw mode", page.shortcuts.raw_mode) }
+        l.setting_row(mut v, "raw", "Raw mode", "Held with the key: the transcript goes in as heard, no writer.") { mut v => shortcut_field(l, mut v, .RawMode, "Raw mode", page.shortcuts.raw_mode, page.shortcuts) }
         l.card_divider(mut v, "line")
-        l.setting_row(mut v, "undo", "Undo last take", "Removes the last paste if the text is still where it went.") { mut v => shortcut_field(l, mut v, .UndoLastTake, "Undo last take", page.shortcuts.undo_last_take) }
+        l.setting_row(mut v, "undo", "Undo last take", "Removes the last paste if the text is still where it went.") { mut v => shortcut_field(l, mut v, .UndoLastTake, "Undo last take", page.shortcuts.undo_last_take, page.shortcuts) }
         l.card_divider(mut v, "line2")
-        l.setting_row(mut v, "copy", "Copy last take", "Puts the last take's text on the clipboard.") { mut v => shortcut_field(l, mut v, .CopyLastTake, "Copy last take", page.shortcuts.copy_last_take) }
+        l.setting_row(mut v, "copy", "Copy last take", "Puts the last take's text on the clipboard.") { mut v => shortcut_field(l, mut v, .CopyLastTake, "Copy last take", page.shortcuts.copy_last_take, page.shortcuts) }
     }
 }
 
@@ -58,10 +58,7 @@ fn key_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage
             v.describe_label(if is_recording { "Recording a new key" } else { "Dictate key, ${hotkey.name()}" })
             v.on_click(.RecordKey)
         }
-        if page.key_problem is .Some(problem) {
-            let ink = v.style(ui.Style { font: ui.Font { align: .Right, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
-            v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => awaaz.look.wrapped(mut v, "text", problem, .Hug, ink) }
-        }
+        if page.key_problem is .Some(problem) { problem_text(l, mut v, problem) }
     }
 }
 
@@ -83,14 +80,31 @@ fn key_caps(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, faces: [awaaz.model
 /// How large the KeyboardShortcuts package makes its recorder.
 const SHORTCUT_FIELD: ui.Size = ui.Size { w: 132.0, h: 26.0 }
 
-fn shortcut_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, keys: Option<str>) {
+fn shortcut_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {
+    let .Some((refused, why)) = all.problem else { return shortcut_box(l, mut v, which, name, stored, all) }
+    if refused != which { return shortcut_box(l, mut v, which, name, stored, all) }
+    v.col("field", ui.Box { w: .Hug, align: .End, gap: awaaz.look.Spacing.XS }) { mut v =>
+        shortcut_box(l, mut v, which, name, stored, all)
+        problem_text(l, mut v, why)
+    }
+}
+
+fn problem_text(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, problem: str) {
+    let ink = v.style(ui.Style { font: ui.Font { align: .Right, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
+    v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => v.text_box("text", problem, .Hug, .Hug, ink) }
+}
+
+fn shortcut_box(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {
+    let is_recording = all.recording == .Some(which)
+    let keys: Option<str> = if is_recording { .None } else { stored.clone() }
+    let empty = if is_recording { "Press Shortcut" } else { "Record Shortcut" }
     let ground = l.pick(0xFFFFFF, 0x171614)
     let face = v.style(ui.Style { bg: .Some(ground), corners: .Capsule, border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.pick(0xD9D9D9, 0x353331)) })
     v.stack("recorder", ui.Box { style: face, ..ui.Box.fixed(SHORTCUT_FIELD.w, SHORTCUT_FIELD.h) }) { mut v =>
         v.row("keys", ui.Box { h: .Fixed(SHORTCUT_FIELD.h), align: .Center, justify: .Center }) { mut v =>
-            l.text(mut v, "text", keys ?? "Record Shortcut", awaaz.look.Font.SETTINGS_BODY, if keys is .Some(_) { l.text_primary() } else { l.pick(0x808080, 0x8B8A89) })
+            l.text(mut v, "text", keys ?? empty, awaaz.look.Font.SETTINGS_BODY, if keys is .Some(_) { l.text_primary() } else { l.pick(0x808080, 0x8B8A89) })
         }
-        v.describe_label("$name, ${keys ?? "Record Shortcut"}")
+        v.describe_label("$name, ${keys ?? empty}")
         v.on_click(.RecordShortcut(which))
         if keys is .Some(_) {
             v.row("end", ui.Box { h: .Fixed(SHORTCUT_FIELD.h), align: .Center, justify: .End, pad: ui.Insets { right: 4.0 } }) { mut v =>

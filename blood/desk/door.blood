@@ -1,0 +1,164 @@
+/// What other apps may ask, on the desk: the socket's thread, and the files it wants heard, which wait here for the recognizer in line with the takes.
+namespace awaaz.desk
+
+/// A file another app wants heard, between the socket's task that waits for it and the loop.
+struct DoorAsk {
+    id: u64
+    audio: i32
+    locale: str
+    is_shaped: bool
+    is_seen: bool = false
+    /// The client went away, or the person turned the switch off.
+    is_dropped: bool = false
+    update: Option<str> = .None
+    answer: Option<Result<awaaz.app.HeardFile, awaaz.remote.TranscribeFailure>> = .None
+}
+
+/// Between the socket's tasks and the loop.
+pub struct Door {
+    desk: awaaz.app.HearingDesk
+    asks: std.sync.Mutex<Vec<DoorAsk>>
+    last: std.sync.Atomic<u64>
+    is_over: std.sync.Atomic<bool>
+    wake_fd: i32
+}
+
+/// The loop's end.
+pub linear struct DoorHands {
+    door: std.sync.Shared<Door>
+    /// What other apps may ask from now on.
+    may: std.sync.Sink<awaaz.core.Access.Set>
+}
+
+fn DoorHands.close(d: DoorHands) {
+    d.door.with({ x => x.is_over.store(true, .Release) })
+    d.may.close()
+}
+
+fn DoorHands.release(move d: DoorHands) {
+    let DoorHands { door, may } = move d
+    std.sync.Sink.release(move may)
+    release_door(move door)
+}
+
+fn release_door(move s: std.sync.Shared<Door>) {
+    std.sync.Shared.release_with(move s, { move d =>
+        let Door { desk, asks, .. } = move d
+        desk.release()
+        let _ = std.sync.Mutex.into_inner(move asks)
+    })
+}
+
+const POLL_MS: i64 = 4
+/// How long a read waits for the store while the loop has it lent.
+const STORE_PATIENCE_NS: u64 = 5_000_000_000
+
+/// What a socket's task finds of its ask.
+priv struct Look { update: Option<str>, answer: Option<Result<awaaz.app.HeardFile, awaaz.remote.TranscribeFailure>> }
+
+priv fn Door.look(d: Door, id: u64, is_dropped: bool) -> Look {
+    d.asks.with { mut all =>
+        let found = Look { update: .None, answer: .None }
+        for i in 0..all.len() {
+            if all[i].id != id { continue }
+            found = Look { update: std.mem.replace(mut all[i].update, .None), answer: std.mem.replace(mut all[i].answer, .None) }
+            all[i].is_dropped = is_dropped
+        }
+        if found.answer is .Some(_) { all.retain({ one => one.id != id }) }
+        found
+    }
+}
+
+/// The parts of the app behind the socket.
+priv layer DoorParts(door: std.sync.Shared<Door>, slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>, calendar: awaaz.models.Calendar): awaaz.app.HearingParts needs { awaaz.db.Db, std.sys.Clock, awaaz.appkit.PipeSys } {
+    fn hear(audio: i32, locale: str, is_shaped: bool, server: awaaz.remote.RemoteServer, call: awaaz.remote.RemoteCall) -> awaaz.app.HeardFile fails { awaaz.remote.TranscribeFailure } {
+        let id = door.with({ d => d.last.fetch_add(1, .AcqRel) }) + 1
+        door.with({ d => d.asks.with { mut all => all.push(DoorAsk { id, audio, locale: locale.clone(), is_shaped }) } })
+        wake_loop(door)
+        let was_dropped = false
+        loop {
+            let is_dropped = server.is_cancelled(call)
+            let found = door.with({ d => d.look(id, is_dropped) })
+            if found.update is .Some(text) { server.update(call, awaaz.remote.TranscriptUpdate { text: text.clone() }) }
+            if found.answer is .Some(answer) { return answer.clone()? }
+            if door.with({ d => d.is_over.load(.Acquire) }) { fail .Cancelled }
+            if is_dropped && !was_dropped {
+                was_dropped = true
+                wake_loop(door)
+            }
+            std.sys.Clock.sleep(std.time.millis(POLL_MS))
+        }
+    }
+    fn read(request: awaaz.remote.MeetingsRequest) -> awaaz.remote.Reply fails { awaaz.remote.TranscribeFailure } {
+        let ends = std.sys.Clock.now() + STORE_PATIENCE_NS
+        loop {
+            let held = std.sync.Shared.with_mutex(slot, { mut open => if open is .Some(s) { Option<std.sync.Shared<awaaz.store.TakeStore>>.Some(s.share()) } else { Option<std.sync.Shared<awaaz.store.TakeStore>>.None } })
+            if move held is .Some(store) {
+                let reply = store.with({ s => try awaaz.app.meeting_reply(request, s, calendar) })
+                release_store(move store)
+                return reply?
+            }
+            if std.sys.Clock.now() > ends || door.with({ d => d.is_over.load(.Acquire) }) { fail .Internal }
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+    }
+    fn wake() { wake_loop(door) }
+}
+
+priv fn wake_loop(door: std.sync.Shared<Door>) needs { awaaz.appkit.PipeSys } {
+    let fd = door.with({ d => d.wake_fd })
+    let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event { kind: EVENT_BESIDE, tag: 0, at: 0.0, seen_ns: 0, extra: 0 })
+}
+
+pub linear struct DoorJob {
+    door: std.sync.Shared<Door>
+    may: std.sync.Channel<awaaz.core.Access.Set>
+    folder: str
+    slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>
+    calendar: awaaz.models.Calendar
+}
+
+priv fn DoorJob.release(move j: DoorJob) needs { awaaz.db.Db } {
+    let DoorJob { door, may, slot, .. } = move j
+    release_slot(move slot)
+    std.sync.Channel.release(move may)
+    release_door(move door)
+}
+
+/// What the thread calls.
+pub bundle DoorHost = {
+    awaaz.db.Db, awaaz.store.Files, std.os.Libc, std.sys.Fs, std.sys.Clock, awaaz.appkit.PipeSys, awaaz.remote.Messages, std.sys.Process, std.sys.Poll, std.tasks.Tasks
+}
+
+priv fn serve_door(move j: DoorJob) needs { DoorHost } {
+    provide { std.Log.Null, DoorParts(j.door, j.slot, j.calendar) } {
+        let remote = awaaz.app.RemoteDoor.new(j.folder)
+        j.door.with({ d => serve_asks(d.desk, remote, j.may) })
+        remote.release()
+    }
+    j.release()
+}
+
+priv fn serve_asks(desk: awaaz.app.HearingDesk, remote: awaaz.app.RemoteDoor, may: std.sync.Channel<awaaz.core.Access.Set>) needs { DoorHost, awaaz.app.HearingParts, std.Log } {
+    provide { awaaz.app.AppHearing(desk) } {
+        scope {
+            let serving = fork { remote.serve() }
+            while (try may.recv()) is .Ok(allowed) { remote.allow(allowed) }
+            remote.end()
+            std.tasks.Task.join_ok(move serving)
+        }
+    }
+}
+
+/// The thread of the socket in `folder`. The socket itself opens once the person allows something.
+pub fn Hands.open_door(mut h: Hands, folder: str, calendar: awaaz.models.Calendar, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { DoorHost, std.sys.Threads } {
+    let door = std.sync.Shared.new(Door {
+        desk: awaaz.app.HearingDesk.new(), asks: std.sync.Mutex.new(Vec<DoorAsk>.new())
+        last: std.sync.Atomic.new(0u64), is_over: std.sync.Atomic.new(false), wake_fd
+    })
+    let theirs = door.share()
+    let may = std.sync.Channel.unbounded<awaaz.core.Access.Set>()
+    let sink = may.sink()
+    if move std.mem.replace(mut h.beside.door, .Some(DoorHands { door, may: sink })) is .Some(old) { old.release() }
+    spawned(std.sys.Thread.spawn(DoorJob { door: theirs, may, folder: folder.clone(), slot: h.keeper.slot.share(), calendar: calendar.clone() }, { move j => serve_door(move j) }), { move j => j.release() })
+}

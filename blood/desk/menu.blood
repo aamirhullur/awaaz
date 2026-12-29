@@ -5,7 +5,7 @@ const AUDIO_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.preference.
 
 /// The menu as it is now. `width` measures a line in the menu's font.
 pub fn Desk.menu(d: Desk, width: (str) -> f64) -> awaaz.app.MenuContent {
-    awaaz.app.MenuContent.of(d.app, awaaz.app.MenuFacts { can_undo: d.takes.can_undo(), ..awaaz.app.MenuFacts.initial(d.app.flavor) }, width)
+    awaaz.app.MenuContent.of(d.app, d.menu_facts(), width)
 }
 
 pub fn Desk.menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {

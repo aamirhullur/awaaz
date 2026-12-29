@@ -172,6 +172,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
     }
     d.playback.stop()
     d.end_meeting_at_quit(hands)
+    d.prune_at_quit(hands)
     seen.release()
 }
 
@@ -237,12 +238,14 @@ fn Desk.follow_takes(mut d: Desk, hands: Hands, mut runner: ui.app.Runner<WinId,
 
 /// One event from the pipe; true when the desk may look different after it.
 fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { DeskHost } {
+    if e.kind == awaaz.input.EVENT_COMBO_DOWN && d.shortcut_pressed(hands, e.tag) { return true }
     match e.kind {
         // Their channels are read once in each turn.
-        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT => return false
+        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT | EVENT_BESIDE => return false
         awaaz.appkit.EVENT_MENU_OPENS => d.app.menu_opened(Outside.option_held(), wall_ms())
         awaaz.appkit.EVENT_PLAYER_ENDED => d.player_ended(e)
         EVENT_KEY_EDGES => if edge_of(e) is .Some(edge) { d.key_edge(hands, edge) }
+        awaaz.input.EVENT_RECORDED_KEY | awaaz.input.EVENT_RECORDED_FLAGS => d.key_recorded(hands, e)
         awaaz.appkit.EVENT_MENU => d.did(hands, .MenuChosen(e.tag))
         awaaz.appkit.EVENT_MICROPHONE_ANSWERED => {
             d.microphone_answered(hands, e.tag == 1)
@@ -253,6 +256,7 @@ fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { D
             if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED { d.app_moved(hands, e.kind, e.tag) }
             // The grants change in System Settings, which is another app.
             if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED && d.app.permissions_missing { d.permissions_changed(hands) }
+            if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED { d.follow_keys(hands) }
             if Outside.heard(e) is .Some(heard) { d.carried(hands, heard) } else { return false }
         }
     }

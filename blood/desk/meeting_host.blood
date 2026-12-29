@@ -316,7 +316,7 @@ fn Desk.do_record(mut d: Desk, hands: Hands, move effect: awaaz.record.RecordEff
             let _ = hands.hearing.send(.AskPieces { job: d.last_job })
         }
         // ADR 0001 D75
-        .CallEnding => { let _ = d.takes.line.meeting_ending(std.sys.Clock.now()) }
+        .CallEnding => if d.takes.line.meeting_ending(line_ns(wall_ms())) is .Some(request) { d.outsider_gives_way(hands, request, .Cancelled) }
         .CallHeard => d.takes.line.meeting_ended()
         // The calendar is not read yet, as without the person's leave.
         .ReadCalendar { ticket, .. } => d.with_recorder({ mut r, now => r.calendar_read(ticket, [], now) })

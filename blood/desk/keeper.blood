@@ -11,6 +11,8 @@ pub enum KeepRequest {
     Meeting { ticket: u64, job: awaaz.record.StoreJob }
     KeepHouse
     ExportAll { key: awaaz.store.DataKey, folder: str }
+    /// Behind the saves asked before it.
+    PruneAtQuit { pruner: awaaz.take.TakePruner }
     /// The audio that a deletion of everything left behind.
     RemoveAudio
 }
@@ -135,7 +137,7 @@ fn keep(move seat: KeepSeat) needs { KeepHost } {
     seat.release()
 }
 
-fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> needs { awaaz.store.StoreHost } {
+fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> needs { awaaz.store.StoreHost, std.Log } {
     match request {
         .Open { .. } => .None
         .Save { record, recording } => {
@@ -148,6 +150,10 @@ fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> ne
         }
         .Meeting { ticket, job } => .Some(.MeetingKept { ticket, answer: job.run(s) })
         .KeepHouse => .Some(.KeptHouse(s.keep_house({ _ => })))
+        .PruneAtQuit { pruner } => {
+            pruner.prune_at_quit(s, wall_ms())
+            .None
+        }
         .ExportAll { key, folder } => .Some(.ExportedAll(try s.export_all(key, folder)))
         .RemoveAudio => .Some(.AudioRemoved(try s.remove_deleted_audio({ => })))
     }
@@ -166,3 +172,6 @@ fn refused(request: KeepRequest) -> Option<KeepAnswer> {
 pub fn start_keeper(move seat: KeepSeat) -> Option<std.sys.Thread<()>> needs { KeepHost, std.sys.Threads } {
     spawned(std.sys.Thread.spawn(move seat, { move s => keep(move s) }), { move s => s.release() })
 }
+
+/// The last of a run: "Don't keep" removes the take that was still there.
+fn Desk.prune_at_quit(d: Desk, hands: Hands) { let _ = hands.keeper.send(.PruneAtQuit { pruner: d.app.pruner.clone() }) }

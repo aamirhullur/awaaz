@@ -105,7 +105,7 @@ fn Rig.with_voices(root: str, start_voices: (move VoicesSeat, i32) -> Option<std
     crew.add(start_voices(move voices_seat, pipe.write_fd))
     crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
     crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
-    Rig { pipe, mac, wav, hands: Hands { hearing, ear, meeting: MeetingHands { tracks, voices, files: .Some(move files) }, keeper }, crew }
+    Rig { pipe, mac, wav, hands: Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files: .Some(move files) }, move keeper), crew }
 }
 
 fn Rig.release(move r: Rig) needs { Machine } {

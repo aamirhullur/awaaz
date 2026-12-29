@@ -1,0 +1,175 @@
+/// The English model's download: a thread that fetches it when the state asks, and what the rows show of it.
+namespace awaaz.desk
+
+/// The model a run without one downloads, and from where.
+@derive(Eq)
+pub struct ModelSource {
+    pub archive: awaaz.parakeet.ModelArchive
+    pub url: str
+    pub folder: str
+}
+
+/// The app's end.
+pub linear struct Downloads {
+    wanted: std.sync.Sink<awaaz.parakeet.ModelDownloader>
+    states: std.sync.Channel<awaaz.parakeet.DownloadState>
+    is_over: std.sync.Shared<std.sync.Atomic<bool>>
+    /// The thread's, until it starts.
+    seat: Option<DownloadsSeat>
+}
+
+pub linear struct DownloadsSeat {
+    wanted: std.sync.Channel<awaaz.parakeet.ModelDownloader>
+    states: std.sync.Sink<awaaz.parakeet.DownloadState>
+    is_over: std.sync.Shared<std.sync.Atomic<bool>>
+}
+
+fn Downloads.new() -> Downloads {
+    let wanted = std.sync.Channel.unbounded<awaaz.parakeet.ModelDownloader>()
+    let states = std.sync.Channel.unbounded<awaaz.parakeet.DownloadState>()
+    let is_over = std.sync.Shared.new_atomic<bool>(false)
+    let sink = wanted.sink()
+    let told = states.sink()
+    let shared = is_over.share()
+    Downloads { wanted: sink, states, is_over, seat: .Some(DownloadsSeat { wanted, states: told, is_over: shared }) }
+}
+
+fn Downloads.close(d: Downloads) {
+    d.is_over.with({ over => over.store(true, .Release) })
+    d.wanted.close()
+}
+
+fn Downloads.release(move d: Downloads) {
+    let Downloads { wanted, states, is_over, seat } = move d
+    std.sync.Sink.release(move wanted)
+    std.sync.Channel.release(move states)
+    std.sync.Shared.release_atomic(move is_over)
+    if move seat is .Some(left) { left.release() }
+}
+
+fn DownloadsSeat.release(move s: DownloadsSeat) {
+    let DownloadsSeat { wanted, states, is_over } = move s
+    std.sync.Channel.release(move wanted)
+    std.sync.Sink.release(move states)
+    std.sync.Shared.release_atomic(move is_over)
+}
+
+/// Sends each state, then wakes the loop.
+priv layer TellsLoop(states: std.sync.Sink<awaaz.parakeet.DownloadState>): awaaz.parakeet.DownloadWatching needs { awaaz.speech.Waking } {
+    fn changed(state: awaaz.parakeet.DownloadState) {
+        let _ = states.send(state.clone())
+        awaaz.speech.Waking.wake()
+    }
+}
+
+/// The transfer over the network, given up once the app quits: the part file stays, and the next run goes on from it.
+priv layer UntilQuit(over: std.sync.Shared<std.sync.Atomic<bool>>): awaaz.parakeet.Transfer needs { awaaz.parakeet.Transfer } {
+    fn begin(url: str, from: u64) -> awaaz.parakeet.TransferReply fails { awaaz.parakeet.TransferError } {
+        if is_set(over) { fail .Offline }
+        awaaz.parakeet.Transfer.begin(url, from)?
+    }
+    fn next(mut into: std.bytes.Bytes) -> u64 fails { awaaz.parakeet.TransferError } {
+        if is_set(over) { fail .Offline }
+        awaaz.parakeet.Transfer.next(mut into)?
+    }
+    fn end() { awaaz.parakeet.Transfer.end() }
+}
+
+priv fn is_set(flag: std.sync.Shared<std.sync.Atomic<bool>>) -> bool { flag.with({ f => f.load(.Acquire) }) }
+
+pub linear struct DownloadJob {
+    seat: DownloadsSeat
+    /// What unpacks the archive: `awaaz.download.ARCHIVE_TOOL`, or a test's own.
+    tool: str
+    wake_fd: i32
+}
+
+priv fn DownloadJob.release(move j: DownloadJob) {
+    let DownloadJob { seat, .. } = move j
+    seat.release()
+}
+
+/// What the thread calls.
+pub bundle DownloadHost = {
+    std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, awaaz.appkit.PipeSys
+}
+
+priv fn download(move j: DownloadJob) needs { DownloadHost } {
+    provide { awaaz.download.ArchiveUnpacking(j.tool), PipeWaking(j.wake_fd, EVENT_BESIDE) } {
+        while (try j.seat.wanted.recv()) is .Ok(asked) {
+            let downloader = asked.clone()
+            if is_set(j.seat.is_over) { break }
+            let config = awaaz.download.client_config(downloader.source)
+            provide { http.Client.Reactor(config), http.Client.Redirects(http.RedirectConfig {}), awaaz.download.WebTransfer } {
+                provide { UntilQuit(j.seat.is_over), TellsLoop(j.seat.states) } { let _ = downloader.run() }
+            }
+        }
+    }
+    j.release()
+}
+
+/// The thread that downloads. It ends with `Hands.close`, after the piece of the download it waits for.
+pub fn start_downloads(mut hands: Hands, tool: str, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { DownloadHost, std.sys.Threads } {
+    let .Some(seat) = move std.mem.replace(mut hands.beside.downloads.seat, .None) else { return .None }
+    spawned(std.sys.Thread.spawn(DownloadJob { seat, tool: tool.clone(), wake_fd }, { move j => download(move j) }), { move j => j.release() })
+}
+
+// The loop's side.
+
+/// Where a release's model comes from, unless the environment or a setting names another place.
+pub fn english_source(folder: str, environment: Option<str>, defaults: Option<str>) -> ModelSource {
+    let archive = awaaz.parakeet.ModelArchive.english()
+    ModelSource { url: archive.source(environment, defaults), archive, folder: folder.clone() }
+}
+
+fn Desk.download_english(mut d: Desk, hands: Hands) {
+    let sent = false
+    if d.model_source is .Some(from) {
+        let downloader = awaaz.parakeet.ModelDownloader.new(from.archive.clone(), from.url.clone(), from.folder.clone())
+        sent = hands.beside.downloads.wanted.send(downloader).is_ok()
+    }
+    if !sent { d.app.english_moved(.Failed { failure: .Disk { reason: "The download did not start." } }) }
+}
+
+/// Takes in what the download told; true when it told something.
+fn Desk.download_told(mut d: Desk, hands: Hands) -> bool {
+    let states: Vec<awaaz.parakeet.DownloadState> = []
+    let _ = hands.beside.downloads.states.drain(mut states)
+    for state in states { d.app.english_moved(state) }
+    !states.is_empty()
+}
+
+/// The engine told how its models are: a downloaded one that was sent to it is ready now, or it did not load.
+fn Desk.model_told(mut d: Desk, move state: awaaz.parakeet.Readiness) {
+    if d.loads_english {
+        match state {
+            .Preparing => {}
+            .Ready => {
+                d.loads_english = false
+                d.app.english_loaded(true)
+            }
+            .Failed { .. } => {
+                d.loads_english = false
+                d.app.english_loaded(false)
+            }
+        }
+    }
+    d.app.english_ready_changed(move state)
+}
+
+/// A file's size as macOS writes it: decimal, a digit after the point from megabytes on.
+fn file_size(bytes: u64) -> str {
+    let units = ["KB", "MB", "GB"]
+    if bytes < 1000 { return "$bytes bytes" }
+    let value = bytes.to_f64() / 1000.0
+    let unit: u64 = 0
+    while value >= 999.95 && unit + 1 < units.len() {
+        value /= 1000.0
+        unit += 1
+    }
+    if unit == 0 { return "${value.round().to_i64()} KB" }
+    let tenths = (value * 10.0).round().to_i64()
+    if tenths % 10 == 0 { "${tenths / 10} ${units[unit]}" } else { "${tenths / 10}.${tenths % 10} ${units[unit]}" }
+}
+
+fn Desk.english_size(d: Desk) -> str { if d.model_source is .Some(from) { file_size(from.archive.byte_count) } else { file_size(awaaz.parakeet.ModelArchive.english().byte_count) } }
