@@ -1,0 +1,83 @@
+/// What a call's windows gave: no audio, and a byte a frame for who spoke. ADR 0016 D3
+namespace awaaz.speakers
+
+pub struct WindowAnalysis {
+    /// A byte a frame, `frames` a window, with a bit for each local speaker heard.
+    pub masks: Vec<u8>
+    pub windows: u64
+    pub offsets: Vec<f64>
+    pub embeddings: Vec<TimedEmbedding>
+    pub frames: u64
+    pub frame_duration: f64
+    pub speakers: u64
+}
+
+/// A window's speakers fit in a byte.
+pub fn WindowAnalysis.of_segmentation(segmentation: SegmentationOutput, move embeddings: Vec<TimedEmbedding>) -> WindowAnalysis requires segmentation.num_speakers <= 8 {
+    let speakers = segmentation.num_speakers
+    let masks: Vec<u8> = Vec.with_capacity(segmentation.num_chunks * segmentation.num_frames)
+    let at: u64 = 0
+    while at + speakers <= segmentation.speaker_weights.len() && speakers > 0 {
+        let bits: u8 = 0
+        for s in 0..speakers { if segmentation.speaker_weights[at + s] > 0.5 { bits = bits | (1u8 << s.to_u8()) } }
+        masks.push(bits)
+        at += speakers
+    }
+    WindowAnalysis {
+        masks, windows: segmentation.num_chunks, offsets: segmentation.chunk_offsets.clone(), embeddings,
+        frames: segmentation.num_frames, frame_duration: segmentation.frame_duration, speakers
+    }
+}
+
+pub fn WindowAnalysis.mask(a: WindowAnalysis, window: u64) -> [u8] from { a } {
+    a.masks.view_of()[window * a.frames..(window + 1) * a.frames]
+}
+
+pub struct Findings {
+    pub masks: Vec<u8> = [],
+    pub windows: u64 = 0,
+    pub offsets: Vec<f64> = [],
+    pub embeddings: Vec<TimedEmbedding> = [],
+    pub frames: u64 = 0,
+    pub frame_duration: f64 = 0.0,
+    pub speakers: u64 = 0,
+}
+
+pub fn Findings.keep(mut f: Findings, move analysis: WindowAnalysis) {
+    let base = f.windows
+    f.masks.append_copy(analysis.masks)
+    f.windows += analysis.windows
+    f.offsets.append_copy(analysis.offsets)
+    for found in move analysis.embeddings {
+        found.chunk_index += base
+        found.frame_weights = []
+        f.embeddings.push(move found)
+    }
+    f.frames = analysis.frames
+    f.frame_duration = analysis.frame_duration
+    f.speakers = analysis.speakers
+}
+
+/// Cacheable result of segmentation and embedding extraction: clustering can run again over it
+/// without repeating model inference.
+pub struct PreparedDiarization {
+    pub audio: Vec<f32> = [],
+    pub segmentation: SegmentationOutput,
+    pub timed_embeddings: Vec<TimedEmbedding>,
+    pub audio_loading_seconds: f64 = 0.0,
+    pub segmentation_seconds: f64 = 0.0,
+    pub embedding_extraction_seconds: f64 = 0.0,
+    pub prepare_wall_seconds: f64 = 0.0,
+}
+
+pub fn Findings.prepared(move f: Findings) -> PreparedDiarization {
+    let weights: Vec<f32> = Vec.with_capacity(f.masks.len() * f.speakers)
+    for bits in f.masks { for s in 0..f.speakers { weights.push(((bits >> s.to_u8()) & 1).to_f32()) } }
+    PreparedDiarization {
+        segmentation: SegmentationOutput {
+            speaker_weights: weights, num_chunks: f.windows, num_frames: f.frames, num_speakers: f.speakers,
+            chunk_offsets: move f.offsets, frame_duration: f.frame_duration
+        },
+        timed_embeddings: move f.embeddings
+    }
+}
