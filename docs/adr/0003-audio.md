@@ -1378,9 +1378,11 @@ Before a take opens its next microphone, the stream sends what the last one left
 
 ### D230. The next microphone follows the person's order
 
-Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.next), `Tests/AwaazAudioTests/AudioDevicesTests.swift`
+Where: `Sources/AwaazAudio/AudioDevices.swift` (AudioDevices.next), `Sources/AwaazAudio/MicrophoneCapture.swift` (MicrophoneCapture.openAtPress), `Tests/AwaazAudioTests/AudioDevicesTests.swift`, `Tests/AwaazAudioTests/MicrophoneLossTests.swift`
 
 The same choice as at the press (`pick`), among the inputs still listed that this take has not lost. Two kinds are left out, since they would record silence without failing: a virtual input the person did not name, and the Mac's own microphone while the lid is closed. When macOS has not yet moved the default away from the lost device, the Mac's own microphone comes before the rest, since the order the system lists devices in means nothing.
+
+At the press the alternative to those two is an error, so when every microphone of that order refused, the take is opened on the system default whatever it is, if it was not among them, and outside the limit of openings (D225). That default can be the only way someone is heard: a mixer app's virtual input, or a headset in the jack of a closed laptop, should macOS call it built in. The app recorded on it before the order was followed too. After a loss in the middle of a take the alternative is a take that ends with its words kept and a message, which is better than an unknown stretch of silence, so there the two stay left out.
 
 ### D231. A device that cannot say it is alive is gone
 

@@ -291,7 +291,7 @@ public final class MicrophoneCapture: AudioCapturing {
             first = (device, ready)
         } else {
             do {
-                first = try openMicrophone(device, by: &route, into: output)
+                first = try openAtPress(device, by: &route, into: output)
             } catch {
                 continuation.finish()
                 throw error
@@ -352,6 +352,19 @@ public final class MicrophoneCapture: AudioCapturing {
         state.withLock { state -> CaptureSummary? in
             defer { state.endedByItself = nil }
             return state.endedByItself
+        }
+    }
+
+    // ADR 0003 D230
+    private func openAtPress(
+        _ first: AudioDevice, by route: inout Route, into output: CaptureStream
+    ) throws(CaptureError) -> (device: AudioDevice, input: Input) {
+        do throws(CaptureError) {
+            return try openMicrophone(first, by: &route, into: output)
+        } catch {
+            guard let last = systemDefault(), !route.left.contains(last.uid) else { throw error }
+            Log.audio.notice("no microphone of the person's order started, the default is tried")
+            return (last, try openInput(on: last, passing: route.left, into: output))
         }
     }
 
