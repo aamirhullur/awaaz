@@ -1,0 +1,84 @@
+/// What the cut model needs of CoreML, whose line is as long as the text: `awaaz.coreml` feeds
+/// models of one fixed shape and has no array of many `Int32`.
+///
+/// `Obj` is a plain address and neither retains nor releases.
+namespace awaaz.cuts_mac
+
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Class { priv raw: u64 }
+
+const UTF8: u64 = 4
+/// `MLMultiArrayDataTypeInt32`
+const INT32: i64 = 131_104
+/// `MLComputeUnitsCPUOnly`
+const CPU_ONLY: i64 = 0
+
+pub extern service CutsMl {
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+    priv fn retain(o: Obj) -> Obj = "objc_retain"
+    priv fn release(o: Obj) = "objc_release"
+    priv fn autorelease(o: Obj) -> Obj = "objc_autorelease"
+
+    @objc_class("NSString") priv fn ns_string() -> Class
+    @objc_class("NSNumber") priv fn ns_number() -> Class
+    @objc_class("NSMutableArray") priv fn ns_array() -> Class
+    @objc_class("NSMutableDictionary") priv fn ns_dictionary() -> Class
+    @objc_class("NSURL") priv fn ns_url() -> Class
+    @objc_class("MLModel") priv fn ml_model() -> Class
+    @objc_class("MLModelConfiguration") priv fn ml_configuration() -> Class
+    @objc_class("MLMultiArray") priv fn ml_array() -> Class
+    @objc_class("MLDictionaryFeatureProvider") priv fn ml_features() -> Class
+
+    @objc("alloc") priv fn alloc(c: Class) -> Obj
+    @objc("new") priv fn new(c: Class) -> Obj
+    @objc("initWithBytes:length:encoding:") priv fn string_bytes(o: Obj, bytes: [u8], encoding: u64) -> Option<Obj>
+    @objc("lengthOfBytesUsingEncoding:") priv fn string_length(o: Obj, encoding: u64) -> u64
+    @objc("getCString:maxLength:encoding:") priv fn string_copy(o: Obj, mut out: [u8], encoding: u64) -> bool
+    @objc("localizedDescription") priv fn error_text(o: Obj) -> Option<Obj>
+    @objc("numberWithLongLong:") priv fn number(c: Class, v: i64) -> Obj
+    @objc("floatValue") priv fn float(o: Obj) -> f32
+    @objc("addObject:") priv fn add(o: Obj, item: Obj)
+    @objc("setObject:forKey:") priv fn put(o: Obj, value: Obj, key: Obj)
+    @objc("fileURLWithPath:") priv fn file_url(c: Class, path: Obj) -> Obj
+    @objc("path") priv fn url_path(o: Obj) -> Option<Obj>
+
+    @objc("setComputeUnits:") priv fn set_units(o: Obj, units: i64)
+    @objc("compileModelAtURL:error:") priv fn compile(c: Class, url: Obj, mut error: u64) -> Option<Obj>
+    @objc("modelWithContentsOfURL:configuration:error:") priv fn load(c: Class, url: Obj, configuration: Obj, mut error: u64) -> Option<Obj>
+    @objc("predictionFromFeatures:error:") priv fn predict(model: Obj, features: Obj, mut error: u64) -> Option<Obj>
+
+    @objc("initWithShape:dataType:error:") priv fn array_init(o: Obj, shape: Obj, data_type: i64, mut error: u64) -> Option<Obj>
+    @objc("dataPointer") priv fn data(o: Obj) -> u64
+    @objc("count") priv fn count(o: Obj) -> u64
+    @objc("objectAtIndexedSubscript:") priv fn at(o: Obj, i: i64) -> Obj
+    @objc("initWithDictionary:error:") priv fn features_init(o: Obj, dictionary: Obj, mut error: u64) -> Option<Obj>
+    @objc("featureValueForName:") priv fn feature(o: Obj, name: Obj) -> Option<Obj>
+    @objc("multiArrayValue") priv fn feature_array(o: Obj) -> Option<Obj>
+
+    priv fn write(to: u64, @ptr from: [i32], bytes: u64) -> u64 = "memcpy"
+}
+
+/// An autoreleased `NSString`.
+priv fn ns(s: str) -> Obj needs { CutsMl } {
+    let made = CutsMl.string_bytes(CutsMl.alloc(CutsMl.ns_string()), std.bytes.of_str(s), UTF8)
+    let .Some(text) = made else { return CutsMl.autorelease(CutsMl.new(CutsMl.ns_string())) }
+    CutsMl.autorelease(text)
+}
+
+priv fn text_of(o: Obj) -> str needs { CutsMl } {
+    let length = CutsMl.string_length(o, UTF8)
+    let out = Vec.zeroed_u8(length + 1)
+    if !CutsMl.string_copy(o, mut out, UTF8) { return "" }
+    out.truncate(length)
+    Vec.into_str_lossy(move out)
+}
+
+/// The `NSError` a call left at `error`, an address or 0, as this package's failure.
+priv fn refused(doing: str, error: u64) -> awaaz.cuts.CutModelError needs { CutsMl } {
+    let why = if error == 0 { "no reason given" }
+        else if CutsMl.error_text(Obj { raw: error }) is .Some(text) { text_of(text) } else { "no reason given" }
+    .Model("$doing: $why")
+}
