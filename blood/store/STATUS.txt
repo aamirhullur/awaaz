@@ -1,0 +1,87 @@
+awaaz.store, awaaz.db, awaaz.db.cipher, awaaz.db.plain, awaaz.store.bench: Sources/AwaazStore in Blood
+
+The engine
+  The store reaches SQLite through one service, awaaz.db.Db.
+  - awaaz.db.cipher is SQLCipher through its C functions. The app uses this one: the same library the
+    Swift app has through GRDB, the same key derivation, schema and migrations, so the files are meant to be
+    readable by both apps. No file written by the Swift app has been opened here yet.
+  - awaaz.db.plain is Blood's own bsqlite. It cannot encrypt, so its layer refuses a key, and it is only for
+    tests and benchmarks. It also runs no temporary trigger on the file's own tables (so the list of
+    meetings keeps no summaries), has no backup (so the history cannot be cleared) and does not read a file whose name is gone.
+  Linux links the distribution's SQLCipher (4.5.6 where this was written); the Swift app has 4.7.0.
+  scripts/build-sqlcipher.sh builds 4.7.0, pinned by SHA-256: a shared library on Linux, which every test here
+  also passes with, and a static one on a Mac. Its Mac half has not been run.
+
+Ported: every file of Sources/AwaazStore. SystemKeychain and the enclave itself are in store-mac.
+Log.swift has no counterpart: failures are returned, and nothing here logs.
+
+Different from Swift
+  - Dates are whole milliseconds in memory. A date the Swift app stored with more digits is read rounded down.
+  - Functions that were async in Swift are not. A search takes a closure that says whether to go on.
+  - A read begins a plain transaction; GRDB also sets query_only.
+  - clear_history, moment and export_all are given the data key; the store does not keep it.
+  - JSON written into the database and the export leaves "/" as it is, where Swift writes "\/". Both read both.
+  - Exported files are 0600, where Swift's are 0644.
+  - The export's copy of the database is made with the system's file copy, not clonefile, so a large history
+    takes its own size for as long as the export runs.
+
+Tests: Tests/AwaazStoreTests, every case but the ones named here
+  - StoreCloneTests.writesAsAsked is the child process of its neighbours; a forked child does its work here.
+  - DeletedPagesTests and SelectionKilledTests end a forked child at random moments, not another copy of the
+    test program.
+  - ExportStreamTests.aMomentHoldsStillAndKeepsNoWriteWaiting runs once, not with and without clonefile.
+  - Where Swift takes a folder's write permission away, a folder is put in the file's place, since the tests run
+    as root on Linux.
+  - LiveSpeakersBenchmark is in store-bench.
+  - pages_support_tests has one case of its own, for the cipher the tests read pages with.
+  - EnclaveKeyCustodyTests use the Mac's enclave in Swift. Here the enclave is a fake whose secret is a hash of its sealed form.
+
+The benchmark
+  blood build awaaz.store.bench.main --release -o store-bench
+  ./store-bench cipher 10000 /tmp/new-folder      SQLCipher
+  ./store-bench plain 10000 /tmp/another-folder   bsqlite, unencrypted
+  Run again on the same folder, it only opens, searches and exports. Reads are the median of 15.
+
+The same takes in Swift
+  SplitMix64 with state 1 (SeededGenerator of TakeSearchStoreTests). For take i, draw in this order:
+    1. high and low, the id: high = high & 0xFFFFFFFFFFFF0FFF | 0x4000, low = low & 0x3FFFFFFFFFFFFFFF | 0x8000000000000000,
+       then the UUID is their 16 bytes, most significant first.
+    2. count = 5 + next % 36, then for each word WORDS[next & 63]; the raw text joins them with a space, and the
+       final text is that with its first letter in capitals and a full stop.
+    3. app = APPS[next & 3].
+    4. count * 5 levels, each next >> 56.
+  startedAt = 1758307200 s after 1970, plus 60 s for each take before; durationMs = count * 400; mode dictate; window title
+  "Untitled"; microphone "MacBook Pro Microphone", transport "builtIn"; no audio, receipt, words or changes.
+  WORDS and APPS are in store-bench/takes.blood. The digest line proves two languages made the same takes:
+  FNV-1a (64 bits) over each take's uuidString, raw text, final text and levels gives 856057124063077983 for
+  1,000 takes and 1424109478810237591 for 10,000.
+  Searches: "river" (200 found), "River garden" (52), "quzz" (0), each with limit 200.
+  The data key is 32 bytes of 7. Insert means one save for each take, then one restore of them all in a new store.
+
+Measured with 10,000 takes, the median of three runs (Linux x86-64, 4 shared cores, ext4; milliseconds)
+                                             SQLCipher     bsqlite
+  make the takes                                  8.08        7.97
+  make a store                                   20.44       21.25
+  insert, a commit each                        6145.95     7654.53
+  insert, one commit                             54.55       47.62
+  live speakers, the first keep                  28.28       22.17
+  live speakers, a keep                           0.98        2.30
+  read the call                                   1.80        3.37
+  open                                            0.60        4.12
+  search, a word in most                          0.68        2.28
+  search, in the last words                      20.50       22.10
+  search, in none                                17.11       18.39
+  the newest 100                                  0.21       11.00
+  statistics of all                              16.68        8.61
+  export                                         80.75      186.33
+  peak memory of a run that only reads, MiB      16.39       34.36
+  Under SQLCipher a profile of the whole run has 44% in the kernel, 38% in OpenSSL, 8% in SQLite, 7% in libc and
+  3% in Blood's own code. "A commit each" waits for the disk and moves by a fifth from run to run. SQLCipher's page
+  cache is left at its default, as in Swift, so each search of everything decrypts the pages again.
+
+blood bench store/ (-O3, median ns)         before    after
+  bench_id_list, 100 ids                      2686     1338   the UUIDs are written straight into the buffer
+  bench_word_count, 240 bytes                  312      202   ASCII takes no decoder
+  bench_write_take, 40 words, exported         312      288
+  bench_store_words, 40 words                 1586     1590
+  bench_read_words, 40 words                  1544     1577

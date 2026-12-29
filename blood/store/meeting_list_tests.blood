@@ -1,5 +1,30 @@
 namespace awaaz.store
 
+test "live speakers are kept only while the meeting records" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = a_meeting(START, .Recording)?
+        desk.store.create_meeting(meeting, [])?
+        let first = say(desk.store, meeting.id, .Call, .None, 0.0, 1.0, "X")?
+        let second = say(desk.store, meeting.id, .Call, .None, 1.0, 2.0, "Y")?
+        let (one, two) = (stranger(1)?, stranger(2)?)
+        let ids = [one.id, two.id]
+        desk.store.keep_live_speakers(meeting.id, 1, [one.clone()], mapped([(first, ids[0])]))?
+        desk.store.keep_live_speakers(meeting.id, 2, [move one, move two], mapped([(first, ids[0]), (second, ids[1])]))?
+        let kept = read_meeting(desk.store, meeting.id)?
+        assert pointed(kept.lines, ids) == [1, 2]
+        assert kept.speakers.len() == 2
+        assert kept.speakers[0].label == 1
+        assert kept.speakers[1].label == 2
+        desk.store.end_meeting(meeting.id, START + 5000, .Sorting, .None)?
+        assert refusal(try desk.store.keep_live_speakers(meeting.id, 3, [], mapped([]))) == Option.Some(TakeStoreError.MeetingNotRecording { id: meeting.id })
+        assert pointed(read_meeting(desk.store, meeting.id)?.lines, ids) == [1, 2]
+        let unknown = std.Uuid.v4()?
+        assert refusal(try desk.store.keep_live_speakers(unknown, 1, [], mapped([]))) == Option.Some(TakeStoreError.MeetingNotFound { id: unknown })
+    }
+}
+
 test "a live reading that reaches the store after a newer one is refused" {
     provide { Machine } {
         let desk = Desk.new()?

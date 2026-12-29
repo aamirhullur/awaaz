@@ -193,6 +193,8 @@ pub layer Live: awaaz.db.Db needs { Sqlite } {
     }
 
     fn encrypts() -> bool { true }
+    fn watches() -> bool { true }
+    fn reads_unnamed() -> bool { true }
 }
 
 priv fn close_quietly(db: u64) needs { Sqlite } { let _ = Sqlite.close_v2(db) }

@@ -42,16 +42,18 @@ priv fn words_in(b: [u8]) -> i64 {
     let i: u64 = 0
     while i < b.len() {
         let c = b[i]
-        let space = c == 32 || (c >= 9 && c <= 13)
-        let step: u64 = 1
-        if c >= 0x80 {
-            let (code, len) = scalar_at(b, i)
-            space = std.text.is_whitespace(std.text.Char(code))
-            step = len
+        if c < 0x80 {
+            let letter = !(c == 32 || c.wrapping_sub(9) < 5)
+            words += if letter && !inside { 1 } else { 0 }
+            inside = letter
+            i += 1
+            continue
         }
-        if !space && !inside { words += 1 }
-        inside = !space
-        i += step
+        let (code, len) = scalar_at(b, i)
+        let letter = !std.text.is_whitespace(std.text.Char(code))
+        if letter && !inside { words += 1 }
+        inside = letter
+        i += len
     }
     words
 }

@@ -99,10 +99,22 @@ pub fn JsonWriter.date(mut w: JsonWriter, ms: i64) {
     }
 }
 
+priv const DIGITS: [u8; 16] = b"0123456789ABCDEF"
+
+/// In capitals, as `uuidString` has it.
 pub fn JsonWriter.uuid(mut w: JsonWriter, id: std.Uuid) {
-    w.out.push_byte(34)
-    w.out.push_str(awaaz.core.uuid_text(id))
-    w.out.push_byte(34)
+    let text: [u8; 38] = [45; 38]
+    text[0] = 34
+    text[37] = 34
+    let at: u64 = 1
+    for half in [id.hi, id.lo] {
+        for i in 0..16u64 {
+            if at == 9 || at == 14 || at == 19 || at == 24 { at += 1 }
+            text[at] = DIGITS[(half >> (60 - i * 4)) & 15]
+            at += 1
+        }
+    }
+    w.out.push_bytes(text)
 }
 
 pub fn JsonWriter.opt_text(mut w: JsonWriter, name: str, x: Option<str>) {

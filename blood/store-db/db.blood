@@ -166,4 +166,8 @@ pub shareable service Db {
     fn backup(mut from: Conn, mut to: Conn) fails { DbError };
     /// Whether files this layer writes are encrypted with the key.
     fn encrypts() -> bool;
+    /// Whether a temporary trigger may watch the file's own tables.
+    fn watches() -> bool;
+    /// Whether an open file is read on after its name is removed.
+    fn reads_unnamed() -> bool;
 }

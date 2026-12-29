@@ -14,8 +14,9 @@ priv const NEW_ROW: str = "INSERT"
 priv const GONE_ROW: str = "DELETE"
 
 // ADR 0007 D121
-/// Has the connection note every meeting a write of its own touches.
+/// Has the connection note every meeting a write of its own touches, where the engine can; where it cannot, no summary is kept.
 pub fn ListedMeetings.watch(mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !awaaz.db.Db.watches() { return }
     tx.script("PRAGMA recursive_triggers = ON; CREATE TEMP TABLE changed_meetings (place INTEGER PRIMARY KEY AUTOINCREMENT, meetingID TEXT NOT NULL UNIQUE)")?
     let tables: [str; 3] = ["meetings", "meeting_speakers", "meeting_lines"]
     let changes: [str; 3] = [NEW_ROW, "UPDATE", GONE_ROW]
@@ -33,6 +34,10 @@ pub fn ListedMeetings.watch(mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreE
 // ADR 0007 D121
 /// Drops the summaries of meetings changed since the last call, and every one when another connection wrote.
 pub fn ListedMeetings.forget_changed(mut l: ListedMeetings, mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !awaaz.db.Db.watches() {
+        l.summaries = Map.new()
+        return
+    }
     let others: Option<i64> = .Some(tx.int("PRAGMA data_version", [])?)
     if others != l.others { l.summaries = Map.new() }
     l.others = others

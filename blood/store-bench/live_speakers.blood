@@ -1,0 +1,50 @@
+namespace awaaz.store.bench
+
+// ADR 0016 D28
+priv const LINES: i64 = 2000
+priv const CHANGES: i64 = 60
+
+priv fn reading(speakers: [awaaz.store.MeetingSpeakerRecord], step: i64) -> Map<i64, std.Uuid> {
+    let out: Map<i64, std.Uuid> = Map.new()
+    for line in 1..LINES - CHANGES + step + 1 { out.insert(line, speakers[line.to_u64() % speakers.len()].id) }
+    out
+}
+
+/// LiveSpeakersBenchmark of AwaazStoreTests: keeping the live speakers of a call of 2,000 lines as they change, and reading that call.
+pub fn live_speakers(folder: str) needs { Bench } fails { awaaz.store.TakeStoreError } {
+    let store = awaaz.store.TakeStore.open_with(folder, awaaz.store.DataKey { bytes: [7; 32] }, true)?
+    defer store.release()
+    let dice = Dice { state: 2 }
+    let id = id_of(dice.next(), dice.next())
+    let meeting = awaaz.store.MeetingRecord { id, started_at_ms: START_MS, state: .Recording, locale: "en-US" }
+    let words: Vec<awaaz.store.MeetingWord> = []
+    for i in 0..12u64 { words.push(awaaz.store.MeetingWord { text: "word", start: i.to_f64(), end: i.to_f64() + 0.5 }) }
+    let lines: Vec<awaaz.store.MeetingLineRecord> = []
+    for line in 1..LINES + 1 {
+        let start = line.to_f64() * 3.0
+        lines.push(awaaz.store.MeetingLineRecord { id: line, track: .Call, start, end: start + 2.0, heard: "a line of the call", text: "A line of the call.", words: words.clone() })
+    }
+    store.restore_meeting(awaaz.store.StoredMeeting { meeting, speakers: [], lines, names: [], marks: [], bookmarks: [] })?
+    let speakers: Vec<awaaz.store.MeetingSpeakerRecord> = []
+    for label in 1..8i64 { speakers.push(awaaz.store.MeetingSpeakerRecord { id: id_of(dice.next(), dice.next()), label }) }
+
+    let first = reading(speakers, 0)
+    let began = now()
+    store.keep_live_speakers(id, 1, speakers, first)?
+    line("live speakers, the first keep", now() - began)
+    let kept: Vec<u64> = []
+    for step in 1..CHANGES + 1 {
+        let next = reading(speakers, step)
+        began = now()
+        store.keep_live_speakers(id, step + 1, speakers, next)?
+        kept.push(now() - began)
+    }
+    line("live speakers, a keep", middle(mut kept))
+    let reads: Vec<u64> = []
+    for _ in 0..20u64 {
+        began = now()
+        let _ = store.meeting(id, true)?
+        reads.push(now() - began)
+    }
+    line("read the call", middle(mut reads))
+}

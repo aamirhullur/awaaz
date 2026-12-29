@@ -149,6 +149,8 @@ layer Gated(gate: std.sync.Shared<std.sync.Mutex<Gate>>): awaaz.db.Db needs { aw
     fn last_insert_rowid(conn: awaaz.db.Conn) -> i64 { awaaz.db.Db.last_insert_rowid(conn) }
     fn backup(mut from: awaaz.db.Conn, mut to: awaaz.db.Conn) fails { awaaz.db.DbError } { awaaz.db.Db.backup(mut from, mut to)? }
     fn encrypts() -> bool { awaaz.db.Db.encrypts() }
+    fn watches() -> bool { awaaz.db.Db.watches() }
+    fn reads_unnamed() -> bool { awaaz.db.Db.reads_unnamed() }
 }
 
 /// Moves the gate from `from` to `to`, and says whether it stood there.

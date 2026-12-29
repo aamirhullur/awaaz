@@ -21,7 +21,8 @@ pub fn TakeStore.moment(s: TakeStore, key: DataKey) -> TakeStore needs { StoreHo
         let _ = try { std.sys.Fs.copy_file(database, copy)? } catch { e => fail file_error(e) }
     } }?
     let opened = try awaaz.db.Db.open(copy, database_key(key), .ReadOnly)
-    let _ = try remove_if_present(copy)
+    // Only a test's or a benchmark's engine keeps the name, until the next launch sweeps the folder.
+    if opened is .Err(_) || awaaz.db.Db.reads_unnamed() { let _ = try remove_if_present(copy) }
     let conn = match move opened {
         .Ok(conn) => conn
         .Err(e) => fail .Database { code: e.code, message: e.message.clone() }
