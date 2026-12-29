@@ -33,7 +33,7 @@ permissions:
 jobs:
   # ADR 0014 D146
   turn:
-    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'bench/') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (startsWith(github.ref_name, 'bench/') || startsWith(github.ref_name, 'red/')) }}
     permissions:
       contents: read
       actions: read

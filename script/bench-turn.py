@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """Holds a benchmark back until the Macs are free for it (ADR 0014 D146). A run started by hand on
-a bench/ branch waits here, on Ubuntu, before its Mac job: until no other run has a job waiting
+a bench/ or red/ branch waits here, on Ubuntu, before its Mac job: until no other run has a job waiting
 for a Mac, and no earlier benchmark still runs. It asks GitHub every three minutes and goes on
 when two answers in a row are clear. After 5 hours 40 minutes it gives up and fails, so the
 benchmark is started again at a quieter time.
@@ -20,6 +20,7 @@ TURN = "turn / wait"
 EVERY = 180
 LIMIT = 340 * 60
 CLEAR = 2
+YIELDS = ("bench/", "red/")
 
 
 def gh(path):
@@ -30,7 +31,7 @@ def gh(path):
 
 
 def is_bench(run):
-    return run["event"] == "workflow_dispatch" and (run["head_branch"] or "").startswith("bench/")
+    return run["event"] == "workflow_dispatch" and (run["head_branch"] or "").startswith(YIELDS)
 
 
 # ADR 0014 D146
@@ -88,6 +89,8 @@ def self_test():
         ("a check started by hand waits", [(run(2, "perf/a", hand), [job()])], [], True),
         ("this run itself", [(run(1, "bench/a", hand), [job()])], [], False),
         ("a benchmark waits its turn", [(run(2, "bench/b", hand), [])], [], False),
+        ("a red run waits its turn", [(run(2, "red/b", hand), [])], [], False),
+        ("a red run had its turn", [], [(run(2, "red/b", hand), [done])], True),
         ("a benchmark had its turn", [], [(run(2, "bench/b", hand), [done])], True),
         ("a pull request from a bench branch", [(run(2, "bench/b"), [job()])], [], True),
     ]

@@ -52,7 +52,7 @@ permissions:
 jobs:
   # ADR 0014 D146
   turn:
-    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'bench/') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (startsWith(github.ref_name, 'bench/') || startsWith(github.ref_name, 'red/')) }}
     permissions:
       contents: read
       actions: read
@@ -61,7 +61,7 @@ jobs:
   e2e:
     needs: turn
     # ADR 0014 D1
-    if: ${{ !cancelled() && needs.turn.result != 'failure' && needs.turn.result != 'cancelled' && (!github.event.repository.private || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready to merge')) }}
+    if: ${{ !cancelled() && needs.turn.result != 'failure' && needs.turn.result != 'cancelled' && (!github.event.repository.private || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')) }}
     # ADR 0013 D343
     runs-on: xcode-27
     timeout-minutes: 45
