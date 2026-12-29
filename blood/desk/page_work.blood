@@ -230,6 +230,7 @@ fn dictionary_filters(m: awaaz.models.VocabularyModel) -> PageMenu {
 fn Desk.settings_opened(mut d: Desk) needs { DeskHost } {
     d.settings.microphones = Outside.microphones()
     d.settings.boxes = d.takes.boxes.memory.trusted_apps()
+    if !d.keys.are_read { d.read_shortcuts() }
     d.settings.languages = [awaaz.screens.Language { identifier: "en_US", name: "English (United States)" }]
     d.settings.language_name = "English (United States)"
     let is_on = Outside.starts_at_login()
@@ -258,12 +259,8 @@ pub fn Desk.settings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Sett
         .OpenKeyboardSettings => Outside.open_url(awaaz.appkit.GLOBE_KEY_SETTINGS_URL)
         .OpenUrl(url) => Outside.open_url(url)
         .ShowMenu(menu) => d.page_menu = .Some(d.settings_menu(menu))
-        .StopRecordingKey => d.settings.recording = .None
-        .StartRecordingKey => {
-            d.settings.recording = .None
-            d.settings.key_problem = .Some(NO_RECORDER)
-        }
-        .RecordShortcut(_) | .ClearShortcut(_) | .InstallSpeech => std.Log.info("not carried out yet: $wish")
+        .StopRecordingKey | .StartRecordingKey | .RecordShortcut(_) | .ClearShortcut(_) => d.keys_did(hands, wish)
+        .InstallSpeech => std.Log.info("not carried out yet: $wish")
     }
     d.look_up_apps()
     d.settle(hands)
@@ -369,8 +366,8 @@ pub fn Desk.onboarding_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.On
     let keeps = d.app.store is .Open { .. }
     match awaaz.screens.onboarding_update(d.welcome_page, mut d.welcome, d.newest_take(), keeps, move msg, wall_ms()) {
         .None => {}
-        .SwitchKey => d.welcome_page.recorder.problem = .Some(NO_RECORDER)
-        .StopRecorder => {}
+        .SwitchKey => d.toggle_recording(hands, .Welcome)
+        .StopRecorder => d.stop_recording(hands)
         .Permission(action) => {
             match action {
                 .RequestMicrophone => Outside.ask_microphone()
@@ -399,7 +396,3 @@ fn Desk.do_welcome(mut d: Desk, hands: Hands) needs { DeskHost } {
         }
     }
 }
-
-// A new push-to-talk key: the system's keys are not read here yet, so the page says so in place of waiting for one.
-
-const NO_RECORDER: str = "This build cannot record a new key yet."

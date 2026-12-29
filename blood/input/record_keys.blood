@@ -1,0 +1,78 @@
+/// What the recording of a new key needs of the system: the keys pressed in the app's own windows, which it keeps from them; whether a key is down; and the combinations macOS has taken.
+namespace awaaz.input
+
+/// A key recorded: `tag` is its virtual code and `extra` the modifier flags, those of each side included.
+pub const EVENT_RECORDED_KEY: u32 = 112
+/// Modifiers changed: `extra` is the flags.
+pub const EVENT_RECORDED_FLAGS: u32 = 113
+
+pub extern service RecordSys {
+    @objc_class("NSEvent") priv fn ns_event() -> awaaz.appkit.Class
+    @objc("addLocalMonitorForEventsMatchingMask:handler:") priv fn add_local(c: awaaz.appkit.Class, mask: u64, handler: objc.ObjcBlock<fn(u64) -> u64>) -> Option<awaaz.appkit.Obj>
+    @objc("removeMonitor:") priv fn remove(c: awaaz.appkit.Class, monitor: awaaz.appkit.Obj)
+    @objc_block("repeatable") priv fn local_handler(f: u64 -> u64) -> objc.ObjcBlock<fn(u64) -> u64>
+    @objc("type") priv fn kind(e: awaaz.appkit.Obj) -> u64
+    @objc("keyCode") priv fn code(e: awaaz.appkit.Obj) -> u16
+    @objc("isARepeat") priv fn is_repeat(e: awaaz.appkit.Obj) -> bool
+    @objc("modifierFlags") priv fn flags(e: awaaz.appkit.Obj) -> u64
+    @objc("modifierFlags") priv fn flags_now(c: awaaz.appkit.Class) -> u64
+    @objc("boolValue") priv fn truth(o: awaaz.appkit.Obj) -> bool
+    @objc("longLongValue") priv fn number(o: awaaz.appkit.Obj) -> i64
+    @objc("objectForKey:") priv fn value(d: awaaz.appkit.Obj, key: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+    @objc("count") priv fn count(o: awaaz.appkit.Obj) -> u64
+    @objc("objectAtIndex:") priv fn item(o: awaaz.appkit.Obj, i: u64) -> awaaz.appkit.Obj
+    priv fn is_down(state: i32, code: u16) -> bool = "CGEventSourceKeyState"
+    priv fn symbolic(mut out: u64) -> i32 = "CopySymbolicHotKeys"
+}
+
+/// `keyDown` and `flagsChanged`.
+priv const KEYS_AND_FLAGS: u64 = 0x400 | 0x1000
+priv const NS_KEY_DOWN: u64 = 10
+
+/// Starts to take the keys of the app's own windows; give what it answers to `stop_recording`. Main thread only.
+pub fn start_recording(pipe: awaaz.appkit.EventPipe) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, RecordSys, objc.BlockRuntime, std.Unsafe } {
+    let fd = pipe.write_fd
+    let handler = RecordSys.local_handler({ event => tell_recorded(fd, event); 0u64 })
+    let monitor = RecordSys.add_local(RecordSys.ns_event(), KEYS_AND_FLAGS, handler)
+    objc.block_release(move handler)
+    if monitor is .Some(m) { .Some(awaaz.appkit.Objc.retain(m)) } else { .None }
+}
+
+pub fn stop_recording(monitor: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, RecordSys } {
+    RecordSys.remove(RecordSys.ns_event(), monitor)
+    awaaz.appkit.Objc.release(monitor)
+}
+
+priv fn tell_recorded(fd: i32, event: u64) needs { awaaz.appkit.PipeSys, RecordSys, std.Unsafe } {
+    let e = awaaz.appkit.Obj.at(event) ?? return
+    let is_key = RecordSys.kind(e) == NS_KEY_DOWN
+    if is_key && RecordSys.is_repeat(e) { return }
+    let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event {
+        kind: if is_key { EVENT_RECORDED_KEY } else { EVENT_RECORDED_FLAGS }, tag: RecordSys.code(e).to_i32(), at: 0.0, seen_ns: awaaz.appkit.uptime_ns(), extra: RecordSys.flags(e)
+    })
+}
+
+/// Whether the combination is held now, with whatever else is.
+pub fn is_held(keys: awaaz.hotkey.Shortcut) -> bool needs { RecordSys } {
+    RecordSys.flags_now(RecordSys.ns_event()) & keys.flags == keys.flags && RecordSys.is_down(COMBINED_SESSION_STATE, keys.key_code.to_u16())
+}
+
+/// Whether macOS uses the combination itself, as System Settings lists them.
+pub fn is_taken_by_system(keys: awaaz.hotkey.Shortcut) -> bool needs { awaaz.appkit.Objc, RecordSys, std.Unsafe } {
+    let raw: u64 = 0
+    if RecordSys.symbolic(mut raw) != 0 { return false }
+    let all = awaaz.appkit.Obj.at(raw) ?? return false
+    let pool = awaaz.appkit.Objc.pool_push()
+    let wanted = carbon_modifiers(keys.flags).to_i64()
+    let is_taken = false
+    for i in 0..RecordSys.count(all) {
+        let one = RecordSys.item(all, i)
+        let .Some(enabled) = RecordSys.value(one, awaaz.appkit.ns("kHISymbolicHotKeyEnabled")) else { continue }
+        let .Some(code) = RecordSys.value(one, awaaz.appkit.ns("kHISymbolicHotKeyCode")) else { continue }
+        let .Some(modifiers) = RecordSys.value(one, awaaz.appkit.ns("kHISymbolicHotKeyModifiers")) else { continue }
+        if RecordSys.truth(enabled) && RecordSys.number(code) == keys.key_code && RecordSys.number(modifiers) == wanted { is_taken = true }
+    }
+    awaaz.appkit.Objc.pool_pop(pool)
+    awaaz.appkit.Objc.release(all)
+    is_taken
+}

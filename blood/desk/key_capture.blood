@@ -1,0 +1,96 @@
+/// What the keys pressed while a new push-to-talk key or shortcut is recorded come to: Swift's `HotkeyCapture`, and the rules of the KeyboardShortcuts package's recorder.
+namespace awaaz.desk
+
+// ADR 0004 D5
+@derive(Eq, Show)
+pub struct HotkeyCapture {
+    pub held: awaaz.core.Hotkey.ModifierKeySet = awaaz.core.Hotkey.ModifierKeySet.of([])
+    peak: awaaz.core.Hotkey.ModifierKeySet = awaaz.core.Hotkey.ModifierKeySet.of([])
+}
+
+@derive(Eq, Show)
+pub enum HotkeyCapture.Outcome {
+    Recording
+    Recorded(awaaz.core.Hotkey)
+    Cancelled
+    Rejected(str)
+}
+
+// ADR 0004 D6
+/// F1 to F20, in order.
+const FUNCTION_KEY_CODES: [i64; 20] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+
+// ADR 0004 D7
+pub fn HotkeyCapture.flags_changed(mut c: HotkeyCapture, flags: u64) -> HotkeyCapture.Outcome {
+    c.held = awaaz.hotkey.modifier_keys_down(flags)
+    if !c.held.is_empty() {
+        for k in c.held.items() { c.peak.insert(k) }
+        return .Recording
+    }
+    let peak = std.mem.replace(mut c.peak, awaaz.core.Hotkey.ModifierKeySet.of([]))
+    if peak.is_empty() { .Recording } else { .Recorded(.ModifierKeys(peak)) }
+}
+
+pub fn HotkeyCapture.key_down(mut c: HotkeyCapture, key_code: i64, key: str, modifiers: awaaz.core.Hotkey.ModifierSet) -> HotkeyCapture.Outcome {
+    // ADR 0004 D8
+    c.peak = awaaz.core.Hotkey.ModifierKeySet.of([])
+    if key_code == awaaz.hotkey.ESCAPE_KEY_CODE && modifiers.is_empty() { return .Cancelled }
+    if modifiers.is_empty() && !is_function_key(key_code) { return .Rejected("Hold Command, Option, Control or Shift with $key, or use modifier keys alone.") }
+    .Recorded(.KeyCombo { key_code, key: key.clone(), modifiers })
+}
+
+fn is_function_key(code: i64) -> bool {
+    for one in FUNCTION_KEY_CODES { if one == code { return true } }
+    false
+}
+
+/// The name of a key whose character says nothing.
+pub fn special_name(key_code: i64) -> Option<str> {
+    for i in 0..FUNCTION_KEY_CODES.len() { if FUNCTION_KEY_CODES[i] == key_code { return .Some("F${i + 1}") } }
+    match key_code {
+        49 => .Some("Space")
+        36 => .Some("Return")
+        76 => .Some("Enter")
+        48 => .Some("Tab")
+        51 => .Some("Delete")
+        117 => .Some("Forward Delete")
+        123 => .Some("Left Arrow")
+        124 => .Some("Right Arrow")
+        125 => .Some("Down Arrow")
+        126 => .Some("Up Arrow")
+        115 => .Some("Home")
+        119 => .Some("End")
+        116 => .Some("Page Up")
+        121 => .Some("Page Down")
+        53 => .Some("Escape")
+        _ => .None
+    }
+}
+
+/// What a key pressed in the field of a shortcut does.
+@derive(Eq, Show)
+pub enum ShortcutKey {
+    /// Not one that can be a shortcut; the field waits on.
+    Refused
+    Cancelled
+    Cleared
+    Recorded(awaaz.hotkey.Shortcut)
+}
+
+const REAL_MODIFIERS: u64 = awaaz.hotkey.FLAG_COMMAND | awaaz.hotkey.FLAG_OPTION | awaaz.hotkey.FLAG_CONTROL
+/// The modifiers the system registers.
+const SHORTCUT_MODIFIERS: u64 = REAL_MODIFIERS | awaaz.hotkey.FLAG_SHIFT
+
+pub fn shortcut_key(key_code: i64, flags: u64) -> ShortcutKey {
+    let mods = flags & SHORTCUT_MODIFIERS
+    if mods == 0 {
+        match key_code {
+            48 | 53 => return .Cancelled
+            51 | 117 => return .Cleared
+            _ => {}
+        }
+    }
+    // Shift alone types, so it makes no shortcut.
+    if mods & REAL_MODIFIERS == 0 && !is_function_key(key_code) { return .Refused }
+    .Recorded(awaaz.hotkey.Shortcut { key_code, flags: mods })
+}

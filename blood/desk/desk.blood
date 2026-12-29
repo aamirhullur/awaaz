@@ -90,6 +90,7 @@ pub struct Desk {
     /// The takes stored since the start.
     pub stored: u64 = 0
     pub meeting: MeetingHost = MeetingHost {}
+    pub keys: KeyWork = KeyWork {}
     paster: awaaz.insert.Paster = awaaz.insert.Paster.new(awaaz.insert.RESTORE_DELAY_NS)
     jobs: Vec<Job> = []
     last_job: u64 = 0
@@ -113,7 +114,7 @@ pub struct Desk {
 
 /// All the loop's work uses, over the Mac or over a pretend one.
 pub bundle DeskHost = {
-    awaaz.app.OpenHost, Outside, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    awaaz.app.OpenHost, Outside, KeySide, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
     awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading
 }
 
@@ -350,6 +351,7 @@ fn Desk.do_slow(mut d: Desk, hands: Hands, work: Slow) needs { DeskHost } {
 /// Carries out everything the app's state and the takes ask for, until both are quiet.
 pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
     d.follow_activity()
+    d.follow_keys(hands)
     // Spoken announcements wait for VoiceOver's call in awaaz.appkit.
     let _ = d.takes.preview.take_events()
     while d.settle_meeting(hands) || !d.app.wants.is_empty() {
@@ -391,6 +393,8 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
             d.carry_out(hands, d.takes.set_paused(d.app.is_paused, now))
         }
         .StartHotkey => d.start_key(hands)
+        .StartUndoShortcut => d.listen_for(.UndoLastTake, true)
+        .StartCopyShortcut => d.listen_for(.CopyLastTake, true)
         .StartMicrophoneReadiness => d.carry_out(hands, d.takes.microphones_changed(now))
         .StartMutingOtherAudio => if d.app.stored.main.mutes_other_audio { Outside.prepare_muting() }
         .TakesUseStore => {
@@ -448,6 +452,7 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
 }
 
 fn Desk.start_key(mut d: Desk, hands: Hands) needs { DeskHost } {
+    if d.key_waits() { return }
     d.app.hotkey_active = Outside.start_key(d.app.stored.main.hotkey)
     if d.app.hotkey_active { d.carry_out(hands, d.takes.hotkey_started(wall_ms())) }
 }

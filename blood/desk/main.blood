@@ -63,7 +63,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, std.Unsafe, Own, ui.WindowHost
         awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
-        awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
+        awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.RecordSys
         awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
         awaaz.store.mac.SecuritySys, awaaz.defaults.mac.PreferencesSys, awaaz.db.cipher.Sqlite, awaaz.store.FileCalls, objc.BlockSys, std.tasks.PoolTasks
     } {
@@ -75,7 +75,7 @@ pub fn main() -> u8 {
 bundle Mac = {
     std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Threads, std.tasks.Tasks, std.os.Libc, std.Unsafe, Own, ui.WindowHost, objc.BlockRuntime, std.Log
     awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
-    awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
+    awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap, awaaz.input.RecordSys
     awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
     awaaz.defaults.mac.PreferencesSys, awaaz.store.StoreHost, awaaz.store.KeychainItems, awaaz.store.Enclave, awaaz.insert.OwnWrites
 }
@@ -280,7 +280,7 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
     let shelf = PlayerShelf.new()
     provide {
         LivePlayers(shelf, pipe), awaaz.live.LiveFields(side.fields), awaaz.live.LiveFieldEditing(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
-        awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveOutside(side, run.root, run.plays_key, ears)
+        awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveKeySide(side, pipe, run.plays_key), LiveOutside(side, run.root, run.plays_key, ears)
     } {
         run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() })
     }
