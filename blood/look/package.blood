@@ -1,0 +1,11 @@
+/// `awaaz.look`: the colors, type, sizes, pictures and controls every window is made of, from Sources/Awaaz/Brand and Components.
+Package {
+    name: "awaaz.look"
+    caps: []
+    deps: [
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi {}
+}

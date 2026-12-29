@@ -1,0 +1,79 @@
+namespace awaaz.look
+
+/// Face slots the app fills with `register_faces`.
+const MONO: u8 = 16
+const MONO_MEDIUM: u8 = 17
+const MONO_SEMIBOLD: u8 = 18
+
+const LINUX: u8 = 0
+const MAC: u8 = 1
+
+/// Gives a window the monospaced weights the system faces lack. Call it once, just after opening the window.
+pub fn register_faces(mut window: ui.Window) needs { ui.WindowHost } {
+    let family = if std.os.target_os() == MAC { "SF Mono" } else { "JetBrains Mono" }
+    let _ = window.font(MONO, family, 0)
+    let _ = window.font(MONO_MEDIUM, family, 1)
+    let _ = window.font(MONO_SEMIBOLD, family, 2)
+}
+
+pub fn Type.face(t: Type) -> u8 {
+    if t.mono {
+        return match t.weight {
+            .Light | .Regular => if std.os.target_os() == MAC { ui.FACE_MONO } else { MONO }
+            .Medium => MONO_MEDIUM
+            .Semibold | .Bold => MONO_SEMIBOLD
+        }
+    }
+    match t.weight {
+        .Light => ui.FACE_LIGHT
+        .Regular => ui.FACE_REGULAR
+        .Medium => ui.FACE_MEDIUM
+        .Semibold => ui.FACE_SEMIBOLD
+        .Bold => ui.FACE_BOLD
+    }
+}
+
+/// How tall SwiftUI makes a line of this type, read off the Swift pictures.
+pub fn Type.line(t: Type) -> f32 {
+    let s = t.size
+    if s >= 26.0 { 30.0 * s / 26.0 } else if s >= 20.0 { (s * 1.19).ceil() } else if s >= 19.0 { 23.0 } else if s >= 17.0 { 21.0 }
+    else if s >= 15.0 { 19.0 } else if s >= 13.0 { 16.0 } else if s >= 12.0 { 15.0 } else if s >= 11.0 { 14.0 } else if s >= 10.5 { 13.0 } else { (s * 1.2).ceil() }
+}
+
+/// `spacing` is SwiftUI's `lineSpacing`.
+pub fn Type.font(t: Type, spacing: f32) -> ui.Font {
+    ui.Font { line_height: t.line() + spacing, trim_line_height: false, tabular_digits: t.digits, ..ui.Font.sized(t.size, t.face()) }
+}
+
+/// One line of text as tall as SwiftUI makes it.
+pub fn Look.text<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, color: ui.Color) {
+    let style = v.style(ui.Style { font: t.font(0.0), color: .Some(color) })
+    v.text_box(key, text, .Hug, .Fixed(t.line()), style)
+}
+
+/// Text that wraps. SwiftUI's line spacing goes between the lines only, so what the engine adds above and below comes off.
+pub fn Look.paragraph<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, spacing: f32, color: ui.Color) {
+    let style = v.style(ui.Style { font: t.font(spacing), color: .Some(color) })
+    v.text_box(key, text, .Hug, .Hug, style)
+}
+
+/// One line with SwiftUI's `tracking`. The Mac and Linux text engines space no letters, so each letter is placed.
+pub fn Look.tracked<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, tracking: f32, color: ui.Color) {
+    let font = t.font(0.0)
+    let style = v.style(ui.Style { font, color: .Some(color) })
+    let letters: u64 = 0
+    for _ in text.chars() { letters += 1 }
+    let width = v.measure_text(text, font) + tracking * letters.to_f32()
+    v.stack(key, ui.Box { w: .Fixed(std.num.max(width, 0.0)), h: .Fixed(t.line()) }) { mut v =>
+        let at: u64 = 0
+        let index: u64 = 0
+        while at < text.len() {
+            let next = at + std.text.decode_char(text, at).len
+            let left = v.measure_text(text[0..next], font) - v.measure_text(text[at..next], font) + tracking * index.to_f32()
+            v.row_ix(index, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left } }) { mut v => v.text_box("c", text[at..next], .Hug, .Fixed(t.line()), style) }
+            at = next
+            index += 1
+        }
+    }
+    v.describe_label(text)
+}

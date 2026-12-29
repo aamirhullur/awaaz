@@ -1,0 +1,86 @@
+namespace awaaz.look
+
+/// The colors of light or dark, and the drawing that uses them. A color that lets what is under it show takes that as `on`:
+/// the GPU mixes in linear light and AppKit does not, so the mix is made here.
+@derive(Copy, Eq, Hash)
+pub struct Look { pub dark: bool = false }
+
+pub const Look.LIGHT: Look = Look { dark: false }
+pub const Look.DARK: Look = Look { dark: true }
+
+pub fn Look.pick(l: Look, light: u32, dark: u32) -> ui.Color { ui.Color.from_rgb(if l.dark { dark } else { light }, 1.0) }
+pub fn Look.theme(l: Look) -> ui.tokens.Theme { if l.dark { .Dark } else { .Light } }
+
+/// `ink` at `alpha` over `on`.
+pub fn wash(ink: ui.Color, alpha: f32, on: ui.Color) -> ui.Color { ui.Color.over_srgb(on, ink, alpha) }
+
+pub fn Look.background(l: Look) -> ui.Color { l.pick(0xF4F2EE, 0x1B1A18) }
+pub fn Look.surface(l: Look) -> ui.Color { l.pick(0xFBFAF8, 0x232220) }
+pub fn Look.surface_elevated(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x2D2B28) }
+pub fn Look.text_primary(l: Look) -> ui.Color { l.pick(0x1C1B18, 0xF1EFEA) }
+pub fn Look.text_secondary(l: Look) -> ui.Color { l.pick(0x5B5852, 0xB1ADA5) }
+pub fn Look.text_tertiary(l: Look) -> ui.Color { l.pick(0x6F6A62, 0x97928A) }
+pub fn Look.volatile_text(l: Look) -> ui.Color { l.pick(0x75706A, 0x9A958D) }
+// ADR 0011 D61
+pub fn Look.accent(l: Look) -> ui.Color { l.pick(0xAC4E1A, 0xE39A55) }
+pub fn Look.listening(l: Look) -> ui.Color { l.pick(0xCF701A, 0xF0A94A) }
+pub fn Look.writing(l: Look) -> ui.Color { l.pick(0x3F6BA8, 0x8DB0E8) }
+pub fn Look.success(l: Look) -> ui.Color { l.pick(0x26784A, 0x63C58C) }
+pub fn Look.danger(l: Look) -> ui.Color { l.pick(0xC33D34, 0xEA6F66) }
+pub fn Look.missed(l: Look) -> ui.Color { l.pick(0xA86A12, 0xE2B25A) }
+pub fn Look.on_accent(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x1B1A18) }
+pub fn Look.separator(l: Look) -> ui.Color { l.pick(0xD9D6D0, 0x3A3835) }
+pub fn Look.well(l: Look) -> ui.Color { l.pick(0xF2EFEA, 0x2A2826) }
+pub fn Look.well_deep(l: Look) -> ui.Color { l.pick(0xEAE6DF, 0x34322E) }
+// ADR 0017 D62
+pub fn Look.inset(l: Look) -> ui.Color { l.pick(0xF2EFEA, 0x34322E) }
+pub fn Look.control(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x2D2B28) }
+pub fn Look.page(l: Look) -> ui.Color { l.pick(0xFBFAF8, 0x211F1D) }
+pub fn Look.card(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x2A2826) }
+// ADR 0011 D28
+pub fn Look.floating(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x3D3A36) }
+
+priv fn Look.ink(l: Look, light: f32, dark: f32, on: ui.Color) -> ui.Color { wash(l.text_primary(), if l.dark { dark } else { light }, on) }
+pub fn Look.hairline(l: Look, on: ui.Color) -> ui.Color { l.ink(0.14, 0.14, on) }
+pub fn Look.selection(l: Look, on: ui.Color) -> ui.Color { l.ink(0.065, 0.085, on) }
+pub fn Look.hover(l: Look, on: ui.Color) -> ui.Color { l.ink(0.04, 0.045, on) }
+pub fn Look.floating_edge(l: Look, on: ui.Color) -> ui.Color { l.ink(0.22, 0.26, on) }
+pub fn Look.picked(l: Look, on: ui.Color) -> ui.Color { wash(l.accent(), Window.HIGHLIGHT_OPACITY, on) }
+// ADR 0017 D64
+pub fn Look.arrival(l: Look, on: ui.Color) -> ui.Color { wash(l.accent(), if l.dark { 0.15 } else { 0.1 }, on) }
+/// SwiftUI's own `Divider`.
+pub fn Look.divider(l: Look, on: ui.Color) -> ui.Color { wash(l.pick(0x000000, 0xFFFFFF), 0.1, on) }
+/// The system's accent color, blue unless the person chose another.
+pub fn Look.system_accent(l: Look) -> ui.Color { l.pick(0x007AFF, 0x0A84FF) }
+
+pub fn Look.meeting_ink(l: Look) -> ui.Color { l.pick(0x1D1D1F, 0xF2F2F4) }
+pub fn Look.meeting_reverse_ink(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x1C1C1E) }
+pub fn Look.meeting_highlight(l: Look, on: ui.Color) -> ui.Color { wash(l.pick(0x000000, 0xFFFFFF), if l.dark { 0.18 } else { 0.11 }, on) }
+
+pub fn Look.onboarding_control(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x3A3835) }
+pub fn Look.onboarding_menu_bar(l: Look) -> ui.Color { l.pick(0xF3F1EE, 0x2A2927) }
+pub fn Look.onboarding_desk_start(l: Look) -> ui.Color { l.pick(0xCDD6E0, 0x2A3240) }
+pub fn Look.onboarding_desk_end(l: Look) -> ui.Color { l.pick(0xE7DFD1, 0x3B3128) }
+
+// ADR 0011 D3
+pub fn Look.panel_shadow(l: Look) -> f32 { if l.dark { 0.60 } else { 0.26 } }
+// ADR 0011 D4
+pub fn Look.panel_contact_shadow(l: Look) -> f32 { if l.dark { 0.35 } else { 0.12 } }
+// ADR 0011 D5
+pub fn Look.panel_outer_edge(l: Look, increased_contrast: bool, on: ui.Color) -> ui.Color {
+    let alpha: f32 = if increased_contrast { if l.dark { 0.8 } else { 0.4 } } else if l.dark { Panel.OUTER_EDGE_DARK } else { Panel.OUTER_EDGE_LIGHT }
+    wash(ui.Color.from_rgb(0x000000, 1.0), alpha, on)
+}
+pub fn Look.panel_inner_edge(l: Look, increased_contrast: bool, on: ui.Color) -> ui.Color {
+    let alpha: f32 = if increased_contrast { if l.dark { 0.35 } else { 0.8 } } else if l.dark { Panel.INNER_EDGE_DARK } else { Panel.INNER_EDGE_LIGHT }
+    wash(ui.Color.from_rgb(0xFFFFFF, 1.0), alpha, on)
+}
+
+/// The motion token of a spring; an eased curve becomes the spring that takes as long.
+pub fn Move.token(m: Move) -> motion.Token {
+    let spring = match m.curve {
+        .Spring { response, damping } => motion.Spring { duration: response, bounce: 1.0 - damping }
+        _ => motion.Spring { duration: m.seconds, bounce: 0.0 }
+    }
+    motion.Token { enter: spring, exit: spring }
+}
