@@ -69,9 +69,9 @@ pub fn Sample.fill(store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost }
         let audio: Option<Vec<u8>> = if record.id == Sample.take_id(Sample.WITH_AUDIO) { .Some([1, 2, 3, 4]) } else { .None }
         store.save(record, audio)?
     }
-    store.add_word("Parakeet", Sample.at(-6, 9, 0))?
+    store.add_word("Parakeet", Sample.NOW_MS)?
     let _ = store.learn_word("SwiftUI", .Some("swift you eye"), place_in(Sample.notes()), Sample.at(-1, 16, 5))?
-    store.set_replacement(awaaz.core.Replacement { spoken: "awaz", written: "awaaz" }, Sample.at(-6, 9, 0))?
+    store.set_replacement(awaaz.core.Replacement { spoken: "awaz", written: "awaaz" }, Sample.NOW_MS)?
     for (spoken, written, app, at_ms) in [
         ("get hub", "GitHub", Sample.notes(), Sample.at(-3, 10, 20)), ("tide field", "Tidefield", Sample.mail(), Sample.at(0, 11, 0))
         ("flicker pro", "Flickr Pro", Sample.notes(), Sample.at(0, 13, 10))

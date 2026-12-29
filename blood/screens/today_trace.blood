@@ -1,0 +1,54 @@
+namespace awaaz.screens
+
+/// The day as a line of sound, `width` wide: a burst for each take, the time now, and the hours under it.
+fn day_trace(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, page: TodayPage, m: awaaz.models.HistoryModel, summary: awaaz.models.TodaySummary, width: f32) {
+    let span = summary.span
+    let height = awaaz.look.Today.TRACE_HEIGHT
+    let baseline = awaaz.look.Today.TRACE_BASELINE
+    let now_x = span.fraction(span.now_ms).to_f32() * width
+    v.stack("bursts", ui.Box.fixed(width, height)) { mut v =>
+        let line = l.separator()
+        v.canvas_static("line", ui.Size { w: width, h: height }) { mut c =>
+            c.line(ui.canvas.Pt.new(0.0, baseline), ui.canvas.Pt.new(std.num.max(now_x - awaaz.look.Today.NOW_CARET_GAP, 0.0), baseline), ui.canvas.StrokeStyle { width: 1.0, ink: line })
+        }
+        // ADR 0011 D297
+        for i in 0..summary.takes.len() {
+            let row = m.rows[summary.takes[summary.takes.len() - 1 - i]]
+            burst(l, mut v, i, row, page.highlighted == .Some(row.id), span.fraction(row.started_at_ms).to_f32() * width, m.calendar.time(row.started_at_ms), width)
+        }
+        let caret = awaaz.look.Today.NOW_CARET_SIZE
+        let ink = v.style(ui.Style { bg: .Some(l.text_primary()), radius: awaaz.look.Panel.CARET_RADIUS })
+        let left = std.num.min(now_x, width - caret.w / 2.0)
+        v.row("now", ui.Box { w: .Hug, pad: ui.Insets { left, top: baseline - caret.h / 2.0 } }) { mut v => v.rect("caret", ui.Box { style: ink, ..ui.Box.fixed(caret.w, caret.h) }) }
+    }
+    v.spacer("gap", .Fill, .Fixed(awaaz.look.Today.HOURS_GAP))
+    let t = awaaz.look.Today.HOURS
+    let half = awaaz.look.Today.HOUR_LABEL_HALF_WIDTH
+    v.stack("hours", ui.Box.fixed(width, awaaz.look.Leading.PANEL_CAPTION)) { mut v =>
+        for i in 0..span.marks.len() {
+            let label = m.calendar.hour_label(span.marks[i])
+            let center = std.num.min(std.num.max(span.fraction(span.marks[i]).to_f32() * width, half), width - half)
+            let left = center - v.measure_text(label, t.font(0.0)) / 2.0
+            v.row_ix(i, ui.Box { w: .Hug, pad: ui.Insets { left, top: (awaaz.look.Leading.PANEL_CAPTION - t.line()) / 2.0 } }) { mut v => l.text(mut v, "hour", label, t, l.text_tertiary()) }
+        }
+    }
+    v.decorative()
+}
+
+fn burst(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, index: u64, row: awaaz.models.HistoryRow, is_picked: bool, at: f32, time: str, width: f32) {
+    let sides = awaaz.models.Today.burst_size(row.duration_ms)
+    let size = ui.Size { w: sides.0.to_f32(), h: sides.1.to_f32() }
+    let color = if row.did_not_land { l.missed() } else if is_picked { l.accent() } else { l.listening() }
+    let center = std.num.min(std.num.max(at, size.w / 2.0), width - size.w / 2.0)
+    let slop = awaaz.look.Today.BURST_HIT_SLOP
+    let top = awaaz.models.Today.burst_top(sides.1).to_f32()
+    // At either end the slop has no room, so it is taken from inside the line's box.
+    let left = std.num.max(center - size.w / 2.0 - slop, 0.0)
+    v.row_ix(index, ui.Box { w: .Hug, pad: ui.Insets { left, top: top - slop } }) { mut v =>
+        v.stack("hit", ui.Box { w: .Hug, pad: ui.Insets { left: center - size.w / 2.0 - left, top: slop, right: slop, bottom: slop } }) { mut v =>
+            l.burst(mut v, "line", row.levels, size, color, if is_picked { awaaz.look.Today.BURST_HIGHLIGHT_STROKE } else { awaaz.look.Panel.TRACE_STROKE }, row.did_not_land)
+        }
+        v.describe_label("Take at $time, ${row.app_label()}${if row.did_not_land { ", did not land" } else { "" }}")
+        v.on_click(.Pick(row.id))
+    }
+}

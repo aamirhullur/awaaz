@@ -1,0 +1,30 @@
+namespace awaaz.screens
+
+fn screen_dictionary(mut w: World, tab: awaaz.models.DictionaryTab) {
+    w.page = .Dictionary
+    w.vocabulary.set_tab(tab)
+}
+
+/// A sheet alone, as SheetSnapshotTests has it.
+fn screen_dictionary_sheet(mut w: World, name: str) {
+    let draft = awaaz.models.DictionaryDraft.new(if name == "addSnippet" { .Snippet } else { .Replacement })
+    match name {
+        "addWord-filled" => {
+            draft.heard = "brook code"
+            draft.written = "Brooke Code"
+        }
+        "addWord-taken" => {
+            draft.heard = "awaz"
+            draft.written = "Awaaz"
+        }
+        "editWord" => {
+            for row in w.vocabulary.replacement_rows { if row.heard == "tide field" { draft = awaaz.models.DictionaryDraft.editing(.Replacement, row) } }
+        }
+        "removeAllLearned" => {
+            w.dictionary.removing_learned = .Some(w.vocabulary.learned_count)
+            return
+        }
+        _ => {}
+    }
+    w.dictionary.draft = .Some(move draft)
+}

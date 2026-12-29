@@ -1,0 +1,56 @@
+namespace awaaz.screens
+
+/// What was learned today, and the week.
+fn today_side(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, summary: awaaz.models.TodaySummary, width: f32) {
+    v.col("learned", ui.Box {}) { mut v =>
+        section_label(l, mut v, "LEARNED ON ITS OWN", "Dictionary", .Dictionary)
+        let t = awaaz.look.Today.LEARNED_ORIGIN
+        if summary.learned.is_empty() {
+            let style = v.style(ui.Style { font: t.font(0.0), color: .Some(l.text_tertiary()) })
+            let words = awaaz.look.broken(mut v, "When you fix a word where a take landed, awaaz learns it.", t, 0.0, width, 8)
+            v.text_box("none", words, .Fill, .Hug, style)
+        }
+        v.col("words", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v =>
+            for i in 0..summary.learned.len() { v.col_ix(i, ui.Box {}) { mut v => learned_card(l, mut v, summary.learned[i], width) } }
+        }
+    }
+    if summary.week.is_empty() { return }
+    v.col("week", ui.Box { pad: ui.Insets { top: awaaz.look.Today.WEEK_TOP } }) { mut v =>
+        section_label(l, mut v, "THIS WEEK", "", .AllTakes)
+        for i in 0..summary.week.len() {
+            let fact = summary.week[i]
+            v.col_ix(i, ui.Box {}) { mut v =>
+                l.divider_line(mut v, "line", l.page())
+                v.row("fact", ui.Box { pad: ui.Insets.xy(0.0, awaaz.look.Today.WEEK_ROW_PADDING) }) { mut v =>
+                    l.text(mut v, "label", fact.label, awaaz.look.Today.WEEK_LABEL, l.text_secondary())
+                    v.spacer("space", .Fill, .Fixed(1.0))
+                    l.text(mut v, "value", fact.value, awaaz.look.Today.WEEK_VALUE, l.text_primary())
+                }
+            }
+            v.describe_label("${fact.label}, ${fact.value}")
+        }
+    }
+}
+
+fn learned_card(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, word: awaaz.models.TodaySummary.LearnedWord, width: f32) {
+    let face = l.surface_elevated()
+    let pad = awaaz.look.Today.LEARNED_PADDING
+    let gap = awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS
+    let style = v.style(ui.Style { bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH / 2.0, border: .Some(l.separator()), radius: awaaz.look.Radius.MD, squircle: true })
+    v.col("card", ui.Box { gap: awaaz.look.Spacing.XS, pad, style }) { mut v =>
+        let mark = MarkLook { t: awaaz.look.Font.HISTORY_ROW, pad: awaaz.look.Today.LEARNED_WASH_PADDING, radius: awaaz.look.Today.LEARNED_WASH_RADIUS, opacity: awaaz.look.Today.LEARNED_WASH_OPACITY, on: face }
+        word_pair(l, mut v, "pair", word.heard, word.written, mark, gap, width - pad.left - pad.right)
+        v.describe_label("Heard ${word.heard}, now written ${word.written}")
+        let t = awaaz.look.Today.LEARNED_ORIGIN
+        v.row("from", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v =>
+            let undo = t.weighing(.Medium)
+            let room = width - pad.left - pad.right - awaaz.look.Spacing.SM - v.measure_text("Undo", undo.font(0.0))
+            let origin = awaaz.look.fitted(mut v, word.origin(), t, room)
+            l.text(mut v, "origin", origin, t, l.text_tertiary())
+            v.spacer("space", .Fill, .Fixed(1.0))
+            v.row("undo", ui.Box { w: .Hug }) { mut v => l.text(mut v, "text", "Undo", undo, l.text_secondary()) }
+            v.describe_label("Undo")
+            v.on_click(.UndoLearned(word.heard.clone()))
+        }
+    }
+}

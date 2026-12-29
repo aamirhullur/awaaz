@@ -11,6 +11,11 @@ pub struct World {
     pub status: awaaz.models.MiniPillStatus = .Ready
     pub history: awaaz.models.HistoryModel
     pub takes: TakesPage = TakesPage {}
+    pub today: TodayPage = TodayPage {}
+    pub vocabulary: awaaz.models.VocabularyModel = awaaz.models.VocabularyModel {}
+    pub dictionary: DictionaryPage = DictionaryPage {}
+    /// The development app's tag beside the word.
+    pub tag: str = ""
 }
 
 /// A picture answers to nothing.
@@ -21,5 +26,7 @@ pub enum SnapMsg { Ignored }
 pub fn World.of(store: awaaz.store.TakeStore, look: awaaz.look.Look, width: f32, height: f32) -> World needs { awaaz.store.StoreHost } {
     let history = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), Sample.NOW_MS)
     history.reload(.Some(store), Sample.NOW_MS)
-    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history }
+    let vocabulary = awaaz.models.VocabularyModel {}
+    vocabulary.reload(.Some(store))
+    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history, vocabulary }
 }

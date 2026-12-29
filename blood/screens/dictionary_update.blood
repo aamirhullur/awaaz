@@ -1,0 +1,163 @@
+namespace awaaz.screens
+
+/// Reads the words when the page comes up, in the order `saved_sort` names.
+pub fn dictionary_opened(mut m: awaaz.models.VocabularyModel, store: Option<view awaaz.store.TakeStore>, saved_sort: Option<str>) needs { awaaz.store.StoreHost } {
+    m.shown.sort = awaaz.models.DictionarySort.from_raw(saved_sort)
+    m.reload(store)
+}
+
+/// Does what `msg` asks of the page and the words, and answers with what is left for the app. Without a store the page does nothing.
+pub fn dictionary_update(mut page: DictionaryPage, mut m: awaaz.models.VocabularyModel, store: Option<view awaaz.store.TakeStore>, move msg: DictionaryMsg, now_ms: i64) -> DictionaryWish needs { awaaz.store.StoreHost } {
+    let .Some(open) = store else { return .None }
+    match move msg {
+        .Tab(tab) => {
+            show_tab(mut page, mut m, tab)
+            .None
+        }
+        .Query(text) => {
+            m.set_query(text)
+            .None
+        }
+        .FocusSearch => .FocusSearch
+        .FilterMenu => .OpenFilterMenu
+        .SortMenu => .OpenSortMenu
+        .Filter(filter) => {
+            m.set_filter(filter)
+            .None
+        }
+        .Sort(sort) => {
+            m.set_sort(sort)
+            .SaveSort(sort)
+        }
+        // ADR 0011 D211
+        .Add => {
+            if m.shown.tab == .Learned { show_tab(mut page, mut m, .All) }
+            m.set_filter(.All)
+            open_sheet(mut page, awaaz.models.DictionaryDraft.new(if m.shown.tab == .Snippets { .Snippet } else { .Replacement }))
+        }
+        .Select(key) => {
+            page.selected = .Some(move key)
+            .None
+        }
+        .SelectNext => step(mut page, m, true)
+        .SelectPrevious => step(mut page, m, false)
+        .Edit(key) => edit(mut page, m, key)
+        .EditSelected => if page.selected.clone() is .Some(key) { edit(mut page, m, key) } else { .None }
+        .Remove(key) => {
+            remove(mut page, mut m, open, key, now_ms)
+            .None
+        }
+        .RemoveSelected => {
+            if page.selected.clone() is .Some(key) { remove(mut page, mut m, open, key, now_ms) }
+            .None
+        }
+        .RowMenu(key) => .OpenRowMenu(move key)
+        .UndoLatest => {
+            let .Some(latest) = m.learn_summary.latest() else { return .None }
+            // As in Swift, a failure shows nothing: the word is still in the list.
+            let _ = try open.undo_learned(latest.heard, now_ms)
+            m.reload(.Some(open))
+            .LearningChanged
+        }
+        .RemoveLearned => {
+            if m.learned_count > 0 { page.removing_learned = .Some(m.learned_count) }
+            .None
+        }
+        .RemoveLearnedAsked => {
+            if page.removing_learned is .None { return .None }
+            page.removing_learned = .None
+            show_tab(mut page, mut m, .All)
+            m.remove_all_learned(.Some(open))
+            .None
+        }
+        .RemoveLearnedCancelled => {
+            page.removing_learned = .None
+            .None
+        }
+        .Heard(text) => {
+            page.draft_field = .Heard
+            if page.draft.clone() is .Some(draft) { page.draft = .Some(awaaz.models.DictionaryDraft { heard: move text, ..draft }) }
+            .None
+        }
+        .Written(text) => {
+            page.draft_field = .Written
+            if page.draft.clone() is .Some(draft) { page.draft = .Some(awaaz.models.DictionaryDraft { written: move text, ..draft }) }
+            .None
+        }
+        .SheetDone => {
+            let .Some(draft) = page.draft.clone() else { return .None }
+            let made = try draft.edits(sheet_rows(m, draft.kind).view_of())
+            if made is .Ok(edits) {
+                page.draft = .None
+                m.apply(.Some(open), edits, now_ms)
+            }
+            .None
+        }
+        .SheetCancelled => {
+            page.draft = .None
+            .None
+        }
+    }
+}
+
+/// The lists of different tabs keep a picked row apart, except All and Learned, which are one list.
+fn show_tab(mut page: DictionaryPage, mut m: awaaz.models.VocabularyModel, tab: awaaz.models.DictionaryTab) {
+    if tab != m.shown.tab && !(tab.shows_replacements() && m.shown.tab.shows_replacements()) { page.selected = .None }
+    m.set_tab(tab)
+}
+
+fn open_sheet(mut page: DictionaryPage, move draft: awaaz.models.DictionaryDraft) -> DictionaryWish {
+    page.draft = .Some(move draft)
+    page.draft_field = .Heard
+    .FocusHeard
+}
+
+fn place_of(m: awaaz.models.VocabularyModel, key: str) -> Option<u64> {
+    let keys = row_keys(m)
+    for i in 0..keys.len() { if keys[i] == key { return .Some(i) } }
+    .None
+}
+
+fn edit(mut page: DictionaryPage, m: awaaz.models.VocabularyModel, key: str) -> DictionaryWish {
+    let .Some(at) = place_of(m, key) else { return .None }
+    match m.shown.tab {
+        .All | .Learned => open_sheet(mut page, awaaz.models.DictionaryDraft.editing(.Replacement, m.replacement_rows[m.listing.replacements[at]]))
+        .Snippets => open_sheet(mut page, awaaz.models.DictionaryDraft.editing(.Snippet, m.snippet_rows[m.listing.snippets[at]]))
+        .NeverLearn => .None
+    }
+}
+
+fn remove(mut page: DictionaryPage, mut m: awaaz.models.VocabularyModel, store: awaaz.store.TakeStore, key: str, now_ms: i64) needs { awaaz.store.StoreHost } {
+    let .Some(at) = place_of(m, key) else { return }
+    match m.shown.tab {
+        .All | .Learned => {
+            let row = m.replacement_rows[m.listing.replacements[at]].clone()
+            let made = try awaaz.models.replacement_edits(.Some(row), .None, [])
+            if made is .Ok(edits) { m.apply(.Some(store), edits, now_ms) }
+        }
+        .Snippets => {
+            let row = m.snippet_rows[m.listing.snippets[at]].clone()
+            let made = try awaaz.models.snippet_edits(.Some(row), .None, [])
+            if made is .Ok(edits) { m.apply(.Some(store), edits, now_ms) }
+        }
+        .NeverLearn => {
+            let pair = m.never_learn[m.listing.never_learn[at]].clone()
+            m.remove_never_learn(.Some(store), pair)
+        }
+    }
+    let is_picked = if page.selected is .Some(picked) { picked == key } else { false }
+    if is_picked { page.selected = .None }
+}
+
+/// Moves the picked row by one: from none, to the first going down and the last going up.
+fn step(mut page: DictionaryPage, m: awaaz.models.VocabularyModel, down: bool) -> DictionaryWish {
+    let keys = row_keys(m)
+    if keys.is_empty() { return .None }
+    let at: Option<u64> = if page.selected is .Some(key) { place_of(m, key) } else { .None }
+    let next = match at {
+        .Some(at) => if down { std.num.min(at + 1, keys.len() - 1) } else if at > 0 { at - 1 } else { 0 }
+        .None => if down { 0 } else { keys.len() - 1 }
+    }
+    page.selected = .Some(keys[next].clone())
+    .None
+}

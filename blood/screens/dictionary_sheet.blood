@@ -1,0 +1,81 @@
+/// The sheets of the Dictionary page: the one that adds or edits a row, and the question before every learned word goes.
+namespace awaaz.screens
+
+/// Whichever sheet `page` has open, or nothing. The app puts it over the window and dims what is behind.
+pub fn dictionary_sheet(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel) {
+    if page.draft is .Some(draft) { word_sheet(l, mut v, draft, page.draft_field, sheet_rows(m, draft.kind).view_of()) }
+    else if page.removing_learned is .Some(count) { remove_learned_sheet(l, mut v, count) }
+}
+
+/// The rows a draft must not repeat.
+fn sheet_rows(m: awaaz.models.VocabularyModel, kind: awaaz.models.DictionaryDraft.Kind) -> view Vec<awaaz.models.DictionaryRow> from { m } {
+    match kind { .Replacement => m.replacement_rows, .Snippet => m.snippet_rows }
+}
+
+fn word_sheet(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, draft: awaaz.models.DictionaryDraft, focus: WordField, rows: [awaaz.models.DictionaryRow]) {
+    let words = draft.sheet()
+    let made: Result<Vec<awaaz.models.DictionaryEdit>, awaaz.models.DictionaryDraft.Problem> = try draft.edits(rows)
+    let problem: Option<str> = match made { .Ok(_) => .None, .Err(why) => why.message() }
+    let can_save = made is .Ok(_)
+    let inner = awaaz.look.Sheet.WIDTH - 2.0 * awaaz.look.Sheet.PADDING
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .SheetCancelled)
+    if can_save { v.key(ui.KeyIn.Enter, ui.Mods {}, .SheetDone) }
+    let action = awaaz.look.SheetAction { title: words.confirm.clone(), enabled: can_save }
+    l.sheet(mut v, words.key, words.title, words.message, awaaz.look.Sheet.WIDTH, action, .SheetCancelled, .SheetDone) { mut v =>
+        v.col("fields", ui.Box { gap: awaaz.look.Spacing.MD }) { mut v =>
+            l.labeled(mut v, "heard", words.heard_title) { mut v =>
+                l.field(mut v, "field", words.heard_prompt, draft.heard, inner, awaaz.look.FieldLook { focused: focus == .Heard, invalid: problem is .Some(_) }, l.background()) { move text => .Heard(move text) }
+            }
+            l.labeled(mut v, "written", words.written_title) { mut v =>
+                l.field(mut v, "field", words.written_prompt, draft.written, inner, awaaz.look.FieldLook { focused: focus == .Written }, l.background()) { move text => .Written(move text) }
+            }
+            sheet_preview(l, mut v, draft, words.preview_hint, inner)
+            if problem is .Some(why) {
+                let t = awaaz.look.Card.ROW_DETAIL
+                let style = v.style(ui.Style { font: t.font(0.0), color: .Some(l.danger()) })
+                let text = awaaz.look.broken(mut v, why, t, 0.0, inner, 8)
+                v.text_box("problem", text, .Fill, .Hug, style)
+            }
+        }
+    }
+}
+
+fn sheet_preview(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, draft: awaaz.models.DictionaryDraft, hint: str, width: f32) {
+    let style = v.style(ui.Style { bg: .Some(l.well()), radius: awaaz.look.Card.RADIUS, squircle: true })
+    let side = awaaz.look.Card.ROW_PADDING
+    let gap = awaaz.look.Spacing.SM
+    let t = awaaz.look.Sheet.PREVIEW
+    let room = width - 2.0 * side
+    let mark = MarkLook.of(t, l.well())
+    let shown = draft.preview()
+    v.row("preview", ui.Box { h: .Fixed(awaaz.look.Sheet.PREVIEW_HEIGHT), align: .Center, gap, pad: ui.Insets.xy(side, 0.0), style }) { mut v =>
+        match shown {
+            .Some((.Some(heard), written)) => word_pair(l, mut v, "pair", heard, written, mark, gap, room)
+            .Some((.None, written)) => {
+                let any = "Any spelling"
+                l.text(mut v, "any", any, t, l.text_tertiary())
+                pair_arrow(l, mut v, "arrow")
+                let used = v.measure_text(any, t.font(0.0))
+                word_mark(l, mut v, "written", written, false, mark, room - used - 2.0 * gap - awaaz.look.symbol_box(awaaz.look.Window.PAIR_ARROW_SIZE))
+            }
+            .None => l.text(mut v, "hint", hint, awaaz.look.Card.ROW_DETAIL, l.text_tertiary())
+        }
+    }
+    v.describe_label(match shown { .Some((heard, written)) => "${heard ?? "Any spelling"}, written as $written", .None => hint.clone() })
+}
+
+/// The question before `count` learned words go.
+pub fn remove_learned_question(count: u64) -> awaaz.models.Confirmation {
+    let rules = if count == 1 { "The 1 rule learned from your fixes goes" } else { "The $count rules learned from your fixes go" }
+    awaaz.models.Confirmation {
+        title: "Remove every learned word?", confirm_title: "Remove All"
+        message: "$rules, and rules you typed stay. Nothing is put on Never learn, so the same fixes can teach them again."
+    }
+}
+
+fn remove_learned_sheet(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, count: u64) {
+    let ask = remove_learned_question(count)
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .RemoveLearnedCancelled)
+    let action = awaaz.look.SheetAction { title: ask.confirm_title.clone(), kind: .DestructiveProminent }
+    l.sheet(mut v, "dictionary.removeAllLearned.sheet", ask.title, ask.message, awaaz.look.Sheet.WIDTH, action, .RemoveLearnedCancelled, .RemoveLearnedAsked) { _ => }
+}
