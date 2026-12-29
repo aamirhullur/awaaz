@@ -47,21 +47,22 @@ test "a pause is quiet and a word is not" {
     assert !is_quiet(tone_at(-30.0, 0.2), tone_at(-20.0, 0.1))
 }
 
+priv fn steady(decibels: f32, seconds: f64) -> Vec<f32> {
+    let out = tone(seconds, 200.0, 0)
+    let gain = std.f32.pow(10.0, decibels / 20.0) * std.f32.sqrt(2.0) / 0.3
+    for i in 0..out.len() { out[i] = out[i] * gain }
+    out
+}
+
 // ADR 0002 D70
 test "a noisy room is quiet near its noise, and not above it" {
-    let noisy = |decibels: f32, seconds: f64| -> Vec<f32> {
-        let out: Vec<f32> = []
-        let amplitude = std.f32.pow(10.0, decibels / 20.0) * std.f32.sqrt(2.0)
-        for i in 0..(seconds * 16_000.0).to_u64() { out.push(amplitude * std.f64.sin(2.0 * std.f64.PI * 200.0 * i.to_f64() / 16_000.0).to_f32()) }
-        out
-    }
-    let body = noisy(-40.0, 1.0)
-    awaaz.audio.append_slice(mut body, noisy(-10.0, 1.0))
-    assert is_quiet(noisy(-32.0, 0.3), body)
-    assert !is_quiet(noisy(-26.0, 0.3), body)
-    let near = noisy(-40.0, 1.0)
-    awaaz.audio.append_slice(mut near, noisy(-20.0, 1.0))
-    assert !is_quiet(noisy(-32.0, 0.3), near)
+    let body = steady(-40.0, 1.0)
+    awaaz.audio.append_slice(mut body, steady(-10.0, 1.0))
+    assert is_quiet(steady(-32.0, 0.3), body)
+    assert !is_quiet(steady(-26.0, 0.3), body)
+    let near = steady(-40.0, 1.0)
+    awaaz.audio.append_slice(mut near, steady(-20.0, 1.0))
+    assert !is_quiet(steady(-32.0, 0.3), near)
 }
 
 // ADR 0002 D121

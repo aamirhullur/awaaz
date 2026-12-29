@@ -1,0 +1,147 @@
+/// What a device's I/O thread hands to the thread that reads it: a ring of cycles in C memory,
+/// which one thread writes and one reads, with no lock and no allocation on either side.
+namespace awaaz.capture
+
+pub shareable extern service Memory {
+    priv fn calloc(count: u64, size: u64) -> u64 = "calloc"
+    priv fn free(at: u64) = "free"
+    // Two names for one copy: a symbol keeps one signature.
+    priv fn copy_in(to: u64, from: u64, bytes: u64) -> u64 = "memcpy"
+    priv fn copy_out(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memmove"
+}
+
+/// One I/O cycle's header, in front of its samples.
+@derive(Copy) @repr(C)
+pub struct Cycle {
+    pub frames: u64
+    pub channels: u64
+    /// Not a number when the HAL gave none.
+    pub sample_time: f64
+    pub host_time: u64
+    pub has_host_time: u64
+    priv spare: u64 = 0
+}
+
+const RING_SLOTS: u64 = 64
+const HEADER_BYTES: u64 = 48
+
+@derive(Copy)
+priv struct RingMemory {
+    base: u64
+    slot_samples: u64
+}
+
+priv fn RingMemory.slot(m: RingMemory, index: u64) -> u64 { m.base + index % RING_SLOTS * (HEADER_BYTES + m.slot_samples * 4) }
+
+// ADR 0003 D66
+/// The I/O thread's end of the ring. Only that thread uses it.
+pub linear struct RingWriter {
+    priv memory: RingMemory
+    priv written: std.sync.Shared<std.sync.Atomic<u64>>
+    priv read: std.sync.Shared<std.sync.Atomic<u64>>
+    priv dropped: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+/// The consumer's end. It owns the memory, so it closes last.
+pub linear struct RingReader {
+    priv memory: RingMemory
+    priv written: std.sync.Shared<std.sync.Atomic<u64>>
+    priv read: std.sync.Shared<std.sync.Atomic<u64>>
+    priv dropped: std.sync.Shared<std.sync.Atomic<u64>>
+    priv samples: Vec<f32>
+    /// The header's words, copied as the samples are: a thread's closure cannot carry `std.Unsafe`.
+    priv header: Vec<f32>
+}
+
+/// Both ends of a ring whose cycles hold at most `maximum_frames` frames of `channels` channels, or none without memory.
+pub fn new_ring(channels: u64, maximum_frames: u64) -> Option<(RingWriter, RingReader)> needs { Memory } {
+    let slot_samples = channels * maximum_frames
+    let base = Memory.calloc(RING_SLOTS, HEADER_BYTES + slot_samples * 4)
+    if base == 0 { return .None }
+    let memory = RingMemory { base, slot_samples }
+    let written = std.sync.Shared.new_atomic<u64>(0)
+    let read = std.sync.Shared.new_atomic<u64>(0)
+    let dropped = std.sync.Shared.new_atomic<u64>(0)
+    let writer = RingWriter { memory, written: written.share(), read: read.share(), dropped: dropped.share() }
+    .Some((writer, RingReader { memory, written, read, dropped, samples: Vec.filled(slot_samples, 0.0f32), header: Vec.filled(HEADER_BYTES / 4, 0.0f32) }))
+}
+
+// ADR 0003 D67
+/// Copies one cycle of an `AudioBufferList` with its `AudioTimeStamp` into the ring, or counts it as dropped when the ring is full. Runs on the I/O thread.
+pub fn RingWriter.write(w: RingWriter, list: u64, stamp: u64) -> bool needs { Memory, std.Unsafe } {
+    if list == 0 || word32(list) == 0 { return false }
+    let channels = word32(list + 8).to_u64()
+    let bytes = word32(list + 12).to_u64()
+    let data = word64(list + 16)
+    if data == 0 || channels == 0 { return false }
+    let count = bytes / 4
+    let index = w.written.with({ a => a.load(.Relaxed) })
+    if index - w.read.with({ a => a.load(.Acquire) }) >= RING_SLOTS || count > w.memory.slot_samples {
+        let _ = w.dropped.with({ a => a.fetch_add(1, .Relaxed) })
+        return false
+    }
+    let flags = if stamp == 0 { 0u32 } else { word32(stamp + 56) }
+    let cycle = Cycle {
+        frames: count / channels, channels,
+        sample_time: if flags & SAMPLE_TIME_VALID != 0 { std.f64.from_bits(word64(stamp)) } else { std.f64.NAN },
+        host_time: if flags & HOST_TIME_VALID != 0 { word64(stamp + 8) } else { 0 },
+        has_host_time: if flags & HOST_TIME_VALID != 0 { 1 } else { 0 },
+    }
+    let slot = w.memory.slot(index)
+    std.ffi.MutPtr.from_raw<Cycle>(slot).write(cycle)
+    let _ = Memory.copy_in(slot + HEADER_BYTES, data, count * 4)
+    w.written.with({ a => a.store(index + 1, .Release) })
+    true
+}
+
+const SAMPLE_TIME_VALID: u32 = 1
+const HOST_TIME_VALID: u32 = 2
+
+@inline
+priv fn word32(at: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(at).read() }
+@inline
+priv fn word64(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
+
+// ADR 0003 D68
+/// The next cycle, copied so that its slot is free again, or none: its header, and its interleaved samples until the next call.
+pub fn RingReader.next(mut r: RingReader) -> Option<Cycle> needs { Memory } {
+    let index = r.read.with({ a => a.load(.Relaxed) })
+    if index == r.written.with({ a => a.load(.Acquire) }) { return .None }
+    let slot = r.memory.slot(index)
+    let _ = Memory.copy_out(mut r.header, slot, HEADER_BYTES)
+    let cycle = Cycle {
+        frames: header_word(r.header, 0), channels: header_word(r.header, 1),
+        sample_time: std.f64.from_bits(header_word(r.header, 2)), host_time: header_word(r.header, 3),
+        has_host_time: header_word(r.header, 4),
+    }
+    let _ = Memory.copy_out(mut r.samples, slot + HEADER_BYTES, cycle.frames * cycle.channels * 4)
+    r.read.with({ a => a.store(index + 1, .Release) })
+    .Some(cycle)
+}
+
+@inline
+priv fn header_word(header: [f32], index: u64) -> u64 {
+    header[index * 2].to_bits().to_u64() | (header[index * 2 + 1].to_bits().to_u64() << 32)
+}
+
+/// The samples of the cycle `next` gave last.
+@inline
+pub fn RingReader.samples_of(r: RingReader, cycle: Cycle) -> [f32] { r.samples[..cycle.frames * cycle.channels] }
+
+pub fn RingReader.dropped(r: RingReader) -> u64 { r.dropped.with({ a => a.load(.Relaxed) }) }
+
+pub fn RingWriter.close(move w: RingWriter) {
+    let RingWriter { memory: _, written, read, dropped } = move w
+    std.sync.Shared.release_atomic(move written)
+    std.sync.Shared.release_atomic(move read)
+    std.sync.Shared.release_atomic(move dropped)
+}
+
+/// Frees the ring. The writer must be closed: nothing may write to it any more.
+pub fn RingReader.close(move r: RingReader) needs { Memory } {
+    let RingReader { memory, written, read, dropped, samples: _, header: _ } = move r
+    Memory.free(memory.base)
+    std.sync.Shared.release_atomic(move written)
+    std.sync.Shared.release_atomic(move read)
+    std.sync.Shared.release_atomic(move dropped)
+}
