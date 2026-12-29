@@ -79,8 +79,8 @@ fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.E
     )
 }
 
-/// Runs until the desk quits. `follow_key` starts listening for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
-pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow_key: || -> bool) needs { LoopHost } {
+/// Runs until the desk quits. `follow` starts the threads that wait for their first request, and listens for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
+pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow: || -> bool) needs { LoopHost } {
     let shown = Shown { icon: status_icon(d.app.status()), menu: [] }
     Surface.show_item(shown.icon, "", "awaaz")
     show_menu(mut d, mut shown.menu)
@@ -108,7 +108,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         let clicks_pass = provide { awaaz.screens.WindowText(runner.window_handle(.Pill)) } { d.step_pill(Surface.around(), now) }
         d.follow_fields(mut runner, seen.main_draws.with({ n => n.load(.Relaxed) }))
         d.follow_takes(hands, mut runner)
-        if !follow_key() { d.app.hotkey_active = false }
+        if !follow() { d.app.hotkey_active = false }
         if d.window_open && !was_open {
             hidden_draws = seen.main_draws.with({ n => n.load(.Relaxed) })
             opened_ns = .Some(std.sys.Clock.now())
@@ -185,6 +185,8 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         let is_quiet = !changed && events.is_empty() && seen.stirs.with({ n => n.load(.Relaxed) }) == stirs && Surface.events_taken() == taken
         if is_quiet && script.is_over() && !d.quits && d.may_rest() { rest(mut runner, d) }
     }
+    // What the last turn asked for is waited for below.
+    let _ = follow()
     d.playback.stop()
     d.end_meeting_at_quit(hands)
     d.prune_at_quit(hands)

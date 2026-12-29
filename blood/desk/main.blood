@@ -206,6 +206,37 @@ priv fn speaker_models(run: Run) -> Option<str> needs { std.sys.Fs, awaaz.appkit
     awaaz.speakers.SpeakerModels.bundled(std.path.join(app, "Contents/Resources"))
 }
 
+/// The threads that most runs never need, until something is asked of them.
+priv linear struct Later {
+    crew: Crew
+    tracks: Option<TracksSeat>
+    voices: Option<VoicesSeat>
+    door: Option<DoorJob>
+}
+
+/// Starts each thread that has something to do now. A call's two start together, for quitting waits for both.
+priv fn Later.follow(mut l: Later, hands: Hands, run: Run, wake_fd: i32) needs { Mac } {
+    if l.tracks is .Some(_) && hands.meeting.tracks.is_wanted() {
+        if move std.mem.replace(mut l.tracks, .None) is .Some(seat) {
+            l.crew.add(if hands.meeting.files is .Some(files) { start_wav_tracks(move seat, files.share(), wake_fd) } else { start_live_tracks(move seat, Own.getpid(), wake_fd) })
+        }
+        if move std.mem.replace(mut l.voices, .None) is .Some(seat) {
+            l.crew.add(if speaker_models(run) is .Some(folder) { start_live_voices(move seat, folder, wake_fd) } else { start_no_voices(move seat, wake_fd) })
+        }
+    }
+    if hands.aids.cutter.waits() { if move hands.aids.cutter.take_seat() is .Some(seat) { l.crew.add(start_live_cutter(move seat)) } }
+    if hands.waits_to_download() { l.crew.add(start_downloads(hands, awaaz.download.ARCHIVE_TOOL, wake_fd)) }
+    if l.door is .Some(_) && hands.wants_door() { if move std.mem.replace(mut l.door, .None) is .Some(job) { l.crew.add(start_door(move job)) } }
+}
+
+priv fn Later.join(move l: Later) needs { Mac } {
+    let Later { crew, tracks, voices, door } = move l
+    crew.join()
+    if move tracks is .Some(seat) { seat.release() }
+    if move voices is .Some(seat) { seat.release() }
+    if move door is .Some(job) { job.release() }
+}
+
 priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.Defaults } {
     let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return 2 }
     let starting = desk_start(run)
@@ -230,18 +261,14 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
         let (thread, stop) = start_live_calls(tracks.calls_seat(), Own.getpid(), pipe.write_fd)
         crew.add(move thread)
         std.mem.replace(mut calls_stop, move stop).stop()
-        crew.add(start_live_tracks(move tracks_seat, Own.getpid(), pipe.write_fd))
         Option<std.sync.Shared<std.sync.Mutex<WavTracks>>>.None
     } else {
         let shared = std.sync.Shared.new_mutex(WavTracks.new())
         if run.call is .Some(path) && !say_track(shared, .Call, path) { std.Log.error("not a WAV file: $path") }
         if run.you is .Some(path) && !say_track(shared, .You, path) { std.Log.error("not a WAV file: $path") }
-        crew.add(start_wav_tracks(move tracks_seat, shared.share(), pipe.write_fd))
         Option.Some(move shared)
     }
-    crew.add(if speaker_models(run) is .Some(folder) { start_live_voices(move voices_seat, folder, pipe.write_fd) } else { start_no_voices(move voices_seat, pipe.write_fd) })
     let hands = Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files }, move keeper, Aids.new(pipe.write_fd))
-    if move hands.aids.cutter.take_seat() is .Some(seat) { crew.add(start_live_cutter(move seat)) }
     if is_fixed {
         load_seat.release()
         crew.add(start_fixed_engine(move hear_seat, run.heard, pipe.write_fd))
@@ -251,15 +278,15 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
     }
     crew.add(if run.has_microphone { start_live_ear(move ear_seat, pipe.write_fd) } else { start_wav_ear(move ear_seat, wav.share(), pipe.write_fd) })
 
-    crew.add(start_downloads(mut hands, awaaz.download.ARCHIVE_TOOL, pipe.write_fd))
-    crew.add(hands.open_door(folder, calendar, pipe.write_fd))
+    let door = hands.make_door(folder, calendar, pipe.write_fd)
+    let later = Later { crew, tracks: .Some(move tracks_seat), voices: .Some(move voices_seat), door: .Some(move door) }
 
     let script = Script.new(run.steps.clone(), born)
-    let is_on = drive(mut d, hands, pipe, wav, mut script, run, args)
+    let is_on = drive(mut d, hands, mut later, pipe, wav, mut script, run, args)
 
     hands.close()
     calls_stop.stop()
-    crew.join()
+    later.join()
     hands.release()
     provide { NoPlayers } { d.release() }
     std.sync.Shared.release_mutex(move wav)
@@ -270,22 +297,25 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
 }
 
 /// Opens the windows and runs the loop over the Mac, or over a pretend one.
-priv fn drive(mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, awaaz.core.Defaults } {
+priv fn drive(mut d: Desk, hands: Hands, mut later: Later, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, awaaz.core.Defaults } {
     let runner = ui.app.Runner.open<WinId, Msg>()
     defer runner.close()
     if !open_loop(mut runner, mut d, pipe) { return false }
     let _ = awaaz.appkit.set_activation_policy(if run.root is .None && d.app.stored.shows_in_dock { .Regular } else { .Accessory })
     let bar = Bar.open(pipe, run.root is .None)
-    let is_on = provide { LiveSurface(bar) } { drive_over(mut runner, mut d, hands, pipe, wav, mut script, run, args) }
+    let is_on = provide { LiveSurface(bar) } { drive_over(mut runner, mut d, hands, mut later, pipe, wav, mut script, run, args) }
     bar.close()
     is_on
 }
 
-priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, Surface, awaaz.core.Defaults } {
+priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, mut later: Later, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, Surface, awaaz.core.Defaults } {
     if run.root is .Some(root) && !run.reads_focus {
         let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
         provide { Pretend(mac), PretendReading(mac) } {
-            run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec() }, || -> bool { true })
+            run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec() }, || -> bool {
+                later.follow(hands, run, pipe.write_fd)
+                true
+            })
         }
         std.sync.Shared.release_mutex(move mac)
         return true
@@ -299,7 +329,7 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
     let ears = awaaz.live.CarryEars.new(pipe)
     let shelf = PlayerShelf.new()
     let watching: Option<std.sys.Thread<()>> = if move hands.aids.watch.take_seat() is .Some(seat) { side.start_watch(move seat) } else { .None }
-    side.fields.with({ fields => run_over_mac(fields, side, watch, reader, ears, shelf, mut runner, mut d, hands, pipe, wav, mut script, run, args) })
+    side.fields.with({ fields => run_over_mac(fields, side, watch, reader, ears, shelf, mut runner, mut d, hands, mut later, pipe, wav, mut script, run, args) })
     hands.aids.watch.close()
     if move watching is .Some(thread) { std.sys.Thread.join(move thread) }
     shelf.close()
@@ -312,13 +342,16 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
 
 /// Apart, because a closure may provide no layer.
 priv fn run_over_mac(
-    fields: awaaz.live.Fields, side: MacSide, watch: awaaz.live.FocusWatch, reader: awaaz.live.FocusReader, ears: awaaz.live.CarryEars, shelf: PlayerShelf, mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
+    fields: awaaz.live.Fields, side: MacSide, watch: awaaz.live.FocusWatch, reader: awaaz.live.FocusReader, ears: awaaz.live.CarryEars, shelf: PlayerShelf, mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, mut later: Later
     pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str],
 ) needs { Mac, Surface, awaaz.core.Defaults } {
     provide {
         awaaz.live.LiveSpelling, WatchedWrites(hands.aids.watch), LivePlayers(shelf, pipe), awaaz.live.LiveFields(fields), awaaz.live.LiveFieldEditing(fields), awaaz.live.LiveFocus(fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(fields, watch)
         awaaz.live.LiveAccessibility(fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveKeySide(side, pipe, run.plays_key), LiveOutside(side, run.root, run.plays_key, ears)
     } {
-        run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() })
+        run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool {
+            later.follow(hands, run, pipe.write_fd)
+            side.follow_key()
+        })
     }
 }
