@@ -66,6 +66,7 @@ fn fix_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store: Opti
             page.fix.selection = awaaz.fixes.WordSnap.range(reached, text)
         }
         .Release => {
+            if page.fix.anchor is .None { return .None }
             page.fix.anchor = .None
             page.fix.shows_bar = awaaz.fixes.FixAWord.from_selection(text, page.fix.selection) is .Some(_)
         }

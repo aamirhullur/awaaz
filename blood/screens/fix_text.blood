@@ -139,14 +139,15 @@ fn fixable_text(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, key: str, text: st
 }
 
 fn fix_input(e: ui.InputEvent, laid: WelcomeLaidText, fix: TakeFix) -> ui.Reply<TakesMsg> {
-    let at = laid.at(e.x - e.rect.x, e.y - e.rect.y)
+    let at = laid.at(e.x, e.y)
     match e.kind {
         .Down { button, clicks } => if button == .Left {
             let place = awaaz.fixes.Rect { x: e.rect.x.to_f64(), y: e.rect.y.to_f64(), width: e.rect.w.to_f64(), height: e.rect.h.to_f64() }
             .Send(.Fix(.Press { at, clicks: clicks.to_u64(), place }))
         } else { .Pass }
         .Move => if fix.anchor is .Some(_) { .Send(.Fix(.Drag(at))) } else { .Pass }
-        .Up { .. } | .Cancel => if fix.anchor is .Some(_) { .Send(.Fix(.Release)) } else { .Pass }
+        // A tap ends in the frame it began in, which this draw has not seen begin.
+        .Up { .. } | .Cancel => .Send(.Fix(.Release))
         .Key { key, .. } => {
             if key == ui.KeyIn.Enter && e.mods == (ui.Mods {}) && !fix.selection.is_empty() { return .Send(.Fix(.Open)) }
             if key == ui.KeyIn.Escape && e.mods == (ui.Mods {}) && fix.shows_bar { return .Send(.Fix(.HideBar)) }

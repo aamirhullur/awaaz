@@ -1,0 +1,85 @@
+/// The list of the Takes page as its frame shows it: which rows are drawn, where it goes, and what the pointer selects.
+namespace awaaz.screens
+
+fn rows_drawn(b: TakesBench) -> u64 {
+    let n: u64 = 0
+    for section in b.shown.m.sections { for entry in section.entries { if entry is .Take(place) && b.scene.rect_of(list_of(b.scene).child("take").index(row_key(b.shown.m.at(place).id))) is .Some(_) { n += 1 } } }
+    n
+}
+
+fn list_of(scene: view ui.Scene<TakesMsg>) -> ui.Id {
+    for i in 0..scene.slab.v.decl.id.len() { if scene.slab.v.decl.kind[i] is .Scroll { return scene.slab.v.decl.id[i] } }
+    ui.Id.none()
+}
+
+/// Looks, moves the list and draws as the loop does, until the page asks for nothing.
+fn settled(mut b: TakesBench) -> ListLook {
+    let last = ListLook {}
+    for _ in 0..6 {
+        last = takes_list_seen(mut b.shown.page, mut b.shown.m, b.scene)
+        if last.turn is .Some(turn) { let _ = b.scene.eph.scroll_by(turn.list, turn.by, turn.most, 0) }
+        b.frame()
+    }
+    last
+}
+
+test "only the rows in view are drawn, and the list stays as tall" {
+    let b = TakesBench.new(300)
+    let _ = settled(mut b)
+    let few = rows_drawn(b)
+    assert few > 10 && few < 60
+    let all = b.shown.page.rows.total(b.shown.m) ?? 0.0
+    let range = b.scene.scroll_range_of(list_of(b.scene))
+    assert range is .Some(_)
+    let _ = b.scene.eph.scroll_by(list_of(b.scene), 1.0e9, all - b.shown.page.rows.view, 0)
+    let look = settled(mut b)
+    assert (b.shown.page.rows.seen + b.shown.page.rows.view - all).abs() < 1.0
+    assert rows_drawn(b) > 5 && rows_drawn(b) < 60
+    assert !look.is_stale
+}
+
+test "the day in the header follows the list, and the list goes to a day that is asked for" {
+    let b = TakesBench.new(300)
+    let _ = settled(mut b)
+    let first = b.shown.m.sections[0].day_ms
+    let third = b.shown.m.sections[2].day_ms
+    b.shown.m.scroll_request = .Some(.Day(third))
+    b.shown.m.follow(third)
+    let _ = settled(mut b)
+    assert b.shown.m.scroll_request is .None && b.shown.m.shown_day_ms == third && b.shown.page.rows.seen > 1000.0
+    let _ = b.scene.eph.scroll_by(list_of(b.scene), -1.0e9, 1.0e9, 0)
+    let _ = settled(mut b)
+    assert b.shown.m.shown_day_ms == first
+}
+
+test "a press in a text finds the word under it wherever the text is on the page" {
+    let laid = lay_text("move the review", 400.0) { range => (range.hi - range.lo).to_f32() * 10.0 }
+    let rect = ui.Rect.new(335.0, 400.0, 400.0, 22.0)
+    let press = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 95.0, y: 8.0, rect, mods: ui.Mods {}, time_ns: 0 }
+    assert fix_input(press, laid, TakeFix {}) is .Send(.Fix(.Press { at, .. })) && at == a_range(9, 15)
+}
+
+test "a tap that ends in the frame it began in lets go" {
+    let laid = lay_text("move the review", 400.0) { range => (range.hi - range.lo).to_f32() * 10.0 }
+    let up = ui.InputEvent { kind: .Up { button: .Left }, x: 95.0, y: 8.0, rect: ui.Rect.new(0.0, 0.0, 400.0, 22.0), mods: ui.Mods {}, time_ns: 0 }
+    assert fix_input(up, laid, TakeFix {}) is .Send(.Fix(.Release))
+}
+
+test "Shift takes all from the last take chosen, arrows go one on, and Cmd-A takes every one listed" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = opened()
+        let ids: Vec<std.Uuid> = [m.at(place).id for place in m.filtered]
+        let _ = sent(mut page, mut m, .Select(ids[1]))
+        let _ = sent(mut page, mut m, .SelectTo(ids[3]))
+        assert m.selection.len() == 3 && m.selection.contains(ids[2])
+        let _ = sent(mut page, mut m, .SelectNext(1))
+        assert m.selection.len() == 1 && m.selection.contains(ids[4])
+        let _ = sent(mut page, mut m, .SelectNext(-1))
+        assert m.selection.len() == 1 && m.selection.contains(ids[3])
+        let _ = sent(mut page, mut m, .SelectAll)
+        assert m.selection.len() == ids.len()
+        let _ = sent(mut page, mut m, .DeleteKey)
+        assert page.deleting is .Some(asked) && asked.len() == ids.len()
+    } }
+}

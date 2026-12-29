@@ -16,11 +16,41 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
             m.set_query(store, text, now_ms)
             .None
         }
+        .FocusSearch => .FocusSearch
+        .SelectTo(id) => {
+            select_span(mut m, page.anchor ?? id, id)
+            stopped(mut page)
+        }
+        .SelectAll => {
+            let ids: Set<std.Uuid> = Set.new()
+            for place in m.filtered { ids.insert(m.at(place).id) }
+            m.set_selection(move ids)
+            stopped(mut page)
+        }
+        .SelectNext(by) => {
+            let listed = m.filtered.len().to_i64()
+            if listed == 0 { return .None }
+            let at: Option<i64> = .None
+            for i in 0..m.filtered.len() { if m.selection.contains(m.at(m.filtered[i]).id) && (at is .None || by > 0) { at = .Some(i.to_i64()) } }
+            let next = if at is .Some(i) { std.num.min(std.num.max(i + by, 0), listed - 1) } else if by > 0 { 0 } else { listed - 1 }
+            let id = m.at(m.filtered[next.to_u64()]).id
+            page.anchor = .Some(id)
+            m.select(id, true)
+            stopped(mut page)
+        }
+        .DeleteKey => takes_update(mut page, mut m, store, .DeleteSelection, now_ms)
+        .CopyKey => {
+            if !page.fix.selection.is_empty() { return fix_update(mut page, mut m, store, .CopyWords, now_ms) }
+            let ids = selected_ids(m)
+            takes_update(mut page, mut m, store, if ids.len() == 1 { .Copy(ids[0]) } else { .CopySelection }, now_ms)
+        }
         .Select(id) => {
+            page.anchor = .Some(id)
             m.select(id, false)
             stopped(mut page)
         }
         .AddToSelection(id) => {
+            page.anchor = .Some(id)
             let ids = m.selection.clone()
             if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
             m.set_selection(move ids)
@@ -72,6 +102,19 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
             .None
         }
     }
+}
+
+/// Selects every listed take from one to the other.
+fn select_span(mut m: awaaz.models.HistoryModel, from: std.Uuid, to: std.Uuid) {
+    let ids: Set<std.Uuid> = Set.new()
+    let is_inside = false
+    for place in m.filtered {
+        let id = m.at(place).id
+        let is_end = id == from || id == to
+        if is_inside || is_end { ids.insert(id) }
+        if is_end && from != to { is_inside = !is_inside }
+    }
+    m.set_selection(move ids)
 }
 
 fn selected_ids(m: awaaz.models.HistoryModel) -> Vec<std.Uuid> {

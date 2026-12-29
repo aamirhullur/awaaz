@@ -5,6 +5,10 @@
 ///     open [page] | page <page> | close the main window
 ///     click <name> [#2]                 a click where the control of that name is, by its accessibility name or the words it shows, waiting 3 s for it; #2 is the second of that name
 ///     right-click <name> [#2]
+///     cmd-click <name> [#2] | shift-click <name> [#2] | double-click <name> [#2]
+///     press-at <x> <y> [clicks] | point <x> <y> | drag <x> <y> <x> <y>   in points from the window's corner
+///     resize <width> <height>           the front window, in points
+///     takes <n>                         puts n takes of the last days into the store, one of them very long
 ///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
 ///     type <text>                       into the field that has the caret
 ///     scroll <points>                   under the middle of the page, down when positive
@@ -51,7 +55,11 @@ pub enum StepAct {
     Open(Option<awaaz.app.Page>)
     Page(awaaz.app.Page)
     Close
-    Click { name: str, nth: u64, is_right: bool }
+    Click { name: str, nth: u64, how: ClickHow }
+    Drag { from: Aim, to: Aim }
+    Pointer { at: Aim, clicks: u64, hold: Hold }
+    Resize { w: f32, h: f32 }
+    Takes(u64)
     Key { code: u32, mods: u32 }
     Type(str)
     Scroll(f32)
@@ -69,6 +77,12 @@ pub enum StepAct {
 }
 
 @derive(Copy, Eq, Show)
+pub enum ClickHow { Left, Right, Command, Shift, Double }
+
+@derive(Copy, Eq, Show)
+pub enum Hold { None, Down, Up }
+
+@derive(Copy, Eq, Show)
 pub enum MeetingAct { Start, Stop, Pause, Resume, Mark, Panel }
 
 pub struct Step { pub line: str, pub act: StepAct }
@@ -84,6 +98,13 @@ pub fn read_steps(text: str) -> Vec<Step> fails { BadStep } {
         let line = raw.trim()
         if line.is_empty() || line.starts_with("#") { continue }
         let .Some(act) = act_of(line) else { fail BadStep { line: line.clone() } }
+        // A hand takes several frames to drag.
+        if act is .Drag { from, to } {
+            steps.push(Step { line: line.clone(), act: .Pointer { at: from, clicks: 0, hold: .Down } })
+            for i in 1..5 { steps.push(Step { line: line.clone(), act: .Pointer { at: Aim { x: from.x + (to.x - from.x) * i.to_f32() / 4.0, y: from.y + (to.y - from.y) * i.to_f32() / 4.0 }, clicks: 0, hold: .None } }) }
+            steps.push(Step { line: line.clone(), act: .Pointer { at: to, clicks: 0, hold: .Up } })
+            continue
+        }
         steps.push(Step { line: line.clone(), act })
     }
     steps
@@ -105,7 +126,23 @@ fn act_of(line: str) -> Option<StepAct> {
         "page" => .Some(.Page(awaaz.app.Page.from_raw(rest)?))
         "close" => .Some(.Close)
         "type" => .Some(.Type(rest))
-        "click" | "right-click" => {
+        "press-at" | "point" | "drag" => {
+            let at: Vec<f32> = []
+            for part in rest.split(" ") { at.push((try std.num.parse_i64(part)).ok()?.to_f32()) }
+            if at.len() < 2 { return .None }
+            let from = Aim { x: at[0], y: at[1] }
+            match word {
+                "drag" => if at.len() == 4 { .Some(.Drag { from, to: Aim { x: at[2], y: at[3] } }) } else { .None }
+                "point" => .Some(.Pointer { at: from, clicks: 0, hold: .None })
+                _ => .Some(.Pointer { at: from, hold: .None, clicks: if at.len() > 2 { at[2].to_u64() } else { 1 } })
+            }
+        }
+        "resize" => {
+            let (w, h) = cut(rest)
+            .Some(.Resize { w: (try std.num.parse_i64(w)).ok()?.to_f32(), h: (try std.num.parse_i64(h)).ok()?.to_f32() })
+        }
+        "takes" => .Some(.Takes((try std.num.parse_u64(rest)).ok()?))
+        "click" | "right-click" | "cmd-click" | "shift-click" | "double-click" => {
             let name = rest.clone()
             let nth: u64 = 1
             if (try rest.split_once(" #")) is .Ok(found) {
@@ -113,7 +150,7 @@ fn act_of(line: str) -> Option<StepAct> {
                 nth = (try std.num.parse_u64(found.after)).ok()?
             }
             if name.is_empty() || nth == 0 { return .None }
-            .Some(.Click { name, nth, is_right: word == "right-click" })
+            .Some(.Click { name, nth, how: match word { "right-click" => .Right, "cmd-click" => .Command, "shift-click" => .Shift, "double-click" => .Double, _ => .Left } })
         }
         "key" => {
             let (code, mods) = key_of(rest)?
@@ -243,7 +280,9 @@ pub enum LoopAsk {
     /// A click on the menu bar item.
     Panel
     /// This, `Type` and `See` are asked in every turn until they can be done or `gives_up`.
-    Click { name: str, nth: u64, is_right: bool, gives_up: bool }
+    Click { name: str, nth: u64, how: ClickHow, gives_up: bool }
+    Pointer { at: Aim, clicks: u64, hold: Hold }
+    Resize { w: f32, h: f32 }
     Key { code: u32, mods: u32 }
     Type { text: str, gives_up: bool }
     Scroll(f32)
@@ -342,7 +381,22 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         .Page(page) => d.show_page(hands, page)
         .Close => d.window_open = false
         .Type(text) => return .Some(.Type { text, gives_up })
-        .Click { name, nth, is_right } => return .Some(.Click { name, nth, is_right, gives_up })
+        .Click { name, nth, how } => return .Some(.Click { name, nth, how, gives_up })
+        .Pointer { at, clicks, hold } => return .Some(.Pointer { at, clicks, hold })
+        // `read_steps` made pointer steps of it.
+        .Drag { .. } => {}
+        .Resize { w, h } => return .Some(.Resize { w, h })
+        .Takes(n) => {
+            if !(d.app.store is .Open { .. }) {
+                if waited_ms >= WITHIN_MS { s.answered(false, "the store is not open") }
+                return .None
+            }
+            let left = d.make_takes(hands, n)
+            if !left.is_empty() {
+                s.answered(false, left)
+                return .None
+            }
+        }
         .Key { code, mods } => return .Some(.Key { code, mods })
         .Scroll(by) => return .Some(.Scroll(by))
         .See { text, is_there } => return .Some(.See { text, is_there, gives_up })
@@ -385,4 +439,33 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
     }
     s.answered(true, "${d.phase_name()}, ${d.stored} stored${d.meeting_line()}")
     .None
+}
+
+const MADE_WORDS: [str; 6] = [
+    "Could we move the review to Thursday morning instead?", "Buy oat milk, coffee beans and a new notebook.", "Typing slowly, guy, jumpy pygmy quay."
+    "Thanks for the notes. I will send the draft over by Friday afternoon, once the design team has gone through the last two pages of it and said which pictures stay.", "Yes.", "On my way, see you soon."
+]
+const MADE_APPS: [(str, str); 4] = [("Notes", "com.apple.Notes"), ("Mail", "com.apple.mail"), ("TextEdit", "com.apple.TextEdit"), ("Messages", "com.apple.MobileSMS")]
+
+/// Takes nobody spoke, half an hour apart back from now; the third is as long as twenty minutes of talk. Says what went wrong, or nothing.
+fn Desk.make_takes(mut d: Desk, hands: Hands, n: u64) -> str needs { DeskHost } {
+    let now = wall_ms()
+    let wrong = ""
+    d.beside_store(hands) { s, mut d =>
+        let .Some(open) = s else { return }
+        for i in 0..n {
+            let text = MADE_WORDS[i % MADE_WORDS.len()].clone()
+            if i == 2 { for k in 0..60 { text.push(" $k. ${MADE_WORDS[3]}") } }
+            let (name, bundle_id) = MADE_APPS[i % MADE_APPS.len()]
+            let at = now - (i.to_i64() * 30 + 1) * 60_000
+            let levels: Vec<u8> = []
+            for k in 0..60 { levels.push(((k * 37 + i * 53) % 170 + 40).to_u8()) }
+            let receipt: Option<awaaz.core.Receipt> = if i % 7 == 3 { .None } else { .Some(awaaz.core.Receipt { app_name: .Some(name.clone()), bundle_id: .Some(bundle_id.clone()), text: text.clone(), inserted_at_ms: at + 5000 }) }
+            let record = awaaz.store.TakeRecord { id: (try std.Uuid.v4()).ok() ?? std.Uuid.nil(), started_at_ms: at, duration_ms: 5000, raw_text: text.clone(), final_text: text, mode: .Dictate, app_bundle_id: .Some(bundle_id.clone()), app_name: .Some(name.clone()), receipt, levels }
+            if (try open.save(record, .None)) is .Err(why) { wrong = "$why" }
+        }
+        d.app.history.reload(s, now)
+    }
+    d.today_is_stale = true
+    wrong
 }

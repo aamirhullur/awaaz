@@ -56,7 +56,7 @@ fn key_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingP
     if recorder.problem is .Some(problem) {
         v.col("problem", ui.Box { pad: ui.Insets { bottom: awaaz.look.Spacing.LG } }) { mut v =>
             let ink = v.style(ui.Style { font: ui.Font { align: .Center, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
-            v.text_box("text", problem, .Fill, .Hug, ink)
+            awaaz.look.wrapped(mut v, "text", problem, .Fill, ink)
         }
     }
     if !m.flow.shows_globe_row(grants) { return }

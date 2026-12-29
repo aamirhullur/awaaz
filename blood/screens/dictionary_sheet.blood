@@ -34,7 +34,7 @@ fn word_sheet(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, draft: awaaz.mo
                 let t = awaaz.look.Card.ROW_DETAIL
                 let style = v.style(ui.Style { font: t.font(0.0), color: .Some(l.danger()) })
                 let text = awaaz.look.broken(mut v, why, t, 0.0, inner, 8)
-                v.text_box("problem", text, .Fill, .Hug, style)
+                awaaz.look.wrapped(mut v, "problem", text, .Fill, style)
             }
         }
     }

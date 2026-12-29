@@ -104,7 +104,9 @@ fn Desk.paste_again(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } 
 pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMsg) needs { DeskHost } {
     let now = wall_ms()
     let wish: awaaz.screens.TakesWish = .None
+    let had_popover = d.page.fix.popover is .Some(_)
     d.beside_store(hands, { s, mut d => wish = awaaz.screens.takes_update(mut d.page, mut d.app.history, s, msg.clone(), now) })
+    if !had_popover && d.page.fix.popover is .Some(_) { d.field_wish = .Some(.First) }
     match move wish {
         .None => {}
         .OpenFilterMenu => {
@@ -116,12 +118,16 @@ pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMs
             d.copy_text(text)
             d.copied_ends_ms = .Some(now + awaaz.look.Timing.COPIED_HOLD_MS)
         }
+        .FocusSearch => d.field_wish = .Some(.First)
         .PasteAgain(id) => d.paste_again(hands, id)
         .Export(ids) => d.export_takes(hands, ids)
         .Play(id) => d.play(hands, id)
         .StopPlaying => d.playback.stop()
         // The rule waits for the learning from fixes; the text is saved.
-        .Fixed(_) => d.reload_dictionary(hands)
+        .Fixed(_) => {
+            d.mark_ends_ms = .Some(now + awaaz.look.Timing.INSERTED_HOLD_MS)
+            d.reload_dictionary(hands)
+        }
         .Deleted(removed) => {
             d.playback.stop()
             if !removed.is_empty() { d.undo.push(.Takes(move removed)) }

@@ -94,7 +94,7 @@ fn small_print(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, key: str, text
     let t = awaaz.look.Font.HISTORY_META
     let style = v.style(ui.Style { font: t.font(0.0), color: .Some(ink) })
     let words = awaaz.look.broken(mut v, text, t, 0.0, width - awaaz.look.Spacing.XXS, 40)
-    v.col(key, ui.Box { pad: ui.Insets { left: awaaz.look.Spacing.XXS } }) { mut v => v.text_box("text", words, .Fill, .Hug, style) }
+    v.col(key, ui.Box { pad: ui.Insets { left: awaaz.look.Spacing.XXS } }) { mut v => awaaz.look.wrapped(mut v, "text", words, .Fill, style) }
 }
 
 /// Where the parts of the header go.
@@ -173,7 +173,7 @@ fn learn_strip(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.model
         let ink = v.style(ui.Style { font, color: .Some(l.text_secondary()) })
         v.row("strip", ui.Box { gap: side, align: .Center, pad, style }) { mut v =>
             word_pair(l, mut v, "example", heard, written, mark, small, pair)
-            v.text_box("how", words, .Fill, .Hug, ink)
+            awaaz.look.wrapped(mut v, "how", words, .Fill, ink)
         }
         return
     }

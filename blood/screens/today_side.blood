@@ -8,7 +8,7 @@ fn today_side(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, summary: awaaz.model
         if summary.learned.is_empty() {
             let style = v.style(ui.Style { font: t.font(0.0), color: .Some(l.text_tertiary()) })
             let words = awaaz.look.broken(mut v, "When you fix a word where a take landed, awaaz learns it.", t, 0.0, width, 8)
-            v.text_box("none", words, .Fill, .Hug, style)
+            awaaz.look.wrapped(mut v, "none", words, .Fill, style)
         }
         v.col("words", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v =>
             for i in 0..summary.learned.len() { v.col_ix(i, ui.Box {}) { mut v => learned_card(l, mut v, summary.learned[i], width) } }

@@ -58,8 +58,27 @@ pub fn Look.text<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Typ
     let style = v.style(ui.Style { font: t.font(lift), color: .Some(color) })
     // JetBrains Mono has no narrow space, which macOS writes before AM and PM.
     if t.mono && std.os.target_os() != MAC {
-        v.text_box(key, std.text.replace(text, "\u{202F}", " "), .Hug, .Fixed(t.line()), style)
-    } else { v.text_box(key, text, .Hug, .Fixed(t.line()), style) }
+        one_line(mut v, key, std.text.replace(text, "\u{202F}", " "), t.line(), style)
+    } else { one_line(mut v, key, text, t.line(), style) }
+}
+
+/// The engine cuts a text at the edge of its box, and moves its letters to a whole pixel. On a row that starts at half a pixel they move down out of the box, and g, y and p lose
+/// their feet. So the box of the letters goes on below the line, whose own height the layout keeps.
+const FEET: f32 = 1.0
+
+fn one_line<Msg>(mut v: ui.View<Msg>, key: str, text: str, height: f32, style: ui.StyleId) {
+    v.col(key, ui.Box { w: .Hug, h: .Fixed(height) }) { mut v => v.text_box("line", text, .Hug, .Fixed(height + FEET), style) }
+}
+
+/// Text that wraps in the width it gets, with room below for the feet of its last line. An unseen one of the same lines gives the height.
+pub fn wrapped<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, style: ui.StyleId) {
+    let given = v.lookup_style(style)
+    let unseen = v.style(ui.Style { opacity: 0.0, ..given })
+    v.stack(key, ui.Box { w }) { mut v =>
+        v.text_box("size", text, w, .Hug, unseen)
+        v.decorative()
+        v.col("over", ui.Box { w, h: .Fixed(0.0) }) { mut v => v.text_box("text", "$text\n", w, .Hug, style) }
+    }
 }
 
 /// How much of `spacing` the engine puts above the first line; SwiftUI puts none there.
@@ -71,7 +90,7 @@ pub fn Look.paragraph<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t
     let above = (spacing * ABOVE_SHARE).round()
     let pad = ui.Insets { top: std.num.max(before - above, 0.0), bottom: std.num.max(after - (spacing - above), 0.0) }
     let style = v.style(ui.Style { font: t.font(spacing), color: .Some(color) })
-    v.col(key, ui.Box { pad }) { mut v => v.text_box("text", text, .Fill, .Hug, style) }
+    v.col(key, ui.Box { pad }) { mut v => wrapped(mut v, "text", text, .Fill, style) }
 }
 
 /// How wide `Look.tracked` makes a line.

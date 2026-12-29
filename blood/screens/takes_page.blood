@@ -12,6 +12,9 @@ pub struct TakesPage {
     /// Under "No takes yet": how to make one, which depends on the key.
     pub empty_words: str = ""
     pub fix: TakeFix = TakeFix {}
+    pub rows: TakesRows = TakesRows {}
+    /// Where a selection with Shift or an arrow goes on from.
+    pub anchor: Option<std.Uuid> = .None
 }
 
 /// The take that plays, or played last.
@@ -33,6 +36,16 @@ pub enum TakesMsg {
     Select(std.Uuid)
     /// A click with Command held.
     AddToSelection(std.Uuid)
+    /// A click with Shift held: all from the last one chosen to this one.
+    SelectTo(std.Uuid)
+    /// An arrow key: one row up or down.
+    SelectNext(i64)
+    SelectAll
+    /// The Delete key.
+    DeleteKey
+    /// Cmd-C, which copies the words selected in the open take, or else the takes.
+    CopyKey
+    FocusSearch
     ClearSelection
     Copy(std.Uuid)
     CopySelection
@@ -53,6 +66,7 @@ pub enum TakesWish {
     None
     OpenFilterMenu
     CopyText(str)
+    FocusSearch
     Export(Vec<std.Uuid>)
     Play(std.Uuid)
     StopPlaying
@@ -70,7 +84,7 @@ pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage,
         takes_empty(l, mut v, page.empty_words)
         return
     }
-    if m.selection.len() > 0 && page.fix.popover is .None { v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection) }
+    if page.fix.popover is .None && page.deleting is .None { takes_keys(mut v, page, m) }
     v.stack("page", ui.Box.fill()) { mut v =>
         v.col("takes", ui.Box.fill()) { mut v => takes_day(l, mut v, page, m, icons, width) }
         let open = m.selected_rows()
@@ -78,6 +92,22 @@ pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage,
             let header = takes_header_height(mut v, m, width)
             fix_overlay(l, mut v, page.fix, m.at(open[0]).final_text, header, width)
         }
+    }
+}
+
+fn takes_keys(mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel) {
+    v.key(ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch)
+    if page.search_focused { return }
+    v.key(ui.KeyIn.Down, ui.Mods {}, .SelectNext(1))
+    v.key(ui.KeyIn.Up, ui.Mods {}, .SelectNext(-1))
+    v.key(ui.KeyIn.Char { ch: 'a' }, ui.Mods { cmd: true }, .SelectAll)
+    if m.selection.is_empty() { return }
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection)
+    v.key(ui.KeyIn.Backspace, ui.Mods {}, .DeleteKey)
+    v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopyKey)
+    if m.selected_rows().len() == 1 && m.selection.len() == 1 {
+        let row = m.at(m.selected_rows()[0])
+        if row.has_audio { v.key(ui.KeyIn.Space, ui.Mods {}, .Play(row.id)) }
     }
 }
 
@@ -105,8 +135,10 @@ fn takes_empty(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, words: str) {
     }
 }
 
+const EMPTY_DAY_HEIGHT: f32 = awaaz.look.Window.HISTORY_ROW_HEIGHT - awaaz.look.Spacing.SM
+
 fn empty_day(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel) {
-    v.row("none", ui.Box { min_h: awaaz.look.Window.HISTORY_ROW_HEIGHT - awaaz.look.Spacing.SM, align: .Center, gap: awaaz.look.Spacing.SM }) { mut v =>
+    v.row("none", ui.Box { h: .Fixed(EMPTY_DAY_HEIGHT), align: .Center, gap: awaaz.look.Spacing.SM }) { mut v =>
         l.text(mut v, "text", "No takes on this day", awaaz.look.Font.HISTORY_ROW, l.text_secondary())
         v.spacer("space", .Fill, .Fixed(1.0))
         if m.nearest_day_with_takes() is .Some(nearest) {
@@ -119,33 +151,53 @@ fn empty_day(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.Histo
 
 fn journal(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, width: f32) {
     let index: u64 = 0
+    let top: f32 = 0.0
+    // The rows passed over since the last one drawn leave their height.
+    let passed: f32 = 0.0
     for s in 0..m.sections.len() {
         let section = m.sections[s]
         if s > 0 {
-            v.row_ix(index, ui.Box { align: .End, gap: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS, pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Spacing.MD, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
-                l.text(mut v, "day", section.title, awaaz.look.Journal.DAY_HEADING, l.text_primary())
-                l.text(mut v, "count", if section.rows.len() == 1 { "1 take" } else { "${section.rows.len()} takes" }, awaaz.look.Journal.META, l.text_tertiary())
-            }
+            let height = heading_height()
+            if page.rows.is_near(top, top + height) {
+                close_gap(mut v, index, mut passed)
+                v.row_at("day", index, ui.Box { align: .End, gap: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS, pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Spacing.MD, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
+                    l.text(mut v, "day", section.title, awaaz.look.Journal.DAY_HEADING, l.text_primary())
+                    l.text(mut v, "count", if section.rows.len() == 1 { "1 take" } else { "${section.rows.len()} takes" }, awaaz.look.Journal.META, l.text_tertiary())
+                }
+            } else { passed += height }
+            top += height
             index += 1
         }
         if section.rows.is_empty() {
-            v.row_ix(index, ui.Box { pad: ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, 0.0) }) { mut v => empty_day(l, mut v, m) }
+            close_gap(mut v, index, mut passed)
+            v.row_at("empty", index, ui.Box { pad: ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, 0.0) }) { mut v => empty_day(l, mut v, m) }
+            top += EMPTY_DAY_HEIGHT
             index += 1
         }
         for e in 0..section.entries.len() {
-            match section.entries[e] {
-                .Take(place) => {
-                    let above = e > 0 && is_selected(m, section.entries[e - 1])
-                    let below = e + 1 < section.entries.len() && is_selected(m, section.entries[e + 1])
-                    v.col_ix(index, ui.Box {}) { mut v => take_row(l, mut v, page, m, icons, place, above, below, width) }
-                }
-                .Quiet(gap) => {
-                    v.col_ix(index, ui.Box {}) { mut v => quiet_row(l, mut v, gap.label, width) }
+            let known = page.rows.height(m, section.entries[e])
+            let height = known ?? 0.0
+            if known is .Some(_) && !page.rows.is_near(top, top + height) { passed += height } else {
+                close_gap(mut v, index, mut passed)
+                match section.entries[e] {
+                    .Take(place) => {
+                        let above = e > 0 && is_selected(m, section.entries[e - 1])
+                        let below = e + 1 < section.entries.len() && is_selected(m, section.entries[e + 1])
+                        v.col_at("take", row_key(m.at(place).id), ui.Box {}) { mut v => take_row(l, mut v, page, m, icons, place, above, below, width) }
+                    }
+                    .Quiet(gap) => v.col_at("quiet", index, ui.Box {}) { mut v => quiet_row(l, mut v, gap.label, width) }
                 }
             }
+            top += height
             index += 1
         }
     }
+    close_gap(mut v, index, mut passed)
+}
+
+fn close_gap(mut v: ui.View<TakesMsg>, index: u64, mut passed: f32) {
+    if passed > 0.0 { v.row_at("passed", index, ui.Box { h: .Fixed(passed) }) { _ => } }
+    passed = 0.0
 }
 
 fn is_selected(m: awaaz.models.HistoryModel, entry: awaaz.models.HistoryEntry) -> bool {
@@ -188,8 +240,12 @@ fn take_row(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: aw
                 if is_open { open_take(l, mut v, page, m, icons, place, width) } else { summary(l, mut v, m, icons, place) }
             }
         }
-        if !picked { v.on_click(.Select(row.id)) }
-        if !picked && v.hover_within(v.last_id()) {
+        if !is_open { v.on_click(.Select(row.id)) }
+        v.on_input_masked(ui.InputMask.of(.Down)) { move e =>
+            if e.mods.cmd { ui.Reply<TakesMsg>.Send(.AddToSelection(row.id)) } else if e.mods.shift && m.selection.len() > 0 { ui.Reply<TakesMsg>.Send(.SelectTo(row.id)) } else { ui.Reply<TakesMsg>.Pass }
+        }
+        // `last_id` would be the last thing in the row.
+        if !picked && v.hover_within(v.scope_id().child("row")) {
             v.row("hover", ui.Box { justify: .End, pad: ui.Insets { top: awaaz.look.Today.ACTIONS_INSET.top, right: awaaz.look.Today.ACTIONS_INSET.right } }) { mut v => hover_actions(l, mut v, page, row) }
         }
     }

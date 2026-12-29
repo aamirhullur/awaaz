@@ -39,7 +39,7 @@ fn row_words<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, spec: RowSpec) {
 /// Text that wraps in the width it gets.
 fn settings_wrapped<Msg>(mut v: ui.View<Msg>, key: str, text: str, t: awaaz.look.Type, ink: ui.Color) {
     let style = v.style(ui.Style { font: t.font(0.0), color: .Some(ink) })
-    v.text_box(key, text, .Fill, .Hug, style)
+    awaaz.look.wrapped(mut v, key, text, .Fill, style)
 }
 
 /// `text` as it fits in `width`, cut with an ellipsis; `in_middle` keeps both ends.

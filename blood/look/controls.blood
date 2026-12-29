@@ -89,7 +89,7 @@ pub fn Look.card_rows<Msg>(l: Look, mut v: ui.View<Msg>, key: str, heading: str,
         if !note.is_empty() {
             v.col("note", ui.Box { pad: ui.Insets { left: Spacing.XXS, top: Spacing.XXS, right: Spacing.XXS } }) { mut v =>
                 let ink = v.style(ui.Style { font: Card.NOTE.font(0.0), color: .Some(l.text_tertiary()) })
-                v.text_box("text", note, .Fill, .Hug, ink)
+                wrapped(mut v, "text", note, .Fill, ink)
             }
         }
     }
@@ -117,7 +117,7 @@ pub fn Look.setting_row<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str,
             l.text(mut v, "title", title, Card.ROW_TITLE, l.text_primary())
             if !detail.is_empty() {
                 let ink = v.style(ui.Style { font: Card.ROW_DETAIL.font(0.0), color: .Some(l.text_tertiary()) })
-                v.text_box("detail", detail, .Fill, .Hug, ink)
+                wrapped(mut v, "detail", detail, .Fill, ink)
             }
         }
         v.row("trailing", ui.Box { w: .Hug, align: .Center, gap: Spacing.SM }) { mut v => trailing(mut v) }
@@ -221,7 +221,7 @@ pub fn Look.sheet<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, messa
             l.tracked(mut v, "title", title, Sheet.TITLE, Sheet.TITLE_TRACKING, l.text_primary())
             if !message.is_empty() {
                 let ink = v.style(ui.Style { font: Sheet.MESSAGE.font(0.0), color: .Some(l.text_secondary()) })
-                v.text_box("message", message, .Fill, .Hug, ink)
+                wrapped(mut v, "message", message, .Fill, ink)
             }
         }
         body(mut v)
@@ -239,7 +239,7 @@ pub fn Look.empty_state<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str,
             l.text(mut v, "title", title, Card.ROW_TITLE, l.text_secondary())
             if !message.is_empty() {
                 let ink = v.style(ui.Style { font: ui.Font { align: .Center, ..Card.ROW_DETAIL.font(0.0) }, color: .Some(l.text_tertiary()) })
-                v.text_box("message", message, .Hug, .Hug, ink)
+                wrapped(mut v, "message", message, .Hug, ink)
             }
         }
     }

@@ -21,7 +21,7 @@ pub fn permission_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, ro
         v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
             l.text(mut v, "title", row.title, awaaz.look.Font.SETTINGS_EMPHASIS, l.text_primary())
             let ink = v.style(ui.Style { font: awaaz.look.Font.HISTORY_META.font(0.0), color: .Some(l.text_secondary()) })
-            v.text_box("detail", row.detail, .Fill, .Hug, ink)
+            awaaz.look.wrapped(mut v, "detail", row.detail, .Fill, ink)
         }
         v.row("state", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS, pad: ui.Insets { left: SPACER } }) { mut v =>
             let meta = awaaz.look.Font.HISTORY_META

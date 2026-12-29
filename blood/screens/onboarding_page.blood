@@ -97,9 +97,9 @@ fn onboarding_heading(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, h: Onbo
             }
         }
         let ink = v.style(ui.Style { font: awaaz.look.Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_secondary()) })
-        if h.link.is_empty() { v.text_box("subtitle", h.subtitle, .Fill, .Hug, ink) } else {
+        if h.link.is_empty() { awaaz.look.wrapped(mut v, "subtitle", h.subtitle, .Fill, ink) } else {
             v.row("subtitle", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
-                v.text_box("text", h.subtitle, .Hug, .Hug, ink)
+                awaaz.look.wrapped(mut v, "text", h.subtitle, .Hug, ink)
                 l.link_button(mut v, "link", h.link, move link)
             }
         }
@@ -152,7 +152,7 @@ fn permissions_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: Onb
         v.col("error", ui.Box { pad: ui.Insets { top: awaaz.look.Spacing.SM } }) { mut v =>
             v.col("lines", ui.Box { max_h: 2.0 * line, style: clipped }) { mut v =>
                 let ink = v.style(ui.Style { font: awaaz.look.Font.HISTORY_META.font(0.0), color: .Some(l.danger()) })
-                v.text_box("text", error, .Fill, .Hug, ink)
+                awaaz.look.wrapped(mut v, "text", error, .Fill, ink)
             }
         }
     }

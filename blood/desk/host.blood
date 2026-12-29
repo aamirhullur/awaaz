@@ -94,6 +94,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         d.drawn_ms = now
         let clicks_pass = provide { awaaz.screens.WindowText(runner.window_handle(.Pill)) } { d.step_pill(Surface.around(), now) }
         d.follow_fields(mut runner, seen.main_draws.with({ n => n.load(.Relaxed) }))
+        d.follow_takes(hands, mut runner)
         if !follow_key() { d.app.hotkey_active = false }
         if d.window_open && !was_open {
             hidden_draws = seen.main_draws.with({ n => n.load(.Relaxed) })
@@ -190,6 +191,9 @@ fn show_menu(mut d: Desk, mut shown: Vec<awaaz.appkit.MenuEntry>) needs { Surfac
     shown = content.entries.clone()
 }
 
+/// The letter a.
+const SELECT_ALL_KEY: i32 = 97
+
 /// Which fields have the caret, and the caret where a page asked for it.
 fn Desk.follow_fields(mut d: Desk, mut runner: ui.app.Runner<WinId, Msg>, draws: u64) needs { ui.WindowHost } {
     let window = front_window(d)
@@ -206,8 +210,29 @@ fn Desk.follow_fields(mut d: Desk, mut runner: ui.app.Runner<WinId, Msg>, draws:
         d.field_wish = .None
         d.wished_at = .None
         let _ = slot.sh.post_event(ui.engine.EV_A11Y_ACTION, 2, id.bits.to_u32().to_i32(), (id.bits >> 32).to_u32().to_i32())
+        // As AppKit does with a field that gets the caret without a click: typing replaces what is there.
+        let _ = slot.sh.post_event(ui.engine.EV_KEY, 1, SELECT_ALL_KEY, 0)
     }
     runner.restore_slot(ix, move slot)
+}
+
+/// Lets the Takes page see its list as it was last drawn, scrolls it where the page wants it, and reads older takes at its end.
+fn Desk.follow_takes(mut d: Desk, hands: Hands, mut runner: ui.app.Runner<WinId, Msg>) needs { LoopHost } {
+    if !d.window_open || d.app.stored.page != .Takes { return }
+    let .Some(ix) = runner.find_slot(.Main) else { return }
+    let .Some(slot) = runner.take_slot(ix) else { return }
+    let slot = slot
+    let look = awaaz.screens.takes_list_seen(mut d.page, mut d.app.history, slot.session.scene)
+    if look.turn is .Some(turn) {
+        let _ = slot.session.scene.eph.scroll_by(turn.list, turn.by, turn.most, runner.now_ns())
+        look.is_stale = true
+    }
+    runner.restore_slot(ix, move slot)
+    if look.wants_older {
+        let now = wall_ms()
+        d.beside_store(hands, { s, mut d => d.app.history.load_older(s, now) })
+    }
+    if look.is_stale || look.wants_older { runner.invalidate(.Main) }
 }
 
 /// One event from the pipe; true when the desk may look different after it.
@@ -274,6 +299,7 @@ fn answer_ask(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, ask: LoopAsk) 
             let slot = slot
             let answer = match strokes_of(slot.session.scene, ask) {
                 .Ok(strokes) => {
+                    if ask is .Resize { w, h } { slot.sh.set_logical_size(w.to_u32(), h.to_u32()) }
                     let took = true
                     for one in strokes { if !slot.sh.post_event(one.kind, one.mods, one.a, one.b) { took = false } }
                     (took, if took { "" } else { "the window took no event" })

@@ -60,7 +60,7 @@ fn key_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage
         }
         if page.key_problem is .Some(problem) {
             let ink = v.style(ui.Style { font: ui.Font { align: .Right, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
-            v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => v.text_box("text", problem, .Hug, .Hug, ink) }
+            v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => awaaz.look.wrapped(mut v, "text", problem, .Hug, ink) }
         }
     }
 }
