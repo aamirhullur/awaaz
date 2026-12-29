@@ -1,0 +1,211 @@
+/// The Today page: what was said today, where it went, and what was learned from fixes.
+namespace awaaz.screens
+
+/// What the page itself remembers.
+pub struct TodayPage {
+    /// The take picked in the list or on the day's trace.
+    pub highlighted: Option<std.Uuid> = .None
+    /// The take whose text was copied a moment ago.
+    pub copied: Option<std.Uuid> = .None
+    /// Before the first take of the day: how to make one, which depends on the key.
+    pub empty_words: str = ""
+}
+
+/// What the person did.
+@derive(Eq, Show)
+pub enum TodayMsg {
+    /// A click on the day's trace, which also lets go of a picked take.
+    Pick(std.Uuid)
+    Select(std.Uuid)
+    Open(std.Uuid)
+    AllTakes
+    Dictionary
+    Copy(std.Uuid)
+    PasteAgain(std.Uuid)
+    /// Removes the learned word with this heard side, for good.
+    UndoLearned(str)
+}
+
+/// What the app has to do for the page.
+@derive(Eq, Show)
+pub enum TodayWish {
+    None
+    ShowPage(Page)
+    ScrollTo(std.Uuid)
+    CopyText(str)
+    PasteAgain(std.Uuid)
+}
+
+/// The day of `now_ms` as the page shows it. The app makes it again when the takes or the words change, and every minute.
+pub fn today_summary(m: awaaz.models.HistoryModel, words: awaaz.models.VocabularyModel, now_ms: i64) -> awaaz.models.TodaySummary {
+    let counted = awaaz.models.TodaySummary.Counted { today: m.today_stats.clone(), week: m.week_stats.clone() }
+    awaaz.models.TodaySummary.new(m.rows, m.outcomes, words.records, counted, now_ms, m.calendar)
+}
+
+/// The page over `m` and its `summary`, `width` wide.
+pub fn today_page(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, page: TodayPage, m: awaaz.models.HistoryModel, summary: awaaz.models.TodaySummary, icons: AppIcons, width: f32) {
+    let margin = awaaz.look.Today.PAGE_PADDING
+    let inner = width - margin.left - margin.right
+    // A row's wash hangs in the margins.
+    let hang = awaaz.look.Today.ROW_PADDING
+    v.scroll("today", ui.Box { h: .Fill, pad: ui.Insets { top: margin.top, bottom: margin.bottom } }) { mut v =>
+        v.col("top", ui.Box { pad: ui.Insets.xy(margin.left, 0.0) }) { mut v =>
+            today_headline(l, mut v, summary, inner)
+            v.col("trace", ui.Box { pad: awaaz.look.Today.TRACE_MARGIN }) { mut v => day_trace(l, mut v, page, m, summary, inner) }
+        }
+        if width >= awaaz.look.Today.TWO_COLUMN_MIN_WIDTH {
+            let side = awaaz.look.Today.SIDE_COLUMN_WIDTH
+            let list = inner - awaaz.look.Today.COLUMN_GAP - side
+            v.row("columns", ui.Box { gap: awaaz.look.Today.COLUMN_GAP - hang, pad: ui.Insets { left: margin.left - hang, right: margin.right } }) { mut v =>
+                v.col("takes", ui.Box { w: .Fixed(list + 2.0 * hang) }) { mut v => today_takes(l, mut v, page, m, summary, icons, list) }
+                v.col("side", ui.Box { w: .Fixed(side) }) { mut v => today_side(l, mut v, summary, side) }
+            }
+        } else {
+            v.col("takes", ui.Box { pad: ui.Insets.xy(margin.left - hang, 0.0) }) { mut v => today_takes(l, mut v, page, m, summary, icons, inner) }
+            v.col("side", ui.Box { pad: ui.Insets { left: margin.left, top: awaaz.look.Spacing.XXL, right: margin.right } }) { mut v => today_side(l, mut v, summary, inner) }
+        }
+    }
+}
+
+fn today_headline(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, summary: awaaz.models.TodaySummary, width: f32) {
+    let t = awaaz.look.Today.HEADLINE
+    let tracking = awaaz.look.Today.HEADLINE_TRACKING
+    let head = summary.headline()
+    let spoken = head.spoken ?? ""
+    let (lo, hi) = (head.lead.len(), head.lead.len() + spoken.len())
+    let sentence = "${head.lead}$spoken${head.tail}"
+    // The header keeps this much for buttons it does not have here.
+    let text = awaaz.look.broken(mut v, sentence, t, tracking, width - awaaz.look.Spacing.LG, 8)
+    v.col("headline", ui.Box {}) { mut v =>
+        let from: u64 = 0
+        let index: u64 = 0
+        while from < text.len() {
+            let to = text.find_from("\n", from) ?? text.len()
+            let mark = awaaz.look.Mark { lo: std.num.max(lo, from) - from, hi: std.num.max(hi, from) - from, color: l.listening() }
+            v.row_ix(index, ui.Box { w: .Hug }) { mut v => l.tracked_marked(mut v, "line", text[from..to], t, tracking, l.text_primary(), mark) }
+            from = to + 1
+            index += 1
+        }
+    }
+    v.describe_label(sentence)
+    v.describe_heading()
+    let parts: Vec<(str, bool)> = []
+    let figures = summary.figures()
+    for i in 0..figures.len() {
+        parts.push((figures[i].value.clone(), true))
+        parts.push((if i + 1 < figures.len() { "${figures[i].label}," } else { figures[i].label.clone() }, false))
+    }
+    if !parts.is_empty() {
+        v.row("figures", ui.Box { pad: ui.Insets { top: awaaz.look.PageHeader.SUBTITLE_GAP } }) { mut v =>
+            strong_words(l, mut v, "line", parts, awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }, l.text_primary(), l.text_secondary())
+        }
+    }
+    v.spacer("gap", .Fill, .Fixed(awaaz.look.PageHeader.BOTTOM))
+}
+
+/// One line of words a space apart, those marked true semibold in `strong` and the others in `ink`.
+fn strong_words<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, parts: [(str, bool)], t: awaaz.look.Type, strong: ui.Color, ink: ui.Color) {
+    let gap = v.measure_text(" ", t.font(0.0))
+    v.row(key, ui.Box { w: .Hug, gap }) { mut v =>
+        for i in 0..parts.len {
+            let is_strong = parts[i].1
+            v.row_ix(i, ui.Box { w: .Hug }) { mut v => l.text(mut v, "text", parts[i].0, t.weighing(if is_strong { .Semibold } else { .Regular }), if is_strong { strong } else { ink }) }
+        }
+    }
+}
+
+/// A section's name in capitals, and the link at its right end when there is one.
+fn section_label(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, title: str, link: str, move follow: TodayMsg) {
+    v.row("label", ui.Box { pad: ui.Insets { bottom: awaaz.look.Today.LABEL_GAP } }) { mut v =>
+        l.tracked(mut v, "title", title, awaaz.look.Today.LABEL, awaaz.look.Today.LABEL_TRACKING, l.text_tertiary())
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if !link.is_empty() {
+            v.row("link", ui.Box { w: .Hug }) { mut v => l.text(mut v, "text", link, awaaz.look.Today.LABEL_LINK, l.text_secondary()) }
+            v.describe_label(link)
+            v.on_click(move follow)
+        }
+    }
+}
+
+/// The day's takes, `width` wide without the rows' wash.
+fn today_takes(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, page: TodayPage, m: awaaz.models.HistoryModel, summary: awaaz.models.TodaySummary, icons: AppIcons, width: f32) {
+    let hang = awaaz.look.Today.ROW_PADDING
+    v.col("label", ui.Box { pad: ui.Insets.xy(hang, 0.0) }) { mut v => section_label(l, mut v, "TAKES", "All takes", .AllTakes) }
+    if summary.is_empty() {
+        let style = v.style(ui.Style { font: awaaz.look.Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_secondary()) })
+        let words = awaaz.look.broken(mut v, page.empty_words, awaaz.look.Font.SETTINGS_BODY, 0.0, width, 8)
+        v.col("empty", ui.Box { pad: ui.Insets.xy(hang, 0.0) }) { mut v => v.text_box("text", words, .Fill, .Hug, style) }
+    }
+    for i in 0..summary.takes.len() {
+        let row = m.rows[summary.takes[i]]
+        v.stack_ix(i, ui.Box {}) { mut v => today_take(l, mut v, page, m, row, summary.taught_a_word(row.id), icons, width) }
+    }
+}
+
+// ADR 0011 D306
+fn today_take(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, page: TodayPage, m: awaaz.models.HistoryModel, row: awaaz.models.HistoryRow, taught: bool, icons: AppIcons, width: f32) {
+    let is_picked = page.highlighted == .Some(row.id)
+    let pad = awaaz.look.Today.ROW_PADDING
+    let picked = l.picked(l.page())
+    let style = v.style(ui.Style {
+        bg: if is_picked { .Some(picked) } else { .None }
+        hover_bg: .Some(if is_picked { picked } else { l.hover(l.page()) }), radius: awaaz.look.Today.ROW_RADIUS, squircle: true
+    })
+    let column = awaaz.look.Today.TIME_COLUMN_WIDTH
+    let gap = awaaz.look.Spacing.MD
+    let wave = awaaz.look.Window.FINGERPRINT_SIZE
+    let quiet = row.is_short()
+    v.row("row", ui.Box { gap, pad: ui.Insets { left: pad, right: pad, bottom: pad }, style }) { mut v =>
+        v.col("time", ui.Box { w: .Fixed(column), pad: ui.Insets { top: pad + awaaz.look.Spacing.XXS } }) { mut v => l.text(mut v, "text", m.calendar.time(row.started_at_ms), awaaz.look.Today.EYEBROW, l.text_tertiary()) }
+        v.col("wave", ui.Box { w: .Fixed(wave.w), pad: ui.Insets { top: pad + awaaz.look.Spacing.XS } }) { mut v =>
+            l.fingerprint(mut v, "levels", row.levels, wave, if quiet { l.text_tertiary() } else { l.listening() }, if quiet { awaaz.look.Window.QUIET_FINGERPRINT_OPACITY } else { 1.0 })
+        }
+        v.col("said", ui.Box {}) { mut v =>
+            let t = awaaz.look.Font.HISTORY_ROW
+            let text = awaaz.look.broken(mut v, row.final_text, t, 0.0, width - column - wave.w - 2.0 * gap, 2)
+            l.paragraph(mut v, "text", text, t, awaaz.look.Today.ROW_LINE_SPACING, pad, awaaz.look.Spacing.XS, l.text_primary())
+            let note: Option<str> = match m.paste_again_note { .Some(note) if note.take == row.id => .Some(note.caption.clone()), _ => .None }
+            take_meta(l, mut v, row, taught, note is .Some(_), icons)
+            // ADR 0011 D307
+            if row.did_not_land && note is .Some(caption) {
+                v.row("note", ui.Box { pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v => l.text(mut v, "text", caption, awaaz.look.Today.ROW_META, l.text_secondary()) }
+            }
+        }
+    }
+    v.on_click(.Select(row.id))
+    if v.hover_within(v.last_id()) {
+        v.row("hover", ui.Box { justify: .End, pad: awaaz.look.Today.ACTIONS_INSET }) { mut v => take_actions(l, mut v, page, row.id) }
+    }
+}
+
+fn take_meta(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, row: awaaz.models.HistoryRow, taught: bool, has_note: bool, icons: AppIcons) {
+    let ink = l.text_tertiary()
+    let t = awaaz.look.Today.ROW_META
+    v.row("meta", ui.Box { align: .Center, gap: awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS }) { mut v =>
+        app_icon(l, mut v, "icon", icons, row.app_bundle_id)
+        l.text(mut v, "app", row.app_label(), t, ink)
+        l.text(mut v, "length", row.duration_label(), t, ink)
+        if taught { l.text(mut v, "learned", "learned a word", t, ink) }
+        if row.did_not_land {
+            v.row("missed", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS }) { mut v =>
+                l.symbol(mut v, "symbol", awaaz.look.Symbol.NOT_LANDED, t, l.missed())
+                l.text(mut v, "text", "Did not land", t, l.missed())
+            }
+            if !has_note {
+                v.row("again", ui.Box { w: .Hug, pad: ui.Insets { left: awaaz.look.Spacing.XS } }) { mut v => l.button(mut v, "paste", "Paste again", awaaz.look.ButtonSpec { small: true }, .PasteAgain(row.id)) }
+            }
+        }
+    }
+}
+
+fn take_actions(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, page: TodayPage, id: std.Uuid) {
+    let face = l.surface_elevated()
+    let style = v.style(ui.Style { bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH / 2.0, border: .Some(l.hairline(face)), radius: awaaz.look.Today.ACTIONS_RADIUS, squircle: true })
+    let glyph = awaaz.look.Font.SETTINGS_BODY
+    let side = awaaz.look.Today.ACTION_SIZE
+    let copied = page.copied == .Some(id)
+    v.row("actions", ui.Box { w: .Hug, gap: awaaz.look.Spacing.XXS, pad: ui.Insets.all(awaaz.look.Spacing.XXS), style }) { mut v =>
+        l.icon_button(mut v, "copy", if copied { "Copied" } else { "Copy" }, if copied { awaaz.look.Symbol.COPIED } else { awaaz.look.Symbol.COPY }, glyph, side, true, face, .Copy(id))
+        l.icon_button(mut v, "open", "Open in Takes", awaaz.look.Symbol.OPEN_IN_TAKES, glyph, side, true, face, .Open(id))
+    }
+}

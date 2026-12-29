@@ -1,0 +1,20 @@
+namespace awaaz.screens
+
+fn screen_today(mut w: World, tag: str) {
+    w.page = .Today
+    w.tag = tag.clone()
+}
+
+/// The page before anything is in the store.
+fn screen_today_empty(mut w: World) {
+    w.page = .Today
+    w.history = awaaz.models.HistoryModel.new(awaaz.models.Calendar.utc(), w.now_ms)
+    w.vocabulary = awaaz.models.VocabularyModel {}
+    w.today.empty_words = awaaz.models.empty_history_body(awaaz.core.Hotkey.fn_globe(), true)
+}
+
+fn screen_today_paste_again(mut w: World, store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost } {
+    w.page = .Today
+    let _ = w.history.paste_again(Sample.take_id(Sample.MISSED_TODAY))
+    w.history.pasted_again(.Some(store), .Copied { focus_returned: false }, w.now_ms)
+}

@@ -42,7 +42,7 @@ pub fn Type.face(t: Type) -> u8 {
 pub fn Type.line(t: Type) -> f32 {
     let s = t.size
     if t.mono && s == 11.0 { return 13.0 }
-    if s >= 26.0 { 30.0 * s / 26.0 } else if s >= 20.0 { (s * 1.19).ceil() } else if s >= 19.0 { 23.0 } else if s >= 17.0 { 21.0 }
+    if s >= 26.0 { 30.0 * s / 26.0 } else if s >= 20.0 { (s * 1.19).ceil() } else if s >= 19.0 { 23.0 } else if s >= 17.0 { 20.0 }
     else if s >= 15.0 { 19.0 } else if s >= 13.0 { 16.0 } else if s >= 12.0 { 15.0 } else if s >= 11.0 { 14.0 } else if s >= 10.5 { 13.0 } else { (s * 1.2).ceil() }
 }
 
@@ -82,9 +82,18 @@ pub fn tracked_width<Msg>(mut v: ui.View<Msg>, text: str, t: Type, tracking: f32
 }
 
 /// One line with SwiftUI's `tracking`. The Mac and Linux text engines space no letters, so each letter is placed.
-pub fn Look.tracked<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, tracking: f32, color: ui.Color) {
+pub fn Look.tracked<Msg>(l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, tracking: f32, color: ui.Color) {
+    l.tracked_marked(mut v, key, text, t, tracking, color, Mark { lo: 0, hi: 0, color })
+}
+
+/// The bytes `lo` to `hi` of a line in a color of their own.
+@derive(Copy)
+pub struct Mark { pub lo: u64, pub hi: u64, pub color: ui.Color }
+
+pub fn Look.tracked_marked<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, tracking: f32, color: ui.Color, mark: Mark) {
     let font = t.font(0.0)
-    let style = v.style(ui.Style { font, color: .Some(color) })
+    let plain = v.style(ui.Style { font, color: .Some(color) })
+    let marked = v.style(ui.Style { font, color: .Some(mark.color) })
     let width = tracked_width(mut v, text, t, tracking)
     v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(t.line()) }) { mut v =>
         let at: u64 = 0
@@ -92,10 +101,82 @@ pub fn Look.tracked<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: 
         while at < text.len() {
             let next = at + std.text.decode_char(text, at).len
             let left = v.measure_text(text[0..next], font) - v.measure_text(text[at..next], font) + tracking * index.to_f32()
+            let style = if at >= mark.lo && at < mark.hi { marked } else { plain }
             v.row_ix(index, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left } }) { mut v => v.text_box("c", text[at..next], .Hug, .Fixed(t.line()), style) }
             at = next
             index += 1
         }
     }
     v.describe_label(text)
+}
+
+/// The most of a text that `fitted` looks at, which is more than any line holds.
+const LONGEST_LINE: u64 = 600
+
+/// `text` on one line at most `width` wide, its end cut for an ellipsis where it does not fit.
+pub fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: Type, width: f32) -> str {
+    let font = t.font(0.0)
+    if text.len() <= LONGEST_LINE && v.measure_text(text, font) <= width { return text.clone() }
+    // A letter's width is the same in every pass, so the cut stands from the second one on; a prefix's would be asked for anew each time.
+    let used = v.measure_text("\u{2026}", font)
+    let at: u64 = 0
+    while at < text.len() {
+        let next = at + std.text.decode_char(text, at).len
+        used += v.measure_text(text[at..next], font)
+        if used > width { break }
+        at = next
+    }
+    "${text[0..at].trim()}\u{2026}"
+}
+
+/// `text` with a line break where SwiftUI breaks it at `width`: a last line of one word takes the word before it along. At most `max_lines`
+/// lines, the last one cut for an ellipsis. A space becomes a break, so places in the text stay what they were.
+pub fn broken<Msg>(mut v: ui.View<Msg>, text: str, t: Type, tracking: f32, width: f32, max_lines: u64) -> str {
+    let lines: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    while start <= text.len() && lines.len() <= max_lines {
+        let end = text.find_from("\n", start) ?? text.len()
+        break_line(mut v, text, start, end, t, tracking, width, max_lines, mut lines)
+        start = end + 1
+    }
+    let out = ""
+    for i in 0..std.num.min(lines.len(), max_lines) {
+        if i > 0 { out.push("\n") }
+        let (lo, hi) = lines[i]
+        if i + 1 == max_lines && lines.len() > max_lines { out.push(fitted(mut v, "${text[lo..text.floor_char_boundary(std.num.min(text.len(), lo + LONGEST_LINE))]}\u{2026}", t, width)) }
+        else { out.push(text[lo..hi]) }
+    }
+    out
+}
+
+/// Adds the lines of one paragraph, and stops once there is one more than `max_lines`. It adds up the words' own widths, for the reason `fitted` does.
+priv fn break_line<Msg>(mut v: ui.View<Msg>, text: str, from: u64, end: u64, t: Type, tracking: f32, width: f32, max_lines: u64, mut lines: Vec<(u64, u64)>) {
+    let space = v.measure_text(" ", t.font(0.0)) + tracking
+    let first = lines.len()
+    let start = from
+    let at = from
+    let used: f32 = 0.0
+    // The last word of the line, and how wide it is.
+    let (word, word_width) = (from, 0.0f32)
+    while at <= end {
+        let next = std.num.min(text.find_from(" ", at) ?? end, end)
+        let wide = tracked_width(mut v, text[at..next], t, tracking)
+        if at > start && used + space + wide > width {
+            let is_last = next == end
+            // The word before goes along when it is not alone on its line and both fit on the next.
+            if is_last && word > start && word_width + space + wide <= width {
+                lines.push((start, word - 1))
+                start = word
+            } else {
+                lines.push((start, at - 1))
+                start = at
+            }
+            if lines.len() - first > max_lines { return }
+            used = wide
+        } else { used += if at > start { space + wide } else { wide } }
+        word = at
+        word_width = wide
+        at = next + 1
+    }
+    lines.push((start, end))
 }

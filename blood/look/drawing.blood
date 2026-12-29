@@ -109,6 +109,38 @@ pub fn Look.trace<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, levels: [f64], w
     }
 }
 
+/// A take on the day's trace: its levels as one line `size` large, `stroke` thick, and in dashes for one that did not land.
+pub fn Look.burst<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, levels: [u8], size: ui.Size, color: ui.Color, stroke: f32, dashed: bool) {
+    let count = std.num.max(2, size.w.round().to_u64())
+    let step = (size.w - Panel.TRACE_STROKE) / (count - 1).to_f32()
+    let inset = Panel.TRACE_STROKE / 2.0
+    let pen = round_pen(stroke, color)
+    v.canvas_static(key, size) { mut c =>
+        let walked: f32 = 0.0
+        for i in 0..count - 1 {
+            let from = ui.canvas.Pt.new(inset + i.to_f32() * step, trace_y(resampled(levels, i, count), size.h))
+            let to = ui.canvas.Pt.new(inset + (i + 1).to_f32() * step, trace_y(resampled(levels, i + 1, count), size.h))
+            if !dashed {
+                c.line(from, to, pen)
+                continue
+            }
+            let (dx, dy) = (to.x - from.x, to.y - from.y)
+            let long = (dx * dx + dy * dy).sqrt()
+            let at: f32 = 0.0
+            while at < long {
+                let phase = (walked + at) % (Today.BURST_DASH + Today.BURST_DASH_GAP)
+                let is_on = phase < Today.BURST_DASH
+                let left = if is_on { Today.BURST_DASH - phase } else { Today.BURST_DASH + Today.BURST_DASH_GAP - phase }
+                let end = std.num.min(at + std.num.max(left, 0.01), long)
+                if is_on { c.line(ui.canvas.Pt.new(from.x + dx * at / long, from.y + dy * at / long), ui.canvas.Pt.new(from.x + dx * end / long, from.y + dy * end / long), pen) }
+                at = end
+            }
+            walked += long
+        }
+    }
+    v.decorative()
+}
+
 /// A line of dashes `width` long, in a box two points high whose lower one it fills, so that it stands on whole pixels in a row of even height.
 pub fn Look.dashes<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, width: f32, color: ui.Color) {
     let period = 2.0 * Journal.QUIET_DASH
