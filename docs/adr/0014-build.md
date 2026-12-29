@@ -842,7 +842,9 @@ Where: `.github/workflows/runner-retry.yml`
 
 GitHub sometimes never starts a Mac for a queued job and cancels it after about 15 minutes, with the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". In the week to 2026-12-14, 122 `xcode-27` jobs ended that way (median wait 21 minutes), most while Mac slots were free and other jobs started around them; the rate went from 0 to 19 percent a day with no link to how many jobs the repo ran. Other projects report the same on every macOS label (actions/runner#4833), and support called it a capacity incident. It is not the repo's concurrency groups, which cancel with a different annotation, and not `timeout-minutes`, which does not count the queue. Each one left a pull request red until someone reran it by hand.
 
-After every CI, E2E and Models run that did not succeed, a short Ubuntu job reruns its failed jobs, but only when every failed or cancelled job in it never got a runner, ran no step and carries that annotation, and only when the run's commit is still the newest on its pull request or branch, since a rerun of an older commit joins its concurrency group again and cancels the newer run. A run with any job that ran and failed is left alone: a red test is a bug to find, never a rerun. It retries an attempt at most twice; a retry fails the same way about a quarter of the time, so about one in sixteen still needs a hand.
+After every CI, E2E and Models run that did not succeed and was not started by hand, a short Ubuntu job reruns its failed jobs, but only when every failed or cancelled job in it never got a runner, ran no step and carries that annotation, and only when the run's commit is still the newest on its pull request or branch, since a rerun of an older commit joins its concurrency group again and cancels the newer run. A run with any job that ran and failed is left alone: a red test is a bug to find, never a rerun. It retries at most five times. It was twice, set when a retry failed the same way about a quarter of the time. From 2026-12-22 to 24 hosted Macs were shorter: 101 of 246 settled `xcode-27` jobs were never taken, and two runs used up all three attempts, one of them CI on main's newest commit (run 51466210169), which left main untested until someone reran it by hand. At that rate three attempts all fail about 7 times in 100 and six about 1 in 200, if attempts are independent. The cost of a retry is a queued job and a short Ubuntu job, and a newer commit still ends the retries.
+
+A run started by hand (`workflow_dispatch`), such as a benchmark, is not retried. Each retry waits for the same few Macs as the checks on pull requests and on main: of the 68 runs created from 2026-12-27 to 28 that were on a second or later attempt, 50 were started by hand. Whoever starts one is there to rerun it with `gh run rerun <run-id> --failed`.
 
 
 ### D134. The lint matches every snapshot reference to the call that draws it
@@ -926,3 +928,23 @@ What this gives up: the other tests no longer run on the maintainer's own macOS 
 Where: `script/release.sh` (last step)
 
 A build folder is kept so the next build is quicker, but `.build`, `.build-verify`, `.build-tsan` and `.build-asan` had grown to 7.7 GB in the main checkout on a Mac with 10 GB free, and nothing deleted them. The script now deletes all four once the new app is running. An install that fails keeps them, since the logs are inside, and the next one that works clears them. The price is that each install compiles the app and the UI tests from nothing, and that review sheets left in the main checkout's `.build` (snapshot-review, motion-strip) go too; pull requests make theirs in a worktree, which this does not touch.
+
+### D141. The lint jumps between literals and runs its rules side by side
+
+Where: `script/lint-repo.py` (SWIFT_OPENING, SWIFT_BLOCK_EDGE, swift_string_edge, swift_strings, tree_problems, scanner_self_test, rule_order_self_test)
+
+The lint runs before every push, and took 7.0 s on the maintainer's Mac (2026-12-24). About half of that was `swift_strings`, which looked at every character of every Swift file and, at each one, copied the rest of the file to match a `#`. It now searches for the next opening of a comment or a string and, inside one, for the next thing that can end it. On all 1,082 Swift files it finds the same strings and block comments as before, in 0.06 s and not 2.2 s.
+
+The rules only read the files and share nothing they write, so each runs in a process of its own, at most four at once. The files are read before the processes start, so they share that memory. The problems print in the order of `TREE_RULES`, whichever rule ends first, and a rule that raises stops the lint as before. Where the system cannot fork, or has one core, the rules run one after another.
+
+### D142. Main takes the test results of the pull request it merged
+
+Where: `script/pull-request-record.py` (record_runs, keep, self_test), `.github/workflows/ci.yml` (test job: permissions, Results from the pull request, Build what the tests did not, and Results for main steps), `.github/workflows/lint.yml` (Pull request record self-test)
+
+A push to main ran every test target the merge changed, though the pull request had just passed them. Of 11 CI runs on main from 2026-12-22 to 23, 8 had the same tested files as an earlier run that passed. The build is worth having, since pull requests restore it (D3), but the tests are not: they were 3 to 5 minutes of a 5 to 7 minute step in the logs read.
+
+A pull request's test job now uploads verify.py's record of what passed, small files named by a hash of everything the target reads, the Xcode and the macOS build (D97, D131). Main's test job finds the merged pull request, puts that record beside its own, and runs verify.py as before. verify.py works each hash out again from main's files, so a target runs on main unless it passed on exactly that content, that Xcode and that system. Nothing new decides what counts as passed. When main had moved under the pull request, the hashes differ and the tests run.
+
+The build is a step of its own because verify.py builds nothing when every target has passed, and main would then save an old build for the next pull request. It comes after the tests, so a build that fails is still reported by verify.py, and it finds nothing to do when verify.py has built.
+
+The record is taken only from a run of a branch of this repository, never a fork's, whose code could have written the record itself. A missing record, or an error from GitHub, leaves the tests to run. It covers the CI tests only: the E2E suite keeps no such record, and still runs on each push to main.
