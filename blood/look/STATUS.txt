@@ -1,0 +1,60 @@
+awaaz.look, awaaz.screens and snap
+
+WHAT THERE IS
+  awaaz.look      colors (Look methods), sizes and type (brand.blood, the names of Sources/Awaaz/Brand in capitals), text, symbol, controls, wordmark, lines of sound.
+  awaaz.screens   the main window, the sidebar, the Takes page with its messages and update, the sample data, and snap, the entry.
+  scripts/snap_build.py   builds snap on Linux.   scripts/compare.py   Swift's picture, ours and the difference side by side.
+
+DRAW A SCREEN (from blood/)
+  export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS=2 BLOOD_CC=<tools>/wgpu-clang VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+  python3 -I scripts/snap_build.py /tmp/<part> <Blood checkout>        (1 to 2 minutes; blood check screens/ first, it takes seconds)
+  /tmp/<part>/snap takes light 980 680 /tmp/<part>/takes.png
+  python3 -I scripts/compare.py ../Tests/AwaazUITests/__Snapshots__/MainWindowSnapshotTests/takes.takes-standard-light.png /tmp/<part>/takes.png /tmp/<part>/both.png [x y w h scale]
+  Sizes: "standard" is 980 680 and "minimum" 760 520. For others read the reference's own size. "snap controls light 980 560" shows every shared control.
+  A plain "blood build screens/" does not link with wgpu: Blood lets a library package include only its own files and the system's, and wgpu's headers are in
+  a home folder. snap_build.py makes ui a member of a copied workspace instead, as Blood's own ui examples are. Nothing outside the work folder changes.
+
+ADD A SCREEN
+  1. screens/<page>_page.blood: pub fn <page>_page(l: awaaz.look.Look, mut v: ui.View<<Page>Msg>, state..., width: f32), its Msg enum, and an update that answers with what
+     the app must do (takes_page.blood and takes_update.blood are the example). Its state goes in World (world.blood) with a default.
+  2. screens/screen_<name>.blood: one function that sets the World up as the Swift test does. Sample data is only in sample.blood; add to it there.
+  3. table.blood: one line in prepare, and one in page_body for a page or in draw_screen for a picture that is not the main window. The compiler finds a missing one only
+     for Page, so run snap.
+
+TEXT
+  look.text(mut v, key, text, type, color) is one line, as tall as SwiftUI makes it: 10.5 13, 11 and 11.5 14 (mono 11 is 13), 12 15, 13 16, 15 19, 17 21, 19 23, 20 24, 26 30.
+  look.paragraph wraps, with SwiftUI's lineSpacing. The engine puts that spacing around the lines too, so the gaps above and below are arguments and give it back.
+  look.tracked spaces letters: the engine does that only on Android, so each letter is placed. It does not wrap.
+  Inter stands in for San Francisco (Inter Display from 19 points) and JetBrains Mono for SF Mono. Text at 13 to 15 points is 2 to 4 percent wider than Swift's, so a
+  sentence that just fits in Swift may wrap here, as in takes-didNotLand at the minimum size. The Mac has its own fonts.
+
+PITFALLS
+  - The engine blends in linear light and AppKit in sRGB. A see-through color is mixed beforehand: wash(ink, alpha, on), and the Look colors that are see-through take on.
+    Style.opacity still blends in linear light, so a disabled control is a little lighter than Swift's.
+  - Style.border_w is SwiftUI's strokeBorder, inside the shape. A shadow's radius times SHADOW_BLUR is shadow_blur.
+  - v.measure_text is right only after a second pass: snap uses Scene.step_host_with, which does it. Scene.step_with never measures and makes every box too wide.
+  - A function with two closure parameters of different kinds that draws in one and calls the other (a send and a body) is refused with cannot_mutate_immutable_borrow. Give the
+    part its own Msg and embed it with v.scope, as main_window and sidebar do.
+  - v.scope wants its wrap written |move _: TakesMsg| -> SnapMsg { ... }.
+  - A half point rectangle can vanish at one pixel to the point; a child larger than its box keeps the box's corner and is not centered.
+  - A field needs its own bg, or the engine puts its theme's behind the text.
+  - One canvas holds 256 strokes. look.fingerprint splits a long line.
+  - AppKit's list stops a point short of its right edge: LIST_END.
+  - snap keeps its store beside the picture, in <out>.store, and removes it.
+
+CHECKED
+  blood test screens/: SidebarTests.swift, the header's arithmetic, and the page's messages.
+  snap: takes, takes-selected, takes-severalSelected and takes-didNotLand, light and dark, at both sizes, looked at beside Swift's.
+  macOS: blood build screens/ --target macos-arm64 --emit ir. NOT RUN on a Mac: system_symbol, the Mac's fonts, and real app icons.
+
+LEFT OUT
+  - SidebarTests.onlyTheGroupHoldingThePageShowsItSelected: the two lists are one here, so there is no selection of each. every page has exactly one row covers it.
+  - PageHeaderTests, all four: page_header does not wrap a long title or subtitle, and has no TitleFirst.frames. TraceDrawingTests compares two Mac drawings.
+  - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn, Today.burstDash (2 on, 2.5 off).
+    Nothing uses Move yet: no animation is wired. DownloadProgress and TakeLineView are not drawn.
+  - Takes: the filter's menu (the page answers OpenFilterMenu), the right-click menu, scrolling to scroll_request and following the day while scrolling, load_older at the end, a click
+    with Command or Shift, the Delete, Space, Cmd-C and Cmd-F keys, the day swipe, selecting words and the fix popover, the dictionary lines under an open take, HistoryHeard, and
+    the hint "Select the words to fix.". The empty page shows a waveform where Swift has the menu bar's mark, and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second.
+  - The list draws every loaded row. HistoryModel reads 200 at a time; a list that builds only what shows is not done.
+  - sample.blood has the takes and the vocabulary, not the meetings of E2EFixture.
+  - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps it and shortens the others.

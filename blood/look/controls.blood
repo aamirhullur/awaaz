@@ -87,11 +87,11 @@ pub fn Look.card_surface(l: Look) -> ui.Style {
     ui.Style { bg: .Some(l.card()), border_w: Panel.EDGE_WIDTH, border: .Some(l.hairline(l.card())), clip_children: true, ..rounded(Card.RADIUS) }
 }
 
-/// Between two rows of a card. Swift draws it half a point high, which one pixel to the point shows as half its color.
+/// Between two rows of a card. It takes the half point Swift gives it, and draws a whole one in half its color: the engine drops a half.
 pub fn Look.card_divider<Msg>(l: Look, mut v: ui.View<Msg>, key: str) {
     v.row(key, ui.Box { h: .Fixed(Panel.EDGE_WIDTH / 2.0), pad: ui.Insets { left: Card.ROW_PADDING } }) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(l.separator()) })
-        v.rect("line", ui.Box { h: .Fixed(Panel.EDGE_WIDTH / 2.0), style })
+        let style = v.style(ui.Style { bg: .Some(wash(l.separator(), 0.5, l.card())) })
+        v.rect("line", ui.Box { h: .Fixed(Panel.EDGE_WIDTH), style })
     }
     v.decorative()
 }
@@ -147,12 +147,15 @@ pub fn Look.field<Msg>(l: Look, mut v: ui.View<Msg>, key: str, hint: str, value:
     let face = v.style(ui.Style { bg: .Some(l.control()), border_w: Panel.EDGE_WIDTH, border: .Some(edge), ..rounded(Field.RADIUS) })
     v.stack(key, ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(width, Field.HEIGHT) }) { mut v =>
         if look.focused {
-            let halo = v.style(ui.Style { bg: .Some(wash(l.system_accent(), Field.FOCUS_RING_OPACITY, on)), ..rounded(Field.RADIUS + ring) })
-            v.rect("ring", ui.Box { style: halo, ..ui.Box.fixed(width + 2.0 * ring, Field.HEIGHT + 2.0 * ring) })
+            // A child larger than its box keeps the box's corner, so the ring is strokes that leave the canvas.
+            let ink = wash(l.system_accent(), Field.FOCUS_RING_OPACITY, on)
+            v.canvas_static("ring", ui.Size { w: width, h: Field.HEIGHT }) { mut c =>
+                frame(mut c, ui.canvas.Pt.new(-ring / 2.0, -ring / 2.0), width + ring, Field.HEIGHT + ring, Field.RADIUS + ring / 2.0, ui.canvas.StrokeStyle { width: ring, ink })
+            }
         }
         v.row("face", ui.Box { h: .Fixed(Field.HEIGHT), align: .Center, gap: Spacing.SM, pad: ui.Insets.xy(Field.PADDING, 0.0), style: face }) { mut v =>
             if !look.symbol.is_empty() { l.symbol_in(mut v, "symbol", look.symbol, Font.SETTINGS_BODY, FIELD_SYMBOL, l.text_tertiary()) }
-            let bare = v.style(ui.Style { font: Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_primary()), pad: ui.Insets.xy(0.0, 0.0) })
+            let bare = v.style(ui.Style { bg: .Some(l.control()), font: Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_primary()), pad: ui.Insets.xy(0.0, 0.0) })
             v.field("input", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(Font.SETTINGS_BODY.line()), style: bare }, send)
         }
     }

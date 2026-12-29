@@ -7,6 +7,10 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
             m.show_day_by(store, days, now_ms)
             .None
         }
+        .ShowNearestDay => {
+            if m.nearest_day_with_takes() is .Some(day_ms) { m.show(store, day_ms, now_ms) }
+            .None
+        }
         .FilterMenu => .OpenFilterMenu
         .Query(text) => {
             m.set_query(store, text, now_ms)

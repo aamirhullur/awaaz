@@ -69,8 +69,8 @@ fn tools(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz
 
 fn day_arrow(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, key: str, name: str, symbol: str, enabled: bool, days: i64) {
     let side = awaaz.look.Window.DAY_ARROW_SIZE
-    let style = v.style(ui.Style { opacity: if enabled { 1.0 } else { awaaz.look.Window.DISABLED_ARROW_OPACITY } })
-    v.row(key, ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v => l.symbol(mut v, "symbol", symbol, awaaz.look.Font.PAGE_TITLE, l.text_secondary()) }
+    let ink = if enabled { l.text_secondary() } else { awaaz.look.wash(l.text_secondary(), awaaz.look.Window.DISABLED_ARROW_OPACITY, l.page()) }
+    v.row(key, ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(side, side) }) { mut v => l.symbol(mut v, "symbol", symbol, awaaz.look.Font.PAGE_TITLE, ink) }
     v.describe_label(name)
     if enabled { v.on_click(.ShowDay(days)) }
 }

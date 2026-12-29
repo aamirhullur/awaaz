@@ -53,7 +53,9 @@ pub fn Type.font(t: Type, spacing: f32) -> ui.Font {
 
 /// One line of text as tall as SwiftUI makes it.
 pub fn Look.text<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, color: ui.Color) {
-    let style = v.style(ui.Style { font: t.font(0.0), color: .Some(color) })
+    // Inter and JetBrains Mono sit half a point lower in their line than Apple's faces do, which shows in small type.
+    let lift: f32 = if t.size < 12.0 && std.os.target_os() != MAC { -1.0 } else { 0.0 }
+    let style = v.style(ui.Style { font: t.font(lift), color: .Some(color) })
     // JetBrains Mono has no narrow space, which macOS writes before AM and PM.
     if t.mono && std.os.target_os() != MAC {
         v.text_box(key, std.text.replace(text, "\u{202F}", " "), .Hug, .Fixed(t.line()), style)

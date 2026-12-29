@@ -9,6 +9,8 @@ pub struct TakesPage {
     /// Asks before deleting several.
     pub deleting: Option<Vec<std.Uuid>> = .None
     pub search_focused: bool = false
+    /// Under "No takes yet": how to make one, which depends on the key.
+    pub empty_words: str = ""
 }
 
 /// The take that plays, or played last.
@@ -24,6 +26,7 @@ pub struct Playback {
 @derive(Eq, Show)
 pub enum TakesMsg {
     ShowDay(i64)
+    ShowNearestDay
     FilterMenu
     Query(str)
     Select(std.Uuid)
@@ -59,9 +62,10 @@ pub enum TakesWish {
 pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, width: f32) {
     if !m.has_takes() {
         l.page_header(mut v, "header", Page.Takes.title(), "") { mut v => v.space() }
-        takes_empty(l, mut v)
+        takes_empty(l, mut v, page.empty_words)
         return
     }
+    if m.selection.len() > 0 { v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection) }
     takes_header(l, mut v, page, m, width)
     v.stack("journal", ui.Box { h: .Fill }) { mut v =>
         v.scroll("takes.list", ui.Box { h: .Fill, pad: ui.Insets { left: LIST_INSET, right: LIST_INSET + LIST_END, bottom: awaaz.look.Spacing.SM } }) { mut v => journal(l, mut v, page, m, icons, width) }
@@ -77,9 +81,23 @@ pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage,
 /// From the page's edge to a row's.
 const LIST_INSET: f32 = awaaz.look.Window.PAGE_MARGIN - awaaz.look.Journal.ROW_PADDING
 
-fn takes_empty(l: awaaz.look.Look, mut v: ui.View<TakesMsg>) {
-    v.col("empty", ui.Box { h: .Fill, justify: .Center }) { mut v =>
-        l.empty_state(mut v, "words", "No takes yet", "Hold your key and talk. What you say is kept here.", awaaz.look.Symbol.HISTORY)
+fn takes_empty(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, words: str) {
+    v.col("empty", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS, pad: ui.Insets.all(awaaz.look.Spacing.XXXL) }) { mut v =>
+        l.symbol(mut v, "mark", awaaz.look.Symbol.SPEECH_ASSETS, awaaz.look.Type { size: 20.0 }, l.text_tertiary())
+        l.text(mut v, "title", "No takes yet", awaaz.look.Font.EMPTY_TITLE, l.text_primary())
+        if !words.is_empty() { l.text(mut v, "words", words, awaaz.look.Font.SETTINGS_BODY, l.text_secondary()) }
+    }
+}
+
+fn empty_day(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel) {
+    v.row("none", ui.Box { min_h: awaaz.look.Window.HISTORY_ROW_HEIGHT - awaaz.look.Spacing.SM, align: .Center, gap: awaaz.look.Spacing.SM }) { mut v =>
+        l.text(mut v, "text", "No takes on this day", awaaz.look.Font.HISTORY_ROW, l.text_secondary())
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if m.nearest_day_with_takes() is .Some(nearest) {
+            let is_earlier = nearest < m.shown_day_ms
+            let symbol = if is_earlier { awaaz.look.Symbol.PREVIOUS_DAY } else { awaaz.look.Symbol.NEXT_DAY }
+            l.icon_button(mut v, "nearest", if is_earlier { "Earlier takes" } else { "Later takes" }, symbol, awaaz.look.Font.HISTORY_ROW, awaaz.look.Control.ICON_SIZE, true, l.page(), .ShowNearestDay)
+        }
     }
 }
 
@@ -95,7 +113,7 @@ fn journal(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awa
             index += 1
         }
         if section.rows.is_empty() {
-            v.row_ix(index, ui.Box { pad: ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, 0.0) }) { mut v => l.empty_state(mut v, "none", "No takes this day", "", awaaz.look.Symbol.HISTORY) }
+            v.row_ix(index, ui.Box { pad: ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, 0.0) }) { mut v => empty_day(l, mut v, m) }
             index += 1
         }
         for e in 0..section.entries.len() {
