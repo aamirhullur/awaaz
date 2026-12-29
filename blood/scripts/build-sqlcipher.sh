@@ -11,6 +11,7 @@ sha256=59528b5536393772273908edd05f7d66b977cd4226c292aa8bf9fdbc4fb404d9
 url="https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v$version.tar.gz"
 # The first macOS that Awaaz runs on, as Package.swift says.
 minimum=27.0
+if [ "$(uname)" = Darwin ] && [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 27 ]; then minimum="$(sw_vers -productVersion | cut -d. -f1).0"; fi
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$here/store-cipher/vendor/lib"
