@@ -118,7 +118,7 @@ pub fn bench_mel_60s(mut b: std.perf.Bencher) -> u64 {
     let rows = Vec.filled(frames * 128, 0.0f32)
     let sum: u64 = 0
     while b.step() {
-        m.compute_rows(audio, 0.0, .Center, frames, frames, mut rows)
+        m.compute_rows(audio, 0.0, .Center, frames, frames, false, mut rows)
         sum = sum.wrapping_add(rows[frames + 7].abs().to_u64())
     }
     sum
@@ -147,7 +147,7 @@ pub fn bench_mel_load_x8(mut b: std.perf.Bencher) -> u64 {
     let im: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.0); 256]
     let sum: f32 = 0.0
     while b.step() {
-        load_frames(m, audio, 0.0, 0, 1, mut samples, mut re, mut im)
+        load_frames(m, audio, 0.0, false, 0, 1, mut samples, mut re, mut im)
         sum += im[77].lane(3)
     }
     sum.abs().to_u64()
