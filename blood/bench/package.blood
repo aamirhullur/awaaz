@@ -1,0 +1,5 @@
+Package {
+    name: "awaaz.bench"
+    entry: "awaaz.bench.main"
+    deps: [Dep { name: "awaaz.core" }]
+}

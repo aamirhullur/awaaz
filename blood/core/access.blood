@@ -1,0 +1,19 @@
+namespace awaaz.core
+
+/// A kind of request other apps can make, each behind its own switch.
+@derive(Copy, Eq, Show)
+pub enum Access { HearFiles, ReadTakes, ChangeDictionary, ControlRecording, MeetNames }
+
+pub fn Access.name(a: Access) -> str {
+    match a {
+        .HearFiles => "Hear audio files"
+        .ReadTakes => "Read takes and meetings"
+        .ChangeDictionary => "Change dictionary"
+        .ControlRecording => "Control recording"
+        .MeetNames => "Names from Meet"
+    }
+}
+
+test "names" {
+    assert Access.HearFiles.name() == "Hear audio files"
+}

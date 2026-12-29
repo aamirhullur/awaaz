@@ -1,0 +1,42 @@
+# Porting Awaaz from Swift to Blood
+
+This folder is an experiment: Awaaz written again in [Blood](https://github.com/anomalyco/blood) 0.0.26, to compare with the Swift app. The Swift app in `Sources/` is the specification, and nothing here changes it.
+
+## Rules
+
+1. Port behavior exactly. Same inputs, same outputs, same constants, same order of passes. Port the Swift tests too: a Swift test's cases become `*_tests.blood` cases with the same inputs and expected values. Never weaken, skip or delete a case to get a pass; write what is missing in the package's `STATUS.txt`.
+2. Say what is not ported. `STATUS.txt` in each package lists every Swift file as ported, partly ported (with what is missing) or not ported (with why). No stubs that pretend to work: an unported function does not exist, or fails with a named error.
+3. Prefer pure Blood. System frameworks go through `extern service` and the `objc` package. A C or Objective-C shim is a last resort for one thing Blood cannot do; say which in `STATUS.txt`.
+4. Be fast. Borrow (`view str`, `[T]`), reuse buffers, no hidden clones, `std.bytes.Bytes` for output, tables as `const`. Then measure with `blood bench` and `blood profile`.
+
+## Mapping
+
+| Swift | Blood |
+|---|---|
+| module `AwaazCore` | package folder `core/`, `namespace awaaz.core` |
+| type `FooBar` | `FooBar`, same name |
+| case `.fooBar` | `.FooBar` |
+| `fooBar(x:)`, property `fooBar` | `foo_bar`; a computed property is a method |
+| `init?(x)` | `T.from_x(x) -> Option<T>` |
+| `throws` | `fails { E }` |
+| protocol with fakes in tests | `service` with a `layer` for each |
+| `actor`, `Mutex` | a struct owned by one task, or `std.sync` |
+| `Date` | `i64`, milliseconds since 1970, field name ending `_ms` |
+| `Duration`, `TimeInterval` | `f64` seconds where Swift had `Double`, else `u64` nanoseconds, name ending `_ns` |
+| `UUID` | `std.uuid` |
+| `String` ranges, UTF-16 ranges | UTF-8 byte offsets `lo`, `hi` (`u64`); convert to UTF-16 only at a system API or a stored column |
+| `Character` | Unicode scalar, except where a test needs a grapheme |
+| `URL` | `str` path |
+
+## Checking
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+cd blood
+blood check core/            # one package
+blood test core/
+blood lint core/
+blood build awaaz.mac.main --target macos-arm64 --emit ir -o /tmp/mac.ll   # Mac code, from Linux
+```
+
+`blood check` with no path reports 7 refusals inside the `objc` package. They are known and in unused helpers (see its README).
