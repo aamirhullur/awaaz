@@ -60,6 +60,7 @@ pub enum HearOutcome {
 }
 
 /// What a line's text is made with, read when the line is.
+@derive(Copy)
 pub struct LineRules { pub rules: view awaaz.take.TextRules, pub on_speakers: bool }
 
 // ADR 0017 D9
@@ -410,7 +411,7 @@ fn MeetingRecorder.created(mut r: MeetingRecorder, now: Moment) needs { std.sys.
 }
 
 /// Carries out what the session asks for.
-fn MeetingRecorder.settle_wants(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.settle_wants(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     for want in move std.mem.take(mut r.session.wants) {
         match move want {
             .Stop { ending } => r.begin_stop(ending, now)

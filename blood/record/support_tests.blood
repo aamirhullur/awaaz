@@ -232,6 +232,11 @@ struct Call {
     on_speakers: bool = false
     is_browser: bool = false
     allows_system_audio: Option<bool> = .Some(true)
+    grant_checks: u64 = 0
+    grant_drops: u64 = 0
+    /// Whether a check of the permission stays unanswered.
+    holds_grant: bool = false
+    grants: Vec<u64> = []
     allows_microphone: bool = false
     microphone_asks: u64 = 0
     /// How the person's track fails, and how many more times.
@@ -347,8 +352,11 @@ fn Call.act(mut c: Call, move effect: RecordEffect) needs { Hands } {
             c.windows.push((ticket, c.window.clone() ?? ""))
             if !c.holds_window { for (one, text) in move std.mem.take(mut c.windows) { let _ = c.r.window_read(one, awaaz.words.ScreenWords.from_text(text), now) } }
         }
-        .CheckGrant { ticket } => c.r.grant_checked(ticket, c.allows_system_audio)
-        .DropGrantCheck => ()
+        .CheckGrant { ticket } => {
+            c.grant_checks += 1
+            if c.holds_grant { c.grants.push(ticket) } else { c.r.grant_checked(ticket, c.allows_system_audio) }
+        }
+        .DropGrantCheck => { c.grant_drops += 1 }
         .TakeBegins => { c.begins += 1 }
         .Voices { step } => {
             if c.voices.is_holding(step) { c.voices.held = .Some(step) } else { c.step_voices(step) }

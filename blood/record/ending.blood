@@ -2,7 +2,7 @@
 namespace awaaz.record
 
 // ADR 0017 D13
-fn MeetingRecorder.begin_stop(mut r: MeetingRecorder, ending: Option<awaaz.store.MeetingRecord.Ending>, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.begin_stop(mut r: MeetingRecorder, ending: Option<awaaz.store.MeetingRecord.Ending>, now: Moment) needs { std.Log } {
     if !r.is_live || r.live.is_ending { return }
     r.live.is_ending = true
     r.live.ending = ending
@@ -14,14 +14,14 @@ fn MeetingRecorder.begin_stop(mut r: MeetingRecorder, ending: Option<awaaz.store
     r.wake(now)
 }
 
-fn MeetingRecorder.all_heard(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.all_heard(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     r.live.pump = .Done
     r.effects.push(.CallHeard)
     r.try_close(now)
 }
 
 /// Lets go of the call once its words, its title and its speakers are stored, or the title took too long.
-fn MeetingRecorder.try_close(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.try_close(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     if !r.is_live || !(r.live.pump is .Done) || !(r.session.phase is .Stopping(_)) { return }
     if r.live.naming is .Some(_) && now.ms < r.live.naming_due { return }
     r.live.naming = .None
@@ -59,7 +59,7 @@ fn MeetingRecorder.try_close(mut r: MeetingRecorder, now: Moment) needs { std.sy
 
 // ADR 0016 D16
 /// Writes the end: ready at once, or sorting when the voices or a name can say who spoke.
-fn MeetingRecorder.end_meeting(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.end_meeting(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     let .Some(c) = std.mem.take(mut r.closing) else { return }
     r.last_unsorted = .None
     let can_finish = false
@@ -98,7 +98,7 @@ fn MeetingRecorder.end_failed(mut r: MeetingRecorder, reason: str) needs { std.L
     r.cancel_worker()
 }
 
-fn MeetingRecorder.sorting_stored(mut r: MeetingRecorder, failure: Option<str>, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.sorting_stored(mut r: MeetingRecorder, failure: Option<str>, now: Moment) needs { std.Log } {
     let .Some(c) = std.mem.take(mut r.closing) else { return }
     if failure is .Some(reason) {
         std.Log.error("meeting ${c.recording.id} sorting not stored: $reason")
@@ -125,7 +125,7 @@ fn MeetingRecorder.sorting_stored(mut r: MeetingRecorder, failure: Option<str>, 
 
 // ADR 0016 D16
 /// Goes on once the voices are sorted, cannot be, or are out of time.
-fn MeetingRecorder.resolve_sorting(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+fn MeetingRecorder.resolve_sorting(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     let id = std.Uuid.nil()
     let is_late = false
     if r.closing is .Some(c) {
@@ -195,7 +195,7 @@ pub const QUIT_DRAIN_MS: i64 = 2000
 
 // ADR 0017 D14
 /// The app quits: the tracks end and their last words are heard. True when there is a call to wait for, until `is_drained` or `QUIT_DRAIN_MS` later; then comes `end_at_quit`.
-pub fn MeetingRecorder.drain_at_quit(mut r: MeetingRecorder, now: Moment) -> bool needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.drain_at_quit(mut r: MeetingRecorder, now: Moment) -> bool needs { std.Log } {
     if !r.is_live { return false }
     if r.live.is_ending { return true }
     r.live.is_ending = true
@@ -214,7 +214,7 @@ pub fn MeetingRecorder.is_drained(r: MeetingRecorder) -> bool { !r.is_live || r.
 
 // ADR 0017 D14
 /// Ends the call now, with what was heard, on the caller's thread. The app has run every `Store` effect given before; answers that come later change nothing.
-pub fn MeetingRecorder.end_at_quit(mut r: MeetingRecorder, store: Option<view awaaz.store.TakeStore>, now: Moment) needs { awaaz.db.Db, std.sys.Random, std.Log } {
+pub fn MeetingRecorder.end_at_quit(mut r: MeetingRecorder, store: Option<view awaaz.store.TakeStore>, now: Moment) needs { awaaz.db.Db, std.Log } {
     r.cancel_worker()
     r.starting = .None
     r.closing = .None

@@ -434,3 +434,80 @@ test "a failed assignment falls back to ready with every line" {
         c.close()
     }
 }
+
+// ADR 0011 D423
+test "the calendar's title is said until the voices are sorted" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.voices = some_voices([0, 1, 0])
+        c.voices.holds_finish = true
+        c.calendar = around()
+        c.begin_three_lines()
+        assert c.event_title() == .Some(TITLE)
+        c.play_three_lines()
+        c.stop()
+        assert c.r.session.phase is .Sorting(_)
+        assert c.r.session.event_title == .Some(TITLE)
+        c.release_voices()
+        assert c.r.session.phase is .Idle
+        assert c.r.session.event_title is .None
+        c.close()
+    }
+}
+
+// The two calls of MeetingsModelTests.
+
+fn turns_of(m: awaaz.models.MeetingsModel) -> Vec<str> { if m.conversation is .Some(open) { [turn.speaker.clone() for turn in open.turns] } else { [] } }
+
+// ADR 0011 D423
+test "the calendar's title reaches the list and the open call before a word is said" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.calendar = around()
+        c.calendar.holds = true
+        c.start()
+        let m = c.page()
+        c.follow(mut m)
+        assert m.rows[0].id == c.meeting && m.rows[0].title is .None
+        assert (m.conversation is .Some(open) && awaaz.models.meeting_title(open.transcript.meeting) == "Call call")
+        c.release_calendar()
+        c.follow(mut m)
+        assert m.rows[0].title == .Some(TITLE)
+        assert (m.conversation is .Some(named) && awaaz.models.meeting_title(named.transcript.meeting) == TITLE)
+        assert c.lines().is_empty()
+        c.close()
+    }
+}
+
+// ADR 0011 D367
+test "a call being recorded sits at the top and its lines arrive as they are heard" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(3.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(3.0)
+        c.you.say(1.5, 0.2)
+        c.you.pause(2.0)
+        c.start()
+        let m = c.page()
+        c.follow(mut m)
+        assert m.rows[0].id == c.meeting && m.rows[0].state == .Recording
+        assert turns_of(m).is_empty() && !m.can_change_open()
+        c.play(4.0)
+        c.follow(mut m)
+        assert turns_of(m) == ["Them"]
+        assert m.rows[0].preview == .Some("welcome to awaz")
+        c.play(12.0)
+        c.follow(mut m)
+        assert c.heard() == ["welcome to awaz", "yes I hear you", "great let us begin"]
+        assert turns_of(m) == ["Them", "You", "Them"]
+        assert m.rows[0].preview == .Some("great let us begin")
+        c.stop()
+        c.follow(mut m)
+        assert m.rows[0].state == .Ready && m.can_change_open()
+        c.close()
+    }
+}

@@ -80,11 +80,10 @@ Tests: `blood test models/`, 580 tests, all passing on Linux. The store tests us
   Not ported
     exportAllRunsOffMainThread; the FrontCallApp and CallWatcher tests of workspace notices and of listeners removed on release.
     MissedTakeTests from the coordinator's Rig on; TraceGlideTests (LevelHistory.glide is not ported).
-    The Rig tests, which need the recorder, the recognizer and the store together: MeetNamingTests, MeetingSpeakersTests, the rest of
-    MeetingCoordinatorTests, MeetingCalendarTests, MeetingLiveNamesTests (the call ones), MeetingLiveSpeakersTests (the call ones),
-    MeetingWordsTests (the corrections), MeetingsModelTests (two withCall ones), MeetingSoakTests, MeetingStandupTests, MeetingReadTests.
+    The Rig tests of calls are in awaaz.record (its STATUS.txt says which are left). Still not ported: MeetingSoakTests,
+    MeetingStandupTests, MeetingReadTests.
     SavedCardTests (the card and the status item), OtherAppsTests (what reads AppState), AudioPlaybackTests, SystemCalendarTests,
-    SpeakerWorkerTests, PageTests, PageHeaderTests, SidebarTests.
+    PageTests, PageHeaderTests, SidebarTests.
   Added, with no Swift original: part of onboarding_model_tests, the session's calendar and roster cases, and the resumed partial result.
 
 Where this is not Foundation, and not compared with a Swift run
