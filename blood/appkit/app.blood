@@ -204,6 +204,15 @@ pub shareable extern service FrontSys {
     @objc("frontmostApplication") priv fn frontmost(w: Obj) -> Option<Obj>
     @objc("processIdentifier") priv fn pid(o: Obj) -> i32
     @objc("bundleIdentifier") priv fn bundle_id(o: Obj) -> Option<Obj>
+    @objc("localizedName") priv fn localized_name(o: Obj) -> Option<Obj>
+}
+
+/// `front_app` for a worker thread.
+pub fn front_running() -> Option<RunningApp> needs { Objc, FrontSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = FrontSys.frontmost(FrontSys.shared(FrontSys.ns_workspace())) else { return .None }
+    .Some(RunningApp { bundle_id: text_or_none(FrontSys.bundle_id(o)), name: text_or_none(FrontSys.localized_name(o)), pid: FrontSys.pid(o) })
 }
 
 pub fn front_pid() -> Option<i32> needs { Objc, FrontSys } {

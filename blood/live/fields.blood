@@ -21,7 +21,7 @@ pub struct Fields {
     priv selection: std.sync.Mutex<Option<awaaz.input.ElementChanges>>
     /// Whether the system can hide which app has focus: `awaaz.input.may_hide_focus()`, asked once
     /// on the main thread.
-    priv may_hide_focus: bool
+    may_hide_focus: bool
     /// Whether a window of Awaaz's own is key. The main loop says so with `set_own_key_window`.
     priv own_key_window: std.sync.Atomic<bool>
 }

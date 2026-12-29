@@ -1,0 +1,24 @@
+/// The reads around a take: `SystemAccessibility` and `GeneralPasteboardReader`.
+namespace awaaz.live
+
+/// `AccessibilityReading`, over the table `LiveFocus` uses. Off the main thread: walking a window
+/// asks its app many times.
+pub layer LiveAccessibility(f: view Fields): awaaz.context.AccessibilityReading needs { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax } {
+    fn frontmost_app() -> Option<awaaz.context.FrontmostApp> {
+        let .Some(app) = awaaz.appkit.front_running() else { return .None }
+        let awaaz.appkit.RunningApp { bundle_id, name, pid } = app
+        .Some(awaaz.context.FrontmostApp { bundle_id, name, pid })
+    }
+    fn window_title(pid: i32) -> Option<str> { awaaz.input.window_title(pid) }
+    fn focused_text() -> awaaz.context.FocusedText {
+        let in_front = if f.may_hide_focus { awaaz.appkit.front_pid() } else { Option<i32>.None }
+        let awaaz.input.FocusedText { selection, value } = awaaz.input.focused_text(awaaz.input.look_up_focused_pid(), in_front)
+        awaaz.context.FocusedText { selection, value }
+    }
+    fn window_text(pid: i32) -> str { awaaz.input.window_text(pid) }
+}
+
+pub layer LivePasteboardReading: awaaz.context.PasteboardReading needs { awaaz.appkit.Objc, awaaz.appkit.PasteboardSys } {
+    fn change_count() -> i64 { awaaz.appkit.Pasteboard.general().change_count() }
+    fn string() -> Option<str> { awaaz.appkit.Pasteboard.general().text() }
+}

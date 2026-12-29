@@ -82,6 +82,26 @@ priv fn paste_into(pid: i32) -> Outcome needs { awaaz.insert.Pasteboard, awaaz.i
     outcome(landed && restored, "landed $landed after about $took ms, clipboard put back $restored")
 }
 
+/// The reads around a take, through `AccessibilityReading`.
+pub fn check_live_context() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.appkit.PasteboardSys, awaaz.input.Ax, awaaz.input.Observers,
+} {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Ok(fields) = try awaaz.live.Fields.new(pipe, awaaz.input.may_hide_focus()) else { return failed("no pipe") }
+    let result = provide { awaaz.live.LiveAccessibility(fields), awaaz.live.LivePasteboardReading } { read_context() }
+    awaaz.live.Fields.close(move fields)
+    result
+}
+
+priv fn read_context() -> Outcome needs { awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading } {
+    let .Some(app) = awaaz.context.AccessibilityReading.frontmost_app() else { return failed("no app in front") }
+    let title = awaaz.context.AccessibilityReading.window_title(app.pid)
+    let focused = awaaz.context.AccessibilityReading.focused_text()
+    let window = awaaz.context.AccessibilityReading.window_text(app.pid)
+    let unchanged = awaaz.context.clipboard_changed(awaaz.context.clipboard_mark()).is_none()
+    outcome(app.pid > 0 && unchanged, "front ${app.bundle_id}, titled ${title.is_some()}, value ${(focused.value ?? "").len()} bytes, window ${window.len()} bytes, clipboard still $unchanged")
+}
+
 /// Clicks heard from other apps need another app's window; this only starts and stops the monitor.
 pub fn check_carry_monitor() -> Outcome needs {
     awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.CarrySys, awaaz.input.CarryEvent, objc.BlockRuntime,

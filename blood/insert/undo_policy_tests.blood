@@ -1,0 +1,62 @@
+namespace awaaz.insert
+
+priv fn a_receipt() -> awaaz.core.Receipt {
+    awaaz.core.Receipt {
+        app_name: .Some("Notes")
+        bundle_id: .Some("com.apple.Notes")
+        text: "Hello there."
+        inserted_at_ms: 1_000_000
+        anchor_caret: .Some(16)
+    }
+}
+
+priv fn an_editable(value: Option<str>) -> EditableField {
+    EditableField { is_editable: true, is_secure: false, is_selected_text_settable: true, value: value.clone() }
+}
+
+test "the pasted text is found only where it was pasted" {
+    let cases: Vec<Located> = [
+        Located { value: "Hi. Hello there.", pasted: "Hello there.", anchor: .Some(16), expected: units(4, 16) }
+        Located { value: "Hi. Hello there. And more typed", pasted: "Hello there.", anchor: .Some(16), expected: units(4, 16) }
+        Located { value: "Hello there.", pasted: "Hello there.", anchor: .Some(12), expected: units(0, 12) }
+        // ADR 0005 D181
+        Located { value: "Oh hi. Hello there.", pasted: "Hello there.", anchor: .Some(16), expected: .None }
+        Located { value: "i. Hello there.", pasted: "Hello there.", anchor: .Some(16), expected: .None }
+        Located { value: "Hi. Hello thare.", pasted: "Hello there.", anchor: .Some(16), expected: .None }
+        Located { value: "Hello there. Hi. ", pasted: "Hello there.", anchor: .Some(16), expected: .None }
+        Located { value: "Hi. Hello there.", pasted: "Hello there.", anchor: .None, expected: .None }
+        Located { value: "Hi. Hello there.", pasted: "Hello there.", anchor: .Some(40), expected: .None }
+        Located { value: "Hi.", pasted: "Hello there.", anchor: .Some(3), expected: .None }
+        Located { value: "Hi. Hello there.", pasted: "", anchor: .Some(16), expected: .None }
+        Located { value: "\u{1F600} ok", pasted: " ok", anchor: .Some(5), expected: units(2, 5) }
+        Located { value: "a\u{1F600}b", pasted: "\u{1F600}", anchor: .Some(3), expected: units(1, 3) }
+        // ADR 0005 D182
+        Located { value: "Hi. Hello there.\u{A0}", pasted: "Hello there. ", anchor: .Some(17), expected: units(4, 17) }
+        Located { value: "Hi. Hello there. ", pasted: "Hello there.\u{A0}", anchor: .Some(17), expected: .None }
+    ]
+    for c in cases { std.test.assert_eq(c.value, "${pasted_range(c.pasted, c.value, c.anchor)}", "${c.expected}") }
+}
+
+priv struct FailedCheck { front: Option<str>, field: Option<EditableField> }
+
+test "every failed check refuses" {
+    let field = an_editable(.Some("Hi. Hello there. More"))
+    let notes: Option<str> = .Some("com.apple.Notes")
+    let cases: Vec<FailedCheck> = [
+        FailedCheck { front: .Some("com.apple.mail"), field: .Some(field.clone()) }
+        FailedCheck { front: .None, field: .Some(field.clone()) }
+        FailedCheck { front: notes.clone(), field: .None }
+        FailedCheck { front: notes.clone(), field: .Some(EditableField { is_secure: true, ..an_editable(.None) }) }
+        FailedCheck { front: notes.clone(), field: .Some(EditableField { is_editable: false, is_selected_text_settable: false, ..an_editable(.Some("Hi. Hello there. More")) }) }
+        FailedCheck { front: notes.clone(), field: .Some(an_editable(.None)) }
+        FailedCheck { front: notes.clone(), field: .Some(an_editable(.Some("Hi. Hello, there. More"))) }
+    ]
+    for c in cases { assert UndoDecision.of(a_receipt(), c.front, c.field) is .Refuse(_) }
+}
+
+test "a receipt without a bundle id is never undone" {
+    let receipt = a_receipt()
+    receipt.bundle_id = .None
+    let decision = UndoDecision.of(receipt, .None, .Some(an_editable(.Some("Hi. Hello there. More"))))
+    assert decision == .Refuse { reason: "The app the text went to is not in front." }
+}

@@ -23,7 +23,7 @@ pub fn normalized(text: str) -> str {
         } else {
             let (plain, count) = folded(c, next - at)
             if count == 0 { out.push(text[at..next]) }
-            for _ in 0..count { out.push_byte(plain) }
+            for _ in 0..count { out.push_byte(plain & 127) }
         }
         at = next
     }
@@ -36,11 +36,12 @@ pub fn normalized(text: str) -> str {
 priv struct Mark { plain: u8, from: u32, to: u32, lo: u32, hi: u32 }
 
 // ADR 0005 D219
-priv fn marks_of(text: str) -> Vec<Mark> {
-    let out: Vec<Mark> = Vec.with_capacity(text.len())
+/// The marks of `text` from byte `from` on, with nothing but ASCII before it.
+priv fn marks_of(text: str, from: u64) -> Vec<Mark> {
+    let out: Vec<Mark> = Vec.with_capacity(text.len() - from)
     let bytes: [u8] = text
-    let at: u64 = 0
-    let units: u32 = 0
+    let at = from
+    let units = from.to_u32()
     while at < bytes.len() {
         let b = bytes[at]
         // Two ASCII bytes in a row are two characters, except CR LF, which is white space either way.
@@ -69,6 +70,7 @@ priv fn marks_of(text: str) -> Vec<Mark> {
 
 /// The plain character a grapheme of `len` bytes that starts with `c` stands for and how many of it, or a count of 0 for one that is itself.
 priv fn folded(c: u32, len: u64) -> (u8, u64) {
+    if len == 1 { return (c.to_u8(), 1) }
     // Every stand-in is one scalar of three bytes.
     if len != 3 { return (0, 0) }
     match c {
@@ -89,11 +91,12 @@ pub fn locate(pasted: str, value: str, anchors: [i64]) -> Option<awaaz.core.Rang
 /// `locate` for a caller that has the units of `value`.
 priv fn locate_in(pasted: str, value: str, units: [u16], anchors: [i64]) -> Option<awaaz.core.Range> {
     if anchors.is_empty() { return .None }
-    let wanted = marks_of(pasted)
-    let field = marks_of(value)
-    if wanted.is_empty() || field.len() < wanted.len() { return .None }
+    let wanted = marks_of(pasted, 0)
+    if wanted.is_empty() { return .None }
     let leading = edge_white(pasted, true)
     let trailing = edge_white(pasted, false)
+    let field = marks_of(value, first_needed(value, wanted.len(), trailing, anchors))
+    if field.len() < wanted.len() { return .None }
     let best: Option<(awaaz.core.Range, i64)> = .None
     let tied = false
     let last = wanted.len() - 1
@@ -117,6 +120,22 @@ priv fn locate_in(pasted: str, value: str, units: [u16], anchors: [i64]) -> Opti
     }
     if tied { return .None }
     match best { .Some(b) => .Some(b.0), .None => .None }
+}
+
+/// A byte of `value` that every place near an anchor starts at or after, past text no place needs. The text up to it is ASCII, so it is a UTF-16 offset too.
+priv fn first_needed(value: str, marks: u64, trailing: u64, anchors: [i64]) -> u64 {
+    let nearest = std.i64.MAX
+    for a in anchors { nearest = std.num.min(nearest, a) }
+    let end = nearest - ANCHOR_SLACK - trailing.to_i64()
+    if end <= 0 { return 0 }
+    let bytes: [u8] = value
+    let at = std.bytes.find_non_ascii(bytes, 0, std.num.min(end.to_u64(), bytes.len()))
+    let left = marks + 1
+    while at > 0 && left > 0 {
+        at -= 1
+        if bytes[at] > 32 { left -= 1 }
+    }
+    at
 }
 
 priv fn could_reach(end: i64, trailing: u64, anchors: [i64]) -> bool {
