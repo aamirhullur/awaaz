@@ -38,18 +38,42 @@ priv const HID_SYSTEM_STATE: i32 = 1
 priv const COMBINED_SESSION_STATE: i32 = 0
 priv const HID_TAP: u32 = 0
 
+/// One raw key event, for a self-test that plays the person.
+@derive(Copy)
+pub struct KeyPost {
+    code: u16
+    flags: u64
+    is_down: bool
+    /// What the hotkey tap tells Awaaz's own keys by; 0 for a person's.
+    user_data: i64
+}
+
+/// Posts at the HID tap as the hardware would; a modifier's code makes a flags changed event.
+pub fn KeyPost.post(k: KeyPost) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(event) = key_event(k) else { return false }
+    Keys.post(HID_TAP, event)
+    true
+}
+
+priv fn key_event(k: KeyPost) -> Option<awaaz.appkit.Obj> needs { Ax, Keys } {
+    let .Some(source) = Ax.adopt(Keys.source(HID_SYSTEM_STATE)) else { return .None }
+    // ADR 0004 D87
+    Keys.set_user_data(source, k.user_data)
+    let .Some(event) = Ax.adopt(Keys.key_event(source, k.code, k.is_down)) else { return .None }
+    Keys.set_flags(event, k.flags)
+    .Some(event)
+}
+
 // ADR 0005 D248
 /// Posts a key down and a key up as HID system state events, tagged as Awaaz's own; false when the system makes no event.
 pub fn post_key(code: u16, flags: u64) -> bool needs { awaaz.appkit.Objc, Ax, Keys } {
     let pool = awaaz.appkit.Objc.pool_push()
     defer awaaz.appkit.Objc.pool_pop(pool)
-    let .Some(source) = Ax.adopt(Keys.source(HID_SYSTEM_STATE)) else { return false }
-    // ADR 0004 D87
-    Keys.set_user_data(source, awaaz.core.PersonKeys.AWAAZ_TAG)
-    let .Some(down) = Ax.adopt(Keys.key_event(source, code, true)) else { return false }
-    let .Some(up) = Ax.adopt(Keys.key_event(source, code, false)) else { return false }
-    Keys.set_flags(down, flags)
-    Keys.set_flags(up, flags)
+    let own = awaaz.core.PersonKeys.AWAAZ_TAG
+    let .Some(down) = key_event(KeyPost { code, flags, is_down: true, user_data: own }) else { return false }
+    let .Some(up) = key_event(KeyPost { code, flags, is_down: false, user_data: own }) else { return false }
     Keys.post(HID_TAP, down)
     Keys.post(HID_TAP, up)
     true

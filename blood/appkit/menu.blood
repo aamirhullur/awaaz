@@ -83,6 +83,7 @@ pub extern service MenuSys {
     @objc("setDelegate:") priv fn set_delegate(menu: Obj, d: Obj)
     @objc("addItem:") priv fn add_item(menu: Obj, item: Obj)
     @objc("numberOfItems") priv fn number_of_items(menu: Obj) -> i64
+    @objc("performActionForItemAtIndex:") priv fn perform_item(menu: Obj, i: i64)
     @objc("cancelTracking") priv fn cancel_tracking(menu: Obj)
     @objc("separatorItem") priv fn separator(c: Class) -> Obj
     @objc("sectionHeaderWithTitle:") priv fn section_header(c: Class, title: Obj) -> Obj
@@ -333,6 +334,13 @@ pub fn StatusItem.close_menu(s: StatusItem) needs { MenuSys } {
 /// How many items the menu holds, for a self-test.
 pub fn StatusItem.menu_count(s: StatusItem) -> i64 needs { MenuSys } {
     if s.menu is .Some(menu) { MenuSys.number_of_items(menu) } else { 0 }
+}
+
+/// Chooses the item at an index as a click would, for a self-test.
+pub fn StatusItem.choose(s: StatusItem, index: i64) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if s.menu is .Some(menu) { MenuSys.perform_item(menu, index) }
 }
 
 pub fn StatusItem.set_visible(s: StatusItem, visible: bool) needs { MenuSys } {

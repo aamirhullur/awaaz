@@ -1,10 +1,13 @@
-/// A self-test of the macOS layers: one JSON line per check.
+/// A self-test of the macOS layers: one JSON line per check. See STATUS.txt for how to run it.
 Package {
     name: "awaaz.probe"
     entry: "awaaz.probe.main"
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.hotkey" }
         Dep { name: "awaaz.appkit", allow_ffi: true }
+        Dep { name: "awaaz.input", allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["alarm"] }
+    ffi: Ffi { symbols: ["_NSGetExecutablePath", "alarm", "getpid", "kill"] }
 }

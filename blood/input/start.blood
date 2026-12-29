@@ -13,6 +13,13 @@ priv fn app_element(pid: i32) -> Option<awaaz.appkit.Obj> needs { Ax } {
     .Some(app)
 }
 
+/// Whether a request to pid may start on this thread.
+pub fn may_ask(pid: i32) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    app_element(pid).is_some()
+}
+
 /// The focused application: the system-wide element's on the main thread; off it, the one the main thread looked up for this request, never Awaaz.
 priv fn focused_app(focused: Option<i32>) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
     if Ax.is_main_thread() == 0 {

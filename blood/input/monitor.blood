@@ -144,7 +144,9 @@ pub fn HotkeyMonitor.start(m: HotkeyMonitor, move out: std.sync.Sink<awaaz.hotke
                 std.sys.Thread.join(move thread)
                 return false
             }
-            m.running.with({ mut r => r = .Some(Running { thread, commands: sender, ready }) })
+            let next = Option.Some(Running { thread, commands: sender, ready })
+            // `stop` emptied it, so there is nothing to end.
+            end_running(move m.running.with({ mut r => std.mem.replace(mut r, move next) }))
             true
         }
     }
@@ -174,7 +176,10 @@ priv fn HotkeyMonitor.tell(m: HotkeyMonitor, c: Command) needs { awaaz.appkit.Ob
 // ADR 0004 D77
 /// Removes the tap and closes the sink; safe to call more than once.
 pub fn HotkeyMonitor.stop(m: HotkeyMonitor) needs { awaaz.appkit.Objc, Ax, Tap } {
-    let taken = m.running.with({ mut r => std.mem.replace(mut r, Option<Running>.None) })
+    end_running(move m.running.with({ mut r => std.mem.replace(mut r, Option<Running>.None) }))
+}
+
+priv fn end_running(move taken: Option<Running>) needs { awaaz.appkit.Objc, Ax, Tap } {
     let .Some(running) = move taken else { return }
     let pool = awaaz.appkit.Objc.pool_push()
     defer awaaz.appkit.Objc.pool_pop(pool)
@@ -202,15 +207,9 @@ pub fn HotkeyMonitor.combo_key(m: HotkeyMonitor, is_down: bool, at: f64, seen_ns
 }
 
 pub fn HotkeyMonitor.close(move m: HotkeyMonitor) needs { awaaz.appkit.Objc, Ax, Tap } {
-    m.stop()
     let HotkeyMonitor { hotkey: _, keys, running } = move m
     std.sync.Shared.release(move keys)
-    // `stop` emptied it.
-    if move std.sync.Mutex.into_inner(move running) is .Some(left) {
-        let Running { thread, commands, .. } = move left
-        std.sync.Sink.release(move commands)
-        std.sys.Thread.join(move thread)
-    }
+    end_running(std.sync.Mutex.into_inner(move running))
 }
 
 /// The key tap and its run loop source.
@@ -321,4 +320,13 @@ priv fn add_key_tap(events: u64) -> Option<KeyTap> needs { awaaz.appkit.Objc, Ax
         return .None
     }
     .Some(KeyTap { tap, source })
+}
+
+// ADR 0013 D313
+/// `HotkeyWatching` over a monitor. Key combos also need `Combos` and `combo_key`, which the main loop feeds.
+pub layer LiveHotkey(m: view HotkeyMonitor): awaaz.hotkey.HotkeyWatching needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, Ax, Tap, std.sys.Clock, std.sys.Threads } {
+    fn is_active() -> bool { m.is_active() }
+    fn start(move out: std.sync.Sink<awaaz.hotkey.KeyEdge>) { let _ = m.start(move out) }
+    fn stop() { m.stop() }
+    fn watch_keys(watched: bool, read: u64) { m.watch_keys(watched, read) }
 }

@@ -96,6 +96,11 @@ pub extern service AppSys {
 
     @objc("mainBundle") priv fn main_bundle(c: Class) -> Obj
 
+    @objc_class("NSDate") priv fn ns_date() -> Class
+    @objc("dateWithTimeIntervalSinceNow:") priv fn date_in(c: Class, seconds: f64) -> Obj
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
+    @objc("sendEvent:") priv fn send_event(app: Obj, e: Obj)
+    @objc("finishLaunching") priv fn finish_launching(app: Obj)
     @objc_class("NSProcessInfo") priv fn ns_process_info() -> Class
     @objc("processInfo") priv fn process_info(c: Class) -> Obj
     @objc("isOperatingSystemAtLeastVersion:") priv fn os_at_least(o: Obj, move v: OsVersion) -> bool
@@ -126,6 +131,25 @@ priv fn policy_raw(p: ActivationPolicy) -> i64 {
 
 pub fn activation_policy() -> ActivationPolicy needs { AppSys } {
     match AppSys.policy(app()) { 0 => .Regular, 1 => .Accessory, _ => .Prohibited }
+}
+
+/// Brings `NSApplication` up for a program that has no `ui.app.Runner`.
+pub fn launch_app(p: ActivationPolicy) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let _ = set_activation_policy(p)
+    AppSys.finish_launching(app())
+}
+
+/// Handles the application's events for up to `seconds`, for a program that has no
+/// `ui.app.Runner`. Returns after the first event, or when the time is up.
+pub fn pump_app(seconds: f64) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let until = AppSys.date_in(AppSys.ns_date(), seconds)
+    if AppSys.next_event(app(), 0xFFFF_FFFF_FFFF_FFFF, until, ns("kCFRunLoopDefaultMode"), true) is .Some(e) {
+        AppSys.send_event(app(), e)
+    }
 }
 
 pub fn activate_app() needs { AppSys } { AppSys.activate(app()) }
