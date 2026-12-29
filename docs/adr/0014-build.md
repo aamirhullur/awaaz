@@ -964,3 +964,15 @@ Where a hit is right, the rule lists the file, how many hits it holds and why, a
 Three things a scan of the app cannot see are checked by running them. `verify.py --self-test` now gives `verify` a stand-in for the build and the bundle, so a run whose tests failed, hung or never ran must fail and must drop an earlier pass, and it runs a bundle that never ends, which must be stopped with the process it started. `e2e-selftest.sh` (ADR 0013 D336) had guarded three past bugs with no workflow running it, so the E2E workflow runs it before it builds, and a rule fails on any self-test in `script/` that no workflow runs.
 
 What this gives up: a scan reads one file at a time and knows no types, so it finds the spellings it was written for. The same mistake in a new spelling, or spread over two functions, passes, and one `await` in a detached task's body clears it whatever else the body does. Three rules (`fixed-delay`, `wall-clock` and `commit-per-item`) list more right uses than their bugs had wrong ones; they stay because each new use is worth a sentence of why. A rule was left out when most of what it found on main was right and no such list would settle it, such as a clock advanced with nobody yet waiting on it.
+
+### D145. The screenshot suite is split by how long its tests took
+
+Where: `script/verify.py` (ONE_AT_A_TIME, report_of, times_in, remember, last_times, shards, self_test)
+
+AwaazUITests runs in four processes, and each got the same number of tests. The tests draw on the main thread one at a time, so a process takes as long as its tests added together, and those differ a lot: on 2026-12-29 the four took 36, 112, 180 and 62 s, since two suites that film long takes had landed in one process, and the check waited for that one.
+
+The test library now writes a report of each test's seconds, and the result verify.py keeps for a passed target (D142) holds them. The next run deals the suites out by those seconds, the longest first onto the emptiest process. A test with no time yet counts as an average one, and with no times at all every test counts the same, as before. Main's cache and the record a pull request hands to main both carry the results, so a new branch starts with main's times.
+
+Only a target whose tests run one at a time has times that add up. AwaazTests' tests wait beside each other, so a test's seconds there are mostly other tests', and it is still split by count (D143).
+
+Sweep run 52464287713 (2026-12-29) took turns on one runner: the longest of the four processes took 229 and 209 s split by count, and 136 and 127 s split by time.
