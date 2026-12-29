@@ -1,0 +1,12 @@
+namespace awaaz.probe
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.Unsafe } {
+    provide { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PermissionSys, awaaz.appkit.PipeSys, objc.BlockSys, objc.DarwinBlockRuntime } {
+        let p = awaaz.appkit.EventPipe.open() ?? awaaz.appkit.EventPipe { read_fd: -1, write_fd: -1 }
+        awaaz.appkit.ask_microphone(p)
+        awaaz.appkit.ask_calendar(p)
+        std.sys.Stdio.eprintln("${awaaz.appkit.screens()}")
+        0
+    }}
+}

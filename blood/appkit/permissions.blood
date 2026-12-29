@@ -1,0 +1,93 @@
+/// The state of the permissions Awaaz asks for, and the prompts. A prompt answers later, from
+/// another thread, with `EVENT_MICROPHONE_ANSWERED` or `EVENT_CALENDAR_ANSWERED`.
+namespace awaaz.appkit
+
+@derive(Copy, Eq, Show)
+pub enum PermissionStatus { Unknown, NotDetermined, Granted, Denied }
+
+/// From `AVAuthorizationStatus`.
+pub fn PermissionStatus.from_capture(status: i64) -> PermissionStatus {
+    match status { 0 => .NotDetermined, 1 | 2 => .Denied, 3 => .Granted, _ => .Unknown }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CalendarPermission { Undecided, Granted, AddOnly, Denied }
+
+/// From `EKAuthorizationStatus`: 3 is full access and 4 write only.
+pub fn CalendarPermission.from_event_kit(status: i64) -> CalendarPermission {
+    match status { 0 => .Undecided, 3 => .Granted, 4 => .AddOnly, _ => .Denied }
+}
+
+pub extern service PermissionSys {
+    @objc_class("AVCaptureDevice") priv fn av_capture_device() -> Class
+    @objc_class("EKEventStore") priv fn ek_event_store() -> Class
+    @objc("authorizationStatusForMediaType:") priv fn capture_status(c: Class, kind: Obj) -> i64
+    @objc("authorizationStatusForEntityType:") priv fn calendar_status(c: Class, kind: u64) -> i64
+    @objc("requestAccessForMediaType:completionHandler:") priv fn ask_capture(c: Class, kind: Obj, done: objc.OnceBlock<fn(u8) -> ()>)
+    @objc("requestFullAccessToEventsWithCompletion:") priv fn ask_calendar(store: Obj, done: objc.OnceBlock<fn(u8, u64) -> ()>)
+    @objc_block("once") priv fn capture_block(f: u8 -> ()) -> objc.OnceBlock<fn(u8) -> ()>
+    @objc_block("once") priv fn calendar_block(f: (u8, u64) -> ()) -> objc.OnceBlock<fn(u8, u64) -> ()>
+    priv fn is_trusted() -> bool = "AXIsProcessTrusted"
+    priv fn is_trusted_with(options: Obj) -> bool = "AXIsProcessTrustedWithOptions"
+}
+
+/// `AVMediaTypeAudio`.
+priv const AUDIO: str = "soun"
+
+pub const ACCESSIBILITY_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+pub const MICROPHONE_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+pub fn microphone_permission() -> PermissionStatus needs { Objc, PermissionSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    PermissionStatus.from_capture(PermissionSys.capture_status(PermissionSys.av_capture_device(), ns(AUDIO)))
+}
+
+/// Asks once; when the person decided already it answers at once with that. The event's tag is 1
+/// when granted.
+pub fn ask_microphone(pipe: EventPipe) needs { Objc, PermissionSys, PipeSys, objc.BlockRuntime } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let fd = pipe.write_fd
+    let done = PermissionSys.capture_block({ granted => answer(fd, EVENT_MICROPHONE_ANSWERED, granted) })
+    PermissionSys.ask_capture(PermissionSys.av_capture_device(), ns(AUDIO), done)
+    objc.once_block_release(move done)
+}
+
+priv fn answer(fd: i32, kind: u32, granted: u8) needs { PipeSys } {
+    let tag: i32 = if granted != 0 { 1 } else { 0 }
+    post_event(fd, Event { kind, tag, at: 0.0, seen_ns: 0, extra: 0 })
+}
+
+// ADR 0010 D72
+/// Trusted or not: the system does not tell a refusal from never having been asked.
+pub fn accessibility_permission() -> PermissionStatus needs { PermissionSys } {
+    if PermissionSys.is_trusted() { .Granted } else { .NotDetermined }
+}
+
+// ADR 0010 D73
+pub fn ask_accessibility() -> PermissionStatus needs { Objc, PermissionSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let options = ns_dictionary()
+    // ADR 0010 D74
+    Objc.put(options, Objc.number_bool(Objc.ns_number(), true), ns("AXTrustedCheckOptionPrompt"))
+    if PermissionSys.is_trusted_with(options) { .Granted } else { .NotDetermined }
+}
+
+pub fn calendar_permission() -> CalendarPermission needs { PermissionSys } {
+    CalendarPermission.from_event_kit(PermissionSys.calendar_status(PermissionSys.ek_event_store(), 0))
+}
+
+/// Asks for full access to events. Making the store can wait on the calendar daemon, so call it
+/// off the main thread (ADR 0012 D65). The event's tag is 1 when granted. The store is never
+/// released, since one let go before the person answers may never answer.
+pub fn ask_calendar(pipe: EventPipe) needs { Objc, PermissionSys, PipeSys, objc.BlockRuntime } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let store = Objc.new(PermissionSys.ek_event_store())
+    let fd = pipe.write_fd
+    let done = PermissionSys.calendar_block({ granted, _error => answer(fd, EVENT_CALENDAR_ANSWERED, granted) })
+    PermissionSys.ask_calendar(store, done)
+    objc.once_block_release(move done)
+}

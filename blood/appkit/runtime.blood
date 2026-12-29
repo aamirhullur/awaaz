@@ -1,0 +1,162 @@
+/// The Objective-C and Core Foundation base every other file here stands on.
+///
+/// `Obj` is one handle for `NS*` and `CF*` objects, which are toll-free bridged. It is a plain
+/// address: it neither retains nor releases. Every public function of this package opens its own
+/// autorelease pool, because calls from Blood code run outside AppKit's.
+namespace awaaz.appkit
+
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Class { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Sel { priv raw: u64 }
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Range { location: i64, length: i64 }
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Point { x: f64, y: f64 }
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Size { width: f64, height: f64 }
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Rect { origin: Point, size: Size }
+
+pub fn Rect.new(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect { origin: Point { x, y }, size: Size { width, height } }
+}
+
+/// `CGRectContainsPoint`: the low edges are inside, the high edges are not.
+pub fn Rect.contains(r: Rect, p: Point) -> bool {
+    p.x >= r.origin.x && p.x < r.origin.x + r.size.width
+        && p.y >= r.origin.y && p.y < r.origin.y + r.size.height
+}
+
+pub const NOT_FOUND: i64 = 9223372036854775807
+pub const UTF8: u64 = 4
+priv const CF_UTF8: u32 = 0x0800_0100
+
+pub fn Obj.same(a: Obj, b: Obj) -> bool { a.raw == b.raw }
+
+/// The address, for a C function another package declares with a `u64`.
+pub fn Obj.address(o: Obj) -> u64 { o.raw }
+
+/// The object at an address C handed over. The caller vouches for it.
+pub fn Obj.at(raw: u64) -> Option<Obj> needs { std.Unsafe } {
+    if raw == 0 { .None } else { .Some(Obj { raw }) }
+}
+
+pub extern service Objc {
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Obj = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn autorelease(o: Obj) -> Obj = "objc_autorelease"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn class_named(name: std.ffi.CStr) -> Option<Class> = "objc_getClass"
+    fn class_pair(sup: Class, name: std.ffi.CStr, extra: u64) -> Option<Class> = "objc_allocateClassPair"
+    fn class_register(c: Class) = "objc_registerClassPair"
+    fn class_method(c: Class, s: Sel, imp: std.ffi.CFn<fn(u64, u64, u64) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn instance(c: Class, extra: u64) -> Obj = "class_createInstance"
+    fn indexed_ivars(o: Obj) -> std.ffi.MutPtr<i32> = "object_getIndexedIvars"
+
+    @objc("alloc") fn alloc(c: Class) -> Obj
+    @objc("init") fn init(o: Obj) -> Obj
+    @objc("new") fn new(c: Class) -> Obj
+    @objc("isKindOfClass:") fn is_kind(o: Obj, c: Class) -> bool
+    @objc("respondsToSelector:") fn responds(o: Obj, s: Sel) -> bool
+
+    @objc_class("NSObject") fn ns_object() -> Class
+    @objc_class("NSString") fn ns_string() -> Class
+    @objc_class("NSNumber") fn ns_number() -> Class
+    @objc_class("NSData") fn ns_data() -> Class
+    @objc_class("NSArray") fn ns_array() -> Class
+    @objc_class("NSMutableArray") fn ns_mutable_array() -> Class
+    @objc_class("NSMutableDictionary") fn ns_mutable_dictionary() -> Class
+    @objc_class("NSURL") fn ns_url() -> Class
+
+    @objc("initWithBytes:length:encoding:") priv fn string_bytes(o: Obj, bytes: [u8], encoding: u64) -> Option<Obj>
+    priv fn cf_length(s: Obj) -> i64 = "CFStringGetLength"
+    priv fn cf_bytes(s: Obj, move range: Range, encoding: u32, loss: u8, external: u8, @ptr mut out: [u8], cap: i64, mut used: i64) -> i64 = "CFStringGetBytes"
+    priv fn cf_characters(s: Obj, move range: Range, @ptr mut out: [u16]) = "CFStringGetCharacters"
+
+    @objc("numberWithBool:") fn number_bool(c: Class, v: bool) -> Obj
+    @objc("numberWithLongLong:") fn number_i64(c: Class, v: i64) -> Obj
+    @objc("numberWithDouble:") fn number_f64(c: Class, v: f64) -> Obj
+    @objc("boolValue") fn bool_value(o: Obj) -> bool
+    @objc("longLongValue") fn i64_value(o: Obj) -> i64
+    @objc("doubleValue") fn f64_value(o: Obj) -> f64
+
+    @objc("dataWithBytes:length:") priv fn data_bytes(c: Class, bytes: [u8]) -> Obj
+    @objc("length") priv fn data_length(o: Obj) -> u64
+    @objc("getBytes:length:") priv fn data_copy(o: Obj, mut out: [u8])
+
+    @objc("array") priv fn array_new(c: Class) -> Obj
+    @objc("count") fn count(o: Obj) -> u64
+    @objc("objectAtIndex:") fn at(o: Obj, i: u64) -> Obj
+    @objc("addObject:") fn add(o: Obj, item: Obj)
+
+    @objc("dictionary") priv fn dictionary_new(c: Class) -> Obj
+    @objc("objectForKey:") fn get(o: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") fn put(o: Obj, value: Obj, key: Obj)
+
+    @objc("URLWithString:") priv fn url_string(c: Class, s: Obj) -> Option<Obj>
+    @objc("fileURLWithPath:") priv fn url_path(c: Class, s: Obj) -> Obj
+    @objc("localizedDescription") fn error_text(o: Obj) -> Option<Obj>
+}
+
+/// An autoreleased `NSString`. It lives until the caller's pool ends.
+pub fn ns(s: str) -> Obj needs { Objc } {
+    let made = Objc.string_bytes(Objc.alloc(Objc.ns_string()), std.bytes.of_str(s), UTF8)
+    // A `str` is valid UTF-8, the one thing that makes this initializer answer nil.
+    let .Some(text) = made else { return Objc.autorelease(Objc.new(Objc.ns_string())) }
+    Objc.autorelease(text)
+}
+
+/// The text of an `NSString` or `CFString`. A lone surrogate becomes U+FFFD, as it does in Swift.
+pub fn text_of(o: Obj) -> str needs { Objc } {
+    let units = Objc.cf_length(o)
+    if units <= 0 { return "" }
+    let out = Vec.zeroed_u8(units.to_u64() * 3)
+    let used: i64 = 0
+    let whole = Range { location: 0, length: units }
+    let done = Objc.cf_bytes(o, move whole, CF_UTF8, 0, 0, mut out.view_of_mut(), units * 3, mut used)
+    if done == units {
+        out.truncate(used.to_u64())
+        return Vec.into_str_lossy(move out)
+    }
+    let wide = Vec.filled<u16>(units.to_u64(), 0)
+    let again = Range { location: 0, length: units }
+    Objc.cf_characters(o, move again, mut wide.view_of_mut())
+    std.utf16.utf16_to_utf8_lossy(wide)
+}
+
+pub fn text_or_none(o: Option<Obj>) -> Option<str> needs { Objc } {
+    if o is .Some(s) { .Some(text_of(s)) } else { .None }
+}
+
+/// An `NSString` read as text, and nothing for any other object.
+pub fn string_value(o: Obj) -> Option<str> needs { Objc } {
+    if Objc.is_kind(o, Objc.ns_string()) { .Some(text_of(o)) } else { .None }
+}
+
+pub fn ns_data(bytes: [u8]) -> Obj needs { Objc } {
+    Objc.data_bytes(Objc.ns_data(), bytes)
+}
+
+pub fn bytes_of(data: Obj) -> Vec<u8> needs { Objc } {
+    let out = Vec.zeroed_u8(Objc.data_length(data))
+    if out.len() > 0 { Objc.data_copy(data, mut out.view_of_mut()) }
+    out
+}
+
+pub fn ns_array() -> Obj needs { Objc } { Objc.array_new(Objc.ns_mutable_array()) }
+pub fn ns_dictionary() -> Obj needs { Objc } { Objc.dictionary_new(Objc.ns_mutable_dictionary()) }
+
+pub fn strings_of(array: Obj) -> Vec<str> needs { Objc } {
+    let out = Vec.new<str>()
+    for i in 0..Objc.count(array) { out.push(text_of(Objc.at(array, i))) }
+    out
+}
+
+pub fn url_of(s: str) -> Option<Obj> needs { Objc } { Objc.url_string(Objc.ns_url(), ns(s)) }
+pub fn file_url(path: str) -> Obj needs { Objc } { Objc.url_path(Objc.ns_url(), ns(path)) }

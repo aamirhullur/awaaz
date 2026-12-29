@@ -1,0 +1,170 @@
+/// `UserDefaults`, and the settings of other domains that Awaaz reads. Any thread.
+namespace awaaz.appkit
+
+pub extern service DefaultsSys {
+    @objc_class("NSUserDefaults") priv fn ns_user_defaults() -> Class
+    @objc("standardUserDefaults") priv fn standard(c: Class) -> Obj
+    @objc("initWithSuiteName:") priv fn suite(o: Obj, name: Obj) -> Option<Obj>
+    @objc("objectForKey:") priv fn object(d: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") priv fn set(d: Obj, value: Obj, key: Obj)
+    @objc("removeObjectForKey:") priv fn remove(d: Obj, key: Obj)
+    @objc("removePersistentDomainForName:") priv fn remove_domain(d: Obj, name: Obj)
+}
+
+/// One defaults domain. `close` lets it go.
+pub linear struct Defaults { priv object: Obj }
+
+pub fn Defaults.standard() -> Defaults needs { Objc, DefaultsSys } {
+    Defaults { object: Objc.retain(DefaultsSys.standard(DefaultsSys.ns_user_defaults())) }
+}
+
+/// Another domain, none when the name is this app's own or the global one.
+pub fn Defaults.suite(name: str) -> Option<Defaults> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let made = DefaultsSys.suite(Objc.alloc(DefaultsSys.ns_user_defaults()), ns(name))
+    if made is .Some(object) { .Some(Defaults { object }) } else { .None }
+}
+
+pub fn Defaults.close(move d: Defaults) needs { Objc } {
+    let Defaults { object } = d
+    Objc.release(object)
+}
+
+pub fn Defaults.text(d: Defaults, key: str) -> Option<str> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = DefaultsSys.object(d.object, ns(key)) else { return .None }
+    string_value(o)
+}
+
+/// A stored number or boolean as an integer, none when the key holds something else, as
+/// `object(forKey:) as? Int` is.
+pub fn Defaults.int(d: Defaults, key: str) -> Option<i64> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = DefaultsSys.object(d.object, ns(key)) else { return .None }
+    if Objc.is_kind(o, Objc.ns_number()) { .Some(Objc.i64_value(o)) } else { .None }
+}
+
+pub fn Defaults.double(d: Defaults, key: str) -> Option<f64> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = DefaultsSys.object(d.object, ns(key)) else { return .None }
+    if Objc.is_kind(o, Objc.ns_number()) { .Some(Objc.f64_value(o)) } else { .None }
+}
+
+pub fn Defaults.bool(d: Defaults, key: str) -> Option<bool> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = DefaultsSys.object(d.object, ns(key)) else { return .None }
+    if Objc.is_kind(o, Objc.ns_number()) { .Some(Objc.bool_value(o)) } else { .None }
+}
+
+pub fn Defaults.data(d: Defaults, key: str) -> Option<Vec<u8>> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = DefaultsSys.object(d.object, ns(key)) else { return .None }
+    if Objc.is_kind(o, Objc.ns_data()) { .Some(bytes_of(o)) } else { .None }
+}
+
+/// The text items of a stored array, none when the key holds no array.
+pub fn Defaults.texts(d: Defaults, key: str) -> Option<Vec<str>> needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = DefaultsSys.object(d.object, ns(key)) else { return .None }
+    if !Objc.is_kind(o, Objc.ns_array()) { return .None }
+    let out = Vec.new<str>()
+    for i in 0..Objc.count(o) { if string_value(Objc.at(o, i)) is .Some(s) { out.push(s.clone()) } }
+    .Some(out)
+}
+
+pub fn Defaults.set_text(d: Defaults, key: str, value: str) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.set(d.object, ns(value), ns(key))
+}
+
+pub fn Defaults.set_int(d: Defaults, key: str, value: i64) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.set(d.object, Objc.number_i64(Objc.ns_number(), value), ns(key))
+}
+
+pub fn Defaults.set_double(d: Defaults, key: str, value: f64) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.set(d.object, Objc.number_f64(Objc.ns_number(), value), ns(key))
+}
+
+pub fn Defaults.set_bool(d: Defaults, key: str, value: bool) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.set(d.object, Objc.number_bool(Objc.ns_number(), value), ns(key))
+}
+
+pub fn Defaults.set_data(d: Defaults, key: str, value: [u8]) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.set(d.object, ns_data(value), ns(key))
+}
+
+pub fn Defaults.set_texts(d: Defaults, key: str, values: [str]) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let list = ns_array()
+    for value in values { Objc.add(list, ns(value)) }
+    DefaultsSys.set(d.object, list, ns(key))
+}
+
+pub fn Defaults.remove(d: Defaults, key: str) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.remove(d.object, ns(key))
+}
+
+/// Deletes a whole domain, for a self-test's own.
+pub fn Defaults.remove_domain(d: Defaults, name: str) needs { Objc, DefaultsSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    DefaultsSys.remove_domain(d.object, ns(name))
+}
+
+// ADR 0004 D13
+@derive(Copy, Eq, Show)
+pub enum GlobeKeyUsage {
+    DoNothing
+    ChangeInputSource
+    ShowEmojiAndSymbols
+    StartDictation
+    // ADR 0004 D14
+    SystemDefault
+}
+
+// ADR 0004 D15
+pub const GLOBE_KEY_DOMAIN: str = "com.apple.HIToolbox"
+pub const GLOBE_KEY: str = "AppleFnUsageType"
+pub const GLOBE_KEY_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+
+// ADR 0004 D16
+pub fn GlobeKeyUsage.from_stored(value: Option<i64>) -> GlobeKeyUsage {
+    match value {
+        .Some(0) => .DoNothing
+        .Some(1) => .ChangeInputSource
+        .Some(2) => .ShowEmojiAndSymbols
+        .Some(3) => .StartDictation
+        _ => .SystemDefault
+    }
+}
+
+pub fn GlobeKeyUsage.current() -> GlobeKeyUsage needs { Objc, DefaultsSys } {
+    let .Some(d) = Defaults.suite(GLOBE_KEY_DOMAIN) else { return .SystemDefault }
+    let stored = d.int(GLOBE_KEY)
+    Defaults.close(move d)
+    GlobeKeyUsage.from_stored(stored)
+}
+
+// ADR 0004 D12
+pub fn GlobeKeyUsage.is_done(u: Option<GlobeKeyUsage>, hotkey_uses_fn: bool) -> bool {
+    !hotkey_uses_fn || u == .Some(.DoNothing)
+}

@@ -1,0 +1,410 @@
+/// The menu bar item and its menu (Sources/Awaaz/MenuBar). Main thread only.
+///
+/// A choice arrives as an `EVENT_MENU` whose tag is the entry's id. While the menu is open AppKit
+/// runs its own loop inside the app's event call, so the app's loop stands still until it closes;
+/// the choice is in the pipe by then.
+namespace awaaz.appkit
+
+/// Which picture the item shows. The first four are Awaaz's own images, the last two SF Symbols.
+@derive(Copy, Eq, Show)
+pub enum StatusIcon { Idle, Listening, Writing, Paused, Attention, Error }
+
+@derive(Eq, Show)
+pub enum MenuEntry {
+    /// A line of text that cannot be chosen.
+    Line(str)
+    /// The heading of the lines after it.
+    Header(str)
+    Separator
+    Action(MenuAction)
+    Submenu { title: str, entries: Vec<MenuEntry> }
+}
+
+@derive(Eq, Show)
+pub struct MenuAction {
+    id: i32
+    title: str
+    enabled: bool = true
+    checked: bool = false
+    /// The key shown beside the title, empty for none. The menu acts on it only while it is open.
+    key: str = ""
+    mods: KeyMods = KeyMods { command: true }
+}
+
+@derive(Copy, Eq, Show)
+pub struct KeyMods {
+    command: bool = false
+    option: bool = false
+    control: bool = false
+    shift: bool = false
+}
+
+/// `NSEvent.ModifierFlags`.
+pub fn KeyMods.flags(m: KeyMods) -> u64 {
+    (if m.shift { 0x2_0000 } else { 0 }) | (if m.control { 0x4_0000 } else { 0 })
+        | (if m.option { 0x8_0000 } else { 0 }) | (if m.command { 0x10_0000 } else { 0 })
+}
+
+pub extern service MenuSys {
+    @objc_class("NSStatusBar") priv fn ns_status_bar() -> Class
+    @objc_class("NSMenu") priv fn ns_menu() -> Class
+    @objc_class("NSMenuItem") priv fn ns_menu_item() -> Class
+    @objc_class("NSImage") priv fn ns_image() -> Class
+    @objc_class("NSBitmapImageRep") priv fn ns_bitmap() -> Class
+    @objc_class("NSImageSymbolConfiguration") priv fn ns_symbol_configuration() -> Class
+    @objc_class("NSFont") priv fn ns_font() -> Class
+    @objc_class("NSColor") priv fn ns_color() -> Class
+    @objc_class("NSBezierPath") priv fn ns_bezier_path() -> Class
+    @objc("systemStatusBar") priv fn system_bar(c: Class) -> Obj
+    @objc("statusItemWithLength:") priv fn status_item(bar: Obj, length: f64) -> Obj
+    @objc("removeStatusItem:") priv fn remove_item(bar: Obj, item: Obj)
+    @objc("button") priv fn button(item: Obj) -> Option<Obj>
+    @objc("setLength:") priv fn set_length(item: Obj, length: f64)
+    @objc("setVisible:") priv fn set_visible(item: Obj, v: bool)
+    @objc("isVisible") priv fn is_visible(item: Obj) -> bool
+    @objc("setMenu:") priv fn set_menu(item: Obj, menu: Option<Obj>)
+    @objc("setImage:") priv fn set_image(o: Obj, image: Option<Obj>)
+    @objc("setImagePosition:") priv fn set_image_position(o: Obj, position: u64)
+    @objc("setTitle:") priv fn set_title(o: Obj, title: Obj)
+    @objc("setAccessibilityLabel:") priv fn set_label(o: Obj, label: Obj)
+    @objc("setTarget:") priv fn set_target(o: Obj, target: Obj)
+    @objc("setAction:") priv fn set_action(o: Obj, action: Sel)
+    @objc("sendActionOn:") priv fn send_on(o: Obj, mask: u64) -> i64
+    @objc("performClick:") priv fn perform_click(o: Obj, sender: Option<Obj>)
+    @objc("highlight:") priv fn highlight(o: Obj, v: bool)
+    @objc("window") priv fn window(o: Obj) -> Option<Obj>
+    @objc("bounds") priv fn bounds(o: Obj) -> Rect
+    @objc("frame") priv fn frame(o: Obj) -> Rect
+    @objc("occlusionState") priv fn occlusion(o: Obj) -> u64
+    @objc("convertRect:toView:") priv fn to_view(o: Obj, move r: Rect, view: Option<Obj>) -> Rect
+    @objc("convertRectToScreen:") priv fn to_screen(o: Obj, move r: Rect) -> Rect
+
+    @objc("setAutoenablesItems:") priv fn set_autoenables(menu: Obj, v: bool)
+    @objc("setDelegate:") priv fn set_delegate(menu: Obj, d: Obj)
+    @objc("addItem:") priv fn add_item(menu: Obj, item: Obj)
+    @objc("numberOfItems") priv fn number_of_items(menu: Obj) -> i64
+    @objc("cancelTracking") priv fn cancel_tracking(menu: Obj)
+    @objc("separatorItem") priv fn separator(c: Class) -> Obj
+    @objc("sectionHeaderWithTitle:") priv fn section_header(c: Class, title: Obj) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(o: Obj, title: Obj, action: Option<Sel>, key: Obj) -> Obj
+    @objc("setKeyEquivalentModifierMask:") priv fn set_key_mods(item: Obj, flags: u64)
+    @objc("setTag:") priv fn set_tag(item: Obj, tag: i64)
+    @objc("setEnabled:") priv fn set_enabled(item: Obj, v: bool)
+    @objc("setState:") priv fn set_state(item: Obj, state: i64)
+    @objc("setSubmenu:") priv fn set_submenu(item: Obj, menu: Obj)
+
+    @objc("initWithSize:") priv fn init_size(o: Obj, move size: Size) -> Obj
+    @objc("initWithData:") priv fn init_data(o: Obj, data: Obj) -> Option<Obj>
+    @objc("setSize:") priv fn set_size(o: Obj, move size: Size)
+    @objc("addRepresentation:") priv fn add_rep(image: Obj, rep: Obj)
+    @objc("setTemplate:") priv fn set_template(image: Obj, v: bool)
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") priv fn symbol(c: Class, name: Obj, description: Option<Obj>) -> Option<Obj>
+    @objc("configurationWithPointSize:weight:") priv fn symbol_size(c: Class, size: f64, weight: f64) -> Obj
+    @objc("imageWithSymbolConfiguration:") priv fn with_configuration(image: Obj, configuration: Obj) -> Option<Obj>
+
+    @objc("lockFocus") priv fn lock_focus(image: Obj)
+    @objc("unlockFocus") priv fn unlock_focus(image: Obj)
+    @objc("monospacedDigitSystemFontOfSize:weight:") priv fn digit_font(c: Class, size: f64, weight: f64) -> Obj
+    @objc("colorWithSRGBRed:green:blue:alpha:") priv fn srgb(c: Class, r: f64, g: f64, b: f64, a: f64) -> Obj
+    @objc("set") priv fn set_color(color: Obj)
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") priv fn rounded(c: Class, move r: Rect, x: f64, y: f64) -> Obj
+    @objc("fill") priv fn fill(path: Obj)
+    @objc("sizeWithAttributes:") priv fn text_size(text: Obj, attributes: Obj) -> Size
+    @objc("drawAtPoint:withAttributes:") priv fn draw_text(text: Obj, move at: Point, attributes: Obj)
+    @objc("drawInRect:fromRect:operation:fraction:") priv fn draw_image(image: Obj, move into: Rect, move from: Rect, operation: u64, fraction: f64)
+    @objc("effectiveAppearance") priv fn appearance(o: Obj) -> Obj
+    @objc("name") priv fn name(o: Obj) -> Obj
+    priv fn fill_rect(move r: Rect, operation: u64) = "NSRectFillUsingOperation"
+}
+
+priv const VARIABLE_LENGTH: f64 = -1.0
+/// `NSEvent.EventTypeMask`: left and right mouse down.
+priv const MOUSE_DOWNS: u64 = 0xA
+priv const ICON_SIZE: f64 = 18.0
+priv const SYMBOL_SIZE: f64 = 14.0
+priv const IMAGE_ONLY: u64 = 1
+priv const IMAGE_LEADING: u64 = 7
+priv const OCCLUSION_VISIBLE: u64 = 2
+priv const COPY_OVER: u64 = 2
+priv const SOURCE_ATOP: u64 = 5
+
+/// The menu bar item. Its objects live until `close`.
+pub linear struct StatusItem {
+    priv item: Obj
+    priv target: EventTarget
+    priv icons: [Obj; 6]
+    priv menu: Option<Obj>
+    priv attached: bool
+}
+
+/// Puts the item in the menu bar, showing the idle image. `NSApplication` must be up: open the
+/// first window of `ui.app.Runner` before it.
+pub fn StatusItem.open(target: EventTarget) -> StatusItem needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let item = Objc.retain(MenuSys.status_item(MenuSys.system_bar(MenuSys.ns_status_bar()), VARIABLE_LENGTH))
+    let icons = [
+        template_image(ICON_IDLE, ICON_IDLE_2X), template_image(ICON_LISTENING, ICON_LISTENING_2X),
+        template_image(ICON_WRITING, ICON_WRITING_2X), template_image(ICON_PAUSED, ICON_PAUSED_2X),
+        symbol_image("exclamationmark.circle"), symbol_image("exclamationmark.triangle"),
+    ]
+    if MenuSys.button(item) is .Some(button) {
+        MenuSys.set_target(button, target.object())
+        MenuSys.set_action(button, Objc.sel(c"awaazClick:"))
+        let _ = MenuSys.send_on(button, MOUSE_DOWNS)
+        MenuSys.set_image(button, .Some(icons[0]))
+    }
+    StatusItem { item, target, icons, menu: .None, attached: false }
+}
+
+priv fn icon_index(icon: StatusIcon) -> u64 {
+    match icon { .Idle => 0, .Listening => 1, .Writing => 2, .Paused => 3, .Attention => 4, .Error => 5 }
+}
+
+priv fn template_image(one: [u8], two: [u8]) -> Obj needs { Objc, MenuSys } {
+    let image = MenuSys.init_size(Objc.alloc(MenuSys.ns_image()), move Size { width: ICON_SIZE, height: ICON_SIZE })
+    add_png(image, one)
+    add_png(image, two)
+    MenuSys.set_template(image, true)
+    image
+}
+
+priv fn add_png(image: Obj, png: [u8]) needs { Objc, MenuSys } {
+    if MenuSys.init_data(Objc.alloc(MenuSys.ns_bitmap()), ns_data(png)) is .Some(rep) {
+        MenuSys.set_size(rep, move Size { width: ICON_SIZE, height: ICON_SIZE })
+        MenuSys.add_rep(image, rep)
+        Objc.release(rep)
+    }
+}
+
+priv fn symbol_image(name: str) -> Obj needs { Objc, MenuSys } {
+    let plain = MenuSys.symbol(MenuSys.ns_image(), ns(name), .None)
+    let image = if plain is .Some(made) {
+        // Weight 0 is `NSFontWeightRegular`.
+        let sized = MenuSys.symbol_size(MenuSys.ns_symbol_configuration(), SYMBOL_SIZE, 0.0)
+        Objc.retain(MenuSys.with_configuration(made, sized) ?? made)
+    } else {
+        Objc.new(MenuSys.ns_image())
+    }
+    MenuSys.set_template(image, true)
+    image
+}
+
+/// Shows an icon, with `title` beside it when it is not empty ("DEV" in the dev flavor).
+pub fn StatusItem.show(s: StatusItem, icon: StatusIcon, title: str, label: str) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(button) = MenuSys.button(s.item) else { return }
+    MenuSys.set_length(s.item, VARIABLE_LENGTH)
+    MenuSys.set_image(button, .Some(s.icons[icon_index(icon)]))
+    MenuSys.set_title(button, ns(title))
+    MenuSys.set_image_position(button, if title.is_empty() { IMAGE_ONLY } else { IMAGE_LEADING })
+    MenuSys.set_label(button, ns(label))
+}
+
+/// The state of a recorded call as the menu bar shows it.
+@derive(Copy, Eq, Show)
+pub struct MeetingLabel { minute: i64, is_paused: bool, is_open: bool }
+
+pub fn MeetingLabel.accessibility_label(m: MeetingLabel) -> str {
+    let minutes = if m.minute == 1 { "1 minute" } else { "${m.minute} minutes" }
+    if m.is_paused { "awaaz, call paused, $minutes" } else { "awaaz, recording a call, $minutes" }
+}
+
+/// `MeetingStatusLabel`: the minutes and the glyph, on a filled capsule while the call records and
+/// plain while it is paused. `is_open` draws the highlight behind it.
+pub fn StatusItem.show_meeting(s: StatusItem, m: MeetingLabel, title: str) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(button) = MenuSys.button(s.item) else { return }
+    let dark = text_of(MenuSys.name(MenuSys.appearance(button))).contains("Dark")
+    let image = meeting_image(s.icons[if m.is_paused { 3 } else { 0 }], m, dark)
+    MenuSys.set_length(s.item, VARIABLE_LENGTH)
+    MenuSys.set_image(button, .Some(image))
+    MenuSys.set_title(button, ns(title))
+    MenuSys.set_image_position(button, if title.is_empty() { IMAGE_ONLY } else { IMAGE_LEADING })
+    MenuSys.set_label(button, ns(m.accessibility_label()))
+}
+
+// Brand.Meeting's numbers.
+priv const CAPSULE_HEIGHT: f64 = 20.0
+priv const HIGHLIGHT_HEIGHT: f64 = 22.0
+priv const RING: f64 = 1.0
+priv const ITEM_PADDING: f64 = 6.0
+priv const ITEM_GAP: f64 = 5.0
+priv const DIMMED: f64 = 0.6
+priv const LABEL: f64 = 0.85
+/// `NSFontWeightMedium`.
+priv const MEDIUM: f64 = 0.23
+
+/// `0xRRGGBB` in sRGB.
+priv fn srgb(hex: u32, alpha: f64) -> Obj needs { MenuSys } {
+    MenuSys.srgb(MenuSys.ns_color(), channel(hex >> 16), channel(hex >> 8), channel(hex), alpha)
+}
+
+priv fn channel(bits: u32) -> f64 { (bits & 255).to_f64() / 255.0 }
+
+priv fn meeting_image(glyph: Obj, m: MeetingLabel, dark: bool) -> Obj needs { Objc, MenuSys } {
+    let ink = if dark { srgb(0xF2F2F4, 1.0) } else { srgb(0x1D1D1F, 1.0) }
+    // `labelColor`, SwiftUI's primary, in each appearance.
+    let primary: u32 = if dark { 0xFFFFFF } else { 0 }
+    let reverse = if dark { srgb(0x1C1C1E, 1.0) } else { srgb(0xFFFFFF, 1.0) }
+    let front = if m.is_paused { srgb(primary, LABEL) } else { reverse }
+    let text = ns("${m.minute}m")
+    let attributes = ns_dictionary()
+    Objc.put(attributes, MenuSys.digit_font(MenuSys.ns_font(), 13.0, MEDIUM), ns("NSFont"))
+    Objc.put(attributes, if m.is_paused { srgb(primary, LABEL * DIMMED) } else { reverse }, ns("NSColor"))
+    let size = MenuSys.text_size(text, attributes)
+    let inner = ITEM_PADDING * 2.0 + size.width.ceil() + ITEM_GAP + ICON_SIZE
+    let whole = Size { width: inner + RING * 2.0, height: HIGHLIGHT_HEIGHT }
+    let tinted = tinted_glyph(glyph, front)
+    let image = Objc.autorelease(MenuSys.init_size(Objc.alloc(MenuSys.ns_image()), move whole))
+    MenuSys.lock_focus(image)
+    if m.is_open {
+        MenuSys.set_color(srgb(primary, if dark { 0.18 } else { 0.11 }))
+        capsule(Rect.new(0.0, 0.0, inner + RING * 2.0, HIGHLIGHT_HEIGHT))
+    }
+    if !m.is_paused {
+        MenuSys.set_color(ink)
+        capsule(Rect.new(RING, RING, inner, CAPSULE_HEIGHT))
+    }
+    let left = RING + ITEM_PADDING
+    MenuSys.draw_text(text, move Point { x: left, y: (HIGHLIGHT_HEIGHT - size.height) / 2.0 }, attributes)
+    let at = Rect.new(left + size.width.ceil() + ITEM_GAP, (HIGHLIGHT_HEIGHT - ICON_SIZE) / 2.0, ICON_SIZE, ICON_SIZE)
+    let all = Rect.new(0.0, 0.0, 0.0, 0.0)
+    MenuSys.draw_image(tinted, move at, move all, COPY_OVER, 1.0)
+    MenuSys.unlock_focus(image)
+    MenuSys.set_template(image, false)
+    image
+}
+
+priv fn capsule(r: Rect) needs { MenuSys } {
+    let radius = r.size.height / 2.0
+    MenuSys.fill(MenuSys.rounded(MenuSys.ns_bezier_path(), move r, radius, radius))
+}
+
+priv fn tinted_glyph(glyph: Obj, color: Obj) -> Obj needs { Objc, MenuSys } {
+    let size = Size { width: ICON_SIZE, height: ICON_SIZE }
+    let image = Objc.autorelease(MenuSys.init_size(Objc.alloc(MenuSys.ns_image()), move size))
+    let r = Rect.new(0.0, 0.0, ICON_SIZE, ICON_SIZE)
+    let all = Rect.new(0.0, 0.0, 0.0, 0.0)
+    MenuSys.lock_focus(image)
+    MenuSys.draw_image(glyph, move r, move all, COPY_OVER, 1.0)
+    MenuSys.set_color(color)
+    let again = Rect.new(0.0, 0.0, ICON_SIZE, ICON_SIZE)
+    MenuSys.fill_rect(move again, SOURCE_ATOP)
+    MenuSys.unlock_focus(image)
+    image
+}
+
+/// Replaces the menu. With `attached` a click opens it; without, a click is an
+/// `EVENT_STATUS_CLICK`, as during a recorded call.
+pub fn StatusItem.set_menu(mut s: StatusItem, entries: [MenuEntry], attached: bool) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let menu = build_menu(s.target.object(), entries)
+    MenuSys.set_delegate(menu, s.target.object())
+    MenuSys.set_menu(s.item, if attached { .Some(menu) } else { .None })
+    if s.menu is .Some(old) { Objc.release(old) }
+    s.menu = .Some(menu)
+    s.attached = attached
+}
+
+/// Attaches or detaches the menu that `set_menu` made.
+pub fn StatusItem.attach_menu(mut s: StatusItem, attached: bool) needs { MenuSys } {
+    MenuSys.set_menu(s.item, if attached { s.menu } else { .None })
+    s.attached = attached
+}
+
+/// Opens the menu under the item, as a right click during a call does. Returns when it closes.
+pub fn StatusItem.click_menu(s: StatusItem) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(button) = MenuSys.button(s.item) else { return }
+    MenuSys.set_menu(s.item, s.menu)
+    MenuSys.perform_click(button, .None)
+    if !s.attached { MenuSys.set_menu(s.item, .None) }
+}
+
+pub fn StatusItem.close_menu(s: StatusItem) needs { MenuSys } {
+    if s.menu is .Some(menu) { MenuSys.cancel_tracking(menu) }
+}
+
+/// How many items the menu holds, for a self-test.
+pub fn StatusItem.menu_count(s: StatusItem) -> i64 needs { MenuSys } {
+    if s.menu is .Some(menu) { MenuSys.number_of_items(menu) } else { 0 }
+}
+
+pub fn StatusItem.set_visible(s: StatusItem, visible: bool) needs { MenuSys } {
+    MenuSys.set_visible(s.item, visible)
+}
+
+pub fn StatusItem.highlight(s: StatusItem, on: bool) needs { MenuSys } {
+    if MenuSys.button(s.item) is .Some(button) { MenuSys.highlight(button, on) }
+}
+
+/// Where the item is: its button and its window in screen coordinates (origin bottom left), or
+/// none while it is hidden or covered (`AwaazStatusItem.spot`).
+@derive(Copy, Eq, Show)
+pub struct ItemSpot { button: Rect, window: Rect }
+
+pub fn StatusItem.spot(s: StatusItem) -> Option<ItemSpot> needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    if !MenuSys.is_visible(s.item) { return .None }
+    let .Some(button) = MenuSys.button(s.item) else { return .None }
+    let .Some(window) = MenuSys.window(button) else { return .None }
+    if MenuSys.occlusion(window) & OCCLUSION_VISIBLE == 0 { return .None }
+    let bounds = MenuSys.bounds(button)
+    let inside = MenuSys.to_view(button, move bounds, .None)
+    .Some(ItemSpot { button: MenuSys.to_screen(window, move inside), window: MenuSys.frame(window) })
+}
+
+pub fn StatusItem.close(move s: StatusItem) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let StatusItem { item, target: _, icons, menu, attached: _ } = s
+    MenuSys.set_menu(item, .None)
+    MenuSys.remove_item(MenuSys.system_bar(MenuSys.ns_status_bar()), item)
+    Objc.release(item)
+    if menu is .Some(m) { Objc.release(m) }
+    for icon in icons { Objc.release(icon) }
+}
+
+/// The caller owns the menu.
+priv fn build_menu(target: Obj, entries: [MenuEntry]) -> Obj needs { Objc, MenuSys } {
+    let menu = Objc.new(MenuSys.ns_menu())
+    MenuSys.set_autoenables(menu, false)
+    for entry in entries {
+        match entry {
+            .Line(text) => {
+                let item = menu_item(text, .None, "")
+                MenuSys.set_enabled(item, false)
+                MenuSys.add_item(menu, item)
+            }
+            .Header(text) => MenuSys.add_item(menu, MenuSys.section_header(MenuSys.ns_menu_item(), ns(text)))
+            .Separator => MenuSys.add_item(menu, MenuSys.separator(MenuSys.ns_menu_item()))
+            .Action(a) => {
+                let item = menu_item(a.title, .Some(Objc.sel(c"awaazMenu:")), a.key)
+                MenuSys.set_target(item, target)
+                MenuSys.set_tag(item, a.id.to_i64())
+                MenuSys.set_enabled(item, a.enabled)
+                MenuSys.set_state(item, if a.checked { 1 } else { 0 })
+                if !a.key.is_empty() { MenuSys.set_key_mods(item, a.mods.flags()) }
+                MenuSys.add_item(menu, item)
+            }
+            .Submenu { title, entries: inner } => {
+                let item = menu_item(title, .None, "")
+                let sub = build_menu(target, inner)
+                MenuSys.set_submenu(item, sub)
+                Objc.release(sub)
+                MenuSys.add_item(menu, item)
+            }
+        }
+    }
+    menu
+}
+
+priv fn menu_item(title: str, action: Option<Sel>, key: str) -> Obj needs { Objc, MenuSys } {
+    Objc.autorelease(MenuSys.init_item(Objc.alloc(MenuSys.ns_menu_item()), ns(title), action, ns(key)))
+}

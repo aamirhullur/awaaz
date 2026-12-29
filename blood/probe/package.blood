@@ -1,0 +1,10 @@
+/// A self-test of the macOS layers: one JSON line per check.
+Package {
+    name: "awaaz.probe"
+    entry: "awaaz.probe.main"
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "awaaz.appkit", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["alarm"] }
+}

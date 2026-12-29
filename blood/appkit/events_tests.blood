@@ -1,0 +1,33 @@
+namespace awaaz.appkit
+
+priv fn event(kind: u32, tag: i32) -> Event {
+    Event { kind, tag, at: 1.5, seen_ns: 7, extra: 9 }
+}
+
+test "a record fits its fixed size" {
+    assert std.mem.size_of<Event>() == EVENT_BYTES
+}
+
+test "events come out whole and in order, over more than one batch" {
+    provide { PipeSys } {
+        let p = EventPipe.open()?
+        for i in 0..70 { post_event(p.write_fd, event(EVENT_MENU, i.to_i32())) }
+        let out = Vec.new<Event>()
+        assert p.drain(mut out) == 70
+        for i in 0..70 { assert out[i] == event(EVENT_MENU, i.to_i32()) }
+        assert p.drain(mut out) == 0
+        assert out.len() == 70
+        p.close()
+    }
+}
+
+test "a full pipe drops an event and never waits" {
+    provide { PipeSys } {
+        let p = EventPipe.open()?
+        for i in 0..5000 { post_event(p.write_fd, event(EVENT_MENU, i.to_i32())) }
+        let out = Vec.new<Event>()
+        assert p.drain(mut out) == 2048
+        assert out[2047].tag == 2047
+        p.close()
+    }
+}
