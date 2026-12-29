@@ -7,6 +7,11 @@ import os
 public struct AccessibilityFocusReader: FocusReading {
     static let messagingTimeout: Float = 0.2
     static let manualAccessibility = "AXManualAccessibility"
+    // ADR 0005 D259
+    static let selectedMarkerRange = "AXSelectedTextMarkerRange"
+    static let boundsForMarkerRange = "AXBoundsForTextMarkerRange"
+    // ADR 0005 D259
+    static let chromiumNode = "ChromeAXNodeId"
 
     private let seen = SeenProcesses()
 
@@ -54,8 +59,8 @@ public struct AccessibilityFocusReader: FocusReading {
             case is String: .text
             default: .other
             }
-        let caret = Self.caret(element)
-        let caretBounds = locatingCaret ? caret.flatMap { Self.bounds(element, at: $0) } : nil
+        let (caret, caretBounds) =
+            locatingCaret ? Self.locatedCaret(element) : (Self.caret(element), nil)
         let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
         return FocusedElement(
             pid: pid,
@@ -131,20 +136,85 @@ public struct AccessibilityFocusReader: FocusReading {
         return CGRect(origin: origin, size: extent)
     }
 
+    // ADR 0005 D259
+    enum MarkerBounds: Equatable {
+        case found(CGRect)
+        case nothing
+        case noAnswer
+    }
+
+    // ADR 0005 D259
+    static func locatedCaret(_ element: AXUIElement) -> (caret: Int?, bounds: CGRect?) {
+        let (selection, marker) = selectionAndMarker(element)
+        guard let selection else { return (nil, nil) }
+        let bounds = caretBounds(
+            isSelectionEmpty: selection.isEmpty,
+            byMarker: { marker.map { Self.bounds(element, atMarker: $0) } ?? .nothing },
+            byOffset: { Self.bounds(element, at: selection.lowerBound) },
+            isOnScreen: Self.isOnScreen)
+        return (selection.lowerBound, bounds)
+    }
+
+    // ADR 0005 D259
+    static func caretBounds(
+        isSelectionEmpty: Bool, byMarker: () -> MarkerBounds, byOffset: () -> CGRect?,
+        isOnScreen: (CGPoint) -> Bool
+    ) -> CGRect? {
+        guard isSelectionEmpty else { return byOffset() }
+        switch byMarker() {
+        case .found(let rect)
+        where !rect.isNull && rect.width > 0 && rect.width < rect.height
+            && isOnScreen(CGPoint(x: rect.midX, y: rect.midY)):
+            return rect
+        case .found, .nothing: return byOffset()
+        case .noAnswer: return nil
+        }
+    }
+
+    private static func isOnScreen(_ point: CGPoint) -> Bool {
+        var count: UInt32 = 0
+        return CGGetDisplaysWithPoint(point, 0, nil, &count) == .success && count > 0
+    }
+
+    // ADR 0005 D259
+    static func selectionAndMarker(
+        _ element: AXUIElement
+    ) -> (selection: Range<Int>?, marker: CFTypeRef?) {
+        let names = [kAXSelectedTextRangeAttribute, selectedMarkerRange, chromiumNode] as CFArray
+        var answers: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(element, names, [], &answers)
+        guard result != .cannotComplete else { return (nil, nil) }
+        guard result == .success, let values = answers as? [AnyObject], values.count == 3 else {
+            return (selectedRange(element), nil)
+        }
+        let isChromium = CFGetTypeID(values[2]) != AXValueGetTypeID()
+        let hasMarker = CFGetTypeID(values[1]) == AXTextMarkerRangeGetTypeID()
+        return (range(from: values[0]), hasMarker && !isChromium ? values[1] : nil)
+    }
+
     // ADR 0005 D46
     static func bounds(_ element: AXUIElement, at caret: Int) -> CGRect? {
         var range = CFRange(location: caret, length: 0)
         guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+        return rect(element, kAXBoundsForRangeParameterizedAttribute, parameter).rect
+    }
+
+    // ADR 0005 D259
+    static func bounds(_ element: AXUIElement, atMarker marker: CFTypeRef) -> MarkerBounds {
+        let answer = rect(element, boundsForMarkerRange, marker)
+        if answer.result == .cannotComplete { return .noAnswer }
+        return answer.rect.map(MarkerBounds.found) ?? .nothing
+    }
+
+    private static func rect(
+        _ element: AXUIElement, _ name: String, _ parameter: CFTypeRef
+    ) -> (result: AXError, rect: CGRect?) {
         var value: CFTypeRef?
-        guard
-            AXUIElementCopyParameterizedAttributeValue(
-                element, kAXBoundsForRangeParameterizedAttribute as CFString, parameter, &value)
-                == .success,
-            let bounds = axValue(value, .cgRect)
-        else { return nil }
+        let result = AXUIElementCopyParameterizedAttributeValue(
+            element, name as CFString, parameter, &value)
+        guard result == .success, let bounds = axValue(value, .cgRect) else { return (result, nil) }
         var rect = CGRect.zero
-        guard AXValueGetValue(bounds, .cgRect, &rect) else { return nil }
-        return rect
+        return (result, AXValueGetValue(bounds, .cgRect, &rect) ? rect : nil)
     }
 
     private static func axValue(_ value: CFTypeRef?, _ type: AXValueType) -> AXValue? {
@@ -159,8 +229,11 @@ public struct AccessibilityFocusReader: FocusReading {
     }
 
     static func selectedRange(_ element: AXUIElement) -> Range<Int>? {
-        guard let value = attribute(element, kAXSelectedTextRangeAttribute),
-            CFGetTypeID(value) == AXValueGetTypeID()
+        range(from: attribute(element, kAXSelectedTextRangeAttribute))
+    }
+
+    private static func range(from value: CFTypeRef?) -> Range<Int>? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
         // ADR 0005 D44
         let axValue = unsafeDowncast(value, to: AXValue.self)
