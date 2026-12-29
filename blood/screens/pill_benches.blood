@@ -44,7 +44,7 @@ pub fn bench_pill_frame(mut b: std.perf.Bencher) -> u64 {
 /// The same with other words at the end in every frame, which is ten times as often as they come.
 pub fn bench_pill_words(mut b: std.perf.Bencher) -> u64 {
     let s = benched(400)
-    let said = s.s.p.spoken[..s.s.p.spoken.len() - 9].to_owned()
+    let said: str = s.s.p.spoken[..s.s.p.spoken.len() - 9].clone()
     let i: u64 = 0
     while b.step() {
         i += 1

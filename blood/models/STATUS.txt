@@ -34,7 +34,7 @@ State structs and their messages (the file is models/<file>.blood)
   FrontCallApp (front_call_app)     The app last in front that is not Awaaz: activated, browser_read, quit, start
   PreviewModel (preview_model)      The preview pill: set_phase, set_transcript, write, push_levels, show_levels, show_alone, set_pointer_on_card, taps_notice, taps_carry_done, dispatch_finished, tick; take_events
   PreviewText (preview_text)        Its words and their motion: show, firm_all, write, reset
-  PreviewLines (preview_lines)      The last lines of a long take: tail, compare; needs the LineLayout service, which the text engine answers
+  PreviewLines (preview_lines)      The last lines of a long take: tail (begins has where each line starts), compare; needs the LineLayout service, which screens.MeasuredLines answers
   PreviewPlacement (preview_placement) Where the card sits: origin, remember, reset
   PreviewDemo (preview_demo)        Sample phases: next, apply
   LevelHistory (level_history)      The voice trace: push, release, reset, points_into
