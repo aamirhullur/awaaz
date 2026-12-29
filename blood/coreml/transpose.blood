@@ -1,25 +1,39 @@
 namespace awaaz.coreml
 
-const BLOCK: u64 = 16
-
 /// `rows` by `columns` values at `from`, `row_stride` and `column_stride` apart, into `out` as
-/// `columns` runs of `rows`. Block by block, so that a block's rows and columns stay in the cache.
+/// `columns` runs of `rows`. Rows of adjacent columns go eight at a time.
 pub fn transpose(from: [f32], rows: u64, columns: u64, row_stride: u64, column_stride: u64, mut out: Vec<f32>) {
     let size = rows * columns
     if out.len() != size { out = Vec.filled(size, 0.0f32) }
-    let r0: u64 = 0
-    while r0 < rows {
-        let r1 = std.num.min(r0 + BLOCK, rows)
-        let c0: u64 = 0
-        while c0 < columns {
-            let c1 = std.num.min(c0 + BLOCK, columns)
-            for r in r0..r1 {
-                let base = r * row_stride
-                for c in c0..c1 { out[c * rows + r] = from[base + c * column_stride] }
-            }
-            c0 = c1
-        }
-        r0 = r1
+    let whole_rows = if column_stride == 1 { rows & ~7u64 } else { 0u64 }
+    let whole_columns = columns & ~7u64
+    let r: u64 = 0
+    while r < whole_rows {
+        transpose_rows(from[r * row_stride..], r, rows, whole_columns, row_stride, mut out)
+        for i in r..r + 8 { for c in whole_columns..columns { out[c * rows + i] = from[i * row_stride + c] } }
+        r += 8
+    }
+    for i in whole_rows..rows { for c in 0..columns { out[c * rows + i] = from[i * row_stride + c * column_stride] } }
+}
+
+/// Eight rows at once, in squares of eight.
+priv fn transpose_rows(from: [f32], r: u64, rows: u64, columns: u64, stride: u64, mut out: [f32]) {
+    let c: u64 = 0
+    while c < columns {
+        let (a, b, d, e, f, g, h, i) = awaaz.parakeet.transpose8(
+            std.simd.f32x8.load_slice(from, c), std.simd.f32x8.load_slice(from, stride + c),
+            std.simd.f32x8.load_slice(from, 2 * stride + c), std.simd.f32x8.load_slice(from, 3 * stride + c),
+            std.simd.f32x8.load_slice(from, 4 * stride + c), std.simd.f32x8.load_slice(from, 5 * stride + c),
+            std.simd.f32x8.load_slice(from, 6 * stride + c), std.simd.f32x8.load_slice(from, 7 * stride + c))
+        std.simd.f32x8.store_slice(a, mut out, c * rows + r)
+        std.simd.f32x8.store_slice(b, mut out, (c + 1) * rows + r)
+        std.simd.f32x8.store_slice(d, mut out, (c + 2) * rows + r)
+        std.simd.f32x8.store_slice(e, mut out, (c + 3) * rows + r)
+        std.simd.f32x8.store_slice(f, mut out, (c + 4) * rows + r)
+        std.simd.f32x8.store_slice(g, mut out, (c + 5) * rows + r)
+        std.simd.f32x8.store_slice(h, mut out, (c + 6) * rows + r)
+        std.simd.f32x8.store_slice(i, mut out, (c + 7) * rows + r)
+        c += 8
     }
 }
 

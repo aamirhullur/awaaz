@@ -1,0 +1,326 @@
+namespace awaaz.parakeet
+
+/// One answer of the fake server.
+priv struct ServerReply {
+    status: i32 = 200
+    body: Vec<u8> = []
+    range_start: Option<u64> = .None
+    /// Why the connection ends early, before any byte when the body is empty.
+    failure: Option<TransferError> = .None
+}
+
+/// What the server answers to its request number `index`, from byte `from` on.
+priv enum Script {
+    Serves
+    /// The first requests get half the body, then lose the connection.
+    DropsOnce
+    /// The first `times` requests get a body with a byte changed.
+    Damages { times: u64 }
+    IsOffline
+    SendsTwice
+    Refuses { status: i32 }
+    AlwaysDrops
+    /// Answers a range request with another range.
+    Misplaces
+}
+
+priv struct ServerState {
+    script: Script
+    bytes: Vec<u8>
+    requests: Vec<u64> = []
+    reply: ServerReply = ServerReply { }
+    sent: u64 = 0
+    states: Vec<DownloadState> = []
+    /// The size of the part file at each request.
+    kept: Vec<u64> = []
+}
+
+priv fn ServerState.answer(s: ServerState, index: u64, from: u64) -> ServerReply {
+    let whole = if from == 0 { ServerReply { body: s.bytes.clone() } } else { ServerReply { status: 206, body: s.bytes[from..].to_vec(), range_start: .Some(from) } }
+    match s.script {
+        .Serves => whole
+        .DropsOnce => if index == 0 { ServerReply { body: s.bytes[..s.bytes.len() / 2].to_vec(), failure: .Some(.Dropped) } } else { whole }
+        .Damages { times } => {
+            if index >= times { return whole }
+            let bad = s.bytes.clone()
+            let middle = bad.len() / 2
+            bad[middle] = bad[middle] ^ 0xFF
+            ServerReply { body: bad }
+        }
+        .IsOffline => ServerReply { failure: .Some(.Offline) }
+        .SendsTwice => {
+            let body = s.bytes.clone()
+            for _ in 0..s.bytes.len() { body.push(0) }
+            ServerReply { body }
+        }
+        .Refuses { status } => ServerReply { status }
+        .AlwaysDrops => ServerReply { body: s.bytes[..10].to_vec(), failure: .Some(.Dropped) }
+        .Misplaces => if from == 0 { whole } else { ServerReply { status: 206, body: s.bytes.clone(), range_start: .Some(0) } }
+    }
+}
+
+priv fn serving(script: Script, bytes: Vec<u8>) -> std.sync.Shared<std.sync.Mutex<ServerState>> {
+    std.sync.Shared.new_mutex<ServerState>(ServerState { script: script.clone(), bytes: bytes.clone() })
+}
+
+priv layer FakeServer(state: std.sync.Shared<std.sync.Mutex<ServerState>>, part: str): Transfer needs { std.sys.Fs } {
+    fn begin(url: str, from: u64) -> TransferReply fails { TransferError } {
+        let size: u64 = 0
+        if (try std.sys.Fs.stat(part)) is .Ok(stat) { size = stat.len }
+        let answer = std.sync.Shared.with_mutex<ServerState, std.Result<TransferReply, TransferError>>(state, |mut s: ServerState| -> std.Result<TransferReply, TransferError> {
+            s.reply = s.answer(s.requests.len(), from)
+            s.requests.push(from)
+            s.kept.push(size)
+            s.sent = 0
+            if s.reply.body.is_empty() && s.reply.failure is .Some(why) { return .Err(why.clone()) }
+            .Ok(TransferReply { status: .Some(s.reply.status), range_start: s.reply.range_start })
+        })
+        answer?
+    }
+    fn next(mut into: std.bytes.Bytes) -> u64 fails { TransferError } {
+        let chunk = std.sync.Shared.with_mutex<ServerState, std.Result<Vec<u8>, TransferError>>(state, |mut s: ServerState| -> std.Result<Vec<u8>, TransferError> {
+            let total = s.reply.body.len()
+            if s.sent == total {
+                if s.reply.failure is .Some(why) { return .Err(why.clone()) }
+                return .Ok([])
+            }
+            let end = std.num.min(total, s.sent + total / 8 + 1)
+            let from = s.sent
+            s.sent = end
+            .Ok(s.reply.body[from..end].to_vec())
+        })
+        let bytes = chunk?
+        into.push_bytes(bytes)
+        bytes.len()
+    }
+    fn end() { }
+}
+
+priv layer Watched(state: std.sync.Shared<std.sync.Mutex<ServerState>>): DownloadWatching {
+    fn changed(new: DownloadState) {
+        std.sync.Shared.with_mutex<ServerState, ()>(state, |mut s: ServerState| -> () { s.states.push(new.clone()) })
+    }
+}
+
+/// Unpacks any archive as the model the tests pack.
+priv layer FakeUnpacking: Unpacking needs { std.sys.Fs } {
+    fn unpack(archive: str, folder: str) fails { DownloadFailure } {
+        let bytes = match try std.sys.Fs.read(archive) { .Ok(found) => found.clone(), .Err(_) => fail .Disk { reason: "unread" } }
+        if (try std.sys.Fs.make_dir_all("$folder/Encoder.mlmodelc")) is .Err(_) { fail .Disk { reason: "unmade" } }
+        if (try std.sys.Fs.write("$folder/Encoder.mlmodelc/weights.bin", bytes)) is .Err(_) { fail .Disk { reason: "unwritten" } }
+    }
+}
+
+const MODELS: str = "/root/models"
+
+priv fn packed() -> (ModelArchive, Vec<u8>) {
+    let bytes: Vec<u8> = []
+    let noise: u64 = 88_172_645_463_325_252
+    for _ in 0..262_144u64 {
+        noise = noise ^ (noise << 13)
+        noise = noise ^ (noise >> 7)
+        noise = noise ^ (noise << 17)
+        bytes.push((noise & 255).to_u8())
+    }
+    let sha256 = std.enc.hex_32(std.crypto.sha256(bytes))
+    (ModelArchive { name: "test-model", file_name: "test-model.aar", sha256, byte_count: bytes.len(), url: "https://example.invalid/m.aar" }, bytes)
+}
+
+priv fn downloader_of(archive: ModelArchive) -> ModelDownloader {
+    let d = ModelDownloader.new(archive.clone(), "https://server.example/model.aar", MODELS.clone())
+    d.resume_delay_ns = 0
+    d
+}
+
+priv fn requests_to(state: std.sync.Shared<std.sync.Mutex<ServerState>>) -> Vec<u64> {
+    std.sync.Shared.with_mutex<ServerState, Vec<u64>>(state, |mut s: ServerState| -> Vec<u64> { s.requests.clone() })
+}
+
+priv fn kept_at(state: std.sync.Shared<std.sync.Mutex<ServerState>>) -> Vec<u64> {
+    std.sync.Shared.with_mutex<ServerState, Vec<u64>>(state, |mut s: ServerState| -> Vec<u64> { s.kept.clone() })
+}
+
+priv fn states_of(state: std.sync.Shared<std.sync.Mutex<ServerState>>) -> Vec<DownloadState> {
+    std.sync.Shared.with_mutex<ServerState, Vec<DownloadState>>(state, |mut s: ServerState| -> Vec<DownloadState> { s.states.clone() })
+}
+
+test "progress rises to ready and the model unpacks" {
+    let (archive, bytes) = packed()
+    let state = serving(.Serves, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        let d = downloader_of(archive)
+        let ended = d.run()
+        let seen = states_of(state)
+        let fractions: Vec<f64> = []
+        for s in seen { if s is .Downloading { fraction } { fractions.push(fraction) } }
+        let is_partial = false
+        for i in 0..fractions.len() {
+            if i > 0 { assert fractions[i - 1] <= fractions[i] }
+            if fractions[i] > 0.0 && fractions[i] < 1.0 { is_partial = true }
+        }
+        assert is_partial
+        assert fractions[fractions.len() - 1] == 1.0
+        let installed = installed_model(archive, MODELS).get()?
+        assert ended == .Ready { path: installed.clone() }
+        assert seen[seen.len() - 3..].to_vec() == [DownloadState.Verifying, .Unpacking, .Ready { path: installed.clone() }]
+        assert installed == "$MODELS/${archive.folder_name()}"
+        assert std.sys.Fs.exists("$installed/Encoder.mlmodelc/weights.bin")?
+        assert !std.sys.Fs.exists("$MODELS/${archive.part_name()}")?
+    }
+}
+
+test "a dropped connection resumes where it stopped" {
+    let (archive, bytes) = packed()
+    let state = serving(.DropsOnce, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        let d = downloader_of(archive)
+        assert d.run() is .Ready { .. }
+        let requests = requests_to(state)
+        assert requests.len() == 2
+        // ADR 0013 D315
+        let resumed_from = kept_at(state)[1]
+        assert resumed_from > 0
+        assert requests[1] == resumed_from
+    }
+}
+
+// ADR 0014 D35
+test "a part left by a quit is resumed" {
+    let (archive, bytes) = packed()
+    let state = serving(.Serves, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        std.sys.Fs.make_dir_all(MODELS)?
+        std.sys.Fs.write("$MODELS/${archive.part_name()}", bytes[..1000].to_vec())?
+        let d = downloader_of(archive)
+        assert d.run() is .Ready { .. }
+        assert states_of(state)[0] == .Downloading { fraction: 1000.0 / bytes.len().to_f64() }
+        assert requests_to(state) == [1000u64]
+    }
+}
+
+test "a damaged archive is rejected and fetched again" {
+    let (archive, bytes) = packed()
+    let state = serving(.Damages { times: 1 }, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        let d = downloader_of(archive)
+        assert d.run() is .Ready { .. }
+        // ADR 0014 D36
+        assert requests_to(state) == [0u64, 0]
+    }
+}
+
+test "an archive damaged twice fails and a new run tries again" {
+    let (archive, bytes) = packed()
+    let state = serving(.Damages { times: 2 }, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        let d = downloader_of(archive)
+        assert d.run() == .Failed { failure: .Damaged }
+        assert installed_model(archive, MODELS) == .None
+        assert d.run() is .Ready { .. }
+        assert requests_to(state).len() == 3
+    }
+}
+
+priv fn failing_run(script: Script, expected: DownloadFailure, requests: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let (archive, bytes) = packed()
+    let state = serving(script, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    let part = "$MODELS/${archive.part_name()}"
+    provide { FakeServer(state, part), Watched(state), FakeUnpacking } {
+        let d = downloader_of(archive)
+        assert d.run() == .Failed { failure: expected.clone() }
+        assert installed_model(archive, MODELS) == .None
+        assert requests_to(state).len() == requests
+        if (try std.sys.Fs.stat(part)) is .Ok(stat) { assert stat.len <= archive.byte_count }
+    }
+}
+
+test "no network fails as offline and installs nothing" { provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } { failing_run(.IsOffline, .Offline, 1)? } }
+
+// ADR 0014 D37
+test "a body longer than the pin is cut off" { provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } { failing_run(.SendsTwice, .Damaged, 1)? } }
+
+test "a server error fails" { provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } { failing_run(.Refuses { status: 404 }, .Server { status: 404 }, 1)? } }
+
+// ADR 0014 D38
+test "a connection that keeps dropping fails as interrupted" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs } { failing_run(.AlwaysDrops, .Interrupted, RESUMES + 1)? }
+}
+
+test "a range the server placed elsewhere is fetched again whole" {
+    let (archive, bytes) = packed()
+    let state = serving(.Misplaces, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        std.sys.Fs.make_dir_all(MODELS)?
+        std.sys.Fs.write("$MODELS/${archive.part_name()}", bytes[..1000].to_vec())?
+        let d = downloader_of(archive)
+        assert d.run() is .Ready { .. }
+        assert requests_to(state) == [1000u64, 0]
+    }
+}
+
+test "an installed model is ready without a request, and a new pin removes the older one" {
+    let (archive, bytes) = packed()
+    let state = serving(.Serves, bytes)
+    defer std.sync.Shared.release_mutex<ServerState>(move state)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.MemFs, FakeServer(state, "$MODELS/${archive.part_name()}"), Watched(state), FakeUnpacking } {
+        std.sys.Fs.make_dir_all("$MODELS/test-model-0123456789ab")?
+        std.sys.Fs.make_dir_all("$MODELS/test-model-shared")?
+        let d = downloader_of(archive)
+        assert d.run() is .Ready { .. }
+        assert !std.sys.Fs.exists("$MODELS/test-model-0123456789ab")?
+        assert std.sys.Fs.exists("$MODELS/test-model-shared")?
+        let again = downloader_of(archive)
+        assert again.run() is .Ready { .. }
+        assert requests_to(state).len() == 1
+        let bundled = "/root/App.app/Contents/Resources/Models/test-model"
+        assert ModelLocation.locate(.Some(bundled.clone()), MODELS, archive) == .Bundled { path: bundled.clone() }
+        assert ModelLocation.locate(.None, MODELS, archive) == .Downloaded { path: installed_model(archive, MODELS).get()? }
+    }
+}
+
+test "a model without its marker is missing" {
+    let archive = ModelArchive { name: "test-model", file_name: "test-model.aar", sha256: "a".repeat(64), byte_count: 1, url: "https://example.invalid/m.aar" }
+    provide { std.sys.MemFs } {
+        assert ModelLocation.locate(.None, MODELS, archive) == .Missing
+        let unpacked = "$MODELS/${archive.folder_name()}"
+        std.sys.Fs.make_dir_all(unpacked)?
+        std.sys.Fs.write("$unpacked/$MARKER_NAME", [98])?
+        assert ModelLocation.locate(.None, MODELS, archive) == .Missing
+    }
+}
+
+test "retired names are the model's under other pins" {
+    let archive = ModelArchive {
+        name: "parakeet-unified-en-0.6b", file_name: "p.aar", sha256: "166c261390e0${"0".repeat(52)}", byte_count: 1,
+        url: "https://example.invalid/m.aar",
+    }
+    assert archive.is_retired("parakeet-unified-en-0.6b-0123456789ab")
+    assert archive.is_retired("parakeet-unified-en-0.6b-0123456789ab.aar.part")
+    assert archive.is_retired("parakeet-unified-en-0.6b-0123456789ab.unpacking-12")
+    assert !archive.is_retired(archive.folder_name())
+    assert !archive.is_retired(archive.part_name())
+    assert !archive.is_retired("parakeet-unified-en-0.6b")
+    assert !archive.is_retired("parakeet-unified-en-0.6b-shared")
+    assert !archive.is_retired("parakeet-unified-en-0.6b.manifest")
+}
+
+test "the environment then the defaults override the pinned URL" {
+    let pinned = ModelArchive.english()
+    assert pinned.source(.None, .None) == pinned.url
+    assert pinned.source(.None, .Some("file:///tmp/model.aar")) == "file:///tmp/model.aar"
+    assert pinned.source(.Some("https://mirror.example/model.aar"), .Some("file:///tmp/model.aar")) == "https://mirror.example/model.aar"
+    assert pinned.source(.None, .Some("not a url")) == pinned.url
+}
+
+test "a range header tells where its bytes start" {
+    assert range_start("bytes 1000-1999/2000") == .Some(1000)
+    assert range_start("bytes */2000") == .None
+    assert range_start("items 1-2/3") == .None
+}

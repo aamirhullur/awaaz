@@ -1,4 +1,4 @@
 Package {
     name: "awaaz.parakeet"
-    deps: [Dep { name: "awaaz.audio" }, Dep { name: "awaaz.core" }]
+    deps: [Dep { name: "awaaz.audio" }, Dep { name: "awaaz.core" }, Dep { name: "awaaz.speech" }]
 }

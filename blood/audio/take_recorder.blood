@@ -1,0 +1,77 @@
+namespace awaaz.audio
+
+/// Why the encoder or its file refused.
+@derive(Eq, Show)
+pub struct TakeFileError { pub reason: str }
+
+/// Where a take's 16 kHz mono Int16 samples are encoded and written.
+pub service TakeFile {
+    /// Makes the m4a at `path`, over any there, and returns its handle.
+    fn create(path: str) -> u64 fails { TakeFileError }
+    fn write(file: u64, samples: [i16]) fails { TakeFileError }
+    /// Closes the file so its header is complete.
+    fn close(file: u64)
+}
+
+// ADR 0003 D178
+/// Writes a take as AAC 32 kbps mono at 16 kHz, the m4a that History stores and replays.
+pub struct TakeRecorder {
+    /// Where the m4a is being written.
+    pub path: str
+    /// Frames written so far, at 16 kHz.
+    pub frames: u64 = 0
+    priv file: Option<u64>
+    priv converter: FormatConverter
+}
+
+/// The bit rate the AAC encoder accepts at 16 kHz; 64 kbps is rejected on this Mac.
+pub const RECORDER_BIT_RATE: u32 = 32_000
+
+/// Seconds of audio the header space at the front of the file is sized for (about 12 KB). Longer takes are still valid, their header just lands at the end.
+pub const RECORDER_RESERVED_SECONDS: f64 = 120.0
+
+/// What the file is written in.
+pub const RECORDER_FORMAT: AudioFormat = AudioFormat { common_format: .Int16, sample_rate: 16_000.0, channel_count: 1, is_interleaved: true }
+
+/// Creates the file and a converter from `source_format`, the format the appended buffers arrive in.
+pub fn TakeRecorder.create(path: str, source_format: AudioFormat) -> TakeRecorder needs { TakeFile } fails { RecordingError } {
+    let converter: FormatConverter = match move try FormatConverter.between(source_format, RECORDER_FORMAT) {
+        .Ok(made) => made
+        .Err(error) => fail .CannotConvert { error }
+    }
+    match try TakeFile.create(path) {
+        .Ok(file) => TakeRecorder { path: path.clone(), file: .Some(file), converter }
+        .Err(e) => fail .CannotCreate { path: path.clone(), reason: e.reason.clone() }
+    }
+}
+
+/// Seconds of audio written so far.
+pub fn TakeRecorder.duration(r: TakeRecorder) -> f64 { r.frames.to_f64() / RECORDER_FORMAT.sample_rate }
+
+/// Converts one buffer in the source format and appends it.
+pub fn TakeRecorder.append(mut r: TakeRecorder, buffer: PcmBuffer) needs { TakeFile } fails { RecordingError } {
+    let converted: PcmBuffer = match move try r.converter.convert(buffer) {
+        .Ok(made) => made
+        .Err(error) => fail .CannotConvert { error }
+    }
+    r.write(converted)?
+}
+
+/// Writes the frames the resampler still holds and closes the file so its header is complete. Appending afterwards fails.
+pub fn TakeRecorder.finish(mut r: TakeRecorder) needs { TakeFile } fails { RecordingError } {
+    let file = r.file ?? fail .Finished { path: r.path.clone() }
+    let written = try r.write(r.converter.flush())
+    TakeFile.close(file)
+    r.file = .None
+    written?
+}
+
+priv fn TakeRecorder.write(mut r: TakeRecorder, buffer: PcmBuffer) needs { TakeFile } fails { RecordingError } {
+    let file = r.file ?? fail .Finished { path: r.path.clone() }
+    if buffer.frame_length == 0 { return }
+    match try TakeFile.write(file, buffer.ints[..buffer.frame_length]) {
+        .Ok(_) => {}
+        .Err(e) => fail .WriteFailed { path: r.path.clone(), reason: e.reason.clone() }
+    }
+    r.frames += buffer.frame_length
+}

@@ -1,0 +1,72 @@
+namespace awaaz.audio
+
+/// What an input reads: a microphone by its HAL number, or what a set of processes plays.
+@derive(Eq, Show)
+pub enum InputTarget {
+    Device { id: u32 }
+    /// The processes' HAL objects, sorted.
+    Processes { objects: Vec<u32> }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Ending {
+    // ADR 0003 D56
+    Gone
+    // ADR 0003 D57
+    FormatChanged
+}
+
+/// What an open input reports to the task that owns it, by the number `Inputs` gave it.
+pub enum InputEvent {
+    /// An input asked for with `open_later` runs now.
+    Started
+    Refused { error: CaptureError }
+    Heard { captured: CapturedBuffer }
+    Ended { ending: Ending }
+}
+
+pub struct FromInput {
+    pub input: u64
+    pub event: InputEvent
+}
+
+// ADR 0003 D70
+/// Opens inputs and closes them. What they hear comes to the owner as `FromInput`, which it hands to
+/// whoever asked for the input; each open input has a number of its own, never used again.
+pub service Inputs {
+    // ADR 0003 D71
+    /// Opens and starts an input, and returns once it runs.
+    fn open(target: InputTarget) -> u64 fails { CaptureError }
+    /// Begins to open an input that may take a second to start, and reports `Started` or `Refused`.
+    fn open_later(target: InputTarget) -> u64
+    // ADR 0003 D72
+    /// Stops an input for good, and appends to `last` what it had heard and not yet handed over.
+    fn close(input: u64, mut last: Vec<CapturedBuffer>)
+}
+
+// ADR 0003 D54
+/// What the HAL says of a stream, the parts of an `AudioStreamBasicDescription` that decide whether and how it is heard.
+@derive(Copy, Eq, Show)
+pub struct StreamFormat {
+    pub sample_rate: f64
+    pub is_linear_pcm: bool
+    pub is_float: bool
+    pub bits: u32
+    pub channels: u32
+}
+
+// ADR 0003 D54
+/// The format a device's stream is heard in: its first two channels at most. `.None` when it has no input or is not Float32.
+pub fn StreamFormat.heard_as(s: StreamFormat) -> Option<AudioFormat> {
+    if s.sample_rate <= 0.0 || s.channels == 0 || !s.is_linear_pcm || !s.is_float || s.bits != 32 { return .None }
+    .Some(AudioFormat { sample_rate: s.sample_rate, channel_count: std.num.min(s.channels, 2u32).to_u64() })
+}
+
+/// What a stopped take ran on: the microphone it opened, and how much of a Bluetooth take's start the Mac's microphone carried.
+@derive(Eq, Show)
+pub struct CaptureSummary {
+    /// The device the take opened: the one asked for, or the default input it fell to.
+    pub device: AudioDevice
+    /// The seconds of audio the bridge carried; none when no bridge ran, zero when one ran but the headset delivered first.
+    pub bridged: Option<f64> = .None
+}

@@ -1,0 +1,156 @@
+namespace awaaz.audio
+
+// SystemAudioGrantTests.swift
+// ADR 0003 D216
+
+const STEP: f64 = 0.02
+const SPEAKERS: u32 = 41
+const FLOAT_OUTPUT: AudioOutput = AudioOutput { device: SPEAKERS, format: StreamFormat { sample_rate: 48_000.0, is_linear_pcm: true, is_float: true, bits: 32, channels: 1 } }
+
+priv struct Speaker {
+    output: AudioOutput
+    is_running: bool = true
+    plays: u64 = 0
+}
+
+priv layer FakeSpeaker(state: std.sync.Shared<std.sync.Mutex<Speaker>>): GrantParts {
+    fn output() -> Option<AudioOutput> {
+        .Some(std.sync.Shared.with_mutex<Speaker, AudioOutput>(state, |mut s: Speaker| -> AudioOutput { s.output }))
+    }
+    fn play() -> bool {
+        std.sync.Shared.with_mutex<Speaker, bool>(state, |mut s: Speaker| -> bool {
+            s.plays += 1
+            true
+        })
+    }
+    fn is_playing() -> bool { std.sync.Shared.with_mutex<Speaker, bool>(state, |mut s: Speaker| -> bool { s.is_running }) }
+}
+
+priv fn pcm_format(bits: u32, is_float: bool) -> StreamFormat {
+    StreamFormat { sample_rate: 48_000.0, is_linear_pcm: true, is_float, bits, channels: 1 }
+}
+priv fn reads(seconds: f64) -> u64 { rounded(seconds / STEP).to_u64() }
+priv fn quiet_reads(mut script: Vec<GrantHeard>, seconds: f64) { stalled_reads(mut script, seconds, 0.0) }
+priv fn tone_reads(mut script: Vec<GrantHeard>, seconds: f64, after: f64) {
+    for i in 1..reads(seconds) + 1 { script.push(.Read { sounds: false, seconds: STEP, rendered: after + i.to_f64() * STEP }) }
+}
+priv fn stalled_reads(mut script: Vec<GrantHeard>, seconds: f64, at: f64) {
+    for _ in 0..reads(seconds) { script.push(.Read { sounds: false, seconds: STEP, rendered: at }) }
+}
+
+/// The answer to `script` on `output`, which becomes `once_tapped` when the tap is made, and how often the tone was started.
+priv fn check_with(script: Vec<GrantHeard>, output: AudioOutput, once_tapped: AudioOutput, is_running: bool) -> (GrantAnswer, u64) {
+    let state = std.sync.Shared.new_mutex<Speaker>(Speaker { output, is_running })
+    defer std.sync.Shared.release_mutex<Speaker>(move state)
+    let answer: GrantAnswer = .Unknown
+    provide { FakeSpeaker(state) } {
+        match GrantCheck.begin() {
+            .None => {}
+            .Some(begun) => {
+                let check = begun
+                let _ = std.sync.Shared.with_mutex<Speaker, bool>(state, |mut s: Speaker| -> bool {
+                    s.output = once_tapped
+                    true
+                })
+                for heard in script {
+                    if check.receive(heard) is .Some(found) {
+                        answer = found
+                        break
+                    }
+                }
+            }
+        }
+    }
+    (answer, std.sync.Shared.with_mutex<Speaker, u64>(state, |mut s: Speaker| -> u64 { s.plays }))
+}
+
+priv fn answer_to(script: Vec<GrantHeard>) -> (GrantAnswer, u64) { check_with(script, FLOAT_OUTPUT, FLOAT_OUTPUT, true) }
+
+test "zeros once the tone has rendered mean denied" {
+    let script: Vec<GrantHeard> = []
+    quiet_reads(mut script, 1.0)
+    tone_reads(mut script, GRANT_LISTEN, 0.0)
+    assert answer_to(script) == (GrantAnswer.Denied, 1u64)
+}
+
+test "a slow tap's start-up zeros are never read as denied" {
+    let script: Vec<GrantHeard> = []
+    quiet_reads(mut script, GRANT_LISTEN)
+    script.push(.Read { sounds: true, seconds: STEP, rendered: 0.0 })
+    assert answer_to(script).0 == .Allowed
+}
+
+test "no tone is played until the tap reads" {
+    assert answer_to([.Ended]) == (GrantAnswer.Unknown, 0u64)
+}
+
+test "any sound means allowed" {
+    let script: Vec<GrantHeard> = []
+    tone_reads(mut script, 0.2, 0.0)
+    script.push(.Read { sounds: true, seconds: 0.02, rendered: 0.22 })
+    assert answer_to(script).0 == .Allowed
+}
+
+test "an output that starts late is never read as denied" {
+    let script: Vec<GrantHeard> = []
+    quiet_reads(mut script, GRANT_GIVE_UP)
+    tone_reads(mut script, 1.0, 0.0)
+    assert answer_to(script).0 == .Unknown
+}
+
+test "a tone that renders once then stalls is never read as denied" {
+    let script: Vec<GrantHeard> = []
+    tone_reads(mut script, STEP, 0.0)
+    stalled_reads(mut script, GRANT_GIVE_UP, STEP)
+    assert answer_to(script).0 == .Unknown
+}
+
+test "an output that changes mid check is unknown" {
+    let script: Vec<GrantHeard> = []
+    tone_reads(mut script, 0.2, 0.0)
+    script.push(.OutputChanged)
+    tone_reads(mut script, GRANT_LISTEN, 0.2)
+    assert answer_to(script).0 == .Unknown
+}
+
+test "an output that stopped is unknown" {
+    let script: Vec<GrantHeard> = []
+    tone_reads(mut script, GRANT_LISTEN, 0.0)
+    assert check_with(script, FLOAT_OUTPUT, FLOAT_OUTPUT, false).0 == .Unknown
+}
+
+test "a tap that ends is unknown" {
+    let script: Vec<GrantHeard> = []
+    tone_reads(mut script, 0.2, 0.0)
+    script.push(.Ended)
+    tone_reads(mut script, 1.0, 0.2)
+    assert answer_to(script).0 == .Unknown
+}
+
+// ADR 0003 D217
+test "an output of sixteen bits or fewer is unknown without playing" {
+    let script: Vec<GrantHeard> = []
+    tone_reads(mut script, 1.0, 0.0)
+    let phone = AudioOutput { device: SPEAKERS, format: pcm_format(16, false) }
+    assert check_with(script, phone, phone, true) == (GrantAnswer.Unknown, 0u64)
+}
+
+// ADR 0003 D217
+test "an output that drops to sixteen bits, or is another device, once tapped is unknown" {
+    let changed: Vec<AudioOutput> = [
+        AudioOutput { device: SPEAKERS, format: pcm_format(16, false) }, AudioOutput { device: 42, format: pcm_format(32, true) },
+    ]
+    for now in changed {
+        let script: Vec<GrantHeard> = []
+        quiet_reads(mut script, 1.0)
+        tone_reads(mut script, GRANT_LISTEN, 0.0)
+        assert check_with(script, FLOAT_OUTPUT, now, true).0 == .Unknown
+    }
+}
+
+test "only integer outputs of sixteen bits or fewer may drop the tone" {
+    assert pcm_format(32, true).carries_tone()
+    assert pcm_format(24, false).carries_tone()
+    assert !pcm_format(16, false).carries_tone()
+    assert !pcm_format(8, false).carries_tone()
+}

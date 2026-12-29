@@ -1,0 +1,395 @@
+namespace awaaz.parakeet
+
+// TrackTakePropertyTests.swift. The generator and the ways of drawing from it are Swift's, so a seed makes the same call here as there.
+
+priv struct Seeded { state: u64 }
+
+priv fn Seeded.next(mut r: Seeded) -> u64 {
+    r.state = r.state.wrapping_add(0x9E3779B97F4A7C15)
+    let mixed = r.state
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D049BB133111EB)
+    mixed ^ (mixed >> 31)
+}
+
+/// The high half of `a * b`.
+priv fn high_product(a: u64, b: u64) -> u64 {
+    let mask: u64 = 0xFFFFFFFF
+    let low = (a & mask) * (b & mask)
+    let cross = (a >> 32) * (b & mask) + (low >> 32)
+    let other = (a & mask) * (b >> 32) + (cross & mask)
+    (a >> 32) * (b >> 32) + (cross >> 32) + (other >> 32)
+}
+
+/// Below `bound`, as Swift's `next(upperBound:)` draws it.
+priv fn Seeded.below(mut r: Seeded, bound: u64) -> u64 {
+    let drawn = r.next()
+    if drawn.wrapping_mul(bound) < bound {
+        let least_low = 0u64.wrapping_sub(bound) % bound
+        while drawn.wrapping_mul(bound) < least_low { drawn = r.next() }
+    }
+    high_product(drawn, bound)
+}
+
+/// From `low` to `high`, both in.
+priv fn Seeded.int(mut r: Seeded, low: i64, high: i64) -> i64 { low + r.below((high - low).to_u64() + 1).to_i64() }
+priv fn Seeded.bool(mut r: Seeded) -> bool { (r.next() >> 17) & 1 == 0 }
+priv fn Seeded.double(mut r: Seeded, low: f64, high: f64) -> f64 {
+    let most_drawn: u64 = 9007199254740992
+    let drawn = r.below(most_drawn + 1)
+    if drawn == most_drawn { return high }
+    (high - low) * (drawn.to_f64() * 0.00000000000000011102230246251565) + low
+}
+
+@derive(Copy)
+priv struct ScriptWord {
+    index: u64
+    text: u64
+    start: i64
+    end: i64
+    placed: i64
+    placed_end: i64
+    is_soft: bool = false
+}
+
+@derive(Copy)
+priv struct Span { start: i64, end: i64 }
+priv fn Span.overlaps(s: Span, start: i64, end: i64) -> bool { start < s.end && s.start < end }
+
+@derive(Copy)
+priv struct Skip { at: i64, reach: i64, length: i64 }
+priv fn Skip.removed(s: Skip) -> Span { Span { start: s.at, end: s.at + s.length } }
+
+@derive(Copy)
+priv struct ScriptPhrase { start: i64, end: i64, opens_at: i64, ends_at: i64 }
+
+const SCRIPT_RATE: i64 = 16_000
+const PAD: i64 = 3_200
+const EMITTED: i64 = 1_280
+const VOCABULARY: [str; 9] = ["go", "now", "the", "yes", "so", "and", "done.", "why?", "wow!"]
+const SHIFT: i64 = (TRACK_JITTER - 1) / 2
+const SECONDS: [f64; 7] = [0.4, 2.0, 8.0, 14.0, 20.0, 45.0, 80.0]
+
+priv struct CallScript {
+    said: Vec<ScriptWord> = []
+    phrases: Vec<ScriptPhrase> = []
+    breaks: Vec<Span> = []
+    skips: Vec<Skip> = []
+    length: i64 = 0
+    seed: u64
+}
+
+priv fn script_of(seed: u64, is_late: bool) -> CallScript {
+    let s = CallScript { seed }
+    let rng = Seeded { state: seed }
+    let at = rng.int(4_000, 40_000)
+    let spans: Vec<Span> = []
+    let soft_after: Vec<u64> = []
+    let tied: Vec<u64> = []
+    let count = rng.int(1, 5)
+    for index in 0..count {
+        let longest = SECONDS[rng.below(7)]
+        let seconds = longest * rng.double(0.5, 1.0)
+        let is_dense = rng.below(4) == 0
+        let first = s.said.len()
+        let begun = at
+        while s.said.len() == first || at - begun < (seconds * 16_000.0).to_i64() {
+            let length = if rng.below(6) == 0 { EMITTED } else { rng.int(1_280, 9_600) }
+            let n = s.said.len()
+            let text = if n > first && rng.below(4) == 0 { s.said[n - 1].text } else { rng.below(9) }
+            if n > first && s.said[n - 1].end == at && s.said[n - 1].end - s.said[n - 1].start == EMITTED && rng.bool() { tied.push(n) }
+            s.said.push(ScriptWord { index: n, text, start: at, end: at + length, placed: at, placed_end: at + length })
+            at += length
+            let kind = rng.below(40)
+            if kind < (if is_dense { 28u64 } else { 10u64 }) {
+            } else if is_dense {
+                at += rng.int(160, 1_200)
+            } else if kind < 24 {
+                at += rng.int(160, 1_600)
+            } else if kind < 36 {
+                at += rng.int(1_600, 8_000)
+            } else if kind < 39 {
+                at += rng.int(8_000, 9_000)
+            } else {
+                at += rng.int(16_000, 208_000)
+            }
+        }
+        let voiced = s.said[s.said.len() - 1].end
+        if index < count - 1 && rng.below(3) == 0 {
+            let end = voiced + rng.int(1_600, 6_400) + PAD
+            spans.push(Span { start: s.said[first].start - PAD, end })
+            let start = rng.int(most(end - PAD, voiced + 1), end - 1)
+            let text = rng.below(9)
+            let word_end = end + rng.int(160, 1_600)
+            s.said.push(ScriptWord { index: s.said.len(), text, start, end: word_end, placed: start, placed_end: word_end, is_soft: true })
+            soft_after.push(spans.len() - 1)
+            at = rng.int(end + 6_400, start + PAD + TRACK_REACH - SHIFT)
+        } else {
+            spans.push(Span { start: s.said[first].start - PAD, end: voiced + PAD })
+            at = voiced + (if rng.bool() { rng.int(9_600, 12_800) } else { rng.int(9_600, 48_000) })
+        }
+    }
+    s.length = at + SCRIPT_RATE
+    for i in 0..spans.len() {
+        if rng.below(3) != 0 || soft_after.contains(i) { continue }
+        let span = spans[i]
+        let from = rng.int(span.start, span.end + 4_000)
+        let next = if i + 1 < spans.len() { spans[i + 1].start } else { s.length }
+        let length = rng.int(4_800, 48_000)
+        let skip = Skip { at: from, reach: rng.int(0, least(9_600, length)), length }
+        if skip.removed().end < next - PAD { s.skips.push(skip) }
+    }
+    for i in 0..spans.len() - 1 {
+        if rng.below(3) != 0 || soft_after.contains(i) { continue }
+        let from = spans[i].end + 800
+        let to = spans[i + 1].start - 800
+        if to - from < 2_400 || s.skips.any(|k: Skip| k.removed().overlaps(from - PAD, to + PAD)) { continue }
+        let start = rng.int(from, to - 2_400)
+        s.breaks.push(Span { start, end: rng.int(start + 2_400, to) })
+    }
+    for span in spans {
+        let start = span.start
+        for skip in s.skips {
+            if skip.at >= span.end || skip.removed().end <= span.start { continue }
+            if skip.at > start { s.phrases.push(ScriptPhrase { start, end: skip.at, opens_at: start + 4_800, ends_at: NEVER }) }
+            start = most(start, skip.removed().end)
+        }
+        if start >= span.end { continue }
+        let first = start + PAD
+        for w in s.said {
+            if w.start >= start && w.end <= span.end {
+                first = w.start
+                break
+            }
+        }
+        let voice = most(start, first - PAD)
+        s.phrases.push(ScriptPhrase { start: voice, end: span.end, opens_at: voice + PAD + rng.int(1_600, 4_800), ends_at: span.end + 6_400 })
+    }
+    if is_late { place_late(mut s, mut rng, spans) }
+    for i in tied {
+        s.said[i].placed = s.said[i - 1].placed
+        s.said[i].placed_end = most(s.said[i].end, s.said[i].placed)
+    }
+    s
+}
+
+priv fn place_late(mut s: CallScript, mut rng: Seeded, spans: [Span]) {
+    for i in 0..s.said.len() {
+        let word = s.said[i]
+        if word.is_soft { continue }
+        let next = if i + 1 < s.said.len() { s.said[i + 1].start } else { s.length }
+        let is_last = !spans.any(|p: Span| p.start <= word.start && next < p.end)
+        let latest = least(next - 1, if is_last { word.end + PAD + PADDING - 1 - SHIFT } else { word.end - 1 })
+        let how = rng.below(3)
+        if how == 1 {
+            s.said[i].placed = rng.int(word.start, least(word.end - 1, latest))
+        } else if how == 2 {
+            s.said[i].placed = rng.int(if is_last { word.end } else { word.start }, latest)
+        }
+        s.said[i].placed_end = most(word.end, s.said[i].placed)
+    }
+}
+
+priv struct ScriptHeard {
+    window: TrackWindow
+    piece: awaaz.speech.HeardPiece
+    said: Vec<u64>
+}
+
+priv fn CallScript.hear(s: CallScript, move window: TrackWindow) -> ScriptHeard {
+    let first = window.first
+    let end = first + window.samples.len().to_i64()
+    let seconds = window.samples.len().to_f64() / 16_000.0
+    let rng = Seeded { state: s.seed ^ first.to_u64().wrapping_mul(0x2545F4914F6CDD1D) }
+    let words: Vec<awaaz.core.HeardWord> = []
+    let indices: Vec<u64> = []
+    let earliest = first
+    for word in s.said {
+        if word.start < first || word.end > end { continue }
+        let moved = Seeded { state: s.seed ^ first.to_u64().wrapping_mul(0x9E37) ^ word.placed.to_u64() }
+        let by = moved.int(-SHIFT, SHIFT)
+        let start = most(word.placed + by, earliest)
+        earliest = start
+        let is_misheard = word.start < first + 32_000 && rng.bool()
+        let text = if is_misheard { "${VOCABULARY[word.text]}s" } else { VOCABULARY[word.text].clone() }
+        words.push(awaaz.core.HeardWord {
+            text, start: std.f64.min((start - first).to_f64() / 16_000.0, seconds),
+            end: std.f64.min((most(word.placed_end + by, start) - first).to_f64() / 16_000.0, seconds), confidence: 0.9, alternatives: [],
+        })
+        indices.push(word.index)
+    }
+    ScriptHeard { window, piece: awaaz.speech.HeardPiece { words }, said: indices }
+}
+
+priv struct ScriptRun {
+    take: TrackTake = TrackTake { }
+    rng: Seeded
+    kept: Vec<u64> = []
+    phantoms: u64 = 0
+    in_flight: Option<ScriptHeard> = .None
+    is_runaway: bool = false
+    patience: u64
+}
+
+priv fn ScriptRun.deliver(mut r: ScriptRun) {
+    match move std.mem.replace(mut r.in_flight, .None) {
+        .None => {}
+        .Some(flying) => {
+            match move r.take.heard(flying.piece, flying.window) {
+                .None => {}
+                .Some(segment) => { r.count_kept(segment, flying) }
+            }
+        }
+    }
+}
+
+/// Finds which of the words heard the segment kept, by their text and place.
+priv fn ScriptRun.count_kept(mut r: ScriptRun, segment: TrackSegment, flying: ScriptHeard) {
+    let count = segment.words.len()
+    if count == 0 { return }
+    let first = flying.window.first
+    let from = sample_at(segment.start)
+    let to = sample_at(segment.end)
+    let words = flying.piece.words
+    let best: Option<u64> = .None
+    let nearest: i64 = NEVER
+    for offset in 0..words.len() + 1 - std.num.min(count, words.len() + 1) {
+        let distance: i64 = 0
+        let is_match = true
+        for i in 0..count {
+            let placed = first + sample_at(words[offset + i].start)
+            let made = sample_at(segment.words[i].start)
+            if words[offset + i].text.lower() != segment.words[i].text.lower() || placed > to || made != most(placed, from) {
+                is_match = false
+                break
+            }
+            distance += (placed - made).abs()
+        }
+        if is_match && distance < nearest {
+            nearest = distance
+            best = .Some(offset)
+        }
+    }
+    match best {
+        .Some(offset) => { for i in offset..offset + count { r.kept.push(flying.said[i]) } }
+        .None => { r.phantoms += count }
+    }
+}
+
+priv fn ScriptRun.hear(mut r: ScriptRun, script: CallScript, is_finishing: bool) {
+    if r.in_flight.is_some() && (is_finishing || r.rng.below(10) < r.patience) { r.deliver() }
+    if !is_finishing && r.rng.below(5) == 0 { return }
+    let asked: u64 = 0
+    while r.in_flight.is_none() {
+        let window = r.take.next() ?? return
+        asked += 1
+        if asked >= 500 {
+            r.is_runaway = true
+            return
+        }
+        r.in_flight = .Some(script.hear(move window))
+        if !is_finishing && r.rng.below(10) >= r.patience { return }
+        r.deliver()
+    }
+}
+
+priv fn seconds_at(sample: i64) -> f64 { sample.to_f64() / 16_000.0 }
+
+priv fn play_script(script: CallScript) -> ScriptRun {
+    let rng = Seeded { state: script.seed ^ 0xA5A5A5A5 }
+    let patience = rng.int(1, 9).to_u64()
+    let r = ScriptRun { rng, patience }
+    let unsent: Vec<Span> = script.breaks.clone()
+    for k in script.skips { unsent.push(Span { start: k.at + k.reach, end: k.at + k.length }) }
+    unsent.sort_by(|a: Span, b: Span| a.start.cmp(b.start))
+    let skips = script.skips.clone()
+    skips.sort_by(|a: Skip, b: Skip| a.at.cmp(b.at))
+    let phrases = script.phrases
+    let added: i64 = 0
+    let phrase: u64 = 0
+    let next_skip: u64 = 0
+    let open: Option<u64> = .None
+    while added < script.length {
+        let stop = script.length
+        let is_gap = false
+        for gap in unsent {
+            if gap.start <= added && added < gap.end {
+                added = gap.end
+                is_gap = true
+                break
+            }
+            if gap.start > added {
+                stop = gap.start
+                break
+            }
+        }
+        if is_gap { continue }
+        let chunk = if r.rng.below(10) == 0 { r.rng.int(24_000, 80_000) } else { r.rng.int(160, 24_000) }
+        let next = least(stop, added + chunk)
+        let silent: Vec<f32> = Vec.filled((next - added).to_u64(), 0.0f32)
+        r.take.add(silent, seconds_at(added))
+        added = next
+        loop {
+            let due = NEVER
+            if open is .Some(current) { due = least(due, phrases[current].ends_at) } else if phrase < phrases.len() { due = phrases[phrase].opens_at }
+            let skip_due = if next_skip < skips.len() { skips[next_skip].at + skips[next_skip].reach } else { NEVER }
+            due = least(due, skip_due)
+            if due > added { break }
+            if skip_due == due {
+                let skip = skips[next_skip]
+                next_skip += 1
+                if open is .Some(current) && phrases[current].end <= skip.at {
+                    r.take.end_phrase(seconds_at(phrases[current].end))
+                    open = .None
+                }
+                if open.is_none() && phrase < phrases.len() && phrases[phrase].start < skip.at {
+                    let _ = r.take.open(seconds_at(phrases[phrase].start))
+                    open = .Some(phrase)
+                    phrase += 1
+                }
+                r.take.cut(seconds_at(skip.at))
+                if open is .Some(current) && phrases[current].end <= skip.at { open = .None }
+            } else if open is .Some(current) {
+                r.take.end_phrase(seconds_at(phrases[current].end))
+                open = .None
+            } else {
+                let _ = r.take.open(seconds_at(phrases[phrase].start))
+                open = .Some(phrase)
+                phrase += 1
+            }
+        }
+        r.hear(script, false)
+    }
+    if open is .Some(current) { r.take.end_phrase(seconds_at(phrases[current].end)) }
+    r.hear(script, true)
+    r
+}
+
+/// What went wrong with one seed's call, or nothing.
+priv fn failure_of(seed: u64, is_late: bool) -> str {
+    let script = script_of(seed, is_late)
+    let run = play_script(script)
+    let expected: Vec<u64> = []
+    for w in script.said {
+        let is_removed = script.breaks.any(|b: Span| b.overlaps(w.start, w.end)) || script.skips.any(|k: Skip| k.removed().overlaps(w.start, w.end))
+        if !is_removed { expected.push(w.index) }
+    }
+    if run.is_runaway { return "seed $seed: next never ran dry; " }
+    if run.phantoms > 0 { return "seed $seed: ${run.phantoms} kept at no word's place; " }
+    if run.kept != expected { return "seed $seed: kept ${run.kept.len()} of ${expected.len()} words, or not in order; " }
+    ""
+}
+
+// ADR 0002 D188
+test "every word said is kept once, whatever the chunks, pauses, skips and repeats, placed exactly" {
+    let failures = ""
+    for seed in 1..301u64 { failures.push(failure_of(seed, false)) }
+    assert failures == ""
+}
+
+// ADR 0002 D188
+test "every word said is kept once, whatever the chunks, pauses, skips and repeats, placed late" {
+    let failures = ""
+    for seed in 1..301u64 { failures.push(failure_of(seed, true)) }
+    assert failures == ""
+}

@@ -1,0 +1,241 @@
+namespace awaaz.audio
+
+// ADR 0003 D184
+/// One track's audio across the inputs it moves between: the next input is opened beside the live one
+/// and takes over where the live one ends, with no gap and no overlap.
+///
+/// The track's owner calls it with what each input reports. Swift's queue and locks are not needed:
+/// `receive` says when the next input can take over, and the owner then calls `settle`.
+pub struct SourceSwitch {
+    priv output: CaptureStream
+    priv live: Option<Opened>
+    priv incoming: Option<Opened>
+    priv held: HeldAudio
+    priv retired_tail: HeldAudio
+    priv is_handing_over: bool
+    /// How far on the host clock the track has audio.
+    priv through: u64
+    priv is_ended: bool
+}
+
+@derive(Eq)
+priv struct Opened {
+    input: u64
+    target: InputTarget
+}
+
+priv struct HeldAudio {
+    buffers: Vec<CapturedBuffer>
+    seconds: f64
+}
+
+// ADR 0003 D205
+const LONGEST_HOLD: f64 = 0.5
+
+priv fn HeldAudio.empty() -> HeldAudio { HeldAudio { buffers: [], seconds: 0.0 } }
+
+priv fn HeldAudio.append(mut h: HeldAudio, move buffer: CapturedBuffer) {
+    h.seconds += buffer.buffer.seconds()
+    h.buffers.push(buffer)
+    let drop: u64 = 0
+    while h.buffers.len() - drop > 1 {
+        let remaining = h.seconds - h.buffers[drop].buffer.seconds()
+        if remaining < LONGEST_HOLD - 1e-9 { break }
+        h.seconds = remaining
+        drop += 1
+    }
+    if drop > 0 { drain_front(mut h.buffers, drop) }
+}
+
+priv fn drain_front(mut v: Vec<CapturedBuffer>, count: u64) {
+    let kept: Vec<CapturedBuffer> = []
+    let at: u64 = 0
+    for b in move std.mem.take(mut v) {
+        if at >= count { kept.push(b) }
+        at += 1
+    }
+    v = kept
+}
+
+/// Both lists' buffers in the order they were captured.
+priv fn in_order(move first: Vec<CapturedBuffer>, move second: Vec<CapturedBuffer>) -> Vec<CapturedBuffer> {
+    let out = first
+    for b in move second {
+        // Each list is nearly sorted, so a buffer moves a step or two at most.
+        let at = out.len()
+        while at > 0 && (out[at - 1].time.host_time ?? 0) > (b.time.host_time ?? 0) { at -= 1 }
+        out.push(b)
+        let last = out.len() - 1
+        while last > at {
+            out.swap(last, last - 1)
+            last -= 1
+        }
+    }
+    out
+}
+
+pub fn SourceSwitch.new(move output: CaptureStream) -> SourceSwitch {
+    SourceSwitch {
+        output, live: .None, incoming: .None, held: HeldAudio.empty(), retired_tail: HeldAudio.empty(),
+        is_handing_over: false, through: 0, is_ended: false,
+    }
+}
+
+/// The input the track is on or moving to.
+pub fn SourceSwitch.has_input(s: SourceSwitch, input: u64) -> bool { s.is_live(input) || s.is_incoming(input) }
+
+priv fn SourceSwitch.is_live(s: SourceSwitch, input: u64) -> bool {
+    match s.live { .Some(o) => o.input == input, .None => false }
+}
+
+priv fn SourceSwitch.is_incoming(s: SourceSwitch, input: u64) -> bool {
+    match s.incoming { .Some(o) => o.input == input, .None => false }
+}
+
+/// Moves the track to `target`, or to nothing, unless it is there or on its way. Fails when the target
+/// will not open, and the track stays where it was.
+pub fn SourceSwitch.follow(mut s: SourceSwitch, target: Option<InputTarget>, mut out: Vec<CapturedBuffer>)
+    needs { Inputs } fails { CaptureError }
+{
+    if s.is_ended { return }
+    let heading: Option<InputTarget> = match s.incoming {
+        .Some(o) => .Some(o.target.clone())
+        .None => match s.live { .Some(o) => .Some(o.target.clone()), .None => .None }
+    }
+    if target == heading { return }
+    s.change(target, false, mut out)?
+}
+
+/// Takes one buffer an input heard, appends what the track makes of it to `out`, and says whether the
+/// next input can take over now, for `settle` to do.
+pub fn SourceSwitch.receive(mut s: SourceSwitch, move buffer: CapturedBuffer, input: u64, mut out: Vec<CapturedBuffer>) -> bool {
+    if s.is_live(input) {
+        s.forward(buffer, mut out)
+    } else if s.is_incoming(input) && buffer.time.host_time.is_some() {
+        s.held.append(buffer)
+    } else {
+        return false
+    }
+    s.claims_handover()
+}
+
+/// Stops the live input and goes on with the next one, once `receive` has said it can.
+pub fn SourceSwitch.settle(mut s: SourceSwitch, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    if s.is_handing_over { s.hand_over(mut out) }
+}
+
+/// An input stopped on its own: the next one takes over at once, or the same one opens again.
+pub fn SourceSwitch.ended(mut s: SourceSwitch, input: u64, mut out: Vec<CapturedBuffer>) needs { Inputs } fails { CaptureError } {
+    if s.is_ended { return }
+    if s.is_live(input) {
+        if s.incoming.is_some() {
+            s.hand_over(mut out)
+            return
+        }
+        let again = s.live_target()
+        s.change(again, true, mut out)?
+    } else if s.is_incoming(input) {
+        let again: Option<InputTarget> = match s.incoming { .Some(o) => .Some(o.target.clone()), .None => .None }
+        s.drop_incoming(true, mut out)
+        s.change(again, false, mut out)?
+    }
+}
+
+/// Ends the track: its inputs close and `out` gets the last of it. Nothing opens afterwards.
+pub fn SourceSwitch.end(mut s: SourceSwitch, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    s.is_ended = true
+    s.retire(mut out)
+    s.output.finish(mut out)
+}
+
+priv fn SourceSwitch.live_target(s: SourceSwitch) -> Option<InputTarget> {
+    match s.live { .Some(o) => .Some(o.target.clone()), .None => .None }
+}
+
+priv fn SourceSwitch.change(mut s: SourceSwitch, target: Option<InputTarget>, is_reopening: bool, mut out: Vec<CapturedBuffer>)
+    needs { Inputs } fails { CaptureError }
+{
+    if is_reopening || target.is_none() {
+        // ADR 0003 D185
+        s.retire(mut out)
+    } else {
+        s.drop_incoming(false, mut out)
+    }
+    if target == s.live_target() { return }
+    let wanted = target ?? return
+    s.held = HeldAudio.empty()
+    let input = Inputs.open(wanted)?
+    s.incoming = .Some(Opened { input, target: wanted.clone() })
+    if s.live.is_none() { s.promote(mut out) }
+}
+
+priv fn SourceSwitch.claims_handover(mut s: SourceSwitch) -> bool {
+    if s.is_ended || s.is_handing_over || s.incoming.is_none() || s.held.buffers.is_empty() { return false }
+    let first = s.held.buffers[0].time.host_time ?? 0
+    if s.through < first && s.held.seconds < LONGEST_HOLD - 1e-9 { return false }
+    s.is_handing_over = true
+    true
+}
+
+/// Closes an input and takes the last it heard as though it had come before.
+priv fn SourceSwitch.close(mut s: SourceSwitch, input: u64, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let last: Vec<CapturedBuffer> = []
+    Inputs.close(input, mut last)
+    for b in move last { let _ = s.receive(b, input, mut out) }
+}
+
+priv fn SourceSwitch.hand_over(mut s: SourceSwitch, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    if s.incoming.is_none() { return }
+    let old: Option<u64> = match s.live { .Some(o) => .Some(o.input), .None => .None }
+    if old is .Some(input) { s.close(input, mut out) }
+    s.promote(mut out)
+}
+
+priv fn SourceSwitch.promote(mut s: SourceSwitch, mut out: Vec<CapturedBuffer>) {
+    s.live = std.mem.replace(mut s.incoming, .None)
+    s.is_handing_over = false
+    s.forward_held(mut out)
+}
+
+priv fn SourceSwitch.forward_held(mut s: SourceSwitch, mut out: Vec<CapturedBuffer>) {
+    let retired = std.mem.replace(mut s.retired_tail, HeldAudio.empty())
+    let held = std.mem.replace(mut s.held, HeldAudio.empty())
+    for b in move in_order(move retired.buffers, move held.buffers) { s.forward(b, mut out) }
+}
+
+priv fn SourceSwitch.drop_incoming(mut s: SourceSwitch, retaining_tail: bool, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let input: u64 = match s.incoming { .Some(o) => o.input, .None => { return } }
+    s.close(input, mut out)
+    let retired = std.mem.replace(mut s.retired_tail, HeldAudio.empty())
+    let held = std.mem.replace(mut s.held, HeldAudio.empty())
+    if retaining_tail {
+        for b in move in_order(move retired.buffers, move held.buffers) { s.retired_tail.append(b) }
+    } else {
+        s.retired_tail = retired
+    }
+    s.incoming = .None
+    s.is_handing_over = false
+}
+
+priv fn SourceSwitch.retire(mut s: SourceSwitch, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    s.hand_over(mut out)
+    let old: Option<u64> = match s.live { .Some(o) => .Some(o.input), .None => .None }
+    if old is .Some(input) { s.close(input, mut out) }
+    s.live = .None
+    s.forward_held(mut out)
+}
+
+priv fn SourceSwitch.forward(mut s: SourceSwitch, move buffer: CapturedBuffer, mut out: Vec<CapturedBuffer>) {
+    if buffer.time.host_time.is_none() {
+        let _ = s.output.receive(buffer, .Microphone, mut out)
+        return
+    }
+    let end = buffer.end()
+    if end <= s.through { return }
+    let kept = buffer.dropping(s.through)
+    s.through = end
+    match move kept {
+        .Some(rest) => { let _ = s.output.receive(rest, .Microphone, mut out) }
+        .None => {}
+    }
+}

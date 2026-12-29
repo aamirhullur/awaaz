@@ -1,0 +1,700 @@
+namespace awaaz.parakeet
+
+/// Whether the streaming models are loaded: a take may start only when `Ready`.
+@derive(Eq, Show)
+pub enum Readiness {
+    Preparing
+    Ready
+    Failed { reason: str }
+}
+
+// ADR 0013 D453
+/// Which pass's text a finished take pasted.
+@derive(Copy, Eq, Show)
+pub enum PastedPass {
+    /// The whole-take pass started at release, over the audio up to then.
+    HeadStart
+    /// The whole-take pass over the whole take.
+    WholeTake
+    /// The streaming pass, when no whole-take text came in time or none was heard.
+    Streaming
+    /// No voice and no live words, so the take pasted nothing.
+    Quiet
+}
+
+pub fn PastedPass.name(p: PastedPass) -> str {
+    match p {
+        .HeadStart => "head start"
+        .WholeTake => "whole take"
+        .Streaming => "streaming"
+        .Quiet => "quiet"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Voice {
+    // ADR 0002 D71
+    Faint
+    // ADR 0002 D72
+    Unsure
+    Clear
+}
+
+/// A load the recognizer wants its owner to run; the answer goes back through `loaded_live` or `loaded_whole`.
+@derive(Copy, Eq, Show)
+pub enum LoadWanted {
+    Live { latency: UnifiedLatency }
+    // ADR 0002 D84
+    /// After the streaming models, which a take needs first.
+    Whole
+}
+
+/// One window for the whole-take engine, which may run on another thread; its answer goes back through `heard_whole`.
+@derive(Eq, Show)
+pub struct WholeWork {
+    pub id: u64
+    pub samples: Vec<f32>
+}
+
+/// The folder the models sit in, inside the app bundle's Resources/Models.
+pub const MODELS_FOLDER: str = "parakeet-unified-en-0.6b"
+// ADR 0002 D38
+pub const PASS_SILENCE: f64 = 0.3
+// ADR 0002 D58
+pub const WHOLE_TAKE_BUDGET_NS: u64 = 1_500_000_000
+// ADR 0002 D59
+const OVER_NOISE: f32 = 12.0
+const UNDER_VOICE: f32 = 15.0
+// ADR 0002 D60
+const SURELY_VOICE: f32 = -40.0
+
+// ADR 0002 D37
+pub fn trailing_silence(latency: UnifiedLatency) -> f64 { if latency == .Millis320 { 0.24 } else { 0.5 } }
+
+/// Whether Unified hears `locale`: English only.
+pub fn hears(locale: str) -> bool {
+    let end: u64 = 0
+    while end < locale.len() && locale.byte(end) != '_' && locale.byte(end) != '-' && locale.byte(end) != '@' { end += 1 }
+    locale[..end].lower() == "en"
+}
+
+pub fn voice_in(samples: [f32]) -> Voice {
+    let loudest = awaaz.audio.AudioLevel.loudest_window(samples, SAMPLE_RATE)
+    if loudest < awaaz.audio.AudioLevel.TAP_CEILING { return .Faint }
+    if loudest < SURELY_VOICE { .Unsure } else { .Clear }
+}
+
+// ADR 0002 D69
+/// Whether `tail` holds no word after `body`: below the speech floor, or near the take's noise and far under its voice.
+pub fn is_quiet(tail: [f32], body: [f32]) -> bool {
+    if tail.is_empty() { return true }
+    let loudest = awaaz.audio.AudioLevel.loudest_window(tail, SAMPLE_RATE)
+    if loudest < awaaz.audio.AudioLevel.SPEECH_FLOOR { return true }
+    // ADR 0002 D70
+    let frame = (SAMPLE_RATE / 50.0).to_u64()
+    let levels: Vec<f32> = Vec.with_capacity(body.len() / frame)
+    let start: u64 = 0
+    while start + frame <= body.len() {
+        let (_, total) = awaaz.audio.peak_and_power(body[start..start + frame])
+        let power = total / frame.to_f32()
+        if power > 1e-10 { levels.push(10.0 * std.f32.log10(power)) }
+        start += frame
+    }
+    if levels.len() < 10 { return false }
+    levels.sort()
+    let noise = levels[levels.len() / 10]
+    let voice = levels[std.num.min(levels.len() - 1, levels.len() * 95 / 100)]
+    loudest < noise + OVER_NOISE && loudest < voice - UNDER_VOICE
+}
+
+// ADR 0002 D182
+/// The words of a piece `seconds` long; one the engine emitted in the padding ends with the piece.
+pub fn heard_piece(move timings: Vec<TokenTiming>, seconds: f64) -> awaaz.speech.HeardPiece {
+    let tokens: Vec<Token> = Vec.with_capacity(timings.len())
+    for timing in move timings { tokens.push(Token.from_timing(move timing, 0.0, seconds)) }
+    awaaz.speech.HeardPiece { words: heard_words_of(tokens) }
+}
+
+// ADR 0002 D88
+/// What is left of `budget` at `now` for a wait that began at `called`; no budget waits as long as the pass runs.
+pub fn budget_left(budget: Option<u64>, called: u64, now: u64) -> Option<u64> {
+    let whole = budget ?? return .None
+    let spent = now - std.num.min(now, called)
+    .Some(whole - std.num.min(whole, spent))
+}
+
+priv struct Rolling {
+    commit: Commit = Commit { }
+    // ADR 0002 D49
+    in_flight: bool = false
+    // ADR 0002 D50
+    failed: bool = false
+    // ADR 0002 D51
+    checked_at: f64 = 0.0
+    tried_at: f64 = 0.0
+    // ADR 0002 D195
+    next: Option<u64> = .None
+}
+
+/// A whole-take pass over the first `heard` samples of the take and the silence after them.
+priv struct WholePass {
+    heard: u64
+    /// None until the rolling window before it has answered, whose commit it goes on from.
+    pass: Option<RollingPass> = .None
+    result: Option<Heard> = .None
+    is_over: bool = false
+}
+
+priv enum WholeKind {
+    Rolling { from: u64, to: u64, is_full: bool }
+    Pass { from: u64 }
+    /// A window whose take or pass ended while it was in the engine.
+    Dropped
+}
+
+priv struct InEngine {
+    id: u64
+    kind: WholeKind
+}
+
+priv struct Session {
+    samples: Vec<f32> = []
+    last_text: str = ""
+    // ADR 0002 D44
+    audio_zero: Option<u64> = .None
+    // ADR 0002 D45
+    word_lags: Vec<f64> = []
+    // ADR 0002 D46
+    shown_words: std.Set<i64> = std.Set.new()
+    // ADR 0002 D47
+    pass: Option<WholePass> = .None
+    rolling: Option<Rolling> = .None
+    // ADR 0002 D192
+    tokens: Vec<Token> = []
+    live_failure: Option<AsrError> = .None
+}
+
+// ADR 0002 D169
+/// The live engine for English: Parakeet Unified 0.6B streaming on CoreML, with a pass that hears
+/// the released take whole.
+///
+/// Swift's version is an actor that runs its loads, its live windows and its whole-take windows as
+/// tasks. Here one task owns it: the live windows run inside `feed` and `finish`, and the loads and
+/// the whole-take windows are handed out (`next_load`, `next_whole`) for the owner to run where it
+/// likes. `finish` runs the windows left itself, through `WholeTakeHearing`.
+pub struct UnifiedRecognizer {
+    // ADR 0002 D54
+    priv engine: Option<LiveUnifiedEngine>
+    priv session: Option<Session>
+    priv latency: UnifiedLatency
+    priv loaded_latency: Option<UnifiedLatency>
+    priv readiness: Readiness
+    priv wants_live: bool
+    priv wants_whole: bool
+    /// Whether a whole-take load is wanted, running or done.
+    priv whole_begun: bool
+    // ADR 0002 D56
+    priv is_whole_ready: bool
+    // ADR 0002 D57
+    priv uses_whole_take: bool
+    // ADR 0002 D53
+    priv uses_rolling_pass: bool
+    // ADR 0002 D93
+    priv shows_tail: bool
+    priv has_whole_models: bool
+    // ADR 0002 D191
+    priv in_engine: Option<InEngine>
+    priv next_id: u64
+    // ADR 0013 D453
+    /// How long a take waits for the whole-take pass after capture ends, in nanoseconds; none waits as long as the pass runs.
+    pub whole_take_wait: Option<u64>
+    /// For each live word of the last finished take, seconds from spoken to first shown.
+    pub last_word_lags: Vec<f64>
+    // ADR 0013 D453
+    /// Which pass's text the last finished take pasted.
+    pub last_pasted: Option<PastedPass>
+}
+
+/// A recognizer whose build carries the whole-take pass's encoder when `has_whole_models`.
+pub fn UnifiedRecognizer.new(has_whole_models: bool) -> UnifiedRecognizer {
+    UnifiedRecognizer {
+        engine: .None, session: .None, latency: UnifiedLatency.STANDARD, loaded_latency: .None, readiness: .Preparing,
+        wants_live: false, wants_whole: false, whole_begun: false, is_whole_ready: false, uses_whole_take: true,
+        uses_rolling_pass: false, shows_tail: false, has_whole_models, in_engine: .None, next_id: 0,
+        whole_take_wait: .Some(WHOLE_TAKE_BUDGET_NS), last_word_lags: [], last_pasted: .None,
+    }
+}
+
+pub fn UnifiedRecognizer.readiness(r: UnifiedRecognizer) -> Readiness { r.readiness.clone() }
+pub fn UnifiedRecognizer.is_running(r: UnifiedRecognizer) -> bool { r.session.is_some() }
+
+// ADR 0002 D167
+/// Asks for the current latency's models and the whole-take pass's.
+pub fn UnifiedRecognizer.warm_up(mut r: UnifiedRecognizer) {
+    if r.loaded_latency.is_none() { r.begin_load() }
+    if r.uses_whole_take { r.begin_whole_load() }
+}
+
+/// The next load to run, each given out once.
+pub fn UnifiedRecognizer.next_load(mut r: UnifiedRecognizer) -> Option<LoadWanted> {
+    if r.wants_live {
+        r.wants_live = false
+        return .Some(.Live { latency: r.latency })
+    }
+    if r.wants_whole {
+        r.wants_whole = false
+        return .Some(.Whole)
+    }
+    .None
+}
+
+// ADR 0002 D90
+/// Takes the streaming engine a load for `latency` gave, or why it failed. One loaded for a latency no longer wanted is dropped.
+pub fn UnifiedRecognizer.loaded_live(mut r: UnifiedRecognizer, latency: UnifiedLatency, move loaded: std.Result<LiveUnifiedEngine, AsrError>) {
+    if r.loaded_latency != .Some(latency) { return }
+    match move loaded {
+        .Ok(engine) => {
+            r.engine = .Some(move engine)
+            r.readiness = .Ready
+        }
+        .Err(error) => {
+            r.loaded_latency = .None
+            r.readiness = .Failed { reason: error.description() }
+        }
+    }
+}
+
+/// Takes whether the whole-take models loaded.
+pub fn UnifiedRecognizer.loaded_whole(mut r: UnifiedRecognizer, is_loaded: bool) {
+    r.is_whole_ready = is_loaded
+    if !is_loaded { r.whole_begun = false }
+}
+
+/// Turns the whole-take pass on or off from the next take, asking for its models when on.
+pub fn UnifiedRecognizer.set_whole_take(mut r: UnifiedRecognizer, uses: bool) {
+    r.uses_whole_take = uses
+    if uses { r.begin_whole_load() }
+}
+
+/// Turns the rolling pass on or off from the next take.
+pub fn UnifiedRecognizer.set_rolling_pass(mut r: UnifiedRecognizer, uses: bool) { r.uses_rolling_pass = uses }
+
+/// Turns the greyed words on or off from the next update.
+pub fn UnifiedRecognizer.set_shows_tail(mut r: UnifiedRecognizer, shows: bool) { r.shows_tail = shows }
+
+// ADR 0013 D453
+/// Has every take wait for the whole-take pass however long it runs, for the cleanup eval; the app never calls it.
+pub fn UnifiedRecognizer.wait_for_whole_take(mut r: UnifiedRecognizer) { r.whole_take_wait = .None }
+
+// ADR 0002 D166
+/// Sets the latency the next take starts with, one `EncoderFile.streaming` finds an encoder for; a take in progress keeps its own.
+pub fn UnifiedRecognizer.set_latency(mut r: UnifiedRecognizer, latency: UnifiedLatency) {
+    r.latency = latency
+    if r.session.is_none() && r.loaded_latency.is_some() && r.loaded_latency != .Some(latency) {
+        r.release()
+        r.begin_load()
+    }
+}
+
+priv fn UnifiedRecognizer.begin_load(mut r: UnifiedRecognizer) {
+    r.wants_live = true
+    r.loaded_latency = .Some(r.latency)
+    r.readiness = .Preparing
+}
+
+priv fn UnifiedRecognizer.begin_whole_load(mut r: UnifiedRecognizer) {
+    if r.whole_begun || !r.has_whole_models { return }
+    r.whole_begun = true
+    r.wants_whole = true
+}
+
+// ADR 0002 D95
+priv fn UnifiedRecognizer.release(mut r: UnifiedRecognizer) {
+    if r.loaded_latency.is_none() { return }
+    r.engine = .None
+    r.loaded_latency = .None
+    r.readiness = .Preparing
+}
+
+pub fn UnifiedRecognizer.start(mut r: UnifiedRecognizer, locale: str) fails { awaaz.speech.RecognitionError } {
+    if r.session.is_some() { fail .AlreadyRunning }
+    if !hears(locale) { fail .LocaleUnsupported { locale: locale.clone() } }
+    if r.loaded_latency.is_some() && r.loaded_latency != .Some(r.latency) { r.release() }
+    r.warm_up()
+    if r.engine.is_none() { fail .ModelsPreparing }
+    let rolling: Option<Rolling> = if r.uses_rolling_pass && r.uses_whole_take && r.is_whole_ready { .Some(Rolling { }) } else { .None }
+    r.session = .Some(Session { rolling: move rolling })
+}
+
+/// Hears one more buffer of the take, 16 kHz mono, and returns the transcript when it changed.
+pub fn UnifiedRecognizer.feed(mut r: UnifiedRecognizer, samples: [f32]) -> Option<awaaz.speech.TranscriptUpdate>
+    needs { Models, std.sys.Clock }
+{
+    let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => return .None }
+    // ADR 0002 D67
+    awaaz.audio.append_slice(mut s.samples, samples)
+    if s.audio_zero.is_none() {
+        let length = (samples.len().to_f64() / SAMPLE_RATE * 1e9).to_u64()
+        let now = std.sys.Clock.now()
+        s.audio_zero = .Some(now - std.num.min(now, length))
+    }
+    let update: Option<awaaz.speech.TranscriptUpdate> = .None
+    if s.live_failure.is_none() {
+        match move std.mem.replace(mut r.engine, .None) {
+            .Some(found) => {
+                let e = found
+                match move try hear_live(mut e, mut s, samples, r.shows_tail) {
+                    .Ok(heard) => { update = move heard }
+                    .Err(error) => { s.live_failure = .Some(move error) }
+                }
+                r.engine = .Some(move e)
+            }
+            .None => ()
+        }
+    }
+    s.check_for_cut()
+    r.session = .Some(move s)
+    move update
+}
+
+priv fn hear_live(mut e: LiveUnifiedEngine, mut s: Session, samples: [f32], shows_tail: bool) -> Option<awaaz.speech.TranscriptUpdate>
+    needs { Models, std.sys.Clock } fails { AsrError }
+{
+    e.append_audio(.Take, samples)
+    let _ = e.run_now(.Take, .Process)?
+    let timings = e.take_token_timings(.Take)
+    let starts: Vec<f64> = []
+    for t in timings { if t.token.starts_with(" ") { starts.push(t.start_time) } }
+    // ADR 0002 D192
+    for t in move tokens_from(move timings, 0.0) { s.tokens.push(move t) }
+    let tail = LiveTail { text: "", word_starts: [], confidence: [] }
+    if shows_tail {
+        if (try e.run_now(.Take, .Peek)) is .Ok(.Peeked { tail: heard }) { tail = heard.clone() }
+    }
+    for start in tail.word_starts { starts.push(start) }
+    s.publish(e.partial_transcript(.Take), tail, starts, std.sys.Clock.now())
+}
+
+// ADR 0002 D91
+priv fn Session.publish(mut s: Session, move text: str, tail: LiveTail, words: [f64], now: u64) -> Option<awaaz.speech.TranscriptUpdate> {
+    if s.audio_zero is .Some(zero) {
+        let at = (now - std.num.min(now, zero)).to_f64() / 1e9
+        for start in words {
+            if s.shown_words.insert(std.f64.round(start / 0.08).to_i64()) { s.word_lags.push(at - start) }
+        }
+    }
+    let shown = "$text${tail.text}"
+    if shown == s.last_text { return .None }
+    s.last_text = shown
+    .Some(awaaz.speech.TranscriptUpdate { committed: text, tentative: tail.text.clone(), tentative_confidence: tail.confidence.clone() })
+}
+
+// ADR 0002 D61
+priv fn Session.check_for_cut(mut s: Session) {
+    if s.pass.is_some() { return }
+    let count = s.samples.len()
+    match move std.mem.replace(mut s.rolling, .None) {
+        .Some(found) => {
+            let rolling = found
+            let seconds = count.to_f64() / SAMPLE_RATE
+            if !rolling.in_flight && !rolling.failed && seconds - rolling.checked_at >= 0.1 {
+                rolling.checked_at = seconds
+                let is_due = match rolling.next {
+                    .Some(next) => next + RollingPass.WINDOW_SAMPLES < count
+                    .None => seconds - rolling.commit.until >= RollingPass.CUT_AFTER && seconds - rolling.tried_at >= RollingPass.CUT_RETRY
+                }
+                if is_due {
+                    rolling.in_flight = true
+                    rolling.tried_at = seconds
+                }
+            }
+            s.rolling = .Some(move rolling)
+        }
+        .None => ()
+    }
+}
+
+// ADR 0002 D62
+/// The next window for the whole-take engine, none while one is in it: a rolling window that is due, or the next of the released take's pass.
+pub fn UnifiedRecognizer.next_whole(mut r: UnifiedRecognizer) -> Option<WholeWork> {
+    if r.in_engine.is_some() { return .None }
+    let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => return .None }
+    let window = s.next_window()
+    r.session = .Some(move s)
+    let (kind, samples) = move window ?? return .None
+    r.next_id += 1
+    r.in_engine = .Some(InEngine { id: r.next_id, kind: move kind })
+    .Some(WholeWork { id: r.next_id, samples })
+}
+
+priv fn Session.next_window(mut s: Session) -> Option<(WholeKind, Vec<f32>)> {
+    if s.rolling is .Some(rolling) && rolling.in_flight {
+        let count = (rolling.tried_at * SAMPLE_RATE + 0.5).to_u64()
+        // ADR 0002 D195
+        let full = rolling.next ?? RollingPass.full_window_start(rolling.commit)
+        let is_full = full + RollingPass.WINDOW_SAMPLES < count
+        // ADR 0002 D63
+        let from = if is_full { full } else { first_sample(rolling.tried_at, rolling.commit) }
+        let to = std.num.min(count, from + RollingPass.WINDOW_SAMPLES)
+        return .Some((.Rolling { from, to, is_full }, s.samples[from..to].to_vec()))
+    }
+    match move std.mem.replace(mut s.pass, .None) {
+        .Some(found) => {
+            let whole = found
+            if whole.is_over {
+                s.pass = .Some(move whole)
+                return .None
+            }
+            let total = whole.heard + (PASS_SILENCE * SAMPLE_RATE).to_u64()
+            if whole.pass.is_none() { whole.pass = .Some(s.begin_pass(total)) }
+            let window: (u64, u64) = (0, 0)
+            if whole.pass is .Some(pass) { window = pass.next_window() }
+            let (from, to) = window
+            let samples: Vec<f32> = Vec.with_capacity(to - from)
+            let spoken = std.num.min(to, whole.heard)
+            if from < spoken { awaaz.audio.append_slice(mut samples, s.samples[from..spoken]) }
+            awaaz.audio.append_zeros(mut samples, to - from - samples.len())
+            s.pass = .Some(move whole)
+            .Some((.Pass { from }, move samples))
+        }
+        .None => .None
+    }
+}
+
+priv fn first_sample(end: f64, after: Commit) -> u64 {
+    std.f64.floor(RollingPass.window_start(end, after) * SAMPLE_RATE).to_u64()
+}
+
+// ADR 0002 D85
+/// The pass over `total` samples: from where the rolling pass left the take, or from its start without one.
+priv fn Session.begin_pass(s: Session, total: u64) -> RollingPass {
+    if s.rolling is .Some(rolling) && !rolling.failed {
+        let first = rolling.next ?? first_sample(total.to_f64() / SAMPLE_RATE, rolling.commit)
+        return RollingPass.new(first, total, rolling.commit.clone())
+    }
+    // ADR 0002 D87
+    RollingPass.new(0, total, Commit { })
+}
+
+/// Takes what the whole-take engine heard in `work`; one whose take ended meanwhile is dropped.
+pub fn UnifiedRecognizer.heard_whole(mut r: UnifiedRecognizer, id: u64, move heard: std.Result<TranscriptionWithTimings, AsrError>) {
+    let done = match move std.mem.replace(mut r.in_engine, .None) { .Some(found) => found, .None => return }
+    if done.id != id {
+        r.in_engine = .Some(move done)
+        return
+    }
+    let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => return }
+    let timings: Option<Vec<TokenTiming>> = match move heard { .Ok(found) => .Some(found.token_timings), .Err(_) => .None }
+    match done.kind {
+        .Rolling { from, to, is_full } => s.absorb(move timings, from, to, is_full)
+        .Pass { from } => s.absorb_pass(move timings, from)
+        .Dropped => ()
+    }
+    r.session = .Some(move s)
+}
+
+// ADR 0002 D64
+priv fn Session.absorb(mut s: Session, move timings: Option<Vec<TokenTiming>>, from: u64, to: u64, is_full: bool) {
+    let rolling = match move std.mem.replace(mut s.rolling, .None) { .Some(found) => found, .None => return }
+    rolling.in_flight = false
+    match move timings {
+        .None => { rolling.failed = true }
+        .Some(found) => {
+            let tokens = tokens_from(move found, from.to_f64() / SAMPLE_RATE)
+            let cut: Option<Commit> = .None
+            if rolling.next.is_none() { cut = RollingPass.cut(tokens, to.to_f64() / SAMPLE_RATE, rolling.commit, false) }
+            match move cut {
+                .Some(commit) => { rolling.commit = move commit }
+                .None => {
+                    if is_full {
+                        // ADR 0002 D195
+                        let (commit, next) = RollingPass.go_on(from, rolling.commit, tokens)
+                        rolling.commit = commit
+                        rolling.next = .Some(next)
+                    }
+                }
+            }
+        }
+    }
+    s.rolling = .Some(move rolling)
+}
+
+priv fn Session.absorb_pass(mut s: Session, move timings: Option<Vec<TokenTiming>>, from: u64) {
+    let whole = match move std.mem.replace(mut s.pass, .None) { .Some(found) => found, .None => return }
+    match move timings {
+        .None => { whole.is_over = true }
+        .Some(found) => {
+            let tokens = tokens_from(move found, from.to_f64() / SAMPLE_RATE)
+            let pass = match move std.mem.replace(mut whole.pass, .None) { .Some(p) => p, .None => return }
+            match move pass.hear(tokens) {
+                .Some(heard) => {
+                    whole.is_over = true
+                    if !heard.text.is_empty() { whole.result = .Some(move heard) }
+                }
+                .None => ()
+            }
+            whole.pass = .Some(move pass)
+        }
+    }
+    s.pass = .Some(move whole)
+}
+
+// ADR 0002 D68
+/// The key was let go: the whole-take pass begins on what was said, before the last audio is in.
+pub fn UnifiedRecognizer.released(mut r: UnifiedRecognizer) {
+    let hears_whole = r.uses_whole_take && r.is_whole_ready
+    let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => return }
+    if hears_whole && s.pass.is_none() && !s.samples.is_empty() && (voice_in(s.samples) != .Faint || !s.shown_words.is_empty()) {
+        s.pass = .Some(WholePass { heard: s.samples.len() })
+    }
+    r.session = .Some(move s)
+}
+
+/// Runs the windows wanted of the whole-take engine now, until none is or `until` has passed.
+pub fn UnifiedRecognizer.run_whole(mut r: UnifiedRecognizer, until: Option<u64>) needs { WholeTakeHearing, std.sys.Clock } {
+    loop {
+        if until is .Some(end) && std.sys.Clock.now() >= end { return }
+        let work = r.next_whole() ?? return
+        r.heard_whole(work.id, try WholeTakeHearing.transcribe_with_timings(work.samples))
+    }
+}
+
+/// Ends the take and gives its text: the whole-take pass's when it comes within the wait, else the live words.
+///
+/// The wait is checked between two windows of the pass, and a window in the engine is never
+/// stopped, so an answer can come one window later than the wait. An owner that runs windows on
+/// another thread gives the answer of the last one to `heard_whole` first: while one is out, the
+/// take ends with its live words.
+pub fn UnifiedRecognizer.finish(mut r: UnifiedRecognizer) -> awaaz.speech.Finished
+    needs { Models, WholeTakeHearing, std.sys.Clock } fails { awaaz.speech.RecognitionError }
+{
+    let called = std.sys.Clock.now()
+    let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => fail .NotStarted }
+    r.last_pasted = .None
+    let voice = voice_in(s.samples)
+    let has_shown = !s.shown_words.is_empty()
+    let is_early = false
+    if s.pass is .Some(whole) { is_early = is_quiet(s.samples[whole.heard..], s.samples[..whole.heard]) }
+    // ADR 0002 D191
+    if !is_early {
+        s.pass = .None
+        r.drop_pass_in_engine()
+    }
+    if voice == .Faint && !has_shown {
+        r.last_pasted = .Some(.Quiet)
+        r.put_away(s.live_failure.is_some())
+        return awaaz.speech.Finished { text: "" }
+    }
+    let live_failure = s.live_failure.clone()
+    let hears_whole = r.uses_whole_take && r.is_whole_ready && !s.samples.is_empty()
+    if hears_whole && s.pass.is_none() { s.pass = .Some(WholePass { heard: s.samples.len() }) }
+    r.session = .Some(move s)
+    if hears_whole {
+        // ADR 0002 D194
+        let wait = if live_failure.is_some() { Option<u64>.None } else { r.whole_take_wait }
+        let until: Option<u64> = match wait { .Some(ns) => .Some(called + ns), .None => .None }
+        r.run_whole(until)
+    }
+    let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => fail .NotStarted }
+    let heard: Option<Heard> = .None
+    if s.pass is .Some(whole) { heard = whole.result.clone() }
+    r.drop_pass_in_engine()
+    r.last_word_lags = s.word_lags.clone()
+    let pasted: PastedPass = if is_early { .HeadStart } else { .WholeTake }
+    if (voice == .Clear || has_shown) && heard is .Some(whole) {
+        r.last_pasted = .Some(pasted)
+        r.put_away(live_failure.is_some())
+        return awaaz.speech.Finished { text: whole.text.clone(), words: .Some(whole.words.clone()) }
+    }
+    match move try r.finish_live(mut s, live_failure) {
+        .Err(error) => {
+            // ADR 0002 D78
+            r.put_away(true)
+            fail .AnalyzerFailed { reason: error.description() }
+        }
+        .Ok(text) => {
+            r.put_away(false)
+            // ADR 0002 D77
+            if !text.is_empty() && heard is .Some(whole) {
+                r.last_pasted = .Some(pasted)
+                return awaaz.speech.Finished { text: whole.text.clone(), words: .Some(whole.words.clone()) }
+            }
+            r.last_pasted = .Some(.Streaming)
+            awaaz.speech.Finished { text, words: .Some(heard_words_of(s.tokens)) }
+        }
+    }
+}
+
+priv fn UnifiedRecognizer.finish_live(mut r: UnifiedRecognizer, mut s: Session, live_failure: Option<AsrError>) -> str needs { Models } fails { AsrError } {
+    if live_failure is .Some(error) { fail error.clone() }
+    let e = match move std.mem.replace(mut r.engine, .None) { .Some(found) => found, .None => fail .NotInitialized }
+    let silence: Vec<f32> = []
+    awaaz.audio.append_zeros(mut silence, (trailing_silence(r.loaded_latency ?? r.latency) * SAMPLE_RATE).to_u64())
+    e.append_audio(.Take, silence)
+    let answer = try e.run_now(.Take, .Finish)
+    // ADR 0002 D192
+    for t in move tokens_from(e.take_token_timings(.Take), 0.0) { s.tokens.push(move t) }
+    r.engine = .Some(move e)
+    match move answer {
+        .Ok(.Finished { text }) => text.trim()
+        .Ok(_) => fail .ProcessingFailed { reason: "the live engine gave no transcript" }
+        .Err(error) => fail error
+    }
+}
+
+priv fn UnifiedRecognizer.drop_pass_in_engine(mut r: UnifiedRecognizer) {
+    match move std.mem.replace(mut r.in_engine, .None) {
+        .Some(found) => { r.in_engine = .Some(InEngine { id: found.id, kind: match found.kind { .Rolling { from, to, is_full } => WholeKind.Rolling { from, to, is_full }, _ => WholeKind.Dropped } }) }
+        .None => ()
+    }
+}
+
+// ADR 0002 D82
+/// Frees the engine for the next take, and loads it again when it failed.
+priv fn UnifiedRecognizer.put_away(mut r: UnifiedRecognizer, has_failed: bool) {
+    r.session = .None
+    if r.in_engine is .Some(running) { r.in_engine = .Some(InEngine { id: running.id, kind: .Dropped }) }
+    if has_failed {
+        r.release()
+        r.begin_load()
+        return
+    }
+    match move std.mem.replace(mut r.engine, .None) {
+        .Some(found) => {
+            let e = found
+            e.reset(.Take)
+            r.engine = .Some(move e)
+        }
+        .None => ()
+    }
+}
+
+// ADR 0002 D168
+/// Ends the take without its words.
+pub fn UnifiedRecognizer.cancel(mut r: UnifiedRecognizer) { if r.session.is_some() { r.put_away(false) } }
+
+// ADR 0002 D181
+/// Whether a piece can be heard: the whole-take engine is loaded.
+pub fn UnifiedRecognizer.pieces_ready(r: UnifiedRecognizer) -> bool { r.is_whole_ready }
+
+// ADR 0002 D181
+/// Hears one piece of audio, 16 kHz mono and at most `RollingPass.WINDOW_SAMPLES` long, on the loaded whole-take engine, with each word's emission time; refuses while a take runs or that engine hears a window, and before it is loaded.
+pub fn UnifiedRecognizer.hear_piece(mut r: UnifiedRecognizer, samples: [f32]) -> awaaz.speech.HeardPiece
+    needs { WholeTakeHearing } fails { awaaz.speech.RecognitionError }
+{
+    if r.session.is_some() || r.in_engine.is_some() { fail .AlreadyRunning }
+    let seconds = samples.len().to_f64() / SAMPLE_RATE
+    if samples.len() > RollingPass.WINDOW_SAMPLES { fail .PieceTooLong { seconds } }
+    if !r.is_whole_ready { fail .ModelsPreparing }
+    if samples.is_empty() { return awaaz.speech.HeardPiece { } }
+    let padded = samples.to_vec()
+    let padding = std.num.min((PASS_SILENCE * SAMPLE_RATE).to_u64(), RollingPass.WINDOW_SAMPLES - samples.len())
+    awaaz.audio.append_zeros(mut padded, padding)
+    match move try WholeTakeHearing.transcribe_with_timings(padded) {
+        .Ok(heard) => heard_piece(heard.token_timings, seconds)
+        .Err(error) => {
+            if error == .Cancelled { fail .Cancelled }
+            fail .AnalyzerFailed { reason: error.description() }
+        }
+    }
+}
