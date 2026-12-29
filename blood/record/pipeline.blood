@@ -2,7 +2,7 @@
 namespace awaaz.record
 
 /// The next buffer of a track, in the order captured.
-pub fn MeetingRecorder.audio(mut r: MeetingRecorder, track: awaaz.meetings.Track, move captured: awaaz.audio.CapturedBuffer, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.audio(mut r: MeetingRecorder, track: awaaz.meetings.Track, move captured: awaaz.audio.CapturedBuffer, now: Moment) needs { std.Log } {
     if !r.is_live {
         if r.starting is .Some(_) { r.early.push(.Buffer { track, captured }) }
         return
@@ -15,7 +15,7 @@ pub fn MeetingRecorder.audio(mut r: MeetingRecorder, track: awaaz.meetings.Track
 }
 
 /// No buffer of the track follows, because it was stopped or broke.
-pub fn MeetingRecorder.track_ended(mut r: MeetingRecorder, track: awaaz.meetings.Track, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.track_ended(mut r: MeetingRecorder, track: awaaz.meetings.Track, now: Moment) needs { std.Log } {
     if !r.is_live {
         if r.starting is .Some(_) { r.early.push(.Ended { track }) }
         return

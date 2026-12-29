@@ -180,7 +180,7 @@ pub fn MeetingRecorder.next_due(r: MeetingRecorder) -> Option<i64> {
 }
 
 /// Does what is due by `now`.
-pub fn MeetingRecorder.tick(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.tick(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     if r.is_live && !r.live.is_ending {
         r.session.tick(now.ms)
         r.settle_wants(now)

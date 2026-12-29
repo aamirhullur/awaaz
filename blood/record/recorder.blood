@@ -438,20 +438,20 @@ fn MeetingRecorder.settle_worker(mut r: MeetingRecorder) {
 }
 
 // ADR 0017 D19
-pub fn MeetingRecorder.pause(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.pause(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     r.session.pause(now.ms)
     r.settle_wants(now)
 }
 
 // ADR 0017 D19
-pub fn MeetingRecorder.resume(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.resume(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     r.session.resume(now.ms)
     r.settle_wants(now)
 }
 
 // ADR 0017 D13
 /// The person ends the call. `Ended` comes once it is saved.
-pub fn MeetingRecorder.stop(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.stop(mut r: MeetingRecorder, now: Moment) needs { std.Log } {
     r.session.stop(.None)
     r.settle_wants(now)
 }
@@ -466,7 +466,7 @@ pub fn MeetingRecorder.mark(mut r: MeetingRecorder, now: Moment) {
 
 // ADR 0017 D15
 /// A dictation's key went down, told in a call or not.
-pub fn MeetingRecorder.dictation_began(mut r: MeetingRecorder, pressed_ms: i64, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.dictation_began(mut r: MeetingRecorder, pressed_ms: i64, now: Moment) needs { std.Log } {
     r.dictations += 1
     if !r.is_live { return }
     // ADR 0017 D23
@@ -475,7 +475,7 @@ pub fn MeetingRecorder.dictation_began(mut r: MeetingRecorder, pressed_ms: i64, 
     r.settle_wants(now)
 }
 
-pub fn MeetingRecorder.dictation_ended(mut r: MeetingRecorder, stopped_ms: i64, now: Moment) needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.dictation_ended(mut r: MeetingRecorder, stopped_ms: i64, now: Moment) needs { std.Log } {
     if r.dictations > 0 { r.dictations -= 1 }
     r.session.dictation_ended(stopped_ms)
     r.settle_wants(now)
@@ -487,7 +487,7 @@ pub fn MeetingRecorder.call_app(mut r: MeetingRecorder, is_recording: bool, is_p
 pub fn MeetingRecorder.grant_checked(mut r: MeetingRecorder, ticket: u64, allowed: Option<bool>) { r.session.grant_checked(ticket, allowed) }
 
 // ADR 0017 D25
-pub fn MeetingRecorder.window_read(mut r: MeetingRecorder, ticket: u64, move words: awaaz.words.ScreenWords, now: Moment) -> bool needs { std.sys.Random, std.Log } {
+pub fn MeetingRecorder.window_read(mut r: MeetingRecorder, ticket: u64, move words: awaaz.words.ScreenWords, now: Moment) -> bool needs { std.Log } {
     let used = r.session.window_read(ticket, move words)
     r.settle_wants(now)
     used
