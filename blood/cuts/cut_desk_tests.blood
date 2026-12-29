@@ -1,0 +1,63 @@
+/// The tagger at its desk: one task serves it, on real threads and the real clock.
+namespace awaaz.cuts
+
+/// A model that waits at a gate before it loads.
+layer GatedScoring(gate: std.sync.Shared<std.sync.WaitFlag>): CutScoring needs { CutScoring } {
+    fn load(directory: str) -> CutFiles fails { CutModelError } {
+        let _ = std.sync.Shared.with(gate) { g => g.wait_timeout(30 * SECOND) }
+        CutScoring.load(directory)?
+    }
+    fn unload() { CutScoring.unload() }
+    fn p_cut(ids: [i32]) -> Vec<f32> fails { CutModelError } { CutScoring.p_cut(ids)? }
+}
+
+// ADR 0019 D14
+test "CutTaggerLoadDeadlineTests: aModelStillLoadingAtTheDeadlineKeepsTheText" {
+    let asked = new_asked()
+    let gate = std.sync.Shared.new(std.sync.WaitFlag.new())
+    let desk = new_desk()
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.Clock.Live } {
+        scope {
+            let served = fork {
+                provide { Scripted(asked, .Nothing, 512), GatedScoring(gate) } { serve_desk(desk) }
+            }
+            let answer = desk_cut(desk, heard_text(RESTART), .Some("/"), std.sys.Clock.now() + 50_000_000)
+            assert answer == kept_whole(RESTART, .Deadline)
+            std.sync.Shared.with(gate) { g => g.notify_all() }
+            assert desk_cut(desk, heard_text(RESTART), .Some("/"), std.sys.Clock.now() + 60 * SECOND).fallback is .None
+            assert loads_of(asked) == 1
+            std.sync.Channel.close(desk)
+            std.tasks.Task.join_ok(move served)
+        }
+    }
+    assert unloads_of(asked) == 1
+    release_desk(move desk)
+    std.sync.Shared.release_with(move gate) { move g => std.sync.WaitFlag.close(move g) }
+    std.sync.Shared.release_mutex<Asked>(move asked)
+}
+
+test "CutTaggerLifetimeTests: prepareWithNoModelInstalledLoadsNothing" {
+    let desk = new_desk()
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        provide { DeskCutting(desk, "/no/such/folder") } {
+            awaaz.words.WordCutting.prepare()
+            assert awaaz.words.WordCutting.cut(heard_text(RESTART), std.sys.Clock.now() + 60 * SECOND) == kept_whole(RESTART, .NotInstalled)
+            assert !awaaz.words.WordCutting.is_installed()
+        }
+    }
+    assert desk.len() == 0
+    release_desk(move desk)
+}
+
+test "CutTaggerLifetimeTests: theAppAsksWhetherAModelIsInstalled" {
+    let desk = new_desk()
+    defer release_desk(move desk)
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Live } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let folder = temp.join(FOLDER_NAME)?
+        std.sys.Fs.create_dir(folder)?
+        for name in [PACKAGE_NAME, TOKENIZER_NAME, RUNTIME_NAME] { std.sys.Fs.write("$folder/$name", [])? }
+        provide { DeskCutting(desk, temp.path()) } { assert awaaz.words.WordCutting.is_installed() }
+    }
+}

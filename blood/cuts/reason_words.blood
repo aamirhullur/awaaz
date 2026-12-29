@@ -1,0 +1,192 @@
+/// The words and phrases `CutReason` knows, as one table: a lookup says every list a word is on.
+namespace awaaz.cuts
+
+/// Lists of words, a bit each.
+const FILLERS: u32 = 1
+const SOUNDS: u32 = 2
+const SMALL: u32 = 4
+const ARTICLES: u32 = 8
+const PRONOUNS: u32 = 16
+const PREPOSITIONS: u32 = 32
+const HELPERS: u32 = 64
+const OPENERS: u32 = 128
+const BREAKING: u32 = 256
+const HANGING_MORE: u32 = 512
+const LEANING: u32 = 1024
+const NUMBERS: u32 = 2048
+const DAYS: u32 = 4096
+const MONTHS: u32 = 8192
+const SHORTENED: u32 = 16384
+const FIRST_PERSON: u32 = 32768
+const WEIGHT: u32 = 65536
+const OPENING: u32 = 131072
+const ANSWERS: u32 = 262144
+/// The first words of the phrases below.
+const OPENS_ERASING: u32 = 1 << 19
+const OPENS_FIRM: u32 = 1 << 20
+const OPENS_SOFT: u32 = 1 << 21
+const OPENS_SWAPPING: u32 = 1 << 22
+
+const HANGING: u32 = BREAKING | HELPERS | HANGING_MORE
+const SLOTS: u32 = ARTICLES | PREPOSITIONS
+const SWAPS: u32 = ARTICLES | PRONOUNS | PREPOSITIONS | HELPERS | OPENERS
+const OPENS_INSIDE: u32 = OPENS_ERASING | OPENS_FIRM | OPENS_SOFT
+const OPENS_CUE: u32 = FILLERS | OPENS_ERASING | OPENS_FIRM | OPENS_SOFT
+
+priv const ERASING_PHRASES: str = """
+    scratch that|strike that|delete that|forget that|ignore that|never mind|nevermind|
+    let me rephrase|let me rephrase that|rephrase that|let me say that again|
+    let me start over|let's start over|start over|start again|starting over|
+    let me try again|let me try that again|let's try that again|
+    let's try that from the beginning|scratch it|delete it|correct that
+    """
+priv const FIRM_PHRASES: str = """
+    no|nope|nah|sorry|sari|i mean|i meant|or rather|oops|whoops|correction|my bad|
+    my mistake|excuse me|pardon|wait
+    """
+priv const SOFT_PHRASES: str = """
+    weight|waite|actually|rather|instead|make it|make that|make them|pardon me|apologies|
+    hold on|hang on|or|well|know|let's say|let's make it|let's make that|let's do|
+    let's go with|how about|what about|change that to|change it to|should i say|
+    to be exact|to be precise|let me
+    """
+priv const SWAPPING_PHRASES: str = "sorry|sari|or rather|no wait|wait no|correction|oops|whoops|make that"
+
+@derive(Copy)
+priv struct ReasonRow { key: awaaz.writing.WordKey, lists: u32 }
+
+priv const NO_KEY: awaaz.writing.WordKey = awaaz.writing.WordKey { k0: 0, k1: 0 }
+
+@inline
+@overflow(wrap)
+priv fn row_of(key: awaaz.writing.WordKey) -> u64 {
+    ((key.k0 ^ (key.k1 * 0xD6E8FEB86659FD93)) * 0x9E3779B97F4A7C15) >> 54
+}
+
+/// The next word of a list at or after `from`, both ends the length of `b` when there is none.
+priv fn next_listed(b: [u8], from: u64) -> (u64, u64) {
+    let lo = from
+    while lo < b.len() && (b[lo] <= 32 || b[lo] == '|') { lo += 1 }
+    let hi = lo
+    while hi < b.len() && b[hi] > 32 && b[hi] != '|' { hi += 1 }
+    (lo, hi)
+}
+
+@overflow(wrap)
+priv fn enter(mut rows: [ReasonRow], key: awaaz.writing.WordKey, list: u32) {
+    let at = row_of(key)
+    while rows[at].key.k0 != 0 && rows[at].key != key { at = (at + 1) & 1023 }
+    rows[at] = ReasonRow { key, lists: rows[at].lists | list }
+}
+
+priv fn enter_words(mut rows: [ReasonRow], words: str, list: u32) {
+    let b: [u8] = words
+    let at: u64 = 0
+    while true {
+        let (lo, hi) = next_listed(b, at)
+        if lo == hi { break }
+        enter(mut rows, awaaz.writing.WordKey.of(b[lo..hi]), list)
+        at = hi
+    }
+}
+
+priv fn enter_openings(mut rows: [ReasonRow], phrases: [awaaz.writing.WordKey], list: u32) {
+    for i in 0..phrases.len() {
+        if phrases[i] != NO_KEY && (i == 0 || phrases[i - 1] == NO_KEY) { enter(mut rows, phrases[i], list) }
+    }
+}
+
+priv fn build_reason_rows() -> [ReasonRow; 1024] {
+    let rows: [ReasonRow; 1024] = [ReasonRow { key: NO_KEY, lists: 0 }; 1024]
+    enter_words(mut rows, "oh um uh er err ere eh ah ur erm uhm hmm mm", FILLERS)
+    enter_words(mut rows, "a u um uh er ah hm mm hmm eh am al oh uhm erm", SOUNDS)
+    enter_words(mut rows, """
+        a an the and or but if then so of to in on at by for with from as is are was were be been
+        it its this that these those i you he she we they me him her us them my your his our their
+        do does did have has had will would can could should may might there
+        """, SMALL)
+    enter_words(mut rows, "a an the my your his her our their this that these those some any", ARTICLES)
+    enter_words(mut rows, "i we you he she they it", PRONOUNS)
+    enter_words(mut rows, """
+        in on at to for from by with of into onto about behind under over near between before
+        after around
+        """, PREPOSITIONS)
+    enter_words(mut rows, """
+        is are was were do does did have has had can could will would should may might must
+        """, HELPERS)
+    enter_words(mut rows, """
+        what which who whom whose when where why how if whether because once
+        """, OPENERS)
+    enter_words(mut rows, "a an the my your our their his her and or but because if than", BREAKING)
+    enter_words(mut rows, """
+        in on at to for from by with of into onto about i we he she they you that as so not
+        very really just gonna wanna be been being am i'm we're he's she's they're it's
+        that's there's
+        """, HANGING_MORE)
+    enter_words(mut rows, """
+        it its they them he him she her that this those these there one ones
+        """, LEANING)
+    enter_words(mut rows, """
+        zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen
+        fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy
+        eighty ninety hundred thousand million billion half quarter dozen first second third
+        fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth
+        fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth oh
+        """, NUMBERS)
+    enter_words(mut rows, """
+        monday tuesday wednesday thursday friday saturday sunday today tomorrow tonight
+        yesterday noon midnight
+        """, DAYS)
+    enter_words(mut rows, """
+        january february march april may june july august september october november december
+        """, MONTHS)
+    enter_words(mut rows, "mr mrs ms dr prof st a.m p.m am pm vs etc e.g i.e no", SHORTENED)
+    enter_words(mut rows, "i i'm i'll i've i'd", FIRST_PERSON)
+    enter_words(mut rows, "seriously really honestly literally truly", WEIGHT)
+    enter_words(mut rows, "so and but because then", OPENING)
+    enter_words(mut rows, "no nope nah", ANSWERS)
+    enter_openings(mut rows, ERASING, OPENS_ERASING)
+    enter_openings(mut rows, FIRM, OPENS_FIRM)
+    enter_openings(mut rows, SOFT, OPENS_SOFT)
+    enter_openings(mut rows, SWAPPING, OPENS_SWAPPING)
+    rows
+}
+
+priv const REASON_ROWS: [ReasonRow; 1024] = build_reason_rows()
+
+/// Every list the word is on.
+@inline
+@overflow(wrap)
+priv fn lists_of(key: awaaz.writing.WordKey) -> u32 {
+    if key.k0 == 0 { return 0 }
+    let at = row_of(key)
+    while REASON_ROWS[at].key.k0 != 0 {
+        if REASON_ROWS[at].key == key { return REASON_ROWS[at].lists }
+        at = (at + 1) & 1023
+    }
+    0
+}
+
+/// Phrases one after another, an empty key after each and to the end.
+const ERASING: [awaaz.writing.WordKey; 96] = phrase_keys(ERASING_PHRASES)
+const FIRM: [awaaz.writing.WordKey; 96] = phrase_keys(FIRM_PHRASES)
+const SOFT: [awaaz.writing.WordKey; 96] = phrase_keys(SOFT_PHRASES)
+const SWAPPING: [awaaz.writing.WordKey; 96] = phrase_keys(SWAPPING_PHRASES)
+const REPEATING: [awaaz.writing.WordKey; 96] = phrase_keys("i repeat|and i repeat|i say again")
+const SHORT_QUESTIONS: [awaaz.writing.WordKey; 96] = phrase_keys("why not|where to|what for|how so|who with|what about")
+
+priv fn phrase_keys(phrases: str) -> [awaaz.writing.WordKey; 96] {
+    let out: [awaaz.writing.WordKey; 96] = [NO_KEY; 96]
+    let b: [u8] = phrases
+    let count: u64 = 0
+    let at: u64 = 0
+    while true {
+        let (lo, hi) = next_listed(b, at)
+        if lo == hi { break }
+        for i in at..lo { if b[i] == '|' { count += 1; break } }
+        out[count] = awaaz.writing.WordKey.of(b[lo..hi])
+        count += 1
+        at = hi
+    }
+    out
+}

@@ -1,0 +1,33 @@
+namespace awaaz.cuts
+
+/// The words of `text` as the tagger reads them, and the stretches no spoken command touches.
+// ADR 0019 D6
+pub fn cut_words(text: str) -> awaaz.words.CutWords {
+    let atoms: Vec<awaaz.writing.Atom> = []
+    awaaz.writing.Atom.scan(text, mut atoms)
+    let untouched = awaaz.writing.SpokenCommands.untouched(text)
+    let words: Vec<str> = Vec.with_capacity(atoms.len())
+    let ends_sentence: Vec<bool> = Vec.with_capacity(atoms.len())
+    let segments: Vec<awaaz.core.Range> = []
+    let open: Option<u64> = .None
+    let near: u64 = 0
+    for i in 0..atoms.len() {
+        let atom = atoms[i]
+        let word: view str = text[atom.lo..atom.hi]
+        words.push(word.to_owned())
+        ends_sentence.push(atom.ends_sentence())
+        let at = atom.lo
+        while near < untouched.len() && untouched[near].lo <= at && at < atom.hi {
+            if at < untouched[near].hi { at = untouched[near].hi }
+            if at < atom.hi || untouched[near].hi <= atom.hi { near += 1 }
+        }
+        if at >= atom.hi {
+            if open is .None { open = .Some(i) }
+        } else if open is .Some(start) {
+            segments.push(awaaz.core.Range { lo: start, hi: i })
+            open = .None
+        }
+    }
+    if open is .Some(start) { segments.push(awaaz.core.Range { lo: start, hi: atoms.len() }) }
+    awaaz.words.CutWords { words, segments, ends_sentence }
+}

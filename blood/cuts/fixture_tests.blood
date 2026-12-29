@@ -1,0 +1,131 @@
+/// What the tests of the tagger share: the Swift tests' own fixture files, and a model that answers
+/// from a script. They read the files by their path from the `blood` folder.
+namespace awaaz.cuts
+
+const FIXTURES: str = "../Tests/AwaazCutsTests/Fixtures"
+
+@derive(std.Json)
+struct ReferenceSentence {
+    text: str
+    words: Vec<str>
+    @std.Json(rename: "input_ids") input_ids: Vec<i32>
+    @std.Json(rename: "word_of_token") word_of_token: Vec<Option<u64>>
+    @std.Json(rename: "p_cut") p_cut: Vec<f32>
+    @std.Json(rename: "cut_words_at_0_9") cuts: Vec<u64>
+}
+
+fn fixture(name: str) -> Vec<u8> needs { std.sys.Fs } fails { CutModelError } { read_file("$FIXTURES/$name")? }
+
+fn fixture_tokenizer() -> CutTokenizer needs { std.sys.Fs } fails { CutModelError } {
+    let json = fixture("tokenizer.json")?
+    try { CutTokenizer.from_json(json)? } catch { error => fail .Tokenizer(error) }
+}
+
+fn reference_sentences() -> Vec<ReferenceSentence> needs { std.sys.Fs } fails { CutModelError } {
+    let json = fixture("tagger-reference.json")?
+    try { std.json.decode_bytes<Vec<ReferenceSentence>>(json)? } catch { bad => fail .Output(bad.format()) }
+}
+
+/// What the scripted model answers, whatever its ids unless it says so.
+enum Script {
+    /// No word is to be cut.
+    Nothing
+    /// Every token is.
+    Everything
+    /// The tokens at these places are.
+    Places(Vec<u64>)
+    /// The tokens at these places of one line are, of other lines none.
+    PlacesOf { line: Vec<i32>, places: Vec<u64> }
+    /// The first token of each run of these ids is.
+    Runs(Vec<i32>)
+    /// The scores of the reference sentence with these ids.
+    Reference
+    /// Every token of the first line is, of later lines none.
+    OnlyFirst
+    /// One score, however many tokens.
+    OneScore
+    Failure
+    FailsToLoad
+}
+
+struct Asked { lines: Vec<Vec<i32>>, loads: u64, unloads: u64 }
+
+fn new_asked() -> std.sync.Shared<std.sync.Mutex<Asked>> { std.sync.Shared.new_mutex<Asked>(Asked { lines: [], loads: 0, unloads: 0 }) }
+
+fn lines_of(asked: std.sync.Shared<std.sync.Mutex<Asked>>) -> Vec<Vec<i32>> { std.sync.Shared.with_mutex(asked) { mut a => a.lines.clone() } }
+fn loads_of(asked: std.sync.Shared<std.sync.Mutex<Asked>>) -> u64 { std.sync.Shared.with_mutex(asked) { mut a => a.loads } }
+fn unloads_of(asked: std.sync.Shared<std.sync.Mutex<Asked>>) -> u64 { std.sync.Shared.with_mutex(asked) { mut a => a.unloads } }
+
+/// The fake of the Swift tests: a closure there, a script here.
+layer Scripted(asked: std.sync.Shared<std.sync.Mutex<Asked>>, script: Script, max_tokens: i64): CutScoring needs { std.sys.Fs } {
+    fn load(_directory: str) -> CutFiles fails { CutModelError } {
+        std.sync.Shared.with_mutex(asked) { mut a => a.loads += 1 }
+        if script is .FailsToLoad { fail .Model("fake failure") }
+        CutFiles { tokenizer: fixture_tokenizer()?, runtime: CutRuntime { threshold: 0.9f32, max_tokens } }
+    }
+    fn unload() { std.sync.Shared.with_mutex(asked) { mut a => a.unloads += 1 } }
+    fn p_cut(ids: [i32]) -> Vec<f32> fails { CutModelError } {
+        let line = std.sync.Shared.with_mutex(asked) { mut a =>
+            a.lines.push(ids.to_vec())
+            a.lines.len()
+        }
+        scores_of(script, ids, line)?
+    }
+}
+
+fn scores_of(script: Script, ids: [i32], line: u64) -> Vec<f32> needs { std.sys.Fs } fails { CutModelError } {
+    let scores = std.Vec.filled(ids.len(), 0.0f32)
+    match script {
+        .Nothing | .FailsToLoad => {}
+        .Everything => { for i in 0..ids.len() { scores[i] = 1.0f32 } }
+        .Places(places) => { for place in places { scores[place] = 1.0f32 } }
+        .PlacesOf { line, places } => { if line.view_of() == ids { for place in places { scores[place] = 1.0f32 } } }
+        .Runs(run) => {
+            for i in 0..ids.len() { if i + run.len() <= ids.len() && ids[i..i + run.len()] == run.view_of() { scores[i] = 1.0f32 } }
+        }
+        .Reference => {
+            for sentence in reference_sentences()? { if sentence.input_ids.view_of() == ids { return sentence.p_cut.clone() } }
+            fail .Output("no such sentence")
+        }
+        .OnlyFirst => { if line == 1 { for i in 0..ids.len() { scores[i] = 1.0f32 } } }
+        .OneScore => { return [1.0f32] }
+        .Failure => { fail .Model("fake failure") }
+    }
+    scores
+}
+
+/// A model that takes a second for each line.
+layer SlowScoring: CutScoring needs { CutScoring, std.sys.Clock.TestControl } {
+    fn load(directory: str) -> CutFiles fails { CutModelError } { CutScoring.load(directory)? }
+    fn unload() { CutScoring.unload() }
+    fn p_cut(ids: [i32]) -> Vec<f32> fails { CutModelError } {
+        let scores = CutScoring.p_cut(ids)?
+        std.sys.Clock.TestControl.advance(std.time.seconds(1))
+        scores
+    }
+}
+
+const SECOND: u64 = 1_000_000_000
+
+/// What a fresh tagger with the scripted model gives for `heard` within a minute.
+fn cut_with(heard: awaaz.core.ShapedText, script: Script) -> awaaz.words.CutText needs { std.sys.Fs } {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.Clock.Test, Scripted(asked, script, 512) } {
+        let tagger = CutTagger.new()
+        tagger.cut(heard, .Some("/"), 60 * SECOND)
+    }
+}
+
+fn wordtagger(max_tokens: i64) -> WordTagger needs { std.sys.Fs } fails { CutModelError } {
+    WordTagger { tokenizer: fixture_tokenizer()?, runtime: CutRuntime { threshold: 0.9f32, max_tokens } }
+}
+
+/// The place in the line of `words` of the token that decides word `i`.
+fn target_of(words: [str], i: u64) -> u64 needs { std.sys.Fs } fails { CutModelError } {
+    let line = fixture_tokenizer()?.line(words)
+    let .Some(first) = line.first_tokens[i] else { fail .Output("the word has no token") }
+    first
+}
+
+fn heard_text(text: str) -> awaaz.core.ShapedText { awaaz.core.ShapedText.from_heard(text.clone()) }

@@ -1,0 +1,631 @@
+namespace awaaz.cuts
+
+/// Why a cut the model marked may run.
+// ADR 0019 D16
+@derive(Copy, Eq, Show)
+pub enum CutReason { Sound, TakenBack, SaidAgain }
+
+@derive(Copy, Eq)
+priv enum Kind { Number, Day, Month }
+
+/// A word as the reasons compare it. `key` is its letters and numbers with what lies between them,
+/// in lowercase; `opened` is the key without a contraction's ending, a verb as its stem. Both are
+/// ranges of `ReasonWords.keys`.
+@derive(Copy)
+priv struct ReasonWord {
+    key: awaaz.core.Range
+    opened: awaaz.core.Range
+    packed: awaaz.writing.WordKey
+    lists: u32
+    opened_lists: u32
+    kind: Option<Kind>
+    /// The word's last byte when it is ASCII, else 0.
+    last: u8
+    closes: bool
+    ends_sentence: bool
+    is_small: bool
+    is_capitalized: bool
+    /// How many straight quotes come before the word's second character.
+    straight: u32
+    /// How many more curly quotes open than close before the word's second character.
+    curly: i32
+}
+
+/// The words of a segment, read once for all of its cuts.
+pub struct ReasonWords {
+    priv keys: std.bytes.Bytes
+    priv words: Vec<ReasonWord>
+}
+
+pub fn ReasonWords.new(words: [str]) -> ReasonWords {
+    let keys = std.bytes.Bytes.with_capacity(words.len() * 8)
+    let out: Vec<ReasonWord> = Vec.with_capacity(words.len())
+    let straight: u32 = 0
+    let curly: i32 = 0
+    for word in words {
+        let read = read_word(mut keys, word)
+        let first = if word.is_empty() { 0 } else { awaaz.unicode.char_end(word, 0) }
+        let (ahead, opens) = quotes_in(word, 0, first)
+        read.straight = straight + ahead
+        read.curly = curly + opens
+        let (all, all_open) = quotes_in(word, 0, word.len())
+        straight += all
+        curly += all_open
+        out.push(read)
+    }
+    ReasonWords { keys, words: out }
+}
+
+priv fn quotes_in(b: [u8], lo: u64, hi: u64) -> (u32, i32) {
+    let straight: u32 = 0
+    let curly: i32 = 0
+    for i in lo..hi {
+        if b[i] == '"' { straight += 1 }
+        if b[i] == 0xE2 && i + 2 < b.len() && b[i + 1] == 0x80 {
+            if b[i + 2] == 0x9C { curly += 1 } else if b[i + 2] == 0x9D { curly -= 1 }
+        }
+    }
+    (straight, curly)
+}
+
+priv fn read_word(mut keys: std.bytes.Bytes, word: str) -> ReasonWord {
+    let b: [u8] = word
+    let key = push_key(mut keys, b)
+    let packed = packed_of(keys, key)
+    let lists = lists_of(packed)
+    let (opened, opened_lists) = push_opened(mut keys, key, lists, packed)
+    let last: u8 = if b.len() > 0 && b[b.len() - 1] < 128 { b[b.len() - 1] } else { 0 }
+    let ends = last == '.' || last == '?' || last == '!'
+    let scalar = if b.len() > 0 { awaaz.unicode.scalar_at(b, 0).c } else { 0 }
+    ReasonWord {
+        key, opened, packed, lists, opened_lists, kind: kind_of(keys, key, lists), last,
+        closes: ends || last == ',' || last == ';' || last == ':',
+        ends_sentence: ends && !(last == '.' && (lists & SHORTENED) != 0),
+        is_small: ((lists | opened_lists) & SMALL) != 0 || (lists & FILLERS) != 0 || packed == K_LETS,
+        is_capitalized: awaaz.unicode.is_upper(scalar), straight: 0, curly: 0,
+    }
+}
+
+const K_LETS: awaaz.writing.WordKey = awaaz.writing.WordKey.of("let's")
+const K_WAIT: awaaz.writing.WordKey = awaaz.writing.WordKey.of("wait")
+const K_I: awaaz.writing.WordKey = awaaz.writing.WordKey.of("i")
+const K_NOT: awaaz.writing.WordKey = awaaz.writing.WordKey.of("not")
+const K_AND: awaaz.writing.WordKey = awaaz.writing.WordKey.of("and")
+const K_BUT: awaaz.writing.WordKey = awaaz.writing.WordKey.of("but")
+const K_YOU: awaaz.writing.WordKey = awaaz.writing.WordKey.of("you")
+const K_IN: awaaz.writing.WordKey = awaaz.writing.WordKey.of("in")
+const K_ON: awaaz.writing.WordKey = awaaz.writing.WordKey.of("on")
+const K_IS: awaaz.writing.WordKey = awaaz.writing.WordKey.of("is")
+const K_WAS: awaaz.writing.WordKey = awaaz.writing.WordKey.of("was")
+priv const SO: [u8; 2] = ['s', 'o']
+
+/// The key packed for the lists; none for a key no listed word is as long as.
+@overflow(wrap)
+priv fn packed_of(keys: [u8], key: awaaz.core.Range) -> awaaz.writing.WordKey {
+    let count = key.hi - key.lo
+    if count > 16 || count == 0 { return NO_KEY }
+    // The last eight bytes of a key of eight or more hold what its second half has.
+    if count >= 8 {
+        let k1 = if count == 8 { 0 } else { std.bytes.load_u64_le(keys, key.hi - 8) >> ((16 - count) * 8) }
+        return awaaz.writing.WordKey { k0: std.bytes.load_u64_le(keys, key.lo), k1 }
+    }
+    if key.hi >= 8 { return awaaz.writing.WordKey { k0: std.bytes.load_u64_le(keys, key.hi - 8) >> ((8 - count) * 8), k1: 0 } }
+    awaaz.writing.WordKey.of(keys[key.lo..key.hi])
+}
+
+@overflow(wrap)
+priv fn push_key(mut keys: std.bytes.Bytes, b: [u8]) -> awaaz.core.Range {
+    let from = keys.len()
+    let is_ascii = true
+    for byte in b { if byte >= 128 { is_ascii = false; break } }
+    if is_ascii {
+        let lo: u64 = 0
+        let hi = b.len()
+        while lo < hi && !std.text.is_ascii_alnum(b[lo]) { lo += 1 }
+        while hi > lo && !std.text.is_ascii_alnum(b[hi - 1]) { hi -= 1 }
+        for i in lo..hi { keys.push_byte(std.text.ascii_lower(b[i])) }
+        return awaaz.core.Range { lo: from, hi: keys.len() }
+    }
+    let plain = std.bytes.Bytes.with_capacity(b.len())
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] == 0xE2 && at + 2 < b.len() && b[at + 1] == 0x80 && b[at + 2] == 0x99 {
+            plain.push_byte('\'')
+            at += 3
+        } else {
+            plain.push_byte(b[at])
+            at += 1
+        }
+    }
+    let low = std.bytes.Bytes.with_capacity(b.len())
+    awaaz.unicode.push_lower(mut low, plain)
+    let lo: u64 = 0
+    while lo < low.len() && !awaaz.unicode.is_wordy(awaaz.unicode.scalar_at(low, lo).c) { lo = awaaz.unicode.char_end(low, lo) }
+    let hi = low.len()
+    while hi > lo {
+        let start = awaaz.unicode.char_start(low, hi)
+        if awaaz.unicode.is_wordy(awaaz.unicode.scalar_at(low, start).c) { break }
+        hi = start
+    }
+    keys.push_bytes(low.view_of()[lo..hi])
+    awaaz.core.Range { lo: from, hi: keys.len() }
+}
+
+priv const CONTRACTIONS: [str; 7] = ["n't", "'s", "'re", "'ve", "'ll", "'d", "'m"]
+
+/// The verbs and small words that count as another one.
+priv struct Stem { said: u64, as_one: str }
+
+priv const STEMS: [Stem; 12] = [
+    stem("has", "have"), stem("had", "have"), stem("is", "be"), stem("are", "be"), stem("was", "be"), stem("were", "be"),
+    stem("am", "be"), stem("does", "do"), stem("did", "do"), stem("an", "a"), stem("these", "this"), stem("those", "that"),
+]
+
+priv fn stem(said: str, move as_one: str) -> Stem { Stem { said: awaaz.writing.WordKey.of(said).k0, as_one } }
+
+/// The key without a contraction's ending, then as its stem, and the lists that is on.
+priv fn push_opened(mut keys: std.bytes.Bytes, key: awaaz.core.Range, lists: u32, packed: awaaz.writing.WordKey) -> (awaaz.core.Range, u32) {
+    let hi = key.hi
+    let (opened_lists, opened) = (lists, packed)
+    let b = keys.view_of()
+    if hi - key.lo > 2 && (b[hi - 2] == '\'' || b[hi - 3] == '\'') {
+        for ending in CONTRACTIONS {
+            if hi - key.lo > ending.len() && ends_with(b[key.lo..hi], ending) { hi -= ending.len(); break }
+        }
+        opened = packed_of(b, awaaz.core.Range { lo: key.lo, hi })
+        opened_lists = lists_of(opened)
+    }
+    // Every word with a stem is on one of these lists.
+    if (opened_lists & (SMALL | SOUNDS)) != 0 && opened.k1 == 0 {
+        for i in 0..12 {
+            if STEMS[i].said != opened.k0 { continue }
+            let from = keys.len()
+            keys.push_str(STEMS[i].as_one)
+            let range = awaaz.core.Range { lo: from, hi: keys.len() }
+            return (range, lists_of(packed_of(keys, range)))
+        }
+    }
+    (awaaz.core.Range { lo: key.lo, hi }, opened_lists)
+}
+
+priv fn ends_with(b: [u8], ending: [u8]) -> bool {
+    b.len() >= ending.len() && b[b.len() - ending.len()..b.len()] == ending
+}
+
+priv fn kind_of(keys: [u8], key: awaaz.core.Range, lists: u32) -> Option<Kind> {
+    if key.lo == key.hi { return .None }
+    if (lists & NUMBERS) != 0 || awaaz.unicode.is_number(awaaz.unicode.scalar_at(keys, key.lo).c) { return .Some(.Number) }
+    let b = keys[key.lo..key.hi]
+    let from: u64 = 0
+    let is_number = false
+    for at in 0..b.len() + 1 {
+        if at < b.len() && b[at] != '-' { continue }
+        is_number = at > from && at - from <= 16 && (lists_of(awaaz.writing.WordKey.of(b[from..at])) & NUMBERS) != 0
+        if !is_number { break }
+        from = at + 1
+    }
+    if is_number { return .Some(.Number) }
+    if (lists & DAYS) != 0 { return .Some(.Day) }
+    let hi = b.len()
+    while hi > 0 && b[hi - 1] == 's' { hi -= 1 }
+    if hi < b.len() && hi <= 16 && (lists_of(awaaz.writing.WordKey.of(b[0..hi])) & DAYS) != 0 { return .Some(.Day) }
+    if (lists & MONTHS) != 0 { .Some(.Month) } else { .None }
+}
+
+/// The words of `cuts`, in order, that a reason lets out. The places count from the first of `words`.
+pub fn CutReason.reasoned(cuts: [u64], words: [str]) -> Vec<u64> {
+    if cuts.is_empty() { return [] }
+    let w = ReasonWords.new(words)
+    let is_kept = std.Vec.filled(words.len(), false)
+    for marked in CutReason.runs(cuts) {
+        let run = w.lengthened(marked)
+        let cue = w.cue_start(run) ?? 0
+        let whole = if cue > 0 { w.widened(run, run.lo + cue) } else { run }
+        if w.reason(whole) is .Some(_) { for i in whole.lo..whole.hi { is_kept[i] = true } }
+    }
+    let kept: Vec<u64> = []
+    for i in 0..is_kept.len() { if is_kept[i] { kept.push(i) } }
+    kept
+}
+
+/// The reason to cut `run`, `.None` for a cut that must not run.
+pub fn CutReason.find(run: awaaz.core.Range, words: [str]) -> Option<CutReason> { ReasonWords.new(words).reason(run) }
+
+/// Places in ascending order as runs of neighbours.
+pub fn CutReason.runs(cuts: [u64]) -> Vec<awaaz.core.Range> {
+    let runs: Vec<awaaz.core.Range> = []
+    for index in cuts {
+        let count = runs.len()
+        if count > 0 && runs[count - 1].hi == index { runs[count - 1] = awaaz.core.Range { lo: runs[count - 1].lo, hi: index + 1 } }
+        else { runs.push(awaaz.core.Range { lo: index, hi: index + 1 }) }
+    }
+    runs
+}
+
+pub fn ReasonWords.reason(w: ReasonWords, run: awaaz.core.Range) -> Option<CutReason> {
+    Reader { keys: w.keys, words: w.words }.find(run)
+}
+
+priv fn ReasonWords.lengthened(w: ReasonWords, run: awaaz.core.Range) -> awaaz.core.Range {
+    Reader { keys: w.keys, words: w.words }.lengthened(run)
+}
+
+priv fn ReasonWords.cue_start(w: ReasonWords, run: awaaz.core.Range) -> Option<u64> {
+    Reader { keys: w.keys, words: w.words }.cue_start(run.lo, run.hi)
+}
+
+priv fn ReasonWords.widened(w: ReasonWords, run: awaaz.core.Range, cue: u64) -> awaaz.core.Range {
+    Reader { keys: w.keys, words: w.words }.widened(run, cue)
+}
+
+@derive(Copy)
+priv struct Reader { keys: [u8], words: [ReasonWord] }
+
+@inline
+priv fn Reader.key(r: Reader, i: u64) -> [u8] { r.keys[r.words[i].key.lo..r.words[i].key.hi] }
+
+@inline
+priv fn Reader.is_listed(r: Reader, i: u64, lists: u32) -> bool { (r.words[i].lists & lists) != 0 }
+
+@inline
+priv fn Reader.same_key(r: Reader, i: u64, j: u64) -> bool { r.key(i) == r.key(j) }
+
+@inline
+priv fn Reader.same(r: Reader, i: u64, j: u64) -> bool {
+    let (a, b) = (r.words[i].opened, r.words[j].opened)
+    r.keys[a.lo..a.hi] == r.keys[b.lo..b.hi]
+}
+
+/// Whether the words from `at` are those of `from`, `count` of them, as `opened` compares them.
+priv fn Reader.is_next(r: Reader, from: u64, count: u64, at: u64) -> bool {
+    if at + count > r.words.len() { return false }
+    for i in 0..count { if !r.same(from + i, at + i) { return false } }
+    true
+}
+
+/// How many words the phrase of `phrases` at `lo` has, when it ends by `hi`; the longest one that
+/// is the whole of `lo..hi` when `is_whole`, else the first found. 0 for none.
+priv fn Reader.phrase(r: Reader, phrases: [awaaz.writing.WordKey], lo: u64, hi: u64, is_whole: bool) -> u64 {
+    let first = r.words[lo].packed
+    let at: u64 = 0
+    while at < phrases.len() && phrases[at] != NO_KEY {
+        let end = at
+        while end < phrases.len() && phrases[end] != NO_KEY { end += 1 }
+        let count = end - at
+        if phrases[at] == first && lo + count <= hi && (!is_whole || lo + count == hi) {
+            let i: u64 = 1
+            while i < count && r.words[lo + i].packed == phrases[at + i] { i += 1 }
+            if i == count { return count }
+        }
+        at = end + 1
+    }
+    0
+}
+
+/// Whether a phrase of `phrases` is said in `lo..hi`.
+priv fn Reader.says(r: Reader, lo: u64, hi: u64, phrases: [awaaz.writing.WordKey], opening: u32) -> bool {
+    for i in lo..hi { if r.is_listed(i, opening) && r.phrase(phrases, i, hi, false) > 0 { return true } }
+    false
+}
+
+/// Whether `lo..hi` is one cue, no less and no more.
+priv fn Reader.is_cue(r: Reader, lo: u64, hi: u64) -> bool {
+    let lists = r.words[lo].lists
+    if (lists & OPENS_CUE) == 0 { return false }
+    (hi == lo + 1 && (lists & FILLERS) != 0)
+        || ((lists & OPENS_FIRM) != 0 && r.phrase(FIRM, lo, hi, true) > 0)
+        || ((lists & OPENS_SOFT) != 0 && r.phrase(SOFT, lo, hi, true) > 0)
+        || ((lists & OPENS_ERASING) != 0 && r.phrase(ERASING, lo, hi, true) > 0)
+}
+
+/// How many words into `lo..hi` the cues that run to its end start, as early as they can.
+priv fn Reader.cue_start(r: Reader, lo: u64, hi: u64) -> Option<u64> {
+    // No cue is longer than six words, so what the last six reach is all the next one asks.
+    let reached: u64 = 1
+    let found: Option<u64> = .None
+    let start = hi
+    while start > lo && reached != 0 {
+        start -= 1
+        reached = (reached << 1) & 0x7F
+        if r.is_listed(start, OPENS_CUE) {
+            for size in 1..7 {
+                if (reached & (1 << size)) != 0 && r.is_cue(start, start + size) {
+                    reached |= 1
+                    found = .Some(start - lo)
+                    break
+                }
+            }
+        }
+    }
+    found
+}
+
+// ADR 0019 D16
+priv fn Reader.lengthened(r: Reader, run: awaaz.core.Range) -> awaaz.core.Range {
+    let is_taken_back = (r.cue_start(run.lo, run.hi) ?? 0) > 0
+    let start = run.hi + 1
+    while start > run.lo && start + 2 > run.hi {
+        start -= 1
+        if start == run.hi && !is_taken_back { continue }
+        for end in run.hi + 1..std.num.min(run.hi + 2, start + 3) + 1 {
+            if end < r.words.len() && r.words[end - 1].closes && r.is_cue(start, end) {
+                return awaaz.core.Range { lo: run.lo, hi: end }
+            }
+        }
+    }
+    run
+}
+
+/// Where the sentence of the word before `at` starts.
+priv fn Reader.sentence_start(r: Reader, at: u64) -> u64 {
+    let start = at
+    while start > 0 && !r.words[start - 1].ends_sentence { start -= 1 }
+    start
+}
+
+// ADR 0019 D16
+priv fn Reader.widened(r: Reader, run: awaaz.core.Range, cue: u64) -> awaaz.core.Range {
+    let start = r.sentence_start(run.lo)
+    for index in start..run.lo {
+        if r.is_next(index, run.lo - index, run.hi) { return awaaz.core.Range { lo: index, hi: run.hi } }
+    }
+    let first = run.lo
+    while first > start && r.words[first - 1].kind == .Some(.Number) && !r.words[first - 1].closes { first -= 1 }
+    let end = run.hi + (cue - first)
+    if first == run.lo || end > r.words.len() || !r.same(end - 1, cue - 1) { return run }
+    for i in run.hi..end { if r.words[i].kind == .Some(.Number) { return awaaz.core.Range { lo: first, hi: run.hi } } }
+    run
+}
+
+priv fn Reader.find(r: Reader, run: awaaz.core.Range) -> Option<CutReason> {
+    let said: u64 = 0
+    let are_fillers = true
+    let are_sounds = true
+    for i in run.lo..run.hi {
+        if r.words[i].key.lo == r.words[i].key.hi { continue }
+        said += 1
+        are_fillers = are_fillers && r.is_listed(i, FILLERS)
+        are_sounds = are_sounds && r.is_listed(i, SOUNDS)
+    }
+    if are_fillers { return .Some(.Sound) }
+    if run.hi >= r.words.len() { return .None }
+    if said <= 2 && are_sounds {
+        return if r.is_listed(run.hi, SMALL) || r.words[run.hi].kind == .Some(.Number) { .Some(.Sound) } else { Option<CutReason>.None }
+    }
+    if r.is_quoted(run) || r.is_repeated_aloud(run.hi) { return .None }
+    if r.cue_start(run.lo, run.hi) is .Some(cue) {
+        if cue == 0 {
+            let is_doubled = run.hi - run.lo == 1 && r.is_listed(run.lo, SMALL) && r.same(run.lo, run.hi)
+            return if is_doubled { .Some(.SaidAgain) } else { Option<CutReason>.None }
+        }
+        if r.is_taken_back(run.lo, run.lo + cue, run.hi) { return .Some(.TakenBack) }
+    }
+    if r.is_said_again(run) { .Some(.SaidAgain) } else { .None }
+}
+
+// ADR 0019 D17
+priv fn Reader.is_quoted(r: Reader, run: awaaz.core.Range) -> bool {
+    r.words[run.lo].straight % 2 != 0 || r.words[run.lo].curly > 0
+}
+
+// ADR 0019 D17
+priv fn Reader.is_repeated_aloud(r: Reader, at: u64) -> bool { r.phrase(REPEATING, at, r.words.len(), false) > 0 }
+
+/// Whether `lo..hi`, said before a cue, is what the words from `next` stand in for.
+// ADR 0019 D16
+priv fn Reader.is_taken_back(r: Reader, lo: u64, hi: u64, next: u64) -> bool {
+    let count = r.words.len()
+    let first = r.words[lo]
+    let last = r.words[hi - 1]
+    let follower = r.words[next]
+    let cue = r.words[hi]
+    for i in lo..hi - 1 { if r.words[i].ends_sentence { return false } }
+    let opens_sentence = lo == 0 || r.words[lo - 1].ends_sentence
+    let erases = r.says(hi, next, ERASING, OPENS_ERASING)
+    if erases && opens_sentence {
+        let leans = false
+        for i in next..std.num.min(next + 5, count) { leans = leans || r.is_listed(i, LEANING) }
+        if !leans { return true }
+    }
+    let is_firm = erases || r.says(hi, next, FIRM, OPENS_FIRM)
+    let has_kind = first.kind is .Some(_) || follower.kind is .Some(_)
+    let is_one_kind = has_kind && r.kind_from(lo, hi) == r.kind_from(next, count)
+    if (!is_firm || cue.packed == K_WAIT) && !last.closes && !is_one_kind { return false }
+    if cue.packed == K_I && !last.closes && r.words[next - 1].closes { return false }
+    if (follower.lists & WEIGHT) != 0 || (follower.packed == K_NOT && first.packed != K_NOT) { return false }
+    if last.ends_sentence {
+        let end = next
+        while end + 1 < count && !r.words[end].ends_sentence { end += 1 }
+        let is_answered = last.last == '?' && (cue.lists & ANSWERS) != 0 && r.words[end].last != '?'
+        if is_answered || (opens_sentence && !is_firm) { return false }
+    }
+    if has_kind { return is_one_kind && !(follower.kind == .Some(.Number) && r.is_inside_number(lo)) }
+    if r.leaves_number(lo, hi, next) { return false }
+    if r.is_next(lo, r.plain_end(lo, hi) - lo, next) { return hi - lo > 2 && (last.lists & HANGING) != 0 }
+    !r.is_talked_about(lo, hi, next) && !r.is_denial(lo, hi, next) && r.takes_place(lo, hi, next, is_firm)
+}
+
+// ADR 0019 D16
+priv fn Reader.takes_place(r: Reader, lo: u64, hi: u64, next: u64, is_firm: bool) -> bool {
+    if r.same(lo, next) || (is_firm && r.is_swap(lo, next, SWAPS)) { return true }
+    let count = hi - lo
+    if count <= 3 && r.is_name(lo) && r.is_name(next) { return true }
+    if count > 1 {
+        let last = next + count - 1
+        return last < r.words.len() && r.same(last, hi - 1)
+    }
+    if r.words[lo].is_small || r.words[next].is_small { return false }
+    r.words[next].closes || (lo > 0 && r.is_listed(lo - 1, SLOTS) && r.says(hi, next, SWAPPING, OPENS_SWAPPING))
+}
+
+/// Where `lo..hi` ends without an "and" or "but" at its end.
+priv fn Reader.plain_end(r: Reader, lo: u64, hi: u64) -> u64 {
+    let end = hi
+    while end - lo > 1 && (r.words[end - 1].packed == K_AND || r.words[end - 1].packed == K_BUT) { end -= 1 }
+    end
+}
+
+// ADR 0019 D17
+priv fn Reader.leaves_number(r: Reader, lo: u64, hi: u64, next: u64) -> bool {
+    if lo == 0 || r.words[lo - 1].kind != .Some(.Number) || r.words[lo - 1].closes { return false }
+    for i in next..std.num.min(next + (hi - lo), r.words.len()) {
+        let word = r.words[i]
+        let kind = if word.opened == word.key { word.kind } else { kind_of(r.keys, word.opened, word.opened_lists) }
+        if kind == .Some(.Number) { return true }
+    }
+    false
+}
+
+// ADR 0019 D17
+priv fn Reader.is_talked_about(r: Reader, lo: u64, hi: u64, next: u64) -> bool {
+    hi - lo > 1 && r.is_listed(lo, ARTICLES) && next + 1 < r.words.len() && r.same(next + 1, r.plain_end(lo, hi) - 1)
+}
+
+// ADR 0019 D17
+priv fn Reader.is_denial(r: Reader, lo: u64, hi: u64, next: u64) -> bool {
+    let cue = r.words[next - 1]
+    if (cue.lists & ANSWERS) == 0 || cue.closes { return false }
+    let count = hi - lo
+    let follower = r.words[next]
+    if (follower.lists & (ARTICLES | PRONOUNS)) != 0 {
+        if next + count > r.words.len() { return true }
+        let end = next + count - 1
+        let ends_the_same = count > 1 && r.same(end, hi - 1)
+        let starts_the_same = count > 2 && r.is_next(lo, 2, next)
+        return !(ends_the_same || starts_the_same || r.words[end].closes)
+    }
+    if (follower.lists & PREPOSITIONS) != 0 && r.same_key(next, lo) && !r.words[hi - 1].closes { return false }
+    if count <= 1 || next + 1 >= r.words.len() || r.words[lo + 1].kind is .None { return true }
+    r.words[lo + 1].kind != r.words[next + 1].kind
+}
+
+/// The kind of the word at `index`, or of the one after it when an article or a preposition leads.
+// ADR 0019 D16
+priv fn Reader.kind_from(r: Reader, index: u64, end: u64) -> Option<Kind> {
+    r.words[if r.is_listed(index, SLOTS) && index + 1 < end { index + 1 } else { index }].kind
+}
+
+// ADR 0019 D17
+priv fn Reader.is_inside_number(r: Reader, index: u64) -> bool {
+    if index == 0 || r.words[index - 1].closes { return false }
+    if r.words[index - 1].kind == .Some(.Number) { return true }
+    r.words[index - 1].packed == K_AND && index > 1 && r.words[index - 2].kind == .Some(.Number)
+}
+
+// ADR 0019 D16
+priv fn Reader.is_said_again(r: Reader, cut: awaaz.core.Range) -> bool {
+    let end = cut.hi
+    while end - cut.lo > 1 && r.is_listed(end - 1, FILLERS) { end -= 1 }
+    if end == cut.hi { return r.says_again(cut) }
+    let words: Vec<ReasonWord> = Vec.with_capacity(r.words.len())
+    for i in 0..r.words.len() { if i < end || i >= cut.hi { words.push(r.words[i]) } }
+    Reader { keys: r.keys, words }.says_again(awaaz.core.Range { lo: cut.lo, hi: end })
+}
+
+priv fn Reader.says_again(r: Reader, run: awaaz.core.Range) -> bool {
+    let count = run.hi - run.lo
+    let last = r.words[run.hi - 1]
+    for i in run.lo..run.hi - 1 { if r.words[i].ends_sentence { return false } }
+    if count > 1 && r.says_inside(run) { return false }
+    if last.ends_sentence && !r.is_broken_sentence(run) { return false }
+    if count > 1 && last.packed == K_AND && r.is_next(run.lo, count - 1, run.hi) { return false }
+    let size = count
+    for period in 1..count {
+        if count % period != 0 { continue }
+        let i = period
+        while i < count && r.same(run.lo + i, run.lo + i % period) { i += 1 }
+        if i == count { size = period; break }
+    }
+    if r.is_next(run.lo, size, run.hi) { return r.is_slip(size, run) }
+    r.starts_over(run)
+}
+
+/// Whether the run says one of the phrases that take words back.
+priv fn Reader.says_inside(r: Reader, run: awaaz.core.Range) -> bool {
+    for i in run.lo..run.hi { if r.words[i].packed == K_ACTUALLY { return true } }
+    r.says(run.lo, run.hi, ERASING, OPENS_ERASING) || r.says(run.lo, run.hi, FIRM, OPENS_FIRM)
+}
+
+const K_ACTUALLY: awaaz.writing.WordKey = awaaz.writing.WordKey.of("actually")
+
+// ADR 0019 D17
+priv fn Reader.is_broken_sentence(r: Reader, run: awaaz.core.Range) -> bool {
+    let last = r.words[run.hi - 1]
+    if (last.lists & HANGING) == 0 { return false }
+    let first = r.key(run.lo)
+    let is_whole = run.hi - run.lo == 2 && (last.packed == K_IN || last.packed == K_ON)
+        && (ends_with(first, "'m") || ends_with(first, "'re") || ends_with(first, "'s"))
+    !is_whole && r.phrase(SHORT_QUESTIONS, run.lo, run.hi, true) == 0 && !(last.packed == K_YOU && last.last == '?')
+}
+
+// ADR 0019 D17
+priv fn Reader.is_slip(r: Reader, size: u64, run: awaaz.core.Range) -> bool {
+    let first = r.words[run.lo]
+    let last = r.words[run.hi - 1]
+    let is_unit_small = true
+    for i in run.lo..run.lo + size { is_unit_small = is_unit_small && r.words[i].is_small }
+    if is_unit_small {
+        if size > 1 { return true }
+        if r.keys[first.opened.lo..first.opened.hi] == SO { return false }
+        if first.packed != K_IS && first.packed != K_WAS { return true }
+        for i in r.sentence_start(run.lo)..run.lo { if r.is_listed(i, OPENERS) { return false } }
+        return true
+    }
+    let opens = first.is_small || (first.opened_lists & OPENERS) != 0
+    let is_named_again = (first.lists & ARTICLES) != 0 && last.closes
+        && run.lo > 0 && !(r.words[run.lo - 1].closes || r.is_listed(run.lo - 1, OPENING))
+    run.hi - run.lo == size && !is_named_again
+        && (opens || ((last.lists & HANGING) != 0 && !last.closes))
+        && !(run.lo > 0 && r.same(run.lo - 1, run.lo + size - 1))
+        && !(run.lo >= size && r.is_next(run.lo - size, size, run.lo))
+        && !r.words[run.hi + size - 1].closes
+}
+
+// ADR 0019 D16
+priv fn Reader.starts_over(r: Reader, run: awaaz.core.Range) -> bool {
+    let first = r.words[run.lo]
+    let next = r.words[run.hi]
+    let count = run.hi - run.lo
+    if count == 1 {
+        return r.is_swap(run.lo, run.hi, SWAPS)
+            || (r.has_letters(run.lo) && !first.is_small && !r.same_key(run.hi, run.lo) && r.is_part(run.lo, run.hi))
+    }
+    let opens = first.is_small || (first.opened_lists & OPENERS) != 0
+    if count <= 3 && opens && r.breaks_off(run) { return true }
+    let last = r.words[run.hi - 1]
+    if (last.lists & HANGING) == 0 { return false }
+    if r.same(run.lo, run.hi) { return opens }
+    if (first.lists & next.lists & (PREPOSITIONS | HELPERS | OPENERS)) != 0 { return true }
+    (last.lists & BREAKING) != 0 && last.closes && (run.lo == 0 || r.words[run.lo - 1].closes)
+}
+
+// ADR 0019 D16
+priv fn Reader.breaks_off(r: Reader, run: awaaz.core.Range) -> bool {
+    let count = run.hi - run.lo
+    if run.hi + count > r.words.len() { return false }
+    for i in 0..count - 1 { if !r.same_key(run.lo + i, run.hi + i) { return false } }
+    let (part, whole) = (run.hi - 1, run.hi + count - 1)
+    r.has_letters(part) && !r.is_listed(part, SMALL) && !r.same_key(part, whole) && r.is_part(part, whole)
+}
+
+/// Whether the key has more than one character.
+priv fn Reader.has_letters(r: Reader, i: u64) -> bool {
+    let key = r.key(i)
+    key.len() > 1 && awaaz.unicode.char_end(key, 0) < key.len()
+}
+
+/// Whether the key at `whole` starts with the characters of the key at `part`.
+priv fn Reader.is_part(r: Reader, part: u64, whole: u64) -> bool {
+    let (a, b) = (r.key(part), r.key(whole))
+    if a.len() > b.len() || b[0..a.len()] != a { return false }
+    a.len() == b.len() || b[a.len()] < 128 || awaaz.unicode.char_end(b, awaaz.unicode.char_start(b, a.len())) == a.len()
+}
+
+priv fn Reader.is_name(r: Reader, i: u64) -> bool {
+    r.words[i].is_capitalized && i > 0 && !r.words[i - 1].ends_sentence && !r.is_listed(i, FIRST_PERSON)
+}
+
+/// Whether both words are on one of `lists`.
+priv fn Reader.is_swap(r: Reader, said: u64, next: u64, lists: u32) -> bool {
+    (r.words[said].lists & r.words[next].lists & lists) != 0
+}

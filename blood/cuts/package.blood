@@ -1,0 +1,10 @@
+/// The cut tagger: finds the words a speaker corrected, restarted or repeated.
+Package {
+    name: "awaaz.cuts"
+    caps: [.Fs, .Clock]
+    test_caps: [.Scheduler, .Random, .Env]
+    deps: [
+        Dep { name: "awaaz.core" }, Dep { name: "awaaz.unicode" }, Dep { name: "awaaz.words" },
+        Dep { name: "awaaz.writing" },
+    ]
+}

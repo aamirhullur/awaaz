@@ -1,0 +1,148 @@
+namespace awaaz.cuts
+
+/// The folder of the cut model inside the models folder.
+// ADR 0019 D10
+pub const FOLDER_NAME: str = "cleanup-cuts-1"
+
+// ADR 0019 D13
+/// How long a model no take uses stays loaded.
+pub const IDLE_LIMIT_NS: u64 = 300_000_000_000
+/// How long after a failed load a take tries again.
+pub const RETRY_AFTER_NS: u64 = 60_000_000_000
+
+/// The installed cut model in `models`, none until its folder holds every file the tagger reads.
+pub fn CutTagger.installed(models: str) -> Option<str> needs { std.sys.Fs } {
+    let folder = "$models/$FOLDER_NAME"
+    for name in [PACKAGE_NAME, TOKENIZER_NAME, RUNTIME_NAME] {
+        if !(std.sys.Fs.exists("$folder/$name") ?? false) { return .None }
+    }
+    .Some(folder)
+}
+
+/// Which folder a model was loaded from: another one in its place has another number.
+// ADR 0019 D13
+@derive(Copy, Eq)
+priv struct Stamp { number: u64, device: u64 }
+
+priv fn stamp_of(directory: str) -> Option<Stamp> needs { std.sys.Fs } {
+    try { let found = std.sys.Fs.stat(directory)?; .Some(Stamp { number: found.inode, device: found.dev }) } catch {
+        std.sys.IoError { .. } => Option<Stamp>.None
+    }
+}
+
+priv struct Loaded { tagger: WordTagger, stamp: Option<Stamp> }
+
+@derive(Copy)
+priv struct Failure { stamp: Option<Stamp>, retry_at_ns: u64 }
+
+/// The cut tagger: takes out the words a speaker corrected, restarted or repeated, and gives back
+/// the input whenever it cannot run. One task owns it and the model; `CutDesk` lets others ask.
+// ADR 0019 D1
+pub struct CutTagger {
+    priv loaded: Option<Loaded>
+    priv unload_at_ns: u64
+    priv failure: Option<Failure>
+}
+
+pub fn CutTagger.new() -> CutTagger { CutTagger { loaded: .None, unload_at_ns: 0, failure: .None } }
+
+pub fn CutTagger.is_loaded(t: CutTagger) -> bool { t.loaded is .Some(_) }
+
+/// Loads the model in `directory` unless it is loaded or failed to load a moment ago.
+// ADR 0019 D13
+pub fn CutTagger.prepare(mut t: CutTagger, directory: str) needs { CutScoring, std.sys.Clock, std.sys.Fs } {
+    t.expire()
+    let stamp = stamp_of(directory)
+    if t.loaded is .Some(loaded) && loaded.stamp != stamp {
+        t.loaded = .None
+        CutScoring.unload()
+    }
+    if t.failure is .Some(failure) && failure.stamp != stamp { t.failure = .None }
+    if t.loaded is .Some(_) || t.failure is .Some(_) { return }
+    let files = try CutScoring.load(directory)
+    let now = std.sys.Clock.now()
+    match files {
+        .Ok(files) => {
+            t.loaded = .Some(Loaded {
+                tagger: WordTagger { tokenizer: files.tokenizer, runtime: files.runtime }, stamp,
+            })
+            t.unload_at_ns = now + IDLE_LIMIT_NS
+        }
+        .Err(_) => { t.failure = .Some(Failure { stamp, retry_at_ns: now + RETRY_AFTER_NS }) }
+    }
+}
+
+/// Lets go of a model that has been idle for its time, and of a failure that may be tried again.
+// ADR 0019 D13
+pub fn CutTagger.expire(mut t: CutTagger) needs { CutScoring, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if t.loaded is .Some(_) && t.unload_at_ns <= now {
+        t.loaded = .None
+        CutScoring.unload()
+    }
+    if t.failure is .Some(failure) && failure.retry_at_ns <= now { t.failure = .None }
+}
+
+/// When [[expire]] next has something to do.
+pub fn CutTagger.due_ns(t: CutTagger) -> Option<u64> {
+    if t.loaded is .Some(_) { return .Some(t.unload_at_ns) }
+    if t.failure is .Some(failure) { return .Some(failure.retry_at_ns) }
+    .None
+}
+
+/// `text` without the words to cut, or unchanged with the reason. `directory` is the model's
+/// folder, none while no model is installed.
+pub fn CutTagger.cut(mut t: CutTagger, text: awaaz.core.ShapedText, directory: Option<str>, deadline_ns: u64) -> awaaz.words.CutText
+    needs { CutScoring, std.sys.Clock, std.sys.Fs }
+{
+    let words = cut_words(text.text)
+    if words.segments.is_empty() { return awaaz.words.CutText.cut(text.clone()) }
+    // ADR 0019 D9
+    let .Some(folder) = directory else { return unchanged(text, .NotInstalled) }
+    t.prepare(folder)
+    t.tagged(text, words, deadline_ns)
+}
+
+/// `text`, whose words are `words`, without the ones to cut; the model has been prepared.
+pub fn CutTagger.tagged(mut t: CutTagger, text: awaaz.core.ShapedText, words: awaaz.words.CutWords, deadline_ns: u64) -> awaaz.words.CutText
+    needs { CutScoring, std.sys.Clock }
+{
+    let .Some(loaded) = t.loaded else { return unchanged(text, .LoadFailed) }
+    match try cuts_of(loaded.tagger, words, deadline_ns) {
+        .Err(fallback) => unchanged(text, fallback.why)
+        .Ok(cuts) => {
+            t.unload_at_ns = std.sys.Clock.now() + IDLE_LIMIT_NS
+            without(text, cuts)
+        }
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Refused { why: awaaz.words.CutText.Fallback }
+
+priv fn cuts_of(tagger: WordTagger, words: awaaz.words.CutWords, deadline_ns: u64) -> Vec<u64>
+    needs { CutScoring, std.sys.Clock } fails { Refused }
+{
+    try { tagger.cuts(words, deadline_ns)? } catch {
+        TaggerStop.Deadline => fail Refused { why: .Deadline }
+        TaggerStop.Scores { .. } => fail Refused { why: .Failed }
+        CutModelError.File { .. } | CutModelError.Tokenizer(_) | CutModelError.Model(_) | CutModelError.Output(_) => {
+            fail Refused { why: .Failed }
+        }
+    }
+}
+
+priv fn unchanged(text: awaaz.core.ShapedText, why: awaaz.words.CutText.Fallback) -> awaaz.words.CutText {
+    awaaz.words.CutText.unchanged(text.clone(), why)
+}
+
+/// The cut of `text`, unless it would change what the spoken commands do.
+// ADR 0019 D6
+priv fn without(text: awaaz.core.ShapedText, cuts: Vec<u64>) -> awaaz.words.CutText {
+    if cuts.is_empty() { return awaaz.words.CutText.cut(text.clone()) }
+    let cut = awaaz.writing.SpokenCleanup.cutting(text.clone(), cuts)
+    if awaaz.writing.SpokenCommands.commands(cut.text) != awaaz.writing.SpokenCommands.commands(text.text) {
+        return unchanged(text, .ChangesCommands)
+    }
+    awaaz.words.CutText.cut(cut)
+}

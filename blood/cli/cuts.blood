@@ -1,0 +1,41 @@
+/// Times the cut tagger's own work on a real tokenizer file: `awaaz.cli.cuts.main TOKENIZER.json CASES.jsonl REPEATS`
+/// loads the tokenizer, then encodes the text of every case as the line the model would read.
+namespace awaaz.cli.cuts
+
+@derive(std.Json)
+priv struct Case { text: str }
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 3 {
+            std.sys.Stdio.eprintln("usage: TOKENIZER.json CASES.jsonl REPEATS")
+            return 2
+        }
+        let file = std.sys.Fs.read(args[0])?
+        let repeats = std.num.parse_u64(args[2])?
+        let texts: Vec<awaaz.words.CutWords> = []
+        for line in std.sys.Fs.read_text(args[1])?.split_views("\n") {
+            if awaaz.core.is_blank(line) { continue }
+            let found = try { std.json.decode<Case>(line)? } catch {
+                bad => { std.sys.Stdio.eprintln(bad.format()); return 2 }
+            }
+            texts.push(awaaz.cuts.cut_words(found.text))
+        }
+        let start = std.perf.now_ns()
+        let tokenizer = try { awaaz.cuts.CutTokenizer.from_json(file)? } catch {
+            error => { std.sys.Stdio.eprintln("$error"); return 2 }
+        }
+        let load_ns = std.perf.now_ns() - start
+        let tokens: u64 = 0
+        let checksum: u64 = 0
+        for text in texts {
+            for id in tokenizer.line(text.words).ids { checksum = checksum.wrapping_mul(31).wrapping_add(id.to_u64()) }
+        }
+        start = std.perf.now_ns()
+        for _ in 0..repeats { for text in texts { tokens += tokenizer.line(text.words).ids.len() } }
+        let encode_ns = (std.perf.now_ns() - start) / std.num.max(repeats * texts.len(), 1)
+        std.sys.Stdio.write_out("load_ns $load_ns\nencode_ns $encode_ns\ntokens ${tokens / std.num.max(repeats, 1)}\nchecksum $checksum\n")?
+        0
+    }
+}

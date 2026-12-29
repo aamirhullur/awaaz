@@ -1,0 +1,280 @@
+namespace awaaz.cuts
+
+const POINTS: str = "The first point is short. The second point runs a little longer than that. Done."
+
+fn span(lo: u64, hi: u64) -> awaaz.core.Range { awaaz.core.Range { lo, hi } }
+
+fn word_ranges(chunks: Vec<TagChunk>) -> Vec<awaaz.core.Range> {
+    let out: Vec<awaaz.core.Range> = []
+    for chunk in chunks { out.push(chunk.words) }
+    out
+}
+
+// ADR 0019 D5
+test "ChunkTests: chunksEndAtSentenceEndsAndFitTheLine" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test } {
+        let text = cut_words(POINTS)
+        let tagger = wordtagger(12)?
+        let chunks = tagger.chunks(text.segments[0], text, 60 * SECOND)?
+        assert word_ranges(chunks) == [span(0, 5), span(5, 14), span(14, 15)]
+        for chunk in chunks {
+            assert text.ends_sentence[chunk.words.hi - 1]
+            assert tagger.tokenizer.line_of(chunk.tokens).ids.len() <= 12
+        }
+    }
+}
+
+test "ChunkTests: sentencesShareALineWhileTheyFit" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test } {
+        let text = cut_words(POINTS)
+        let tagger = wordtagger(512)?
+        let chunks = tagger.chunks(text.segments[0], text, 60 * SECOND)?
+        assert word_ranges(chunks) == [span(0, 15)]
+        assert tagger.tokenizer.line_of(chunks[0].tokens) == tagger.tokenizer.line(text.words)
+    }
+}
+
+test "ChunkTests: aSentenceTooLongForOneLineIsSplitBetweenWords" {
+    provide { std.sys.SystemFs, std.sys.Clock.Test } {
+        let tagger = wordtagger(8)?
+        let long = cut_words("one two three four five six seven eight nine ten.")
+        let chunks = tagger.chunks(span(0, 10), long, 60 * SECOND)?
+        assert word_ranges(chunks) == [span(0, 6), span(6, 10)]
+        for chunk in chunks { assert tagger.tokenizer.line_of(chunk.tokens).ids.len() <= 8 }
+    }
+}
+
+test "ChunkTests: everyChunkIsTaggedAndItsCutsLandOnTheirWords" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Nothing, 12) } {
+        let text = cut_words(POINTS)
+        let tagger = wordtagger(12)?
+        let _ = tagger.cuts(text, 60 * SECOND)?
+        let lines = lines_of(asked)
+        assert lines.len() == 3
+        assert lines[1] == tagger.tokenizer.line(text.words[5..14]).ids
+    }
+}
+
+// ADR 0019 D6
+test "CommandBoundaryTests: commandsAndTheSentenceScratchedAreNeverTagged" {
+    assert cut_words("Send it today. Send it maybe Friday. Scratch that. Send it Monday.").segments == [span(0, 3), span(9, 12)]
+}
+
+test "CommandBoundaryTests: aNewLineSplitsTheTextIntoTwoSegments" {
+    assert cut_words("We should, we need to go. New line. Then lunch.").segments == [span(0, 6), span(8, 10)]
+}
+
+test "CommandBoundaryTests: aScratchRightAfterAScratchReachesBackAWholeSentence" {
+    assert cut_words("Keep this. Drop this. Scratch that. Scratch that. Last one.").segments == [span(8, 10)]
+}
+
+test "CommandBoundaryTests: textWithNoCommandIsOneSegment" {
+    assert cut_words("Let's meet on Thursday, no wait, on Friday.").segments == [span(0, 8)]
+}
+
+test "CommandBoundaryTests: theModelSeesOnlyTheSegmentsAndTheCommandsStayAsToday" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        let twice = tokenizer.encode("the", true)
+        for id in tokenizer.encode("the", true) { twice.push(id) }
+        provide { std.sys.Clock.Test, Scripted(asked, .Runs(twice), 512) } {
+            let tagger = CutTagger.new()
+            let answer = tagger.cut(heard_text("Send the the report. Send it the Friday. Scratch that. Send it Monday."), .Some("/"), 60 * SECOND)
+            assert answer.fallback is .None
+            assert answer.text.text == "Send the report. Send it the Friday. Scratch that. Send it Monday."
+            assert lines_of(asked) == [
+                tokenizer.line(["Send", "the", "the", "report."]).ids, tokenizer.line(["Send", "it", "Monday."]).ids,
+            ]
+            let shaper = awaaz.writing.Shaper.new([], [])
+            assert shaper.shape_text(answer.text.clone(), .Dictate).text == "Send the report. Send it Monday."
+        }
+    }
+}
+
+fn without_words(heard: str, words: [u64]) -> str { awaaz.writing.SpokenCleanup.cutting(heard_text(heard), words).text }
+
+// ADR 0019 D7
+test "ApplyCutsTests: aCorrectionLeavesTheRepairWithItsSpacingAndMarks" {
+    let cut = awaaz.writing.SpokenCleanup.cutting(heard_text("Let's meet on Thursday, no wait, on Friday at 3 pm."), [2, 3, 4, 5])
+    assert cut.text == "Let's meet on Friday at 3 pm."
+    for s in cut.spans { assert s.origin == .Heard }
+    let at = cut.text.find("on Friday") ?? 0
+    assert cut.heard_range(span(at, at + 9)) == .Some(span(33, 42))
+    assert cut.removed == [span(11, 13), span(14, 23), span(24, 26), span(27, 32)]
+}
+
+test "ApplyCutsTests: aRestartAtTheStartCapitalizesTheWordThatOpensTheSentence" {
+    let cut = awaaz.writing.SpokenCleanup.cutting(heard_text("We should, we need to finish."), [0, 1])
+    assert cut.text == "We need to finish."
+    assert cut.spans[0].origin == .Cleanup
+    assert cut.spans[0].heard_range == span(11, 13)
+}
+
+test "ApplyCutsTests: aCutLastWordHandsItsFullStopToTheWordBefore" {
+    assert without_words("I will call you tomorrow, today.", [5]) == "I will call you tomorrow."
+}
+
+// ADR 0019 D15
+test "ApplyCutsTests: a cut the sentence goes on after keeps the sentence open" {
+    assert without_words("Let's meet on Thursday. No, wait on Friday at 3 p.m.", [2, 3, 4, 5]) == "Let's meet on Friday at 3 p.m."
+    assert without_words("Let's meet on Thursday. No, wait on Friday at 3 p.m.", [2, 3, 4]) == "Let's meet wait on Friday at 3 p.m."
+    assert without_words("Book it at 3 p.m. actually make it 4 p.m.", [3, 4, 5, 6, 7]) == "Book it at 4 p.m."
+    assert without_words("Book it at 3 p.m. actually make it 4 p.m.", [3, 4, 5]) == "Book it at make it 4 p.m."
+    assert without_words("Send it to Sam. No, Alex.", [3, 4]) == "Send it to Alex."
+}
+
+test "ApplyCutsTests: aCutBeforeANewSentenceStillHandsOnItsFullStop" {
+    assert without_words("We ship on Friday, um. Then we rest.", [4]) == "We ship on Friday. Then we rest."
+}
+
+const RESTART: str = "We should, we need to finish the report."
+
+fn kept_whole(heard: str, why: awaaz.words.CutText.Fallback) -> awaaz.words.CutText {
+    awaaz.words.CutText.unchanged(heard_text(heard), why)
+}
+
+// ADR 0019 D9
+test "FallbackTests: aModelThatFailsOnTheTextKeepsTheText" {
+    provide { std.sys.SystemFs } { assert cut_with(heard_text(RESTART), .Failure) == kept_whole(RESTART, .Failed) }
+}
+
+test "FallbackTests: scoresOfTheWrongLengthKeepTheText" {
+    provide { std.sys.SystemFs } { assert cut_with(heard_text(RESTART), .OneScore) == kept_whole(RESTART, .Failed) }
+}
+
+test "FallbackTests: aDeadlineAlreadyPastKeepsTheText" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Nothing, 512) } {
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 9 * SECOND) == kept_whole(RESTART, .Deadline)
+    }
+}
+
+test "FallbackTests: aDeadlineThatPassesBetweenChunksKeepsTheWholeText" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Everything, 12), SlowScoring } {
+        let long = "The first part is here. The second part is here."
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(long), .Some("/"), SECOND / 2) == kept_whole(long, .Deadline)
+        assert lines_of(asked).len() == 1
+    }
+}
+
+test "FallbackTests: textWithNoWordsIsGivenBackWithoutTheModel" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .FailsToLoad, 512) } {
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text("  "), .None, 60 * SECOND) == awaaz.words.CutText.cut(heard_text("  "))
+    }
+}
+
+test "FallbackTests: aRunningModelCutsTheRestart" {
+    provide { std.sys.SystemFs } {
+        let answer = cut_with(heard_text(RESTART), .Places([1, 2]))
+        assert answer.fallback is .None
+        assert answer.text.text == "We need to finish the report."
+    }
+}
+
+/// The answer for `heard` when the model would cut `word` of the line of `words` and nothing else.
+fn cut_one(heard: str, word: u64, words: [str]) -> awaaz.words.CutText needs { std.sys.Fs } fails { CutModelError } {
+    let line = fixture_tokenizer()?.line(words)
+    cut_with(heard_text(heard), .PlacesOf { line: line.ids.clone(), places: [target_of(words, word)?] })
+}
+
+// ADR 0019 D6
+test "CommandInvariantTests: aCutThatWouldTurnANewParagraphIntoWordsKeepsTheText" {
+    let heard = "First point new paragraph We, we need to ship it"
+    assert cut_words(heard).segments == [span(0, 2), span(4, 10)]
+    assert without_words(heard, [4]) == "First point new paragraph we need to ship it"
+    provide { std.sys.SystemFs } {
+        assert cut_one(heard, 0, ["We,", "we", "need", "to", "ship", "it"])? == kept_whole(heard, .ChangesCommands)
+    }
+}
+
+test "CommandInvariantTests: aCutThatWouldMakeANewLineKeepsTheText" {
+    let heard = "Draw the new um, line. Then stop."
+    assert awaaz.writing.SpokenCommands.commands(heard).is_empty()
+    assert awaaz.writing.SpokenCommands.commands(without_words(heard, [3])) == ["newLine"]
+    provide { std.sys.SystemFs } {
+        assert cut_one(heard, 3, ["Draw", "the", "new", "um,", "line.", "Then", "stop."])? == kept_whole(heard, .ChangesCommands)
+    }
+}
+
+test "CommandInvariantTests: aCutAwayFromTheCommandsStillRuns" {
+    provide { std.sys.SystemFs } {
+        let answer = cut_one("Draw the big um, line. New line. Then stop.", 3, ["Draw", "the", "big", "um,", "line."])?
+        assert answer.fallback is .None
+        assert answer.text.text == "Draw the big line. New line. Then stop."
+    }
+}
+
+// ADR 0019 D7
+test "QuotedPauseTests: aCutLastWordHandsItsFullStopPastAClosingQuote" {
+    assert without_words("She said \"yes,\" okay. Book Friday. Scratch that.", [3]) == "She said \"yes.\" Book Friday. Scratch that."
+}
+
+test "QuotedPauseTests: aChunkTheModelWouldEmptyKeepsEveryWord" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .OnlyFirst, 12) } {
+        let tagger = wordtagger(12)?
+        let text = cut_words("The first part is here. The second part is here.")
+        assert word_ranges(tagger.chunks(span(0, 10), text, 60 * SECOND)?) == [span(0, 5), span(5, 10)]
+        assert tagger.cuts(text, 60 * SECOND)?.is_empty()
+    }
+}
+
+/// Whether tagging `text` stops at its deadline.
+fn is_late(tagger: WordTagger, text: awaaz.words.CutWords, deadline_ns: u64) -> bool needs { CutScoring, std.sys.Clock } {
+    match try cuts_of(tagger, text, deadline_ns) { .Err(refused) => refused.why == .Deadline, .Ok(_) => false }
+}
+
+// ADR 0019 D9
+test "LateSplittingTests: splitting stops at the first word past the deadline, before the model runs" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    let ms: u64 = 1_000_000
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Nothing, 512) } {
+        let tagger = wordtagger(512)?
+        for (word, budget) in [("word", 150u64), ("word", 1_500u64), ("word.", 2_500u64)] {
+            let parts: Vec<str> = []
+            for _ in 0..2_000 { parts.push(word.clone()) }
+            let text = cut_words(std.text.join(parts, " "))
+            // The clock gives its reading and then moves, so it starts at the first reading of the Swift one.
+            std.sys.Clock.TestControl.reset()
+            std.sys.Clock.Test.advance(std.time.millis(1))
+            std.sys.Clock.Test.set_step(std.time.millis(1))
+            assert is_late(tagger, text, budget * ms)
+            assert lines_of(asked).is_empty()
+            assert std.sys.Clock.TestControl.reading() == budget * ms + ms
+        }
+    }
+}
+
+// ADR 0019 D9
+test "LateScoresTests: scoresThatArriveAfterTheDeadlineAreDropped" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Places([1, 2]), 512), SlowScoring } {
+        assert is_late(wordtagger(512)?, cut_words(RESTART), 150_000_000)
+        assert lines_of(asked).len() == 1
+    }
+}
+
+test "LateScoresTests: aLateResultGivesTheTextBackUnchanged" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Places([1, 2]), 512), SlowScoring } {
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 150_000_000) == kept_whole(RESTART, .Deadline)
+    }
+}

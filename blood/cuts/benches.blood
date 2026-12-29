@@ -1,0 +1,103 @@
+namespace awaaz.cuts
+
+priv const PLAIN: str = "I talked to the team about the budget this morning and we agreed that the first draft goes out on Monday, not Tuesday, so please check the numbers before then and tell me if anything looks wrong."
+priv const CORRECTED: str = "Let's meet on Thursday, no wait, on Friday at 3 p.m. actually make it 4 p.m. and we should, we need to finish the the report before the audit, um, so ask Dana, sorry, Omar to bring the bank statements."
+/// The words of `CORRECTED` a model would mark.
+priv const CORRECTED_PLACES: [u64; 17] = [2, 3, 4, 5, 8, 9, 10, 11, 12, 16, 17, 22, 27, 30, 31, 32, 33]
+
+/// A tokenizer file whose merges build each word of the two texts letter by letter.
+priv fn bench_tokenizer_file() -> str {
+    let vocabulary = ""
+    let merges = ""
+    let seen: Map<str, u64> = Map.new()
+    for byte in 0..256 { add_symbol(mut vocabulary, mut seen, character_text(byte)) }
+    for text in [PLAIN, CORRECTED] {
+        for word in text.split_views(" ") {
+            let built = character_text(32)
+            for i in 0..word.len() {
+                let next = character_text(word.byte(i).to_u64())
+                let whole = "$built$next"
+                if !seen.contains(whole) {
+                    if !merges.is_empty() { merges.push(",") }
+                    merges.push("[\"$built\",\"$next\"]")
+                    add_symbol(mut vocabulary, mut seen, whole)
+                }
+                built = whole
+            }
+        }
+    }
+    "{\"added_tokens\":[{\"id\":100000,\"content\":\"[CLS]\"},{\"id\":100001,\"content\":\"[SEP]\"}],\"normalizer\":{\"type\":\"NFC\"},\"pre_tokenizer\":{\"type\":\"ByteLevel\",\"add_prefix_space\":false},\"model\":{\"type\":\"BPE\",\"vocab\":{$vocabulary},\"merges\":[$merges]}}"
+}
+
+priv fn character_text(byte: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    awaaz.unicode.push_scalar(mut out, BYTE_CHARACTERS[byte])
+    awaaz.unicode.text_of(out)
+}
+
+priv fn add_symbol(mut vocabulary: str, mut seen: Map<str, u64>, symbol: str) {
+    let id = seen.len()
+    if id > 0 { vocabulary.push(",") }
+    let escaped = if symbol == "\"" || symbol == "\\" { "\\$symbol" } else { symbol.clone() }
+    vocabulary.push("\"$escaped\":$id")
+    seen.insert(symbol.clone(), id)
+}
+
+priv fn bench_tokenizer() -> CutTokenizer {
+    try { CutTokenizer.from_json(bench_tokenizer_file())? } catch { _ => { assert false; bench_tokenizer() } }
+}
+
+/// A model that takes no time: the scores are ready before the clock starts.
+priv layer ReadyScores(scores: Vec<f32>): CutScoring {
+    fn load(_directory: str) -> CutFiles fails { CutModelError } { fail .Model("no model") }
+    fn unload() {}
+    fn p_cut(_ids: [i32]) -> Vec<f32> fails { CutModelError } { scores.clone() }
+}
+
+priv layer StillClock: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+/// Text to text around the model: words, tokens, reasons and the cut, with the model's own time left out.
+priv fn bench_tagged(mut b: std.perf.Bencher, text: str, places: [u64]) -> u64 {
+    let tokenizer = bench_tokenizer()
+    let words = cut_words(text)
+    let line = tokenizer.line(words.words)
+    let scores = std.Vec.filled(line.ids.len(), 0.0f32)
+    for place in places { if line.first_tokens[place] is .Some(first) { scores[first] = 1.0f32 } }
+    let tagger = CutTagger { loaded: .Some(Loaded { tagger: WordTagger { tokenizer, runtime: CutRuntime { threshold: 0.9f32, max_tokens: 512 } }, stamp: .None }), unload_at_ns: 0, failure: .None }
+    let heard = awaaz.core.ShapedText.from_heard(text.clone())
+    let acc: u64 = 0
+    provide { StillClock, ReadyScores(scores) } {
+        while b.step() { acc = acc.wrapping_add(tagger.tagged(heard, cut_words(heard.text), 1).text.text.len()) }
+    }
+    acc
+}
+
+pub fn bench_cut_plain(mut b: std.perf.Bencher) -> u64 { bench_tagged(mut b, PLAIN, []) }
+pub fn bench_cut_corrected(mut b: std.perf.Bencher) -> u64 { bench_tagged(mut b, CORRECTED, CORRECTED_PLACES) }
+
+pub fn bench_encode_line(mut b: std.perf.Bencher) -> u64 {
+    let tokenizer = bench_tokenizer()
+    let words = cut_words(PLAIN)
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(tokenizer.line(words.words).ids.len()) }
+    acc
+}
+
+pub fn bench_reasons(mut b: std.perf.Bencher) -> u64 {
+    let words = cut_words(CORRECTED)
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(CutReason.reasoned(CORRECTED_PLACES, words.words).len()) }
+    acc
+}
+
+pub fn bench_load_tokenizer(mut b: std.perf.Bencher) -> u64 {
+    let file = bench_tokenizer_file()
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add((try { CutTokenizer.from_json(file)?.added_tokens.len() } catch { _ => 0 })) }
+    acc
+}
