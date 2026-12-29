@@ -1,0 +1,283 @@
+namespace awaaz.models
+
+fn an_app(id: str, name: str) -> CallApp { CallApp.new(id, name) }
+fn zoom() -> CallApp { an_app("us.zoom.xos", "zoom.us") }
+fn safari() -> CallApp { an_app("com.apple.Safari", "Safari") }
+fn ember() -> CallApp { an_app("com.example.ember", "Ember") }
+fn chorus() -> CallApp { an_app("com.example.chorus", "Chorus") }
+fn northwind() -> CallApp { an_app("com.example.northwind", "Northwind Conference Room Display") }
+
+const MENU_START: i64 = REFERENCE_DATE + 800_000_000_000
+
+fn a_recording(app: Option<CallApp>) -> MeetingRecording {
+    let out = MeetingRecording { id: uuid_at(700), app_bundle_id: .None, app_name: .None, started_at_ms: MENU_START }
+    if app is .Some(given) {
+        out.app_bundle_id = .Some(given.bundle_id.clone())
+        out.app_name = .Some(given.name.clone())
+    }
+    out
+}
+
+fn a_menu(phase: MeetingPhase, call_apps: [CallApp], by_hand: ManualStart) -> MeetingMenu {
+    MeetingMenu { phase: phase.clone(), call_apps: call_apps.to_vec(), by_hand: by_hand.clone(), calendar: .Denied, now_ms: MENU_START }
+}
+
+fn menu_items(m: MeetingMenu) -> Vec<MeetingMenu.Item> { m.items({ title => title.clone() }) }
+
+fn menu_line(text: str) -> MeetingMenu.Item { .Line(text.clone()) }
+
+// ADR 0011 D359
+test "with nothing recording each app on the microphone can be recorded" {
+    assert menu_items(a_menu(.Idle, [safari(), zoom()], .App(safari()))) == [MeetingMenu.Item.Record(safari()), .Record(zoom())]
+    assert zoom().record_title() == "Record zoom.us Call"
+}
+
+// ADR 0017 D50
+test "with no call found the menu starts a meeting in the app in front" {
+    assert menu_items(a_menu(.Idle, [], .App(ember()))) == [MeetingMenu.Item.RecordByHand(.App(ember()))]
+    assert ManualStart.App(ember()).record_title() == "Record Meeting in Ember"
+}
+
+test "with no call found and no call app in front the menu starts a meeting of everything" {
+    assert menu_items(a_menu(.Idle, [], .EveryApp)) == [MeetingMenu.Item.RecordByHand(.EveryApp)]
+    assert ManualStart.EveryApp.record_title() == "Record Meeting, All Sound"
+}
+
+test "a found call comes first and the start by hand shows unless it names the same app" {
+    assert menu_items(a_menu(.Idle, [zoom()], .App(ember()))) == [MeetingMenu.Item.Record(zoom()), .RecordByHand(.App(ember()))]
+    assert menu_items(a_menu(.Idle, [zoom()], .EveryApp)) == [MeetingMenu.Item.Record(zoom()), .RecordByHand(.EveryApp)]
+    assert menu_items(a_menu(.Idle, [zoom()], .App(zoom()))) == [MeetingMenu.Item.Record(zoom())]
+}
+
+test "a meeting of everything reads as a meeting while it records" {
+    let menu = a_menu(.Recording(a_recording(.None)), [], .EveryApp)
+    menu.now_ms = MENU_START + 65_000
+    assert menu_items(menu) == [menu_line("Recording meeting, 1:05"), .Stop]
+    assert menu_items(a_menu(.Starting { app_name: .None }, [], .EveryApp)) == [menu_line("Starting to record")]
+    assert menu_items(a_menu(.Stopping(a_recording(.None)), [], .EveryApp)) == [menu_line("Finishing meeting")]
+}
+
+// ADR 0017 D52
+test "a start the microphone refused says so and opens its setting" {
+    let menu = a_menu(.Idle, [], .EveryApp)
+    menu.failure = .Some(.Microphone)
+    assert menu_items(menu) == [menu_line("Awaaz can't use the microphone."), .MicrophoneSettings, .RecordByHand(.EveryApp)]
+}
+
+test "a recording shows its app and time and a stop" {
+    let menu = a_menu(.Recording(a_recording(.Some(zoom()))), [safari()], .EveryApp)
+    menu.now_ms = MENU_START + 245_000
+    assert menu_items(menu) == [menu_line("Recording zoom.us call, 4:05"), .Stop]
+}
+
+// ADR 0011 D423
+test "a call the calendar named is said by its title cut to the menu's room" {
+    let menu = a_menu(.Recording(a_recording(.Some(zoom()))), [], .EveryApp)
+    menu.now_ms = MENU_START + 245_000
+    menu.title = .Some("Kestrel weekly sync")
+    assert menu_items(menu)[0] == menu_line("Recording Kestrel weekly sync, 4:05")
+    let cut = menu.items({ title => "${title[0..7]}..." })
+    assert cut[0] == menu_line("Recording Kestrel..., 4:05")
+    menu.phase = .Sorting(a_recording(.Some(zoom())))
+    assert menu_items(menu)[0] == menu_line("Finishing Kestrel weekly sync")
+}
+
+// ADR 0017 D46
+test "a call awaaz cannot hear says so and offers the setting above stop" {
+    let menu = a_menu(.Recording(a_recording(.Some(zoom()))), [], .EveryApp)
+    menu.calendar = .Undecided
+    menu.has_meetings = true
+    menu.now_ms = MENU_START + 12_000
+    menu.call_unheard = true
+    assert menu_items(menu) == [menu_line("Recording zoom.us call, 0:12"), menu_line("Awaaz can't hear the call."), .AudioSettings, .Stop, .UseCalendar]
+    assert MeetingMenu.AUDIO_SETTINGS_TITLE == "Turn On System Audio Recording..."
+    let phases: Vec<MeetingPhase> = [.Idle, .Starting { app_name: .Some("zoom.us") }, .Stopping(a_recording(.Some(zoom()))), .Sorting(a_recording(.Some(zoom())))]
+    for phase in phases {
+        let other = a_menu(phase, [], .EveryApp)
+        other.call_unheard = true
+        assert !menu_items(other).contains(.AudioSettings)
+    }
+}
+
+test "starting and finishing have no button" {
+    assert menu_items(a_menu(.Starting { app_name: .Some("zoom.us") }, [zoom()], .EveryApp)) == [menu_line("Starting to record zoom.us")]
+    assert menu_items(a_menu(.Stopping(a_recording(.Some(zoom()))), [], .EveryApp)) == [menu_line("Finishing zoom.us call")]
+}
+
+test "a failed start says why above the offer" {
+    let menu = a_menu(.Idle, [zoom()], .App(zoom()))
+    menu.failure = .Some(.Tracks)
+    assert menu_items(menu) == [menu_line("Could not record the call."), .Record(zoom())]
+}
+
+// ADR 0011 D383
+test "the calendar is offered only while undecided last in the section" {
+    let idle = a_menu(.Idle, [zoom()], .App(zoom()))
+    idle.calendar = .Undecided
+    assert menu_items(idle) == [MeetingMenu.Item.Record(zoom()), .UseCalendar]
+    let recording = a_menu(.Recording(a_recording(.Some(zoom()))), [], .EveryApp)
+    recording.calendar = .Undecided
+    assert menu_items(recording) == [menu_line("Recording zoom.us call, 0:00"), .Stop, .UseCalendar]
+    let decisions: Vec<CalendarAccess> = [.Granted, .AddOnly, .Denied]
+    for decided in decisions {
+        idle.calendar = decided
+        idle.has_meetings = true
+        assert menu_items(idle) == [MeetingMenu.Item.Record(zoom())]
+    }
+    assert MeetingMenu.CALENDAR_TITLE == "Name Meetings from Calendar..."
+}
+
+test "the calendar is offered only to someone who records calls" {
+    let menu = a_menu(.Idle, [], .EveryApp)
+    menu.calendar = .Undecided
+    // No call app and no meeting yet: nothing to name.
+    assert menu_items(menu) == [MeetingMenu.Item.RecordByHand(.EveryApp)]
+    menu.has_meetings = true
+    assert menu_items(menu) == [MeetingMenu.Item.RecordByHand(.EveryApp), .UseCalendar]
+}
+
+test "the time reads as minutes and seconds" {
+    let cases: Vec<(f64, str)> = [(0.0, "0:00"), (59.9, "0:59"), (61.0, "1:01"), (3599.0, "59:59"), (3600.0, "1:00:00"), (7384.0, "2:03:04"), (-5.0, "0:00")]
+    for (seconds, text) in cases { assert MeetingMenu.elapsed(seconds) == text }
+}
+
+const ALL_SOUND: str = "Records all sound on this Mac and your microphone"
+
+fn a_control(phase: MeetingPhase, call_apps: [CallApp], by_hand: ManualStart, failed: Option<FailedStart>) -> MeetingStartControl { MeetingStartControl.new(phase, call_apps, by_hand, failed, 0) }
+
+fn a_start(title: str, press: Option<MeetingPress>, hint: Option<str>) -> MeetingStart { MeetingStart { title: title.clone(), press: press.clone(), hint: hint.clone() } }
+
+fn beside(c: MeetingStartControl) -> MeetingStart { c.by_hand.clone() ?? MeetingStart { title: "nothing beside it" } }
+
+// ADR 0011 D398
+test "with no call app in front it starts a meeting of all sound" {
+    let c = a_control(.Idle, [], .EveryApp, .None)
+    assert c.main == a_start("Record Meeting, All Sound", .Some(.RecordByHand(.EveryApp)), .Some(ALL_SOUND))
+    assert c.by_hand is .None
+    assert c.line == ALL_SOUND
+}
+
+// ADR 0017 D50
+test "a found call comes with the start by hand beside it" {
+    let c = a_control(.Idle, [chorus()], .EveryApp, .None)
+    assert c.main == a_start("Record Chorus Call", .Some(.Record(chorus())), .Some("Records Chorus and your microphone"))
+    assert beside(c) == a_start("Record Meeting, All Sound", .Some(.RecordByHand(.EveryApp)), .Some(ALL_SOUND))
+    assert c.line == "Records Chorus and your microphone"
+    let elsewhere = a_control(.Idle, [chorus()], .App(ember()), .None)
+    assert elsewhere.main.press == .Some(.Record(chorus()))
+    assert beside(elsewhere).press == .Some(.RecordByHand(.App(ember())))
+    assert beside(elsewhere).title == "Record Meeting in Ember"
+}
+
+test "the start by hand is left out when it would record the found call's app" {
+    let c = a_control(.Idle, [chorus(), ember()], .App(ember()), .None)
+    assert c.main.press == .Some(.Record(ember()))
+    assert c.by_hand is .None
+    assert a_control(.Idle, [chorus(), ember()], .EveryApp, .None).main.press == .Some(.Record(chorus()))
+}
+
+test "a long app name is whole in every title line and hint" {
+    let c = a_control(.Idle, [], .App(northwind()), .None)
+    assert c.main.title == "Record Meeting in Northwind Conference Room Display"
+    assert c.line == "Records Northwind Conference Room Display and your microphone"
+    assert c.main.hint == .Some("Records Northwind Conference Room Display and your microphone")
+    let found = a_control(.Idle, [northwind()], .EveryApp, .None)
+    assert found.main.title == "Record Northwind Conference Room Display Call"
+    assert found.line == "Records Northwind Conference Room Display and your microphone"
+}
+
+test "while it records the press stops and the line says what is recording" {
+    let phase: MeetingPhase = .Recording(a_recording(.Some(ember())))
+    let c = a_control(phase, [chorus()], .EveryApp, .None)
+    assert c.main == a_start("Stop Recording", .Some(.Stop), .Some("Stops recording and saves the meeting"))
+    assert c.by_hand is .None
+    assert c.line == "Recording Ember call"
+    assert MeetingStartControl.new(phase, [], .EveryApp, .None, 3).line == "Recording Ember call, 3 min"
+    assert a_control(.Recording(a_recording(.None)), [], .EveryApp, .None).line == "Recording meeting"
+}
+
+test "starting and finishing cannot be pressed" {
+    let starting = a_control(.Starting { app_name: .Some("Ember") }, [chorus()], .EveryApp, .None)
+    assert starting.main == a_start("Starting...", .None, .None)
+    assert starting.by_hand is .None
+    assert starting.line == "Starting to record Ember"
+    assert a_control(.Starting { app_name: .None }, [], .EveryApp, .None).line == "Starting to record"
+    let finishing = a_control(.Stopping(a_recording(.None)), [], .EveryApp, .None)
+    assert finishing.main == a_start("Finishing...", .None, .None)
+    assert finishing.line == "Finishing meeting"
+    assert a_control(.Sorting(a_recording(.Some(ember()))), [], .EveryApp, .None).main.press is .None
+}
+
+fn failed_start(failure: StartFailure, source: MeetingSource) -> Option<FailedStart> { .Some(FailedStart { failure, source: source.clone() }) }
+
+// ADR 0017 D52
+test "a failed start keeps what it records and says what went wrong below it" {
+    let c = a_control(.Idle, [chorus()], .EveryApp, failed_start(.Microphone, .Found { app: "com.example.chorus", name: "Chorus" }))
+    assert c.line == "Records Chorus and your microphone"
+    assert c.main.failure == .Some("Awaaz can't use the microphone.")
+    assert beside(c).failure is .None
+    assert c.opens_microphone_settings
+    assert c.main.press == .Some(.Record(chorus()))
+    assert beside(c).press == .Some(.RecordByHand(.EveryApp))
+    let tracks = a_control(.Idle, [], .EveryApp, failed_start(.Tracks, .EveryApp))
+    assert tracks.line == ALL_SOUND
+    assert tracks.main.failure == .Some("Could not record the call.")
+    assert !tracks.opens_microphone_settings
+    let recording = a_control(.Recording(a_recording(.Some(ember()))), [], .EveryApp, failed_start(.Microphone, .EveryApp))
+    assert recording.main.failure is .None && !recording.opens_microphone_settings
+}
+
+test "a failed start by hand says so under itself not under the found call" {
+    let c = a_control(.Idle, [chorus()], .EveryApp, failed_start(.Microphone, .EveryApp))
+    assert c.main.press == .Some(.Record(chorus()))
+    assert c.main.failure is .None
+    assert beside(c).failure == .Some("Awaaz can't use the microphone.")
+    assert c.line == "Records Chorus and your microphone"
+}
+
+// ADR 0011 D398
+test "a start by hand that failed keeps its reason when the app in front changes" {
+    let c = a_control(.Idle, [chorus()], .EveryApp, failed_start(.Microphone, .Chosen { app: "com.example.ember", name: "Ember" }))
+    assert beside(c).press == .Some(.RecordByHand(.EveryApp))
+    assert beside(c).failure == .Some("Awaaz can't use the microphone.")
+    // The found call did not fail.
+    assert c.main.failure is .None
+    assert c.opens_microphone_settings
+    let gone = a_control(.Idle, [], .EveryApp, failed_start(.Tracks, .Found { app: "com.example.chorus", name: "Chorus" }))
+    assert gone.by_hand is .None
+    // The one start left.
+    assert gone.main.failure == .Some("Could not record the call.")
+}
+
+fn saved_meeting(seconds: f64, marks: u64) -> SavedMeeting { SavedMeeting { id: uuid_at(800), duration: seconds, marks } }
+
+// ADR 0011 D386
+test "the summary shows the length and marks only when there are some" {
+    let cases: Vec<(f64, u64, str)> = [
+        (46.0 * 60.0, 3, "46 min, 3 marked"), (46.0 * 60.0, 0, "46 min"), (0.0, 0, "Under a minute"), (31.0, 0, "Under a minute"),
+        (59.9, 1, "Under a minute, 1 marked"), (60.0, 0, "1 min"), (119.0, 0, "1 min"), (59.0 * 60.0 + 59.0, 0, "59 min"), (60.0 * 60.0, 0, "1 h"),
+        (72.0 * 60.0, 1, "1 h 12 min, 1 marked"), (128.0 * 60.0 + 30.0, 2, "2 h 8 min, 2 marked"),
+    ]
+    for (seconds, marks, text) in cases { assert saved_meeting(seconds, marks).summary() == text }
+}
+
+// ADR 0017 D53
+test "a meeting that ended on its own says why" {
+    let quiet = saved_meeting(46.0 * 60.0, 0)
+    assert quiet.reason() is .None
+    quiet.ending = .Some(.Quiet)
+    assert quiet.reason() == .Some("Stopped after 15 min with no speech")
+    assert quiet.announcement() == "Meeting saved, 46 minutes. It stopped after 15 minutes with no speech. It is first on the Meetings page."
+}
+
+test "VoiceOver hears the meeting and where to find it" {
+    let cases: Vec<(f64, u64, str)> = [
+        (46.0 * 60.0, 3, "Meeting saved, 46 minutes, 3 marked. It is first on the Meetings page."),
+        (46.0 * 60.0, 0, "Meeting saved, 46 minutes. It is first on the Meetings page."),
+        (30.0, 0, "Meeting saved, under a minute. It is first on the Meetings page."),
+        (61.0, 1, "Meeting saved, 1 minute, 1 marked. It is first on the Meetings page."),
+        (72.0 * 60.0, 0, "Meeting saved, 1 hour 12 minutes. It is first on the Meetings page."),
+        (120.0 * 60.0, 0, "Meeting saved, 2 hours. It is first on the Meetings page."),
+    ]
+    for (seconds, marks, text) in cases { assert saved_meeting(seconds, marks).announcement() == text }
+}
