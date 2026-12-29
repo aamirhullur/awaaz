@@ -93,6 +93,14 @@ public struct Shaper: Sendable, Equatable {
         return Self.expanded(transcript, using: rules).text
     }
 
+    // ADR 0009 D203
+    static func pieces(heardBy spoken: String) -> [String] {
+        guard let rule = Rule(trigger: spoken, text: "", adaptsCase: false, origin: .heard)
+        else { return [] }
+        return rule.words.filter { $0.utf8.allSatisfy { $0 < 0x80 } }
+            .flatMap { $0.split(separator: "k").map(String.init) }
+    }
+
     private static func expanded(_ text: ShapedText, using rules: [Rule]) -> ShapedText {
         guard !rules.isEmpty else { return text }
         return text.passed(through: expanded(text.text, using: rules).pieces)

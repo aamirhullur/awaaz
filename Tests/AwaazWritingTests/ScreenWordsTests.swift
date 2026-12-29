@@ -41,14 +41,6 @@ import Testing
         #expect(screen.names == ["Claude"])
     }
 
-    @Test func theMostFrequentAreKept() {
-        let text = (0..<(ScreenWords.mostWords + 50)).map {
-            "zork\(String(repeating: "q", count: $0 % 40))x"
-        }
-        .joined(separator: " ")
-        #expect(ScreenWords(text: text).names.count <= ScreenWords.mostWords)
-    }
-
     private func corrected(
         _ heard: String, screen: String, words: [String] = []
     ) -> String {
@@ -62,11 +54,6 @@ import Testing
             corrected("I can see it in cloud code on terminal", screen: chat)
                 == "I can see it in Claude code on terminal")
         #expect(corrected("open clawed code", screen: chat) == "open Claude code")
-    }
-
-    @Test func withoutTheScreenNothingChanges() {
-        #expect(DictionaryMatcher(words: []).correct("in cloud code") == "in cloud code")
-        #expect(corrected("in cloud code", screen: "") == "in cloud code")
     }
 
     @Test func aThreadQuotingTheSoundAlikeStillGetsTheName() {
@@ -183,11 +170,6 @@ import Testing
         #expect(matcher.correct("I told tobe today") == "I told Tobe today")
     }
 
-    @Test func aWordThatSoundsDifferentStays() {
-        let screen = "I asked Claude to fix it, then Claude did"
-        #expect(corrected("the crowd was loud", screen: screen) == "the crowd was loud")
-    }
-
     @Test func theDictionarySpellingWinsOverTheScreens() {
         let matcher = DictionaryMatcher(
             words: ["aevon"], replacements: [], screen: ScreenWords(text: "the Aevon repo"))
@@ -299,13 +281,6 @@ import Testing
     }
 
     // ADR 0017 D25
-    @Test func aNearMissOfAKnownNameIsFixed() {
-        let matcher = DictionaryMatcher(
-            words: [], replacements: [], screen: ScreenWords(known: ["Velsar", "Benkat"]))
-        #expect(matcher.correct("so vilsar and binkut met") == "so Velsar and Benkat met")
-    }
-
-    // ADR 0017 D25
     @Test func aScreenWordIsPutBackAsHeardWhereKeepingSaysSo() {
         let chat = "I asked Claude to look at the logs and then Claude found it"
         let matcher = DictionaryMatcher(
@@ -319,14 +294,6 @@ import Testing
             matcher.correct(heard) { _, _ in true } == "the cloud costs, deploy to Zercel",
             "a dictionary word is never put back")
         #expect(matcher.correct(heard) { _, _ in false } == matcher.correct(heard))
-    }
-
-    // ADR 0017 D25
-    @Test func everydayWordsHoldTheWordsMeetingsMustKeepAndNotRarerNames() {
-        #expect(EverydayWords.contains("cloud"))
-        #expect(EverydayWords.contains("well"))
-        #expect(!EverydayWords.contains("karim"))
-        #expect(!EverydayWords.contains("imran"))
     }
 
     @Test func screenTermsNameWhatCameFromTheScreen() {

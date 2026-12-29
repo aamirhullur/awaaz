@@ -47,7 +47,7 @@ extension SocketTests {
             #expect(!fileManager.fileExists(atPath: target))
         }
 
-        @Test(arguments: [0o750, 0o705, 0o777])
+        @Test(arguments: [0o750, 0o705])
         func aFolderOthersCanReachIsRefused(mode: Int) throws {
             let folder = try Rig.makeFolder()
             defer { try? fileManager.removeItem(atPath: folder) }

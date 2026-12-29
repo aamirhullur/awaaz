@@ -824,15 +824,27 @@ The list's day sections, newest first, with an empty section for the shown day w
 
 ### D143. History reload always reaches start of today
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth, HistoryModel.reloadAfterTake, HistoryModel.wholeReadDay, HistoryModel.derivesFrom), `Sources/AwaazStore/TakeStore.swift` (TakeStore.countTakes(since:)), `Tests/AwaazTests/HistoryStoredTakeTests.swift`, `Tests/AwaazTests/OverlappingTakesTests.swift`
 
 How far back the list has been taken, by its end or by the header's day; nil while it holds the newest takes only. Every reload reads back to here, and always to the start of today, so the Today page has the whole day however long it is.
 
+A stored take keeps those rows and does not read them again (`reloadAfterTake`). Until 2026-12-25 it did, on the main thread and with the window closed too, so after one look at an old take every later take cost 143 ms with 3,220 rows and 1.4 s with 38,020, until Delete All or a relaunch. Now the takes that started with the newest row or after it are read, in the store's own order, and put in place of the rows that started then; the days from that row's day on are worked out again (`derivesFrom`), and the older ones stay as they are.
+
+That is right only when nothing else changed, so everything else reads the whole list: a fix, a delete, an undo, a late receipt, a prune, a changed fix outcome. So does a stored take during a search, on another day than the last whole read (`wholeReadDay`, which a failed read clears), or with no more rows than `limit`, where the list drops its last row and the whole read is short. So does one that is not among the takes just read, since an older one may have been listed before its late receipt was written: two takes saved together can be heard of in either order. And so does one after which the store does not count as many takes back to the oldest row as the list would hold, which finds a take stored out of order, or one stored or deleted by something that did not say so. HistoryStoredTakeTests puts a mixed run of changes through one model that reads this way and one that always reads the whole list, and compares them after each change.
+
+OverlappingTakesTests does the same with two overlapping takes through the real take code. The coordinator saves a take through a part, `Parts.save`, so a test can hold one take's save before it starts or after it ends (`HeldSaves`); the app always uses the default, the save itself. In `aReceiptOnAnOlderTakeAlreadyListedShows` the older take is saved and the newer one lists it before the older one's late receipt is written; it is the one order the count alone does not catch. A named pipe in place of the take's audio does not hold a save: Foundation refuses to read one.
+
 ### D144. Search reads older matches from the store
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found, HistoryModel.find, HistoryModel.list, HistoryModel.everyMatch, HistoryModel.stillFound), `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.meta), `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.searchIsSlow), `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(_:matching:before:)), `Tests/AwaazTests/HistoryModelTests.swift` (thePageKeepsTheLastAnswerUntilTheNextOneOrASlowSearch, aSearchTypedOverNeverShowsItsAnswer, aLongerWordNarrowsACompleteAnswerWithoutTheStore, aPageOfMatchesIsNotTakenForAllOfThem, theEndReachedDuringASearchStillReadsTheNextPage, aChangeToAFoundTakeShowsAtOnce, aTakeSavedDuringASearchLosesNoMatch), `Tests/AwaazTests/HistorySearchChangesTests.swift`
 
 While a search is on, the takes older than `rows` that match it, newest first, read from the store so the search covers every take and not only the listed ones.
+
+The read runs off the main thread, in slices (ADR 0007 D99, ADR 0012 D75). Until 2026-12-24 every key waited for it on the main thread, 110 ms with 20,000 takes and 961 ms with 100,000 for a word no take holds. A key now only asks the store; a search typed over is cancelled, and its answer is never shown. Until the answer is there the page keeps the takes and the count of the last one (`listedQuery`), so it changes once for each answer, and reaching its end reads no more of them. A key first filtered the listed takes at once, and a film of the app showed what that does to a word most of whose takes are older: the page fell to one row and then filled again. When the older takes are not all read 400 ms after the last key (`searchIsSlow`), the page shows the matches known by then and the count says "so far", so a very long history never leaves another word's takes on the page for long, and "0 results" is not said for good before it is known. The list asks for the next page when its last row appears; if that happens before the answer, and the answer leaves the same row last because the chip hides what was found, the next page is read then (`endReached`), since the row does not appear again.
+
+Once an answer holds every older match, not only a page of them, a longer search that contains it can only match some of those takes, so the model picks them in memory, by the store's own rule (ADR 0007 D99), and does not ask the store (`everyMatch`). So a rare word costs at most one search that reads to the end, and every letter after it, or back to it, costs none. The answer is forgotten whenever the listed takes are read again, since a take may have been saved, fixed or deleted.
+
+A reload during a search, after a take is saved, fixed, deleted or put back, reads the takes on the page again by id (`stillFound`), which needs no search, so a fix shows and a deleted take goes at once, and then searches again in the background. So whatever changes in the middle of a search, a retention run included, the list ends as a fresh search would have it (`aChangeInTheMiddleOfASearchEndsAsAFreshSearchDoes`).
 
 ### D145. Filter chips busiest first, forced chip stays
 
@@ -908,9 +920,11 @@ The page goes whenever another is shown; its undo stays until the window closes.
 
 ### D157. Takes journal is a restyled List
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal, HistoryView.rows, HistoryView.noTake), `Tests/AwaazUITests/TakesScrollTests.swift`
 
 A List for its selection, keys, row motion and accessibility, drawn as the journal: no separators, no highlight of its own, each row washing itself.
+
+Each take or quiet line is one stack with the selection tag outside it, and has no `id` of its own, so a scroll asks for the entry's id. With a bare `switch` SwiftUI cannot tell how many rows an entry makes, and it built every listed row again for every change: with 12,900 rows, over 1 s after each stored take on a GitHub runner, and about 155 ms with the stack, which builds about 430 (2026-12-26). Taking the `id` away alone changed nothing. A quiet line needs a tag for that too; it has one no take has (`noTake`) and cannot be selected.
 
 ### D158. Day headings are rows, not section headers
 
@@ -1220,9 +1234,11 @@ Stores `value` where it differs from what is there, so an equal one redraws noth
 
 ### D215. Word changes ignore case on kept words
 
-Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:))
+Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:), WordChanges.CommonRun)
 
 The changes between two token lists, by their longest common run of words. Words match whatever their case, and a kept word reads as written, so a capital the writer added is not counted as a change.
+
+From the front of both lists, a match is always taken; otherwise the heard word is dropped when that leaves a common run as long as skipping the written word would, so a swap lists the dropped words before the written ones. Several shortest lists of changes often exist, and this rule picks which one is shown. It needs one yes or no for each heard word and written word, so the table holds one bit for each and is filled 64 heard words at a time, by a whole-word add and its carry (Hyyro's bit-parallel common subsequence). The work depends on the two lengths only, never on how much the texts differ, which a search by the number of changes (Myers) would. Each word is lowercased once and compared as a number. Until 2026-12-27 the table held the run's length as an integer for each pair, and lowercased both words for each, on every redraw of an open take. `WordChangesTests` keeps that version and compares the two.
 
 ### D216. Closing punctuation is its own token
 
@@ -2120,9 +2136,11 @@ Lines and speakers are still being written to a meeting recording or sorting, an
 
 ### D366. A found line shows in place, washed
 
-Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.reveal(_:))
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.reveal(_:)), `Sources/Awaaz/Meetings/MeetingDetailView.swift` (MeetingDetailView.land(on:with:))
 
 Choosing a found line clears the search, washes the turn holding it as picked and scrolls it to the middle of the transcript. The wash stays until the next search or meeting, so the eye finds the line after the scroll.
+
+The results take the transcript's place, so choosing one builds the transcript anew. A scroll asked for while SwiftUI is still laying the new transcript out makes it build and measure every turn on the way: over half a second in a two-hour meeting. So the page lays the window out first, asks for the scroll and lays out again, all in one pass of the run loop: from a page that is laid out SwiftUI estimates the way and measures only the turns around the line. Without the first layout about 1 jump in 11 still measured the whole way. Without the second about 1 in 6 drew the start of the meeting for a frame before the line; with it none of 344 did, where about 1 in 9 had before this. In a few the line shows 1 pt off for a frame. The view that finds the window sits on the page, not on the transcript, because a view made with the transcript is not in the window yet when the scroll is asked for. The tests hold the landing place, not the speed: in their off-screen window the long way never shows (77 ms to a near line, 95 ms to a far one in 4,000 lines), so only a release build on a real screen can measure it. Keeping the transcript alive and hidden under the results was as fast and was not taken: it would have to be kept from VoiceOver, the keyboard and Delete, and clearing a search would no longer show the transcript from its start.
 
 ### D367. The page follows a call by observation, not a timer
 
@@ -2326,7 +2344,7 @@ The opacity and the text block take their animation from the same transaction va
 
 ### D398. The Meetings page starts and stops a meeting from its header
 
-Where: `Sources/Awaaz/Meetings/MeetingStartControl.swift` (MeetingStartControl), `Sources/Awaaz/Meetings/MeetingStartButton.swift` (MeetingStartButton), `Sources/Awaaz/Meetings/MeetingsListView.swift` (MeetingsListView.withStart(subtitle:)), `Sources/Awaaz/Window/PageHeader.swift` (PageHeader, TitleFirst), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.Failed), `Sources/Awaaz/Meetings/MeetingsEmptyView.swift` (MeetingsEmptyView.body), `Sources/Awaaz/Brand/Brand.swift` (Brand.Symbol.record, Brand.Symbol.stopRecording), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.frontParts, MeetingFixture.Refused), `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture.longAppFlag, E2EFixture.longMail), `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.seedIfFresh(_:)), `Tests/AwaazTests/MeetingStartControlTests.swift` (MeetingStartControlTests), `Tests/AwaazTests/PageHeaderTests.swift` (PageHeaderTests), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aMeetingStartsAndStopsFromTheMeetingsPage, MeetingLive.theNarrowestPageKeepsALongAppNameAndAFailedStartInside, MeetingLive.theNarrowestPageKeepsTheTitleWholeBesideAWideAppName, MeetingLive.aFailedStartSaysWhyUnderTheStartThatFailed), `Tests/AwaazE2ETests/ShellTests.swift` (Window.theSmallestWindowShowsAHeadlineThatWrapsTwice), `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks.primaryControls(of:))
+Where: `Sources/Awaaz/Meetings/MeetingStartControl.swift` (MeetingStartControl), `Sources/Awaaz/Meetings/MeetingStartButton.swift` (MeetingStartButton), `Sources/Awaaz/Meetings/MeetingsListView.swift` (MeetingsListView.withStart(subtitle:)), `Sources/Awaaz/Window/PageHeader.swift` (PageHeader, TitleFirst), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.Failed), `Sources/Awaaz/Meetings/MeetingsEmptyView.swift` (MeetingsEmptyView.body), `Sources/Awaaz/Brand/Brand.swift` (Brand.Symbol.record, Brand.Symbol.stopRecording), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.frontParts, MeetingFixture.Refused), `Tests/AwaazTests/MeetingStartControlTests.swift` (MeetingStartControlTests), `Tests/AwaazTests/PageHeaderTests.swift` (PageHeaderTests), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aMeetingStartsAndStopsFromTheMeetingsPage, MeetingLive.theNarrowestPageKeepsALongAppNameAndAFailedStartInside, MeetingLive.theNarrowestPageKeepsTheTitleWholeBesideAWideAppName, MeetingLive.aFailedStartSaysWhyUnderTheStartThatFailed), `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks.primaryControls(of:))
 
 The Meetings page listed past meetings and offered no way to record one, so a person who opened it on a call had to find the menu bar item. Its header now holds the start in PageHeader's actions slot, where Granola, Otter and Notion's meeting notes keep theirs, top right of the list. While nothing records it offers what the menu offers (ADR 0017 D50), through the same AppState.record calls and under the menu's titles: the call Awaaz found is the main button, the one in the app last in front when there are several, else the first, and beside it is the start by hand, Record Meeting in <App> or Record Meeting, All Sound, unless it would record the found call's app. With no call found the start by hand is the main button. The found call is the main one because the call watch saw it on the microphone, which says more than which app was in front; the start by hand stays beside it because detection can miss a call or be wrong about one. Under the buttons a line says what the main one records, such as Records Ember and your microphone, or Records all sound on this Mac and your microphone, and every start's help tag and VoiceOver hint say what that start records, with the app's full name, so the person knows what a press records before they press. Pressed, the main button reads Starting... and cannot be pressed, then Stop Recording with the line Recording Ember call and the minutes so far; Stop Recording ends the meeting as the menu's Stop does, and while the meeting finishes it reads Finishing... and cannot be pressed. The live panel is not opened: a found call does not open it either, it would take the keys from the app the call is in, and the menu bar item turns into the recording capsule that opens it. The empty page's words point at the button as well as the menu bar.
 
