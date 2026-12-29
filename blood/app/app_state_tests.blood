@@ -1,0 +1,358 @@
+/// How a change in one part of the app reaches the rest.
+namespace awaaz.app
+
+const ZOOM_CALL: awaaz.meetings.CallWatch.Call = awaaz.meetings.CallWatch.Call { bundle_id: "us.zoom.xos", app_name: "zoom.us", service: .Some(.Zoom) }
+
+fn a_start() -> AppStart { AppStart { flavor: .Prod, calendar: awaaz.models.Calendar.utc() } }
+fn an_app() -> AppState { AppState.new(Stored { onboarding_completed: true }, a_start(), NOON) }
+fn taken(mut s: AppState) -> Vec<Effect> { std.mem.take(mut s.wants) }
+
+fn granted() -> awaaz.models.Permissions { awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Installed), globe_key: .Some(.DoNothing) } }
+
+/// An app that has its store and its meetings, with nothing left to do.
+fn open_app() -> AppState {
+    let s = an_app()
+    s.launch([], NOON)
+    s.store_opened(.Enclave)
+    s.meetings_opened(NOON)
+    let _ = taken(mut s)
+    s
+}
+
+fn changed(s: AppState, change: |mut awaaz.core.Settings| -> () from { change }) -> awaaz.core.Settings {
+    let settings = s.stored.main.clone()
+    change(mut settings)
+    settings
+}
+
+test "a launch starts every part in order" {
+    let s = an_app()
+    s.launch([], NOON)
+    let none = awaaz.core.Access.Set.of([])
+    assert taken(mut s) == [
+        Effect.TakesFollowSettings, .MeetingsFollowSettings, .EndMeetNames, .ReadCalendarAccess, .OpenStore, .FollowCalls, .FollowFrontApp, .AllowOtherApps(none), .AllowPillCapture { on: false }, .StartHotkey
+        .StartMicrophoneReadiness, .StartMutingOtherAudio, .StartUndoShortcut, .StartCopyShortcut, .ReadPermissions
+    ]
+    assert s.store is .Opening
+}
+
+test "a launch with the English model here warms it up as the settings say" {
+    let start = a_start()
+    start.english = .Bundled { path: MODEL }
+    let s = AppState.new(Stored { main: awaaz.core.Settings { hears_long_takes_as_you_go: false } }, start, NOON)
+    s.launch([], NOON)
+    let wants = taken(mut s)
+    assert wants.contains(Effect.WarmUp { rolls: false })
+    assert !wants.contains(Effect.DownloadEnglish)
+}
+
+test "the English model is fetched at launch only once the welcome is done" {
+    for is_done in [false, true] {
+        let start = a_start()
+        start.downloads_english = true
+        let s = AppState.new(Stored { onboarding_completed: is_done }, start, NOON)
+        s.launch([], NOON)
+        assert taken(mut s).contains(Effect.DownloadEnglish) == is_done
+    }
+}
+
+test "an end to end run touches neither the microphone nor the permissions" {
+    let start = a_start()
+    start.is_e2e = true
+    let s = AppState.new(Stored {}, start, NOON)
+    s.launch([], NOON)
+    let wants = taken(mut s)
+    assert wants.contains(Effect.StartHotkey)
+    assert !wants.contains(Effect.StartMicrophoneReadiness) && !wants.contains(Effect.ReadPermissions)
+}
+
+test "a headless launch does its job and opens nothing" {
+    let s = an_app()
+    s.stored.main.other_apps_may = awaaz.core.Access.Set.of([.ReadTakes])
+    s.launch(["awaaz", "--export-takes", "/tmp/takes.json"], NOON)
+    let wants = taken(mut s)
+    assert wants[wants.len() - 1] == Effect.RunJob(.ExportTakes { to: "/tmp/takes.json" })
+    for want in wants { assert !(want is .OpenStore) && !(want is .StartHotkey) && !(want is .AllowOtherApps(_)) }
+}
+
+test "a launch demo shows its phase three seconds and ends the app" {
+    let s = an_app()
+    s.launch(["awaaz", "--preview-demo", "listening"], NOON)
+    assert !taken(mut s).contains(Effect.OpenStore)
+    assert s.preview.phase is .Listening
+    assert s.next_due() == .Some(NOON + 3000)
+    s.tick(NOON + 2999)
+    assert s.wants.is_empty()
+    s.tick(NOON + 3000)
+    assert taken(mut s) == [Effect.Terminate]
+    assert s.preview.phase is .Idle
+}
+
+test "the welcome opens at launch when something is missing, and only then" {
+    let s = an_app()
+    s.launch([], NOON)
+    s.permissions_read(granted())
+    assert !s.permissions_missing
+    assert !taken(mut s).contains(Effect.ShowPermissions)
+    s.permissions_read(awaaz.models.Permissions {})
+    assert s.permissions_missing && s.status() == .Attention
+    assert !taken(mut s).contains(Effect.ShowPermissions)
+    let other = an_app()
+    other.launch([], NOON)
+    other.permissions_read(awaaz.models.Permissions {})
+    assert taken(mut other).contains(Effect.ShowPermissions)
+}
+
+test "the key is listened for once accessibility is granted" {
+    let s = open_app()
+    s.permissions_read(granted())
+    assert taken(mut s).contains(Effect.StartHotkey)
+    s.hotkey_active = true
+    s.permissions_read(granted())
+    assert !taken(mut s).contains(Effect.StartHotkey)
+}
+
+test "the same settings again change nothing" {
+    let s = open_app()
+    let same = s.stored.main.clone()
+    s.change_settings(move same, NOON)
+    assert s.wants.is_empty()
+}
+
+test "changed settings are stored and reach the takes and the meetings" {
+    let s = open_app()
+    let next = changed(s, { mut x => x.uses_screen_words = !x.uses_screen_words })
+    let expected = next.uses_screen_words
+    s.change_settings(move next, NOON)
+    let wants = taken(mut s)
+    assert wants[0] == Effect.Save(.Main)
+    assert wants.contains(Effect.TakesFollowSettings) && wants.contains(Effect.MeetingsFollowSettings)
+    assert !wants.contains(Effect.Prune) && !wants.contains(Effect.ReadPermissions)
+    assert s.meetings.uses_screen_words == expected
+}
+
+test "a new keeping prunes and a new key reads the permissions" {
+    let s = open_app()
+    let next = changed(s, { mut x => x.keep_meetings = .SevenDays })
+    s.change_settings(move next, NOON)
+    assert taken(mut s).contains(Effect.Prune)
+    assert s.pruner.meeting_retention == .SevenDays
+    let key = changed(s, { mut x => x.hotkey = awaaz.core.Hotkey.right_option() })
+    s.change_settings(move key, NOON)
+    assert taken(mut s).contains(Effect.ReadPermissions)
+}
+
+// ADR 0010 D106
+test "turning Meet's names off forgets them" {
+    let s = open_app()
+    let on = changed(s, { mut x => x.other_apps_may = awaaz.core.Access.Set.of([.MeetNames]) })
+    s.change_settings(move on, NOON)
+    let wants = taken(mut s)
+    assert !wants.contains(Effect.EndMeetNames)
+    assert wants.contains(Effect.AllowOtherApps(awaaz.core.Access.Set.of([.MeetNames])))
+    let off = changed(s, { mut x => x.other_apps_may = awaaz.core.Access.Set.of([]) })
+    s.change_settings(move off, NOON)
+    assert taken(mut s).contains(Effect.EndMeetNames)
+}
+
+test "the store reaches the pages, then the meetings, then the pruner" {
+    let s = an_app()
+    s.launch([], NOON)
+    let _ = taken(mut s)
+    s.store_opened(.Keychain)
+    assert s.store == StoreState.Open { custody: .Keychain }
+    assert taken(mut s) == [Effect.TakesUseStore, .ReloadDictionary, .ReloadTakes, .MeetingsUseStore, .KeepHouse]
+    assert !s.call_watcher.world.can_start
+    s.meetings_opened(NOON)
+    assert s.call_watcher.world.can_start
+    assert taken(mut s) == [Effect.ReloadMeetings, .Prune]
+    s.housekeeping_done(0)
+    assert s.wants.is_empty()
+    s.housekeeping_done(2)
+    assert taken(mut s) == [Effect.ReloadTakes]
+}
+
+test "a store that failed is what the menu says went wrong, after the take" {
+    let s = an_app()
+    s.launch([], NOON)
+    let _ = taken(mut s)
+    assert s.error_message() is .None
+    s.store_failed(.Closed)
+    assert (s.error_message() ?? "").starts_with("History is unavailable: ")
+    s.activity_changed(.Error("no microphone"))
+    assert s.error_message() == .Some("no microphone")
+    s.take_stored(PARLEY_CALL)
+    assert s.wants.is_empty()
+}
+
+// ADR 0013 D434
+test "a stored take still reaches the pruner" {
+    let s = open_app()
+    s.take_stored(PARLEY_CALL)
+    assert s.pruner.last_stored == .Some(PARLEY_CALL)
+    assert taken(mut s) == [Effect.Prune]
+}
+
+test "the pruner is woken when it asks to be" {
+    let s = open_app()
+    s.pruned(awaaz.take.TakePruner.Pruned { changed_history: true, wake_after_ms: .Some(5000) }, NOON)
+    assert taken(mut s) == [Effect.ReloadTakes, .ReloadMeetings]
+    assert s.next_due() == .Some(NOON + 5000)
+    s.tick(NOON + 5000)
+    assert taken(mut s) == [Effect.Prune]
+    assert s.next_due() is .None
+}
+
+// ADR 0007 D3
+test "a shorter keeping asks with the count before it deletes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for text in ["one", "two", "three"] { desk.store.save(said(text)?, .None)? }
+        let s = open_app()
+        let now = NOON + 2 * 86_400_000
+        s.choose_keep_takes(.OneDay, .Some(desk.store), now)
+        let asked = KeepTakesQuestion { retention: .OneDay, count: 3 }
+        assert s.keep_takes_question == .Some(asked)
+        assert s.stored.main.keep_takes == .Forever
+        assert s.wants.is_empty()
+        assert asked.title() == "Delete 3 takes older than 24 hours?"
+        s.confirm_keep_takes(asked, now)
+        assert s.keep_takes_question is .None
+        assert s.stored.main.keep_takes == .OneDay
+        assert taken(mut s).contains(Effect.Prune)
+        s.choose_keep_takes(.Forever, .Some(desk.store), now)
+        assert s.keep_takes_question is .None && s.stored.main.keep_takes == .Forever
+        s.choose_keep_takes(.ThirtyDays, .Some(desk.store), now)
+        assert s.keep_takes_question is .None && s.stored.main.keep_takes == .ThirtyDays
+    }
+}
+
+// ADR 0011 D358
+test "the history is not deleted during a call" {
+    let s = open_app()
+    s.meetings.phase = .Starting { app_name: .None }
+    s.delete_everything()
+    assert s.wants.is_empty()
+    s.meetings.phase = .Idle
+    s.delete_everything()
+    assert taken(mut s) == [Effect.DeleteHistory, .ReloadMeetings]
+}
+
+test "the call watcher hears of a meeting's beginning and end" {
+    let s = open_app()
+    s.meetings.phase = .Starting { app_name: .None }
+    s.meeting_moved(NOON)
+    assert s.call_watcher.world.meeting_runs
+    s.meetings.phase = .Idle
+    s.meeting_moved(NOON)
+    assert !s.call_watcher.world.meeting_runs
+    s.meeting_ended()
+    assert taken(mut s) == [Effect.Prune, .ReloadTakes]
+}
+
+// ADR 0017 D40
+test "not now keeps the rule a call has and gives it one when it has none" {
+    let s = open_app()
+    s.refuse_call(ZOOM_CALL, NOON)
+    assert s.stored.main.call_rules.get(ZOOM_CALL.rule_key())? == .Ask
+    assert s.call_watcher.world.rules.get(ZOOM_CALL.rule_key())? == .Ask
+    assert taken(mut s).contains(Effect.Save(.Main))
+    let always = s.with_rule(ZOOM_CALL.rule_key(), .Always)
+    s.change_settings(move always, NOON)
+    let _ = taken(mut s)
+    s.refuse_call(ZOOM_CALL, NOON)
+    assert s.stored.main.call_rules.get(ZOOM_CALL.rule_key())? == .Always
+    assert s.wants.is_empty()
+}
+
+// ADR 0017 D56
+test "ending a recording its rule began asks the next time" {
+    let s = open_app()
+    let always = s.with_rule(ZOOM_CALL.rule_key(), .Always)
+    s.change_settings(move always, NOON)
+    let _ = taken(mut s)
+    s.stop_keeping(ZOOM_CALL, NOON)
+    assert s.stored.main.call_rules.get(ZOOM_CALL.rule_key())? == .Ask
+    let wants = taken(mut s)
+    assert wants[wants.len() - 1] == Effect.StopMeeting
+}
+
+test "calendar access that is granted matches the call again once" {
+    let s = open_app()
+    s.calendar_access_read(.Granted)
+    assert taken(mut s) == [Effect.MatchCalendarAgain]
+    s.calendar_access_read(.Granted)
+    assert s.wants.is_empty()
+    s.calendar_access_read(.Denied)
+    assert s.wants.is_empty() && s.calendar_access == .Denied
+}
+
+// ADR 0010 D12
+test "a window asked for before windows can open opens once they can" {
+    let s = open_app()
+    s.open_takes()
+    assert taken(mut s) == [Effect.Save(.Page)]
+    s.windows_ready([])
+    assert taken(mut s) == [Effect.OpenMainWindow]
+    s.open_takes()
+    assert taken(mut s) == [Effect.OpenMainWindow]
+    // ADR 0017 D68
+    s.open_calendar_settings()
+    assert taken(mut s) == [Effect.Save(.SettingsTab), .Save(.Page), .OpenMainWindow]
+    assert s.stored.settings_tab == .Meetings && s.stored.page == .Settings
+}
+
+test "the English model that was fetched takes over from Apple's" {
+    let start = a_start()
+    start.downloads_english = true
+    let s = AppState.new(Stored {}, start, NOON)
+    s.start_english_download()
+    assert taken(mut s) == [Effect.DownloadEnglish]
+    s.english_moved(.Ready { path: MODEL })
+    assert taken(mut s) == [Effect.LoadEnglish { path: MODEL, rolls: s.stored.main.hears_long_takes_as_you_go }]
+    s.english_loaded(false)
+    assert !s.has_unified
+    s.start_english_download()
+    assert taken(mut s).len() == 1
+    s.english_loaded(true)
+    assert s.has_unified && !s.permissions.hears_with_apple
+    assert s.hearing_facts("1.0", true).english == .Ready
+}
+
+// ADR 0011 D1
+test "the pill's samples end after the last" {
+    let s = open_app()
+    for _ in awaaz.models.PreviewDemo.CYCLE {
+        s.cycle_preview_demo(NOON)
+        assert !s.preview.auto_hides
+    }
+    s.cycle_preview_demo(NOON)
+    assert s.preview.auto_hides && s.preview.phase is .Idle
+}
+
+test "a pause shows in the menu bar and reaches the takes" {
+    let s = open_app()
+    s.set_paused(true)
+    assert s.status() == .Paused
+    assert taken(mut s) == [Effect.TakesFollowSettings]
+}
+
+test "a second ask to quit keeps the first" {
+    let s = open_app()
+    s.begin_quit()
+    if s.quit is .Some(q) { assert q.wants == [Quit.Want.StopLearning, .DrainMeeting] } else { assert false }
+    s.quit = .Some(Quit.headless(NOON))
+    s.begin_quit()
+    assert s.next_due() == .Some(NOON + Quit.STORE_CLOSE_MS)
+    s.tick(NOON + Quit.STORE_CLOSE_MS)
+    if s.quit is .Some(q) { assert q.closed == .Some(false) } else { assert false }
+}
+
+test "the question's words follow the keeping and the count" {
+    let one = KeepTakesQuestion { retention: .DontKeep, count: 1 }
+    assert one.title() == "Delete 1 take?"
+    assert one.message() == "Their text and audio are removed, and from now on each take goes once the next one lands. Your dictionary stays. This cannot be undone."
+    let week = KeepTakesQuestion { retention: .SevenDays, count: 2 }
+    assert week.message() == "Their text and audio are removed, and later takes go once they are 7 days old. Your dictionary stays. This cannot be undone."
+}

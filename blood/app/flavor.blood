@@ -1,0 +1,59 @@
+namespace awaaz.app
+
+// ADR 0010 D2
+/// Which build runs, by its bundle id.
+@derive(Copy, Eq, Show)
+pub enum AppFlavor {
+    Prod
+    Dev
+    // ADR 0010 D3
+    /// A program with no bundle, as the tests are.
+    Unbundled
+}
+
+pub const PROD_BUNDLE_ID: str = "com.razah.awaaz"
+
+pub fn AppFlavor.from_bundle_id(bundle_id: Option<str>) -> AppFlavor {
+    match bundle_id {
+        .None => .Unbundled
+        .Some(id) => if id.ends_with(".dev") { .Dev } else { .Prod }
+    }
+}
+
+// ADR 0013 D12
+/// The flavor the windows show: the end-to-end build looks like the one people have.
+pub fn AppFlavor.shown(bundle_id: Option<str>) -> AppFlavor {
+    if bundle_id is .Some(id) && id == E2E_BUNDLE_ID { .Prod } else { AppFlavor.from_bundle_id(bundle_id) }
+}
+
+pub fn AppFlavor.data_folder_name(f: AppFlavor) -> str {
+    match f {
+        .Prod => awaaz.core.DataFolder.Awaaz.name()
+        .Dev => awaaz.core.DataFolder.AwaazDev.name()
+        .Unbundled => "Awaaz-dev"
+    }
+}
+
+// ADR 0004 D1
+pub fn AppFlavor.default_settings(f: AppFlavor) -> awaaz.core.Settings {
+    if f == .Dev { awaaz.core.Settings { hotkey: awaaz.core.Hotkey.right_option() } } else { awaaz.core.Settings {} }
+}
+
+/// Whether the build has the switches people's builds do not.
+pub fn AppFlavor.has_lab(f: AppFlavor) -> bool { f != .Prod }
+
+// ADR 0010 D4
+pub fn AppFlavor.main_title(f: AppFlavor) -> str { if f == .Dev { "Awaaz Dev" } else { "awaaz" } }
+
+// ADR 0010 D30
+/// A window's title in this flavor.
+pub fn AppFlavor.window_title(f: AppFlavor, title: str) -> str { if f == .Dev { "$title - Awaaz Dev" } else { title.clone() } }
+
+pub fn AppFlavor.tag(f: AppFlavor) -> Option<str> { if f == .Dev { .Some("DEV") } else { .None } }
+
+// ADR 0004 D2
+/// Whether the dev build leaves its hotkey to a prod one that runs with the same key. `Defaults` is prod's domain, and is read only then.
+pub fn AppFlavor.yields_hotkey(f: AppFlavor, hotkey: awaaz.core.Hotkey, is_e2e: bool, prod_runs: bool) -> bool needs { awaaz.core.Defaults, std.Log } {
+    if f != .Dev || is_e2e || !prod_runs { return false }
+    awaaz.core.Settings.load(awaaz.core.Settings {}).hotkey == hotkey
+}

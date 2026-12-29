@@ -1,0 +1,15 @@
+/// `awaaz.app.mac`: the app's stored settings from the person's own NSUserDefaults. Only for macOS.
+Package {
+    name: "awaaz.app.mac"
+    entry: "awaaz.app.mac.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "awaaz.core" }, Dep { name: "awaaz.app", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.defaults.mac", allow_ffi: true }
+        Dep { name: "awaaz.appkit", caps: [.Clock, .Env, .Fs, .Process, .Stdio], allow_ffi: true }, Dep { name: "objc", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: []
+        macos: Link { frameworks: ["Foundation"] }
+    }
+}

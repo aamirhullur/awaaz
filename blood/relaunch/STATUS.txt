@@ -7,8 +7,7 @@ awaaz.relaunch (runs anywhere)
 
 awaaz.relaunch.mac (macOS only)
   The program awaaz.relaunch.mac.main: it waits on the app with kqueue, opens it again with
-  /usr/bin/open, and keeps its records in the app's preferences. The layer Preferences there is a
-  whole live awaaz.core.Defaults, which another package can use.
+  /usr/bin/open, and keeps its records in the app's preferences, through awaaz.defaults.mac.
   It is compiled for macos-arm64 to LLVM IR. It has never been linked or run.
 
 Different from Swift

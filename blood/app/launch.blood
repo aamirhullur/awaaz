@@ -1,0 +1,98 @@
+/// What the app was started to do, from its command line.
+namespace awaaz.app
+
+/// The argument after `flag`, if there is one.
+pub fn argument_after(arguments: [str], flag: str) -> Option<str> {
+    for i in 0..arguments.len() {
+        if arguments[i] == flag { return if i + 1 < arguments.len() { .Some(arguments[i + 1].clone()) } else { .None } }
+    }
+    .None
+}
+
+// ADR 0010 D20
+pub fn opens_window_at_launch(arguments: [str]) -> bool { argument_after(arguments, "--open") == Option.Some("takes") }
+// ADR 0010 D21
+pub fn has_preview_demo(arguments: [str]) -> bool { argument_after(arguments, "--preview-demo") is .Some(_) }
+
+pub fn preview_demo(arguments: [str]) -> Option<awaaz.models.PreviewDemo> { awaaz.models.PreviewDemo.from_raw(argument_after(arguments, "--preview-demo")?) }
+
+pub fn history_day_offset(arguments: [str]) -> Option<i64> { whole(argument_after(arguments, "--history-day")?) }
+
+// ADR 0012 D1
+const HEADLESS_FLAGS: [str; 9] = [
+    "--replay", "--transcribe", "--transcribe-list", "--listen", "--export-takes", "--export-vocabulary", "--import-vocabulary", "--remove-words", "--read-screen"
+]
+
+/// Whether the app runs without a menu bar item or windows, to do one job and end.
+pub fn is_headless_launch(arguments: [str]) -> bool {
+    for flag in HEADLESS_FLAGS { if argument_after(arguments, flag) is .Some(_) { return true } }
+    has_flag(arguments, "--prewarm")
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileEngine { Unified, AppleFast, AppleAccurate, Dictation, DictationAccent }
+
+/// A job that ends the app when it is done. A locale it does not name is the setting's, else the system's.
+@derive(Eq, Show)
+pub enum HeadlessJob {
+    TranscribeList { list: str, locale: Option<str>, realtime: bool, latency: Option<awaaz.parakeet.UnifiedLatency> }
+    /// `vocabulary` is for Apple's engines, the last three fields for Unified.
+    Transcribe { file: str, engine: FileEngine, locale: Option<str>, vocabulary: Vec<str>, realtime: bool, latency: Option<awaaz.parakeet.UnifiedLatency>, updates: Option<str> }
+    Listen { seconds: f64, takes: i64, save_to: Option<str> }
+    Prewarm
+    ExportTakes { to: str }
+    ExportVocabulary { to: str }
+    RemoveWords { list: str }
+    ImportVocabulary { from: str }
+    ReadScreen { after: f64, heard: Option<str>, screen_file: Option<str>, save_to: Option<str> }
+    Replay { file: str, app: Option<str>, screen_file: Option<str> }
+}
+
+// ADR 0010 D19
+/// The first job the command line asks for.
+pub fn headless_job(arguments: [str]) -> Option<HeadlessJob> {
+    let realtime = has_flag(arguments, "--realtime")
+    let latency = awaaz.parakeet.UnifiedLatency.from_name(argument_after(arguments, "--latency") ?? "")
+    let locale = argument_after(arguments, "--locale")
+    if argument_after(arguments, "--transcribe-list") is .Some(list) { return .Some(.TranscribeList { list, locale, realtime, latency }) }
+    if argument_after(arguments, "--transcribe") is .Some(file) {
+        let engine: FileEngine = match argument_after(arguments, "--engine") ?? "" {
+            "unified" => .Unified
+            "dictation" => .Dictation
+            "dictation-accent" => .DictationAccent
+            _ => if has_flag(arguments, "--accurate") { .AppleAccurate } else { .AppleFast }
+        }
+        let vocabulary: Vec<str> = []
+        for word in (argument_after(arguments, "--vocabulary") ?? "").split(",") { if word.len() > 0 { vocabulary.push(word.trim()) } }
+        return .Some(.Transcribe { file, engine, locale, vocabulary, realtime, latency, updates: argument_after(arguments, "--updates") })
+    }
+    if number_after(arguments, "--listen") is .Some(seconds) {
+        let takes = whole(argument_after(arguments, "--listen-takes") ?? "") ?? 1
+        return .Some(.Listen { seconds, takes, save_to: argument_after(arguments, "--listen-save") })
+    }
+    if has_flag(arguments, "--prewarm") { return .Some(.Prewarm) }
+    if argument_after(arguments, "--export-takes") is .Some(to) { return .Some(.ExportTakes { to }) }
+    if argument_after(arguments, "--export-vocabulary") is .Some(to) { return .Some(.ExportVocabulary { to }) }
+    if argument_after(arguments, "--remove-words") is .Some(list) { return .Some(.RemoveWords { list }) }
+    if argument_after(arguments, "--import-vocabulary") is .Some(from) { return .Some(.ImportVocabulary { from }) }
+    let screen_file = argument_after(arguments, "--screen-text")
+    if number_after(arguments, "--read-screen") is .Some(after) {
+        return .Some(.ReadScreen { after, heard: argument_after(arguments, "--heard"), screen_file, save_to: argument_after(arguments, "--screen-out") })
+    }
+    let file = argument_after(arguments, "--replay")?
+    .Some(.Replay { file, app: argument_after(arguments, "--replay-app"), screen_file })
+}
+
+fn has_flag(arguments: [str], flag: str) -> bool {
+    for one in arguments { if one == flag { return true } }
+    false
+}
+
+fn number_after(arguments: [str], flag: str) -> Option<f64> {
+    match try std.num.parse_f64(argument_after(arguments, flag)?) { .Ok(n) => .Some(n), .Err(_) => .None }
+}
+
+fn whole(text: str) -> Option<i64> {
+    let n: Option<i64> = try std.num.parse_i64(text)
+    n
+}

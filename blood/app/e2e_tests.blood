@@ -1,0 +1,50 @@
+namespace awaaz.app
+
+const RUN: [str; 2] = ["--e2e", "/tmp/awaaz-e2e-run"]
+
+fn run_with(more: [str]) -> Vec<str> {
+    let all = RUN.to_vec()
+    for one in more { all.push(one.clone()) }
+    all
+}
+
+test "only the end to end bundle honours the flag" {
+    assert e2e_root(.Some(E2E_BUNDLE_ID), RUN) == .Some("/tmp/awaaz-e2e-run")
+    assert e2e_root(.Some("com.razah.awaaz.dev"), RUN) is .None
+    assert e2e_root(.Some(PROD_BUNDLE_ID), RUN) is .None
+    assert e2e_root(.None, RUN) is .None
+}
+
+test "the end to end bundle is a dev build" { assert AppFlavor.from_bundle_id(.Some(E2E_BUNDLE_ID)) == .Dev }
+
+test "a missing or relative folder is no end to end run" {
+    let cases: Vec<Vec<str>> = [[], ["--e2e"], ["--e2e", "relative/folder"], ["--e2e", "/"]]
+    for arguments in cases { assert e2e_root(.Some(E2E_BUNDLE_ID), arguments) is .None }
+}
+
+test "the export folder needs an end to end run" {
+    let export = run_with(["--e2e-export", "/tmp/awaaz-e2e-run/export"])
+    assert e2e_export_folder(.Some(E2E_BUNDLE_ID), export) == .Some("/tmp/awaaz-e2e-run/export")
+    assert e2e_export_folder(.Some("com.razah.awaaz.dev"), export) is .None
+    assert e2e_export_folder(.Some(PROD_BUNDLE_ID), export) is .None
+    assert e2e_export_folder(.Some(E2E_BUNDLE_ID), ["--e2e-export", "/tmp/export"]) is .None
+}
+
+test "a missing or relative export folder is ignored" {
+    let cases: Vec<Vec<str>> = [["--e2e-export"], ["--e2e-export", "relative/folder"], ["--e2e-export", "/"]]
+    for arguments in cases { assert e2e_export_folder(.Some(E2E_BUNDLE_ID), run_with(arguments)) is .None }
+}
+
+test "the store lives in the throwaway folder" { assert e2e_store_directory("/tmp/run") == "/tmp/run/store" }
+
+test "the fixture's moment comes from the flag" { assert e2e_now(["--e2e-now", "1000"], NOON) == 1_000_000 }
+
+test "the key is kept for a relaunch on the same folder" {
+    provide { Machine } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let first = e2e_key(dir.path())?
+        let second = e2e_key(dir.path())?
+        assert first == second
+    }
+}

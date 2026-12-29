@@ -29,6 +29,8 @@ pub struct CalendarModel {
     priv is_reading: bool = false
 }
 
+pub fn CalendarModel.new() -> CalendarModel { CalendarModel {} }
+
 // ADR 0017 D61
 /// The next call, and how many each calendar has in the week ahead.
 @derive(Eq, Show)

@@ -1,0 +1,175 @@
+namespace awaaz.app
+
+const PARLEY_CALL: std.Uuid = std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9000_0000_0000_00AA }
+const PRIYA: std.Uuid = std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9100_0000_0000_00AB }
+const STARTED: i64 = 1_791_000_000_000
+
+fn heard(id: i64, track: awaaz.store.MeetingLineRecord.Track, speaker_id: Option<std.Uuid>, start: f64, end: f64, word: str, text: str) -> awaaz.store.MeetingLineRecord {
+    awaaz.store.MeetingLineRecord { id, track, speaker_id, start, end, heard: word.clone(), text: text.clone() }
+}
+
+fn parley() -> awaaz.store.StoredMeeting {
+    awaaz.store.StoredMeeting {
+        meeting: awaaz.store.MeetingRecord { id: PARLEY_CALL, started_at_ms: STARTED, ended_at_ms: .Some(STARTED + 90_000), app_bundle_id: .Some("com.example.parley"), app_name: .Some("Parley"), state: .Ready, locale: "en_US" }
+        speakers: [awaaz.store.MeetingSpeakerRecord { id: PRIYA, label: 1, name: .Some("Priya*"), name_source: .Some(.Person) }]
+        lines: [
+            heard(1, .Call, .Some(PRIYA), 2.0, 5.0, "offline", "Offline mode ships Monday."), heard(2, .You, .None, 6.0, 9.0, "then", "Then the email leads."),
+            heard(3, .Call, .None, 61.0, 64.0, "lunch", "Can you send it before lunch?")
+        ]
+        names: [], marks: [], bookmarks: [7.5]
+    }
+}
+
+fn ask(desk: Desk, request: awaaz.remote.MeetingsRequest) -> Result<awaaz.remote.Reply, awaaz.remote.TranscribeFailure> needs { Hands } { try meeting_reply(request, desk.store, awaaz.models.Calendar.utc()) }
+
+fn text_of(reply: awaaz.remote.Reply) -> str {
+    let out = ""
+    for event in reply.events { if event is .Text(piece) { out = "$out$piece" } }
+    out
+}
+fn meetings_of(reply: awaaz.remote.Reply) -> Vec<awaaz.remote.MeetingInfo> {
+    let out: Vec<awaaz.remote.MeetingInfo> = []
+    for event in reply.events { if event is .Meeting(info) { out.push(info.clone()) } }
+    out
+}
+fn lines_of(reply: awaaz.remote.Reply) -> Vec<awaaz.remote.MeetingLine> {
+    let out: Vec<awaaz.remote.MeetingLine> = []
+    for event in reply.events { if event is .MeetingLine(line) { out.push(line.clone()) } }
+    out
+}
+
+test "the Markdown is byte for byte what the page copies" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.restore_meeting(parley())?
+        let page = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+        page.open(.Some(desk.store), PARLEY_CALL, NOON)
+        let reply = ask(desk, .Show { meeting: .Id(PARLEY_CALL), format: .Markdown })?
+        assert page.markdown() == .Some(text_of(reply))
+        assert text_of(reply).contains("**Priya\\***")
+        assert ask(desk, .Show { meeting: .Last, format: .Markdown })? == reply
+    }
+}
+
+test "the lines carry track, speaker and mark" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.restore_meeting(parley())?
+        let reply = ask(desk, .Show { meeting: .Last, format: .Lines })?
+        assert reply.events[0] is .Meeting(_)
+        let meeting = meetings_of(reply)[0]
+        assert meeting.id == PARLEY_CALL
+        assert meeting.title == "Parley call"
+        assert meeting.minutes == 2
+        assert meeting.state == .Ready
+        assert meeting.line_count == 3
+        assert meeting.people == ["Priya*"]
+        assert meeting.marks == .Some([7.5])
+        let expected: Vec<awaaz.remote.MeetingLine> = [
+            awaaz.remote.MeetingLine { start: 2.0, end: 5.0, track: .Them, speaker: "Priya*", speaker_id: .Some(PRIYA), text: "Offline mode ships Monday.", marks: [] }
+            awaaz.remote.MeetingLine { start: 6.0, end: 9.0, track: .You, speaker: "You", speaker_id: .None, text: "Then the email leads.", marks: [7.5] }
+            awaaz.remote.MeetingLine { start: 61.0, end: 64.0, track: .Them, speaker: "Them", speaker_id: .None, text: "Can you send it before lunch?", marks: [] }
+        ]
+        assert lines_of(reply) == expected
+    }
+}
+
+test "the list is newest first with its counts" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.restore_meeting(parley())?
+        let older = parley()
+        older.meeting.id = std.Uuid.v4()?
+        older.meeting.started_at_ms = STARTED - 86_400_000
+        older.meeting.ended_at_ms = .None
+        older.meeting.state = .Interrupted
+        older.meeting.title = .Some("Earlier")
+        older.speakers = []
+        for i in 0..older.lines.len() {
+            older.lines[i].id += 10
+            older.lines[i].speaker_id = .None
+        }
+        desk.store.restore_meeting(older)?
+        let all = meetings_of(ask(desk, .List { limit: 5 })?)
+        assert [one.id for one in all] == [PARLEY_CALL, older.meeting.id]
+        assert [one.title.clone() for one in all] == ["Parley call", "Earlier"]
+        assert all[0].state == .Ready && all[1].state == .Interrupted
+        assert [one.line_count for one in all] == [3, 3]
+        assert [one.minutes for one in all] == [2, 1]
+        for one in all { assert one.marks is .None }
+    }
+}
+
+test "a meeting not stored is not found" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        assert ask(desk, .Show { meeting: .Last, format: .Markdown }) is .Err(.NotFound)
+        desk.store.restore_meeting(parley())?
+        assert ask(desk, .Show { meeting: .Id(std.Uuid.v4()?), format: .Markdown }) is .Err(.NotFound)
+    }
+}
+
+test "reading changes nothing in the store" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.restore_meeting(parley())?
+        let before = desk.store.stored_meeting(PARLEY_CALL)?
+        let _ = ask(desk, .Show { meeting: .Last, format: .Lines })?
+        let _ = ask(desk, .List { limit: 5 })?
+        assert desk.store.stored_meeting(PARLEY_CALL)? == before
+        assert before == .Some(parley())
+    }
+}
+
+fn speaker_n(n: u64) -> std.Uuid { std.Uuid { hi: 0xE2E0_0000_0000_4000, lo: 0x9200_0000_0000_0000 + n } }
+
+fn long_call(seconds: i64, step: i64) -> awaaz.store.MeetingTranscript {
+    let m = parley().meeting.clone()
+    m.ended_at_ms = .Some(STARTED + seconds * 1000)
+    let lines: Vec<awaaz.store.MeetingLineRecord> = []
+    for index in 0i64..seconds / step {
+        let (is_you, start) = (index % 3 == 0, (index * step).to_f64())
+        lines.push(heard(
+            index + 1, if is_you { .You } else { .Call }, if is_you { .None } else { .Some(speaker_n((index % 3).to_u64())) }, start, start + step.to_f64() - 0.5, "heard"
+            "We should ship the beta on the twentieth once signing is done, then tell support."
+        ))
+    }
+    let speakers = [awaaz.store.MeetingSpeakerRecord { id: speaker_n(n), label: n.to_i64() + 1, name: .Some("Speaker ${n + 1}") } for n in 0..3]
+    awaaz.store.MeetingTranscript { meeting: m, speakers, lines }
+}
+
+fn bytes_of(reply: awaaz.remote.Reply) -> u64 {
+    let total = awaaz.remote.event_line(.Done).len()
+    for event in reply.events { total += awaaz.remote.event_line(event).len() }
+    total
+}
+
+test "a three-hour meeting answers far under the outbox's limit" {
+    let limit: u64 = 8 * 1024 * 1024
+    let utc = awaaz.models.Calendar.utc()
+    assert bytes_of(show_meeting(long_call(10_800, 4), [60.0, 3600.0, 7200.0], .Lines, utc)) < limit / 4
+    assert bytes_of(show_meeting(long_call(10_800, 4), [], .Markdown, utc)) < limit / 4
+}
+
+test "listing and showing name the same people" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.restore_meeting(parley())?
+        let named = parley()
+        let (ana, you) = (speaker_n(1), speaker_n(2))
+        named.meeting.id = std.Uuid.v4()?
+        named.meeting.started_at_ms = STARTED + 60_000
+        named.speakers = [awaaz.store.MeetingSpeakerRecord { id: ana, label: 1, name: .Some("Ana") }, awaaz.store.MeetingSpeakerRecord { id: you, label: 2, name: .Some("Me"), name_source: .Some(.You) }]
+        named.lines = [heard(101, .You, .Some(you), 1.0, 2.0, "hi", "Hi."), heard(102, .Call, .Some(ana), 3.0, 4.0, "hello", "Hello."), heard(103, .Call, .None, 5.0, 6.0, "who", "Who else?")]
+        named.bookmarks = []
+        desk.store.restore_meeting(named)?
+        assert meetings_of(ask(desk, .List { limit: 1 })?)[0].people == ["Ana"]
+        assert meetings_of(ask(desk, .Show { meeting: .Last, format: .Lines })?)[0].people == ["Ana"]
+    }
+}

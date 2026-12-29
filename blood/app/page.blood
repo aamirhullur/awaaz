@@ -1,0 +1,53 @@
+namespace awaaz.app
+
+// ADR 0010 D75
+/// A page of the main window.
+@derive(Copy, Eq, Hash, Show)
+pub enum Page { Today, Takes, Meetings, Dictionary, Privacy, Settings }
+
+pub const Page.ALL: [Page; 6] = [.Today, .Takes, .Meetings, .Dictionary, .Privacy, .Settings]
+// ADR 0006 D48
+/// The sidebar's rows, those at its top and those at its bottom.
+pub const Page.TOP: [Page; 4] = [.Today, .Takes, .Meetings, .Dictionary]
+pub const Page.BOTTOM: [Page; 2] = [.Privacy, .Settings]
+pub const Page.FRESH: Page = .Today
+
+pub fn Page.raw_value(p: Page) -> str {
+    match p {
+        .Today => "today"
+        .Takes => "takes"
+        .Meetings => "meetings"
+        .Dictionary => "dictionary"
+        .Privacy => "privacy"
+        .Settings => "settings"
+    }
+}
+
+pub fn Page.from_raw(raw: str) -> Option<Page> {
+    for page in Page.ALL { if page.raw_value() == raw { return .Some(page) } }
+    .None
+}
+
+pub fn Page.title(p: Page) -> str {
+    match p {
+        .Today => "Today"
+        .Takes => "Takes"
+        .Meetings => "Meetings"
+        .Dictionary => "Dictionary"
+        .Privacy => "Privacy"
+        .Settings => "Settings"
+    }
+}
+
+pub fn Page.badge(p: Page, missed_today: i64) -> Option<i64> { if p == .Today && missed_today > 0 { .Some(missed_today) } else { .None } }
+
+// ADR 0011 D323
+/// The row to draw as chosen in one of the sidebar's lists.
+pub fn Page.selection(rows: [Page], page: Page) -> Option<Page> {
+    for row in rows { if row == page { return .Some(page) } }
+    .None
+}
+
+/// The main window's id.
+// ADR 0010 D52
+pub const MAIN_WINDOW: str = "main"

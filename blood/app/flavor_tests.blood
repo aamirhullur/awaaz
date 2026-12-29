@@ -1,0 +1,46 @@
+namespace awaaz.app
+
+test "the bundle id picks the flavor" {
+    assert AppFlavor.from_bundle_id(.Some("com.razah.awaaz")) == .Prod
+    assert AppFlavor.from_bundle_id(.Some("com.razah.awaaz.dev")) == .Dev
+    assert AppFlavor.from_bundle_id(.None) == .Unbundled
+}
+
+test "every flavor has its own data folder" {
+    assert AppFlavor.Prod.data_folder_name() == "Awaaz"
+    assert AppFlavor.Dev.data_folder_name() == "Awaaz Dev"
+    assert AppFlavor.Unbundled.data_folder_name() == "Awaaz-dev"
+}
+
+test "dev starts on right option so fn stays with awaaz" {
+    assert AppFlavor.Prod.default_settings().hotkey == awaaz.core.Hotkey.fn_globe()
+    assert AppFlavor.Dev.default_settings().hotkey == awaaz.core.Hotkey.right_option()
+}
+
+test "only dev ever yields the hotkey" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        let globe = awaaz.core.Hotkey.fn_globe()
+        assert !AppFlavor.Prod.yields_hotkey(globe, false, true)
+        assert !AppFlavor.Unbundled.yields_hotkey(globe, false, true)
+        assert AppFlavor.Dev.yields_hotkey(globe, false, true)
+        assert !AppFlavor.Dev.yields_hotkey(globe, true, true)
+        assert !AppFlavor.Dev.yields_hotkey(globe, false, false)
+        assert !AppFlavor.Dev.yields_hotkey(awaaz.core.Hotkey.right_option(), false, true)
+    }
+}
+
+test "only dev names itself in the windows and the sidebar" {
+    assert AppFlavor.Dev.tag() == .Some("DEV")
+    assert AppFlavor.Prod.tag() is .None
+    assert AppFlavor.Unbundled.tag() is .None
+    assert AppFlavor.Dev.main_title() == "Awaaz Dev"
+    assert AppFlavor.Prod.main_title() == "awaaz"
+    assert AppFlavor.Dev.window_title("Today") == "Today - Awaaz Dev"
+    assert AppFlavor.Prod.window_title("Today") == "Today"
+    assert AppFlavor.Unbundled.window_title("General") == "General"
+}
+
+// ADR 0010 D92
+test "a program with no bundle shows no tag" { assert AppFlavor.shown(.None) == .Unbundled }
+
+test "the end to end build looks like prod" { assert AppFlavor.shown(.Some(E2E_BUNDLE_ID)) == .Prod }

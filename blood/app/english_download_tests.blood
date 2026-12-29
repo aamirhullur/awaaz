@@ -1,0 +1,52 @@
+namespace awaaz.app
+
+const MODEL: str = "/models/parakeet"
+
+// ADR 0002 D132
+test "a bundled model needs no download" {
+    for downloads in [true, false] { assert EnglishDownload.new(.Bundled { path: MODEL }, downloads).phase is .NotNeeded }
+}
+
+test "a downloaded model is ready" { assert EnglishDownload.new(.Downloaded { path: MODEL }, true).phase is .Ready }
+
+test "a missing model waits only in a build that downloads" {
+    assert EnglishDownload.new(.Missing, true).phase is .Waiting
+    // ADR 0002 D133
+    assert EnglishDownload.new(.Missing, false).phase is .NotNeeded
+    assert !EnglishDownload.new(.Missing, false).downloads()
+}
+
+test "a failed load offers a retry" {
+    let d = EnglishDownload { phase: .Preparing }
+    d.load_failed()
+    assert d.phase == awaaz.models.EnglishPhase.Failed { reason: "The model did not load." }
+    d.loaded()
+    assert d.phase is .Ready
+}
+
+test "every failure says why in a sentence" {
+    let failures: [awaaz.parakeet.DownloadFailure] = [.Offline, .Interrupted, .Damaged, .Server { status: 503 }, .Disk { reason: "The models folder cannot be written." }]
+    for failure in failures {
+        let message = EnglishDownload.message(failure)
+        assert message.ends_with(".")
+        for i in 0..message.len() { assert message.byte(i) < 128 }
+    }
+}
+
+// ADR 0002 D8
+test "a model that is here but did not load is loaded again, not fetched again" {
+    let d = EnglishDownload.new(.Missing, true)
+    assert d.start() is .Download
+    assert d.moved(.Downloading { fraction: 0.5 }) is .Nothing
+    assert d.start() is .Nothing
+    assert d.moved(.Ready { path: MODEL }) == EnglishDownload.Next.Load { path: MODEL }
+    d.load_failed()
+    assert d.start() == EnglishDownload.Next.Load { path: MODEL }
+}
+
+test "Apple hears every language but English, and English until its model is here" {
+    assert hears_with_apple("ur_PK", true)
+    assert hears_with_apple("en_US", false)
+    assert !hears_with_apple("en-GB", true)
+    assert !is_english("eno")
+}
