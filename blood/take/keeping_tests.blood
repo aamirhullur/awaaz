@@ -1,0 +1,211 @@
+namespace awaaz.take
+
+/// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null }
+bundle Hands = { awaaz.store.StoreHost, std.sys.Env }
+
+/// 800,000,000 seconds after the start of 2001.
+const KEEPING_NOW: i64 = 1_778_307_200_000
+const DAY_MS: i64 = 86_400_000
+const FAR_FUTURE: i64 = 64_092_211_200_000
+
+linear struct Desk { dir: std.r#test.TempDir, store: awaaz.store.TakeStore, takes: Vec<std.Uuid> }
+
+fn Desk.new() -> Desk needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), awaaz.store.DataKey.random()?, true)?
+    Desk { dir, store, takes: [] }
+}
+
+/// Takes from 40, 10 and 2 days ago and from a minute ago.
+fn Desk.with_takes() -> Desk needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let desk = Desk.new()?
+    errdefer desk.release()
+    for age in [40 * DAY_MS, 10 * DAY_MS, 2 * DAY_MS, 60_000i64] {
+        let id = std.Uuid.v4()?
+        let take = awaaz.store.TakeRecord { id, started_at_ms: KEEPING_NOW - age, duration_ms: 1000, raw_text: "hi", final_text: "Hi.", mode: .Dictate }
+        desk.store.save(take, .Some([109, 52, 97]))?
+        desk.takes.push(id)
+    }
+    desk
+}
+
+fn Desk.release(move d: Desk) needs { Hands } {
+    let Desk { dir, store, .. } = move d
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+fn Desk.ids(d: Desk) -> Vec<std.Uuid> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } { [take.id for take in d.store.takes(10, .None)?] }
+
+fn Desk.meeting(d: Desk, days: i64, ends: bool) -> std.Uuid needs { Hands } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let id = std.Uuid.v4()?
+    let start = KEEPING_NOW - days * DAY_MS
+    d.store.create_meeting(awaaz.store.MeetingRecord { id, started_at_ms: start, locale: "en_US" }, [])?
+    if ends { d.store.end_meeting(id, start + 600_000, .Ready, .None)? }
+    id
+}
+
+fn a_fix(heard: str, written: str, age_days: i64) -> awaaz.core.PendingFix needs { std.sys.Random } fails { std.os.Errno } {
+    awaaz.core.PendingFix { heard: heard.clone(), written: written.clone(), take_id: std.Uuid.v4()?, at_ms: KEEPING_NOW - age_days * DAY_MS }
+}
+
+test "a window keeps the takes inside it" {
+    provide { Machine } {
+        let cases: Vec<(awaaz.core.TakeRetention, u64)> = [(.Forever, 4), (.ThirtyDays, 3), (.SevenDays, 2), (.OneDay, 1)]
+        for (retention, kept) in cases {
+            let desk = Desk.with_takes()?
+            defer desk.release()
+            let pruner = TakePruner { retention }
+            assert pruner.count(desk.store, retention, KEEPING_NOW) == 4 - kept.to_i64()
+            let pruned = pruner.prune(desk.store, false, KEEPING_NOW)
+            let left = desk.takes[4 - kept..].to_vec()
+            left.reverse()
+            assert desk.ids()? == left
+            assert pruned.changed_history == (kept < 4)
+        }
+    }
+}
+
+test "a prune drops the pending fixes too old to count" {
+    provide { Machine } {
+        let retentions: Vec<awaaz.core.TakeRetention> = [.Forever, .SevenDays]
+        for retention in retentions {
+            let desk = Desk.with_takes()?
+            defer desk.release()
+            let recent = a_fix("post grass", "Postgres", 29)?
+            desk.store.record_pending_fix(a_fix("etme", "Aetme", 31)?)?
+            desk.store.record_pending_fix(recent)?
+            let _ = TakePruner { retention }.prune(desk.store, false, KEEPING_NOW)
+            assert desk.store.pending_fixes(.None)? == [recent]
+        }
+    }
+}
+
+// ADR 0007 D109
+test "meetings past their keeping go and one still recording stays" {
+    provide { Machine } {
+        let desk = Desk.with_takes()?
+        defer desk.release()
+        let _ = desk.meeting(40, true)?
+        let _ = desk.meeting(10, true)?
+        let newest = desk.meeting(2, true)?
+        let recording = desk.meeting(40, false)?
+        let pruner = TakePruner {}
+        let _ = pruner.prune(desk.store, false, KEEPING_NOW)
+        assert desk.store.meeting_ids()?.len() == 4
+        pruner.meeting_retention = .SevenDays
+        let _ = pruner.prune(desk.store, false, KEEPING_NOW)
+        assert desk.store.meeting_ids()? == [newest, recording]
+        assert desk.ids()?.len() == 4
+    }
+}
+
+test "expiring the last meeting, or the last pending fix, says the history changed" {
+    provide { Machine } {
+        for fix in [true, false] {
+            let desk = Desk.new()?
+            defer desk.release()
+            if fix { desk.store.record_pending_fix(a_fix("etme", "Aetme", 31)?)? } else { let _ = desk.meeting(10, true)? }
+            assert desk.store.has_history()?
+            assert TakePruner { meeting_retention: .SevenDays }.prune(desk.store, false, KEEPING_NOW).changed_history
+            assert desk.store.meeting_ids()?.is_empty()
+            assert desk.store.pending_fixes(.None)?.is_empty()
+            assert !desk.store.has_history()?
+        }
+    }
+}
+
+test "don't keep leaves the take stored last until quit" {
+    provide { Machine } {
+        let desk = Desk.with_takes()?
+        defer desk.release()
+        let pruner = TakePruner { retention: .DontKeep }
+        assert pruner.count(desk.store, .DontKeep, KEEPING_NOW) == 4
+        let _ = pruner.stored(desk.store, desk.takes[3], false, KEEPING_NOW)
+        assert desk.ids()? == [desk.takes[3]]
+        assert pruner.count(desk.store, .DontKeep, KEEPING_NOW) == 0
+        pruner.prune_at_quit(desk.store, KEEPING_NOW)
+        assert desk.ids()?.is_empty()
+    }
+}
+
+test "a take in flight holds the prune off" {
+    provide { Machine } {
+        let desk = Desk.with_takes()?
+        defer desk.release()
+        let pruner = TakePruner { retention: .OneDay }
+        assert pruner.prune(desk.store, true, KEEPING_NOW) == TakePruner.Pruned {}
+        assert desk.ids()?.len() == 4
+        let _ = pruner.stored(desk.store, desk.takes[3], false, KEEPING_NOW)
+        assert desk.ids()?.len() == 1
+    }
+}
+
+test "quitting only deletes under don't keep" {
+    provide { Machine } {
+        let desk = Desk.with_takes()?
+        defer desk.release()
+        TakePruner { retention: .OneDay }.prune_at_quit(desk.store, KEEPING_NOW)
+        assert desk.ids()?.len() == 4
+    }
+}
+
+test "a prune wakes when the oldest take left is due, a minute off at least" {
+    provide { Machine } {
+        let desk = Desk.with_takes()?
+        defer desk.release()
+        assert TakePruner {}.prune(desk.store, false, KEEPING_NOW).wake_after_ms is .None
+        assert TakePruner { retention: .SevenDays }.prune(desk.store, false, KEEPING_NOW).wake_after_ms == Option.Some(5 * DAY_MS)
+        assert TakePruner { retention: .SevenDays }.prune(desk.store, false, KEEPING_NOW + 5 * DAY_MS - 1).wake_after_ms == Option.Some(LEAST_WAIT_MS)
+    }
+}
+
+fn a_record(text: str, mode: awaaz.core.TakeMode, lands: bool) -> awaaz.store.TakeRecord {
+    awaaz.store.TakeRecord {
+        id: std.Uuid.nil(), started_at_ms: KEEPING_NOW, duration_ms: 2000, raw_text: "hello world", final_text: text.clone(), mode: mode.clone()
+        receipt: if lands { .Some(awaaz.core.Receipt { text: "Hello, world. ", inserted_at_ms: KEEPING_NOW, pid: .Some(42) }) } else { .None }
+    }
+}
+
+// ADR 0001 D9
+test "a take without a receipt did not land, and a blank one is never a miss" {
+    let modes: Vec<awaaz.core.TakeMode> = [.Dictate, .Raw, .Rewrite { selection: "make it shorter" }]
+    for mode in modes {
+        assert MissedTake.did_not_land(a_record("Hello, world.", mode, false))
+        assert !MissedTake.did_not_land(a_record("Hello, world.", mode, true))
+    }
+    for text in ["", " ", "\n\t"] { assert !MissedTake.did_not_land(a_record(text, .Dictate, false)) }
+}
+
+// ADR 0007 D116
+test "boxes move out of preferences into the store once" {
+    provide { Machine } {
+        let note = awaaz.core.BoxPrint { role: "AXTextArea", placeholder: .Some("Write a note") }
+        let legacy = awaaz.core.BoxMemory.new()
+        legacy.record(note.clone(), "com.example.quill", .Some("Quill"), KEEPING_NOW)
+        let json: str = std.json.encode(legacy)
+        let kept: [u8] = json
+        let start = awaaz.core.DefaultsStore {}
+        start.data.insert(awaaz.core.BoxMemory.LEGACY_DEFAULTS_KEY.clone(), kept.to_vec())
+        let desk = Desk.new()?
+        defer desk.release()
+        provide { awaaz.core.Defaults.Memory(start.clone()) } {
+            let model = BoxesModel.new()
+            assert model.record(note.clone(), "com.example.parley", .Some("Parley"), KEEPING_NOW)
+            model.attach(desk.store)
+            assert model.memory.names.get_cloned_str("com.example.quill") == Option.Some("Quill")
+            assert model.memory.names.get_cloned_str("com.example.parley") == Option.Some("Parley")
+            assert awaaz.core.Defaults.data(awaaz.core.BoxMemory.LEGACY_DEFAULTS_KEY) is .None
+            model.forget("com.example.quill")
+            model.save(desk.store, "com.example.quill")
+        }
+        provide { awaaz.core.Defaults.Memory(start.clone()) } {
+            let reopened = BoxesModel.new()
+            reopened.attach(desk.store)
+            assert !reopened.memory.boxes.contains_str("com.example.quill")
+            assert (reopened.memory.boxes.get("com.example.parley") ?? []).len() == 1
+        }
+    }
+}

@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "unicode", "words", "writing", "hotkey", "insert", "context", "cli", "bench", "mac", "store-db", "store-cipher", "store-plain", "store", "audio", "parakeet", "coreml", "transcribe"]
+    members: ["core", "unicode", "words", "writing", "hotkey", "insert", "context", "cli", "bench", "mac", "store-db", "store-cipher", "store-plain", "store", "audio", "parakeet", "coreml", "transcribe", "take"]
 }

@@ -1,0 +1,58 @@
+namespace awaaz.take
+
+/// What became of a take's text.
+@derive(Eq, Show)
+pub enum Delivery {
+    Pasted
+    Landed(awaaz.core.Landing)
+    Carried
+    Clipboard
+    // ADR 0005 D20
+    Refused
+    Rejected
+    // ADR 0001 D5
+    Held
+}
+
+pub fn Delivery.landing(d: Delivery) -> Option<awaaz.core.Landing> {
+    match d {
+        .Landed(landing) => .Some(landing.clone())
+        _ => .None
+    }
+}
+
+/// The app in front when a take started.
+@derive(Eq, Show)
+pub struct FrontApp {
+    pub pid: i32
+    pub bundle_id: Option<str> = .None
+    pub name: Option<str> = .None
+    // ADR 0005 D13
+    /// Where its bundle is.
+    pub path: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub struct RecordedAudio { pub path: str, pub duration_s: f64 }
+
+// ADR 0001 D10
+@derive(Eq, Show)
+pub struct TakeAudio {
+    // ADR 0001 D11
+    pub samples: Vec<f32>
+    pub recording: Option<RecordedAudio>
+}
+
+// ADR 0007 D24
+/// A take taken out of the store with all that hung on it, for undo to put back.
+pub struct RemovedTake {
+    pub record: awaaz.store.TakeRecord
+    pub audio: Option<Vec<u8>>
+    pub outcomes: Vec<awaaz.store.FixOutcome>
+    pub pending_fixes: Vec<awaaz.core.PendingFix>
+}
+
+// ADR 0001 D9
+pub fn MissedTake.did_not_land(record: awaaz.store.TakeRecord) -> bool {
+    awaaz.store.TakeStats.did_not_land(record.final_text, record.receipt.is_some())
+}
