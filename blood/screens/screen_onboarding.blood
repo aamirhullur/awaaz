@@ -1,0 +1,53 @@
+namespace awaaz.screens
+
+/// The names of the welcome window's pictures. The three of the English model are EnglishModelSnapshotTests.swift's; Swift has no picture of the others.
+pub const ONBOARDING_SCREENS: [str; 12] = [
+    "onboarding-downloading", "onboarding-failed", "onboarding-ready", "onboarding-welcome", "onboarding-asked", "onboarding-changed", "onboarding-key", "onboarding-keyUndone"
+    "onboarding-keyRecording", "onboarding-keyHeld", "onboarding-tryIt", "onboarding-done"
+]
+
+/// False when it has no picture of that name.
+pub fn screen_onboarding(name: str, mut w: World) -> bool {
+    if ONBOARDING_SCREENS.find_index({ one => one == name }) is .None { return false }
+    let step: awaaz.models.OnboardingStep = match name {
+        "onboarding-welcome" => .Welcome
+        "onboarding-key" | "onboarding-keyUndone" | "onboarding-keyRecording" | "onboarding-keyHeld" => .Key
+        "onboarding-tryIt" => .TryIt
+        "onboarding-done" => .Done
+        _ => .Permissions
+    }
+    let m = awaaz.models.OnboardingModel.new(awaaz.core.Hotkey.fn_globe())
+    m.flow = awaaz.models.OnboardingFlow.new(.FirstLaunch, step, true)
+    m.permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Installed), globe_key: .Some(.DoNothing) }
+    m.downloads_english = true
+    m.english_size = "552.8 MB"
+    m.english = .Ready
+    let page = OnboardingPage { field_focused: true, clock: "Mon 09:41" }
+    match name {
+        "onboarding-downloading" => m.english = .Downloading(0.42)
+        "onboarding-failed" => m.english = .Failed("No connection. Try again when you are online.")
+        "onboarding-asked" => {
+            m.flow = awaaz.models.OnboardingFlow.new(.FirstLaunch, step, false)
+            m.permissions = awaaz.models.Permissions { microphone: .NotDetermined, accessibility: .Denied, is_accessibility_prompted: true, speech: .Some(.Downloading) }
+            m.english = .Waiting
+        }
+        "onboarding-changed" => {
+            m.flow = awaaz.models.OnboardingFlow.new(.SomethingChanged, step, false)
+            m.permissions = awaaz.models.Permissions {
+                microphone: .Granted, accessibility: .NotDetermined, speech: .Some(.NotInstalled), globe_key: .Some(.ShowEmojiAndSymbols), last_error: .Some("The speech model could not be downloaded.")
+            }
+        }
+        "onboarding-key" => m.hotkey = .KeyCombo { key_code: 49, key: "Space", modifiers: awaaz.core.Hotkey.ModifierSet.of([.Control, .Option]) }
+        "onboarding-keyUndone" => m.permissions.globe_key = .Some(.ShowEmojiAndSymbols)
+        "onboarding-keyRecording" => page.recorder = KeyRecorder { is_recording: true, problem: .Some("macOS already uses Command+Space.") }
+        "onboarding-keyHeld" => page.recorder = KeyRecorder { is_recording: true, held: awaaz.core.Hotkey.ModifierKeySet.of([.LeftControl, .RightCommand, .Fn]) }
+        _ => {}
+    }
+    w.onboarding = move m
+    w.welcome = move page
+    true
+}
+
+pub fn draw_onboarding(w: World, mut v: ui.View<SnapMsg>) {
+    v.scope("welcome", |move _: OnboardingMsg| -> SnapMsg { .Ignored }) { mut v => onboarding_page(w.look, mut v, w.welcome, w.onboarding) }
+}

@@ -1,0 +1,166 @@
+/// The welcome window: Sources/Awaaz/Onboarding. The flow is awaaz.models' `OnboardingModel`.
+namespace awaaz.screens
+
+/// What the window shows besides the model. The app fills it.
+pub struct OnboardingPage {
+    /// A tap starts a take and another ends it, in place of a hold.
+    pub taps_to_toggle: bool = false
+    pub recorder: KeyRecorder = KeyRecorder {}
+    pub field_focused: bool = false
+    /// The app's own path, whose icon the welcome shows; empty draws one.
+    pub app_path: str = ""
+    /// The time in the drawn menu bar, "EEE HH:mm".
+    pub clock: str = ""
+    /// How many spokes on the spinners are.
+    pub turn: u64 = 0
+}
+
+/// The recording of a new key, which the app does.
+pub struct KeyRecorder {
+    pub is_recording: bool = false
+    pub held: awaaz.core.Hotkey.ModifierKeySet = awaaz.core.Hotkey.ModifierKeySet.of([])
+    pub problem: Option<str> = .None
+}
+
+@derive(Eq, Show)
+pub enum OnboardingMsg {
+    Continue
+    Back
+    Skip
+    Done
+    OpenTakes
+    SwitchKey
+    Row(awaaz.models.PermissionAction)
+    /// The text in the box of the try-it step.
+    Text(str)
+}
+
+/// The window, which is `Window.ONBOARDING_SIZE` large.
+pub fn onboarding_page(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage, m: awaaz.models.OnboardingModel) {
+    let step = m.flow.step
+    let ground = v.style(ui.Style { bg: .Some(l.background()) })
+    v.col("onboarding", ui.Box { h: .Fill, pad: awaaz.look.Window.ONBOARDING_INSETS, style: ground }) { mut v =>
+        if m.flow.shows_progress() { onboarding_progress(l, mut v, step) }
+        match step {
+            .Welcome => welcome_step(l, mut v, page)
+            .Permissions => permissions_step(l, mut v, page, m)
+            .Key => key_step(l, mut v, page, m)
+            .TryIt | .Done => take_step(l, mut v, page, m)
+        }
+        if step != .Welcome && step != .TryIt {
+            v.spacer("space", .Fill, .Fill)
+            onboarding_footer(l, mut v, page, m)
+        }
+    }
+}
+
+fn onboarding_progress(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, step: awaaz.models.OnboardingStep) {
+    let done = v.style(ui.Style { bg: .Some(l.accent()), radius: awaaz.look.Window.ONBOARDING_PROGRESS_RADIUS })
+    let ahead = v.style(ui.Style { bg: .Some(l.separator()), radius: awaaz.look.Window.ONBOARDING_PROGRESS_RADIUS })
+    v.row("progress", ui.Box { gap: awaaz.look.Window.ONBOARDING_PROGRESS_GAP, pad: ui.Insets { bottom: awaaz.look.Window.ONBOARDING_PROGRESS_BOTTOM } }) { mut v =>
+        for one in awaaz.models.OnboardingStep.ALL {
+            v.col_ix(one.number().to_u64(), ui.Box { h: .Fixed(awaaz.look.Window.ONBOARDING_PROGRESS_HEIGHT), style: if one.number() <= step.number() { done } else { ahead } }) { _ => }
+        }
+    }
+    v.describe_label("Step ${step.number()} of ${awaaz.models.OnboardingStep.ALL.len()}")
+}
+
+fn onboarding_footer(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage, m: awaaz.models.OnboardingModel) {
+    let on = l.background()
+    let enabled = m.can_continue()
+    v.row("footer", ui.Box { justify: .End, gap: awaaz.look.Spacing.SM, pad: ui.Insets { top: awaaz.look.Spacing.MD } }) { mut v =>
+        if m.flow.shows_back() { l.system_button(mut v, "back", "Back", awaaz.look.SystemButtonSpec {}, on, .Back) }
+        if m.flow.mode == .FirstLaunch && m.flow.step == .Done { l.system_button(mut v, "takes", "Open Takes", awaaz.look.SystemButtonSpec {}, on, .OpenTakes) }
+        let goes_on = m.flow.mode == .FirstLaunch && m.flow.step != .Done
+        l.system_button(mut v, "next", if goes_on { "Continue" } else { "Done" }, awaaz.look.SystemButtonSpec { prominent: true, enabled }, on, if goes_on { .Continue } else { .Done })
+        if enabled && !page.recorder.is_recording { v.key(ui.KeyIn.Enter, ui.Mods {}, if goes_on { .Continue } else { .Done }) }
+    }
+}
+
+/// A step's title and the sentence under it, with a link after the sentence and another at the title's end. A link without a title is not there.
+struct OnboardingHeading {
+    title: str
+    subtitle: str
+    link: str = ""
+    trailing: str = ""
+}
+
+fn onboarding_heading(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, h: OnboardingHeading, move link: OnboardingMsg, move trailing: OnboardingMsg) {
+    v.col("heading", ui.Box { gap: awaaz.look.Spacing.XS, pad: ui.Insets { bottom: awaaz.look.Window.ONBOARDING_SUBTITLE_BOTTOM } }) { mut v =>
+        v.row("title", ui.Box { h: .Fixed(awaaz.look.Font.TITLE.line()) }) { mut v =>
+            l.tracked(mut v, "text", h.title, awaaz.look.Font.TITLE, awaaz.look.Tracking.TITLE, l.text_primary())
+            v.describe_heading()
+            if !h.trailing.is_empty() {
+                v.spacer("space", .Fill, .Fixed(1.0))
+                // The two share a baseline.
+                v.row("trailing", ui.Box { w: .Hug, pad: ui.Insets { top: 7.0 } }) { mut v => l.link_button(mut v, "link", h.trailing, move trailing) }
+            }
+        }
+        let ink = v.style(ui.Style { font: awaaz.look.Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_secondary()) })
+        if h.link.is_empty() { v.text_box("subtitle", h.subtitle, .Fill, .Hug, ink) } else {
+            v.row("subtitle", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
+                v.text_box("text", h.subtitle, .Hug, .Hug, ink)
+                l.link_button(mut v, "link", h.link, move link)
+            }
+        }
+    }
+}
+
+fn onboarding_card(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, rows: |mut ui.View<OnboardingMsg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(l.surface()), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.separator()), radius: awaaz.look.Radius.MD, squircle: true })
+    v.col("card", ui.Box { style }) { mut v => rows(mut v) }
+}
+
+/// SwiftUI's divider in the separator's color: it keeps a sixth of it. The card's edge lies over its ends.
+fn onboarding_divider(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, key: str) {
+    let edge = awaaz.look.Panel.EDGE_WIDTH
+    let style = v.style(ui.Style { bg: .Some(awaaz.look.wash(l.separator(), 0.17, l.surface())) })
+    v.row(key, ui.Box { h: .Fixed(edge), pad: ui.Insets.xy(edge, 0.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed(edge), style }) }
+    v.decorative()
+}
+
+fn onboarding_row(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, key: str, row: PermissionRow) {
+    permission_row(l, mut v, key, row, l.surface()) { action => .Row(action) }
+}
+
+fn permissions_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage, m: awaaz.models.OnboardingModel) {
+    let grants = m.grants()
+    let title = if m.flow.mode == .SomethingChanged { "Something changed" } else { "Two permissions" }
+    onboarding_heading(l, mut v, OnboardingHeading { title, subtitle: "So it can hear you and type for you. macOS asks; the answer is yours." }, .Continue, .Continue)
+    onboarding_card(l, mut v) { mut v =>
+        onboarding_row(l, mut v, "microphone", PermissionRow { symbol: awaaz.look.Symbol.MICROPHONE, title: "Microphone", detail: "To hear you.", state: m.microphone_row(), turn: page.turn })
+        onboarding_divider(l, mut v, "line1")
+        onboarding_row(l, mut v, "accessibility", PermissionRow {
+            symbol: awaaz.look.Symbol.ACCESSIBILITY, title: "Accessibility", detail: "To find the text field under your cursor and paste into it.", state: m.accessibility_row(), turn: page.turn
+        })
+        if m.flow.shows_globe_row(grants) {
+            onboarding_divider(l, mut v, "line2")
+            globe_row(l, mut v, page, m)
+        }
+        if m.shows_english_row() {
+            onboarding_divider(l, mut v, "line3")
+            onboarding_row(l, mut v, "english", PermissionRow { symbol: awaaz.look.Symbol.ENGLISH_MODEL, title: "English model", detail: m.english_row_detail(), state: m.english_row(), turn: page.turn })
+        }
+        if m.flow.shows_speech_row(grants) {
+            onboarding_divider(l, mut v, "line4")
+            onboarding_row(l, mut v, "speech", PermissionRow { symbol: awaaz.look.Symbol.SPEECH_ASSETS, title: m.speech_row_title(), detail: m.speech_row_detail(), state: m.speech_row(), turn: page.turn })
+        }
+    }
+    if m.permissions.last_error is .Some(error) {
+        let line = awaaz.look.Font.HISTORY_META.line()
+        let clipped = v.style(ui.Style { clip_children: true })
+        v.col("error", ui.Box { pad: ui.Insets { top: awaaz.look.Spacing.SM } }) { mut v =>
+            v.col("lines", ui.Box { max_h: 2.0 * line, style: clipped }) { mut v =>
+                let ink = v.style(ui.Style { font: awaaz.look.Font.HISTORY_META.font(0.0), color: .Some(l.danger()) })
+                v.text_box("text", error, .Fill, .Hug, ink)
+            }
+        }
+    }
+}
+
+fn globe_row(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage, m: awaaz.models.OnboardingModel) {
+    onboarding_row(l, mut v, "globe", PermissionRow {
+        symbol: awaaz.look.Symbol.ONBOARDING_GLOBE_ROW, title: "Globe key", detail: "macOS opens the emoji picker when Fn is pressed alone. Set it to Do Nothing."
+        state: m.globe_key_row(), turn: page.turn
+    })
+}

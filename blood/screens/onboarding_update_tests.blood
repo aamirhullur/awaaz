@@ -1,0 +1,100 @@
+namespace awaaz.screens
+
+const NOON: i64 = 1_000_000
+
+fn at_step(step: awaaz.models.OnboardingStep) -> awaaz.models.OnboardingModel {
+    let m = awaaz.models.OnboardingModel.new(awaaz.core.Hotkey.fn_globe())
+    m.flow = awaaz.models.OnboardingFlow.new(.FirstLaunch, step, false)
+    m.permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Installed), globe_key: .Some(.DoNothing) }
+    m
+}
+
+fn told(page: OnboardingPage, mut m: awaaz.models.OnboardingModel, move msg: OnboardingMsg) -> OnboardingWish { onboarding_update(page, mut m, .None, true, move msg, NOON) }
+
+test "Continue and Back walk the steps, and Continue waits for the grants" {
+    let page = OnboardingPage {}
+    let m = at_step(.Welcome)
+    assert told(page, mut m, .Continue) == .None
+    assert m.flow.step == .Permissions
+    m.permissions.microphone = .Denied
+    let _ = told(page, mut m, .Continue)
+    assert m.flow.step == .Permissions
+    m.permissions.microphone = .Granted
+    let _ = told(page, mut m, .Continue)
+    assert m.flow.step == .Key
+    let _ = told(page, mut m, .Back)
+    assert m.flow.step == .Permissions
+}
+
+test "leaving the key step stops a recording" {
+    let page = OnboardingPage { recorder: KeyRecorder { is_recording: true } }
+    let m = at_step(.Key)
+    assert told(page, mut m, .SwitchKey) == .SwitchKey
+    assert m.flow.step == .Key
+    assert told(page, mut m, .Back) == .StopRecorder
+    let again = at_step(.Key)
+    assert told(page, mut again, .Continue) == .StopRecorder
+    let quiet = at_step(.Key)
+    assert told(OnboardingPage {}, mut quiet, .Continue) == .None
+}
+
+test "a recording stays while Continue is refused" {
+    let page = OnboardingPage { recorder: KeyRecorder { is_recording: true } }
+    let m = at_step(.Key)
+    m.permissions.globe_key = .Some(.ShowEmojiAndSymbols)
+    assert told(page, mut m, .Continue) == .None
+    assert m.flow.step == .Key
+}
+
+test "a permission's button is the app's to do" {
+    let page = OnboardingPage {}
+    let actions: [awaaz.models.PermissionAction; 5] = [.RequestMicrophone, .OpenMicrophoneSettings, .RequestAccessibility, .OpenAccessibilitySettings, .OpenKeyboardSettings]
+    for action in actions {
+        let m = at_step(.Permissions)
+        assert told(page, mut m, .Row(action)) == .Permission(action)
+        assert m.wants.is_empty()
+    }
+}
+
+test "a download's button is the model's to do" {
+    let page = OnboardingPage {}
+    let m = at_step(.Permissions)
+    m.permissions.speech = .Some(.NotInstalled)
+    assert told(page, mut m, .Row(.DownloadSpeech)) == .None
+    assert m.wants == [.InstallSpeech]
+    assert told(page, mut m, .Row(.DownloadEnglish)) == .None
+    assert m.wants == [.InstallSpeech, .DownloadEnglish]
+}
+
+test "Done closes and marks the welcome as seen, and Open Takes opens them first" {
+    let page = OnboardingPage {}
+    let m = at_step(.Done)
+    let _ = told(page, mut m, .Done)
+    assert m.wants == [.MarkCompleted, .Close]
+    let other = at_step(.Done)
+    let _ = told(page, mut other, .OpenTakes)
+    assert other.wants == [.OpenTakes, .MarkCompleted, .Close]
+}
+
+test "Skip leaves the box empty" {
+    let page = OnboardingPage {}
+    let m = at_step(.TryIt)
+    let _ = told(page, mut m, .Text("half a sentence"))
+    assert m.flow.step == .TryIt && m.flow.text == "half a sentence"
+    let _ = told(page, mut m, .Skip)
+    assert m.flow.step == .Done && m.flow.text == "" && !m.flow.has_landed
+}
+
+test "with no history the first text in the box is the landing" {
+    let m = at_step(.TryIt)
+    let _ = onboarding_update(OnboardingPage {}, mut m, .None, false, .Text("Hello"), NOON)
+    assert m.flow.step == .Done && m.flow.has_landed && m.flow.text == "Hello"
+}
+
+test "a recording shows the keys held, and none before one is" {
+    let fn_key = awaaz.core.Hotkey.fn_globe()
+    assert shown_faces(KeyRecorder {}, fn_key).map({ f => f.label.clone() }) == ["fn"]
+    assert shown_faces(KeyRecorder { is_recording: true }, fn_key).is_empty()
+    let held = awaaz.core.Hotkey.ModifierKeySet.of([.RightCommand, .LeftControl])
+    assert shown_faces(KeyRecorder { is_recording: true, held }, fn_key).map({ f => f.spoken.clone() }) == ["Left Control", "Right Command"]
+}

@@ -23,9 +23,12 @@ priv fn at(unit: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * uni
 const STROKE_FRACTION: f32 = 0.138
 
 /// The mark alone, `side` wide.
-pub fn Look.mark<Msg>(l: Look, mut v: ui.View<Msg>, key: str, side: f32) {
-    let wave = round_pen(side * STROKE_FRACTION, l.listening())
-    let caret = round_pen(side * STROKE_FRACTION, l.text_primary())
+pub fn Look.mark<Msg>(l: Look, mut v: ui.View<Msg>, key: str, side: f32) { l.mark_in(mut v, key, side, l.listening(), l.text_primary()) }
+
+/// The mark in colors of its own: one for both is the menu bar's picture.
+pub fn Look.mark_in<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, side: f32, line: ui.Color, bar: ui.Color) {
+    let wave = round_pen(side * STROKE_FRACTION, line)
+    let caret = round_pen(side * STROKE_FRACTION, bar)
     v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
         let unit = side / 100.0
         // ADR 0011 D328

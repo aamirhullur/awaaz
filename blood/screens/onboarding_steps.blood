@@ -1,0 +1,259 @@
+/// The welcome, the key and the first take, the steps of the welcome window that are more than rows.
+namespace awaaz.screens
+
+fn welcome_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage) {
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        welcome_icon(l, mut v, page.app_path)
+        v.row("name", ui.Box { w: .Hug, pad: ui.Insets { top: awaaz.look.Spacing.MD + awaaz.look.Spacing.XXS - awaaz.look.Window.ONBOARDING_ICON_MARGIN } }) { mut v =>
+            l.tracked(mut v, "text", "awaaz", awaaz.look.Font.WORDMARK, awaaz.look.Tracking.WORDMARK, l.text_primary())
+        }
+        v.row("title", ui.Box { w: .Hug, pad: ui.Insets { top: awaaz.look.Spacing.LG + awaaz.look.Spacing.XXS } }) { mut v =>
+            l.tracked(mut v, "text", "Your voice, on your Mac, and nowhere else.", awaaz.look.Font.TITLE, awaaz.look.Tracking.TITLE, l.text_primary())
+            v.describe_heading()
+        }
+        v.row("words", ui.Box { w: .Hug, pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v =>
+            let words = if page.taps_to_toggle { "Tap a key, say it, tap again. The words are already there." } else { "Hold a key, say it, let go. The words are already there." }
+            l.text(mut v, "text", words, awaaz.look.Font.SETTINGS_BODY, l.text_secondary())
+        }
+        v.row("start", ui.Box { w: .Hug, pad: ui.Insets { top: awaaz.look.Spacing.XL - awaaz.look.Spacing.XXS } }) { mut v =>
+            l.system_button(mut v, "button", "Set up", awaaz.look.SystemButtonSpec { prominent: true, size: .Large }, l.background(), .Continue)
+        }
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Continue)
+        v.row("note", ui.Box { w: .Hug, pad: ui.Insets { top: awaaz.look.Spacing.LG } }) { mut v =>
+            l.tracked(mut v, "text", "About a minute. Nothing you say leaves this Mac.", awaaz.look.Font.HISTORY_META, awaaz.look.Tracking.HISTORY_META, l.text_tertiary())
+        }
+    }
+}
+
+// ADR 0011 D315
+fn welcome_icon(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, path: str) {
+    let side = awaaz.look.Window.ONBOARDING_ICON_SIZE
+    if path.is_empty() {
+        let plate = side * 0.8
+        let mark = plate * 0.58
+        let face = v.style(ui.Style {
+            gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x34312D, 1.0), to: ui.Color.from_rgb(0x1E1C1A, 1.0), vertical: true }), radius: plate * 0.22
+        })
+        v.row("icon", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(side, side) }) { mut v =>
+            v.row("plate", ui.Box { align: .Center, justify: .Center, style: face, ..ui.Box.fixed(plate, plate) }) { mut v => l.mark_in(mut v, "mark", mark, l.listening(), l.listening()) }
+        }
+    } else { v.icon("icon", path, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File }) }
+    v.decorative()
+}
+
+fn key_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage, m: awaaz.models.OnboardingModel) {
+    let grants = m.grants()
+    let recorder = page.recorder
+    let subtitle = if recorder.is_recording { awaaz.models.ONBOARDING_RECORDING.clone() } else { awaaz.models.onboarding_instruction(m.hotkey, page.taps_to_toggle) }
+    onboarding_heading(l, mut v, OnboardingHeading { title: "Your key", subtitle, link: awaaz.models.onboarding_switch(recorder.is_recording) }, .SwitchKey, .SwitchKey)
+    let below = if recorder.problem is .None { awaaz.look.Spacing.LG } else { awaaz.look.Spacing.SM }
+    v.row("caps", ui.Box { justify: .Center, gap: awaaz.look.Spacing.MD, pad: ui.Insets { top: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, bottom: below } }) { mut v =>
+        let faces = shown_faces(recorder, m.hotkey)
+        if faces.is_empty() { waiting_cap(l, mut v) }
+        for i in 0..faces.len() { key_cap(l, mut v, i, faces[i]) }
+    }
+    v.describe_label(if recorder.is_recording { "Recording a new key" } else { m.hotkey.name() })
+    if recorder.problem is .Some(problem) {
+        v.col("problem", ui.Box { pad: ui.Insets { bottom: awaaz.look.Spacing.LG } }) { mut v =>
+            let ink = v.style(ui.Style { font: ui.Font { align: .Center, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
+            v.text_box("text", problem, .Fill, .Hug, ink)
+        }
+    }
+    if !m.flow.shows_globe_row(grants) { return }
+    onboarding_card(l, mut v) { mut v => globe_row(l, mut v, page, m) }
+    if !grants.is_globe_key_done() {
+        v.row("note", ui.Box { pad: ui.Insets { left: awaaz.look.Spacing.XXS, top: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS } }) { mut v =>
+            l.tracked(mut v, "text", "This row turns green by itself when the setting changes.", awaaz.look.Font.HISTORY_META, awaaz.look.Tracking.HISTORY_META, l.text_tertiary())
+        }
+    }
+}
+
+/// The keys drawn: those held while a new key is recorded, and none before one is.
+pub fn shown_faces(recorder: KeyRecorder, hotkey: awaaz.core.Hotkey) -> Vec<awaaz.models.KeyCapFace> {
+    if recorder.is_recording { recorder.held.items().map { k => awaaz.models.modifier_key_face(k) } } else { awaaz.models.faces(hotkey) }
+}
+
+const CAP: f32 = awaaz.look.Window.ONBOARDING_KEY_CAP_SIZE
+const CAP_RADIUS: f32 = awaaz.look.Window.ONBOARDING_KEY_CAP_RADIUS
+
+fn key_cap(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, index: u64, face: awaaz.models.KeyCapFace) {
+    let label = awaaz.look.Font.ONBOARDING_KEY_CAP
+    let glyph = awaaz.look.Window.ONBOARDING_KEY_CAP_SYMBOL_SIZE
+    // A named key such as Space is smaller than a letter.
+    let large = awaaz.look.Type { size: if is_one_letter(face.label) { glyph + 4.0 } else { glyph - 6.0 }, weight: .Medium }
+    let words = if face.symbol is .Some(_) { std.num.max(v.measure_text(face.label, label.font(0.0)), awaaz.look.symbol_box(glyph)) } else { v.measure_text(face.label, large.font(0.0)) }
+    let width = std.num.max((words + 2.0 * awaaz.look.Spacing.MD).ceil(), CAP)
+    let shade = v.style(ui.Style { bg: .Some(l.separator()), radius: CAP_RADIUS, squircle: true })
+    let top = v.style(ui.Style { bg: .Some(l.onboarding_control()), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.separator()), radius: CAP_RADIUS, squircle: true })
+    v.stack_ix(index, ui.Box.fixed(width, CAP)) { mut v =>
+        v.col("depth", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: awaaz.look.Window.ONBOARDING_KEY_CAP_DEPTH } }) { mut v => v.rect("shade", ui.Box { style: shade, ..ui.Box.fixed(width, CAP) }) }
+        v.col("cap", ui.Box { align: .Center, justify: .Center, gap: awaaz.look.Spacing.XS - 1.0, style: top, ..ui.Box.fixed(width, CAP) }) { mut v =>
+            if face.symbol is .Some(symbol) {
+                l.symbol(mut v, "symbol", symbol, awaaz.look.Type { size: glyph }, l.text_primary())
+                l.text(mut v, "label", face.label, label, l.text_secondary())
+            } else { l.text(mut v, "label", face.label, large, l.text_primary()) }
+        }
+    }
+    v.describe_label(face.spoken)
+}
+
+fn is_one_letter(label: str) -> bool {
+    let count: u64 = 0
+    for _ in label.chars() { count += 1 }
+    count <= 1
+}
+
+fn waiting_cap(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>) {
+    let label = awaaz.look.Font.ONBOARDING_KEY_CAP
+    let width = std.num.max((v.measure_text("press keys", label.font(0.0)) + 2.0 * awaaz.look.Spacing.MD).ceil(), CAP)
+    let ink = l.accent()
+    v.stack("waiting", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(width, CAP) }) { mut v =>
+        v.canvas_static("edge", ui.Size { w: width, h: CAP }) { mut c => dashed_edge(mut c, width, CAP, CAP_RADIUS, 2.0 * awaaz.look.Panel.EDGE_WIDTH, ink) }
+        v.row("words", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(width, CAP) }) { mut v => l.text(mut v, "text", "press keys", label, l.text_tertiary()) }
+    }
+    v.describe_label("Waiting for keys")
+}
+
+const DASH_ON: f32 = 5.0
+const DASH_OFF: f32 = 4.0
+
+/// Dashes just inside a rounded rectangle, from the top left corner's end clockwise.
+fn dashed_edge(mut c: ui.canvas.Ctx, w: f32, h: f32, corner: f32, width: f32, ink: ui.Color) {
+    let pen = ui.canvas.StrokeStyle { width, ink }
+    let inset = width / 2.0
+    let radius = corner - inset
+    let sides: [f32; 4] = [w - 2.0 * corner, h - 2.0 * corner, w - 2.0 * corner, h - 2.0 * corner]
+    let bend = radius * std.f32.TAU / 4.0
+    let around = 2.0 * (sides[0] + sides[1]) + 4.0 * bend
+    let at: f32 = 0.0
+    while at < around {
+        let end = std.num.min(at + DASH_ON, around)
+        let from = at
+        while from < end {
+            let to = std.num.min(from + 1.0, end)
+            c.line(edge_point(from, w, h, corner, inset, sides), edge_point(to, w, h, corner, inset, sides), pen)
+            from = to
+        }
+        at += DASH_ON + DASH_OFF
+    }
+}
+
+fn edge_point(along: f32, w: f32, h: f32, corner: f32, inset: f32, sides: [f32; 4]) -> ui.canvas.Pt {
+    let radius = corner - inset
+    let quarter = std.f32.TAU / 4.0
+    let left = along
+    for i in 0..4 {
+        if left <= sides[i] {
+            return match i {
+                0 => ui.canvas.Pt.new(corner + left, inset)
+                1 => ui.canvas.Pt.new(w - inset, corner + left)
+                2 => ui.canvas.Pt.new(w - corner - left, h - inset)
+                _ => ui.canvas.Pt.new(inset, h - corner - left)
+            }
+        }
+        left -= sides[i]
+        if left <= radius * quarter {
+            let angle = quarter * (i.to_f32() - 1.0) + left / radius
+            let x = if i < 2 { w - corner } else { corner }
+            let y = if i == 1 || i == 2 { h - corner } else { corner }
+            return ui.canvas.Pt.new(x + radius * std.f32.cos(angle), y + radius * std.f32.sin(angle))
+        }
+        left -= radius * quarter
+    }
+    ui.canvas.Pt.new(corner, inset)
+}
+
+// ADR 0011 D189
+fn take_step(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, page: OnboardingPage, m: awaaz.models.OnboardingModel) {
+    if m.flow.step == .TryIt {
+        onboarding_heading(l, mut v, OnboardingHeading { title: "Try it", subtitle: awaaz.models.onboarding_try_it(m.hotkey, page.taps_to_toggle), trailing: "Skip" }, .Skip, .Skip)
+        try_field(l, mut v, m.flow.text, page.field_focused)
+        v.row("note", ui.Box { pad: ui.Insets { left: awaaz.look.Spacing.XXS, top: awaaz.look.Spacing.SM } }) { mut v =>
+            l.tracked(mut v, "text", "The pill appears at the bottom of the screen. The words land here.", awaaz.look.Font.HISTORY_META, awaaz.look.Tracking.HISTORY_META, l.text_tertiary())
+        }
+        return
+    }
+    onboarding_heading(l, mut v, OnboardingHeading { title: "That is the whole app.", subtitle: awaaz.models.onboarding_done(m.hotkey, page.taps_to_toggle) }, .Done, .Done)
+    if !m.flow.text.is_empty() {
+        let face = v.style(field_face(l))
+        v.col("landed", ui.Box { min_h: awaaz.look.Window.ONBOARDING_DONE_FIELD_HEIGHT, pad: ui.Insets.xy(awaaz.look.Spacing.MD, 0.0), style: face }) { mut v =>
+            let edge = awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS
+            l.paragraph(mut v, "text", m.flow.text, awaaz.look.Font.SETTINGS_BODY, awaaz.look.Spacing.XXS, edge, edge, l.text_primary())
+        }
+    }
+    v.row("strip", ui.Box { pad: ui.Insets { top: awaaz.look.Window.ONBOARDING_STRIP_TOP } }) { mut v => menu_bar_strip(l, mut v, page.clock) }
+}
+
+fn field_face(l: awaaz.look.Look) -> ui.Style {
+    ui.Style { bg: .Some(l.onboarding_control()), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.separator()), radius: awaaz.look.Window.ONBOARDING_FIELD_RADIUS, squircle: true }
+}
+
+const FIELD_WIDTH: f32 = awaaz.look.Window.ONBOARDING_SIZE.w - awaaz.look.Window.ONBOARDING_INSETS.left - awaaz.look.Window.ONBOARDING_INSETS.right
+
+fn try_field(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, text: str, focused: bool) {
+    let height = awaaz.look.Window.ONBOARDING_FIELD_HEIGHT
+    let t = awaaz.look.Font.SETTINGS_BODY
+    v.stack("field", ui.Box.fixed(FIELD_WIDTH, height)) { mut v =>
+        if focused {
+            let ring = awaaz.look.Window.ONBOARDING_FOCUS_RING
+            let pen = ui.canvas.StrokeStyle { width: ring, ink: awaaz.look.wash(l.system_accent(), awaaz.look.Window.ONBOARDING_FOCUS_RING_OPACITY, l.background()) }
+            v.canvas_static("ring", ui.Size { w: FIELD_WIDTH, h: height }) { mut c =>
+                awaaz.look.frame(mut c, ui.canvas.Pt.new(-ring / 2.0, -ring / 2.0), FIELD_WIDTH + ring, height + ring, awaaz.look.Window.ONBOARDING_FIELD_RADIUS + ring / 2.0, pen)
+            }
+        }
+        let face = v.style(field_face(l))
+        v.col("face", ui.Box { h: .Fixed(height), pad: ui.Insets.xy(awaaz.look.Spacing.MD, awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS), style: face }) { mut v =>
+            let bare = v.style(ui.Style { bg: .Some(l.onboarding_control()), font: t.font(0.0), color: .Some(l.text_primary()), pad: ui.Insets.xy(0.0, 0.0) })
+            v.field("input", "", text, ui.FieldSpec { w: .Fill, h: .Fixed(t.line()), style: bare }) { move text => .Text(move text) }
+            v.describe_label("Try it")
+        }
+    }
+}
+
+const WIFI_WIDTH: f32 = 16.0
+const BATTERY_WIDTH: f32 = 24.0
+
+/// A drawing of the menu bar that says where awaaz is.
+fn menu_bar_strip(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, clock: str) {
+    let ink = l.text_primary()
+    let bar = l.onboarding_menu_bar()
+    let glyph = awaaz.look.Font.ONBOARDING_MENU_BAR_SYMBOL
+    let words = awaaz.look.Font.ONBOARDING_CLOCK
+    let gap = awaaz.look.Window.ONBOARDING_MENU_BAR_ITEM_GAP
+    let item = awaaz.look.Window.ONBOARDING_MENU_BAR_ICON_SIZE + 2.0 * awaaz.look.Window.ONBOARDING_STATUS_ITEM_PADDING
+    let after = 4.0 * gap + WIFI_WIDTH + BATTERY_WIDTH + awaaz.look.symbol_box(glyph.size) + v.measure_text(clock, words.font(0.0))
+    let center = awaaz.look.Window.ONBOARDING_MENU_BAR_TRAILING + after + item / 2.0
+    let caption = "awaaz is here"
+    let caption_width = v.measure_text(caption, awaaz.look.Font.HISTORY_META.font(0.0))
+    // The desk's colors run from corner to corner; over a strip this low that is from side to side.
+    let desk = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: l.onboarding_desk_start(), to: l.onboarding_desk_end() }), radius: awaaz.look.Spacing.SM, squircle: true, clip_children: true
+    })
+    let top = v.style(ui.Style { bg: .Some(bar), radii: .Some(ui.CornerRadii { tl: awaaz.look.Spacing.SM, tr: awaaz.look.Spacing.SM, br: 0.0, bl: 0.0 }), squircle: true })
+    let lit = v.style(ui.Style { bg: .Some(awaaz.look.wash(ink, awaaz.look.Window.ONBOARDING_STATUS_ITEM_OPACITY, bar)), radius: awaaz.look.Window.ONBOARDING_STATUS_ITEM_RADIUS, squircle: true })
+    let line = v.style(ui.Style { bg: .Some(l.text_tertiary()) })
+    v.col("desk", ui.Box { h: .Fixed(awaaz.look.Window.ONBOARDING_STRIP_HEIGHT), style: desk }) { mut v =>
+        let pad = ui.Insets { left: awaaz.look.Window.ONBOARDING_MENU_BAR_LEADING, right: awaaz.look.Window.ONBOARDING_MENU_BAR_TRAILING }
+        v.row("bar", ui.Box { h: .Fixed(awaaz.look.Window.ONBOARDING_MENU_BAR_HEIGHT), align: .Center, gap, pad, style: top }) { mut v =>
+            v.row("menus", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Window.ONBOARDING_MENU_TITLE_GAP }) { mut v =>
+                l.symbol(mut v, "apple", awaaz.look.Symbol.ONBOARDING_APPLE, glyph, ink)
+                l.text(mut v, "app", "Finder", awaaz.look.Font.ONBOARDING_MENU_APP, ink)
+                for title in MENU_TITLES { l.text(mut v, title, title, words, ink) }
+            }
+            v.spacer("space", .Fill, .Fixed(1.0))
+            v.row("item", ui.Box { align: .Center, justify: .Center, style: lit, ..ui.Box.fixed(item, awaaz.look.Window.ONBOARDING_STATUS_ITEM_HEIGHT) }) { mut v =>
+                l.mark_in(mut v, "mark", awaaz.look.Window.ONBOARDING_MENU_BAR_ICON_SIZE, ink, ink)
+            }
+            l.symbol_in(mut v, "wifi", awaaz.look.Symbol.ONBOARDING_WIFI, glyph, WIFI_WIDTH, ink)
+            l.symbol_in(mut v, "battery", awaaz.look.Symbol.ONBOARDING_BATTERY, glyph, BATTERY_WIDTH, ink)
+            l.symbol(mut v, "controls", awaaz.look.Symbol.ONBOARDING_CONTROL_CENTER, glyph, ink)
+            l.text(mut v, "clock", clock, words, ink)
+        }
+        let half = awaaz.look.Spacing.XXS / 2.0
+        v.row("pointer", ui.Box { justify: .End, pad: ui.Insets { top: half, right: center - 0.5 } }) { mut v => v.rect("line", ui.Box { style: line, ..ui.Box.fixed(1.0, awaaz.look.Window.ONBOARDING_POINTER_LENGTH) }) }
+        v.row("caption", ui.Box { justify: .End, pad: ui.Insets { top: half, right: center - caption_width / 2.0 } }) { mut v => l.text(mut v, "text", caption, awaaz.look.Font.HISTORY_META, l.text_secondary()) }
+    }
+    v.describe_image("awaaz is here, in the menu bar among the status items by the clock")
+}
+
+const MENU_TITLES: [str; 4] = ["File", "Edit", "View", "Help"]
