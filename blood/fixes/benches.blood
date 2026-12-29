@@ -1,0 +1,28 @@
+namespace awaaz.fixes
+
+priv layer QuietSpelling: awaaz.words.SpellChecking {
+    fn guesses(_word: str) -> Option<Vec<str>> { .None }
+    fn knows(_word: str) -> bool { false }
+}
+
+/// Weighing one fix in a 60-word paste against 1,000 stored takes of 60 words, all of which are
+/// replayed: the store's own search would leave most out.
+pub fn bench_decide_over_1000_takes(mut b: std.perf.Bencher) -> u64 {
+    let said = awaaz.words.bench_take(60, awaaz.words.bench_dictionary(50))
+    let takes: Vec<awaaz.core.HeardTranscript> = [
+        awaaz.core.HeardTranscript { take_id: std.Uuid { hi: 1, lo: i }, started_at_ms: 0, text: said.clone() }
+        for i in 0..1000
+    ]
+    let before = "$said Log into etme and check it"
+    let fix = ObservedFix {
+        before: before.clone(), after: "$said Log into Aetme and check it"
+        shaped: awaaz.core.ShapedText.from_heard(before), take_id: std.Uuid { hi: 2, lo: 0 }, locale: "en_US", at_ms: 0
+    }
+    let made: u64 = 0
+    provide { QuietSpelling } {
+        while b.step() {
+            made += FixLearner.decide<std.Malformed>(fix, FixKnowledge {}, { _ => takes.clone() }).len()
+        }
+    }
+    made
+}

@@ -1,0 +1,32 @@
+namespace awaaz.fixes
+
+/// Grows a dragged selection to whole words.
+// ADR 0009 D43
+pub struct WordSnap {}
+
+/// `selection` over whole words, without the white space at either end; unchanged when it is empty
+/// or not within `text`.
+pub fn WordSnap.range(selection: awaaz.core.Range, text: str) -> awaaz.core.Range {
+    if selection.is_empty() || selection.hi > text.len() || !text.is_char_boundary(selection.lo)
+        || !text.is_char_boundary(selection.hi) { return selection }
+    let out = without_spaces(text, selection)
+    if out.is_empty() { return awaaz.core.Range { lo: selection.lo, hi: selection.lo } }
+    while out.lo > 0 && is_word_character(text, out.lo) {
+        let before = awaaz.words.glyph_before(text, out.lo)
+        if !is_word_character(text, before) { break }
+        out.lo = before
+    }
+    while out.hi < text.len() && is_word_character(text, out.hi)
+        && is_word_character(text, awaaz.words.glyph_before(text, out.hi)) {
+        out.hi = awaaz.words.glyph_at(text, out.hi).end
+    }
+    out
+}
+
+priv fn is_word_character(text: str, at: u64) -> bool {
+    let g = awaaz.words.glyph_at(text, at)
+    if awaaz.unicode.is_wordy(g.c) || (g.single && g.c == '_') { return true }
+    if !g.single || (g.c != 39 && g.c != 0x2019) || at == 0 || g.end >= text.len() { return false }
+    let before = awaaz.words.glyph_at(text, awaaz.words.glyph_before(text, at))
+    awaaz.unicode.is_letter(before.c) && awaaz.unicode.is_letter(awaaz.words.glyph_at(text, g.end).c)
+}

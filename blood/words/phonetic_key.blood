@@ -84,47 +84,88 @@ priv fn hash_of_key(key: [u8]) -> u64 {
     s.finished().hash
 }
 
-/// What a letter says after the first unless the one after it is among its `special` ones: one bit
-/// for each letter, the last for none.
-@derive(Copy)
-priv struct LetterSound { special: u32, sound: u8 }
+/// What a letter past the first says with the one after it, packed: from bit 0 the letters before it
+/// that keep it silent, one bit each, at bit 32 the sound, and above it [[ASKS]] and [[DIGRAPH]].
+priv const LETTER_PAIRS: [u64; 1024] = build_letter_pairs()
+/// More than the two letters decide, so [[say_letter]] is asked.
+priv const ASKS: u64 = 1 << 40
+/// The second letter is said with the first, unless the first is a letter said twice.
+priv const DIGRAPH: u64 = 1 << 41
 
-priv const LETTER_SOUNDS: [LetterSound; 27] = build_letter_sounds()
+/// The bit set when the letter has a sound, and the one set when that is W, H or Y.
+priv const SPEAKS: u64 = 42
+priv const SOFTLY: u64 = 43
 
-priv fn build_letter_sounds() -> [LetterSound; 27] {
-    let out: [LetterSound; 27] = [LetterSound { special: 0, sound: 0 }; 27]
+priv fn bits_of(letters: str) -> u64 {
+    let out: u64 = 0
+    let b: [u8] = letters
+    for c in b { out |= 1u64 << (c - 97).to_u64() }
+    out
+}
+
+priv fn build_letter_pairs() -> [u64; 1024] {
+    let out: [u64; 1024] = [0; 1024]
     for i in 0..26 {
-        let c = 97u8 + i.to_u8()
-        let special: str = match c {
-            'c' => "chieyk"
-            'd' => "g"
-            'g' => "hniey"
-            'h' | 'w' | 'y' => "aeiou"
-            'p' => "h"
-            's' => "hi"
-            't' => "hic"
-            'x' => "abcdefghijklmnopqrstuvwxyz{"
-            'b' => "{"
-            _ => ""
+        for j in 0..27 {
+            let c = 97u8 + i.to_u8()
+            let next = 97u8 + j.to_u8()
+            let silent = 1u64 << i
+            let flags: u64 = 0
+            let sound: u8 = match c {
+                'a' | 'e' | 'i' | 'o' | 'u' => 0
+                'c' => {
+                    silent = 0
+                    if next == 'h' || next == 'i' { flags = ASKS }
+                    if softens(next) { silent = bits_of("s") }
+                    if softens(next) { 'S' } else { 'K' }
+                }
+                'q' => 'K'
+                'k' => {
+                    silent |= bits_of("c")
+                    'K'
+                }
+                'b' => {
+                    if next == '{' { silent |= bits_of("m") }
+                    'B'
+                }
+                'd' => {
+                    if next == 'g' { flags = ASKS | DIGRAPH }
+                    'T'
+                }
+                'g' => {
+                    if next == 'h' { flags = ASKS | DIGRAPH }
+                    if next == 'n' { flags = ASKS }
+                    if softens(next) { silent |= bits_of("d") }
+                    if softens(next) { 'J' } else { 'K' }
+                }
+                'h' => {
+                    silent |= bits_of("aeioutscpg")
+                    if is_vowel(next) { 'H' } else { 0 }
+                }
+                'w' | 'y' => if is_vowel(next) { c - 32 } else { 0 }
+                'v' => 'F'
+                'z' => 'S'
+                'x' => {
+                    flags = ASKS
+                    0
+                }
+                'p' | 's' | 't' => {
+                    if next == 'h' { flags = DIGRAPH }
+                    if (c != 'p' && next == 'i') || (c == 't' && next == 'c') { flags = ASKS }
+                    if next != 'h' { c - 32 } else if c == 'p' { 'F' } else if c == 's' { 'X' } else { '0' }
+                }
+                _ => c - 32
+            }
+            if sound != 0 { flags |= 1 << SPEAKS }
+            if sound == 'W' || sound == 'H' || sound == 'Y' { flags |= 1 << SOFTLY }
+            out[i * 32 + j] = silent | (sound.to_u64() << 32) | flags
         }
-        let mask: u32 = 0
-        let b: [u8] = special
-        for n in b { mask |= 1u32 << (n - 97) }
-        let sound: u8 = match c {
-            'a' | 'e' | 'i' | 'o' | 'u' | 'h' | 'w' | 'y' | 'x' => 0
-            'c' | 'q' | 'g' => 'K'
-            'd' => 'T'
-            'v' => 'F'
-            'z' => 'S'
-            _ => c - 32
-        }
-        out[i] = LetterSound { special: mask, sound }
     }
     out
 }
 
-/// The [[SoundHash]] of the key of `letters`, which holds lowercase ASCII letters only. Most letters
-/// say one sound whatever is around them, so they are read from a table, without a branch.
+/// The [[SoundHash]] of the key of `letters`, which holds lowercase ASCII letters only. What most
+/// letters say is read from a table without a branch: a run's letters are too mixed to predict one.
 @overflow(wrap)
 priv fn hash_of_sound(letters: [u8]) -> SoundHash {
     let s = SoundHash { hash: 1, has_soft: false }
@@ -132,25 +173,39 @@ priv fn hash_of_sound(letters: [u8]) -> SoundHash {
     let b = letters[first.skip..]
     let n = b.len()
     if n == 0 { return s.finished() }
-    let step = say_letter(mut s, b, 0, first.letter, 0)
-    let previous: u8 = if step == 2 { b[1] } else { first.letter }
-    let i = step
+    let i = say_letter(mut s, b, 0, first.letter, 0)
+    let hash = s.hash
+    let soft: u64 = if s.has_soft { 1 } else { 0 }
+    let previous: u8 = if i == 2 && n > 1 { b[1] } else { first.letter }
     while i < n {
         let c = b[i]
         let next: u8 = if i + 1 < n { b[i + 1] } else { '{' }
-        let row = LETTER_SOUNDS[std.num.min((c - 97).to_u64(), 26)]
-        if (row.special >> ((next - 97) & 31)) & 1 != 0 {
+        let pair = LETTER_PAIRS[((c - 97).to_u64() * 32 + (next - 97).to_u64()) & 1023]
+        if (pair & (ASKS | DIGRAPH)) != 0 && ((pair & ASKS) != 0 || c == previous) {
+            s.hash = hash
+            if c == previous && c != 'c' {
+                // Said once, so what follows is said by itself.
+                i += 1
+                if (pair & DIGRAPH) == 0 || i >= n { continue }
+                previous = c
+                c = b[i]
+            }
             let took = say_letter(mut s, b, i, c, previous)
-            previous = if took == 2 { next } else { c }
+            hash = s.hash
+            if s.has_soft { soft = 1 }
             i += took
-        } else {
-            let said = std.u64.rotate_left(s.hash, 5) ^ row.sound.to_u64()
-            s.hash = if row.sound != 0 && (c != previous || c == 'c') { said } else { s.hash }
-            previous = c
-            i += 1
+            previous = b[std.num.min(i, n) - 1]
+            continue
         }
+        // One when the letter is heard, as arithmetic, since the compiler makes a branch of an `if`.
+        let is_said = (pair >> SPEAKS) & ~(pair >> (previous - 97)) & 1
+        let said = std.u64.rotate_left(hash, 5) ^ ((pair >> 32) & 0xFF)
+        hash ^= (hash ^ said) & (0 - is_said)
+        soft |= (pair >> SOFTLY) & is_said
+        previous = c
+        i += 1
     }
-    s.finished()
+    SoundHash { hash, has_soft: soft != 0 }.finished()
 }
 
 /// Appends the key of `letters`, which holds lowercase ASCII letters only.
