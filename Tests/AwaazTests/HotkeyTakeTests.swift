@@ -51,8 +51,8 @@ import Testing
             !coordinator.hasTakeInFlight && !key.watchesKeys && !showsLockBadge
         }
 
-        func storedTakes() -> Int {
-            (try? store.takes(limit: 10).count) ?? -1
+        func storedTakes(cancelled: Bool = false) -> Int {
+            (try? store.takes(limit: 10).count { $0.cancelled == cancelled }) ?? -1
         }
     }
 
@@ -190,14 +190,71 @@ import Testing
         }
     }
 
-    @Test func escapeDuringAHeldTakeStoresNothing() async throws {
+    // ADR 0001 D83
+    @Test func escapeDuringAHeldTakeKeepsItUnpasted() async throws {
         try await withRig { rig in
             rig.key.press(at: 0)
             #expect(await eventually { rig.recognizer.fed >= 10 })
             rig.key.key(53, at: 1)
             rig.key.release(at: 1.1)
             #expect(await eventually { rig.isAtRest })
+            let takes = try rig.store.takes(limit: 10)
+            let kept = try #require(takes.first)
+            #expect(takes.count == 1)
+            #expect(kept.cancelled)
+            #expect(kept.rawText == "hello there")
+            #expect(kept.receipt == nil)
+            #expect(rig.pastes.strokes == 0)
+            #expect(rig.pastes.texts.isEmpty)
+            rig.key.press(at: 5)
+            #expect(await eventually { rig.recognizer.sessionsStarted == 2 })
+            #expect(await eventually { rig.preview.isShown })
+            rig.key.release(at: 6)
+            #expect(await eventually { rig.storedTakes() == 1 })
+        }
+    }
+
+    // ADR 0001 D83
+    @Test func escapeHidesThePillBeforeTheTakeIsSaved() async throws {
+        let recognizer = FakeRecognizer(takes: ["hello there"], finishHangs: true)
+        try await withRig(recognizer: recognizer) { rig in
+            rig.key.press(at: 0)
+            #expect(await eventually { rig.recognizer.fed >= 10 })
+            rig.key.key(53, at: 1)
+            #expect(await eventually { rig.recognizer.finishesWaiting == 1 })
+            #expect(rig.preview.phase == .idle)
+            #expect(rig.coordinator.activity == .idle)
+            #expect(rig.storedTakes(cancelled: true) == 0)
+            try #require(
+                await rig.clock.run(budget: TakeCoordinator.liveBudget + .seconds(1)) {
+                    rig.storedTakes(cancelled: true) == 1
+                })
+        }
+    }
+
+    // ADR 0001 D83
+    @Test func anotherKeyMidSentenceKeepsTheTakeUnpasted() async throws {
+        try await withRig { rig in
+            rig.key.press(at: 0)
+            #expect(await eventually { rig.recognizer.fed >= 10 })
+            rig.key.key(8, at: 1)
+            rig.key.release(at: 1.1)
+            #expect(await eventually { rig.isAtRest })
+            #expect(rig.storedTakes(cancelled: true) == 1)
+            #expect(rig.pastes.strokes == 0)
+        }
+    }
+
+    // ADR 0001 D83
+    @Test func escapeOverSilenceStoresNothing() async throws {
+        try await withRig(recognizer: FakeRecognizer(takes: [""])) { rig in
+            rig.key.press(at: 0)
+            #expect(await eventually { rig.recognizer.fed >= 10 })
+            rig.key.key(53, at: 1)
+            rig.key.release(at: 1.1)
+            #expect(await eventually { rig.isAtRest })
             #expect(rig.storedTakes() == 0)
+            #expect(rig.storedTakes(cancelled: true) == 0)
         }
     }
 
@@ -244,6 +301,7 @@ import Testing
             rig.key.key(53, at: 10)
             #expect(await eventually { rig.isAtRest })
             #expect(rig.storedTakes() == 0)
+            #expect(rig.pastes.strokes == 0)
         }
     }
 

@@ -27,6 +27,16 @@ import Testing
         #expect(HistoryRow(Self.record()).didNotLand)
     }
 
+    // ADR 0001 D83
+    @Test func aCancelledTakeIsNoMissUntilItIsPastedAgain() {
+        var record = Self.record()
+        record.cancelled = true
+        #expect(!HistoryRow(record).didNotLand)
+        #expect(HistoryRow(record).isCancelled)
+        record.receipt = Self.receipt
+        #expect(!HistoryRow(record).isCancelled)
+    }
+
     @Test(arguments: ["", " ", "\n\t"])
     func aBlankTakeIsNeverAMiss(text: String) {
         #expect(!MissedTake.didNotLand(Self.record(finalText: text)))

@@ -58,7 +58,7 @@ The app puts its key window's focused field back a moment after it is in front.
 
 Where: `Sources/Awaaz/Take/MissedTake.swift` (MissedTake)
 
-What "did not land" means for a stored take: its text never went into a field, so the Takes page marks it and offers Paste again. The rule reads only the record: a take did not land when it has no paste receipt and its final text has something in it. A receipt is written only when the Cmd+V was posted into an editable, non-secure field, so its absence covers every take that ended on the clipboard (no field was focused, or the paste failed), in a password field (refused), or held in Awaaz Dev's lab with pasting off; the store does not keep which of these it was. Cancelled takes and takes in which nothing was heard never reach the store, so they cannot be misses; a blank final text is excluded anyway, as there is nothing to paste. Raw and rewrite takes count like any other: they paste the same way. Paste again writes a receipt, so a take it lands stops being a miss. `TakeStore.stats` counts misses by the same rule.
+What "did not land" means for a stored take: its text never went into a field, so the Takes page marks it and offers Paste again. The rule reads only the record: a take did not land when it has no paste receipt and its final text has something in it. A receipt is written only when the Cmd+V was posted into an editable, non-secure field, so its absence covers every take that ended on the clipboard (no field was focused, or the paste failed), in a password field (refused), or held in Awaaz Dev's lab with pasting off; the store does not keep which of these it was. A take the person cancelled is stored and marked as cancelled (D83), and is no miss: it was never meant to land. A take in which nothing was heard never reaches the store; a blank final text is excluded anyway, as there is nothing to paste. Raw and rewrite takes count like any other: they paste the same way. Paste again writes a receipt, so a take it lands stops being a miss. `TakeStore.stats` counts misses by the same rule.
 
 ### D10. Take audio held only until stored
 
@@ -148,7 +148,7 @@ The locked take starts; a take still finishing carries on in the background.
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.LockStart.replaceTapTake)
 
-The lock's own first tap started a take that is still finishing: it is cancelled silently, as Escape would, and the locked take starts.
+The lock's own first tap started a take that is still finishing: it is discarded silently, with nothing saved (D83), and the locked take starts.
 
 ### D25. Pause lets the take in flight finish
 
@@ -214,7 +214,7 @@ The first tap's take was dropped, which let a carry go on; the locked take joins
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.hotkeyDown)
 
-A take that never ended after its release would block every take after it in line: it is dropped, as Escape would drop it, and this press starts afresh.
+A take that never ended after its release would block every take after it in line: it is discarded, with nothing saved (D83), and this press starts afresh.
 
 ### D36. Each take gets a fresh vocabulary machine
 
@@ -298,7 +298,7 @@ Pastes the take's text once every take started before it has inserted, so takes 
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.insert)
 
-A take said while another was carried joins it: both go where this one lands, the carried words first. It joins only once its field has been read and it still runs, so a take Escape ends during that read leaves the carry running, as Escape at any earlier point does (ADR 0005 D254).
+A take said while another was carried joins it: both go where this one lands, the carried words first. It joins only once its field has been read and it still runs, so a take Escape cancels during that read leaves the carry running, as Escape at any earlier point does (ADR 0005 D254).
 
 ### D51. Paste by hand ends the carry card
 
@@ -473,3 +473,15 @@ A take's capture and recognition each have several tasks and flags that live and
 Where: `Sources/Awaaz/Take/RecognizerLine.swift` (RecognizerLine), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.line, TakeCoordinator.hear(audio:locale:shaped:updates:)), `Sources/Awaaz/Take/Turn.swift` (Turn)
 
 Takes, other apps' requests and meeting pieces share one recognizer (D66), and the code that hands it between them lived in TakeCoordinator beside the take pipeline, so meetings and remote requests reached into the take coordinator for it. `RecognizerLine` owns who holds the recognizer, the turns waiting for it, putting it away and noticing it is stuck (D74, D76), remote requests (D75, D77) and meeting pieces (D71, D72). The take coordinator creates one line from its parts and tells it when takes hold the recognizer; meetings, the remote door and the menu use that same line. A remote request's text is still shaped by the coordinator, which owns cleanup (0008 D141), after the line has heard it.
+
+### D83. A take cancelled after words were heard is saved, never pasted
+
+Where: `Sources/AwaazCore/TakeMachine.swift` (TakeMachine.isCancelled, TakeMachine.handle(_:)), `Sources/AwaazCore/TakeEvent.swift` (TakeEvent.escape, TakeEvent.discard), `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.cancelled), `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator.letGo(take:), TakeCoordinator.insertIsOver(take:)), `Sources/Awaaz/History/HistoryRow.swift` (HistoryRow.isCancelled), `Sources/Awaaz/History/CancelledLabel.swift` (CancelledLabel), `Tests/AwaazCoreTests/TakeMachineTests.swift` (TakeMachineTests.escapeWhileSpeakingHearsTheTakeOutAndStoresItUnpasted), `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.escapeDuringAHeldTakeKeepsItUnpasted, HotkeyTakeTests.escapeHidesThePillBeforeTheTakeIsSaved, HotkeyTakeTests.anotherKeyMidSentenceKeepsTheTakeUnpasted, HotkeyTakeTests.escapeOverSilenceStoresNothing), `Tests/AwaazTests/MissedTakeTests.swift` (MissedTakeTests.aCancelledTakeIsNoMissUntilItIsPastedAgain), `Tests/AwaazE2ETests/HotkeyTests.swift` (Hotkey.storedCancelledTake(_:), Hotkey.waitForWords(_:))
+
+Escape used to throw the take away: nothing was pasted, and nothing was in Takes either, so a sentence cancelled by mistake was lost. Escape now means only "do not paste this". The recording stops as at a release, the recognizer hears the take out, and the take is shaped and saved with its sound, by the same steps as any other take, except that it never reaches the insert. Saving the live words at the moment of Escape instead was rejected: they trail the voice, so the last words would be missing.
+
+The pill goes at once and the take finishes in the background, as a released take does when a new press comes, so the next press does not wait for the person to see it end. It no longer blocks Undo Last Take, since it will not paste (D78). Its press and screen reads stop at Escape as before (ADR 0006 D49), so a take cancelled before those reads end is saved without what they would have found. Escape after the release, while the take is being written or its field is read, keeps it the same way. Escape once the text has landed changes nothing.
+
+Another key pressed with the hotkey's modifiers (ADR 0004 D35) follows the same rule, since it also ends a take in the middle of a sentence. In both cases the take is saved only when words were already heard. A shortcut such as Command C ends its take before any word, so shortcuts do not fill Takes. The two cancels Awaaz makes itself, the first tap of a lock (D24) and a take that never ended (D35), use `discard` and save nothing.
+
+Takes, Today and its day trace call such a take Cancelled. It is not counted as a take that did not land and has no warning color, because the person chose it. Copy, Fix a word and Paste again work on it, and Paste again gives it a receipt, after which it is a pasted take like any other. The first take that onboarding waits for is one that was not cancelled.

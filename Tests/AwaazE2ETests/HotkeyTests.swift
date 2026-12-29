@@ -23,12 +23,30 @@ extension E2E {
             app.landings.first?.trimmingCharacters(in: .whitespaces)
         }
 
-        static func storedOneTake(_ app: AppSession) async throws {
-            let expected = app.fixture.takes.count + 1
-            try await Wait.until("one take stored", timeout: .seconds(10)) {
+        static func storedOneTake(
+            _ app: AppSession, afterCancelled cancelled: Int = 0
+        ) async throws {
+            let expected = app.fixture.takes.count + cancelled + 1
+            try await Wait.until("one landed take stored", timeout: .seconds(10)) {
                 app.storedTakes == expected
             }
             #expect(app.landings.count == 1)
+        }
+
+        // ADR 0001 D83
+        static func storedCancelledTake(_ app: AppSession) async throws {
+            let expected = app.fixture.takes.count + 1
+            try await Wait.until("the cancelled take stored", timeout: .seconds(10)) {
+                app.storedTakes == expected
+            }
+            #expect(app.landings.isEmpty)
+        }
+
+        // ADR 0001 D83
+        static func waitForWords(_ app: AppSession) async throws {
+            try await Wait.until("the words on the pill", timeout: .seconds(10)) {
+                app.pillWindow?.first(.containing(heard)) != nil
+            }
         }
 
         static func lockedTake(
@@ -63,16 +81,17 @@ extension E2E {
         }
 
         // ADR 0004 D46
-        @Test func escapeOnALockedTakeStoresNothing() async throws {
+        @Test func escapeOnALockedTakeKeepsItUnpasted() async throws {
             try await Self.withTakes { app in
                 app.keys(.doubleTap)
                 try await app.waitForLock()
+                try await Self.waitForWords(app)
                 app.keys(.escape)
                 try await Wait.until("the lock badge to go") { app.pill?.showsLockBadge != true }
                 try await app.waitForPillGone()
-                #expect(app.landings.isEmpty)
+                try await Self.storedCancelledTake(app)
                 try await Self.lockedTake(app)
-                try await Self.storedOneTake(app)
+                try await Self.storedOneTake(app, afterCancelled: 1)
             }
         }
 
@@ -129,16 +148,17 @@ extension E2E {
         }
 
         // ADR 0004 D49
-        @Test func escapeOnATappedTakeStoresNothing() async throws {
+        @Test func escapeOnATappedTakeKeepsItUnpasted() async throws {
             try await Self.withTakes(tapsToToggle: true) { app in
                 app.keys(.tap)
                 try await app.waitForLock()
+                try await Self.waitForWords(app)
                 app.keys(.escape)
                 try await Wait.until("the lock badge to go") { app.pill?.showsLockBadge != true }
                 try await app.waitForPillGone()
-                #expect(app.landings.isEmpty)
+                try await Self.storedCancelledTake(app)
                 try await Self.lockedTake(app, lockingWith: .tap)
-                try await Self.storedOneTake(app)
+                try await Self.storedOneTake(app, afterCancelled: 1)
             }
         }
 
@@ -147,6 +167,7 @@ extension E2E {
             try await Self.withTakes(tapsToToggle: true) { app in
                 app.keys(.tap)
                 try await app.waitForLock()
+                try await Self.waitForWords(app)
                 app.keys(.escape, .tap)
                 try await app.waitForLock()
                 app.keys(.tap)
@@ -154,7 +175,7 @@ extension E2E {
                     app.landings.count == 1
                 }
                 try await app.waitForPillGone()
-                try await Self.storedOneTake(app)
+                try await Self.storedOneTake(app, afterCancelled: 1)
             }
         }
 

@@ -580,7 +580,7 @@ as Keep takes for does, a few takes at a time (D124). Fix outcomes left by takes
 
 Where: `Sources/AwaazStore/TakeStore+Stats.swift` (TakeStore.stats(from:to:calendar:))
 
-The count and the time spoken are summed in SQL. Words, hours and misses are folded in Swift over a narrow projection of the span (start, final text, whether a receipt is there), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
+The count and the time spoken are summed in SQL. Words, hours and misses are folded in Swift over a narrow projection of the span (start, final text, whether a receipt is there, whether it was cancelled), so they split and trim exactly as the history does: SQLite has no whitespace split, and its local time is the process's zone, not `calendar`'s. A week of heavy use is under a thousand short texts read through the startedAt index, so no stored word count and no migration.
 
 ### D98. Late receipts: Paste again and carried takes
 
@@ -805,3 +805,9 @@ Every transaction waits for the disk, so one for each take of a selection froze 
 The audio is read before anything is deleted, since an undo needs it (D24). A take whose audio cannot be read stays, and the others go. The files go after the transaction; one that will not go is told to the person and swept later (D101), and its take can still be undone.
 
 An undo is asked for only once, so when its one transaction fails the takes are put back one at a time, oldest first, up to the one that fails: a full disk costs as few takes as it can. An error of a delete or an undo is set after the lists are read again, since reading them clears it.
+
+### D126. v19 marks the takes the person cancelled
+
+Where: `Sources/AwaazStore/Migrations.swift` (Migrations v19), `Sources/AwaazStore/TakeRow.swift` (TakeRow.cancelled), `Sources/AwaazStore/TakeRecord.swift` (TakeRecord.cancelled), `Sources/AwaazStore/TakeStore+Stats.swift` (TakeStore.stats(from:to:calendar:)), `Tests/AwaazStoreTests/TakeStoreTests.swift` (aCancelledTakeStaysCancelledInTheStoreAndItsExport), `Tests/AwaazStoreTests/TakeStatsTests.swift` (onlyATakeWithTextAndNoReceiptDidNotLand)
+
+A cancelled take is saved without a receipt (ADR 0001 D83), and so is a take that found no field, so the receipt cannot tell them apart. The `cancelled` column does. Every take saved before was not cancelled, since cancelled takes were not saved, so the column defaults to false. The export writes the key only for a cancelled take, and a file without it reads as not cancelled. Stats count a cancelled take's words and time as spoken, and never count it as one that did not land. The migration adds a column with no foreign key, so it skips the check of every foreign key as v17 does (D118).
