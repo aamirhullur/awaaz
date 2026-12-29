@@ -216,11 +216,11 @@ Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
 
 Leniently, so a key this build cannot read falls back to Fn and nothing else is lost.
 
-### D36. Settings lists and flags decode leniently
+### D36. A stored setting that cannot be read takes its default, and the rest stay
 
-Where: `Sources/AwaazCore/Settings.swift` (Settings.init(from:))
+Where: `Sources/AwaazCore/Settings.swift` (Settings.load(from:fallback:), Settings.init(from:)), `Tests/AwaazCoreTests/SettingsTests.swift` (SettingsTests.oneUnreadableValueKeepsTheRest())
 
-Leniently: a list or flag that does not decode takes its default rather than throwing every other setting back to the defaults. Builds before the switch stored one choice of three, which maps onto it.
+A value that does not decode takes its default rather than throwing every other setting back to the defaults, such as a time to keep takes that only a newer build knows. Each setting used to see to that in its own line of the decoder, and nine did not, so one of them unreadable lost the hotkey, the microphones and everything else, for good at the next change (found by reading, 2026-12-29). Now `load` sees to it for all of them, the ones added later too: when the decode names the key it stopped at, that key is left out and the rest are decoded again. The test damages every stored key in turn. Builds before the switch stored one choice of three, which maps onto it.
 
 ### D37. Legacy retention days map to longer choice
 
