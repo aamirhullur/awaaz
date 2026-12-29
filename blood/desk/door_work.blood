@@ -1,0 +1,209 @@
+/// The loop's side of what other apps ask: the line for the recognizer, and what the pages show of it.
+namespace awaaz.desk
+
+/// A file in line for the recognizer, or being heard.
+struct Outsider {
+    /// The ask's number at the door.
+    ask: u64
+    id: std.Uuid
+    turn: awaaz.take.Turn
+    /// The app's own descriptor of the file: the asker's closes with the answer, which may come before the engine is through.
+    fd: i32
+    locale: str
+    is_shaped: bool
+    job: Option<u64> = .None
+    /// When it counts as stuck, once its length is known.
+    due_ms: Option<i64> = .None
+    is_answered: bool = false
+}
+
+pub struct DoorWork {
+    outsiders: Vec<Outsider> = []
+    shown: Option<awaaz.app.HearingFacts> = .None
+}
+
+fn line_ns(ms: i64) -> u64 { std.num.max(ms, 0).to_u64() * 1_000_000 }
+
+fn Desk.allow_others(mut d: Desk, hands: Hands, may: awaaz.core.Access.Set) {
+    d.show_facts(hands)
+    if hands.beside.door is .Some(door) { let _ = door.may.send(may) }
+}
+
+/// Tells the socket's tasks what they answer with, when it changed.
+fn Desk.show_facts(mut d: Desk, hands: Hands) {
+    let .Some(door) = hands.beside.door else { return }
+    let facts = d.app.hearing_facts(d.version, d.takes.line.accepts_remote_request())
+    if d.door.shown is .Some(before) && before == facts { return }
+    door.door.with({ x => x.desk.show(facts) })
+    d.door.shown = .Some(facts)
+}
+
+/// Takes in what other apps asked since the last call; true when they asked something.
+fn Desk.door_told(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let .Some(door) = hands.beside.door else { return false }
+    let fresh: Vec<DoorAsk> = []
+    let dropped: Vec<u64> = []
+    door.door.with({ x => x.asks.with { mut all =>
+        for i in 0..all.len() {
+            if !all[i].is_seen {
+                all[i].is_seen = true
+                fresh.push(all[i].clone())
+            }
+            if all[i].is_dropped && all[i].answer is .None { dropped.push(all[i].id) }
+        }
+    } })
+    let noted = door.door.with({ x => x.desk.take_asks() })
+    let signals = door.door.with({ x => x.desk.take_signals() })
+    d.app.note_asks(noted)
+    for one in signals {
+        let signal = said_in_meet(one.signal)
+        let call = one.call.to_i64()
+        d.with_recorder({ mut r, now => r.meet_said(signal, call, now) })
+    }
+    for ask in fresh { d.outsider_came(hands, ask) }
+    for ask in dropped {
+        for one in d.door.outsiders.clone() {
+            if one.ask != ask || one.is_answered { continue }
+            let _ = d.takes.line.hand_over_remote(line_ns(wall_ms()))
+            d.outsider_gives_way(hands, one.id, .Cancelled)
+        }
+    }
+    !fresh.is_empty() || !dropped.is_empty() || !noted.is_empty() || !signals.is_empty()
+}
+
+fn said_in_meet(signal: awaaz.remote.MeetSignal) -> awaaz.models.MeetSignal {
+    match signal {
+        .Roster { names, code } => .Roster { names: names.clone(), code: code.clone() }
+        .Speaking { name, start_ms } => .Speaking { name: name.clone(), start_ms }
+        .Stopped { name, end_ms } => .Stopped { name: name.clone(), end_ms }
+        .Muted(value) => .Muted { value }
+        .Left => .Left
+    }
+}
+
+fn answer_ask_at_door(hands: Hands, ask: u64, answer: Result<awaaz.app.HeardFile, awaaz.remote.TranscribeFailure>) {
+    let .Some(door) = hands.beside.door else { return }
+    door.door.with({ x => x.asks.with { mut all => for i in 0..all.len() { if all[i].id == ask { all[i].answer = .Some(answer.clone()) } } } })
+}
+
+// ADR 0001 D75
+fn Desk.outsider_came(mut d: Desk, hands: Hands, ask: DoorAsk) needs { DeskHost } {
+    let .Ok(id) = try std.Uuid.v7() else {
+        answer_ask_at_door(hands, ask.id, .Err(.Internal))
+        return
+    }
+    match try d.takes.line.begin_remote(id) {
+        .Err(.Stuck) => answer_ask_at_door(hands, ask.id, .Err(.Stuck))
+        .Err(.Busy) => answer_ask_at_door(hands, ask.id, .Err(.Busy))
+        .Ok(turn) => {
+            match move try std.os.open("/dev/fd/${ask.audio}", std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK, 0) {
+                .Ok(own) => {
+                    d.door.outsiders.push(Outsider { ask: ask.id, id, turn, fd: std.os.into_raw(move own), locale: ask.locale.clone(), is_shaped: ask.is_shaped })
+                    d.hear_outsiders(hands)
+                }
+                .Err(_) => {
+                    answer_ask_at_door(hands, ask.id, .Err(.FileUnreadable))
+                    d.carry_out(hands, d.takes.remote_ended(id, turn, wall_ms()))
+                }
+            }
+        }
+    }
+}
+
+// ADR 0001 D76
+/// Starts whoever's turn has come.
+fn Desk.hear_outsiders(mut d: Desk, hands: Hands) needs { DeskHost } {
+    if d.door.outsiders.is_empty() { return }
+    let stuck: Vec<Outsider> = []
+    for i in 0..d.door.outsiders.len() {
+        if d.door.outsiders[i].job is .Some(_) || d.door.outsiders[i].is_answered { continue }
+        match d.takes.line.free(d.door.outsiders[i].turn) {
+            .Waits => {}
+            .Stuck => stuck.push(d.door.outsiders[i].clone())
+            .Yes => {
+                d.last_job += 1
+                d.door.outsiders[i].job = .Some(d.last_job)
+                let file = awaaz.hear.FileRequest { path: "/dev/fd/${d.door.outsiders[i].fd}", locale: d.door.outsiders[i].locale.clone(), vocabulary: d.takes.rules.vocabulary.words.clone() }
+                if !hands.hearing.send(.File { job: d.last_job, file }) { stuck.push(d.door.outsiders[i].clone()) }
+            }
+        }
+    }
+    for one in stuck {
+        answer_ask_at_door(hands, one.ask, .Err(.Stuck))
+        d.outsider_ended(hands, one)
+    }
+}
+
+// ADR 0001 D77
+/// The recognizer was taken from a request, for a take, for a meeting's end or because it is stuck: the asker is answered now, and the engine ends later.
+fn Desk.outsider_gives_way(mut d: Desk, hands: Hands, id: std.Uuid, failure: awaaz.remote.TranscribeFailure) needs { DeskHost } {
+    for one in d.door.outsiders.clone() {
+        if one.id != id { continue }
+        if !one.is_answered { answer_ask_at_door(hands, one.ask, .Err(failure)) }
+        if one.job is .Some(job) {
+            for i in 0..d.door.outsiders.len() { if d.door.outsiders[i].id == id { d.door.outsiders[i].is_answered = true } }
+            let _ = hands.hearing.cancel(job)
+        } else { d.outsider_ended(hands, one) }
+    }
+}
+
+/// `TakeCoordinator.Effect.CancelRemote`: past its deadline a request is stuck, and otherwise a take or a meeting took its place.
+fn Desk.cancel_outsider(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } {
+    let failure: awaaz.remote.TranscribeFailure = .Cancelled
+    for one in d.door.outsiders { if one.id == id && one.due_ms is .Some(at) && at <= wall_ms() { failure = .Stuck } }
+    d.outsider_gives_way(hands, id, failure)
+}
+
+fn Desk.outsider_ended(mut d: Desk, hands: Hands, one: Outsider) needs { DeskHost } {
+    d.door.outsiders.retain({ other => other.id != one.id })
+    std.os.close_quiet(std.os.from_raw(one.fd))
+    d.carry_out(hands, d.takes.remote_ended(one.id, one.turn, wall_ms()))
+}
+
+/// What the engine told of a file; false when it is of something else.
+fn Desk.outsider_heard(mut d: Desk, hands: Hands, told: awaaz.hear.HearAnswer) -> bool needs { DeskHost } {
+    let job = match told {
+        .FileBegan { job, .. } | .Partial { job, .. } | .FileHeard { job, .. } | .FileFailed { job, .. } | .Cancelled { job } => job
+        _ => return false
+    }
+    let at: Option<u64> = .None
+    for i in 0..d.door.outsiders.len() { if d.door.outsiders[i].job == .Some(job) { at = .Some(i) } }
+    let i = at ?? return false
+    let one = d.door.outsiders[i].clone()
+    match told {
+        .FileBegan { seconds, .. } => {
+            let audio_ns = (seconds * 1_000_000_000.0).to_u64()
+            d.door.outsiders[i].due_ms = .Some(wall_ms() + ((audio_ns + d.takes.line.release_deadline_ns) / 1_000_000).to_i64())
+            d.takes.line.remote_opened(one.id, audio_ns, line_ns(wall_ms()))
+        }
+        .Partial { update, .. } => if !one.is_answered && hands.beside.door is .Some(door) {
+            let text = update.text()
+            door.door.with({ x => x.asks.with { mut all => for k in 0..all.len() { if all[k].id == one.ask { all[k].update = .Some(text.clone()) } } } })
+        }
+        .FileHeard { heard, .. } => {
+            let text = if one.is_shaped { d.takes.rules.remote(heard.text, one.locale) } else { heard.text.clone() }
+            if !one.is_answered { answer_ask_at_door(hands, one.ask, .Ok(awaaz.app.HeardFile { text, heard_ns: (heard.seconds * 1_000_000_000.0).to_u64() })) }
+            d.outsider_ended(hands, one)
+        }
+        .FileFailed { failure, .. } => {
+            if !one.is_answered { answer_ask_at_door(hands, one.ask, .Err(failure)) }
+            d.outsider_ended(hands, one)
+        }
+        _ => {
+            if !one.is_answered { answer_ask_at_door(hands, one.ask, .Err(.Cancelled)) }
+            d.outsider_ended(hands, one)
+        }
+    }
+    true
+}
+
+/// The app's version in its Info.plist, or none when it names none.
+pub fn version_in(info: str) -> Option<str> {
+    let key = "<key>CFBundleShortVersionString</key>"
+    let at = std.bytes.find(info, 0, info.len(), key)
+    if at == info.len() { return .None }
+    let open = std.bytes.find(info, at, info.len(), "<string>")
+    let close = std.bytes.find(info, at, info.len(), "</string>")
+    if open == info.len() || close < open + 8 || !info[at + key.len()..open].trim().is_empty() { return .None }
+    .Some(info[open + 8..close].clone())
+}

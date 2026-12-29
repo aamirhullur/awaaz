@@ -185,3 +185,33 @@ test "the shortcuts copy, undo and keep the raw words, and follow what is record
         rig.release()
     }
 }
+
+test "Mark listens while a meeting records, and marks the moment" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let steps = read_steps("meeting start\nwait-for recording")?
+        let rig = Rig.new(dir.path())?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(dir.path()))
+            d.launch(rig.hands, [])
+            // An end-to-end run leaves the person's shortcuts alone.
+            d.app.is_e2e = false
+            d.settle(rig.hands)
+            assert rig.registered(.MarkMeeting) == NO_KEYS
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            d.settle(rig.hands)
+            assert rig.registered(.MarkMeeting) is .Some(_)
+            assert d.app.meetings.marked_minute is .None
+            assert d.told(rig.hands, combo_down(.MarkMeeting))
+            assert run_until(mut d, rig.hands, { d => d.app.meetings.marked_minute is .Some(_) })
+            d.end_meeting_at_quit(rig.hands)
+            d.settle(rig.hands)
+            assert rig.registered(.MarkMeeting) == NO_KEYS
+            d.release()
+        }
+        rig.release()
+    }
+}

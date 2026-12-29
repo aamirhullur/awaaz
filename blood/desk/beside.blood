@@ -1,0 +1,21 @@
+/// What works beside the takes on threads of its own: the download of the English model, and the socket other apps ask at.
+namespace awaaz.desk
+
+pub linear struct Beside {
+    downloads: Downloads
+    /// None until `Hands.open_door`, and in a run no other app may ask.
+    door: Option<DoorHands>
+}
+
+pub fn Beside.new() -> Beside { Beside { downloads: Downloads.new(), door: Option<DoorHands>.None } }
+
+fn Beside.close(b: Beside) {
+    b.downloads.close()
+    if b.door is .Some(door) { door.close() }
+}
+
+fn Beside.release(move b: Beside) {
+    let Beside { downloads, door } = move b
+    downloads.release()
+    if move door is .Some(open) { open.release() }
+}

@@ -78,7 +78,8 @@ pub struct FileRequest {
 pub fn hear_file(request: FileRequest, began: f64 -> (), updates: awaaz.speech.TranscriptUpdate -> ()) -> HeardFile
     needs { std.sys.Fs, AudioFileReading, awaaz.speech.SpeechRecognizing, HearingStop, std.Log } fails { awaaz.remote.TranscribeFailure }
 {
-    let kind = match try std.sys.Fs.stat(request.path) { .Ok(stat) => stat.kind, .Err(_) => fail .FileUnreadable }
+    // On Linux `/dev/fd/<n>` is a link, and `stat` does not follow one.
+    let kind = match try std.sys.Fs.stat(std.path.resolve(request.path) ?? request.path) { .Ok(stat) => stat.kind, .Err(_) => fail .FileUnreadable }
     // ADR 0010 D101
     if kind != .File { fail .UnsupportedAudio }
     let info = match try AudioFileReading.open(request.path) { .Ok(found) => found, .Err(_) => fail .UnsupportedAudio }

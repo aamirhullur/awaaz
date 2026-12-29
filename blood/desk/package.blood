@@ -28,6 +28,8 @@ Package {
         Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.take", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.app", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.download", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "awaaz.hear", caps: [.Clock, .Fs, .Net, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.remote", caps: [.Clock, .Fs, .Net, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.record", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
@@ -42,5 +44,6 @@ Package {
         Dep { name: "awaaz.coreml", allow_ffi: true }
         Dep { name: "awaaz.defaults.mac", allow_ffi: true }
     ]
+    test_deps: [Dep { name: "awaaz.command", caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler], allow_ffi: true }]
     ffi: Ffi { symbols: ["getpid", "proc_pidinfo"] }
 }

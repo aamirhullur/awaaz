@@ -171,6 +171,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
     }
     d.playback.stop()
     d.end_meeting_at_quit(hands)
+    d.prune_at_quit(hands)
     seen.release()
 }
 
@@ -215,7 +216,7 @@ fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { D
     if e.kind == awaaz.input.EVENT_COMBO_DOWN && d.shortcut_pressed(hands, e.tag) { return true }
     match e.kind {
         // Their channels are read once in each turn.
-        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT => return false
+        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT | EVENT_BESIDE => return false
         awaaz.appkit.EVENT_MENU_OPENS => d.app.menu_opened(Outside.option_held(), wall_ms())
         awaaz.appkit.EVENT_PLAYER_ENDED => d.player_ended(e)
         EVENT_KEY_EDGES => if edge_of(e) is .Some(edge) { d.key_edge(hands, edge) }

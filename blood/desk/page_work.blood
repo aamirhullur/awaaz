@@ -230,6 +230,7 @@ fn dictionary_filters(m: awaaz.models.VocabularyModel) -> PageMenu {
 fn Desk.settings_opened(mut d: Desk) needs { DeskHost } {
     d.settings.microphones = Outside.microphones()
     d.settings.boxes = d.takes.boxes.memory.trusted_apps()
+    d.settings.english_size = d.english_size()
     if !d.keys.are_read { d.read_shortcuts() }
     d.settings.languages = [awaaz.screens.Language { identifier: "en_US", name: "English (United States)" }]
     d.settings.language_name = "English (United States)"
@@ -355,6 +356,9 @@ fn Desk.follow_welcome(mut d: Desk) needs { std.sys.Clock } {
     if !d.onboarding_open { return }
     d.welcome.hotkey = d.app.stored.main.hotkey.clone()
     d.welcome_page.taps_to_toggle = d.app.stored.main.taps_to_toggle
+    d.welcome.english = d.app.english.phase.clone()
+    d.welcome.downloads_english = d.app.english.downloads()
+    d.welcome.english_size = d.english_size()
     if d.welcome.permissions != d.app.permissions { d.welcome.refreshed(d.app.permissions.clone()) }
     if !d.app.history.rows.is_empty() {
         let row: view awaaz.models.HistoryRow = d.app.history.rows[0]

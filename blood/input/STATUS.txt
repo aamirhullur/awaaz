@@ -18,6 +18,8 @@ PORTED, by Swift file
                                  stays, a key tap only while keys count. Decisions are in awaaz.hotkey.
   KeyboardShortcuts' combos      combos.blood, over RegisterEventHotKey, press and release both.
   GlobalCarryEvents              carry.blood
+  HotkeyRecorderModel's monitors record_keys.blood: a local monitor whose keys come as events; also
+                                 whether a shortcut is held, and whether macOS uses it. IR only.
 PARTLY
   AccessibilityRequests          the decisions (focused_for_request, RequestPlace); the hop to
                                  another thread is the caller's.

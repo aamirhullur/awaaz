@@ -217,8 +217,12 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.with_recorder({ mut r, now => r.dictation_ended(at_ms, now) })
             []
         }
-        // The learning from fixes and the other apps' requests are not joined yet.
-        .PrepareCutter | .CancelRemote { .. } | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
+        .CancelRemote { request } => {
+            d.cancel_outsider(hands, request)
+            []
+        }
+        // The learning from fixes is not joined yet.
+        .PrepareCutter | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
     }
 }
 

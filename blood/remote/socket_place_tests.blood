@@ -15,7 +15,7 @@ fn info(bundle_id: str) -> str { """
 
 test "the command inside each app finds only that app" {
     provide { Machine } {
-        for (bundle_id, folder) in [("com.razah.awaaz", "Awaaz"), ("com.razah.awaaz.dev", "Awaaz Dev")] {
+        for (bundle_id, folder) in [("com.razah.awaaz", "Awaaz"), ("com.razah.awaaz.dev", "Awaaz Dev"), ("com.razah.awaaz.blood", "Awaaz-Blood")] {
             let dir = make_folder()?
             defer std.r#test.TempDir.close_quiet(move dir)
             let contents = "${dir.path()}/$folder.app/Contents"

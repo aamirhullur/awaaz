@@ -7,19 +7,22 @@ pub linear struct Hands {
     pub ear: Ear
     pub meeting: MeetingHands
     pub keeper: Keeper
+    beside: Beside
 }
 
-pub fn Hands.new(move hearing: awaaz.hear.Hearing, move ear: Ear, move meeting: MeetingHands, move keeper: Keeper) -> Hands { Hands { hearing, ear, meeting, keeper } }
+pub fn Hands.new(move hearing: awaaz.hear.Hearing, move ear: Ear, move meeting: MeetingHands, move keeper: Keeper) -> Hands { Hands { hearing, ear, meeting, keeper, beside: Beside.new() } }
 
 pub fn Hands.close(h: Hands) {
     h.ear.close()
     h.hearing.close()
     h.meeting.close()
     h.keeper.close()
+    h.beside.close()
 }
 
 pub fn Hands.release(move h: Hands) needs { awaaz.db.Db } {
-    let Hands { hearing, ear, meeting, keeper } = move h
+    let Hands { hearing, ear, meeting, keeper, beside } = move h
+    beside.release()
     meeting.release()
     ear.release()
     keeper.release()
@@ -91,6 +94,12 @@ pub struct Desk {
     pub stored: u64 = 0
     pub meeting: MeetingHost = MeetingHost {}
     pub keys: KeyWork = KeyWork {}
+    door: DoorWork = DoorWork {}
+    /// What other apps are told the app's version is.
+    version: str
+    model_source: Option<ModelSource>
+    /// Whether the engine loads a model that was just downloaded.
+    loads_english: bool = false
     paster: awaaz.insert.Paster = awaaz.insert.Paster.new(awaaz.insert.RESTORE_DELAY_NS)
     jobs: Vec<Job> = []
     last_job: u64 = 0
@@ -126,6 +135,9 @@ pub struct DeskStart {
     pub place: awaaz.app.StorePlace
     pub icons: awaaz.screens.AppIcons
     pub is_dark: bool = false
+    pub version: str = "unknown"
+    /// Where to download the English model from, in a run that does.
+    pub model_source: Option<ModelSource> = .None
 }
 
 pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk needs { std.sys.Clock } {
@@ -135,14 +147,14 @@ pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk ne
     takes.system_locale = start.app.system_locale.clone()
     takes.pastes = stored.pastes
     takes.set_tap_toggles(stored.main.taps_to_toggle)
-    let DeskStart { app, place, icons, is_dark } = move start
+    let DeskStart { app, place, icons, is_dark, version, model_source } = move start
     let hotkey = stored.main.hotkey.clone()
     let placement = stored.preview_placement.clone()
     let state = awaaz.app.AppState.new(move stored, app, now)
     let summary = awaaz.screens.today_summary(state.history, state.vocabulary, now)
     let store_path = place.directory.clone()
     let d = Desk {
-        app: state, takes, icons, place, models, look: awaaz.look.Look { dark: is_dark }, privacy: awaaz.screens.PrivacyPage { store_path }
+        app: state, takes, icons, place, models, version, model_source, look: awaaz.look.Look { dark: is_dark }, privacy: awaaz.screens.PrivacyPage { store_path }
         welcome: awaaz.models.OnboardingModel.new(hotkey), summary, playback: awaaz.audio.AudioPlayback.new()
     }
     d.panel.placement = placement
@@ -187,6 +199,8 @@ pub fn Desk.hear_back(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let _ = hands.keeper.drain(mut kept)
     let is_quiet = captured.is_empty() && heard.is_empty() && kept.is_empty()
     let seen = d.meeting_seen()
+    let is_asked = d.door_told(hands)
+    if d.download_told(hands) || is_asked { is_quiet = false }
     if !d.meeting_told(hands) && is_quiet { return false }
     for one in move kept { d.keeper_told(hands, move one) }
     for one in move captured { d.ear_told(hands, move one) }
@@ -249,9 +263,10 @@ fn Desk.job_of(d: Desk, take: std.Uuid) -> Option<u64> {
 }
 
 fn Desk.engine_told(mut d: Desk, hands: Hands, move told: awaaz.hear.HearAnswer) needs { DeskHost } {
+    if d.outsider_heard(hands, told) { return }
     let now = wall_ms()
     match move told {
-        .Readiness { state } => d.app.english_ready_changed(move state)
+        .Readiness { state } => d.model_told(move state)
         .Started { job } => if d.take_of(job) is .Some(take) { d.carry_out(hands, d.takes.recognition_started(take, now)) }
         .Refused { job, error } => {
             let take = d.take_of(job) ?? return
@@ -365,6 +380,8 @@ pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
     if !d.window_open { d.opened_page = .None }
     d.follow_welcome()
     d.follow_today()
+    d.hear_outsiders(hands)
+    d.show_facts(hands)
     d.player_ms = if d.playback.is_playing { .Some(wall_ms() + PLAYER_MS) } else { .None }
 }
 
@@ -408,7 +425,10 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
             if d.models is .Some(directory) { let _ = hands.hearing.send(.UseModels { directory: directory.clone() }) }
         }
         .SetRollingPass { rolls } => { let _ = hands.hearing.send(.Set { setting: .RollingPass { uses: rolls } }) }
+        .DownloadEnglish => d.download_english(hands)
+        .AllowOtherApps(may) => d.allow_others(hands, may)
         .LoadEnglish { path, rolls } => {
+            d.loads_english = true
             d.models = .Some(path.clone())
             let _ = hands.hearing.send(.Set { setting: .RollingPass { uses: rolls } })
             let _ = hands.hearing.send(.UseModels { directory: path.clone() })
