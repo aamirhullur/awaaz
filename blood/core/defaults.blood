@@ -1,0 +1,10 @@
+namespace awaaz.core
+
+/// The person's UserDefaults. A dictionary goes in and out as JSON text: property lists and JSON hold the same settings, and the Mac layer converts between them.
+pub service Defaults {
+    /// The dictionary, array, string or number stored under `key`, as JSON.
+    fn json(key: str) -> Option<str>;
+    fn set_json(key: str, json: str);
+    /// The raw data stored under `key`.
+    fn data(key: str) -> Option<Vec<u8>>;
+}

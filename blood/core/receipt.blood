@@ -1,0 +1,59 @@
+namespace awaaz.core
+
+/// Proof of one insertion: where the text went and where the caret was left, for continuation.
+@derive(Eq, Show)
+pub struct Receipt {
+    /// The display name of the app that received the text.
+    pub app_name: Option<str> = .None
+    /// The bundle identifier of the app that received the text.
+    pub bundle_id: Option<str> = .None
+    /// The text that was inserted.
+    pub text: str
+    /// When the paste happened.
+    pub inserted_at_ms: i64
+    /// The caret position right after the paste, in UTF-16 units, when the field reported one.
+    pub anchor_caret: Option<i64> = .None
+    // ADR 0005 D211
+    /// The process that owned the focused element at paste time; `.None` in receipts stored before it was recorded.
+    pub pid: Option<i32> = .None
+}
+
+@derive(std.Json)
+priv struct ReceiptWire {
+    appName: Option<str>
+    bundleID: Option<str>
+    text: str
+    insertedAt: SwiftDate
+    anchorCaret: Option<i64>
+    pid: Option<i32>
+}
+
+impl std.Json for Receipt {
+    fn to_json(x: Receipt, mut out: [u8], mut at: u64) {
+        let o = JsonObject {}
+        o.put_some(mut out, mut at, "appName", x.app_name)
+        o.put_some(mut out, mut at, "bundleID", x.bundle_id)
+        o.put(mut out, mut at, "text", x.text)
+        o.put(mut out, mut at, "insertedAt", SwiftDate { ms: x.inserted_at_ms })
+        o.put_some(mut out, mut at, "anchorCaret", x.anchor_caret)
+        o.put_some(mut out, mut at, "pid", x.pid)
+        o.end(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Receipt fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Receipt fails { std.json.Bad } {
+        let w: ReceiptWire = std.Json.from_json_at(bytes, mut at, depth)?
+        Receipt {
+            app_name: w.appName
+            bundle_id: w.bundleID
+            text: w.text
+            inserted_at_ms: w.insertedAt.ms
+            anchor_caret: w.anchorCaret
+            pid: w.pid
+        }
+    }
+    fn absent() -> Receipt fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a receipt", found: .Missing }
+    }
+}

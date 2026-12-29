@@ -1,0 +1,58 @@
+namespace awaaz.core
+
+/// How a take found its field when nothing had focus at release: the pill says which, and the take keeps it for its line in Takes.
+@derive(Eq, Show)
+pub enum Landing {
+    /// The text field under the pointer.
+    Pointed
+    /// The box the app's takes usually go into.
+    Remembered { app: str }
+    /// The field clicked while the take was carried.
+    Dropped { app: str }
+}
+
+/// The pill's caption.
+pub fn Landing.caption(l: Landing) -> str {
+    match l {
+        .Pointed => "Pasted where you pointed"
+        .Remembered(app) => "Pasted in your usual $app box"
+        .Dropped(app) => "Dropped in $app"
+    }
+}
+
+/// The take's line in Takes, which says why it landed where nothing had focus.
+pub fn Landing.takes_line(l: Landing) -> str {
+    match l {
+        .Pointed => "Nothing was focused, so it went into the text box under the pointer."
+        .Remembered(app) => "Nothing was focused, so it went into the box your takes use in $app."
+        .Dropped(app) => "Nothing was focused, so it was carried and dropped where you clicked in $app."
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv enum LandingWire { Pointed, Remembered { app: str }, Dropped { app: str } }
+
+impl std.Json for Landing {
+    fn to_json(x: Landing, mut out: [u8], mut at: u64) {
+        match x {
+            .Pointed => put_case(mut out, mut at, "pointed")
+            .Remembered(app) => put_case_with(mut out, mut at, "remembered", "app", app)
+            .Dropped(app) => put_case_with(mut out, mut at, "dropped", "app", app)
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Landing fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Landing fails { std.json.Bad } {
+        let w: LandingWire = std.Json.from_json_at(bytes, mut at, depth)?
+        match move w {
+            .Pointed => .Pointed
+            .Remembered(app) => .Remembered(app)
+            .Dropped(app) => .Dropped(app)
+        }
+    }
+    fn absent() -> Landing fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a landing", found: .Missing }
+    }
+}

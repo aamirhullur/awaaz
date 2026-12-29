@@ -1,0 +1,43 @@
+namespace awaaz.core
+
+/// A half-open range of offsets into a text. UTF-8 bytes unless the field that holds it says otherwise.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Range { pub lo: u64, pub hi: u64 }
+
+@inline
+pub fn Range.len(r: Range) -> u64 { if r.hi > r.lo { r.hi - r.lo } else { 0 } }
+@inline
+pub fn Range.is_empty(r: Range) -> bool { r.hi <= r.lo }
+@inline
+pub fn Range.contains(r: Range, at: u64) -> bool { r.lo <= at && at < r.hi }
+
+/// Whether the ranges share at least one offset; an empty range shares none.
+@inline
+pub fn Range.overlaps(r: Range, other: Range) -> bool {
+    r.lo < other.hi && other.lo < r.hi && r.lo < r.hi && other.lo < other.hi
+}
+
+/// Swift writes `Range<Int>` as `[lower, upper]`.
+impl std.Json for Range {
+    fn to_json(x: Range, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "[")
+        std.Json.to_json(x.lo, mut out, mut at)
+        std.json.put(mut out, mut at, ",")
+        std.Json.to_json(x.hi, mut out, mut at)
+        std.json.put(mut out, mut at, "]")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Range fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Range fails { std.json.Bad } {
+        let start = at
+        let both: Vec<u64> = std.Json.from_json_at(bytes, mut at, depth)?
+        if both.len() != 2 || both[0] > both[1] {
+            fail std.json.Bad { at: start, expected: "a range", found: .OpenList }
+        }
+        Range { lo: both[0], hi: both[1] }
+    }
+    fn absent() -> Range fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a range", found: .Missing }
+    }
+}
