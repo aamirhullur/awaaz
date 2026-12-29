@@ -1,0 +1,172 @@
+/// What a shortcut or a page does with a take that is over: undo it, copy it, paste it again.
+namespace awaaz.take
+
+// ADR 0001 D29
+pub fn TakeCoordinator.undo_last_take(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.undos += 1
+    t.undoing = .Some(t.undos)
+    t.want(.UndoLearned { ticket: t.undos })
+    t.settle(now_ms)
+}
+
+/// Whether the dictionary's notice took the undo for itself.
+pub fn TakeCoordinator.learned_undone(mut t: TakeCoordinator, ticket: u64, was_undone: bool, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if was_undone { return t.settle(now_ms) }
+    // ADR 0001 D78
+    if t.has_take_on_its_way() {
+        std.Log.info("undo refused: a take is still on its way to its field")
+        t.preview.show_alone(.Error(awaaz.models.PreviewPhase.UNDO_WAITS_CAPTION.clone()), now_ms)
+        return t.settle(now_ms)
+    }
+    let receipt = t.last_receipt.take()
+    t.want(.Undo { ticket, receipt })
+    t.settle(now_ms)
+}
+
+pub fn TakeCoordinator.undone(mut t: TakeCoordinator, ticket: u64, outcome: awaaz.insert.UndoOutcome, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    // ADR 0005 D253
+    if t.undoing == .Some(ticket) {
+        t.preview.show_alone(awaaz.models.PreviewPhase.after_undo(outcome), now_ms)
+    } else {
+        std.Log.info("undo outcome not shown: a newer take or undo started")
+    }
+    t.settle(now_ms)
+}
+
+// ADR 0005 D23
+/// `text` is the newest take's in Takes.
+pub fn TakeCoordinator.copy_last_take(mut t: TakeCoordinator, text: Option<str>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if text is .Some(last) && !last.is_empty() {
+        t.want(.CopyAsText { text: last.clone() })
+    } else {
+        std.Log.info("copy with nothing to copy")
+        t.show_if_idle(.Error(awaaz.models.PreviewPhase.NOTHING_TO_COPY_CAPTION.clone()), now_ms)
+    }
+    t.settle(now_ms)
+}
+
+pub fn TakeCoordinator.last_copied(mut t: TakeCoordinator, is_copied: bool, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    // ADR 0005 D24
+    if !is_copied { std.Log.error("copying the last take failed") }
+    t.show_if_idle(if is_copied { .Copied } else { .Error(awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone()) }, now_ms)
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.show_if_idle(mut t: TakeCoordinator, move outcome: awaaz.models.PreviewPhase, now_ms: i64) {
+    if !t.has_take_in_flight() { t.preview.show_alone(move outcome, now_ms) }
+}
+
+/// A stored take's text and mode.
+@derive(Eq, Show)
+pub struct StoredText { pub text: str, pub mode: awaaz.core.TakeMode }
+
+// ADR 0005 D25
+/// Pastes a stored take again; `found` is what the store read of it. `PasteAgainEnded` gives the outcome.
+pub fn TakeCoordinator.paste_again(mut t: TakeCoordinator, id: std.Uuid, move found: Result<Option<StoredText>, str>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    match move found {
+        .Err(why) => {
+            std.Log.error("paste again could not read take $id: $why")
+            t.want(.PasteAgainEnded { take: id, outcome: .Failed("The take could not be read") })
+        }
+        .Ok(.None) => t.want(.PasteAgainEnded { take: id, outcome: .Failed("The take could not be found") })
+        .Ok(.Some(stored)) => {
+            let again = PastingAgain { id, text: stored.text.clone(), mode: stored.mode.clone() }
+            if t.has_take_in_flight() || !t.pastes {
+                again.focus_returned = false
+                t.want(.CopyAgain { take: id, text: stored.text.clone() })
+            } else {
+                t.want(.ReturnFocus { take: id })
+            }
+            t.pasting_again.push(move again)
+        }
+    }
+    t.settle(now_ms)
+}
+
+/// The field the focus went back to; `.None` when it did not.
+pub fn TakeCoordinator.focus_returned(mut t: TakeCoordinator, id: std.Uuid, move read: Option<TargetRead>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.place_again(id) else { return t.settle(now_ms) }
+    let text = t.pasting_again[i].text.clone()
+    let .Some(target) = read else {
+        t.pasting_again[i].focus_returned = false
+        t.want(.CopyAgain { take: id, text })
+        return t.settle(now_ms)
+    }
+    // ADR 0001 D30
+    // ADR 0005 D254
+    if t.has_take_in_flight() || !target.still_in_front {
+        t.want(.CopyAgain { take: id, text })
+        return t.settle(now_ms)
+    }
+    match awaaz.insert.InsertionDecision.at(target.focus) {
+        .Paste => {
+            // ADR 0008 D155
+            let mode = t.pasting_again[i].mode.clone()
+            let fitted = if mode is .Dictate { awaaz.writing.SpokenLists.on_one_line(text) } else { text.clone() }
+            let opens_line = false
+            if fitted != text && keeps_line_breaks(target.focus, target.class_names, target.front) {
+                fitted = text.clone()
+                opens_line = awaaz.writing.SpokenLists.opens_with_mark(text)
+            }
+            let context = target.context.clone()
+            context.focus = target.focus.clone()
+            let pasted = awaaz.insert.pasted_text(fitted, mode, target.around, opens_line)
+            t.want(.PasteAgain { take: id, text: pasted, context })
+        }
+        .ClipboardOnly { reason } => {
+            std.Log.info("take $id paste again copied: $reason")
+            t.want(.CopyAgain { take: id, text })
+        }
+        .Refuse { reason } => {
+            std.Log.info("take $id not pasted again: $reason")
+            t.end_again(i, .Refused, true, now_ms)
+        }
+    }
+    t.settle(now_ms)
+}
+
+pub fn TakeCoordinator.pasted_again(mut t: TakeCoordinator, id: std.Uuid, move result: Result<awaaz.core.Receipt, awaaz.insert.PasteFailure>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.place_again(id) else { return t.settle(now_ms) }
+    match move result {
+        .Ok(receipt) => {
+            t.last_receipt = .Some(receipt.clone())
+            std.Log.info("take $id pasted again")
+            t.want(.UpdateReceipt { take: id, receipt: receipt.clone(), landing: .None })
+            t.want(.ReloadHistory)
+            t.end_again(i, .Pasted, true, now_ms)
+        }
+        // ADR 0005 D26
+        .Err(.PasteboardRejected { .. }) => {
+            std.Log.error("take $id paste again failed, the pasteboard refused the text")
+            t.end_again(i, .Failed(awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone()), true, now_ms)
+        }
+        .Err(_) => {
+            std.Log.error("take $id paste again failed")
+            t.want(.CopyAgain { take: id, text: t.pasting_again[i].text.clone() })
+        }
+    }
+    t.settle(now_ms)
+}
+
+pub fn TakeCoordinator.copied_again(mut t: TakeCoordinator, id: std.Uuid, is_copied: bool, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.place_again(id) else { return t.settle(now_ms) }
+    if is_copied {
+        // ADR 0001 D31
+        t.end_again(i, .Copied { focus_returned: t.pasting_again[i].focus_returned }, !t.has_take_in_flight(), now_ms)
+    } else {
+        std.Log.error("take $id paste again copy failed")
+        t.end_again(i, .Failed(awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone()), false, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.place_again(t: TakeCoordinator, id: std.Uuid) -> Option<u64> {
+    for i in 0..t.pasting_again.len() { if t.pasting_again[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn TakeCoordinator.end_again(mut t: TakeCoordinator, i: u64, move outcome: awaaz.models.PasteAgainOutcome, shows: bool, now_ms: i64) {
+    let .Ok(again) = try t.pasting_again.remove(i) else { return }
+    if shows && outcome.pill() is .Some(pill) { t.preview.show_alone(pill, now_ms) }
+    t.want(.PasteAgainEnded { take: again.id, outcome })
+}

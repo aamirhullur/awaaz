@@ -1,0 +1,411 @@
+/// The microphone and the recognizer of each take: their turns, their answers, and how a take lets go of both.
+namespace awaaz.take
+
+// ADR 0003 D13
+/// Opens the microphone for the takes whose turn it is.
+fn TakeCoordinator.start_captures(mut t: TakeCoordinator, now_ms: i64) {
+    // Letting go of one take's microphone frees the next one's turn, and takes stand in the order they began.
+    for i in 0..t.takes.len() {
+        if t.takes[i].capture.step != .Waiting || !t.capture_line.is_free(t.takes[i].capture.turn) { continue }
+        if t.takes[i].is_over {
+            t.takes[i].capture.step = .Closed
+            t.takes[i].capture.is_heard = true
+            t.capture_released(i, now_ms)
+            continue
+        }
+        t.takes[i].capture.step = .Starting
+        // ADR 0003 D11
+        let pre_roll = t.takes[i].muted != .Some(awaaz.audio.OutputRoute.Speakers)
+        t.want(.StartCapture { take: t.takes[i].id, pressed_ms: t.takes[i].pressed_ms, pre_roll, uses_default: false, records: t.settings.save_audio })
+    }
+}
+
+pub fn TakeCoordinator.capture_started(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.known(id) is .Some(i) && t.takes[i].capture.step == .Starting {
+        std.Log.info("take $id capture running ${now_ms - t.takes[i].pressed_ms} ms after the press")
+        t.takes[i].capture.step = .Running
+        if t.takes[i].capture.stop_wanted { t.close_capture(i) }
+    }
+    t.settle(now_ms)
+}
+
+/// The microphone did not open; `pinned` when it was not the system's default one.
+pub fn TakeCoordinator.capture_failed(mut t: TakeCoordinator, id: std.Uuid, error: awaaz.audio.CaptureError, pinned: bool, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.known(id) else { return t.settle(now_ms) }
+    if t.takes[i].capture.step != .Starting { return t.settle(now_ms) }
+    // ADR 0003 D14
+    // ADR 0003 D15
+    if !t.takes[i].is_over && !t.takes[i].capture.fell_back && awaaz.audio.falls_back_to_default(.Some(error.clone()), pinned) {
+        std.Log.info("take $id could not start its microphone, trying the default input: ${error.description()}")
+        t.takes[i].capture.fell_back = true
+        t.want(.StartCapture { take: id, pressed_ms: t.takes[i].pressed_ms, pre_roll: true, uses_default: true, records: t.settings.save_audio })
+        return t.settle(now_ms)
+    }
+    std.Log.error("take $id capture failed to start: ${error.description()}")
+    t.takes[i].capture.step = .Closed
+    t.takes[i].capture.is_heard = true
+    if t.takes[i].capture.stop_wanted { t.capture_released(i, now_ms) }
+    if !t.takes[i].is_over { t.handle(.Failed(.CaptureFailed(error.description())), id, now_ms) }
+    t.settle(now_ms)
+}
+
+/// Levels the microphone gave, one for each 80 ms.
+pub fn TakeCoordinator.levels(mut t: TakeCoordinator, id: std.Uuid, buckets: [f32], now_ms: i64) {
+    let .Some(i) = t.live(id) else { return }
+    let heights: Vec<f64> = [awaaz.models.Panel.trace_point(rms.to_f64()) for rms in buckets]
+    if t.is_current(id) { t.preview.push_levels(heights, now_ms) }
+    for height in heights { t.takes[i].levels.push(awaaz.models.LevelHistory.stored_level(height)) }
+}
+
+/// The microphone was let go.
+pub fn TakeCoordinator.capture_stopped(mut t: TakeCoordinator, id: std.Uuid, move summary: Option<awaaz.audio.CaptureSummary>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.known(id) is .Some(i) && t.takes[i].capture.step == .Stopping {
+        t.takes[i].capture.step = .Closed
+        t.takes[i].capture.microphone = summary
+        t.capture_released(i, now_ms)
+        t.log_release("capture stopped", i, now_ms)
+        t.finish_recognition(id, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+/// The take's last buffer was heard and its recording closed. `failure` says why, when the microphone ended by itself.
+pub fn TakeCoordinator.capture_ended(mut t: TakeCoordinator, id: std.Uuid, move audio: CapturedAudio, failure: Option<str>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.known(id) else { return t.settle(now_ms) }
+    t.takes[i].capture.is_heard = true
+    t.takes[i].capture.audio = .Some(move audio)
+    t.log_release("audio complete", i, now_ms)
+    if failure is .Some(why) {
+        std.Log.error("take $id capture ended: $why")
+        if !t.takes[i].is_over { t.handle(.Failed(.CaptureFailed(why.clone())), id, now_ms) }
+    }
+    t.finish_recognition(id, now_ms)
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.stop_capture(mut t: TakeCoordinator, i: u64, now_ms: i64) {
+    t.takes[i].released_ms = .Some(now_ms)
+    t.takes[i].lock_due_ms = .None
+    // ADR 0001 D57
+    if t.takes[i].deadline_ms is .None { t.takes[i].deadline_ms = .Some(now_ms + t.waits.release_deadline_ms) }
+    if t.takes[i].recognition.step == .Running { t.want(.RecognizerReleased { take: t.takes[i].id }) }
+    t.release_capture(i, now_ms)
+}
+
+// ADR 0003 D16
+fn TakeCoordinator.release_capture(mut t: TakeCoordinator, i: u64, now_ms: i64) {
+    if t.takes[i].capture.stop_wanted { return }
+    t.takes[i].capture.stop_wanted = true
+    match t.takes[i].capture.step {
+        .Running => t.close_capture(i)
+        .Closed => t.capture_released(i, now_ms)
+        .Waiting | .Starting | .Stopping => ()
+    }
+}
+
+fn TakeCoordinator.close_capture(mut t: TakeCoordinator, i: u64) {
+    t.takes[i].capture.step = .Stopping
+    t.want(.StopCapture { take: t.takes[i].id })
+}
+
+fn TakeCoordinator.capture_released(mut t: TakeCoordinator, i: u64, now_ms: i64) {
+    if t.takes[i].capture.is_released { return }
+    t.takes[i].capture.is_released = true
+    // ADR 0003 D17
+    if t.takes[i].muted is .Some(_) { t.want(.UnmuteOthers) }
+    t.want(.DictationEnded { at_ms: now_ms })
+    t.capture_line.done(t.takes[i].capture.turn)
+    // ADR 0003 D18
+    t.open_window(now_ms)
+}
+
+fn TakeCoordinator.log_release(t: TakeCoordinator, step: str, i: u64, now_ms: i64) needs { std.Log } {
+    if t.takes[i].released_ms is .Some(released) { std.Log.info("take ${t.takes[i].id} $step ${now_ms - released} ms after the release") }
+}
+
+// The recognizer.
+
+// ADR 0002 D17
+/// Starts hearing for the takes whose turn it is. A stuck engine refuses them all.
+fn TakeCoordinator.start_recognitions(mut t: TakeCoordinator, now_ms: i64) needs { std.Log } {
+    for i in 0..t.takes.len() {
+        if t.takes[i].recognition.step != .Waiting { continue }
+        let free = t.line.free(t.takes[i].recognition.turn)
+        if free == .Waits { continue }
+        let id = t.takes[i].id
+        if t.takes[i].is_over {
+            t.takes[i].recognition.step = .Failed
+            t.free_engine(i)
+        } else if free == .Stuck {
+            // ADR 0001 D76
+            std.Log.error("take $id refused, the recognizer is stuck")
+            t.takes[i].recognition.step = .Failed
+            t.handle(.Failed(.RecognizerStuck), id, now_ms)
+        } else {
+            t.takes[i].recognition.step = .Starting
+            t.want(.StartRecognition { take: id, locale: t.takes[i].locale.clone(), words: t.takes[i].recognition.words.clone() })
+        }
+    }
+}
+
+pub fn TakeCoordinator.recognition_started(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.known(id) is .Some(i) && t.takes[i].recognition.step == .Starting {
+        t.takes[i].recognition.step = .Running
+        if t.takes[i].is_over {
+            t.cancel_recognizer(i)
+        } else {
+            // ADR 0002 D16
+            if t.takes[i].released_ms is .Some(_) { t.want(.RecognizerReleased { take: id }) }
+            if t.takes[i].recognition.wait is .Some(_) { t.ask_to_finish(i) }
+        }
+    }
+    t.settle(now_ms)
+}
+
+pub fn TakeCoordinator.recognition_refused(mut t: TakeCoordinator, id: std.Uuid, error: awaaz.speech.RecognitionError, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.known(id) else { return t.settle(now_ms) }
+    if t.takes[i].recognition.step != .Starting { return t.settle(now_ms) }
+    t.takes[i].recognition.step = .Failed
+    if t.takes[i].is_over {
+        t.free_engine(i)
+    } else if error is .ModelsPreparing {
+        // ADR 0002 D18
+        std.Log.info("take $id refused, the models are preparing")
+        t.handle(.Failed(.EnginePreparing), id, now_ms)
+    } else {
+        std.Log.error("take $id recognition failed to start: ${error.description()}")
+        t.handle(.Failed(.RecognitionFailed(error.description())), id, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+/// The words so far.
+pub fn TakeCoordinator.transcript(mut t: TakeCoordinator, id: std.Uuid, committed: str, tentative: str, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.live(id) is .Some(i) {
+        t.takes[i].recognition.live_so_far = "$committed$tentative"
+        t.handle(.Transcript { committed: committed.clone(), volatile: tentative.clone() }, id, now_ms)
+        t.settle_live(id, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+/// The engine failed while it heard the take.
+pub fn TakeCoordinator.recognition_failed(mut t: TakeCoordinator, id: std.Uuid, error: awaaz.speech.RecognitionError, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.live(id) is .Some(_) && !(error is .Cancelled) {
+        std.Log.error("take $id recognition failed: ${error.description()}")
+        t.handle(.Failed(.RecognitionFailed(error.description())), id, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+/// Asks for the whole transcript once the microphone is closed and all it heard was fed.
+fn TakeCoordinator.finish_recognition(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    if !t.takes[i].recognition.finish_wanted || !t.takes[i].capture.is_released || !t.takes[i].capture.is_heard { return }
+    t.takes[i].recognition.finish_wanted = false
+    let loudest = if t.takes[i].capture.audio is .Some(audio) { audio.loudest_decibels } else { awaaz.audio.AudioLevel.SILENCE_DECIBELS }
+    t.takes[i].recognition.wait = .Some(LiveWait { since_ms: now_ms, is_quiet: loudest < awaaz.audio.AudioLevel.SPEECH_FLOOR })
+    if t.takes[i].recognition.step == .Running { t.ask_to_finish(i) }
+}
+
+fn TakeCoordinator.ask_to_finish(mut t: TakeCoordinator, i: u64) {
+    t.takes[i].recognition.step = .Finishing
+    t.want(.FinishRecognition { take: t.takes[i].id })
+}
+
+/// The whole transcript, or why there is none. A take that settled for less keeps only what this says of its words.
+pub fn TakeCoordinator.recognition_finished(mut t: TakeCoordinator, id: std.Uuid, move result: Result<awaaz.speech.Finished, awaaz.speech.RecognitionError>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(i) = t.live(id) else { return t.settle(now_ms) }
+    if t.takes[i].recognition.step != .Finishing { return t.settle(now_ms) }
+    t.takes[i].recognition.step = .Finished
+    let heard: Result<str, awaaz.speech.RecognitionError> = match move result {
+        .Ok(finished) => {
+            t.log_release("live transcript finished", i, now_ms)
+            let awaaz.speech.Finished { text, used_fallback, words } = move finished
+            // ADR 0001 D48
+            t.takes[i].recognition.from_fallback = used_fallback
+            t.takes[i].recognition.heard_words = words
+            .Ok(text)
+        }
+        .Err(error) => .Err(error)
+    }
+    if t.takes[i].recognition.wait is .Some(_) { t.settled(id, move heard, now_ms) }
+    t.settle(now_ms)
+}
+
+// ADR 0002 D194
+/// The engine a finish or a cancel used is free for the next take.
+pub fn TakeCoordinator.engine_freed(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.known(id) is .Some(i) { t.free_engine(i) }
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.free_engine(mut t: TakeCoordinator, i: u64) needs { std.Log } {
+    t.takes[i].recognition.is_free = true
+    if t.takes[i].is_over { t.line.put_away(t.takes[i].id) }
+    t.line.done(t.takes[i].recognition.turn)
+}
+
+// ADR 0002 D26
+fn TakeCoordinator.cancel_recognizer(mut t: TakeCoordinator, i: u64) {
+    t.takes[i].recognition.step = .Cancelling
+    t.want(.CancelRecognition { take: t.takes[i].id })
+}
+
+/// When a take that waits for its transcript next looks at what it has.
+fn TakeCoordinator.Waits.next(w: TakeCoordinator.Waits, wait: LiveWait, has_words: bool) -> Option<i64> {
+    let due = wait.since_ms + w.limit_ms
+    if has_words { due = std.num.min(due, wait.since_ms + w.words_ms) }
+    if wait.is_quiet { due = std.num.min(due, wait.since_ms + w.quiet_ms) }
+    .Some(due)
+}
+
+// ADR 0002 D24
+/// Ends the wait for a slow recognizer with what there is.
+fn TakeCoordinator.settle_live(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    let .Some(wait) = t.takes[i].recognition.wait else { return }
+    let waited = now_ms - wait.since_ms
+    if wait.is_quiet && waited >= t.waits.quiet_ms {
+        t.log_release("ends with nothing heard, the live recognizer is slow", i, now_ms)
+        t.settled(id, .Ok(""), now_ms)
+    } else if waited >= t.waits.words_ms && !t.takes[i].recognition.live_so_far.is_empty() {
+        t.log_release("settles on the live words so far, the live recognizer is slow", i, now_ms)
+        t.settled(id, .Ok(t.takes[i].recognition.live_so_far.clone()), now_ms)
+    } else if waited >= t.waits.limit_ms {
+        t.log_release("fails, the live recognizer did not finish", i, now_ms)
+        t.settled(id, .Err(.AnalyzerFailed { reason: "no finish in ${t.waits.limit_ms / 1000} seconds" }), now_ms)
+    }
+}
+
+fn TakeCoordinator.settled(mut t: TakeCoordinator, id: std.Uuid, move heard: Result<str, awaaz.speech.RecognitionError>, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    t.takes[i].recognition.wait = .None
+    // ADR 0006 D46
+    if t.takes[i].reads_press {
+        t.takes[i].settled = .Some(move heard)
+        return
+    }
+    t.deliver_heard(id, move heard, now_ms)
+}
+
+fn TakeCoordinator.deliver_heard(mut t: TakeCoordinator, id: std.Uuid, move heard: Result<str, awaaz.speech.RecognitionError>, now_ms: i64) needs { std.Log } {
+    match move heard {
+        .Ok(text) => t.handle(.TranscriptFinished(text), id, now_ms)
+        .Err(error) => {
+            std.Log.error("take $id recognition did not finish: ${error.description()}")
+            t.handle(.Failed(.RecognitionFailed(error.description())), id, now_ms)
+        }
+    }
+}
+
+/// A remote request gave its turn back.
+pub fn TakeCoordinator.remote_ended(mut t: TakeCoordinator, id: std.Uuid, turn: Turn, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.line.remote_ended(id, turn)
+    t.settle(now_ms)
+}
+
+// The words.
+
+// ADR 0006 D8
+pub fn TakeCoordinator.screen_read(mut t: TakeCoordinator, id: std.Uuid, move screen: awaaz.words.ScreenWords, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.live(id) is .Some(i) && t.takes[i].reads_screen {
+        std.Log.info("take $id read ${screen.names.len()} screen words")
+        t.takes[i].reads_screen = false
+        t.takes[i].screen = screen
+        t.shape(id, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+// ADR 0008 D12
+/// Cleans what was heard, once the screen was read, and has the corrected words cut out.
+fn TakeCoordinator.shape(mut t: TakeCoordinator, id: std.Uuid, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    if t.takes[i].reads_screen { return }
+    let .Some(shaping) = t.takes[i].shaping.take() else { return }
+    if shaping.is_cutting {
+        t.takes[i].shaping = .Some(move shaping)
+        return
+    }
+    if t.takes[i].dictionary is .Some(plain) && !t.takes[i].screen.is_empty() {
+        let with_screen = t.rules.dictionary(t.takes[i].locale, t.takes[i].screen, true)
+        if with_screen is .Some(screened) {
+            // ADR 0006 D9
+            let changed = TextRules.changed_words(plain.correct(shaping.transcript), screened.correct(shaping.transcript))
+            if changed > 0 { std.Log.info("take $id screen words changed $changed words") }
+        }
+        if with_screen is .Some(_) { t.takes[i].dictionary = with_screen }
+    }
+    let cleaned = awaaz.writing.Shaper.cleaned(shaping.transcript, shaping.mode, t.takes[i].locale)
+    if t.cutter_is_installed && awaaz.writing.Shaper.cleans(shaping.mode, t.takes[i].locale) {
+        t.takes[i].shaping = .Some(Shaping { is_cutting: true, ..shaping })
+        t.want(.CutWords { take: id, text: cleaned, due_ms: now_ms + TakeCoordinator.CUT_BUDGET_MS })
+        return
+    }
+    t.finish_shaping(id, move cleaned, shaping.mode, now_ms)
+}
+
+// ADR 0019 D12
+/// The text without the words the person took back, or as it was when the cutter was late.
+pub fn TakeCoordinator.words_cut(mut t: TakeCoordinator, id: std.Uuid, move text: awaaz.core.ShapedText, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.live(id) is .Some(i) && t.takes[i].shaping.take() is .Some(shaping) {
+        if shaping.is_cutting { t.finish_shaping(id, move text, shaping.mode, now_ms) } else { t.takes[i].shaping = .Some(shaping) }
+    }
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.finish_shaping(mut t: TakeCoordinator, id: std.Uuid, move cleaned: awaaz.core.ShapedText, mode: awaaz.core.TakeMode, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    let shaped = t.rules.take_cleaned(move cleaned, mode, t.takes[i].dictionary)
+    let text = shaped.text.clone()
+    t.takes[i].shaped = .Some(move shaped)
+    t.handle(.Shaped(text), id, now_ms)
+}
+
+// The end.
+
+// ADR 0001 D56
+// ADR 0001 D79
+/// Takes the take off the card and off the list; what it holds is let go as the host answers.
+fn TakeCoordinator.end(mut t: TakeCoordinator, id: std.Uuid, cancelling: bool, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    if cancelling {
+        std.Log.info("take $id cancelled while ${phase_name(t.takes[i].machine.phase)}")
+        t.want(.DropTake { take: id })
+    }
+    if t.takes[i].reads_press || t.takes[i].reads_screen { t.want(.StopReads { take: id }) }
+    t.takes[i].is_over = true
+    t.takes[i].is_cancelled = cancelling
+    t.takes[i].recognition.wait = .None
+    t.takes[i].inserting = .None
+    t.release_capture(i, now_ms)
+    // ADR 0002 D25
+    // ADR 0002 D27
+    t.line.putting_away(id, "take", ns_of(now_ms))
+    match t.takes[i].recognition.step {
+        .Running | .Finishing => t.cancel_recognizer(i)
+        .Finished => if t.takes[i].recognition.is_free { t.free_engine(i) }
+        .Failed => t.free_engine(i)
+        .Waiting | .Starting | .Cancelling => ()
+    }
+    t.line.takes_hold = t.has_take_in_flight()
+    if t.is_current(id) { t.current = .None }
+    t.resume_carry_if_idle(now_ms)
+    t.want(.LearningMayShow)
+    if !cancelling {
+        t.insert_line.done(t.takes[i].insert_turn)
+        t.want(.RemoveRecording { take: id })
+    }
+}
+
+/// Forgets the takes that are over and hold nothing any more.
+fn TakeCoordinator.finish_over(mut t: TakeCoordinator) {
+    for i in 0..t.takes.len() {
+        if !t.takes[i].is_cancelled || !t.takes[i].capture.is_released || !t.takes[i].recognition.is_free { continue }
+        t.insert_line.done(t.takes[i].insert_turn)
+        // ADR 0013 D445
+        if t.takes[i].capture.is_heard { t.want(.RemoveRecording { take: t.takes[i].id }) }
+    }
+    t.takes.retain({ take => !(take.is_over && take.capture.is_released && take.capture.is_heard && take.recognition.is_free) })
+}
