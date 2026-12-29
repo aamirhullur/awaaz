@@ -60,45 +60,70 @@ priv fn vote(segmentation: SegmentationOutput, hard_clusters: [i64], clusters: u
         sums: Matrix.zeros(total, clusters), counts: Vec.filled(total * clusters, 0i32),
         expected_sums: Vec.filled(total, 0.0), expected_weights: Vec.filled(total, 0.0)
     }
-    let active: Vec<f64> = Vec.filled(clusters, 0.0)
     let voices: Vec<(u64, u64)> = Vec.with_capacity(speakers)
+    let places: Vec<u64> = Vec.with_capacity(segmentation.num_frames)
     for chunk in 0..segmentation.num_chunks {
         let weights = segmentation.window_weights(chunk)
         if weights.len() == 0 { continue }
-        let offset = chunk_start_time(segmentation, chunk, config)
-        voices.clear()
-        if (chunk + 1) * speakers <= hard_clusters.len() {
-            for s in 0..speakers {
-                let cluster = hard_clusters[chunk * speakers + s]
-                if cluster >= 0 && cluster < clusters.to_i64() { voices.push((s, cluster.to_u64())) }
-            }
-        }
-        for frame in 0..segmentation.num_frames {
-            let row = weights[frame * speakers..(frame + 1) * speakers]
-            let at = ((offset + frame.to_f64() * frame_duration) / frame_duration).round().to_i64()
-            let global = std.num.max(0, std.num.min(at, total.to_i64() - 1)).to_u64()
+        place_frames(chunk_start_time(segmentation, chunk, config), frame_duration, segmentation.num_frames, total, mut places)
+        for frame in 0..places.len() {
             let expected: f64 = 0.0
-            for w in row { expected += w.to_f64() }
+            for w in weights[frame * speakers..(frame + 1) * speakers] { expected += w.to_f64() }
+            let global = places[frame]
             out.expected_sums[global] = out.expected_sums[global] + expected
             out.expected_weights[global] = out.expected_weights[global] + 1.0
-            if expected == 0.0 { continue }
-            // Two local speakers given one cluster vote once, with the greater weight.
-            for (s, cluster) in voices {
-                let value = row[s].to_f64()
-                if value > active[cluster] { active[cluster] = value }
-            }
-            for (_, cluster) in voices {
-                let value = active[cluster]
+        }
+        voices.clear()
+        if (chunk + 1) * speakers > hard_clusters.len() { continue }
+        for s in 0..speakers {
+            let cluster = hard_clusters[chunk * speakers + s]
+            if cluster >= 0 && cluster < clusters.to_i64() { voices.push((s, cluster.to_u64())) }
+        }
+        for i in 0..voices.len() {
+            let (s, cluster) = voices[i]
+            if given(voices.view_of()[0..i], cluster) { continue }
+            let shared = given(voices.view_of()[i + 1..voices.len()], cluster)
+            for frame in 0..places.len() {
+                let value = weights[frame * speakers + s]
+                // Two local speakers given one cluster vote once, with the greater weight.
+                if shared {
+                    for (other, theirs) in voices {
+                        if theirs == cluster && weights[frame * speakers + other] > value { value = weights[frame * speakers + other] }
+                    }
+                }
                 if value > 0.0 {
-                    let cell = global * clusters + cluster
-                    out.sums.values[cell] = out.sums.values[cell] + value
+                    let cell = places[frame] * clusters + cluster
+                    out.sums.values[cell] = out.sums.values[cell] + value.to_f64()
                     out.counts[cell] = out.counts[cell] + 1
-                    active[cluster] = 0.0
                 }
             }
         }
     }
     out
+}
+
+priv fn given(voices: [(u64, u64)], cluster: u64) -> bool {
+    for (_, theirs) in voices { if theirs == cluster { return true } }
+    false
+}
+
+/// Each of a window's frames on the call's timeline: the nearest whole number to
+/// `(offset + frame * frame_duration) / frame_duration`.
+priv fn place_frames(offset: f64, frame_duration: f64, frames: u64, total: u64, mut out: Vec<u64>) {
+    out.clear()
+    let last = total.to_i64() - 1
+    let start = offset / frame_duration
+    let part = start - start.floor()
+    // Away from a half, rounding once is enough: the sum's own error is far below the margin.
+    if start >= 0.0 && start < 1e9 && (part - 0.5).abs() > 1e-4 {
+        let first = start.round().to_u64()
+        for frame in 0..frames { out.push(std.num.min(first + frame, last.to_u64())) }
+        return
+    }
+    for frame in 0..frames {
+        let at = ((offset + frame.to_f64() * frame_duration) / frame_duration).round().to_i64()
+        out.push(std.num.max(0, std.num.min(at, last)).to_u64())
+    }
 }
 
 priv fn speaker_counts(votes: Votes, most: u64) -> Vec<u64> {

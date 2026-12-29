@@ -14,12 +14,22 @@ priv fn report(name: str, mut times: Vec<u64>, check: u64) needs { std.sys.Stdio
     std.sys.Stdio.write_out("$name | least ${milliseconds(times[0])} ms | middle ${milliseconds(times[times.len() / 2])} ms | check $check\n")?
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow, std.tasks.Cancelled } {
+/// The end sort hears audio again only for a pass that is off by default, so no model is asked.
+priv layer NoNets(): awaaz.speakers.SpeakerNets {
+    fn load(_directory: str) -> awaaz.speakers.LoadedNets fails { awaaz.speakers.OfflineDiarizationError } { fail .ModelNotLoaded { name: "none" } }
+    fn unload(_id: u64) { }
+    fn segment(_id: u64, _audio: [f32], _windows: u64) -> awaaz.speakers.NetOutput fails { awaaz.speakers.OfflineDiarizationError } { fail .ModelNotLoaded { name: "none" } }
+    fn fbank(_id: u64, _audio: [f32], _windows: u64) -> awaaz.speakers.NetOutput fails { awaaz.speakers.OfflineDiarizationError } { fail .ModelNotLoaded { name: "none" } }
+    fn embed(_id: u64, _features: [f32], _bands: u64, _weights: [f32]) -> Vec<f32> fails { awaaz.speakers.OfflineDiarizationError } { fail .ModelNotLoaded { name: "none" } }
+    fn plda(_id: u64, _embeddings: [f32], _count: u64) -> Vec<f32> fails { awaaz.speakers.OfflineDiarizationError } { fail .ModelNotLoaded { name: "none" } }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow, std.tasks.Cancelled, awaaz.speakers.OfflineDiarizationError } {
     let args = std.os.args()
     let windows: u64 = if args.len() > 0 { std.num.parse_u64(args[0])? } else { 1800 }
     let runs: u64 = if args.len() > 1 { std.num.parse_u64(args[1])? } else { 5 }
     let call = awaaz.speakers.SyntheticCall.of_windows(windows, 7)
-    provide { std.tasks.PoolTasks } {
+    provide { std.tasks.PoolTasks, NoNets } {
         std.sys.Stdio.write_out("${call.count} embeddings, ${std.tasks.Tasks.width()} threads\n")?
         let unit = call.unit_rows()
         let times: Vec<u64> = []
@@ -32,5 +42,23 @@ pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.
             if out is .Some(r) { check = r[r.len() - 2].to_bits() }
         }
         report("linkage", mut times, check)?
+
+        let prepared = call.prepared()
+        let config = awaaz.speakers.OfflineDiarizerConfig {}
+        let models = awaaz.speakers.OfflineDiarizerModels {
+            nets: awaaz.speakers.LoadedNets { id: 0, audio_samples: 160_000, weight_frames: 589 }, plda_psi: call.psi.clone(), compilation_seconds: 0.0
+        }
+        let whole: Vec<u64> = []
+        let clustering: Vec<u64> = []
+        for _ in 0..runs {
+            let began = std.perf.now_ns()
+            let result = awaaz.speakers.OfflineDiarizerManager.cluster(prepared, models, config)?
+            whole.push(std.perf.now_ns() - began)
+            clustering.push((result.timings.speaker_clustering_seconds * 1e9).to_u64())
+            check = 0
+            for s in result.segments { check = check.wrapping_mul(31).wrapping_add(s.speaker + s.start_time_seconds.to_bits().to_u64()) }
+        }
+        report("end sort", mut whole, check)?
+        report("of it clustering", mut clustering, 0)?
     }
 }
