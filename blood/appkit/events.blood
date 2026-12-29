@@ -119,6 +119,9 @@ pub fn post_event(write_fd: i32, e: Event) -> bool needs { PipeSys } {
     PipeSys.write(write_fd, e, EVENT_BYTES) == EVENT_BYTES.to_i64()
 }
 
+/// A `wait` that ends with an event only.
+pub const NO_TIMEOUT: u32 = 0xFFFF_FFFF
+
 /// Waits for an event, at most `timeout_ms`; true when one is there. For a worker that owns its pipe.
 pub fn EventPipe.wait(p: EventPipe, timeout_ms: u32) -> bool needs { PipeSys } {
     let one = PollFd { fd: p.read_fd, events: POLLIN, revents: 0 }

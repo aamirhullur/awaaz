@@ -1,0 +1,78 @@
+/// A desk with nothing to do waits for an event and looks at no clock.
+namespace awaaz.desk
+
+test "with nothing pending the desk asks for no time to wake at, with no window and with each page that shows no clock" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            assert is_idle_soon(mut d, rig.hands, { mut d => d.launch(rig.hands, []) })
+            assert !d.window_open && d.app.store is .Open { .. }
+            for page in [awaaz.app.Page.Takes, .Meetings, .Dictionary, .Privacy, .Settings] { assert is_idle_soon(mut d, rig.hands, { mut d => d.open_page(rig.hands, page) }) }
+            // Today says when things were, so it has the next time it says something else.
+            d.open_page(rig.hands, .Today)
+            assert d.next_due() == .Some(d.summary_ends_ms)
+            assert d.summary_ends_ms > wall_ms()
+            assert is_idle_soon(mut d, rig.hands, { mut d => d.did(rig.hands, .CloseWindow) })
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+/// Whether the desk is at rest a while after `work`, the store open.
+fn is_idle_soon(mut d: Desk, hands: Hands, work: |mut Desk| -> ()) -> bool needs { DeskHost } {
+    work(mut d)
+    run_until(mut d, hands, { d => d.app.store is .Open { .. } && d.next_due() is .None && d.may_rest() })
+}
+
+test "the windows are made when they are first shown, and stay" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            assert declared(mut d) == [WinId.Pill]
+            d.open_page(rig.hands, .Takes)
+            assert declared(mut d) == [WinId.Pill, WinId.Main]
+            d.did(rig.hands, .CloseWindow)
+            assert declared(mut d) == [WinId.Pill, WinId.Main]
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+/// The windows of a turn, as the loop asks for them.
+fn declared(mut d: Desk) -> Vec<WinId> {
+    d.note_windows()
+    let shell = ui.app.Shell.new<WinId, Msg>()
+    declare_windows(d, mut shell, 0)
+    let ids: Vec<WinId> = []
+    for one in shell.items { ids.push(one.id) }
+    ids
+}
+
+test "a rest without a time ends with the first event and leaves it in the pipe" {
+    provide { awaaz.appkit.PipeSys, std.sys.Threads.Live, std.sys.Clock.Live } {
+        let pipe = awaaz.appkit.EventPipe.open()?
+        let event = awaaz.appkit.Event { kind: EVENT_KEPT, tag: 7, at: 0.0, seen_ns: 0, extra: 0 }
+        let late = std.sys.Thread.spawn(pipe.write_fd, { move fd =>
+            std.sys.Clock.sleep(std.time.millis(60))
+            let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event { kind: EVENT_KEPT, tag: 7, at: 0.0, seen_ns: 0, extra: 0 })
+        })
+        let began = std.sys.Clock.now()
+        provide { PretendSurface(pipe) } { Surface.rest(.None) }
+        assert std.sys.Clock.now() - began >= 50_000_000
+        let events: Vec<awaaz.appkit.Event> = []
+        assert pipe.drain(mut events) == 1 && events[0] == event
+        if move late is .Ok(thread) { std.sys.Thread.join(move thread) }
+        pipe.close()
+    }
+}

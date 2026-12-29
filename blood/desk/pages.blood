@@ -130,24 +130,40 @@ pub fn draw_window(id: WinId, d: Desk, mut v: ui.View<Msg>) {
 /// The name AppKit knows the pill's window by.
 pub const PILL_WINDOW: str = "awaaz pill"
 
-/// Every window, declared for the life of the app: the hidden main window keeps the pipe watched while nothing is on screen.
+/// The windows that were shown since the start. One stays from then on, hidden while it is closed, so that it keeps its place and size.
+@derive(Copy)
+pub struct WindowsMade { main: bool = false, onboarding: bool = false, meeting: bool = false }
+
+fn Desk.note_windows(mut d: Desk) {
+    d.made.main = d.made.main || d.window_open
+    d.made.onboarding = d.made.onboarding || d.onboarding_open
+    d.made.meeting = d.made.meeting || d.meeting.panel.is_open
+}
+
+/// The pill's window is there from the start, hidden: the first take shows it at once, and it keeps the pipe watched. The others are made when they are first shown, for each costs megabytes.
 pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) {
     let theme = d.look.theme()
-    sh.window_with(.Main, d.app.flavor.main_title(), ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.Size { w: MAIN_WIDTH, h: 640.0 }, min: .Some(ui.Size { w: 720.0, h: 480.0 }), close: .Ask, visible: d.window_open }, theme, capacity: 1024
-    })
-    sh.on_close(.MainClosed)
-    sh.on_change({ info => Msg.MainChanged(info.w) })
-    sh.window_with(.Onboarding, "Welcome to awaaz", ui.app.WindowSpec { kind: .Standard { initial_size: awaaz.look.Window.ONBOARDING_SIZE, close: .Ask, visible: d.onboarding_open }, theme })
-    sh.on_close(.OnboardingClosed)
     let at = d.panel.origin
     sh.window_with(.Pill, PILL_WINDOW, ui.app.WindowSpec {
         kind: .OverlayHud { size: awaaz.screens.window_size(d.takes.preview.card_width), origin: .Some(ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() }), visible: d.panel.is_visible, ignores_mouse: false }
         theme, screen_share_private: !d.app.stored.pill_in_screenshots
     })
-    declare_panel(d, mut sh)
+    if d.made.main || d.window_open { declare_main(d, mut sh, theme) }
+    if d.made.onboarding || d.onboarding_open {
+        sh.window_with(.Onboarding, "Welcome to awaaz", ui.app.WindowSpec { kind: .Standard { initial_size: awaaz.look.Window.ONBOARDING_SIZE, close: .Ask, visible: d.onboarding_open }, theme })
+        sh.on_close(.OnboardingClosed)
+    }
+    if d.made.meeting || d.meeting.panel.is_open { declare_panel(d, mut sh) }
     sh.on_quit(.QuitAsked)
     sh.fd(wake_fd, .Woke)
+}
+
+fn declare_main(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, theme: ui.tokens.Theme) {
+    sh.window_with(.Main, d.app.flavor.main_title(), ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: MAIN_WIDTH, h: 640.0 }, min: .Some(ui.Size { w: 720.0, h: 480.0 }), close: .Ask, visible: d.window_open }, theme, capacity: 1024
+    })
+    sh.on_close(.MainClosed)
+    sh.on_change({ info => Msg.MainChanged(info.w) })
 }
 
 pub const MAIN_WIDTH: f32 = 980.0
