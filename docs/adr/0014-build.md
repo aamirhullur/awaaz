@@ -949,7 +949,9 @@ AwaazTests holds about 1,400 tests, nearly all on the main actor, so in one proc
 
 verify.py now deals AwaazTests into three filters by suite, as it already dealt AwaazUITests into four, and starts the bundles it splits first. A suite that lands whole in a shard is one filter, not one per test, since the bundle tries every filter on every test. The self-test deals a made-up list and checks that every test is run by exactly one shard. A target still passes only when every shard ran and passed, so the results cache and the FAIL line work as before.
 
-The tests check also runs three bundles at once on the 3-core runner, where it ran two. Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with six cores or more runs half as many bundles as it has cores, as before.
+The tests check also ran three bundles at once on the 3-core runner, where it had run two; it now runs four (below). Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with enough cores runs half as many bundles as it has cores, as before.
+
+Four at once is faster again, most likely because many tests wait rather than work. Sweep run 52464287713 (2026-12-29) took turns between the two on one runner, three rounds each: 290, 266 and 261 s with three at once, and 244, 199 and 218 s with four. Each test takes longer with four, so flakes were the worry: sweep run 52482583423 then ran the whole suite eleven times with four at once, and every round passed.
 
 ### D144. The kinds of mistake that reached main are lint rules, replayed on their own bugs
 

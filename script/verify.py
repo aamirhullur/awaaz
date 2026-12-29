@@ -66,7 +66,7 @@ EXTRA_TREES = {"AwaazTests": ["Sources", "Tests", "script", ".github", ".claude"
 EXTRA_FILES = {"AwaazTests": ["Package.swift"]}
 # ADR 0014 D143
 SHARDS = {"AwaazTests": 3, "AwaazUITests": 4}
-FEWEST_AT_ONCE = {"tests": 3, "thread": 2, "address": 2}
+FEWEST_AT_ONCE = {"tests": 4, "thread": 2, "address": 2}
 # ADR 0014 D145
 ONE_AT_A_TIME = {"AwaazUITests"}
 # ADR 0014 D86
