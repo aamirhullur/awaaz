@@ -1,4 +1,6 @@
 import AppKit
+import AwaazCore
+import AwaazStore
 import Foundation
 import SwiftUI
 import Testing
@@ -93,6 +95,68 @@ extension OffscreenUI {
                     Self.pump(0.3)
                     #expect(model.shownDay == yesterday)
                 }
+            }
+        }
+
+        // ADR 0011 D157
+        @Test func aJumpLandsNearATakeFarDownTheList() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                try Self.seed(500, into: world.store)
+                let model = world.appState.history
+                model.reload()
+                model.show(day: UIWorld.now.addingTimeInterval(-499 * 7200), scroll: true)
+                #expect(model.rows.count > 400)
+                Offscreen.host(
+                    world.environment(HistoryView(model: model)),
+                    size: .fixed(CGSize(width: 700, height: 320)), appearance: .light
+                ) { host in
+                    for index in [400, 3, 250] {
+                        let row = model.rows[index]
+                        model.select(row.id, scroll: true)
+                        Self.pump(0.3)
+                        #expect(model.selected?.id == row.id)
+                        guard let table = Self.table(in: host) else {
+                            Issue.record("no table in the Takes page")
+                            return
+                        }
+                        let shown = table.rows(in: table.visibleRect)
+                        #expect(
+                            abs(table.selectedRow - shown.location) < 20,
+                            "take \(index) is row \(table.selectedRow), on screen are \(shown)")
+                    }
+                }
+            }
+        }
+
+        // ADR 0011 D157
+        @Test func selectingAllSelectsEveryTakeAndNoQuietLine() async throws {
+            try await UIWorld.run(seeded: false) { world in
+                try Self.seed(30, into: world.store)
+                let model = world.appState.history
+                model.reload()
+                let quiet = model.sections.flatMap(model.entries(of:)).filter { $0.row == nil }
+                #expect(!quiet.isEmpty)
+                Offscreen.host(
+                    world.environment(HistoryView(model: model)),
+                    size: .fixed(CGSize(width: 700, height: 320)), appearance: .light
+                ) { host in
+                    let table = Self.table(in: host)
+                    host.window?.makeFirstResponder(table)
+                    table?.selectAll(nil)
+                    Self.pump(0.3)
+                    #expect(model.selection == Set(model.rows.map(\.id)))
+                }
+            }
+        }
+
+        private static func seed(_ count: Int, into store: TakeStore) throws {
+            for index in 0..<count {
+                try store.save(
+                    TakeRecord(
+                        startedAt: UIWorld.now.addingTimeInterval(-Double(index) * 7200),
+                        durationMs: 3000, rawText: "take \(index)", finalText: "Take \(index).",
+                        mode: .dictate, appName: "Editor"),
+                    audioData: nil)
             }
         }
 

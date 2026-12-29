@@ -278,9 +278,11 @@ The element's position and size, in Accessibility coordinates.
 
 ### D46. Caret bounds fall back to the element frame
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.bounds)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.bounds, AccessibilityFocusReader.describe), `Sources/AwaazInsert/FocusReading.swift` (FocusReading.snapshot(locatingCaret:)), `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.theMicrophoneNeverWaitsForTheCaretsPlaceOnScreen)
 
 The bounds of the empty range at `caret`, in Accessibility coordinates. Many text views answer with the insertion point's rectangle; the rest fail and the frame stands in.
+
+Only the pill's exit flight uses that rectangle (D210), so only the reads that aim it ask for it: the read before a paste, a landing's and a drop's. Every caller of `FocusReading.snapshot(locatingCaret:)` says which it is, with no default. The press, the read after the meeting panel gives the keys back, a paste again, an undo and a put back do not ask. They used to, and the press asks on the main thread before the microphone opens: in Safari the answer takes longer the further the caret is into one unbroken text, and Safari goes on working on it after the 0.2 s timeout (D213), so the requests after it wait too. On GitHub's runner (2026-12-26) the read at the press took a median of 113 ms with the caret at the end of 5,000 characters, 371 ms at 10,000 and 1,463 ms at 20,000, and under 6 ms at every size up to 50,000 without that request.
 
 ### D47. Field watch observers live on the watcher thread
 
@@ -1142,7 +1144,7 @@ With nothing focused, a copy the pasteboard refused ends the take on a failure, 
 
 ### D190. Click off fields drops nothing
 
-Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aClickOffEveryFieldDropsNothingIntoTheOldFocus)
+Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aCheckOvertakenByANewerClickDoesNotPaste)
 
 A click on a title bar or plain text brings back an earlier focus; nothing drops there.
 
@@ -1484,9 +1486,9 @@ The context supplies the app and the caret the receipt records; pass it with the
 
 ### D247. Pasteboard restored, or cleared if concealed
 
-Where: `Sources/AwaazInsert/Paster.swift` (Paster)
+Where: `Sources/AwaazInsert/Paster.swift` (Paster, Paster.Owed, Paster.contentsToRestore)
 
-the pasteboard holds the text for the duration of a Cmd+V and gets its previous contents back a moment later, or is left cleared when the previous contents were concealed.
+the pasteboard holds the text for the duration of a Cmd+V and gets its previous contents back a moment later, or is left cleared when the previous contents were concealed. A take pasted while the one before it still waits to give the contents back (a quarter of a second) finds only that take's text there, so it takes over what is owed and gives it back itself; it used to find a concealed text and leave the pasteboard cleared, losing what the person had copied. Anything the person copies in between is what comes back instead.
 
 ### D248. Layout read at each key post
 

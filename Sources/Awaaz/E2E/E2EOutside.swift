@@ -15,7 +15,7 @@ nonisolated struct E2EOutside: FocusReading, AccessibilityReading, PasteboardRea
     static let field = FocusSnapshot(
         pid: app.pid, role: "AXTextArea", isEditable: true, isSecure: false, caret: 0)
 
-    func snapshot() -> FocusSnapshot? { Self.field }
+    func snapshot(locatingCaret: Bool) -> FocusSnapshot? { Self.field }
 
     func frontmostApp() -> FrontmostApp? { Self.app }
 

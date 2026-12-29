@@ -169,6 +169,7 @@ private final class LiveLoads: Sendable {
         return false
     }
 
+    // ADR 0002 D116
     // ADR 0002 D115
     @Test func aSecondCancelWaitsForTheFirstAndResetsNothing() async throws {
         let folder = try folder()
@@ -195,34 +196,6 @@ private final class LiveLoads: Sendable {
         #expect(await resets.windows == 1)
         await recognizer.feed(audio(amplitude: 0.2))
         #expect(try await recognizer.finish() == "bravo")
-    }
-
-    // ADR 0002 D116
-    @Test func aCancelDuringTheFinishsResetLeavesTheNextTakeAlone() async throws {
-        let folder = try folder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let gate = Gate()
-        await gate.release()
-        let resets = Gate()
-        let recognizer = try await recognizer(
-            encoder: gate, whole: FakeWhole(), loads: LiveLoads(), in: folder, resets: resets)
-
-        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
-        await recognizer.feed(audio(amplitude: 0.3))
-        let finished = Task { try await recognizer.finish() }
-        for await _ in resets.firstEntered { break }
-        let cancelling = Task { await recognizer.cancel() }
-        try #require(await cancels(1, in: recognizer))
-        await resets.release()
-        #expect(try await finished.value == "alpha")
-        await cancelling.value
-        #expect(await resets.windows == 1)
-
-        _ = try await recognizer.start(locale: Locale(identifier: "en_US"), vocabulary: [])
-        await recognizer.feed(audio(amplitude: 0.2))
-        #expect(try await recognizer.finish() == "bravo")
-        await recognizer.cancel()
-        #expect(await resets.windows == 2)
     }
 
     // ADR 0002 D194

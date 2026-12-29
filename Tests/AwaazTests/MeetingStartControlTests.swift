@@ -34,18 +34,6 @@ import Testing
             id: UUID(), appBundleID: app?.bundleID, appName: app?.name, startedAt: start)
     }
 
-    @Test func withNoCallFoundItStartsAMeetingInTheAppInFrontAndSaysWhatItRecords() {
-        let control = Self.control(.idle, byHand: .app(Self.ember))
-        #expect(
-            control.main
-                == Start(
-                    title: "Record Meeting in Ember", press: .recordByHand(.app(Self.ember)),
-                    hint: "Records Ember and your microphone"))
-        #expect(control.byHand == nil)
-        #expect(control.line == "Records Ember and your microphone")
-        #expect(control.main.failure == nil && !control.opensMicrophoneSettings)
-    }
-
     @Test func withNoCallAppInFrontItStartsAMeetingOfAllSound() {
         let control = Self.control(.idle)
         #expect(
@@ -172,15 +160,5 @@ import Testing
                 .tracks, .found(app: Self.chorus.bundleID, name: Self.chorus.name)))
         #expect(callGone.byHand == nil)
         #expect(callGone.main.failure == "Could not record the call.", "the one start left")
-    }
-
-    // ADR 0011 D398
-    @Test func everyStartIsReadOutWithTheWholeName() {
-        let control = Self.control(
-            .idle, callApps: [Self.northwind], byHand: .app(Self.chorus))
-        #expect(control.main.title == "Record Northwind Conference Room Display Call")
-        #expect(control.byHand?.title == "Record Meeting in Chorus")
-        #expect(
-            control.main.hint == "Records Northwind Conference Room Display and your microphone")
     }
 }

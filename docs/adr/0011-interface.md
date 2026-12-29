@@ -824,15 +824,27 @@ The list's day sections, newest first, with an empty section for the shown day w
 
 ### D143. History reload always reaches start of today
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.depth, HistoryModel.reloadAfterTake, HistoryModel.wholeReadDay, HistoryModel.derivesFrom), `Sources/AwaazStore/TakeStore.swift` (TakeStore.countTakes(since:)), `Tests/AwaazTests/HistoryStoredTakeTests.swift`, `Tests/AwaazTests/OverlappingTakesTests.swift`
 
 How far back the list has been taken, by its end or by the header's day; nil while it holds the newest takes only. Every reload reads back to here, and always to the start of today, so the Today page has the whole day however long it is.
 
+A stored take keeps those rows and does not read them again (`reloadAfterTake`). Until 2026-12-25 it did, on the main thread and with the window closed too, so after one look at an old take every later take cost 143 ms with 3,220 rows and 1.4 s with 38,020, until Delete All or a relaunch. Now the takes that started with the newest row or after it are read, in the store's own order, and put in place of the rows that started then; the days from that row's day on are worked out again (`derivesFrom`), and the older ones stay as they are.
+
+That is right only when nothing else changed, so everything else reads the whole list: a fix, a delete, an undo, a late receipt, a prune, a changed fix outcome. So does a stored take during a search, on another day than the last whole read (`wholeReadDay`, which a failed read clears), or with no more rows than `limit`, where the list drops its last row and the whole read is short. So does one that is not among the takes just read, since an older one may have been listed before its late receipt was written: two takes saved together can be heard of in either order. And so does one after which the store does not count as many takes back to the oldest row as the list would hold, which finds a take stored out of order, or one stored or deleted by something that did not say so. HistoryStoredTakeTests puts a mixed run of changes through one model that reads this way and one that always reads the whole list, and compares them after each change.
+
+OverlappingTakesTests does the same with two overlapping takes through the real take code. The coordinator saves a take through a part, `Parts.save`, so a test can hold one take's save before it starts or after it ends (`HeldSaves`); the app always uses the default, the save itself. In `aReceiptOnAnOlderTakeAlreadyListedShows` the older take is saved and the newer one lists it before the older one's late receipt is written; it is the one order the count alone does not catch. A named pipe in place of the take's audio does not hold a save: Foundation refuses to read one.
+
 ### D144. Search reads older matches from the store
 
-Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found)
+Where: `Sources/Awaaz/History/HistoryModel.swift` (HistoryModel.found, HistoryModel.find, HistoryModel.list, HistoryModel.everyMatch, HistoryModel.stillFound), `Sources/Awaaz/History/HistoryJournalHeader.swift` (HistoryJournalHeader.meta), `Sources/Awaaz/Brand/Brand.swift` (Brand.Timing.searchIsSlow), `Sources/AwaazStore/TakeStore.swift` (TakeStore.takes(_:matching:before:)), `Tests/AwaazTests/HistoryModelTests.swift` (thePageKeepsTheLastAnswerUntilTheNextOneOrASlowSearch, aSearchTypedOverNeverShowsItsAnswer, aLongerWordNarrowsACompleteAnswerWithoutTheStore, aPageOfMatchesIsNotTakenForAllOfThem, theEndReachedDuringASearchStillReadsTheNextPage, aChangeToAFoundTakeShowsAtOnce, aTakeSavedDuringASearchLosesNoMatch), `Tests/AwaazTests/HistorySearchChangesTests.swift`
 
 While a search is on, the takes older than `rows` that match it, newest first, read from the store so the search covers every take and not only the listed ones.
+
+The read runs off the main thread, in slices (ADR 0007 D99, ADR 0012 D75). Until 2026-12-24 every key waited for it on the main thread, 110 ms with 20,000 takes and 961 ms with 100,000 for a word no take holds. A key now only asks the store; a search typed over is cancelled, and its answer is never shown. Until the answer is there the page keeps the takes and the count of the last one (`listedQuery`), so it changes once for each answer, and reaching its end reads no more of them. A key first filtered the listed takes at once, and a film of the app showed what that does to a word most of whose takes are older: the page fell to one row and then filled again. When the older takes are not all read 400 ms after the last key (`searchIsSlow`), the page shows the matches known by then and the count says "so far", so a very long history never leaves another word's takes on the page for long, and "0 results" is not said for good before it is known. The list asks for the next page when its last row appears; if that happens before the answer, and the answer leaves the same row last because the chip hides what was found, the next page is read then (`endReached`), since the row does not appear again.
+
+Once an answer holds every older match, not only a page of them, a longer search that contains it can only match some of those takes, so the model picks them in memory, by the store's own rule (ADR 0007 D99), and does not ask the store (`everyMatch`). So a rare word costs at most one search that reads to the end, and every letter after it, or back to it, costs none. The answer is forgotten whenever the listed takes are read again, since a take may have been saved, fixed or deleted.
+
+A reload during a search, after a take is saved, fixed, deleted or put back, reads the takes on the page again by id (`stillFound`), which needs no search, so a fix shows and a deleted take goes at once, and then searches again in the background. So whatever changes in the middle of a search, a retention run included, the list ends as a fresh search would have it (`aChangeInTheMiddleOfASearchEndsAsAFreshSearchDoes`).
 
 ### D145. Filter chips busiest first, forced chip stays
 
@@ -908,9 +920,11 @@ The page goes whenever another is shown; its undo stays until the window closes.
 
 ### D157. Takes journal is a restyled List
 
-Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal)
+Where: `Sources/Awaaz/History/HistoryView.swift` (HistoryView.journal, HistoryView.rows, HistoryView.noTake), `Tests/AwaazUITests/TakesScrollTests.swift`
 
 A List for its selection, keys, row motion and accessibility, drawn as the journal: no separators, no highlight of its own, each row washing itself.
+
+Each take or quiet line is one stack with the selection tag outside it, and has no `id` of its own, so a scroll asks for the entry's id. With a bare `switch` SwiftUI cannot tell how many rows an entry makes, and it built every listed row again for every change: with 12,900 rows, over 1 s after each stored take on a GitHub runner, and about 155 ms with the stack, which builds about 430 (2026-12-26). Taking the `id` away alone changed nothing. A quiet line needs a tag for that too; it has one no take has (`noTake`) and cannot be selected.
 
 ### D158. Day headings are rows, not section headers
 
@@ -1220,9 +1234,11 @@ Stores `value` where it differs from what is there, so an equal one redraws noth
 
 ### D215. Word changes ignore case on kept words
 
-Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:))
+Where: `Sources/Awaaz/Pages/Dictionary/WordChanges.swift` (WordChanges.init(said:written:), WordChanges.CommonRun)
 
 The changes between two token lists, by their longest common run of words. Words match whatever their case, and a kept word reads as written, so a capital the writer added is not counted as a change.
+
+From the front of both lists, a match is always taken; otherwise the heard word is dropped when that leaves a common run as long as skipping the written word would, so a swap lists the dropped words before the written ones. Several shortest lists of changes often exist, and this rule picks which one is shown. It needs one yes or no for each heard word and written word, so the table holds one bit for each and is filled 64 heard words at a time, by a whole-word add and its carry (Hyyro's bit-parallel common subsequence). The work depends on the two lengths only, never on how much the texts differ, which a search by the number of changes (Myers) would. Each word is lowercased once and compared as a number. Until 2026-12-27 the table held the run's length as an integer for each pair, and lowercased both words for each, on every redraw of an open take. `WordChangesTests` keeps that version and compares the two.
 
 ### D216. Closing punctuation is its own token
 
@@ -1608,15 +1624,15 @@ Where: `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.divergence)
 
 The index of the first word of `target` that is not the transcript's word at the same place, or nil while the target only repeats the transcript. Unless final, the target's last word may be a prefix of the transcript's, since a token can end mid-word.
 
-### D281. Preview text laid out once, drawn per word
+### D281. Preview text is its last lines, drawn per word
 
 Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock)
 
-The live words, one text laid out once at the card's width with plain wrapping, drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top.
+The live words, wrapped plainly at the card's width and drawn word by word by `PreviewWordRenderer` from the display clock. Past five lines the block keeps its bottom in view and the oldest lines scroll out of the top. Only the last lines are given to SwiftUI (D425), and a new text is composed once, not once a frame (D428).
 
 ### D282. Preview text uses 20 pt leading
 
-Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.lineSpacing)
+Where: `Sources/Awaaz/Preview/PreviewDrawnWords.swift` (PreviewDrawnWords.lineSpacing)
 
 The extra spacing that lifts the system line height to the 20 pt leading.
 
@@ -1648,7 +1664,7 @@ Done at the end of a carried take's caption row, with esc inside it. Drawn, not 
 
 Where: `Sources/Awaaz/Preview/PreviewWordIndex.swift` (PreviewWordIndex)
 
-Marks each word's run in the preview text with its index, so the renderer can give every word its own opacity and color while the text is laid out once.
+Marks each word's run in the preview text with its index, so the renderer can give every word its own opacity and color in one text.
 
 ### D288. Words tinted by color multiply over white
 
@@ -2110,7 +2126,7 @@ A heading with the title; a line with when, how long and who; the interrupted no
 
 Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel), `Sources/Awaaz/App/AppState.swift` (AppState.openStore)
 
-The page's model is `transcripts`, since `meetings` is the coordinator. It gets the store only after the coordinator has marked unfinished meetings interrupted (ADR 0017 D12, ADR 0007 D107), so a meeting a crash left recording never shows as live. The list reads 200 meetings at a time, each with its first and latest line from the same query, and reads more as the last row appears. The pruner reloads it with history.
+The page's model is `transcripts`, since `meetings` is the coordinator. It gets the store only after the coordinator has marked unfinished meetings interrupted (ADR 0017 D12, ADR 0007 D107), so a meeting a crash left recording never shows as live. The list reads 200 meetings at a time, each with its first and latest line, and reads more, off the main thread, as the last row appears. At launch the first 200 are read off the main thread before the model gets the store (MeetingsModel.take(_:)), since that read goes over every line of them (ADR 0007 D121). The pruner reloads it with history.
 
 ### D365. Delete waits for the call to stop, and undo lasts until the window closes
 
@@ -2120,15 +2136,17 @@ Lines and speakers are still being written to a meeting recording or sorting, an
 
 ### D366. A found line shows in place, washed
 
-Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.reveal(_:))
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.reveal(_:)), `Sources/Awaaz/Meetings/MeetingDetailView.swift` (MeetingDetailView.land(on:with:))
 
 Choosing a found line clears the search, washes the turn holding it as picked and scrolls it to the middle of the transcript. The wash stays until the next search or meeting, so the eye finds the line after the scroll.
+
+The results take the transcript's place, so choosing one builds the transcript anew. A scroll asked for while SwiftUI is still laying the new transcript out makes it build and measure every turn on the way: over half a second in a two-hour meeting. So the page lays the window out first, asks for the scroll and lays out again, all in one pass of the run loop: from a page that is laid out SwiftUI estimates the way and measures only the turns around the line. Without the first layout about 1 jump in 11 still measured the whole way. Without the second about 1 in 6 drew the start of the meeting for a frame before the line; with it none of 344 did, where about 1 in 9 had before this. In a few the line shows 1 pt off for a frame. The view that finds the window sits on the page, not on the transcript, because a view made with the transcript is not in the window yet when the scroll is asked for. The tests hold the landing place, not the speed: in their off-screen window the long way never shows (77 ms to a near line, 95 ms to a far one in 4,000 lines), so only a release build on a real screen can measure it. Keeping the transcript alive and hidden under the results was as fast and was not taken: it would have to be kept from VoiceOver, the keyboard and Delete, and clearing a search would no longer show the transcript from its start.
 
 ### D367. The page follows a call by observation, not a timer
 
 Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.follow(_:))
 
-While the page is on screen it observes the coordinator's full phase, including the persisted transition to sorting, its counts of stored lines and of speaker writes (ADR 0016 D28) and the title the calendar gave the call (D423), and reloads the list and the open meeting on each change, the first included. So a call being recorded sits at the top with its latest line, its transcript grows as lines are stored, and the page reads the store again each time it appears, which catches deletes made on the Privacy page. Nothing runs while nothing changes, and nothing at all while the page is not shown.
+While the page is on screen it observes the coordinator's full phase, including the persisted transition to sorting, its counts of stored lines and of speaker writes (ADR 0016 D28) and the title the calendar gave the call (D423), and reads the list and the open meeting again on each change, the first included, off the main thread (D424). So a call being recorded sits at the top with its latest line, its transcript grows as lines are stored, and the page reads the store again each time it appears, which catches deletes made on the Privacy page. Nothing runs while nothing changes, and nothing at all while the page is not shown.
 
 ### D368. A meeting opens in place of the list
 
@@ -2326,7 +2344,7 @@ The opacity and the text block take their animation from the same transaction va
 
 ### D398. The Meetings page starts and stops a meeting from its header
 
-Where: `Sources/Awaaz/Meetings/MeetingStartControl.swift` (MeetingStartControl), `Sources/Awaaz/Meetings/MeetingStartButton.swift` (MeetingStartButton), `Sources/Awaaz/Meetings/MeetingsListView.swift` (MeetingsListView.withStart(subtitle:)), `Sources/Awaaz/Window/PageHeader.swift` (PageHeader, TitleFirst), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.Failed), `Sources/Awaaz/Meetings/MeetingsEmptyView.swift` (MeetingsEmptyView.body), `Sources/Awaaz/Brand/Brand.swift` (Brand.Symbol.record, Brand.Symbol.stopRecording), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.frontParts, MeetingFixture.Refused), `Sources/Awaaz/E2E/E2EFixture.swift` (E2EFixture.longAppFlag, E2EFixture.longMail), `Sources/Awaaz/E2E/E2EMode.swift` (E2EMode.seedIfFresh(_:)), `Tests/AwaazTests/MeetingStartControlTests.swift` (MeetingStartControlTests), `Tests/AwaazTests/PageHeaderTests.swift` (PageHeaderTests), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aMeetingStartsAndStopsFromTheMeetingsPage, MeetingLive.theNarrowestPageKeepsALongAppNameAndAFailedStartInside, MeetingLive.theNarrowestPageKeepsTheTitleWholeBesideAWideAppName, MeetingLive.aFailedStartSaysWhyUnderTheStartThatFailed), `Tests/AwaazE2ETests/ShellTests.swift` (Window.theSmallestWindowShowsAHeadlineThatWrapsTwice), `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks.primaryControls(of:))
+Where: `Sources/Awaaz/Meetings/MeetingStartControl.swift` (MeetingStartControl), `Sources/Awaaz/Meetings/MeetingStartButton.swift` (MeetingStartButton), `Sources/Awaaz/Meetings/MeetingsListView.swift` (MeetingsListView.withStart(subtitle:)), `Sources/Awaaz/Window/PageHeader.swift` (PageHeader, TitleFirst), `Sources/Awaaz/Meetings/MeetingCoordinator.swift` (MeetingCoordinator.Failed), `Sources/Awaaz/Meetings/MeetingsEmptyView.swift` (MeetingsEmptyView.body), `Sources/Awaaz/Brand/Brand.swift` (Brand.Symbol.record, Brand.Symbol.stopRecording), `Sources/Awaaz/E2E/MeetingFixture.swift` (MeetingFixture.frontParts, MeetingFixture.Refused), `Tests/AwaazTests/MeetingStartControlTests.swift` (MeetingStartControlTests), `Tests/AwaazTests/PageHeaderTests.swift` (PageHeaderTests), `Tests/AwaazE2ETests/MeetingLiveTests.swift` (MeetingLive.aMeetingStartsAndStopsFromTheMeetingsPage, MeetingLive.theNarrowestPageKeepsALongAppNameAndAFailedStartInside, MeetingLive.theNarrowestPageKeepsTheTitleWholeBesideAWideAppName, MeetingLive.aFailedStartSaysWhyUnderTheStartThatFailed), `Tests/AwaazE2ETests/VisualTests.swift` (VisualChecks.primaryControls(of:))
 
 The Meetings page listed past meetings and offered no way to record one, so a person who opened it on a call had to find the menu bar item. Its header now holds the start in PageHeader's actions slot, where Granola, Otter and Notion's meeting notes keep theirs, top right of the list. While nothing records it offers what the menu offers (ADR 0017 D50), through the same AppState.record calls and under the menu's titles: the call Awaaz found is the main button, the one in the app last in front when there are several, else the first, and beside it is the start by hand, Record Meeting in <App> or Record Meeting, All Sound, unless it would record the found call's app. With no call found the start by hand is the main button. The found call is the main one because the call watch saw it on the microphone, which says more than which app was in front; the start by hand stays beside it because detection can miss a call or be wrong about one. Under the buttons a line says what the main one records, such as Records Ember and your microphone, or Records all sound on this Mac and your microphone, and every start's help tag and VoiceOver hint say what that start records, with the app's full name, so the person knows what a press records before they press. Pressed, the main button reads Starting... and cannot be pressed, then Stop Recording with the line Recording Ember call and the minutes so far; Stop Recording ends the meeting as the menu's Stop does, and while the meeting finishes it reads Finishing... and cannot be pressed. The live panel is not opened: a found call does not open it either, it would take the keys from the app the call is in, and the menu bar item turns into the recording capsule that opens it. The empty page's words point at the button as well as the menu bar.
 
@@ -2368,7 +2386,7 @@ A voiceprint names a voice only when it is near certain (ADR 0016 D23), so a voi
 
 The names the popover opens from are held to one line in the people line and on a turn, and a popover's content takes the environment of the row it is attached in, the line limit with it. So in the app the reason of D421 was cut to one line (seen in an E2E picture, 2026-12-22), and by the same rule a long offered name and the line about Them (D373), while the snapshots drew the popover alone and showed them whole. `SpeakerRenameView` takes the limit off itself, so every way in is covered; the rows' font and color reach it too and change nothing, since each of its texts sets its own.
 
-These offers, unlike the names the talk points at (D421, ADR 0007 D120), are worked out each time a settled meeting is opened or changes, never while it records or sorts, from the voiceprints as they are then, and are not stored: a name given in one meeting is offered in the next one opened, an older meeting's voices are offered names too, and no column is added. The voiceprints are read only when the meeting has an unnamed speaker with a voice and at least 30 s of speech (`VoiceprintMatch.leastSpeech`, below which no voice is judged), one query as at the end of a call (ADR 0007 D114), about 1 KB per named speaker in the store. The query has no index to use, so it reads every speaker row of every kept meeting and returns one row, with its 1 KB voice, for each speaker Meet or the person named that has a voice; meetings are kept until the person deletes them (ADR 0007 D109), so it grows for good. It runs off the main actor, as the end of a call reads them (ADR 0016 D16), and off the Swift pool, on a Dispatch queue through `TakeStore.onQueue` as every store access from a task does (ADR 0012 D75), so the page keeps drawing and scrolling while it runs; but the store is one serial database queue (`TakeStore.queue`), so a rename, a taken offer or a reload asked for while a scan runs waits on the main actor until that scan's read is done. A newer read cancels the one it replaces, and one that has not started its query by then never runs it: changes made within one turn of the main actor, such as a rename and the reload it makes, queue one scan, while a change made after a scan has started waits for it and then starts another. A cancelled read's answer is never shown, even for a meeting that reads the same again, as after a rename and its Undo. While it runs, the offers that still hold for the changed meeting stay, and its answer is shown, with the page's fade (D14), only if the meeting it was read for, as it was then, is still the one open; an answer for a meeting since closed or another one opened, or for one renamed since, is dropped. How long it takes on a large store is not measured. A name a speaker of the meeting already has is never offered, however either is written (D422), so two voices that sound like one person both offer it until one takes it, then neither does, which keeps D23's one voice per name and leaves a second one to the person's typing. So a voice nearer than 0.20 that the sorting left unnamed, because a nearer voice took the name or Meet gave the name to another voice, is offered nothing while that voice holds the name, and is offered it once that voice is renamed: the page never names a voice without a click. A voice with under 30 s of speech, or nearer to no voiceprint than 0.65, is offered nothing.
+These offers, unlike the names the talk points at (D421, ADR 0007 D120), are worked out each time a settled meeting is opened or changes, never while it records or sorts, from the voiceprints as they are then, and are not stored: a name given in one meeting is offered in the next one opened, an older meeting's voices are offered names too, and no column is added. The voiceprints are read only when the meeting has an unnamed speaker with a voice and at least 30 s of speech (`VoiceprintMatch.leastSpeech`, below which no voice is judged), one query as at the end of a call (ADR 0007 D114), about 1 KB per named speaker in the store. The query has no index to use, so it reads every speaker row of every kept meeting and returns one row, with its 1 KB voice, for each speaker Meet or the person named that has a voice; meetings are kept until the person deletes them (ADR 0007 D109), so it grows for good. It runs off the main actor, as the end of a call reads them (ADR 0016 D16), and off the Swift pool, on a Dispatch queue through `TakeStore.onQueue` as every store access from a task does (ADR 0012 D75), so the page keeps drawing and scrolling while it runs; but the store is one serial database queue (`TakeStore.queue`), so a rename, a taken offer or a click on a meeting made while a scan runs waits on the main actor until that scan's read is done. A newer read cancels the one it replaces, and one that has not started its query by then never runs it: changes made within one turn of the main actor, such as a rename and the reload it makes, queue one scan, while a change made after a scan has started waits for it and then starts another. A cancelled read's answer is never shown, even for a meeting that reads the same again, as after a rename and its Undo. While it runs, the offers that still hold for the changed meeting stay, and its answer is shown, with the page's fade (D14), only if the meeting it was read for, as it was then, is still the one open; an answer for a meeting since closed or another one opened, or for one renamed since, is dropped. How long it takes on a large store is not measured. A name a speaker of the meeting already has is never offered, however either is written (D422), so two voices that sound like one person both offer it until one takes it, then neither does, which keeps D23's one voice per name and leaves a second one to the person's typing. So a voice nearer than 0.20 that the sorting left unnamed, because a nearer voice took the name or Meet gave the name to another voice, is offered nothing while that voice holds the name, and is offered it once that voice is renamed: the page never names a voice without a click. A voice with under 30 s of speech, or nearer to no voiceprint than 0.65, is offered nothing.
 
 The offer sits in the people line because that line lists each speaker once: it shows once per voice, wraps with the names however many there are, and leaves the turns' labels as they read. A long name stops at 160 points with its whole text in the help tag and the popover. The question mark stays when a long name is cut, so a cut offer still reads as a question. The offer takes only the width its name needs, up to those 160 points (`CappedWidth`): a frame with a 160 point maximum grew into whatever width its row offered, so beside a speaker name longer than the offer, such as Speaker 1 beside Cy?, the row split its width evenly, cut the speaker's name to Speak... and left a gap after the offer, as the first recorded reference showed. The speaker's name also comes first in its item's layout (`layoutPriority`), so it keeps its whole width and the offer, which shows only beside an unnamed Speaker N, takes what is left: keeping the question mark raised the offer's least width, and without the priority the row again split its width evenly and cut Person 20? to Person...? with room to spare. Two other places were weighed: a row per offer under the people line (Speaker 2 sounds like Cy, Name Cy), plainer to read but a stack of rows past a few voices, and the offer beside every turn's label, which repeats it on each turn. A name taken from an offer is the person saying who the voice is, as typing it would be, so it is stored exactly as a typed name, the person as its source, and teaches that person's voiceprint the voice (ADR 0007 D114). For a name whose voiceprint so far came only from Meet, the first offer taken replaces that voiceprint with the taken voice, as typing the name does, since a voice is offered only with the 30 s of speech that makes the person's own naming the voiceprint; Undo puts Meet's back. Under D23 most real matches are expected to land between 0.20 and 0.65, which are the voices that would widen a voiceprint to a new microphone or room; if taking the offer taught nothing, the same person would be asked about in every meeting. A wrong click teaches a wrong voice until Edit > Undo or a rename takes it back. A name a voiceprint gives on its own still teaches nothing. A source of its own for a taken offer was tried and left: nothing reads the difference, since the voiceprints read both alike, and a build from before it read the new value as a damaged row and failed to list any meeting; every development build shares one data folder, so one offer taken in one build would have broken the others. A source a build does not know now reads as none (ADR 0007 D117).
 
@@ -2427,3 +2445,77 @@ So a titled call's row has its title first, in the size of an untitled row's tex
 The panel's header says the title in place of "Zoom call" once the calendar has answered, and keeps the app's icon beside it, so which call it is stays plain; VoiceOver says both. The menu behind the panel's button says it too. A menu grows with its text, so the title is cut to the width the last take's line may have (D23, ADR 0010 D53); with Recording and the time around it, that line can be the widest in the menu while a titled call records. They say the title only once the meeting has taken it, so they never show one the saved meeting does not have, and keep saying it until the call has been saved and sorted. The page observes it as it does the lines (D367), so the row and the open call are named as the calendar answers, before a word is said. A calendar turned off during the call takes back the event's names (ADR 0017 D60) and leaves the title, on the screen as on the saved meeting. The line beside the page's Stop button and the sidebar's pill still say Zoom call: they say what is being listened to, in a few words.
 
 A calendar's title can be of any length, where "Zoom call" never was. The open call's header gave the title its full width, so one past about 60 characters pushed the back button and the search field out of the window. It now shrinks and then ends in "..." at the page's width, on a row of its own (D135). In the list, the open call and the panel, resting the pointer on the title shows all of it. The panel is used while the call's app is in front, and macOS shows no such help in the windows of an app that is not, so the panel's window asks for it.
+
+### D424. A call's lines reach the page without holding the window
+
+Where: `Sources/Awaaz/Meetings/MeetingsModel.swift` (MeetingsModel.refresh(), MeetingsModel.open(_:), MeetingsModel.Page), `Tests/AwaazTests/MeetingsRefreshTests.swift`
+
+Each stored line and each change of a live speaker used to read the whole list and the whole open meeting on the main thread, about 0.3 s a time with 500 meetings of 600 lines, so the window froze at every line of a call. Now `refresh()` does that work on a Dispatch queue (ADR 0012 D75): it reads the list and the open meeting, joins the lines into turns, compares them with what the page shows, and the main actor only puts the result on the page. The list's read is cheap because a meeting nothing was written to is not read again (ADR 0007 D121). While the store is busy with something long, such as Export All, the wait is off the main thread too. Changes that come while a refresh runs are answered by one more refresh after it, not one each.
+
+A refresh starts from what the page shows. When that changed while it ran, because a meeting was opened, left, renamed or deleted, or the day turned, its result is dropped and it reads again, so an old answer never replaces a newer one.
+
+A click reads only the meeting it opens, and the list comes with the page's next refresh. Opening, renaming, deleting and Undo still read on the main thread, since what they show has to be there when they return, so they still wait while the store is busy.
+
+### D425. The preview composes the lines that show and two more
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines, PreviewLines.kept, PreviewLines.follow(_:width:)), `Sources/Awaaz/Preview/PreviewTail.swift` (PreviewTail), `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.Lines, PreviewTextBlock.leavingTail), `Tests/AwaazTests/PreviewLinesTests.swift`, `Tests/AwaazUITests/PreviewTailTests.swift`
+
+The block gave SwiftUI every word of the take and showed the last five lines. On a GitHub runner a change of words took 5.7 ms of the main thread at 8 words, 25 ms at 150 and 196 ms at 1,500, and at 2,400 words, about 16 minutes of speech, the test process ran out of stack (D429). So the words before the last seven lines are left out: five that show, and two to spare.
+
+Where the cut falls decides whether the lines that stay keep their words. It has to be a line break of the whole text: cut anywhere else, 28 of 30 tries drew something else. SwiftUI does not say where it breaks a text it was not given, so TextKit 2 lays the words out in the same font at the same width. Compared with SwiftUI on the runner for 17 kinds of text (English, Arabic, Hebrew, Hindi, Chinese, Japanese, Thai, emoji, mixed directions, long words, new lines), it broke every line in the same place, where Core Text's typesetter did not. A line can start inside a word, for a word longer than a line and for languages that use no spaces, so a start is a word and an offset into it.
+
+TextKit is not asked for the whole take each time. The starts found are kept, and the next words are laid out from a line or two before the first word that changed: a word that changes can move the break before it, and nothing earlier. Growth at the end costs a few lines however long the take is; a change near the start costs one layout of the words after it, as does growth inside one endless word, which is what a language with no spaces gives. The leaving words of a settle begin with the starts the live words had, since they are the same words.
+
+Nothing is cut while the take has fifteen lines or fewer, about 160 words: until then the whole text is drawn, as it always was, and its breaks are checked before the first cut (D430).
+
+### D426. A cut paragraph keeps its direction
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.Start.direction, PreviewLines.words(_:from:)), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.Word.holdsRightToLeft)
+
+A paragraph runs left to right or right to left by its first letter, which the cut can leave out: a take that begins in English and goes on in Arabic would turn around, and so would one that begins in Arabic and goes on in English. So text cut inside a paragraph gets an invisible mark of the paragraph's direction in front. Text with no right to left letters, in a paragraph that runs left to right, does not need it.
+
+The first letter can come late: a take that opens with a few lines of numbers has no direction of its own until a word follows, and that word turns the lines before it too. So a line with no letter before it in its paragraph is not a place to go on from (D425), and the paragraph is laid out again from its start.
+
+### D427. The tail is drawn where the whole text would be
+
+Where: `Sources/Awaaz/Preview/PreviewWordRenderer.swift` (PreviewWordRenderer.offset(of:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyFrameIsTheWholeTextsLastLines(_:scale:))
+
+Lines are 21.334 pt apart, and SwiftUI rounds a text's height up to a pixel before the block lines its bottom up. How much that adds depends on the number of lines, so the same line sat up to 0.67 pt higher or lower with older lines left out, and its letters were drawn differently. The renderer moves the tail by the difference between the two roundings. The test holds frames of a scripted take against the whole text, pixel for pixel; with `AWAAZ_BENCH=1` it films every step of each motion, at both display scales, with and without reduced motion and increased contrast.
+
+### D428. Only new words reach the text block
+
+Where: `Sources/Awaaz/Preview/PreviewTextBlock.swift` (PreviewTextBlock.==, PreviewTextBlock.body), `Sources/Awaaz/Preview/PreviewView.swift` (PreviewView.content)
+
+The block compares its text, width and height, so a redraw of the pill for another reason does not reach it. The lines are found, the text composed and the accessibility label, which holds the whole text, joined when one of those changes, and not on each tick of the clock.
+
+Each tick draws the words again only while one of them moves (D443).
+
+### D429. The preview's text is a balanced tree
+
+Where: `Sources/Awaaz/Preview/PreviewTail.swift` (PreviewTail.composed(_:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aTakeOfAnyLengthDraws())
+
+A `Text` made of two others is resolved by calling itself for each, so adding one word at a time to the text before it went one call deeper per word, and overflowed the stack at 2,400 words. Joining halves goes as deep as the logarithm of the count, and draws the same pixels. The cut already keeps the count small; this makes the depth safe whatever the words are.
+
+### D430. A line that breaks elsewhere ends the cutting
+
+Where: `Sources/Awaaz/Preview/PreviewLineCheck.swift` (PreviewLineCheck), `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.whole, PreviewLines.tail(of:width:)), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.aBreakGuessedWrongNeverShows(), PreviewTailTests.aLongTakeDrawnWholeDoesNotCrash())
+
+The cut is right only while TextKit 2 and SwiftUI break lines in the same places (D425), and a macOS update could change either. So each time the text is drawn, the renderer compares where SwiftUI's lines start with where they were expected, counted from the start of each paragraph as SwiftUI counts them. After one difference every word is given to SwiftUI again until the text is next empty, which is the next take.
+
+A person does not see the change. While words are added, a cut falls on a line that was drawn, and compared, as one of the last lines before it: the words after it already sat on the lines they keep. Only text that changes by more than the kept lines at once, such as a rewrite at release, can be cut at a break not yet drawn; there the words are new, and at worst its oldest lines wrap again at the next change.
+
+Drawn whole, a long take is as slow as it was before D425, and does not overflow the stack (D429).
+
+### D431. TextKit is told to avoid a word left alone
+
+Where: `Sources/Awaaz/Preview/PreviewLines.swift` (PreviewLines.breaking), `Tests/AwaazUITests/PreviewTailTests.swift` (PreviewTailTests.everyWordAddedBreaksWhereItWasExpected(_:))
+
+SwiftUI breaks with the standard strategy: a paragraph whose last line would hold one word takes a second one from the line before. TextKit's default strategy does not, so the two differed at the end of such a paragraph, and once more words followed a new line the cut could fall on a break that was not drawn. The first comparison of the two (D425) had no such ending in it; the check of D430 found it. The test adds a word at a time, so every ending comes up.
+
+### D443. The words' clock stops once the last word has settled
+
+Where: `Sources/Awaaz/Preview/PreviewSettlingWords.swift` (PreviewSettlingWords), `Sources/Awaaz/Preview/PreviewText.swift` (PreviewText.settlesAt(firm:arrive:in:)), `Tests/AwaazTests/PreviewTextTests.swift` (PreviewTextTests.theTextSettlesWhenItsLastWordStopsChanging()), `Tests/AwaazUITests/PreviewSettlingTests.swift`
+
+The words were drawn again on every display frame of a take, though they change only while a word fades in, turns firm or is replaced. The text knows when the last of those ends, so a task waits for that moment once and pauses the clock; new words change the moment and start it again.
+
+An earlier try, recorded in D428, found that this costs more while the trace beside the words has a clock of its own. In the whole app it did not: on a GitHub runner at 60 Hz the main thread worked 107, 97 and 100 ms a second at 8, 25 and 750 words, against 157, 174 and 207 with the clock running, and 178 against 233 with words arriving (2026-12-26).

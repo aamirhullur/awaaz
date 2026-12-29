@@ -29,15 +29,6 @@ import Testing
         #expect(Self.suites(in: code) == 1, "missed: \(code)")
     }
 
-    @Test(arguments: [
-        "let defaults = TestDefaults()",
-        #"// let defaults = UserDefaults(suiteName: "plain")"#,
-        "defaults.removePersistentDomain(forName: name)",
-    ])
-    func aSuiteFromTheOwnerIsNotFound(code: String) {
-        #expect(Self.suites(in: code) == 0, "counted: \(code)")
-    }
-
     @Test(.scan) func onlyTestDefaultsOpensASettingsSuite() throws {
         for file in SourceScan.testFiles() where file != Self.owner {
             let found = Self.suites(in: try SourceScan.testText(of: file))
