@@ -161,7 +161,7 @@ final class FixLearning {
         let accessibility = parts.accessibility
         frontmostBundleID = { accessibility.frontmostApp()?.bundleID }
         let focus = parts.focus
-        self.focus = { focus.snapshot() }
+        self.focus = { focus.snapshot(locatingCaret: false) }
         defaults = parts.defaults
     }
 
