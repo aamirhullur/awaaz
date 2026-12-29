@@ -185,6 +185,9 @@ pub fn FakeMac.start_hotkey(mut m: FakeMac) needs { std.Log } {
     m.do_all(move effects)
 }
 
+/// Reads this key whatever the settings say.
+pub fn FakeMac.keep_key(mut m: FakeMac, hotkey: awaaz.core.Hotkey) { m.reader.hotkey = hotkey.clone() }
+
 fn FakeMac.post(mut m: FakeMac, code: i64, flags: u64, event_type: u32, at: f64) {
     if m.reader.edge(code, flags, event_type, at, m.now_ns()) is .Some(edge) { m.edges.push(edge) }
 }
@@ -204,12 +207,25 @@ pub fn FakeMac.double_tap(mut m: FakeMac, at: f64) {
     m.tap(at + 0.1)
 }
 
+/// The app reads every edge posted before the microphone, the recognizer or another app answers.
 pub fn FakeMac.read_keys(mut m: FakeMac) needs { std.Log } {
+    let slow: Vec<awaaz.take.TakeCoordinator.Effect> = []
     for edge in std.mem.take(mut m.edges) {
         let id = m.fresh()
-        let effects = m.c.key_edge(edge, id, m.now_ns(), m.now_ms)
-        m.do_all(move effects)
+        let at_once: Vec<awaaz.take.TakeCoordinator.Effect> = m.c.key_edge(edge, id, m.now_ns(), m.now_ms)
+        let next: u64 = 0
+        while next < at_once.len() {
+            let effect = at_once[next].clone()
+            next += 1
+            if effect is .ReadPress { .. } | .WatchKeys { .. } {
+                m.trace.push(effect_name(effect))
+                for more in m.carry_out("", effect.clone()) { at_once.push(more.clone()) }
+            } else {
+                slow.push(effect)
+            }
+        }
     }
+    m.do_all(move slow)
 }
 
 pub fn FakeMac.watches_keys(m: FakeMac) -> bool { m.reader.watches_keys() }
