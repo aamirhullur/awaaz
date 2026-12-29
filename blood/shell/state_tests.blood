@@ -1,0 +1,30 @@
+namespace awaaz.shell.tests
+
+test "a menu choice, the hotkey and a closed window each change one thing" {
+    let s = awaaz.shell.State {}
+    s.apply(.HotkeyDown)
+    assert s.is_listening
+    s.apply(.HotkeyUp)
+    assert !s.is_listening
+    s.apply(.MenuChosen { id: awaaz.shell.MENU_PAUSE })
+    s.apply(.HotkeyDown)
+    assert s.is_paused && !s.is_listening
+    s.apply(.MenuChosen { id: awaaz.shell.MENU_SETTINGS })
+    assert s.settings_open && !s.home_open
+    s.apply(.SettingsClosed)
+    assert !s.settings_open
+    s.apply(.MenuChosen { id: awaaz.shell.MENU_QUIT })
+    assert s.quits
+}
+
+test "the pipe's events become messages" {
+    let e = awaaz.appkit.Event { kind: awaaz.appkit.EVENT_MENU, tag: 3, at: 0.0, seen_ns: 0, extra: 0 }
+    assert awaaz.shell.message_of(e) == .Some(awaaz.shell.Msg.MenuChosen { id: 3 })
+    let unknown = awaaz.appkit.Event { kind: 999, tag: 3, at: 0.0, seen_ns: 0, extra: 0 }
+    assert awaaz.shell.message_of(unknown).is_none()
+}
+
+test "the pill is centered above the bottom of the visible screen" {
+    let at = awaaz.shell.pill_origin(awaaz.appkit.Rect.new(100.0, 80.0, 1000.0, 700.0))
+    assert at == ui.app.Point { x: 520.0, y: 104.0 }
+}
