@@ -1,0 +1,15 @@
+/// `awaaz.store`: the encrypted history. Every read and write of Sources/AwaazStore, over whichever `awaaz.db.Db` layer the program provides.
+Package {
+    name: "awaaz.store"
+    caps: [.Clock, .Fs, .Random]
+    test_caps: [.Env, .Stdio]
+    ffi: Ffi { symbols: ["truncate", "fchmodat"] }
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.db" }
+    ]
+    test_deps: [
+        Dep { name: "awaaz.db.cipher", allow_ffi: true }
+        Dep { name: "awaaz.db.plain", caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

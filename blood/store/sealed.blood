@@ -1,0 +1,46 @@
+namespace awaaz.store
+
+/// Bytes of nonce at the start of a sealed blob.
+pub const SealedFile.NONCE_LENGTH: u64 = 12
+/// Bytes of authentication tag at the end of a sealed blob.
+pub const SealedFile.TAG_LENGTH: u64 = 16
+
+/// Why a sealed blob could not be opened.
+@derive(Eq, Show)
+pub enum SealedFileError {
+    /// The blob is shorter than a nonce plus a tag, so it was never a whole sealed file.
+    Truncated { byte_count: u64 }
+    /// The tag did not verify: a different key, or bytes changed since sealing.
+    AuthenticationFailed
+    /// The cipher refused the blob or the key for another reason.
+    Unopenable { reason: str }
+}
+
+// ADR 0007 D87
+/// AES-256-GCM sealing for files at rest: nonce, ciphertext, tag, as CryptoKit's `combined` has them. The key is expanded once, for every file of a store.
+pub struct SealedFile { key: std.crypto.AesGcmKey }
+
+pub fn SealedFile.new(key: [u8]) -> SealedFile fails { SealedFileError } {
+    let expanded = try { std.crypto.AesGcmKey.new(key)? } catch { _ => fail .Unopenable { reason: "a key of the wrong size" } }
+    SealedFile { key: expanded }
+}
+
+/// Seals `data`.
+pub fn SealedFile.seal(s: SealedFile, data: [u8]) -> Vec<u8> needs { std.sys.Random } fails { SealedFileError } {
+    let fresh = try { std.sys.Random.bytes(12)? } catch { _ => fail .Unopenable { reason: "no random bytes for a nonce" } }
+    let nonce: [u8; 12] = [0; 12]
+    for i in 0..12 { nonce[i] = fresh[i] }
+    let out: Vec<u8> = Vec.zeroed_u8(12 + data.len() + 16)
+    let whole: [u8] = out.slice_mut(12, out.len())
+    try { s.key.seal_into(nonce, [], data, mut whole)? } catch { _ => fail .Unopenable { reason: "more than one file can hold" } }
+    out.copy_from_slice(0, nonce, 0, 12)
+    out
+}
+
+/// Opens a blob `seal` made, checking the tag before it returns the plaintext.
+pub fn SealedFile.open(s: SealedFile, data: [u8]) -> Vec<u8> fails { SealedFileError } {
+    if data.len() < SealedFile.NONCE_LENGTH + SealedFile.TAG_LENGTH { fail .Truncated { byte_count: data.len() } }
+    let out = std.bytes.Bytes.with_capacity(data.len() - 28)
+    try { s.key.open(data[0..12], [], data[12..data.len()], mut out)? } catch { _ => fail .AuthenticationFailed }
+    out.into_vec()
+}

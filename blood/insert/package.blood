@@ -1,6 +1,7 @@
 Package {
     name: "awaaz.insert"
-    caps: []
+    caps: [.Random]
     deps: [Dep { name: "awaaz.core" }]
+    test_deps: [Dep { name: "awaaz.hotkey" }]
     test_caps: [.Random, .Clock]
 }

@@ -1,0 +1,190 @@
+namespace awaaz.writing
+
+fn provenance_matcher() -> awaaz.words.DictionaryMatcher {
+    awaaz.words.DictionaryMatcher.with_replacements(
+        ["Aetme", "cvix", "Q7 Desk", "Claude Code", "FLAYT.md", "Arvia"],
+        [replacing("post grass", "Postgres")], [], awaaz.words.ScreenWords.new())
+}
+
+fn provenance_replacements() -> Vec<awaaz.core.Replacement> {
+    [replacing("post grass", "Postgres"), replacing("um", ""), replacing("aetme", "Aetme Health"),
+     replacing("zovek", "Zovek"), replacing("dont", "don't")]
+}
+
+fn provenance_shaper() -> Shaper {
+    Shaper.new(provenance_replacements(), [snippet("my email", "name@example.com")])
+}
+
+fn with_dictionary(heard: str, mode: awaaz.core.TakeMode) -> awaaz.core.ShapedText {
+    provenance_shaper().shaped_with_provenance(heard, mode, "en_US", .Some(provenance_matcher()))
+}
+
+fn without_dictionary(heard: str, mode: awaaz.core.TakeMode) -> awaaz.core.ShapedText {
+    provenance_shaper().shaped_with_provenance(heard, mode, "en_US", .None)
+}
+
+priv const PROVENANCE_TRANSCRIPTS: [str; 14] = [
+    "log into Etme and check",
+    "um so post grass is up, um",
+    "send it to my email please",
+    "first line new line second line new paragraph third",
+    "Hello there. this is wrong scratch that Right.",
+    "scratch that",
+    "ping zovek, i dont know what see vix is",
+    "So Q7 desk and claude code, then the Flayt MD file",
+    "ask R.V.A. about it, then RVA's notes um",
+    "caf\u{e9} \u{1f600} um emoji \u{1f1ee}\u{1f1f3} flags new line done",
+    "",
+    "   ",
+    "um",
+    "a um, b",
+]
+
+fn check_provenance(transcript: str, mode: awaaz.core.TakeMode, heard: str) {
+    let shaper = provenance_shaper()
+    let shaped = with_dictionary(transcript, mode)
+    assert shaped.text == shaper.shape(provenance_matcher().correct(heard), mode)
+    assert shaped.heard == transcript
+    expect_well_formed(shaped)
+    let plain = without_dictionary(transcript, mode)
+    assert plain.text == shaper.shape(heard, mode)
+    expect_well_formed(plain)
+}
+
+test "ShapedTextTests: the text with provenance is the text the passes give" {
+    for transcript in PROVENANCE_TRANSCRIPTS {
+        let heard = SpokenCleanup.apply(awaaz.core.ShapedText.from_heard(transcript.clone())).text
+        check_provenance(transcript, .Dictate, heard)
+        check_provenance(transcript, .Raw, transcript)
+    }
+}
+
+test "ShapedTextTests: a meeting line is the dictionary's words then the replacements" {
+    let replacing_only = Shaper.new(provenance_replacements(), [])
+    let matcher = provenance_matcher()
+    let shaper = provenance_shaper()
+    let dictionary: Option<awaaz.words.DictionaryMatcher> = .Some(provenance_matcher())
+    for transcript in PROVENANCE_TRANSCRIPTS {
+        let line = shaper.shaped_line(transcript, dictionary)
+        assert line.text == replacing_only.expand(matcher.correct(transcript))
+        assert line.heard == transcript
+        for span in line.spans { assert !(span.origin is .Command) }
+        expect_well_formed(line)
+        let plain = shaper.shaped_line(transcript, .None)
+        assert plain.text == replacing_only.expand(transcript)
+        assert plain.heard == transcript
+        expect_well_formed(plain)
+    }
+}
+
+test "ShapedTextTests: untouchedTextIsOneHeardSpan" {
+    let shaped = without_dictionary("nothing to change", .Dictate)
+    assert shaped.spans == [span_of(0, 17, .Heard, 0, 17)]
+    assert maps_to(shaped, 8, 10, 8, 10)
+}
+
+/// The span numbered `place` of those a pass wrote.
+fn written_span(shaped: awaaz.core.ShapedText, place: u64) -> awaaz.core.ShapedSpan {
+    let at = place
+    for span in shaped.spans {
+        if span.origin is .Heard { continue }
+        if at == 0 { return span.clone() }
+        at -= 1
+    }
+    span_of(0, 0, .Heard, 0, 0)
+}
+
+test "ShapedTextTests: aMatcherWordIsOneSpanOverTheHeardWords" {
+    let shaped = with_dictionary("log into Etme and check", .Raw)
+    assert shaped.text == "log into Aetme and check"
+    let span = written_span(shaped, 0)
+    assert span.origin == .Matcher { term: "Aetme" }
+    assert shaped.text_in(span.range) == "Aetme"
+    assert shaped.heard_text(span.heard_range) == "Etme"
+    assert maps_to(shaped, 0, 3, 0, 3)
+    assert maps_to(shaped, 15, 18, 14, 17)
+    assert shaped.heard_range(range_of(9, 14)) is .None
+}
+
+test "ShapedTextTests: aReplacementOverAMatcherWordStillPointsAtTheHeardWords" {
+    let shaped = with_dictionary("call Etme today", .Dictate)
+    assert shaped.text == "call Aetme Health today"
+    let span = written_span(shaped, 0)
+    assert span.origin == .Replacement(replacing("aetme", "Aetme Health"))
+    assert shaped.text_in(span.range) == "Aetme Health"
+    assert shaped.heard_text(span.heard_range) == "Etme"
+}
+
+test "ShapedTextTests: replacementsAndSnippetsAreTheirOwnSpans" {
+    let shaped = without_dictionary("the post grass box, send to my email", .Dictate)
+    assert shaped.text == "the Postgres box, send to name@example.com"
+    let first = written_span(shaped, 0)
+    let second = written_span(shaped, 1)
+    assert first.origin == .Replacement(replacing("post grass", "Postgres"))
+    assert second.origin == .Snippet(snippet("my email", "name@example.com"))
+    assert shaped.heard_text(first.heard_range) == "post grass"
+    assert shaped.heard_text(second.heard_range) == "my email"
+    assert written_span(shaped, 2).range.is_empty()
+}
+
+test "ShapedTextTests: rawModeHasNoRuleSpans" {
+    let shaped = without_dictionary("the post grass box", .Raw)
+    assert shaped.text == "the post grass box"
+    assert is_all_heard(shaped)
+}
+
+test "ShapedTextTests: aRemovedWordLeavesHeardSpansThatSkipIt" {
+    let shaped = without_dictionary("so um yes", .Dictate)
+    assert shaped.text == "so yes"
+    assert is_all_heard(shaped)
+    assert maps_to(shaped, 3, 6, 6, 9)
+    assert shaped.heard_range(range_of(0, 6)) is .None
+}
+
+test "ShapedTextTests: aLineBreakIsACommandSpanOverTheCommand" {
+    let shaped = without_dictionary("first new paragraph Second", .Dictate)
+    assert shaped.text == "first\n\nSecond"
+    let span = written_span(shaped, 0)
+    assert span.origin is .Command
+    assert shaped.text_in(span.range) == "\n\n"
+    assert shaped.heard_text(span.heard_range) == "new paragraph"
+    assert maps_to(shaped, 7, 13, 20, 26)
+}
+
+test "ShapedTextTests: scratchedWordsLeaveNoSpan" {
+    let shaped = without_dictionary("Keep this. Drop this scratch that Then more.", .Dictate)
+    assert shaped.text == "Keep this. Then more."
+    assert is_all_heard(shaped)
+    assert shaped.heard_range(range_of(11, 15)) is .Some(then) && shaped.heard_text(then) == "Then"
+}
+
+// The offsets here are bytes; `utf16_offset` gives the Swift test's numbers from them.
+test "ShapedTextTests: offsetsCountUTF16" {
+    let shaped = with_dictionary("\u{1F600} Etme", .Raw)
+    assert shaped.text == "\u{1F600} Aetme"
+    let last = shaped.spans[shaped.spans.len() - 1].clone()
+    assert last.range == range_of(5, 10)
+    assert last.heard_range == range_of(5, 9)
+    assert awaaz.core.utf16_offset(shaped.text, last.range.lo) == 3
+    assert awaaz.core.utf16_offset(shaped.text, last.range.hi) == 8
+    assert awaaz.core.utf16_offset(shaped.heard, last.heard_range.lo) == 3
+    assert awaaz.core.utf16_offset(shaped.heard, last.heard_range.hi) == 7
+}
+
+fn change(heard: str, written: str, lo: u64, hi: u64, origin: awaaz.core.ShapedSpan.Origin) -> awaaz.core.DictionaryChange {
+    awaaz.core.DictionaryChange {
+        heard: heard.clone(), written: written.clone(), range: range_of(lo, hi), origin: origin.clone()
+    }
+}
+
+test "ShapedTextTests: theDictionaryChangesAreTheRuleAndMatcherSpans" {
+    let shaped = with_dictionary("um the post grass box in Etme, ask zovek, see vix, to my email", .Dictate)
+    assert shaped.text == "the Postgres box in Aetme Health, ask Zovek, cvix, to name@example.com"
+    assert shaped.dictionary_changes() == [
+        change("post grass", "Postgres", 4, 12, .Replacement(replacing("post grass", "Postgres"))),
+        change("Etme", "Aetme Health", 20, 32, .Replacement(replacing("aetme", "Aetme Health"))),
+        change("zovek", "Zovek", 38, 43, .Replacement(replacing("zovek", "Zovek"))),
+        change("see vix", "cvix", 45, 49, .Matcher { term: "cvix" }),
+    ]
+    assert without_dictionary("ask Zovek", .Dictate).dictionary_changes().is_empty()
+}

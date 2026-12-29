@@ -1,0 +1,206 @@
+/// Puts the items of a list said out loud on lines of their own: "one, ... two, ..." numbered,
+/// "bullet points ..." with dashes.
+// ADR 0008 D147
+namespace awaaz.writing
+
+pub struct SpokenLists {}
+
+/// The text with its list laid out, or as it is when it says no clear list, or the take is not one
+/// dictated in English.
+// ADR 0008 D147
+pub fn SpokenLists.laid_out(
+    move text: awaaz.core.ShapedText, mode: awaaz.core.TakeMode, locale: str,
+) -> awaaz.core.ShapedText {
+    if !(mode is .Dictate) || !SpokenCleanup.applies(locale) { return text }
+    let atoms: Vec<Atom> = []
+    Atom.scan(text.text, mut atoms)
+    laid_out_atoms(text, atoms)
+}
+
+/// [[SpokenLists.laid_out]] for a text whose atoms are known.
+pub fn laid_out_atoms(move text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> awaaz.core.ShapedText {
+    if !may_list(atoms) { return text }
+    let written: Vec<awaaz.core.Range> = []
+    for span in text.spans {
+        if span.origin is .Matcher(_) | .Replacement(_) | .Snippet(_) { written.push(span.range) }
+    }
+    let page = Page {
+        w: Weave.new(text), removed: [], capitalizes: opens_with_no_lowercase(text.text)
+    }
+    {
+        let reader = SpokenListReader.new(text.text, atoms, written)
+        let .Some(list) = reader.list() else { return text }
+        lay_out(list, reader, text, mut page)
+    }
+    page.w.finish(text, page.removed)
+}
+
+/// The text on one line when it holds a list laid out before, and unchanged when it holds none.
+// ADR 0008 D155
+pub fn SpokenLists.on_one_line(text: str) -> str {
+    let b: [u8] = text
+    let lines: Vec<awaaz.core.Range> = []
+    let at: u64 = 0
+    let from: u64 = 0
+    let has_mark = false
+    while at <= b.len() {
+        let ends = at == b.len()
+        if !ends && !awaaz.unicode.is_newline(first_at(b, at)) { at = awaaz.unicode.char_end(b, at); continue }
+        if at > from {
+            lines.push(awaaz.core.Range { lo: from, hi: at })
+            if SpokenLists.opens_with_mark(text[from..at]) { has_mark = true }
+        }
+        if ends { break }
+        at = awaaz.unicode.char_end(b, at)
+        from = at
+    }
+    if !has_mark { return text.clone() }
+    let out = std.text.with_capacity(b.len())
+    for i in 0..lines.len() {
+        if i > 0 { out.push_byte(' ') }
+        let lo = lines[i].lo
+        let hi = lines[i].hi
+        while lo < hi {
+            let s = awaaz.unicode.scalar_at(b, lo)
+            if !is_blank(s.c) { break }
+            lo += s.len
+        }
+        while hi > lo {
+            let s = awaaz.unicode.scalar_before(b, hi)
+            if !is_blank(s.c) { break }
+            hi -= s.len
+        }
+        out.push(text[lo..hi])
+    }
+    out
+}
+
+/// White space that ends no line, as Foundation's `whitespaces` set has it.
+priv fn is_blank(c: u32) -> bool {
+    c == 0x200B || (awaaz.unicode.is_space(c) && !awaaz.unicode.is_newline(c))
+}
+
+/// Whether the text begins with a list's mark, which belongs at the start of a line.
+// ADR 0008 D155
+pub fn SpokenLists.opens_with_mark(text: str) -> bool {
+    let b: [u8] = text
+    let digits: u64 = 0
+    if b.len() < 2 { return false }
+    if b[0] != '-' {
+        while digits < b.len() && std.text.is_ascii_digit(b[digits]) { digits += 1 }
+        if digits == 0 || digits > 2 || digits >= b.len() || b[digits] != '.' { return false }
+    }
+    digits + 1 < b.len() && b[digits + 1] == ' ' && is_single(b, digits + 1)
+}
+
+// ADR 0008 D152
+priv struct Page { w: Weave, removed: Vec<awaaz.core.Range>, capitalizes: bool }
+
+/// Whether the text's first letter or number is no lowercase letter.
+priv fn opens_with_no_lowercase(text: str) -> bool {
+    let b: [u8] = text
+    let at: u64 = 0
+    while at < b.len() {
+        let c = first_at(b, at)
+        if awaaz.unicode.is_wordy(c) { return !awaaz.unicode.is_lower(c) }
+        at = awaaz.unicode.char_end(b, at)
+    }
+    false
+}
+
+priv fn Page.ends_in_word(p: Page) -> bool {
+    let b: [u8] = p.w.out
+    b.len() > 0 && awaaz.unicode.is_wordy(first_at(b, awaaz.unicode.char_start(b, b.len())))
+}
+
+@inline
+priv fn mark_end(a: Atom) -> u64 { if a.mark == 0 { a.hi } else { a.mark_at + 1 } }
+
+priv fn Page.break_line(mut p: Page, text: awaaz.core.ShapedText, from: u64, word: Atom) {
+    if word.has_break_before {
+        p.w.take(text, from, word.lo)
+    } else {
+        p.w.write(text, "\n", from, word.lo, .Command)
+    }
+}
+
+/// Copies bytes from `word` to `end`, the word with a capital when it opens a line.
+priv fn Page.open(mut p: Page, text: awaaz.core.ShapedText, word: Atom, end: u64) {
+    let stop = std.num.min(word.mark_at, end)
+    let b: [u8] = text.text
+    if p.capitalizes && word.is_heard && word.lo < stop && capitalized(b[word.lo..stop]) is .Some(capital) {
+        p.w.write(text, capital, word.lo, stop, .Cleanup)
+    } else {
+        p.w.take(text, word.lo, stop)
+    }
+    p.w.take(text, stop, end)
+}
+
+/// Ends the line of the words before the list's mark at word `mark`.
+priv fn Page.end_line(
+    mut p: Page, text: awaaz.core.ShapedText, reader: SpokenListReader, mark: u64, item_count: u64,
+) {
+    let last = reader.word(mark - 1)
+    if reader.takes_colon(mark, item_count) {
+        p.w.write(text, ":", last.mark_at, mark_end(last), .Command)
+    } else {
+        p.w.take(text, last.mark_at, mark_end(last))
+    }
+    p.w.take(text, mark_end(last), last.hi)
+    p.break_line(text, last.hi, reader.word(mark))
+}
+
+priv fn list_mark(number: u64, list: SpokenList, breaks: bool) -> str {
+    let start: view str = if breaks { "\n" } else { "" }
+    if list.is_bulleted { "$start- " } else { "$start$number. " }
+}
+
+priv fn lay_out(list: SpokenList, reader: SpokenListReader, text: awaaz.core.ShapedText, mut page: Page) {
+    let items = list.items.len()
+    if list.lead > 0 {
+        page.w.take(text, 0, reader.word(list.lead - 1).mark_at)
+        page.end_line(text, reader, list.lead, items)
+    } else {
+        page.w.take(text, 0, reader.word(0).lo)
+    }
+    page.w.write(text, list_mark(1, list, false), reader.word(list.lead).lo, reader.word(list.items[0].lo).lo, .Command)
+    let count: u64 = 1
+    let ends_sentences = false
+    for number in 0..items - 1 {
+        if reader.word(list.items[number].hi - 1).ends_sentence() { ends_sentences = true }
+    }
+    for number in 0..items {
+        let item = list.items[number]
+        let last = reader.word(item.hi - 1)
+        page.open(text, reader.word(item.lo), last.mark_at)
+        if last.mark == 0 {
+            if ends_sentences && page.ends_in_word() { page.w.write(text, ".", last.hi, last.hi, .Command) }
+        } else if last.ends_in_pause() && ends_sentences {
+            page.w.write(text, ".", last.mark_at, mark_end(last), .Command)
+        } else if last.ends_in_pause() || (last.mark == '.' && !ends_sentences && items > 1) {
+            page.removed.push(awaaz.core.Range { lo: last.mark_at, hi: mark_end(last) })
+        } else {
+            page.w.take(text, last.mark_at, mark_end(last))
+        }
+        page.w.take(text, mark_end(last), last.hi)
+        if number + 1 == items { break }
+        let next = reader.word(list.items[number + 1].lo).lo
+        count += 1
+        let heading = list.headings[number + 1]
+        if heading.is_empty() {
+            page.w.write(text, list_mark(count, list, true), last.hi, next, .Command)
+            continue
+        }
+        count = 1
+        page.w.write(text, "\n", last.hi, reader.word(heading.lo).lo, .Command)
+        page.open(text, reader.word(heading.lo), reader.word(heading.hi - 1).mark_at)
+        page.end_line(text, reader, heading.hi, items)
+        page.w.write(text, list_mark(count, list, false), reader.word(heading.hi).lo, next, .Command)
+    }
+    if list.end < reader.count {
+        page.break_line(text, reader.word(list.end - 1).hi, reader.word(list.end))
+        page.open(text, reader.word(list.end), text.text.len())
+    } else {
+        page.w.take(text, reader.word(reader.count - 1).hi, text.text.len())
+    }
+}

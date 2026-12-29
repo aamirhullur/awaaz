@@ -1,0 +1,293 @@
+/// The spoken inline commands, applied left to right before anything else touches the text.
+// ADR 0008 D121
+namespace awaaz.writing
+
+@derive(Copy, Eq)
+priv enum Command { NewParagraph, NewLine, ScratchThat }
+
+/// A part of the output that starts at byte `at`: copied from byte `from` of the input, or line
+/// breaks written over bytes `from..to` of it.
+// ADR 0008 D88
+@derive(Copy)
+priv struct Part { at: u64, from: u64, to: u64, is_copied: bool }
+
+priv struct Commanded {
+    out: std.bytes.Bytes
+    parts: Vec<Part>
+    commands: Vec<str>
+}
+
+/// Applies every command in `text`, left to right, and returns the result.
+pub fn SpokenCommands.apply(text: str) -> str {
+    let .Some(first) = first_command(text) else { return text.clone() }
+    awaaz.unicode.text_of(commanded(text, first).out)
+}
+
+/// The commands' name as a type, to hold its functions.
+pub struct SpokenCommands {}
+
+/// [[SpokenCommands.apply]] as a pass over shaped text.
+pub fn SpokenCommands.apply_shaped(move text: awaaz.core.ShapedText) -> awaaz.core.ShapedText {
+    let .Some(first) = first_command(text.text) else { return text }
+    let output = commanded(text.text, first)
+    let w = Weave.new(text)
+    let count = output.parts.len()
+    let i: u64 = 0
+    while i < count {
+        let part = output.parts[i]
+        let end = if i + 1 < count { output.parts[i + 1].at } else { output.out.len() }
+        if part.is_copied {
+            w.take(text, part.from, part.from + (end - part.at))
+        } else {
+            w.write(text, output.out.view_of()[part.at..end], part.from, part.to, .Command)
+        }
+        i += 1
+    }
+    w.finish(text, [])
+}
+
+/// The bytes of `text` the commands leave alone, in order.
+// ADR 0019 D6
+pub fn SpokenCommands.untouched(text: str) -> Vec<awaaz.core.Range> {
+    let .Some(first) = first_command(text) else { return [awaaz.core.Range { lo: 0, hi: text.len() }] }
+    let output = commanded(text, first)
+    let out: Vec<awaaz.core.Range> = []
+    for i in 0..output.parts.len() {
+        let part = output.parts[i]
+        if !part.is_copied { continue }
+        let end = if i + 1 < output.parts.len() { output.parts[i + 1].at } else { output.out.len() }
+        out.push(awaaz.core.Range { lo: part.from, hi: part.from + (end - part.at) })
+    }
+    out
+}
+
+/// What the commands in `text` do, one line each.
+// ADR 0019 D6
+pub fn SpokenCommands.commands(text: str) -> Vec<str> {
+    let .Some(first) = first_command(text) else { return [] }
+    commanded(text, first).commands
+}
+
+/// Where the text has a command for the first time.
+@overflow(wrap)
+priv fn first_command(text: str) -> Option<u64> {
+    let b: [u8] = text
+    let n = b.len()
+    if n < 7 { return .None }
+    for at in 0..n - 2 {
+        let c = b[at] | 32
+        if c != 'n' && c != 's' { continue }
+        if (c == 'n' && (b[at + 1] | 32) == 'e' && (b[at + 2] | 32) == 'w')
+            || (c == 's' && (b[at + 1] | 32) == 'c' && (b[at + 2] | 32) == 'r') {
+            if command_at(text, at) is .Some(_) { return .Some(at) }
+        }
+    }
+    .None
+}
+
+priv fn commanded(text: str, first: u64) -> Commanded {
+    let b: [u8] = text
+    let output = Commanded { out: std.bytes.Bytes.with_capacity(b.len() + 2), parts: [], commands: [] }
+    let at: u64 = 0
+    let next: Option<u64> = .Some(first)
+    while at < b.len() {
+        let stop = b.len()
+        let found: Option<(Command, u64)> = .None
+        while next is .Some(place) {
+            found = command_at(text, place)
+            if found is .Some(_) { stop = place; break }
+            next = next_opening(b, place + 1)
+        }
+        if stop > at {
+            let count = output.parts.len()
+            let start = output.out.len()
+            output.out.push_bytes(b[at..stop])
+            if count == 0 || !output.parts[count - 1].is_copied
+                || output.parts[count - 1].from + (start - output.parts[count - 1].at) != at {
+                output.parts.push(Part { at: start, from: at, to: stop, is_copied: true })
+            }
+        }
+        let .Some((command, end)) = found else { break }
+        if command == .ScratchThat {
+            let before = output.out.clone()
+            output.scratch_last_sentence()
+            let kept = output.out.len()
+            let gone = awaaz.unicode.text_of(before.view_of()[kept..])
+            output.commands.push("scratchThat: $gone")
+            // ADR 0008 D87
+            at = if kept == 0 || last_is_break(output.out) { skip_space(b, end) } else { end }
+        } else {
+            output.commands.push(if command == .NewLine { "newLine" } else { "newParagraph" })
+            let hi = output.out.len()
+            while hi > 0 && (output.out.byte(hi - 1) == ' ' || output.out.byte(hi - 1) == '\t') { hi -= 1 }
+            output.keep(hi)
+            output.parts.push(Part { at: hi, from: stop, to: end, is_copied: false })
+            output.out.push_byte(10)
+            if command == .NewParagraph { output.out.push_byte(10) }
+            at = skip_space(b, end)
+        }
+        next = next_opening(b, at)
+    }
+    output
+}
+
+/// The next place from `from` on where a command's letters may start.
+@overflow(wrap)
+priv fn next_opening(b: [u8], from: u64) -> Option<u64> {
+    let at = from
+    while at + 6 < b.len() {
+        let c = b[at] | 32
+        if (c == 'n' && (b[at + 1] | 32) == 'e') || (c == 's' && (b[at + 1] | 32) == 'c') { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+priv fn Commanded.keep(mut c: Commanded, count: u64) {
+    c.out.truncate(count)
+    while c.parts.len() > 0 && c.parts[c.parts.len() - 1].at >= count { c.parts.truncate(c.parts.len() - 1) }
+}
+
+// ADR 0008 D90
+@inline
+priv fn is_sentence_mark(c: u8) -> bool { c == '.' || c == '?' || c == '!' }
+
+// ADR 0008 D89
+@inline
+priv fn is_trailing(c: u8) -> bool { (BYTE_KINDS[c] & BYTE_MARK) != 0 }
+
+/// The scalar the character at `at` starts with.
+@inline
+priv fn first_at(b: [u8], at: u64) -> u32 { awaaz.unicode.scalar_at(b, at).c }
+
+/// Whether the character at `at` is the one byte `b[at]`.
+@inline
+priv fn is_single(b: [u8], at: u64) -> bool { at + 1 >= b.len() || (b[at + 1] < 128 && b[at] != 13) || awaaz.unicode.char_end(b, at) == at + 1 }
+
+priv fn skip_space(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() && awaaz.unicode.is_space(first_at(b, at)) { at = awaaz.unicode.char_end(b, at) }
+    at
+}
+
+priv fn last_is_break(b: [u8]) -> bool {
+    b.len() > 0 && b[b.len() - 1] == 10 && awaaz.unicode.char_start(b, b.len()) == b.len() - 1
+}
+
+/// The command said at `at`, and where it ends.
+priv fn command_at(text: str, at: u64) -> Option<(Command, u64)> {
+    let b: [u8] = text
+    if at > 0 && awaaz.unicode.is_wordy(first_at(b, awaaz.unicode.char_start(b, at))) { return .None }
+    if (b[at] | 32) == 's' { return ending(b, match_word(b, match_word(b, .Some(at), "scratch", false), "that", true), .ScratchThat) }
+    let new = match_word(b, .Some(at), "new", false)
+    if ending(b, match_word(b, new, "paragraph", true), .NewParagraph) is .Some(found) { return .Some(found) }
+    if ending(b, match_word(b, new, "line", true), .NewLine) is .Some(found) { return .Some(found) }
+    ending(b, match_word(b, new, "line", false), .NewLine)
+}
+
+priv fn match_word(b: [u8], from: Option<u64>, word: str, after_space: bool) -> Option<u64> {
+    let .Some(at) = from else { return .None }
+    if after_space {
+        let start = skip_space(b, at)
+        if start == at { return .None }
+        at = start
+    }
+    let letters: [u8] = word
+    if at + letters.len() > b.len() { return .None }
+    for letter in letters {
+        if (b[at] | 32) != letter { return .None }
+        at += 1
+    }
+    if at < b.len() && b[at] >= 128 && !is_single(b, at - 1) { return .None }
+    .Some(at)
+}
+
+// ADR 0008 D91
+priv fn ending(b: [u8], from: Option<u64>, command: Command) -> Option<(Command, u64)> {
+    let .Some(end) = from else { return .None }
+    if end >= b.len() { return .Some((command, end)) }
+    if is_trailing(b[end]) && is_single(b, end) {
+        while end < b.len() && is_trailing(b[end]) && is_single(b, end) { end += 1 }
+        return .Some((command, end))
+    }
+    if !awaaz.unicode.is_space(first_at(b, end)) { return .None }
+    let following = skip_space(b, end)
+    if following < b.len() && !awaaz.unicode.is_upper(first_at(b, following)) { return .None }
+    .Some((command, end))
+}
+
+priv fn Commanded.scratch_last_sentence(mut c: Commanded) {
+    let b: [u8] = c.out
+    let hi = b.len()
+    while hi > 0 {
+        let start = awaaz.unicode.char_start(b, hi)
+        if !awaaz.unicode.is_space(first_at(b, start)) { break }
+        hi = start
+    }
+    while hi > 0 && is_sentence_mark(b[hi - 1]) { hi -= 1 }
+    let kept = end_of_last_sentence(b[0..hi])
+    c.keep(kept)
+}
+
+priv fn end_of_last_sentence(b: [u8]) -> u64 {
+    let at = b.len()
+    while at > 0 {
+        let start = awaaz.unicode.char_start(b, at)
+        if start + 1 == at {
+            if b[start] == 10 { return at }
+            if is_sentence_mark(b[start]) {
+                if sentence_end(b, start) is .Some(end) { return end }
+            }
+        }
+        at = start
+    }
+    0
+}
+
+// ADR 0008 D90
+priv fn sentence_end(b: [u8], mark: u64) -> Option<u64> {
+    let end = mark + 1
+    while end < b.len() {
+        let c = first_at(b, end)
+        if !(c == '"' || c == '\'' || c == ')' || c == ']' || c == 0x2019 || c == 0x201D) { break }
+        end = awaaz.unicode.char_end(b, end)
+    }
+    if end >= b.len() || !awaaz.unicode.is_space(first_at(b, end)) { return .None }
+    if b[mark] != '.' { return .Some(end) }
+    let from = mark
+    while from > 0 {
+        let start = awaaz.unicode.char_start(b, from)
+        let c = first_at(b, start)
+        if c != '.' && !awaaz.unicode.is_letter(c) { break }
+        from = start
+    }
+    let word = awaaz.unicode.lowered(awaaz.unicode.text_of(b[from..mark]))
+    match word {
+        "dr" | "mr" | "mrs" | "ms" | "mx" | "prof" | "vs" | "e.g" | "i.e" => return .None
+        _ => {}
+    }
+    if word != "etc" && !is_initials(word) { return .Some(end) }
+    let next = skip_space(b, end)
+    if next >= b.len() || !awaaz.unicode.is_lower(first_at(b, next)) { return .Some(end) }
+    while next < b.len() {
+        let c = first_at(b, next)
+        if awaaz.unicode.is_space(c) { break }
+        if awaaz.unicode.is_upper(c) { return .Some(end) }
+        next = awaaz.unicode.char_end(b, next)
+    }
+    .None
+}
+
+priv fn is_initials(word: [u8]) -> bool {
+    let at: u64 = 0
+    let letters: u64 = 0
+    while at < word.len() {
+        if word[at] == '.' { return false }
+        at = awaaz.unicode.char_end(word, at)
+        letters += 1
+        if at == word.len() { break }
+        if word[at] != '.' || at + 1 == word.len() { return false }
+        at += 1
+    }
+    letters > 1
+}

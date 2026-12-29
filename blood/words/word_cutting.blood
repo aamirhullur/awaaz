@@ -1,0 +1,59 @@
+namespace awaaz.words
+
+/// Takes out the words a speaker corrected, restarted or repeated, never adding or changing a word.
+// ADR 0019 D1
+pub service WordCutting {
+    /// Whether `cut` has a model to run, checked before a take reaches for it.
+    // ADR 0019 D12
+    fn is_installed() -> bool;
+    /// Starts loading what `cut` needs, so the take that is starting does not wait for it.
+    // ADR 0019 D13
+    fn prepare();
+    /// `text` without the words to cut, or `text` unchanged with the reason when the cut could not
+    /// run by `deadline_ns` on the monotonic clock.
+    fn cut(text: awaaz.core.ShapedText, deadline_ns: u64) -> CutText;
+}
+
+/// Why a cut gave back its input.
+// ADR 0019 D9
+@derive(Copy, Eq, Show)
+pub enum CutText.Fallback {
+    /// The model is not installed.
+    NotInstalled
+    /// The model could not be loaded.
+    LoadFailed
+    /// The deadline passed before every part of the text was tagged.
+    Deadline
+    /// The model failed on this text.
+    Failed
+    /// The cuts would change what the spoken commands do.
+    ChangesCommands
+}
+
+/// The name of the reason in the log.
+pub fn CutText.Fallback.raw_value(f: CutText.Fallback) -> str {
+    match f {
+        .NotInstalled => "notInstalled"
+        .LoadFailed => "loadFailed"
+        .Deadline => "deadline"
+        .Failed => "failed"
+        .ChangesCommands => "changesCommands"
+    }
+}
+
+/// A cut's answer: the text, and why it is the input unchanged when it is.
+@derive(Eq, Show)
+pub struct CutText {
+    /// The text to use.
+    pub text: awaaz.core.ShapedText
+    /// Why `text` is the input unchanged, `.None` when the cut ran.
+    pub fallback: Option<CutText.Fallback>
+}
+
+/// A cut that ran.
+pub fn CutText.cut(move text: awaaz.core.ShapedText) -> CutText { CutText { text, fallback: .None } }
+
+/// The input, unchanged, for `reason`.
+pub fn CutText.unchanged(move text: awaaz.core.ShapedText, reason: CutText.Fallback) -> CutText {
+    CutText { text, fallback: .Some(reason) }
+}

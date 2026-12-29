@@ -1,0 +1,154 @@
+namespace awaaz.store
+
+/// The keychain item that holds the data key, as an add gives it.
+@derive(Eq, Show)
+pub struct KeychainItem {
+    pub service: str = KEYCHAIN_SERVICE
+    pub account: str = KEYCHAIN_ACCOUNT
+    /// In the data-protection keychain, so only this signed app can read it.
+    pub uses_data_protection: bool = true
+    /// Readable once the Mac was unlocked after it started, and never copied to another one.
+    pub after_first_unlock_this_device_only: bool = true
+    pub access_group: Option<str> = .None
+    pub data: Vec<u8> = []
+}
+
+pub const KEYCHAIN_SERVICE: str = "com.razah.awaaz"
+pub const KEYCHAIN_ACCOUNT: str = "data-key"
+
+pub const ERR_SEC_SUCCESS: i32 = 0
+pub const ERR_SEC_NOT_AVAILABLE: i32 = -25291
+pub const ERR_SEC_AUTH_FAILED: i32 = -25293
+pub const ERR_SEC_DUPLICATE_ITEM: i32 = -25299
+pub const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300
+pub const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308
+pub const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34018
+
+/// What a look for the item found.
+pub struct KeychainRead { pub status: i32, pub data: Option<Vec<u8>> = .None }
+
+// ADR 0007 D42
+/// Generic-password items in the keychain; statuses are those of SecItem.
+pub shareable service KeychainItems {
+    /// The data of the item with `item`'s service, account and access group.
+    fn copy_data(item: KeychainItem) -> KeychainRead;
+    fn add(item: KeychainItem) -> i32;
+}
+
+// ADR 0007 D43
+priv const BACKOFF_MS: [i64; 3] = [100, 300, 900]
+
+// ADR 0007 D86
+/// Keeps the DataKey in the data-protection keychain so only this signed app can read it.
+pub layer KeyCustody.Keychain: KeyCustody needs { KeychainItems, std.sys.Clock, std.sys.Random } {
+    fn load_or_create() -> DataKey fails { KeyCustodyError } {
+        if read_item()? is .Some(key) { return key }
+        let fresh = new_key()?
+        let status = KeychainItems.add(KeychainItem { data: fresh.bytes.to_vec() })
+        if status == ERR_SEC_SUCCESS { return fresh }
+        if status != ERR_SEC_DUPLICATE_ITEM { fail status_error(status) }
+        // ADR 0007 D44
+        match read_item()? {
+            .Some(theirs) => theirs
+            .None => fail .Keychain { status: ERR_SEC_ITEM_NOT_FOUND }
+        }
+    }
+}
+
+priv fn new_key() -> DataKey needs { std.sys.Random } fails { KeyCustodyError } {
+    try { DataKey.random()? } catch { std.os.Errno { code } => fail .File { path: "", reason: "no random bytes ($code)" } }
+}
+
+priv fn read_item() -> Option<DataKey> needs { KeychainItems, std.sys.Clock } fails { KeyCustodyError } {
+    let attempt: u64 = 0
+    while true {
+        let found = KeychainItems.copy_data(KeychainItem {})
+        if found.status == ERR_SEC_SUCCESS { return .Some(DataKey.from_data(found.data ?? [])?) }
+        if found.status == ERR_SEC_ITEM_NOT_FOUND { return .None }
+        if !is_transient(found.status) || attempt == BACKOFF_MS.len() { fail status_error(found.status) }
+        std.sys.Clock.sleep(std.time.millis(BACKOFF_MS[attempt]))
+        attempt += 1
+    }
+    .None
+}
+
+// ADR 0007 D45
+priv fn is_transient(status: i32) -> bool { status == ERR_SEC_INTERACTION_NOT_ALLOWED || status == ERR_SEC_NOT_AVAILABLE }
+
+priv fn status_error(status: i32) -> KeyCustodyError {
+    if status == ERR_SEC_MISSING_ENTITLEMENT || status == ERR_SEC_NOT_AVAILABLE { .KeychainUnavailable { status } } else { .Keychain { status } }
+}
+
+/// Why the enclave refused.
+@derive(Eq, Show)
+pub struct EnclaveError { pub reason: str }
+
+/// P-256 key agreement keys that never leave the Secure Enclave.
+pub shareable service Enclave {
+    fn is_available() -> bool;
+    /// Makes a key and returns the enclave's sealed form of it, which only this Mac's enclave can use.
+    fn create_key() -> Vec<u8> fails { EnclaveError };
+    /// The shared secret of the key in `sealed_form` with its own public key.
+    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { EnclaveError };
+}
+
+pub const ENCLAVE_KEY_NAME: str = "enclave.key"
+pub const SEALED_KEY_NAME: str = "data.key.sealed"
+priv const SALT: str = "awaaz-data-key"
+
+// ADR 0007 D81
+/// Keeps the DataKey in a file sealed by a Secure Enclave key, for builds that lack the keychain entitlement. Its two files live in `directory`, created on first use.
+pub layer KeyCustody.InEnclave(move directory: str): KeyCustody needs { Enclave, std.sys.Fs, std.sys.Random } {
+    fn load_or_create() -> DataKey fails { KeyCustodyError } {
+        if !Enclave.is_available() { fail .EnclaveUnavailable }
+        let sealer = wrapping_file(directory)?
+        let path = std.path.join(directory, SEALED_KEY_NAME)
+        if read_if_present(path)? is .Some(sealed) {
+            let plain = try { sealer.open(sealed)? } catch { why => fail .File { path, reason: "$why" } }
+            return DataKey.from_data(plain)?
+        }
+        let fresh = new_key()?
+        let sealed = try { sealer.seal(fresh.bytes)? } catch { why => fail .File { path, reason: "$why" } }
+        write_new(directory, SEALED_KEY_NAME, sealed)?
+        fresh
+    }
+}
+
+// ADR 0007 D40
+priv fn wrapping_file(directory: str) -> SealedFile needs { Enclave, std.sys.Fs, std.sys.Random } fails { KeyCustodyError } {
+    let stored = read_if_present(std.path.join(directory, ENCLAVE_KEY_NAME))?
+    let key = match move stored {
+        .Some(key) => key
+        .None => {
+            let made = try { Enclave.create_key()? } catch { EnclaveError { reason } => fail .Enclave { reason } }
+            write_new(directory, ENCLAVE_KEY_NAME, made)?
+            made
+        }
+    }
+    let secret = try { Enclave.secret_with_itself(key)? } catch { EnclaveError { reason } => fail .Enclave { reason } }
+    let wrapping: [u8; 32] = [0; 32]
+    let prk = std.crypto.hkdf_sha256_extract(std.bytes.of_str(SALT), secret)
+    try { std.crypto.hkdf_sha256_expand_into(prk, "", mut wrapping)? } catch { _ => fail .Enclave { reason: "no key from the shared secret" } }
+    try { SealedFile.new(wrapping)? } catch { why => fail .Enclave { reason: "$why" } }
+}
+
+priv fn read_if_present(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { KeyCustodyError } {
+    match try std.sys.Fs.read(path) {
+        .Ok(data) => .Some(data)
+        .Err(e) => if e.kind is .NotFound { .None } else { fail .File { path: path.clone(), reason: "${e.kind}" } }
+    }
+}
+
+// ADR 0007 D41
+/// Writes a file open to the owner only, whole or not at all, and never over one that is there.
+priv fn write_new(directory: str, name: str, data: [u8]) needs { std.sys.Fs, std.sys.Random } fails { KeyCustodyError } {
+    let path = std.path.join(directory, name)
+    let temporary = std.path.join(directory, ".$name.${try { fresh_uuid()? } catch { why => fail .File { path, reason: "$why" } }}")
+    let done = try {
+        make_folder(directory)?
+        write_owner_only(data, temporary)?
+        try { std.sys.Fs.link_os(std.path.OsPath.from_str(temporary), std.path.OsPath.from_str(path))? } catch { e => fail file_error(e) }
+    }
+    let _ = try std.sys.Fs.remove(temporary)
+    if done is .Err(why) { fail .File { path, reason: "$why" } }
+}

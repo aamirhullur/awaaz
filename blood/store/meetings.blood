@@ -1,0 +1,511 @@
+/// The meetings the store keeps: calls as text, with the voices that spoke.
+namespace awaaz.store
+
+priv fn all_finite(m: StoredMeeting) -> bool {
+    for line in m.lines { if !line.start.is_finite() || !line.end.is_finite() { return false } }
+    for mark in m.marks { if !mark.start.is_finite() || !mark.end.is_finite() { return false } }
+    for offset in m.bookmarks { if !offset.is_finite() || offset < 0.0 { return false } }
+    true
+}
+
+priv fn has_dates(m: MeetingRecord) -> bool {
+    can_export_date(m.started_at_ms) && (m.ended_at_ms is .None || can_export_date(m.ended_at_ms ?? 0))
+}
+
+/// Stores a new meeting with its first speakers, such as You; an id already stored fails.
+pub fn TakeStore.create_meeting(s: TakeStore, meeting: MeetingRecord, speakers: [MeetingSpeakerRecord]) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !has_dates(meeting) { fail .InvalidMeetingTime }
+    s.queue.write<()> { mut tx => try {
+        insert_meeting(mut tx, meeting)?
+        for speaker in speakers { MeetingSpeakerRow.of(speaker, meeting.id).insert(mut tx)? }
+    } }?
+}
+
+/// One line as its text arrives.
+pub struct NewLine {
+    pub track: MeetingLineRecord.Track
+    pub speaker_id: Option<std.Uuid> = .None
+    pub start: f64
+    pub end: f64
+    pub heard: str
+    pub text: str
+    pub words: Vec<MeetingWord> = []
+}
+
+/// Stores one line of `meeting` as its text arrives and returns the line's id; an unknown meeting fails with `MeetingNotFound`, a speaker the meeting does not have with `SpeakerNotFound`.
+pub fn TakeStore.append_line(s: TakeStore, meeting: std.Uuid, line: NewLine) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !line.start.is_finite() || !line.end.is_finite() { fail .InvalidMeetingTime }
+    let words = stored_words(line.words)?
+    let key = awaaz.core.uuid_text(meeting)
+    let speaker = opt_uuid_text(line.speaker_id)
+    let track = line.track.raw_value()
+    s.queue.write<i64> { mut tx => try {
+        require_meeting(mut tx, meeting)?
+        if line.speaker_id is .Some(id) { require_speaker(mut tx, id, meeting)? }
+        let data: awaaz.db.Param = if words is .Some(some) { .Blob(some.view_of()) } else { .Null }
+        tx.run("INSERT INTO meeting_lines (meetingID, track, speakerID, startSeconds, endSeconds, heard, text, words) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [.Text(key), .Text(track), awaaz.db.Param.of_opt_text(speaker), .Real(line.start), .Real(line.end), .Text(line.heard), .Text(line.text), data])?
+        awaaz.db.Db.last_insert_rowid(tx.conn)
+    } }?
+}
+
+/// Replaces one line's text with the person's fix and marks it edited; an unknown id fails with `LineNotFound`.
+pub fn TakeStore.update_line(s: TakeStore, id: i64, text: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let changed = s.queue.write<i64> { mut tx => try { tx.run("UPDATE meeting_lines SET text = ?, edited = 1 WHERE id = ?", [.Text(text), .Int(id)])? } }?
+    if changed == 0 { fail .LineNotFound { id } }
+}
+
+/// Records when one meeting stopped recording, the state it moves to, sorting while its voices are sorted or else ready, and why it stopped when it stopped on its own; an unknown id fails with `MeetingNotFound`.
+pub fn TakeStore.end_meeting(s: TakeStore, id: std.Uuid, at_ms: i64, state: MeetingRecord.State, ending: Option<MeetingRecord.Ending>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !can_export_date(at_ms) { fail .InvalidMeetingTime }
+    let name = state.raw_value()
+    // ADR 0007 D115
+    let why: Option<str> = if ending is .Some(known) { .Some(known.raw_value()) } else { .None }
+    let key = awaaz.core.uuid_text(id)
+    s.update_meeting(id, "UPDATE meetings SET endedAt = ?, state = ?, ending = ? WHERE id = ?", [.Real(reference_s(at_ms)), .Text(name), awaaz.db.Param.of_opt_text(why), .Text(key)])?
+}
+
+// ADR 0007 D113
+/// Gives one meeting `title` only if it has none, and returns whether it did; an unknown id fails with `MeetingNotFound`.
+pub fn TakeStore.title_untitled_meeting(s: TakeStore, id: std.Uuid, title: str) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(id)
+    s.queue.write<bool> { mut tx => try {
+        require_meeting(mut tx, id)?
+        tx.run("UPDATE meetings SET title = ? WHERE id = ? AND title IS NULL", [.Text(title), .Text(key)])? > 0
+    } }?
+}
+
+// ADR 0016 D16
+pub fn TakeStore.finish_unsorted_recording(s: TakeStore, meeting: std.Uuid, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !can_export_date(at_ms) { fail .InvalidMeetingTime }
+    let key = awaaz.core.uuid_text(meeting)
+    s.update_meeting(meeting, "UPDATE meetings SET endedAt = ?, state = 'ready' WHERE id = ? AND state = 'recording'", [.Real(reference_s(at_ms)), .Text(key)])?
+}
+
+// ADR 0007 D121
+/// The newest `limit` meetings with counts and speakers, the speakers' voices left unread: `voice` and `speech` are `.None` whether or not a speaker has them. Pass the last start and id to continue through ties.
+pub fn TakeStore.meetings(s: TakeStore, limit: i64, before_ms: Option<i64>, before_id: Option<std.Uuid>) -> Vec<MeetingSummary> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let before = opt_reference_s(before_ms) ?? std.f64.INFINITY
+    let last = opt_uuid_text(before_id) ?? ""
+    s.queue.read<Vec<MeetingSummary>> { mut tx => try {
+        // A read that fails leaves no summaries kept, so the next one makes them again.
+        let listed = s.listed.with { mut kept => std.mem.replace(mut kept, ListedMeetings.new()) }
+        listed.forget_changed(mut tx)?
+        let meetings = meetings_of(tx.fetch("SELECT $MEETING FROM meetings WHERE (startedAt, id) < (?, ?) ORDER BY startedAt DESC, id DESC LIMIT ?", [.Real(before), .Text(last), .Int(limit)])?)?
+        let unread: Vec<std.Uuid> = []
+        for meeting in meetings { if !listed.summaries.contains(meeting.id) { unread.push(meeting.id) } }
+        if unread.len() > 0 {
+            let speakers = speakers_of(mut tx, unread, false)?
+            for meeting in meetings {
+                if listed.summaries.contains(meeting.id) { continue }
+                let some = speakers.remove(meeting.id) ?? []
+                listed.summaries.insert(meeting.id, summary_of(mut tx, meeting, move some)?)
+            }
+        }
+        let out: Vec<MeetingSummary> = Vec.with_capacity(meetings.len())
+        for meeting in meetings { if (try listed.summaries.get(meeting.id)) is .Ok(summary) { out.push(summary.clone()) } }
+        s.listed.with { mut kept => kept = move listed }
+        out
+    } }?
+}
+
+// ADR 0007 D121
+priv fn summary_of(mut tx: Tx, meeting: MeetingRecord, move speakers: Vec<MeetingSpeakerRecord>) -> MeetingSummary needs { awaaz.db.Db } fails { TakeStoreError } {
+    let id = awaaz.core.uuid_text(meeting.id)
+    let ended = awaaz.db.Param.of_bool(!(meeting.ended_at_ms is .None))
+    let unsorted = awaaz.db.Param.of_bool(speakers.len() == 0)
+    let row = tx.fetch("SELECT (SELECT COUNT(*) FROM meeting_lines WHERE meetingID = ?1), CASE WHEN ?2 THEN NULL ELSE (SELECT MAX(endSeconds) FROM meeting_lines WHERE meetingID = ?1) END, (SELECT text FROM meeting_lines WHERE meetingID = ?1 ORDER BY startSeconds, id LIMIT 1), (SELECT text FROM meeting_lines WHERE meetingID = ?1 ORDER BY startSeconds DESC, id DESC LIMIT 1), CASE WHEN ?3 THEN NULL ELSE (SELECT speakerID FROM meeting_lines WHERE meetingID = ?1 AND track = 'you' AND speakerID IS NOT NULL ORDER BY startSeconds, id LIMIT 1) END", [.Text(id), ended, unsorted])?
+    MeetingSummary {
+        meeting: meeting.clone()
+        duration: match meeting.ended_at_ms {
+            .Some(end) => (end - meeting.started_at_ms).to_f64() / 1000.0
+            .None => row.real(0, 1)
+        }
+        line_count: row.int(0, 0)
+        speakers
+        first_line: row.opt_text(0, 2)
+        last_line: row.opt_text(0, 3)
+        you: if row.is_null(0, 4) { .None } else { parse_uuid(row.text(0, 4)) }
+    }
+}
+
+/// Whether the store has any meetings.
+pub fn TakeStore.has_meetings(s: TakeStore) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<bool> { mut tx => try { tx.int("SELECT EXISTS (SELECT 1 FROM meetings)", [])? != 0 } }?
+}
+
+/// One meeting's record without its speakers or lines, or `.None`.
+pub fn TakeStore.meeting_record(s: TakeStore, id: std.Uuid) -> Option<MeetingRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Option<MeetingRecord>> { mut tx => try { record_of(mut tx, id)? } }?
+}
+
+priv fn record_of(mut tx: Tx, id: std.Uuid) -> Option<MeetingRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT $MEETING FROM meetings WHERE id = ?", [.Text(awaaz.core.uuid_text(id))])?
+    if rows.len() == 0 { return .None }
+    .Some(meeting_at(rows, 0)?)
+}
+
+// ADR 0007 D121
+/// One meeting with its speakers in label order and its lines in time order, or `.None`; with `words` false the lines' words are left unread and empty, so never store or export such a transcript.
+pub fn TakeStore.meeting(s: TakeStore, id: std.Uuid, words: bool) -> Option<MeetingTranscript> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Option<MeetingTranscript>> { mut tx => try {
+        let found = record_of(mut tx, id)?
+        match found {
+            .None => Option.None
+            .Some(meeting) => Option.Some(MeetingTranscript {
+                meeting: meeting.clone()
+                speakers: speakers_in(mut tx, id)?
+                lines: lines_of(line_rows(mut tx, id, words)?, words)?
+            })
+        }
+    } }?
+}
+
+priv fn line_rows(mut tx: Tx, meeting: std.Uuid, words: bool) -> awaaz.db.Rows needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(meeting)
+    if words {
+        tx.fetch("SELECT $LINE FROM meeting_lines WHERE meetingID = ? ORDER BY startSeconds, id", [.Text(key)])?
+    } else {
+        tx.fetch("SELECT $WORDLESS FROM meeting_lines WHERE meetingID = ? ORDER BY startSeconds, id", [.Text(key)])?
+    }
+}
+
+/// Everything stored for one meeting, as `restore_meeting` takes it back, or `.None`.
+pub fn TakeStore.stored_meeting(s: TakeStore, id: std.Uuid) -> Option<StoredMeeting> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let lines = awaaz.db.Rows.new()
+    let read = s.queue.read<Option<StoredMeeting>> { mut tx => try {
+        let found = record_of(mut tx, id)?
+        match found {
+            .None => Option.None
+            .Some(meeting) => {
+                lines = line_rows(mut tx, id, true)?
+                Option.Some(StoredMeeting {
+                    meeting: meeting.clone()
+                    speakers: speakers_in(mut tx, id)?
+                    lines: []
+                    names: names_of(mut tx, id)?
+                    marks: marks_of(mut tx, id)?
+                    bookmarks: bookmarks_of(mut tx, id)?
+                })
+            }
+        }
+    } }?
+    let .Some(out) = read else { return .None }
+    out.lines = lines_of(lines, true)?
+    .Some(out)
+}
+
+// ADR 0007 D110
+/// Puts back a meeting `delete_meeting` removed, with its speakers, lines under their own ids, names, speaking marks and bookmarks, in one transaction; a meeting or line id already stored fails and stores nothing.
+pub fn TakeStore.restore_meeting(s: TakeStore, stored: StoredMeeting) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !has_dates(stored.meeting) || !all_finite(stored) { fail .InvalidMeetingTime }
+    let words: Vec<Option<std.bytes.Bytes>> = Vec.with_capacity(stored.lines.len())
+    for line in stored.lines { words.push(stored_words(line.words)?) }
+    let id = stored.meeting.id
+    let key = awaaz.core.uuid_text(id)
+    s.queue.write<()> { mut tx => try {
+        insert_meeting(mut tx, stored.meeting)?
+        for speaker in stored.speakers { MeetingSpeakerRow.of(speaker, id).insert(mut tx)? }
+        for i in 0..stored.lines.len() {
+            let line = stored.lines[i]
+            let track = line.track.raw_value()
+            let speaker = opt_uuid_text(line.speaker_id)
+            let data: awaaz.db.Param = if words[i] is .Some(some) { .Blob(some.view_of()) } else { .Null }
+            tx.run("INSERT INTO meeting_lines (id, meetingID, track, speakerID, startSeconds, endSeconds, heard, text, words, edited) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [.Int(line.id), .Text(key), .Text(track), awaaz.db.Param.of_opt_text(speaker), .Real(line.start), .Real(line.end), .Text(line.heard), .Text(line.text), data, awaaz.db.Param.of_bool(line.edited)])?
+        }
+        for name in stored.names {
+            tx.run("INSERT INTO meeting_names (meetingID, name, source) VALUES (?, ?, ?)", [.Text(key), .Text(name.name), .Text(name.source.raw_value())])?
+        }
+        for mark in stored.marks { insert_mark(mut tx, key, mark)? }
+        for offset in stored.bookmarks { insert_bookmark(mut tx, key, offset)? }
+    } }?
+}
+
+priv fn insert_mark(mut tx: Tx, meeting: str, mark: SpeakingMark) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = tx.run("INSERT INTO meeting_marks (meetingID, name, startSeconds, endSeconds) VALUES (?, ?, ?, ?)", [.Text(meeting), .Text(mark.name), .Real(mark.start), .Real(mark.end)])?
+}
+
+priv fn insert_bookmark(mut tx: Tx, meeting: str, offset: f64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = tx.run("INSERT INTO meeting_bookmarks (meetingID, offsetSeconds) VALUES (?, ?)", [.Text(meeting), .Real(offset)])?
+}
+
+// ADR 0007 D104
+/// The newest `limit` meetings with matching lines. Pass the last start and id to continue through ties.
+pub fn TakeStore.meetings_matching(s: TakeStore, query: str, limit: i64, before_ms: i64, before_id: Option<std.Uuid>) -> Vec<MeetingTranscript> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let pattern = like_pattern(query)
+    let last = opt_uuid_text(before_id) ?? ""
+    s.queue.read<Vec<MeetingTranscript>> { mut tx => try {
+        let meetings = meetings_of(tx.fetch("SELECT $MEETING FROM meetings WHERE (startedAt, id) < (?, ?) AND EXISTS (SELECT 1 FROM meeting_lines WHERE meetingID = meetings.id AND (text LIKE ? ESCAPE '\\' OR heard LIKE ? ESCAPE '\\')) ORDER BY startedAt DESC, id DESC LIMIT ?", [.Real(reference_s(before_ms)), .Text(last), .Text(pattern), .Text(pattern), .Int(limit)])?)?
+        let ids: Vec<std.Uuid> = []
+        for meeting in meetings { ids.push(meeting.id) }
+        let speakers = speakers_of(mut tx, ids, true)?
+        let out: Vec<MeetingTranscript> = Vec.with_capacity(meetings.len())
+        for meeting in meetings {
+            let key = awaaz.core.uuid_text(meeting.id)
+            let rows = tx.fetch("SELECT $LINE FROM meeting_lines WHERE meetingID = ? AND (text LIKE ? ESCAPE '\\' OR heard LIKE ? ESCAPE '\\') ORDER BY startSeconds, id", [.Text(key), .Text(pattern), .Text(pattern)])?
+            out.push(MeetingTranscript { meeting: meeting.clone(), speakers: speakers.remove(meeting.id) ?? [], lines: lines_of(rows, true)? })
+        }
+        out
+    } }?
+}
+
+/// Adds names the call showed for `meeting`; a name already there keeps its first source. An unknown meeting fails with `MeetingNotFound`.
+pub fn TakeStore.add_meeting_names(s: TakeStore, names: [MeetingName], meeting: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(meeting)
+    s.queue.write<()> { mut tx => try {
+        require_meeting(mut tx, meeting)?
+        for name in names {
+            tx.run("INSERT OR IGNORE INTO meeting_names (meetingID, name, source) VALUES (?, ?, ?)", [.Text(key), .Text(name.name), .Text(name.source.raw_value())])?
+        }
+    } }?
+}
+
+/// The names stored for `meeting`, sorted.
+pub fn TakeStore.meeting_names(s: TakeStore, meeting: std.Uuid) -> Vec<MeetingName> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<MeetingName>> { mut tx => try { names_of(mut tx, meeting)? } }?
+}
+
+/// Adds spans when Google Meet showed someone speaking in `meeting`; an unknown meeting fails with `MeetingNotFound`.
+pub fn TakeStore.add_speaking_marks(s: TakeStore, marks: [SpeakingMark], meeting: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    for mark in marks { if !mark.start.is_finite() || !mark.end.is_finite() { fail .InvalidMeetingTime } }
+    let key = awaaz.core.uuid_text(meeting)
+    s.queue.write<()> { mut tx => try {
+        require_meeting(mut tx, meeting)?
+        for mark in marks { insert_mark(mut tx, key, mark)? }
+    } }?
+}
+
+/// The speaking marks stored for `meeting`, in time order.
+pub fn TakeStore.speaking_marks(s: TakeStore, meeting: std.Uuid) -> Vec<SpeakingMark> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<SpeakingMark>> { mut tx => try { marks_of(mut tx, meeting)? } }?
+}
+
+// ADR 0007 D112
+/// Saves the time of a bookmark in seconds since the meeting began.
+pub fn TakeStore.add_bookmark(s: TakeStore, offset: f64, meeting: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !offset.is_finite() || offset < 0.0 { fail .InvalidMeetingTime }
+    let key = awaaz.core.uuid_text(meeting)
+    s.queue.write<()> { mut tx => try {
+        require_meeting(mut tx, meeting)?
+        insert_bookmark(mut tx, key, offset)?
+    } }?
+}
+
+/// Bookmark offsets for the meeting, in time order.
+pub fn TakeStore.bookmarks(s: TakeStore, meeting: std.Uuid) -> Vec<f64> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<f64>> { mut tx => try { bookmarks_of(mut tx, meeting)? } }?
+}
+
+priv fn bookmarks_of(mut tx: Tx, meeting: std.Uuid) -> Vec<f64> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT offsetSeconds FROM meeting_bookmarks WHERE meetingID = ? ORDER BY offsetSeconds, id", [.Text(awaaz.core.uuid_text(meeting))])?
+    let out: Vec<f64> = []
+    for row in 0..rows.len() { out.push(rows.real(row, 0)) }
+    out
+}
+
+priv fn names_of(mut tx: Tx, meeting: std.Uuid) -> Vec<MeetingName> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT name, source FROM meeting_names WHERE meetingID = ? ORDER BY name", [.Text(awaaz.core.uuid_text(meeting))])?
+    let out: Vec<MeetingName> = []
+    for row in 0..rows.len() {
+        // ADR 0007 D117
+        if MeetingName.Source.from_raw(rows.text(row, 1)) is .Some(source) { out.push(MeetingName { name: rows.text(row, 0), source }) }
+    }
+    out
+}
+
+priv fn marks_of(mut tx: Tx, meeting: std.Uuid) -> Vec<SpeakingMark> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = tx.fetch("SELECT name, startSeconds, endSeconds FROM meeting_marks WHERE meetingID = ? ORDER BY startSeconds, rowid", [.Text(awaaz.core.uuid_text(meeting))])?
+    let out: Vec<SpeakingMark> = []
+    for row in 0..rows.len() { out.push(SpeakingMark { name: rows.text(row, 0), start: rows.real(row, 1), end: rows.real(row, 2) }) }
+    out
+}
+
+// ADR 0007 D105
+/// Replaces `meeting`'s speakers with `speakers` and points each line in `lines` at its speaker, in one transaction; every other line is left with no speaker, and a failure leaves the speakers and lines as they were.
+pub fn TakeStore.replace_speakers(s: TakeStore, meeting: std.Uuid, speakers: [MeetingSpeakerRecord], lines: Map<i64, std.Uuid>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    validate_assignments(speakers, lines)?
+    s.queue.write<()> { mut tx => try {
+        require_meeting(mut tx, meeting)?
+        write_speakers(mut tx, meeting, speakers, lines)?
+    } }?
+}
+
+// ADR 0016 D28
+/// Replaces a recording meeting's speakers with the ones its live panel shows as of `reading`, which counts up through the call, and points each line in `lines` at its speaker, in one transaction; every other line is left with no speaker. A meeting no longer recording fails with `MeetingNotRecording`, and a reading older than one already kept with `LiveSpeakersOutdated`; both keep what the meeting has, so a write that reaches the store late never replaces a newer reading or the speakers sorted at its end.
+pub fn TakeStore.keep_live_speakers(s: TakeStore, meeting: std.Uuid, reading: i64, speakers: [MeetingSpeakerRecord], lines: Map<i64, std.Uuid>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    validate_assignments(speakers, lines)?
+    let key = awaaz.core.uuid_text(meeting)
+    s.queue.write<()> { mut tx => try {
+        let state = tx.text("SELECT state FROM meetings WHERE id = ?", [.Text(key)])?
+        match state {
+            .None => fail TakeStoreError.MeetingNotFound { id: meeting }
+            .Some(name) => if name != "recording" { fail TakeStoreError.MeetingNotRecording { id: meeting } }
+        }
+        let last = s.live_readings.with { mut kept => (try kept.get(meeting)).ok() }
+        if last is .Some(newest) && reading < newest { fail TakeStoreError.LiveSpeakersOutdated { id: meeting } }
+        write_speakers(mut tx, meeting, speakers, lines)?
+        s.live_readings.with { mut kept => { let _ = kept.insert(meeting, reading) } }
+    } }?
+}
+
+// ADR 0016 D16
+/// Writes a sorting meeting's speaker assignments and moves it to ready in one transaction.
+pub fn TakeStore.complete_speaker_sorting(s: TakeStore, meeting: std.Uuid, speakers: [MeetingSpeakerRecord], lines: Map<i64, std.Uuid>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    validate_assignments(speakers, lines)?
+    s.queue.write<()> { mut tx => try {
+        ready_after_sorting(mut tx, meeting)?
+        write_speakers(mut tx, meeting, speakers, lines)?
+    } }?
+}
+
+pub fn TakeStore.complete_unsorted_meeting(s: TakeStore, meeting: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try { ready_after_sorting(mut tx, meeting)? } }?
+}
+
+priv fn ready_after_sorting(mut tx: Tx, meeting: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if tx.run("UPDATE meetings SET state = 'ready' WHERE id = ? AND state = 'sorting'", [.Text(awaaz.core.uuid_text(meeting))])? == 0 {
+        fail .MeetingNotSorting { id: meeting }
+    }
+}
+
+// ADR 0016 D28
+/// Writes only the speakers and lines that differ from what is stored, which through a call is few of either.
+priv fn write_speakers(mut tx: Tx, meeting: std.Uuid, speakers: [MeetingSpeakerRecord], lines: Map<i64, std.Uuid>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(meeting)
+    let rows: Vec<MeetingSpeakerRow> = []
+    for speaker in speakers { rows.push(MeetingSpeakerRow.of(speaker, meeting)) }
+    let found = tx.fetch("SELECT $SPEAKER FROM meeting_speakers WHERE meetingID = ?", [.Text(key)])?
+    let stored: Vec<MeetingSpeakerRow> = []
+    for row in 0..found.len() { stored.push(speaker_row_at(found, row, true)) }
+    for row in stored { if !rows.contains(row) { tx.run("DELETE FROM meeting_speakers WHERE id = ?", [.Text(row.id)])? } }
+    for row in rows { if !stored.contains(row) { row.insert(mut tx)? } }
+    let known: std.Set<i64> = std.Set.new()
+    let changed: Vec<(i64, Option<str>)> = []
+    let current = tx.fetch("SELECT id, speakerID FROM meeting_lines WHERE meetingID = ?", [.Text(key)])?
+    for row in 0..current.len() {
+        let line = current.int(row, 0)
+        known.insert(line)
+        let wanted = opt_uuid_text((try lines.get(line)).ok())
+        if current.opt_text(row, 1) != wanted { changed.push((line, wanted)) }
+    }
+    let missing: Option<i64> = .None
+    for line in lines.keys() { if !known.contains(line) && line < (missing ?? std.i64.MAX) { missing = .Some(line) } }
+    if missing is .Some(id) { fail .LineNotFound { id } }
+    for change in changed {
+        let (line, speaker) = change
+        tx.run("UPDATE meeting_lines SET speakerID = ? WHERE id = ?", [awaaz.db.Param.of_opt_text(speaker), .Int(line)])?
+    }
+}
+
+priv fn validate_assignments(speakers: [MeetingSpeakerRecord], lines: Map<i64, std.Uuid>) fails { TakeStoreError } {
+    let given: std.Set<std.Uuid> = std.Set.new()
+    for speaker in speakers { given.insert(speaker.id) }
+    for id in lines.values() { if !given.contains(id) { fail .SpeakerNotFound { id } } }
+}
+
+/// Names one speaker, and so every line of that voice, and drops the clue to its name; `.None` takes the name away. An unknown id fails with `SpeakerNotFound`.
+pub fn TakeStore.rename_speaker(s: TakeStore, id: std.Uuid, name: Option<str>, source: MeetingSpeakerRecord.NameSource) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let changed = s.queue.write<i64> { mut tx => try { name_speaker(mut tx, id, name, source)? } }?
+    if changed == 0 { fail .SpeakerNotFound { id } }
+}
+
+// ADR 0007 D120
+priv fn name_speaker(mut tx: Tx, speaker: std.Uuid, name: Option<str>, source: MeetingSpeakerRecord.NameSource) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    let from: Option<str> = if name is .None { .None } else { .Some(source.raw_value()) }
+    tx.run("UPDATE meeting_speakers SET name = ?, nameSource = ?, clueName = NULL, clueKind = NULL, clueLine = NULL, clueWords = NULL WHERE id = ?", [awaaz.db.Param.of_opt_text(name), awaaz.db.Param.of_opt_text(from), .Text(awaaz.core.uuid_text(speaker))])?
+}
+
+// ADR 0007 D111
+/// Gives the lines of `track` in `meeting` that have no speaker a name the person typed: they join `speaker`, which takes `name`, or with no `speaker` a new speaker numbered after the meeting's others, in one transaction. Returns that speaker's id; an unknown meeting fails with `MeetingNotFound`, a speaker the meeting does not have with `SpeakerNotFound`.
+pub fn TakeStore.name_unsorted_lines(s: TakeStore, meeting: std.Uuid, track: MeetingLineRecord.Track, speaker: Option<std.Uuid>, name: str) -> std.Uuid needs { awaaz.db.Db, std.sys.Random } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(meeting)
+    let id = speaker ?? fresh_uuid()?
+    let mine = awaaz.core.uuid_text(id)
+    s.queue.write<()> { mut tx => try {
+        require_meeting(mut tx, meeting)?
+        if speaker is .Some(_) {
+            require_speaker(mut tx, id, meeting)?
+            name_speaker(mut tx, id, .Some(name.clone()), .Person)?
+        } else {
+            let last = tx.int("SELECT MAX(label) FROM meeting_speakers WHERE meetingID = ?", [.Text(key)])?
+            MeetingSpeakerRow.of(MeetingSpeakerRecord { id, label: last + 1, name: .Some(name.clone()), name_source: .Some(.Person) }, meeting).insert(mut tx)?
+        }
+        tx.run("UPDATE meeting_lines SET speakerID = ? WHERE meetingID = ? AND track = ? AND speakerID IS NULL", [.Text(mine), .Text(key), .Text(track.raw_value())])?
+        ()
+    } }?
+    id
+}
+
+/// A new random id.
+pub fn fresh_uuid() -> std.Uuid needs { std.sys.Random } fails { TakeStoreError } {
+    try { std.Uuid.v4()? } catch { std.os.Errno { code } => fail .File { path: "", code } }
+}
+
+/// Removes one meeting with its speakers, lines, names and marks; an unknown id is not an error.
+pub fn TakeStore.delete_meeting(s: TakeStore, id: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.uuid_text(id)
+    let _ = s.queue.write<i64> { mut tx => try { tx.run("DELETE FROM meetings WHERE id = ?", [.Text(key)])? } }?
+}
+
+// ADR 0007 D106
+/// Removes every meeting that started before `date_ms` and is no longer recording or sorting, with everything stored for it, and returns how many it removed.
+pub fn TakeStore.delete_meetings(s: TakeStore, date_ms: i64) -> i64 needs { awaaz.db.Db, std.sys.Clock } fails { TakeStoreError } {
+    let removed: i64 = 0
+    while true {
+        // ADR 0007 D124
+        s.queue.wait_for_others()
+        if s.queue.is_closing() { fail .Closed }
+        let gone = s.queue.write<i64> { mut tx => try {
+            tx.run("DELETE FROM meetings WHERE id = (SELECT id FROM meetings WHERE startedAt < ? AND state NOT IN ('recording', 'sorting') ORDER BY startedAt LIMIT 1)", [.Real(reference_s(date_ms))])?
+        } }?
+        if gone == 0 { break }
+        removed += gone
+    }
+    removed
+}
+
+// ADR 0007 D107
+/// Marks every unfinished meeting as interrupted, keeping its lines and any recorded end time, and returns how many it marked.
+pub fn TakeStore.interrupt_unfinished_meetings(s: TakeStore) -> i64 needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<i64> { mut tx => try { tx.run("UPDATE meetings SET state = 'interrupted' WHERE state IN ('recording', 'sorting')", [])? } }?
+}
+
+priv fn TakeStore.update_meeting(s: TakeStore, id: std.Uuid, sql: str, params: [awaaz.db.Param]) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let changed = s.queue.write<i64> { mut tx => try { tx.run(sql, params)? } }?
+    if changed == 0 { fail .MeetingNotFound { id } }
+}
+
+priv fn require_meeting(mut tx: Tx, id: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if tx.int("SELECT EXISTS (SELECT 1 FROM meetings WHERE id = ?)", [.Text(awaaz.core.uuid_text(id))])? == 0 { fail .MeetingNotFound { id } }
+}
+
+priv fn require_speaker(mut tx: Tx, id: std.Uuid, meeting: std.Uuid) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if tx.int("SELECT EXISTS (SELECT 1 FROM meeting_speakers WHERE id = ? AND meetingID = ?)", [.Text(awaaz.core.uuid_text(id)), .Text(awaaz.core.uuid_text(meeting))])? == 0 { fail .SpeakerNotFound { id } }
+}
+
+priv fn speakers_in(mut tx: Tx, meeting: std.Uuid) -> Vec<MeetingSpeakerRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let some = speakers_of(mut tx, [meeting], true)?
+    some.remove(meeting) ?? []
+}
+
+/// The speakers of `meetings` in label order, by meeting.
+priv fn speakers_of(mut tx: Tx, meetings: [std.Uuid], voices: bool) -> Map<std.Uuid, Vec<MeetingSpeakerRecord>> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let out: Map<std.Uuid, Vec<MeetingSpeakerRecord>> = Map.new()
+    if meetings.len() == 0 { return out }
+    let list = id_list(meetings)
+    let rows = if voices {
+        tx.fetch("SELECT $SPEAKER FROM meeting_speakers WHERE meetingID IN (SELECT value FROM json_each(?)) ORDER BY label", [.Text(list)])?
+    } else {
+        tx.fetch("SELECT $VOICELESS FROM meeting_speakers WHERE meetingID IN (SELECT value FROM json_each(?)) ORDER BY label", [.Text(list)])?
+    }
+    for at in 0..rows.len() {
+        let row = speaker_row_at(rows, at, voices)
+        let meeting = match parse_uuid(row.meeting_id) {
+            .Some(meeting) => meeting
+            .None => fail .CorruptRow { id: row.id, reason: "meeting id is not a UUID" }
+        }
+        let some = out.remove(meeting) ?? []
+        some.push(row.record()?)
+        let _ = out.insert(meeting, some)
+    }
+    out
+}

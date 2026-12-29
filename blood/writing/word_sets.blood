@@ -1,0 +1,447 @@
+/// SpokenListWords, and the word lists of the cleanup, as one table: a lookup says every list a word is on.
+namespace awaaz.writing
+
+/// Some of the word lists, a bit each.
+@derive(Copy, Eq)
+pub struct WordSet { pub a: u64, pub b: u64 }
+
+@overflow(wrap)
+pub fn WordSet.bit(place: u64) -> WordSet {
+    if place < 64 { WordSet { a: 1 << place, b: 0 } } else { WordSet { a: 0, b: 1 << (place - 64) } }
+}
+
+@inline
+pub fn WordSet.or(s: WordSet, more: WordSet) -> WordSet { WordSet { a: s.a | more.a, b: s.b | more.b } }
+
+@inline
+pub fn WordSet.meets(s: WordSet, other: WordSet) -> bool { ((s.a & other.a) | (s.b & other.b)) != 0 }
+
+const NO_SETS: WordSet = WordSet { a: 0, b: 0 }
+
+const PREFIXES: WordSet = WordSet.bit(0)
+const ENTRIES: WordSet = WordSet.bit(1)
+const OPENERS: WordSet = WordSet.bit(2)
+const CLOSERS: WordSet = WordSet.bit(3)
+const VERBS: WordSet = WordSet.bit(4)
+const NOUN_VERBS: WordSet = WordSet.bit(5)
+const OBJECT: WordSet = WordSet.bit(6)
+const PARTICLES: WordSet = WordSet.bit(7)
+const ORDINAL_OBJECTS: WordSet = WordSet.bit(8)
+const TOWARD_VERBS: WordSet = WordSet.bit(9)
+const TENSED: WordSet = WordSet.bit(10)
+const SUBJECTS: WordSet = WordSet.bit(11)
+const QUANTITIES: WordSet = WordSet.bit(12)
+const ASKED_FOR: WordSet = WordSet.bit(13)
+const LIST_NAMES: WordSet = WordSet.bit(14)
+const JUDGEMENTS: WordSet = WordSet.bit(15)
+const HEADINGS: WordSet = WordSet.bit(16)
+const HERE: WordSet = WordSet.bit(17)
+const PLANNERS: WordSet = WordSet.bit(18)
+const PLANNED: WordSet = WordSet.bit(19)
+const HAVING: WordSet = WordSet.bit(20)
+const OTHERS: WordSet = WordSet.bit(21)
+const DOUBTS: WordSet = WordSet.bit(22)
+const DETERMINERS: WordSet = WordSet.bit(23)
+const COUNTED_AFTER: WordSet = WordSet.bit(24)
+const NOT_BULLETS: WordSet = WordSet.bit(25)
+const ASIDES: WordSet = WordSet.bit(26)
+const HELPERS: WordSet = WordSet.bit(27)
+const REQUESTS: WordSet = WordSet.bit(28)
+const NAMING: WordSet = WordSet.bit(29)
+const BARE: WordSet = WordSet.bit(30)
+const GREETINGS: WordSet = WordSet.bit(31)
+const ASKERS: WordSet = WordSet.bit(32)
+const PEOPLE: WordSet = WordSet.bit(33)
+const SPEAKERS: WordSet = WordSet.bit(34)
+const UNSURE: WordSet = WordSet.bit(35)
+const LEADING_IN: WordSet = WordSet.bit(36)
+const GIVING: WordSet = WordSet.bit(37)
+const ARTICLES: WordSet = WordSet.bit(38)
+const POINTING: WordSet = WordSet.bit(39)
+const BEING: WordSet = WordSet.bit(40)
+const HOLDING: WordSet = WordSet.bit(41)
+const NEEDING: WordSet = WordSet.bit(42)
+const TAILS: WordSet = WordSet.bit(43)
+const CONDITIONS: WordSet = WordSet.bit(44)
+const LINKING: WordSet = WordSet.bit(45)
+const GOING_AFTER: WordSet = WordSet.bit(46)
+const DEGREES: WordSet = WordSet.bit(47)
+const MAKING: WordSet = WordSet.bit(48)
+const SEQUENCE: WordSet = WordSet.bit(49)
+const IMPERATIVE_HELPERS: WordSet = WordSet.bit(50)
+const NOT_PAST: WordSet = WordSet.bit(51)
+const PREPOSITIONS: WordSet = WordSet.bit(52)
+const MEASURES: WordSet = WordSet.bit(53)
+const LINKS: WordSet = WordSet.bit(54)
+const PORTIONS: WordSet = WordSet.bit(55)
+const SPOKEN: WordSet = WordSet.bit(56)
+const TITLES: WordSet = WordSet.bit(57)
+const OBJECTS_MORE: WordSet = WordSet.bit(58)
+const REQUESTED_MORE: WordSet = WordSet.bit(59)
+const THINGS_MORE: WordSet = WordSet.bit(60)
+const BULLET_ORDER_MORE: WordSet = WordSet.bit(61)
+const FINITE_MORE: WordSet = WordSet.bit(62)
+const NOT_PLURALS_MORE: WordSet = WordSet.bit(63)
+const NOT_COUNTED_MORE: WordSet = WordSet.bit(64)
+const CONTRACTING_MORE: WordSet = WordSet.bit(65)
+const ACTING_MORE: WordSet = WordSet.bit(66)
+const REACHING_MORE: WordSet = WordSet.bit(67)
+const FILLERS_MORE: WordSet = WordSet.bit(68)
+const JOINERS_MORE: WordSet = WordSet.bit(69)
+const LATE_MORE: WordSet = WordSet.bit(70)
+const PAST_MORE: WordSet = WordSet.bit(71)
+const NOUN_FOLLOWS_MORE: WordSet = WordSet.bit(72)
+const JUST_AND: WordSet = WordSet.bit(73)
+const TITLE_LINKS_MORE: WordSet = WordSet.bit(74)
+const FOLLOWING: WordSet = WordSet.bit(75)
+const SOUNDS: WordSet = WordSet.bit(76)
+const MEANT_REPEATS: WordSet = WordSet.bit(77)
+const SPELLED_NUMBERS: WordSet = WordSet.bit(78)
+const NEGATIONS: WordSet = WordSet.bit(79)
+const JOINS: WordSet = WordSet.bit(80)
+const GOING_ON: WordSet = WordSet.bit(81)
+const VAGUE: WordSet = WordSet.bit(82)
+const ENDS_PLAIN_WORDS: WordSet = WordSet.bit(83)
+const CARDINALS: WordSet = WordSet.bit(84)
+const ORDINALS: WordSet = WordSet.bit(85)
+const ORDINAL_ADVERBS: WordSet = WordSet.bit(86)
+const CLOSING_STARTS: WordSet = WordSet.bit(87)
+const BULLETISH: WordSet = WordSet.bit(88)
+
+const OBJECTS: WordSet = OBJECT.or(PARTICLES).or(OBJECTS_MORE)
+const REQUESTED: WordSet = ORDINAL_OBJECTS.or(PARTICLES).or(REQUESTED_MORE)
+const THINGS: WordSet = ASKED_FOR.or(THINGS_MORE)
+const LIST_WORDS: WordSet = THINGS.or(HEADINGS)
+const BULLET_ORDER: WordSet = BULLET_ORDER_MORE.or(ORDINALS).or(ORDINAL_ADVERBS)
+const FINITE: WordSet = HELPERS.or(FINITE_MORE)
+const CLAUSE_WORDS: WordSet = SUBJECTS.or(FINITE).or(TENSED)
+const NOT_PLURALS: WordSet = FINITE.or(TENSED).or(NOT_PLURALS_MORE)
+const NOT_COUNTED: WordSet = FINITE.or(TENSED).or(NOT_COUNTED_MORE)
+const CONTRACTING: WordSet = PEOPLE.or(CONTRACTING_MORE)
+const ACTING: WordSet = HELPERS.or(ACTING_MORE)
+const REACHING: WordSet = HOLDING.or(TENSED).or(REACHING_MORE)
+const FILLERS: WordSet = OPENERS.or(BARE).or(FILLERS_MORE)
+const JOINERS: WordSet = OPENERS.or(JOINERS_MORE)
+const LATE: WordSet = CLOSERS.or(LATE_MORE)
+const PAST: WordSet = TENSED.or(PAST_MORE)
+const NOUN_FOLLOWS: WordSet = PREPOSITIONS.or(NOUN_FOLLOWS_MORE)
+const BEFORE_THINGS: WordSet = DETERMINERS.or(ASIDES).or(PREPOSITIONS).or(JUST_AND)
+const TITLE_LINKS: WordSet = BEFORE_THINGS.or(TITLE_LINKS_MORE)
+const NEVER_REQUESTS: WordSet = PEOPLE.or(ACTING).or(BEFORE_THINGS).or(PORTIONS)
+
+priv const CARDINAL_WORDS: str = "one two three four five six seven eight nine ten eleven twelve"
+priv const ORDINAL_WORDS: str = "first second third fourth fifth sixth seventh eighth ninth tenth"
+priv const ORDINAL_ADVERB_WORDS: str =
+    "firstly secondly thirdly fourthly fifthly sixthly seventhly eighthly ninthly tenthly"
+/// The words without which no text says a bulleted list, or asks for a list by name.
+priv const BULLETISH_WORDS: str = "bullet bulleted bullets numbered"
+
+/// The first word of every closing phrase.
+priv const CLOSING_START_WORDS: str =
+    "thats that anyway overall all in to either thanks thank let please see talk speak cheers"
+
+/// Up to 16 bytes of a word, packed little end first and padded with zeros. Every listed word fits.
+@derive(Copy, Eq)
+pub struct WordKey { pub k0: u64, pub k1: u64 }
+
+@overflow(wrap)
+pub fn WordKey.of(b: [u8]) -> WordKey {
+    let k0: u64 = 0
+    let k1: u64 = 0
+    for i in 0..b.len() {
+        if i < 8 { k0 |= b[i].to_u64() << (i * 8) }
+        else if i < 16 { k1 |= b[i].to_u64() << ((i - 8) * 8) }
+    }
+    WordKey { k0, k1 }
+}
+
+/// A word of up to eight letters as one number, to compare a key with.
+priv fn short(word: str) -> u64 { WordKey.of(word).k0 }
+
+@derive(Copy)
+priv struct WordRow { k0: u64, k1: u64, set: WordSet }
+
+const TABLE_SIZE: u64 = 2048
+
+@inline
+@overflow(wrap)
+priv fn key_slot(k0: u64, k1: u64) -> u64 {
+    ((k0 ^ (k1 * 0xD6E8FEB86659FD93)) * 0x9E3779B97F4A7C15) >> 53
+}
+
+/// The next word of `b` at or after `at` as `lo` and `hi`, both the length of `b` when there is none.
+priv fn next_word(b: [u8], from: u64) -> (u64, u64) {
+    let lo = from
+    while lo < b.len() && b[lo] <= 32 { lo += 1 }
+    let hi = lo
+    while hi < b.len() && b[hi] > 32 { hi += 1 }
+    (lo, hi)
+}
+
+@overflow(wrap)
+priv fn add_list(mut rows: [WordRow], words: str, set: WordSet) {
+    let b: [u8] = words
+    let at: u64 = 0
+    while true {
+        let (lo, hi) = next_word(b, at)
+        if lo == hi { break }
+        let key = WordKey.of(b[lo..hi])
+        let slot = key_slot(key.k0, key.k1)
+        while rows[slot].k0 != 0 && !(rows[slot].k0 == key.k0 && rows[slot].k1 == key.k1) {
+            slot = (slot + 1) & (TABLE_SIZE - 1)
+        }
+        rows[slot] = WordRow { k0: key.k0, k1: key.k1, set: rows[slot].set.or(set) }
+        at = hi
+    }
+}
+
+priv fn build_rows() -> [WordRow; 2048] {
+    let rows: [WordRow; 2048] = [WordRow { k0: 0, k1: 0, set: NO_SETS }; 2048]
+    add_list(mut rows, "number step", PREFIXES)
+    add_list(mut rows, "point item task reason question topic", ENTRIES)
+    add_list(mut rows, "and then so okay ok oh", OPENERS)
+    add_list(mut rows, "finally lastly last", CLOSERS)
+    add_list(mut rows, """
+        add apply arrive ask assemble attach attend avoid be bring buy cancel choose collect
+        compare confirm create decide define delete deliver describe discuss do dont ensure enter
+        explain explore get give grab identify install invite keep learn make notify prepare
+        remove remind replace send submit tell unplug verify wear write
+        """, VERBS)
+    add_list(mut rows, """
+        answer arrange book break build call change charge check clean click close cook copy
+        download draft drive drop eat email empty feed file fill find finish fix follow go hang
+        hire lock look mail measure meet merge message move open order organize pack paint pay
+        phone pick plan plant post press print pull push put read record refill rename renew
+        reply report reset rest restart return review rewrite run save scan schedule search
+        select set share ship sign sort start stop sweep switch tag take talk tap test text throw
+        track train try turn type update upgrade upload use visit wait walk wash water wipe wrap
+        """, NOUN_VERBS)
+    add_list(mut rows, """
+        a an the my your our his her their its every any some no it them him me us this that
+        these those
+        """, OBJECT)
+    add_list(mut rows, "up out off back", PARTICLES)
+    add_list(mut rows, "the a an my your our it them him me us", ORDINAL_OBJECTS)
+    add_list(mut rows, "go listen move reply return switch talk try write", TOWARD_VERBS)
+    add_list(mut rows, "is are was were has have had went came", TENSED)
+    add_list(mut rows, """
+        i we you they he she it im ill id ive were well youll theyll lets theres thats hes shes
+        youre theyre weve youve
+        """, SUBJECTS)
+    add_list(mut rows, """
+        couple few some several these following many various multiple numerous
+        """, QUANTITIES)
+    add_list(mut rows, """
+        things items tasks steps pointers questions notes goals topics changes requests
+        priorities updates errands chores rules jobs todos tips favours favors asks
+        """, ASKED_FOR)
+    add_list(mut rows, """
+        agenda list plan feedback advice summary recap overview reminders decisions lessons
+        instructions bugs findings observations symptoms results highlights complaints benefits
+        risks thoughts facts pros cons causes requirements deadlines differences
+        """, LIST_NAMES)
+    add_list(mut rows, """
+        good great bad nice fair lovely terrible awful wild no any
+        """, JUDGEMENTS)
+    add_list(mut rows, """
+        agenda list plan process todo todos groceries chores errands following follows
+        """, HEADINGS)
+    add_list(mut rows, "here heres", HERE)
+    add_list(mut rows, """
+        i we ill id ive here heres there theres these so okay today tomorrow
+        """, PLANNERS)
+    add_list(mut rows, """
+        do cover say mention remember finish discuss share note list
+        """, PLANNED)
+    add_list(mut rows, "have got here heres there theres", HAVING)
+    add_list(mut rows, "you your please give", OTHERS)
+    add_list(mut rows, """
+        or maybe perhaps actually sorry possibly probably almost nearly plus minus times point
+        percent of
+        """, DOUBTS)
+    add_list(mut rows, """
+        a an the this that these those my your our his her their its every each no any some
+        another one brand which whose
+        """, DETERMINERS)
+    add_list(mut rows, """
+        at by until till from to of for with in on after before about around or between than page
+        room number version chapter option part phase step gate table floor line the these those
+        all any only just like say said press dial
+        """, COUNTED_AFTER)
+    add_list(mut rows, """
+        train trains journal journals hole holes proof points list lists style type format wound
+        wounds fragment fragments casing casings resistant
+        """, NOT_BULLETS)
+    add_list(mut rows, """
+        in for with like as on by at of to from which that who whose where not if when while
+        because so but or are is was were you i we they he she it please though although however
+        then instead maybe into about
+        """, ASIDES)
+    add_list(mut rows, """
+        is are was were am has have had will would can could should may might must does do did
+        isnt arent wasnt werent hasnt havent hadnt wont wouldnt cant cannot couldnt shouldnt
+        doesnt dont didnt need needs
+        """, HELPERS)
+    add_list(mut rows, """
+        list tell give summarize summarise explain describe show compare outline name break
+        provide write make put format send keep use include
+        """, REQUESTS)
+    add_list(mut rows, "the my your our", NAMING)
+    add_list(mut rows, """
+        please thanks thank sorry let ok okay yes no yeah right well alright so congratulations
+        congrats guys folks maybe perhaps
+        """, BARE)
+    add_list(mut rows, "hi hey hello dear good", GREETINGS)
+    add_list(mut rows, "what how why where who when which", ASKERS)
+    add_list(mut rows, """
+        i we you they he she it there nobody everybody everyone somebody someone
+        """, PEOPLE)
+    add_list(mut rows, "i we they he she", SPEAKERS)
+    add_list(mut rows, "maybe perhaps possibly probably", UNSURE)
+    add_list(mut rows, "to of for with in about like say", LEADING_IN)
+    add_list(mut rows, """
+        give gave giving send sent show offer hand call name make rate rated lend owe pay paid
+        """, GIVING)
+    add_list(mut rows, "a an the my your our his their its", ARTICLES)
+    add_list(mut rows, "this that these those no", POINTING)
+    add_list(mut rows, "is are was were am came", BEING)
+    add_list(mut rows, "of at to from by for with than between through", HOLDING)
+    add_list(mut rows, """
+        need needs want wants get grab buy bring order pack me us are is include includes
+        """, NEEDING)
+    add_list(mut rows, """
+        today tomorrow yesterday tonight now first later last again twice once already too
+        instead here there home back this next early late
+        """, TAILS)
+    add_list(mut rows, "if when while until unless", CONDITIONS)
+    add_list(mut rows, "and or but so then number as like", LINKING)
+    add_list(mut rows, "and or but so then of after", GOING_AFTER)
+    add_list(mut rows, """
+        most least best worst same other bit lot few couple while week month year day hour minute
+        """, DEGREES)
+    add_list(mut rows, "make making made need want write writing start starting", MAKING)
+    add_list(mut rows, "next then", SEQUENCE)
+    add_list(mut rows, "have do need", IMPERATIVE_HELPERS)
+    add_list(mut rows, "bed shed red hundred", NOT_PAST)
+    add_list(mut rows, """
+        of in on at by for from to with about into onto as like between under over behind near
+        beside inside outside through across during against along around beyond below above
+        toward towards until since plus past off out up down among except upon per via after
+        before without within than
+        """, PREPOSITIONS)
+    add_list(mut rows, """
+        seconds minutes hours days nights weeks months years times once twice
+        """, MEASURES)
+    add_list(mut rows, """
+        because if when while until unless before after so once that who which where
+        """, LINKS)
+    add_list(mut rows, """
+        half all both only just not even most none more less enough then
+        """, PORTIONS)
+    add_list(mut rows, "thanks thank sorry yeah congratulations congrats wow ouch", SPOKEN)
+    add_list(mut rows, "dr mr mrs ms mx prof st mt jr sr vs capt lt sgt gen rev", TITLES)
+    add_list(mut rows, "all each", OBJECTS_MORE)
+    add_list(mut rows, "his her their everything", REQUESTED_MORE)
+    add_list(mut rows, """
+        points reasons ideas options issues problems ways choices parts conditions concerns
+        suggestions comments
+        """, THINGS_MORE)
+    add_list(mut rows, "new next last final", BULLET_ORDER_MORE)
+    add_list(mut rows, """
+        be help helps hurt hurts work works make makes look looks matter matters beat beats win
+        wins seem seems feel feels get gets keep keeps save saves take takes mean means
+        """, FINITE_MORE)
+    add_list(mut rows, "sometimes always perhaps besides nowadays", NOT_PLURALS_MORE)
+    add_list(mut rows, """
+        seconds minutes hours days nights weeks months years times us this its his as
+        """, NOT_COUNTED_MORE)
+    add_list(mut rows, "that what who", CONTRACTING_MORE)
+    add_list(mut rows, """
+        gets goes comes runs starts stops ends leaves says sounds costs stays opens closes lives
+        takes makes wants keeps works looks feels seems means matters helps wins saves gives puts
+        pays loses
+        """, ACTING_MORE)
+    add_list(mut rows, "in on", REACHING_MORE)
+    add_list(mut rows, "um uh well look listen", FILLERS_MORE)
+    add_list(mut rows, "also plus but or finally lastly", JOINERS_MORE)
+    add_list(mut rows, "next also plus", LATE_MORE)
+    add_list(mut rows, """
+        said told made took got gave left met sent rang called found thought knew saw felt lost
+        won paid ran broke fell wrote slept began became blew bought brought built caught chose
+        drew drove flew forgot froze grew heard held hid kept rose sang sat sold spent spoke
+        stood stole taught threw wore
+        """, PAST_MORE)
+    add_list(mut rows, """
+        a an the my your our his her its their every no and
+        """, NOUN_FOLLOWS_MORE)
+    add_list(mut rows, "and", JUST_AND)
+    add_list(mut rows, "today tomorrow", TITLE_LINKS_MORE)
+    add_list(mut rows, "following follows", FOLLOWING)
+    add_list(mut rows, "um uh er erm ah uhm umm uhh", SOUNDS)
+    add_list(mut rows, """
+        very really much more had bye ha far long again many way too over round around on knock
+        tick hear well no yes yeah okay ok right that so go come hey her do now please blah hip
+        chop yada ho
+        """, MEANT_REPEATS)
+    add_list(mut rows, """
+        zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen
+        fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy
+        eighty ninety hundred thousand million billion oh
+        """, SPELLED_NUMBERS)
+    add_list(mut rows, """
+        no not never nothing nobody none nor neither without cannot dont doesnt didnt isnt arent
+        wasnt werent wont cant couldnt shouldnt wouldnt havent hasnt hadnt aint mustnt neednt
+        """, NEGATIONS)
+    add_list(mut rows, CARDINAL_WORDS, CARDINALS)
+    add_list(mut rows, ORDINAL_WORDS, ORDINALS)
+    add_list(mut rows, ORDINAL_ADVERB_WORDS, ORDINAL_ADVERBS)
+    add_list(mut rows, BULLETISH_WORDS, BULLETISH)
+    add_list(mut rows, CLOSING_START_WORDS, CLOSING_STARTS)
+    for i in 0..TABLE_SIZE {
+        let row = rows[i]
+        let more = NO_SETS
+        if row.set.meets(ASIDES) && !row.set.meets(SUBJECTS) { more = more.or(JOINS) }
+        if row.set.meets(ACTING) && !row.set.meets(SUBJECTS) { more = more.or(GOING_ON) }
+        if row.set.meets(THINGS_MORE) && !row.set.meets(ASKED_FOR) { more = more.or(VAGUE) }
+        if row.set.meets(PEOPLE.or(SUBJECTS).or(HELPERS))
+            || (row.set.meets(BEFORE_THINGS) && !row.set.meets(DETERMINERS)) {
+            more = more.or(ENDS_PLAIN_WORDS)
+        }
+        if row.k0 == short("do") || row.k0 == short("dont") || row.k0 == short("need")
+            || row.k0 == short("have") {
+            more = WordSet { a: more.a & ~GOING_ON.a, b: more.b & ~GOING_ON.b }
+        }
+        rows[i] = WordRow { k0: row.k0, k1: row.k1, set: row.set.or(more) }
+    }
+    add_list(mut rows, "and after number", JOINS)
+    add_list(mut rows, "things", VAGUE)
+    rows
+}
+
+priv const ROWS: [WordRow; 2048] = build_rows()
+
+/// Every list the word is on.
+@inline
+@overflow(wrap)
+priv fn sets_of(k0: u64, k1: u64) -> WordSet {
+    let slot = key_slot(k0, k1)
+    while ROWS[slot].k0 != 0 {
+        if ROWS[slot].k0 == k0 && ROWS[slot].k1 == k1 { return ROWS[slot].set }
+        slot = (slot + 1) & (TABLE_SIZE - 1)
+    }
+    NO_SETS
+}
+
+/// The place of the word in `words`, counting from 1; 0 when it is not there.
+priv fn place_of(words: str, k0: u64) -> u64 {
+    let b: [u8] = words
+    let at: u64 = 0
+    let place: u64 = 1
+    loop {
+        let (lo, hi) = next_word(b, at)
+        if lo == hi { return 0 }
+        if WordKey.of(b[lo..hi]).k0 == k0 { return place }
+        at = hi
+        place += 1
+    }
+}

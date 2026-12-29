@@ -1,0 +1,197 @@
+/// Shapes text as the app does, so the Swift and Blood results can be compared byte for byte.
+///
+/// `awaaz.cli.main FILE` reads one JSON object `{"text", "words", "replacements", "snippets"}`, or
+/// one on each line of a FILE ending in `.jsonl`, and prints the shaped text of each on a line. A
+/// replacement is `{"spoken", "written"}`, a snippet `{"trigger", "text"}`; `text` is the only
+/// member an input needs. `"mode": "raw"` and `"locale"` change the take from dictation in `en_US`.
+///
+/// The line is what Swift's `JSONEncoder` with `.sortedKeys` and `.withoutEscapingSlashes` writes
+/// for the `ShapedText`: ranges are `[lower, upper]` in UTF-16 units.
+///
+/// `--repeat N FILE` shapes every input N times and prints the time and the bytes instead.
+namespace awaaz.cli
+
+@derive(std.Json)
+priv struct Input {
+    text: str
+    words: Vec<str> = []
+    replacements: Vec<awaaz.core.Replacement> = []
+    snippets: Vec<awaaz.core.Snippet> = []
+    mode: str = "dictate"
+    locale: str = "en_US"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let repeats: u64 = 0
+        let path = ""
+        let i: u64 = 0
+        while i < args.len() {
+            if args[i] == "--repeat" && i + 1 < args.len() {
+                repeats = std.num.parse_u64(args[i + 1])?
+                i += 1
+            } else {
+                path = args[i].clone()
+            }
+            i += 1
+        }
+        if path.is_empty() {
+            std.sys.Stdio.eprintln("usage: [--repeat N] FILE.json|FILE.jsonl")
+            return 2
+        }
+        let source = std.sys.Fs.read_text(path)?
+        let texts: Vec<str> = []
+        if path.ends_with(".jsonl") {
+            for line in source.split_views("\n") { if !awaaz.core.is_blank(line) { texts.push(line.to_owned()) } }
+        } else {
+            texts.push(source.clone())
+        }
+        let inputs: Vec<Input> = []
+        for text in texts {
+            let input = try { std.json.decode<Input>(text)? } catch {
+                std.json.Bad { at, expected, .. } => {
+                    std.sys.Stdio.eprintln("input ${inputs.len() + 1}: expected $expected at byte $at")
+                    return 2
+                }
+            }
+            inputs.push(input)
+        }
+        if repeats > 0 {
+            std.sys.Stdio.write_out(timed(inputs, repeats))?
+            return 0
+        }
+        let out = std.bytes.Bytes.with_capacity(source.len() * 2)
+        for input in inputs {
+            push_shaped(mut out, shaper_for(input).shape(input.text, mode_of(input), input.locale))
+            out.push_byte(10)
+        }
+        std.sys.Stdio.write_out(out)?
+        0
+    }
+}
+
+priv fn mode_of(input: Input) -> awaaz.core.TakeMode { if input.mode == "raw" { .Raw } else { .Dictate } }
+
+priv fn shaper_for(input: Input) -> awaaz.writing.TakeShaper {
+    awaaz.writing.TakeShaper.new(input.words, input.replacements, input.snippets, input.locale)
+}
+
+/// The mean time to shape one input, with the rules built once and with them built each time.
+priv fn timed(inputs: Vec<Input>, repeats: u64) -> str {
+    let bytes: u64 = 0
+    let shapers: Vec<awaaz.writing.TakeShaper> = []
+    for input in inputs {
+        shapers.push(shaper_for(input))
+        bytes += input.text.len()
+    }
+    let total: u64 = 0
+    let start = std.perf.now_ns()
+    for _ in 0..repeats {
+        for i in 0..inputs.len() {
+            total += shapers[i].shape(inputs[i].text, mode_of(inputs[i]), inputs[i].locale).text.len()
+        }
+    }
+    let shaped = std.perf.now_ns() - start
+    start = std.perf.now_ns()
+    for _ in 0..repeats {
+        for input in inputs { total += shaper_for(input).shape(input.text, mode_of(input), input.locale).text.len() }
+    }
+    let whole = std.perf.now_ns() - start
+    let count = repeats * inputs.len()
+    "inputs ${inputs.len()} bytes $bytes repeats $repeats\nshape_ns ${shaped / count}\nbuild_and_shape_ns ${whole / count}\nchecksum $total\n"
+}
+
+pub fn push_shaped(mut out: std.bytes.Bytes, shaped: awaaz.core.ShapedText) {
+    let heard = Units { at: 0, units: 0 }
+    let text = Units { at: 0, units: 0 }
+    out.push_str("{\"heard\":")
+    push_text(mut out, shaped.heard)
+    out.push_str(",\"removed\":[")
+    for i in 0..shaped.removed.len() {
+        if i > 0 { out.push_byte(',') }
+        push_range(mut out, shaped.heard, shaped.removed[i], mut heard)
+    }
+    out.push_str("],\"spans\":[")
+    for i in 0..shaped.spans.len() {
+        let span: view awaaz.core.ShapedSpan = shaped.spans[i]
+        out.push_str(if i > 0 { ",{\"heardRange\":" } else { "{\"heardRange\":" })
+        push_range(mut out, shaped.heard, span.heard_range, mut heard)
+        out.push_str(",\"origin\":")
+        push_origin(mut out, span.origin)
+        out.push_str(",\"range\":")
+        push_range(mut out, shaped.text, span.range, mut text)
+        out.push_byte('}')
+    }
+    out.push_str("],\"text\":")
+    push_text(mut out, shaped.text)
+    out.push_byte('}')
+}
+
+priv fn push_origin(mut out: std.bytes.Bytes, origin: awaaz.core.ShapedSpan.Origin) {
+    match origin {
+        .Heard => out.push_str("{\"heard\":{}}")
+        .Command => out.push_str("{\"command\":{}}")
+        .Cleanup => out.push_str("{\"cleanup\":{}}")
+        .Matcher(term) => {
+            out.push_str("{\"matcher\":{\"term\":")
+            push_text(mut out, term)
+            out.push_str("}}")
+        }
+        .Replacement(r) => {
+            out.push_str("{\"replacement\":{\"_0\":{\"spoken\":")
+            push_text(mut out, r.spoken)
+            out.push_str(",\"written\":")
+            push_text(mut out, r.written)
+            out.push_str("}}}")
+        }
+        .Snippet(s) => {
+            out.push_str("{\"snippet\":{\"_0\":{\"text\":")
+            push_text(mut out, s.text)
+            out.push_str(",\"trigger\":")
+            push_text(mut out, s.trigger)
+            out.push_str("}}}")
+        }
+    }
+}
+
+/// A place in a text in bytes and in UTF-16 units, so ranges in order are counted once.
+@derive(Copy)
+priv struct Units { at: u64, units: u64 }
+
+priv fn units_at(text: str, at: u64, mut known: Units) -> u64 {
+    if at < known.at { known = Units { at: 0, units: 0 } }
+    let b: [u8] = text
+    known.units += awaaz.unicode.utf16_len(b[known.at..at])
+    known.at = at
+    known.units
+}
+
+priv fn push_range(mut out: std.bytes.Bytes, text: str, range: awaaz.core.Range, mut known: Units) {
+    out.push_byte('[')
+    out.push_u64(units_at(text, range.lo, mut known))
+    out.push_byte(',')
+    out.push_u64(units_at(text, range.hi, mut known))
+    out.push_byte(']')
+}
+
+priv fn push_text(mut out: std.bytes.Bytes, text: str) {
+    let digits: [u8] = "0123456789abcdef"
+    out.push_byte('"')
+    let b: [u8] = text
+    for c in b {
+        if c == '"' || c == '\\' { out.push_byte('\\'); out.push_byte(c) }
+        else if c >= 32 { out.push_byte(c) }
+        else if c == 8 { out.push_str("\\b") }
+        else if c == 9 { out.push_str("\\t") }
+        else if c == 10 { out.push_str("\\n") }
+        else if c == 12 { out.push_str("\\f") }
+        else if c == 13 { out.push_str("\\r") }
+        else {
+            out.push_str("\\u00")
+            out.push_byte(digits[c >> 4])
+            out.push_byte(digits[c & 15])
+        }
+    }
+    out.push_byte('"')
+}

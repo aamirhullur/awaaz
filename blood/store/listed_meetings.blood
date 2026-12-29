@@ -1,0 +1,44 @@
+namespace awaaz.store
+
+// ADR 0007 D121
+/// The summaries already made, each kept until its meeting changes.
+pub struct ListedMeetings {
+    pub summaries: Map<std.Uuid, MeetingSummary>
+    place: i64
+    others: Option<i64>
+}
+
+pub fn ListedMeetings.new() -> ListedMeetings { ListedMeetings { summaries: Map.new(), place: 0, others: .None } }
+
+priv const NEW_ROW: str = "INSERT"
+priv const GONE_ROW: str = "DELETE"
+
+// ADR 0007 D121
+/// Has the connection note every meeting a write of its own touches.
+pub fn ListedMeetings.watch(mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    tx.script("PRAGMA recursive_triggers = ON; CREATE TEMP TABLE changed_meetings (place INTEGER PRIMARY KEY AUTOINCREMENT, meetingID TEXT NOT NULL UNIQUE)")?
+    let tables: [str; 3] = ["meetings", "meeting_speakers", "meeting_lines"]
+    let changes: [str; 3] = [NEW_ROW, "UPDATE", GONE_ROW]
+    for table in tables {
+        let is_meeting = table == "meetings"
+        let column = if is_meeting { "id" } else { "meetingID" }
+        for change in changes {
+            let ids = if change == NEW_ROW { "SELECT NEW.$column" } else if change == GONE_ROW { "SELECT OLD.$column" } else { "SELECT OLD.$column UNION SELECT NEW.$column" }
+            let lives = if change == GONE_ROW && !is_meeting { "WHEN EXISTS (SELECT 1 FROM meetings WHERE id = OLD.meetingID)" } else { "" }
+            tx.script("CREATE TEMP TRIGGER changed_${table}_$change AFTER $change ON main.$table $lives BEGIN DELETE FROM changed_meetings WHERE meetingID IN ($ids); INSERT INTO changed_meetings (meetingID) $ids; END")?
+        }
+    }
+}
+
+// ADR 0007 D121
+/// Drops the summaries of meetings changed since the last call, and every one when another connection wrote.
+pub fn ListedMeetings.forget_changed(mut l: ListedMeetings, mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let others: Option<i64> = .Some(tx.int("PRAGMA data_version", [])?)
+    if others != l.others { l.summaries = Map.new() }
+    l.others = others
+    let changed = tx.fetch("SELECT place, meetingID FROM changed_meetings WHERE place > ? ORDER BY place", [.Int(l.place)])?
+    for row in 0..changed.len() {
+        l.place = changed.int(row, 0)
+        if parse_uuid(changed.text(row, 1)) is .Some(id) { let _ = l.summaries.remove(id) }
+    }
+}

@@ -1,0 +1,317 @@
+/// Dictionary words, replacements and snippets.
+namespace awaaz.store
+
+/// Who made a replacement.
+@derive(Copy, Eq, Show)
+pub enum ReplacementOrigin {
+    /// The person typed it: Fix a word, the Dictionary page, or an import of a typed rule.
+    Typed
+    /// Awaaz learned it from a fix the person made where the text landed.
+    Learned
+}
+
+pub fn ReplacementOrigin.raw_value(o: ReplacementOrigin) -> str { match o { .Typed => "typed", .Learned => "learned" } }
+
+pub fn ReplacementOrigin.from_raw(raw: str) -> Option<ReplacementOrigin> {
+    match raw {
+        "typed" => .Some(.Typed)
+        "learned" => .Some(.Learned)
+        _ => .None
+    }
+}
+
+/// A replacement with where it came from and how it has fared since.
+@derive(Eq, Show)
+pub struct ReplacementRecord {
+    pub replacement: awaaz.core.Replacement
+    pub origin: ReplacementOrigin
+    /// When the rule was added; `.None` for one saved before Awaaz kept track.
+    pub created_at_ms: Option<i64> = .None
+    /// The app the fix that taught a learned rule was made in.
+    pub app_bundle_id: Option<str> = .None
+    pub app_name: Option<str> = .None
+    /// The take whose fix taught a learned rule.
+    pub take_id: Option<std.Uuid> = .None
+    /// How many times the rule changed a take's text.
+    pub fired_count: i64 = 0
+    pub last_fired_at_ms: Option<i64> = .None
+    /// How many times the person changed what the rule wrote back.
+    pub times_reverted: i64 = 0
+    /// What a learned rule wrote before a later fix taught it another spelling, which undo puts back.
+    pub previous_written: Option<str> = .None
+}
+
+// ADR 0009 D177
+/// Whether the dictionary matcher may use the rule's written side for near misses: always for a typed rule, a learned one until reverted.
+pub fn ReplacementRecord.feeds_matcher(r: ReplacementRecord) -> bool { r.origin == .Typed || r.times_reverted == 0 }
+
+/// A dictionary word with where it came from.
+@derive(Eq, Show)
+pub struct WordRecord {
+    pub word: str
+    /// Who added it; `.None` for a word saved before Awaaz kept track.
+    pub origin: Option<ReplacementOrigin> = .None
+    /// What the engine heard where a fix wrote the word, which never learn pairs it with.
+    pub heard: Option<str> = .None
+    /// When it was added; `.None` for a word saved before Awaaz kept track.
+    pub created_at_ms: Option<i64> = .None
+    /// The app the fix that added a learned word was made in.
+    pub app_bundle_id: Option<str> = .None
+    pub app_name: Option<str> = .None
+    /// The take whose fix added a learned word.
+    pub take_id: Option<std.Uuid> = .None
+}
+
+/// What the speech and shaping passes learn from the person: dictionary words, replacements and spoken snippets.
+@derive(Eq, Show, std.Default)
+pub struct Vocabulary {
+    /// Names, jargon and product terms, fed to the recognizer as bias.
+    pub words: Vec<str> = []
+    /// "Say X, write Y" rules applied before any rewriting.
+    pub replacements: Vec<awaaz.core.Replacement> = []
+    /// Spoken triggers that expand to saved text.
+    pub snippets: Vec<awaaz.core.Snippet> = []
+    /// The spoken forms of the replacements learned from fixes; every other one was typed.
+    pub learned: Vec<str> = []
+    /// The heard and written pairs learning from fixes never turns into a rule again.
+    pub never_learn: Vec<awaaz.core.NeverLearnPair> = []
+}
+
+/// The replacements the person typed, which learning never overwrites.
+pub fn Vocabulary.typed_replacements(v: Vocabulary) -> Vec<awaaz.core.Replacement> { v.replacements_that_are(false) }
+
+/// The replacements learned from fixes.
+pub fn Vocabulary.learned_replacements(v: Vocabulary) -> Vec<awaaz.core.Replacement> { v.replacements_that_are(true) }
+
+priv fn Vocabulary.replacements_that_are(v: Vocabulary, learned: bool) -> Vec<awaaz.core.Replacement> {
+    let known: std.Set<str> = std.Set.new()
+    for spoken in v.learned { known.insert(spoken.clone()) }
+    let out: Vec<awaaz.core.Replacement> = []
+    for rule in v.replacements { if known.contains(rule.spoken) == learned { out.push(rule.clone()) } }
+    out
+}
+
+pub fn write_never_learn(mut w: JsonWriter, p: awaaz.core.NeverLearnPair) {
+    w.open(123)
+    w.opt_date("at", p.at_ms)
+    w.key("heard")
+    w.text(p.heard)
+    w.key("reason")
+    w.text(p.reason.raw_value())
+    w.key("written")
+    w.text(p.written)
+    w.close(125)
+}
+
+priv fn write_two(mut w: JsonWriter, first: str, a: str, second: str, b: str) {
+    w.open(123)
+    w.key(first)
+    w.text(a)
+    w.key(second)
+    w.text(b)
+    w.close(125)
+}
+
+/// The vocabulary as `dictionary.json` has it.
+pub fn write_vocabulary(mut w: JsonWriter, v: Vocabulary) {
+    w.open(123)
+    w.key("learned")
+    w.texts(v.learned)
+    w.key("neverLearn")
+    w.open(91)
+    for pair in v.never_learn {
+        w.item()
+        write_never_learn(mut w, pair)
+    }
+    w.close(93)
+    w.key("replacements")
+    w.open(91)
+    for rule in v.replacements {
+        w.item()
+        write_two(mut w, "spoken", rule.spoken, "written", rule.written)
+    }
+    w.close(93)
+    w.key("snippets")
+    w.open(91)
+    for snippet in v.snippets {
+        w.item()
+        write_two(mut w, "text", snippet.text, "trigger", snippet.trigger)
+    }
+    w.close(93)
+    w.key("words")
+    w.texts(v.words)
+    w.close(125)
+}
+
+/// Reads a vocabulary; a file exported before learning from fixes has no learned replacements and no pairs never to learn.
+pub fn Vocabulary.from_json(c: std.json.Cursor) -> Vocabulary fails { std.json.Bad } {
+    Vocabulary {
+        words: elements(c.field("words")?, { item => try item.as_str() })?
+        replacements: elements(c.field("replacements")?, { item => try item.decode<awaaz.core.Replacement>() })?
+        snippets: elements(c.field("snippets")?, { item => try item.decode<awaaz.core.Snippet>() })?
+        learned: match c.opt_field("learned")? { .Some(field) => elements(field, { item => try item.as_str() })?, .None => [] }
+        never_learn: match c.opt_field("neverLearn")? { .Some(field) => elements(field, { item => try never_learn_of(item) })?, .None => [] }
+    }
+}
+
+priv fn never_learn_of(c: std.json.Cursor) -> awaaz.core.NeverLearnPair fails { std.json.Bad } {
+    let raw = c.opt_str("reason")? ?? ""
+    awaaz.core.NeverLearnPair.new(c.field("heard")?.as_str()?, c.field("written")?.as_str()?, awaaz.core.NeverLearnReason.from_raw(raw) ?? .Removed, opt_date_of(c, "at")?)
+}
+
+pub fn write_replacement_record(mut w: JsonWriter, r: ReplacementRecord) {
+    w.open(123)
+    w.opt_text("appBundleID", r.app_bundle_id)
+    w.opt_text("appName", r.app_name)
+    w.opt_date("createdAt", r.created_at_ms)
+    w.key("firedCount")
+    w.int(r.fired_count)
+    w.opt_date("lastFiredAt", r.last_fired_at_ms)
+    w.key("origin")
+    w.text(r.origin.raw_value())
+    w.opt_text("previousWritten", r.previous_written)
+    w.key("replacement")
+    write_two(mut w, "spoken", r.replacement.spoken, "written", r.replacement.written)
+    w.opt_uuid("takeID", r.take_id)
+    w.key("timesReverted")
+    w.int(r.times_reverted)
+    w.close(125)
+}
+
+pub fn ReplacementRecord.from_json(c: std.json.Cursor) -> ReplacementRecord fails { std.json.Bad } {
+    ReplacementRecord {
+        replacement: c.field("replacement")?.decode<awaaz.core.Replacement>()?
+        origin: ReplacementOrigin.from_raw(c.field("origin")?.as_str()?) ?? .Typed
+        created_at_ms: opt_date_of(c, "createdAt")?
+        app_bundle_id: c.opt_str("appBundleID")?
+        app_name: c.opt_str("appName")?
+        take_id: opt_uuid_of(c, "takeID")?
+        fired_count: c.field("firedCount")?.as_i64()?
+        last_fired_at_ms: opt_date_of(c, "lastFiredAt")?
+        times_reverted: c.field("timesReverted")?.as_i64()?
+        previous_written: c.opt_str("previousWritten")?
+    }
+}
+
+priv fn texts_of(rows: awaaz.db.Rows) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() { out.push(rows.text(row, 0)) }
+    out
+}
+
+/// The dictionary, replacements, snippets, learned replacements and pairs never to learn, read in one transaction, each sorted.
+pub fn TakeStore.vocabulary(s: TakeStore) -> Vocabulary needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vocabulary> { mut tx => try {
+        let words = tx.fetch("SELECT word FROM vocabulary_words ORDER BY word", [])?
+        let rules = tx.fetch("SELECT spoken, written FROM replacements ORDER BY spoken", [])?
+        let snippets = tx.fetch("SELECT trigger, text FROM snippets ORDER BY trigger", [])?
+        let learned = tx.fetch("SELECT spoken FROM replacements WHERE origin = 'learned' ORDER BY spoken", [])?
+        let out = Vocabulary { words: texts_of(words), learned: texts_of(learned), never_learn: read_never_learn(mut tx)? }
+        for row in 0..rules.len() { out.replacements.push(awaaz.core.Replacement { spoken: rules.text(row, 0), written: rules.text(row, 1) }) }
+        for row in 0..snippets.len() { out.snippets.push(awaaz.core.Snippet { trigger: snippets.text(row, 0), text: snippets.text(row, 1) }) }
+        out
+    } }?
+}
+
+/// Adds a dictionary word the person typed; one that is already there is left alone.
+pub fn TakeStore.add_word(s: TakeStore, word: str, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = s.queue.write<i64> { mut tx => try { tx.run("INSERT OR IGNORE INTO vocabulary_words (word, origin, createdAt) VALUES (?, 'typed', ?)", [.Text(word), .Real(reference_s(at_ms))])? } }?
+}
+
+/// Where a fix that taught something was made.
+@derive(Eq, Show, std.Default)
+pub struct FixPlace {
+    pub app_bundle_id: Option<str> = .None
+    pub app_name: Option<str> = .None
+    pub take_id: Option<std.Uuid> = .None
+}
+
+/// Adds a dictionary word a fix made at `place` wrote over `heard`; returns whether it was added.
+pub fn TakeStore.learn_word(s: TakeStore, word: str, heard: Option<str>, place: FixPlace, at_ms: i64) -> bool needs { awaaz.db.Db } fails { TakeStoreError } {
+    let take = opt_uuid_text(place.take_id)
+    s.queue.write<bool> { mut tx => try {
+        tx.run("INSERT OR IGNORE INTO vocabulary_words (word, origin, heard, createdAt, appBundleID, appName, takeID) VALUES (?, 'learned', ?, ?, ?, ?, ?)", [.Text(word), awaaz.db.Param.of_opt_text(heard), .Real(reference_s(at_ms)), awaaz.db.Param.of_opt_text(place.app_bundle_id), awaaz.db.Param.of_opt_text(place.app_name), awaaz.db.Param.of_opt_text(take)])? > 0
+    } }?
+}
+
+pub fn opt_date_at(rows: awaaz.db.Rows, row: u64, column: u64) -> Option<i64> {
+    if rows.is_null(row, column) { .None } else { .Some(unix_ms(rows.real(row, column))) }
+}
+
+pub fn opt_uuid_at(rows: awaaz.db.Rows, row: u64, column: u64) -> Option<std.Uuid> {
+    if rows.is_null(row, column) { .None } else { parse_uuid(rows.text(row, column)) }
+}
+
+/// Every dictionary word with where it came from, sorted.
+pub fn TakeStore.word_records(s: TakeStore) -> Vec<WordRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT word, origin, heard, createdAt, appBundleID, appName, takeID FROM vocabulary_words ORDER BY word", [])? } }?
+    let out: Vec<WordRecord> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() {
+        out.push(WordRecord {
+            word: rows.text(row, 0)
+            origin: if rows.is_null(row, 1) { .None } else { ReplacementOrigin.from_raw(rows.text(row, 1)) }
+            heard: rows.opt_text(row, 2)
+            created_at_ms: opt_date_at(rows, row, 3)
+            app_bundle_id: rows.opt_text(row, 4)
+            app_name: rows.opt_text(row, 5)
+            take_id: opt_uuid_at(rows, row, 6)
+        })
+    }
+    out
+}
+
+// ADR 0009 D188
+/// Removes a word a fix added, as Remove on the Dictionary page does, and puts the pair it was learned from on never learn.
+pub fn TakeStore.remove_learned_word(s: TakeStore, word: str, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try {
+        let heard = tx.text("SELECT heard FROM vocabulary_words WHERE word = ? AND origin = 'learned'", [.Text(word)])?
+        tx.run("DELETE FROM vocabulary_words WHERE word = ?", [.Text(word)])?
+        if heard is .Some(sound) {
+            insert_never_learn(mut tx, awaaz.core.NeverLearnPair.new(sound, word, .Removed, .Some(at_ms)))?
+            count_health(mut tx, .Removed, at_ms)?
+        }
+    } }?
+}
+
+priv fn TakeStore.run_one(s: TakeStore, sql: str, value: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = s.queue.write<i64> { mut tx => try { tx.run(sql, [.Text(value)])? } }?
+}
+
+/// Removes a dictionary word; one that is not there is not an error.
+pub fn TakeStore.remove_word(s: TakeStore, word: str) needs { awaaz.db.Db } fails { TakeStoreError } { s.run_one("DELETE FROM vocabulary_words WHERE word = ?", word)? }
+
+// ADR 0009 D187
+/// Adds a replacement the person typed, or changes what an existing spoken form is written as.
+pub fn TakeStore.set_replacement(s: TakeStore, rule: awaaz.core.Replacement, at_ms: i64) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let key = awaaz.core.Replacement.key(rule.spoken)
+    s.queue.write<()> { mut tx => try {
+        let same: Option<ReplacementOrigin> = .None
+        for row in replacements_of(mut tx, key)? {
+            if row.replacement.spoken == rule.spoken {
+                same = .Some(row.origin)
+            } else if row.origin == .Learned {
+                tx.run("DELETE FROM replacements WHERE spoken = ?", [.Text(row.replacement.spoken)])?
+            }
+        }
+        match same {
+            .Some(.Typed) => tx.run("UPDATE replacements SET written = ? WHERE spoken = ?", [.Text(rule.written), .Text(rule.spoken)])?
+            .Some(.Learned) => tx.run("UPDATE replacements SET written = ?, origin = 'typed', createdAt = ?, appBundleID = NULL, appName = NULL, takeID = NULL, previousWritten = NULL, previousCreatedAt = NULL, previousAppBundleID = NULL, previousAppName = NULL, previousTakeID = NULL, previousTimesReverted = NULL WHERE spoken = ?", [.Text(rule.written), .Real(reference_s(at_ms)), .Text(rule.spoken)])?
+            .None => {
+                tx.run("DELETE FROM replacements WHERE spoken = ?", [.Text(rule.spoken)])?
+                tx.run("INSERT INTO replacements (spoken, written, origin, createdAt) VALUES (?, ?, 'typed', ?)", [.Text(rule.spoken), .Text(rule.written), .Real(reference_s(at_ms))])?
+            }
+        }
+        delete_never_learn(mut tx, key, rule.written)?
+    } }?
+}
+
+/// Removes the replacement for a spoken form; one that is not there is not an error.
+pub fn TakeStore.remove_replacement(s: TakeStore, spoken: str) needs { awaaz.db.Db } fails { TakeStoreError } { s.run_one("DELETE FROM replacements WHERE spoken = ?", spoken)? }
+
+/// Adds a snippet, or changes what an existing trigger expands to.
+pub fn TakeStore.set_snippet(s: TakeStore, snippet: awaaz.core.Snippet) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = s.queue.write<i64> { mut tx => try { tx.run("INSERT INTO snippets (trigger, text) VALUES (?, ?) ON CONFLICT (trigger) DO UPDATE SET text = excluded.text", [.Text(snippet.trigger), .Text(snippet.text)])? } }?
+}
+
+/// Removes the snippet for a trigger; one that is not there is not an error.
+pub fn TakeStore.remove_snippet(s: TakeStore, trigger: str) needs { awaaz.db.Db } fails { TakeStoreError } { s.run_one("DELETE FROM snippets WHERE trigger = ?", trigger)? }

@@ -1,0 +1,5 @@
+Package {
+    name: "awaaz.context"
+    caps: []
+    deps: [Dep { name: "awaaz.core" }]
+}

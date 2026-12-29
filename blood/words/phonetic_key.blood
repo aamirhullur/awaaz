@@ -1,0 +1,294 @@
+namespace awaaz.words
+
+// ADR 0008 D63
+
+@inline
+priv fn is_vowel(c: u8) -> bool { c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' }
+
+@inline
+priv fn softens(c: u8) -> bool { c == 'i' || c == 'e' || c == 'y' }
+
+/// `key` with the sounds an accent merges written the same.
+// ADR 0008 D64
+pub fn PhoneticKey.accent_folded(key: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(key.len())
+    PhoneticKey.push_accent_folded(mut out, key)
+    out.to_str() ?? ""
+}
+
+@inline
+pub fn PhoneticKey.push_accent_folded(mut out: std.bytes.Bytes, key: [u8]) {
+    for c in key { out.push_byte(if c == 'W' { 'F' } else { c }) }
+}
+
+/// The key of a word in any case: what it sounds like, in capitals and `0` for "th".
+pub fn PhoneticKey.of(word: str) -> str {
+    let low = std.bytes.Bytes.with_capacity(word.len())
+    push_ascii_letters(mut low, word)
+    let out = std.bytes.Bytes.with_capacity(low.len() * 2)
+    PhoneticKey.push(mut out, low)
+    out.to_str() ?? ""
+}
+
+/// Appends the lowercase ASCII letters of `word`, dropping every other character.
+priv fn push_ascii_letters(mut out: std.bytes.Bytes, word: str) {
+    let at: u64 = 0
+    while at < word.len() {
+        let g = glyph_at(word, at)
+        if g.single {
+            let c = lower_scalar(g.c)
+            if c < 128 && is_letter(c) { out.push_byte(c.to_u8() | 32) }
+        }
+        at = g.end
+    }
+}
+
+/// Where a key's sounds go, one at a time.
+priv trait SoundSink {
+    fn say(mut s: Self, sound: u8)
+}
+
+impl SoundSink for std.bytes.Bytes {
+    @inline
+    fn say(mut s: std.bytes.Bytes, sound: u8) { s.push_byte(sound) }
+}
+
+/// A hash of a key, worked out as the key is said, so that a run whose sound no entry has costs no
+/// buffer.
+@derive(Copy)
+priv struct SoundHash {
+    hash: u64
+    /// Whether the key has a sound the folded or the loose key writes otherwise.
+    has_soft: bool
+}
+
+impl SoundSink for SoundHash {
+    @inline
+    fn say(mut s: SoundHash, sound: u8) {
+        s.hash = std.u64.rotate_left(s.hash, 5) ^ sound.to_u64()
+        if sound == 'W' || sound == 'H' || sound == 'Y' { s.has_soft = true }
+    }
+}
+
+@inline
+@overflow(wrap)
+priv fn SoundHash.finished(s: SoundHash) -> SoundHash {
+    SoundHash { hash: (s.hash ^ (s.hash >> 29)) * 0x9E3779B97F4A7C15, has_soft: s.has_soft }
+}
+
+/// The [[SoundHash]] of a key already written.
+@inline
+priv fn hash_of_key(key: [u8]) -> u64 {
+    let s = SoundHash { hash: 1, has_soft: false }
+    for c in key { s.say(c) }
+    s.finished().hash
+}
+
+/// What a letter says after the first unless the one after it is among its `special` ones: one bit
+/// for each letter, the last for none.
+@derive(Copy)
+priv struct LetterSound { special: u32, sound: u8 }
+
+priv const LETTER_SOUNDS: [LetterSound; 27] = build_letter_sounds()
+
+priv fn build_letter_sounds() -> [LetterSound; 27] {
+    let out: [LetterSound; 27] = [LetterSound { special: 0, sound: 0 }; 27]
+    for i in 0..26 {
+        let c = 97u8 + i.to_u8()
+        let special: str = match c {
+            'c' => "chieyk"
+            'd' => "g"
+            'g' => "hniey"
+            'h' | 'w' | 'y' => "aeiou"
+            'p' => "h"
+            's' => "hi"
+            't' => "hic"
+            'x' => "abcdefghijklmnopqrstuvwxyz{"
+            'b' => "{"
+            _ => ""
+        }
+        let mask: u32 = 0
+        let b: [u8] = special
+        for n in b { mask |= 1u32 << (n - 97) }
+        let sound: u8 = match c {
+            'a' | 'e' | 'i' | 'o' | 'u' | 'h' | 'w' | 'y' | 'x' => 0
+            'c' | 'q' | 'g' => 'K'
+            'd' => 'T'
+            'v' => 'F'
+            'z' => 'S'
+            _ => c - 32
+        }
+        out[i] = LetterSound { special: mask, sound }
+    }
+    out
+}
+
+/// The [[SoundHash]] of the key of `letters`, which holds lowercase ASCII letters only. Most letters
+/// say one sound whatever is around them, so they are read from a table, without a branch.
+@overflow(wrap)
+priv fn hash_of_sound(letters: [u8]) -> SoundHash {
+    let s = SoundHash { hash: 1, has_soft: false }
+    let first = opening(letters)
+    let b = letters[first.skip..]
+    let n = b.len()
+    if n == 0 { return s.finished() }
+    let step = say_letter(mut s, b, 0, first.letter, 0)
+    let previous: u8 = if step == 2 { b[1] } else { first.letter }
+    let i = step
+    while i < n {
+        let c = b[i]
+        let next: u8 = if i + 1 < n { b[i + 1] } else { '{' }
+        let row = LETTER_SOUNDS[std.num.min((c - 97).to_u64(), 26)]
+        if (row.special >> ((next - 97) & 31)) & 1 != 0 {
+            let took = say_letter(mut s, b, i, c, previous)
+            previous = if took == 2 { next } else { c }
+            i += took
+        } else {
+            let said = std.u64.rotate_left(s.hash, 5) ^ row.sound.to_u64()
+            s.hash = if row.sound != 0 && (c != previous || c == 'c') { said } else { s.hash }
+            previous = c
+            i += 1
+        }
+    }
+    s.finished()
+}
+
+/// Appends the key of `letters`, which holds lowercase ASCII letters only.
+pub fn PhoneticKey.push(mut out: std.bytes.Bytes, letters: [u8]) { say_key(mut out, letters) }
+
+/// How a key starts: the letters it leaves out, and the first letter as it is read.
+@derive(Copy)
+priv struct Opening { skip: u64, letter: u8 }
+
+@inline
+priv fn opening(letters: [u8]) -> Opening {
+    let size = letters.len()
+    if size == 0 { return Opening { skip: 0, letter: 0 } }
+    let skip: u64 = 0
+    let first = letters[0]
+    if size > 1 {
+        let second = letters[1]
+        let silent = match first {
+            'a' => second == 'e'
+            'g' | 'k' | 'p' => second == 'n' || (first == 'p' && second == 's')
+            'w' => second == 'r'
+            _ => false
+        }
+        if silent {
+            skip = 1
+            first = second
+        } else if first == 'w' && second == 'h' {
+            skip = 1
+        }
+    }
+    if first == 'x' { first = 's' }
+    Opening { skip, letter: first }
+}
+
+@overflow(wrap)
+priv fn say_key<S: SoundSink>(mut out: S, letters: [u8]) {
+    let first = opening(letters)
+    let b = letters[first.skip..]
+    let i: u64 = 0
+    let letter = first.letter
+    let previous: u8 = 0
+    while i < b.len() {
+        let step = say_letter(mut out, b, i, letter, previous)
+        previous = if step == 2 { if i + 1 < b.len() { b[i + 1] } else { 0 } } else { letter }
+        i += step
+        if i < b.len() { letter = b[i] }
+    }
+}
+
+/// Says the letter at `i` of `b`, which reads as `letter`; how many letters that took.
+@inline
+@overflow(wrap)
+priv fn say_letter<S: SoundSink>(mut out: S, b: [u8], i: u64, letter: u8, previous: u8) -> u64 {
+    let n = b.len()
+    let next: u8 = if i + 1 < n { b[i + 1] } else { 0 }
+    let step: u64 = 1
+    // ADR 0008 D65
+    if letter != previous || letter == 'c' {
+        let after: u8 = if i + 2 < n { b[i + 2] } else { 0 }
+        match letter {
+            'a' | 'e' | 'i' | 'o' | 'u' => { if i == 0 { out.say('A') } }
+            'b' => { if !(previous == 'm' && next == 0) { out.say('B') } }
+            'c' => {
+                if next == 'i' && after == 'a' {
+                    out.say('X')
+                } else if next == 'h' {
+                    out.say(if previous == 's' { 'K' } else { 'X' })
+                    step = 2
+                } else if softens(next) {
+                    if previous != 's' { out.say('S') }
+                } else if next == 'k' {
+                    out.say('K')
+                    step = 2
+                } else {
+                    out.say('K')
+                }
+            }
+            'd' => {
+                if next == 'g' && softens(after) {
+                    out.say('J')
+                    step = 2
+                } else {
+                    out.say('T')
+                }
+            }
+            'g' => {
+                if next == 'h' {
+                    // ADR 0008 D66
+                    if i == 0 || is_vowel(after) { out.say('K') }
+                    step = 2
+                } else if next == 'n' && (after == 0 || (after == 'e' && i + 3 < n && b[i + 3] == 'd')) {
+                } else if softens(next) {
+                    out.say('J')
+                } else {
+                    out.say('K')
+                }
+            }
+            // ADR 0008 D67
+            'h' => { if is_vowel(next) && !is_vowel(previous) { out.say('H') } }
+            'k' => out.say('K')
+            'p' => {
+                if next == 'h' {
+                    out.say('F')
+                    step = 2
+                } else {
+                    out.say('P')
+                }
+            }
+            'q' => out.say('K')
+            's' => {
+                if next == 'h' {
+                    out.say('X')
+                    step = 2
+                } else if next == 'i' && (after == 'o' || after == 'a') {
+                    out.say('X')
+                } else {
+                    out.say('S')
+                }
+            }
+            't' => {
+                if next == 'i' && (after == 'o' || after == 'a') {
+                    out.say('X')
+                } else if next == 'h' {
+                    out.say('0')
+                    step = 2
+                } else if !(next == 'c' && after == 'h') {
+                    out.say('T')
+                }
+            }
+            'v' => out.say('F')
+            'w' | 'y' => { if is_vowel(next) { out.say(letter - 32) } }
+            'x' => {
+                out.say('K')
+                out.say('S')
+            }
+            'z' => out.say('S')
+            _ => out.say(letter - 32)
+        }
+    }
+    step
+}
