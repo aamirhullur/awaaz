@@ -68,6 +68,8 @@ THE MENU BAR'S PANEL AND CARDS (screens/meeting_*.blood, menu_cards, drop_card, 
   A wheel has no end, so LinesList takes 150 ms without one as rest.
   Pictures: snap meeting-<name of the Swift picture>, 35 of them, light and dark, looked at beside Swift's. meeting-panel-unheard has no Swift picture.
 
+  Tests: 159 pass with blood test screens/ run in <work folder>/workspace, which snap_build.py makes. In blood/ itself they are refused: ui cannot see wgpu's header there.
+
   Pictures that differ: the phone and the marked flag are outlines, not filled. The half point lines beside "Your dictation, not kept" and over the buttons show, where Swift's
     one pixel picture drops them. Meet names that just overflow stand 3 points higher. The wifi and battery beside the item are thinner.
   LEFT OUT
