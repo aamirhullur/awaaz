@@ -1,0 +1,36 @@
+/// Times the parts of the end sort that use every core, which `blood bench` cannot run:
+/// `awaaz.speakers.bench.main [windows [runs]]`. BLOOD_THREADS=1 gives one core's time.
+namespace awaaz.speakers.bench
+
+priv fn milliseconds(ns: u64) -> str {
+    let us = ns / 1000
+    let part = us % 1000
+    let zeros = if part < 10 { "00" } else if part < 100 { "0" } else { "" }
+    "${us / 1000}.$zeros$part"
+}
+
+priv fn report(name: str, mut times: Vec<u64>, check: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    times.sort()
+    std.sys.Stdio.write_out("$name | least ${milliseconds(times[0])} ms | middle ${milliseconds(times[times.len() / 2])} ms | check $check\n")?
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow, std.tasks.Cancelled } {
+    let args = std.os.args()
+    let windows: u64 = if args.len() > 0 { std.num.parse_u64(args[0])? } else { 1800 }
+    let runs: u64 = if args.len() > 1 { std.num.parse_u64(args[1])? } else { 5 }
+    let call = awaaz.speakers.SyntheticCall.of_windows(windows, 7)
+    provide { std.tasks.PoolTasks } {
+        std.sys.Stdio.write_out("${call.count} embeddings, ${std.tasks.Tasks.width()} threads\n")?
+        let unit = call.unit_rows()
+        let times: Vec<u64> = []
+        let check: u64 = 0
+        for _ in 0..runs {
+            let rows = unit.clone()
+            let began = std.perf.now_ns()
+            let out = awaaz.speakers.CentroidLinkage.linkage(move rows, call.count, awaaz.speakers.SYNTHETIC_DIMENSION)?
+            times.push(std.perf.now_ns() - began)
+            if out is .Some(r) { check = r[r.len() - 2].to_bits() }
+        }
+        report("linkage", mut times, check)?
+    }
+}

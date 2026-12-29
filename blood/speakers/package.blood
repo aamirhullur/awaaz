@@ -1,0 +1,4 @@
+Package {
+    name: "awaaz.speakers"
+    caps: [.Scheduler, .Fs]
+}
