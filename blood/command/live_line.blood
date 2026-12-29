@@ -1,0 +1,46 @@
+/// The line that a terminal shows while a file is heard.
+namespace awaaz.command
+
+priv const ELLIPSIS: str = "..."
+
+// ADR 0015 D12
+/// The end of `text` that fits one row of `columns`, with every hidden character as a space.
+pub fn live_line(text: str, columns: u64) -> str {
+    let flat = std.text.with_capacity(text.len())
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.next_grapheme_bytes(text, at)
+        let character = text[at..next]
+        if is_hidden(character) { flat.push(" ") } else { flat.push(character) }
+        ends.push(flat.len())
+        at = next
+    }
+    let room = std.u64.saturating_sub(columns, 1)
+    let total: u64 = 0
+    let start: u64 = 0
+    for end in ends {
+        total += width(flat, start, end)
+        start = end
+    }
+    if total <= room { return flat }
+    let marker = if room > ELLIPSIS.len() { ELLIPSIS } else { "" }
+    let used = marker.len()
+    let kept = ends.len()
+    while kept > 0 {
+        let from = if kept > 1 { ends[kept - 2] } else { 0 }
+        let wide = width(flat, from, ends[kept - 1])
+        if used + wide > room { break }
+        used += wide
+        kept -= 1
+    }
+    "$marker${flat[(if kept > 0 { ends[kept - 1] } else { 0 })..]}"
+}
+
+priv fn is_hidden(character: str) -> bool {
+    for c in character.chars() { if awaaz.core.Printable.hides(c) || awaaz.core.is_joiner(c) { return true } }
+    false
+}
+
+/// One column for an ASCII character and two for any other, which is never too few.
+priv fn width(text: str, start: u64, end: u64) -> u64 { if end == start + 1 { 1 } else { 2 } }

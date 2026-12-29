@@ -1,8 +1,12 @@
 /// An app to serve, a rig to serve it in, and a connection that reads as a test does.
 namespace awaaz.remote
 
-bundle Machine = { std.os.Libc, Messages, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Poll.Live, std.Log.Null, std.tasks.PoolTasks }
+bundle Machine = { std.os.Libc, std.sys.SystemProcess, Messages, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Poll.Live, std.Log.Null, std.tasks.PoolTasks, Pids }
 bundle Ground = { Sockets, std.sys.Fs, std.sys.Clock, std.Log }
+
+shareable extern service Pids { fn getpid() -> i32 = "getpid" }
+
+fn own_pid() -> i32 needs { Pids } { Pids.getpid() }
 
 @derive(Eq, Show)
 enum Step { Update(TranscriptUpdate), Finish(Transcript), Fail(TranscribeFailure) }

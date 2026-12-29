@@ -22,17 +22,17 @@ test "the command inside each app finds only that app" {
             for part in ["${dir.path()}/$folder.app", contents.clone(), "$contents/Helpers"] { std.sys.Fs.create_dir(part)? }
             std.sys.Fs.write("$contents/Info.plist", std.bytes.of_str(info(bundle_id)))?
             std.sys.Fs.write("$contents/Helpers/awaaz", [])?
-            assert socket_path_beside("$contents/Helpers/awaaz", "/Users/x") == Option.Some("/Users/x/Library/Application Support/$folder/remote.sock")
+            assert socket_path_beside("$contents/Helpers/awaaz", "/Homes/x") == Option.Some("/Homes/x/Library/Application Support/$folder/remote.sock")
         }
     }
 }
 
 test "any other bundle has no socket" {
-    for bundle_id in ["com.razah.awaaz.e2e.dev", "com.example.other", "com.example.other.dev", ""] { assert socket_path(bundle_id, "/Users/x") is .None }
+    for bundle_id in ["com.razah.awaaz.e2e.dev", "com.example.other", "com.example.other.dev", ""] { assert socket_path(bundle_id, "/Homes/x") is .None }
 }
 
 test "a command outside an app has no default" {
     provide { Machine } {
-        assert socket_path_beside("/usr/local/bin/awaaz", "/Users/x") is .None
+        assert socket_path_beside("/usr/local/bin/awaaz", "/Homes/x") is .None
     }
 }

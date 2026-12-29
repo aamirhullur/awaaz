@@ -1,0 +1,288 @@
+namespace awaaz.command
+
+test "status prints a line" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let run = ran(["--socket", rig.server.path.clone(), "status"])
+            assert run == Run { outcome: .Done, output: "Awaaz 9.9, protocol 1: English models ready, idle\n", errors: "" }
+            assert ran(["status", "--json", "--socket", rig.server.path.clone()]).output == one("{\"app\":\"9.9\",\"english\":\"ready\",\"take\":false,\"type\":\"status\",\"v\":1}")
+        })?
+    }
+}
+
+test "transcribe sends the file of a relative path and prints the text" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let _ = audio(rig.folder)
+            let p = Pipes.new()
+            let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", "note.wav", "--raw", "--locale", "en-GB"]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                let call = awaaz.remote.next_call(fake)
+                assert call.request == awaaz.remote.TranscribeRequest { locale: .Some("en-GB"), shaped: false }
+                assert std.text.from_utf8_lossy(call.content) == "audio bytes"
+                fake.step(hello())
+                std.tasks.Task.join_ok(move running)
+            }
+            let run = p.shown(outcome)
+            assert run == Run { outcome: .Done, output: "Hello world.\n", errors: "" }
+        })?
+    }
+}
+
+test "live JSON prints every event as a line" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", audio(rig.folder), "--live", "--json"]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                let _ = awaaz.remote.next_call(fake)
+                fake.step(.Update(awaaz.remote.update("Hello wor")))
+                fake.step(hello())
+                std.tasks.Task.join_ok(move running)
+            }
+            let run = p.shown(outcome)
+            assert run.outcome == .Done
+            assert run.output == """
+            {"text":"Hello wor","type":"update","v":1}
+            {"engine":"parakeet","heard":2,"text":"Hello world.","type":"finished","v":1}
+
+            """
+        })?
+    }
+}
+
+test "a transcript's hidden characters are escaped in JSON and replaced on a terminal" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let said = awaaz.remote.transcript("pay \u{202E}321", 1_000_000_000, .Apple)
+            let file = audio(rig.folder)
+            for terminal in [false, true] {
+                let p = if terminal { Pipes.on_terminal() } else { Pipes.new() }
+                let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", file.clone()]
+                if !terminal { words.push("--json") }
+                let place = place_in(rig.folder)
+                let outcome = scope {
+                    let running = fork { go(words, place, p) }
+                    let _ = awaaz.remote.next_call(fake)
+                    fake.step(.Finish(said.clone()))
+                    std.tasks.Task.join_ok(move running)
+                }
+                let run = p.shown(outcome)
+                if terminal {
+                    assert run.output == "pay \u{FFFD}321\r\n"
+                } else {
+                    assert run.output.contains("\"text\":\"pay \\u202E321\"")
+                    assert !run.output.contains("\u{202E}")
+                }
+            }
+        })?
+    }
+}
+
+test "a failure exits with its code and one line" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let file = audio(rig.folder)
+            let endings: Vec<(awaaz.remote.TranscribeFailure, Outcome)> = [
+                (.Busy, .Busy), (.Off, .Off), (.ModelsPreparing, .NotReady), (.FileUnreadable, .Failed), (.UnsupportedAudio, .Failed), (.UnsupportedLocale, .Failed), (.TooLong, .Failed)
+            ]
+            for (failure, ending) in endings {
+                let p = Pipes.new()
+                let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", file.clone()]
+                let place = place_in(rig.folder)
+                let outcome = scope {
+                    let running = fork { go(words, place, p) }
+                    let _ = awaaz.remote.next_call(fake)
+                    fake.step(.Fail(failure))
+                    std.tasks.Task.join_ok(move running)
+                }
+                let run = p.shown(outcome)
+                assert run == Run { outcome: ending, output: "", errors: one(failure_message(failure, .None)) }
+            }
+        })?
+    }
+}
+
+test "a file the caller cannot open fails before Awaaz is asked" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let file = "${rig.folder}/${"a".repeat(300)}"
+            let run = ran(["--socket", rig.server.path.clone(), "transcribe", file.clone()])
+            assert run.outcome == .Failed
+            assert run.errors == "awaaz could not open $file: ${std.text.lower(std.os.Errno { code: std.os.ENAMETOOLONG }.message())}.\n"
+            let c = rig.connect()
+            assert awaaz.remote.asked(mut c, .Status) == Option.Some(awaaz.remote.Event.Status(fake.report.clone()))
+            c.close()
+        })?
+    }
+}
+
+test "a missing file is named and still a JSON line" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let run = ran(["--socket", rig.server.path.clone(), "transcribe", "${rig.folder}/note.wav", "--json"])
+            assert run.outcome == .Failed
+            assert run.output == one("{\"reason\":\"fileUnreadable\",\"type\":\"failed\",\"v\":1}")
+            assert run.errors == "awaaz could not open ${rig.folder}/note.wav: it does not exist.\n"
+        })?
+    }
+}
+
+test "a locale Awaaz cannot hear is named" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", audio(rig.folder), "--locale", "fr-FR"]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                let _ = awaaz.remote.next_call(fake)
+                fake.step(.Fail(.UnsupportedLocale))
+                std.tasks.Task.join_ok(move running)
+            }
+            let run = p.shown(outcome)
+            assert run == Run { outcome: .Failed, output: "", errors: "Awaaz cannot hear fr-FR on this Mac.\n" }
+        })?
+    }
+}
+
+test "no app exits as not running" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            rig.server.stop()
+            assert ran(["--socket", rig.server.path.clone(), "status"]) == Run { outcome: .NotRunning, output: "", errors: one(NOT_REACHABLE) }
+        })?
+    }
+}
+
+test "control-C cancels the request" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", audio(rig.folder)]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                let _ = awaaz.remote.next_call(fake)
+                awaaz.remote.close_files([p.key_far])
+                assert awaaz.remote.first(fake.endings) == Option.Some(Option.Some(awaaz.remote.TranscribeFailure.Cancelled))
+                    std.tasks.Task.join_ok(move running)
+            }
+            p.key_far = -1
+            let run = p.shown(outcome)
+            assert run == Run { outcome: .Cancelled, output: "", errors: "Cancelled.\n" }
+        })?
+    }
+}
+
+test "a request a take cut off says to try again, not cancelled" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", audio(rig.folder)]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                let _ = awaaz.remote.next_call(fake)
+                fake.step(.Fail(.Cancelled))
+                std.tasks.Task.join_ok(move running)
+            }
+            let run = p.shown(outcome)
+            assert run == Run { outcome: .Busy, output: "", errors: one(TAKEN_BACK) }
+        })?
+    }
+}
+
+/// An app that reads one line, unless it speaks first, answers `reply` and then goes or waits for the other side to.
+fn stand_in(listener: view std.os.Fd, reply: str, speaks_first: bool, waits: bool) needs { std.os.Libc } {
+    let taken = std.os.unix_accept(listener) ?? return ()
+    let fd = std.os.into_raw(move taken)
+    let byte: [u8; 1] = [0]
+    if !speaks_first { while (try std.os.Libc.read(fd, mut byte)) is .Ok(1) { if byte[0] == '\n' { break } } }
+    let _ = try std.os.Libc.write(fd, one(reply))
+    if waits { while (try std.os.Libc.read(fd, mut byte)) is .Ok(1) {} }
+    std.os.close_quiet(std.os.from_raw(fd))
+}
+
+/// What the command prints when `reply` is all that the app says.
+fn answered(words: [str], reply: str, speaks_first: bool, waits: bool) -> Run needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.Log, std.tasks.Tasks } fails { std.sys.IoError, std.os.Errno } {
+    let dir = awaaz.remote.make_folder()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = "${dir.path()}/remote.sock"
+    let listener = std.os.unix_listen(path, 1)?
+    defer std.os.close_quiet(move listener)
+    let all: Vec<str> = ["--socket", path]
+    for word in words { all.push(word.clone()) }
+    let there: view std.os.Fd = listener
+    scope {
+        let app = fork { stand_in(there, reply, speaks_first, waits) }
+        let run = ran(all)
+        std.tasks.Task.join_ok(move app)
+        run
+    }
+}
+
+test "an app older than a read says to update Awaaz" {
+    provide { Machine } {
+        let run = answered(["meetings", "list"], "{\"v\":1,\"type\":\"rejected\",\"reason\":\"unreadableLine\"}", false, true)?
+        assert run == Run { outcome: .Failed, output: "", errors: "The running Awaaz is older than this awaaz command; update Awaaz.\n" }
+    }
+}
+
+test "Markdown prints each piece as it arrives" {
+    provide { Machine } {
+        let run = answered(["meetings", "show", "last"], "{\"v\":1,\"type\":\"text\",\"text\":\"# Launch\\n\\n\"}", false, false)?
+        assert run == Run { outcome: .Failed, output: "# Launch\n\n", errors: "Awaaz closed the connection.\n" }
+    }
+}
+
+test "an app newer than the command says to use the app's command" {
+    provide { Machine } {
+        let run = answered(["status"], "{\"v\":2,\"type\":\"status\",\"app\":\"9.9\",\"english\":\"ready\",\"take\":false}", true, true)?
+        assert run == Run { outcome: .Failed, output: "", errors: "This awaaz command is older than the running app; use the awaaz inside Awaaz.app.\n" }
+    }
+}
+
+// ADR 0013 D457
+test "a live line stays on one row" {
+    assert live_line("Hello there", 80) == "Hello there"
+    assert live_line("one\ntwo\u{1B}[2J", 80) == "one two [2J"
+    let long = "${"word ".repeat(100)}end"
+    let fitted = live_line(long, 40)
+    assert std.text.grapheme_count(fitted) == 39
+    assert fitted.starts_with("...") && fitted.ends_with("word end")
+    assert live_line("\u{4F60}".repeat(100), 21) == "...${"\u{4F60}".repeat(8)}"
+    assert live_line("abc\u{202E}def\u{200B}", 80) == "abc def "
+    for columns in 1..7u64 { assert std.text.grapheme_count(live_line(long, columns)) <= columns - 1 }
+}
+
+test "a wrong invocation is usage" {
+    let wrong: Vec<Vec<str>> = [["status", "extra"], ["transcribe"], ["transcribe", "a.wav", "--loud"], ["status", "--raw"], ["--socket"], []]
+    for words in wrong { assert Invocation.parse(words, "/tmp/") is .None }
+}

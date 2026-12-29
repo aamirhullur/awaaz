@@ -9,6 +9,13 @@ pub struct RemoteClient {
     over: bool = false
 }
 
+/// No connection: it sends nothing and has no events, and waiting on it waits for the rest.
+pub fn RemoteClient.none() -> RemoteClient needs { Sockets } {
+    let socket = LineSocket.new(-1, 0, 0)
+    socket.shut()
+    RemoteClient { socket, over: true }
+}
+
 /// Connects to the socket at `path`; fails `NotRunning` when no server listens there.
 pub fn RemoteClient.connect(path: str) -> RemoteClient needs { Sockets } fails { RemoteError } { RemoteClient.connect_with(path, OUTBOX_LIMIT)? }
 

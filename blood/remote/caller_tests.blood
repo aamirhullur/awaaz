@@ -1,0 +1,42 @@
+namespace awaaz.remote
+
+/// Asks for the last meetings as a program that Perl plays, and reads the answer's first line.
+const ASKER: str = "use Socket; socket(my $$s, PF_UNIX, SOCK_STREAM, 0); connect($$s, sockaddr_un($$ARGV[0])) or die; syswrite($$s, qq({\"v\":1,\"type\":\"meetings.list\",\"limit\":1}\\n)); sysread($$s, my $$b, 1);"
+
+/// Who the app was told asks, when Perl runs under `name`; from a shell between it and this process when `in_shell`.
+fn caller_named(rig: Rig, fake: Fake, name: str, in_shell: bool) -> Option<str> needs { std.sys.Fs, std.sys.Process, Sockets, std.sys.Clock } {
+    let copy = "${rig.folder}/$name"
+    assert (try std.sys.Fs.copy_file("/usr/bin/perl", copy)) is .Ok(_)
+    assert (try change_mode(copy, 0o700)) is .Ok(_)
+    let command = std.sys.command(if in_shell { "/bin/sh" } else { copy })
+    if in_shell { for word in ["-c", "\"$$0\" -e \"$$1\" \"$$2\"; exit 0", copy] { std.sys.arg(mut command, word) } } else { std.sys.arg(mut command, "-e") }
+    std.sys.arg(mut command, ASKER)
+    std.sys.arg(mut command, rig.server.path)
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    assert ran is .Some(_)
+    match first(fake.askings) { .Some(ask) => ask.caller, .None => .None }
+}
+
+// ADR 0015 D19
+test "a shell between the program and the command is walked past" {
+    provide { Machine } {
+        let fake = Fake.new([.ReadTakes], Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let mine = process(own_pid()).map({ move p => p.name })
+            assert mine is .Some(_)
+            assert caller_named(rig, fake, COMMAND_NAME, true) == mine
+        })?
+    }
+}
+
+// ADR 0015 D19
+test "a caller's name never carries a control or direction character" {
+    provide { Machine } {
+        let fake = Fake.new([.ReadTakes], Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            assert caller_named(rig, fake, "Note\u{202E}well\u{1B}", false) == Option.Some("Note\u{FFFD}well\u{FFFD}")
+        })?
+    }
+}

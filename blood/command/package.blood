@@ -1,0 +1,9 @@
+/// `awaaz.command`: the `awaaz` command, which asks the running app to hear a file or read its meetings, and the helper that the browser runs for the Meet extension (Sources/AwaazCommand).
+Package {
+    name: "awaaz.command"
+    entry: "awaaz.command.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler]
+    test_caps: [.Random]
+    ffi: Ffi { symbols: ["openpty", "getpid"] }
+    deps: [Dep { name: "awaaz.core" }, Dep { name: "awaaz.remote", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Scheduler] }]
+}

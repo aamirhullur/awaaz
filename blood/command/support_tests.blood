@@ -1,0 +1,70 @@
+/// Runs the command inside the test, against a server in the same process.
+namespace awaaz.command
+
+bundle Machine = { std.os.Libc, awaaz.remote.Messages, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Poll.Live, std.Log.Null, std.tasks.PoolTasks, Screens, std.sys.Signals.Live, std.sys.SystemProcess }
+
+shareable extern service Screens {
+    fn openpty(mut screen: i32, mut output: i32, name: u64, modes: u64, size: u64) -> i32 = "openpty"
+    fn getpid() -> i32 = "getpid"
+}
+
+fn this_process() -> i32 needs { Screens } { Screens.getpid() }
+
+/// Control-C as a descriptor that a test makes readable.
+layer Pressed(fd: i32): Interrupts {
+    fn watch() -> i32 { fd }
+    fn rest() {}
+}
+
+const PLACE_FOLDER: str = "/tmp"
+
+fn place_in(directory: str) -> Place { Place { executable: "/usr/local/bin/awaaz", directory: directory.clone(), home: "/Homes/x" } }
+
+/// The ends that a run prints to, and the ones that a test reads them at.
+struct Pipes { output: i32, output_far: i32, errors: i32, errors_far: i32, input: i32, input_far: i32, key: i32, key_far: i32 }
+
+fn Pipes.new() -> Pipes needs { std.os.Libc } {
+    let (output, output_far) = awaaz.remote.stream_pair()
+    let (errors, errors_far) = awaaz.remote.stream_pair()
+    let (input, input_far) = awaaz.remote.stream_pair()
+    let (key, key_far) = awaaz.remote.stream_pair()
+    Pipes { output, output_far, errors, errors_far, input, input_far, key, key_far }
+}
+
+/// A run whose output is a terminal.
+fn Pipes.on_terminal() -> Pipes needs { awaaz.remote.Sockets, Screens } {
+    let p = Pipes.new()
+    awaaz.remote.close_files([p.output, p.output_far])
+    assert Screens.openpty(mut p.output_far, mut p.output, 0, 0, 0) == 0
+    p
+}
+
+@derive(Eq, Show)
+struct Run { outcome: Outcome, output: str, errors: str }
+
+/// Runs the command and closes the ends that it printed to.
+fn go(words: [str], place: Place, p: Pipes) -> Outcome needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock, std.Log } {
+    let out = Streams { input: p.input, output: p.output, errors: p.errors }
+    provide { Pressed(p.key) } { run_command(words, place, mut out) }
+}
+
+fn Pipes.shown(p: Pipes, outcome: Outcome) -> Run needs { awaaz.remote.Sockets } {
+    let output = std.text.from_utf8_lossy(awaaz.remote.waiting_on(p.output_far))
+    let errors = std.text.from_utf8_lossy(awaaz.remote.waiting_on(p.errors_far))
+    awaaz.remote.close_files([p.output, p.output_far, p.errors, p.errors_far, p.input, p.input_far, p.key, p.key_far])
+    Run { outcome, output, errors }
+}
+
+fn ran_in(words: [str], directory: str) -> Run needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock, std.Log } {
+    let p = Pipes.new()
+    let outcome = go(words, place_in(directory), p)
+    p.shown(outcome)
+}
+
+fn ran(words: [str]) -> Run needs { awaaz.remote.Sockets, std.sys.Fs, std.sys.Clock, std.Log } { ran_in(words, PLACE_FOLDER) }
+
+fn one(xs: str) -> str { "$xs\n" }
+
+fn audio(folder: str) -> str needs { std.sys.Fs } { awaaz.remote.a_file(folder, "note.wav", "audio bytes") }
+
+fn hello() -> awaaz.remote.Step { .Finish(awaaz.remote.transcript("Hello world.", 2_000_000_000, .Parakeet)) }

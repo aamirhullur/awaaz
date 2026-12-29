@@ -1,0 +1,74 @@
+/// The answer to a read, gathered and printed.
+namespace awaaz.command
+
+pub struct Answer { pub meetings: Vec<awaaz.remote.MeetingInfo> = [], pub lines: Vec<awaaz.remote.MeetingLine> = [] }
+
+/// The meetings as one JSON array.
+pub fn meetings_json(meetings: [awaaz.remote.MeetingInfo]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in 0..meetings.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_byte('{')
+        awaaz.remote.put_meeting(mut out, meetings[i], .None)
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+    out
+}
+
+/// A meeting as one JSON object that holds its lines too.
+pub fn shown_json(meeting: awaaz.remote.MeetingInfo, lines: [awaaz.remote.MeetingLine]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    awaaz.remote.put_meeting(mut out, meeting, .Some(lines))
+    out.push_byte('}')
+    out
+}
+
+/// JSON as one line that a terminal can show: one newline, and every hidden character as an escape.
+pub fn json_line(json: [u8]) -> str {
+    let end = if json.len() > 0 && json[json.len() - 1] == '\n' { json.len() - 1 } else { json.len() }
+    let out = escaped(std.text.from_utf8_lossy(json[0..end]))
+    out.push("\n")
+    out
+}
+
+// ADR 0015 D17
+pub fn escaped(json: str) -> str {
+    let out = std.text.with_capacity(json.len() + 1)
+    for c in json.chars() {
+        let x: u32 = c
+        if !awaaz.core.Printable.hides(x) {
+            out.push_scalar(c)
+        } else if x < 0x1_0000 {
+            put_unit(mut out, x)
+        } else {
+            put_unit(mut out, 0xD800 + (x - 0x1_0000 >> 10))
+            put_unit(mut out, 0xDC00 + (x - 0x1_0000 & 0x3FF))
+        }
+    }
+    out
+}
+
+priv const HEX: str = "0123456789ABCDEF"
+
+priv fn put_unit(mut out: str, unit: u32) {
+    out.push("\\u")
+    for i in 0..4u32 { out.push_byte(HEX.byte((unit >> (12 - i * 4) & 0xF).to_u64())) }
+}
+
+/// A meeting as one row, its start on this machine's clock.
+pub fn row(m: awaaz.remote.MeetingInfo) -> str needs { std.sys.Clock } {
+    let lines = if m.line_count == 1 { "1 line" } else { "${m.line_count} lines" }
+    "${awaaz.core.uuid_text(m.id)}  ${day(m.started_ms)}  ${m.minutes} min  ${m.state.name()}  $lines  ${awaaz.core.Printable.cleaned(m.title, false)}"
+}
+
+/// The date and time to the second, such as `2026-10-03 08:50:00`.
+pub fn day(ms: i64) -> str needs { std.sys.Clock } {
+    let at = std.time.Timestamp { ns: ms * 1_000_000 }
+    let local = std.time.local(at) ?? std.time.at_offset(at, 0)
+    "${std.time.format_date(local.date)} ${two(local.time.hour.to_i64())}:${two(local.time.minute.to_i64())}:${two(local.time.second.to_i64())}"
+}
+
+priv fn two(x: i64) -> str { if x < 10 { "0$x" } else { "$x" } }

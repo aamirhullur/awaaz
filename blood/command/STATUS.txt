@@ -1,0 +1,31 @@
+awaaz.command: Sources/AwaazCommand in Blood
+
+Build it with `blood build awaaz.command.main --release -o awaaz`.
+
+Ported, every file of Sources/AwaazCommand: Answer, Invocation, LiveLine, MeetHost, NativeFrames, Outcome,
+Session, main. Same arguments, output and exit codes (0, 1, 2, 3, 4, 5, 6 and 130).
+
+Different from Swift
+  - One task does all of it, waiting on the socket, the input and control-C together.
+  - A reader of the output that goes away ends the command with 141, the code a shell reports for the
+    signal that ends the Swift one.
+  - The reason a file cannot be opened is the system's text through Blood's own table, in lower case.
+  - meet-manifest does not escape "/" in the path and Swift does not either; other characters are
+    escaped by Blood's JSON writer.
+
+Tests: Tests/AwaazRemoteTests
+  CommandTests, MeetingsCommandTests, MeetHostTests, HelperBoundsTests, HiddenCharacterJSONTests,
+  PrintableTests (its cleaning cases are in awaaz.core), AccessKindsTests, and the cases of MeetSwitchTests and
+  MeetSignalTests that use the helper: every case. They run the command's own code in the test's process
+  with descriptors of the test, not the built program.
+  - "A file the caller cannot open" uses a name that is too long, since the tests run as root on Linux and
+    root may read every file.
+  - Control-C is a descriptor in the test. With the built program on Linux it was checked by hand: the
+    first cancels the request and exits with 130, and a second before the answer ends the program.
+  - "The app comes up mid call" moves the server's socket to the path that the helper looks at.
+  - Not ported: Tests/AwaazTests/MeetDoorTests and ProcessEndTests, which test the app around it.
+
+macOS: `blood build awaaz.command.main --target macos-arm64 --emit ir` passes; not run.
+
+Start time, Linux x86-64, the median of 300 runs with the process's own start: /bin/true 0.88 ms,
+`awaaz meet-manifest` 0.99 ms, `awaaz status` with the socket's round trip 1.09 ms. The program is 743 KB.
