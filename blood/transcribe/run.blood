@@ -1,0 +1,55 @@
+namespace awaaz.transcribe
+
+/// What a run took, in milliseconds.
+@derive(std.Json, Show)
+pub struct Timings {
+    pub mel_ms: f64 = 0.0
+    pub encoder_ms: f64 = 0.0
+    pub decoder_ms: f64 = 0.0
+    pub total_ms: f64 = 0.0
+    /// How many encoder windows the clip took.
+    pub windows: u64 = 0
+}
+
+pub struct Transcribed {
+    pub text: str
+    pub timings: Timings
+}
+
+// ADR 0002 D38
+/// Silence after the clip, as the app's whole-take pass puts there.
+pub const SILENCE: u64 = 4_800
+
+priv fn ms_since(start: u64) -> f64 needs { std.sys.Clock } { (std.sys.Clock.now() - start).to_f64() / 1_000_000.0 }
+
+/// Hears 16 kHz mono `clip` as the app hears a released take: encoder windows of at most 15 s,
+/// each going on where the words of the last one were committed.
+pub fn transcribe(mut e: awaaz.parakeet.WholeUnifiedEngine, clip: [f32]) -> Transcribed
+    needs { awaaz.parakeet.Models, std.sys.Clock } fails { awaaz.parakeet.AsrError }
+{
+    let began = std.sys.Clock.now()
+    let samples = clip.to_vec()
+    awaaz.audio.append_zeros(mut samples, SILENCE)
+    let timings = Timings { }
+    let pass = awaaz.parakeet.RollingPass.new(0, samples.len(), awaaz.parakeet.Commit { })
+    loop {
+        let (from, to) = pass.next_window()
+        timings.windows += 1
+        let stage = std.sys.Clock.now()
+        let valid = e.prepare(samples[from..to])?
+        timings.mel_ms += ms_since(stage)
+        stage = std.sys.Clock.now()
+        let frames = e.encode(valid)?
+        timings.encoder_ms += ms_since(stage)
+        stage = std.sys.Clock.now()
+        let heard = e.transcript(frames, to - from)?
+        timings.decoder_ms += ms_since(stage)
+        let offset = from.to_f64() / awaaz.parakeet.SAMPLE_RATE
+        let tokens: Vec<awaaz.parakeet.Token> = []
+        for t in move heard.token_timings { tokens.push(awaaz.parakeet.Token.from_timing(t, offset, std.f64.INFINITY)) }
+        if pass.hear(tokens) is .Some(whole) {
+            timings.total_ms = ms_since(began)
+            return Transcribed { text: whole.text.clone(), timings }
+        }
+    }
+}

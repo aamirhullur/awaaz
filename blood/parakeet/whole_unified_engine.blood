@@ -72,6 +72,9 @@ pub fn WholeUnifiedEngine.new(move tokenizer: Tokenizer) -> WholeUnifiedEngine {
     }
 }
 
+/// The mel frames of one encoder window.
+pub fn WholeUnifiedEngine.mel_frames(e: WholeUnifiedEngine) -> u64 { e.extractor.total_frames }
+
 /// Transcribes 16 kHz mono samples, at most one encoder run long, additionally reporting the encoder
 /// frame each token was emitted at, converted to seconds.
 ///

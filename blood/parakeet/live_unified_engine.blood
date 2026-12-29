@@ -109,6 +109,9 @@ pub fn LiveUnifiedEngine.new(config: UnifiedConfig, move tokenizer: Tokenizer) -
     }
 }
 
+/// The mel frames of one encoder window.
+pub fn LiveUnifiedEngine.mel_frames(e: LiveUnifiedEngine) -> u64 { e.extractor.total_frames }
+
 /// Appends 16 kHz mono samples to a stream, beginning it when there is none.
 pub fn LiveUnifiedEngine.append_audio(mut e: LiveUnifiedEngine, stream: LiveStream, samples: [f32]) {
     let at = e.index_of(stream)

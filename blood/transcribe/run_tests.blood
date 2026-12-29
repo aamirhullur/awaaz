@@ -1,0 +1,30 @@
+namespace awaaz.transcribe
+
+/// Every window decodes to " a" at its first frame.
+priv layer OneWord(move fresh: std.sync.Atomic<bool>): awaaz.parakeet.Models {
+    fn encode(input: awaaz.parakeet.EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { awaaz.parakeet.AsrError } {
+        fresh.store(true, .Relaxed)
+        out.truncate(0)
+        awaaz.audio.append_zeros(mut out, input.valid_frames / 8 * 1024)
+        input.valid_frames / 8
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { awaaz.parakeet.AsrError } {}
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> awaaz.parakeet.JointDecision fails { awaaz.parakeet.AsrError } {
+        let token: i32 = if fresh.load(.Relaxed) { 0 } else { 1024 }
+        fresh.store(false, .Relaxed)
+        awaaz.parakeet.JointDecision { token, prob: 1.0, ranked: 0, ids: [0i32; 8], logits: [0.0f32; 8] }
+    }
+}
+
+test "a short clip is one window and a long one several" {
+    let fresh = std.sync.Atomic.new(false)
+    provide { OneWord(move fresh), std.sys.Clock.Live } {
+        let engine = awaaz.parakeet.WholeUnifiedEngine.new(awaaz.parakeet.Tokenizer.from_pieces([(0, "\u{2581}a")]))
+        let short = transcribe(mut engine, Vec.filled(32_000, 0.01f32))?
+        assert short.text == "a"
+        assert short.timings.windows == 1
+        let long = transcribe(mut engine, Vec.filled(16_000 * 40, 0.01f32))?
+        assert long.timings.windows >= 3
+        assert long.timings.total_ms >= long.timings.mel_ms
+    }
+}

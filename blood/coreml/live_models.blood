@@ -1,0 +1,124 @@
+namespace awaaz.coreml
+
+/// The loaded models of one engine and the arrays it feeds them: an encoder, the prediction
+/// network and the joint. One task owns it.
+///
+/// The per-token decoder and joint are tiny and run on the CPU, where a call costs less than a trip
+/// to the Neural Engine; only the encoder uses it.
+@derive(Copy)
+pub struct LoadedModels {
+    priv encoder: Encoder
+    priv decoder: Model
+    priv joint: Model
+    priv targets: Tensor
+    priv target_length: Tensor
+    priv h: Tensor
+    priv c: Tensor
+    priv decoder_inputs: Features
+    priv encoder_step: Tensor
+    priv decoder_step: Tensor
+    priv joint_inputs: Features
+}
+
+@derive(Copy)
+priv struct Encoder {
+    model: Model
+    mel: Tensor
+    mel_length: Tensor
+    inputs: Features
+}
+
+/// Loads the encoder at `encoder`, whose window is `frames` mel frames, and the decoder and joint in `directory`.
+pub fn LoadedModels.load(directory: str, encoder: awaaz.parakeet.EncoderFile, frames: u64) -> LoadedModels
+    needs { CoreMl } fails { awaaz.parakeet.AsrError }
+{
+    match try load_models(directory, encoder, frames) {
+        .Ok(loaded) => loaded
+        .Err(error) => fail .ModelLoadFailed { file: error.action.clone(), reason: error.reason.clone() }
+    }
+}
+
+priv fn load_models(directory: str, encoder: awaaz.parakeet.EncoderFile, frames: u64) -> LoadedModels needs { CoreMl } fails { CoreMlError } {
+    let config = awaaz.parakeet.UnifiedConfig { }
+    let mel = Tensor.new([1, config.mel_features, frames], .Float32)?
+    let mel_length = Tensor.new([1], .Int32)?
+    let encoder = Encoder {
+        model: Model.load(encoder.path, .CpuAndNeuralEngine, encoder.function)?,
+        inputs: Features.new(["mel", "mel_length"], [mel, mel_length])?, mel, mel_length,
+    }
+    let targets = Tensor.new([1, 1], .Int32)?
+    let target_length = Tensor.new([1], .Int32)?
+    target_length.write_integer(1)
+    let h = Tensor.new([config.decoder_layers, 1, config.decoder_hidden], .Float32)?
+    let c = Tensor.new([config.decoder_layers, 1, config.decoder_hidden], .Float32)?
+    let decoder_inputs = Features.new(["targets", "target_length", "h_in", "c_in"], [targets, target_length, h, c])?
+    let encoder_step = Tensor.new([1, config.encoder_dim, 1], .Float32)?
+    let decoder_step = Tensor.new([1, config.decoder_hidden, 1], .Float32)?
+    let joint_inputs = Features.new(["encoder_step", "decoder_step"], [encoder_step, decoder_step])?
+    LoadedModels {
+        encoder, decoder: Model.load("$directory/${awaaz.parakeet.DECODER_FILE}", .CpuOnly, .None)?,
+        joint: Model.load("$directory/${awaaz.parakeet.JOINT_DECISION_FILE}", .CpuOnly, .None)?,
+        targets, target_length, h, c, decoder_inputs, encoder_step, decoder_step, joint_inputs,
+    }
+}
+
+pub fn LoadedModels.release(m: LoadedModels) needs { CoreMl } {
+    for f in [m.encoder.inputs, m.decoder_inputs, m.joint_inputs] { f.release() }
+    for t in [m.encoder.mel, m.encoder.mel_length, m.targets, m.target_length, m.h, m.c, m.encoder_step, m.decoder_step] { t.release() }
+    for model in [m.encoder.model, m.decoder, m.joint] { model.release() }
+}
+
+/// `Models` over loaded CoreML models.
+pub layer LiveModels(m: LoadedModels): awaaz.parakeet.Models needs { CoreMl } {
+    fn encode(input: awaaz.parakeet.EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { awaaz.parakeet.AsrError } {
+        match try encode_window(m.encoder, input, mel, mut out) { .Ok(frames) => frames, .Err(error) => fail processing(error) }
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { awaaz.parakeet.AsrError } {
+        match try predict_token(m, token, h, c, mut output, mut next_h, mut next_c) { .Ok(_) => (), .Err(error) => fail processing(error) }
+    }
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> awaaz.parakeet.JointDecision fails { awaaz.parakeet.AsrError } {
+        match try decide_token(m, encoder_step, decoder_step) { .Ok(decision) => decision, .Err(error) => fail processing(error) }
+    }
+}
+
+priv fn processing(error: CoreMlError) -> awaaz.parakeet.AsrError {
+    .ProcessingFailed { reason: "${error.action}: ${error.reason}" }
+}
+
+priv fn encode_window(e: Encoder, input: awaaz.parakeet.EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 needs { CoreMl } fails { CoreMlError } {
+    e.mel.write(mel)
+    e.mel_length.write_integer(input.valid_frames.to_i32())
+    let outputs = e.model.predict(e.inputs)?
+    defer outputs.end()
+    let (_, frames) = outputs.transposed("encoder", mut out)?
+    std.num.min(outputs.integer("encoder_length")?.to_u64(), frames)
+}
+
+priv fn predict_token(m: LoadedModels, token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) needs { CoreMl } fails { CoreMlError } {
+    m.targets.write_integer(token)
+    m.h.write(h)
+    m.c.write(c)
+    let outputs = m.decoder.predict(m.decoder_inputs)?
+    defer outputs.end()
+    outputs.floats("decoder", mut output)?
+    outputs.floats("h_out", mut next_h)?
+    outputs.floats("c_out", mut next_c)?
+}
+
+priv fn decide_token(m: LoadedModels, encoder_step: [f32], decoder_step: [f32]) -> awaaz.parakeet.JointDecision needs { CoreMl } fails { CoreMlError } {
+    m.encoder_step.write(encoder_step)
+    m.decoder_step.write(decoder_step)
+    let outputs = m.joint.predict(m.joint_inputs)?
+    defer outputs.end()
+    let token = outputs.integer("token_id")?.to_i32()
+    let ids = [0i32; 8]
+    let logits = [0.0f32; 8]
+    // Most steps are blank, and a blank's runners-up are never read.
+    let config = awaaz.parakeet.UnifiedConfig { }
+    if token == config.blank_idx {
+        return awaaz.parakeet.JointDecision { token, prob: 0.0, ranked: 0, ids, logits }
+    }
+    let found = outputs.first_integers("top_k_ids", mut ids)
+    let ranked = if outputs.first_floats("top_k_logits", mut logits) == found { found } else { 0 }
+    awaaz.parakeet.JointDecision { token, prob: outputs.float("token_prob") ?? 0.0, ranked, ids, logits }
+}
