@@ -20,9 +20,11 @@ The model scores every token with p_cut, the probability that the token's word s
 
 ### D3. The tokenizer gives Hugging Face's ids for single-spaced text
 
-Where: `Sources/AwaazCuts/CutTokenizer.swift` (init, encode, encodeText)
+Where: `Sources/AwaazCuts/CutTokenizer.swift` (init, encode, pieces)
 
 The model was trained on Hugging Face's byte-level BPE tokenizer for the Ettin encoder, read from the same tokenizer.json: NFC first, added tokens such as `[MASK]` taken out whole, the GPT-2 pre-tokenizer pattern with no prefix space, bytes mapped to the GPT-2 byte alphabet, and merges applied lowest rank first. The added tokens that are only spaces are runs of two or more spaces, which single-spaced text never holds, so they are skipped. The vocabulary has no token for the 13 bytes that never occur in UTF-8 (0xC0, 0xC1, 0xF5 to 0xFF), so only the others must be present. The pre-tokenizer never joins a piece across the space that starts a word, so each word is encoded on its own, after its space when it is not the first, and the tokens are the same as for the whole line. `CutTokenizerTests` checks the ids against the training notes' reference for 14 made-up sentences, one with Japanese and one with an emoji, and that encoding word by word equals encoding the line. The tokenizer.json in the tests is a subset of the Ettin encoder 68M's (MIT), as saved with the trained model: its settings and added tokens whole, and only the merges the tests' text uses, with the tokens they join and make, in their order. BPE applies the lowest ranked merge that fits at each step, so dropping merges that never fit those texts leaves their ids unchanged; the full file comes with the model.
+
+The pattern is a scanner written by hand, not a regex. Building the regex took about 0.3 ms, and it was built again for every word, so splitting a take of 500 words into tokens took most of the 150 ms the cut may use (D12). A regex cannot be kept in the tokenizer as it is, since `Regex` is not `Sendable` and the tokenizer crosses to the tagger's queue, and the pattern is small. A text is searched for added tokens only when it holds a byte that one of them starts with, `[`, `<` or `|`. `CutSplittingTests` keeps the regex as the reference: the scanner splits every assigned character and thousands of made-up odd texts as the regex does, and the ids are the same.
 
 ### D4. Each token belongs to the word that holds its first letter
 
@@ -56,9 +58,9 @@ The model runs with compute units `.cpuOnly`: the GPU gives wrong scores for thi
 
 ### D9. The text comes back unchanged, with the reason, when the tagger cannot run
 
-Where: `Sources/AwaazWriting/WordCutting.swift` (Fallback); `Sources/AwaazCuts/CutTagger.swift` (cut); `Sources/AwaazCuts/WordTagger.swift` (cuts in text)
+Where: `Sources/AwaazWriting/WordCutting.swift` (Fallback); `Sources/AwaazCuts/CutTagger.swift` (cut); `Sources/AwaazCuts/WordTagger.swift` (cuts in text, chunks)
 
-The cut never stops a take. When the model is not installed, fails to load, fails on the text or returns scores of the wrong length, or the deadline passes, the take gets its text unchanged and the reason, which the caller can log. The deadline is checked before and after each chunk, so a long take stops between chunks and keeps every word rather than half its cuts, and a chunk whose scores come back after the deadline is dropped with the rest: past the deadline the text is always unchanged. A model still loading when the deadline passes also gives the text back unchanged (D14).
+The cut never stops a take. When the model is not installed, fails to load, fails on the text or returns scores of the wrong length, or the deadline passes, the take gets its text unchanged and the reason, which the caller can log. The deadline is checked before each word is split into tokens, since every word of a segment is split before the model scores the first chunk, and before and after each chunk, so a long take stops between words or chunks and keeps every word rather than half its cuts, and a chunk whose scores come back after the deadline is dropped with the rest: past the deadline the text is always unchanged. A model still loading when the deadline passes also gives the text back unchanged (D14).
 
 ### D10. The model is installed by hand into the app's models folder
 

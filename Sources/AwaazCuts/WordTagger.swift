@@ -27,7 +27,7 @@ struct WordTagger: Sendable {
         var cuts = Set<Int>()
         for segment in text.segments {
             var marked = Set<Int>()
-            for chunk in chunks(of: segment, in: text) {
+            for chunk in try chunks(of: segment, in: text, by: deadline) {
                 // ADR 0019 D9
                 guard now() < deadline else { throw Stop.deadline }
                 let found = try self.cuts(in: chunk)
@@ -60,15 +60,20 @@ struct WordTagger: Sendable {
     }
 
     // ADR 0019 D5
-    func chunks(of segment: Range<Int>, in text: CutWords) -> [Chunk] {
+    func chunks(
+        of segment: Range<Int>, in text: CutWords, by deadline: ContinuousClock.Instant
+    ) throws -> [Chunk] {
         let room = runtime.maxTokens - 2
         guard room > 0 else { return [] }
-        let spaced = segment.map {
-            Array(tokenizer.encode(text.words[$0], spaced: true).prefix(room))
+        func encoded(_ word: Int, spaced: Bool) throws -> [Int32] {
+            // ADR 0019 D9
+            guard now() < deadline else { throw Stop.deadline }
+            return Array(tokenizer.encode(text.words[word], spaced: spaced).prefix(room))
         }
-        func tokens(_ word: Int, starting: Bool) -> [Int32] {
+        let spaced = try segment.map { try encoded($0, spaced: true) }
+        func tokens(_ word: Int, starting: Bool) throws -> [Int32] {
             guard starting else { return spaced[word - segment.lowerBound] }
-            return Array(tokenizer.encode(text.words[word], spaced: false).prefix(room))
+            return try encoded(word, spaced: false)
         }
         var sentences: [Range<Int>] = []
         var start = segment.lowerBound
@@ -79,26 +84,27 @@ struct WordTagger: Sendable {
         if start < segment.upperBound { sentences.append(start..<segment.upperBound) }
         var units: [Range<Int>] = []
         for sentence in sentences {
-            let cost = sentence.reduce(0) {
-                $0 + tokens($1, starting: $1 == sentence.lowerBound).count
+            let cost = try sentence.reduce(0) {
+                try $0 + tokens($1, starting: $1 == sentence.lowerBound).count
             }
             units += cost <= room ? [sentence] : sentence.map { $0..<($0 + 1) }
         }
         var chunks: [Chunk] = []
         var open: (words: Range<Int>, tokens: [[Int32]], used: Int)?
         for unit in units {
-            let extra = unit.reduce(0) { $0 + tokens($1, starting: false).count }
+            let extra = try unit.reduce(0) { try $0 + tokens($1, starting: false).count }
             if let current = open, current.used + extra <= room {
-                open = (
+                open = try (
                     current.words.lowerBound..<unit.upperBound,
-                    current.tokens + unit.map { tokens($0, starting: false) }, current.used + extra
+                    current.tokens + unit.map { try tokens($0, starting: false) },
+                    current.used + extra
                 )
                 continue
             }
             if let current = open {
                 chunks.append(Chunk(words: current.words, tokens: current.tokens))
             }
-            let fresh = unit.map { tokens($0, starting: $0 == unit.lowerBound) }
+            let fresh = try unit.map { try tokens($0, starting: $0 == unit.lowerBound) }
             open = (unit, fresh, fresh.reduce(0) { $0 + $1.count })
         }
         if let current = open { chunks.append(Chunk(words: current.words, tokens: current.tokens)) }

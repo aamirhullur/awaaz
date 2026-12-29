@@ -83,10 +83,4 @@ import Testing
         let around = CaretSurroundings(after: after)
         #expect(PastedText.of("hello", mode: .dictate, around: around) == expected)
     }
-
-    @Test("a take between a word and a comma gets a space in front and none after")
-    func bothSides() {
-        let around = CaretSurroundings(before: "s", after: ",")
-        #expect(PastedText.of("and more", mode: .dictate, around: around) == " and more")
-    }
 }

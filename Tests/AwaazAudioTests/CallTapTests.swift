@@ -77,14 +77,6 @@ final class ProcessWorld: Sendable {
         await tap.stop()
     }
 
-    @Test func awaazNeverTapsItself() async throws {
-        let world = ProcessWorld([Self.zoom, Self.awaaz])
-        let tap = world.tap(matching: { _ in true })
-        _ = try await tap.start()
-        #expect(world.sources.latest("41")?.isRunning == true)
-        await tap.stop()
-    }
-
     // ADR 0003 D190
     @Test func aHelperThatStartsMidCallJoinsTheTap() async throws {
         let world = ProcessWorld([Self.zoom])

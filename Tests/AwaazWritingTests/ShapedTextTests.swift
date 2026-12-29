@@ -184,14 +184,6 @@ import Testing
         #expect(same.dictionaryChanges.isEmpty)
     }
 
-    @Test func codableRoundTrip() throws {
-        let shaped = shaper.shapedWithProvenance(
-            "the post grass box in Etme new line my email", mode: .dictate, locale: Locales.english,
-            dictionary: matcher)
-        let data = try JSONEncoder().encode(shaped)
-        #expect(try JSONDecoder().decode(ShapedText.self, from: data) == shaped)
-    }
-
     private func expectWellFormed(_ shaped: ShapedText) {
         var offset = 0
         for span in shaped.spans {

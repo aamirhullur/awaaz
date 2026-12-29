@@ -308,7 +308,7 @@ Lowercase, letters and digits only, without a possessive "'s".
 
 ### D54. Digits spoken for matching
 
-Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (spoken)
+Where: `Sources/AwaazWriting/NumberSpeller.swift` (NumberSpeller.spoken(_:))
 
 `letters` with each run of digits written as the number it says: "fivetrox" for "5trox".
 
@@ -548,7 +548,7 @@ Letters and digits make words; an apostrophe does too when it sits between two o
 
 ### D94. Typed rule counts when matcher writes it
 
-Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (aTypedRuleTheMatcherWroteForCountsAFiring)
+Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring)
 
 A typed rule is given to the matcher too: when the matcher writes its word first, the rule still counts as fired.
 
@@ -1055,3 +1055,9 @@ Two or three small words (`SmallWords`, D144) in a row are what a person says al
 The rule was chosen by counting which runs in the same sentences spell any of 10,768 public first names and brands. Runs of small words only: "to be" 119 times, "did I" (Didi) 28, "will I" (Willi) 10 and one more, none of them the name. A small word followed by common ones: 9 times, 4 of them the name itself, as in "news from the guardian" and "I heart radio". The other 5, such as "a line" (Aline), are few for 79,000 words with every one of those names in the dictionary at once, so such runs are still joined.
 
 Letters said one by one are no small words: "A I A" is still "AIA". The price: when the recognizer hears the name Tobe itself as "to be", that stays too. The same goes for any dictionary word made of small words only: "to do" no longer becomes "Todo" from the word alone, since "I have a lot to do" is said far more often. A replacement with "to do list" as its heard side still writes it.
+
+### D159. One number formatter per pass
+
+Where: `Sources/AwaazWriting/DictionaryMatcher.swift` (DictionaryMatcher.corrected(_:)), `Sources/AwaazWriting/NumberSpeller.swift` (NumberSpeller), `Tests/AwaazWritingTests/NumberSpellerTests.swift` (NumberSpellerTests)
+
+Reading a digit as the word it says (D54) needs a `NumberFormatter`, and making one costs far more than using it: about 0.25 ms on GitHub's runner, against under 0.001 ms to spell a number with it. Each word with a digit used to make its own. The live words correct the whole take at each update (D11), so a take with many numbers held the main thread longer with every number said. Now a pass over a text makes one, at its first digit, and uses it for the rest. It is not kept after the pass, so nothing is shared between threads.

@@ -278,9 +278,11 @@ The element's position and size, in Accessibility coordinates.
 
 ### D46. Caret bounds fall back to the element frame
 
-Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.bounds)
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.bounds, AccessibilityFocusReader.describe), `Sources/AwaazInsert/FocusReading.swift` (FocusReading.snapshot(locatingCaret:)), `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.theMicrophoneNeverWaitsForTheCaretsPlaceOnScreen)
 
 The bounds of the empty range at `caret`, in Accessibility coordinates. Many text views answer with the insertion point's rectangle; the rest fail and the frame stands in.
+
+Only the pill's exit flight uses that rectangle (D210), so only the reads that aim it ask for it: the read before a paste, a landing's and a drop's. Every caller of `FocusReading.snapshot(locatingCaret:)` says which it is, with no default. The press, the read after the meeting panel gives the keys back, a paste again, an undo and a put back do not ask. They used to, and the press asks on the main thread before the microphone opens: in Safari the answer takes longer the further the caret is into one unbroken text, and Safari goes on working on it after the 0.2 s timeout (D213), so the requests after it wait too. On GitHub's runner (2026-12-26) the read at the press took a median of 113 ms with the caret at the end of 5,000 characters, 371 ms at 10,000 and 1,463 ms at 20,000, and under 6 ms at every size up to 50,000 without that request.
 
 ### D47. Field watch observers live on the watcher thread
 
@@ -1142,7 +1144,7 @@ With nothing focused, a copy the pasteboard refused ends the take on a failure, 
 
 ### D190. Click off fields drops nothing
 
-Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aClickOffEveryFieldDropsNothingIntoTheOldFocus)
+Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aCheckOvertakenByANewerClickDoesNotPaste)
 
 A click on a title bar or plain text brings back an earlier focus; nothing drops there.
 
@@ -1575,3 +1577,15 @@ A field keeps lines when all of this holds: it is a text area or an editable pag
 A chat box where Return sends is no reason against lines. Awaaz never presses Return: it pastes, and a paste puts the line breaks in the box as text.
 
 The class names are asked for only when a take says a list or a stored list is pasted again, off the main thread like every read of the focused field (D254).
+
+### D259. A web view's caret is found by its text marker
+
+Where: `Sources/AwaazInsert/AccessibilityFocusReader.swift` (AccessibilityFocusReader.locatedCaret, AccessibilityFocusReader.selectionAndMarker, AccessibilityFocusReader.caretBounds), `Tests/AwaazInsertTests/CaretBoundsTests.swift` (CaretBoundsTests)
+
+The read before a paste aims the pill's exit flight (D210), and in Safari its request by text offset (D46) holds the paste: WebKit walks the text from its start to find the offset, once more for each request, and works on past the 0.2 s timeout. WebKit names the same caret with a text marker, `AXSelectedTextMarkerRange`, and answers `AXBoundsForTextMarkerRange` for it at once. Of 264 places tried in Safari on GitHub's runner (2026-12-26) the two rectangles were the same at 261; at the other three, two of them where a line wraps, they were one line apart, since an offset at a wrap names both the end of a line and the start of the next.
+
+The marker is asked for in the same message as the selected range, so an app without markers gets no request more than before. The marker's rectangle counts when nothing is selected, it is shaped like a caret (wider than nothing and taller than wide) and its middle is on a display. Otherwise the request by offset is made as before. When the app does not answer the marker request in time, the request by offset would wait as long again, so there is no caret and the element's frame stands in, as after a timeout before.
+
+Chromium has markers too, and they are left alone: at the end of a rich text box, where most takes go, it answered with the whole box, and its request by offset is quick (under 5 ms at 50,000 characters). The same message asks for `ChromeAXNodeId`, which only Chromium answers.
+
+From about 10,000 characters of unbroken text the request by offset timed out and the pill flew to the frame's stand-in point; it now flies to the caret.

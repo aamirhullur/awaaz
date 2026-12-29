@@ -53,7 +53,7 @@ struct MeetingMenu: Equatable {
     private static func name(
         _ title: String?, _ recording: MeetingCoordinator.Recording
     ) -> String {
-        title.map { LastTakeSummary.firstLine(of: $0, fits: LastTakeSummary.fitsTheMenu) }
+        title.map { LastTakeSummary.firstLine(of: $0) }
             ?? recording.callName
     }
 
