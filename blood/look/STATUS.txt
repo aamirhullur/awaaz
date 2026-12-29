@@ -77,7 +77,7 @@ LEFT OUT
   - PageHeaderTests, all four: page_header does not wrap a long title or subtitle, and has no TitleFirst.frames. TraceDrawingTests compares two Mac drawings.
   - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn.
     Nothing uses Move yet: no animation is wired. DownloadProgress and TakeLineView are not drawn.
-  - Takes: the right-click menu, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark,
+  - Takes: Shift with an arrow key, the right-click menu, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark,
     and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second. A search does not scroll the list to its top.
   - Takes draws only the rows in view (takes_rows.blood). The host scrolls: it calls takes_list_seen with the list's place each frame and does what the ListTurn says.
     A frame, blood bench -k bench_takes, x86-64, no GPU: 300 takes 0.34 ms (4.87 with all rows), 2,000 takes 0.76 ms (38.0).
