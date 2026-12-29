@@ -138,6 +138,23 @@ import Testing
         }
     }
 
+    // ADR 0007 D124
+    @Test(arguments: [(TakeRetention.sevenDays, TakeRetention.forever), (.forever, .sevenDays)])
+    func aPruneThatFailsStillReloadsTheList(
+        takes: TakeRetention, meetings: TakeRetention
+    ) async throws {
+        try await withPruner { pruner, store, _ in
+            var reloads = 0
+            pruner.pruned = { reloads += 1 }
+            pruner.retention = takes
+            pruner.meetingRetention = meetings
+            try store.close()
+            pruner.prune()
+            await pruner.pruning?.value
+            #expect(reloads == 1, "it may have deleted some before it failed")
+        }
+    }
+
     @Test func dontKeepLeavesTheTakeStoredLastUntilQuit() async throws {
         try await withPruner { pruner, store, takes in
             pruner.retention = .dontKeep

@@ -246,7 +246,8 @@ mkdir -p "$REPO/S*"
 check "e2e_scratch: a path read as a glob is not refused: exit 0" 0 "$(scratch 'S*')"
 check "e2e_scratch: .git is refused: exit 2" 2 "$(scratch .git)"
 check "e2e_scratch: inside .git is refused: exit 2" 2 "$(scratch .git/objects)"
-AWAAZ_SCRATCH_PATH='.build[12]' e2e pass --i-am-away > /dev/null
+touch "$REPO/.build[12]/dist/Awaaz E2E.app/Contents/Info.plist"
+check "e2e.sh: a run in a folder whose name reads as a regex: exit 0" 0 "$(AWAAZ_SCRATCH_PATH='.build[12]' e2e pass --i-am-away)"
 check "e2e.sh: a path read as a regex stops no other process" alive "$(alive)"
 
 echo "==> $FAILS check(s) failed"

@@ -16,6 +16,7 @@ on:
       - "script/e2e.sh"
       - "script/e2e-front-app.swift"
       - "script/e2e-paths.sh"
+      - "script/e2e-selftest.sh"
       - "script/e2e-verdict.py"
       - ".github/workflows/e2e.yml"
       - ".github/e2e-expected-skips.tsv"
@@ -32,6 +33,7 @@ on:
       - "script/e2e.sh"
       - "script/e2e-front-app.swift"
       - "script/e2e-paths.sh"
+      - "script/e2e-selftest.sh"
       - "script/e2e-verdict.py"
       - ".github/workflows/e2e.yml"
       - ".github/e2e-expected-skips.tsv"
@@ -57,6 +59,9 @@ jobs:
       AWAAZ_SIGN_IDENTITY: "-"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # ADR 0014 D144
+      - name: E2E script self-test
+        run: script/e2e-selftest.sh
       - name: Toolchain
         id: toolchain
         run: echo "hash=$(xcrun swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
