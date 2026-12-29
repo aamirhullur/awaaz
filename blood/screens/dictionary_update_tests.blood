@@ -1,0 +1,208 @@
+namespace awaaz.screens
+
+fn listed(f: Filled) -> awaaz.models.VocabularyModel needs { Hands } {
+    let m = awaaz.models.VocabularyModel {}
+    dictionary_opened(mut m, .Some(f.store), .None)
+    m
+}
+
+fn asked(f: Filled, mut page: DictionaryPage, mut m: awaaz.models.VocabularyModel, move msg: DictionaryMsg) -> DictionaryWish needs { Hands } { dictionary_update(mut page, mut m, .Some(f.store), move msg, Sample.NOW_MS) }
+
+fn heard_in(m: awaaz.models.VocabularyModel) -> Vec<str> { m.listing.replacements.map { place => m.replacement_rows[place].heard.clone() } }
+
+test "a word is added in the sheet, and the sheet closes" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        assert asked(f, mut page, mut m, .Add) == .FocusHeard
+        assert page.draft == .Some(awaaz.models.DictionaryDraft.new(.Replacement))
+        assert asked(f, mut page, mut m, .SheetDone) == .None
+        assert page.draft is .Some(_)
+        let _ = asked(f, mut page, mut m, .Written("Kestrel"))
+        assert page.draft_field == .Written
+        let _ = asked(f, mut page, mut m, .SheetDone)
+        assert page.draft is .None
+        assert m.word_count() == 7
+        assert row_keys(m).contains("word:Kestrel")
+    }
+}
+
+test "a heard side already in the list keeps the sheet open" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        let _ = asked(f, mut page, mut m, .Add)
+        let _ = asked(f, mut page, mut m, .Heard("awaz"))
+        let _ = asked(f, mut page, mut m, .Written("Awaaz"))
+        let _ = asked(f, mut page, mut m, .SheetDone)
+        assert page.draft is .Some(_)
+        assert m.word_count() == 6
+        let _ = asked(f, mut page, mut m, .SheetCancelled)
+        assert page.draft is .None
+    }
+}
+
+test "Add leaves Learned and the filter, and makes a snippet on Snippets" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        let _ = asked(f, mut page, mut m, .Tab(.Learned))
+        let _ = asked(f, mut page, mut m, .Filter(.Words))
+        let _ = asked(f, mut page, mut m, .Add)
+        assert m.shown.tab == .All && m.shown.filter == .All
+        let _ = asked(f, mut page, mut m, .SheetCancelled)
+        let _ = asked(f, mut page, mut m, .Tab(.Snippets))
+        let _ = asked(f, mut page, mut m, .Add)
+        assert m.shown.tab == .Snippets
+        assert page.draft == .Some(awaaz.models.DictionaryDraft.new(.Snippet))
+        let _ = asked(f, mut page, mut m, .Heard("my email"))
+        let _ = asked(f, mut page, mut m, .Written("name@example.com"))
+        let _ = asked(f, mut page, mut m, .SheetDone)
+        assert m.listing.count(.Snippets) == 3
+    }
+}
+
+test "a row is edited in the sheet" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        assert asked(f, mut page, mut m, .Edit("replacement:tide field")) == .FocusHeard
+        assert page.draft is .Some(draft) && draft.heard == "tide field" && draft.written == "Tidefield"
+        let _ = asked(f, mut page, mut m, .Written("TideField"))
+        let _ = asked(f, mut page, mut m, .SheetDone)
+        let written: Vec<str> = m.replacement_rows.filter { row => row.heard == "tide field" }.map { row => row.written.clone() }
+        assert written == ["TideField"]
+        assert m.word_count() == 6
+        let _ = asked(f, mut page, mut m, .Tab(.NeverLearn))
+        assert asked(f, mut page, mut m, .Edit("their.there")) == .None
+        assert page.draft is .None
+    }
+}
+
+test "removing a learned row puts its pair on Never learn, and removing the pair takes it off" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        let _ = asked(f, mut page, mut m, .Select("replacement:get hub"))
+        let _ = asked(f, mut page, mut m, .RemoveSelected)
+        assert page.selected is .None
+        assert heard_in(m) == ["awaz", "flicker pro", "Parakeet", "SwiftUI", "tide field"]
+        assert m.listing.count(.NeverLearn) == 2
+        let _ = asked(f, mut page, mut m, .Remove("replacement:awaz"))
+        assert m.word_count() == 4 && m.listing.count(.NeverLearn) == 2
+        let _ = asked(f, mut page, mut m, .Tab(.NeverLearn))
+        let _ = asked(f, mut page, mut m, .Remove("their.there"))
+        assert row_keys(m).len() == 1
+        let _ = asked(f, mut page, mut m, .Tab(.Snippets))
+        let _ = asked(f, mut page, mut m, .Remove("replacement:sign off"))
+        assert m.listing.count(.Snippets) == 1
+    }
+}
+
+test "the search, the filter and the order each list again" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        let _ = asked(f, mut page, mut m, .Query("fl"))
+        assert heard_in(m) == ["flicker pro"]
+        let _ = asked(f, mut page, mut m, .Query(""))
+        let _ = asked(f, mut page, mut m, .Filter(.Words))
+        assert heard_in(m) == ["Parakeet", "SwiftUI"]
+        let _ = asked(f, mut page, mut m, .Filter(.All))
+        assert asked(f, mut page, mut m, .Sort(.Newest)) == .SaveSort(.Newest)
+        assert heard_in(m) == ["awaz", "Parakeet", "flicker pro", "tide field", "SwiftUI", "get hub"]
+        assert asked(f, mut page, mut m, .FilterMenu) == .OpenFilterMenu
+        assert asked(f, mut page, mut m, .SortMenu) == .OpenSortMenu
+    }
+}
+
+test "the saved order is in force when the page opens" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let m = awaaz.models.VocabularyModel {}
+        dictionary_opened(mut m, .Some(f.store), .Some("newest"))
+        assert m.shown.sort == .Newest
+        assert heard_in(m)[5] == "get hub"
+    }
+}
+
+test "the arrow keys pick a row and stop at the ends" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        let _ = asked(f, mut page, mut m, .SelectPrevious)
+        assert page.selected == .Some("replacement:tide field")
+        let _ = asked(f, mut page, mut m, .SelectNext)
+        assert page.selected == .Some("replacement:tide field")
+        page.selected = .None
+        let _ = asked(f, mut page, mut m, .SelectNext)
+        assert page.selected == .Some("replacement:awaz")
+        let _ = asked(f, mut page, mut m, .SelectPrevious)
+        assert page.selected == .Some("replacement:awaz")
+        let _ = asked(f, mut page, mut m, .Tab(.Learned))
+        assert page.selected == .Some("replacement:awaz")
+        let _ = asked(f, mut page, mut m, .Tab(.Snippets))
+        assert page.selected is .None
+    }
+}
+
+test "every learned word goes after the question, and nothing goes on Never learn" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        let _ = asked(f, mut page, mut m, .Tab(.Learned))
+        let _ = asked(f, mut page, mut m, .RemoveLearned)
+        assert page.removing_learned == .Some(4)
+        let _ = asked(f, mut page, mut m, .RemoveLearnedCancelled)
+        assert m.word_count() == 6
+        let _ = asked(f, mut page, mut m, .RemoveLearned)
+        let _ = asked(f, mut page, mut m, .RemoveLearnedAsked)
+        assert page.removing_learned is .None && m.shown.tab == .All
+        assert heard_in(m) == ["awaz", "Parakeet"]
+        assert m.listing.count(.NeverLearn) == 1
+        let _ = asked(f, mut page, mut m, .RemoveLearned)
+        assert page.removing_learned is .None
+    }
+}
+
+test "Undo takes back the latest learned word" {
+    provide { Machine } {
+        let f = Filled.new()?
+        defer f.release()
+        let (page, m) = (DictionaryPage {}, listed(f))
+        assert asked(f, mut page, mut m, .UndoLatest) == .LearningChanged
+        assert heard_in(m) == ["awaz", "get hub", "Parakeet", "SwiftUI", "tide field"]
+        assert m.learn_summary.latest() is .Some(latest) && latest.heard == "tide field"
+    }
+}
+
+test "without a store the page does nothing" {
+    provide { Machine } {
+        let (page, m) = (DictionaryPage {}, awaaz.models.VocabularyModel {})
+        assert dictionary_update(mut page, mut m, .None, .Add, Sample.NOW_MS) == .None
+        assert page.draft is .None
+    }
+}
+
+test "the header narrows the search, then moves the tools under the title" {
+    // The title, 16, the menus, 8, the search, 8 and the button.
+    let fixed: f32 = 115.0 + 16.0 + 183.0 + 16.0 + 111.0
+    assert DictionaryFit.of(fixed + 190.0, 115.0, 183.0, 111.0) == DictionaryFit { is_stacked: false, search_width: 190.0 }
+    assert DictionaryFit.of(fixed + 189.0, 115.0, 183.0, 111.0) == DictionaryFit { is_stacked: false, search_width: 150.0 }
+    assert DictionaryFit.of(fixed + 150.0, 115.0, 183.0, 111.0) == DictionaryFit { is_stacked: false, search_width: 150.0 }
+    assert DictionaryFit.of(473.0, 115.0, 183.0, 111.0) == DictionaryFit { is_stacked: true, search_width: 163.0 }
+}
+
+test "the question names one rule or several" {
+    assert remove_learned_question(1).message.starts_with("The 1 rule learned from your fixes goes, and rules you typed stay.")
+    assert remove_learned_question(3).message.starts_with("The 3 rules learned from your fixes go, and rules you typed stay.")
+}
