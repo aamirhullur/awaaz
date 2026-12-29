@@ -1,0 +1,100 @@
+/// Lists the inputs and what other apps play, then records the default microphone to an m4a: `capture_check <out.m4a> [seconds]`. It needs the microphone grant.
+namespace awaaz.capture_check
+
+@derive(Show)
+pub struct UsageError { pub message: str }
+
+pub fn main() fails { UsageError, awaaz.audio.CaptureError, awaaz.audio.RecordingError } {
+    provide { std.sys.Host, std.sys.Threads.Live, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles } {
+        let args = std.os.args()
+        if args.is_empty() { fail UsageError { message: "usage: capture_check <out.m4a> [seconds]" } }
+        let seconds = if args.len() > 1 { args[1].parse_u64() ?? 2 } else { 2u64 }
+        show_uses()
+        let microphone: Option<awaaz.audio.AudioDevice> = .None
+        for device in awaaz.capture.input_devices() {
+            say("input ${device.id} ${device.name}${if device.is_default { " (default)" } else { "" }}")
+            if device.is_default { microphone = .Some(device.clone()) }
+        }
+        let chosen = microphone ?? fail UsageError { message: "no default microphone" }
+        record(chosen.id, args[0], seconds)?
+        mute_once()
+    }
+}
+
+/// One look of the watch and where the output plays.
+priv fn show_uses() needs { std.sys.Stdio, awaaz.capture.CoreAudio, awaaz.capture.Objc } {
+    say("lid closed: ${awaaz.capture.is_lid_closed()}, output in use: ${awaaz.capture.is_output_in_use()}, route: ${awaaz.capture.output_route()}")
+    let hal = awaaz.capture.LiveHal.new()
+    provide { awaaz.capture.LiveHalLayer(hal) } {
+        let watch = awaaz.audio.InputWatch.new(0)
+        if watch.look(.Start) is .Some(use) { say("$use") }
+        if hal.next(1_000_000_000) is .Some(cause) { let _ = watch.look(cause) }
+        watch.cancel()
+    }
+    hal.close()
+}
+
+priv fn record(device: u32, path: str, seconds: u64) needs { std.sys.Stdio, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, std.sys.Clock, std.sys.Threads }
+    fails { awaaz.audio.CaptureError, awaaz.audio.RecordingError }
+{
+    let inputs = match move awaaz.capture.LiveInputs.new() {
+        .Ok(made) => made
+        .Err(reason) => fail awaaz.audio.CaptureError.EngineFailed { reason: reason.clone() }
+    }
+    defer inputs.close()
+    provide { awaaz.capture.LiveInputLayer(inputs), awaaz.capture.LiveTakeFile } {
+        let input = awaaz.audio.Inputs.open_later(.Device { id: device })
+        let recorder: Option<awaaz.audio.TakeRecorder> = .None
+        let until = std.sys.Clock.now() + seconds * 1_000_000_000
+        let last: Vec<awaaz.audio.CapturedBuffer> = []
+        let peak: f32 = 0.0
+        while std.sys.Clock.now() < until {
+            let heard = inputs.next(100_000_000) ?? continue
+            match move heard.event {
+                .Heard { captured } => {
+                    peak = std.num.max(peak, captured.level.peak)
+                    append(mut recorder, path, captured.buffer)?
+                }
+                .Refused { error } => fail error.clone()
+                .Started => say("started")
+                .Ended { ending } => say("ended: $ending")
+            }
+        }
+        awaaz.audio.Inputs.close(input, mut last)
+        for captured in last { append(mut recorder, path, captured.buffer)? }
+        match move recorder {
+            .Some(made) => {
+                let r = made
+                r.finish()?
+                say("recorded ${r.duration()} s to $path, peak $peak, ${inputs.dropped()} cycles dropped")
+            }
+            .None => say("heard nothing")
+        }
+    }
+}
+
+priv fn append(mut recorder: Option<awaaz.audio.TakeRecorder>, path: str, buffer: awaaz.audio.PcmBuffer) needs { awaaz.audio.TakeFile } fails { awaaz.audio.RecordingError } {
+    let r = match move std.mem.replace(mut recorder, .None) {
+        .Some(made) => made
+        .None => awaaz.audio.TakeRecorder.create(path, buffer.format)?
+    }
+    r.append(buffer)?
+    recorder = .Some(move r)
+}
+
+/// Mutes what other apps play for a second, when some is playing.
+priv fn mute_once() needs { std.sys.Stdio, awaaz.capture.CoreAudio, awaaz.capture.Objc, std.sys.Threads, std.sys.Clock } {
+    match move awaaz.capture.OtherAudioMuter.start() {
+        .Ok(muter) => {
+            if muter.mute_if_audible([], []) is .Some(route) {
+                say("muting other audio on $route")
+                std.sys.Clock.sleep(std.time.seconds(1))
+                muter.unmute()
+            }
+            muter.close()
+        }
+        .Err(reason) => say(reason)
+    }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { let _ = (try std.sys.Stdio.write_out("$line\n")).ok() }

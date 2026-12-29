@@ -1,0 +1,291 @@
+/// One microphone, or a process tap's device, read through a HAL I/O proc: the I/O thread copies
+/// each cycle into the ring, and a thread of the input's own makes buffers of them.
+namespace awaaz.capture
+
+// ADR 0003 D53
+/// An input that runs, until `close`.
+pub linear struct DeviceInput {
+    pub device: u32
+    // ADR 0003 D54
+    pub format: awaaz.audio.AudioFormat
+    priv made: u64
+    priv cycling: u64
+    priv semaphore: u64
+    priv stopping: std.sync.Shared<std.sync.Atomic<bool>>
+    priv thread: std.sys.Thread<u64>
+    priv watching: [u64; 2]
+}
+
+/// What the I/O thread uses. Its box belongs to that thread while the proc exists.
+priv linear struct Cycling {
+    writer: RingWriter
+    semaphore: u64
+}
+
+/// What the reading thread owns.
+priv linear struct Reading {
+    input: u64
+    reader: RingReader
+    assembler: awaaz.audio.ChunkAssembler
+    // ADR 0003 D55
+    latency: u64
+    ratio: (u64, u64)
+    semaphore: u64
+    /// Set once the device started, to say so before anything it heard.
+    is_running: std.sync.Shared<std.sync.Atomic<bool>>
+    stopping: std.sync.Shared<std.sync.Atomic<bool>>
+    out: std.sync.Sink<awaaz.audio.FromInput>
+}
+
+priv linear struct EndingState {
+    input: u64
+    device: u32
+    rate: f64
+    out: std.sync.Sink<awaaz.audio.FromInput>
+    has_ended: bool
+}
+
+const WAIT_NS: i64 = 50_000_000
+const WATCHED: [u32; 2] = [IS_ALIVE, NOMINAL_RATE]
+
+// ADR 0003 D67
+@c_fn("awaaz_capture_cycle")
+pub fn on_cycle(_device: u32, _now: u64, input: u64, input_time: u64, _output: u64, _output_time: u64, context: u64) -> i32 {
+    provide { std.Unsafe } {
+        provide { CoreAudio, Memory } {
+            let _ = std.hot.try_with_box<Cycling, ()>(context, { c => {
+                if c.writer.write(input, input_time) { let _ = CoreAudio.signal(c.semaphore) }
+            } })
+        }
+    }
+    0
+}
+
+/// For a device that only has to run: what it reads is thrown away.
+@c_fn("awaaz_capture_no_cycle")
+pub fn on_no_cycle(_device: u32, _now: u64, _input: u64, _input_time: u64, _output: u64, _output_time: u64, _context: u64) -> i32 { 0 }
+
+/// Says once that the device left or changed its rate.
+@c_fn("awaaz_capture_ended")
+pub fn on_ended(_object: u32, _count: u32, _addresses: u64, context: u64) -> i32 {
+    provide { CoreAudio } {
+        let _ = std.hot.try_with_box_mut<EndingState, ()>(context, { mut state => tell_ending(mut state) })
+    }
+    0
+}
+
+priv fn tell_ending(mut state: EndingState) needs { CoreAudio } {
+    if state.has_ended { return }
+    let is_alive = word_of(state.device, PropertyAddress { selector: IS_ALIVE }) ?? 1
+    let rate = double_of(state.device, PropertyAddress { selector: NOMINAL_RATE }) ?? state.rate
+    if is_alive != 0 && rate == state.rate { return }
+    state.has_ended = true
+    let ending: awaaz.audio.Ending = if is_alive == 0 { .Gone } else { .FormatChanged }
+    let _ = state.out.try_send(awaaz.audio.FromInput { input: state.input, event: .Ended { ending } })
+}
+
+
+priv fn latency_frames(device: u32) -> u32 needs { CoreAudio } {
+    let own = word_of(device, PropertyAddress { selector: LATENCY, scope: awaaz.audio.SCOPE_INPUT }) ?? 0
+    let safety = word_of(device, PropertyAddress { selector: SAFETY_OFFSET, scope: awaaz.audio.SCOPE_INPUT }) ?? 0
+    let streams = list_of(device, PropertyAddress { selector: STREAMS, scope: awaaz.audio.SCOPE_INPUT })
+    let stream = if streams.is_empty() { 0u32 } else { word_of(streams[0], PropertyAddress { selector: LATENCY }) ?? 0 }
+    own + safety + stream
+}
+
+priv fn failed(reason: str) -> awaaz.audio.CaptureError { .EngineFailed { reason: reason.clone() } }
+
+// ADR 0003 D58
+/// Starts `device` and sends what it hears to `out` as input `input`: `Started` first, then its buffers.
+pub fn DeviceInput.start(input: u64, device: u32, split_on_host_clock_break: bool, out: std.sync.Sink<awaaz.audio.FromInput>) -> DeviceInput
+    needs { CoreAudio, Memory, std.sys.Threads } fails { awaaz.audio.CaptureError }
+{
+    let stream = description_of(device, PropertyAddress { selector: STREAM_FORMAT, scope: awaaz.audio.SCOPE_INPUT })
+        ?? fail failed("input format of device $device unavailable")
+    let format = stream.format().heard_as() ?? fail failed("input format of device $device unavailable")
+    let frames = word_of(device, PropertyAddress { selector: BUFFER_FRAMES, scope: awaaz.audio.SCOPE_INPUT }) ?? 512
+    let .Some(ends) = move new_ring(stream.channels.to_u64(), std.num.max(frames.to_u64() * 2, 2048)) else { fail failed("no memory for device $device") }
+    let (writer, reader) = move ends
+    let semaphore = CoreAudio.semaphore(0)
+    let stopping = std.sync.Shared.new_atomic<bool>(false)
+    let is_running = std.sync.Shared.new_atomic<bool>(false)
+    let reading = Reading {
+        input, reader, assembler: awaaz.audio.ChunkAssembler.new(format, split_on_host_clock_break),
+        latency: awaaz.audio.host_time(latency_frames(device).to_f64() / stream.sample_rate), ratio: clock_ratio(), semaphore,
+        is_running: is_running.share(), stopping: stopping.share(), out: out.share(),
+    }
+    let options = std.sys.Thread.Options { name: .Some("com.razah.awaaz.audio.input") }
+    match move std.sys.Thread.spawn(move reading, options, { move r => read_cycles(move r) }) {
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            end_reading(move arg)
+            writer.close()
+            std.sync.Shared.release_atomic(move stopping)
+            std.sync.Shared.release_atomic(move is_running)
+            CoreAudio.drop_object(semaphore)
+            fail failed("no thread for device $device")
+        }
+        .Ok(thread) => {
+            let started = start_proc(device, Cycling { writer, semaphore })
+            match started {
+                .Ok((made, cycling)) => {
+                    is_running.with({ a => a.store(true, .Release) })
+                    std.sync.Shared.release_atomic(move is_running)
+                    let _ = CoreAudio.signal(semaphore)
+                    DeviceInput {
+                        device, format, made, cycling, semaphore, stopping, thread,
+                        watching: watch_ending(input, device, format.sample_rate, out),
+                    }
+                }
+                .Err(reason) => {
+                    // ADR 0003 D59
+                    std.sync.Shared.release_atomic(move is_running)
+                    let _ = end_thread(move thread, move stopping, semaphore)
+                    fail failed(reason)
+                }
+            }
+        }
+    }
+}
+
+/// Makes the I/O proc and starts the device: the proc and the box it writes through, or why not, with neither left behind.
+priv fn start_proc(device: u32, move cycling: Cycling) -> std.Result<(u64, u64), str> needs { CoreAudio } {
+    let context = match move std.hot.try_box_new_shared<Cycling>(move cycling) {
+        .Ok(handle) => handle
+        .Err(refused) => {
+            end_cycling(move refused)
+            return .Err("no memory for device $device")
+        }
+    }
+    let made: u64 = 0
+    let status = CoreAudio.create_proc(device, CoreAudio.cycle(), context, mut made)
+    if status != 0 || made == 0 {
+        drop_cycling(context)
+        return .Err("I/O proc for device $device not created ($status)")
+    }
+    let started = CoreAudio.start_device(device, made)
+    if started != 0 {
+        let _ = CoreAudio.destroy_proc(device, made)
+        drop_cycling(context)
+        return .Err("device $device did not start ($started)")
+    }
+    .Ok((made, context))
+}
+
+priv fn drop_cycling(context: u64) {
+    match move std.hot.try_box_take<Cycling>(context) {
+        .Some(cycling) => end_cycling(move cycling)
+        .None => ()
+    }
+}
+
+priv fn end_cycling(move c: Cycling) {
+    let Cycling { writer, semaphore: _ } = move c
+    writer.close()
+}
+
+/// The boxes of the listeners that tell when the device ended, zero for one the HAL refused.
+priv fn watch_ending(input: u64, device: u32, rate: f64, out: std.sync.Sink<awaaz.audio.FromInput>) -> [u64; 2] needs { CoreAudio } {
+    let boxes = [0u64; 2]
+    for i in 0..2u64 {
+        match move std.hot.try_box_new_shared<EndingState>(EndingState { input, device, rate, out: out.share(), has_ended: false }) {
+            .Ok(context) => {
+                if CoreAudio.add_listener(device, PropertyAddress { selector: WATCHED[i] }, CoreAudio.ended(), context) == 0 {
+                    boxes[i] = context
+                } else {
+                    drop_ending(context)
+                }
+            }
+            .Err(state) => end_ending(move state)
+        }
+    }
+    boxes
+}
+
+priv fn drop_ending(context: u64) {
+    match move std.hot.try_box_take<EndingState>(context) {
+        .Some(state) => end_ending(move state)
+        .None => ()
+    }
+}
+
+priv fn end_ending(move state: EndingState) {
+    let EndingState { out, .. } = move state
+    std.sync.Sink.release(move out)
+}
+
+// ADR 0003 D60
+/// Stops the device for good, sends what it still held, and returns how many cycles it dropped. It can block, so not on the main thread.
+pub fn DeviceInput.close(move d: DeviceInput) -> u64 needs { CoreAudio } {
+    let DeviceInput { device, format: _, made, cycling, semaphore, stopping, thread, watching } = move d
+    // ADR 0003 D62
+    for i in 0..2u64 {
+        if watching[i] == 0 { continue }
+        let _ = CoreAudio.remove_listener(device, PropertyAddress { selector: WATCHED[i] }, CoreAudio.ended(), watching[i])
+        drop_ending(watching[i])
+    }
+    let _ = CoreAudio.stop_device(device, made)
+    let _ = CoreAudio.destroy_proc(device, made)
+    drop_cycling(cycling)
+    end_thread(move thread, move stopping, semaphore)
+}
+
+// ADR 0003 D65
+priv fn end_thread(move thread: std.sys.Thread<u64>, move stopping: std.sync.Shared<std.sync.Atomic<bool>>, semaphore: u64) -> u64 needs { CoreAudio } {
+    stopping.with({ a => a.store(true, .Release) })
+    let _ = CoreAudio.signal(semaphore)
+    let dropped = std.sys.Thread.join(move thread)
+    std.sync.Shared.release_atomic(move stopping)
+    CoreAudio.drop_object(semaphore)
+    dropped
+}
+
+priv fn end_reading(move r: Reading) -> u64 needs { Memory } {
+    let Reading { reader, is_running, stopping, out, .. } = move r
+    let dropped = reader.dropped()
+    reader.close()
+    std.sync.Shared.release_atomic(move is_running)
+    std.sync.Shared.release_atomic(move stopping)
+    std.sync.Sink.release(move out)
+    dropped
+}
+
+// ADR 0003 D63
+/// The input's thread: waits for cycles, collects them into buffers and sends those.
+priv fn read_cycles(move r: Reading) -> u64 needs { CoreAudio, Memory } {
+    let _ = CoreAudio.set_quality(QUALITY_USER_INTERACTIVE, 0)
+    let chunks: Vec<awaaz.audio.Chunk> = []
+    let has_told = false
+    loop {
+        let is_ending = r.stopping.with({ a => a.load(.Acquire) })
+        if !has_told && r.is_running.with({ a => a.load(.Acquire) }) {
+            has_told = true
+            let _ = r.out.send(awaaz.audio.FromInput { input: r.input, event: .Started })
+        }
+        while r.reader.next() is .Some(cycle) {
+            // A device can hear before `AudioDeviceStart` returns.
+            if !has_told {
+                has_told = true
+                let _ = r.out.send(awaaz.audio.FromInput { input: r.input, event: .Started })
+            }
+            let stamp: Option<u64> = if cycle.has_host_time != 0 { .Some(hal_ticks(cycle.host_time, r.ratio.0, r.ratio.1)) } else { .None }
+            r.assembler.append(r.reader.samples_of(cycle), cycle.frames, cycle.channels, cycle.sample_time, stamp, mut chunks)
+            r.send(mut chunks)
+        }
+        if is_ending { break }
+        let _ = CoreAudio.wait(r.semaphore, CoreAudio.from_now(0, WAIT_NS))
+    }
+    if r.assembler.take() is .Some(last) {
+        chunks.push(move last)
+        r.send(mut chunks)
+    }
+    end_reading(move r)
+}
+
+priv fn Reading.send(r: Reading, mut chunks: Vec<awaaz.audio.Chunk>) {
+    for chunk in move std.mem.take(mut chunks) {
+        let heard_at = chunk.host_time.map { move t => if t > r.latency { t - r.latency } else { t } }
+        let captured = awaaz.audio.CapturedBuffer.new(chunk.buffer, heard_at)
+        let _ = r.out.send(awaaz.audio.FromInput { input: r.input, event: .Heard { captured } })
+    }
+}

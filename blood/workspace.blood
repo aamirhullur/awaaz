@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "bench", "mac", "audio", "speech", "parakeet", "coreml", "transcribe", "capture"]
+    members: ["core", "bench", "mac", "audio", "speech", "parakeet", "coreml", "transcribe", "capture", "capture_check"]
 }
