@@ -49,8 +49,11 @@ import Testing
         #expect(!LaunchFlag.startsJob(["Awaaz", "--open", "takes"]))
         #expect(!LaunchFlag.startsJob(["Awaaz"]))
     }
+}
 
-    @Test(.scan) func everyFlagTheAppReadsIsInTheTable() throws {
+// ADR 0010 D109
+@Suite(.scan) nonisolated struct LaunchFlagTableTests {
+    @Test func everyFlagTheAppReadsIsInTheTable() async throws {
         let flag = SourceScan.regex(#""(--[a-z][a-z0-9-]*)""#)
         var read = Set<String>()
         for file in SourceScan.files() where file.hasPrefix("Awaaz/") {
@@ -58,7 +61,8 @@ import Testing
                 if let name = match.output[1].substring { read.insert(String(name)) }
             }
         }
+        let table = await MainActor.run { Set(LaunchFlag.all.keys) }
         #expect(read.count > 40)
-        #expect(read.symmetricDifference(LaunchFlag.all.keys).sorted() == [])
+        #expect(read.symmetricDifference(table).sorted() == [])
     }
 }
