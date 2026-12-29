@@ -202,7 +202,7 @@ public final class MicrophoneCapture: AudioCapturing {
         systemDefault: @escaping @Sendable () -> AudioDevice? = { nil },
         tail: @escaping @Sendable (AudioDevice) -> ReleaseTail = { _ in .fixed(.zero) },
         stopLimit: DispatchTimeInterval = MicrophoneCapture.stopLimit,
-        clock: any Clock<Duration> = ContinuousClock(),
+        clock: any Clock<Duration> = SuspendingClock(),
         hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() }
     ) {
         self.open = open
