@@ -224,6 +224,7 @@ priv fn near_matches(
         // ADR 0008 D40
         if r.words() > term.word_count + most_words { continue }
         if ((r.any & HAS_NUMBER) != 0 || form.has_number) && numbers_of(joined) != numbers_of(form.text) { continue }
+        if r.count > form.count + most_edits || form.count > r.count + most_edits { continue }
         let edits = edit_distance(joined, form.text)
         let distance = edits.to_f64() / std.num.max(r.count, form.count).to_f64()
         if edits == 0 || edits > most_edits || distance > most_distance { continue }
