@@ -61,7 +61,8 @@ final class LeavingSource: CaptureSource {
 
     private func capture(
         _ sources: [AudioDeviceID: any CaptureSource], next order: [AudioDevice] = [],
-        tail: ReleaseTail = .fixed(.zero), stopLimit: DispatchTimeInterval = .seconds(60),
+        bridged: Bool = true, tail: ReleaseTail = .fixed(.zero),
+        stopLimit: DispatchTimeInterval = .seconds(60),
         clock: TestClock = TestClock(), now: UInt64? = nil
     ) -> MicrophoneCapture {
         MicrophoneCapture(
@@ -69,7 +70,7 @@ final class LeavingSource: CaptureSource {
                 guard let source = sources[device.id] else { throw .deviceGone(device) }
                 return source
             },
-            bridge: { $0.transport == .bluetooth ? Self.builtIn : nil },
+            bridge: { bridged && $0.transport == .bluetooth ? Self.builtIn : nil },
             authorization: { .authorized },
             next: { _, left in order.first { !left.contains($0.uid) } },
             tail: { _ in tail }, stopLimit: stopLimit, clock: clock,
@@ -83,6 +84,8 @@ final class LeavingSource: CaptureSource {
             device: device, pressed: .now, preRoll: true, priority: [],
             changed: { moves.add($0) })
     }
+
+    private func host(_ seconds: Double) -> UInt64 { AVAudioTime.hostTime(forSeconds: seconds) }
 
     private func block(
         _ number: Int, rate: Double = 48_000, at time: UInt64? = nil
@@ -199,7 +202,7 @@ final class LeavingSource: CaptureSource {
     // ADR 0003 D227
     @Test func theLastMicrophoneLeavingEndsTheTakeWithAllItsAudio() async throws {
         let microphone = ScriptedSource()
-        let capture = capture([Self.desk.id: microphone], next: [Self.desk])
+        let capture = capture([Self.desk.id: microphone], next: [Self.desk], now: host(10.4))
         let stream = try await start(capture, on: Self.desk)
         microphone.deliver(try block(1))
         microphone.holdBack(try block(2))
@@ -358,7 +361,7 @@ final class LeavingSource: CaptureSource {
         defer { second.releaseStart() }
         let capture = capture(
             [Self.desk.id: first, Self.builtIn.id: second], next: [Self.desk, Self.builtIn],
-            now: AVAudioTime.hostTime(forSeconds: 10.2 + silence))
+            now: host(10.2 + silence))
         let stream = try await start(capture, on: Self.desk)
         first.deliver(try block(1))
         first.end(.gone)
@@ -379,12 +382,12 @@ final class LeavingSource: CaptureSource {
         let (first, second) = (ScriptedSource(), ScriptedSource())
         let capture = capture(
             [Self.desk.id: first, Self.builtIn.id: second], next: [Self.desk, Self.builtIn],
-            now: AVAudioTime.hostTime(forSeconds: 13))
+            now: host(13))
         let stream = try await start(capture, on: Self.desk)
         first.deliver(try block(1))
         first.end(.gone)
         #expect(await eventually { second.isRunning })
-        second.deliver(try block(2, at: AVAudioTime.hostTime(forSeconds: 10.2 + silence)))
+        second.deliver(try block(2, at: host(10.2 + silence)))
         #expect(
             await capture.stop() == CaptureSummary(device: Self.desk, missedWords: missedWords))
         #expect(await numbers(stream) == [1, 2])
@@ -444,7 +447,8 @@ final class LeavingSource: CaptureSource {
     @Test func aTakeAfterALossStartsAnewOnTheSameMicrophone() async throws {
         let (first, second) = (ScriptedSource(), ScriptedSource())
         let capture = capture(
-            [Self.desk.id: first, Self.builtIn.id: second], next: [Self.desk, Self.builtIn])
+            [Self.desk.id: first, Self.builtIn.id: second], next: [Self.desk, Self.builtIn],
+            now: host(10.4))
         for take in 1...2 {
             let stream = try await start(capture, on: Self.desk)
             #expect(first.starts == take)
@@ -503,7 +507,7 @@ extension MicrophoneLossTests {
         defer { first.releaseStop() }
         let capture = capture(
             [Self.desk.id: first, Self.builtIn.id: second], next: [Self.desk],
-            stopLimit: .seconds(1))
+            stopLimit: .seconds(1), now: host(10.4))
         let stream = try await start(capture, on: Self.desk)
         first.deliver(try block(1))
         first.holdBack(try block(2))
@@ -761,7 +765,7 @@ extension MicrophoneLossTests {
         let (headset, bridge) = (ScriptedSource(), ScriptedSource())
         let capture = capture(
             [Self.headset.id: headset, Self.builtIn.id: bridge],
-            now: AVAudioTime.hostTime(forSeconds: 11))
+            now: host(11))
         let stream = try await start(capture, on: Self.headset)
         try #require(await eventually { headset.isRunning })
         bridge.deliver(try block(1))
@@ -776,8 +780,15 @@ extension MicrophoneLossTests {
 
 // ADR 0003 D234
 extension MicrophoneLossTests {
-    private func waitsToHear(_ clock: TestClock) async -> Bool {
-        let deadline = clock.now.advanced(by: MicrophoneCapture.hearLimit)
+    private func settled(_ capture: MicrophoneCapture) async {
+        for _ in 0..<50 { await capture.keepReady(on: nil) }
+    }
+
+    private func waits(
+        _ capture: MicrophoneCapture, for limit: Duration = .seconds(3), on clock: TestClock
+    ) async -> Bool {
+        await capture.keepReady(on: nil)
+        let deadline = clock.now.advanced(by: limit)
         return await eventually { clock.deadlines.contains(deadline) }
     }
 
@@ -792,13 +803,14 @@ extension MicrophoneLossTests {
         let stream = try await start(capture, on: Self.desk, moves: moves)
         first.deliver(try block(1))
         first.end(.gone)
-        try #require(await eventually { silent.isRunning })
-        #expect(await clock.run(budget: .seconds(30)) { last.isRunning })
+        try #require(await eventually { moves.all == [Self.travel] })
+        try #require(await waits(capture, on: clock))
+        #expect(await clock.run(budget: .seconds(4)) { last.isRunning })
         #expect(silent.stops == 1)
         last.deliver(try block(2))
+        #expect(await eventually { moves.all == [Self.travel, Self.builtIn] })
         await capture.stop()
         #expect(await numbers(stream) == [1, 2])
-        #expect(moves.all == [Self.travel, Self.builtIn])
         #expect(moves.endings.isEmpty)
     }
 
@@ -813,8 +825,9 @@ extension MicrophoneLossTests {
         let stream = try await start(capture, on: Self.desk, moves: moves)
         first.deliver(try block(1))
         first.end(.gone)
-        try #require(await eventually { silent.isRunning })
-        #expect(await clock.run(budget: .seconds(30)) { !moves.endings.isEmpty })
+        try #require(await eventually { moves.all == [Self.travel] })
+        try #require(await waits(capture, on: clock))
+        #expect(await clock.run(budget: .seconds(4)) { !moves.endings.isEmpty })
         #expect(moves.endings == [.ended(.deviceGone(Self.travel), heard: true)])
         #expect(await numbers(stream) == [1])
         #expect(!silent.isRunning)
@@ -835,7 +848,8 @@ extension MicrophoneLossTests {
         first.deliver(try block(1))
         first.end(.gone)
         try #require(await eventually { stuck.entered == 1 })
-        #expect(await clock.run(budget: .seconds(30)) { !moves.endings.isEmpty })
+        try #require(await waits(capture, on: clock))
+        #expect(await clock.run(budget: .seconds(4)) { !moves.endings.isEmpty })
         #expect(moves.endings == [.ended(.deviceGone(Self.desk), heard: true)])
         #expect(await numbers(stream) == [1])
         let another = try await start(capture, on: Self.builtIn)
@@ -858,11 +872,11 @@ extension MicrophoneLossTests {
         first.deliver(try block(1))
         first.end(.gone)
         try #require(await eventually { headset.entered == 1 })
-        try #require(await waitsToHear(clock))
-        let almost = MicrophoneCapture.hearLimit - .milliseconds(100)
+        try #require(await waits(capture, on: clock))
+        let almost = Duration.milliseconds(2900)
         await clock.advance(by: almost)
         headset.releaseStart()
-        try #require(await waitsToHear(clock))
+        try #require(await waits(capture, on: clock))
         await clock.advance(by: almost)
         headset.deliver(try block(2, rate: 24_000))
         await clock.advance(by: .seconds(30))
@@ -874,17 +888,24 @@ extension MicrophoneLossTests {
 
     // ADR 0003 D228
     @Test func aBridgeLostBeforeASilentHeadsetIsFollowedByTheNext() async throws {
-        let (headset, bridge, last) = (ScriptedSource(), ScriptedSource(), ScriptedSource())
+        let (headset, bridge, last) = (
+            ScriptedSource(holdsStart: true), ScriptedSource(), ScriptedSource()
+        )
+        defer { headset.releaseStart() }
         let clock = TestClock()
         defer { clock.stop() }
         let capture = capture(
             [Self.headset.id: headset, Self.builtIn.id: bridge, Self.travel.id: last],
             next: [Self.headset, Self.builtIn, Self.travel], clock: clock)
         let stream = try await start(capture, on: Self.headset)
-        try #require(await eventually { headset.isRunning })
         bridge.deliver(try block(1))
         bridge.end(.gone)
-        #expect(await clock.run(budget: .seconds(30)) { last.isRunning })
+        try #require(await eventually { bridge.stops == 1 })
+        try #require(await waits(capture, on: clock))
+        await clock.advance(by: .seconds(1))
+        headset.releaseStart()
+        try #require(await waits(capture, on: clock))
+        #expect(await clock.run(budget: .seconds(4)) { last.isRunning })
         #expect(!headset.isRunning)
         last.deliver(try block(2))
         await capture.stop()
