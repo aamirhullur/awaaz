@@ -4,11 +4,11 @@ Package {
     entry: "awaaz.relaunch.mac.main"
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     deps: [
-        Dep { name: "awaaz.core" }, Dep { name: "awaaz.relaunch" }, Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "awaaz.core" }, Dep { name: "awaaz.relaunch" }, Dep { name: "awaaz.defaults.mac", allow_ffi: true }, Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
         Dep { name: "awaaz.appkit", caps: [.Clock, .Env, .Fs, .Process, .Stdio], allow_ffi: true }, Dep { name: "objc", source: .Blood, allow_ffi: true }
     ]
     ffi: Ffi {
-        symbols: ["NS*", "getppid", "kill", "mainBundle", "bundleWithPath:", "bundleIdentifier", "objectForInfoDictionaryKey:", "standardUserDefaults", "initWithSuiteName:", "objectForKey:", "setObject:forKey:", "removeObjectForKey:", "isValidJSONObject:", "dataWithJSONObject:options:error:", "JSONObjectWithData:options:error:"]
+        symbols: ["NS*", "getppid", "kill", "mainBundle", "bundleWithPath:", "bundleIdentifier", "objectForInfoDictionaryKey:"]
         macos: Link { frameworks: ["Foundation"] }
     }
 }

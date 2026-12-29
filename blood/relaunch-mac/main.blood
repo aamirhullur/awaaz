@@ -11,7 +11,7 @@ pub shareable extern service HelperSys {
     @objc("objectForInfoDictionaryKey:") priv fn info(b: awaaz.appkit.Obj, key: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
 }
 
-priv bundle Helper = { HelperSys, awaaz.appkit.Objc, PreferencesSys, std.os.KqueueSys, std.os.Libc, std.sys.Process, std.sys.Clock, std.Log }
+priv bundle Helper = { HelperSys, awaaz.appkit.Objc, awaaz.defaults.mac.PreferencesSys, std.os.KqueueSys, std.os.Libc, std.sys.Process, std.sys.Clock, std.Log }
 
 // ADR 0012 D39
 priv const OPEN_DELAYS_S: [i64; 4] = [0, 1, 2, 4]
@@ -105,7 +105,7 @@ priv const USAGE: u8 = 64
 
 // ADR 0012 D41
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.KqueueSys, awaaz.appkit.Objc, PreferencesSys, HelperSys, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Text, min_level: .Info }) } {
+    provide { std.sys.Host, std.os.Libc, std.os.KqueueSys, awaaz.appkit.Objc, awaaz.defaults.mac.PreferencesSys, HelperSys, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Text, min_level: .Info }) } {
         let words = std.os.args()
         if words.len() != 1 { return USAGE }
         guard(words[0])
@@ -116,8 +116,8 @@ pub fn main() -> u8 {
 priv fn guard(path: str) -> u8 needs { Helper } {
     let pid = HelperSys.getppid()
     let .Some((id, name)) = described(path) else { return USAGE }
-    let domain = Domain.open(if own_id() == Option.Some(id.clone()) { .None } else { .Some(id) }) ?? return USAGE
+    let domain = awaaz.defaults.mac.Domain.open(if own_id() == Option.Some(id.clone()) { .None } else { .Some(id) }) ?? return USAGE
     let app = App { path: path.clone(), name, pid }
-    provide { Preferences(domain), Live(app) } { let _ = awaaz.relaunch.watch(app.name) }
+    provide { awaaz.defaults.mac.Preferences(domain), Live(app) } { let _ = awaaz.relaunch.watch(app.name) }
     0
 }

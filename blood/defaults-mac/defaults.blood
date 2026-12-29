@@ -1,5 +1,5 @@
 /// The app's preferences as `awaaz.core.Defaults` reads and writes them.
-namespace awaaz.relaunch.mac
+namespace awaaz.defaults.mac
 
 pub shareable extern service PreferencesSys {
     @objc_class("NSUserDefaults") priv fn defaults_class() -> awaaz.appkit.Class

@@ -1,6 +1,6 @@
 awaaz.app: Sources/Awaaz/App and the stored settings.
 Seen: `blood test app/` passes on Linux, over a real SQLCipher store and a real Unix socket.
-macOS: app-mac reads and writes the settings through NSUserDefaults (awaaz.relaunch.mac.Preferences).
+macOS: app-mac reads and writes the settings through NSUserDefaults (awaaz.defaults.mac.Preferences).
   `blood build awaaz.app.mac.main --target macos-arm64 --emit ir` passes; NOT RUN on a Mac.
 
 PORTED

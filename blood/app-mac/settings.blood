@@ -2,12 +2,12 @@
 namespace awaaz.app.mac
 
 /// What `load_settings` and `save_setting` use.
-pub bundle Preferences = { awaaz.appkit.Objc, awaaz.relaunch.mac.PreferencesSys, std.Log }
+pub bundle Preferences = { awaaz.appkit.Objc, awaaz.defaults.mac.PreferencesSys, std.Log }
 
 /// The settings at launch, by `Stored.load`.
-pub fn load_settings(domain: awaaz.relaunch.mac.Domain, flavor: awaaz.app.AppFlavor) -> awaaz.app.Stored needs { Preferences } { provide { awaaz.relaunch.mac.Preferences(domain) } { awaaz.app.Stored.load(flavor) } }
+pub fn load_settings(domain: awaaz.defaults.mac.Domain, flavor: awaaz.app.AppFlavor) -> awaaz.app.Stored needs { Preferences } { provide { awaaz.defaults.mac.Preferences(domain) } { awaaz.app.Stored.load(flavor) } }
 
 /// The settings as they are stored, changing none.
-pub fn read_settings(domain: awaaz.relaunch.mac.Domain, flavor: awaaz.app.AppFlavor) -> awaaz.app.Stored needs { Preferences } { provide { awaaz.relaunch.mac.Preferences(domain) } { awaaz.app.Stored.read(flavor) } }
+pub fn read_settings(domain: awaaz.defaults.mac.Domain, flavor: awaaz.app.AppFlavor) -> awaaz.app.Stored needs { Preferences } { provide { awaaz.defaults.mac.Preferences(domain) } { awaaz.app.Stored.read(flavor) } }
 
-pub fn save_setting(domain: awaaz.relaunch.mac.Domain, stored: awaaz.app.Stored, which: awaaz.app.Setting) needs { Preferences } { provide { awaaz.relaunch.mac.Preferences(domain) } { stored.save(which) } }
+pub fn save_setting(domain: awaaz.defaults.mac.Domain, stored: awaaz.app.Stored, which: awaaz.app.Setting) needs { Preferences } { provide { awaaz.defaults.mac.Preferences(domain) } { stored.save(which) } }
