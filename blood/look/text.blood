@@ -51,10 +51,16 @@ pub fn Look.text<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Typ
     v.text_box(key, text, .Hug, .Fixed(t.line()), style)
 }
 
-/// Text that wraps. SwiftUI's line spacing goes between the lines only, so what the engine adds above and below comes off.
-pub fn Look.paragraph<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, spacing: f32, color: ui.Color) {
+/// How much of `spacing` the engine puts above the first line; SwiftUI puts none there.
+const ABOVE_SHARE: f32 = 0.78
+
+/// Text that wraps, `before` below the top of its box and `after` above the bottom. SwiftUI's line spacing goes between the lines only and the
+/// engine's goes around them too, so both gaps give up what the engine adds: neither may be less than `spacing`.
+pub fn Look.paragraph<Msg>(_l: Look, mut v: ui.View<Msg>, key: str, text: str, t: Type, spacing: f32, before: f32, after: f32, color: ui.Color) {
+    let above = (spacing * ABOVE_SHARE).round()
+    let pad = ui.Insets { top: std.num.max(before - above, 0.0), bottom: std.num.max(after - (spacing - above), 0.0) }
     let style = v.style(ui.Style { font: t.font(spacing), color: .Some(color) })
-    v.text_box(key, text, .Hug, .Hug, style)
+    v.col(key, ui.Box { pad }) { mut v => v.text_box("text", text, .Fill, .Hug, style) }
 }
 
 /// One line with SwiftUI's `tracking`. The Mac and Linux text engines space no letters, so each letter is placed.
