@@ -1,0 +1,228 @@
+namespace awaaz.audio
+
+// ADR 0003 D22
+/// Joins a Bluetooth take's two microphones: the Mac's own, the bridge, until the headset's audio is real, then the headset, with nothing lost or heard twice.
+pub struct BridgeHandover {
+    priv phase: Phase = .Bridging
+    priv held: Vec<CapturedBuffer> = []
+    priv onset: Onset = Onset { }
+    // ADR 0003 D26
+    priv bridge_end: Option<u64> = .None
+    pub bridged_seconds: f64 = 0.0
+}
+
+@derive(Copy, Eq, Show)
+pub enum BridgeSource {
+    Bridge
+    Headset
+}
+
+pub struct Sent {
+    pub buffer: CapturedBuffer
+    pub source: BridgeSource
+}
+
+@derive(Copy)
+priv enum Phase {
+    Bridging
+    // ADR 0003 D23
+    /// `held` waits for the bridge to reach `cutoff`.
+    Waiting { cutoff: u64 }
+    // ADR 0003 D24
+    Live { resume_at: Option<u64> }
+}
+
+// ADR 0003 D25
+pub const BridgeHandover.STALL: f64 = 0.3
+
+pub fn BridgeHandover.new() -> BridgeHandover { BridgeHandover { } }
+
+pub fn BridgeHandover.is_live(h: BridgeHandover) -> bool { h.phase is .Live { .. } }
+
+/// Takes one buffer, appends what it lets out to `sent`, and says whether the bridge ends here.
+pub fn BridgeHandover.receive(
+    mut h: BridgeHandover, move buffer: CapturedBuffer, source: BridgeSource, mut sent: Vec<Sent>
+) -> bool {
+    // ADR 0003 D27
+    let start = match buffer.time.host_time {
+        .Some(at) => at
+        .None => {
+            if source == .Bridge { return false }
+            h.phase = .Live { resume_at: .None }
+            h.held = []
+            sent.push(Sent { buffer, source: .Headset })
+            return true
+        }
+    }
+    match h.phase {
+        .Live { resume_at } => {
+            if source == .Headset { h.live(move buffer, resume_at, mut sent) }
+            false
+        }
+        .Bridging => match source {
+            .Bridge => {
+                h.bridged(move buffer, start, mut sent)
+                false
+            }
+            .Headset => h.headset_speaks(move buffer, start, mut sent)
+        }
+        .Waiting { cutoff } => match source {
+            .Bridge => {
+                let end = end_of(buffer, start)
+                let count = frames_until(start, cutoff, buffer.buffer.format.sample_rate)
+                match move cut(move buffer, 0, count) {
+                    .Some(kept) => h.bridged(move kept, start, mut sent)
+                    .None => {}
+                }
+                if end < cutoff { return false }
+                h.go_live(mut sent)
+                true
+            }
+            .Headset => {
+                // ADR 0003 D28
+                let held_until = end_of(buffer, start)
+                h.held.push(move buffer)
+                if held_until <= cutoff + host_time(Onset.SETTLE + BridgeHandover.STALL) { return false }
+                h.go_live(mut sent)
+                true
+            }
+        }
+    }
+}
+
+// ADR 0003 D29
+/// Ends the take and appends the headset audio the cutover still held.
+pub fn BridgeHandover.finish(mut h: BridgeHandover, mut sent: Vec<Sent>) {
+    if h.phase is .Waiting { .. } { h.go_live(mut sent) }
+}
+
+priv fn BridgeHandover.bridged(mut h: BridgeHandover, move buffer: CapturedBuffer, start: u64, mut sent: Vec<Sent>) {
+    h.bridge_end = .Some(end_of(buffer, start))
+    h.bridged_seconds += buffer.buffer.seconds()
+    sent.push(Sent { buffer, source: .Bridge })
+}
+
+/// Sends headset audio, less what the bridge already carried up to `resume_at`.
+priv fn BridgeHandover.live(
+    mut h: BridgeHandover, move buffer: CapturedBuffer, resume_at: Option<u64>, mut sent: Vec<Sent>
+) {
+    if resume_at is .Some(resume) {
+        if buffer.time.host_time is .Some(start) {
+            if end_of(buffer, start) <= resume { return }
+            h.phase = .Live { resume_at: .None }
+            let from = frames_until(start, resume, buffer.buffer.format.sample_rate)
+            match move cut(move buffer, from, std.u64.MAX) {
+                .Some(rest) => sent.push(Sent { buffer: rest, source: .Headset })
+                .None => {}
+            }
+            return
+        }
+    }
+    sent.push(Sent { buffer, source: .Headset })
+}
+
+priv fn BridgeHandover.go_live(mut h: BridgeHandover, mut sent: Vec<Sent>) {
+    h.phase = .Live { resume_at: .None }
+    let held = std.mem.replace(mut h.held, [])
+    for buffer in move held { sent.push(Sent { buffer, source: .Headset }) }
+}
+
+// ADR 0003 D30
+priv fn BridgeHandover.headset_speaks(
+    mut h: BridgeHandover, move buffer: CapturedBuffer, start: u64, mut sent: Vec<Sent>
+) -> bool {
+    let cutoff = h.onset.receive(move buffer, start) ?? return false
+    let spoken = std.mem.replace(mut h.onset, Onset { }).held
+    let bridge_end = match h.bridge_end {
+        .Some(end) => end
+        .None => {
+            // ADR 0003 D31
+            h.held = spoken
+            h.go_live(mut sent)
+            return true
+        }
+    }
+    if bridge_end >= cutoff {
+        // ADR 0003 D32
+        h.phase = .Live { resume_at: .Some(bridge_end) }
+        for heard in move spoken {
+            h.live(move heard, h.resume_at(), mut sent)
+        }
+        return true
+    }
+    h.phase = .Waiting { cutoff }
+    h.held = spoken
+    false
+}
+
+priv fn BridgeHandover.resume_at(h: BridgeHandover) -> Option<u64> {
+    if h.phase is .Live { resume_at } { resume_at } else { .None }
+}
+
+priv fn end_of(captured: CapturedBuffer, start: u64) -> u64 { start + host_time(captured.buffer.seconds()) }
+
+priv fn frames_until(start: u64, instant: u64, rate: f64) -> u64 {
+    if instant > start { rounded(host_seconds(instant - start) * rate).to_u64() } else { 0 }
+}
+
+// ADR 0003 D33
+/// Up to `count` frames of it from `offset` on, `.None` when that is none; the buffer itself when it is all.
+priv fn cut(move captured: CapturedBuffer, offset: u64, count: u64) -> Option<CapturedBuffer> {
+    let length = captured.buffer.frame_length
+    let from = std.num.min(offset, length)
+    let frames = std.num.min(count, length - from)
+    if frames == 0 { return .None }
+    if from == 0 && frames == length { return .Some(captured) }
+    let start = captured.time.host_time ?? 0
+    let rate = captured.buffer.format.sample_rate
+    let part = captured.buffer.slice(from, frames)
+    match move part {
+        .Some(pcm) => .Some(CapturedBuffer.new(move pcm, .Some(start + host_time(from.to_f64() / rate))))
+        .None => .None
+    }
+}
+
+// ADR 0003 D34
+/// Finds where a headset's audio turns real: half a second without a run of exact zeros.
+priv struct Onset {
+    // ADR 0003 D35
+    start: Option<u64> = .None
+    held: Vec<CapturedBuffer> = []
+    // ADR 0003 D36
+    zeros: u64 = 0
+}
+
+const Onset.SETTLE: f64 = 0.5
+const Onset.ZERO_RUN: f64 = 0.001
+
+// ADR 0003 D37
+/// Where the real audio began, once it has lasted `SETTLE`; `held` is that audio.
+priv fn Onset.receive(mut o: Onset, move captured: CapturedBuffer, time: u64) -> Option<u64> {
+    let rate = captured.buffer.format.sample_rate
+    let limit = std.num.max((rate * Onset.ZERO_RUN).to_u64(), 1u64)
+    let from: Option<u64> = .None
+    for frame in 0..captured.buffer.frame_length {
+        if !captured.buffer.is_exact_zero(frame) {
+            o.zeros = 0
+            if o.start.is_none() {
+                o.start = .Some(time + host_time(frame.to_f64() / rate))
+                from = .Some(frame)
+            }
+            continue
+        }
+        o.zeros += 1
+        if o.zeros == limit {
+            o.start = .None
+            from = .None
+            o.held = []
+        }
+    }
+    let start = o.start ?? return .None
+    let end = end_of(captured, time)
+    match move cut(move captured, from ?? 0, std.u64.MAX) {
+        .Some(kept) => o.held.push(move kept)
+        .None => {}
+    }
+    if end - start < host_time(Onset.SETTLE) { return .None }
+    .Some(start)
+}

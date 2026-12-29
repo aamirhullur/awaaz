@@ -1,0 +1,100 @@
+namespace awaaz.audio
+
+// ADR 0003 D49
+/// Collects a device's cycles into buffers of 20 ms, whatever length its cycles have.
+pub struct ChunkAssembler {
+    pub format: AudioFormat
+    priv split_on_host_clock_break: bool
+    priv size: u64
+    /// The buffer filling, laid out for `size` frames a channel; empty when none is.
+    priv pending: PcmBuffer
+    priv pending_time: Option<u64>
+    // ADR 0003 D50
+    priv expected: Option<f64>
+}
+
+pub struct Chunk {
+    pub buffer: PcmBuffer
+    pub host_time: Option<u64>
+}
+
+pub const ChunkAssembler.BUFFER_SECONDS: f64 = 0.02
+
+// ADR 0003 D51
+pub fn ChunkAssembler.new(format: AudioFormat, split_on_host_clock_break: bool) -> ChunkAssembler {
+    let size = rounded(format.sample_rate * ChunkAssembler.BUFFER_SECONDS).to_u64()
+    ChunkAssembler { format, split_on_host_clock_break, size, pending: PcmBuffer.new(format, 0), pending_time: .None, expected: .None }
+}
+
+// ADR 0003 D52
+/// Adds one cycle of interleaved `samples` and appends every buffer it ended to `completed`.
+pub fn ChunkAssembler.append(
+    mut a: ChunkAssembler, samples: [f32], frames: u64, channels: u64, sample_time: f64,
+    host_time_stamp: Option<u64>, mut completed: Vec<Chunk>
+) {
+    let has_gap = match a.expected {
+        .Some(expected) => (sample_time - expected).abs() >= 1.0
+        .None => false
+    }
+    if has_gap || a.host_clock_break(host_time_stamp) {
+        if a.take() is .Some(partial) { completed.push(move partial) }
+    }
+    a.expected = .Some(sample_time + frames.to_f64())
+    let size = a.size
+    let rate = a.format.sample_rate
+    let own_channels = a.format.channel_count
+    let offset: u64 = 0
+    while offset < frames {
+        if a.pending.frame_length == 0 {
+            a.pending = PcmBuffer.new(a.format, size)
+            a.pending.frame_length = 0
+            a.pending_time = host_time_stamp.map { move t => t + host_time(offset.to_f64() / rate) }
+        }
+        let filled = a.pending.frame_length
+        let count = std.num.min(frames - offset, size - filled)
+        for channel in 0..own_channels {
+            let source = if channel < channels { channel } else { 0u64 }
+            let to = channel * size + filled
+            if channels == 1 {
+                std.buf.copy_from_slice(mut a.pending.floats.items, to, samples, offset, count)
+            } else {
+                for frame in 0..count {
+                    a.pending.floats[to + frame] = samples[(offset + frame) * channels + source]
+                }
+            }
+        }
+        a.pending.frame_length = filled + count
+        offset += count
+        if filled + count == size {
+            if a.take() is .Some(full) { completed.push(move full) }
+        }
+    }
+}
+
+priv fn ChunkAssembler.host_clock_break(a: ChunkAssembler, stamp: Option<u64>) -> bool {
+    if !a.split_on_host_clock_break { return false }
+    if a.pending.frame_length == 0 { return false }
+    match (a.pending_time, stamp) {
+        (.Some(start), .Some(next)) => {
+            let end = start + host_time(a.pending.seconds())
+            std.num.max(end, next) - std.num.min(end, next) > host_time(1.0 / a.format.sample_rate)
+        }
+        (.None, .None) => false
+        _ => true
+    }
+}
+
+/// The buffer still filling, `.None` when it holds nothing.
+pub fn ChunkAssembler.take(mut a: ChunkAssembler) -> Option<Chunk> {
+    let frames = a.pending.frame_length
+    if frames == 0 { return .None }
+    let buffer = std.mem.replace(mut a.pending, PcmBuffer.new(a.format, 0))
+    if frames < a.size {
+        let channels = a.format.channel_count
+        for channel in 1..channels {
+            for i in 0..frames { buffer.floats[channel * frames + i] = buffer.floats[channel * a.size + i] }
+        }
+        buffer.floats.truncate(channels * frames)
+    }
+    .Some(Chunk { buffer, host_time: a.pending_time })
+}

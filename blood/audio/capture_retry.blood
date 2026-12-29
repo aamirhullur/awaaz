@@ -1,0 +1,20 @@
+/// Whether a capture that would not start on the chosen microphone tries the system default.
+namespace awaaz.audio
+
+// ADR 0003 D162
+/// True when a pinned device itself refused, gone or unable to start the engine, which the default input may still do; `.None` is a failure from outside capture.
+pub fn falls_back_to_default(after: Option<CaptureError>, pinned: bool) -> bool {
+    if !pinned { return false }
+    match after {
+        .Some(.DeviceGone { .. }) | .Some(.EngineFailed { .. }) => true
+        _ => false
+    }
+}
+
+/// Whether capturing from `device` pins it, which the engine does only for a device other than the default; `.None` is the default.
+pub fn is_pinned(device: Option<AudioDevice>) -> bool {
+    match device {
+        .Some(d) => !d.is_default
+        .None => false
+    }
+}
