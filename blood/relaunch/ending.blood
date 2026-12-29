@@ -1,0 +1,48 @@
+/// How the app ended.
+namespace awaaz.relaunch
+
+// ADR 0010 D77, D78
+@derive(Copy, Eq, Show)
+pub enum Ending { Exited(i32), Signaled(i32) }
+
+/// The signals by macOS's numbers, where the helper runs.
+pub const SIGHUP: i32 = 1
+pub const SIGINT: i32 = 2
+pub const SIGQUIT: i32 = 3
+pub const SIGILL: i32 = 4
+pub const SIGTRAP: i32 = 5
+pub const SIGABRT: i32 = 6
+pub const SIGFPE: i32 = 8
+pub const SIGKILL: i32 = 9
+pub const SIGBUS: i32 = 10
+pub const SIGSEGV: i32 = 11
+pub const SIGSYS: i32 = 12
+pub const SIGPIPE: i32 = 13
+pub const SIGTERM: i32 = 15
+pub const SIGXCPU: i32 = 24
+
+priv const NAMES: [(i32, str); 14] = [
+    (SIGHUP, "SIGHUP"), (SIGINT, "SIGINT"), (SIGQUIT, "SIGQUIT"), (SIGILL, "SIGILL"), (SIGTRAP, "SIGTRAP"), (SIGABRT, "SIGABRT"), (SIGFPE, "SIGFPE")
+    (SIGKILL, "SIGKILL"), (SIGBUS, "SIGBUS"), (SIGSEGV, "SIGSEGV"), (SIGSYS, "SIGSYS"), (SIGPIPE, "SIGPIPE"), (SIGTERM, "SIGTERM"), (SIGXCPU, "SIGXCPU")
+]
+
+// ADR 0012 D32
+pub fn Ending.from_wait_status(status: i32) -> Ending {
+    let signal = status & 0x7F
+    if signal == 0 { .Exited(status >> 8 & 0xFF) } else { .Signaled(signal) }
+}
+
+// ADR 0012 D31, D33
+pub fn Ending.is_intentional(e: Ending) -> bool {
+    match e { .Exited(status) => status == 0, .Signaled(signal) => signal == SIGTERM || signal == SIGINT || signal == SIGHUP }
+}
+
+pub fn Ending.text(e: Ending) -> str {
+    match e {
+        .Exited(status) => "exit status $status"
+        .Signaled(signal) => {
+            for (number, name) in NAMES { if number == signal { return "signal $signal ($name)" } }
+            "signal $signal"
+        }
+    }
+}

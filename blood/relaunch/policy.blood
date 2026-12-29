@@ -1,0 +1,25 @@
+/// Whether the app is opened again.
+namespace awaaz.relaunch
+
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    Leave
+    Relaunch
+    // ADR 0010 D79
+    GiveUp
+}
+
+// ADR 0012 D35
+pub const LIMIT: u64 = 3
+pub const WINDOW_MS: i64 = 120_000
+
+pub fn verdict_for(ending: Ending, relaunches: [i64], now_ms: i64) -> Verdict {
+    if ending.is_intentional() { .Leave } else if recent(relaunches, now_ms).len() < LIMIT { .Relaunch } else { .GiveUp }
+}
+
+// ADR 0010 D80
+pub fn recent(relaunches: [i64], now_ms: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for at in relaunches { if at <= now_ms && now_ms - at < WINDOW_MS { out.push(at) } }
+    out
+}

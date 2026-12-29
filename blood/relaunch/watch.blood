@@ -1,0 +1,58 @@
+/// Waits for the app to end and opens it again after a crash.
+namespace awaaz.relaunch
+
+/// The app being watched, and the system around it.
+pub service Watched {
+    // ADR 0010 D81
+    /// Waits for the app to end; none when it cannot be told how it did.
+    fn wait_for_end() -> Option<Ending>
+    fn now_ms() -> i64
+    /// Opens the app; false when it could not be opened.
+    fn relaunch() -> bool
+    fn alert(message: str)
+}
+
+// ADR 0012 D36
+/// Watches the app called `name` to its end and does what the policy says.
+pub fn watch(name: str) -> Verdict needs { Watched, awaaz.core.Defaults, std.Log } {
+    let ending = Watched.wait_for_end()
+    if ending is .None {
+        std.Log.error("could not read how the app ended, not relaunching")
+        return .Leave
+    }
+    let ending = ending ?? Ending.Exited(0)
+    let now = Watched.now_ms()
+    let recent = recent(relaunches(), now)
+    let verdict = verdict_for(ending, recent, now)
+    let reason = ending.text()
+    match verdict {
+        .Leave => std.Log.info("ended on purpose, $reason, not relaunching")
+        .Relaunch => {
+            let again = recent.len() + 1
+            recent.push(now)
+            save_relaunches(recent)
+            record_crash(now, reason)
+            std.Log.error("crashed, $reason, relaunching, $again of $LIMIT in 2 minutes")
+            if !Watched.relaunch() {
+                std.Log.error("crashed and could not be opened again")
+                Watched.alert(could_not_reopen(name))
+            }
+        }
+        .GiveUp => {
+            record_crash(now, reason)
+            std.Log.error("crashed, $reason, after $LIMIT relaunches in 2 minutes: a crash loop, not relaunching")
+            Watched.alert(crash_loop(name))
+        }
+    }
+    verdict
+}
+
+pub fn could_not_reopen(name: str) -> str { "$name crashed and could not open again. Open it from Applications to get it back." }
+
+pub fn crash_loop(name: str) -> str { "$name crashed ${LIMIT + 1} times in 2 minutes, so it stayed closed. Open it from Applications to get it back." }
+
+// ADR 0012 D40
+/// The AppleScript that shows an alert.
+pub fn alert_script(message: str, title: str) -> str { "display alert ${quoted(title)} message ${quoted(message)} as critical" }
+
+priv fn quoted(text: str) -> str { "\"${text.replace("\"", "\\\"")}\"" }
