@@ -1,0 +1,206 @@
+// ADR 0007 D99
+namespace awaaz.store
+
+const PIECES: [str; 24] = [
+    "plim", "Vorrel", "GRASK", "tarn", "100%", "a_b", "a\\b", "\"quoted\"", "it's", "caf\u{E9}",
+    "CAF\u{C9}", "cafe\u{301}", "\u{130}stanbul", "stra\u{DF}e", "\u{645}\u{631}\u{62D}",
+    "\u{6771}\u{4EAC}", "\u{1F600}", "\u{1F468}\u{200D}\u{1F469}", "%", "_", "\\", "*", "k", "\u{212A}",
+]
+
+const MORE_QUERIES: [str; 22] = [
+    "vorrel", "VORREL", "k", "K", "%%", "a%b", "a__", "\\%", "\\\\", "'", "\"", "\u{E9}", "\u{C9}", "\u{301}", "e", "tarn ",
+    "plim vorrel", "Notes", "notes", "quzz", "zz zz", "",
+]
+
+fn some_text(mut dice: Dice) -> str {
+    let out = ""
+    let count = dice.below(6)
+    for i in 0..count {
+        if i > 0 { out.push(" ") }
+        out.push(PIECES[dice.below(24)])
+    }
+    out
+}
+
+fn seed_search(s: TakeStore, count: u64, mut dice: Dice) needs { Hands } fails { TakeStoreError, std.os.Errno } {
+    let rows: Vec<TakeRow> = []
+    for index in 0..count {
+        let app: Option<str> = match dice.below(3) { 0 => .None, 1 => .Some("Notes"), _ => .Some("caf\u{E9}") }
+        let started_at_ms = START + dice.below(count).to_i64() * 1000
+        let raw_text = some_text(mut dice)
+        let final_text = some_text(mut dice)
+        rows.push(TakeRow.of(TakeRecord { id: std.Uuid.v4()?, started_at_ms, duration_ms: 1500, raw_text, final_text, mode: .Dictate, app_name: app }, START + index.to_i64() * 1000))
+    }
+    s.queue.write<()> { mut tx => try { for row in rows { row.insert(mut tx)? } } }?
+}
+
+/// What one read of the whole table finds, which the search in slices must find too.
+fn whole_scan(s: TakeStore, query: str, limit: i64, before_ms: i64) -> Vec<TakeRecord> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let pattern = like_pattern(query)
+    s.queue.read { mut tx => try {
+        records(tx.fetch("SELECT $LISTED FROM takes WHERE startedAt < ? AND (finalText LIKE ? ESCAPE '\\' OR rawText LIKE ? ESCAPE '\\' OR appName LIKE ? ESCAPE '\\') ORDER BY startedAt DESC, createdAt DESC LIMIT ?", [.Real(reference_s(before_ms)), .Text(pattern), .Text(pattern), .Text(pattern), .Int(limit)])?)?
+    } }?
+}
+
+fn search_all(s: TakeStore, query: str, limit: i64, before_ms: i64) -> Vec<TakeRecord> needs { awaaz.db.Db, std.sys.Clock } fails { TakeStoreError } {
+    s.search(query, limit, before_ms, { => true })? ?? []
+}
+
+test "a search in slices finds what one scan finds" {
+    provide { Machine } {
+        for count in [0u64, 1, 500, 1201] {
+            let desk = Desk.new()?
+            defer desk.release()
+            let dice = Dice { state: count + 7 }
+            seed_search(desk.store, count, mut dice)?
+            let most = count.to_i64() + 1
+            let all = ids_of(desk.store.takes(most, .None)?)
+            let queries: Vec<str> = []
+            for piece in PIECES { queries.push(piece.clone()) }
+            for query in MORE_QUERIES { if query.len() > 0 { queries.push(query.clone()) } }
+            for query in queries {
+                for limit in [1 + dice.below(60).to_i64(), most] {
+                    let before_ms = START + dice.below(count + 2).to_i64() * 1000
+                    let expected = whole_scan(desk.store, query, limit, before_ms)?
+                    assert search_all(desk.store, query, limit, before_ms)? == expected
+                    if limit <= count.to_i64() { continue }
+                    assert desk.store.takes_among(all, query, before_ms)? == expected
+                    let in_memory = desk.store.takes(most, .Some(before_ms))?
+                    in_memory.retain { take => TakeStore.holds(take.final_text, query) || TakeStore.holds(take.raw_text, query) || TakeStore.holds(take.app_name ?? "", query) }
+                    assert in_memory == expected
+                }
+            }
+        }
+    }
+}
+
+test "takes that started together are found once each" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let count = TakeStore.SEARCH_SLICE * 2 + 10
+        let rows: Vec<TakeRow> = []
+        for index in 0..count {
+            rows.push(TakeRow.of(plain_take(START + (if index < 20 { 0 } else { 1000 }), "plim")?, START + index % 7 * 1000))
+        }
+        desk.store.queue.write<()> { mut tx => try { for row in rows { row.insert(mut tx)? } } }?
+        let found = search_all(desk.store, "plim", count + 1, START + 2000)?
+        let ids: std.Set<str> = std.Set.new()
+        for take in found { ids.insert(awaaz.core.uuid_text(take.id)) }
+        assert ids.len().to_i64() == count
+        assert found == whole_scan(desk.store, "plim", count + 1, START + 2000)?
+    }
+}
+
+fn plain_take(started_at_ms: i64, text: str) -> TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    TakeRecord { id: std.Uuid.v4()?, started_at_ms, duration_ms: 1500, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate }
+}
+
+test "a search lets go of the store after every slice" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let dice = Dice { state: 3 }
+        seed_search(desk.store, (TakeStore.SEARCH_SLICE * 3 + 1).to_u64(), mut dice)?
+        let slices: u64 = 0
+        let found = desk.store.search("quzz", 201, FAR_FUTURE, { =>
+            assert !desk.store.queue.is_wanted()
+            slices += 1
+            true
+        })?
+        assert (found ?? []).len() == 0
+        assert slices >= 3
+    }
+}
+
+/// The takes of a search that changes takes between its slices, for the four sizes of slice the Swift test has.
+fn search_while_changing(s: TakeStore, takes: [TakeRecord], size: u64, mut changed: std.Set<str>) -> Vec<TakeRecord> needs { Hands } fails { TakeStoreError } {
+    let round: u64 = 0
+    let failure: Option<TakeStoreError> = .None
+    let found = s.search_in_slices("plim", 100, FAR_FUTURE, size.to_i64(), { =>
+        if round > 0 {
+            let done = try change_some(s, takes, round, size, mut changed)
+            if done is .Err(e) && failure is .None { failure = .Some(e.clone()) }
+        }
+        round += 1
+        true
+    })?
+    if failure is .Some(e) { fail e.clone() }
+    assert round > 3
+    found ?? []
+}
+
+fn change_some(s: TakeStore, takes: [TakeRecord], round: u64, size: u64, mut changed: std.Set<str>) needs { Hands } fails { TakeStoreError } {
+    let edge = std.num.min(round * size, 40)
+    let gone = takes[edge * 7 % 48].id
+    let back = takes[(edge * 5 + 1) % 48].clone()
+    let fixed = takes[(edge * 3 + 2) % 48].id
+    let new = TakeRecord { id: fresh_uuid()?, started_at_ms: START - (edge / 4).to_i64() * 1000, duration_ms: 1500, raw_text: "plim new", final_text: "plim new", mode: .Dictate }
+    for id in [gone, back.id, fixed, new.id] { changed.insert(awaaz.core.uuid_text(id)) }
+    if round == 2 { for take in takes[52..takes.len()] { changed.insert(awaaz.core.uuid_text(take.id)) } }
+    s.delete(gone)?
+    if s.take(back.id)? is .Some(_) {
+        s.delete(back.id)?
+        s.save(back, .None)?
+    }
+    if s.take(fixed)? is .Some(_) { s.update_text(fixed, if round % 2 == 0 { "plim" } else { "tarn" })? }
+    s.save(new, .None)?
+    if round == 2 { let _ = s.delete_takes(takes[52].started_at_ms, .None)? }
+}
+
+test "takes changed between slices lose and repeat no other take" {
+    provide { Machine } {
+        for size in [1u64, 2, 7, 10] {
+            let desk = Desk.new()?
+            defer desk.release()
+            let takes: Vec<TakeRecord> = []
+            let rows: Vec<TakeRow> = []
+            for index in 0..60i64 {
+                let take = plain_take(START - index / 4 * 1000, if index % 3 == 0 { "tarn" } else { "plim" })?
+                rows.push(TakeRow.of(take, START - index * 1000))
+                takes.push(take)
+            }
+            desk.store.queue.write<()> { mut tx => try { for row in rows { row.insert(mut tx)? } } }?
+            let changed: std.Set<str> = std.Set.new()
+            let found = search_while_changing(desk.store, takes, size, mut changed)?
+            let ids: std.Set<str> = std.Set.new()
+            for i in 0..found.len() {
+                ids.insert(awaaz.core.uuid_text(found[i].id))
+                assert i == 0 || found[i - 1].started_at_ms >= found[i].started_at_ms
+            }
+            assert ids.len() == found.len()
+            let still: u64 = 0
+            for take in takes {
+                let id = awaaz.core.uuid_text(take.id)
+                if take.final_text != "plim" || changed.contains(id) { continue }
+                still += 1
+                assert ids.contains(id)
+            }
+            assert still > 0
+            let again = desk.store.search_in_slices("plim", 100, FAR_FUTURE, size.to_i64(), { => true })? ?? []
+            assert again == whole_scan(desk.store, "plim", 100, FAR_FUTURE)?
+        }
+    }
+}
+
+test "more takes than a query holds variables are read by id" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = plain_take(START, "plim")?
+        desk.store.save(take, .None)?
+        let ids: Vec<std.Uuid> = []
+        for _ in 0..100_000 { ids.push(std.Uuid.v4()?) }
+        ids.push(take.id)
+        assert ids_of(desk.store.takes_among(ids, "plim", FAR_FUTURE)?) == [take.id]
+    }
+}
+
+test "a cancelled search reads nothing more" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.save(new_take(START)?, .None)?
+        assert desk.store.search("hello", 1, FAR_FUTURE, { => false })? is .None
+    }
+}
