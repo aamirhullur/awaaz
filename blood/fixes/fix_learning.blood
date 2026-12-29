@@ -1,0 +1,124 @@
+namespace awaaz.fixes
+
+/// How many pasted takes, and how many messages already announced, are remembered.
+pub const REMEMBERED_TAKES: u64 = 8
+/// How long after its message was sent a notice may still show.
+// ADR 0009 D7
+pub const FRESH_FOR_MS: i64 = 10_000
+// ADR 0009 D8
+pub const NOTICES_BEFORE_QUIET: u64 = 3
+pub const QUIET_WINDOW_MS: i64 = 600_000
+pub const REVERTS_BEFORE_REMOVAL: u64 = 2
+
+/// The parts of a stored rule that learning reads: the store's record holds more.
+@derive(Eq, Show)
+pub struct RuleOnRecord {
+    pub replacement: awaaz.core.Replacement
+    /// Whether Awaaz learned it, rather than the person typed it.
+    pub is_learned: bool = false
+    pub created_at_ms: Option<i64> = .None
+    pub app_name: Option<str> = .None
+}
+
+/// Whether a take can teach at all, so that its field is worth watching.
+pub fn can_teach(locale: str, from_fallback: bool, from_writing_mode: bool) -> bool {
+    awaaz.words.DictionaryMatcher.applies(locale) && !from_fallback && !from_writing_mode
+}
+
+/// The rule behind a dictionary word the matcher wrote over `heard`, when one can be named.
+// ADR 0009 D20
+pub fn rule_the_matcher_wrote(
+    term: str, heard: str, rules: [awaaz.core.Replacement], words: [str],
+) -> Option<awaaz.core.Replacement> {
+    let key = awaaz.core.Replacement.key(heard)
+    if rule_spoken(term, key, rules) is .Some(i) { return .Some(rules[i].clone()) }
+    for ending in ["'s", "\u{2019}s"] {
+        if !key.ends_with(ending) { continue }
+        if rule_spoken(term, key[0..key.len() - ending.len()], rules) is .Some(i) { return .Some(rules[i].clone()) }
+    }
+    if words.any({ w => w == term }) || key == awaaz.core.Replacement.key(term) { return .None }
+    let only: Option<u64> = .None
+    for i in 0..rules.len() {
+        if rules[i].written != term { continue }
+        if only is .Some(_) { return .None }
+        only = .Some(i)
+    }
+    match only { .Some(i) => .Some(rules[i].clone()), .None => .None }
+}
+
+priv fn rule_spoken(term: str, key: view str, rules: [awaaz.core.Replacement]) -> Option<u64> {
+    for i in 0..rules.len() {
+        if rules[i].written == term && awaaz.core.Replacement.key(rules[i].spoken) == key { return .Some(i) }
+    }
+    .None
+}
+
+/// The place in `records` of the rule a misfire is about: of the rules writing the matcher's word, a
+/// learned one first.
+pub fn record_of(misfire: FixMisfire, records: [RuleOnRecord]) -> Option<u64> {
+    let first: Option<u64> = .None
+    for i in 0..records.len() {
+        let rule = records[i].replacement
+        match misfire {
+            .Replacement(fired) => { if rule.spoken == fired.spoken { return .Some(i) } }
+            .Matcher(term) => {
+                if rule.written != term { continue }
+                if records[i].is_learned { return .Some(i) }
+                if first is .None { first = .Some(i) }
+            }
+        }
+    }
+    first
+}
+
+/// Whether a rule the person changed back `reverts` times is taken out without asking.
+// ADR 0009 D27
+pub fn is_removed_after(record: RuleOnRecord, reverts: u64) -> bool {
+    record.is_learned && reverts >= REVERTS_BEFORE_REMOVAL
+}
+
+/// The rule and where it came from, as the notice says it; days are those of a clock `offset_ms`
+/// ahead of UTC.
+pub fn RuleOnRecord.describe(r: RuleOnRecord, offset_ms: i64) -> str {
+    "${r.replacement.spoken} to ${r.replacement.written}, ${r.origin(offset_ms)}"
+}
+
+pub fn RuleOnRecord.origin(r: RuleOnRecord, offset_ms: i64) -> str {
+    let day = match r.created_at_ms { .Some(ms) => ", ${short_day(ms + offset_ms)}", .None => "" }
+    if !r.is_learned { return "added by you${day}" }
+    match r.app_name { .Some(app) => "learned in ${app}${day}", .None => "learned${day}" }
+}
+
+/// British short months, as the app's "d MMM" writes them.
+priv const MONTHS: [str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
+]
+
+/// The day of `ms` as "5 Mar".
+@overflow(wrap)
+priv fn short_day(ms: i64) -> str {
+    let days = if ms >= 0 { ms / 86_400_000 } else { (ms - 86_399_999) / 86_400_000 }
+    // Days from 1 March of year 0, in eras of 400 years.
+    let shifted = days + 719_468
+    let era = if shifted >= 0 { shifted / 146_097 } else { (shifted - 146_096) / 146_097 }
+    let of_era = shifted - era * 146_097
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year + year / 4 - year / 100)
+    let march_month = (5 * of_year + 2) / 153
+    let day = of_year - (153 * march_month + 2) / 5 + 1
+    "${day} ${MONTHS[((march_month + 2) % 12).to_u64()]}"
+}
+
+/// Where the caret stood after the one place `typed` is in the region's last text, in the field's
+/// UTF-16 units, so that undo can take the word back; `.None` when it is there twice or not at all.
+pub fn put_back_caret(typed: str, final_text: str, region_start_utf16: u64) -> Option<u64> {
+    if typed.is_empty() { return .None }
+    let .Some(at) = found_in(final_text, typed) else { return .None }
+    let end = at + typed.len()
+    if found_in(final_text[end..], typed) is .Some(_) { return .None }
+    .Some(region_start_utf16 + awaaz.core.utf16_offset(final_text, end))
+}
+
+priv fn found_in(text: view str, part: str) -> Option<u64> {
+    match try text.find(part) { .Ok(at) => .Some(at), .Err(_) => .None }
+}
