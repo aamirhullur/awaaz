@@ -630,3 +630,66 @@ extension MicrophoneLossTests {
         #expect(!bridge.isRunning)
     }
 }
+
+// ADR 0003 D230
+extension MicrophoneLossTests {
+    static let mixer = AudioDevice(
+        id: 30, uid: "mixer", name: "Mixer", isDefault: true, transport: .virtual)
+    static let jack = AudioDevice(
+        id: 31, uid: "jack", name: "Jack Headset", isDefault: true, transport: .builtIn)
+
+    private func choosing(
+        _ sources: [AudioDeviceID: any CaptureSource], among devices: [AudioDevice], lidClosed: Bool
+    ) -> MicrophoneCapture {
+        MicrophoneCapture(
+            open: { device throws(CaptureError) in
+                guard let source = sources[device.id] else { throw .deviceGone(device) }
+                return source
+            },
+            bridge: { AudioDevices.bridge(for: $0, from: devices, lidClosed: lidClosed) },
+            authorization: { .authorized },
+            next: {
+                AudioDevices.next(priority: $0, without: $1, from: devices, lidClosed: lidClosed)
+            },
+            systemDefault: { devices.first(where: \.isDefault) })
+    }
+
+    @Test(arguments: [false, true], [1, MicrophoneCapture.openingLimit + 2])
+    func aRefusalAtThePressEndsOnTheSystemDefaultWhateverItIs(
+        lidClosed: Bool, refusing: Int
+    ) async throws {
+        let standing = lidClosed ? Self.jack : Self.mixer
+        let named = (1...refusing).map { number in
+            AudioDevice(
+                id: AudioDeviceID(40 + number), uid: "named-\(number)", name: "Named \(number)",
+                isDefault: false, transport: .usb)
+        }
+        let microphone = ScriptedSource()
+        let capture = choosing(
+            [standing.id: microphone], among: named + [standing], lidClosed: lidClosed)
+        let moves = Moves()
+        let stream = try await capture.start(
+            device: named[0], pressed: .now, preRoll: true, priority: named.map(\.uid),
+            moved: { moves.add($0) })
+        microphone.deliver(try block(1))
+        #expect(await capture.stop() == CaptureSummary(device: standing))
+        #expect(await numbers(stream) == [1])
+        #expect(moves.all == [standing])
+    }
+
+    @Test(arguments: [false, true])
+    func aLossMidTakeEndsTheTakeAndDoesNotRecordSilence(lidClosed: Bool) async throws {
+        let standing = lidClosed ? Self.jack : Self.mixer
+        let (first, silent) = (ScriptedSource(), ScriptedSource())
+        let capture = choosing(
+            [Self.travel.id: first, standing.id: silent], among: [Self.travel, standing],
+            lidClosed: lidClosed)
+        let stream = try await start(capture, on: Self.travel)
+        first.deliver(try block(1))
+        first.end(.gone)
+        #expect(await eventually { capture.failure == .deviceGone(Self.travel) })
+        await capture.stop()
+        #expect(await numbers(stream) == [1])
+        #expect(silent.starts == 0)
+    }
+}
