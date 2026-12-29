@@ -36,7 +36,7 @@ pub fn UnifiedBatchLayout.chunk_starts(l: UnifiedBatchLayout, total_samples: u64
 
 /// What hears a stretch of a take whole: the loaded models, or a fake in tests.
 pub service WholeTakeHearing {
-    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings fails { AsrError }
+    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings from {} fails { AsrError }
 }
 
 /// A transcript and the per-token timings behind it.
