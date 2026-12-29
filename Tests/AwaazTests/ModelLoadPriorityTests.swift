@@ -20,7 +20,7 @@ import Testing
         return code.matches(of: task).compactMap { match in
             let open = code.utf8.distance(from: code.startIndex, to: match.range.upperBound) - 1
             let body = String(
-                decoding: bytes[open...IdleFreeTests.closing(bytes, from: open)], as: UTF8.self)
+                decoding: bytes[open...SourceScan.closing(bytes, from: open)], as: UTF8.self)
             guard body.contains(loads),
                 !code[match.range].contains(SourceScan.regex(#"priority\s*:\s*\.userInitiated\b"#))
             else { return nil }

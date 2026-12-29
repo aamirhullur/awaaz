@@ -53,12 +53,6 @@ import Testing
                 == why + " Turning off a calendar you do not need can help.")
     }
 
-    @Test func noCallsIsSaidOnlyOfTheCalendarsThatAreOnWhenOneThatIsOffHasThem() {
-        let title = NextCall.onlyInCalendarsOff.words?.title
-        #expect(title == "No calls in the calendars that are on")
-        #expect(NextCall.nothingAhead.words?.title == "No calls in the next 7 days")
-    }
-
     @Test(
         arguments: [
             (

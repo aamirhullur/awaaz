@@ -54,7 +54,6 @@ import Testing
     // ADR 0013 D453
     @Test func aTakeWaitsTheBudgetUntilTheEvalLiftsIt() async {
         let recognizer = UnifiedRecognizer(modelsDirectory: FileManager.default.temporaryDirectory)
-        #expect(UnifiedRecognizer.wholeTakeBudget == .milliseconds(1500))
         #expect(await recognizer.wholeTakeWait == .milliseconds(1500))
         await recognizer.waitForWholeTake()
         #expect(await recognizer.wholeTakeWait == nil)

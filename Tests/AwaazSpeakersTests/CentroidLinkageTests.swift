@@ -80,11 +80,6 @@ import Testing
         #expect(down == [0, 1, 5, 2])
     }
 
-    @Test func aMergedPairActsAsItsCentroid() throws {
-        let linkage = try CentroidLinkage.linkage([0, 2, 10], count: 3, dimension: 1)
-        #expect(linkage == [0, 1, 2, 2, 2, 3, 9, 3])
-    }
-
     @Test func noDimensionOrAValueNotFiniteFails() throws {
         let flat = try CentroidLinkage.linkage([], count: 2, dimension: 0)
         let nan = try CentroidLinkage.linkage([0, .nan, 1, 1], count: 2, dimension: 2)

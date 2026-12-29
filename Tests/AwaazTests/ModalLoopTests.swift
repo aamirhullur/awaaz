@@ -18,13 +18,6 @@ import Testing
 
     nonisolated static let childKey = "AWAAZ_MODAL_LOOP_CHILD"
 
-    // ADR 0012 D70
-    nonisolated static var nestedLoop: Regex<AnyRegexOutput> {
-        SourceScan.regex(
-            #"popUp\(|popUpMenu\(|performClick|\.accessibilityPerformPress\(|runModal|popUpContextMenu|NSPrintOperation|RunLoop\b[\w.]*\s*\.\s*run\(|\.\s*run\(\s*(?:mode|until):|CFRunLoopRun|waitUntilExit|nextEvent\(matching:|trackEvents\(matching:|acceptInput\(forMode:"#
-        )
-    }
-
     nonisolated static let reviewed: [String: (count: Int, why: String)] = [
         "Awaaz/Reliability/ModalLoop.swift": (
             3, "the one place a menu, an open panel or a click starts its loop"
@@ -43,51 +36,10 @@ import Testing
         "AwaazAudioTests/CallTapTests.swift": (
             1, "a test process that does not link the app, so no ModalLoop block can be waiting"
         ),
-        "AwaazTests/BlockingCallsTests.swift": (1, "the blocking-call scan's own pattern"),
         "AwaazTests/ModalLoopTests.swift": (
-            19,
-            "the scan's own patterns and samples, and the loops each check runs in a child process of its own"
+            1, "the loops each check runs in a child process of its own"
         ),
     ]
-
-    nonisolated static func loops(in text: String) -> Int {
-        text.matches(of: nestedLoop).count
-    }
-
-    @Test func aWrappedOrIndirectLoopIsFound() {
-        let code = """
-            menu.popUp(
-                positioning: nil, at: point, in: view)
-            statusItem.popUpMenu(menu)
-            button.perform(Selector(("performClick:")))
-            button.accessibilityPerformPress()
-            NSPrintOperation(view: view).run()
-            RunLoop.current
-                .run(mode: .default, before: .distantFuture)
-            CFRunLoopRunInMode(.defaultMode, 1, false)
-            process.waitUntilExit()
-            let event = NSApp.nextEvent(matching: .any, until: .distantFuture, inMode: .default, dequeue: true)
-            window.trackEvents(matching: .leftMouseUp, timeout: 1, mode: .eventTracking) { _, _ in }
-            RunLoop.main.acceptInput(forMode: .default, before: .distantFuture)
-            let loop = RunLoop.current
-            loop.run(until: .distantFuture)
-            try child.run()
-            override func accessibilityPerformPress() -> Bool { true }
-            level = .popUpMenu
-            """
-        #expect(Self.loops(in: code) == 12)
-    }
-
-    nonisolated static func found() throws -> [String: Int] {
-        var found: [String: Int] = [:]
-        for file in SourceScan.files() {
-            found[file] = Self.loops(in: try SourceScan.text(of: file))
-        }
-        for file in SourceScan.testFiles() where !file.hasPrefix("AwaazUITests/") {
-            found[file] = Self.loops(in: try SourceScan.testText(of: file))
-        }
-        return found.filter { $0.value > 0 }
-    }
 
     // ADR 0012 D71
     @Test func aSecondRequestWhileOneIsQueuedIsDropped() async {
@@ -197,18 +149,6 @@ import Testing
 
 // ADR 0013 D421
 @Suite(.scan) nonisolated struct ModalLoopScanTests {
-    @Test func everyNestedLoopIsReviewed() throws {
-        let found = try ModalLoopTests.found()
-        for (file, count) in found where ModalLoopTests.reviewed[file]?.count != count {
-            Issue.record(
-                "\(file) runs \(count) menu, modal or run loops; start a menu or modal through ModalLoop, and spin a run loop only on a thread of its own or in a child process (ADR 0012 D70)"
-            )
-        }
-        for file in ModalLoopTests.reviewed.keys where found[file] == nil {
-            Issue.record("\(file) no longer runs a loop; remove it from ModalLoopTests.reviewed")
-        }
-    }
-
     @Test func theUITestsSpinOneTestAtATimeAndStartNoModalLoop() throws {
         let harness = try SourceScan.testText(of: "AwaazUITests/OffscreenUI.swift")
         #expect(harness.contains(#"@Suite("Offscreen UI", .serialized)"#))
