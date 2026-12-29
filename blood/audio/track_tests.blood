@@ -101,7 +101,7 @@ test "a microphone that goes away gives way to the next pick" {
         let track = TrackMicrophone { }
         let out: Vec<CapturedBuffer> = []
         track.start([built_in_mic(false), yeti(true)], false, .Authorized, mut out)?
-        refuse(room, mic(5))
+        refuse(room, .Device { id: 5, is_track: true })
         track.capture.receive(FromInput { input: latest(room, "5"), event: .Ended { ending: .Gone } }, mut out)
         assert opened(room, "5").len() == 2
         assert track.capture.refusal.is_some()
@@ -268,5 +268,22 @@ test "a tap's second start is refused and its stop closes the input once" {
         assert stops(room, latest(room, "41")) == 1
         tap.capture.stop(mut out)
         assert stops(room, latest(room, "41")) == 1
+    }
+}
+
+// ADR 0003 D191
+test "the microphone of a track is read in pieces that end where the host clock jumps, a take's is not" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        track.start([built_in_mic(true), yeti(false)], false, .Authorized, mut out)?
+        track.follow([built_in_mic(false), yeti(true)], false, mut out)
+        track.capture.stop(mut out)
+        let take = MicrophoneCapture.new()
+        take.start(.Some(yeti(true)), CaptureRoom { devices: [yeti(true)], authorization: .Authorized, now: 0 }, 0, true, mut out)?
+        let _ = take.stop(mut out)
+        assert splits(room) == [true, true, false]
     }
 }

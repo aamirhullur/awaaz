@@ -70,7 +70,7 @@ priv const RING: u64 = 24_000_000
 priv const READY_STALE: u64 = 7_200_000
 // ADR 0003 D86
 /// The buffers a take's reader may fall behind by before the oldest is dropped.
-pub const STREAM_CAPACITY: u64 = 64
+pub const STREAM_CAPACITY: u64 = 320
 
 // ADR 0003 D82
 pub fn ReleaseTail.for_device(device: AudioDevice) -> ReleaseTail {

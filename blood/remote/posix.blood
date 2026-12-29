@@ -62,6 +62,7 @@ pub fn open_lock(path: str) -> std.os.Fd needs { std.os.Libc } fails { RemoteErr
 // ADR 0015 D2
 pub fn listen_at(path: str) -> std.os.Fd needs { Sockets } fails { RemoteError } {
     let staging = "$path.new"
+    check_path(staging)?
     for place in [staging.clone(), path.clone()] { if entry_at(place)? is .Other { fail .Occupied(place.clone()) } }
     std.os.unlink_quiet(staging)
     let fd = match try std.os.unix_listen(staging, 16) { .Ok(fd) => fd, .Err(e) => fail system("bind", e) }

@@ -135,8 +135,8 @@ priv fn open_target(id: u64, target: awaaz.audio.InputTarget, out: std.sync.Sink
     needs { CoreAudio, Memory, Objc, std.sys.Threads } fails { awaaz.audio.CaptureError }
 {
     match target {
-        .Device { id: device } => {
-            let input = DeviceInput.start(id, device, false, out)?
+        .Device { id: device, .. } => {
+            let input = DeviceInput.start(id, device, target.splits_on_clock_break(), out)?
             OpenInput { id, input, tapped: .None }
         }
         .Processes { objects } => {
@@ -144,7 +144,7 @@ priv fn open_target(id: u64, target: awaaz.audio.InputTarget, out: std.sync.Sink
                 .Ok(made) => made
                 .Err(reason) => fail failed("call: $reason")
             }
-            match move try DeviceInput.start(id, tapped.device, true, out) {
+            match move try DeviceInput.start(id, tapped.device, target.splits_on_clock_break(), out) {
                 .Ok(input) => OpenInput { id, input, tapped: .Some(tapped) }
                 .Err(error) => {
                     tapped.close()
