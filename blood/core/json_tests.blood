@@ -84,3 +84,10 @@ test "a heard word round trips" {
     assert text == "{\"text\":\"caf\u{e9},\",\"start\":1.25,\"end\":2.0,\"confidence\":0.9,\"alternatives\":[{\"text\":\"cafe\",\"score\":0.1}]}"
     assert std.json.decode<HeardWord>(text)? == word
 }
+
+test "a date past every calendar reads without a trap" {
+    for text in ["1e300", "-1e300", "9.3e15"] {
+        let date = std.json.decode<SwiftDate>(text)?
+        assert date.ms > 0 != text.starts_with("-")
+    }
+}

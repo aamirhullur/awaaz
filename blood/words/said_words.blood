@@ -114,7 +114,7 @@ pub fn SaidWords.is_filler(word: [u8]) -> bool { in_word_table(FILLER_TABLE, FIL
 
 /// Appends the words of `raw`, a stretch of text without white space.
 pub fn Said.push_all(mut out: Vec<Said>, raw: str) {
-    let text = lowercased(raw)
+    let text = composed(lowercased(raw))
     if text.contains("\u{2019}") { text = text.replace("\u{2019}", "'") }
     let first = text.len()
     let last: u64 = 0

@@ -100,3 +100,7 @@ test "a take past one row of bits lines up" {
     assert SaidWords.keeps(write, input)
     assert !SaidWords.keeps("$write extra", input)
 }
+
+test "a write that composes an accent otherwise keeps its word" {
+    assert SaidWords.keeps("Meet at the caf\u{E9}.", "meet at the cafe\u{301}")
+}

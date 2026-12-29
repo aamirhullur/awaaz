@@ -35,7 +35,8 @@ priv fn push_ascii_letters(mut out: std.bytes.Bytes, word: str) {
     let at: u64 = 0
     while at < word.len() {
         let g = glyph_at(word, at)
-        if g.single {
+        // U+0130 lowercases to an i with a mark, no ASCII letter.
+        if g.single && g.c != 0x130 {
             let c = lower_scalar(g.c)
             if c < 128 && is_letter(c) { out.push_byte(c.to_u8() | 32) }
         }

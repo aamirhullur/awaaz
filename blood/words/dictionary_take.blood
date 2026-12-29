@@ -107,7 +107,7 @@ priv fn drop_quotes(mut letters: std.bytes.Bytes, from: u64) {
 @cold
 priv fn push_wide_word(mut take: HeardTake, text: str, lo: u64, hi: u64) {
     let word: view str = text[lo..hi]
-    let whole = lowercased(word)
+    let whole = composed(lowercased(word))
     let kind: u8 = IS_WIDE
     let lowered: view str = whole
     if whole.ends_with("'s") && character_count(word) > 3 && !CommonWords.contains(whole) {
