@@ -26,20 +26,46 @@ fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, room: f32, in
 
 const LONGEST_CUT: u64 = 60
 
-/// How many lines `text` takes in `room`, broken at its spaces as the engine breaks it.
-fn line_count<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, room: f32) -> u64 {
+/// The lines `text` takes in `room`. AppKit moves a word down rather than leave the last one alone, and the engine does not.
+fn broken<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, room: f32) -> Vec<str> {
     let font = t.font(0.0)
-    let space = v.measure_text("a a", font) - v.measure_text("aa", font)
-    let lines: u64 = 1
-    let used: f32 = 0.0
+    let lines: Vec<str> = []
+    let line = ""
     for word in text.split(" ") {
-        let width = v.measure_text(word, font)
-        if used > 0.0 && used + space + width > room {
-            lines += 1
-            used = width
-        } else { used += (if used > 0.0 { space } else { 0.0 }) + width }
+        let longer = if line.is_empty() { word.clone() } else { "${line} ${word}" }
+        if !line.is_empty() && v.measure_text(longer, font) > room {
+            lines.push(line.clone())
+            line = word.clone()
+        } else { line = longer }
     }
+    let count = lines.len()
+    if count > 0 && !line.contains(" ") && lines[count - 1].contains(" ") {
+        let words: Vec<str> = lines[count - 1].split(" ")
+        let last = words[words.len() - 1].clone()
+        let moved = "${last} ${line}"
+        if v.measure_text(moved, font) <= room {
+            let above = lines[count - 1].clone()
+            lines[count - 1] = above[0..above.len() - last.len() - 1].clone()
+            line = moved
+        }
+    }
+    lines.push(line)
     lines
+}
+
+/// Lines as one text.
+fn stacked(lines: [str]) -> str {
+    let out = ""
+    for i in 0..lines.len() { out = if i == 0 { lines[i].clone() } else { "${out}\n${lines[i]}" } }
+    out
+}
+
+/// `text` in at most two lines, the second cut where there is more.
+fn two_lines<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, room: f32) -> str {
+    let lines = broken(mut v, text, t, room)
+    if lines.len() < 3 { return stacked(lines) }
+    let rest = text[lines[0].len() + 1..text.len()].clone()
+    "${lines[0]}\n${fitted(mut v, rest, t, room, false)}"
 }
 
 /// The surface of the panel, its cards and its tag: a floating window's fill and its two edges.

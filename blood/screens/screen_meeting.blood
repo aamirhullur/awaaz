@@ -133,7 +133,8 @@ priv fn sample_panel(name: str) -> MeetingPanel {
         }
         "scrolled-up" => {
             p.list.resized(1360.0, p.lines_visible().to_f64(), 0)
-            p.list.wheeled(0.0, -300.0, true, 0)
+            p.list.wheeled(0.0, -1360.0, true, 0)
+            p.minute = 0
         }
         _ => {}
     }

@@ -16,7 +16,7 @@ priv fn row_height<Msg>(mut v: ui.View<Msg>, row: awaaz.models.ExcerptRow, is_fl
         .Dictation => DIVIDER_HEIGHT
         .Line { text, .. } => {
             let t = awaaz.look.Meeting.LINE
-            let lines = line_count(mut v, text, t, text_room(is_flagged)).to_f32()
+            let lines = broken(mut v, text, t, text_room(is_flagged)).len().to_f32()
             lines * t.line() + (lines - 1.0) * awaaz.look.Meeting.LINE_SPACING
         }
     }
@@ -60,7 +60,7 @@ fn panel_lines(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, p: MeetingPanel, na
             let flagged = p.excerpt.flagged()
             let count = p.excerpt.rows.len()
             let clip = v.style(ui.Style { clip_children: true })
-            let at = ui.ListAt { first: 0, end: count, anchor: 0, top: -offset, sticky: .None, count }
+            let at = ui.ListAt { first: 0, end: count, anchor: 0, top: 1.0 - offset, sticky: .None, count }
             v.list("rows", ui.Box { h: .Fixed(visible), style: clip }, at) { mut v =>
                 for i in 0..count {
                     // The engine puts the lines' spacing above the first line too.
@@ -140,11 +140,12 @@ fn panel_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, row: awaaz.models.Exc
     let ink = if track == .You { l.listening() } else if is_named { l.text_secondary() } else { l.text_tertiary() }
     let t = awaaz.look.Meeting.SPEAKER
     v.row("line", ui.Box {}) { mut v =>
-        v.row("speaker", ui.Box { w: .Fixed(awaaz.look.Meeting.SPEAKER_WIDTH), pad: ui.Insets { top: awaaz.look.Meeting.LINE_SPACING + 1.0 } }) { mut v =>
+        v.row("speaker", ui.Box { w: .Fixed(awaaz.look.Meeting.SPEAKER_WIDTH), pad: ui.Insets { top: awaaz.look.Meeting.LINE_SPACING - 1.0 } }) { mut v =>
             let name = fitted(mut v, shown, t, awaaz.look.Meeting.SPEAKER_WIDTH - awaaz.look.Meeting.SPEAKER_GAP, shown.contains(" "))
             l.text(mut v, "text", name, t, ink)
         }
-        l.paragraph(mut v, "text", text, awaaz.look.Meeting.LINE, awaaz.look.Meeting.LINE_SPACING, awaaz.look.Meeting.LINE_SPACING, 0.0, if is_paused { l.text_secondary() } else { l.text_primary() })
+        let said = stacked(broken(mut v, text, awaaz.look.Meeting.LINE, text_room(is_flagged)))
+        l.paragraph(mut v, "text", said, awaaz.look.Meeting.LINE, awaaz.look.Meeting.LINE_SPACING, awaaz.look.Meeting.LINE_SPACING, 0.0, if is_paused { l.text_secondary() } else { l.text_primary() })
         if is_flagged {
             v.row("flag", ui.Box { w: .Hug, pad: ui.Insets { left: awaaz.look.Meeting.FLAG_GAP, top: awaaz.look.Meeting.LINE_SPACING } }) { mut v => l.symbol(mut v, "symbol", awaaz.look.Symbol.MEETING_MARK, t, l.accent()) }
         }
