@@ -1,0 +1,45 @@
+namespace awaaz.fixes
+
+// ADR 0011 D336
+priv fn pane() -> Rect { Rect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 } }
+
+priv fn place(x: f64, y: f64, width: f64, bounds: Rect) -> FixBarPlacement {
+    FixBarPlacement.new(
+        Rect { x, y, width, height: 22.0 }, bounds
+        FixBarMetrics { width: 60.0, height: 34.0, gap: 2.0, margin: 8.0, arrow_inset: 20.0 })
+}
+
+test "itSitsJustAboveTheSelectionCentredOnIt" {
+    let p = place(150.0, 88.0, 60.0, pane())
+    assert p.edge is .Above
+    assert p.frame == Rect { x: 150.0, y: 52.0, width: 60.0, height: 34.0 }
+    assert p.arrow_x == 30.0
+}
+
+test "tooCloseToTheTopItGoesBelowWithTheArrowUp" {
+    let p = place(150.0, 20.0, 60.0, pane())
+    assert p.edge is .Below
+    assert p.frame.y == 44.0
+    assert !p.frame.intersects(Rect { x: 150.0, y: 20.0, width: 60.0, height: 22.0 })
+}
+
+test "theTopIsThePanesNotTheTexts" {
+    let p = place(150.0, 0.0, 60.0, Rect { x: 0.0, y: -40.0, width: 400.0, height: 300.0 })
+    assert p.edge is .Above && p.frame.y == -36.0
+}
+
+test "nearTheLeadingSideItStaysInsideWithTheArrowOnTheWords" {
+    let p = place(0.0, 88.0, 30.0, pane())
+    assert p.frame.x == 8.0 && p.arrow_x == 20.0
+}
+
+test "nearTheTrailingSideItStaysInsideWithTheArrowOnTheWords" {
+    let p = place(356.0, 88.0, 20.0, pane())
+    assert p.frame.max_x() == 392.0 && p.arrow_x == 34.0
+}
+
+test "theArrowNeverLeavesTheStraightPartOfThePill" { assert place(396.0, 88.0, 4.0, pane()).arrow_x == 40.0 }
+
+test "aPaneNarrowerThanTheBarKeepsItsLeadingEdge" {
+    assert place(10.0, 88.0, 20.0, Rect { x: 0.0, y: 0.0, width: 50.0, height: 300.0 }).frame.x == 8.0
+}

@@ -28,12 +28,29 @@ priv fn build_byte_class() -> [u8; 256] {
     out
 }
 
+const EACH: u64 = 0x0101010101010101
+
+/// The high bit of each byte of `x` that is no ASCII letter.
+@inline
+@overflow(wrap)
+fn not_letters(x: u64) -> u64 {
+    let seven = (x | (EACH * 32)) & (EACH * 127)
+    ~((seven + EACH * 31) & ~(seven + EACH * 5) & ~x) & (EACH * 128)
+}
+
 /// The end of the word that has a character before `at`, or `at` when the word stops there.
 @inline
 @overflow(wrap)
 priv fn word_end(s: str, b: [u8], from: u64) -> u64 {
     let n = b.len()
     let at = from
+    while at + 8 <= n {
+        let others = not_letters(std.bytes.load_u64_le(b, at))
+        at += if others == 0 { 8 } else { std.u64.trailing_zeros(others) >> 3 }
+        if others != 0 { break }
+    }
+    // A mark on the last letter is part of it.
+    if at > from && at < n && b[at] >= 128 { at -= 1 }
     while at < n {
         let class = BYTE_CLASS[b[at]]
         if class == CLASS_WORD {
@@ -118,6 +135,5 @@ pub fn TextToken.text(t: TextToken, source: str) -> view str from { source } {
 
 /// What a separator says: one space for any white space, else the marks without the space around them.
 pub fn TextToken.normalize(separator: str) -> str {
-    let trimmed = separator.trim_view()
-    if trimmed.is_empty() { " " } else { trimmed.to_owned() }
+    if awaaz.core.is_blank(separator) { " " } else { awaaz.core.trimmed(separator).to_owned() }
 }

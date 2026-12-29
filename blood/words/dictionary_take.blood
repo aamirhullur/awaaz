@@ -135,31 +135,40 @@ priv fn push_wide_word(mut take: HeardTake, text: str, lo: u64, hi: u64) {
     })
 }
 
-priv const EACH: u64 = 0x0101010101010101
-
-/// Appends the word at `at` when it is up to seven ASCII letters and nothing else, as four in five
+/// Appends the word at `at` when it is up to fifteen ASCII letters and nothing else, as nearly all
 /// are, eight bytes at a time; its end, or `at` when it is another kind of word.
 @inline
 @overflow(wrap)
-priv fn HeardTake.push_short_word(mut take: HeardTake, b: [u8], at: u64) -> u64 {
-    if at + 8 > b.len() { return at }
+priv fn HeardTake.push_plain_word(mut take: HeardTake, b: [u8], at: u64) -> u64 {
+    if at + 16 > b.len() { return at }
     let x = std.bytes.load_u64_le(b, at)
-    let low = x | (EACH * 32)
-    let seven = low & (EACH * 127)
-    let is_letter = (seven + EACH * 31) & ~(seven + EACH * 5) & ~x & (EACH * 128)
-    let others = is_letter ^ (EACH * 128)
-    if others == 0 { return at }
-    let bits = std.u64.trailing_zeros(others) & 56
-    let size = bits >> 3
-    if size == 0 || BYTE_CLASS[b[at + size]] != CLASS_OTHER { return at }
-    let inside = (1u64 << bits) - 1
-    let word = low & inside
-    let has_lowercase = x & (EACH * 32) & inside
-    let kind: u8 = if has_lowercase == 0 { IS_CAPITALS } else { 0 }
-    if in_short_table(word) { kind |= IS_COMMON }
+    let others = not_letters(x)
     let from = take.letters.len()
-    take.letters.push_u64_le(word)
-    take.letters.truncate(from + size)
+    let size: u64 = 0
+    let kind: u8 = 0
+    if others != 0 {
+        let bits = std.u64.trailing_zeros(others) & 56
+        size = bits >> 3
+        if size == 0 || BYTE_CLASS[b[at + size]] != CLASS_OTHER { return at }
+        let inside = (1u64 << bits) - 1
+        let word = (x | (EACH * 32)) & inside
+        if x & (EACH * 32) & inside == 0 { kind = IS_CAPITALS }
+        if in_short_table(word) { kind |= IS_COMMON }
+        take.letters.push_u64_le(word)
+        take.letters.truncate(from + size)
+    } else {
+        let y = std.bytes.load_u64_le(b, at + 8)
+        let rest = not_letters(y)
+        if rest == 0 { return at }
+        let bits = std.u64.trailing_zeros(rest) & 56
+        size = 8 + (bits >> 3)
+        if BYTE_CLASS[b[at + size]] != CLASS_OTHER { return at }
+        if (x | (y & ((1u64 << bits) - 1))) & (EACH * 32) == 0 { kind = IS_CAPITALS }
+        take.letters.push_u64_le(x | (EACH * 32))
+        take.letters.push_u64_le(y | (EACH * 32))
+        take.letters.truncate(from + size)
+        if CommonWords.contains(take.letters.view_of()[from..]) { kind |= IS_COMMON }
+    }
     take.words.push(HeardWord {
         lo: at.to_u32(), hi: (at + size).to_u32(), letters_lo: from.to_u32(), letters_hi: (from + size).to_u32()
         count: size.to_u32(), kind, link: 0, written: 0
@@ -175,7 +184,7 @@ priv fn take_from(text: str, m: DictionaryMatcher) -> HeardTake {
     }
     let at = word_start(text, b, 0)
     while at < n {
-        let end = take.push_short_word(b, at)
+        let end = take.push_plain_word(b, at)
         if end == at {
             end = word_end(text, b, at)
             take.push_word(text, at, end)

@@ -42,3 +42,18 @@ test "aKeysHashIsTheHashOfTheKey" {
         last = word.replace("'", "")
     }
 }
+
+test "theHashHoldsForLettersInAnyOrder" {
+    let r = BenchRandom { state: 3 }
+    let alphabet: [u8] = b"ttsscchhggddnkpwiaeyxbmzl"
+    for _ in 0..40_000 {
+        let low = std.bytes.Bytes.new()
+        for _ in 0..1 + r.below(7) { low.push_byte(alphabet[r.below(25)]) }
+        let key = std.bytes.Bytes.new()
+        PhoneticKey.push(mut key, low)
+        std.test.assert_eq(low.to_str() ?? "", hash_of_sound(low).hash, hash_of_key(key))
+        let soft = false
+        for c in key.view_of() { soft = soft || c == 'W' || c == 'H' || c == 'Y' }
+        assert hash_of_sound(low).has_soft == soft
+    }
+}

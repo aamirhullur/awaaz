@@ -1,0 +1,224 @@
+namespace awaaz.fixes
+
+/// One change the person made to pasted words, and what learning makes of it.
+@derive(Eq, Show)
+pub struct FixCandidate {
+    /// The pasted words the person changed; the whole region when the fix as a whole was turned
+    /// down.
+    pub pasted: str
+    /// What they changed them to.
+    pub typed: str
+    pub decision: FixDecision
+    /// Where the pasted words sit in the take's shaped text; `.None` for the whole region.
+    pub range: Option<awaaz.core.Range> = .None
+    // ADR 0009 D193
+    /// The words as heard, without a possessive, when every pasted word went in as heard.
+    pub heard: Option<str> = .None
+}
+
+/// What learning makes of one change, with a reason for every outcome.
+@derive(Eq, Show)
+pub enum FixDecision {
+    /// Save the rule: `heard`, as `Replacement.key` gives it, written as `written`.
+    Learn { heard: str, written: str, kind: FixLearnKind }
+    /// Not yet: keep the fix as evidence for a later one.
+    Pending { heard: str, written: str, reason: FixPendingReason }
+    // ADR 0009 D192
+    /// The changed words came from a rule or the dictionary matcher: the person corrected what the
+    /// dictionary wrote.
+    Misfire { by: FixMisfire, typed: str }
+    /// Nothing to learn.
+    Reject(FixRejection)
+}
+
+/// A short stable name for the outcome, for the Dev log.
+pub fn FixDecision.code(d: FixDecision) -> str {
+    match d {
+        .Learn { heard: _, written: _, kind } => "learn.${kind.raw_value()}"
+        .Pending { heard: _, written: _, reason } => "pending.${reason.raw_value()}"
+        .Misfire { by: .Replacement(_), typed: _ } => "misfire.replacement"
+        .Misfire { by: .Matcher(_), typed: _ } => "misfire.matcher"
+        .Reject(rejection) => "reject.${rejection.code()}"
+    }
+}
+
+/// The heard side a decision is about, for the log.
+pub fn FixDecision.heard(d: FixDecision) -> Option<str> {
+    match d {
+        .Learn { heard, written: _, kind: _ } => .Some(heard.clone())
+        .Pending { heard, written: _, reason: _ } => .Some(heard.clone())
+        .Misfire { by: .Replacement(rule), typed: _ } => .Some(rule.spoken.clone())
+        .Misfire { by: .Matcher(term), typed: _ } => .Some(term.clone())
+        .Reject(_) => .None
+    }
+}
+
+/// The written side a decision is about, for the log; `.None` where only the typed words say it.
+// ADR 0009 D39
+pub fn FixDecision.written(d: FixDecision) -> Option<str> {
+    match d {
+        .Learn { heard: _, written, kind: _ } => .Some(written.clone())
+        .Pending { heard: _, written, reason: _ } => .Some(written.clone())
+        .Misfire { by: _, typed: _ } => .None
+        .Reject(_) => .None
+    }
+}
+
+/// Why a rule is learned now.
+@derive(Copy, Eq, Show)
+pub enum FixLearnKind {
+    /// One fix of an uncommon heard word, its written side not a typo.
+    OneFix
+    /// Fixes in two or more takes, and the heard words seldom left as they were.
+    SecondFix
+    // ADR 0009 D191
+    /// Fixes of common heard words, or of words run together or split, with a heard word beside
+    /// them, in three or more takes.
+    RepeatedFix
+}
+
+pub fn FixLearnKind.raw_value(k: FixLearnKind) -> str {
+    match k { .OneFix => "one-fix", .SecondFix => "second-fix", .RepeatedFix => "repeated-fix" }
+}
+
+/// Why a fix is kept for later.
+@derive(Copy, Eq, Show)
+pub enum FixPendingReason {
+    /// The first fix of words one fix is not enough for.
+    NeedsSecondFix
+    /// A fix of common heard words, or of words run together or split, kept with a heard word beside
+    /// them, before it is made in three takes.
+    NeedsRepeatedFix
+    /// Another spelling was fixed in for the same heard words, or a learned rule writes another:
+    /// this spelling needs fixes in two takes.
+    ConflictingSpelling
+    /// Fixed in more than one take, but left as heard in too many others.
+    FixRatio
+}
+
+pub fn FixPendingReason.raw_value(r: FixPendingReason) -> str {
+    match r {
+        .NeedsSecondFix => "needs-second-fix"
+        .NeedsRepeatedFix => "needs-repeated-fix"
+        .ConflictingSpelling => "conflicting-spelling"
+        .FixRatio => "fix-ratio"
+    }
+}
+
+/// The rule whose output the person corrected.
+@derive(Eq, Show)
+pub enum FixMisfire {
+    Replacement(awaaz.core.Replacement)
+    /// A dictionary word the matcher wrote, as the person wrote it in their dictionary.
+    Matcher(str)
+}
+
+/// Why a change teaches nothing.
+@derive(Eq, Show)
+pub enum FixRejection {
+    /// The take was not in English.
+    NotEnglish
+    /// The take's text came from the live recognizer's fallback engine.
+    FallbackEngine
+    /// The take was rewritten by a writing mode or a rewrite.
+    WritingMode
+    /// The region reads as it was pasted.
+    Unchanged
+    /// The region's words before the edit are not the words the take pasted.
+    ProvenanceMismatch
+    /// More separate changes than a fix makes.
+    TooManyChanges(u64)
+    /// More of the region changed than a fix changes, in percent of its words.
+    TooMuchChanged { percent: u64 }
+
+    /// Words added or removed, not swapped.
+    NotASubstitution
+    /// More words on a side than a mishearing spans.
+    TooManyWords
+    /// Only punctuation, spacing, a contraction, hyphenation, a possessive or a plural changed.
+    FormattingOnly
+    /// The words came from a snippet.
+    Snippet
+    /// The words ran across text a pass removed, so they were not heard together.
+    NotHeardTogether
+    /// Only the case of what a rule or the matcher wrote changed, as at a sentence start: neither a
+    /// mishearing nor a misfire.
+    RuleCaseOnly
+    /// A side has letters outside the Latin script.
+    OtherScript
+    // ADR 0009 D190
+    /// The heard side is common English, or a side has a digit, so no rule; the written side may be
+    /// added as a dictionary word instead.
+    AddWrittenAsWord { word: str, because: FixAddWordCause }
+    /// The heard side is common English, the written side is not worth a dictionary word, and no
+    /// unchanged heard word beside it makes a phrase.
+    CommonHeard
+    /// A side has a digit and the written side is not worth a dictionary word.
+    Digits
+    /// Only the case of common words changed.
+    CaseOnlyCommon
+    // ADR 0009 D189
+    /// The written side is several words, one an everyday word that was not heard: words run together
+    /// or split, not a spelling.
+    EverydayWritten
+    /// The sides do not sound alike.
+    SoundsDifferent
+    /// A side has no sound to compare, such as letters outside English.
+    NoSound
+    /// The written side looks like a typo, not a spelling.
+    Typo
+    /// The person removed or twice undid this pair.
+    NeverLearn
+    /// The person typed a rule for the heard words.
+    TypedRule(awaaz.core.Replacement)
+    /// The same rule is already learned.
+    AlreadyLearned
+    /// The written side is the heard side of a rule, which would chain rules.
+    WrittenIsHeardSide
+    /// The heard side is a snippet trigger.
+    SnippetTrigger
+    /// The rule would change this many past takes.
+    BlastRadius(u64)
+}
+
+/// A short stable name for the reason, for the Dev log.
+pub fn FixRejection.code(r: FixRejection) -> str {
+    match r {
+        .NotEnglish => "not-english"
+        .FallbackEngine => "fallback-engine"
+        .WritingMode => "writing-mode"
+        .Unchanged => "unchanged"
+        .ProvenanceMismatch => "provenance-mismatch"
+        .TooManyChanges(_) => "too-many-changes"
+        .TooMuchChanged { percent: _ } => "too-much-changed"
+        .NotASubstitution => "not-a-substitution"
+        .TooManyWords => "too-many-words"
+        .FormattingOnly => "formatting-only"
+        .Snippet => "snippet"
+        .NotHeardTogether => "not-heard-together"
+        .RuleCaseOnly => "rule-case-only"
+        .OtherScript => "other-script"
+        .AddWrittenAsWord { word: _, because } => "add-written-as-word.${because.raw_value()}"
+        .CommonHeard => "common-heard"
+        .Digits => "digits"
+        .CaseOnlyCommon => "case-only-common"
+        .EverydayWritten => "everyday-written"
+        .SoundsDifferent => "sounds-different"
+        .NoSound => "no-sound"
+        .Typo => "typo"
+        .NeverLearn => "never-learn"
+        .TypedRule(_) => "typed-rule"
+        .AlreadyLearned => "already-learned"
+        .WrittenIsHeardSide => "written-is-heard-side"
+        .SnippetTrigger => "snippet-trigger"
+        .BlastRadius(_) => "blast-radius"
+    }
+}
+
+/// Why a written side is offered as a dictionary word instead of a rule.
+@derive(Copy, Eq, Show)
+pub enum FixAddWordCause { CommonHeard, Digits }
+
+pub fn FixAddWordCause.raw_value(c: FixAddWordCause) -> str {
+    match c { .CommonHeard => "common-heard", .Digits => "digits" }
+}

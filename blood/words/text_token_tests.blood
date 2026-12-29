@@ -35,3 +35,9 @@ test "case as Swift writes it" {
     assert is_uppercase(0xC9) && !is_uppercase(0xE9) && is_lowercase(0xE9) && is_lowercase(0xDF)
     assert is_number(0xB2) && is_number(0x2163) && !is_number(0x41) && !is_letter(0xB2)
 }
+
+test "aSeparatorIsTrimmedOfEveryWhiteSpace" {
+    for c in [("", " "), (" ", " "), ("\u{A0}\n", " "), ("\u{A0},\u{2003}", ","), ("\u{200B}", ""), (" - ", "-")] {
+        std.test.assert_eq(c.0, TextToken.normalize(c.0), c.1)
+    }
+}
