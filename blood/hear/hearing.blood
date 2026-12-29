@@ -134,6 +134,9 @@ pub fn Hearing.release(move h: Hearing) {
 
 pub fn HearFeed.send(f: HearFeed, job: u64, move captured: awaaz.audio.CapturedBuffer) -> bool { f.requests.send(.Feed { job, captured }).is_ok() }
 
+/// Finishes the take after all the audio this end sent.
+pub fn HearFeed.finish(f: HearFeed, job: u64) -> bool { f.requests.send(.Finish { job }).is_ok() }
+
 pub fn HearFeed.release(move f: HearFeed) {
     let HearFeed { requests } = move f
     std.sync.Sink.release(move requests)

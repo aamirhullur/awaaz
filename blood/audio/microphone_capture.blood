@@ -9,6 +9,9 @@ pub struct MicrophoneCapture {
     pub failure: Option<CaptureError> = .None
 }
 
+/// A microphone no take has used.
+pub fn MicrophoneCapture.new() -> MicrophoneCapture { MicrophoneCapture {} }
+
 priv struct Take {
     device: AudioDevice
     stream: CaptureStream

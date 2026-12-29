@@ -1,0 +1,133 @@
+/// What the desk asks of the Mac around it beyond the services the insert and context packages already name.
+namespace awaaz.desk
+
+pub service Outside {
+    /// The app in front.
+    fn front() -> Option<awaaz.take.FrontApp>
+    fn is_front(pid: i32) -> bool
+    /// Asks macOS for the app that was in front before Awaaz; none when there is none.
+    fn return_focus() -> Option<i32>
+    /// The pointer, from the top left of the first display, y down.
+    fn pointer() -> Option<awaaz.core.Point>
+    fn own_window_covers(point: awaaz.core.Point) -> bool
+    /// Whether Awaaz's own panel held the keys and gives way now.
+    fn gives_way(in_meeting: bool) -> bool
+    /// The shortcut that writes the raw words is down.
+    fn raw_shortcut_held() -> bool
+    /// Mutes the other apps' audio when some plays; where it played.
+    fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute>
+    fn unmute()
+    fn prepare_muting()
+    /// Listens for the push-to-talk key, in place of the one before; false when macOS does not let it.
+    fn start_key(hotkey: awaaz.core.Hotkey) -> bool
+    fn watch_keys(watched: bool, read: u64)
+    fn start_carry()
+    fn stop_carry()
+    fn permissions() -> awaaz.models.Permissions
+    /// Takes in the store so far, which the end-to-end tests read from a file.
+    fn stored(count: u64)
+}
+
+/// The Mac of a run nobody watches: a text field of its own, a clipboard of its own, and what was pasted in `landings.txt`.
+pub struct PretendMac {
+    /// The end-to-end folder.
+    pub root: str
+    pub field: str = ""
+    pub clipboard: awaaz.insert.PasteboardContents = awaaz.insert.PasteboardContents {}
+    pub changes: i64 = 1
+    pub has_field: bool = true
+}
+
+pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone() } }
+
+priv const PRETEND_PID: i32 = 1
+priv const PLAIN_TEXT: str = "public.utf8-plain-text"
+
+priv fn text_of(contents: awaaz.insert.PasteboardContents) -> str {
+    for item in contents.items {
+        for one in item.types { if one.kind == PLAIN_TEXT { return std.text.from_utf8_lossy(one.data) } }
+    }
+    ""
+}
+
+/// Swift's `LandingLog`: one line for each take, its line breaks spelled out.
+priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
+    let path = std.path.join(root, "landings.txt")
+    let all: Vec<u8> = if (try std.sys.Fs.read(path)) is .Ok(found) { found.clone() } else { [] }
+    all.append_copy(std.bytes.of_str("${text.replace("\n", "\\n")}\n"))
+    if (try std.sys.Fs.write(path, all)) is .Err(e) { std.Log.error("landing not logged: $e") }
+}
+
+pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
+    Outside, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    needs { std.sys.Fs, std.Log }
+{
+    fn front() -> Option<awaaz.take.FrontApp> { .None }
+    fn is_front(pid: i32) -> bool { pid == PRETEND_PID }
+    fn return_focus() -> Option<i32> { .Some(PRETEND_PID) }
+    fn pointer() -> Option<awaaz.core.Point> { .None }
+    fn own_window_covers(point: awaaz.core.Point) -> bool { false }
+    fn gives_way(in_meeting: bool) -> bool { false }
+    fn raw_shortcut_held() -> bool { false }
+    fn mute(which: awaaz.take.MuteOthers) -> Option<awaaz.audio.OutputRoute> { .None }
+    fn unmute() {}
+    fn prepare_muting() {}
+    fn start_key(hotkey: awaaz.core.Hotkey) -> bool { true }
+    fn watch_keys(watched: bool, read: u64) {}
+    fn start_carry() {}
+    fn stop_carry() {}
+    fn permissions() -> awaaz.models.Permissions { awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted } }
+    fn stored(count: u64) {
+        let root = std.sync.Shared.with_mutex(m, { mut p => p.root.clone() })
+        let _ = try std.sys.Fs.write(std.path.join(root, "stored-takes.txt"), std.bytes.of_str("$count"))
+    }
+
+    fn post(stroke: awaaz.insert.KeyStroke) fails { awaaz.insert.PasteFailure } {
+        if stroke != awaaz.insert.KeyStroke.command_v() { return }
+        let (root, text) = std.sync.Shared.with_mutex(m, { mut p =>
+            let text = text_of(p.clipboard)
+            p.field.push(text)
+            (p.root.clone(), text)
+        })
+        log_landing(root, text)
+    }
+    fn change_count() -> i64 { std.sync.Shared.with_mutex(m, { mut p => p.changes }) }
+    fn contents() -> awaaz.insert.PasteboardContents { std.sync.Shared.with_mutex(m, { mut p => p.clipboard.clone() }) }
+    fn write(contents: awaaz.insert.PasteboardContents) -> i64 fails { awaaz.insert.PasteFailure } {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            p.clipboard = contents.clone()
+            p.changes += 1
+            p.changes
+        })
+    }
+
+    fn snapshot(locating_caret: bool) -> Option<awaaz.core.FocusSnapshot> {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            if p.has_field {
+                Option<awaaz.core.FocusSnapshot>.Some(awaaz.core.FocusSnapshot { pid: PRETEND_PID, role: "AXTextArea", is_editable: true, is_secure: false, caret: .Some(awaaz.core.utf16_len(p.field).to_i64()) })
+            } else { Option<awaaz.core.FocusSnapshot>.None }
+        })
+    }
+    fn surroundings() -> Option<awaaz.insert.CaretSurroundings> { .None }
+    fn class_names() -> Option<Vec<str>> { .Some([]) }
+
+    fn field_at(point: awaaz.core.Point, pid: i32) -> Option<awaaz.insert.LandingField> { .None }
+    fn field_matching(prints: [awaaz.core.BoxPrint], pid: i32) -> Option<awaaz.insert.LandingField> { .None }
+    fn focused_print() -> Option<awaaz.core.BoxPrint> { .None }
+    fn site(pid: i32) -> Option<str> { .None }
+    fn focus(f: awaaz.insert.LandingField) -> bool { false }
+    fn watch_focus(pid: i32) -> bool { false }
+    fn wait_focus_change(timeout_ns: u64) -> bool { false }
+    fn unwatch_focus() {}
+    fn click_focused_field(point: awaaz.core.Point) -> bool { false }
+}
+
+/// What the pretend Mac's context reads say.
+pub layer PretendReading(m: std.sync.Shared<std.sync.Mutex<PretendMac>>): awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading {
+    fn frontmost_app() -> Option<awaaz.context.FrontmostApp> { .None }
+    fn window_title(pid: i32) -> Option<str> { .None }
+    fn focused_text() -> awaaz.context.FocusedText { awaaz.context.FocusedText {} }
+    fn window_text(pid: i32) -> str { "" }
+    fn change_count() -> i64 { std.sync.Shared.with_mutex(m, { mut p => p.changes }) }
+    fn string() -> Option<str> { .Some(text_of(std.sync.Shared.with_mutex(m, { mut p => p.clipboard.clone() }))) }
+}

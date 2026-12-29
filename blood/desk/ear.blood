@@ -1,0 +1,269 @@
+/// The thread that owns the microphone. It opens an input for each take, hands the audio to the engine's thread itself, and tells the app's loop only what it has to know.
+namespace awaaz.desk
+
+/// What the ear needs of the Mac besides `awaaz.audio.Inputs`: a layer over Core Audio, or a file in place of the microphone.
+pub service EarRoom {
+    fn devices() -> Vec<awaaz.audio.AudioDevice>
+    fn lid_closed() -> bool
+    fn authorization() -> awaaz.audio.MicrophoneAuthorization
+    /// The clock audio is stamped on, in ticks of `awaaz.audio.HOST_TICKS_PER_SECOND`.
+    fn host_now() -> u64
+    /// What an open input said, waiting at most `timeout_ns` for it.
+    fn next(timeout_ns: u64) -> Option<awaaz.audio.FromInput>
+}
+
+pub enum EarRequest {
+    /// `priority` is the person's list of microphones; empty is the system's default. `age_ms` is how long ago the key went down. Answered by `Started` or `Failed`.
+    Start { take: std.Uuid, priority: Vec<str>, age_ms: i64, pre_roll: bool, recording: Option<str> }
+    /// Answered by `Stopped`, then `Ended`.
+    Stop { take: std.Uuid }
+    /// The engine was asked to hear the take as `job`: send it what was captured, then what comes.
+    Feed { take: std.Uuid, job: u64 }
+    /// Sent once the take ended: the engine finishes after the last of its audio.
+    Finish { take: std.Uuid, job: u64 }
+    Drop { take: std.Uuid }
+    KeepReady { is_on: bool, priority: Vec<str> }
+}
+
+pub enum EarAnswer {
+    Started { take: std.Uuid, device: str }
+    Failed { take: std.Uuid, error: awaaz.audio.CaptureError, pinned: bool }
+    Levels { take: std.Uuid, buckets: Vec<f32> }
+    Stopped { take: std.Uuid, summary: Option<awaaz.audio.CaptureSummary> }
+    Ended { take: std.Uuid, audio: awaaz.take.CapturedAudio, failure: Option<str> }
+}
+
+/// The app's end.
+pub linear struct Ear {
+    requests: std.sync.Sink<EarRequest>
+    answers: std.sync.Channel<EarAnswer>
+}
+
+pub linear struct EarSeat {
+    requests: std.sync.Channel<EarRequest>
+    answers: std.sync.Sink<EarAnswer>
+    engine: awaaz.hear.HearFeed
+}
+
+pub fn Ear.new(move engine: awaaz.hear.HearFeed) -> (Ear, EarSeat) {
+    let requests = std.sync.Channel.unbounded<EarRequest>()
+    let answers = std.sync.Channel.unbounded<EarAnswer>()
+    let sink = requests.sink()
+    let answer_sink = answers.sink()
+    (Ear { requests: sink, answers }, EarSeat { requests, answers: answer_sink, engine })
+}
+
+pub fn Ear.send(e: Ear, move request: EarRequest) -> bool { e.requests.send(move request).is_ok() }
+pub fn Ear.drain(e: Ear, mut out: Vec<EarAnswer>) -> u64 { e.answers.drain(mut out) }
+/// Ends the thread, which stops a take that runs.
+pub fn Ear.close(e: Ear) { e.requests.close() }
+
+pub fn Ear.release(move e: Ear) {
+    e.close()
+    let Ear { requests, answers } = move e
+    std.sync.Sink.release(move requests)
+    std.sync.Channel.release(move answers)
+}
+
+pub fn EarSeat.release(move s: EarSeat) {
+    let EarSeat { requests, answers, engine } = move s
+    requests.close()
+    std.sync.Channel.release(move requests)
+    std.sync.Sink.release(move answers)
+    engine.release()
+}
+
+/// A take the engine may still ask the audio of.
+priv struct Kept {
+    take: std.Uuid
+    job: Option<u64> = .None
+    /// Captured before the engine was asked.
+    waiting: Vec<awaaz.audio.CapturedBuffer> = []
+}
+
+/// The take that is captured now.
+priv struct Running {
+    take: std.Uuid
+    pump: awaaz.take.AudioPump
+    path: Option<str>
+    recorder: Option<awaaz.audio.TakeRecorder> = .None
+    is_stopping: bool = false
+}
+
+/// More takes than this never wait for the engine.
+const MOST_KEPT: u64 = 4
+/// How long the ear waits for audio before it looks for a request.
+const LOOK_NS: u64 = 5_000_000
+
+priv struct Owner {
+    capture: awaaz.audio.MicrophoneCapture = awaaz.audio.MicrophoneCapture.new()
+    running: Option<Running> = .None
+    kept: Vec<Kept> = []
+    is_ready: bool = false
+}
+
+pub bundle EarHost = { awaaz.audio.Inputs, awaaz.audio.TakeFile, EarRoom, awaaz.speech.Waking, std.sys.Clock, std.Log }
+
+/// Captures until the app closes its end. The caller releases the seat.
+pub fn run_ear(seat: EarSeat) needs { EarHost } {
+    let o = Owner {}
+    loop {
+        let is_idle = o.running is .None && !o.is_ready
+        let request: Option<EarRequest> = if is_idle {
+            match move try seat.requests.recv() { .Ok(found) => .Some(move found), .Err(_) => { break } }
+        } else {
+            match move seat.requests.try_recv() {
+                .Ok(found) => .Some(move found)
+                .Err(why) => {
+                    if why is .Closed { break }
+                    .None
+                }
+            }
+        }
+        if move request is .Some(asked) {
+            o.handle(seat, move asked)
+            continue
+        }
+        if EarRoom.next(LOOK_NS) is .Some(said) {
+            let out: Vec<awaaz.audio.CapturedBuffer> = []
+            o.capture.receive(said, EarRoom.host_now(), mut out)
+            o.heard(seat, move out)
+        }
+        o.look_for_the_end(seat)
+    }
+    if o.running is .Some(_) {
+        let rest: Vec<awaaz.audio.CapturedBuffer> = []
+        let _ = o.capture.stop(mut rest)
+    }
+    o.capture.keep_ready(.None, .Authorized, EarRoom.host_now())
+}
+
+priv fn EarSeat.tell(s: EarSeat, move answer: EarAnswer) needs { awaaz.speech.Waking } {
+    let _ = s.answers.send(move answer)
+    awaaz.speech.Waking.wake()
+}
+
+priv fn picked(priority: [str]) -> Option<awaaz.audio.AudioDevice> needs { EarRoom } {
+    if priority.is_empty() { return .None }
+    awaaz.audio.AudioDevice.pick(priority, EarRoom.devices(), EarRoom.lid_closed())
+}
+
+priv fn Owner.handle(mut o: Owner, seat: EarSeat, move request: EarRequest) needs { EarHost } {
+    match move request {
+        .Start { take, priority, age_ms, pre_roll, recording } => o.start(seat, take, priority, age_ms, pre_roll, recording)
+        .Stop { take } => {
+            let is_it = o.running is .Some(r) && r.take == take
+            if !is_it {
+                // A microphone that gave up already told its end.
+                seat.tell(.Stopped { take, summary: .None })
+                return
+            }
+            o.capture.begin_stop(EarRoom.host_now())
+            if std.mem.replace(mut o.running, .None) is .Some(r) { o.running = .Some(Running { is_stopping: true, ..r }) }
+        }
+        .Feed { take, job } => {
+            for i in 0..o.kept.len() {
+                if o.kept[i].take != take { continue }
+                o.kept[i].job = .Some(job)
+                let waiting = std.mem.take(mut o.kept[i].waiting)
+                for captured in move waiting { let _ = seat.engine.send(job, move captured) }
+            }
+        }
+        .Finish { take, job } => {
+            let _ = seat.engine.finish(job)
+            o.kept.retain({ k => k.take != take })
+        }
+        .Drop { take } => o.kept.retain({ k => k.take != take })
+        .KeepReady { is_on, priority } => {
+            o.is_ready = is_on
+            let device: Option<awaaz.audio.AudioDevice> = if is_on { awaaz.audio.AudioDevice.pick(priority, EarRoom.devices(), EarRoom.lid_closed()) } else { .None }
+            o.capture.keep_ready(device, EarRoom.authorization(), EarRoom.host_now())
+        }
+    }
+}
+
+priv fn Owner.start(mut o: Owner, seat: EarSeat, take: std.Uuid, priority: [str], age_ms: i64, pre_roll: bool, recording: Option<str>) needs { EarHost } {
+    let now = EarRoom.host_now()
+    let age = awaaz.audio.host_time(std.num.max(age_ms, 0).to_f64() / 1000.0)
+    let pressed = now - std.num.min(age, now)
+    let device = picked(priority)
+    let pinned = device is .Some(_)
+    let room = awaaz.audio.CaptureRoom { devices: EarRoom.devices(), lid_closed: EarRoom.lid_closed(), authorization: EarRoom.authorization(), now }
+    let name = ""
+    if device is .Some(d) { name = d.name.clone() } else {
+        for d in room.devices { if d.is_default { name = d.name.clone() } }
+    }
+    let out: Vec<awaaz.audio.CapturedBuffer> = []
+    if (try o.capture.start(device, room, pressed, pre_roll, mut out)) is .Err(error) {
+        seat.tell(.Failed { take, error, pinned })
+        return
+    }
+    let pressed_ns = std.sys.Clock.now()
+    pressed_ns -= std.num.min(pressed_ns, std.num.max(age_ms, 0).to_u64() * 1_000_000)
+    o.running = .Some(Running { take, pump: awaaz.take.AudioPump.new(take, pressed_ns, true), path: recording.clone() })
+    if o.kept.len() == MOST_KEPT { let _ = o.kept.remove(0) ?? Kept { take } }
+    o.kept.push(Kept { take })
+    seat.tell(.Started { take, device: name })
+    o.heard(seat, move out)
+}
+
+/// Gives each buffer to the take's pump, its recording and the engine.
+priv fn Owner.heard(mut o: Owner, seat: EarSeat, move buffers: Vec<awaaz.audio.CapturedBuffer>) needs { EarHost } {
+    if buffers.is_empty() { return }
+    let .Some(found) = std.mem.replace(mut o.running, .None) else { return }
+    let r = found
+    let buckets: Vec<f32> = []
+    for captured in move buffers {
+        let _ = r.pump.receive(captured, mut buckets)
+        r.record(captured.buffer)
+        for i in 0..o.kept.len() {
+            if o.kept[i].take != r.take { continue }
+            if o.kept[i].job is .Some(job) { let _ = seat.engine.send(job, move captured) } else { o.kept[i].waiting.push(move captured) }
+            break
+        }
+    }
+    if !buckets.is_empty() { seat.tell(.Levels { take: r.take, buckets }) }
+    o.running = .Some(move r)
+}
+
+/// A recording that fails costs the take its audio, never its words.
+priv fn Running.record(mut r: Running, buffer: awaaz.audio.PcmBuffer) needs { awaaz.audio.TakeFile, std.Log } {
+    let path = r.path.clone() ?? return
+    let wrote = try {
+        let recorder = match std.mem.replace(mut r.recorder, .None) {
+            .Some(open) => open
+            .None => awaaz.audio.TakeRecorder.create(path, buffer.format)?
+        }
+        recorder.append(buffer)?
+        r.recorder = .Some(recorder)
+    }
+    if wrote is .Err(why) {
+        std.Log.error("take ${r.take} is not recorded: ${why.description()}")
+        r.path = .None
+    }
+}
+
+/// Ends the take once its last words were heard, or its microphone gave up.
+priv fn Owner.look_for_the_end(mut o: Owner, seat: EarSeat) needs { EarHost } {
+    let .Some(r) = o.running else { return }
+    let gave_up = !o.capture.is_running()
+    if !gave_up && !(r.is_stopping && o.capture.is_stop_due(EarRoom.host_now())) { return }
+    let take = r.take
+    let rest: Vec<awaaz.audio.CapturedBuffer> = []
+    let summary = o.capture.stop(mut rest)
+    // ADR 0001 D79
+    if !gave_up { seat.tell(.Stopped { take, summary }) }
+    o.heard(seat, move rest)
+    let .Some(ended) = std.mem.replace(mut o.running, .None) else { return }
+    let Running { pump, recorder, path, .. } = move ended
+    let recording: Option<awaaz.take.RecordedAudio> = .None
+    if recorder is .Some(open) && path is .Some(file) {
+        if (try open.finish()) is .Err(why) { std.Log.error("take $take recording not closed: ${why.description()}") } else {
+            recording = .Some(awaaz.take.RecordedAudio { path: file.clone(), duration_s: open.duration() })
+        }
+    }
+    let awaaz.take.AudioPump { samples, .. } = move pump
+    let heard = samples.finish()
+    let failure: Option<str> = if gave_up { if o.capture.failure is .Some(why) { .Some(why.description()) } else { .Some("the microphone ended") } } else { .None }
+    seat.tell(.Ended { take, audio: awaaz.take.CapturedAudio { loudest_decibels: awaaz.audio.AudioLevel.loudest_window(heard, awaaz.audio.CAPTURE_FORMAT.sample_rate), recording }, failure })
+}

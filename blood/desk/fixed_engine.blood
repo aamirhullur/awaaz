@@ -1,0 +1,28 @@
+/// Swift's `FixedRecognizer`: hears the same words in every take, for a run without the models.
+namespace awaaz.desk
+
+pub layer FixedHearing(heard: str, running: std.sync.Shared<std.sync.Atomic<bool>>): awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, awaaz.hear.EngineTending {
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
+        if std.sync.Shared.with(running, { r => r.swap(true, .AcqRel) }) { fail .AlreadyRunning }
+    }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
+        if !std.sync.Shared.with(running, { r => r.load(.Acquire) }) { return .None }
+        .Some(awaaz.speech.TranscriptUpdate { committed: heard.clone() })
+    }
+    fn released() {}
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
+        if !std.sync.Shared.with(running, { r => r.swap(false, .AcqRel) }) { fail .NotStarted }
+        awaaz.speech.Finished { text: heard.clone() }
+    }
+    fn until_put_away() {}
+    fn cancel() { std.sync.Shared.with(running, { r => r.store(false, .Release) }) }
+    fn hear_piece(samples: [f32]) -> awaaz.speech.HeardPiece fails { awaaz.speech.RecognitionError } { fail .ModelsPreparing }
+    fn pieces_ready() -> bool { false }
+    fn use_models() {}
+    fn has_models() -> bool { true }
+    fn next_load() -> Option<awaaz.parakeet.LoadWanted> { .None }
+    fn loaded(move done: awaaz.hear.Loaded) {}
+    fn step() -> bool { false }
+    fn readiness() -> awaaz.parakeet.Readiness { .Ready }
+    fn apply(setting: awaaz.hear.HearSetting) {}
+}

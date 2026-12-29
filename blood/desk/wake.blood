@@ -1,0 +1,11 @@
+namespace awaaz.desk
+
+/// The first kinds of `awaaz.appkit.Event` that are this package's: a thread's channel holds something new.
+pub const EVENT_HEARD: u32 = 900
+pub const EVENT_CAPTURED: u32 = 901
+pub const EVENT_KEY_EDGES: u32 = 902
+
+/// `Waking` over the loop's pipe. The event says only that a channel holds something, so one a full pipe drops loses nothing: the pipe wakes the loop anyway.
+pub layer PipeWaking(write_fd: i32, kind: u32): awaaz.speech.Waking needs { awaaz.appkit.PipeSys } {
+    fn wake() { let _ = awaaz.appkit.post_event(write_fd, awaaz.appkit.Event { kind, tag: 0, at: 0.0, seen_ns: 0, extra: 0 }) }
+}
