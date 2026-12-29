@@ -18,8 +18,10 @@ app="$out/$name.app"
 contents="$app/Contents"
 
 rm -rf "$app"
-mkdir -p "$contents/MacOS" "$contents/Resources"
+mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
 (cd "$here" && blood build awaaz.desk.main "$@" -o "$contents/MacOS/$name")
+# It finds the app's socket by the bundle identifier in the Info.plist above it (awaaz.remote.socket_path_beside).
+(cd "$here" && blood build awaaz.command.main "$@" -o "$contents/Helpers/awaaz")
 
 version="${AWAAZ_VERSION:-0.1.0}"
 sed -e "s/__EXECUTABLE__/$name/g" -e "s/__BUNDLE_ID__/$bundle_id/g" -e "s/__NAME__/$name/g" \
@@ -38,7 +40,12 @@ if [ -d "$resources/Models/speaker-diarization" ]; then
   cp -R "$resources/Models/speaker-diarization" "$contents/Resources/Models/"
 fi
 
+codesign --force --sign - --identifier "$bundle_id.command" --timestamp=none "$contents/Helpers/awaaz"
 codesign --force --sign - --identifier "$bundle_id" --timestamp=none "$app"
 codesign --verify --strict --verbose=1 "$app"
+# With no app open it must find this app's socket path by itself and say that nobody answers there (3), not that it has none (2).
+status=0
+HOME="$(mktemp -d)" "$contents/Helpers/awaaz" status || status=$?
+[ "$status" -eq 3 ] || { echo "the awaaz command left with $status" >&2; exit 1; }
 du -sh "$app"
 echo "$app"
