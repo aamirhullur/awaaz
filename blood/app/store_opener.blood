@@ -1,0 +1,184 @@
+namespace awaaz.app
+
+/// Where the store's key came from.
+@derive(Copy, Eq, Show)
+pub enum Custody {
+    // ADR 0007 D6
+    Keychain
+    // ADR 0007 D7
+    Enclave
+    // ADR 0013 D23
+    /// The key of an end-to-end run, in its folder.
+    Ephemeral
+}
+
+/// Where the store is kept and which custody this build can use.
+@derive(Eq, Show)
+pub struct StorePlace {
+    pub directory: str
+    /// The folder of an end-to-end run.
+    pub e2e_root: Option<str> = .None
+    // ADR 0014 D13
+    /// Whether the app has the provisioning profile the keychain asks for.
+    pub has_provisioning_profile: bool = false
+    /// The system's temporary folder, where builds of long ago left recordings.
+    pub temporary: str
+}
+
+// ADR 0007 D8
+/// `support` is Application Support.
+pub fn StorePlace.new(flavor: AppFlavor, support: str, temporary: str, e2e_root: Option<str>, has_provisioning_profile: bool) -> StorePlace {
+    let directory = match e2e_root { .Some(root) => e2e_store_directory(root), .None => std.path.join(support, flavor.data_folder_name()) }
+    StorePlace { directory, e2e_root: e2e_root.clone(), has_provisioning_profile, temporary: temporary.clone() }
+}
+
+/// An open store. `key` is what deleting the history and exporting it ask for. `Opened.store.release()` ends it.
+pub struct Opened {
+    pub store: awaaz.store.TakeStore
+    pub custody: Custody
+    pub key: awaaz.store.DataKey
+}
+
+pub fn Opened.release(move o: Opened) needs { awaaz.db.Db } {
+    let Opened { store, .. } = move o
+    store.release()
+}
+
+/// What opening the store uses.
+pub bundle OpenHost = { awaaz.store.StoreHost, awaaz.store.KeychainItems, awaaz.store.Enclave, awaaz.core.Defaults, std.Log }
+
+// ADR 0007 D10
+/// Opens the store, on a task that may wait for the disk and the keychain. `sweeps_scratch` false is for a job beside the running app, whose recordings it must leave. The caller runs `opened.store.keep_house` once the store is in use.
+pub fn StorePlace.open(place: StorePlace, sweeps_scratch: bool) -> Opened needs { OpenHost } fails { awaaz.store.TakeStoreError } {
+    let directory = place.directory
+    let swept = prepare_store(directory, sweeps_scratch)?
+    if swept > 0 { std.Log.info("removed $swept leftover recordings from the scratch folder") }
+    if place.e2e_root is .Some(root) {
+        let key = e2e_key(root)?
+        let store = awaaz.store.TakeStore.open_with(directory, key, sweeps_scratch)?
+        std.Log.info("store opened with ephemeral custody for an E2E run")
+        return Opened { store: move store, custody: .Ephemeral, key }
+    }
+    if sweeps_scratch && !flag(SettingsKey.LEGACY_RECORDINGS_SWEPT) {
+        let legacy = sweep_legacy_recordings(place.temporary)
+        put_bool(SettingsKey.LEGACY_RECORDINGS_SWEPT, true)
+        if legacy > 0 { std.Log.info("removed $legacy recordings from the system temporary folder") }
+    }
+    if place.has_provisioning_profile {
+        match keychain_key() {
+            .Ok(key) => {
+                let store = awaaz.store.TakeStore.open_with(directory, key, sweeps_scratch)?
+                std.Log.info("store opened with keychain custody at $directory")
+                return Opened { store: move store, custody: .Keychain, key }
+            }
+            .Err(why) => match why {
+                .KeychainUnavailable { status } => std.Log.info("keychain unavailable ($status), falling back to enclave custody")
+                _ => fail .Custody { why: why.clone() }
+            }
+        }
+    }
+    let key = match enclave_key(directory) { .Ok(key) => key, .Err(why) => fail .Custody { why: why.clone() } }
+    let store = awaaz.store.TakeStore.open_with(directory, key, sweeps_scratch)?
+    std.Log.info("store opened with enclave custody at $directory")
+    Opened { store: move store, custody: .Enclave, key }
+}
+
+fn keychain_key() -> Result<awaaz.store.DataKey, awaaz.store.KeyCustodyError> needs { awaaz.store.KeychainItems, std.sys.Clock, std.sys.Random } {
+    provide { awaaz.store.KeyCustody.Keychain } { try awaaz.store.KeyCustody.load_or_create() }
+}
+
+fn enclave_key(directory: str) -> Result<awaaz.store.DataKey, awaaz.store.KeyCustodyError> needs { awaaz.store.Enclave, std.sys.Fs, std.sys.Random } {
+    provide { awaaz.store.KeyCustody.InEnclave(directory.clone()) } { try awaaz.store.KeyCustody.load_or_create() }
+}
+
+// ADR 0007 D9
+pub fn scratch_directory(directory: str) -> str { std.path.join(directory, awaaz.store.TakeStore.SCRATCH_DIRECTORY_NAME) }
+
+// ADR 0007 D11
+/// Makes the store's folder and the scratch folder in it, both the owner's only, and returns how many leftovers it emptied out.
+pub fn prepare_store(directory: str, empties_scratch: bool) -> u64 needs { awaaz.store.Files, std.sys.Fs } fails { awaaz.store.TakeStoreError } {
+    prepare_folder(directory)?
+    let scratch = scratch_directory(directory)
+    let removed: u64 = 0
+    if empties_scratch && (std.sys.Fs.exists(scratch) ?? false) {
+        try {
+            removed = std.sys.Fs.list(scratch)?.len()
+            std.sys.Fs.remove_tree(scratch)?
+        } catch { e => fail awaaz.store.file_error(e) }
+    }
+    prepare_folder(scratch)?
+    removed
+}
+
+/// Makes the folder and what leads to it, and closes it to everyone else though it was there.
+pub fn prepare_folder(directory: str) needs { awaaz.store.Files, std.sys.Fs } fails { awaaz.store.TakeStoreError } {
+    awaaz.store.make_folder(directory)?
+    if (try awaaz.store.Files.set_mode(std.os.AT_FDCWD, directory, awaaz.store.FolderLock.DIRECTORY_MODE, 0)) is .Err(e) {
+        fail .File { path: directory.clone(), code: e.code }
+    }
+}
+
+// ADR 0007 D12
+/// Removes the recordings early builds left in the temporary folder, and returns how many there were.
+pub fn sweep_legacy_recordings(temporary: str) -> u64 needs { std.sys.Fs } {
+    let items = std.sys.Fs.list(temporary) ?? return 0
+    let removed: u64 = 0
+    for item in items {
+        if !item.name.starts_with("awaaz-") || !item.name.ends_with(".m4a") { continue }
+        if (try std.sys.Fs.remove_tree(std.path.join(temporary, item.name))) is .Ok(_) { removed += 1 }
+    }
+    removed
+}
+
+/// How far the store is, as the windows show it.
+@derive(Eq, Show)
+pub enum StoreState {
+    /// It is being opened; pages are empty and nothing is recorded yet.
+    Opening
+    Open { custody: Custody }
+    /// It did not open: another program holds it, its key is gone, or the disk refused.
+    Failed { message: str }
+}
+
+pub fn StoreState.failed(why: awaaz.store.TakeStoreError) -> StoreState { .Failed { message: "History is unavailable: $why" } }
+pub fn StoreState.is_open(s: StoreState) -> bool { s is .Open { .. } }
+
+// ADR 0012 D74
+/// The store of a job that ends the app: opened once, when the job first asks, and its failure is kept as well.
+pub struct HeadlessStore {
+    pub opened: Option<Opened> = .None
+    pub refused: Option<awaaz.store.TakeStoreError> = .None
+}
+
+/// Opens the store unless an earlier ask did, and says why there is none.
+pub fn HeadlessStore.open(mut h: HeadlessStore, place: StorePlace) -> Option<awaaz.store.TakeStoreError> needs { OpenHost } {
+    if h.opened is .None && h.refused is .None {
+        match move (try place.open(false)) {
+            .Ok(opened) => h.take(move opened)
+            .Err(why) => h.refused = .Some(why.clone())
+        }
+    }
+    h.refused.clone()
+}
+
+/// Uses a store that is already open, and lets go of one it had.
+pub fn HeadlessStore.take(mut h: HeadlessStore, move opened: Opened) needs { awaaz.db.Db } {
+    match move std.mem.replace(mut h.opened, .Some(move opened)) { .Some(old) => old.release(), .None => () }
+}
+
+/// Closes what was opened, once its writes are done; true when nothing is open any more.
+pub fn HeadlessStore.close(mut h: HeadlessStore) -> bool needs { awaaz.db.Db, std.Log } {
+    match move std.mem.replace(mut h.opened, .None) {
+        .Some(opened) => {
+            let is_closed = close_store(opened.store)
+            opened.release()
+            is_closed
+        }
+        .None => true
+    }
+}
+
+pub fn HeadlessStore.release(move h: HeadlessStore) needs { awaaz.db.Db } {
+    let HeadlessStore { opened, .. } = move h
+    match move opened { .Some(one) => one.release(), .None => () }
+}

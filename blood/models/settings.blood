@@ -260,6 +260,8 @@ pub struct RecentRequests.Entry {
 
 pub const RecentRequests.LIMIT: u64 = 20
 
+pub fn RecentRequests.new() -> RecentRequests { RecentRequests {} }
+
 pub fn RecentRequests.note(mut r: RecentRequests, caller: Option<str>, what: AskedFor, refused: bool, at_ms: i64) {
     r.count += 1
     r.entries.insert(0, RecentRequests.Entry { id: r.count, caller: caller.clone(), what, at_ms, refused }) ?? {}

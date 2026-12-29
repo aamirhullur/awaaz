@@ -1,0 +1,25 @@
+namespace awaaz.app
+
+// ADR 0007 D2
+/// Asked before a shorter keeping deletes takes at once.
+@derive(Copy, Eq, Show)
+pub struct KeepTakesQuestion { pub retention: awaaz.core.TakeRetention, pub count: i64 }
+
+fn age(r: awaaz.core.TakeRetention) -> Option<str> {
+    match r {
+        .Forever | .DontKeep => .None
+        .ThirtyDays => .Some("30 days")
+        .SevenDays => .Some("7 days")
+        .OneDay => .Some("24 hours")
+    }
+}
+
+pub fn KeepTakesQuestion.title(q: KeepTakesQuestion) -> str {
+    let takes = if q.count == 1 { "1 take" } else { "${q.count} takes" }
+    if age(q.retention) is .Some(old) { "Delete $takes older than $old?" } else { "Delete $takes?" }
+}
+
+pub fn KeepTakesQuestion.message(q: KeepTakesQuestion) -> str {
+    let later = if age(q.retention) is .Some(old) { "later takes go once they are $old old" } else { "from now on each take goes once the next one lands" }
+    "Their text and audio are removed, and $later. Your dictionary stays. This cannot be undone."
+}

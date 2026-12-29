@@ -1,0 +1,90 @@
+namespace awaaz.app
+
+// ADR 0010 D100
+/// The socket other apps ask at, open while the person lets them ask anything at all. `serve` keeps it on a task of its own; `allow` may be called from any task.
+pub struct RemoteDoor {
+    pub server: awaaz.remote.RemoteServer
+    folder: str
+    allowed: std.sync.Mutex<awaaz.core.Access.Set>
+    turns: std.sync.Channel<bool>
+    /// The turns asked for and those done.
+    asked: std.sync.Atomic<u64>
+    done: std.sync.Atomic<u64>
+}
+
+pub fn RemoteDoor.new(folder: str) -> RemoteDoor {
+    RemoteDoor {
+        server: awaaz.remote.RemoteServer.new(std.path.join(folder, awaaz.remote.SOCKET_NAME), .None, awaaz.remote.ServerLimits {})
+        folder: folder.clone()
+        allowed: std.sync.Mutex.new(awaaz.core.Access.Set.of([]))
+        turns: std.sync.Channel.new(0)
+        asked: std.sync.Atomic.new(0)
+        done: std.sync.Atomic.new(0)
+    }
+}
+
+/// Takes what the person allows now: ends what was turned off, lets in what was turned on, and opens or closes the socket when it is the first or the last.
+pub fn RemoteDoor.allow(d: RemoteDoor, may: awaaz.core.Access.Set) {
+    let before = d.allowed.with { mut kept => std.mem.replace(mut kept, may) }
+    // ADR 0015 D20
+    let revoked = without(before, may)
+    if revoked.len() > 0 { d.server.revoke(revoked) }
+    // ADR 0015 D29
+    let granted = without(may, before)
+    if granted.len() > 0 { d.server.grant(granted) }
+    if before.is_empty() != may.is_empty() {
+        let _ = d.asked.fetch_add(1, .AcqRel)
+        let _ = d.turns.send(!may.is_empty())
+    }
+}
+
+fn without(all: awaaz.core.Access.Set, others: awaaz.core.Access.Set) -> Vec<awaaz.core.Access> { [one for one in all.items() if !others.contains(one)] }
+
+/// Whether every opening and closing asked for is done.
+pub fn RemoteDoor.is_settled(d: RemoteDoor) -> bool { d.done.load(.Acquire) == d.asked.load(.Acquire) }
+
+/// Opens and closes the socket as `allow` asks, one after the other, and answers whoever connects, until `end`.
+pub fn RemoteDoor.serve(d: RemoteDoor) needs { awaaz.remote.Serving, awaaz.store.Files, std.tasks.Tasks } {
+    while (try d.turns.recv()) is .Ok(opens) {
+        if !opens || !d.open() {
+            d.turn_done()
+            continue
+        }
+        scope {
+            let serving = fork { (try d.server.serve()) is .Ok(_) }
+            d.turn_done()
+            // Whatever comes next, a close or the end, ends this opening.
+            let next = try d.turns.recv()
+            d.server.stop()
+            let _ = std.tasks.Task.join_ok(move serving)
+            std.Log.info("other apps can no longer ask")
+            if next is .Ok(_) { d.turn_done() }
+        }
+    }
+}
+
+fn RemoteDoor.turn_done(d: RemoteDoor) { let _ = d.done.fetch_add(1, .AcqRel) }
+
+fn RemoteDoor.open(d: RemoteDoor) -> bool needs { awaaz.remote.Sockets, awaaz.store.Files, std.sys.Fs, std.Log } {
+    if (try prepare_folder(d.folder)) is .Err(why) {
+        std.Log.error("could not let other apps ask: $why")
+        return false
+    }
+    if (try d.server.start()) is .Err(why) {
+        std.Log.error("could not let other apps ask: $why")
+        return false
+    }
+    std.Log.info("other apps can ask at the socket in the data folder")
+    true
+}
+
+/// Has `serve` close the socket and return.
+pub fn RemoteDoor.end(d: RemoteDoor) { std.sync.Channel.close(d.turns) }
+
+/// Frees a door whose `serve` returned.
+pub fn RemoteDoor.release(move d: RemoteDoor) {
+    let RemoteDoor { server, allowed, turns, .. } = move d
+    server.release()
+    let _ = std.sync.Mutex.into_inner(move allowed)
+    std.sync.Channel.release(move turns)
+}

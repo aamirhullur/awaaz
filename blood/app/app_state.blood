@@ -1,0 +1,553 @@
+namespace awaaz.app
+
+// ADR 0010 D5
+/// The whole app as every window shows it: the settings, the models of its pages, and what each change asks of the rest in `wants`. It belongs to the app's own loop and touches nothing outside itself.
+///
+/// The models have lists of their own that the host empties as well: `meetings.wants`, `call_watcher.wants`, `preview.take_events()`.
+pub struct AppState {
+    pub stored: Stored
+    pub flavor: AppFlavor
+    // ADR 0013 D13
+    /// Drawn for a test: no permission is read and no window opened.
+    pub is_offscreen: bool = false
+    /// A run of the end-to-end tests.
+    pub is_e2e: bool = false
+    /// The system's locale, for when the settings name none.
+    pub system_locale: str
+    /// What the host does next, in order; it empties the list.
+    pub wants: Vec<Effect> = []
+
+    pub activity: Activity = .Idle
+    pub is_paused: bool = false
+    /// Whether the push-to-talk key is being listened for.
+    pub hotkey_active: bool = false
+    // ADR 0010 D10
+    pub permissions_missing: bool = false
+    pub store: StoreState = .Opening
+    // ADR 0010 D11
+    pub option_held_at_menu_open: bool = false
+    pub menu_opened_at_ms: i64
+    // ADR 0011 D383
+    pub calendar_access: awaaz.models.CalendarAccess = .Denied
+    // ADR 0007 D2
+    pub keep_takes_question: Option<KeepTakesQuestion> = .None
+
+    // ADR 0002 D1
+    /// Whether the loaded English model can hear, none until one is loading.
+    pub english_model: Option<awaaz.parakeet.Readiness> = .None
+    pub english: EnglishDownload
+    pub has_unified: bool
+
+    pub preview: awaaz.models.PreviewModel = awaaz.models.PreviewModel.new()
+    pub permissions: awaaz.models.Permissions = awaaz.models.Permissions {}
+    pub history: awaaz.models.HistoryModel
+    pub transcripts: awaaz.models.MeetingsModel
+    pub vocabulary: awaaz.models.VocabularyModel = awaaz.models.VocabularyModel {}
+    pub meetings: awaaz.models.MeetingSession = awaaz.models.MeetingSession.new()
+    // ADR 0017 D39
+    pub call_watcher: awaaz.models.CallWatcher
+    // ADR 0017 D63
+    pub calendars: awaaz.models.CalendarModel = awaaz.models.CalendarModel.new()
+    // ADR 0017 D50
+    pub front_app: awaaz.models.FrontCallApp = awaaz.models.FrontCallApp.new()
+    pub pruner: awaaz.take.TakePruner = awaaz.take.TakePruner {}
+    pub recent_requests: awaaz.models.RecentRequests = awaaz.models.RecentRequests.new()
+    /// The quit under way.
+    pub quit: Option<Quit> = .None
+
+    launch: Option<awaaz.models.OnboardingLaunch> = .None
+    checks_launch: bool = false
+    is_window_ready: bool = false
+    // ADR 0010 D12
+    window_waits: bool = false
+    demo: Option<awaaz.models.PreviewDemo> = .None
+    demo_ends_ms: Option<i64> = .None
+    prune_due_ms: Option<i64> = .None
+}
+
+/// What the host knows before the app has a state.
+pub struct AppStart {
+    pub flavor: AppFlavor
+    pub bundle_id: str = PROD_BUNDLE_ID
+    pub is_offscreen: bool = false
+    pub is_e2e: bool = false
+    pub system_locale: str = "en_US"
+    pub calendar: awaaz.models.Calendar
+    /// Where the English model is.
+    pub english: awaaz.parakeet.ModelLocation = .Missing
+    /// Whether this build downloads it.
+    pub downloads_english: bool = false
+}
+
+/// How long `--preview-demo` shows its phase.
+const DEMO_HOLD_MS: i64 = 3000
+
+pub fn AppState.new(move stored: Stored, start: AppStart, now_ms: i64) -> AppState {
+    let s = AppState {
+        stored, flavor: start.flavor, is_offscreen: start.is_offscreen, is_e2e: start.is_e2e, system_locale: start.system_locale.clone()
+        menu_opened_at_ms: now_ms, english: EnglishDownload.new(start.english, start.downloads_english), has_unified: !(start.english is .Missing)
+        history: awaaz.models.HistoryModel.new(start.calendar.clone(), now_ms), transcripts: awaaz.models.MeetingsModel.new(start.calendar.clone())
+        call_watcher: awaaz.models.CallWatcher.new(start.bundle_id)
+    }
+    // ADR 0017 D39
+    s.call_watcher.world.can_start = false
+    s.vocabulary.set_sort(s.stored.dictionary_sort)
+    s
+}
+
+/// Starts the app, or the one thing the command line asks for. Before it the host runs `remove_retired`.
+pub fn AppState.launch(mut s: AppState, arguments: [str], now_ms: i64) {
+    s.follow_settings()
+    s.wants.push(.ReadCalendarAccess)
+    if has_preview_demo(arguments) { s.wants.push(.AllowPillCapture { on: true }) }
+    if s.launch_demo(arguments, now_ms) { return }
+    if headless_job(arguments) is .Some(job) {
+        s.wants.push(.RunJob(job.clone()))
+        return
+    }
+    s.wants.push(.OpenStore)
+    s.wants.push(.FollowCalls)
+    s.wants.push(.FollowFrontApp)
+    if s.stored.onboarding_completed || s.is_e2e { s.start_english_download() }
+    // ADR 0002 D4
+    if s.has_unified { s.wants.push(.WarmUp { rolls: s.stored.main.hears_long_takes_as_you_go }) }
+    // ADR 0010 D15
+    s.wants.push(.AllowPillCapture { on: s.stored.pill_in_screenshots })
+    s.wants.push(.StartHotkey)
+    // ADR 0013 D14
+    if s.is_e2e { return }
+    s.wants.push(.StartMicrophoneReadiness)
+    s.wants.push(.StartMutingOtherAudio)
+    s.wants.push(.StartUndoShortcut)
+    s.wants.push(.StartCopyShortcut)
+    s.launch = awaaz.models.OnboardingLaunch.parse(arguments)
+    s.checks_launch = true
+    s.refresh_permissions()
+}
+
+// ADR 0010 D18
+fn AppState.launch_demo(mut s: AppState, arguments: [str], now_ms: i64) -> bool {
+    let demo = preview_demo(arguments) ?? return false
+    if demo == .Take {
+        s.wants.push(.PlayDemoTake)
+        return true
+    }
+    s.preview.auto_hides = false
+    demo.apply(mut s.preview, now_ms)
+    s.demo_ends_ms = .Some(now_ms + DEMO_HOLD_MS)
+    true
+}
+
+/// The menu bar's icon.
+// ADR 0010 D14
+pub fn AppState.status(s: AppState) -> AppStatus { AppStatus.of(s.permissions_missing, s.activity, s.is_paused) }
+pub fn AppState.look(s: AppState, is_panel_open: bool) -> StatusLook { StatusLook.of(s.status(), s.meetings, s.stored.shows_in_menu_bar, is_panel_open) }
+
+/// What went wrong last: with the take, else with the store.
+pub fn AppState.error_message(s: AppState) -> Option<str> {
+    if s.activity is .Error(message) { return .Some(message.clone()) }
+    if s.store is .Failed { message } { .Some(message.clone()) } else { .None }
+}
+
+pub fn AppState.locale(s: AppState) -> str { if s.stored.main.locale is .Some(l) { l.identifier.clone() } else { s.system_locale.clone() } }
+
+/// When `tick` has something to do for the state itself; its models have times of their own.
+pub fn AppState.next_due(s: AppState) -> Option<i64> {
+    let due: Option<i64> = .None
+    for one in [s.demo_ends_ms, s.prune_due_ms, if s.quit is .Some(q) { q.next_due() } else { .None }] {
+        if one is .Some(at) && at < (due ?? std.i64.MAX) { due = .Some(at) }
+    }
+    due
+}
+
+pub fn AppState.tick(mut s: AppState, now_ms: i64) {
+    if s.demo_ends_ms is .Some(at) && now_ms >= at {
+        s.demo_ends_ms = .None
+        s.preview.set_phase(.Idle, now_ms)
+        s.wants.push(.Terminate)
+    }
+    if s.prune_due_ms is .Some(at) && now_ms >= at { s.prune() }
+    if s.quit is .Some(q) {
+        let q = q.clone()
+        q.tick(now_ms)
+        s.quit = .Some(q)
+    }
+}
+
+// Settings
+
+/// Every change of the settings comes here: it is stored, and each part that follows them is told.
+pub fn AppState.change_settings(mut s: AppState, move settings: awaaz.core.Settings, now_ms: i64) {
+    if s.put_settings(move settings) { s.call_watcher.rules_changed(now_ms) }
+}
+
+/// True when the rules about calls changed, which the call watcher has yet to be told.
+fn AppState.put_settings(mut s: AppState, move settings: awaaz.core.Settings) -> bool {
+    if settings == s.stored.main { return false }
+    let old = std.mem.replace(mut s.stored.main, move settings)
+    s.wants.push(.Save(.Main))
+    s.follow_settings()
+    if s.stored.main.keep_takes != old.keep_takes || s.stored.main.keep_meetings != old.keep_meetings { s.prune() }
+    // ADR 0010 D6
+    if s.stored.main.hotkey != old.hotkey { s.refresh_permissions() }
+    s.stored.main.call_rules != old.call_rules
+}
+
+fn AppState.follow_settings(mut s: AppState) {
+    s.pruner.retention = s.stored.main.keep_takes
+    s.pruner.meeting_retention = s.stored.main.keep_meetings
+    s.wants.push(.TakesFollowSettings)
+    s.meetings.uses_screen_words = s.stored.main.uses_screen_words
+    s.meetings.calendars_off = s.stored.main.calendars_off.clone()
+    s.wants.push(.MeetingsFollowSettings)
+    s.call_watcher.world.rules = s.stored.main.call_rules.clone()
+    // ADR 0017 D60
+    s.call_watcher.world.calendars_off = s.stored.main.calendars_off.clone()
+    if s.has_unified { s.wants.push(.SetRollingPass { rolls: s.stored.main.hears_long_takes_as_you_go }) }
+    s.permissions.hears_with_apple = hears_with_apple(s.locale(), s.has_unified)
+    // ADR 0010 D106
+    if !s.stored.main.other_apps_may.contains(.MeetNames) { s.wants.push(.EndMeetNames) }
+    s.wants.push(.AllowOtherApps(s.stored.main.other_apps_may))
+}
+
+pub fn AppState.set_paused(mut s: AppState, is_paused: bool) {
+    s.is_paused = is_paused
+    s.wants.push(.TakesFollowSettings)
+}
+
+// ADR 0005 D1
+pub fn AppState.set_pastes(mut s: AppState, pastes: bool) {
+    s.stored.pastes = pastes
+    s.wants.push(.Save(.Pastes))
+    s.wants.push(.TakesFollowSettings)
+}
+
+// ADR 0010 D8
+pub fn AppState.set_pill_in_screenshots(mut s: AppState, on: bool) {
+    s.stored.pill_in_screenshots = on
+    s.wants.push(.Save(.PillInScreenshots))
+    s.wants.push(.AllowPillCapture { on })
+}
+
+pub fn AppState.set_page(mut s: AppState, page: Page) {
+    if page == s.stored.page { return }
+    s.stored.page = page
+    s.wants.push(.Save(.Page))
+}
+
+pub fn AppState.set_settings_tab(mut s: AppState, tab: awaaz.models.SettingsTab) {
+    s.stored.settings_tab = tab
+    s.wants.push(.Save(.SettingsTab))
+}
+
+pub fn AppState.set_dictionary_sort(mut s: AppState, sort: awaaz.models.DictionarySort) {
+    s.stored.dictionary_sort = sort
+    s.vocabulary.set_sort(sort)
+    s.wants.push(.Save(.DictionarySort))
+}
+
+pub fn AppState.complete_onboarding(mut s: AppState) {
+    s.stored.onboarding_completed = true
+    s.wants.push(.Save(.OnboardingCompleted))
+}
+
+// ADR 0007 D3
+/// Asks first when the shorter keeping would delete takes at once.
+pub fn AppState.choose_keep_takes(mut s: AppState, retention: awaaz.core.TakeRetention, store: Option<view awaaz.store.TakeStore>, now_ms: i64) needs { awaaz.db.Db, std.Log } {
+    if retention == s.stored.main.keep_takes { return }
+    if retention.is_shorter(s.stored.main.keep_takes) && store is .Some(open) {
+        let count = s.pruner.count(open, retention, now_ms)
+        if count > 0 {
+            s.keep_takes_question = .Some(KeepTakesQuestion { retention, count })
+            return
+        }
+    }
+    s.keep_takes(retention, now_ms)
+}
+
+pub fn AppState.confirm_keep_takes(mut s: AppState, question: KeepTakesQuestion, now_ms: i64) {
+    s.keep_takes_question = .None
+    s.keep_takes(question.retention, now_ms)
+}
+
+fn AppState.keep_takes(mut s: AppState, retention: awaaz.core.TakeRetention, now_ms: i64) {
+    let settings = s.stored.main.clone()
+    settings.keep_takes = retention
+    s.change_settings(move settings, now_ms)
+}
+
+/// The settings with one app's or service's rule changed.
+fn AppState.with_rule(s: AppState, key: str, rule: awaaz.core.CallRule) -> awaaz.core.Settings {
+    let settings = s.stored.main.clone()
+    settings.call_rules.insert(key.clone(), rule)
+    settings
+}
+
+// Store
+
+// ADR 0007 D4
+/// The store is open: the pages read it, and calls can be recorded once `meetings_opened` says so.
+pub fn AppState.store_opened(mut s: AppState, custody: Custody) {
+    s.store = .Open { custody }
+    s.wants.push(.TakesUseStore)
+    s.wants.push(.ReloadDictionary)
+    s.wants.push(.ReloadTakes)
+    s.wants.push(.MeetingsUseStore)
+    s.wants.push(.KeepHouse)
+}
+
+pub fn AppState.store_failed(mut s: AppState, why: awaaz.store.TakeStoreError) { s.store = StoreState.failed(why) }
+
+pub fn AppState.meetings_opened(mut s: AppState, now_ms: i64) {
+    s.call_watcher.world.can_start = true
+    s.call_watcher.starts_allowed(now_ms)
+    // ADR 0017 D12
+    s.wants.push(.ReloadMeetings)
+    s.prune()
+}
+
+// ADR 0007 D122
+pub fn AppState.housekeeping_done(mut s: AppState, removed: u64) { if removed > 0 { s.wants.push(.ReloadTakes) } }
+
+fn AppState.prune(mut s: AppState) {
+    s.prune_due_ms = .None
+    if s.store.is_open() { s.wants.push(.Prune) }
+}
+
+pub fn AppState.pruned(mut s: AppState, done: awaaz.take.TakePruner.Pruned, now_ms: i64) {
+    if done.changed_history {
+        s.wants.push(.ReloadTakes)
+        s.wants.push(.ReloadMeetings)
+    }
+    if done.wake_after_ms is .Some(after) { s.prune_due_ms = .Some(now_ms + after) }
+}
+
+// ADR 0011 D358
+pub fn AppState.delete_waits_for_the_call(s: AppState) -> bool { !(s.meetings.phase is .Idle) }
+
+pub fn AppState.delete_everything(mut s: AppState) {
+    if s.delete_waits_for_the_call() { return }
+    s.wants.push(.DeleteHistory)
+    s.wants.push(.ReloadMeetings)
+}
+
+// Takes
+
+/// What the take coordinator does now.
+pub fn AppState.activity_changed(mut s: AppState, move activity: Activity) { s.activity = activity }
+
+// ADR 0013 D434
+/// A take is in the store.
+pub fn AppState.take_stored(mut s: AppState, id: std.Uuid) {
+    s.pruner.last_stored = .Some(id)
+    s.prune()
+}
+
+// The English model
+
+pub fn AppState.start_english_download(mut s: AppState) {
+    if s.is_offscreen { return }
+    let next = s.english.start()
+    s.english_next(next)
+}
+
+pub fn AppState.english_moved(mut s: AppState, state: awaaz.parakeet.DownloadState) {
+    let next = s.english.moved(state)
+    s.english_next(next)
+}
+
+fn AppState.english_next(mut s: AppState, next: EnglishDownload.Next) {
+    match next {
+        .Nothing => ()
+        .Download => s.wants.push(.DownloadEnglish)
+        // ADR 0002 D5
+        .Load { path } => s.wants.push(.LoadEnglish { path: path.clone(), rolls: s.stored.main.hears_long_takes_as_you_go })
+    }
+}
+
+/// The downloaded model was loaded, and takes are heard with it, or it did not load.
+pub fn AppState.english_loaded(mut s: AppState, is_ready: bool) {
+    if !is_ready {
+        s.english.load_failed()
+        return
+    }
+    s.has_unified = true
+    s.english_model = .Some(.Ready)
+    s.english.loaded()
+    s.permissions.hears_with_apple = hears_with_apple(s.locale(), true)
+    s.refresh_permissions()
+}
+
+pub fn AppState.english_ready_changed(mut s: AppState, move ready: awaaz.parakeet.Readiness) { s.english_model = .Some(ready) }
+
+// Permissions
+
+/// Something may have changed what macOS allows.
+pub fn AppState.refresh_permissions(mut s: AppState) { if !s.is_offscreen { s.wants.push(.ReadPermissions) } }
+
+// ADR 0010 D17
+/// What macOS allows. After the first read of a launch the welcome window opens when something is missing.
+pub fn AppState.permissions_read(mut s: AppState, move permissions: awaaz.models.Permissions) {
+    s.permissions = permissions
+    s.permissions.hears_with_apple = hears_with_apple(s.locale(), s.has_unified)
+    // ADR 0013 D17
+    if s.is_e2e { return }
+    s.permissions_missing = !s.permissions.all_granted(s.stored.main.hotkey)
+    if s.permissions.accessibility == .Granted && !s.hotkey_active { s.wants.push(.StartHotkey) }
+    if !s.checks_launch { return }
+    s.checks_launch = false
+    if awaaz.models.OnboardingFlow.shows_at_launch(s.permissions_missing, s.stored.onboarding_completed, s.launch) { s.show_permissions() }
+}
+
+// ADR 0010 D16
+pub fn AppState.show_permissions(mut s: AppState) { if !s.is_offscreen { s.wants.push(.ShowPermissions) } }
+
+// Windows
+
+pub fn AppState.open_window(mut s: AppState, page: Page) {
+    s.set_page(page)
+    if s.is_window_ready { s.wants.push(.OpenMainWindow) } else { s.window_waits = true }
+}
+
+pub fn AppState.open_takes(mut s: AppState) { s.open_window(.Takes) }
+
+// ADR 0010 D57
+/// Windows can be opened from now on; one asked for before opens now.
+pub fn AppState.windows_ready(mut s: AppState, arguments: [str]) {
+    s.is_window_ready = true
+    if s.window_waits || opens_window_at_launch(arguments) { s.wants.push(.OpenMainWindow) }
+    s.window_waits = false
+}
+
+/// The app was opened again, as by its Dock icon.
+// ADR 0010 D28
+pub fn AppState.reopened(mut s: AppState) { if s.is_window_ready { s.wants.push(.OpenMainWindow) } }
+
+// ADR 0010 D102
+pub fn AppState.menu_opened(mut s: AppState, option_held: bool, now_ms: i64) {
+    s.option_held_at_menu_open = option_held
+    s.menu_opened_at_ms = now_ms
+}
+
+pub fn AppState.reset_preview_position(mut s: AppState) {
+    s.stored.preview_placement.reset()
+    s.wants.push(.Save(.PreviewOffsets))
+    s.wants.push(.PlacePill)
+}
+
+// ADR 0011 D1
+/// Shows the pill's next sample phase, and nothing after the last.
+pub fn AppState.cycle_preview_demo(mut s: AppState, now_ms: i64) {
+    let last = awaaz.models.PreviewDemo.CYCLE[awaaz.models.PreviewDemo.CYCLE.len() - 1]
+    if s.demo == .Some(last) {
+        s.demo = .None
+        s.preview.auto_hides = true
+        s.preview.set_phase(.Idle, now_ms)
+        return
+    }
+    let next: awaaz.models.PreviewDemo = if s.demo is .Some(shown) { shown.next() } else { .Armed }
+    s.demo = .Some(next)
+    s.preview.auto_hides = false
+    next.apply(mut s.preview, now_ms)
+}
+
+// Calls and meetings
+
+// ADR 0017 D39
+/// The calls the menu and the Meetings page offer to record, none while one is recorded.
+pub fn AppState.call_apps(s: AppState) -> Vec<awaaz.models.CallApp> {
+    if s.meetings.recording() is .Some(_) { [] } else { [awaaz.models.CallApp.of_call(call) for call in s.call_watcher.calls] }
+}
+
+/// The host calls it after every change of `meetings`, so that the watcher knows whether one runs.
+pub fn AppState.meeting_moved(mut s: AppState, now_ms: i64) {
+    let runs = !(s.meetings.phase is .Idle)
+    if runs == s.call_watcher.world.meeting_runs { return }
+    s.call_watcher.world.meeting_runs = runs
+    s.call_watcher.meeting(runs, now_ms)
+}
+
+/// A meeting is over and in the store.
+pub fn AppState.meeting_ended(mut s: AppState) {
+    s.prune()
+    s.wants.push(.ReloadTakes)
+}
+
+// ADR 0017 D40
+/// The person said to record the call that was asked about.
+pub fn AppState.keep_call(mut s: AppState, call: awaaz.meetings.CallWatch.Call, now_ms: i64) {
+    // ADR 0017 D56
+    let changed = if s.call_watcher.takes_always(call) { s.put_settings(s.with_rule(call.rule_key(), .Always)) } else { false }
+    s.call_watcher.keep(call, now_ms)
+    if changed { s.call_watcher.rules_changed(now_ms) }
+}
+
+/// The person said not now: the call is asked about again another time, and keeps its rule if it had one.
+pub fn AppState.refuse_call(mut s: AppState, call: awaaz.meetings.CallWatch.Call, now_ms: i64) {
+    let key = call.rule_key()
+    let changed = if s.stored.main.call_rules.contains(key) { false } else { s.put_settings(s.with_rule(key, .Ask)) }
+    s.call_watcher.answered(call, now_ms)
+    if changed { s.call_watcher.rules_changed(now_ms) }
+}
+
+// ADR 0017 D56
+/// The person ended a recording that its rule had started, and does not want the next one started.
+pub fn AppState.stop_keeping(mut s: AppState, call: awaaz.meetings.CallWatch.Call, now_ms: i64) {
+    s.change_settings(s.with_rule(call.rule_key(), .Ask), now_ms)
+    s.wants.push(.StopMeeting)
+}
+
+pub fn AppState.record(mut s: AppState, app: awaaz.models.CallApp) { s.wants.push(.StartMeeting(.Found { app: app.bundle_id.clone(), name: app.name.clone() })) }
+
+// ADR 0017 D50
+pub fn AppState.record_by_hand(mut s: AppState, start: awaaz.models.ManualStart) { s.wants.push(.StartMeeting(start.source())) }
+
+pub fn AppState.stop_recording(mut s: AppState) { s.wants.push(.StopMeeting) }
+
+// Calendar
+
+/// The app came to the front, where the person may have changed what it is allowed.
+pub fn AppState.became_active(mut s: AppState) { s.wants.push(.ReadCalendarAccess) }
+
+// ADR 0017 D29
+pub fn AppState.calendar_access_read(mut s: AppState, access: awaaz.models.CalendarAccess) {
+    if access != s.calendar_access {
+        s.calendar_access = access
+        // ADR 0017 D30
+        if access == .Granted { s.wants.push(.MatchCalendarAgain) }
+    }
+    // ADR 0017 D63
+    if access == .Granted { s.calendars.read_again() } else { s.calendars.forget() }
+}
+
+// ADR 0017 D30
+pub fn AppState.ask_for_calendar(mut s: AppState) { s.wants.push(.AskForCalendar) }
+pub fn AppState.calendar_asked(mut s: AppState, access: awaaz.models.CalendarAccess) { s.calendar_access = access }
+
+// ADR 0017 D68
+pub fn AppState.open_calendar_settings(mut s: AppState) {
+    s.set_settings_tab(.Meetings)
+    s.open_window(.Settings)
+}
+
+// Other apps
+
+/// What the socket's tasks answer with, for `HearingDesk.show`. `takes_request` is `RecognizerLine.accepts_remote_request`.
+pub fn AppState.hearing_facts(s: AppState, app_version: str, takes_request: bool) -> HearingFacts {
+    let model: Option<view awaaz.parakeet.Readiness> = if s.english_model is .Some(ready) { .Some(ready) } else { .None }
+    HearingFacts {
+        app_version: app_version.clone(), allowed: s.stored.main.other_apps_may, english: english_state(model, s.english.phase, s.has_unified)
+        take_running: !takes_request, locale: s.locale(), has_unified: s.has_unified
+    }
+}
+
+/// Lists what other apps asked for since the last time.
+pub fn AppState.note_asks(mut s: AppState, asks: [NotedAsk]) {
+    for one in asks { s.recent_requests.note(one.ask.caller, asked_for(one.ask.what), one.refused, one.at_ms) }
+}
+
+// Quitting
+
+// ADR 0012 D73
+/// The app was asked to quit; a second ask while the first is under way changes nothing.
+pub fn AppState.begin_quit(mut s: AppState) { if s.quit is .None { s.quit = .Some(Quit.app()) } }
