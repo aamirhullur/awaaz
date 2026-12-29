@@ -13,8 +13,8 @@ pub struct LearnedChange {
     pub saved: FixSaved
     pub pasted: str
     pub typed: str
-    /// Where [[put_back_caret]] found the typed word.
-    pub put_back_caret: Option<u64> = .None
+    /// The typed word as an undo finds it, when [[put_back_caret]] found it once.
+    pub put_back: Option<awaaz.core.Receipt> = .None
 }
 
 /// What the takes pasted into one message taught, waiting to be told.
@@ -32,6 +32,8 @@ pub struct FixNotice {
     priv weighing: u64
     // ADR 0009 D12
     pub has_shown: bool
+    /// Whether it was the first notice this person ever saw, known once it was shown.
+    pub first_ever: Option<bool> = .None
 }
 
 /// What a notice is about.
@@ -209,7 +211,7 @@ pub enum AfterFixUndo {
     /// The rule that the undone one had replaced is back.
     RuleBack { heard: str, written: str }
     /// One change was undone and its word can be put back, if its field is still there.
-    PutBack { pasted: str, caret: u64 }
+    PutBack { pasted: str, receipt: awaaz.core.Receipt }
     Removed
 }
 
@@ -229,8 +231,8 @@ pub fn after_undo(changes: [LearnedChange], undone: [UndoneRule], word_never_lea
         return .RuleBack { heard, written: restored.written.clone() }
     }
     if changes.len() == 1 {
-        if changes[0].put_back_caret is .Some(caret) {
-            return .PutBack { pasted: changes[0].pasted.clone(), caret }
+        if changes[0].put_back is .Some(receipt) {
+            return .PutBack { pasted: changes[0].pasted.clone(), receipt: receipt.clone() }
         }
     }
     .Removed

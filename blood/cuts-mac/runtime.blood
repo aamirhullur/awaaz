@@ -15,7 +15,7 @@ const INT32: i64 = 131_104
 /// `MLComputeUnitsCPUOnly`
 const CPU_ONLY: i64 = 0
 
-pub extern service CutsMl {
+pub shareable extern service CutsMl {
     priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
     priv fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
     priv fn retain(o: Obj) -> Obj = "objc_retain"

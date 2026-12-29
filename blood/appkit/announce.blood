@@ -1,0 +1,38 @@
+// ADR 0011 D251
+/// What VoiceOver is asked to say.
+namespace awaaz.appkit
+
+pub extern service AnnounceSys {
+    @objc_class("NSApplication") priv fn ns_application_class() -> Class
+    @objc("sharedApplication") priv fn shared_app(c: Class) -> Obj
+    priv fn post(element: Obj, notification: Obj, info: Obj) = "NSAccessibilityPostNotificationWithUserInfo"
+    priv fn find(handle: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    priv fn copy(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// `NSAccessibilityPriorityHigh`
+priv const HIGH_PRIORITY: i64 = 90
+/// `RTLD_DEFAULT`
+priv const EVERY_LIBRARY: i64 = -2
+
+/// One of AppKit's string constants, by its name.
+priv fn constant(name: std.ffi.CStr) -> Option<Obj> needs { AnnounceSys } {
+    let at = AnnounceSys.find(EVERY_LIBRARY, name)
+    if at == 0 { return .None }
+    let held: [u64; 1] = [0; 1]
+    let _ = AnnounceSys.copy(mut held, at, 8)
+    if held[0] == 0 { .None } else { .Some(Obj { raw: held[0] }) }
+}
+
+/// Has VoiceOver say `text` now. Main thread only; without VoiceOver nothing is heard.
+pub fn announce(text: str) needs { Objc, AnnounceSys } {
+    let .Some(requested) = constant(c"NSAccessibilityAnnouncementRequestedNotification") else { return }
+    let .Some(said) = constant(c"NSAccessibilityAnnouncementKey") else { return }
+    let .Some(priority) = constant(c"NSAccessibilityPriorityKey") else { return }
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let info = ns_dictionary()
+    Objc.put(info, ns(text), said)
+    Objc.put(info, Objc.number_i64(Objc.ns_number(), HIGH_PRIORITY), priority)
+    AnnounceSys.post(AnnounceSys.shared_app(AnnounceSys.ns_application_class()), requested, info)
+}

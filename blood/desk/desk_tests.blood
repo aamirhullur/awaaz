@@ -82,6 +82,8 @@ linear struct Rig {
     pipe: awaaz.appkit.EventPipe
     mac: std.sync.Shared<std.sync.Mutex<PretendMac>>
     wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>
+    /// What the next take hears.
+    heard: std.sync.Shared<std.sync.Mutex<str>>
     hands: Hands
     crew: Crew
 }
@@ -103,16 +105,18 @@ fn Rig.with_voices(root: str, start_voices: (move VoicesSeat, i32) -> Option<std
     crew.add(start_keeper(move keep_seat))
     crew.add(start_wav_tracks(move tracks_seat, files.share(), pipe.write_fd))
     crew.add(start_voices(move voices_seat, pipe.write_fd))
-    crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
+    let heard = std.sync.Shared.new_mutex<str>("hello from the desk")
+    crew.add(start_scripted_engine(move hear_seat, heard.share(), pipe.write_fd))
     crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
-    Rig { pipe, mac, wav, hands: Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files: .Some(move files) }, move keeper), crew }
+    Rig { pipe, mac, wav, heard, hands: Hands.new(move hearing, move ear, MeetingHands { tracks, voices, files: .Some(move files) }, move keeper, Aids.new(pipe.write_fd)), crew }
 }
 
 fn Rig.release(move r: Rig) needs { Machine } {
-    let Rig { pipe, mac, wav, hands, crew } = move r
+    let Rig { pipe, mac, wav, heard, hands, crew } = move r
     hands.close()
     crew.join()
     hands.release()
+    std.sync.Shared.release_mutex(move heard)
     std.sync.Shared.release_mutex(move wav)
     std.sync.Shared.release_mutex(move mac)
     pipe.close()

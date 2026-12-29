@@ -34,7 +34,7 @@ pub const MINUTE_MS: i64 = 60_000
 
 pub fn Calendar.utc() -> Calendar { Calendar { zone: time.TimeZone.utc() } }
 
-priv fn Calendar.offset_ms(c: Calendar, ms: i64) -> i64 {
+pub fn Calendar.offset_ms(c: Calendar, ms: i64) -> i64 {
     c.zone.offset_at(std.i64.div_floor(ms, 1000)).offset_secs.to_i64() * 1000
 }
 

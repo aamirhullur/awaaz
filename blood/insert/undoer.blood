@@ -31,6 +31,9 @@ pub struct SelectedUndo {
     priv ends_ns: u64
 }
 
+/// The field it deletes from.
+pub fn SelectedUndo.field(u: SelectedUndo) -> FieldRef { u.target }
+
 pub enum UndoStart { Over(UndoOutcome), Selected(SelectedUndo) }
 
 /// The first half of an undo, for a loop that may not wait: `SelectedUndo.look` is the other.

@@ -16,7 +16,7 @@ pub bundle BarCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.Men
 /// Once the application is there.
 pub fn Bar.open(pipe: awaaz.appkit.EventPipe, opens_menus: bool) -> Bar needs { BarCalls } {
     let target = awaaz.appkit.EventTarget.new(pipe)
-    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, screens: true })
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, sleeps: true, screens: true })
     Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), has_menu: std.sync.Mutex.new(true), opens_menus }
 }
 

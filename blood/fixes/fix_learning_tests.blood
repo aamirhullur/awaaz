@@ -162,8 +162,9 @@ test "whatAnUndoSays" {
     assert after_undo([change.clone()], [undone(.Some(said("etme", "Etme Inc")), false)], false)
         == .RuleBack { heard: "etme", written: "Etme Inc" }
     assert after_undo([change.clone()], [undone(.None, false)], false) == .Removed
-    change.put_back_caret = .Some(12)
-    assert after_undo([change.clone()], [undone(.None, false)], false) == .PutBack { pasted: "etme", caret: 12 }
+    let receipt = awaaz.core.Receipt { text: "Aetme", inserted_at_ms: 0, anchor_caret: .Some(12) }
+    change.put_back = .Some(receipt.clone())
+    assert after_undo([change.clone()], [undone(.None, false)], false) == .PutBack { pasted: "etme", receipt: receipt.clone() }
     assert after_undo([change.clone(), added_word("one")], [undone(.None, false)], false) == .Removed
 }
 

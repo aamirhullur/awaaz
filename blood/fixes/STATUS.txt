@@ -11,9 +11,9 @@ Awaaz/FixAWord/WordSnap.swift           ported
 Awaaz/FixAWord/FixLearning.swift        partly. Ported: which takes can teach, the rule's record, its
                                         description and origin, when a record goes, the caret of a put
                                         back, and the notice queue as a state machine (fix_notices).
-                                        Not ported: act, undo, putBack, the field watcher, the log,
-                                        refreshReach, recordFirings. They drive the store, the paster,
-                                        the preview and AppKit, so the app must call the parts above.
+                                        act, undo, putBack and recordFirings are in
+                                        awaaz.desk (fix_learning.blood), over the store, the paster and
+                                        the preview.
 Awaaz/FixAWord/FixAWordView.swift       in awaaz.screens (fix_bar)
 Awaaz/FixAWord/FixBarHost.swift         in awaaz.screens (fix_bar), partly
 Awaaz/FixAWord/FixBarView.swift         in awaaz.screens (fix_bar)

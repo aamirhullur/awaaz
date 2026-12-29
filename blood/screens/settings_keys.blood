@@ -91,7 +91,7 @@ fn shortcut_field(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortc
 
 fn problem_text(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, problem: str) {
     let ink = v.style(ui.Style { font: ui.Font { align: .Right, ..awaaz.look.Font.HISTORY_META.font(0.0) }, color: .Some(l.danger()) })
-    v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => v.text_box("text", problem, .Hug, .Hug, ink) }
+    v.row("problem", ui.Box { w: .Hug, max_w: 260.0 }) { mut v => awaaz.look.wrapped(mut v, "text", problem, .Hug, ink) }
 }
 
 fn shortcut_box(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, which: Shortcut, name: str, stored: Option<str>, all: Shortcuts) {

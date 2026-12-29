@@ -13,6 +13,9 @@ Package {
         Dep { name: "time", source: .Blood, caps: [.Fs] }
         Dep { name: "awaaz.core" }
         Dep { name: "awaaz.words" }
+        Dep { name: "awaaz.fixes" }
+        Dep { name: "awaaz.cuts", caps: [.Clock, .Fs] }
+        Dep { name: "awaaz.cuts-mac", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
         Dep { name: "awaaz.writing" }
         Dep { name: "awaaz.hotkey" }
         Dep { name: "awaaz.audio" }

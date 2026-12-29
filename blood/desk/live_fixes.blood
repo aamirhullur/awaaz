@@ -1,0 +1,60 @@
+/// The Mac's side of the learning from fixes and of the cutter: their threads. Checked for macOS; nothing here runs on Linux.
+namespace awaaz.desk
+
+/// The watcher's clock over the keys the tap counts. The tap belongs to the loop, so it is told there that a watch began or ended.
+priv layer WatcherClock(keys: view awaaz.core.PersonKeys, wake_fd: i32): awaaz.insert.InputClock needs { awaaz.appkit.PipeSys, awaaz.input.Keys } {
+    fn now() -> f64 { awaaz.appkit.uptime_ns().to_f64() / 1e9 }
+    fn last_input() -> f64 { awaaz.input.last_input(keys) }
+    fn key_down_count() -> u32 { keys.downs() }
+    fn watch_keys(watched: bool) {
+        if keys.watch(watched) { let _ = awaaz.appkit.post_event(wake_fd, awaaz.appkit.Event { kind: EVENT_PASTE_WATCH, tag: 0, at: 0.0, seen_ns: 0, extra: 0 }) }
+    }
+}
+
+priv layer LiveFieldNotes(f: view awaaz.live.Fields): FieldNotes needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    fn read(event: awaaz.appkit.Event) -> Option<awaaz.insert.FieldEvent> { f.event(event) }
+}
+
+priv linear struct LiveWatchJob {
+    seat: FixWatchSeat
+    fields: std.sync.Shared<awaaz.live.Fields>
+    keys: std.sync.Shared<awaaz.core.PersonKeys>
+}
+
+bundle LiveWatchCalls = { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Keys, std.sys.Clock, std.sys.Random }
+
+priv fn LiveWatchJob.release(move j: LiveWatchJob) needs { LiveWatchCalls } {
+    let LiveWatchJob { seat, fields, keys } = move j
+    seat.release()
+    release_fields(move fields)
+    std.sync.Shared.release(move keys)
+}
+
+/// Closes the fields with the last hold on them.
+fn release_fields(move fields: std.sync.Shared<awaaz.live.Fields>) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers } {
+    std.sync.Shared.release_with(move fields, { move f => awaaz.live.Fields.close(move f) })
+}
+
+priv fn watch_fields(move j: LiveWatchJob) needs { LiveWatchCalls } {
+    j.fields.with({ f => j.keys.with({ keys => watch_over(j.seat, f, keys) }) })
+    j.release()
+}
+
+/// Apart, because a closure may provide no layer.
+priv fn watch_over(seat: FixWatchSeat, f: awaaz.live.Fields, keys: awaaz.core.PersonKeys) needs { LiveWatchCalls } {
+    provide { std.Log.Null, awaaz.live.LiveFields(f), WatcherClock(keys, seat.wake_fd), LiveFieldNotes(f), PipeWaking(seat.wake_fd, EVENT_WATCHED) } { run_watch(seat) }
+}
+
+/// Watches the Mac's fields until `hands.aids.watch` closes. Join it before the side closes.
+pub fn MacSide.start_watch(s: MacSide, move seat: FixWatchSeat) -> Option<std.sys.Thread<()>> needs { LiveWatchCalls, std.sys.Threads } {
+    spawned(std.sys.Thread.spawn(LiveWatchJob { seat, fields: s.fields.share(), keys: s.keys.share() }, { move j => watch_fields(move j) }), { move j => j.release() })
+}
+
+priv fn cut_live(move seat: CutterSeat) needs { awaaz.cuts_mac.CutsMl, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
+    provide { std.Log.Null, awaaz.cuts_mac.CoreMlCuts, PipeWaking(seat.wake_fd, EVENT_CUT) } { run_cutter(seat) }
+    seat.release()
+}
+
+pub fn start_live_cutter(move seat: CutterSeat) -> Option<std.sys.Thread<()>> needs { awaaz.cuts_mac.CutsMl, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys, std.sys.Threads } {
+    spawned(std.sys.Thread.spawn(move seat, { move s => cut_live(move s) }), { move s => s.release() })
+}

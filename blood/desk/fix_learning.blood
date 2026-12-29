@@ -1,0 +1,503 @@
+/// Learning from what the person fixes in a pasted text: Swift's `FixLearning`, done by the loop.
+// ADR 0009 D4
+namespace awaaz.desk
+
+// ADR 0009 D5
+/// A pasted take whose field is watched.
+struct PastedTake {
+    id: std.Uuid
+    shaped: awaaz.core.ShapedText
+    locale: str
+    from_fallback: bool
+    // ADR 0009 D6
+    from_writing_mode: bool
+}
+
+/// What the button of a notice does.
+enum FixStep {
+    Undo(Vec<awaaz.fixes.LearnedChange>)
+    PutBack { receipt: awaaz.core.Receipt, old: str }
+    Remove(awaaz.fixes.RuleOnRecord)
+}
+
+struct ShownFix {
+    notice: awaaz.models.PreviewNotice
+    // ADR 0009 D15
+    takes: Vec<std.Uuid>
+    step: FixStep
+    source: Option<awaaz.fixes.FixNotice> = .None
+}
+
+/// A fixed word that is being replaced by the one pasted.
+struct PuttingBack {
+    undo: awaaz.insert.SelectedUndo
+    receipt: awaaz.core.Receipt
+    old: str
+    // ADR 0005 D253
+    /// A newer take has the pill: how it ends is not shown.
+    is_stale: bool = false
+}
+
+pub struct DeskLearning {
+    // ADR 0009 D16
+    pub is_on: bool = false
+    takes: Vec<PastedTake> = []
+    notices: awaaz.fixes.FixNotices = awaaz.fixes.FixNotices.new()
+    /// Ended watches to weigh once the frame is out.
+    to_weigh: Vec<awaaz.insert.FieldWatchResult> = []
+    shown: Option<ShownFix> = .None
+    /// Whether `shown` was on the pill when the loop last looked. A key puts the take there before its effects are done.
+    is_up: bool = false
+    wants_to_show: bool = false
+    putting_back: Option<PuttingBack> = .None
+}
+
+// What the takes say.
+
+fn Desk.follow_learning(mut d: Desk, hands: Hands) needs { awaaz.appkit.PipeSys, std.Log } {
+    let is_on = d.takes.settings.learn_from_fixes
+    if is_on == d.learning.is_on { return }
+    d.learning.is_on = is_on
+    if is_on { return }
+    hands.aids.watch.ask(.Stop)
+    d.learning.takes.clear()
+    d.learning.to_weigh.clear()
+    d.learning.notices.stop()
+    std.Log.info("learning from fixes is off, the field watcher stopped")
+}
+
+/// Notes whether the notice is still on the pill. Call it after everything that moves the pill on.
+fn Desk.note_notice(mut d: Desk) { d.learning.is_up = d.learning.shown is .Some(shown) && d.takes.preview.phase is .Notice(up) && up == shown.notice }
+
+// ADR 0009 D18
+fn Desk.learning_yields(mut d: Desk, hands: Hands) needs { awaaz.appkit.PipeSys } {
+    if d.learning.is_on { hands.aids.watch.tell(.TakeWillStart) }
+    if d.learning.is_up && d.learning.shown is .Some(shown) && shown.source is .Some(source) {
+        d.learning.notices.wait_again(source.clone())
+        d.learning.wants_to_show = true
+    }
+    d.learning.shown = .None
+    d.learning.is_up = false
+    if d.learning.putting_back is .Some(under_way) { d.learning.putting_back = .Some(PuttingBack { is_stale: true, ..under_way.clone() }) }
+}
+
+fn Desk.watch_paste(mut d: Desk, hands: Hands, receipt: awaaz.core.Receipt, move take: PastedTake) needs { awaaz.appkit.PipeSys, std.sys.Clock, std.Log } {
+    if !d.learning.is_on { return }
+    if !awaaz.fixes.can_teach(take.locale, take.from_fallback, take.from_writing_mode) {
+        std.Log.debug("not watching take ${take.id}: it cannot teach")
+        return
+    }
+    let id = take.id
+    d.learning.takes.push(move take)
+    if d.learning.takes.len() > awaaz.fixes.REMEMBERED_TAKES { let _ = try d.learning.takes.remove(0) }
+    hands.aids.watch.tell(.Watch { receipt: receipt.clone(), take: id, at: watch_clock() })
+}
+
+/// What the system said that ends a watch.
+fn Desk.learning_heard(d: Desk, hands: Hands, e: awaaz.appkit.Event) needs { awaaz.appkit.PipeSys } {
+    if !d.learning.is_on { return }
+    if e.kind == awaaz.appkit.EVENT_APP_TERMINATED { hands.aids.watch.tell(.AppTerminated { pid: e.tag }) }
+    if e.kind == awaaz.appkit.EVENT_WILL_SLEEP { hands.aids.watch.tell(.SystemAsleep) }
+}
+
+/// The spoken forms of the rules that changed a take's text, each once.
+fn fired_rules(shaped: awaaz.core.ShapedText, rules: awaaz.take.TextRules) -> Vec<str> {
+    let spoken: Vec<str> = []
+    for span in shaped.spans {
+        let fired: Option<str> = match span.origin {
+            .Replacement(rule) => .Some(rule.spoken.clone())
+            // ADR 0009 D19
+            .Matcher { term } => match awaaz.fixes.rule_the_matcher_wrote(term, shaped.heard_text(span.heard_range).clone(), rules.replacements, rules.vocabulary.words) {
+                .Some(rule) => .Some(rule.spoken.clone())
+                .None => .None
+            }
+            _ => .None
+        }
+        if fired is .Some(one) && !spoken.contains(one) { spoken.push(one.clone()) }
+    }
+    spoken
+}
+
+fn Desk.record_firings(d: Desk, hands: Hands, shaped: awaaz.core.ShapedText) needs { std.sys.Clock } {
+    let spoken = fired_rules(shaped, d.takes.rules)
+    if !spoken.is_empty() { let _ = hands.keeper.send(.Firings { spoken, at_ms: wall_ms() }) }
+}
+
+/// A rule's reach grows as it fires.
+fn Desk.rules_fired(mut d: Desk, hands: Hands, spoken: [str]) needs { DeskHost } {
+    for one in spoken {
+        if !d.app.vocabulary.vocabulary.learned.contains(one) { continue }
+        d.reload_dictionary(hands)
+        return
+    }
+}
+
+// Time.
+
+/// When `learning_tick` has something to do.
+fn Desk.learning_due(d: Desk) -> Option<i64> {
+    // ADR 0011 D389
+    // The notice waits until the pill's window went away.
+    if !d.learning.to_weigh.is_empty() || (d.learning.wants_to_show && !d.takes.preview.is_presented) { return .Some(0) }
+    let due: Option<i64> = if d.learning.putting_back is .Some(_) { .Some(d.looked_ms + LOOK_MS) } else { .None }
+    for cut in d.cuts { due = .Some(std.num.min(due ?? cut.due_ms, cut.due_ms)) }
+    due
+}
+
+fn Desk.learning_tick(mut d: Desk, hands: Hands, now_ms: i64) needs { DeskHost } {
+    d.cut_too_late(hands, now_ms)
+    d.look_at_put_back(hands, now_ms)
+    for result in std.mem.take(mut d.learning.to_weigh) { d.weigh(hands, result, now_ms) }
+    if d.learning.wants_to_show && !d.takes.preview.is_presented { d.show_learned(hands, now_ms) }
+}
+
+/// Takes in what the watcher and the cutter told; true when they told something.
+fn Desk.hear_aids(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let has_watched = d.hear_watches(hands)
+    d.hear_cuts(hands) || has_watched
+}
+
+/// Moves the pill's own times on.
+fn Desk.tick_preview(mut d: Desk, now_ms: i64) {
+    let was_idle = d.takes.preview.phase is .Idle
+    d.takes.preview.tick(now_ms)
+    if !was_idle && d.takes.preview.phase is .Idle && !d.learning.notices.is_empty() { d.learning.wants_to_show = true }
+    d.note_notice()
+}
+
+/// Follows the setting, and does what the preview asked for since the last call.
+fn Desk.follow_preview(mut d: Desk, hands: Hands) needs { DeskHost } {
+    d.follow_learning(hands)
+    for event in d.takes.preview.take_events() {
+        match event {
+            .Announce(text) => Outside.announce(text)
+            .WentIdle => if !d.learning.notices.is_empty() { d.learning.wants_to_show = true }
+        }
+    }
+    d.note_notice()
+}
+
+// What a fix teaches.
+
+/// Takes in the watches that ended; true when there are some.
+fn Desk.hear_watches(mut d: Desk, hands: Hands) -> bool {
+    let ended: Vec<awaaz.insert.FieldWatchResult> = []
+    let _ = hands.aids.watch.results.drain(mut ended)
+    let some = !ended.is_empty()
+    for result in move ended {
+        // ADR 0009 D21
+        d.learning.notices.watched(result.message, result.take, result.bundle_id, result.ended_at_ms())
+        d.learning.to_weigh.push(result)
+    }
+    some
+}
+
+/// What acting on a fix did.
+struct FixDone {
+    added: Vec<awaaz.fixes.LearnedChange> = []
+    misfire: Option<awaaz.fixes.RuleOnRecord> = .None
+    changed: bool = false
+    outcomes: u64 = 0
+    /// The words in the dictionary, with those this fix added.
+    // ADR 0009 D24
+    words: Set<str> = Set.new()
+    /// The rules this edit already counted against.
+    // ADR 0009 D27
+    reverted: Set<str> = Set.new()
+}
+
+fn Desk.weigh(mut d: Desk, hands: Hands, result: awaaz.insert.FieldWatchResult, now_ms: i64) needs { DeskHost } {
+    let done = FixDone {}
+    if d.learning.takes.find_index({ take => take.id == result.take }) is .Some(at) && (try d.learning.takes.remove(at)) is .Ok(take) { d.learn(hands, take, result, mut done, now_ms) }
+    if done.changed { d.reload_dictionary(hands) }
+    if done.outcomes > 0 { d.reload_outcomes(hands, now_ms) }
+    if done.changed { d.today_is_stale = true }
+    d.learning.notices.learned(result.message, result.take, done.added.clone(), done.misfire.clone())
+    d.learning.notices.settle(result.message, now_ms)
+    d.learning.wants_to_show = true
+}
+
+fn Desk.reload_outcomes(mut d: Desk, hands: Hands, now_ms: i64) needs { DeskHost } {
+    d.with_store(hands, { s, mut d => reload_takes(s, mut d.app.history, now_ms) })
+    d.today_is_stale = true
+}
+
+priv fn Desk.learn(mut d: Desk, hands: Hands, take: PastedTake, result: awaaz.insert.FieldWatchResult, mut done: FixDone, now_ms: i64) needs { DeskHost } {
+    if !d.learning.is_on { return }
+    if !result.is_edited() {
+        std.Log.debug("take ${result.take} was left as pasted")
+        return
+    }
+    if !result.is_all_user {
+        std.Log.info("take ${result.take} was edited by other software")
+        return
+    }
+    let fix = awaaz.fixes.ObservedFix {
+        before: result.pasted.clone(), after: result.final_text.clone(), shaped: take.shaped.clone(), take_id: result.take, locale: take.locale.clone()
+        from_fallback: take.from_fallback, from_writing_mode: take.from_writing_mode, at_ms: now_ms
+    }
+    for word in d.app.vocabulary.vocabulary.words { done.words.insert(word.clone()) }
+    d.with_store(hands) { s, mut _d =>
+        match try weighed(s, fix) {
+            .Ok(candidates) => for candidate in candidates {
+                std.Log.info("fix on take ${fix.take_id}: ${candidate.decision.code()}")
+                if (try act_on(s, candidate, take.shaped, result, mut done, now_ms)) is .Err(why) { std.Log.error("fix on take ${fix.take_id} not saved: $why") }
+            }
+            .Err(why) => std.Log.error("fix on take ${fix.take_id} not weighed: $why")
+        }
+    }
+}
+
+priv fn weighed(s: awaaz.store.TakeStore, fix: awaaz.fixes.ObservedFix) -> Vec<awaaz.fixes.FixCandidate> needs { awaaz.db.Db, awaaz.words.SpellChecking } fails { awaaz.store.TakeStoreError } {
+    let vocabulary = s.vocabulary()?
+    let knowledge = awaaz.fixes.FixKnowledge {
+        typed: vocabulary.typed_replacements(), learned: vocabulary.learned_replacements(), words: vocabulary.words.clone(), snippets: vocabulary.snippets.clone()
+        never_learn: vocabulary.never_learn.clone(), pending: s.pending_fixes(.None)?
+    }
+    awaaz.fixes.FixLearner.decide<awaaz.store.TakeStoreError>(fix, knowledge, { pieces => s.heard_transcripts(pieces, .None)? })?
+}
+
+fn on_record(r: awaaz.store.ReplacementRecord) -> awaaz.fixes.RuleOnRecord {
+    awaaz.fixes.RuleOnRecord { replacement: r.replacement.clone(), is_learned: r.origin == .Learned, created_at_ms: r.created_at_ms, app_name: r.app_name.clone() }
+}
+
+/// The typed word as an undo finds it in the field.
+fn put_back_receipt(typed: str, result: awaaz.insert.FieldWatchResult) -> Option<awaaz.core.Receipt> {
+    let range = result.range ?? return .None
+    let caret = awaaz.fixes.put_back_caret(typed, result.final_text, range.lo) ?? return .None
+    .Some(awaaz.core.Receipt {
+        app_name: result.app_name.clone(), bundle_id: result.bundle_id.clone(), text: typed.clone(), inserted_at_ms: result.pasted_at_ms, anchor_caret: .Some(caret.to_i64()), pid: result.pid
+    })
+}
+
+// ADR 0009 D23
+priv fn act_on(s: awaaz.store.TakeStore, candidate: awaaz.fixes.FixCandidate, shaped: awaaz.core.ShapedText, result: awaaz.insert.FieldWatchResult, mut done: FixDone, now_ms: i64) needs { awaaz.db.Db, std.Log } fails { awaaz.store.TakeStoreError } {
+    let place = awaaz.store.FixPlace { app_bundle_id: result.bundle_id.clone(), app_name: result.app_name.clone(), take_id: .Some(result.take) }
+    let range: Option<awaaz.core.Range> = if candidate.range is .Some(at) { .Some(awaaz.core.Range { lo: awaaz.core.utf16_offset(shaped.text, at.lo), hi: awaaz.core.utf16_offset(shaped.text, at.hi) }) } else { .None }
+    let outcome = awaaz.store.FixOutcome { take_id: result.take, kind: .EverydayWords, pasted: candidate.pasted.clone(), typed: candidate.typed.clone(), range, at_ms: now_ms }
+    let change = awaaz.fixes.LearnedChange { saved: .Rule { spoken: "" }, pasted: candidate.pasted.clone(), typed: candidate.typed.clone(), put_back: put_back_receipt(candidate.typed, result) }
+    match candidate.decision {
+        .Learn { heard, written, .. } => match s.learn_replacement(awaaz.core.Replacement { spoken: heard.clone(), written: written.clone() }, place, now_ms)? {
+            .Added | .Replaced { .. } => {
+                done.changed = true
+                done.added.push(awaaz.fixes.LearnedChange { saved: .Rule { spoken: heard.clone() }, ..change })
+                keep_outcome(s, mut done, awaaz.store.FixOutcome { kind: .Learned, spoken: .Some(heard.clone()), written: .Some(written.clone()), ..outcome })?
+            }
+            .Unchanged | .KeptTyped(_) => std.Log.info("take ${result.take}: the rule was there")
+        }
+        .Pending { heard, written, reason } => {
+            s.record_pending_fix(awaaz.core.PendingFix { heard: heard.clone(), written: written.clone(), take_id: result.take, app_bundle_id: place.app_bundle_id.clone(), app_name: place.app_name.clone(), at_ms: now_ms })?
+            // ADR 0009 D25
+            if reason is .NeedsRepeatedFix { keep_outcome(s, mut done, outcome)? }
+        }
+        .Misfire { by, .. } => {
+            // ADR 0009 D26
+            let records = s.replacement_records()?.map { r => on_record(r) }
+            let .Some(at) = awaaz.fixes.record_of(by, records) else { return }
+            let record = records[at].clone()
+            let spoken = record.replacement.spoken.clone()
+            if done.reverted.contains(spoken) { return }
+            let reverts = s.record_revert(spoken, now_ms)?
+            done.reverted.insert(spoken.clone())
+            // A learned rule's reach ends with its first revert.
+            done.changed = true
+            if !awaaz.fixes.is_removed_after(record, std.num.max(reverts, 0).to_u64()) {
+                if done.misfire is .None { done.misfire = .Some(record) }
+                return
+            }
+            s.remove_replacement_on_page(spoken, false, now_ms)?
+            std.Log.info("take ${result.take}: a learned rule changed back $reverts times, removed")
+            keep_outcome(s, mut done, awaaz.store.FixOutcome { kind: .RuleRemoved, spoken: .Some(spoken), written: .Some(record.replacement.written.clone()), reverts, ..outcome })?
+        }
+        .Reject(.AddWrittenAsWord { word, because }) => {
+            // ADR 0009 D28
+            if !done.words.contains(word) {
+                done.words.insert(word.clone())
+                let _ = s.learn_word(word, candidate.heard, place, now_ms)?
+                done.changed = true
+                done.added.push(awaaz.fixes.LearnedChange { saved: .Word { word: word.clone(), heard: candidate.heard.clone() }, ..change })
+            }
+            // ADR 0009 D29
+            if candidate.heard is .Some(heard) {
+                keep_outcome(s, mut done, awaaz.store.FixOutcome { kind: if because == .CommonHeard { .AddedWord } else { .AddedDigitWord }, spoken: .Some(heard.clone()), written: .Some(word.clone()), ..outcome })?
+            }
+        }
+        .Reject(.CommonHeard) => keep_outcome(s, mut done, outcome)?
+        .Reject(_) => {}
+    }
+}
+
+priv fn keep_outcome(s: awaaz.store.TakeStore, mut done: FixDone, outcome: awaaz.store.FixOutcome) needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    s.record_fix_outcome(outcome)?
+    done.outcomes += 1
+}
+
+// The notices.
+
+fn Desk.show_learned(mut d: Desk, hands: Hands, now_ms: i64) needs { DeskHost } {
+    d.learning.wants_to_show = false
+    if d.learning.notices.is_empty() { return }
+    let is_free = !d.takes.has_take_in_flight() && d.takes.preview.phase is .Idle
+    let next = d.learning.notices.next(now_ms, awaaz.insert.FieldEditing.frontmost_bundle_id(), is_free)
+    // ADR 0009 D32
+    for late in next.too_late {
+        std.Log.info("message ${late.message} learned quietly: it was sent too long ago or its app is not in front")
+        if late.has_shown { d.set_noticed(hands, false, late.takes, now_ms) }
+    }
+    let .Some(found) = next.show else { return }
+    let notice = found
+    if notice.first_ever is .None { notice.first_ever = .Some(!d.app.stored.first_notice_shown) }
+    let owns_keys = d.takes.latest_paste is .Some(latest) && notice.takes.contains(latest)
+    match notice.subject() {
+        .Some(.Added(changes)) => {
+            if !d.app.stored.first_notice_shown {
+                d.app.stored.first_notice_shown = true
+                d.app.stored.save(.FirstNoticeShown)
+            }
+            d.set_noticed(hands, true, notice.takes, now_ms)
+            let said = awaaz.models.PreviewNotice.added([awaaz.models.PreviewNotice.Change { old: one.pasted.clone(), new: one.typed.clone() } for one in changes], owns_keys, notice.first_ever ?? false)
+            d.present(said, notice.takes, .Some(.Undo(changes.clone())), .Some(notice.clone()), now_ms)
+        }
+        .Some(.Misfire(record)) => {
+            let offset = d.app.history.calendar.offset_ms(record.created_at_ms ?? now_ms)
+            d.present(awaaz.models.PreviewNotice.misfire(record.replacement.written, record.describe(offset)), notice.takes, .Some(.Remove(record.clone())), .Some(notice.clone()), now_ms)
+        }
+        .None => {}
+    }
+}
+
+priv fn Desk.present(mut d: Desk, notice: awaaz.models.PreviewNotice, takes: Vec<std.Uuid>, step: Option<FixStep>, source: Option<awaaz.fixes.FixNotice>, now_ms: i64) needs { Outside } {
+    let said = notice.clone().for_voice_over(Outside.voice_over_runs())
+    d.learning.shown = if step is .Some(does) { .Some(ShownFix { notice: said.clone(), takes: takes.clone(), step: does.clone(), source: source.clone() }) } else { .None }
+    d.takes.preview.show_alone(.Notice(said), now_ms)
+    d.takes.preview.has_notice_action = step is .Some(_)
+    d.note_notice()
+}
+
+// ADR 0009 D37
+priv fn Desk.set_noticed(mut d: Desk, hands: Hands, is_noticed: bool, takes: Vec<std.Uuid>, now_ms: i64) needs { DeskHost } {
+    d.with_store(hands) { s, mut _d => if (try s.set_fix_outcomes_noticed(is_noticed, takes)) is .Err(why) { std.Log.error("a notice was not noted on its takes: $why") } }
+    d.reload_outcomes(hands, now_ms)
+}
+
+// Undo.
+
+// ADR 0009 D33
+/// Whether the undo key is the notice's: it is while the notice's paste is the newest one.
+fn Desk.undo_learned(mut d: Desk, hands: Hands, now_ms: i64) -> bool needs { DeskHost } {
+    if d.learning.putting_back is .Some(under_way) && !under_way.is_stale { return true }
+    d.note_notice()
+    if !d.learning.is_up { return false }
+    let shown = d.learning.shown.clone() ?? return false
+    if shown.step is .Remove(_) { return false }
+    let is_newest = d.takes.latest_paste is .Some(latest) && shown.takes.contains(latest)
+    if is_newest { d.take_step(hands, shown, now_ms) }
+    is_newest
+}
+
+/// The button of the notice was clicked.
+fn Desk.notice_tapped(mut d: Desk, hands: Hands, now_ms: i64) needs { DeskHost } {
+    d.note_notice()
+    if d.learning.is_up && d.learning.shown.clone() is .Some(shown) { d.take_step(hands, shown, now_ms) }
+}
+
+priv fn Desk.take_step(mut d: Desk, hands: Hands, shown: ShownFix, now_ms: i64) needs { DeskHost } {
+    d.learning.shown = .None
+    match shown.step {
+        .Undo(changes) => d.undo_changes(hands, changes, shown.takes, now_ms)
+        .PutBack { receipt, old } => match awaaz.insert.begin_undo(.Some(receipt.clone())) {
+            .Over(outcome) => d.takes.preview.show_alone(awaaz.models.PreviewPhase.after_undo(outcome), now_ms)
+            .Selected(undo) => {
+                d.learning.putting_back = .Some(PuttingBack { undo, receipt: receipt.clone(), old: old.clone() })
+                d.look_at_put_back(hands, now_ms)
+            }
+        }
+        // ADR 0009 D36
+        .Remove(record) => {
+            d.with_store(hands) { s, mut _d =>
+                let spoken = record.replacement.spoken
+                if (try s.remove_replacement_on_page(spoken, record.is_learned, now_ms)) is .Err(why) { std.Log.error("removing a rule failed: $why") }
+            }
+            d.reload_dictionary(hands)
+            d.today_is_stale = true
+            d.present(awaaz.models.PreviewNotice.removed(), [], .None, .None, now_ms)
+        }
+    }
+}
+
+// ADR 0009 D34
+priv fn Desk.undo_changes(mut d: Desk, hands: Hands, changes: Vec<awaaz.fixes.LearnedChange>, takes: Vec<std.Uuid>, now_ms: i64) needs { DeskHost } {
+    let undone: Vec<awaaz.fixes.UndoneRule> = []
+    let word_never_learned = false
+    d.with_store(hands) { s, mut _d =>
+        for change in changes {
+            let failed: Option<awaaz.store.TakeStoreError> = match change.saved {
+                .Rule { spoken } => match try s.undo_learned(spoken, now_ms) {
+                    .Ok(.Undone { rule, restored, never_learn }) => {
+                        undone.push(awaaz.fixes.UndoneRule { rule: rule.clone(), restored: restored.clone(), never_learn })
+                        .None
+                    }
+                    .Ok(.NotLearned) => .None
+                    .Err(why) => .Some(why)
+                }
+                .Word { word, heard: .None } => (try s.remove_word(word)).err()
+                .Word { word, heard: .Some(heard) } => match try s.undo_added_word(word, heard, now_ms) {
+                    .Ok(never_learn) => {
+                        if never_learn { word_never_learned = true }
+                        .None
+                    }
+                    .Err(why) => .Some(why)
+                }
+            }
+            if failed is .Some(why) { std.Log.error("undo of a learned rule failed: $why") }
+        }
+    }
+    d.reload_dictionary(hands)
+    d.today_is_stale = true
+    let step: Option<FixStep> = .None
+    let said = match awaaz.fixes.after_undo(changes, undone, word_never_learned) {
+        .UndoneTwice => awaaz.models.PreviewNotice.undone_twice()
+        .RuleBack { heard, written } => awaaz.models.PreviewNotice.rule_back(heard, written)
+        .PutBack { pasted, receipt } => {
+            let decision = awaaz.insert.UndoDecision.of(receipt, awaaz.insert.FieldEditing.frontmost_bundle_id(), awaaz.insert.focused_for(receipt))
+            if decision is .Delete(_) {
+                step = .Some(.PutBack { receipt: receipt.clone(), old: pasted.clone() })
+                awaaz.models.PreviewNotice.removed_putting_back(pasted)
+            } else { awaaz.models.PreviewNotice.removed() }
+        }
+        .Removed => awaaz.models.PreviewNotice.removed()
+    }
+    d.present(said, takes, step, .None, now_ms)
+}
+
+/// Goes on with a put back once the field shows the fixed word selected.
+fn Desk.look_at_put_back(mut d: Desk, hands: Hands, now_ms: i64) needs { DeskHost } {
+    let under_way = d.learning.putting_back.clone() ?? return
+    let outcome = under_way.undo.look() ?? return
+    // Read again: the deletion asked other apps, and nothing else runs in between.
+    d.learning.putting_back = .None
+    let phase = if outcome is .Undone { d.write_back(hands, under_way, now_ms) } else { awaaz.models.PreviewPhase.after_undo(outcome) }
+    if under_way.is_stale {
+        std.Log.info("put back outcome not shown: a newer take started")
+        return
+    }
+    d.takes.preview.show_alone(phase, now_ms)
+}
+
+priv fn Desk.write_back(mut d: Desk, hands: Hands, w: PuttingBack, now_ms: i64) -> awaaz.models.PreviewPhase needs { DeskHost } {
+    // ADR 0005 D254
+    let focus = awaaz.insert.FocusReading.snapshot(false)
+    let field = w.undo.field()
+    let is_there = awaaz.insert.focused_for(w.receipt) is .Some(now) && now.element == .Some(field)
+    if !is_there {
+        std.Log.info("put back left the word on the clipboard: the focus left its field")
+        return if (try awaaz.insert.copy_take(w.old)) is .Ok(_) { .ClipboardFallback } else { .Error(awaaz.models.PreviewPhase.NOT_COPIED_CAPTION.clone()) }
+    }
+    let context = awaaz.core.TakeContext { app_bundle_id: w.receipt.bundle_id.clone(), app_name: w.receipt.app_name.clone(), focus, started_at_ms: now_ms }
+    if (try d.paster.paste(w.old, context)) is .Err(why) {
+        std.Log.error("put back could not paste, the word stays on the clipboard: $why")
+        return .ClipboardFallback
+    }
+    d.with_store(hands) { s, mut _d => if (try s.record_put_back(now_ms)) is .Err(why) { std.Log.error("counting a put back failed: $why") } }
+    .Undone
+}

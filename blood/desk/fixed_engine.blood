@@ -38,18 +38,18 @@ fn say_loudness(mut words: Vec<awaaz.core.HeardWord>, lo: u64, hi: u64, peak: f3
     }
 }
 
-pub layer FixedHearing(heard: str, running: std.sync.Shared<std.sync.Atomic<bool>>): awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, awaaz.hear.EngineTending {
+pub layer FixedHearing(heard: std.sync.Shared<std.sync.Mutex<str>>, running: std.sync.Shared<std.sync.Atomic<bool>>): awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, awaaz.hear.EngineTending {
     fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
         if std.sync.Shared.with(running, { r => r.swap(true, .AcqRel) }) { fail .AlreadyRunning }
     }
     fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
         if !std.sync.Shared.with(running, { r => r.load(.Acquire) }) { return .None }
-        .Some(awaaz.speech.TranscriptUpdate { committed: heard.clone() })
+        .Some(awaaz.speech.TranscriptUpdate { committed: std.sync.Shared.with_mutex(heard, { mut h => h.clone() }) })
     }
     fn released() {}
     fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
         if !std.sync.Shared.with(running, { r => r.swap(false, .AcqRel) }) { fail .NotStarted }
-        awaaz.speech.Finished { text: heard.clone() }
+        awaaz.speech.Finished { text: std.sync.Shared.with_mutex(heard, { mut h => h.clone() }) }
     }
     fn until_put_away() {}
     fn cancel() { std.sync.Shared.with(running, { r => r.store(false, .Release) }) }

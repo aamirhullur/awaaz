@@ -1,0 +1,45 @@
+/// Cutting out the words a speaker took back, beside the loop: the take waits for the answer until its time is up and then goes on uncut.
+// ADR 0019 D12
+namespace awaaz.desk
+
+/// A take whose text is with the cutter.
+struct PendingCut { take: std.Uuid, text: awaaz.core.ShapedText, due_ms: i64 }
+
+/// The folder of the cut model, once every file of it is there: beside the folder of the English models, as Swift keeps them.
+fn Desk.cut_model(d: Desk) -> Option<str> needs { std.sys.Fs } {
+    let models = if d.models is .Some(english) { (try std.path.parent(english)).ok() ?? d.place.directory.clone() } else { d.place.directory.clone() }
+    awaaz.cuts.CutTagger.installed(models)
+}
+
+fn Desk.prepare_cutter(d: Desk, hands: Hands) needs { std.sys.Fs } { if d.cut_model() is .Some(folder) { let _ = hands.aids.cutter.requests.send(.Prepare(folder)) } }
+
+fn Desk.cut_words(mut d: Desk, hands: Hands, take: std.Uuid, text: awaaz.core.ShapedText, due_ms: i64, now_ms: i64) needs { std.sys.Fs, std.sys.Clock } {
+    let deadline_ns = std.sys.Clock.now() + std.num.max(due_ms - now_ms, 0).to_u64() * 1_000_000
+    let _ = hands.aids.cutter.requests.send(.Cut { take, text: text.clone(), folder: d.cut_model(), deadline_ns })
+    d.cuts.push(PendingCut { take, text: text.clone(), due_ms })
+}
+
+/// Takes in what the cutter answered; true when a take went on with it. One that comes after its take's time is dropped.
+fn Desk.hear_cuts(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let answers: Vec<CutAnswer> = []
+    let _ = hands.aids.cutter.answers.drain(mut answers)
+    let did = false
+    for one in answers {
+        let .Some(at) = d.cuts.find_index({ cut => cut.take == one.take }) else { continue }
+        let _ = try d.cuts.remove(at)
+        let how = if one.cut.fallback is .Some(why) { why.raw_value() } else { "ran" }
+        std.Log.info("take ${one.take} cut, $how")
+        d.carry_out(hands, d.takes.words_cut(one.take, one.cut.text.clone(), wall_ms()))
+        did = true
+    }
+    did
+}
+
+// ADR 0019 D14
+fn Desk.cut_too_late(mut d: Desk, hands: Hands, now_ms: i64) needs { DeskHost } {
+    while d.cuts.find_index({ cut => cut.due_ms <= now_ms }) is .Some(at) {
+        let .Ok(late) = try d.cuts.remove(at) else { return }
+        std.Log.info("take ${late.take} not cut, deadline")
+        d.carry_out(hands, d.takes.words_cut(late.take, late.text.clone(), now_ms))
+    }
+}

@@ -1,0 +1,177 @@
+/// The two helping threads: the real watcher over the pretend Mac's field, and the cutter with a scripted model.
+namespace awaaz.desk
+
+const RESTART: str = "We should, we need to finish the report."
+/// The Swift tests' own tokenizer; its path is from the `blood` folder.
+const CUT_TOKENIZER: str = "../Tests/AwaazCutsTests/Fixtures/tokenizer.json"
+
+/// Cuts the first two words, after `slow_ms`.
+layer CutsTwoWords(slow_ms: std.sync.Shared<std.sync.Atomic<u64>>): awaaz.cuts.CutScoring needs { std.sys.Fs, std.sys.Clock } {
+    fn load(directory: str) -> awaaz.cuts.CutFiles fails { awaaz.cuts.CutModelError } { awaaz.cuts.CutFiles.read(directory)? }
+    fn unload() {}
+    fn p_cut(ids: [i32]) -> Vec<f32> fails { awaaz.cuts.CutModelError } {
+        std.sys.Clock.sleep(std.time.millis(std.sync.Shared.with(slow_ms, { n => n.load(.Acquire) }).to_i64()))
+        [if i == 1 || i == 2 { 1.0f32 } else { 0.0f32 } for i in 0..ids.len()]
+    }
+}
+
+linear struct CutTestJob { seat: CutterSeat, slow_ms: std.sync.Shared<std.sync.Atomic<u64>> }
+
+fn CutTestJob.release(move j: CutTestJob) {
+    let CutTestJob { seat, slow_ms } = move j
+    seat.release()
+    std.sync.Shared.release_atomic(move slow_ms)
+}
+
+fn cut_scripted(move j: CutTestJob) needs { std.sys.Fs, std.sys.Clock, awaaz.appkit.PipeSys } {
+    provide { CutsTwoWords(j.slow_ms), PipeWaking(j.seat.wake_fd, EVENT_CUT) } { run_cutter(j.seat) }
+    j.release()
+}
+
+test "a take is pasted without the words that were taken back, and whole when the cutter is late" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let rig = Rig.new(root)?
+        let slow_ms = std.sync.Shared.new_atomic<u64>(0)
+        if move rig.hands.aids.cutter.take_seat() is .Some(seat) {
+            rig.crew.add(spawned(std.sys.Thread.spawn(CutTestJob { seat, slow_ms: slow_ms.share() }, { move j => cut_scripted(move j) }), { move j => j.release() }))
+        }
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let start = a_start(root)
+            let folder = std.path.join(start.place.directory, awaaz.cuts.FOLDER_NAME)
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), move start)
+            d.launch(rig.hands, [])
+            assert say_file(rig.wav, speech)
+            assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+
+            // No model is installed.
+            rig.speak(mut d, RESTART)
+            assert rig.field() == "$RESTART "
+            assert !d.takes.cutter_is_installed
+
+            assert (try std.sys.Fs.make_dir_all(std.path.join(folder, awaaz.cuts.PACKAGE_NAME))).is_ok()
+            assert (try std.sys.Fs.write(std.path.join(folder, awaaz.cuts.TOKENIZER_NAME), (try std.sys.Fs.read(CUT_TOKENIZER)).ok() ?? [])).is_ok()
+            assert (try std.sys.Fs.write(std.path.join(folder, awaaz.cuts.RUNTIME_NAME), std.bytes.of_str("{\"threshold\": 0.9, \"maxTokens\": 512}"))).is_ok()
+            rig.set_field("")
+            rig.speak(mut d, RESTART)
+            assert d.takes.cutter_is_installed
+            assert rig.field() == "We need to finish the report. "
+
+            // ADR 0019 D14
+            std.sync.Shared.with(slow_ms, { n => n.store(700, .Release) })
+            rig.set_field("")
+            rig.speak(mut d, RESTART)
+            assert rig.field() == "$RESTART "
+            assert d.cuts.is_empty()
+            // Its late answer changes nothing.
+            rig.run_for(mut d, 900)
+            assert rig.field() == "$RESTART "
+            assert d.stored == 3
+            d.release()
+        }
+        rig.release()
+        std.sync.Shared.release_atomic(move slow_ms)
+    }
+}
+
+/// The person's keys over the pretend Mac's field.
+@derive(Copy)
+struct Hand { last_key: f64, keys: u32 }
+
+layer HandClock(hand: std.sync.Shared<std.sync.Mutex<Hand>>): awaaz.insert.InputClock needs { std.sys.Clock } {
+    fn now() -> f64 { std.sys.Clock.now().to_f64() / 1e9 }
+    fn last_input() -> f64 { std.sync.Shared.with_mutex(hand, { mut h => h.last_key }) }
+    fn key_down_count() -> u32 { std.sync.Shared.with_mutex(hand, { mut h => h.keys }) }
+    fn watch_keys(watched: bool) {}
+}
+
+layer PretendFields(m: std.sync.Shared<std.sync.Mutex<PretendMac>>): awaaz.insert.WatchedFields, FieldNotes {
+    fn focused() -> Option<awaaz.insert.FieldRef> { .Some(PRETEND_FIELD) }
+    fn frontmost_pid() -> Option<i32> { .Some(PRETEND_FIELD.pid) }
+    fn observe(f: awaaz.insert.FieldRef) -> bool { true }
+    fn unobserve(f: awaaz.insert.FieldRef) {}
+    fn character_count(f: awaaz.insert.FieldRef) -> u64 fails { awaaz.insert.FieldReadError } { awaaz.core.utf16_len(field_text(m)) }
+    fn string_in(f: awaaz.insert.FieldRef, range: awaaz.core.Range) -> str fails { awaaz.insert.FieldReadError } {
+        let text = field_text(m)
+        text[awaaz.core.byte_offset(text, range.lo)..awaaz.core.byte_offset(text, range.hi)].clone()
+    }
+    fn value(f: awaaz.insert.FieldRef) -> str fails { awaaz.insert.FieldReadError } { field_text(m) }
+    fn selection(f: awaaz.insert.FieldRef) -> Option<awaaz.core.Range> {
+        let end: u64 = awaaz.core.utf16_len(field_text(m))
+        .Some(awaaz.core.Range { lo: end, hi: end })
+    }
+    fn is_secure(f: awaaz.insert.FieldRef) -> bool { false }
+    fn is_composing(f: awaaz.insert.FieldRef) -> bool { false }
+    fn is_focused(f: awaaz.insert.FieldRef) -> bool { true }
+    fn class_names(f: awaaz.insert.FieldRef) -> Vec<str> { [] }
+    fn read(event: awaaz.appkit.Event) -> Option<awaaz.insert.FieldEvent> { .None }
+}
+
+fn field_text(m: std.sync.Shared<std.sync.Mutex<PretendMac>>) -> str { std.sync.Shared.with_mutex(m, { mut p => p.field.clone() }) }
+
+linear struct WatchTestJob { seat: FixWatchSeat, mac: std.sync.Shared<std.sync.Mutex<PretendMac>>, hand: std.sync.Shared<std.sync.Mutex<Hand>> }
+
+fn WatchTestJob.release(move j: WatchTestJob) {
+    let WatchTestJob { seat, mac, hand } = move j
+    seat.release()
+    std.sync.Shared.release_mutex(move mac)
+    std.sync.Shared.release_mutex(move hand)
+}
+
+fn watch_pretend(move j: WatchTestJob) needs { std.sys.Clock, std.sys.Random, awaaz.appkit.PipeSys } {
+    provide { std.Log.Null, PretendFields(j.mac), HandClock(j.hand), PipeWaking(j.seat.wake_fd, EVENT_WATCHED) } { run_watch(j.seat) }
+    j.release()
+}
+
+test "a word fixed in the field after a paste is learned, shown in the pill and on Today, and undone from the pill" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let rig = Rig.new(root)?
+        std.sync.Shared.with_mutex(rig.mac, { mut m => m.front = .Some(awaaz.take.FrontApp { pid: 1, bundle_id: .Some("com.apple.Notes"), name: .Some("Notes") }) })
+        let hand = std.sync.Shared.new_mutex(Hand { last_key: 0.0, keys: 0 })
+        if move rig.hands.aids.watch.take_seat() is .Some(seat) {
+            rig.crew.add(spawned(std.sys.Thread.spawn(WatchTestJob { seat, mac: rig.mac.share(), hand: hand.share() }, { move j => watch_pretend(move j) }), { move j => j.release() }))
+        }
+        provide { Pretend(rig.mac), PretendReading(rig.mac), WatchedWrites(rig.hands.aids.watch), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            assert say_file(rig.wav, speech)
+            assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            rig.speak(mut d, ETME)
+            rig.run_for(mut d, 700)
+
+            // The person fixes the word, and sends the message.
+            for text in ["log into Aetme and check the claim ", ""] {
+                std.sync.Shared.with_mutex(hand, { mut h =>
+                    h.last_key = std.sys.Clock.now().to_f64() / 1e9
+                    h.keys += 1
+                })
+                rig.set_field(text)
+                rig.run_for(mut d, 700)
+            }
+            let notice = rig.notice(mut d)
+            assert changes_of(notice) == "Etme>Aetme"
+            assert notice.shows_keys
+            assert rig.rules(mut d) == "etme>Aetme"
+            assert d.summary.learned.len() == 1
+            assert d.summary.learned[0].written == "Aetme"
+            assert !drawn(d).contains("When you fix")
+            d.pill_did(rig.hands, .NoticeAction)
+            assert caption_of(d) == "Removed from your dictionary"
+            assert rig.rules(mut d) == ""
+            assert d.summary.learned.is_empty()
+            assert drawn(d).contains("When you fix")
+            d.release()
+        }
+        rig.release()
+        std.sync.Shared.release_mutex(move hand)
+    }
+}

@@ -1,7 +1,10 @@
 awaaz.cuts-mac: the CoreML half of Sources/AwaazCuts/CutModel.swift, as a layer of
 awaaz.cuts.CutScoring, and awaaz.cuts_mac.main to try it: MODEL_FOLDER TEXT.
 
-It has never been run. It passes blood check, and blood build --target macos-arm64 --emit ir makes
+Since awaaz.desk depends on this package, Blood no longer takes awaaz.cuts_mac.main for a program and
+refuses it, as it does the mains of awaaz.speakers.mac and awaaz.store.mac. The app reaches the layer.
+
+It has never been run. The rest passes blood check, and blood build --target macos-arm64 --emit ir makes
 its code on Linux; nothing was linked, loaded or predicted. RealCutModelTests.swift is not ported.
 
 CutModel.load         ported: CPU only, the compiled model kept in the folder, compiled again when it

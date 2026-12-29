@@ -42,6 +42,9 @@ pub service Outside {
     fn app_name(bundle_id: str) -> Option<str>
     /// What the pipe said that the loop does not know: a key combo, an app that came to the front, a watched field, or the carry's.
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard>
+    /// Has VoiceOver say it.
+    fn announce(text: str)
+    fn voice_over_runs() -> bool
     /// Said once in each turn of the loop.
     fn own_window_is_key(is_key: bool)
     /// Takes in the store so far, which the end-to-end tests read from a file.
@@ -74,6 +77,11 @@ pub struct PretendMac {
     pub registered: Map<i32, awaaz.hotkey.Shortcut> = Map.new()
     pub held: Option<awaaz.hotkey.Shortcut> = .None
     pub is_active: bool = true
+    /// What VoiceOver was asked to say.
+    pub said: Vec<str> = []
+    pub voice_over: bool = false
+    /// Whether the focus leaves the field once its selection was deleted.
+    pub leaves_after_deletion: bool = false
 }
 
 pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone(), export_folder: .Some(std.path.join(root, "exports")) } }
@@ -89,6 +97,7 @@ priv fn PretendMac.replace_selected(mut p: PretendMac, text: str) {
     let hi = awaaz.core.byte_offset(p.field, range.hi)
     p.field = "${p.field[0..lo]}$text${p.field[hi..p.field.len()]}"
     p.selection = .None
+    if text.is_empty() && p.leaves_after_deletion { p.has_field = false }
 }
 priv const PLAIN_TEXT: str = "public.utf8-plain-text"
 
@@ -108,7 +117,7 @@ priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
 }
 
 pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
-    Outside, KeySide, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    Outside, KeySide, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding, awaaz.words.SpellChecking
     needs { std.sys.Fs, std.sys.Clock, std.Log }
 {
     fn is_browser(app: str) -> bool { awaaz.core.Browsers.contains(app) }
@@ -169,6 +178,10 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn stop(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = false }) }
     fn release(player: u64) {}
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> { .None }
+    fn announce(text: str) { std.sync.Shared.with_mutex(m, { mut p => p.said.push(text.clone()) }) }
+    fn voice_over_runs() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.voice_over }) }
+    fn guesses(word: str) -> Option<Vec<str>> { .None }
+    fn knows(word: str) -> bool { false }
     fn own_window_is_key(is_key: bool) {}
     fn stored(count: u64) {
         let root = std.sync.Shared.with_mutex(m, { mut p => p.root.clone() })

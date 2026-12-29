@@ -1,7 +1,7 @@
 awaaz.desk: the app itself, on one ui.app.Runner loop
 
 STATE
-  Linux: checked, and tested with `blood test desk/` (28 tests): a whole take over the real encrypted
+  Linux: checked, and tested with `blood test desk/`: a whole take over the real encrypted
   store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
   script that plays two takes; a person who clicks through every page, adds a word, turns two settings
   and finds them stored, dictates, sees the take on Today and Takes, deletes it and takes it back;
@@ -13,6 +13,9 @@ STATE
   meetings, each switch, a take that takes the recognizer from a file, a file that is stuck); the
   English model downloaded from a file:// source with a script in place of aa; old takes pruned at
   launch, on time and at quit.
+  38 cases of the learning from fixes (Swift's TakeCoordinatorLearningTests, see below), a word fixed in
+  the pretend field and learned with the real watcher on its thread; a take cut by a scripted model on
+  the cutter's thread, one it was late for, and one without a model.
   Linux, the loop itself: awaaz.deskshot runs run_loop, the threads and the windows over
   Runner.open_headless, and a step photographs a window. Every page, two sheets, six settings tabs, the
   pill, the meeting panel, the Meetings page during a call and the first three welcome steps were looked at, most in one of light and dark.
@@ -20,7 +23,7 @@ STATE
       <work>/deskshot <empty folder> <steps file> light|dark [new]
   deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
   takes awaaz.desk.main for an entry and refuses its layers.
-  macOS: main.blood, live.blood, live_keys.blood, live_surface.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
+  macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
   THEY HAVE NEVER BEEN LINKED OR RUN.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
@@ -88,6 +91,11 @@ FILES
   host.blood       the loop          steps.blood  the script          main.blood  the flags
                    takes <n> fills the store; cmd-click, shift-click, double-click, press-at, point, drag
                    and resize are a person's hand
+  aids.blood       the two helping threads: FixWatch with run_watch, and Cutter with run_cutter
+  cutting.blood    a take's text to the cutter and back, by its deadline
+  fix_learning.blood    DeskLearning: Swift's FixLearning on the loop. What a fix does to the store, the
+                   notice in the pill, its undo and put back, and the count of the rules that fired
+  live_fixes.blood the Mac's side of both threads
   aim.blood        finds a control by its name, for the script's clicks
 
 RULES LEARNED
@@ -109,15 +117,26 @@ DIFFERENT FROM THE SWIFT APP
     field does not show the selection it is read every 20 ms, for the same 500 ms, where Swift hears
     of the change; so a field that cannot be watched is tried until the end and not refused at once.
 
+  - The learning from fixes runs on the loop: weighing a fix (macOS's spell checker belongs to the main
+    thread) and a put back, which asks the field every 20 ms. Swift asks from threads.
+  - The cut model is looked for beside the folder of the English models at each press.
+
 LEFT OUT
-  - Learning from fixes, so that Undo Last Take never takes back a learned word; RecordFirings and
-    spoken announcements do nothing. CutWords gives the text back uncut.
   - Of the shortcut recorder: the alert with Use Anyway, the beep, and the check against the main menu.
     A shortcut macOS uses is refused under the field instead. An end-to-end run registers none.
   - Apple's speech model: no row, and InstallSpeech does nothing. Crash reports and updates.
   - Other apps' audio is read by awaaz.hear.WavFile, so WAV only; Swift hears all that Core Audio opens.
   - scripts/bundle.sh does not put the `awaaz` command in the app. A command built by itself takes
     `--socket "$HOME/Library/Application Support/Awaaz-Blood/remote.sock"`.
+  - Of the learning: a watch does not end when only the screen sleeps, the screen locks or another
+    person's session comes forward; it ends when the Mac sleeps. A run with the pretend Mac watches
+    nothing. Swift's log lines are shorter here.
+  - Of TakeCoordinatorLearningTests: aPutBackNeverAsksTheAppOnTheMainThread (it does here),
+    aPutBackChecksTheFieldLastBeforePasting and aSecondUndoWhileTheNoticeAsksAboutItsWord (both need a
+    second event in the middle of a call, which one loop never has), and undoLearned on the take in
+    whatAFixLearnedIsKeptOnItsTake. awaaz.take has the ones about the fallback, the kept words, the
+    dictionary's changes, the snippet and the undo of a take. A put back's paste lands at the end
+    of the pretend field, not where the word was. RealCutModelTests is not ported.
   - Of meetings: the calendar (EventKit), so no title, people or names; the names on Google Meet's
     page; the check whether system audio is allowed, which answers that it is not known; the cards
     that ask about a call and say it was kept or saved, so a call starts itself only by its rule; the
@@ -127,7 +146,7 @@ LEFT OUT
     Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
   - The language list has English only, and the speech rows spin: nobody asks for the speech model's state.
   - The menu for Never mute offers only the app in front. The browsers for call rules are a fixed list.
-  - The button of the pill's notice; scrolling to a take from Today; app icons on the Mac.
+  - Scrolling to a take from Today; app icons on the Mac.
   - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.
   - The screen and a call's window are read, and pages read the store, on the loop's own thread.
   - The flags --e2e-now, --e2e-export and --e2e-carry.
@@ -140,6 +159,10 @@ TO CHECK ON A MAC
   - The download: /usr/bin/aa, the redirect to GitHub's store, and the load after it. Quitting waits for
     the piece of the answer under way (up to a minute on a dead connection), and for a hash or unpacking.
   - A file from another app is opened again as /dev/fd/<n>, which on macOS shares the asker's position.
+  - The watcher's reads of another app from its thread, and that the notifications, asked for from that
+    thread, reach its pipe; that Aids' pipe wakes it.
+  - That VoiceOver says the announcements: AppKit's string constants are looked up with dlsym.
+  - The cut model in CoreML: loading, warming and cutting within 150 ms.
   - That a tap started from here gets Fn. A new grant is looked for when another app comes to the
     front, and the key starts then.
   - Whether an ad-hoc signed app may use the Secure Enclave. When it may not, the store does not open
