@@ -1,0 +1,238 @@
+namespace awaaz.audio
+
+// ADR 0003 D220
+/// What the apps on this Mac do with audio, by bundle id, as one report of the watch. Each list is sorted and holds an app once.
+@derive(Eq, Show)
+pub struct AudioUse {
+    /// The apps running a microphone.
+    pub recording: Vec<str> = []
+    /// The apps playing sound.
+    pub playing: Vec<str> = []
+    /// The apps in `recording` the watch did not hear take a microphone: on one before it began, or found by a read another app's signal set off.
+    pub unheard: Vec<str> = []
+}
+
+/// A property of a HAL object that the watch listens to.
+@derive(Copy, Eq, Hash, Show)
+pub struct Signal {
+    pub object: u32
+    pub selector: u32
+    pub scope: u32 = SCOPE_GLOBAL
+}
+
+pub const SYSTEM_OBJECT: u32 = 1
+pub const SCOPE_GLOBAL: u32 = 0x676C6F62
+pub const SCOPE_INPUT: u32 = 0x696E7074
+pub const SCOPE_OUTPUT: u32 = 0x6F757470
+pub const SCOPE_WILDCARD: u32 = 0x2A2A2A2A
+pub const PROCESS_OBJECT_LIST: u32 = 0x70727323
+pub const DEVICES: u32 = 0x64657623
+pub const PROCESS_IS_RUNNING_INPUT: u32 = 0x70697269
+pub const PROCESS_IS_RUNNING: u32 = 0x7069723F
+pub const PROCESS_DEVICES: u32 = 0x70647623
+pub const DEVICE_IS_RUNNING_SOMEWHERE: u32 = 0x676F6E65
+
+// ADR 0003 D201
+pub fn Signal.name(s: Signal) -> str { "object ${s.object} ${code_text(s.selector)} in ${code_text(s.scope)}" }
+
+@derive(Copy, Eq, Show)
+pub struct HalDevice {
+    pub object: u32
+    pub is_running: bool
+}
+
+// ADR 0003 D201
+/// What the watch asks of Core Audio. Signals and ticks come back to its owner, which calls `look`.
+pub service Hal {
+    fn processes() -> Vec<AudioProcess>
+    fn input_devices() -> Vec<HalDevice>
+    fn uptime_ns() -> u64
+    /// Says when `signal`'s property changes; an `OSStatus`.
+    fn listen(signal: Signal) -> i32
+    fn unlisten(signal: Signal)
+    // ADR 0003 D221
+    /// Looks again every so many nanoseconds, or no more.
+    fn set_ticking(every_ns: Option<u64>)
+    /// Whether an app with this bundle id is open.
+    fn is_app_running(bundle_id: str) -> bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum LookCause {
+    Start
+    Tick
+    Signalled { signal: Signal }
+}
+
+// ADR 0003 D220
+priv const TIE_NS: u64 = 250_000_000
+// ADR 0003 D221
+pub const LOOK_AGAIN_NS: u64 = 1_000_000_000
+
+// ADR 0003 D200
+/// Follows which apps run a microphone or play sound from the HAL's own events, and once a second while a microphone runs: helpers fold into their app and awaaz leaves itself out.
+pub struct InputWatch {
+    priv own_pid: i32
+    priv listening: Set<Signal> = Set.new()
+    priv last: Option<Read> = .None
+    priv told: Option<AudioUse> = .None
+    priv is_ticking: bool = false
+    /// The signals the HAL refused at the last look, for the owner's log.
+    pub refused: Vec<(Signal, i32)> = []
+}
+
+priv struct Read {
+    listed: Vec<u32>
+    running: Vec<u32>
+    at_ns: u64
+}
+
+pub fn InputWatch.new(own_pid: i32) -> InputWatch { InputWatch { own_pid } }
+
+/// The app `process` counts as: a helper as the app it runs from, WebKit as Safari, a process outside any app as the open app with its bundle id; none for `own_pid` and any other.
+pub fn app_of(process: AudioProcess, own_pid: i32) -> Option<str> needs { Hal } {
+    if process.pid == own_pid { return .None }
+    if process.bundle_id.starts_with(WEB_KIT) { return .Some(SAFARI) }
+    if !process.app.is_empty() { return .Some(process.app.clone()) }
+    // ADR 0003 D208
+    if process.bundle_id.is_empty() || !Hal.is_app_running(process.bundle_id) { return .None }
+    .Some(process.bundle_id.clone())
+}
+
+/// The apps among `processes` running an input now, without `own_pid`.
+pub fn recording_apps(processes: [AudioProcess], own_pid: i32) -> Vec<str> needs { Hal } {
+    let out: Vec<str> = []
+    for p in processes {
+        if !p.is_recording { continue }
+        let app = app_of(p, own_pid) ?? continue
+        insert_once(mut out, app)
+    }
+    out
+}
+
+priv fn insert_once(mut sorted: Vec<str>, move item: str) {
+    let at: u64 = 0
+    while at < sorted.len() && sorted[at] < item { at += 1 }
+    if at < sorted.len() && sorted[at] == item { return }
+    sorted.push(item)
+    let last = sorted.len() - 1
+    while last > at {
+        sorted.swap(last, last - 1)
+        last -= 1
+    }
+}
+
+/// Reads what the apps do now, and listens to what may change it. Some when it differs from the last report.
+pub fn InputWatch.look(mut w: InputWatch, cause: LookCause) -> Option<AudioUse> needs { Hal } {
+    let found = Hal.processes()
+    let devices = Hal.input_devices()
+    let is_running = devices.any(|d: HalDevice| d.is_running)
+    if is_running != w.is_ticking {
+        w.is_ticking = is_running
+        Hal.set_ticking(if is_running { .Some(LOOK_AGAIN_NS) } else { .None })
+    }
+    // ADR 0003 D202
+    if w.listen(found, devices) { found = Hal.processes() }
+    let read = Read {
+        listed: found.map(|p: AudioProcess| p.object),
+        running: devices.filter(|d: HalDevice| d.is_running).map(|d: HalDevice| d.object),
+        at_ns: Hal.uptime_ns(),
+    }
+    let use = w.report(found, read, cause)
+    w.last = .Some(read)
+    if w.told is .Some(told) && told == use { return .None }
+    w.told = .Some(use.clone())
+    .Some(use)
+}
+
+pub fn InputWatch.cancel(mut w: InputWatch) needs { Hal } {
+    for signal in w.listening.items() { Hal.unlisten(signal) }
+    w.listening = Set.new()
+    if w.is_ticking { Hal.set_ticking(.None) }
+    w.is_ticking = false
+}
+
+// ADR 0003 D219
+/// Listens to every property that says a process or a device changed, and no longer to those of what left. True when a listener is new.
+priv fn InputWatch.listen(mut w: InputWatch, processes: [AudioProcess], devices: [HalDevice]) -> bool needs { Hal } {
+    let wanted: Set<Signal> = Set.new()
+    wanted.insert(Signal { object: SYSTEM_OBJECT, selector: PROCESS_OBJECT_LIST })
+    wanted.insert(Signal { object: SYSTEM_OBJECT, selector: DEVICES })
+    for p in processes {
+        wanted.insert(Signal { object: p.object, selector: PROCESS_IS_RUNNING_INPUT })
+        wanted.insert(Signal { object: p.object, selector: PROCESS_IS_RUNNING })
+        wanted.insert(Signal { object: p.object, selector: PROCESS_DEVICES, scope: SCOPE_WILDCARD })
+    }
+    for d in devices { wanted.insert(Signal { object: d.object, selector: DEVICE_IS_RUNNING_SOMEWHERE }) }
+    let is_new = false
+    w.refused = []
+    for signal in wanted.items_view() {
+        if w.listening.contains(signal) { continue }
+        let status = Hal.listen(signal)
+        // ADR 0003 D201
+        if status != 0 {
+            w.refused.push((signal, status))
+            continue
+        }
+        w.listening.insert(signal)
+        is_new = true
+    }
+    for signal in w.listening.items() {
+        if wanted.contains(signal) { continue }
+        Hal.unlisten(signal)
+        w.listening.remove(signal)
+    }
+    is_new
+}
+
+// ADR 0003 D220
+priv fn InputWatch.report(w: InputWatch, found: [AudioProcess], read: Read, cause: LookCause) -> AudioUse needs { Hal } {
+    let recording: Vec<str> = []
+    let playing: Vec<str> = []
+    for p in found {
+        if !p.is_recording && !p.is_playing { continue }
+        let app = app_of(p, w.own_pid) ?? continue
+        if p.is_playing { insert_once(mut playing, app.clone()) }
+        if p.is_recording { insert_once(mut recording, app) }
+    }
+    let unheard: Vec<str> = []
+    for name in recording {
+        let was_told = match w.told { .Some(told) => told.recording.contains(name), .None => false }
+        let is_unheard = if was_told {
+            match w.told { .Some(told) => told.unheard.contains(name), .None => false }
+        } else {
+            !w.heard(name, found, read, cause)
+        }
+        if is_unheard { unheard.push(name.clone()) }
+    }
+    AudioUse { recording, playing, unheard }
+}
+
+/// Whether the watch heard the app `name` take a microphone, rather than found it on one.
+priv fn InputWatch.heard(
+    w: InputWatch, name: str, found: [AudioProcess], read: Read, cause: LookCause
+) -> bool needs { Hal } {
+    match w.last {
+        .None => false
+        .Some(last) => match cause {
+            .Start => false
+            // ADR 0003 D221
+            .Tick => true
+            .Signalled { signal } => {
+                if read.at_ns - last.at_ns <= TIE_NS { return true }
+                if signal.selector == DEVICE_IS_RUNNING_SOMEWHERE {
+                    return !last.running.contains(signal.object) && read.running.contains(signal.object)
+                }
+                let is_list = signal.object == SYSTEM_OBJECT && signal.selector == PROCESS_OBJECT_LIST
+                if signal.object == SYSTEM_OBJECT && !is_list { return false }
+                for p in found {
+                    let is_tied = if is_list { p.is_recording && !last.listed.contains(p.object) } else { p.object == signal.object }
+                    if !is_tied { continue }
+                    let app = app_of(p, w.own_pid) ?? continue
+                    if app == name { return true }
+                }
+                false
+            }
+        }
+    }
+}

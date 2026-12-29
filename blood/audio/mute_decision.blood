@@ -1,0 +1,102 @@
+namespace awaaz.audio
+
+/// Where the default output plays, for whether the mic can hear it.
+@derive(Copy, Eq, Show)
+pub enum OutputRoute {
+    /// The built-in speakers, or a display, TV or AirPlay speaker: the room hears it.
+    Speakers
+    // ADR 0003 D174
+    /// Headphones, a Bluetooth or USB device, or a virtual one: assumed not to reach the mic.
+    Headphones
+}
+
+/// One process that has audio open, as the HAL lists it.
+@derive(Eq, Show)
+pub struct AudioProcess {
+    pub object: u32
+    pub pid: i32
+    pub bundle_id: str
+    /// The path of the process's executable, empty when it cannot be read.
+    pub executable: str = ""
+    /// The bundle id of the app the process runs from, its own for an app and the enclosing app's for a helper; empty outside an app.
+    pub app: str = ""
+    pub is_playing: bool = false
+    /// Whether it is running a microphone or another input now.
+    pub is_recording: bool = false
+}
+
+priv const SAFARI: str = "com.apple.Safari"
+priv const WEB_KIT: str = "com.apple.WebKit."
+
+// ADR 0003 D222
+/// Never muted, never listed and never recorded: VoiceOver and spoken content, which a person may be relying on.
+pub fn AudioProcess.is_spared(p: AudioProcess) -> bool {
+    p.bundle_id.starts_with("com.apple.VoiceOver") || p.bundle_id.starts_with("com.apple.speech")
+        || p.bundle_id.starts_with("com.apple.accessibility")
+}
+
+// ADR 0003 D223
+pub fn AudioProcess.is_same_app(p: AudioProcess, other: AudioProcess) -> bool {
+    p.object == other.object || (!p.app.is_empty() && p.app == other.app)
+}
+
+// ADR 0003 D173
+/// Whether the person's exception for the app `bundle_id` covers this process: through the app it runs from, its own id or a child id.
+pub fn AudioProcess.belongs_to(p: AudioProcess, bundle_id: str) -> bool {
+    if bundle_id.is_empty() { return false }
+    let n = bundle_id.len()
+    p.app == bundle_id || p.bundle_id == bundle_id
+        || (p.bundle_id.len() > n && p.bundle_id.byte(n) == '.' && p.bundle_id.starts_with(bundle_id))
+        || (bundle_id == SAFARI && p.bundle_id.starts_with(WEB_KIT))
+}
+
+/// The outermost app bundle around `executable`.
+pub fn app_path(executable: str) -> Option<str> {
+    let from: u64 = 0
+    loop {
+        let end = from
+        while end < executable.len() && executable.byte(end) != '/' { end += 1 }
+        if end == executable.len() { return .None }
+        if end > from + 4 && executable[from..end].ends_with(".app") { return .Some(executable[..end].clone()) }
+        from = end + 1
+    }
+}
+
+/// What a press does about other audio.
+@derive(Eq, Show)
+pub enum MuteDecision {
+    /// Mute every process but these.
+    Mute { sparing: Vec<u32> }
+    NothingPlaying
+    // ADR 0003 D102
+    OnlyKeptPlaying
+}
+
+// ADR 0003 D223
+priv const CALL_SERVICE: str = "com.apple.avconferenced"
+
+/// Mute when something other than awaaz, the spared services, the person's `exceptions` and, in headphones, an app on a call is playing.
+pub fn MuteDecision.decide(
+    route: OutputRoute, processes: [AudioProcess], own_pid: i32, exceptions: [str], calls: [str]
+) -> MuteDecision {
+    // ADR 0003 D223
+    let in_headphones = route == .Headphones
+    let sparing: Vec<u32> = []
+    let is_playing = false
+    let is_heard = false
+    for p in processes {
+        let is_kept = p.pid == own_pid || p.is_spared()
+            || exceptions.any(|id: str| p.belongs_to(id))
+            || (in_headphones && (p.belongs_to(CALL_SERVICE)
+                || calls.any(|id: str| p.belongs_to(id))
+                || processes.any(|o: AudioProcess| o.is_recording && p.is_same_app(o))))
+        if is_kept { sparing.push(p.object) }
+        if p.is_playing && p.pid != own_pid {
+            is_playing = true
+            if !is_kept { is_heard = true }
+        }
+    }
+    if !is_playing { return .NothingPlaying }
+    if !is_heard { return .OnlyKeptPlaying }
+    .Mute { sparing }
+}

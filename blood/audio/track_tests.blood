@@ -1,0 +1,272 @@
+namespace awaaz.audio
+
+// TrackMicrophoneTests.swift
+
+priv fn built_in_mic(is_default: bool) -> AudioDevice {
+    AudioDevice { id: 3, uid: "builtin", name: "MacBook Air Microphone", is_default, transport: .BuiltIn }
+}
+priv fn yeti(is_default: bool) -> AudioDevice {
+    AudioDevice { id: 5, uid: "usb", name: "Yeti", is_default, transport: .Usb }
+}
+priv fn air_pods(is_default: bool) -> AudioDevice {
+    AudioDevice { id: 7, uid: "airpods", name: "AirPods", is_default, transport: .Bluetooth }
+}
+
+priv fn say(mut t: TrackCapture, input: u64, buffers: Vec<CapturedBuffer>, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    for b in buffers { t.receive(FromInput { input, event: .Heard { captured: b.clone() } }, mut out) }
+}
+
+// ADR 0003 D191
+test "the track opens the default input" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        track.start([built_in_mic(true), yeti(false)], false, .Authorized, mut out)?
+        assert is_running(room, "3")
+        assert opened_count(room) == 1
+        track.capture.stop(mut out)
+        assert !is_running(room, "3")
+    }
+}
+
+test "a new default input takes the track over" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        track.start([built_in_mic(true), yeti(false)], false, .Authorized, mut out)?
+        track.follow([built_in_mic(false), yeti(true)], false, mut out)
+        assert is_running(room, "5")
+        let mac = latest(room, "3")
+        assert stops(room, mac) == 0
+        say(mut track.capture, mac, marked(0.0, 0.1, 0.0), mut out)
+        say(mut track.capture, latest(room, "5"), marked(0.0, 0.1, 0.0), mut out)
+        assert stops(room, mac) == 1
+        track.capture.stop(mut out)
+    }
+}
+
+// ADR 0003 D192
+test "a Bluetooth default gives way to the Mac's microphone while the lid is open" {
+    let cases: Vec<(bool, str)> = [(false, "3"), (true, "7")]
+    for (lid_closed, name) in cases {
+        let room = new_room()
+        defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+        provide { FakeInputs(room) } {
+            let track = TrackMicrophone { }
+            let out: Vec<CapturedBuffer> = []
+            track.start([air_pods(true), built_in_mic(false)], lid_closed, .Authorized, mut out)?
+            assert is_running(room, name)
+            assert opened_count(room) == 1
+            track.capture.stop(mut out)
+        }
+    }
+}
+
+test "a microphone in the priority list wins" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { priority: ["Yeti"] }
+        let out: Vec<CapturedBuffer> = []
+        track.start([built_in_mic(true), yeti(false)], false, .Authorized, mut out)?
+        assert is_running(room, "5")
+        track.capture.stop(mut out)
+    }
+}
+
+// ADR 0003 D185
+test "a track's microphone that changes rate is opened again" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        track.start([air_pods(true)], true, .Authorized, mut out)?
+        track.capture.receive(FromInput { input: latest(room, "7"), event: .Ended { ending: .FormatChanged } }, mut out)
+        assert opened(room, "7").len() == 2
+        assert is_running(room, "7")
+        assert stops(room, opened(room, "7")[0]) == 1
+        track.capture.stop(mut out)
+    }
+}
+
+test "a microphone that goes away gives way to the next pick" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        track.start([built_in_mic(false), yeti(true)], false, .Authorized, mut out)?
+        refuse(room, mic(5))
+        track.capture.receive(FromInput { input: latest(room, "5"), event: .Ended { ending: .Gone } }, mut out)
+        assert opened(room, "5").len() == 2
+        assert track.capture.refusal.is_some()
+        track.follow([built_in_mic(true)], false, mut out)
+        assert is_running(room, "3")
+        assert stops(room, opened(room, "5")[0]) == 1
+        track.capture.stop(mut out)
+    }
+}
+
+test "a missing initial input refuses the start" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        assert (try track.start([], false, .Authorized, mut out)) == .Err(CaptureError.EngineFailed { reason: "no input device" })
+        assert opened_count(room) == 0
+        track.start([built_in_mic(true)], false, .Authorized, mut out)?
+        assert is_running(room, "3")
+        track.capture.stop(mut out)
+    }
+}
+
+test "without the grant nothing opens" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        assert (try track.start([built_in_mic(true)], false, .Denied, mut out)) == .Err(CaptureError.MicrophoneNotAuthorized { status: .Denied })
+        assert opened_count(room) == 0
+    }
+}
+
+test "a track's second start is refused, and a stopped track starts again" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let track = TrackMicrophone { }
+        let out: Vec<CapturedBuffer> = []
+        track.start([built_in_mic(true)], false, .Authorized, mut out)?
+        assert (try track.start([built_in_mic(true)], false, .Authorized, mut out)) == .Err(CaptureError.AlreadyRunning)
+        track.capture.stop(mut out)
+        track.start([built_in_mic(true)], false, .Authorized, mut out)?
+        assert opened(room, "3").len() == 2
+        track.capture.stop(mut out)
+    }
+}
+
+// CallTapTests.swift
+
+priv fn zoom_call() -> AudioProcess { AudioProcess { object: 41, pid: 401, bundle_id: "us.zoom.xos", app: "us.zoom.xos", is_playing: true } }
+priv fn zoom_helper() -> AudioProcess { AudioProcess { object: 42, pid: 402, bundle_id: "us.zoom.CptHost", app: "us.zoom.xos" } }
+priv fn slack() -> AudioProcess {
+    AudioProcess { object: 51, pid: 501, bundle_id: "com.tinyspeck.slackmacgap", app: "com.tinyspeck.slackmacgap", is_playing: true }
+}
+priv fn zoom_tap() -> CallTap { CallTap { app: .Some("us.zoom.xos"), own_pid: 999 } }
+
+// ADR 0003 D188
+test "every process of the app is tapped and no other" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let tap = zoom_tap()
+        let out: Vec<CapturedBuffer> = []
+        tap.start([zoom_call(), slack(), zoom_helper()], mut out)?
+        assert is_running(room, "41,42")
+        assert opened_count(room) == 1
+        tap.capture.stop(mut out)
+    }
+}
+
+// ADR 0003 D222
+test "a tap of every app leaves out VoiceOver and spoken content" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let tap = CallTap { own_pid: 999 }
+        let out: Vec<CapturedBuffer> = []
+        tap.start([
+            zoom_call(),
+            AudioProcess { object: 61, pid: 999, bundle_id: "com.razah.awaaz", app: "com.razah.awaaz" },
+            AudioProcess { object: 71, pid: 701, bundle_id: "com.apple.VoiceOver", app: "com.apple.VoiceOver", is_playing: true },
+            AudioProcess { object: 72, pid: 702, bundle_id: "com.apple.speech.speechsynthesisd", is_playing: true },
+            AudioProcess { object: 73, pid: 703, bundle_id: "com.apple.accessibility.heard", is_playing: true },
+        ], mut out)?
+        assert is_running(room, "41")
+        assert opened_count(room) == 1
+        tap.capture.stop(mut out)
+    }
+}
+
+// ADR 0003 D190
+test "a helper that starts mid call joins the tap" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let tap = zoom_tap()
+        let out: Vec<CapturedBuffer> = []
+        tap.start([zoom_call()], mut out)?
+        let first = latest(room, "41")
+        tap.follow([zoom_call(), slack()], mut out)
+        tap.follow([zoom_call(), slack(), zoom_helper()], mut out)
+        assert is_running(room, "41,42")
+        say(mut tap.capture, first, marked(0.0, 0.1, 0.0), mut out)
+        say(mut tap.capture, latest(room, "41,42"), marked(0.0, 0.1, 0.0), mut out)
+        assert stops(room, first) == 1
+        assert opened_count(room) == 2
+        tap.capture.stop(mut out)
+    }
+}
+
+test "an app with no audio yet is tapped once it has some" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let tap = zoom_tap()
+        let out: Vec<CapturedBuffer> = []
+        tap.start([slack()], mut out)?
+        assert opened_count(room) == 0
+        tap.follow([slack(), zoom_call()], mut out)
+        assert is_running(room, "41")
+        tap.follow([slack()], mut out)
+        assert !is_running(room, "41")
+        assert opened(room, "41").len() == 1
+        tap.capture.stop(mut out)
+    }
+}
+
+test "what the app plays streams at 16 kHz mono on the host clock" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let tap = zoom_tap()
+        let out: Vec<CapturedBuffer> = []
+        tap.start([zoom_call()], mut out)?
+        let heard: Vec<CapturedBuffer> = []
+        for i in 0..10u64 {
+            heard.push(CapturedBuffer.new(mono_sine(48_000.0, 960, 0.3), .Some(host_time(i.to_f64() * 0.02))))
+        }
+        say(mut tap.capture, latest(room, "41"), heard, mut out)
+        tap.capture.stop(mut out)
+        assert !out.is_empty()
+        let frames: i64 = 0
+        for b in out {
+            assert b.buffer.format == CAPTURE_FORMAT
+            frames += b.buffer.frame_length.to_i64()
+        }
+        assert host_seconds(out[0].time.host_time ?? 0) < 0.001
+        assert (frames - 3200).abs() < 64
+    }
+}
+
+test "a tap's second start is refused and its stop closes the input once" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let tap = zoom_tap()
+        let out: Vec<CapturedBuffer> = []
+        tap.start([zoom_call()], mut out)?
+        assert (try tap.start([zoom_call()], mut out)) == .Err(CaptureError.AlreadyRunning)
+        tap.capture.stop(mut out)
+        assert stops(room, latest(room, "41")) == 1
+        tap.capture.stop(mut out)
+        assert stops(room, latest(room, "41")) == 1
+    }
+}

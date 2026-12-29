@@ -1,0 +1,326 @@
+namespace awaaz.audio
+
+// SourceSwitchTests.swift
+
+const OLD: InputTarget = .Device { id: 1 }
+const NEW: InputTarget = .Device { id: 2 }
+const OTHER: InputTarget = .Device { id: 3 }
+
+priv fn new_switch() -> SourceSwitch { SourceSwitch.new(CaptureStream.new(false, true)) }
+
+priv fn deliver(mut feed: SourceSwitch, input: u64, buffers: Vec<CapturedBuffer>, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    for b in buffers { if feed.receive(b.clone(), input, mut out) { feed.settle(mut out) } }
+}
+
+// ADR 0003 D184
+test "a new source takes over with no gap and no overlap" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        let old = latest(room, "1")
+        deliver(mut feed, old, marked(0.0, 1.0, 0.0), mut out)
+        say_last(room, old, marked(1.0, 1.1, 0.0))
+        feed.follow(.Some(NEW), mut out)?
+        let new = latest(room, "2")
+        assert stops(room, old) == 0
+        deliver(mut feed, new, marked(0.9, 1.3, 100.0), mut out)
+        assert stops(room, old) == 1
+        deliver(mut feed, new, marked(1.3, 1.5, 100.0), mut out)
+        feed.end(mut out)
+        assert (seconds_of(out) - 1.5).abs() < 0.001
+        assert is_seamless(out)
+        for b in out {
+            let is_new = b.buffer.floats[0] >= 100.0
+            assert is_new == (host_seconds(b.time.host_time ?? 0) >= 1.1 - 1e-6)
+        }
+    }
+}
+
+test "the old source runs until it reaches the new one's first buffer" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        let old = latest(room, "1")
+        deliver(mut feed, old, marked(0.0, 1.0, 0.0), mut out)
+        feed.follow(.Some(NEW), mut out)?
+        deliver(mut feed, latest(room, "2"), marked(1.2, 1.4, 100.0), mut out)
+        assert stops(room, old) == 0
+        deliver(mut feed, old, marked(1.0, 1.2, 0.0), mut out)
+        assert stops(room, old) == 1
+        feed.end(mut out)
+        assert (seconds_of(out) - 1.4).abs() < 0.001
+        assert is_seamless(out)
+    }
+}
+
+// ADR 0003 D205
+test "a stalled source gives way once the new one holds half a second" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        let old = latest(room, "1")
+        deliver(mut feed, old, marked(0.0, 1.0, 0.0), mut out)
+        feed.follow(.Some(NEW), mut out)?
+        let new = latest(room, "2")
+        deliver(mut feed, new, marked(1.5, 1.98, 100.0), mut out)
+        assert stops(room, old) == 0
+        deliver(mut feed, new, marked(1.98, 2.0, 100.0), mut out)
+        assert stops(room, old) == 1
+        feed.end(mut out)
+        assert (seconds_of(out) - 1.5).abs() < 0.001
+    }
+}
+
+test "a live source that goes away hands over to the next at once" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        let old = latest(room, "1")
+        feed.follow(.Some(NEW), mut out)?
+        feed.ended(old, mut out)?
+        assert stops(room, old) == 1
+        deliver(mut feed, latest(room, "2"), marked(0.0, 0.1, 0.0), mut out)
+        feed.end(mut out)
+        assert out.len() == 5
+        assert opened(room, "1").len() == 1
+    }
+}
+
+test "a next source that changes rate before taking over opens again" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(NEW), mut out)?
+        feed.ended(latest(room, "2"), mut out)?
+        assert opened(room, "2").len() == 2
+        assert is_running(room, "2")
+        assert stops(room, opened(room, "2")[0]) == 1
+        assert stops(room, latest(room, "1")) == 0
+        feed.end(mut out)
+    }
+}
+
+test "following the same target opens nothing" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(OTHER), mut out)?
+        assert is_running(room, "3")
+        assert opened(room, "1").len() == 1
+        feed.end(mut out)
+    }
+}
+
+test "returning to the live target drops only the pending source" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(NEW), mut out)?
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(OTHER), mut out)?
+        assert is_running(room, "3")
+        assert opened(room, "1").len() == 1
+        assert is_running(room, "1")
+        assert stops(room, latest(room, "2")) == 1
+        feed.end(mut out)
+    }
+}
+
+test "a source that will not open leaves the old one running" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    refuse(room, NEW)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        assert (try feed.follow(.Some(NEW), mut out)).is_err()
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(OTHER), mut out)?
+        assert is_running(room, "3")
+        let old = latest(room, "1")
+        deliver(mut feed, old, marked(0.0, 0.1, 0.0), mut out)
+        assert stops(room, old) == 0
+        deliver(mut feed, latest(room, "3"), marked(0.0, 0.1, 0.0), mut out)
+        assert stops(room, old) == 1
+        assert opened(room, "1").len() == 1
+        feed.end(mut out)
+    }
+}
+
+test "a first source that will not open fails the start" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    refuse(room, OLD)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        assert (try feed.follow(.Some(OLD), mut out)) == .Err(CaptureError.EngineFailed { reason: "1 refused" })
+        feed.end(mut out)
+    }
+}
+
+// ADR 0003 D185
+test "a source that changed rate is stopped before it opens again" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        feed.ended(latest(room, "1"), mut out)?
+        assert is_running(room, "1")
+        assert log_of(room) == ["start 1", "stop 1", "start 1"]
+        feed.end(mut out)
+    }
+}
+
+test "following nothing closes the source and keeps the stream" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.None, mut out)?
+        feed.follow(.Some(OLD), mut out)?
+        assert opened(room, "1").len() == 2
+        assert stops(room, opened(room, "1")[0]) == 1
+        deliver(mut feed, latest(room, "1"), marked(0.0, 0.1, 0.0), mut out)
+        feed.end(mut out)
+        assert out.len() == 5
+    }
+}
+
+test "ending lets the last buffers out first" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        say_last(room, latest(room, "1"), marked(0.0, 0.2, 0.0))
+        feed.end(mut out)
+        assert (seconds_of(out) - 0.2).abs() < 0.001
+        feed.follow(.Some(OTHER), mut out)?
+        feed.end(mut out)
+        assert latest(room, "3") == 0
+    }
+}
+
+test "losing all targets drains audio already held for handover" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        deliver(mut feed, latest(room, "1"), marked(0.0, 1.0, 0.0), mut out)
+        feed.follow(.Some(NEW), mut out)?
+        deliver(mut feed, latest(room, "2"), marked(1.1, 1.3, 100.0), mut out)
+        feed.follow(.None, mut out)?
+        feed.end(mut out)
+        assert (seconds_of(from_new(out)) - 0.2).abs() < 0.001
+    }
+}
+
+test "an incoming source that ends drains its held audio before reopening" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        let old = latest(room, "1")
+        deliver(mut feed, old, marked(0.0, 1.0, 0.0), mut out)
+        feed.follow(.Some(NEW), mut out)?
+        let new = latest(room, "2")
+        deliver(mut feed, new, marked(1.1, 1.3, 100.0), mut out)
+        feed.ended(new, mut out)?
+        assert opened(room, "2").len() == 2
+        deliver(mut feed, old, marked(1.0, 1.15, 0.0), mut out)
+        feed.end(mut out)
+        assert (seconds_of(out) - 1.3).abs() < 0.001
+        assert (seconds_of(from_new(out)) - 0.15).abs() < 0.001
+    }
+}
+
+test "an unstamped incoming buffer does not displace the live source" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        feed.follow(.Some(NEW), mut out)?
+        let unstamped = marked(0.0, 0.02, 0.0)
+        unstamped[0].time = AudioTime { }
+        deliver(mut feed, latest(room, "2"), unstamped, mut out)
+        feed.follow(.Some(NEW), mut out)?
+        assert is_running(room, "1")
+        feed.end(mut out)
+    }
+}
+
+test "ending splices both sources' last buffers" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        let old = latest(room, "1")
+        deliver(mut feed, old, marked(0.0, 1.0, 0.0), mut out)
+        feed.follow(.Some(NEW), mut out)?
+        let new = latest(room, "2")
+        deliver(mut feed, new, marked(1.1, 1.3, 100.0), mut out)
+        say_last(room, old, marked(1.0, 1.2, 0.0))
+        say_last(room, new, marked(1.3, 1.4, 100.0))
+        feed.end(mut out)
+        assert (seconds_of(out) - 1.4).abs() < 0.001
+        assert (seconds_of(from_new(out)) - 0.2).abs() < 0.001
+        assert log_of(room) == ["start 1", "start 2", "stop 1", "stop 2"]
+    }
+}
+
+test "a slow teardown keeps only the newest held audio" {
+    let room = new_room()
+    defer std.sync.Shared.release_mutex<FakeRoom>(move room)
+    provide { FakeInputs(room) } {
+        let feed = new_switch()
+        let out: Vec<CapturedBuffer> = []
+        feed.follow(.Some(OLD), mut out)?
+        deliver(mut feed, latest(room, "1"), marked(0.0, 1.0, 0.0), mut out)
+        feed.follow(.Some(NEW), mut out)?
+        let new = latest(room, "2")
+        // The hand-over is claimed at 1.0 s and settled only once the new source has gone on to 3 s.
+        for b in marked(1.0, 3.0, 100.0) { let _ = feed.receive(b.clone(), new, mut out) }
+        feed.settle(mut out)
+        feed.end(mut out)
+        let new_audio = from_new(out)
+        assert (seconds_of(new_audio) - 0.5).abs() < 0.001
+        assert (host_seconds(new_audio[0].time.host_time ?? 0) - 2.5).abs() < 0.001
+    }
+}
