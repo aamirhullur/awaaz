@@ -1,0 +1,76 @@
+namespace awaaz.core
+
+priv fn terminal_only() -> AppProfileResolver { AppProfileResolver.new([AppProfile.terminal()], AppProfile.default()) }
+
+priv fn test_profile(id: str, move bundle_ids: Vec<str>) -> AppProfile {
+    AppProfile { id: id.clone(), name: id.clone(), bundle_ids, tone: .Neutral, allows_lists: true, rewrite_level: .Standard }
+}
+
+test "an exact bundle id wins" {
+    let r = terminal_only()
+    assert r.profile(.Some("com.apple.Terminal")).id == "terminal"
+    assert r.profile(.Some("com.cmuxterm.app")).id == "terminal"
+}
+
+test "iTerm2, verified on 2026-09-24, resolves to the terminal profile" {
+    assert terminal_only().profile(.Some("com.googlecode.iterm2")).id == "terminal"
+}
+
+test "the terminals verified on 2026-10-04 resolve to the terminal profile" {
+    let r = terminal_only()
+    let ids: Vec<str> = [
+        "dev.warp.Warp-Stable", "dev.warp.Warp-Preview", "net.kovidgoyal.kitty",
+        "net.kovidgoyal.kitty-quick-access", "org.alacritty", "com.github.wez.wezterm",
+    ]
+    for id in ids { assert r.profile(.Some(id.clone())).id == "terminal" }
+}
+
+test "bundle ids compare case-insensitively" {
+    let r = terminal_only()
+    assert r.profile(.Some("COM.APPLE.TERMINAL")).id == "terminal"
+    assert r.profile(.Some("Dev.Warp.Warp-Preview")).id == "terminal"
+}
+
+test "an exact match beats a wildcard that also matches" {
+    let r = AppProfileResolver.new([test_profile("wild", ["com.apple.*"]), test_profile("exact", ["com.apple.mail"])], AppProfile.default())
+    assert r.profile(.Some("com.apple.mail")).id == "exact"
+    assert r.profile(.Some("com.apple.Notes")).id == "wild"
+}
+
+test "the longest wildcard prefix wins whatever the order" {
+    let short_first = AppProfileResolver.new([test_profile("short", ["com.*"]), test_profile("long", ["com.apple.*"])], AppProfile.default())
+    let long_first = AppProfileResolver.new([test_profile("long", ["com.apple.*"]), test_profile("short", ["com.*"])], AppProfile.default())
+    assert short_first.profile(.Some("com.apple.Notes")).id == "long"
+    assert short_first.profile(.Some("com.example.app")).id == "short"
+    assert long_first.profile(.Some("com.apple.Notes")).id == "long"
+    assert long_first.profile(.Some("com.example.app")).id == "short"
+}
+
+test "a wildcard needs the whole prefix including its dot" {
+    let r = terminal_only()
+    assert r.profile(.Some("dev.warpx.app")).id == "default"
+    assert r.profile(.Some("dev.warp")).id == "default"
+}
+
+test "nothing, an empty id and an unknown id fall back to the default" {
+    let r = terminal_only()
+    assert r.profile(.None) == AppProfile.default()
+    assert r.profile(.Some("")) == AppProfile.default()
+    assert r.profile(.Some("org.example.unknown")) == AppProfile.default()
+}
+
+test "the default can be supplied" {
+    let custom = test_profile("custom", [])
+    let r = AppProfileResolver.new([], custom.clone())
+    assert r.profile(.Some("com.apple.Terminal")) == custom
+    assert r.profile(.None) == custom
+}
+
+test "every bundle id the terminal profile lists resolves to it" {
+    let r = terminal_only()
+    let terminal = AppProfile.terminal()
+    for pattern in terminal.bundle_ids {
+        let id: str = if pattern.ends_with("*") { "${pattern[0..pattern.len() - 1]}example" } else { pattern.clone() }
+        assert r.profile(.Some(id)) == terminal
+    }
+}
