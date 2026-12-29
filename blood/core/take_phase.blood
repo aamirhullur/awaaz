@@ -1,0 +1,22 @@
+namespace awaaz.core
+
+/// Where a take is, from the hotkey going down to the text being stored.
+@derive(Eq, Show)
+pub enum TakePhase {
+    /// Nothing is happening.
+    Idle
+    /// The hotkey is down and capture is starting; no words yet.
+    Armed(TakeContext, TakeMode)
+    /// Words are streaming in; `volatile` is the tail that may still change.
+    Recording { context: TakeContext, mode: TakeMode, committed: str, volatile: str }
+    /// The hotkey is up and the recognizer is flushing its final results.
+    Finalizing { context: TakeContext, mode: TakeMode, committed: str }
+    /// The deterministic shaping pass is running on the raw transcript.
+    Shaping { context: TakeContext, mode: TakeMode, transcript: str }
+    /// The final text is being pasted.
+    Inserting { context: TakeContext, mode: TakeMode, text: str }
+    /// The take is being saved to history.
+    Storing { context: TakeContext, mode: TakeMode, text: str, receipt: Option<Receipt> }
+    /// The take stopped short; the coordinator decides what to show.
+    Failed(TakeFailure)
+}

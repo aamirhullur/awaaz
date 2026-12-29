@@ -1,0 +1,122 @@
+namespace awaaz.core
+
+/// The pure take state machine: feed it events, perform the effects it returns.
+@derive(Eq, Show)
+pub struct TakeMachine {
+    /// The current phase; only `handle` writes it.
+    pub phase: TakePhase = .Idle
+    priv vocabulary: Vec<str>
+    priv raw: str = ""
+}
+
+/// An idle machine; `vocabulary` is handed to recognition at every hotkey down.
+pub fn TakeMachine.new(move vocabulary: Vec<str>) -> TakeMachine { TakeMachine { vocabulary } }
+
+/// The text to show for the current phase, committed and volatile, so the app never pattern matches phases to display it.
+pub fn TakeMachine.preview_text(m: TakeMachine) -> (view str, view str) {
+    match m.phase {
+        .Idle | .Armed(_, _) | .Failed(_) => ("", "")
+        .Recording { committed, volatile, .. } => (committed, volatile)
+        .Finalizing { committed, .. } => (committed, "")
+        .Shaping { transcript, .. } => (transcript, "")
+        .Inserting { text, .. } => (text, "")
+        .Storing { text, .. } => (text, "")
+    }
+}
+
+priv fn TakeMachine.go_idle(mut m: TakeMachine) {
+    m.phase = .Idle
+    m.raw = ""
+}
+
+/// Applies `event` and returns the effects to perform, in order. An event that does not apply to the current phase changes nothing.
+pub fn TakeMachine.handle(mut m: TakeMachine, move event: TakeEvent) -> Vec<TakeEffect> {
+    match (std.mem.replace(mut m.phase, .Idle), event) {
+        (.Idle, .Escape) => []
+        (_, .Escape) => {
+            m.go_idle()
+            [.CancelAll, .HidePreview]
+        }
+        (_, .Failed(failure)) => {
+            m.phase = .Failed(failure)
+            [.CancelAll]
+        }
+        (.Idle | .Failed(_), .HotkeyDown(context, mode)) => {
+            m.phase = .Armed(context, mode)
+            m.raw = ""
+            [.ShowPreview, .StartCapture, .StartRecognition(m.vocabulary.clone())]
+        }
+        // ADR 0006 D46
+        (.Armed(_, _), .ContextRead(context, mode)) => {
+            m.phase = .Armed(context, mode)
+            []
+        }
+        (.Recording { committed, volatile, .. }, .ContextRead(context, mode)) => {
+            m.phase = .Recording { context, mode, committed, volatile }
+            []
+        }
+        (.Finalizing { committed, .. }, .ContextRead(context, mode)) => {
+            m.phase = .Finalizing { context, mode, committed }
+            []
+        }
+        (.Armed(context, mode), .Transcript { committed, volatile }) => {
+            m.phase = .Recording { context, mode, committed, volatile }
+            []
+        }
+        (.Recording { context, mode, .. }, .Transcript { committed, volatile }) => {
+            m.phase = .Recording { context, mode, committed, volatile }
+            []
+        }
+        (.Armed(context, mode), .HotkeyUp) => {
+            m.phase = .Finalizing { context, mode, committed: "" }
+            [.StopCapture, .FinishRecognition]
+        }
+        (.Recording { context, mode, committed, .. }, .HotkeyUp) => {
+            m.phase = .Finalizing { context, mode, committed }
+            [.StopCapture, .FinishRecognition]
+        }
+        (.Finalizing { context, mode, .. }, .TranscriptFinished(text)) => {
+            if is_blank(text) {
+                m.go_idle()
+                return [.HidePreview]
+            }
+            m.raw = text.clone()
+            let effects: Vec<TakeEffect> = [.Shape(text.clone(), mode.clone())]
+            m.phase = .Shaping { context, mode, transcript: text }
+            effects
+        }
+        (.Shaping { context, mode, .. }, .Shaped(text)) => {
+            // ADR 0001 D60
+            if is_blank(text) {
+                m.go_idle()
+                return [.HidePreview]
+            }
+            let effects: Vec<TakeEffect> = [.Insert(text.clone(), context.clone())]
+            m.phase = .Inserting { context, mode, text }
+            effects
+        }
+        // ADR 0008 D154
+        (.Inserting { context, mode, .. }, .LaidOut(text)) => {
+            m.phase = .Inserting { context, mode, text }
+            []
+        }
+        (.Inserting { context, mode, text }, .Inserted(receipt)) => {
+            let effects: Vec<TakeEffect> = [.Store {
+                text: text.clone()
+                raw: m.raw.clone()
+                context: context.clone()
+                receipt: receipt.clone()
+            }]
+            m.phase = .Storing { context, mode, text, receipt }
+            effects
+        }
+        (.Storing { .. }, .Stored) => {
+            m.go_idle()
+            [.HidePreview]
+        }
+        (phase, _) => {
+            m.phase = phase
+            []
+        }
+    }
+}

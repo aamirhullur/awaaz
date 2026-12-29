@@ -1,0 +1,63 @@
+namespace awaaz.core
+
+// ADR 0007 D80
+/// Keep takes for: how long a take and its audio stay in history before the app deletes them.
+@derive(Copy, Eq, Hash, Show, std.Json)
+@std.Json(rename_all: "camelCase")
+pub enum TakeRetention {
+    Forever
+    ThirtyDays
+    SevenDays
+    OneDay
+    // ADR 0007 D79
+    /// Only the take this launch stored last stays, until the next one is stored or the app quits; every other take is deleted.
+    DontKeep
+}
+
+pub const TakeRetention.ALL: [TakeRetention; 5] = [.Forever, .ThirtyDays, .SevenDays, .OneDay, .DontKeep]
+
+pub fn TakeRetention.raw_value(r: TakeRetention) -> str {
+    match r {
+        .Forever => "forever"
+        .ThirtyDays => "thirtyDays"
+        .SevenDays => "sevenDays"
+        .OneDay => "oneDay"
+        .DontKeep => "dontKeep"
+    }
+}
+
+pub fn TakeRetention.from_raw(raw: str) -> Option<TakeRetention> {
+    for r in TakeRetention.ALL {
+        if r.raw_value() == raw { return .Some(r) }
+    }
+    .None
+}
+
+priv const DAY_MS: i64 = 86_400_000
+
+/// How long a take stays, in milliseconds: `.None` for ever, zero for not at all.
+pub fn TakeRetention.window_ms(r: TakeRetention) -> Option<i64> {
+    match r {
+        .Forever => .None
+        .ThirtyDays => .Some(30 * DAY_MS)
+        .SevenDays => .Some(7 * DAY_MS)
+        .OneDay => .Some(DAY_MS)
+        .DontKeep => .Some(0)
+    }
+}
+
+/// The moment takes that started before it are past keeping at `now_ms`; `.None` when every take is kept.
+pub fn TakeRetention.cutoff(r: TakeRetention, now_ms: i64) -> Option<i64> {
+    match r.window_ms() { .Some(w) => .Some(now_ms - w), .None => .None }
+}
+
+/// Whether this keeps takes for less time than `other`, so switching to it deletes some.
+pub fn TakeRetention.is_shorter(r: TakeRetention, other: TakeRetention) -> bool {
+    (r.window_ms() ?? std.i64.MAX) < (other.window_ms() ?? std.i64.MAX)
+}
+
+// ADR 0007 D78
+/// The choice nearest to the days an older build stored, rounded up so a switch never deletes more than that build would have.
+pub fn TakeRetention.from_legacy_days(days: i64) -> TakeRetention {
+    if days <= 0 { .Forever } else if days == 1 { .OneDay } else if days <= 7 { .SevenDays } else if days <= 30 { .ThirtyDays } else { .Forever }
+}
