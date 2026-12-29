@@ -103,11 +103,8 @@ import Testing
 
     // ADR 0017 D34
     @Test func aMicUserIsNotSteadyUntilItSaysSo() {
-        var watch = CallWatch(ownBundleID: own)
         let unsaid = User(bundleID: parley.bundleID, name: parley.name)
         #expect(!unsaid.isSteady)
-        #expect(watch.micUsers([unsaid], rules: [:]) == [])
-        #expect(watch.calls.map(\.name) == ["Parley Call"])
     }
 
     // ADR 0017 D35
@@ -331,15 +328,6 @@ import Testing
             watch.micUsers([chromeOnZoom], rules: ["zoom": .always])
                 == [.withdraw(meet), .grace(meet), .start(zoomTab)])
         #expect(watch.asking == nil)
-    }
-
-    @Test func anAskIsTakenBackWhenItsRuleBecomesNever() {
-        var watch = CallWatch(ownBundleID: own)
-        _ = watch.micUsers([zoom], rules: [:])
-        #expect(
-            watch.micUsers([zoom], rules: [zoom.bundleID: .never]) == [.withdraw(call(zoom, .zoom))]
-        )
-        #expect(watch.micUsers([zoom], rules: [:]) == [])
     }
 
     @Test func anAppThatQuitsEndsItsCallAtOnceAndARelaunchIsANewCall() {

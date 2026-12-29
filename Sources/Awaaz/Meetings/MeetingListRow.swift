@@ -10,7 +10,6 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
     let appBundleID: String?
     let state: MeetingRecord.State
     let duration: TimeInterval
-    let lineCount: Int
     let people: [String]
     let preview: String?
 
@@ -23,7 +22,6 @@ nonisolated struct MeetingListRow: Identifiable, Equatable {
         appBundleID = meeting.appBundleID
         state = meeting.state
         duration = summary.duration
-        lineCount = summary.lineCount
         people = Self.people(summary.speakers, you: summary.you)
         preview = meeting.state == .recording ? summary.lastLine : summary.firstLine
     }

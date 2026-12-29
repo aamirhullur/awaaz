@@ -9,7 +9,7 @@ import Testing
         var found: [String] = []
         for test in code.matches(of: SourceScan.regex(#"@Test\b[\s\S]*?\bfunc\s+(\w+)[^{]*\{"#)) {
             let open = code.utf8.distance(from: code.startIndex, to: test.range.upperBound) - 1
-            let close = IdleFreeTests.closing(bytes, from: open)
+            let close = SourceScan.closing(bytes, from: open)
             let body = String(decoding: bytes[open...close], as: UTF8.self)
             guard body.contains(SourceScan.regex(#"\bkeysToProcess\s*\("#)) else { continue }
             let declaration = code[test.range].prefix { $0 != "{" }

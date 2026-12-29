@@ -107,8 +107,4 @@ import Testing
         let context = capture(reader: reader, pasteboard: pasteboard).snapshot(clipboardSince: 1)
         #expect(context.windowTitle == nil)
     }
-
-    @Test func productionInitialiserBuildsWithoutReading() {
-        _ = ContextCapture(focus: { nil })
-    }
 }

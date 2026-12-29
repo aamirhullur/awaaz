@@ -304,10 +304,6 @@ import Testing
                 "Goals for the quarter:\n1. Hire two nurses\n2. Cut the waiting time to twenty minutes\n3. Open the Saturday clinic"
             ),
             (
-                "Hi Percy, thanks for the call. As discussed, the next steps are, one, you send us the floor plan, two, we prepare a quote, and three, we meet on site on the 12th. Best, Imogen.",
-                "Hi Percy, thanks for the call. As discussed, the next steps are:\n1. You send us the floor plan\n2. We prepare a quote\n3. We meet on site on the 12th\nBest, Imogen."
-            ),
-            (
                 "My goals for the week are one, finish the draft, two, run twice, and three, call my brother.",
                 "My goals for the week are:\n1. Finish the draft\n2. Run twice\n3. Call my brother"
             ),

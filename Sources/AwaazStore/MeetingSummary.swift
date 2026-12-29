@@ -6,7 +6,7 @@ public struct MeetingSummary: Sendable, Equatable {
     /// From its start to its end, or to its last line's end while it has no end.
     public var duration: TimeInterval
     public var lineCount: Int
-    /// Its speakers in label order.
+    /// Its speakers in label order, their voices left unread.
     public var speakers: [MeetingSpeakerRecord]
     /// The text of its first line in time order; nil without lines.
     public var firstLine: String?

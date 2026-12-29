@@ -14,7 +14,11 @@ extension TakeStore {
 
     /// Removes every take, fix outcome, pending fix and meeting in one transaction, and gives their space back; `removeDeletedAudio()` then removes the takes' sealed audio.
     public func deleteHistory() throws {
-        try queue.replace(with: Self.kept)
+        try queue.replace { db in
+            // ADR 0007 D121
+            listed.withLock { $0 = ListedMeetings() }
+            return try Self.kept(of: db)
+        }
         Log.store.info("Deleted all history")
     }
 
@@ -69,9 +73,8 @@ extension TakeStore {
             return .commit
         }
         betweenSteps()
-        let files = listed.filter {
-            !claimed.contains("\(Self.takesDirectoryName)/\($0.lastPathComponent)")
-        }
+        let files = listed.map { Self.takesPrefix + $0 }.filter { !claimed.contains($0) }
+            .map { directory.appending(path: $0) }
         var firstFailure: POSIXError?
         for file in files {
             let code = savedMeanwhile.withLock { saved in

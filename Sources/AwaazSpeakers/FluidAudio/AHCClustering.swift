@@ -19,10 +19,11 @@ struct AHCClustering {
     )
 
     // MARK: - Agglomerative Hierarchical Clustering
+    // Awaaz: throws `CancellationError` soon after its task is cancelled. ADR 0016 D32
     func cluster(
         embeddingFeatures: [[Double]],
         threshold: Double
-    ) -> [Int] {
+    ) throws -> [Int] {
         let count = embeddingFeatures.count
         guard count > 0 else { return [] }
         guard let dimension = embeddingFeatures.first?.count, dimension > 0 else {
@@ -38,7 +39,8 @@ struct AHCClustering {
         // Awaaz: fastcluster's centroid linkage as a Swift port, not the C++ wrapper; a value that is
         // not finite falls back as the wrapper's error does. ADR 0016 D4
         guard
-            let dendrogram = CentroidLinkage.linkage(normalized, count: count, dimension: dimension)
+            let dendrogram = try CentroidLinkage.linkage(
+                normalized, count: count, dimension: dimension)
         else {
             logger.error("centroid linkage failed: an embedding value is not finite")
             signposter.endInterval("Agglomerative Hierarchical Clustering", ahcState)
