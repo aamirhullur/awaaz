@@ -904,7 +904,7 @@ a newer pin never takes an older model for its own, and the name never meets the
 
 Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader)
 
-for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again on its own for as long as the tries get further, and a few times when they do not (D196); no connection at all, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
+for a build that does not carry the model (script/build.sh with AWAAZ_BUNDLE_MODELS=0). The bytes go to a part file in the models folder as they arrive, so a dropped connection, a quit or a crash resumes from where it stopped with a Range request rather than from zero. The models folder is in Application Support, never Caches, which macOS purges when the disk runs low. A dropped connection is tried again on its own for as long as the tries get further, and a few times when they do not (D196); no connection at all when it starts, a server error or a second damaged archive ends in `failed`, and `start()` tries again.
 
 ### D152. Tokens before first word have no match key
 
@@ -1208,7 +1208,9 @@ Only bytes past the furthest point reached in this start count. A server that ig
 
 The wait before a resume was 2 s every time. It is now 0.5 s after a try that got further, then 1 s, then 2 s for each try after that, so a link that drops often spends its time downloading and a server that hangs up at once still ends in Retry in about 10 s (it took 6 s). Waits that doubled up to 32 s were tried first: the same server then kept the person at a still progress bar, with no Retry, for 63 s (CI run 52324607540). With an archive of the real size that dropped every 2.5 percent, a start a person had to press Retry on 10 times in 64.7 s now finishes alone in 26.4 s (CI run 52347086732).
 
-A server that ignores ranges and drops every body halfway is asked 7 times before Retry, not 4, so it sends 3.5 times the archive instead of twice. GitHub, which holds the pinned archive, answers ranges. No connection at all, and a server error, still end the start at once (D151).
+A server that ignores ranges and drops every body halfway is asked 7 times before Retry, not 4, so it sends 3.5 times the archive instead of twice. GitHub, which holds the pinned archive, answers ranges.
+
+A Mac that is offline when a start begins fails at once as `offline`, and a server error ends the start at once too (D151). Going offline later in the start, after a drop or once bytes have come, uses up a resume like any other drop. It once ended the start: with a first resume after 2 s that let a loss of about a second pass unseen, but after 0.5 s the same loss met `offline` and stopped at Retry with the network already back. Now a loss of up to about 9.5 s, when the last resume is tried, is ridden out. A network that is really gone reaches Retry about 9.5 s after the drop, where it took 2 s with three resumes, and still says there is no connection.
 
 ### D197. A download link silent for 30 s is dropped and resumed
 
@@ -1217,3 +1219,5 @@ Where: `Sources/AwaazParakeet/Download/ModelDownloader.swift` (ModelDownloader.s
 The request waited URLSession's own 60 s for the next bytes. The limit counts silence, not the transfer's length: any byte starts it again, so a slow link that still sends is not cut. With 30 s and six resumes (D196) the last try starts about 190 s into an outage, and with 60 s and three it started at about 188 s, so an outage the download used to sit through is still sat through, and a dead link reaches Retry in 222 s instead of 249 s (CI run 52347086732). A shorter limit would need more tries for that, and would cut a link that pauses for 25 s.
 
 A link that pauses for more than 30 s at a time and then goes on is now cut and resumed. One that sent 256 KB and paused 40 s, for the first four pauses of every connection, took 495.5 s instead of 160.3 s and was sent 1.375 times the bytes (the same run); when it paused all the way through, the resumes were the faster way, 518.6 s against 641.7 s, though for 1.625 times the bytes (CI run 52324607540, with the waits tried first). At that pace the real archive would take a day either way, so the limit is set for links that went silent and do not come back.
+
+A link that needs 30 to 60 s before the first byte of every request finished with the old limit and does not finish now: every try is cut before its first byte, so a start ends in Retry however often it is pressed. That is accepted: it is slower to answer than any link the download is meant for, and a shorter silence is what notices a dead one.

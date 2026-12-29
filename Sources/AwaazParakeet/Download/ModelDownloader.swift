@@ -117,6 +117,8 @@ public actor ModelDownloader {
             return
         }
         var budget = resumeBudget()
+        let begun = partSize()
+        var hasDropped = false
         var freshTries = 1
         while true {
             do {
@@ -142,10 +144,16 @@ public actor ModelDownloader {
                 set(.ready(installed))
                 Log.parakeet.notice("model downloaded and unpacked")
                 return
-            } catch Failure.interrupted {
+            } catch let failure as Failure
+                where failure == .interrupted
+                || failure == .offline && (hasDropped || partSize() != begun)
+            {
+                // ADR 0002 D196
+                hasDropped = true
                 guard let delay = budget.delay(having: partSize()) else {
-                    Log.parakeet.error("model download failed: it kept dropping")
-                    set(.failed(.interrupted))
+                    Log.parakeet.error(
+                        "model download failed after its resumes: \(String(describing: failure))")
+                    set(.failed(failure))
                     return
                 }
                 Log.parakeet.notice("model download dropped, resuming")
