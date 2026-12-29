@@ -62,6 +62,9 @@ extension E2E {
                     app.elements(.id("meetings.result")).count == 2
                 }
                 #expect(try await app.text(.id("page.subtitle")) == "2 results")
+                // ADR 0011 D366
+                #expect(Self.turns(app).isEmpty, "the results stand in place of the transcript")
+                #expect(app.elements(.id("meetings.transcript")).isEmpty)
                 try await app.press(
                     AXQuery.id("meetings.result").with(text: .contains("this week")))
                 try await app.waitGone(.id("meetings.results"))

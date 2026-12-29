@@ -220,7 +220,7 @@ The files in `Sources/AwaazSpeakers/FluidAudio` are copied from FluidAudio 0.18.
 
 Its VBx clustering is FluidAudio's port of VBx by Brno University of Technology, BUT Speech@FIT (https://github.com/BUTSpeechFIT/VBx), under the Apache License 2.0, the same text as above: Copyright 2021-2024 BUT Speech@FIT (original VBx project).
 
-`CentroidLinkage.swift` ports to Swift the centroid linkage of fastcluster (https://danifold.net/fastcluster.html), which FluidAudio links as C++. fastcluster is licensed under the BSD 2-Clause License (the copyright signs and the umlaut in Muellner are written in ASCII here):
+`CentroidLinkage.swift`, and `OrderedLinkage.swift` in the tests, port to Swift the centroid linkage of fastcluster (https://danifold.net/fastcluster.html), which FluidAudio links as C++. fastcluster is licensed under the BSD 2-Clause License (the copyright signs and the umlaut in Muellner are written in ASCII here):
 
 ```
 Copyright:

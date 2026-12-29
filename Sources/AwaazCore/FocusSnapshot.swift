@@ -15,7 +15,7 @@ public struct FocusSnapshot: Sendable, Equatable, Codable {
     public var caret: Int?
     /// The element's frame in AppKit screen coordinates (origin at the bottom left of the primary display, y up), when it reports one.
     public var frame: CGRect?
-    /// The insertion point's bounds in the same coordinates, when the element reports them.
+    /// The insertion point's bounds in the same coordinates, when the read asked for them (`FocusReading.snapshot(locatingCaret:)`) and the element reports them.
     public var caretFrame: CGRect?
 
     /// Creates a snapshot of one focused element.

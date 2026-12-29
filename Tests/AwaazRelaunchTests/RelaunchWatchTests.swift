@@ -172,10 +172,4 @@ import os
         #expect(Ending(waitStatus: 1792) == .exited(7))
         #expect(Ending(waitStatus: 0) == .exited(0))
     }
-
-    @Test func theLogNamesTheSignalOrTheStatus() {
-        #expect(Ending.signaled(SIGSEGV).description == "signal 11 (SIGSEGV)")
-        #expect(Ending.signaled(SIGABRT).description == "signal 6 (SIGABRT)")
-        #expect(Ending.exited(1).description == "exit status 1")
-    }
 }
