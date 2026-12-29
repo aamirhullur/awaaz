@@ -443,7 +443,7 @@ nonisolated struct NothingFocused: FocusReading {
             try #require(await eventually { rig.desk.starts == 2 && rig.desk.isRunning })
             rig.desk.speak()
             rig.desk.leave()
-            #expect(await eventually { !rig.key.watchesKeys })
+            #expect(await eventually { rig.preview.phase == .finalizing })
             rig.key.key(keyCode, at: 12)
             rig.key.release(at: 13)
             try #require(await eventually { rig.key.appReadEveryPress })
