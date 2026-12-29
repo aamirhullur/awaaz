@@ -1,10 +1,9 @@
 // Starts one app, watches it from outside, and prints one JSON line for each number. ci-apps.sh compiles and calls it.
 //   apps-watch --app NAME --state NAME --round N --root FOLDER --log FILE [--hook PROGRAM] [--drive] --plan "STEP; STEP" -- PROGRAM ARGUMENTS
-// The clock starts just before posix_spawn. A step that fails is printed as failed and the next one runs. The steps:
-//   await-item MS              the menu bar item is on screen: a window at the status level that was not there before
-//   await-ax MS                the same asked of the app itself, which answers once its loop runs
+// The clock starts just before posix_spawn. A step that fails is printed as failed and the next one runs; only a line that never comes ends the plan, and this program leaves with 5. The steps:
+//   await-ax MS                the app names its menu bar item, which it does once its loop runs
 //   await-window MS            a normal window of the app, at least 400 by 300, is on screen
-//   await-line NAME MS METRIC  the app printed {"step":"NAME"...}, stamped when it is read
+//   await-line NAME MS METRIC  the app printed {"step":"NAME"...}, stamped when it is read. {"step":"NAME-failed: WHY"} ends the wait
 //   quiet MS METRIC            when the first 2 s with less than 5% of a core began
 //   sleep MS
 //   sample                     memory and threads
@@ -33,7 +32,7 @@
 
 extern char **environ;
 
-enum { MOST_LINES = 4000, LINE_BYTES = 1024, STATUS_LEVEL = 25, MOST_ITEMS = 256 };
+enum { MOST_LINES = 4000, LINE_BYTES = 1024 };
 
 static const char *app = "", *state = "", *root = "", *hook = NULL, *log_path = "/dev/null";
 static int round_number = 0;
@@ -48,9 +47,6 @@ static Line lines[MOST_LINES];
 static int line_count = 0;
 static int line_cursor = 0;
 static pthread_mutex_t lines_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static int64_t items_before[MOST_ITEMS];
-static int items_before_count = 0;
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 static double ms_since(uint64_t from, uint64_t to) { return to <= from ? 0 : (double)(to - from) / 1e6; }
@@ -150,6 +146,24 @@ static bool find_line(const char *name, uint64_t *at, uint64_t *before) {
     return found;
 }
 
+// The app's own word that a step will not come, with its reason.
+static bool find_refusal(const char *name, char *why, size_t size) {
+    char mark[128];
+    snprintf(mark, sizeof mark, "\"step\":\"%s-failed: ", name);
+    bool found = false;
+    pthread_mutex_lock(&lines_lock);
+    for (int i = line_cursor; i < line_count && !found; i++) {
+        const char *at = strstr(lines[i].text, mark);
+        if (!at) continue;
+        found = true;
+        snprintf(why, size, "%s", at + strlen(mark));
+        char *end_mark = strrchr(why, '"');
+        if (end_mark) *end_mark = 0;
+    }
+    pthread_mutex_unlock(&lines_lock);
+    return found;
+}
+
 // What the system says of its windows.
 
 static int64_t number_of(CFDictionaryRef of, CFStringRef key) {
@@ -160,37 +174,6 @@ static int64_t number_of(CFDictionaryRef of, CFStringRef key) {
 }
 
 static CFArrayRef windows(CGWindowListOption option) { return CGWindowListCopyWindowInfo(option, kCGNullWindowID); }
-
-static void note_items(void) {
-    CFArrayRef all = windows(kCGWindowListOptionAll);
-    if (!all) return;
-    for (CFIndex i = 0; i < CFArrayGetCount(all) && items_before_count < MOST_ITEMS; i++) {
-        CFDictionaryRef one = CFArrayGetValueAtIndex(all, i);
-        if (number_of(one, kCGWindowLayer) == STATUS_LEVEL) items_before[items_before_count++] = number_of(one, kCGWindowNumber);
-    }
-    CFRelease(all);
-}
-
-static bool was_there(int64_t window) {
-    for (int i = 0; i < items_before_count; i++)
-        if (items_before[i] == window) return true;
-    return false;
-}
-
-// Newer systems draw every app's item in a window of Control Center, so a new one counts whoever owns it.
-static bool sees_item(bool *is_own) {
-    CFArrayRef all = windows(kCGWindowListOptionOnScreenOnly);
-    if (!all) return false;
-    bool found = false;
-    for (CFIndex i = 0; i < CFArrayGetCount(all) && !found; i++) {
-        CFDictionaryRef one = CFArrayGetValueAtIndex(all, i);
-        if (number_of(one, kCGWindowLayer) != STATUS_LEVEL || was_there(number_of(one, kCGWindowNumber))) continue;
-        found = true;
-        *is_own = number_of(one, kCGWindowOwnerPID) == child;
-    }
-    CFRelease(all);
-    return found;
-}
 
 static bool sees_window(void) {
     CFArrayRef all = windows(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements);
@@ -222,7 +205,7 @@ static bool sees_ax_item(AXUIElementRef of) {
     return found;
 }
 
-typedef enum { ITEM, AX_ITEM, WINDOW } Sight;
+typedef enum { AX_ITEM, WINDOW } Sight;
 
 static void await_sight(Sight what, const char *metric, double limit_ms) {
     AXUIElementRef element = NULL;
@@ -232,10 +215,10 @@ static void await_sight(Sight what, const char *metric, double limit_ms) {
         AXUIElementSetMessagingTimeout(element, 1);
     }
     long looks = 0;
-    bool found = false, is_own = false;
+    bool found = false;
     uint64_t began = now_ns(), looked = began, at = began;
     while (!found && ms_since(born, looked) < limit_ms && is_alive()) {
-        found = what == ITEM ? sees_item(&is_own) : what == WINDOW ? sees_window() : sees_ax_item(element);
+        found = what == WINDOW ? sees_window() : sees_ax_item(element);
         at = looked = now_ns();
         looks++;
         if (!found) sleep_us(1000);
@@ -244,7 +227,6 @@ static void await_sight(Sight what, const char *metric, double limit_ms) {
     if (!found) return say_failed(metric, "not seen in time");
     begin(state, metric);
     printf(",\"value\":%.3f,\"look_ms\":%.3f", ms_since(born, at), ms_since(began, at) / (double)looks);
-    if (what == ITEM) printf(",\"owner\":\"%s\"", is_own ? "app" : "system");
     end();
 }
 
@@ -422,14 +404,14 @@ static void take(const char *name, const char *clip, double hold_ms) {
     end();
 }
 
-static void run_step(char *step) {
+// False when the rest of the plan has no sense.
+static bool run_step(char *step) {
     char *rest = step;
     char *words[5] = {0};
     for (int i = 0; i < 5; i++) words[i] = strsep(&rest, " ");
     const char *name = words[0];
     double first = words[1] ? atof(words[1]) : 0;
-    if (!strcmp(name, "await-item")) await_sight(ITEM, "launch_item_ms", first);
-    else if (!strcmp(name, "await-ax")) await_sight(AX_ITEM, "launch_item_answers_ms", first);
+    if (!strcmp(name, "await-ax")) await_sight(AX_ITEM, "launch_item_answers_ms", first);
     else if (!strcmp(name, "await-window")) await_sight(WINDOW, "launch_window_ms", first);
     else if (!strcmp(name, "quiet") && words[2]) quiet(first, words[2]);
     else if (!strcmp(name, "sleep")) sleep_us((useconds_t)first * 1000);
@@ -441,7 +423,12 @@ static void run_step(char *step) {
         uint64_t at = 0;
         double limit = atof(words[2]);
         while (!find_line(words[1], &at, NULL)) {
-            if (!is_alive() || ms_since(born, now_ns()) > limit) return say_failed(words[3], "not said in time");
+            char why[LINE_BYTES] = "not said in time";
+            bool is_refused = find_refusal(words[1], why, sizeof why);
+            if (is_refused || !is_alive() || ms_since(born, now_ns()) > limit) {
+                say_failed(words[3], why);
+                return false;
+            }
             sleep_us(500);
         }
         say(words[3], ms_since(born, at));
@@ -449,6 +436,7 @@ static void run_step(char *step) {
         fprintf(stderr, "no such step: %s\n", name);
         exit(64);
     }
+    return true;
 }
 
 static void give_up(int signal_number) {
@@ -481,7 +469,8 @@ int main(int count, char **given) {
     alarm(600);
     find_tick();
     // The first call opens this program's own connection to the window server.
-    note_items();
+    CFArrayRef seen = windows(kCGWindowListOptionAll);
+    if (seen) CFRelease(seen);
 
     int pipe_ends[2];
     if (pipe(pipe_ends) != 0) { perror("pipe"); return 1; }
@@ -504,9 +493,10 @@ int main(int count, char **given) {
     pthread_create(&reader, NULL, read_lines, (void *)(intptr_t)pipe_ends[0]);
 
     char *step;
-    while ((step = strsep(&plan, ";")) && is_alive()) {
+    bool goes_on = true;
+    while (goes_on && (step = strsep(&plan, ";")) && is_alive()) {
         while (*step == ' ') step++;
-        if (*step) run_step(step);
+        if (*step) goes_on = run_step(step);
     }
     if (is_alive()) {
         kill(child, SIGTERM);
@@ -517,5 +507,5 @@ int main(int count, char **given) {
         if (!ended) { kill(child, SIGKILL); waitpid(child, NULL, 0); }
         ended = true;
     }
-    return 0;
+    return goes_on ? 0 : 5;
 }

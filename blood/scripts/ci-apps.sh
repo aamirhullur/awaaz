@@ -22,9 +22,8 @@
 #                        library here, which Swift's toolchain has ready.
 #   incremental build    The words of one menu line changed, then the executable built again, optimized. Not a debug build, which
 #                        is what a person waits for most in Swift.
-#   launch to item       From posix_spawn to the first new window at the menu bar's level, whoever owns it, since newer systems
-#                        draw the item in Control Center. `look_ms` beside each sample is how often it looked, so its error.
-#                        `answers` is the time until the app itself names its item through Accessibility, so its loop runs.
+#   launch to item       From posix_spawn until the app itself names its menu bar item through Accessibility, so its loop runs.
+#                        `look_ms` beside each sample is how often it looked, so its error. No window of it was ever seen on macOS 27.
 #   launch to window     To a window of the app on screen. Not to its content: a window may show before its first frame is drawn.
 #   cold                 After `purge`, so the files come from disk. The system's shared library cache stays warm. The very first
 #                        launch after the build, with the system's check of the signature and an empty store, is apart.
@@ -68,8 +67,10 @@ mkdir -p "$1"
 out="$(cd "$1" && pwd)"
 models="$(cd "$2" && pwd)" || exit 64
 export APPS_OUT="$out"
-# No new round starts after this many seconds.
+# No new round starts after this many seconds. The builds after the takes may go on longer: the first round of them always
+# runs, and the job's step ends at 4500.
 budget="${APPS_BUDGET_S:-3000}"
+build_budget="${APPS_BUILD_BUDGET_S:-3600}"
 launch_rounds="${APPS_LAUNCH_ROUNDS:-5}"
 idle_rounds="${APPS_IDLE_ROUNDS:-3}"
 model_rounds="${APPS_MODEL_ROUNDS:-3}"
@@ -86,12 +87,12 @@ work="$(cd "$work" && pwd -P)"
 copy="$work/copy"
 swift_build="$work/swift-build"
 watch="$work/apps-watch"
-archive=parakeet-unified-en-0.6b
 
 # number APP STATE ROUND METRIC VALUE
 number() { printf '{"app":"%s","state":"%s","round":%d,"metric":"%s","value":%s}\n' "$1" "$2" "$3" "$4" "$5" >> "$data"; }
 failed() { printf '{"app":"%s","state":"%s","round":%d,"metric":"%s","failed":"%s"}\n' "$1" "$2" "$3" "$4" "$5" >> "$data"; echo "failed: $*"; }
-over() { [ "$SECONDS" -gt "$budget" ]; }
+was_over=0
+over() { [ "$SECONDS" -gt "$budget" ] && was_over=1; }
 # The app that goes first changes each round.
 turns() { if [ $(($1 % 2)) = 1 ]; then echo "swift blood"; else echo "blood swift"; fi; }
 
@@ -143,14 +144,19 @@ blood_build_command=(blood build awaaz.desk.main --opt 3 -o "$work/blood-exe")
 (cd "$copy" && swift package --scratch-path "$swift_build" resolve) > "$out/resolve.log" 2>&1
 timed swift build 1 clean_build_s "$copy" "${swift_build_command[@]}"
 timed blood build 1 clean_build_s "$copy/blood" "${blood_build_command[@]}"
-AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=release AWAAZ_SIGN_IDENTITY=- AWAAZ_SCRATCH_PATH="$swift_build" AWAAZ_DIST_DIR="$work/apps" \
-  "$copy/script/build.sh" > "$out/bundle-swift.log" 2>&1 || { failed swift build 1 bundle "script/build.sh failed"; tail -30 "$out/bundle-swift.log"; }
+# build.sh builds the package of the current folder, so from anywhere else it is not the patched one.
+(cd "$copy" && AWAAZ_FLAVOR=e2e AWAAZ_NO_MODELS=1 AWAAZ_CONFIG=release AWAAZ_SIGN_IDENTITY=- AWAAZ_SCRATCH_PATH="$swift_build" \
+  AWAAZ_DIST_DIR="$work/apps" script/build.sh) > "$out/bundle-swift.log" 2>&1 || { failed swift build 1 bundle "script/build.sh failed"; tail -30 "$out/bundle-swift.log"; }
 "$copy/blood/scripts/bundle.sh" "$work/apps" --opt 3 > "$out/bundle-blood.log" 2>&1 || { failed blood build 1 bundle "bundle.sh failed"; tail -30 "$out/bundle-blood.log"; }
 
 swift_app="$work/apps/Awaaz E2E.app"
 blood_app="$work/apps/Awaaz-Blood.app"
 swift_exe="$swift_app/Contents/MacOS/Awaaz E2E"
 blood_exe="$blood_app/Contents/MacOS/Awaaz-Blood"
+# Words only the patch has. Only said, since the model's wait shows it too.
+if [ "$is_patched" = 1 ] && [ -x "$swift_exe" ] && ! grep -aqF "model-failed: no model in " "$swift_exe"; then
+  failed swift build 1 patch "its words are not in the app, so the app may be built from the wrong source"
+fi
 bytes() { find "$1" -type f ${2:+-not -path "$2"} -exec stat -f %z {} + | awk '{ sum += $1 } END { printf "%.3f", sum / 1048576 }'; }
 
 sizes() {
@@ -165,17 +171,18 @@ sizes() {
 sizes swift "$swift_app" "$swift_exe"
 sizes blood "$blood_app" "$blood_exe"
 
-# watched APP STATE ROUND PLAN [arguments of the app]
+# watched APP STATE ROUND PLAN [arguments of the app]: fails when the app's model was not ready.
+# The Swift app starts its folder with a key that a tap turns on and off, so it is told to hold; the Blood app's script is past that.
 watched() {
-  local app="$1" state="$2" round="$3" plan="$4" exe="$swift_exe" root="$work/s" drive=--drive
+  local app="$1" state="$2" round="$3" plan="$4" exe="$swift_exe" root="$work/s" own="--drive" holds="--e2e-hold-to-talk"
   shift 4
   over && return
-  if [ "$app" = blood ]; then exe="$blood_exe" root="$work/b" drive=""; fi
+  if [ "$app" = blood ]; then exe="$blood_exe" root="$work/b" own="" holds=""; fi
   [ -x "$exe" ] || return
   mkdir -p "$root"
   # shellcheck disable=SC2086
-  "$watch" --app "$app" --state "$state" --round "$round" --root "$root" --log "$out/said.txt" --hook "$here/scripts/ci-apps.sh" $drive \
-    --plan "$plan" -- "$exe" --e2e "$root" --e2e-appearance light -ApplePersistenceIgnoreState YES ${1+"$@"} \
+  "$watch" --app "$app" --state "$state" --round "$round" --root "$root" --log "$out/said.txt" --hook "$here/scripts/ci-apps.sh" $own \
+    --plan "$plan" -- "$exe" --e2e "$root" $holds --e2e-appearance light -ApplePersistenceIgnoreState YES ${1+"$@"} \
     2>> "$out/errors-$app.txt" | tee -a "$data"
 }
 
@@ -210,23 +217,29 @@ for ((round = 1; round <= idle_rounds; round++)); do
 done
 
 echo "== model"
-# Where the Swift app keeps a model it downloaded, with its mark. Blood is given the same folder.
-mkdir -p "$work/models" "$work/s"
-cp -Rc "$models" "$work/models/$archive" 2> /dev/null || cp -R "$models" "$work/models/$archive"
+# Where the Swift app keeps a model it downloaded, named after its archive and with its mark. Blood is given the same folder.
 sha="$(sed -n 's/.*sha256: "\([0-9a-f]*\)".*/\1/p' "$copy/Sources/AwaazParakeet/Download/PinnedModel.swift" | head -1)"
-printf %s "$sha" > "$work/models/$archive/.archive-sha256"
-ln -sfn "$work/models" "$work/s/models"
-echo "wait-for model within 240000" > "$work/steps-model"
+english="$work/s/models/parakeet-unified-en-0.6b-${sha:0:12}"
+mkdir -p "$work/s/models"
+cp -Rc "$models" "$english" 2> /dev/null || { rm -rf "$english"; cp -R "$models" "$english"; }
+printf %s "$sha" > "$english/.archive-sha256"
+echo "wait-for model within 180000" > "$work/steps-model"
 
+# The apps whose model was not ready once. They are not asked again: each wait would be as long.
+deaf=""
 # with_model APP STATE ROUND PLAN STEPS
 with_model() {
-  if [ "$1" = blood ]; then watched "$1" "$2" "$3" "$4" --e2e-models "$work/models/$archive" --e2e-steps "$5"
-  elif [ "$is_patched" = 1 ]; then watched "$1" "$2" "$3" "$4"; fi
+  case " $deaf " in *" $1 "*) return ;; esac
+  if [ "$1" = blood ]; then watched "$1" "$2" "$3" "$4" --e2e-models "$english" --e2e-steps "$5"
+  elif [ "$is_patched" = 1 ]; then watched "$1" "$2" "$3" "$4"; fi || {
+    deaf="$deaf $1"
+    failed "$1" "$2" "$3" model "not ready, so the rest with a model is left out"
+  }
 }
-for app in swift blood; do with_model "$app" model-first 1 "await-line model 240000 launch_model_ms; quiet 240000 launch_quiet_ms; sleep 1000" "$work/steps-model"; done
+for app in swift blood; do with_model "$app" model-first 1 "await-line model 180000 launch_model_ms; quiet 60000 launch_quiet_ms; sleep 1000" "$work/steps-model"; done
 for ((round = 1; round <= model_rounds; round++)); do
   for app in $(turns "$round"); do
-    with_model "$app" model "$round" "await-line model 120000 launch_model_ms; quiet 120000 launch_quiet_ms; sleep 2000; sample; idle 10000; hook" "$work/steps-model"
+    with_model "$app" model "$round" "await-line model 60000 launch_model_ms; quiet 60000 launch_quiet_ms; sleep 2000; sample; idle 10000; hook" "$work/steps-model"
   done
 done
 
@@ -238,7 +251,7 @@ one="$(hold "$work/one.wav")"
 two="$(hold "$work/two.wav")"
 echo "the keys are held $one and $two ms" | tee -a "$out/machine.txt"
 cat > "$work/steps-take" <<S
-wait-for model within 120000
+wait-for model within 60000
 wait 12000
 say $work/one.wav
 press
@@ -257,20 +270,32 @@ for ((round = 1; round <= take_rounds; round++)); do
     pause="sleep 12000; "
     [ "$app" = blood ] && pause=""
     with_model "$app" take "$round" \
-      "await-line model 120000 launch_model_ms; ${pause}take one $work/one.wav $one; sleep 1500; take two $work/two.wav $two; sleep 3000; sample" "$work/steps-take"
+      "await-line model 60000 launch_model_ms; ${pause}take one $work/one.wav $one; sleep 1500; take two $work/two.wav $two; sleep 3000; sample" "$work/steps-take"
   done
 done
 
+if grep -Eq '^\{"app":"swift","state":"(model|take)[a-z-]*",.*"failed"' "$data"; then
+  echo "== what the Swift app logged"
+  log show --last 20m --style compact --predicate 'subsystem == "com.razah.awaaz.e2e.dev"' > "$out/log-swift.txt" 2>&1
+  tail -60 "$out/log-swift.txt" | cut -c1-300
+fi
+
 echo "== incremental builds"
+menus=("$copy/Sources/Awaaz/MenuBar/MenuContent.swift" "$copy/blood/app/menu_content.blood")
 for ((round = 1; round <= build_rounds; round++)); do
-  over && break
-  sed -i '' "s/\"Pause Listening[ 0-9]*\"/\"Pause Listening $round\"/" "$copy/Sources/Awaaz/MenuBar/MenuContent.swift" "$copy/blood/desk/menu.blood"
+  [ "$round" -gt 1 ] && [ "$SECONDS" -gt "$build_budget" ] && { was_over=1; break; }
+  sed -i '' "s/\"Pause Listening[ 0-9]*\"/\"Pause Listening $round\"/" "${menus[@]}"
   for app in $(turns "$round"); do
+    # Without a change there is nothing to build, which would look fast.
+    menu="${menus[0]}"
+    [ "$app" = blood ] && menu="${menus[1]}"
+    grep -q "\"Pause Listening $round\"" "$menu" || { failed "$app" build "$round" incremental_build_s "the menu line was not found"; continue; }
     if [ "$app" = swift ]; then timed swift build "$round" incremental_build_s "$copy" "${swift_build_command[@]}"
     else timed blood build "$round" incremental_build_s "$copy/blood" "${blood_build_command[@]}"; fi
   done
 done
-over && failed both time 1 budget "no time left after $budget s, so some rounds are missing"
+[ "$was_over" = 1 ] && failed both time 1 budget "no time left, so some rounds are missing"
+echo "took $SECONDS s"
 
 echo "== report"
 # A step of the Blood app's script that failed explains a number that is missing.

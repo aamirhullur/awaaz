@@ -29,10 +29,9 @@ EXPECTED = [
     ("build", "incremental_build_s", "after a change in one file", "s"),
     ("build", "incremental_build_s_cpu", "after a change in one file, CPU", "s"),
     ("Launch", None, None, None),
-    ("first", "launch_item_ms", "to the menu bar item, first ever", "ms"),
-    ("cold", "launch_item_ms", "to the menu bar item, cold", "ms"),
-    ("warm", "launch_item_ms", "to the menu bar item, warm", "ms"),
-    ("warm", "launch_item_answers_ms", "until the item answers, warm", "ms"),
+    ("first", "launch_item_answers_ms", "until the menu bar item answers, first ever", "ms"),
+    ("cold", "launch_item_answers_ms", "until the menu bar item answers, cold", "ms"),
+    ("warm", "launch_item_answers_ms", "until the menu bar item answers, warm", "ms"),
     ("cold", "launch_window_ms", "to the window, cold", "ms"),
     ("warm", "launch_window_ms", "to the window, warm", "ms"),
     ("idle", "launch_quiet_ms", "until quiet, no window", "ms"),
@@ -178,7 +177,6 @@ def report(lines: list[str]) -> str:
     values: dict[tuple[str, str], dict[str, list[float]]] = defaultdict(lambda: {app: [] for app in APPS})
     failures: dict[tuple[str, str, str, str], int] = defaultdict(int)
     texts: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    owners: dict[tuple[str, str], int] = defaultdict(int)
     looks: list[float] = []
     languages = []
     unread = 0
@@ -194,8 +192,6 @@ def report(lines: list[str]) -> str:
                 texts[(state, app)][one["text"]] += 1
             else:
                 values[(state, metric)][app].append(float(one["value"]))
-                if "owner" in one:
-                    owners[(app, one["owner"])] += 1
                 if "look_ms" in one:
                     looks.append(float(one["look_ms"]))
                 if "languages" in one:
@@ -232,9 +228,7 @@ def report(lines: list[str]) -> str:
     for one in languages:
         said += ["", f"{one['app']} {one['state']}: " + ", ".join(f"{language} {count}" for language, count in one["languages"].items())] if one["languages"] else []
     if looks:
-        said += ["", f"The outside look for windows came every {median(looks):.1f} ms (at most {max(looks):.1f} on average in a launch), so a launch time is off by up to that."]
-    if owners:
-        said += ["The menu bar item's window belonged to: " + ", ".join(f"{app} {owner} {count}x" for (app, owner), count in sorted(owners.items()))]
+        said += ["", f"The look from outside came every {median(looks):.1f} ms (at most {max(looks):.1f} on average in a launch), so a launch time is off by up to that."]
     if texts:
         said += ["", "WHAT WAS HEARD"]
         for (state, app), heard in sorted(texts.items()):
@@ -257,18 +251,18 @@ def self_test() -> int:
     def one(app: str, state: str, metric: str, **more: object) -> str:
         return json.dumps({"app": app, "state": state, "round": 1, "metric": metric, **more})
 
-    lines = [one("swift", "warm", "launch_item_ms", value=value, look_ms=1.5, owner="system") for value in (300, 100, 200)]
-    lines += [one("blood", "warm", "launch_item_ms", value=value, look_ms=2.5, owner="app") for value in (50, 40, 60, 90)]
+    lines = [one("swift", "warm", "launch_item_answers_ms", value=value, look_ms=1.5) for value in (300, 100, 200)]
+    lines += [one("blood", "warm", "launch_item_answers_ms", value=value, look_ms=2.5) for value in (50, 40, 60, 90)]
     lines += [one("swift", "idle", "threads", value=8), one("blood", "idle", "threads", value=12)]
     lines += [one("swift", "idle", "idle_cpu_ms_per_s", value=0), one("blood", "idle", "idle_cpu_ms_per_s", value=0)]
     lines += [one("swift", "window-open", "footprint_mb", value=value) for value in (10, 30)] + [one("blood", "window-open", "footprint_mb", value=value) for value in (20, 40)]
-    lines += [one("swift", "size", "bundle_mb", value=0.5), one("swift", "settle", "launch_item_ms", value=9999), one("blood", "build", "sqlcipher_build_s", value=31.25)]
+    lines += [one("swift", "size", "bundle_mb", value=0.5), one("swift", "settle", "launch_item_answers_ms", value=9999), one("blood", "build", "sqlcipher_build_s", value=31.25)]
     lines += [one("blood", "take", "release_to_text_ms", failed="no text landed")] * 2
     lines += [one("swift", "take-one", "text", text="Hello."), one("blood", "take-one", "text", text="Hallo."), "not json", "", '{"app":"swift"}']
     got = report(lines)
     rows = [re.sub(r" {2,}", " | ", line.strip()) for line in got.splitlines()]
     wanted = [
-        "to the menu bar item, warm, ms | 200 (100 to 300, 3) | 55 (40 to 90, 4) | 0.28",
+        "until the menu bar item answers, warm, ms | 200 (100 to 300, 3) | 55 (40 to 90, 4) | 0.28",
         "threads, no window | 8 (1) | 12 (1) | 1.50",
         "CPU, no window, ms/s | 0 (1) | 0 (1) | same",
         "footprint, window open, MB | 20 (10 to 30, 2) | 30 (20 to 40, 2) | 1.50 ~",
