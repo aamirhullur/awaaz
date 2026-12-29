@@ -14,5 +14,5 @@ test "a word knows its lists" {
     assert listed("for").meets(JOINS) && !listed("you").meets(JOINS) && listed("number").meets(JOINS)
     assert listed("on").meets(ENDS_PLAIN_WORDS) && !listed("this").meets(ENDS_PLAIN_WORDS)
     assert listed("zebra") == NO_SETS
-    assert place_of("one two three", short("three")) == 3 && place_of("one two", short("ten")) == 0
+    assert place_of(keys_of("one two three"), short("three")) == 3 && place_of(keys_of("one two"), short("ten")) == 0
 }

@@ -163,7 +163,7 @@ priv struct WordRow { k0: u64, k1: u64, set: WordSet }
 
 const TABLE_SIZE: u64 = 2048
 
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn key_slot(k0: u64, k1: u64) -> u64 {
     ((k0 ^ (k1 * 0xD6E8FEB86659FD93)) * 0x9E3779B97F4A7C15) >> 53
@@ -421,7 +421,7 @@ priv fn build_rows() -> [WordRow; 2048] {
 priv const ROWS: [WordRow; 2048] = build_rows()
 
 /// Every list the word is on.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn sets_of(k0: u64, k1: u64) -> WordSet {
     let slot = key_slot(k0, k1)
@@ -432,18 +432,28 @@ priv fn sets_of(k0: u64, k1: u64) -> WordSet {
     NO_SETS
 }
 
-/// The place of the word in `words`, counting from 1; 0 when it is not there.
-priv fn place_of(words: str, k0: u64) -> u64 {
+/// The keys of up to twelve words, zeros after them.
+priv fn keys_of(words: str) -> [u64; 12] {
+    let out: [u64; 12] = [0; 12]
     let b: [u8] = words
     let at: u64 = 0
-    let place: u64 = 1
-    loop {
+    for place in 0..12 {
         let (lo, hi) = next_word(b, at)
-        if lo == hi { return 0 }
-        if WordKey.of(b[lo..hi]).k0 == k0 { return place }
+        if lo == hi { break }
+        out[place] = WordKey.of(b[lo..hi]).k0
         at = hi
-        place += 1
     }
+    out
+}
+
+const CARDINAL_KEYS: [u64; 12] = keys_of(CARDINAL_WORDS)
+const ORDINAL_KEYS: [u64; 12] = keys_of(ORDINAL_WORDS)
+const ORDINAL_ADVERB_KEYS: [u64; 12] = keys_of(ORDINAL_ADVERB_WORDS)
+
+/// The place of the word among `keys`, counting from 1; 0 when it is not there.
+priv fn place_of(keys: [u64; 12], k0: u64) -> u64 {
+    for i in 0..12 { if keys[i] == k0 { return i + 1 } }
+    0
 }
 
 const K_NEW: u64 = short("new")

@@ -80,6 +80,9 @@ const K_THIS: u64 = short("this")
 const K_THESE: u64 = short("these")
 const K_THOSE: u64 = short("those")
 
+/// The words a number, or a mark with a number, starts with; digits do too.
+priv const OPENS_NUMBER: WordSet = CARDINALS.or(ORDINALS).or(ORDINAL_ADVERBS).or(PREFIXES).or(ENTRIES)
+
 priv const NOT_LEAST: [u64; 4] = [K_LAST, K_BUT, short("not"), short("least")]
 priv const BULLET_POINT: [u64; 2] = [K_BULLET, K_POINT]
 
@@ -127,6 +130,7 @@ priv fn fill_phrases(mut out: [WordKey], list: str) {
 // ADR 0008 D150
 pub fn SpokenListReader.new(text: view str, atoms: Vec<Atom>, written: [awaaz.core.Range]) -> SpokenListReader {
     let n = atoms.len()
+    if written.len() == 0 { return heard_reader(text, atoms) }
     let words = Vec.with_capacity<Atom>(n + 1)
     let live = Vec.with_capacity<u64>(n)
     let rank = Vec.with_capacity<u64>(n + 1)
@@ -151,13 +155,29 @@ pub fn SpokenListReader.new(text: view str, atoms: Vec<Atom>, written: [awaaz.co
     SpokenListReader { text, words, count: n, live, rank }
 }
 
-@inline
+/// [[SpokenListReader.new]] for a text nothing was written into yet.
+priv fn heard_reader(text: view str, atoms: Vec<Atom>) -> SpokenListReader {
+    let n = atoms.len()
+    let words = Vec.with_capacity<Atom>(n + 1)
+    words.append_copy(atoms)
+    words.push(NO_ATOM)
+    let live = Vec.with_capacity<u64>(n)
+    let rank = Vec.with_capacity<u64>(n + 1)
+    for i in 0..n {
+        rank.push(live.len())
+        if atoms[i].key_len > 0 { live.push(i) }
+    }
+    rank.push(live.len())
+    SpokenListReader { text, words, count: n, live, rank }
+}
+
+@inline(always)
 pub fn SpokenListReader.word(r: SpokenListReader, index: u64) -> view Atom {
     r.words[if index < r.count { index } else { r.count }]
 }
 
 /// The word `back` before `index`, the empty one before the first.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn SpokenListReader.before(r: SpokenListReader, index: u64, back: u64) -> view Atom {
     r.words[if back <= index && index - back < r.count { index - back } else { r.count }]
@@ -891,6 +911,7 @@ priv fn SpokenListReader.counts_something(r: SpokenListReader, index: u64) -> bo
 priv fn SpokenListReader.number_at(r: SpokenListReader, index: u64) -> Option<SpokenNumber> {
     let last = index
     let opening = r.word(index)
+    if !opening.is_all_digits && !opening.among(OPENS_NUMBER) { return .None }
     if opening.mark == 0 && opening.is_heard && index + 1 < r.count
         && (opening.among(PREFIXES) || r.is_entry(index)) {
         last = index + 1
@@ -898,7 +919,7 @@ priv fn SpokenListReader.number_at(r: SpokenListReader, index: u64) -> Option<Sp
     let word = r.word(last)
     if !word.is_heard || !is_plain(word) { return .None }
     if word.among(CARDINALS) {
-        return .Some(SpokenNumber { kind: .Cardinal, value: place_of(CARDINAL_WORDS, word.k0), last })
+        return .Some(SpokenNumber { kind: .Cardinal, value: place_of(CARDINAL_KEYS, word.k0), last })
     }
     if says(word) && word.key_len < 3 && word.is_all_digits && (word.k0 & 0xFF) != '0' {
         let tens = (word.k0 & 0xFF) - '0'
@@ -906,7 +927,7 @@ priv fn SpokenListReader.number_at(r: SpokenListReader, index: u64) -> Option<Sp
         return .Some(SpokenNumber { kind: .Cardinal, value, last })
     }
     if last != index || !word.among(ORDINALS.or(ORDINAL_ADVERBS)) { return .None }
-    let value = place_of(if word.among(ORDINALS) { ORDINAL_WORDS } else { ORDINAL_ADVERB_WORDS }, word.k0)
+    let value = if word.among(ORDINALS) { place_of(ORDINAL_KEYS, word.k0) } else { place_of(ORDINAL_ADVERB_KEYS, word.k0) }
     .Some(SpokenNumber { kind: .Ordinal, value, last })
 }
 
@@ -1028,7 +1049,7 @@ priv fn SpokenListReader.reads_as_sentence(
         if marker.trust != .Weak { return false }
         let subject = r.word(marker.content)
         let verb = r.word(marker.content + 1)
-        if !subject.among(CARDINALS) || place_of(CARDINAL_WORDS, subject.k0) != place + 1 { counts_up = false }
+        if !subject.among(CARDINALS) || place_of(CARDINAL_KEYS, subject.k0) != place + 1 { counts_up = false }
         if verb.among(FINITE) && !subject.among(SUBJECTS) { any_statement = true }
         if !verb.among(FINITE) || subject.among(PEOPLE.or(SUBJECTS)) { all_statements = false }
     }
@@ -1384,7 +1405,7 @@ priv fn SpokenListReader.has_clause(r: SpokenListReader, keys: Keys) -> bool {
 
 /// The number the key says, spelled or in digits, when it is a small one.
 priv fn SpokenListReader.count_said(r: SpokenListReader, word: Atom) -> u64 {
-    if word.among(CARDINALS) { return place_of(CARDINAL_WORDS, word.k0) }
+    if word.among(CARDINALS) { return place_of(CARDINAL_KEYS, word.k0) }
     if !says(word) || !word.is_all_digits { return 0 }
     let value: u64 = 0
     let b: [u8] = r.text

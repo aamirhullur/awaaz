@@ -112,7 +112,7 @@ pub fn Atom.scan(text: str, mut out: Vec<Atom>) {
 
 /// The atom at `start` when it is up to 15 ASCII letters and digits with at most one mark after
 /// them, as most are: its key comes from two loads.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn scan_plain(b: [u8], start: u64) -> Option<Atom> {
     if start + 17 > b.len() { return .None }
@@ -154,6 +154,7 @@ priv fn scan_plain(b: [u8], start: u64) -> Option<Atom> {
     })
 }
 
+@inline(never)
 @overflow(wrap)
 priv fn scan_one(b: [u8], start: u64) -> Atom {
     let n = b.len()

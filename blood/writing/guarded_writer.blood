@@ -69,7 +69,8 @@ pub fn GuardedWriter.write(
         }
         match landings.recv_timeout(budget_ns) {
             .Ok(finish) => {
-                deliver(judge(request, finish, g.limits))
+                // A writer that stops because the caller was cancelled may say so before the wait does.
+                deliver(if std.tasks.scope_cancelled() { unchanged(request, .Cancelled) } else { judge(request, finish, g.limits) })
                 std.tasks.Task.join_ok(move flight)
             }
             .Err(_) => {
