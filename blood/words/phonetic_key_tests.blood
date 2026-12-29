@@ -57,3 +57,7 @@ test "theHashHoldsForLettersInAnyOrder" {
         assert hash_of_sound(low).has_soft == soft
     }
 }
+
+test "a capital dotted I lowercases to a letter with a mark, which has no sound" {
+    std.test.assert_eq("dotted I", PhoneticKey.of("\u{130}stanbul"), PhoneticKey.of("stanbul"))
+}

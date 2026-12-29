@@ -3,8 +3,16 @@ namespace awaaz.desk
 
 pub service Surface {
     fn show_item(icon: awaaz.appkit.StatusIcon, title: str, label: str)
+    /// The item with the minutes of a call.
+    fn show_meeting(meeting: awaaz.appkit.MeetingLabel, title: str)
     /// The item's menu; its choices come through the pipe as `EVENT_MENU`.
     fn set_menu(entries: [awaaz.appkit.MenuEntry])
+    /// Whether a click opens the menu. Without it a click is an `EVENT_STATUS_CLICK`.
+    fn attach_menu(attached: bool)
+    /// Opens the item's menu though it may be off it, and waits until it closes.
+    fn click_menu()
+    /// Where the item is, with `y` up; none when it is not on the screen.
+    fn item_frame() -> Option<awaaz.core.Rect>
     /// Chooses the entry at an index of the item's menu, as a click would.
     fn choose(index: i64)
     /// How wide a line is in the menu's font.
@@ -25,6 +33,10 @@ pub layer PretendSurface(write_fd: i32): Surface needs { awaaz.appkit.PipeSys } 
     let menu: std.sync.Mutex<Vec<awaaz.appkit.MenuEntry>> = std.sync.Mutex.new([])
 
     fn show_item(icon: awaaz.appkit.StatusIcon, title: str, label: str) {}
+    fn show_meeting(meeting: awaaz.appkit.MeetingLabel, title: str) {}
+    fn attach_menu(attached: bool) {}
+    fn click_menu() {}
+    fn item_frame() -> Option<awaaz.core.Rect> { .None }
     fn set_menu(entries: [awaaz.appkit.MenuEntry]) { menu.with({ mut m => m = entries.to_vec() }) }
     fn choose(index: i64) {
         let id: Option<i32> = menu.with({ m => if index.to_u64() < m.len() && m[index.to_u64()] is .Action(action) { .Some(action.id) } else { .None } })

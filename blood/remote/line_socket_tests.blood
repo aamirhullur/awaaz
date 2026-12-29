@@ -62,6 +62,26 @@ test "the file is closed when the request ends" {
     }
 }
 
+/// Whoever sees its file closed can ask again at once: the recognizer is free by then.
+test "the recognizer is free once the file is closed" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            for _ in 0..400u64 {
+                let c = rig.connect()
+                let (near, far) = stream_pair()
+                c.send(.Transcribe(TranscribeRequest {}), near)
+                close_files([near])
+                let _ = next_call(fake)
+                fake.step(finish())
+                assert closed_everywhere(far)
+                c.close()
+            }
+        })?
+    }
+}
+
 // ADR 0013 D394
 test "a file sent with anything but a transcribe is closed" {
     provide { Machine } {

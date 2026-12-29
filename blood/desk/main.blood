@@ -10,6 +10,10 @@
 ///     --e2e-heard <words>                  those words
 ///     --e2e-say <file.wav>                 what the microphone hears from the start; `say` changes it
 ///     --e2e-microphone                     the Mac's microphone in place of a file
+///     --e2e-call <file.wav>                what the app of the next meetings plays, and
+///     --e2e-you <file.wav>                 what the person says in them; `meeting hear` changes both
+///     --e2e-mac-tracks                     a meeting records the Mac's sound and microphone in place of files
+///     --e2e-speaker-models <folder>        sorts the voices of meetings with the models in it
 ///     --e2e-reads-focus                    pastes into the field in front, with the Mac's clipboard; without it the text goes to a field of the program's own, and to landings.txt
 ///     --e2e-real-key                       the push-to-talk key works beside the script
 ///     --e2e-hold-to-talk                   a tap of the key does not start a take, in a folder used for the first time
@@ -61,7 +65,7 @@ pub fn main() -> u8 {
         awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
         awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
         awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
-        awaaz.store.mac.SecuritySys, awaaz.defaults.mac.PreferencesSys, awaaz.db.cipher.Sqlite, awaaz.store.FileCalls, objc.BlockSys
+        awaaz.store.mac.SecuritySys, awaaz.defaults.mac.PreferencesSys, awaaz.db.cipher.Sqlite, awaaz.store.FileCalls, objc.BlockSys, std.tasks.PoolTasks
     } {
         provide { objc.DarwinBlockRuntime, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.mac.SystemKeychain, awaaz.store.mac.SecureEnclave, ErrorLog, awaaz.insert.OwnWrites.None } { app(std.os.args()) }
     }
@@ -69,7 +73,7 @@ pub fn main() -> u8 {
 
 /// All the program needs of the machine.
 bundle Mac = {
-    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Threads, std.os.Libc, std.Unsafe, Own, ui.WindowHost, objc.BlockRuntime, std.Log
+    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Threads, std.tasks.Tasks, std.os.Libc, std.Unsafe, Own, ui.WindowHost, objc.BlockRuntime, std.Log
     awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
     awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
     awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
@@ -84,6 +88,10 @@ struct Run {
     heard: str = ""
     say: Option<str> = .None
     has_microphone: bool = true
+    call: Option<str> = .None
+    you: Option<str> = .None
+    has_tracks: bool = true
+    speaker_models: Option<str> = .None
     reads_focus: bool = true
     plays_key: bool = false
     is_dark: bool = false
@@ -117,7 +125,8 @@ priv fn app(args: [str]) -> u8 needs { Mac } {
     if is_e2e {
         run = Run {
             root: root.clone(), models: run.models.clone(), heard: awaaz.app.e2e_heard(args), say: awaaz.app.argument_after(args, "--e2e-say"), has_microphone: has(args, "--e2e-microphone")
-            reads_focus: has(args, "--e2e-reads-focus"), plays_key: !has(args, "--e2e-real-key")
+            call: awaaz.app.argument_after(args, "--e2e-call"), you: awaaz.app.argument_after(args, "--e2e-you"), has_tracks: has(args, "--e2e-mac-tracks")
+            speaker_models: awaaz.app.argument_after(args, "--e2e-speaker-models"), reads_focus: has(args, "--e2e-reads-focus"), plays_key: !has(args, "--e2e-real-key")
         }
         if awaaz.app.argument_after(args, "--e2e-steps") is .Some(from) {
             let .Some(text) = script_text(from) else { return refuse("the steps were not read: $from") }
@@ -176,6 +185,13 @@ priv fn desk_start(run: Run) -> DeskStart needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
+/// The speaker models: those an end-to-end run was given, or those in the app.
+priv fn speaker_models(run: Run) -> Option<str> needs { std.sys.Fs, awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    if run.root is .Some(_) { return run.speaker_models.clone() }
+    let app = awaaz.appkit.app_path(BUNDLE_ID) ?? return .None
+    awaaz.speakers.SpeakerModels.bundled(std.path.join(app, "Contents/Resources"))
+}
+
 priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.Defaults } {
     let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return 2 }
     let starting = desk_start(run)
@@ -189,9 +205,26 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
     let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
     let (ear, ear_seat) = Ear.new(hearing.feed())
     let (keeper, keep_seat) = Keeper.new(pipe.write_fd)
-    let hands = Hands { hearing, ear, keeper }
+    let (tracks, tracks_seat) = Tracks.new()
+    let (voices, voices_seat) = Voices.new()
     let crew = Crew.new()
     crew.add(start_keeper(move keep_seat))
+    let calls_stop = CallsStop {}
+    let files = if run.has_tracks {
+        let (thread, stop) = start_live_calls(tracks.calls_seat(), Own.getpid(), pipe.write_fd)
+        crew.add(move thread)
+        std.mem.replace(mut calls_stop, move stop).stop()
+        crew.add(start_live_tracks(move tracks_seat, Own.getpid(), pipe.write_fd))
+        Option<std.sync.Shared<std.sync.Mutex<WavTracks>>>.None
+    } else {
+        let shared = std.sync.Shared.new_mutex(WavTracks.new())
+        if run.call is .Some(path) && !say_track(shared, .Call, path) { std.Log.error("not a WAV file: $path") }
+        if run.you is .Some(path) && !say_track(shared, .You, path) { std.Log.error("not a WAV file: $path") }
+        crew.add(start_wav_tracks(move tracks_seat, shared.share(), pipe.write_fd))
+        Option.Some(move shared)
+    }
+    crew.add(if speaker_models(run) is .Some(folder) { start_live_voices(move voices_seat, folder, pipe.write_fd) } else { start_no_voices(move voices_seat, pipe.write_fd) })
+    let hands = Hands { hearing, ear, meeting: MeetingHands { tracks, voices, files }, keeper }
     if is_fixed {
         load_seat.release()
         crew.add(start_fixed_engine(move hear_seat, run.heard, pipe.write_fd))
@@ -205,6 +238,7 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
     let is_on = drive(mut d, hands, pipe, wav, mut script, run, args)
 
     hands.close()
+    calls_stop.stop()
     crew.join()
     hands.release()
     provide { NoPlayers } { d.release() }
@@ -246,7 +280,7 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
     let shelf = PlayerShelf.new()
     provide {
         LivePlayers(shelf, pipe), awaaz.live.LiveFields(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
-        awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveOutside(side, run.root, run.plays_key, ears)
+        awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveOutside(side, run.root, run.plays_key, ears)
     } {
         run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() })
     }

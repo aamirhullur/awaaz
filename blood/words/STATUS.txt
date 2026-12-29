@@ -36,8 +36,8 @@ The other cases are the port's own: properties over all 29,665 common words and 
 
 Where this differs from Swift
 - Ranges are UTF-8 byte offsets, not UTF-16 or String.Index.
-- Swift's == on strings is canonical equivalence; the matcher and SaidWords compare bytes, so a
-  decomposed accent does not match a composed one.
+- Swift's == on strings is canonical equivalence; the matcher and SaidWords compare letters in form
+  C. ScreenWords still compares bytes.
 - An ideograph with a numeric value counts as a letter.
 - Uppercasing does not expand Greek iota subscripts and double accents.
 - Unicode tables are std's 18.0; Swift's are the system's.

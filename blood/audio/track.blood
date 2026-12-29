@@ -10,7 +10,7 @@ pub struct TrackCapture {
 
 // ADR 0003 D189
 /// The buffers a track's reader may fall behind by before the oldest is dropped: 30 seconds.
-pub const TRACK_CAPACITY: u64 = 300
+pub const TRACK_CAPACITY: u64 = 1500
 
 /// Opens `target`, or waits for one.
 pub fn TrackCapture.start(mut t: TrackCapture, target: Option<InputTarget>, mut out: Vec<CapturedBuffer>)
@@ -30,6 +30,8 @@ pub fn TrackCapture.start(mut t: TrackCapture, target: Option<InputTarget>, mut 
 }
 
 pub fn TrackCapture.is_running(t: TrackCapture) -> bool { t.feed.is_some() }
+/// Whether what `input` reports is this track's, for an owner of more than one.
+pub fn TrackCapture.has_input(t: TrackCapture, input: u64) -> bool { if t.feed is .Some(feed) { feed.has_input(input) } else { false } }
 
 /// Moves a running track to `target`; one that will not open leaves it where it was.
 pub fn TrackCapture.follow(mut t: TrackCapture, target: Option<InputTarget>, mut out: Vec<CapturedBuffer>) needs { Inputs } {
@@ -98,13 +100,13 @@ pub fn TrackMicrophone.start(
     if m.capture.is_running() { fail .AlreadyRunning }
     // ADR 0003 D192
     let device = AudioDevice.pick(m.priority, devices, lid_closed) ?? fail .EngineFailed { reason: "no input device" }
-    m.capture.start(.Some(.Device { id: device.id }), mut out)?
+    m.capture.start(.Some(.Device { id: device.id, is_track: true }), mut out)?
 }
 
 /// The Mac's inputs changed.
 pub fn TrackMicrophone.follow(mut m: TrackMicrophone, devices: [AudioDevice], lid_closed: bool, mut out: Vec<CapturedBuffer>) needs { Inputs } {
     let target: Option<InputTarget> = match AudioDevice.pick(m.priority, devices, lid_closed) {
-        .Some(device) => .Some(.Device { id: device.id })
+        .Some(device) => .Some(.Device { id: device.id, is_track: true })
         .None => .None
     }
     m.capture.follow(target, mut out)

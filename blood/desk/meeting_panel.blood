@@ -1,0 +1,138 @@
+/// The panel that hangs under the menu bar item while a meeting is recorded, and the item's minutes.
+namespace awaaz.desk
+
+pub struct PanelState {
+    pub is_open: bool = false
+    pub view: awaaz.screens.MeetingPanel = awaaz.screens.MeetingPanel {}
+    /// Its bottom left corner on the screen.
+    priv at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// The menu asked for from the panel's corner.
+    priv wants_menu: bool = false
+}
+
+/// The name `press_gives_way_now` looks for.
+pub const PANEL_TITLE: str = "Awaaz Meeting"
+const PANEL_FRAME_MS: i64 = 16
+
+pub fn PanelState.size(p: PanelState) -> ui.Size { ui.Size { w: awaaz.look.Meeting.WIDTH, h: if p.view.people.is_empty() { 211.0 } else { 228.0 } } }
+
+/// Under the item, or at the right edge when the item is not on the screen; both measure from the bottom left, y up.
+// ADR 0011 D380
+fn panel_origin(size: ui.Size, item: Option<awaaz.core.Rect>, visible: awaaz.core.Rect) -> ui.app.Point {
+    let margin = awaaz.look.Meeting.SCREEN_MARGIN.to_f64()
+    let width = size.w.to_f64()
+    let right = visible.x + visible.width
+    let ceiling = visible.y + visible.height
+    let center = right - margin - width / 2.0
+    let top = ceiling
+    if item is .Some(button) {
+        center = button.x + button.width / 2.0
+        top = std.f64.min(button.y, ceiling)
+    }
+    let x = std.f64.min(std.f64.max(center - width / 2.0, visible.x + margin), right - width - margin)
+    ui.app.Point { x: x.round().to_f32(), y: (top - awaaz.look.Meeting.HANG_GAP.to_f64() - size.h.to_f64()).round().to_f32() }
+}
+
+/// What the panel and the pages show of a meeting; a buffer of sound that changes none of it draws nothing.
+@derive(Eq)
+struct MeetingSeen { phase: u8, lines: u64, minute: i64, is_paused: bool, marked: Option<i64>, is_unheard: bool, people: u64, title: Option<str>, ended: u64 }
+
+fn Desk.meeting_seen(d: Desk) -> MeetingSeen {
+    let s: view awaaz.models.MeetingSession = d.app.meetings
+    let phase: u8 = match s.phase { .Idle => 0, .Starting { .. } => 1, .Recording(_) => 2, .Stopping(_) => 3, .Sorting(_) => 4 }
+    MeetingSeen { phase, lines: s.lines_stored, minute: s.minute, is_paused: s.is_paused, marked: s.marked_minute, is_unheard: s.call_unheard(), people: s.people.len(), title: s.event_title.clone(), ended: d.meeting.ended }
+}
+
+/// Brings the panel to what the session says; it closes when the recording is over.
+fn Desk.follow_panel(mut d: Desk) {
+    if !d.meeting.panel.is_open { return }
+    let .Some(recording) = d.app.meetings.recording() else {
+        d.meeting.panel.is_open = false
+        return
+    }
+    if !d.app.meetings.is_recording() {
+        d.meeting.panel.is_open = false
+        return
+    }
+    let view_ = awaaz.screens.MeetingPanel {
+        app_name: recording.app_name.clone(), minute: d.app.meetings.minute, is_paused: d.app.meetings.is_paused, excerpt: d.app.meetings.excerpt.clone(), title: d.app.meetings.event_title.clone()
+        call_unheard: d.app.meetings.call_unheard(), people: d.app.meetings.people.clone(), mark_keys: awaaz.screens.mark_keys(true), list: d.meeting.panel.view.list.clone()
+        app_icon: if recording.app_bundle_id is .Some(id) { d.icons.paths.get_cloned(id) ?? "" } else { "" }
+    }
+    d.meeting.panel.view = move view_
+}
+
+/// Opens or closes the panel, as a click on the item does; not while a dictation runs.
+pub fn Desk.toggle_panel(mut d: Desk, item: Option<awaaz.core.Rect>, visible: awaaz.core.Rect) {
+    if d.meeting.panel.is_open {
+        d.meeting.panel.is_open = false
+        return
+    }
+    if !d.app.meetings.is_recording() || !(d.app.activity is .Idle) { return }
+    d.meeting.panel.is_open = true
+    d.meeting.panel.view = awaaz.screens.MeetingPanel {}
+    d.follow_panel()
+    d.meeting.panel.at = panel_origin(d.meeting.panel.size(), item, visible)
+}
+
+pub fn declare_panel(d: Desk, mut sh: ui.app.Shell<WinId, Msg>) {
+    let p: view PanelState = d.meeting.panel
+    sh.window_with(.Meeting, PANEL_TITLE, ui.app.WindowSpec {
+        kind: .OverlayHud { size: p.size(), origin: .Some(p.at), visible: p.is_open, ignores_mouse: false }, screen_share_private: !d.app.stored.pill_in_screenshots, capacity: 1024
+    })
+}
+
+fn draw_panel(d: Desk, mut v: ui.View<Msg>) {
+    v.scope("meeting", |move m: awaaz.screens.PanelMsg| -> Msg { .Meeting(move m) }) { mut v => awaaz.screens.meeting_panel(d.look, mut v, d.meeting.panel.view) }
+}
+
+/// The height of the lines, which only a window can measure; told after its draw. True when it is another.
+fn Desk.panel_measured(mut d: Desk, height: f64) -> bool needs { std.sys.Clock } {
+    if !d.meeting.panel.is_open || height <= 0.0 || d.meeting.panel.view.list.place.content == height { return false }
+    let visible = d.meeting.panel.view.lines_visible().to_f64()
+    d.meeting.panel.view.list.resized(height, visible, wall_ms())
+    true
+}
+
+pub fn Desk.panel_did(mut d: Desk, hands: Hands, msg: awaaz.screens.PanelMsg) needs { DeskHost } {
+    match awaaz.screens.panel_update(mut d.meeting.panel.view, msg, wall_ms()) {
+        .None => {}
+        .Mark => {
+            d.meeting.panel.is_open = false
+            d.mark_meeting(hands)
+        }
+        .SetPaused(is_paused) => d.pause_meeting(hands, is_paused)
+        .End => {
+            d.meeting.panel.is_open = false
+            d.app.stop_recording()
+            d.settle(hands)
+        }
+        .OpenMenu => {
+            d.meeting.panel.is_open = false
+            d.meeting.panel.wants_menu = true
+        }
+        .OpenAudioSettings => Outside.open_url(awaaz.models.AUDIO_SETTINGS_URL)
+    }
+}
+
+// The menu bar item.
+
+/// A click on the item while its menu is off it, as in a call: `tag` 1 asks for the menu.
+pub fn Desk.item_clicked(mut d: Desk, tag: i32) needs { Surface } {
+    if tag == 1 || !d.app.meetings.is_recording() {
+        d.meeting.panel.is_open = false
+        Surface.click_menu()
+        return
+    }
+    d.toggle_panel(Surface.item_frame(), Surface.around().screen.visible)
+}
+
+/// Shows the minutes of a call on the item and takes the menu off it, and puts both back after. `shown` is what this showed last.
+pub fn Desk.follow_item(mut d: Desk, mut shown: Option<awaaz.appkit.MeetingLabel>) needs { Surface } {
+    if std.mem.take(mut d.meeting.panel.wants_menu) { Surface.click_menu() }
+    let label = d.app.look(d.meeting.panel.is_open).meeting
+    if label == shown { return }
+    if label is .Some(meeting) { Surface.show_meeting(meeting, "") } else { Surface.show_item(status_icon(d.app.status()), "", "awaaz") }
+    if label.is_some() != shown.is_some() { Surface.attach_menu(label is .None) }
+    shown = label
+}

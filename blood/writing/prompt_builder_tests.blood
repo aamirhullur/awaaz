@@ -202,3 +202,11 @@ test "PromptBuilderTests: a fenced text cannot close its fence: the nonce is fre
         }
     }
 }
+
+test "a selection of zero width spaces gives way to the field text" {
+    let context = test_context()
+    context.selection = .Some("\u{200B}")
+    context.field_text = .Some("Plan")
+    let user = prompt_of(WriteRequest { shaped: "go", context }).user
+    std.test.assert_eq("user", user, "Context:\nField text:\n${fenced("field_text", "Plan")}\n\nDictation:\n${fenced("dictation", "go")}")
+}

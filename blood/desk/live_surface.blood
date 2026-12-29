@@ -5,6 +5,8 @@ namespace awaaz.desk
 pub linear struct Bar {
     priv target: awaaz.appkit.EventTarget
     priv item: std.sync.Mutex<awaaz.appkit.StatusItem>
+    /// Whether the menu is on the item, which a call takes off it.
+    priv has_menu: std.sync.Mutex<bool>
     /// Whether a page's menu opens. A run nobody watches would wait in it for ever.
     priv opens_menus: bool
 }
@@ -14,19 +16,30 @@ pub bundle BarCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.Men
 /// Once the application is there.
 pub fn Bar.open(pipe: awaaz.appkit.EventPipe, opens_menus: bool) -> Bar needs { BarCalls } {
     let target = awaaz.appkit.EventTarget.new(pipe)
-    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, screens: true })
-    Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), opens_menus }
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, screens: true })
+    Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), has_menu: std.sync.Mutex.new(true), opens_menus }
 }
 
 pub fn Bar.close(move b: Bar) needs { BarCalls } {
-    let Bar { target, item, .. } = move b
+    let Bar { target, item, has_menu, .. } = move b
+    let _ = std.sync.Mutex.into_inner(move has_menu)
     awaaz.appkit.unwatch_system(target)
     awaaz.appkit.StatusItem.close(move std.sync.Mutex.into_inner(move item))
 }
 
 pub layer LiveSurface(b: view Bar): Surface needs { BarCalls } {
     fn show_item(icon: awaaz.appkit.StatusIcon, title: str, label: str) { b.item.with({ mut i => i.show(icon, title, label) }) }
-    fn set_menu(entries: [awaaz.appkit.MenuEntry]) { b.item.with({ mut i => i.set_menu(entries, true) }) }
+    fn set_menu(entries: [awaaz.appkit.MenuEntry]) { b.item.with({ mut i => i.set_menu(entries, b.has_menu.with({ on => on })) }) }
+    fn show_meeting(meeting: awaaz.appkit.MeetingLabel, title: str) { b.item.with({ mut i => i.show_meeting(meeting, title) }) }
+    fn attach_menu(attached: bool) {
+        b.has_menu.with({ mut on => on = attached })
+        b.item.with({ mut i => i.attach_menu(attached) })
+    }
+    fn click_menu() { b.item.with({ mut i => i.click_menu() }) }
+    fn item_frame() -> Option<awaaz.core.Rect> {
+        let spot = b.item.with({ mut i => i.spot() })
+        if spot is .Some(at) { .Some(awaaz.core.Rect { x: at.button.origin.x, y: at.button.origin.y, width: at.button.size.width, height: at.button.size.height }) } else { .None }
+    }
     fn choose(index: i64) { b.item.with({ mut i => i.choose(index) }) }
     fn line_width(text: str) -> f64 { awaaz.appkit.menu_line_width(text) }
     fn pop_up(entries: [awaaz.appkit.MenuEntry]) -> bool {

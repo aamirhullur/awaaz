@@ -354,10 +354,12 @@ priv fn Desk.take(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>, mes
             let current = d.peers[at].slot.token == token && !d.peers[at].slot.revoked
             if current { d.peers[at].socket.put(line.clone(), NO_FILE, .Update, false) }
         }
-        .Heard { id, token, line } => {
+        .Heard { id, token, line, audio } => {
             d.out -= 1
             s.exchange.with { mut x => let _ = x.cancelled.remove(token) }
             if d.holder == Option.Some(id) { d.holder = .None }
+            // Only now: whoever sees the file closed may ask again at once.
+            close_files([audio])
             let at = d.at(id) ?? return
             let revoked = d.peers[at].slot.token == token && d.peers[at].slot.revoked
             if d.peers[at].slot.token == token { d.peers[at].slot = Slot {} }

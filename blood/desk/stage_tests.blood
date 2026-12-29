@@ -52,6 +52,10 @@ fn feed(mut scene: ui.Scene<Msg>, mut d: Desk, hands: Hands, window: WinId, mut 
 fn Stage.answer(mut s: Stage, mut d: Desk, hands: Hands, ask: LoopAsk) -> (bool, str) needs { DeskHost } {
     match ask {
         .Screenshot { .. } => (true, "asked")
+        .Panel => {
+            d.toggle_panel(.None, PRETEND_SCREEN)
+            (d.app.meetings.is_recording(), "")
+        }
         .Menu(title) => {
             let content = d.menu({ line => line.len().to_f64() * 7.0 })
             d.menu_choices = content.choices.clone()

@@ -177,7 +177,7 @@ priv fn spelled_matches(
         }
         let term = m.terms[i]
         let replacement = term_replacing(term, source, starts)
-        if source == replacement { continue }
+        if is_same_text(source, replacement) { continue }
         // ADR 0008 D37
         if term.word_count == 1 && (term.is_common || (r.first == r.last && r.is_all_common())) { continue }
         // ADR 0008 D38
@@ -297,7 +297,7 @@ priv fn screen_match(
     let distance = edits.to_f64() / std.num.max(r.count, form.count).to_f64()
     if edits > ACCENT_MISS_EDITS || distance > ACCENT_MISS_DISTANCE { return }
     let replacement = term_replacing(term, source, starts)
-    if source == replacement { return }
+    if is_same_text(source, replacement) { return }
     for i in from..found.len() {
         if found[i].term == form.term { return }
     }
@@ -365,7 +365,7 @@ priv fn glued_matches(m: DictionaryMatcher, text: str, take: HeardTake, r: Run, 
         let range = heard_range(take, r)
         let source: view str = text[range.lo..range.hi]
         let replacement = term_replacing(term, source, starts_sentence(text, range.lo))
-        if source == replacement { continue }
+        if is_same_text(source, replacement) { continue }
         let heard = std.bytes.to_str(letters_in(take, r.first, r.last)) ?? ""
         let longer = std.num.max(r.count, character_count(term.forms[0]))
         let distance = edit_distance(heard, term.forms[0]).to_f64() / longer.to_f64()
@@ -508,7 +508,9 @@ priv fn run_matches(
     let letters = letters_in(take, r.first, r.last)
     if may_spell || (r.any & HAS_NUMBER) != 0 {
         spoken.clear()
-        if (r.any & HAS_NUMBER) != 0 { NumberSpeller.push_spoken(mut spoken, letters) }
+        if (r.any & HAS_NUMBER) != 0 {
+            for i in r.first..r.last + 1 { NumberSpeller.push_spoken(mut spoken, letters_in(take, i, i)) }
+        }
         spelled_matches(m, text, take, r, letters, spoken, mut found)
     }
     if (r.any & IS_NUMBER_WORD) != 0 || r.count < NEAR_MISS_LETTERS { return }

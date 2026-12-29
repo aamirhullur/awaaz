@@ -1,0 +1,80 @@
+/// The thread that sorts a call's voices, one call after another.
+namespace awaaz.desk
+
+pub enum VoicesAsk {
+    /// Answered once.
+    Step { step: awaaz.record.VoicesStep }
+    /// The call's voices are not wanted any more. The step under way still answers.
+    Drop
+}
+
+/// The app's end.
+pub linear struct Voices {
+    asks: std.sync.Sink<VoicesAsk>
+    answers: std.sync.Channel<awaaz.record.VoicesAnswer>
+}
+
+pub linear struct VoicesSeat {
+    asks: std.sync.Channel<VoicesAsk>
+    answers: std.sync.Sink<awaaz.record.VoicesAnswer>
+}
+
+pub fn Voices.new() -> (Voices, VoicesSeat) {
+    let asks = std.sync.Channel.unbounded<VoicesAsk>()
+    let answers = std.sync.Channel.unbounded<awaaz.record.VoicesAnswer>()
+    let sink = asks.sink()
+    let answer_sink = answers.sink()
+    (Voices { asks: sink, answers }, VoicesSeat { asks, answers: answer_sink })
+}
+
+pub fn Voices.send(v: Voices, move ask: VoicesAsk) { let _ = v.asks.send(move ask) }
+pub fn Voices.drain(v: Voices, mut out: Vec<awaaz.record.VoicesAnswer>) -> u64 { v.answers.drain(mut out) }
+pub fn Voices.close(v: Voices) { v.asks.close() }
+
+pub fn Voices.release(move v: Voices) {
+    v.close()
+    let Voices { asks, answers } = move v
+    std.sync.Sink.release(move asks)
+    std.sync.Channel.release(move answers)
+}
+
+pub fn VoicesSeat.release(move s: VoicesSeat) {
+    let VoicesSeat { asks, answers } = move s
+    asks.close()
+    std.sync.Channel.release(move asks)
+    std.sync.Sink.release(move answers)
+}
+
+pub fn VoicesSeat.tell(s: VoicesSeat, move answer: awaaz.record.VoicesAnswer) needs { awaaz.speech.Waking } {
+    let _ = s.answers.send(move answer)
+    awaaz.speech.Waking.wake()
+}
+
+/// Waits for a call; false when the app closed its end.
+pub fn VoicesSeat.next_call(s: VoicesSeat) -> bool {
+    loop {
+        let .Ok(ask) = move try s.asks.recv() else { return false }
+        if ask is .Step { step: .Start } { return true }
+    }
+}
+
+/// Sorts the voices of the call that `next_call` found. True when another call has begun already, which needs a new `VoiceSorting`.
+pub fn VoicesSeat.serve_call(s: VoicesSeat) -> bool needs { awaaz.speakers.VoiceSorting, awaaz.speech.Waking } {
+    s.tell(.Ready)
+    loop {
+        let .Ok(ask) = move try s.asks.recv() else { return false }
+        match move ask {
+            .Drop => return false
+            .Step { step } => {
+                if step is .Start { return true }
+                let answer = step.run()
+                let is_last = answer.is_last()
+                s.tell(move answer)
+                if is_last { return false }
+            }
+        }
+    }
+}
+
+/// The thread of a run without the models: every call's lines stay unsorted.
+pub fn run_no_voices(seat: VoicesSeat) needs { awaaz.speech.Waking } { while seat.next_call() { seat.tell(.NoModels) } }

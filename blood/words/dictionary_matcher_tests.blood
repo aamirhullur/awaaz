@@ -486,3 +486,17 @@ test "text outside ASCII keeps its places" {
     assert_corrects(m, "\u{201C}Fettan\u{201D} \u{E0} caf\u{E9} \u{1F600} Fettan", "\u{201C}Fetan\u{201D} \u{E0} caf\u{E9} \u{1F600} Fetan")
     assert_corrects(m, "ask zo\u{EB}ra", "ask Zo\u{EB}ra")
 }
+
+test "each heard number is spelled by itself" {
+    let m = DictionaryMatcher.new(["Studio Five Four", "Hangar Fifty Four"])
+    assert_corrects(m, "book studio 5 4 now", "book Studio Five Four now")
+    assert_corrects(m, "book hangar 5 4 now", "book hangar 5 4 now")
+    assert_corrects(m, "book hangar 54 now", "book Hangar Fifty Four now")
+}
+
+test "a dictionary word matches however its accents are composed" {
+    let m = DictionaryMatcher.new(["Zoe\u{308}ra", "Ren\u{E9}lle"])
+    assert_corrects(m, "ask zo\u{EB}ra", "ask Zoe\u{308}ra")
+    assert_corrects(m, "ask rene\u{301}lle", "ask Ren\u{E9}lle")
+    assert_corrects(m, "ask Rene\u{301}lle", "ask Rene\u{301}lle")
+}

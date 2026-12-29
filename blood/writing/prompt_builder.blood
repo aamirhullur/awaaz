@@ -155,14 +155,14 @@ priv fn PromptPage.write_user(mut p: PromptPage, request: WriteRequest) {
         p.fence("window", awaaz.core.trimmed(context.window_title ?? ""))
     }
     let is_rewrite = request.mode is .Rewrite(_)
-    if !is_rewrite && has_words(context.selection) {
+    if !is_rewrite && has_text(context.selection) {
         p.excerpt(mut any, "Selection:\n", "selection", context.selection ?? "", .Some(0))
-    } else if !is_rewrite && has_words(context.field_text) {
+    } else if !is_rewrite && has_text(context.field_text) {
         let caret: Option<i64> = .None
         if context.focus is .Some(focus) { caret = focus.caret }
         p.excerpt(mut any, "Field text:\n", "field_text", context.field_text ?? "", caret)
     }
-    if has_words(context.clipboard) { p.excerpt(mut any, "Clipboard:\n", "clipboard", context.clipboard ?? "", .Some(0)) }
+    if has_text(context.clipboard) { p.excerpt(mut any, "Clipboard:\n", "clipboard", context.clipboard ?? "", .Some(0)) }
     if request.mode is .Rewrite(selection) {
         p.section("Selection:\n")
         p.fence("selection", selection)
@@ -177,8 +177,6 @@ priv fn PromptPage.write_user(mut p: PromptPage, request: WriteRequest) {
     p.section("Dictation:\n")
     p.fence("dictation", request.shaped)
 }
-
-priv fn has_words(text: Option<str>) -> bool { text is .Some(t) && !awaaz.core.is_blank(t) }
 
 // ADR 0008 D140
 priv fn PromptPage.excerpt(mut p: PromptPage, mut any: bool, title: str, tag: str, text: str, caret: Option<i64>) {

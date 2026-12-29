@@ -250,3 +250,14 @@ test "a path too long for a socket is refused" {
         assert started(server) == Result.Err(RemoteError.PathTooLong)
     }
 }
+
+test "a path that leaves no room for the name it is bound under is refused as too long" {
+    provide { Machine } {
+        let dir = make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/${"a".repeat(std.os.UNIX_PATH_MAX - dir.path().len() - 1)}"
+        let server = RemoteServer.new(path, .None, ServerLimits {})
+        defer server.release()
+        assert started(server) == Result.Err(RemoteError.PathTooLong)
+    }
+}

@@ -7,6 +7,8 @@ pub enum KeepRequest {
     Save { record: awaaz.store.TakeRecord, recording: Option<str> }
     /// Behind the saves asked before it.
     Receipt { take: std.Uuid, receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing> }
+    /// What a meeting reads and writes, answered by `MeetingKept`.
+    Meeting { ticket: u64, job: awaaz.record.StoreJob }
     KeepHouse
     ExportAll { key: awaaz.store.DataKey, folder: str }
     /// The audio that a deletion of everything left behind.
@@ -20,6 +22,7 @@ pub enum KeepAnswer {
     Saved { take: std.Uuid, result: Result<(), str> }
     KeptHouse(u64)
     ExportedAll(Result<str, awaaz.store.TakeStoreError>)
+    MeetingKept { ticket: u64, answer: awaaz.record.StoreAnswer }
     AudioRemoved(Result<(), awaaz.store.TakeStoreError>)
 }
 
@@ -143,6 +146,7 @@ fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> ne
             let _ = try s.update_receipt(take, receipt, landing)
             .None
         }
+        .Meeting { ticket, job } => .Some(.MeetingKept { ticket, answer: job.run(s) })
         .KeepHouse => .Some(.KeptHouse(s.keep_house({ _ => })))
         .ExportAll { key, folder } => .Some(.ExportedAll(try s.export_all(key, folder)))
         .RemoveAudio => .Some(.AudioRemoved(try s.remove_deleted_audio({ => })))
@@ -152,6 +156,7 @@ fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> ne
 fn refused(request: KeepRequest) -> Option<KeepAnswer> {
     match request {
         .Save { record, .. } => .Some(.Saved { take: record.id, result: .Err("the store is not open") })
+        .Meeting { ticket, .. } => .Some(.MeetingKept { ticket, answer: .Failed { reason: "the store is not open" } })
         .ExportAll { .. } => .Some(.ExportedAll(.Err(.Closed)))
         .RemoveAudio => .Some(.AudioRemoved(.Err(.Closed)))
         _ => .None

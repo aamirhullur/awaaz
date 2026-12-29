@@ -152,10 +152,20 @@ priv fn all_match(field: [Mark], value: str, wanted: [Mark], pasted: str) -> boo
         let f = field[i]
         let w = wanted[i]
         let same = if f.plain != 0 || w.plain != 0 { f.plain == w.plain }
-            else { read[f.from.to_u64()..f.to.to_u64()] == sent[w.from.to_u64()..w.to.to_u64()] }
+            else { is_same_character(read[f.from.to_u64()..f.to.to_u64()], sent[w.from.to_u64()..w.to.to_u64()]) }
         if !same && !is_replacement(f, value) { return false }
     }
     true
+}
+
+/// Whether two characters are the same once composed, as Swift's `==` has it.
+priv fn is_same_character(a: [u8], b: [u8]) -> bool {
+    if a == b { return true }
+    let one = std.bytes.Bytes.new()
+    let other = std.bytes.Bytes.new()
+    awaaz.unicode.push_nfc(mut one, a)
+    awaaz.unicode.push_nfc(mut other, b)
+    one.view_of() == other.view_of()
 }
 
 priv fn is_replacement(m: Mark, value: str) -> bool {

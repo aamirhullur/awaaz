@@ -1,6 +1,43 @@
 /// Swift's `FixedRecognizer`: hears the same words in every take, for a run without the models.
 namespace awaaz.desk
 
+/// What a meeting's piece says, by how loud it is in hundredths, for the files that stand in for a call.
+const PIECE_WORDS: [(i64, str); 5] = [(40, "great let us begin"), (30, "welcome to the call"), (50, "this is dictation"), (20, "yes I hear you"), (10, "after the take")]
+
+/// The words of each voiced stretch of a piece, spread evenly over it.
+fn words_by_loudness(samples: [f32]) -> awaaz.speech.HeardPiece {
+    let words: Vec<awaaz.core.HeardWord> = []
+    let start: Option<u64> = .None
+    let last: u64 = 0
+    let peak: f32 = 0.0
+    for i in 0..samples.len() + 1 {
+        let is_voiced = i < samples.len() && samples[i].abs() > 0.02
+        if start is .Some(lo) && (i == samples.len() || is_voiced && i - last > 4_800) {
+            say_loudness(mut words, lo, last + 1, peak)
+            start = .None
+            peak = 0.0
+        }
+        if !is_voiced { continue }
+        if start is .None { start = .Some(i) }
+        if samples[i].abs() > peak { peak = samples[i].abs() }
+        last = i
+    }
+    awaaz.speech.HeardPiece { words }
+}
+
+fn say_loudness(mut words: Vec<awaaz.core.HeardWord>, lo: u64, hi: u64, peak: f32) {
+    // A click at the cut of a dictation says nothing.
+    if hi - lo < 1_600 { return }
+    let level = (peak.to_f64() * 100.0).round().to_i64()
+    for (loudness, text) in PIECE_WORDS {
+        if (loudness - level).abs() > 4 { continue }
+        let parts = text.split(" ")
+        let from = lo.to_f64() / 16_000.0
+        let step = (hi - lo).to_f64() / 16_000.0 / parts.len().to_f64()
+        for i in 0..parts.len() { words.push(awaaz.core.HeardWord { text: parts[i].clone(), start: from + i.to_f64() * step, end: from + (i + 1).to_f64() * step, confidence: 0.9, alternatives: [] }) }
+    }
+}
+
 pub layer FixedHearing(heard: str, running: std.sync.Shared<std.sync.Atomic<bool>>): awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, awaaz.hear.EngineTending {
     fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
         if std.sync.Shared.with(running, { r => r.swap(true, .AcqRel) }) { fail .AlreadyRunning }
@@ -16,8 +53,11 @@ pub layer FixedHearing(heard: str, running: std.sync.Shared<std.sync.Atomic<bool
     }
     fn until_put_away() {}
     fn cancel() { std.sync.Shared.with(running, { r => r.store(false, .Release) }) }
-    fn hear_piece(samples: [f32]) -> awaaz.speech.HeardPiece fails { awaaz.speech.RecognitionError } { fail .ModelsPreparing }
-    fn pieces_ready() -> bool { false }
+    fn hear_piece(samples: [f32]) -> awaaz.speech.HeardPiece fails { awaaz.speech.RecognitionError } {
+        if std.sync.Shared.with(running, { r => r.load(.Acquire) }) { fail .AlreadyRunning }
+        words_by_loudness(samples)
+    }
+    fn pieces_ready() -> bool { true }
     fn use_models() {}
     fn has_models() -> bool { true }
     fn next_load() -> Option<awaaz.parakeet.LoadWanted> { .None }

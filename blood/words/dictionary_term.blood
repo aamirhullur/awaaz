@@ -50,13 +50,26 @@ priv fn has_whitespace(s: str) -> bool {
 
 /// Appends the letters and numbers of `word`, in lowercase.
 priv fn push_letters(mut out: std.bytes.Bytes, word: str) {
-    let low = lowercased(word)
+    let low = composed(lowercased(word))
     let at: u64 = 0
     while at < low.len() {
         let g = glyph_at(low, at)
         if is_letter_or_number(g.c) { out.push_str(low[at..g.end]) }
         at = g.end
     }
+}
+
+/// `s` in form C, so that two spellings of one accent are the same bytes.
+fn composed(s: view str) -> str {
+    if s.is_ascii() { return s.to_owned() }
+    let out = std.bytes.Bytes.with_capacity(s.len() + 4)
+    awaaz.unicode.push_nfc(mut out, s)
+    awaaz.unicode.text_of(out)
+}
+
+/// Whether two texts are the same once composed, as Swift's `==` has it.
+fn is_same_text(a: view str, b: view str) -> bool {
+    a == b || !a.is_ascii() && !b.is_ascii() && composed(a) == composed(b)
 }
 
 /// The letters and numbers of `word`, in lowercase.

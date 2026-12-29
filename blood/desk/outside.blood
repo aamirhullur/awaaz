@@ -90,9 +90,17 @@ priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
 }
 
 pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
-    Outside, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
-    needs { std.sys.Fs, std.Log }
+    Outside, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    needs { std.sys.Fs, std.sys.Clock, std.Log }
 {
+    fn is_browser(app: str) -> bool { awaaz.core.Browsers.contains(app) }
+    fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User> { [] }
+    fn app_of(pid: i32) -> Option<awaaz.models.FrontApp> { .None }
+    fn front_app() -> Option<awaaz.models.FrontApp> { .None }
+    fn on_speakers() -> bool { false }
+    fn may_record() -> Option<bool> { .Some(true) }
+    fn tracks_now() -> u64 { ticks_of(std.sys.Clock.now()) }
+
     fn front() -> Option<awaaz.take.FrontApp> { .None }
     fn is_front(pid: i32) -> bool { pid == PRETEND_PID }
     fn return_focus() -> Option<i32> { .Some(PRETEND_PID) }

@@ -306,11 +306,11 @@ pub fn Desk.privacy_did(mut d: Desk, hands: Hands, msg: awaaz.screens.PrivacyMsg
     d.settle(hands)
 }
 
-// Meetings. Recording one is another part's.
+// Meetings.
 
 /// What the page's record button does.
 fn Desk.meeting_start(d: Desk, now: i64) -> awaaz.models.MeetingStartControl {
-    awaaz.models.MeetingStartControl.new(d.app.meetings.phase, d.app.call_apps(), d.app.front_app.start(), d.app.meetings.failed, 0)
+    awaaz.models.MeetingStartControl.new(d.app.meetings.phase, d.app.call_apps(), d.app.front_app.start(), d.app.meetings.failed, std.num.max(d.app.meetings.minute, 0).to_u64())
 }
 
 pub fn Desk.meetings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.MeetingsMsg) needs { DeskHost } {

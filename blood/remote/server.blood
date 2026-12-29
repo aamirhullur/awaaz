@@ -29,7 +29,8 @@ priv struct Exchange {
 priv enum Message {
     Reported { id: u64, line: std.bytes.Bytes }
     Update { id: u64, token: u64, line: std.bytes.Bytes }
-    Heard { id: u64, token: u64, line: std.bytes.Bytes }
+    /// `audio` is still open: the desk closes it once the recognizer is free.
+    Heard { id: u64, token: u64, line: std.bytes.Bytes, audio: i32 }
     Answer { id: u64, token: u64, lines: Vec<std.bytes.Bytes> }
     MeetAllowed { id: u64, allowed: bool }
     MeetTaken { id: u64 }
@@ -147,8 +148,7 @@ priv fn work(s: RemoteServer, jobs: std.sync.Channel<Job>) needs { RemoteHearing
                 } else {
                     .Failed(.Off)
                 }
-                std.os.close_quiet(std.os.from_raw(audio))
-                s.tell(.Heard { id, token, line: event_line(event) })
+                s.tell(.Heard { id, token, line: event_line(event), audio })
             }
             .Read { id, token, request, caller } => {
                 let lines: Vec<std.bytes.Bytes> = []

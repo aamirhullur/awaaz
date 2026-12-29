@@ -103,3 +103,42 @@ pub layer NoEnclave: awaaz.store.Enclave {
     fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
     fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
 }
+
+/// A meeting's thread of a run without the Mac.
+pub linear struct WavTracksJob {
+    seat: TracksSeat
+    files: std.sync.Shared<std.sync.Mutex<WavTracks>>
+    wake_fd: i32
+}
+
+fn WavTracksJob.release(move j: WavTracksJob) {
+    let WavTracksJob { seat, files, .. } = move j
+    seat.release()
+    std.sync.Shared.release_mutex(move files)
+}
+
+fn track_files(move j: WavTracksJob) needs { std.sys.Clock, awaaz.appkit.PipeSys } {
+    provide { std.Log.Null, WavTrackInputs(j.files), PipeWaking(j.wake_fd, EVENT_CAPTURED) } { run_tracks(j.seat) }
+    j.release()
+}
+
+pub fn start_wav_tracks(move seat: TracksSeat, move files: std.sync.Shared<std.sync.Mutex<WavTracks>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(WavTracksJob { seat, files, wake_fd }, { move j => track_files(move j) }), { move j => j.release() })
+}
+
+pub linear struct VoicesJob { seat: VoicesSeat, wake_fd: i32 }
+
+pub fn VoicesJob.release(move j: VoicesJob) {
+    let VoicesJob { seat, .. } = move j
+    seat.release()
+}
+
+fn sort_nothing(move j: VoicesJob) needs { awaaz.appkit.PipeSys } {
+    provide { PipeWaking(j.wake_fd, EVENT_CAPTURED) } { run_no_voices(j.seat) }
+    j.release()
+}
+
+/// The voices of a run without the speaker models.
+pub fn start_no_voices(move seat: VoicesSeat, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(VoicesJob { seat, wake_fd }, { move j => sort_nothing(move j) }), { move j => j.release() })
+}

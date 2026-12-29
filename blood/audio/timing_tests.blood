@@ -246,3 +246,10 @@ test "interleaved stereo is deinterleaved" {
     let chunk = a.take().get()?
     assert chunk.buffer.floats == [0.0, 2.0, 4.0, 6.0, 1.0, 3.0, 5.0, 7.0]
 }
+
+// ADR 0003 D86
+// ADR 0003 D189
+test "a reader may fall as far behind as in Swift" {
+    assert (STREAM_CAPACITY.to_f64() * ChunkAssembler.BUFFER_SECONDS - 6.4).abs() < 1e-9
+    assert (TRACK_CAPACITY.to_f64() * ChunkAssembler.BUFFER_SECONDS - 30.0).abs() < 1e-9
+}

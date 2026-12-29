@@ -1,0 +1,412 @@
+/// A meeting on the loop: `awaaz.record.MeetingRecorder` and `awaaz.models.CallWatcher` decide, this does what they ask for and tells them what came of it.
+namespace awaaz.desk
+
+/// What a meeting asks of the Mac.
+pub service MeetingSide {
+    // ADR 0017 D25
+    fn is_browser(app: str) -> bool
+    /// The open apps among `apps` that can hold a call.
+    fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User>
+    /// The app with this process id, while it is open.
+    fn app_of(pid: i32) -> Option<awaaz.models.FrontApp>
+    fn front_app() -> Option<awaaz.models.FrontApp>
+    /// Whether the room hears what the call's app plays.
+    fn on_speakers() -> bool
+    /// Asks the person for the microphone; none when `EVENT_MICROPHONE_ANSWERED` brings the answer.
+    fn may_record() -> Option<bool>
+    /// Now, on the clock of the captured buffers.
+    fn tracks_now() -> u64
+}
+
+/// The threads' ends a meeting needs.
+pub linear struct MeetingHands {
+    pub tracks: Tracks
+    pub voices: Voices
+    /// The files in place of a call, when files are.
+    pub files: Option<std.sync.Shared<std.sync.Mutex<WavTracks>>>
+}
+
+pub fn MeetingHands.new(move tracks: Tracks, move voices: Voices, move files: Option<std.sync.Shared<std.sync.Mutex<WavTracks>>>) -> MeetingHands { MeetingHands { tracks, voices, files } }
+
+pub fn MeetingHands.close(h: MeetingHands) {
+    h.tracks.close()
+    h.voices.close()
+}
+
+pub fn MeetingHands.release(move h: MeetingHands) {
+    let MeetingHands { tracks, voices, files } = move h
+    tracks.release()
+    voices.release()
+    if move files is .Some(shared) { std.sync.Shared.release_mutex(move shared) }
+}
+
+priv struct HeldPiece { ticket: u64, samples: Vec<f32> }
+priv struct CallStart { call: awaaz.meetings.CallWatch.Call, event: Option<str>, by_rule: bool }
+
+/// The meeting's part of the desk. The session is `Desk.app`'s, and is lent to the recorder for each call of it.
+pub struct MeetingHost {
+    recorder: awaaz.record.MeetingRecorder = awaaz.record.MeetingRecorder.new()
+    priv runs: u64 = 0
+    priv call_run: u64 = 0
+    priv you_run: u64 = 0
+    /// A piece that waits until the recognizer's line lets it be heard.
+    priv held: Option<HeldPiece> = .None
+    /// The engine's jobs, and the ticket of the piece it hears.
+    priv piece: Option<(u64, u64)> = .None
+    priv asks_engine: Option<u64> = .None
+    priv watched: Option<str> = .None
+    priv uses: Option<awaaz.audio.AudioUse> = .None
+    priv follows_calls: bool = false
+    priv follows_front: bool = false
+    /// The start the call watcher waits to hear of.
+    priv call_start: Option<CallStart> = .None
+    /// The recorder's jobs that the store's thread has not answered.
+    priv kept_later: u64 = 0
+    /// When the recorder has something to do.
+    priv due: Option<i64> = .None
+    /// The meetings that ended and those that are sorted and stored since the start.
+    pub ended: u64 = 0
+    pub saved: Vec<awaaz.models.SavedMeeting> = []
+    pub panel: PanelState = PanelState {}
+}
+
+/// Lends the session to the recorder until `take_session`, for a call that takes over what it is told.
+fn Desk.lend_session(mut d: Desk) -> awaaz.record.Moment needs { DeskHost } {
+    d.meeting.recorder.session = std.mem.replace(mut d.app.meetings, awaaz.models.MeetingSession.new())
+    awaaz.record.Moment { ms: wall_ms(), host: MeetingSide.tracks_now() }
+}
+
+fn Desk.take_session(mut d: Desk) { d.app.meetings = std.mem.replace(mut d.meeting.recorder.session, awaaz.models.MeetingSession.new()) }
+
+/// Tells the recorder something, with the session lent to it.
+fn Desk.with_recorder(mut d: Desk, work: |mut awaaz.record.MeetingRecorder, awaaz.record.Moment| -> ()) needs { DeskHost } {
+    let now = d.lend_session()
+    work(mut d.meeting.recorder, now)
+    d.take_session()
+}
+
+// What happened.
+
+/// Takes in what the tracks and the voices told; true when they told something.
+fn Desk.meeting_told(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let told: Vec<TrackAnswer> = []
+    let voices: Vec<awaaz.record.VoicesAnswer> = []
+    let _ = hands.meeting.tracks.drain(mut told)
+    let _ = hands.meeting.voices.drain(mut voices)
+    if told.is_empty() && voices.is_empty() { return false }
+    for one in move told { d.track_told(move one) }
+    for one in move voices {
+        let now = d.lend_session()
+        d.meeting.recorder.voices_answered(move one, now)
+        d.take_session()
+    }
+    true
+}
+
+fn Desk.run_of(d: Desk, track: awaaz.meetings.Track) -> u64 { if track == .Call { d.meeting.call_run } else { d.meeting.you_run } }
+
+fn Desk.track_told(mut d: Desk, move told: TrackAnswer) needs { DeskHost } {
+    match move told {
+        .Started { run, track } => if run == d.run_of(track) { d.with_recorder({ mut r, _now => r.track_started(track) }) }
+        .Failed { run, track, error } => if run == d.run_of(track) { d.with_recorder({ mut r, _now => r.track_failed(track, error) }) }
+        .Heard { run, track, captured } => if run == d.run_of(track) {
+            let now = d.lend_session()
+            d.meeting.recorder.audio(track, move captured, now)
+            d.take_session()
+        }
+        // The end of a track that a start gave up again is not the end of a call's.
+        .Ended { run, track } => if run == d.run_of(track) && d.meeting.recorder.is_live() { d.with_recorder({ mut r, now => r.track_ended(track, now) }) }
+        .Uses { found } => {
+            d.meeting.uses = .Some(found.clone())
+            d.tell_call_app()
+            if d.meeting.follows_calls {
+                let asked: Set<str> = Set.new()
+                for app in found.recording { asked.insert(app.clone()) }
+                d.app.call_watcher.world.open = MeetingSide.callers(asked)
+                d.app.call_watcher.saw(move found, wall_ms())
+            }
+        }
+    }
+}
+
+// ADR 0017 D10
+fn Desk.tell_call_app(mut d: Desk) needs { DeskHost } {
+    let app = d.meeting.watched.clone() ?? return
+    let uses = d.meeting.uses.clone() ?? return
+    d.with_recorder({ mut r, now => r.call_app(uses.recording.contains(app), uses.playing.contains(app), now) })
+}
+
+/// What the engine said of a meeting's piece.
+fn Desk.piece_told(mut d: Desk, move told: awaaz.hear.HearAnswer) needs { DeskHost } {
+    match move told {
+        .PieceHeard { job, piece } => d.piece_done(job, .Heard { piece })
+        .PieceFailed { job, error } => d.piece_done(job, match error { .ModelsPreparing => .Preparing, .AlreadyRunning => .Busy, _ => .Failed { reason: error.description() } })
+        .PiecesReady { job, is_ready } => if d.meeting.asks_engine == .Some(job) {
+            d.meeting.asks_engine = .None
+            d.with_recorder({ mut r, now => r.pieces_ready(is_ready, now) })
+        }
+        _ => {}
+    }
+}
+
+fn Desk.piece_done(mut d: Desk, job: u64, move outcome: awaaz.record.HearOutcome) needs { DeskHost } {
+    let (asked, ticket) = d.meeting.piece ?? return
+    if asked != job { return }
+    d.meeting.piece = .None
+    d.tell_heard(ticket, move outcome)
+}
+
+fn Desk.tell_heard(mut d: Desk, ticket: u64, move outcome: awaaz.record.HearOutcome) needs { DeskHost } {
+    let on_speakers = MeetingSide.on_speakers()
+    let rules = std.mem.replace(mut d.takes.rules, awaaz.take.TextRules.new(awaaz.store.Vocabulary {}, Set.new()))
+    d.with_recorder({ mut r, now => r.heard(ticket, outcome, awaaz.record.LineRules { rules, on_speakers }, now) })
+    d.takes.rules = move rules
+}
+
+/// An app came forward, was opened or quit.
+fn Desk.app_moved(mut d: Desk, hands: Hands, kind: u32, pid: i32) needs { DeskHost } {
+    let now = wall_ms()
+    match kind {
+        awaaz.appkit.EVENT_APP_ACTIVATED => if d.meeting.follows_front { d.front_is(MeetingSide.app_of(pid)) }
+        awaaz.appkit.EVENT_APP_LAUNCHED => if d.meeting.follows_calls && MeetingSide.app_of(pid) is .Some(app) { d.app.call_watcher.launched(app.bundle_id, now) }
+        awaaz.appkit.EVENT_APP_TERMINATED => {
+            d.app.front_app.quit(awaaz.models.FrontApp { pid, bundle_id: "", name: "" })
+            for user in d.app.call_watcher.world.open.clone() { if user.app.pid == pid { d.app.call_watcher.quit(user.app.bundle_id, now) } }
+        }
+        _ => return
+    }
+    d.settle(hands)
+}
+
+fn Desk.front_is(mut d: Desk, front: Option<awaaz.models.FrontApp>) needs { DeskHost } {
+    let front = front ?? return
+    if d.app.front_app.activated(front) is .Some(ticket) { d.app.front_app.browser_read(ticket, MeetingSide.is_browser(front.bundle_id)) }
+}
+
+/// The person answered macOS's question about the microphone.
+fn Desk.microphone_answered(mut d: Desk, hands: Hands, is_allowed: bool) needs { DeskHost } {
+    d.with_recorder({ mut r, now => r.microphone_answered(is_allowed, now) })
+    d.settle(hands)
+}
+
+// What the person did.
+
+pub fn Desk.mark_meeting(mut d: Desk, hands: Hands) needs { DeskHost } {
+    d.with_recorder({ mut r, now => r.mark(now) })
+    d.settle(hands)
+}
+
+pub fn Desk.pause_meeting(mut d: Desk, hands: Hands, is_paused: bool) needs { DeskHost } {
+    d.with_recorder({ mut r, now => if is_paused { r.pause(now) } else { r.resume(now) } })
+    d.settle(hands)
+}
+
+// What was asked for.
+
+/// The app's effects that are the meeting's; false for one that is not.
+fn Desk.do_meeting(mut d: Desk, hands: Hands, want: awaaz.app.Effect) -> bool needs { DeskHost } {
+    match want {
+        .MeetingsFollowSettings => {
+            let off = d.app.stored.main.calendars_off.clone()
+            let locale = d.app.locale()
+            let now = d.lend_session()
+            d.meeting.recorder.set_calendars_off(move off, now)
+            if !locale.is_empty() { d.meeting.recorder.locale = move locale }
+            d.take_session()
+        }
+        .MeetingsUseStore => {
+            let is_open = false
+            d.with_store(hands) { s, mut d => d.with_recorder({ mut r, _now => is_open = r.open(s) }) }
+            if is_open { d.app.meetings_opened(wall_ms()) }
+        }
+        .StartMeeting(source) => d.with_recorder({ mut r, now => { let _ = r.start(source, now) } })
+        .StopMeeting => d.with_recorder({ mut r, now => r.stop(now) })
+        .EndMeetNames => d.with_recorder({ mut r, now => r.meet.end(now.ms) })
+        .MatchCalendarAgain => d.with_recorder({ mut r, _now => r.match_again() })
+        .FollowCalls => {
+            d.meeting.follows_calls = true
+            if d.meeting.uses.clone() is .Some(found) { d.track_told(.Uses { found }) }
+        }
+        .FollowFrontApp => {
+            d.meeting.follows_front = true
+            d.front_is(MeetingSide.front_app())
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Does what the recorder and the call watcher ask for; true when they asked for something, so that the app's own wishes are looked at again.
+fn Desk.settle_meeting(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let did = false
+    loop {
+        let effects = std.mem.take(mut d.meeting.recorder.effects)
+        let wants = std.mem.take(mut d.app.call_watcher.wants)
+        if effects.is_empty() && wants.is_empty() && !d.moves_piece(hands) { break }
+        did = true
+        for effect in move effects { d.do_record(hands, move effect) }
+        for want in wants { d.do_watch(want) }
+        if d.meeting.call_start.clone() is .Some(start) && !(d.app.meetings.phase is .Starting { .. }) {
+            d.meeting.call_start = .None
+            d.app.call_watcher.started(start.call, start.event, start.by_rule, d.app.meetings.is_recording(), wall_ms())
+        }
+        d.takes.meeting_app = d.meeting.recorder.call_app_id()
+        d.app.meeting_moved(wall_ms())
+    }
+    let progress = d.app.meetings.progress(d.meeting.recorder.speakers_kept)
+    if d.app.transcripts.follow(move progress) { d.beside_store(hands, { s, mut d => d.app.transcripts.refresh(s, wall_ms()) }) }
+    let due: Option<i64> = .None
+    d.with_recorder({ mut r, _now => due = r.next_due() })
+    d.meeting.due = due
+    d.follow_panel()
+    did
+}
+
+// ADR 0001 D71
+/// Moves the piece that waits, when the line lets it; and tells the recorder that the recognizer is free, when it waits for that.
+fn Desk.moves_piece(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
+    let .Some(held) = move std.mem.replace(mut d.meeting.held, .None) else {
+        if d.takes.line.holder() != .Nobody || !d.meeting.recorder.is_live() { return false }
+        d.with_recorder({ mut r, now => r.recognizer_free(now) })
+        return !d.meeting.recorder.effects.is_empty()
+    }
+    match d.takes.line.piece_gate(true) {
+        .Yes => {
+            d.last_job += 1
+            let HeldPiece { ticket, samples } = move held
+            d.meeting.piece = .Some((d.last_job, ticket))
+            let _ = hands.hearing.send(.Piece { job: d.last_job, samples })
+        }
+        .Waits => {
+            d.meeting.held = .Some(move held)
+            return false
+        }
+        .Busy => d.tell_heard(held.ticket, .Busy)
+        .Preparing => d.tell_heard(held.ticket, .Preparing)
+        .Stuck => d.tell_heard(held.ticket, .Stuck)
+    }
+    true
+}
+
+fn Desk.do_record(mut d: Desk, hands: Hands, move effect: awaaz.record.RecordEffect) needs { DeskHost } {
+    match move effect {
+        .CheckBrowser { app } => {
+            let is_browser = MeetingSide.is_browser(app)
+            d.with_recorder({ mut r, now => r.browser_checked(is_browser, now) })
+        }
+        .StartTrack { track, app } => {
+            d.meeting.runs += 1
+            let run = d.meeting.runs
+            if track == .Call { d.meeting.call_run = run } else { d.meeting.you_run = run }
+            if !hands.meeting.tracks.send(.Start { run, track, app, priority: d.app.stored.main.microphone_priority.clone() }) {
+                d.with_recorder({ mut r, _now => r.track_failed(track, .EngineFailed { reason: "the thread of the tracks is gone" }) })
+            }
+        }
+        .StopTrack { track } => { let _ = hands.meeting.tracks.send(.Stop { track }) }
+        .AskMicrophone => if MeetingSide.may_record() is .Some(allowed) { d.with_recorder({ mut r, now => r.microphone_answered(allowed, now) }) }
+        .WatchApp { app } => {
+            d.meeting.watched = .Some(app)
+            d.tell_call_app()
+        }
+        .EndWatch => d.meeting.watched = .None
+        .Hear { ticket, samples } => d.meeting.held = .Some(HeldPiece { ticket, samples })
+        .WaitForEngine => {
+            d.last_job += 1
+            d.meeting.asks_engine = .Some(d.last_job)
+            let _ = hands.hearing.send(.AskPieces { job: d.last_job })
+        }
+        // ADR 0001 D75
+        .CallEnding => { let _ = d.takes.line.meeting_ending(std.sys.Clock.now()) }
+        .CallHeard => d.takes.line.meeting_ended()
+        // The calendar is not read yet, as without the person's leave.
+        .ReadCalendar { ticket, .. } => d.with_recorder({ mut r, now => r.calendar_read(ticket, [], now) })
+        .ReadWindow { ticket, app } => d.slow.push(.ReadCall(ticket, app))
+        // Unknown, as where macOS does not tell: the call is then unheard once its zeros lasted.
+        .CheckGrant { ticket } => d.with_recorder({ mut r, _now => r.grant_checked(ticket, .None) })
+        .DropGrantCheck => {}
+        .TakeBegins => d.meeting.panel.is_open = false
+        .Voices { step } => hands.meeting.voices.send(.Step { step })
+        .CancelVoices => hands.meeting.voices.send(.Drop)
+        .Store { ticket, job } => {
+            if hands.keeper.send(.Meeting { ticket, job }) { d.meeting.kept_later += 1 } else { d.tell_kept(ticket, .Failed { reason: "the store's thread is gone" }) }
+        }
+        .Ended { .. } => {
+            d.meeting.ended += 1
+            d.app.meeting_ended()
+        }
+        .Saved { meeting } => d.meeting.saved.push(meeting)
+    }
+}
+
+/// What the store's thread did for the recorder.
+fn Desk.meeting_kept(mut d: Desk, ticket: u64, move answer: awaaz.record.StoreAnswer) needs { DeskHost } {
+    d.meeting.kept_later -= 1
+    d.tell_kept(ticket, move answer)
+}
+
+fn Desk.tell_kept(mut d: Desk, ticket: u64, move answer: awaaz.record.StoreAnswer) needs { DeskHost } {
+    let now = d.lend_session()
+    d.meeting.recorder.stored(ticket, move answer, now)
+    d.take_session()
+}
+
+/// Reads the call's window for the names on it.
+fn Desk.read_call(mut d: Desk, ticket: u64, app: Option<str>) needs { DeskHost } {
+    let text = ""
+    if app is .Some(id) {
+        let asked: Set<str> = Set.new()
+        asked.insert(id.clone())
+        for user in MeetingSide.callers(asked) { text = awaaz.context.AccessibilityReading.window_text(user.app.pid) }
+    }
+    d.with_recorder({ mut r, now => { let _ = r.window_read(ticket, awaaz.words.ScreenWords.from_text(text), now) } })
+}
+
+fn Desk.do_watch(mut d: Desk, want: awaaz.models.CallWatcher.Want) needs { DeskHost } {
+    let now = wall_ms()
+    match want {
+        .Probe { bundle_id, .. } => d.app.call_watcher.probed(bundle_id, MeetingSide.is_browser(bundle_id), now)
+        .ReadTab { bundle_id, pid, ticket } => d.app.call_watcher.tab_read(bundle_id, ticket, awaaz.insert.LandingFinding.site(pid), now)
+        .ReadCalendar { bundle_id, ticket, .. } => d.app.call_watcher.calendar_read(bundle_id, ticket, [])
+        .Start { call, event, by_rule } => {
+            d.meeting.call_start = .Some(CallStart { call: call.clone(), event: event.clone(), by_rule })
+            d.with_recorder({ mut r, now => { let _ = r.start(.Found { app: call.bundle_id.clone(), name: call.app_name.clone() }, now) } })
+        }
+        // The card that says a call is recorded by its rule comes with the menu's cards.
+        .Kept { .. } => {}
+    }
+}
+
+// Time.
+
+fn Desk.meeting_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
+    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { return .Some(wall_ms() + PANEL_FRAME_MS) }
+    match (d.meeting.due, d.app.call_watcher.next_due()) {
+        (.Some(a), .Some(b)) => .Some(std.num.min(a, b))
+        (.Some(a), .None) => .Some(a)
+        (.None, b) => b
+    }
+}
+
+fn Desk.meeting_tick(mut d: Desk, now: i64) needs { DeskHost } {
+    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { d.meeting.panel.view.list.frame(now) }
+    if d.meeting.due is .Some(at) && at <= now { d.with_recorder({ mut r, moment => r.tick(moment) }) }
+    if d.app.call_watcher.next_due() is .Some(at) && at <= now { d.app.call_watcher.tick(now) }
+}
+
+// ADR 0017 D14
+/// The app quits: a call that is recorded ends with its last words, for which this waits two seconds at most.
+pub fn Desk.end_meeting_at_quit(mut d: Desk, hands: Hands) needs { DeskHost } {
+    let waits = false
+    d.with_recorder({ mut r, now => waits = r.drain_at_quit(now) })
+    d.settle(hands)
+    let ends = wall_ms() + awaaz.record.QUIT_DRAIN_MS
+    while waits && !d.meeting.recorder.is_drained() && wall_ms() < ends { d.wait_for_threads(hands) }
+    // The lines given to the store come before the meeting's end, which is written here.
+    let kept = wall_ms() + awaaz.record.QUIT_DRAIN_MS
+    while d.meeting.kept_later > 0 && wall_ms() < kept { d.wait_for_threads(hands) }
+    if !waits && d.app.meetings.phase is .Idle && !d.meeting.recorder.has_running_worker() { return }
+    d.beside_store(hands, { s, mut d => d.with_recorder({ mut r, now => r.end_at_quit(s, now) }) })
+    d.settle(hands)
+}
+
+fn Desk.wait_for_threads(mut d: Desk, hands: Hands) needs { DeskHost } { if !d.hear_back(hands) { std.sys.Clock.sleep(std.time.millis(5)) } }
