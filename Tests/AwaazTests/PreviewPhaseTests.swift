@@ -35,7 +35,22 @@ import Testing
     func aTakeWhoseMicrophoneWentAwaySaysSoAndWhereItsWordsAre(
         delivery: Delivery, caption: String
     ) {
-        let phase = PreviewPhase.delivered(delivery, cutShort: true)
+        expect(.delivered(delivery, after: .endedByItself), says: caption)
+    }
+
+    // ADR 0001 D82
+    @Test(
+        arguments: [
+            (Delivery.pasted, "Some words were not heard. The rest is inserted."),
+            (.clipboard, "Some words were not heard. The rest is copied."),
+            (.rejected, "Some words were not heard. The rest could not be copied."),
+            (.refused, "Some words were not heard. Not inserted in a password field."),
+        ])
+    func aTakeThatMissedWordsSaysSoAndWhereTheRestIs(delivery: Delivery, caption: String) {
+        expect(.delivered(delivery, after: .missedWords), says: caption)
+    }
+
+    private func expect(_ phase: PreviewPhase, says caption: String) {
         #expect(phase.caption(rawMode: false) == caption)
         #expect(phase.announcement == caption)
         #expect(phase.indicator == .error)

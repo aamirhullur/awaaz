@@ -41,9 +41,14 @@ enum PreviewPhase: Equatable {
         }
     }
 
-    static func delivered(_ delivery: Delivery, cutShort: Bool = false) -> PreviewPhase {
-        // ADR 0001 D81
-        if cutShort { return .error(cutShortCaption(delivery)) }
+    // ADR 0001 D82
+    enum Lapse {
+        case endedByItself
+        case missedWords
+    }
+
+    static func delivered(_ delivery: Delivery, after lapse: Lapse? = nil) -> PreviewPhase {
+        if let lapse { return .error(caption(for: lapse, delivery)) }
         return switch delivery {
         case .refused: .error(passwordFieldCaption)
         case .rejected: .error(notCopiedCaption)
@@ -55,15 +60,22 @@ enum PreviewPhase: Equatable {
         }
     }
 
-    private static func cutShortCaption(_ delivery: Delivery) -> String {
+    private static func caption(for lapse: Lapse, _ delivery: Delivery) -> String {
+        let (reason, words, verb) =
+            switch lapse {
+            // ADR 0001 D81
+            case .endedByItself: ("The microphone went away.", "Your words", "are")
+            // ADR 0001 D82
+            case .missedWords: ("Some words were not heard.", "The rest", "is")
+            }
         let ending =
             switch delivery {
             case .refused: "Not inserted in a password field."
-            case .rejected: "Your words could not be copied."
-            case .clipboard, .carried: "Your words are copied."
-            case .landed, .pasted, .held: "Your words are inserted."
+            case .rejected: "\(words) could not be copied."
+            case .clipboard, .carried: "\(words) \(verb) copied."
+            case .landed, .pasted, .held: "\(words) \(verb) inserted."
             }
-        return "The microphone went away. \(ending)"
+        return "\(reason) \(ending)"
     }
 
     func caption(rawMode: Bool) -> String {

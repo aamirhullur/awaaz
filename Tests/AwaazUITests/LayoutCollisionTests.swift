@@ -44,7 +44,8 @@ extension OffscreenUI {
             card("leftOnClipboard") { $0.phase = .leftOnClipboard },
             card("clipboardFallback") { $0.phase = .clipboardFallback },
             card("password field") { $0.phase = .error(PreviewPhase.passwordFieldCaption) },
-            card("microphone gone") { $0.phase = .delivered(.rejected, cutShort: true) },
+            card("microphone gone") { $0.phase = .delivered(.rejected, after: .endedByItself) },
+            card("words missed") { $0.phase = .delivered(.refused, after: .missedWords) },
             card("microphone gone, nothing heard") {
                 $0.phase = .error(PreviewPhase.cutShortUnheardCaption)
             },
