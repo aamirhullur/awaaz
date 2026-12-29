@@ -1,0 +1,218 @@
+/// The preview's words in lines: where they break, and where each word that may still change begins.
+namespace awaaz.screens
+
+/// How wide text is, which the window's own text engine answers.
+pub service TextWidth { fn width(text: view str, t: awaaz.look.Type) -> f32 }
+
+/// `window` is `ui.app.Runner.window_handle` of any open window.
+pub layer WindowText(window: u64): TextWidth needs { ui.WindowHost } {
+    fn width(text: view str, t: awaaz.look.Type) -> f32 {
+        if text.is_empty() { return 0.0 }
+        let family: [u8; 0] = []
+        ui.WindowHost.measure_text(window, text, t.size, t.face().to_u64(), family)
+    }
+}
+
+/// `awaaz.models.PreviewLines` asks this one where the lines break.
+pub layer MeasuredLines: awaaz.models.LineLayout needs { TextWidth } {
+    fn lines(text: str, width: f64) -> Vec<awaaz.models.LaidLine> { break_lines(text, width.to_f32()) }
+}
+
+/// Characters a line may break after or before though no space is there: Han, kana and their full width marks.
+fn is_ideograph(c: u32) -> bool { (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF01 && c <= 0xFF60) || (c >= 0x20000 && c <= 0x3FFFF) }
+
+/// Marks that never begin a line.
+fn hangs_on(c: u32) -> bool {
+    match c {
+        0x3001 | 0x3002 | 0x300D | 0x300F | 0x3011 | 0x3009 | 0x300B | 0xFF01 | 0xFF09 | 0xFF0C | 0xFF0E | 0xFF1A | 0xFF1B | 0xFF1F | 0x30FC => true
+        _ => false
+    }
+}
+
+fn is_breaking_dash(c: u32) -> bool { c == 0x2D || c == 0x2010 || c == 0x2013 || c == 0x2014 }
+
+/// Joins with the scalar before it: a mark over a letter, a picture's skin tone, what a joiner ties.
+fn joins(before: u32, c: u32) -> bool {
+    before == 0x200D || c == 0x200D || (c >= 0x0300 && c <= 0x036F) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0x1F3FB && c <= 0x1F3FF)
+        || (c >= 0x0900 && c <= 0x0903) || (c >= 0x093A && c <= 0x094F) || (c >= 0x0E31 && c <= 0x0E3A) || (c >= 0x0E47 && c <= 0x0E4E)
+}
+
+/// Whether a line may break before `c`, given the two scalars ahead of it.
+fn may_break(earlier: u32, before: u32, c: u32) -> bool {
+    if awaaz.meetings.is_space(before) { return true }
+    if hangs_on(c) || joins(before, c) { return false }
+    if is_ideograph(before) || is_ideograph(c) { return true }
+    is_breaking_dash(before) && !awaaz.meetings.is_space(earlier) && earlier != 0 && awaaz.meetings.is_letter(c)
+}
+
+fn turns_right(text: [u8], from: u64) -> bool {
+    let at = from
+    while at < text.len() && text[at] != '\n' {
+        let c = awaaz.meetings.scalar(text, at)
+        if c == 0x200F || awaaz.models.is_right_to_left(c) { return true }
+        if c == 0x200E || awaaz.meetings.is_letter(c) { return false }
+        at += std.text.scalar_len(text[at])
+    }
+    false
+}
+
+/// Parts are added up one by one; closer to the edge than this the line is measured whole.
+const CLOSE: f32 = 6.0
+
+const TEXT: awaaz.look.Type = awaaz.look.Font.PREVIEW_TEXT
+
+/// The lines of `text` in the preview's font. A space that does not fit hangs past the edge, and a word longer than a line breaks inside.
+pub fn break_lines(text: str, width: f32) -> Vec<awaaz.models.LaidLine> needs { TextWidth } {
+    let found: Vec<awaaz.models.LaidLine> = []
+    let bytes: [u8] = text
+    let from: u64 = 0
+    while from < bytes.len() || (from > 0 && from == bytes.len() && bytes[from - 1] == '\n') {
+        let end = from
+        while end < bytes.len() && bytes[end] != '\n' { end += 1 }
+        found.push(awaaz.models.LaidLine { at: from, begins_paragraph: true, is_right_to_left: turns_right(bytes, from) })
+        break_paragraph(text, from, end, width, mut found)
+        if end >= bytes.len() { break }
+        from = end + 1
+    }
+    found
+}
+
+priv fn break_paragraph(text: str, from: u64, end: u64, width: f32, mut found: Vec<awaaz.models.LaidLine>) needs { TextWidth } {
+    let bytes: [u8] = text
+    let right = found[found.len() - 1].is_right_to_left
+    let line = from
+    // The part from `part` on has not been placed yet; the line's parts before it are `used` wide.
+    let part = from
+    let used: f32 = 0.0
+    let at = from
+    let earlier: u32 = 0
+    let before: u32 = 0
+    while at <= end {
+        let c: u32 = if at < end { awaaz.meetings.scalar(bytes, at) } else { 0 }
+        if at > part && (at == end || may_break(earlier, before, c)) {
+            let ink = std.text.trim_end(text[part..at]).len()
+            let wide = used + TextWidth.width(text[part..part + ink], TEXT)
+            if wide > width - CLOSE { wide = TextWidth.width(text[line..part + ink], TEXT) }
+            if wide > width && part > line {
+                line = part
+                found.push(awaaz.models.LaidLine { at: line, begins_paragraph: false, is_right_to_left: right })
+                wide = TextWidth.width(text[part..part + ink], TEXT)
+            }
+            while wide > width {
+                let cut = fitting(text, line, part + ink, width)
+                if cut >= part + ink { break }
+                line = cut
+                found.push(awaaz.models.LaidLine { at: line, begins_paragraph: false, is_right_to_left: right })
+                wide = TextWidth.width(text[line..part + ink], TEXT)
+            }
+            used = wide + (if part + ink < at { TextWidth.width(text[part + ink..at], TEXT) } else { 0.0 })
+            part = at
+        }
+        if at == end { break }
+        earlier = before
+        before = c
+        at += std.text.scalar_len(bytes[at])
+    }
+}
+
+/// How far from `lo` the text fits in `width`, at least one character.
+priv fn fitting(text: str, lo: u64, hi: u64, width: f32) -> u64 needs { TextWidth } {
+    let bytes: [u8] = text
+    let fits = lo
+    let at = lo
+    let before: u32 = 0
+    while at < hi {
+        let c = awaaz.meetings.scalar(bytes, at)
+        if at > lo && !joins(before, c) {
+            if TextWidth.width(text[lo..at], TEXT) > width { return if fits > lo { fits } else { at } }
+            fits = at
+        }
+        before = c
+        at += std.text.scalar_len(bytes[at])
+    }
+    if fits > lo && TextWidth.width(text[lo..hi], TEXT) > width { fits } else { hi }
+}
+
+/// A part of one line, all of one word unless the whole line rests: `x` from the line's left end.
+@derive(Copy, Eq, Show)
+pub struct LaidWord { pub lo: u64, pub hi: u64, pub word: u64, pub x: f32 }
+
+/// The lines that show, at most `Panel.MAX_VISIBLE_LINES`, and how many there are in all.
+pub struct LaidText {
+    pub lines: u64 = 0
+    /// The words of the last lines, one after another, as drawn.
+    pub text: str = ""
+    pub words: Vec<awaaz.models.PreviewText.Word> = []
+    pub laid: Vec<LaidWord> = []
+    /// Where each line that shows ends in `laid`.
+    pub ends: Vec<u64> = []
+}
+
+// ADR 0011 D282
+/// The lines' own height: twenty points from one to the next, and nothing added under the last.
+pub fn LaidText.height(t: LaidText) -> f32 { if t.lines == 0 { 0.0 } else { t.lines.to_f32() * awaaz.look.Leading.PREVIEW_TEXT - 1.0 } }
+
+/// Lays out what `tail` keeps. Only a line with a word that began to move after `rested_ms` has each of its words measured.
+fn LaidText.of(move tail: awaaz.models.PreviewTail, rested_ms: i64) -> LaidText needs { TextWidth } {
+    let awaaz.models.PreviewTail { words, dropped, begins, .. } = move tail
+    let out = LaidText { lines: dropped + begins.len(), words: move words }
+    for word in out.words { out.text.push(word.text) }
+    let first = if begins.len() > awaaz.look.Panel.MAX_VISIBLE_LINES { begins.len() - awaaz.look.Panel.MAX_VISIBLE_LINES } else { 0 }
+    let word: u64 = 0
+    let word_lo: u64 = 0
+    for i in first..begins.len() {
+        let lo = begins[i]
+        let hi = if i + 1 < begins.len() { begins[i + 1] } else { out.text.len() }
+        hi = lo + std.text.trim_end(out.text[lo..hi]).len()
+        while word + 1 < out.words.len() && word_lo + out.words[word].text.len() <= lo {
+            word_lo += out.words[word].text.len()
+            word += 1
+        }
+        let from = out.laid.len()
+        let from_word = word
+        let at = lo
+        while at < hi {
+            let end = std.num.min(word_lo + out.words[word].text.len(), hi)
+            if end > at { out.laid.push(LaidWord { lo: at, hi: end, word, x: 0.0 }) }
+            at = std.num.max(at, end)
+            if at < hi {
+                word_lo += out.words[word].text.len()
+                word += 1
+            }
+        }
+        let alike = awaaz.models.holds_right_to_left(out.text[lo..hi])
+        if !alike {
+            alike = true
+            for w in from_word..word + 1 { alike = alike && is_like(out.words[w], out.words[from_word], rested_ms) }
+        }
+        if alike && out.laid.len() > from {
+            let last = out.laid[out.laid.len() - 1].word
+            out.laid.truncate(from + 1)
+            out.laid[from] = LaidWord { lo, hi, word: last, x: 0.0 }
+        }
+        for k in from + 1..out.laid.len() { out.laid[k].x = TextWidth.width(out.text[lo..out.laid[k].lo], TEXT) }
+        out.ends.push(out.laid.len())
+    }
+    out
+}
+
+priv fn is_like(a: awaaz.models.PreviewText.Word, b: awaaz.models.PreviewText.Word, rested_ms: i64) -> bool {
+    a.is_volatile == b.is_volatile && rests(a, rested_ms) && rests(b, rested_ms)
+}
+
+/// Whether nothing of the word moves: every start is long past, and it does not leave.
+priv fn rests(w: awaaz.models.PreviewText.Word, rested_ms: i64) -> bool {
+    w.leave_start_ms.is_none() && past(w.firm_start_ms, rested_ms) && past(w.arrive_start_ms, rested_ms) && past(w.appear_start_ms, rested_ms)
+}
+
+@inline
+priv fn past(at: Option<i64>, rested_ms: i64) -> bool { if at is .Some(start) { start < rested_ms } else { true } }
+
+fn LaidText.line(t: LaidText, i: u64) -> [LaidWord] from { t } { t.laid[(if i == 0 { 0 } else { t.ends[i - 1] })..t.ends[i]] }
+
+/// How wide a line with SwiftUI's `tracking` is.
+fn tracked_line(text: view str, t: awaaz.look.Type, tracking: f32) -> f32 needs { TextWidth } {
+    let letters: u64 = 0
+    for _ in text.chars() { letters += 1 }
+    TextWidth.width(text, t) + tracking * letters.to_f32()
+}

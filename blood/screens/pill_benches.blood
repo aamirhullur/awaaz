@@ -1,0 +1,55 @@
+/// One frame of the pill while a person speaks, from the model to the engine's list of what to draw; the GPU is not in it.
+namespace awaaz.screens
+
+priv layer BenchWidth: TextWidth { fn width(text: view str, t: awaaz.look.Type) -> f32 { text.len().to_f32() * t.size * 0.5 } }
+
+priv struct Shown { m: awaaz.models.PreviewModel, p: Pill }
+
+priv struct Bench { s: Shown, scene: ui.Scene<PillMsg>, shell: ui.FakeShell, now: i64 }
+
+priv fn benched(words: u64) -> Bench {
+    let m = awaaz.models.PreviewModel.new()
+    m.is_presented = true
+    m.set_phase(.Listening, 0)
+    let said = ""
+    for _ in 0..words { said.push(if said.is_empty() { "garden" } else { " garden" }) }
+    m.set_transcript(said, " and more", 0)
+    let size = window_size(m.card_width)
+    let b = Bench { s: Shown { m, p: Pill.new() }, scene: ui.Scene.open<PillMsg>(256, size.w, size.h), shell: ui.FakeShell {}, now: 0 }
+    for i in 0..200u64 { b.frame(i) }
+    b
+}
+
+/// 16 ms on; a level comes every fifth.
+priv fn Bench.frame(mut b: Bench, i: u64) {
+    b.now += 16
+    if i % 5 == 0 { b.s.m.push_levels([0.17 + 0.1 * (i % 7).to_f64()], b.now) }
+    provide { BenchWidth } { b.s.p.follow(mut b.s.m, b.now) }
+    b.scene.invalidate()
+    let _ = b.scene.step_with(b.s, mut b.shell, ui.OutlineText {}, draw_bench)
+}
+
+priv fn draw_bench(s: Shown, mut v: ui.View<PillMsg>) { pill_view(awaaz.look.Look { dark: false }, mut v, s.p, s.m) }
+
+pub fn bench_pill_frame(mut b: std.perf.Bencher) -> u64 {
+    let s = benched(40)
+    let i: u64 = 0
+    while b.step() {
+        i += 1
+        s.frame(i)
+    }
+    i
+}
+
+/// The same with other words at the end in every frame, which is ten times as often as they come.
+pub fn bench_pill_words(mut b: std.perf.Bencher) -> u64 {
+    let s = benched(400)
+    let said: str = s.s.p.spoken[..s.s.p.spoken.len() - 9].clone()
+    let i: u64 = 0
+    while b.step() {
+        i += 1
+        s.s.m.set_transcript(said, if i % 2 == 0 { " and more" } else { " and now this" }, s.now)
+        s.frame(i)
+    }
+    i
+}

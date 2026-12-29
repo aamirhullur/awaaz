@@ -50,6 +50,8 @@ pub struct PreviewTail {
     // ADR 0011 D430
     /// Where each line of them begins in its paragraph, in bytes.
     pub starts: Vec<u64>
+    /// Where each line of them begins in all of them, in bytes.
+    pub begins: Vec<u64>
 }
 
 // ADR 0011 D425
@@ -63,12 +65,13 @@ pub fn PreviewLines.new() -> PreviewLines { PreviewLines {} }
 pub fn PreviewLines.tail(mut l: PreviewLines, words: [PreviewText.Word], width: f64) -> PreviewTail needs { LineLayout } {
     // ADR 0011 D430
     if words.is_empty() { l.has_differed = false }
-    if l.has_differed { return PreviewTail { words: words.to_vec(), dropped: 0, starts: [] } }
+    if l.has_differed { return PreviewTail { words: words.to_vec(), dropped: 0, starts: [], begins: [] } }
     l.follow(words, width)
     let dropped = if l.starts.len() > PreviewLines.WHOLE { l.starts.len() - PreviewLines.KEPT } else { 0 }
     let kept = if dropped > 0 { words_from(words, l.starts[dropped]) } else { words.to_vec() }
-    let starts = l.positions(dropped, kept)
-    PreviewTail { words: move kept, dropped, starts: move starts }
+    let begins: Vec<u64> = []
+    let starts = l.positions(dropped, kept, mut begins)
+    PreviewTail { words: move kept, dropped, starts: move starts, begins: move begins }
 }
 
 // ADR 0011 D430
@@ -86,7 +89,7 @@ pub fn PreviewLines.compare(mut l: PreviewLines, drawn: [Option<u64>], starts: [
 }
 
 // ADR 0011 D430
-priv fn PreviewLines.positions(l: PreviewLines, dropped: u64, kept: [PreviewText.Word]) -> Vec<u64> {
+priv fn PreviewLines.positions(l: PreviewLines, dropped: u64, kept: [PreviewText.Word], mut begun: Vec<u64>) -> Vec<u64> {
     let positions: Vec<u64> = []
     if dropped >= l.starts.len() { return positions }
     let first = l.starts[dropped]
@@ -98,6 +101,7 @@ priv fn PreviewLines.positions(l: PreviewLines, dropped: u64, kept: [PreviewText
         let start = l.starts[i]
         if start.word == first.word && start.offset <= first.offset {
             positions.push(0)
+            begun.push(0)
             continue
         }
         while index < start.word {
@@ -107,6 +111,7 @@ priv fn PreviewLines.positions(l: PreviewLines, dropped: u64, kept: [PreviewText
         let position = begins + start.offset.to_i64()
         if start.direction == .Open { paragraph = position }
         positions.push((position - paragraph).to_u64())
+        begun.push(position.to_u64())
     }
     positions
 }

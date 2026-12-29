@@ -58,3 +58,19 @@ LEFT OUT
   - The list draws every loaded row. HistoryModel reads 200 at a time; a list that builds only what shows is not done.
   - sample.blood has the takes and the vocabulary, not the meetings of E2EFixture.
   - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps it and shortens the others.
+
+THE PILL (screens/pill_*.blood, mini_pill.blood, snap_pill.blood; the window's calls in appkit/pill_window.blood)
+  Each change or frame, in this order: PreviewModel.tick, PillPanel.step, Pill.follow (needs TextWidth: provide WindowText(runner.window_handle(id))), then draw pill_view
+  and give the window PillPanel.origin, Pill.opacity and what PillPanel.point answers, with appkit.set_pill_window. Pill.next_frame_ms says when the next frame is due.
+  - The app must fade the window. pill_view draws at full strength: on a Mac the engine fades each layer of a card alone, and in linear light.
+  - Pictures: snap pill-<state>, film-take, film-close, miniPill-<state>. Beside Swift's: carrying, carryMissed, carryingAside, pointed, remembered, dropped,
+    leftOnClipboard and miniPill-recording, light and dark. The other states have no Swift picture. In Swift's the shadow falls upward, from its offscreen drawing;
+    in ours it falls down, as the code says.
+  - PreviewLines' LineLayout is MeasuredLines, which breaks where the drawn text does, so PreviewLineCheck has nothing to compare.
+  - A second line leaves the first where it is while the card grows (Pill.above). Whether Swift shows that or a leap was not seen.
+  - Cost (blood bench in snap's work folder, -k bench_pill, x86-64, no GPU): 24 us a frame, 35 us with other words in each; no heap allocation in 100 frames without new words.
+  Left out: the blur of showing, hiding and the caption's swaps (the engine has none); the fade between a notice and a card, which changes at once; the color of the
+  line fading from live to draining; the press of the mini pill to 0.98, its help and its hint for VoiceOver; the order of right-to-left lines, each drawn as one run.
+  Tests left out: LayoutCollisionTests, MotionStripTests, everyFrameIsTheWholeTextsLastLines and the other scripts of PreviewTailTests, TraceDrawingTests.
+  PillEdgeTests watches Pill.size, not pixels.
+  NOT RUN on a Mac: set_pill_window and all of the pill's drawing there. A film under Reduce Motion was not looked at; tests cover its sizes and its leaving.

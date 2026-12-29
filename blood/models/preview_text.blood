@@ -8,6 +8,8 @@ pub struct PreviewText {
     /// The words that leave as the written text settles in.
     leaving: Vec<PreviewText.Word> = []
     leaving_ends_ms: i64 = NEVER
+    /// Another number after every change, for a view that lays the words out once.
+    rev: u64 = 0
     priv base: Option<Vec<PreviewText.Word>> = .None
     priv is_settling: bool = false
     /// The text last committed, and its last word: a partial result that begins with the same text is read again only from there.
@@ -103,13 +105,14 @@ pub fn PreviewText.is_empty(t: PreviewText) -> bool { t.words.is_empty() && t.le
 
 pub fn PreviewText.is_leaving(t: PreviewText, now_ms: i64) -> bool { now_ms < t.leaving_ends_ms }
 
-pub fn PreviewText.reset(mut t: PreviewText) { t = PreviewText {} }
+pub fn PreviewText.reset(mut t: PreviewText) { t = PreviewText { rev: t.rev + 1 } }
 
 // ADR 0011 D278
 /// Shows what is heard: the words committed, then those the recognizer may still change.
 pub fn PreviewText.show(
     mut t: PreviewText, committed: str, volatile: str, now_ms: i64, firm: WordMotion, arrive: WordMotion
 ) {
+    t.rev += 1
     let resume = t.resume
     if t.heard.is_empty() || !committed.starts_with(t.heard) || resume.word >= t.words.len() {
         resume = Resume {}
@@ -171,6 +174,7 @@ priv fn ends_in_space(text: str) -> bool {
 
 /// Commits every word still open, as the key is let go.
 pub fn PreviewText.firm_all(mut t: PreviewText, now_ms: i64, firm: WordMotion) {
+    t.rev += 1
     let firming: i64 = 0
     for word in mut t.words {
         if word.is_volatile {
@@ -186,6 +190,7 @@ pub fn PreviewText.firm_all(mut t: PreviewText, now_ms: i64, firm: WordMotion) {
 pub fn PreviewText.write(
     mut t: PreviewText, text: str, is_final: bool, now_ms: i64, out: WordMotion, arrival: WordMotion
 ) {
+    t.rev += 1
     let target = PreviewText.tokenize(text)
     if !t.is_settling {
         if t.base is .None { t.base = .Some(t.words.clone()) }
