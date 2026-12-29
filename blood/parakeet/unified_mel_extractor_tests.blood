@@ -1,0 +1,82 @@
+namespace awaaz.parakeet
+
+// Swift has no case for the extractor. This one checks what `normalize: per_feature` promises: each bin's
+// valid frames have mean 0 and unbiased deviation 1, and the frames after them are zeros.
+test "each mel bin is standardized over the frames that hold audio" {
+    let x = UnifiedMelExtractor.new(240_000, 128)
+    assert x.total_frames == 1_501
+    let audio = speechlike(100_100)
+    let out = Vec.filled(x.len(), 7.0f32)
+    let plain = Vec.filled(x.len(), 0.0f32)
+    let valid = x.features(audio, mut out)
+    assert valid == 625
+    x.mel.compute_rows(audio, 0.0, .Center, valid, x.total_frames, true, mut plain)
+    for m in 0..128u64 {
+        let at = m * x.total_frames
+        let sum: f64 = 0.0
+        for i in at..at + valid { sum += plain[i].to_f64() }
+        let mean = sum / valid.to_f64()
+        let square: f64 = 0.0
+        for i in at..at + valid {
+            let d = plain[i].to_f64() - mean
+            square += d * d
+        }
+        let spread = (square / (valid - 1).to_f64()).sqrt() + 1e-5
+        for i in at..at + valid { assert (out[i].to_f64() - (plain[i].to_f64() - mean) / spread).abs() < 0.001 }
+        for i in at + valid..at + x.total_frames { assert out[i] == 0.0 }
+    }
+}
+
+test "a take shorter than a hop has no valid frames" {
+    let x = UnifiedMelExtractor.new(16_000, 128)
+    let out = Vec.filled(x.len(), 7.0f32)
+    assert x.features(speechlike(159), mut out) == 0
+    assert out.all({ v => v == 0.0 })
+}
+
+/// One 15 s encoder window: the mel, and its standardization.
+pub fn bench_features_15s(mut b: std.perf.Bencher) -> u64 {
+    let x = UnifiedMelExtractor.new(240_000, 128)
+    let audio = speechlike(240_000)
+    let out = Vec.filled(x.len(), 0.0f32)
+    let sum: u64 = 0
+    while b.step() { sum += x.features(audio, mut out) }
+    sum
+}
+
+/// Models that cost nothing: every frame emits one token, so the decoder's own work is what is timed.
+priv layer FreeModels: Models {
+    fn encode(_input: EncoderInput, _mel: [f32], mut _out: Vec<f32>) -> u64 fails { AsrError } { 0 }
+    fn predict(token: i32, _h: [f32], _c: [f32], mut output: [f32], mut _next_h: [f32], mut _next_c: [f32]) fails { AsrError } {
+        output[0] = token.to_f32()
+    }
+    fn decide(_encoder_step: [f32], decoder_step: [f32]) -> JointDecision fails { AsrError } {
+        let token = if decoder_step[0] == 5.0 { UnifiedConfig {}.blank_idx } else { 5i32 }
+        JointDecision {
+            token, prob: 0.9, ranked: 8, ids: [5, 6, 7, 8, 9, 10, 11, 12],
+            logits: [9.0, 6.5, 6.0, 3.0, 2.0, 1.0, 0.5, 0.0],
+        }
+    }
+}
+
+/// The decoder's own share of the 188 frames of a 15 s window, a token on every other step.
+pub fn bench_decode_15s(mut b: std.perf.Bencher) -> u64 {
+    provide { FreeModels } {
+        let config = UnifiedConfig {}
+        let decoder = UnifiedRnntDecoder.new(config)
+        let state = RnntState.new(config)
+        let encoded = Vec.filled(188 * config.encoder_dim, 0.0f32)
+        let emissions: Vec<Emission> = []
+        let sum: u64 = 0
+        while b.step() {
+            emissions.clear()
+            state.reset(config)
+            for t in 0..188u64 {
+                state.last_token = config.blank_idx
+                if (try decoder.decode(mut state, encoded, t, t + 1, 0, mut emissions)) is .Err(_) { return 0 }
+            }
+            sum += emissions.len()
+        }
+        sum
+    }
+}
