@@ -1,0 +1,225 @@
+namespace awaaz.words
+
+/// The words a take may write that it found on screen: the names and uncommon words in the front
+/// window when the take started.
+// ADR 0008 D115
+pub struct ScreenWords {
+    /// The words a take may write, as the screen spells them, the most frequent first.
+    pub names: Vec<str>
+    /// The words of the names given outright, as given and common ones included: a meeting's roster.
+    // ADR 0017 D25
+    pub known: Vec<str>
+    /// How often the screen shows each word, in lowercase.
+    // ADR 0008 D71
+    pub seen: Map<str, u32>
+    // ADR 0008 D156
+    pub everyday_names: Vec<str>
+    // ADR 0008 D157
+    pub standing: Set<str>
+}
+
+/// The most words kept, the most frequent first.
+// ADR 0008 D114
+pub const ScreenWords.MOST_WORDS: u64 = 300
+// ADR 0008 D69
+priv const FEWEST_LETTERS: u64 = 4
+// ADR 0008 D70
+priv const NAME_USES: u32 = 2
+
+/// What a window's text said of one lowercase word.
+priv struct SeenWord {
+    seen: u32 = 0
+    count: u32 = 0
+    inside_sentence: u32 = 0
+    as_name: u32 = 0
+    as_word: u32 = 0
+    /// The first spelling counted, and the first one written as a name. Empty until there is one.
+    spelled: str = ""
+    // ADR 0008 D72
+    named: str = ""
+}
+
+/// No words, as for a take whose screen could not be read.
+pub fn ScreenWords.new() -> ScreenWords {
+    ScreenWords { names: [], known: [], seen: Map.new(), everyday_names: [], standing: Set.new() }
+}
+
+/// Whether the screen gave nothing to write.
+pub fn ScreenWords.is_empty(s: ScreenWords) -> bool { s.names.is_empty() && s.everyday_names.is_empty() }
+
+// ADR 0008 D73
+priv fn stands_as_name(as_name: u32, as_word: u32) -> bool { as_name >= NAME_USES && as_name > as_word }
+
+// ADR 0008 D74
+priv fn is_inflected(word: str) -> bool {
+    let b: [u8] = word
+    for ending in ["s", "es", "ed", "ing", "er", "ly"] {
+        if word.ends_with(ending) && b.len() >= ending.len() + 3 {
+            let stem = b.len() - ending.len()
+            if (b.len() < 20 || character_count(word) >= ending.len() + 3) && CommonWords.contains(b[0..stem]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Where `word` ends without a possessive.
+priv fn possessive_start(word: view str) -> u64 {
+    let b: [u8] = word
+    let n = b.len()
+    if n > 3 && b[n - 2] == 39 && (b[n - 1] | 32) == 's' && character_count(word) > 3 { n - 2 } else { n }
+}
+
+/// Counts the words of `text`, the front window's text with a line break between separate pieces.
+priv fn see_words(text: str, mut places: Map<str, u32>, mut found: Vec<SeenWord>) {
+    let lowered = std.bytes.Bytes.with_capacity(32)
+    let after_lowercase = false
+    for t in TextToken.tokenize(text) {
+        let part: view str = text[t.lo..t.hi]
+        if !t.is_word {
+            let at: u64 = 0
+            while at < part.len() {
+                let g = glyph_at(part, at)
+                if is_newline(g.c) || (g.single && (g.c == 46 || g.c == 33 || g.c == 63 || g.c == 58 || g.c == 59)) {
+                    after_lowercase = false
+                }
+                at = g.end
+            }
+            continue
+        }
+        let word: view str = part[0..possessive_start(part)]
+        let follows = after_lowercase
+        after_lowercase = is_lowercase(first_scalar(word))
+        let letters: u64 = 0
+        let has_lowercase = false
+        let all_letters = true
+        let at: u64 = 0
+        while at < word.len() {
+            let g = glyph_at(word, at)
+            if !is_letter(g.c) {
+                all_letters = false
+                break
+            }
+            has_lowercase = has_lowercase || is_lowercase(g.c)
+            letters += 1
+            at = g.end
+        }
+        if !all_letters || letters < FEWEST_LETTERS || !has_lowercase { continue }
+        lowered.clear()
+        push_lowercased(mut lowered, word)
+        let place = found.len().to_u32()
+        if places.lookup_bytes(lowered) is .Some(i) {
+            place = i
+        } else {
+            places.insert(lowered.to_str() ?? "", place)
+            found.push(SeenWord {})
+        }
+        let is_capital = is_uppercase(first_scalar(word))
+        found[place].seen += 1
+        if follows && is_capital {
+            found[place].inside_sentence += 1
+            if found[place].named.is_empty() { found[place].named = word.to_owned() }
+        }
+        if CommonWords.contains(lowered) {
+            let bytes: [u8] = word
+            if bytes.eq(lowered) {
+                found[place].as_word += 1
+            } else if follows {
+                found[place].as_name += 1
+            } else {
+                continue
+            }
+        }
+        found[place].count += 1
+        if found[place].spelled.is_empty() { found[place].spelled = word.to_owned() }
+    }
+}
+
+/// The words worth keeping from `text`, the front window's text with a line break between separate
+/// pieces of it.
+pub fn ScreenWords.from_text(text: str) -> ScreenWords {
+    let places: Map<str, u32> = Map.new()
+    let found: Vec<SeenWord> = []
+    see_words(text, mut places, mut found)
+    let words = places.keys_view()
+    let named: Vec<u32> = []
+    let everyday: Vec<u32> = []
+    let seen: Map<str, u32> = Map.with_capacity(found.len())
+    let standing: Set<str> = Set.new()
+    for i in 0..found.len() {
+        let word = words[i]
+        let f = found[i]
+        seen.insert(word.clone(), f.seen)
+        if f.inside_sentence >= NAME_USES { let _ = standing.insert(word.clone()) }
+        if f.count == 0 { continue }
+        let kept = (!CommonWords.contains(word) && !is_inflected(word)) || stands_as_name(f.as_name, f.as_word)
+        if !kept { continue }
+        if EverydayWords.contains(word) { everyday.push(i.to_u32()) } else { named.push(i.to_u32()) }
+    }
+    named.sort_by { a, b =>
+        if found[a].count != found[b].count { found[b].count.cmp(found[a].count) } else { words[a].cmp(words[b]) }
+    }
+    everyday.sort_by { a, b => words[a].cmp(words[b]) }
+    named.truncate(ScreenWords.MOST_WORDS)
+    ScreenWords {
+        names: [spelling(found[i]) for i in named]
+        known: []
+        seen
+        everyday_names: [spelling(found[i]) for i in everyday]
+        standing
+    }
+}
+
+priv fn spelling(f: SeenWord) -> str { if f.named.is_empty() { f.spelled.clone() } else { f.named.clone() } }
+
+/// `screen`'s words with the names given outright, such as a call's attendees: each word of them is
+/// known, and one that is not common English, or that the screen writes as a name, is also kept
+/// ahead of the screen's.
+// ADR 0017 D25
+pub fn ScreenWords.from_known(names: Vec<str>, screen: ScreenWords) -> ScreenWords {
+    let known = screen.known.clone()
+    let taken: Set<str> = Set.new()
+    for word in known { let _ = taken.insert(lowercased(word)) }
+    for name in names {
+        for t in TextToken.tokenize(name) {
+            if !t.is_word { continue }
+            let part: view str = name[t.lo..t.hi]
+            let word: view str = part[0..possessive_start(part)]
+            if has_letter(word) && taken.insert(lowercased(word)) { known.push(word.to_owned()) }
+        }
+    }
+    // ADR 0008 D156
+    let everyday: Set<str> = Set.new()
+    for word in screen.everyday_names { let _ = everyday.insert(lowercased(word)) }
+    let given: Vec<str> = []
+    let added: Set<str> = Set.new()
+    for word in known {
+        let low = lowercased(word)
+        if !CommonWords.contains(low) || everyday.contains(low) {
+            given.push(word.clone())
+            let _ = added.insert(low)
+        }
+    }
+    let seen = screen.seen.clone()
+    let standing = screen.standing.clone()
+    for word in added.items_view() {
+        let before = seen.get_cloned(word) ?? 0
+        seen.insert(word.clone(), before + 1)
+        let _ = standing.insert(word.clone())
+    }
+    for name in screen.names {
+        if !added.contains(lowercased(name)) { given.push(name.clone()) }
+    }
+    ScreenWords { names: given, known, seen, everyday_names: screen.everyday_names.clone(), standing }
+}
+
+priv fn has_letter(word: view str) -> bool {
+    let at: u64 = 0
+    while at < word.len() {
+        let g = glyph_at(word, at)
+        if is_letter(g.c) { return true }
+        at = g.end
+    }
+    false
+}

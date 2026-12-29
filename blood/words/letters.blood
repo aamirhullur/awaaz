@@ -137,15 +137,9 @@ pub fn push_lowercased(mut out: std.bytes.Bytes, s: str) {
 
 /// `s` in lowercase, as Swift's `lowercased()` writes it.
 pub fn lowercased(s: str) -> str {
-    let b: [u8] = s
-    for c in b {
-        if c >= 128 {
-            let out = std.bytes.Bytes.with_capacity(b.len() + 8)
-            push_lowercased(mut out, s)
-            return out.to_str() ?? ""
-        }
-    }
-    std.text.ascii_lower_str(s)
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8)
+    push_lowercased(mut out, s)
+    out.to_str() ?? ""
 }
 
 /// The capitals a lowercase letter becomes when they are more than one.
