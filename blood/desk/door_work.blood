@@ -26,7 +26,7 @@ fn line_ns(ms: i64) -> u64 { std.num.max(ms, 0).to_u64() * 1_000_000 }
 
 fn Desk.allow_others(mut d: Desk, hands: Hands, may: awaaz.core.Access.Set) {
     d.show_facts(hands)
-    if hands.beside.door is .Some(door) { let _ = door.may.send(may) }
+    if hands.beside.door is .Some(door) { door.allow(may) }
 }
 
 /// Tells the socket's tasks what they answer with, when it changed.

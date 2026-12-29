@@ -121,7 +121,7 @@ priv fn watch_calls(move j: CallsJob) needs { CallsCalls } {
             cause = next ?? break
             if cause is .Signalled { signal } {
                 if signal == STOP_SIGNAL { break }
-                if signal.selector == awaaz.audio.PROCESS_OBJECT_LIST || signal.selector == awaaz.audio.DEVICES { let _ = j.seat.tracks.send(.Changed) }
+                if signal.selector == awaaz.audio.PROCESS_OBJECT_LIST || signal.selector == awaaz.audio.DEVICES { j.seat.changed() }
             }
         }
         watch.cancel()

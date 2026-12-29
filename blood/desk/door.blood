@@ -20,6 +20,8 @@ pub struct Door {
     asks: std.sync.Mutex<Vec<DoorAsk>>
     last: std.sync.Atomic<u64>
     is_over: std.sync.Atomic<bool>
+    /// Whether the socket may be needed: something was allowed.
+    is_wanted: std.sync.Atomic<bool>
     wake_fd: i32
 }
 
@@ -28,6 +30,12 @@ pub linear struct DoorHands {
     door: std.sync.Shared<Door>
     /// What other apps may ask from now on.
     may: std.sync.Sink<awaaz.core.Access.Set>
+}
+
+/// Tells the thread what other apps may ask; it need not run to hear that they may ask nothing.
+fn DoorHands.allow(d: DoorHands, may: awaaz.core.Access.Set) {
+    if !may.is_empty() { d.door.with({ x => x.is_wanted.store(true, .Release) }) }
+    let _ = d.may.send(may)
 }
 
 fn DoorHands.close(d: DoorHands) {
@@ -118,7 +126,7 @@ pub linear struct DoorJob {
     calendar: awaaz.models.Calendar
 }
 
-priv fn DoorJob.release(move j: DoorJob) needs { awaaz.db.Db } {
+fn DoorJob.release(move j: DoorJob) needs { awaaz.db.Db } {
     let DoorJob { door, may, slot, .. } = move j
     release_slot(move slot)
     std.sync.Channel.release(move may)
@@ -151,14 +159,23 @@ priv fn serve_asks(desk: awaaz.app.HearingDesk, remote: awaaz.app.RemoteDoor, ma
 }
 
 /// The thread of the socket in `folder`. The socket itself opens once the person allows something.
-pub fn Hands.open_door(mut h: Hands, folder: str, calendar: awaaz.models.Calendar, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { DoorHost, std.sys.Threads } {
+pub fn Hands.open_door(mut h: Hands, folder: str, calendar: awaaz.models.Calendar, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { DoorHost, std.sys.Threads } { start_door(h.make_door(folder, calendar, wake_fd)) }
+
+pub fn start_door(move job: DoorJob) -> Option<std.sys.Thread<()>> needs { DoorHost, std.sys.Threads } { spawned(std.sys.Thread.spawn(move job, { move j => serve_door(move j) }), { move j => j.release() }) }
+
+/// Whether something was allowed since the start.
+pub fn Hands.wants_door(h: Hands) -> bool { if h.beside.door is .Some(door) { door.door.with({ x => x.is_wanted.load(.Acquire) }) } else { false } }
+
+/// The job of `start_door`, which may start later. A socket an earlier run left is the thread's to clear away.
+pub fn Hands.make_door(mut h: Hands, folder: str, calendar: awaaz.models.Calendar, wake_fd: i32) -> DoorJob needs { DoorHost } {
+    let was_left = (try std.sys.Fs.exists(std.path.join(folder, awaaz.remote.SOCKET_NAME))).ok() ?? false
     let door = std.sync.Shared.new(Door {
         desk: awaaz.app.HearingDesk.new(), asks: std.sync.Mutex.new(Vec<DoorAsk>.new())
-        last: std.sync.Atomic.new(0u64), is_over: std.sync.Atomic.new(false), wake_fd
+        last: std.sync.Atomic.new(0u64), is_over: std.sync.Atomic.new(false), is_wanted: std.sync.Atomic.new(was_left), wake_fd
     })
     let theirs = door.share()
     let may = std.sync.Channel.unbounded<awaaz.core.Access.Set>()
     let sink = may.sink()
     if move std.mem.replace(mut h.beside.door, .Some(DoorHands { door, may: sink })) is .Some(old) { old.release() }
-    spawned(std.sys.Thread.spawn(DoorJob { door: theirs, may, folder: folder.clone(), slot: h.keeper.slot.share(), calendar: calendar.clone() }, { move j => serve_door(move j) }), { move j => j.release() })
+    DoorJob { door: theirs, may, folder: folder.clone(), slot: h.keeper.slot.share(), calendar: calendar.clone() }
 }

@@ -65,6 +65,9 @@ pub extern service AppSys {
 
     @objc_class("NSDate") priv fn ns_date() -> Class
     @objc("dateWithTimeIntervalSinceNow:") priv fn date_in(c: Class, seconds: f64) -> Obj
+    @objc("distantFuture") priv fn distant_future(c: Class) -> Obj
+    @objc("currentEvent") priv fn current_event(app: Obj) -> Option<Obj>
+    @objc("timestamp") priv fn event_time(e: Obj) -> f64
     @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") priv fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
     @objc("sendEvent:") priv fn send_event(app: Obj, e: Obj)
     @objc("finishLaunching") priv fn finish_launching(app: Obj)
@@ -117,6 +120,23 @@ pub fn pump_app(seconds: f64) needs { Objc, AppSys } {
     if AppSys.next_event(app(), 0xFFFF_FFFF_FFFF_FFFF, until, ns("kCFRunLoopDefaultMode"), true) is .Some(e) {
         AppSys.send_event(app(), e)
     }
+}
+
+/// Waits until the application has an event, and leaves it for whoever takes it. `seconds` is the longest wait; none waits for the event alone.
+/// The run loop's own sources are served meanwhile.
+pub fn rest_app(seconds: Option<f64>) needs { Objc, AppSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let until = if seconds is .Some(s) { AppSys.date_in(AppSys.ns_date(), s) } else { AppSys.distant_future(AppSys.ns_date()) }
+    let _ = AppSys.next_event(app(), 0xFFFF_FFFF_FFFF_FFFF, until, ns("kCFRunLoopDefaultMode"), false)
+}
+
+/// The event the application took last, to compare and never to call.
+@derive(Copy, Eq)
+pub struct EventMark { priv raw: u64, priv at: f64 }
+
+pub fn last_event() -> EventMark needs { AppSys } {
+    if AppSys.current_event(app()) is .Some(e) { EventMark { raw: e.raw, at: AppSys.event_time(e) } } else { EventMark { raw: 0, at: 0.0 } }
 }
 
 pub fn activate_app() needs { AppSys } { AppSys.activate(app()) }

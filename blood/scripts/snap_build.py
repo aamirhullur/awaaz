@@ -16,6 +16,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 SOURCE = re.compile(r", source: \.Blood|, allow_callbacks: \[[^\]]*\]")
+# A package names its files that are not loaded from the root of its workspace.
+UNLOADED = re.compile(r'(unloaded: \[")pkg/(?:[^/"]+/)*?(?=refusals/)')
 
 
 def folders_by_name(root: Path) -> dict[str, Path]:
@@ -49,7 +51,7 @@ def refresh(source: Path, target: Path, skip: set[Path]) -> None:
             kept.add(there)
             data = here.read_bytes()
             if name == "package.blood":
-                data = SOURCE.sub("", data.decode()).encode()
+                data = UNLOADED.sub(rf"\1library/{target.name}/", SOURCE.sub("", data.decode())).encode()
             if not there.exists() or there.read_bytes() != data:
                 there.parent.mkdir(parents=True, exist_ok=True)
                 there.write_bytes(data)

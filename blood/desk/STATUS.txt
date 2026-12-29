@@ -105,6 +105,14 @@ RULES LEARNED
   - The desk is the Runner's state and changes at each message, not after the turn: two letters typed
     in one turn were one letter when it waited. So it holds nothing linear, and the open store is in
     the Keeper: Desk.with_store and Desk.beside_store borrow it.
+  - At rest nothing wakes: Surface.rest waits for an event of the pipe or the system, with no time unless
+    Desk.next_due, a window's own deadline or a script has one. Runner.next alone looks every 16 ms once two
+    windows are open, so the loop rests before it, after a whole turn in which nothing happened. What shows
+    something that no event tells must say so in next_due, or in Desk.may_rest while it must be watched.
+  - The pill's window is made at the start and the others when they are first shown; they stay from then
+    on, hidden while closed. A window made late is slower to come the first time (94 ms for 27 on Linux).
+  - main.blood's Later starts the threads of the tracks, the voices, the cutter, the download and the
+    socket at their first request. The other threads and deskshot start theirs at once.
   - A time in Desk.next_due must be one that comes. "Now plus 20 ms" never does: tick is not called.
   - `meeting start` in a script waits for the store, which opens on its own thread.
   - Scene.field_route knows only the field that has the caret. Fields are found by their role.

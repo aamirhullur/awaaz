@@ -88,6 +88,7 @@ pub struct Desk {
     /// The folder of the English models.
     pub models: Option<str> = .None
     pub window_open: bool = false
+    pub made: WindowsMade = WindowsMade {}
     pub onboarding_open: bool = false
     pub quits: bool = false
     pub look: awaaz.look.Look

@@ -12,12 +12,16 @@ const DISPLAY_FROM: f32 = 19.0
 const MAC: u8 = 1
 
 /// Gives a window the monospaced weights the system faces lack. Call it once, just after opening the window.
-pub fn register_faces(mut window: ui.Window) needs { ui.WindowHost } {
+pub fn register_faces(mut window: ui.Window) needs { ui.WindowHost } { for f in faces() { let _ = window.font(f.face, f.family, f.weight) } }
+
+pub struct Face { face: u8, family: str, weight: u8 }
+
+/// What `register_faces` registers, for a program that opens its windows later.
+pub fn faces() -> Vec<Face> {
     let family = if std.os.target_os() == MAC { "SF Mono" } else { "JetBrains Mono" }
-    let _ = window.font(MONO, family, 0)
-    let _ = window.font(MONO_MEDIUM, family, 1)
-    let _ = window.font(MONO_SEMIBOLD, family, 2)
-    if std.os.target_os() != MAC { let _ = window.font(DISPLAY_SEMIBOLD, "Inter Display", 2) }
+    let all = [Face { face: MONO, family: family.clone(), weight: 0 }, Face { face: MONO_MEDIUM, family: family.clone(), weight: 1 }, Face { face: MONO_SEMIBOLD, family, weight: 2 }]
+    if std.os.target_os() != MAC { all.push(Face { face: DISPLAY_SEMIBOLD, family: "Inter Display", weight: 2 }) }
+    all
 }
 
 pub fn Type.face(t: Type) -> u8 {

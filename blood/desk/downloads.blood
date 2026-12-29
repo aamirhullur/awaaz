@@ -15,7 +15,7 @@ pub linear struct Downloads {
     states: std.sync.Channel<awaaz.parakeet.DownloadState>
     is_over: std.sync.Shared<std.sync.Atomic<bool>>
     /// The thread's, until it starts.
-    seat: Option<DownloadsSeat>
+    seat: std.sync.Mutex<Option<DownloadsSeat>>
 }
 
 pub linear struct DownloadsSeat {
@@ -31,7 +31,7 @@ fn Downloads.new() -> Downloads {
     let sink = wanted.sink()
     let told = states.sink()
     let shared = is_over.share()
-    Downloads { wanted: sink, states, is_over, seat: .Some(DownloadsSeat { wanted, states: told, is_over: shared }) }
+    Downloads { wanted: sink, states, is_over, seat: std.sync.Mutex.new(Option.Some(DownloadsSeat { wanted, states: told, is_over: shared })) }
 }
 
 fn Downloads.close(d: Downloads) {
@@ -44,7 +44,7 @@ fn Downloads.release(move d: Downloads) {
     std.sync.Sink.release(move wanted)
     std.sync.Channel.release(move states)
     std.sync.Shared.release_atomic(move is_over)
-    if move seat is .Some(left) { left.release() }
+    if move std.sync.Mutex.into_inner(move seat) is .Some(left) { left.release() }
 }
 
 fn DownloadsSeat.release(move s: DownloadsSeat) {
@@ -108,9 +108,12 @@ priv fn download(move j: DownloadJob) needs { DownloadHost } {
     j.release()
 }
 
+/// Whether a download was asked for and has no thread yet.
+pub fn Hands.waits_to_download(h: Hands) -> bool { h.beside.downloads.seat.with({ s => if s is .Some(seat) { seat.wanted.len() > 0 } else { false } }) }
+
 /// The thread that downloads. It ends with `Hands.close`, after the piece of the download it waits for.
-pub fn start_downloads(mut hands: Hands, tool: str, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { DownloadHost, std.sys.Threads } {
-    let .Some(seat) = move std.mem.replace(mut hands.beside.downloads.seat, .None) else { return .None }
+pub fn start_downloads(hands: Hands, tool: str, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { DownloadHost, std.sys.Threads } {
+    let .Some(seat) = move hands.beside.downloads.seat.with({ mut s => std.mem.replace(mut s, Option<DownloadsSeat>.None) }) else { return .None }
     spawned(std.sys.Thread.spawn(DownloadJob { seat, tool: tool.clone(), wake_fd }, { move j => download(move j) }), { move j => j.release() })
 }
 

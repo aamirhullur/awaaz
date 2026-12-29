@@ -25,7 +25,8 @@ pub fn open_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz
     let seen = Seen.new()
     let is_on = turn(mut runner, mut d, pipe, .None, false, seen, { (mut _d, move _m) -> () => })
     seen.release()
-    for id in [WinId.Main, WinId.Pill, WinId.Onboarding, WinId.Meeting] { let _ = runner.with_window(id) { mut w => awaaz.look.register_faces(mut w) } }
+    // For the windows made later too.
+    for f in awaaz.look.faces() { runner.font(f.face, f.family, f.weight) }
     is_on
 }
 
@@ -35,16 +36,22 @@ linear struct Seen {
     main_draws: std.sync.Shared<std.sync.Atomic<u64>>
     /// The height of the meeting panel's lines, in thousandths of a point.
     lines: std.sync.Shared<std.sync.Atomic<u64>>
+    /// The draws and the messages of all windows.
+    stirs: std.sync.Shared<std.sync.Atomic<u64>>
 }
 
-fn Seen.new() -> Seen { Seen { main_draws: std.sync.Shared.new_atomic<u64>(0), lines: std.sync.Shared.new_atomic<u64>(0) } }
+fn Seen.new() -> Seen { Seen { stirs: std.sync.Shared.new_atomic<u64>(0), main_draws: std.sync.Shared.new_atomic<u64>(0), lines: std.sync.Shared.new_atomic<u64>(0) } }
 fn Seen.release(move s: Seen) {
-    let Seen { main_draws, lines } = move s
+    let Seen { main_draws, lines, stirs } = move s
+    std.sync.Shared.release_atomic(move stirs)
     std.sync.Shared.release_atomic(move main_draws)
     std.sync.Shared.release_atomic(move lines)
 }
 
+fn Seen.stirred(s: Seen) { s.stirs.with({ n => { let _ = n.fetch_add(1, .Relaxed) } }) }
+
 fn Seen.drew(s: Seen, id: WinId, d: Desk, mut v: ui.View<Msg>) {
+    s.stirred()
     if id == .Main { s.main_draws.with({ n => { let _ = n.fetch_add(1, .Relaxed) } }) }
     if id == .Meeting {
         let height = (awaaz.screens.lines_height(mut v, d.meeting.panel.view.excerpt).to_f64() * 1000.0).to_u64()
@@ -65,12 +72,15 @@ fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, pipe: awaaz.appkit.E
             draw_window(id, d, mut v)
             seen.drew(id, d, mut v)
         },
-        { (mut d, move m, mut _cmds) -> () => on(mut d, move m) },
+        { (mut d, move m, mut _cmds) -> () =>
+            seen.stirred()
+            on(mut d, move m)
+        },
     )
 }
 
-/// Runs until the desk quits. `follow_key` starts listening for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
-pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow_key: || -> bool) needs { LoopHost } {
+/// Runs until the desk quits. `follow` starts the threads that wait for their first request, and listens for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
+pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow: || -> bool) needs { LoopHost } {
     let shown = Shown { icon: status_icon(d.app.status()), menu: [] }
     Surface.show_item(shown.icon, "", "awaaz")
     show_menu(mut d, mut shown.menu)
@@ -89,13 +99,16 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
     let was_open = false
     let is_first = true
     while !d.quits {
+        d.note_windows()
+        let stirs = seen.stirs.with({ n => n.load(.Relaxed) })
+        let taken = Surface.events_taken()
         // The windows of a turn are drawn from the desk as it is now.
         let now = wall_ms()
         d.drawn_ms = now
         let clicks_pass = provide { awaaz.screens.WindowText(runner.window_handle(.Pill)) } { d.step_pill(Surface.around(), now) }
         d.follow_fields(mut runner, seen.main_draws.with({ n => n.load(.Relaxed) }))
         d.follow_takes(hands, mut runner)
-        if !follow_key() { d.app.hotkey_active = false }
+        if !follow() { d.app.hotkey_active = false }
         if d.window_open && !was_open {
             hidden_draws = seen.main_draws.with({ n => n.load(.Relaxed) })
             opened_ns = .Some(std.sys.Clock.now())
@@ -169,11 +182,36 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         if changed { show_menu(mut d, mut shown.menu) }
         d.follow_item(mut shown_meeting)
         if changed { runner.invalidate_all() }
+        let is_quiet = !changed && events.is_empty() && seen.stirs.with({ n => n.load(.Relaxed) }) == stirs && Surface.events_taken() == taken
+        if is_quiet && script.is_over() && !d.quits && d.may_rest() { rest(mut runner, d) }
     }
+    // What the last turn asked for is waited for below.
+    let _ = follow()
     d.playback.stop()
     d.end_meeting_at_quit(hands)
     d.prune_at_quit(hands)
     seen.release()
+}
+
+/// Whether nothing on the screen follows the pointer or moves by itself: then only an event or a time in `next_due` can change the desk.
+pub fn Desk.may_rest(d: Desk) -> bool { !d.panel.is_visible && d.next_frame_ms() is .None && d.field_wish is .None }
+
+/// Waits for the next event or the next time something is due, after a turn in which nothing happened. The runner by itself looks every 16 ms once two windows are there.
+fn rest(mut runner: ui.app.Runner<WinId, Msg>, d: Desk) needs { LoopHost } {
+    let most: Option<i64> = if d.next_due() is .Some(at) { .Some(std.num.max(at - wall_ms(), 0)) } else { .None }
+    runner.sample_clock()
+    for id in [WinId.Pill, WinId.Main, WinId.Onboarding, WinId.Meeting] {
+        let .Some(ix) = runner.find_slot(id) else { continue }
+        let .Some(slot) = runner.take_slot(ix) else { return }
+        let wakeup: ui.Wakeup = if slot.session.has_work() || slot.sh.has_pending_submit() { .Now } else { slot.session.wakeup() }
+        runner.restore_slot(ix, move slot)
+        match wakeup {
+            .Now => return
+            .Idle => {}
+            .At { deadline_ns } => most = .Some(std.num.min(most ?? std.i64.MAX, (deadline_ns.saturating_sub(runner.now_ns()) / 1_000_000 + 1).to_i64()))
+        }
+    }
+    if most != .Some(0) { Surface.rest(most) }
 }
 
 fn Desk.message_came(mut d: Desk, hands: Hands, move m: Msg) needs { LoopHost } {

@@ -98,6 +98,8 @@ pub service FieldNotes { fn read(event: awaaz.appkit.Event) -> Option<awaaz.inse
 
 pub bundle WatchHost = { awaaz.insert.WatchedFields, awaaz.insert.InputClock, FieldNotes, awaaz.speech.Waking, awaaz.appkit.PipeSys, std.sys.Clock, std.sys.Random, std.Log }
 
+const LONGEST_LOOK_NS: u64 = 3_600_000_000_000
+
 /// Runs the watcher until the asks close.
 pub fn run_watch(seat: FixWatchSeat) needs { WatchHost } {
     let w = awaaz.insert.FieldWatcher.new(awaaz.insert.POLL_INTERVAL_NS)
@@ -105,8 +107,8 @@ pub fn run_watch(seat: FixWatchSeat) needs { WatchHost } {
     let is_open = true
     while is_open {
         let now = std.sys.Clock.now()
-        let wait_ns = if w.due_ns is .Some(due) { due.saturating_sub(now) } else { 1_000_000_000 }
-        let _ = seat.pipe.wait((std.num.min(wait_ns, 1_000_000_000) / 1_000_000 + 1).to_u32())
+        let wait_ms = if w.due_ns is .Some(due) { (std.num.min(due.saturating_sub(now), LONGEST_LOOK_NS) / 1_000_000 + 1).to_u32() } else if seat.pipe.read_fd < 0 { 1000 } else { awaaz.appkit.NO_TIMEOUT }
+        let _ = seat.pipe.wait(wait_ms)
         events.clear()
         let _ = seat.pipe.drain(mut events)
         // What Awaaz said it would write comes before the change that writing made.
@@ -172,6 +174,9 @@ pub fn Cutter.new(wake_fd: i32) -> Cutter {
 
 pub fn Cutter.take_seat(c: Cutter) -> Option<CutterSeat> { c.seat.with({ mut s => std.mem.replace(mut s, Option<CutterSeat>.None) }) }
 
+/// Whether something was asked that has no thread yet.
+pub fn Cutter.waits(c: Cutter) -> bool { c.seat.with({ s => if s is .Some(seat) { seat.requests.len() > 0 } else { false } }) }
+
 fn Cutter.release(move c: Cutter) {
     let Cutter { requests, answers, seat } = move c
     if move std.sync.Mutex.into_inner(move seat) is .Some(s) { s.release() }
@@ -190,8 +195,12 @@ pub fn CutterSeat.release(move s: CutterSeat) {
 pub fn run_cutter(seat: CutterSeat) needs { awaaz.cuts.CutScoring, awaaz.speech.Waking, std.sys.Clock, std.sys.Fs } {
     let tagger = awaaz.cuts.CutTagger.new()
     loop {
-        let wait_ns = if tagger.due_ns() is .Some(due) { due.saturating_sub(std.sys.Clock.now()) } else { awaaz.cuts.IDLE_LIMIT_NS }
-        match move seat.requests.recv_timeout(wait_ns) {
+        let asked: Result<CutAsk, std.sync.RecvTimeoutError> = if tagger.due_ns() is .Some(due) {
+            move seat.requests.recv_timeout(due.saturating_sub(std.sys.Clock.now()))
+        } else {
+            match move try seat.requests.recv() { .Ok(ask) => .Ok(move ask), .Err(_) => .Err(.Closed) }
+        }
+        match move asked {
             .Ok(.Prepare(folder)) => tagger.prepare(folder)
             .Ok(.Cut { take, text, folder, deadline_ns }) => {
                 let cut = tagger.cut(text, folder, deadline_ns)

@@ -199,7 +199,7 @@ test "the English model is downloaded from the Models tab, which shows how far i
         std.sys.Fs.write(there, Vec.filled(3_100_000, 8u8))?
         let rig = Rig.new(root)?
         provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
-            rig.crew.add(start_downloads(mut rig.hands, tool, rig.pipe.write_fd))
+            rig.crew.add(start_downloads(rig.hands, tool, rig.pipe.write_fd))
             let start = a_start(root)
             start.app.downloads_english = true
             start.model_source = .Some(ModelSource { archive: archive.clone(), url: archive.url.clone(), folder: folder.clone() })

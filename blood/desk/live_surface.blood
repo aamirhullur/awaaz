@@ -9,7 +9,12 @@ pub linear struct Bar {
     priv has_menu: std.sync.Mutex<bool>
     /// Whether a page's menu opens. A run nobody watches would wait in it for ever.
     priv opens_menus: bool
+    priv taken: std.sync.Mutex<Taken>
 }
+
+/// The event taken last, and how many were seen to be another.
+@derive(Copy)
+priv struct Taken { last: awaaz.appkit.EventMark, count: u64 = 0 }
 
 pub bundle BarCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.MenuSys, awaaz.appkit.TargetSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, std.Unsafe }
 
@@ -17,11 +22,12 @@ pub bundle BarCalls = { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.Men
 pub fn Bar.open(pipe: awaaz.appkit.EventPipe, opens_menus: bool) -> Bar needs { BarCalls } {
     let target = awaaz.appkit.EventTarget.new(pipe)
     awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, sleeps: true, screens: true })
-    Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), has_menu: std.sync.Mutex.new(true), opens_menus }
+    Bar { target, item: std.sync.Mutex.new(awaaz.appkit.StatusItem.open(target)), has_menu: std.sync.Mutex.new(true), opens_menus, taken: std.sync.Mutex.new(Taken { last: awaaz.appkit.last_event() }) }
 }
 
 pub fn Bar.close(move b: Bar) needs { BarCalls } {
-    let Bar { target, item, has_menu, .. } = move b
+    let Bar { target, item, has_menu, taken, .. } = move b
+    let _ = std.sync.Mutex.into_inner(move taken)
     let _ = std.sync.Mutex.into_inner(move has_menu)
     awaaz.appkit.unwatch_system(target)
     awaaz.appkit.StatusItem.close(move std.sync.Mutex.into_inner(move item))
@@ -58,6 +64,17 @@ pub layer LiveSurface(b: view Bar): Surface needs { BarCalls } {
         Around { screen: awaaz.screens.PillScreen { name: "", visible: PRETEND_SCREEN }, pointer }
     }
     fn put_pill(at: awaaz.core.Point, opacity: f64, clicks_pass: bool) { let _ = awaaz.appkit.set_pill_window(PILL_WINDOW, awaaz.appkit.Point { x: at.x, y: at.y }, opacity, clicks_pass) }
+    fn events_taken() -> u64 {
+        let last = awaaz.appkit.last_event()
+        b.taken.with({ mut t =>
+            if t.last != last {
+                t.last = last
+                t.count += 1
+            }
+            t.count
+        })
+    }
+    fn rest(most_ms: Option<i64>) { awaaz.appkit.rest_app(if most_ms is .Some(ms) { .Some(ms.to_f64() / 1000.0) } else { .None }) }
 }
 
 /// The players that are open, by their numbers. One plays at a time, so there are few.

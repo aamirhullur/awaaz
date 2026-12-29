@@ -23,13 +23,17 @@ pub service Surface {
     fn has_key_window() -> bool
     fn around() -> Around
     fn put_pill(at: awaaz.core.Point, opacity: f64, clicks_pass: bool)
+    /// Another number once the app took an event of the system's since the last call.
+    fn events_taken() -> u64
+    /// Waits until the pipe or the system has something, `most_ms` at most, and takes none of it.
+    fn rest(most_ms: Option<i64>)
 }
 
 /// The screen of a run without one.
 pub const PRETEND_SCREEN: awaaz.core.Rect = awaaz.core.Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }
 
 /// A menu bar nobody sees; what is chosen goes into the pipe as AppKit's choice does.
-pub layer PretendSurface(write_fd: i32): Surface needs { awaaz.appkit.PipeSys } {
+pub layer PretendSurface(pipe: awaaz.appkit.EventPipe): Surface needs { awaaz.appkit.PipeSys } {
     let menu: std.sync.Mutex<Vec<awaaz.appkit.MenuEntry>> = std.sync.Mutex.new([])
 
     fn show_item(icon: awaaz.appkit.StatusIcon, title: str, label: str) {}
@@ -40,7 +44,7 @@ pub layer PretendSurface(write_fd: i32): Surface needs { awaaz.appkit.PipeSys } 
     fn set_menu(entries: [awaaz.appkit.MenuEntry]) { menu.with({ mut m => m = entries.to_vec() }) }
     fn choose(index: i64) {
         let id: Option<i32> = menu.with({ m => if index.to_u64() < m.len() && m[index.to_u64()] is .Action(action) { .Some(action.id) } else { .None } })
-        if id is .Some(tag) { let _ = awaaz.appkit.post_event(write_fd, awaaz.appkit.Event { kind: awaaz.appkit.EVENT_MENU, tag, at: 0.0, seen_ns: 0, extra: 0 }) }
+        if id is .Some(tag) { let _ = awaaz.appkit.post_event(pipe.write_fd, awaaz.appkit.Event { kind: awaaz.appkit.EVENT_MENU, tag, at: 0.0, seen_ns: 0, extra: 0 }) }
     }
     fn line_width(text: str) -> f64 { text.len().to_f64() * 7.0 }
     fn pop_up(entries: [awaaz.appkit.MenuEntry]) -> bool { false }
@@ -48,4 +52,6 @@ pub layer PretendSurface(write_fd: i32): Surface needs { awaaz.appkit.PipeSys } 
     fn has_key_window() -> bool { true }
     fn around() -> Around { Around { screen: awaaz.screens.PillScreen { name: "pretend", visible: PRETEND_SCREEN }, pointer: awaaz.core.Point { x: 0.0, y: 0.0 } } }
     fn put_pill(at: awaaz.core.Point, opacity: f64, clicks_pass: bool) {}
+    fn events_taken() -> u64 { 0 }
+    fn rest(most_ms: Option<i64>) { let _ = pipe.wait(if most_ms is .Some(ms) { std.num.clamp(ms, 0, 3_600_000).to_u32() } else { awaaz.appkit.NO_TIMEOUT }) }
 }
