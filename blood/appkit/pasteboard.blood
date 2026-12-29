@@ -1,0 +1,92 @@
+/// `NSPasteboard.general`: the change count, its text, and every item and type of it.
+namespace awaaz.appkit
+
+pub shareable extern service PasteboardSys {
+    @objc_class("NSPasteboard") priv fn ns_pasteboard() -> Class
+    @objc_class("NSPasteboardItem") priv fn ns_pasteboard_item() -> Class
+    @objc("generalPasteboard") priv fn general(c: Class) -> Obj
+    @objc("pasteboardWithUniqueName") priv fn unique(c: Class) -> Obj
+    @objc("releaseGlobally") priv fn release_globally(p: Obj)
+    @objc("changeCount") priv fn change_count(p: Obj) -> i64
+    @objc("clearContents") priv fn clear(p: Obj) -> i64
+    @objc("pasteboardItems") priv fn items(p: Obj) -> Option<Obj>
+    @objc("types") priv fn types(item: Obj) -> Obj
+    @objc("dataForType:") priv fn data(item: Obj, t: Obj) -> Option<Obj>
+    @objc("stringForType:") priv fn string(p: Obj, t: Obj) -> Option<Obj>
+    @objc("setData:forType:") priv fn set_data(item: Obj, data: Obj, t: Obj) -> bool
+    @objc("writeObjects:") priv fn write_objects(p: Obj, items: Obj) -> bool
+}
+
+pub const PLAIN_TEXT: str = "public.utf8-plain-text"
+
+/// One type of one pasteboard item.
+@derive(Eq, Show)
+pub struct TypedData { kind: str, data: Vec<u8> }
+
+/// A pasteboard: the general one, or a self-test's own.
+@derive(Copy)
+pub struct Pasteboard { priv object: Obj }
+
+pub fn Pasteboard.general() -> Pasteboard needs { PasteboardSys } {
+    Pasteboard { object: PasteboardSys.general(PasteboardSys.ns_pasteboard()) }
+}
+
+/// A new pasteboard nobody else sees. `discard` ends it.
+pub fn Pasteboard.unique() -> Pasteboard needs { Objc, PasteboardSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Pasteboard { object: Objc.retain(PasteboardSys.unique(PasteboardSys.ns_pasteboard())) }
+}
+
+pub fn Pasteboard.discard(p: Pasteboard) needs { Objc, PasteboardSys } {
+    PasteboardSys.release_globally(p.object)
+    Objc.release(p.object)
+}
+
+/// It moves on every write, by anyone.
+pub fn Pasteboard.change_count(p: Pasteboard) -> i64 needs { PasteboardSys } {
+    PasteboardSys.change_count(p.object)
+}
+
+pub fn Pasteboard.text(p: Pasteboard) -> Option<str> needs { Objc, PasteboardSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    text_or_none(PasteboardSys.string(p.object, ns(PLAIN_TEXT)))
+}
+
+/// A copy of every item and type now on it.
+pub fn Pasteboard.contents(p: Pasteboard) -> Vec<Vec<TypedData>> needs { Objc, PasteboardSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let out = Vec.new<Vec<TypedData>>()
+    let .Some(items) = PasteboardSys.items(p.object) else { return out }
+    for i in 0..Objc.count(items) {
+        let item = Objc.at(items, i)
+        let types = PasteboardSys.types(item)
+        let row = Vec.new<TypedData>()
+        for j in 0..Objc.count(types) {
+            let kind = Objc.at(types, j)
+            if PasteboardSys.data(item, kind) is .Some(data) {
+                row.push(TypedData { kind: text_of(kind), data: bytes_of(data) })
+            }
+        }
+        out.push(row)
+    }
+    out
+}
+
+/// Clears it and writes `items`; answers the new change count, or none when the system refused.
+pub fn Pasteboard.write(p: Pasteboard, items: [Vec<TypedData>]) -> Option<i64> needs { Objc, PasteboardSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let count = PasteboardSys.clear(p.object)
+    if items.len() == 0 { return .Some(count) }
+    let made = ns_array()
+    for types in items {
+        let item = Objc.autorelease(Objc.new(PasteboardSys.ns_pasteboard_item()))
+        for t in types { let _ = PasteboardSys.set_data(item, ns_data(t.data), ns(t.kind)) }
+        Objc.add(made, item)
+    }
+    if !PasteboardSys.write_objects(p.object, made) { return .None }
+    .Some(PasteboardSys.change_count(p.object))
+}

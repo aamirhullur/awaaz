@@ -1,0 +1,101 @@
+// ADR 0006 D44
+/// The title and the text of the app in front, for what a take is about (`SystemAccessibility`).
+namespace awaaz.input
+
+pub fn window_title(pid: i32) -> Option<str> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = app_element(pid) else { return .None }
+    let .Some(window) = element(app, "AXFocusedWindow") else { return .None }
+    let _ = Ax.set_timeout(window, TIMEOUT)
+    text(window, "AXTitle")
+}
+
+/// The text the focused element exposes: what is selected and its whole value.
+@derive(Eq, Show)
+pub struct FocusedText { selection: Option<str> = .None, value: Option<str> = .None }
+
+/// `in_front` is the app in front where macOS may hide the focused application (ADR 0005 D257), else none.
+pub fn focused_text(focused: Option<i32>, in_front: Option<i32>) -> FocusedText needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    // ADR 0005 D255
+    let named = focused_app(focused)
+    let app = if named.is_none() && in_front is .Some(pid) { app_element(pid) } else { named }
+    let .Some(a) = app else { return FocusedText {} }
+    let .Some(o) = element(a, "AXFocusedUIElement") else { return FocusedText {} }
+    let _ = Ax.set_timeout(o, TIMEOUT)
+    // ADR 0006 D12
+    if has_secure_subrole(o) { return FocusedText {} }
+    FocusedText { selection: text(o, "AXSelectedText"), value: text(o, "AXValue") }
+}
+
+// ADR 0006 D13
+priv const WALK_DEPTH: u64 = 60
+priv const WALK_LIMIT: u64 = 4000
+priv const WALK_BUDGET_NS: u64 = 250_000_000
+// ADR 0006 D14
+priv const ELEMENT_LIMIT: u64 = 20000
+
+@derive(Copy)
+priv struct Step { element: awaaz.appkit.Obj, depth: u64, parent: i64 }
+
+// ADR 0006 D43
+/// The text of the front window of pid, walked depth first in reading order.
+pub fn window_text(pid: i32) -> str needs { awaaz.appkit.Objc, Ax, awaaz.appkit.PipeSys } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = app_element(pid) else { return "" }
+    let .Some(window) = element(app, "AXFocusedWindow") else { return "" }
+    let deadline = awaaz.appkit.uptime_ns() + WALK_BUDGET_NS
+    let names = awaaz.appkit.ns_array()
+    for name in ["AXRole", "AXSubrole", "AXValue", "AXChildren"] { awaaz.appkit.Objc.add(names, awaaz.appkit.ns(name)) }
+    let stack: Vec<Step> = [Step { element: window, depth: 0, parent: -1 }]
+    let visited: u64 = 0
+    let last_parent: i64 = -2
+    let out = ""
+    while visited < WALK_LIMIT && awaaz.appkit.uptime_ns() < deadline {
+        let .Ok(step) = try stack.pop() else { break }
+        visited = visited + 1
+        let _ = Ax.set_timeout(step.element, WALK_TIMEOUT)
+        let raw: u64 = 0
+        if Ax.copy_many(step.element, names, 0, mut raw) != AX_SUCCESS { continue }
+        let .Some(values) = Ax.adopt(raw) else { continue }
+        if awaaz.appkit.Objc.count(values) != 4 { continue }
+        if walked_text(values) is .Some(value) {
+            if !out.is_empty() { out.push(if step.parent == last_parent { " " } else { "\n" }) }
+            out.push(last_characters(value, ELEMENT_LIMIT))
+            last_parent = step.parent
+        }
+        if step.depth >= WALK_DEPTH { continue }
+        let .Some(children) = elements_of(awaaz.appkit.Objc.at(values, 3)) else { continue }
+        // ADR 0006 D15
+        for i in 0..children.len() {
+            let child = children[children.len() - 1 - i]
+            stack.push(Step { element: child, depth: step.depth + 1, parent: visited.to_i64() })
+        }
+    }
+    out
+}
+
+priv fn walked_text(values: awaaz.appkit.Obj) -> Option<str> needs { awaaz.appkit.Objc } {
+    let .Some(role) = awaaz.appkit.string_value(awaaz.appkit.Objc.at(values, 0)) else { return .None }
+    if role != "AXStaticText" && role != "AXTextArea" && role != "AXTextField" { return .None }
+    if awaaz.appkit.string_value(awaaz.appkit.Objc.at(values, 1)) is .Some(subrole) && subrole == SECURE_FIELD { return .None }
+    let .Some(value) = awaaz.appkit.string_value(awaaz.appkit.Objc.at(values, 2)) else { return .None }
+    if value.is_empty() { .None } else { .Some(value.clone()) }
+}
+
+/// The last `limit` characters, where a character is a grapheme cluster, as Swift's is.
+pub fn last_characters(s: str, limit: u64) -> view str from { s } {
+    if s.len() <= limit { return s[..] }
+    let bytes: [u8] = s
+    let at = bytes.len()
+    for _ in 0..limit {
+        if at == 0 { break }
+        // Two ASCII bytes are two characters, but for a carriage return with its line feed.
+        let is_plain = at >= 2 && bytes[at - 1] < 0x80 && bytes[at - 2] < 0x80 && !(bytes[at - 1] == 10 && bytes[at - 2] == 13)
+        at = if is_plain { at - 1 } else { std.text.prev_grapheme(s, at) }
+    }
+    s[at..]
+}

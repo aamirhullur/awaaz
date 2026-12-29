@@ -1,0 +1,32 @@
+// ADR 0008 D120
+/// The system spell checker, in English whatever the person's checking language is.
+namespace awaaz.appkit
+
+pub extern service SpellSys {
+    @objc_class("NSSpellChecker") priv fn ns_spell_checker() -> Class
+    @objc("sharedSpellChecker") priv fn shared_checker(c: Class) -> Obj
+    @objc("checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:")
+    priv fn check(o: Obj, text: Obj, start: i64, language: Obj, wrap: bool, tag: i64, count: u64) -> Range
+    @objc("guessesForWordRange:inString:language:inSpellDocumentWithTag:")
+    priv fn guesses(o: Obj, move range: Range, text: Obj, language: Obj, tag: i64) -> Option<Obj>
+}
+
+/// The spellings suggested for `word` when it is misspelled in English, best first, or none when
+/// it is spelled right.
+pub fn spelling_guesses(word: str) -> Option<Vec<str>> needs { Objc, SpellSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let checker = SpellSys.shared_checker(SpellSys.ns_spell_checker())
+    let text = ns(word)
+    let english = ns("en")
+    let wrong = SpellSys.check(checker, text, 0, english, false, 0, 0)
+    if wrong.location == NOT_FOUND { return .None }
+    let whole = Range { location: 0, length: std.utf16.utf8_to_utf16(word).len().to_i64() }
+    let .Some(found) = SpellSys.guesses(checker, move whole, text, english, 0) else {
+        return .Some(Vec.new<str>())
+    }
+    .Some(strings_of(found))
+}
+
+/// Whether `word` is an English word the checker knows.
+pub fn spelling_knows(word: str) -> bool needs { Objc, SpellSys } { spelling_guesses(word).is_none() }

@@ -196,6 +196,19 @@ test "more takes than a query holds variables are read by id" {
     }
 }
 
+test "the store is wanted while an access runs or waits" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        assert !desk.store.queue.is_wanted()
+        assert desk.store.queue.read({ mut _ => Result.Ok(desk.store.queue.is_wanted()) })?
+        assert !desk.store.queue.is_wanted()
+        let ended: Result<(), TakeStoreError> = try desk.store.queue.read({ mut _ => Result.Err(TakeStoreError.Closed) })
+        assert refusal(ended) == Option.Some(TakeStoreError.Closed)
+        assert !desk.store.queue.is_wanted()
+    }
+}
+
 test "a cancelled search reads nothing more" {
     provide { Machine } {
         let desk = Desk.new()?

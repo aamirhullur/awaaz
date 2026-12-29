@@ -1,0 +1,170 @@
+// ADR 0005 D50
+/// The reads and writes on one text field, watched or edited. `Element` stands for Swift's
+/// `AccessibilityWatchedField` and `FieldElement`.
+namespace awaaz.input
+
+@derive(Copy, Eq, Show)
+pub enum FieldReadError {
+    // ADR 0005 D146
+    Invalid
+    // ADR 0005 D147
+    Failed
+}
+
+// ADR 0005 D54
+priv const ANCESTOR_DEPTH: u64 = 3
+
+pub fn Element.character_count(e: Element) -> i64 needs { awaaz.appkit.Objc, Ax } fails { FieldReadError } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let (code, value) = asked(e.ref, "AXNumberOfCharacters")
+    if value is .Some(n) && awaaz.appkit.Objc.is_kind(n, awaaz.appkit.Objc.ns_number()) {
+        return awaaz.appkit.Objc.i64_value(n)
+    }
+    check_read(e, code)?
+    // ADR 0005 D55
+    let whole = value_object(e)?
+    awaaz.appkit.text_units(whole)
+}
+
+/// The text of the UTF-16 range.
+pub fn Element.string(e: Element, r: Units) -> str needs { awaaz.appkit.Objc, Ax } fails { FieldReadError } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(parameter) = range_value(r.lo, r.hi) else { fail FieldReadError.Failed }
+    let (code, value) = asked_with(e.ref, "AXStringForRange", parameter)
+    if value is .Some(v) && awaaz.appkit.string_value(v) is .Some(s) { return s.clone() }
+    check_read(e, code)?
+    // ADR 0005 D56
+    let whole = value_object(e)?
+    let .Some(part) = awaaz.appkit.text_in(whole, r.lo, r.hi) else { fail FieldReadError.Failed }
+    part.clone()
+}
+
+pub fn Element.value(e: Element) -> str needs { awaaz.appkit.Objc, Ax } fails { FieldReadError } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    awaaz.appkit.text_of(value_object(e)?)
+}
+
+priv fn value_object(e: Element) -> awaaz.appkit.Obj needs { awaaz.appkit.Objc, Ax } fails { FieldReadError } {
+    let (code, value) = asked(e.ref, "AXValue")
+    if value is .Some(v) && awaaz.appkit.Objc.is_kind(v, awaaz.appkit.Objc.ns_string()) { return v }
+    check_read(e, code)?
+    fail FieldReadError.Failed
+}
+
+// ADR 0005 D57
+priv fn check_read(e: Element, code: i32) needs { Ax } fails { FieldReadError } {
+    if code == AX_SUCCESS || code == AX_ATTRIBUTE_UNSUPPORTED || code == AX_PARAMETERIZED_UNSUPPORTED || code == AX_NO_VALUE { return }
+    if code == AX_INVALID_ELEMENT { fail FieldReadError.Invalid }
+    // ADR 0005 D58
+    if code == AX_CANNOT_COMPLETE && !is_running(e.pid ?? 0) { fail FieldReadError.Invalid }
+    fail FieldReadError.Failed
+}
+
+priv fn is_running(pid: i32) -> bool needs { Ax } {
+    try { let _ = Ax.kill(pid, 0)?; true } catch { std.os.Errno { code } => code == std.os.EPERM }
+}
+
+pub fn Element.selection(e: Element) -> Option<Units> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(r) = selected_range(e.ref) else { return .None }
+    if r.lo < 0 { .None } else { .Some(r) }
+}
+
+pub fn Element.is_secure(e: Element) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    has_secure_subrole(e.ref)
+}
+
+priv fn has_secure_subrole(o: awaaz.appkit.Obj) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let .Some(subrole) = text(o, "AXSubrole") else { return false }
+    subrole == SECURE_FIELD
+}
+
+/// Whether an input method holds unfinished text in it.
+pub fn Element.is_composing(e: Element) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    // ADR 0005 D51
+    if attribute(e.ref, "AXTextInputMarkedRange") is .Some(v) {
+        if as_range(v) is .Some(r) && r.length > 0 { return true }
+    }
+    // ADR 0005 D52
+    attribute(e.ref, "AXTextInputMarkedTextMarkerRange").is_some()
+}
+
+pub fn Element.is_focused(e: Element) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = app_element(e.pid ?? 0) else { return false }
+    let .Some(field) = element(app, "AXFocusedUIElement") else { return false }
+    Ax.same(field, e.ref)
+}
+
+// ADR 0005 D258
+/// The web class names on the element and its nearest ancestors, empty for a native one.
+pub fn Element.class_names(e: Element) -> Vec<str> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let names = Vec.new<str>()
+    let current = e.ref
+    for _ in 0..=ANCESTOR_DEPTH {
+        let _ = Ax.set_timeout(current, TIMEOUT)
+        // ADR 0005 D53
+        if texts(current, "AXDOMClassList") is .Some(list) {
+            for name in list { names.push(name.clone()) }
+        }
+        let .Some(parent) = element(current, "AXParent") else { break }
+        current = parent
+    }
+    names
+}
+
+// ADR 0005 D212
+/// What an undo needs to know about the element with keyboard focus (`EditableField`).
+pub struct EditableField {
+    is_editable: bool
+    is_secure: bool
+    is_selected_text_settable: bool
+    /// The element's text, none when Accessibility does not expose it or the field is secure.
+    value: Option<str>
+    is_web_content: bool
+    element: Element
+    selection: Option<Units>
+}
+
+/// The element with keyboard focus, or none when nothing is focused. The caller releases its element.
+pub fn focused_field(focused: Option<i32>) -> Option<EditableField> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(o) = focused_ui_element(focused) else { return .None }
+    let .Some(f) = describe(o, false) else { return .None }
+    let is_page = if f.role is .Some(role) { role == WEB_AREA } else { false }
+    .Some(EditableField {
+        is_editable: f.is_editable(), is_secure: f.is_secure(),
+        is_selected_text_settable: f.is_selected_text_settable,
+        // ADR 0005 D42
+        value: if f.is_secure() { .None } else { text(o, "AXValue") },
+        is_web_content: is_page || page_containing(o).is_some(),
+        element: keep(o), selection: selected_range(o),
+    })
+}
+
+/// Selects the UTF-16 range; false when the field refused.
+pub fn Element.select(e: Element, r: Units) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(value) = range_value(r.lo, r.hi) else { return false }
+    Ax.set(e.ref, awaaz.appkit.ns("AXSelectedTextRange"), value) == AX_SUCCESS
+}
+
+/// Replaces the selection through the selected text attribute; false when the write failed.
+pub fn Element.replace_selection(e: Element, with: str) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    Ax.set(e.ref, awaaz.appkit.ns("AXSelectedText"), awaaz.appkit.ns(with)) == AX_SUCCESS
+}

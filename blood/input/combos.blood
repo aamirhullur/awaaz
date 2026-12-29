@@ -1,0 +1,92 @@
+/// Key combinations registered with the system (Carbon's `RegisterEventHotKey`), which deliver a
+/// press and a release without the app seeing any other key. Main thread only: the events come
+/// through the application's event loop.
+namespace awaaz.input
+
+/// `tag` is the id the combination was registered with.
+pub const EVENT_COMBO_DOWN: u32 = 110
+pub const EVENT_COMBO_UP: u32 = 111
+
+@repr(C) @derive(Copy)
+priv struct HotKeyId { signature: u32, id: u32 }
+@repr(C) @derive(Copy)
+priv struct EventSpec { class: u32, kind: u32 }
+
+pub extern service Carbon {
+    @c_symbol("awaaz_input_combo") priv fn callback() -> std.ffi.CFn<fn(u64, u64, u64) -> i32>
+    priv fn target() -> u64 = "GetApplicationEventTarget"
+    priv fn install(target: u64, f: std.ffi.CFn<fn(u64, u64, u64) -> i32>, count: u64, @ptr specs: [EventSpec], context: u64, mut out: u64) -> i32 = "InstallEventHandler"
+    priv fn remove(handler: u64) -> i32 = "RemoveEventHandler"
+    priv fn register(code: u32, modifiers: u32, move id: HotKeyId, target: u64, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"
+    priv fn unregister(hot_key: u64) -> i32 = "UnregisterEventHotKey"
+    priv fn kind(event: u64) -> u32 = "GetEventKind"
+    priv fn hot_key_id(event: u64, name: u32, kind: u32, actual: Option<std.ffi.MutPtr<u32>>, size: u64, actual_size: Option<std.ffi.MutPtr<u64>>, mut out: HotKeyId) -> i32 = "GetEventParameter"
+}
+
+/// 'keyb', '----', 'hkid' and this app's 'awaz'.
+priv const CLASS_KEYBOARD: u32 = 0x6B657962
+priv const DIRECT_OBJECT: u32 = 0x2D2D2D2D
+priv const TYPE_HOT_KEY_ID: u32 = 0x686B6964
+priv const SIGNATURE: u32 = 0x6177617A
+priv const PRESSED: u32 = 5
+priv const RELEASED: u32 = 6
+/// `eventNotHandledErr`: another handler may want it.
+priv const NOT_HANDLED: i32 = -9874
+
+@c_fn("awaaz_input_combo")
+pub fn on_combo(_next: u64, event: u64, context: u64) -> i32 {
+    provide { Carbon, awaaz.appkit.PipeSys } {
+        let id = HotKeyId { signature: 0, id: 0 }
+        if Carbon.hot_key_id(event, DIRECT_OBJECT, TYPE_HOT_KEY_ID, .None, 8, .None, mut id) != 0 { return NOT_HANDLED }
+        if id.signature != SIGNATURE { return NOT_HANDLED }
+        let now = awaaz.appkit.uptime_ns()
+        let _ = awaaz.appkit.post_event(context.to_i32(), awaaz.appkit.Event {
+            kind: if Carbon.kind(event) == PRESSED { EVENT_COMBO_DOWN } else { EVENT_COMBO_UP },
+            tag: id.id.to_i32(), at: now.to_f64() / 1e9, seen_ns: now, extra: 0,
+        })
+        0
+    }
+}
+
+/// The registered combinations, by the caller's id.
+pub struct Combos {
+    priv handler: u64
+    priv registered: Map<i32, u64>
+}
+
+/// None when the system refuses the handler.
+pub fn Combos.open(pipe: awaaz.appkit.EventPipe) -> Option<Combos> needs { Carbon } {
+    let handler: u64 = 0
+    let specs = [EventSpec { class: CLASS_KEYBOARD, kind: PRESSED }, EventSpec { class: CLASS_KEYBOARD, kind: RELEASED }]
+    let code = Carbon.install(Carbon.target(), Carbon.callback(), 2, specs, pipe.write_fd.to_u64(), mut handler)
+    if code != 0 { return .None }
+    .Some(Combos { handler, registered: Map.new<i32, u64>() })
+}
+
+/// Registers a key by its virtual code with modifiers (`FLAG_*`), replacing what `id` had. False when the
+/// system refuses, as when another app holds it.
+pub fn Combos.register(mut c: Combos, id: i32, code: i64, flags: u64) -> bool needs { Carbon } {
+    c.unregister(id)
+    let hot_key: u64 = 0
+    let name = HotKeyId { signature: SIGNATURE, id: id.to_u32() }
+    if Carbon.register(code.to_u32(), carbon_modifiers(flags), move name, Carbon.target(), 0, mut hot_key) != 0 { return false }
+    c.registered.insert(id, hot_key)
+    true
+}
+
+pub fn Combos.unregister(mut c: Combos, id: i32) needs { Carbon } {
+    if c.registered.remove(id) is .Some(hot_key) { let _ = Carbon.unregister(hot_key) }
+}
+
+pub fn Combos.close(move c: Combos) needs { Carbon } {
+    for id in c.registered.keys_view() {
+        if c.registered.lookup(id) is .Some(hot_key) { let _ = Carbon.unregister(hot_key) }
+    }
+    let _ = Carbon.remove(c.handler)
+}
+
+/// `cmdKey`, `shiftKey`, `optionKey`, `controlKey`. Fn has no Carbon bit.
+pub fn carbon_modifiers(flags: u64) -> u32 {
+    (if flags & FLAG_COMMAND != 0 { 0x100 } else { 0 }) | (if flags & FLAG_SHIFT != 0 { 0x200 } else { 0 })
+        | (if flags & FLAG_OPTION != 0 { 0x800 } else { 0 }) | (if flags & FLAG_CONTROL != 0 { 0x1000 } else { 0 })
+}

@@ -1,0 +1,218 @@
+namespace awaaz.live
+
+/// `WatchedFields`. Call it from the watcher's task, off the main thread: a request can wait for
+/// the asked app up to 0.2 s. A field of Awaaz's own answers only on the main thread.
+pub layer LiveFields(f: view Fields): awaaz.insert.WatchedFields needs { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.input.Ax, awaaz.input.Observers } {
+    fn focused() -> Option<awaaz.insert.FieldRef> {
+        let .Some(front) = awaaz.appkit.front_pid() else { return .None }
+        let .Some(e) = awaaz.input.field_in_front(front) else { return .None }
+        f.name(move e, false)
+    }
+    fn frontmost_pid() -> Option<i32> { awaaz.appkit.front_pid() }
+    fn observe(r: awaaz.insert.FieldRef) -> bool { f.observe(r) }
+    fn unobserve(r: awaaz.insert.FieldRef) { f.unobserve(r) }
+    fn character_count(r: awaaz.insert.FieldRef) -> u64 fails { awaaz.insert.FieldReadError } {
+        let .Some(e) = f.element(r) else { fail awaaz.insert.FieldReadError.Invalid }
+        let read = try e.character_count()
+        awaaz.input.Element.release(move e)
+        match move read {
+            .Ok(n) => if n < 0 { fail awaaz.insert.FieldReadError.Failed } else { n.to_u64() }
+            .Err(why) => fail read_error(why)
+        }
+    }
+    fn string_in(r: awaaz.insert.FieldRef, range: awaaz.core.Range) -> str fails { awaaz.insert.FieldReadError } {
+        let .Some(e) = f.element(r) else { fail awaaz.insert.FieldReadError.Invalid }
+        let read = try e.string(units(range))
+        awaaz.input.Element.release(move e)
+        match move read { .Ok(s) => s, .Err(why) => fail read_error(why) }
+    }
+    fn value(r: awaaz.insert.FieldRef) -> str fails { awaaz.insert.FieldReadError } {
+        let .Some(e) = f.element(r) else { fail awaaz.insert.FieldReadError.Invalid }
+        let read = try e.value()
+        awaaz.input.Element.release(move e)
+        match move read { .Ok(s) => s, .Err(why) => fail read_error(why) }
+    }
+    fn selection(r: awaaz.insert.FieldRef) -> Option<awaaz.core.Range> { f.ask(r, .None, { e => range_of(e.selection()) }) }
+    fn is_secure(r: awaaz.insert.FieldRef) -> bool { f.ask(r, false, { e => e.is_secure() }) }
+    fn is_composing(r: awaaz.insert.FieldRef) -> bool { f.ask(r, false, { e => e.is_composing() }) }
+    fn is_focused(r: awaaz.insert.FieldRef) -> bool { f.ask(r, false, { e => e.is_focused() }) }
+    fn class_names(r: awaaz.insert.FieldRef) -> Vec<str> { f.ask(r, Vec.new<str>(), { e => e.class_names() }) }
+}
+
+/// Asks the element something, or gives `gone` once the table let it go.
+fn Fields.ask<R>(f: Fields, r: awaaz.insert.FieldRef, move gone: R, question: |awaaz.input.Element| -> R) -> R needs { awaaz.appkit.Objc } {
+    let .Some(e) = f.element(r) else { return gone }
+    let answer = question(e)
+    awaaz.input.Element.release(move e)
+    answer
+}
+
+/// `FieldEditing`. Its selection changes come through the main run loop, so `wait_selection_change`
+/// belongs on a worker while the main thread runs the loop.
+pub layer LiveFieldEditing(f: view Fields): awaaz.insert.FieldEditing needs { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers } {
+    fn frontmost_bundle_id() -> Option<str> { awaaz.appkit.front_bundle_id() }
+    fn focused_field(pid: Option<i32>) -> Option<awaaz.insert.EditableField> {
+        let asked = if pid is .Some(_) { pid } else { f.focused_pid() }
+        let .Some(found) = awaaz.input.focused_field(asked) else { return .None }
+        let awaaz.input.EditableField { is_editable, is_secure, is_selected_text_settable, value, is_web_content, element, selection } = found
+        .Some(awaaz.insert.EditableField {
+            is_editable, is_secure, is_selected_text_settable, value, is_web_content,
+            element: f.name(move element, true), selection: range_of(selection),
+        })
+    }
+    fn select(range: awaaz.core.Range, r: awaaz.insert.FieldRef) -> bool { f.ask(r, false, { e => e.select(units(range)) }) }
+    fn watch_selection(r: awaaz.insert.FieldRef) -> bool {
+        f.end_selection()
+        let changes = f.ask(r, Option<awaaz.input.ElementChanges>.None, { e =>
+            awaaz.input.ElementChanges.start(e, ["AXSelectedTextChanged"], awaaz.input.EVENT_CHANGES_FIRST, f.selection_pipe)
+        })
+        let heard = changes.is_some()
+        f.selection.with({ mut s => s = move changes })
+        heard
+    }
+    fn selected_range(r: awaaz.insert.FieldRef) -> Option<awaaz.core.Range> { f.ask(r, .None, { e => range_of(e.selection()) }) }
+    fn wait_selection_change(_r: awaaz.insert.FieldRef, timeout_ns: u64) -> bool {
+        // Rounded up, so a wait of less than a millisecond still waits.
+        let ms = std.num.min(timeout_ns.saturating_add(999_999) / 1_000_000, 0x7FFF_FFFF)
+        f.selection_pipe.wait(ms.to_u32()) && f.drain_selection() > 0
+    }
+    fn unwatch_selection(_r: awaaz.insert.FieldRef) { f.end_selection() }
+    fn replace_selection(text: str, r: awaaz.insert.FieldRef) -> bool { f.ask(r, false, { e => e.replace_selection(text) }) }
+}
+
+fn Fields.end_selection(f: Fields) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers } {
+    let old = f.selection.with({ mut s => std.mem.take(mut s) })
+    if move old is .Some(c) { awaaz.input.ElementChanges.stop(move c) }
+    let _ = f.drain_selection()
+}
+
+fn Fields.drain_selection(f: Fields) -> u64 needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax } {
+    let events = Vec.new<awaaz.appkit.Event>()
+    let _ = f.selection_pipe.drain(mut events)
+    for e in events { awaaz.input.release_event_element(e) }
+    events.len()
+}
+
+/// `FocusReading` over the same table; `seen` is the processes asked before.
+pub struct FocusReader { priv seen: std.sync.Mutex<awaaz.input.SeenProcesses> }
+
+pub fn FocusReader.new() -> FocusReader { FocusReader { seen: std.sync.Mutex.new(awaaz.input.SeenProcesses.new()) } }
+
+pub fn FocusReader.close(move r: FocusReader) { let _ = std.sync.Mutex.into_inner(move r.seen) }
+
+pub layer LiveFocus(f: view Fields, reader: view FocusReader): awaaz.insert.FocusReading needs { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.input.Ax, awaaz.insert.WatchedFields } {
+    fn snapshot(locating_caret: bool) -> Option<awaaz.core.FocusSnapshot> {
+        let pid = f.focused_pid()
+        reader.seen.with({ mut s => awaaz.input.focus_snapshot(mut s, pid, locating_caret) })
+    }
+    fn surroundings() -> Option<awaaz.insert.CaretSurroundings> {
+        let .Some(r) = f.focused_ref() else { return .None }
+        awaaz.insert.CaretSurroundings.read(r)
+    }
+    fn class_names() -> Option<Vec<str>> {
+        let .Some(e) = awaaz.input.focused_field_element(f.focused_pid()) else { return .None }
+        let names = e.class_names()
+        awaaz.input.Element.release(move e)
+        .Some(names)
+    }
+}
+
+fn Fields.focused_ref(f: Fields) -> Option<awaaz.insert.FieldRef> needs { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.input.Ax } {
+    let .Some(e) = awaaz.input.focused_field_element(f.focused_pid()) else { return .None }
+    f.name(move e, false)
+}
+
+/// `SystemInputClock`. With a monitor given, its tap sees key downs only while a paste is watched.
+pub layer LiveInputClock(keys: view awaaz.core.PersonKeys, monitor: view awaaz.input.HotkeyMonitor): awaaz.insert.InputClock needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys, awaaz.input.Tap } {
+    fn now() -> f64 { awaaz.appkit.uptime_ns().to_f64() / 1e9 }
+    fn last_input() -> f64 { awaaz.input.last_input(keys) }
+    fn key_down_count() -> u32 { keys.downs() }
+    fn watch_keys(watched: bool) { if keys.watch(watched) { monitor.paste_watch_changed() } }
+}
+
+/// `GeneralPasteboardWriter`.
+pub layer LivePasteboard: awaaz.insert.Pasteboard needs { awaaz.appkit.Objc, awaaz.appkit.PasteboardSys } {
+    fn change_count() -> i64 { awaaz.appkit.Pasteboard.general().change_count() }
+    fn contents() -> awaaz.insert.PasteboardContents {
+        let items = Vec.new<awaaz.insert.PasteboardItem>()
+        for row in awaaz.appkit.Pasteboard.general().contents() {
+            let types = Vec.with_capacity<awaaz.insert.PasteboardData>(row.len())
+            for t in row { types.push(awaaz.insert.PasteboardData { kind: t.kind.clone(), data: t.data.clone() }) }
+            items.push(awaaz.insert.PasteboardItem { types })
+        }
+        awaaz.insert.PasteboardContents { items }
+    }
+    fn write(contents: awaaz.insert.PasteboardContents) -> i64 fails { awaaz.insert.PasteFailure } {
+        let rows = Vec.with_capacity<Vec<awaaz.appkit.TypedData>>(contents.items.len())
+        for item in contents.items {
+            let row = Vec.with_capacity<awaaz.appkit.TypedData>(item.types.len())
+            for t in item.types { row.push(awaaz.appkit.TypedData { kind: t.kind.clone(), data: t.data.clone() }) }
+            rows.push(row)
+        }
+        let .Some(count) = awaaz.appkit.Pasteboard.general().write(rows) else {
+            fail awaaz.insert.PasteFailure.PasteboardRejected { item_count: rows.len() }
+        }
+        count
+    }
+}
+
+/// `SystemKeyEvents`. On the main thread, where the key layout is read.
+pub layer LiveKeyEvents: awaaz.insert.KeyEvents needs { awaaz.appkit.Objc, awaaz.input.Ax, awaaz.input.Keys, std.Unsafe } {
+    fn post(stroke: awaaz.insert.KeyStroke) fails { awaaz.insert.PasteFailure } {
+        let layout = if stroke.character.is_some() { awaaz.input.KeyLayout.current() } else { Option<awaaz.input.KeyLayout>.None }
+        let code = awaaz.input.stroke_key(stroke.key_code, stroke.character.clone(), layout)
+        if !awaaz.input.post_key(code, stroke.flags) { fail awaaz.insert.PasteFailure.KeyEventUnavailable(stroke.clone()) }
+    }
+}
+
+/// `KeyLayout` over a layout read once: read it again with `KeyLayout.current` for each carry.
+pub layer LiveKeyLayout(layout: view awaaz.input.KeyLayout): awaaz.insert.KeyLayout needs { awaaz.input.Keys } {
+    fn character(key_code: u16, modifiers: u32) -> Option<str> { layout.character(key_code, modifiers) }
+}
+
+/// `GlobalCarryEvents`. What it hears comes through the pipe as `EVENT_CARRY_*`; see `CarryHeard`.
+pub struct CarryEars { priv monitor: std.sync.Mutex<Option<awaaz.input.CarryMonitor>>, priv pipe: awaaz.appkit.EventPipe }
+
+pub fn CarryEars.new(pipe: awaaz.appkit.EventPipe) -> CarryEars {
+    CarryEars { monitor: std.sync.Mutex.new(Option<awaaz.input.CarryMonitor>.None), pipe }
+}
+
+/// Ends the carry's monitor with it.
+pub fn CarryEars.close(move e: CarryEars) needs { awaaz.appkit.Objc, awaaz.input.CarrySys } {
+    e.end()
+    let _ = std.sync.Mutex.into_inner(move e.monitor)
+}
+
+pub layer LiveCarryEvents(ears: view CarryEars): awaaz.insert.CarryEvents needs {
+    awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.CarrySys, awaaz.input.CarryEvent, objc.BlockRuntime,
+} {
+    fn start() {
+        ears.end()
+        let started = awaaz.input.CarryMonitor.start(ears.pipe)
+        ears.monitor.with({ mut m => m = started })
+    }
+    fn stop() { ears.end() }
+}
+
+priv fn CarryEars.end(e: CarryEars) needs { awaaz.appkit.Objc, awaaz.input.CarrySys } {
+    if e.monitor.with({ mut m => std.mem.take(mut m) }) is .Some(old) { old.stop() }
+}
+
+/// What the pipe said about a carry: a button's place goes to `awaaz.insert.ClickTracker`, which
+/// tells clicks from drags, and the keys to the `Carrier`.
+@derive(Copy, Eq, Show)
+pub enum CarryHeard { ButtonDown(awaaz.core.Point), ButtonUp(awaaz.core.Point), Escape, Paste }
+
+/// Reads a drained event; `paste_code` is `awaaz.insert.paste_key_code()` as the carry started.
+pub fn CarryHeard.of(e: awaaz.appkit.Event, paste_code: u16) -> Option<CarryHeard> {
+    match e.kind {
+        awaaz.input.EVENT_CARRY_DOWN => .Some(.ButtonDown(awaaz.input.carry_point(e)))
+        awaaz.input.EVENT_CARRY_UP => .Some(.ButtonUp(awaaz.input.carry_point(e)))
+        awaaz.input.EVENT_CARRY_KEY => match awaaz.insert.CarryKey.of(e.tag.to_u16(), e.extra, paste_code) {
+            .Some(.Escape) => .Some(.Escape)
+            .Some(.Paste) => .Some(.Paste)
+            .None => .None
+        }
+        _ => .None
+    }
+}

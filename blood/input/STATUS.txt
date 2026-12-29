@@ -1,0 +1,38 @@
+awaaz.input: the keyboard and Accessibility on macOS
+
+STATE: checked, and built to macOS arm64 IR through awaaz.probe. NOT RUN ON macOS YET. The pure
+parts are tested on Linux (blood test input/, 21 tests).
+
+PORTED, by Swift file
+  AccessibilityStart             start.blood
+  AccessibilityFocusReader,      focus.blood
+  FocusedElement, SeenProcesses
+  AccessibilityWatchedField,     field.blood (Element)
+  AccessibilityFieldEditor
+  AccessibilityWatchSystem,      watch.blood; notifications come as events with the element in
+  ElementChanges                 `extra`, which FieldWatch.event or release_event_element takes over.
+  LandingFinder                  landing.blood
+  SystemAccessibility (Context)  window_text.blood
+  KeyLayout, SystemKeyEvents     keys.blood
+  HotkeyMonitor's live half      monitor.blood: its own thread and run loop, a modifier tap that
+                                 stays, a key tap only while keys count. Decisions are in awaaz.hotkey.
+  KeyboardShortcuts' combos      combos.blood, over RegisterEventHotKey, press and release both.
+  GlobalCarryEvents              carry.blood
+PARTLY
+  AccessibilityRequests          the decisions (focused_for_request, RequestPlace); the hop to
+                                 another thread is the caller's.
+TESTS
+  CaretBoundsTests, FocusedElementTests    every case, on Linux.
+  AccessibilityRequestsTests               the two cases of ADR 0005 D257 as decisions. The case
+                                           that counts lookups has no counterpart: a lookup here is
+                                           an explicit call.
+  KeyLayoutTests, CarryKeysTests' layouts, AccessibilityStartOffMainTests, SystemKeyEvents
+                                           need macOS: they are checks in blood/probe.
+DIFFERENCES
+  HotkeyMonitor's watch_keys and stop are commands to the tap's thread, so they apply a moment
+  later than the call. site_in takes the host with NSURL, not URLComponents.
+SPEED (Linux, blood bench)
+  last_characters, 4,000 characters off the end of a long text: 11.3 us through std's grapheme
+  walk, 3.7 us with the ASCII step it has now; 120 us for Hindi, unchanged.
+  `blood bench` refuses every package that depends on `objc` (its class builder holds std.Unsafe),
+  so the bench ran in a scratch copy and is not checked in.

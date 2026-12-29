@@ -1,0 +1,57 @@
+awaaz.shell: how the whole app is hosted on ui.app.Runner
+
+STATE
+  Checked, built to macOS arm64 IR and its pure part tested on Linux. NOT RUN ON macOS YET.
+  Run on macOS:  blood build awaaz.shell.main -o awaaz-shell && ./awaaz-shell --self-test
+  It prints one JSON line per step ("ok":false on a failure) and exits 0, or 3 when a step failed.
+  It needs a login session with a window server, and no permission.
+
+FILES
+  state.blood   State, Msg, State.apply, the menu, the windows, the drawing. No system call.
+  main.blood    makes the pipe, the runner, the status item and the hotkey; one loop.
+  steps.blood   the self-test.
+
+HOW ONE PROCESS HOLDS IT ALL
+  - One Runner, three windows that stay declared for the life of the app. Hide and show with
+    `visible`, never by leaving a window out: the main window, hidden, keeps the event pipe's watch
+    attached. With no window at all, Runner.next only polls, up to 2 s late.
+  - set_quit_policy(.Explicit), and close: .Ask with sh.on_close(msg) on Home and Settings, so the
+    red button only sets `visible: false` in the state.
+  - System events (menu, workspace, hotkey, Accessibility, permission answers) come from callbacks
+    on any thread. Each writes one 32-byte awaaz.appkit.Event to an EventPipe; the shell declares
+    sh.fd(pipe.read_fd, .Woke); `update` drains the pipe and does cmds.send for each. The host
+    watches the descriptor with GCD and wakes the loop at once; it does not poll.
+  - A worker thread (the take engine, a model, the store) reports the same way: put the data in a
+    Channel or a Shared, then post_event a record that says so.
+  - `update` cannot return an error and its closure must be written inline in the call, since a
+    closure that captures cannot be stored. See turn() in main.blood.
+  - Side effects on AppKit (icon, menu) happen between turns, by comparing the state with what was
+    last shown. Runner.next returns after every event, so this adds no delay.
+
+WHICH KIND OF WINDOW
+  - The pill is .OverlayHud: a nonactivating panel at the status level with no background and no
+    shadow, on every space, that never becomes key. Buttons in it still get clicks; pass
+    ignores_mouse: true for a pill that lets them through (it applies when the window opens).
+  - Do not use .FloatingPanel with the default focus for the pill: showing it takes the keyboard
+    from the field the person dictates into. FloatingPanel with focus: .NoKey does not, but its
+    background is opaque. It suits the cards.
+  - `origin` is AppKit's: from the bottom left of the first screen, y up, the same as
+    awaaz.appkit.Screen.visible. Set it again when EVENT_SCREENS_CHANGED comes.
+  - screen_share_private: true is sharingType none.
+  - At most 16 windows. ui.window opens with a dark theme unless WindowSpec.theme says Light.
+
+ORDER AT LAUNCH
+  1. EventPipe.open, Runner.open: no AppKit yet.
+  2. The first turn opens the windows. That makes NSApplication, sets it to a regular app whatever
+     LSUIElement says, builds the default menu bar (App, Edit, View, Window) and finishes launching.
+  3. set_activation_policy(.Accessory) right after, then the status item, the watches, the hotkey.
+     The Dock icon can show for a moment. The fix belongs in pkg/ui/mac/shell_mac.m
+     (ensure_app_initialized): keep the policy the bundle asks for.
+
+LIMITS THE APP MUST LIVE WITH
+  - While the status menu or any menu is open, AppKit runs its own loop: Runner.next does not
+    return and nothing it draws moves until the menu closes. Swift's app has a run loop that also
+    serves the main actor then. Work that must go on belongs on a worker thread.
+  - Runner's own register_hotkey tells a press but not a release. Use awaaz.input.Combos (both) or
+    awaaz.input.HotkeyMonitor (modifier keys, needs Accessibility).
+  - Showing a .Standard window activates the app. For a window that opens behind, use a panel.

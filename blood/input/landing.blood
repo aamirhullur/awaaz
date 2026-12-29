@@ -1,0 +1,296 @@
+/// Finds a text field for a take when nothing has focus, and moves the focus to it.
+namespace awaaz.input
+
+/// A text field a take could land in when nothing has focus: where it is and what it is.
+pub struct LandingField {
+    /// The process that owns the field.
+    pid: i32
+    /// What the field is remembered by.
+    print: awaaz.core.BoxPrint
+    /// Whether the field hides its contents, such as a password field.
+    is_secure: bool
+    /// The field's frame in Accessibility coordinates (the top left of the primary display, y down), when it reports one.
+    frame: Option<awaaz.core.Rect>
+    // ADR 0005 D123
+    element: Element
+}
+
+// ADR 0005 D241
+/// The smallest box a take lands in by itself, in points.
+pub const SMALLEST_WIDTH: f64 = 24.0
+pub const SMALLEST_HEIGHT: f64 = 12.0
+
+/// Whether a take may land here without a click: a box with a frame at least the smallest size.
+pub fn is_landable(frame: Option<awaaz.core.Rect>) -> bool {
+    let .Some(r) = frame else { return false }
+    r.width.abs() >= SMALLEST_WIDTH && r.height.abs() >= SMALLEST_HEIGHT
+}
+
+pub fn LandingField.release(move f: LandingField) needs { awaaz.appkit.Objc } { Element.release(move f.element) }
+
+// ADR 0005 D124
+priv const PARENT_STEPS: u64 = 8
+priv const LANDING_DEPTH: u64 = 40
+priv const LANDING_LIMIT: u64 = 3000
+priv const LANDING_BUDGET_NS: u64 = 150_000_000
+priv const WALK_TIMEOUT: f32 = 0.05f32
+
+/// A field found inside this file, before its element is kept.
+priv struct Found {
+    element: awaaz.appkit.Obj
+    print: awaaz.core.BoxPrint
+    is_secure: bool
+    frame: Option<awaaz.core.Rect>
+}
+
+priv fn landing(move f: Found, pid: i32) -> LandingField needs { awaaz.appkit.Objc, Ax } {
+    let Found { element: o, print, is_secure, frame } = f
+    LandingField { pid, print, is_secure, frame, element: keep(o) }
+}
+
+// ADR 0005 D237
+/// The text field at point, in Accessibility coordinates, in the app pid, or none.
+pub fn landing_at(p: awaaz.core.Point, pid: i32) -> Option<LandingField> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(f) = found_at(p, pid) else { return .None }
+    .Some(landing(move f, pid))
+}
+
+priv fn found_at(p: awaaz.core.Point, pid: i32) -> Option<Found> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(hit) = element_at(p) else { return .None }
+    if owner(hit) != .Some(pid) { return .None }
+    let current = hit
+    for _ in 0..=PARENT_STEPS {
+        let _ = Ax.set_timeout(current, TIMEOUT)
+        if text_field(current, pid) is .Some(f) {
+            return if is_landable(f.frame) { .Some(f) } else { .None }
+        }
+        let .Some(parent) = element(current, "AXParent") else { return .None }
+        current = parent
+    }
+    .None
+}
+
+/// The one text field in the front window of pid most like a print, trying prints in order; none when none or a tie.
+pub fn landing_matching(prints: [awaaz.core.BoxPrint], pid: i32) -> Option<LandingField> needs { awaaz.appkit.Objc, Ax, awaaz.appkit.PipeSys } {
+    if prints.len() == 0 { return .None }
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(window) = front_window(pid) else { return .None }
+    let fields = text_fields(window, pid)
+    let all: Vec<awaaz.core.BoxPrint> = [f.print.clone() for f in fields]
+    for print in prints {
+        if print.closest(all) is .Some(i) {
+            let .Ok(f) = try fields.swap_remove(i) else { return .None }
+            return .Some(landing(move f, pid))
+        }
+    }
+    .None
+}
+
+/// The print of the focused element, for remembering where a paste went.
+pub fn focused_print(focused: Option<i32>) -> Option<awaaz.core.BoxPrint> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(o) = focused_ui_element(focused) else { return .None }
+    let .Some(pid) = owner(o) else { return .None }
+    let .Some(f) = text_field(o, pid) else { return .None }
+    .Some(f.print.clone())
+}
+
+// ADR 0005 D239
+/// Whether a click at point (Accessibility coordinates) put the focus in the text field there with nothing selected.
+pub fn click_focused_field(p: awaaz.core.Point) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(hit) = element_at(p) else { return false }
+    let .Some(pid) = owner(hit) else { return false }
+    let .Some(app) = app_element(pid) else { return false }
+    let .Some(focus) = element(app, "AXFocusedUIElement") else { return false }
+    let .Some(f) = text_field(focus, pid) else { return false }
+    if f.is_secure || !click_is_on(p, hit, focus, f.frame) { return false }
+    let .Some(value) = attribute(focus, "AXSelectedTextRange") else { return true }
+    if Ax.type_id(value) != Ax.value_type_id() { return true }
+    let .Some(r) = as_range(value) else { return true }
+    r.length == 0
+}
+
+// ADR 0005 D125
+priv fn click_is_on(p: awaaz.core.Point, hit: awaaz.appkit.Obj, focus: awaaz.appkit.Obj, frame: Option<awaaz.core.Rect>) -> bool needs { awaaz.appkit.Objc, Ax } {
+    if frame is .Some(r) && r.contains(p) { return true }
+    let current = hit
+    for _ in 0..=PARENT_STEPS {
+        if Ax.same(current, focus) { return true }
+        let .Some(parent) = element(current, "AXParent") else { return false }
+        current = parent
+    }
+    false
+}
+
+// ADR 0005 D240
+/// Asks the field's app to focus it; true when the app took the request.
+pub fn LandingField.focus(f: LandingField) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    set_true(f.element.ref, "AXFocused") == AX_SUCCESS
+}
+
+/// Each change of the focused element in the app pid from now on, as events of `kind`; none when the app cannot be watched.
+pub fn focus_changes(pid: i32, kind: u32, pipe: awaaz.appkit.EventPipe) -> Option<ElementChanges> needs { awaaz.appkit.Objc, Ax, Observers } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = app_element(pid) else { return .None }
+    let held = keep(app)
+    let changes = ElementChanges.start(held, ["AXFocusedUIElementChanged"], kind, pipe)
+    Element.release(move held)
+    changes
+}
+
+// ADR 0005 D235
+/// The text box at point in whichever app shows it there, other than excluding, and its AppKit frame; none for none or a password box.
+pub fn ring_frame(p: awaaz.core.Point, excluding: i32) -> Option<awaaz.core.Rect> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(hit) = element_at(p) else { return .None }
+    let .Some(pid) = owner(hit) else { return .None }
+    if pid == excluding { return .None }
+    let .Some(f) = found_at(p, pid) else { return .None }
+    if f.is_secure { return .None }
+    flipped(f.frame, primary_height())
+}
+
+// ADR 0005 D234
+/// The host of the page in the front window of pid, for a browser; none when it reports none.
+pub fn site_in(pid: i32) -> Option<str> needs { awaaz.appkit.Objc, Ax, Urls } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(window) = front_window(pid) else { return .None }
+    let level: Vec<awaaz.appkit.Obj> = [window]
+    for _ in 0..12 {
+        let next = Vec.new<awaaz.appkit.Obj>()
+        for o in level {
+            let _ = Ax.set_timeout(o, WALK_TIMEOUT)
+            if has_role(o, WEB_AREA) {
+                if attribute(o, "AXURL") is .Some(url) && host_of(url) is .Some(host) && !host.is_empty() {
+                    return .Some(host.clone())
+                }
+                continue
+            }
+            if elements(o, "AXChildren") is .Some(children) { next.append_copy(children) }
+        }
+        if next.is_empty() { break }
+        level = next
+    }
+    .None
+}
+
+pub shareable extern service Urls {
+    @objc("host") priv fn host(url: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
+}
+
+priv fn host_of(value: awaaz.appkit.Obj) -> Option<str> needs { awaaz.appkit.Objc, Urls } {
+    if awaaz.appkit.Objc.is_kind(value, awaaz.appkit.Objc.ns_url()) { return awaaz.appkit.text_or_none(Urls.host(value)) }
+    let .Some(s) = awaaz.appkit.string_value(value) else { return .None }
+    let .Some(url) = awaaz.appkit.url_of(s) else { return .None }
+    awaaz.appkit.text_or_none(Urls.host(url))
+}
+
+// ADR 0005 D126
+priv fn front_window(pid: i32) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(app) = app_element(pid) else { return .None }
+    if element(app, "AXFocusedWindow") is .Some(w) { return .Some(w) }
+    if element(app, "AXMainWindow") is .Some(w) { return .Some(w) }
+    // ADR 0005 D127
+    let .Some(windows) = elements(app, "AXWindows") else { return .None }
+    for w in windows {
+        if text(w, "AXSubrole") is .Some(subrole) && subrole == "AXStandardWindow" { return .Some(w) }
+    }
+    if windows.is_empty() { .None } else { .Some(windows[0]) }
+}
+
+priv fn text_field(o: awaaz.appkit.Obj, pid: i32) -> Option<Found> needs { awaaz.appkit.Objc, Ax } {
+    if owner(o) != .Some(pid) { return .None }
+    let .Some(role) = text(o, "AXRole") else { return .None }
+    if !is_text_role(role) { return .None }
+    if attribute(o, "AXEnabled") is .Some(on) && awaaz.appkit.Objc.is_kind(on, awaaz.appkit.Objc.ns_number()) {
+        if !awaaz.appkit.Objc.bool_value(on) { return .None }
+    }
+    let subrole = text(o, "AXSubrole")
+    let classes = texts(o, "AXDOMClassList")
+    // ADR 0005 D128
+    if role == "AXComboBox" {
+        let typed = if classes.is_some() { attribute(o, "AXEditableAncestor").is_some() } else { is_settable(o, "AXValue") }
+        if !typed { return .None }
+    }
+    let is_secure = if subrole is .Some(s) { s == SECURE_FIELD } else { false }
+    .Some(Found {
+        element: o, is_secure, frame: frame(o),
+        print: awaaz.core.BoxPrint {
+            role: role.clone(), subrole, placeholder: text(o, "AXPlaceholderValue"),
+            label: text(o, "AXDescription"), dom_id: text(o, "AXDOMIdentifier"), dom_classes: classes ?? Vec.new<str>(),
+        },
+    })
+}
+
+// ADR 0005 D129
+priv fn text_fields(window: awaaz.appkit.Obj, pid: i32) -> Vec<Found> needs { awaaz.appkit.Objc, Ax, awaaz.appkit.PipeSys } {
+    let deadline = awaaz.appkit.uptime_ns() + LANDING_BUDGET_NS
+    let fields = Vec.new<Found>()
+    let level: Vec<awaaz.appkit.Obj> = [window]
+    let visited: u64 = 0
+    for _ in 0..LANDING_DEPTH {
+        let next = Vec.new<awaaz.appkit.Obj>()
+        for o in level {
+            visited = visited + 1
+            if visited > LANDING_LIMIT || awaaz.appkit.uptime_ns() >= deadline { return fields }
+            // ADR 0005 D130
+            let _ = Ax.set_timeout(o, WALK_TIMEOUT)
+            let role = text(o, "AXRole") ?? ""
+            if role == WEB_AREA {
+                if search_text_fields(o) is .Some(found) {
+                    // ADR 0005 D131
+                    for f in found {
+                        if !is_in_page(o, f) { continue }
+                        if text_field(f, pid) is .Some(field) && is_landable(field.frame) { fields.push(field) }
+                    }
+                    continue
+                }
+            }
+            if is_text_role(role) {
+                if text_field(o, pid) is .Some(field) {
+                    if is_landable(field.frame) { fields.push(field) }
+                    continue
+                }
+            }
+            if elements(o, "AXChildren") is .Some(children) { next.append_copy(children) }
+        }
+        if next.is_empty() { break }
+        level = next
+    }
+    fields
+}
+
+// ADR 0005 D132
+priv fn is_in_page(page: awaaz.appkit.Obj, o: awaaz.appkit.Obj) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let .Some(found) = page_containing(o) else { return false }
+    Ax.same(found, page)
+}
+
+// ADR 0005 D133
+priv fn search_text_fields(web_area: awaaz.appkit.Obj) -> Option<Vec<awaaz.appkit.Obj>> needs { awaaz.appkit.Objc, Ax } {
+    let predicate = awaaz.appkit.ns_dictionary()
+    let number = awaaz.appkit.Objc.ns_number()
+    awaaz.appkit.Objc.put(predicate, awaaz.appkit.ns("AXTextFieldSearchKey"), awaaz.appkit.ns("AXSearchKey"))
+    awaaz.appkit.Objc.put(predicate, awaaz.appkit.Objc.number_i64(number, 200), awaaz.appkit.ns("AXResultsLimit"))
+    awaaz.appkit.Objc.put(predicate, awaaz.appkit.ns("AXDirectionNext"), awaaz.appkit.ns("AXDirection"))
+    awaaz.appkit.Objc.put(predicate, awaaz.appkit.Objc.number_bool(number, false), awaaz.appkit.ns("AXImmediateDescendantsOnly"))
+    // ADR 0005 D134
+    awaaz.appkit.Objc.put(predicate, awaaz.appkit.Objc.number_bool(number, true), awaaz.appkit.ns("AXVisibleOnly"))
+    let _ = Ax.set_timeout(web_area, TIMEOUT)
+    let (_, answer) = asked_with(web_area, "AXUIElementsForSearchPredicate", predicate)
+    let .Some(value) = answer else { return .None }
+    let .Some(found) = elements_of(value) else { return .None }
+    for f in found { let _ = Ax.set_timeout(f, TIMEOUT) }
+    .Some(found)
+}

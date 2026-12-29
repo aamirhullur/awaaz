@@ -1,0 +1,204 @@
+/// The Accessibility C API and the reads every file here shares.
+///
+/// Inside this package an element is an autoreleased `Obj`: `Ax.adopt` takes over the +1 that a
+/// Copy function returns, so a public function opens a pool and forgets about counts. What leaves
+/// the package is an `Element`, which holds its own.
+namespace awaaz.input
+
+pub const AX_SUCCESS: i32 = 0
+pub const AX_INVALID_ELEMENT: i32 = -25202
+pub const AX_CANNOT_COMPLETE: i32 = -25204
+pub const AX_ATTRIBUTE_UNSUPPORTED: i32 = -25205
+pub const AX_NOTIFICATION_ALREADY_REGISTERED: i32 = -25209
+pub const AX_NO_VALUE: i32 = -25212
+pub const AX_PARAMETERIZED_UNSUPPORTED: i32 = -25213
+
+// AXValueType
+priv const VALUE_POINT: u32 = 1
+priv const VALUE_SIZE: u32 = 2
+priv const VALUE_RECT: u32 = 3
+priv const VALUE_RANGE: u32 = 4
+
+pub shareable extern service Ax {
+    /// Autoreleases what a Copy or Create function handed over; none for NULL.
+    priv fn adopt(raw: u64) -> Option<awaaz.appkit.Obj> = "objc_autorelease"
+    /// Keeps an object a callback borrowed until the pool ends; none for NULL.
+    priv fn borrow(raw: u64) -> Option<awaaz.appkit.Obj> = "objc_retainAutorelease"
+    priv fn same(a: awaaz.appkit.Obj, b: awaaz.appkit.Obj) -> bool = "CFEqual"
+    priv fn type_id(o: awaaz.appkit.Obj) -> u64 = "CFGetTypeID"
+    priv fn element_type() -> u64 = "AXUIElementGetTypeID"
+    priv fn value_type_id() -> u64 = "AXValueGetTypeID"
+    priv fn marker_range_type() -> u64 = "AXTextMarkerRangeGetTypeID"
+
+    priv fn is_trusted() -> bool = "AXIsProcessTrusted"
+    priv fn application(pid: i32) -> u64 = "AXUIElementCreateApplication"
+    priv fn system_wide() -> u64 = "AXUIElementCreateSystemWide"
+    priv fn set_timeout(o: awaaz.appkit.Obj, seconds: f32) -> i32 = "AXUIElementSetMessagingTimeout"
+    priv fn pid(o: awaaz.appkit.Obj, mut out: i32) -> i32 = "AXUIElementGetPid"
+    priv fn copy(o: awaaz.appkit.Obj, name: awaaz.appkit.Obj, mut out: u64) -> i32 = "AXUIElementCopyAttributeValue"
+    priv fn copy_many(o: awaaz.appkit.Obj, names: awaaz.appkit.Obj, options: u32, mut out: u64) -> i32 = "AXUIElementCopyMultipleAttributeValues"
+    priv fn copy_with(o: awaaz.appkit.Obj, name: awaaz.appkit.Obj, parameter: awaaz.appkit.Obj, mut out: u64) -> i32 = "AXUIElementCopyParameterizedAttributeValue"
+    priv fn is_settable(o: awaaz.appkit.Obj, name: awaaz.appkit.Obj, mut out: u8) -> i32 = "AXUIElementIsAttributeSettable"
+    priv fn set(o: awaaz.appkit.Obj, name: awaaz.appkit.Obj, value: awaaz.appkit.Obj) -> i32 = "AXUIElementSetAttributeValue"
+    priv fn at_position(o: awaaz.appkit.Obj, x: f32, y: f32, mut out: u64) -> i32 = "AXUIElementCopyElementAtPosition"
+
+    priv fn value_type(v: awaaz.appkit.Obj) -> u32 = "AXValueGetType"
+    priv fn point(v: awaaz.appkit.Obj, kind: u32, mut out: awaaz.appkit.Point) -> bool = "AXValueGetValue"
+    priv fn size(v: awaaz.appkit.Obj, kind: u32, mut out: awaaz.appkit.Size) -> bool = "AXValueGetValue"
+    priv fn rect(v: awaaz.appkit.Obj, kind: u32, mut out: awaaz.appkit.Rect) -> bool = "AXValueGetValue"
+    priv fn range(v: awaaz.appkit.Obj, kind: u32, mut out: awaaz.appkit.Range) -> bool = "AXValueGetValue"
+    priv fn make_range(kind: u32, r: awaaz.appkit.Range) -> u64 = "AXValueCreate"
+
+    priv fn main_display() -> u32 = "CGMainDisplayID"
+    priv fn display_bounds(id: u32) -> awaaz.appkit.Rect = "CGDisplayBounds"
+    priv fn displays_with_point(move p: awaaz.appkit.Point, max: u32, ids: Option<std.ffi.MutPtr<u32>>, mut count: u32) -> i32 = "CGGetDisplaysWithPoint"
+
+    priv fn is_main_thread() -> i32 = "pthread_main_np"
+    priv fn own_pid() -> i32 = "getpid"
+    priv fn kill(pid: i32, signal: i32) -> i32 fails { std.os.Errno } = "kill"
+}
+
+/// Whether the person granted Accessibility.
+pub fn is_trusted() -> bool needs { Ax } { Ax.is_trusted() }
+
+priv const TIMEOUT: f32 = 0.2f32
+
+priv const WEB_AREA: str = "AXWebArea"
+priv const SECURE_FIELD: str = "AXSecureTextField"
+
+/// An element of another app, or of this one on the main thread, that outlives the call that found
+/// it. Give it back with `release`.
+pub struct Element {
+    priv ref: awaaz.appkit.Obj
+    /// The process that owns the element, none when it cannot say.
+    pid: Option<i32>
+}
+
+priv fn keep(o: awaaz.appkit.Obj) -> Element needs { awaaz.appkit.Objc, Ax } {
+    Element { ref: awaaz.appkit.Objc.retain(o), pid: owner(o) }
+}
+
+/// Another reference to the same element.
+pub fn Element.share(e: Element) -> Element needs { awaaz.appkit.Objc } {
+    Element { ref: awaaz.appkit.Objc.retain(e.ref), pid: e.pid }
+}
+
+pub fn Element.release(move e: Element) needs { awaaz.appkit.Objc } { awaaz.appkit.Objc.release(e.ref) }
+
+// ADR 0005 D253
+/// Whether both are the same element.
+pub fn Element.is_same(a: Element, b: Element) -> bool needs { Ax } { Ax.same(a.ref, b.ref) }
+
+priv fn owner(o: awaaz.appkit.Obj) -> Option<i32> needs { Ax } {
+    let pid: i32 = 0
+    if Ax.pid(o, mut pid) == AX_SUCCESS { .Some(pid) } else { .None }
+}
+
+priv fn attribute(o: awaaz.appkit.Obj, name: str) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    let (_, value) = asked(o, name)
+    value
+}
+
+/// The answer's code, and the value when it is a success.
+priv fn asked(o: awaaz.appkit.Obj, name: str) -> (i32, Option<awaaz.appkit.Obj>) needs { awaaz.appkit.Objc, Ax } {
+    let raw: u64 = 0
+    let code = Ax.copy(o, awaaz.appkit.ns(name), mut raw)
+    if code == AX_SUCCESS { (code, Ax.adopt(raw)) } else { (code, .None) }
+}
+
+priv fn asked_with(o: awaaz.appkit.Obj, name: str, parameter: awaaz.appkit.Obj) -> (i32, Option<awaaz.appkit.Obj>) needs { awaaz.appkit.Objc, Ax } {
+    let raw: u64 = 0
+    let code = Ax.copy_with(o, awaaz.appkit.ns(name), parameter, mut raw)
+    if code == AX_SUCCESS { (code, Ax.adopt(raw)) } else { (code, .None) }
+}
+
+priv fn text(o: awaaz.appkit.Obj, name: str) -> Option<str> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(value) = attribute(o, name) else { return .None }
+    awaaz.appkit.string_value(value)
+}
+
+priv fn as_element(o: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> needs { Ax } {
+    if Ax.type_id(o) == Ax.element_type() { .Some(o) } else { .None }
+}
+
+priv fn element(o: awaaz.appkit.Obj, name: str) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(value) = attribute(o, name) else { return .None }
+    as_element(value)
+}
+
+/// The elements of an array attribute, none when it is missing or holds anything else.
+priv fn elements(o: awaaz.appkit.Obj, name: str) -> Option<Vec<awaaz.appkit.Obj>> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(value) = attribute(o, name) else { return .None }
+    elements_of(value)
+}
+
+priv fn elements_of(value: awaaz.appkit.Obj) -> Option<Vec<awaaz.appkit.Obj>> needs { awaaz.appkit.Objc, Ax } {
+    if !awaaz.appkit.Objc.is_kind(value, awaaz.appkit.Objc.ns_array()) { return .None }
+    let count = awaaz.appkit.Objc.count(value)
+    let out = Vec.with_capacity<awaaz.appkit.Obj>(count)
+    for i in 0..count {
+        let .Some(e) = as_element(awaaz.appkit.Objc.at(value, i)) else { return .None }
+        out.push(e)
+    }
+    .Some(out)
+}
+
+/// A list of text, none when the attribute is missing or holds anything else.
+priv fn texts(o: awaaz.appkit.Obj, name: str) -> Option<Vec<str>> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(value) = attribute(o, name) else { return .None }
+    if !awaaz.appkit.Objc.is_kind(value, awaaz.appkit.Objc.ns_array()) { return .None }
+    let out = Vec.new<str>()
+    for i in 0..awaaz.appkit.Objc.count(value) {
+        let .Some(s) = awaaz.appkit.string_value(awaaz.appkit.Objc.at(value, i)) else { return .None }
+        out.push(s.clone())
+    }
+    .Some(out)
+}
+
+priv fn is_settable(o: awaaz.appkit.Obj, name: str) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let settable: u8 = 0
+    Ax.is_settable(o, awaaz.appkit.ns(name), mut settable) == AX_SUCCESS && settable != 0
+}
+
+priv fn set_true(o: awaaz.appkit.Obj, name: str) -> i32 needs { awaaz.appkit.Objc, Ax } {
+    let yes = awaaz.appkit.Objc.number_bool(awaaz.appkit.Objc.ns_number(), true)
+    Ax.set(o, awaaz.appkit.ns(name), yes)
+}
+
+priv fn holds(value: awaaz.appkit.Obj, kind: u32) -> bool needs { Ax } {
+    Ax.type_id(value) == Ax.value_type_id() && Ax.value_type(value) == kind
+}
+
+priv fn as_range(value: awaaz.appkit.Obj) -> Option<awaaz.appkit.Range> needs { Ax } {
+    if !holds(value, VALUE_RANGE) { return .None }
+    let r = awaaz.appkit.Range { location: 0, length: 0 }
+    if Ax.range(value, VALUE_RANGE, mut r) { .Some(r) } else { .None }
+}
+
+priv fn as_rect(value: awaaz.appkit.Obj) -> Option<awaaz.appkit.Rect> needs { Ax } {
+    if !holds(value, VALUE_RECT) { return .None }
+    let r = awaaz.appkit.Rect.new(0.0, 0.0, 0.0, 0.0)
+    if Ax.rect(value, VALUE_RECT, mut r) { .Some(r) } else { .None }
+}
+
+priv fn range_value(lo: i64, hi: i64) -> Option<awaaz.appkit.Obj> needs { Ax } {
+    Ax.adopt(Ax.make_range(VALUE_RANGE, awaaz.appkit.Range { location: lo, length: hi - lo }))
+}
+
+// ADR 0005 D45
+/// The element's frame in Accessibility coordinates: the top left of the primary display, y down.
+priv fn frame(o: awaaz.appkit.Obj) -> Option<awaaz.core.Rect> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(position) = attribute(o, "AXPosition") else { return .None }
+    let .Some(extent) = attribute(o, "AXSize") else { return .None }
+    if !holds(position, VALUE_POINT) || !holds(extent, VALUE_SIZE) { return .None }
+    let at = awaaz.appkit.Point { x: 0.0, y: 0.0 }
+    let size = awaaz.appkit.Size { width: 0.0, height: 0.0 }
+    if !Ax.point(position, VALUE_POINT, mut at) || !Ax.size(extent, VALUE_SIZE, mut size) { return .None }
+    .Some(awaaz.core.Rect { x: at.x, y: at.y, width: size.width, height: size.height })
+}
+
+priv fn core_rect(r: awaaz.appkit.Rect) -> awaaz.core.Rect {
+    awaaz.core.Rect { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height }
+}
+
+priv fn primary_height() -> f64 needs { Ax } { Ax.display_bounds(Ax.main_display()).size.height }

@@ -1,0 +1,243 @@
+// ADR 0005 D213
+/// Reads the focused element through the Accessibility API.
+namespace awaaz.input
+
+// ADR 0005 D112
+@derive(Copy, Eq, Show)
+pub enum FieldValue { None, Text, Other }
+
+@derive(Eq, Show)
+pub struct FocusedElement {
+    pid: i32
+    role: Option<str>
+    subrole: Option<str>
+    value: FieldValue
+    is_value_settable: bool
+    is_selected_text_settable: bool
+    caret: Option<i64>
+    // ADR 0005 D113
+    frame: Option<awaaz.core.Rect>
+    // ADR 0005 D114
+    caret_frame: Option<awaaz.core.Rect>
+}
+
+pub fn is_text_role(role: str) -> bool {
+    role == "AXTextField" || role == "AXTextArea" || role == "AXComboBox"
+}
+
+// ADR 0005 D116
+pub fn FocusedElement.is_editable(f: FocusedElement) -> bool {
+    if f.value is .Other { return false }
+    if f.is_value_settable { return true }
+    let .Some(role) = f.role else { return false }
+    // ADR 0005 D115
+    is_text_role(role) || (role == WEB_AREA && f.is_selected_text_settable)
+}
+
+pub fn FocusedElement.is_secure(f: FocusedElement) -> bool {
+    let .Some(subrole) = f.subrole else { return false }
+    subrole == SECURE_FIELD
+}
+
+// ADR 0005 D117
+pub fn app_kit_rect(r: awaaz.core.Rect, primary_height: f64) -> awaaz.core.Rect {
+    awaaz.core.Rect {
+        x: r.min_x(), y: primary_height - r.max_y(), width: r.width.abs(), height: r.height.abs(),
+    }
+}
+
+pub fn FocusedElement.snapshot(f: FocusedElement) -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot {
+        pid: f.pid, role: (f.role ?? "").clone(), is_editable: f.is_editable(), is_secure: f.is_secure(),
+        caret: f.caret, frame: f.frame, caret_frame: f.caret_frame,
+    }
+}
+
+// ADR 0005 D144
+/// The processes whose tree was asked for. One per app, owned by whoever reads the focus.
+pub struct SeenProcesses { priv pids: Set<i32> }
+
+pub fn SeenProcesses.new() -> SeenProcesses { SeenProcesses { pids: Set.new<i32>() } }
+
+pub fn SeenProcesses.first_sighting(mut s: SeenProcesses, pid: i32) -> bool { s.pids.insert(pid) }
+
+/// The focused element right now, or none when nothing is focused. Only a caller that uses the insertion point passes `locating_caret`: finding the caret on screen can hold a browser for seconds in a long text.
+pub fn focused_element(mut seen: SeenProcesses, focused: Option<i32>, locating_caret: bool) -> Option<FocusedElement> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = focused_app(focused) else { return .None }
+    if owner(app) is .Some(pid) && seen.first_sighting(pid) {
+        let _ = set_true(app, "AXManualAccessibility")
+    }
+    let .Some(field) = focused_in(app) else { return .None }
+    describe(field, locating_caret)
+}
+
+/// `FocusReading.snapshot`.
+pub fn focus_snapshot(mut seen: SeenProcesses, focused: Option<i32>, locating_caret: bool) -> Option<awaaz.core.FocusSnapshot> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(f) = focused_element(mut seen, focused, locating_caret) else { return .None }
+    .Some(f.snapshot())
+}
+
+/// The focused element itself, to watch it or edit it.
+pub fn focused_field_element(focused: Option<i32>) -> Option<Element> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(field) = focused_ui_element(focused) else { return .None }
+    .Some(keep(field))
+}
+
+// ADR 0005 D255
+priv fn focused_ui_element(focused: Option<i32>) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(app) = focused_app(focused) else { return .None }
+    focused_in(app)
+}
+
+priv fn focused_in(app: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(field) = element(app, "AXFocusedUIElement") else { return .None }
+    let _ = Ax.set_timeout(field, TIMEOUT)
+    .Some(field)
+}
+
+// ADR 0005 D43
+priv fn describe(o: awaaz.appkit.Obj, locating_caret: bool) -> Option<FocusedElement> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(pid) = owner(o) else { return .None }
+    let value: FieldValue = match attribute(o, "AXValue") {
+        .None => .None
+        .Some(v) => if awaaz.appkit.Objc.is_kind(v, awaaz.appkit.Objc.ns_string()) { .Text } else { .Other }
+    }
+    let (caret, bounds) = if locating_caret {
+        located_caret(o)
+    } else {
+        (lower(selected_range(o)), Option<awaaz.core.Rect>.None)
+    }
+    let height = primary_height()
+    .Some(FocusedElement {
+        pid, value, caret,
+        role: text(o, "AXRole"), subrole: text(o, "AXSubrole"),
+        is_value_settable: is_settable(o, "AXValue"),
+        is_selected_text_settable: is_settable(o, "AXSelectedText"),
+        frame: flipped(frame(o), height), caret_frame: flipped(bounds, height),
+    })
+}
+
+priv fn flipped(r: Option<awaaz.core.Rect>, height: f64) -> Option<awaaz.core.Rect> {
+    if r is .Some(rect) { .Some(app_kit_rect(rect, height)) } else { .None }
+}
+
+/// A UTF-16 range, as Accessibility counts.
+@derive(Copy, Eq, Show)
+pub struct Units { lo: i64, hi: i64 }
+
+pub fn Units.is_empty(u: Units) -> bool { u.lo == u.hi }
+pub fn Units.count(u: Units) -> i64 { u.hi - u.lo }
+
+priv fn lower(u: Option<Units>) -> Option<i64> { if u is .Some(r) { .Some(r.lo) } else { .None } }
+
+priv fn page_containing(o: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax } {
+    let current = o
+    for _ in 0..64 {
+        let .Some(parent) = element(current, "AXParent") else { return .None }
+        let _ = Ax.set_timeout(parent, TIMEOUT)
+        if has_role(parent, WEB_AREA) { return .Some(parent) }
+        current = parent
+    }
+    .None
+}
+
+priv fn has_role(o: awaaz.appkit.Obj, wanted: str) -> bool needs { awaaz.appkit.Objc, Ax } {
+    let .Some(role) = text(o, "AXRole") else { return false }
+    role == wanted
+}
+
+// ADR 0005 D259
+@derive(Copy, Eq, Show)
+pub enum MarkerBounds { Found(awaaz.core.Rect), Nothing, NoAnswer }
+
+// ADR 0005 D259
+/// What may be asked to find the caret. Each request can hold an app, so each is made only when it is needed.
+pub service CaretRequests {
+    fn by_marker() -> MarkerBounds
+    fn by_offset() -> Option<awaaz.core.Rect>
+    fn is_on_screen(p: awaaz.core.Point) -> bool
+}
+
+// ADR 0005 D259
+pub fn caret_bounds(is_selection_empty: bool) -> Option<awaaz.core.Rect> needs { CaretRequests } {
+    if !is_selection_empty { return CaretRequests.by_offset() }
+    match CaretRequests.by_marker() {
+        .Found(r) => {
+            if !r.is_null() && r.width.abs() > 0.0 && r.width.abs() < r.height.abs()
+                && CaretRequests.is_on_screen(awaaz.core.Point { x: r.mid_x(), y: r.mid_y() }) {
+                return .Some(r)
+            }
+            CaretRequests.by_offset()
+        }
+        .Nothing => CaretRequests.by_offset()
+        .NoAnswer => .None
+    }
+}
+
+priv layer ElementCaret(field: awaaz.appkit.Obj, caret: i64, marker: Option<awaaz.appkit.Obj>): CaretRequests needs { awaaz.appkit.Objc, Ax } {
+    fn by_marker() -> MarkerBounds {
+        let .Some(m) = marker else { return .Nothing }
+        let (code, bounds) = bounds_for(field, "AXBoundsForTextMarkerRange", m)
+        if code == AX_CANNOT_COMPLETE { return .NoAnswer }
+        if bounds is .Some(r) { .Found(r) } else { .Nothing }
+    }
+    // ADR 0005 D46
+    fn by_offset() -> Option<awaaz.core.Rect> {
+        let .Some(parameter) = range_value(caret, caret) else { return .None }
+        let (_, bounds) = bounds_for(field, "AXBoundsForRange", parameter)
+        bounds
+    }
+    fn is_on_screen(p: awaaz.core.Point) -> bool {
+        let count: u32 = 0
+        let at = awaaz.appkit.Point { x: p.x, y: p.y }
+        Ax.displays_with_point(move at, 0, .None, mut count) == 0 && count > 0
+    }
+}
+
+priv fn bounds_for(o: awaaz.appkit.Obj, name: str, parameter: awaaz.appkit.Obj) -> (i32, Option<awaaz.core.Rect>) needs { awaaz.appkit.Objc, Ax } {
+    let (code, value) = asked_with(o, name, parameter)
+    let .Some(v) = value else { return (code, .None) }
+    if as_rect(v) is .Some(r) { (code, .Some(core_rect(r))) } else { (code, .None) }
+}
+
+// ADR 0005 D259
+priv fn located_caret(o: awaaz.appkit.Obj) -> (Option<i64>, Option<awaaz.core.Rect>) needs { awaaz.appkit.Objc, Ax } {
+    let (found, marker) = selection_and_marker(o)
+    let .Some(selection) = found else { return (.None, .None) }
+    let bounds = provide { ElementCaret(o, selection.lo, marker) } { caret_bounds(selection.is_empty()) }
+    (.Some(selection.lo), bounds)
+}
+
+// ADR 0005 D259
+priv fn selection_and_marker(o: awaaz.appkit.Obj) -> (Option<Units>, Option<awaaz.appkit.Obj>) needs { awaaz.appkit.Objc, Ax } {
+    let names = awaaz.appkit.ns_array()
+    // Chromium answers a marker too, whose bounds are wrong; its own attribute tells it apart.
+    for name in ["AXSelectedTextRange", "AXSelectedTextMarkerRange", "ChromeAXNodeId"] {
+        awaaz.appkit.Objc.add(names, awaaz.appkit.ns(name))
+    }
+    let raw: u64 = 0
+    let code = Ax.copy_many(o, names, 0, mut raw)
+    if code == AX_CANNOT_COMPLETE { return (.None, .None) }
+    let answers = if code == AX_SUCCESS { Ax.adopt(raw) } else { Option<awaaz.appkit.Obj>.None }
+    let .Some(values) = answers else { return (selected_range(o), .None) }
+    if awaaz.appkit.Objc.count(values) != 3 { return (selected_range(o), .None) }
+    let marker = awaaz.appkit.Objc.at(values, 1)
+    let is_chromium = Ax.type_id(awaaz.appkit.Objc.at(values, 2)) != Ax.value_type_id()
+    let has_marker = Ax.type_id(marker) == Ax.marker_range_type()
+    (units_of(awaaz.appkit.Objc.at(values, 0)), if has_marker && !is_chromium { .Some(marker) } else { .None })
+}
+
+priv fn selected_range(o: awaaz.appkit.Obj) -> Option<Units> needs { awaaz.appkit.Objc, Ax } {
+    let .Some(value) = attribute(o, "AXSelectedTextRange") else { return .None }
+    units_of(value)
+}
+
+priv fn units_of(value: awaaz.appkit.Obj) -> Option<Units> needs { Ax } {
+    let .Some(r) = as_range(value) else { return .None }
+    if r.length < 0 { return .None }
+    .Some(Units { lo: r.location, hi: r.location + r.length })
+}

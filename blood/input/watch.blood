@@ -1,0 +1,257 @@
+/// Accessibility observers. A notification arrives on the main run loop, and its callback writes
+/// one `Event` whose `extra` is the element, retained; `FieldWatch.event` takes it over.
+namespace awaaz.input
+
+/// `extra` holds the element for all of these; `tag` is its process.
+pub const EVENT_VALUE_CHANGED: u32 = 100
+pub const EVENT_SELECTION_CHANGED: u32 = 101
+pub const EVENT_ELEMENT_DESTROYED: u32 = 102
+pub const EVENT_FOCUS_CHANGED: u32 = 103
+pub const EVENT_FIELD_APP_ACTIVATED: u32 = 104
+pub const EVENT_FIELD_APP_DEACTIVATED: u32 = 105
+
+pub shareable extern service Observers {
+    @c_symbol("awaaz_input_observed") priv fn callback() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
+    priv fn create(pid: i32, f: std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>, mut out: u64) -> i32 = "AXObserverCreate"
+    priv fn add(observer: awaaz.appkit.Obj, o: awaaz.appkit.Obj, name: awaaz.appkit.Obj, refcon: u64) -> i32 = "AXObserverAddNotification"
+    priv fn remove(observer: awaaz.appkit.Obj, o: awaaz.appkit.Obj, name: awaaz.appkit.Obj) -> i32 = "AXObserverRemoveNotification"
+    priv fn source(observer: awaaz.appkit.Obj) -> awaaz.appkit.Obj = "AXObserverGetRunLoopSource"
+    priv fn main_loop() -> awaaz.appkit.Obj = "CFRunLoopGetMain"
+    priv fn add_source(loop_: awaaz.appkit.Obj, source: awaaz.appkit.Obj, mode: awaaz.appkit.Obj) = "CFRunLoopAddSource"
+    priv fn remove_source(loop_: awaaz.appkit.Obj, source: awaaz.appkit.Obj, mode: awaaz.appkit.Obj) = "CFRunLoopRemoveSource"
+}
+
+/// The observer's context is the kind and the pipe's write end in one word, so no memory has to
+/// outlive the last callback.
+priv fn context_word(kind: u32, write_fd: i32) -> u64 { kind.to_u64() << 32 | write_fd.to_u32().to_u64() }
+
+@c_fn("awaaz_input_observed")
+pub fn on_observed(_observer: u64, raw: u64, _name: u64, context: u64) {
+    provide { awaaz.appkit.Objc, Ax, awaaz.appkit.PipeSys } {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let .Some(o) = Ax.borrow(raw) else { return }
+        let kept = awaaz.appkit.Objc.retain(o)
+        let sent = awaaz.appkit.post_event(context.to_u32().to_i32(), awaaz.appkit.Event {
+            kind: (context >> 32).to_u32(), tag: owner(o) ?? -1, at: 0.0,
+            seen_ns: awaaz.appkit.uptime_ns(), extra: kept.address(),
+        })
+        if !sent { awaaz.appkit.Objc.release(kept) }
+    }
+}
+
+/// The modes AppKit makes common. `CFRunLoopAddSource` knows `kCFRunLoopCommonModes` by its address alone, so a source is added to each by name instead.
+priv const MAIN_MODES: [str; 3] = ["kCFRunLoopDefaultMode", "NSEventTrackingRunLoopMode", "NSModalPanelRunLoopMode"]
+
+priv fn join_main_loop(observer: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, Observers } {
+    for mode in MAIN_MODES { Observers.add_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(mode)) }
+}
+
+priv fn leave_main_loop(observer: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, Observers } {
+    for mode in MAIN_MODES { Observers.remove_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(mode)) }
+}
+
+/// The notifications to ask for, and the event each becomes.
+priv const ELEMENT_NOTIFICATIONS: [(str, u32); 3] = [
+    ("AXValueChanged", 100), ("AXSelectedTextChanged", 101), ("AXUIElementDestroyed", 102),
+]
+priv const APP_NOTIFICATIONS: [(str, u32); 3] = [
+    ("AXFocusedUIElementChanged", 103), ("AXApplicationActivated", 104), ("AXApplicationDeactivated", 105),
+]
+
+priv struct Held { field: Element, holds: u64 }
+
+priv struct Observed {
+    pid: i32
+    observer: awaaz.appkit.Obj
+    app: awaaz.appkit.Obj
+    elements: Vec<Held>
+}
+
+/// What a watched field, or the app that owns it, did.
+pub enum FieldEvent {
+    ValueChanged(Element)
+    SelectionChanged(Element)
+    Destroyed(Element)
+    FocusChanged(i32)
+    AppActivated(i32)
+    AppDeactivated(i32)
+}
+
+// ADR 0005 D47
+/// The fields under watch. The main thread owns it.
+pub struct FieldWatch {
+    priv pipe: awaaz.appkit.EventPipe
+    priv observed: Vec<Observed>
+}
+
+pub fn FieldWatch.new(pipe: awaaz.appkit.EventPipe) -> FieldWatch {
+    FieldWatch { pipe, observed: Vec.new<Observed>() }
+}
+
+// ADR 0005 D255
+/// The focused field of the app in front, `front_pid`.
+pub fn field_in_front(front_pid: i32) -> Option<Element> needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(app) = app_element(front_pid) else { return .None }
+    let .Some(field) = focused_in(app) else { return .None }
+    if owner(field).is_none() { return .None }
+    .Some(keep(field))
+}
+
+priv fn FieldWatch.index(w: FieldWatch, pid: i32) -> Option<u64> { w.observed.find_index({ o => o.pid == pid }) }
+
+priv fn held_index(o: Observed, field: Element) -> Option<u64> needs { Ax } {
+    for i in 0..o.elements.len() { if o.elements[i].field.is_same(field) { return .Some(i) } }
+    .None
+}
+
+// ADR 0005 D154
+/// Watches a field and its app; a second watch of the same field is counted. False when a notification is refused, and the caller polls instead.
+pub fn FieldWatch.observe(mut w: FieldWatch, field: Element) -> bool needs { awaaz.appkit.Objc, Ax, Observers } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(pid) = field.pid else { return false }
+    let fd = w.pipe.write_fd
+    if w.index(pid) is .Some(i) {
+        if held_index(w.observed[i], field) is .Some(at) {
+            w.observed[i].elements[at].holds = w.observed[i].elements[at].holds + 1
+            return true
+        }
+        let added = add_all(ELEMENT_NOTIFICATIONS, field.ref, w.observed[i].observer, fd)
+        w.observed[i].elements.push(Held { field: field.share(), holds: 1 })
+        return added
+    }
+    let .Some(app) = app_element(pid) else { return false }
+    let raw: u64 = 0
+    if Observers.create(pid, Observers.callback(), mut raw) != AX_SUCCESS { return false }
+    let .Some(observer) = Ax.adopt(raw) else { return false }
+    let _ = add_all(APP_NOTIFICATIONS, app, observer, fd)
+    let added = add_all(ELEMENT_NOTIFICATIONS, field.ref, observer, fd)
+    join_main_loop(observer)
+    let elements = Vec.new<Held>()
+    elements.push(Held { field: field.share(), holds: 1 })
+    w.observed.push(Observed {
+        pid, observer: awaaz.appkit.Objc.retain(observer), app: awaaz.appkit.Objc.retain(app), elements,
+    })
+    added
+}
+
+priv fn add_all(names: [(str, u32)], o: awaaz.appkit.Obj, observer: awaaz.appkit.Obj, fd: i32) -> bool needs { awaaz.appkit.Objc, Observers } {
+    let all = true
+    for n in names {
+        let code = Observers.add(observer, o, awaaz.appkit.ns(n.0), context_word(n.1, fd))
+        if code != AX_SUCCESS && code != AX_NOTIFICATION_ALREADY_REGISTERED { all = false }
+    }
+    all
+}
+
+priv fn remove_all(names: [(str, u32)], o: awaaz.appkit.Obj, observer: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, Observers } {
+    for n in names { let _ = Observers.remove(observer, o, awaaz.appkit.ns(n.0)) }
+}
+
+pub fn FieldWatch.unobserve(mut w: FieldWatch, field: Element) needs { awaaz.appkit.Objc, Ax, Observers } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(pid) = field.pid else { return }
+    let .Some(i) = w.index(pid) else { return }
+    let .Some(at) = held_index(w.observed[i], field) else { return }
+    w.observed[i].elements[at].holds = w.observed[i].elements[at].holds - 1
+    if w.observed[i].elements[at].holds == 0 {
+        remove_all(ELEMENT_NOTIFICATIONS, field.ref, w.observed[i].observer)
+        let .Ok(gone) = try w.observed[i].elements.remove(at) else { return }
+        Element.release(move gone.field)
+    }
+    if w.observed[i].elements.len() > 0 { return }
+    let .Ok(entry) = try w.observed.remove(i) else { return }
+    let Observed { observer, app, .. } = entry
+    remove_all(APP_NOTIFICATIONS, app, observer)
+    leave_main_loop(observer)
+    awaaz.appkit.Objc.release(observer)
+    awaaz.appkit.Objc.release(app)
+}
+
+/// Reads one drained event, taking over the element it carries; none when it is of another kind
+/// or about nothing watched. The caller releases the element inside.
+pub fn FieldWatch.event(w: FieldWatch, e: awaaz.appkit.Event) -> Option<FieldEvent> needs { awaaz.appkit.Objc, Ax } {
+    if e.kind < EVENT_VALUE_CHANGED || e.kind > EVENT_FIELD_APP_DEACTIVATED { return .None }
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(o) = Ax.adopt(e.extra) else { return .None }
+    let pid = e.tag
+    if e.kind >= EVENT_FOCUS_CHANGED {
+        if pid < 0 { return .None }
+        return match e.kind {
+            104 => .Some(.AppActivated(pid))
+            105 => .Some(.AppDeactivated(pid))
+            _ => .Some(.FocusChanged(pid))
+        }
+    }
+    let _ = Ax.set_timeout(o, TIMEOUT)
+    if pid < 0 {
+        // ADR 0005 D48
+        if e.kind != EVENT_ELEMENT_DESTROYED { return .None }
+        for entry in w.observed {
+            for held in entry.elements {
+                if Ax.same(held.field.ref, o) { return .Some(.Destroyed(held.field.share())) }
+            }
+        }
+        return .None
+    }
+    let field = Element { ref: awaaz.appkit.Objc.retain(o), pid: .Some(pid) }
+    match e.kind {
+        100 => .Some(.ValueChanged(move field))
+        101 => .Some(.SelectionChanged(move field))
+        _ => .Some(.Destroyed(move field))
+    }
+}
+
+// ADR 0005 D251
+/// Watches one element for some notifications, each an event of `kind` (the caller's own, from
+/// `EVENT_CHANGES_FIRST` up) that carries the element in `extra`, as every event here does.
+pub struct ElementChanges {
+    priv observer: awaaz.appkit.Obj
+    priv element: Element
+    priv added: Vec<str>
+}
+
+pub const EVENT_CHANGES_FIRST: u32 = 200
+
+/// None when the element cannot be watched. Call it on the main thread or a worker; the events
+/// come through the main run loop.
+pub fn ElementChanges.start(of: Element, posting: [str], kind: u32, pipe: awaaz.appkit.EventPipe) -> Option<ElementChanges> needs { awaaz.appkit.Objc, Ax, Observers } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let .Some(pid) = of.pid else { return .None }
+    let raw: u64 = 0
+    if Observers.create(pid, Observers.callback(), mut raw) != AX_SUCCESS { return .None }
+    let .Some(observer) = Ax.adopt(raw) else { return .None }
+    let added = Vec.new<str>()
+    for name in posting {
+        if Observers.add(observer, of.ref, awaaz.appkit.ns(name), context_word(kind, pipe.write_fd)) == AX_SUCCESS {
+            added.push(name.clone())
+        }
+    }
+    if added.is_empty() { return .None }
+    join_main_loop(observer)
+    .Some(ElementChanges { observer: awaaz.appkit.Objc.retain(observer), element: of.share(), added })
+}
+
+/// Lets go of the element an `ElementChanges` event carries.
+pub fn release_event_element(e: awaaz.appkit.Event) needs { awaaz.appkit.Objc, Ax } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let _ = Ax.adopt(e.extra)
+}
+
+/// Ends the watch. The removals ask the app, so run it where `request_place` says.
+pub fn ElementChanges.stop(move c: ElementChanges) needs { awaaz.appkit.Objc, Ax, Observers } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    let ElementChanges { observer, element: watched, added } = c
+    leave_main_loop(observer)
+    for name in added { let _ = Observers.remove(observer, watched.ref, awaaz.appkit.ns(name)) }
+    awaaz.appkit.Objc.release(observer)
+    Element.release(move watched)
+}

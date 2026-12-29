@@ -1,0 +1,75 @@
+namespace awaaz.store.mac
+
+/// `kSecAccessControlPrivateKeyUsage`.
+priv const PRIVATE_KEY_USAGE: u64 = 1 << 30
+
+/// The attribute that holds the enclave's sealed form of a key. Its constant, `kSecAttrTokenOID`, is not in the public headers; CryptoKit's `dataRepresentation` is the same bytes.
+priv const SEALED_FORM: str = "toid"
+
+/// A P-256 key that lives in the enclave.
+priv fn enclave_attributes() -> awaaz.appkit.Obj needs { Security } {
+    let d = awaaz.appkit.ns_dictionary()
+    put(d, c"kSecAttrKeyType", constant(c"kSecAttrKeyTypeECSECPrimeRandom"))
+    put(d, c"kSecAttrKeySizeInBits", awaaz.appkit.Objc.number_i64(awaaz.appkit.Objc.ns_number(), 256))
+    put(d, c"kSecAttrTokenID", constant(c"kSecAttrTokenIDSecureEnclave"))
+    d
+}
+
+/// Makes a key that is kept nowhere but in the form it is handed over in; the caller gives it back.
+priv fn made_key() -> u64 needs { Security } fails { awaaz.store.EnclaveError } {
+    let error: u64 = 0
+    let access = SecuritySys.access_control(0, constant(c"kSecAttrAccessibleWhenUnlockedThisDeviceOnly"), PRIVATE_KEY_USAGE, mut error)
+    let .Some(control) = SecuritySys.object(access) else { fail reason(error) }
+    let private_attributes = awaaz.appkit.ns_dictionary()
+    put(private_attributes, c"kSecAttrAccessControl", control)
+    let attributes = enclave_attributes()
+    put(attributes, c"kSecPrivateKeyAttrs", private_attributes)
+    let key = SecuritySys.create_key(attributes, mut error)
+    SecuritySys.release(access)
+    if key == 0 { fail reason(error) }
+    key
+}
+
+/// This Mac's Secure Enclave.
+pub layer SecureEnclave: awaaz.store.Enclave needs { awaaz.appkit.Objc, SecuritySys } {
+    /// Every Mac Awaaz runs on is Apple silicon, whose enclave is always there; a virtual machine's is not, so one key is asked for.
+    fn is_available() -> bool {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        match try made_key() {
+            .Ok(key) => {
+                SecuritySys.release(key)
+                true
+            }
+            .Err(_) => false
+        }
+    }
+    fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let key = made_key()?
+        defer SecuritySys.release(key)
+        let attributes = SecuritySys.attributes_of(key)
+        let .Some(held) = SecuritySys.object(attributes) else { fail awaaz.store.EnclaveError { reason: "the key has no attributes" } }
+        defer SecuritySys.release(attributes)
+        let .Some(form) = awaaz.appkit.Objc.get(held, awaaz.appkit.ns(SEALED_FORM)) else { fail awaaz.store.EnclaveError { reason: "the key has no sealed form" } }
+        awaaz.appkit.bytes_of(form)
+    }
+    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { awaaz.store.EnclaveError } {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        let error: u64 = 0
+        let attributes = enclave_attributes()
+        put(attributes, c"kSecAttrKeyClass", constant(c"kSecAttrKeyClassPrivate"))
+        awaaz.appkit.Objc.put(attributes, awaaz.appkit.ns_data(sealed_form), awaaz.appkit.ns(SEALED_FORM))
+        let key = SecuritySys.key_with_data(awaaz.appkit.ns_data([]), attributes, mut error)
+        if key == 0 { fail reason(error) }
+        defer SecuritySys.release(key)
+        let public_key = SecuritySys.public_key(key)
+        if public_key == 0 { fail awaaz.store.EnclaveError { reason: "the key has no public key" } }
+        defer SecuritySys.release(public_key)
+        let shared = SecuritySys.exchange(key, constant(c"kSecKeyAlgorithmECDHKeyExchangeStandard"), public_key, awaaz.appkit.ns_dictionary(), mut error)
+        if shared == 0 { fail reason(error) }
+        taken(shared) ?? fail awaaz.store.EnclaveError { reason: "the shared secret is no data" }
+    }
+}

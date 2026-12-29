@@ -1,0 +1,82 @@
+/// The smallest whole Awaaz: a menu bar item with its menu, a hotkey, a pill that never takes the
+/// keyboard, and two windows that start hidden, in one process on one loop. See STATUS.txt.
+///
+///     awaaz-shell                 runs until Quit is chosen
+///     awaaz-shell --self-test     plays the menu and the hotkey, prints one JSON line per step
+namespace awaaz.shell
+
+extern service Own { fn getpid() -> i32 = "getpid" }
+
+priv const HOTKEY_ID: i32 = 1
+priv const SPACE: i64 = 49
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let self_test = std.os.args().contains("--self-test")
+    provide {
+        ui.WindowHost, awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys,
+        awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.input.Carbon, std.sys.Threads.Live, std.Unsafe, Own,
+    } { host(self_test) }
+}
+
+priv fn host(self_test: bool) -> u8 needs {
+    ui.WindowHost, awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys,
+    awaaz.appkit.AppSys, awaaz.input.Carbon, std.sys.Stdio, std.sys.Clock, std.sys.Threads, std.Unsafe, Own,
+} {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return 1 }
+    let runner = ui.app.Runner.open<WinId, Msg>()
+    defer runner.close()
+    runner.set_quit_policy(.Explicit)
+
+    let state = State {}
+    let events = Vec.with_capacity<awaaz.appkit.Event>(64)
+
+    // The first turn makes the application and its windows, which are declared hidden. The loop
+    // opens an application as a regular one, whatever LSUIElement says, so this comes right after.
+    if !turn(mut runner, mut state, mut events, pipe, self_test) { return 2 }
+    let _ = awaaz.appkit.set_activation_policy(.Accessory)
+    let target = awaaz.appkit.EventTarget.new(pipe)
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true })
+    let .Some(combos) = awaaz.input.Combos.open(pipe) else { return 2 }
+    let item = awaaz.appkit.StatusItem.open(target)
+    let has_hotkey = combos.register(HOTKEY_ID, SPACE, awaaz.input.FLAG_CONTROL | awaaz.input.FLAG_OPTION)
+    if self_test { say("start", has_hotkey && runner.open_count() == 3, "hotkey $has_hotkey, windows ${runner.open_count()}") }
+
+    let shown = Option<State>.None
+    let steps = SelfTest {}
+    while !state.quits {
+        if awaaz.appkit.active_screen() is .Some(screen) { state.pill_at = pill_origin(screen.visible) }
+        if shown != .Some(state) {
+            item.show(state.icon(), "", "awaaz")
+            if shown is .None || (shown ?? state).is_paused != state.is_paused { item.set_menu(state.menu(), true) }
+            shown = .Some(state)
+        }
+        if self_test { steps.step(mut state, item, pipe) }
+        if !turn(mut runner, mut state, mut events, pipe, self_test) { break }
+    }
+    if self_test { say("quit", state.quits && steps.done == STEPS, "${steps.done} of $STEPS steps") }
+    awaaz.appkit.unwatch_system(target)
+    awaaz.input.Combos.close(move combos)
+    awaaz.appkit.StatusItem.close(move item)
+    if self_test && steps.failed > 0 { 3 } else { 0 }
+}
+
+/// One turn: declares the windows, waits for an event, changes the state and draws. False once the
+/// loop is over. A message from the pipe is sent on rather than applied here, so the loop draws
+/// after it as after a click.
+priv fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut state: State, mut events: Vec<awaaz.appkit.Event>, pipe: awaaz.appkit.EventPipe, self_test: bool) -> bool needs { ui.WindowHost, awaaz.appkit.PipeSys } {
+    runner.next(
+        mut state,
+        { (s, mut sh) -> () =>
+            windows(s, mut sh, pipe.read_fd)
+            if self_test { sh.every("self-test", std.time.millis(500), .Tick) }
+        },
+        draw,
+        { (mut s, move m, mut cmds) -> () =>
+            if m is .Woke {
+                events.clear()
+                let _ = pipe.drain(mut events)
+                for e in events { if message_of(e) is .Some(told) { cmds.send(told) } }
+            } else { s.apply(m) }
+        },
+    )
+}

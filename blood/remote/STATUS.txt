@@ -23,7 +23,8 @@ Different from Swift
 
 macOS
   The macOS branches (the message header's layout, LOCAL_PEERPID, proc_pidinfo, kqueue) are compiled
-  for macos-arm64 to LLVM IR as part of awaaz.command.main and have not been run.
+  for macos-arm64 to LLVM IR, the client in awaaz.command.main and the server in a small program made for
+  that, and have not been run.
 
 Tests: Tests/AwaazRemoteTests
   RemoteServerTests, ReplyTests, OneRequestTests, TurnLimitTests, CancelAnswerTests, MeetFloodTests,

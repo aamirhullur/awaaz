@@ -1,0 +1,11 @@
+/// The macOS app layer: menu bar item, permissions, pasteboard, workspace, spelling, defaults.
+Package {
+    name: "awaaz.appkit"
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["*", "_Block_copy", "_Block_release"]
+        macos: Link {
+            frameworks: ["AppKit", "ServiceManagement", "AVFoundation", "EventKit", "ApplicationServices"]
+        }
+    }
+}
