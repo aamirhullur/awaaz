@@ -46,6 +46,8 @@ pub struct Pill {
     priv width: Lane = Lane.still(0.0)
     priv height: Lane = Lane.still(0.0)
     priv block: Lane = Lane.still(0.0)
+    /// How far above the block's top its text begins, so a line comes in without the ones before it leaping.
+    priv above: Lane = Lane.still(0.0)
     priv slot: Lane = Lane.still(0.0)
     priv words_in: Lane = Lane.still(0.0)
     priv shown: Lane = Lane.still(0.0)
@@ -67,7 +69,7 @@ pub struct Pill {
     priv action_width: f32 = 0.0
 }
 
-pub fn Pill.new() -> Pill { Pill {} }
+pub fn Pill.new() -> Pill { Pill { points: Vec.with_capacity(awaaz.models.LevelHistory.CAPACITY + 2) } }
 
 priv fn move_of(calm: bool, standard: awaaz.look.Move, reduced: awaaz.look.Move) -> awaaz.look.Move { if calm { reduced } else { standard } }
 
@@ -160,12 +162,14 @@ pub fn Pill.follow(mut p: Pill, mut m: awaaz.models.PreviewModel, now_ms: i64) n
     let swaps = m.is_card != p.seen_card
     let (width, height) = p.target(m)
     let block = std.num.min(m.text_height, BLOCK_MAX.to_f64())
+    let above = m.text_height - block
     let slot = if m.is_card { awaaz.look.Panel.TRACE_SLOT_MAX_WIDTH.to_f64() } else { m.levels.pill_slot_width() }
     let grow = move_of(calm, awaaz.look.Motion.PANEL_GROW, awaaz.look.ReducedMotion.PANEL_GROW)
     if still || m.shown_phase is .Notice(_) {
         p.width.jump(width)
         p.height.jump(height)
         p.block.jump(block)
+        p.above.jump(above)
         p.slot.jump(slot)
         p.words_in.jump(if m.is_card { 1.0 } else { 0.0 })
     } else if swaps {
@@ -174,6 +178,7 @@ pub fn Pill.follow(mut p: Pill, mut m: awaaz.models.PreviewModel, now_ms: i64) n
         let tall = move_of(calm, if opens { awaaz.look.Motion.PANEL_GROW } else { CLOSE_HEIGHT }, awaaz.look.ReducedMotion.PANEL_GROW)
         p.height.go(height, tall, now_ms)
         p.block.go(block, tall, now_ms)
+        p.above.go(above, tall, now_ms)
         p.slot.go(slot, grow, now_ms)
         p.words_in.go(if opens { 1.0 } else { 0.0 }, move_of(calm, if opens { OPEN_WORDS } else { awaaz.look.Motion.CONTENT_OUT }, awaaz.look.ReducedMotion.PANEL_GROW), now_ms)
     } else {
@@ -182,6 +187,7 @@ pub fn Pill.follow(mut p: Pill, mut m: awaaz.models.PreviewModel, now_ms: i64) n
         p.slot.go(slot, wide, now_ms)
         p.height.go(height, grow, now_ms)
         p.block.go(block, grow, now_ms)
+        p.above.go(above, grow, now_ms)
     }
     p.shown.go(
         if m.is_presented { 1.0 } else { 0.0 }
@@ -337,7 +343,7 @@ pub fn Pill.is_hidden(p: Pill) -> bool { p.shown.to == 0.0 && p.shown.rests(p.no
 pub fn Pill.next_frame_ms(p: Pill, m: awaaz.models.PreviewModel) -> Option<i64> {
     let now = p.now_ms
     if p.is_hidden() && !m.is_presented { return .None }
-    let rests = p.width.rests(now) && p.height.rests(now) && p.block.rests(now) && p.slot.rests(now) && p.words_in.rests(now)
+    let rests = p.width.rests(now) && p.height.rests(now) && p.block.rests(now) && p.above.rests(now) && p.slot.rests(now) && p.words_in.rests(now)
         && p.shown.rests(now) && p.aside.rests(now) && p.badge.rests(now) && p.hint_in.rests(now)
         && p.caption.rests(now) && p.indicator.rests(now) && p.trailing_swap.rests(now) && now >= p.settles_ms && now > p.trace_ms + TRACE_REST_MS
     if !rests { return .Some(now) }

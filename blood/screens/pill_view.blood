@@ -11,22 +11,11 @@ pub enum PillMsg {
     Drag { kind: ui.DragKind }
 }
 
-/// The colors of one frame. What a window shows of a color that lets the desktop through is mixed by the window server in the colors' own scale, not in
-/// linear light as the GPU does, so a card that fades has its colors made for that.
 @derive(Copy)
-priv struct Paint { look: awaaz.look.Look, contrast: bool, opacity: f32 }
+priv struct Paint { look: awaaz.look.Look, contrast: bool }
 
-priv fn dimmed(c: f32, opacity: f32) -> f32 {
-    let encoded: f32 = if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.pow(1.0 / 2.4) - 0.055 }
-    let part = encoded * opacity
-    (if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).pow(2.4) }) / opacity
-}
-
-/// `ink` at `alpha` over `on`, as this frame's card shows it.
-priv fn Paint.over(p: Paint, ink: ui.Color, alpha: f32, on: ui.Color) -> ui.Color {
-    let c = if alpha >= 1.0 { ink } else { awaaz.look.wash(ink, alpha, on) }
-    if p.opacity >= 1.0 || p.opacity <= 0.0 { c } else { ui.Color { r: dimmed(c.r, p.opacity), g: dimmed(c.g, p.opacity), b: dimmed(c.b, p.opacity), a: c.a } }
-}
+/// `ink` at `alpha` over `on`.
+priv fn Paint.over(_p: Paint, ink: ui.Color, alpha: f32, on: ui.Color) -> ui.Color { if alpha >= 1.0 { ink } else { awaaz.look.wash(ink, alpha, on) } }
 
 /// `ink` at `alpha` over the card.
 priv fn Paint.on_card(p: Paint, ink: ui.Color, alpha: f32) -> ui.Color { p.over(ink, alpha, p.look.surface_elevated()) }
@@ -38,14 +27,17 @@ const RING: f32 = awaaz.look.Panel.EDGE_WIDTH
 const HEADROOM: f32 = 12.0
 const BLACK: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
 
-/// Draws the card at the bottom of the window, `INSET` from its edges.
+/// How much wider the engine's corner has to be to look like SwiftUI's continuous one of the same radius.
+const CORNER: f32 = 1.25
+
+/// Draws the card at the bottom of the window, `INSET` from its edges, and at full strength: the window itself takes `Pill.opacity`. The engine fades every
+/// layer of a card on its own on a Mac, and mixes them in linear light, which shows the card's shadow and its words wrong.
 pub fn pill_view(l: awaaz.look.Look, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel) { pill_view_in(l, mut v, p, m, INSET) }
 
 /// The same with another margin around the card.
 fn pill_view_in(l: awaaz.look.Look, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.PreviewModel, margin: f32) {
-    let opacity = p.opacity(m)
-    if opacity <= 0.001 { return }
-    let paint = Paint { look: l, contrast: p.increased_contrast, opacity }
+    if p.opacity(m) <= 0.001 { return }
+    let paint = Paint { look: l, contrast: p.increased_contrast }
     let size = p.size()
     v.col("pill", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: margin - RING } }) { mut v => card(paint, mut v, p, m, size) }
 }
@@ -57,7 +49,7 @@ priv fn card(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, m: awaaz.models.Pre
     let scale: f32 = if flies { 1.0 - (1.0 - awaaz.look.Panel.DISPATCH_SCALE) * m.dispatch.progress.to_f32() }
         else if p.calm { 1.0 } else { awaaz.look.Panel.SHOW_SCALE + (1.0 - awaaz.look.Panel.SHOW_SCALE) * shown }
     let anchor_y = (HEADROOM + RING + (if flies { size.h / 2.0 } else { size.h })) / total
-    let group = v.style(ui.Style { scale, anchor_y, opacity: paint.opacity, group_opacity: paint.opacity < 1.0 })
+    let group = v.style(ui.Style { scale, anchor_y })
     v.stack("card", ui.Box { style: group, ..ui.Box.fixed(size.w + 2.0 * RING, total) }) { mut v =>
         surface(paint, mut v, size)
         at(mut v, "content", RING, HEADROOM + RING) { mut v =>
@@ -80,7 +72,7 @@ priv fn at(mut v: ui.View<PillMsg>, key: str, x: f32, y: f32, body: |mut ui.View
 priv fn surface(paint: Paint, mut v: ui.View<PillMsg>, size: ui.Size) {
     let l = paint.look
     let fill = paint.on_card(l.surface_elevated(), 1.0)
-    let radius = awaaz.look.Panel.CORNER_RADIUS
+    let radius = awaaz.look.Panel.CORNER_RADIUS * CORNER
     let deep = v.style(ui.Style {
         bg: .Some(fill), radius, squircle: true, shadow_blur: awaaz.look.Panel.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR
         shadow_dy: awaaz.look.Panel.SHADOW_OFFSET, shadow_alpha: l.panel_shadow()
@@ -146,8 +138,9 @@ priv fn words(paint: Paint, mut v: ui.View<PillMsg>, p: Pill, size: ui.Size, kep
     let share = p.words_in.at(p.now_ms).max(0.0).min(1.0).to_f32() * kept
     let count = laid.ends.len()
     let tall = count.to_f32() * pitch
-    // Twenty points to a line, of which the last one's bottom point is not the text's own.
-    window_on(mut v, "words", size, size.h - tall + 1.0) { mut v =>
+    // Twenty points to a line, of which the first one's top point is not the text's own. Lines long gone are not in `laid`.
+    let top = laid.height() - p.above.at(p.now_ms).to_f32() - tall
+    window_on(mut v, "words", size, top) { mut v =>
         v.col("lines", ui.Box { pad: ui.Insets { left: awaaz.look.Panel.PADDING_HORIZONTAL }, ..ui.Box.fixed(size.w, tall) }) { mut v =>
             if share > 0.001 && size.h > 0.0 { for i in 0..count { line(paint, mut v, laid, i, p.calm, p.now_ms, share) } }
         }

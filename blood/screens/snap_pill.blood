@@ -146,15 +146,19 @@ fn snap_pill(name: str, dark: bool, width: u64, height: u64, out: str) -> Option
     let scene = ui.Scene.open<SnapMsg>(256, w, h)
     let sheet: Vec<u8> = []
     if name == "miniPill-recording" || name == "miniPill-ready" || name == "miniPill-paused" {
-        shoot(mut scene, mut window, look, mut sheet) { mut v => mini_picture(name, look, mut v) }
+        shoot(mut scene, mut window, look, mut sheet, 1.0, true) { mut v => mini_picture(name, look, mut v) }
     } else if posed(name) is .Some(posed) {
         let m = move posed
         let p = Pill.new()
         m.is_presented = true
         // Swift's pictures hold the countdown at its start.
         m.carry_started_at_ms = .Some(Sample.NOW_MS)
-        provide { WindowText(window.host_handle()) } { p.follow(mut m, Sample.NOW_MS) }
-        shoot(mut scene, mut window, look, mut sheet) { mut v => v.scope("p", |move _: PillMsg| -> SnapMsg { .Ignored }) { mut v => pill_view_in(look, mut v, p, m, PICTURE_MARGIN) } }
+        provide { WindowText(window.host_handle()) } {
+            // Seen first long ago, so that it has come all the way.
+            p.follow(mut m, LONG_AGO)
+            p.follow(mut m, Sample.NOW_MS)
+        }
+        shoot(mut scene, mut window, look, mut sheet, p.opacity(m), false) { mut v => v.scope("p", |move _: PillMsg| -> SnapMsg { .Ignored }) { mut v => pill_view_in(look, mut v, p, m, PICTURE_MARGIN) } }
     } else {
         let story = beats(name)
         if story.is_empty() { return .Some("no picture is called $name") }
@@ -175,7 +179,7 @@ fn snap_pill(name: str, dark: bool, width: u64, height: u64, out: str) -> Option
                     now += FILM_STEP_MS
                     step_film(mut p, mut m, mut panel, screen, now, window.host_handle())
                 }
-                shoot(mut scene, mut window, look, mut sheet) { mut v => v.scope("p", |move _: PillMsg| -> SnapMsg { .Ignored }) { mut v => pill_view_in(look, mut v, p, m, PICTURE_MARGIN) } }
+                shoot(mut scene, mut window, look, mut sheet, p.opacity(m), false) { mut v => v.scope("p", |move _: PillMsg| -> SnapMsg { .Ignored }) { mut v => pill_view_in(look, mut v, p, m, PICTURE_MARGIN) } }
             }
         }
     }
@@ -198,7 +202,7 @@ fn mini_picture(name: str, look: awaaz.look.Look, mut v: ui.View<SnapMsg>) {
     let status: awaaz.models.MiniPillStatus = match name {
         "miniPill-ready" => .Ready
         "miniPill-paused" => .Paused
-        _ => .Recording("Meet call")
+        _ => .Recording("Zoom call")
     }
     v.col("around", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
         v.scope("m", |move _: FrameMsg| -> SnapMsg { .Ignored }) { mut v => mini_pill(look, mut v, Sidebar { status: status.clone() }) }
@@ -206,13 +210,13 @@ fn mini_picture(name: str, look: awaaz.look.Look, mut v: ui.View<SnapMsg>) {
 }
 
 /// Draws on black and on white, and adds what a window without a background shows over the page's color to `sheet`.
-fn shoot(mut scene: ui.Scene<SnapMsg>, mut window: ui.Window, look: awaaz.look.Look, mut sheet: Vec<u8>, draw: |mut ui.View<SnapMsg>| -> ()) needs { ui.WindowHost } {
+fn shoot(mut scene: ui.Scene<SnapMsg>, mut window: ui.Window, look: awaaz.look.Look, mut sheet: Vec<u8>, opacity: f32, is_solid: bool, draw: |mut ui.View<SnapMsg>| -> ()) needs { ui.WindowHost } {
     let size = window.pixel_size()
     let bytes = size.w.to_u64() * size.h.to_u64() * 4
     let on_black: Vec<u8> = Vec.filled(bytes, 0)
     let on_white: Vec<u8> = Vec.filled(bytes, 0)
     for side in 0..2 {
-        let under = ui.Color.from_rgb(if side == 0 { 0x000000 } else { 0xFFFFFF }, 1.0)
+        let under = if is_solid { look.background() } else { ui.Color.from_rgb(if side == 0 { 0x000000 } else { 0xFFFFFF }, 1.0) }
         for _ in 0..FRAMES {
             scene.invalidate()
             let kind = scene.step_host_with((), mut window) { _, mut v =>
@@ -230,7 +234,8 @@ fn shoot(mut scene: ui.Scene<SnapMsg>, mut window: ui.Window, look: awaaz.look.L
         let mixed: [f32; 3] = [0.0; 3]
         for k in 0..3 {
             let through = linear(on_white[i + k]) - linear(on_black[i + k])
-            mixed[k] = on_black[i + k].to_f32() + std.num.clamp(through, 0.0, 1.0) * below[k]
+            let card = on_black[i + k].to_f32() + std.num.clamp(through, 0.0, 1.0) * below[k]
+            mixed[k] = below[k] + (card - below[k]) * opacity
         }
         for k in 0..3 { sheet.push(std.num.clamp(mixed[2 - k].round(), 0.0, 255.0).to_u8()) }
         sheet.push(255)
