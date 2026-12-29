@@ -1,0 +1,279 @@
+/// An app to serve, a rig to serve it in, and a connection that reads as a test does.
+namespace awaaz.remote
+
+bundle Machine = { std.os.Libc, Messages, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Poll.Live, std.Log.Null, std.tasks.PoolTasks }
+bundle Ground = { Sockets, std.sys.Fs, std.sys.Clock, std.Log }
+
+@derive(Eq, Show)
+enum Step { Update(TranscriptUpdate), Finish(Transcript), Fail(TranscribeFailure) }
+
+struct Heard { request: TranscribeRequest, audio: i32, content: Vec<u8>, call: RemoteCall }
+
+/// Open from the start unless it was made shut.
+struct Gate { is_open: std.sync.Atomic<bool> }
+
+fn Gate.new(is_open: bool) -> Gate { Gate { is_open: std.sync.Atomic.new(is_open) } }
+fn Gate.wait(g: Gate) needs { std.sys.Clock } { while !g.is_open.load(.Acquire) { std.sys.Clock.sleep(std.time.nanos(100_000)) } }
+fn Gate.open(g: Gate) { g.is_open.store(true, .Release) }
+
+struct FakeState { allowed: Vec<awaaz.core.Access>, asks: Vec<Ask> = [], reply: Result<Reply, TranscribeFailure> = .Ok(Reply {}) }
+
+@derive(Copy, Eq, Show)
+struct Shut { meet: bool = false, ask: bool = false, status: bool = false, reads: bool = false }
+
+struct Fake {
+    state: std.sync.Mutex<FakeState>
+    report: RemoteStatus
+    calls: std.sync.Channel<Heard>
+    steps: std.sync.Channel<Step>
+    endings: std.sync.Channel<Option<TranscribeFailure>>
+    signals: std.sync.Channel<(MeetSignal, u64)>
+    entered: std.sync.Channel<MeetSignal>
+    askings: std.sync.Channel<Ask>
+    status_asked: std.sync.Channel<bool>
+    /// A read that has its answer and has not handed it over.
+    answered: std.sync.Channel<bool>
+    meet_gate: Gate
+    ask_gate: Gate
+    status_gate: Gate
+    read_gate: Gate
+}
+
+fn Fake.new(allowed: [awaaz.core.Access], shut: Shut) -> Fake {
+    Fake {
+        state: std.sync.Mutex.new(FakeState { allowed: allowed.to_vec() })
+        report: RemoteStatus { app_version: "9.9", english: .Ready, take_running: false }
+        calls: std.sync.Channel.new(0), steps: std.sync.Channel.new(0), endings: std.sync.Channel.new(0), signals: std.sync.Channel.new(0)
+        entered: std.sync.Channel.new(0), askings: std.sync.Channel.new(0), status_asked: std.sync.Channel.new(0), answered: std.sync.Channel.new(0)
+        meet_gate: Gate.new(!shut.meet), ask_gate: Gate.new(!shut.ask), status_gate: Gate.new(!shut.status), read_gate: Gate.new(!shut.reads)
+    }
+}
+
+fn Fake.all() -> Fake { Fake.new(awaaz.core.ALL_ACCESS, Shut {}) }
+
+fn Fake.open_all(f: Fake) {
+    f.meet_gate.open()
+    f.ask_gate.open()
+    f.status_gate.open()
+    f.read_gate.open()
+}
+
+fn Fake.release(move f: Fake) {
+    let Fake { state, calls, steps, endings, signals, entered, askings, status_asked, answered, meet_gate, ask_gate, status_gate, read_gate, .. } = move f
+    let _ = std.sync.Mutex.into_inner(move state)
+    std.sync.Channel.release(move calls)
+    std.sync.Channel.release(move steps)
+    std.sync.Channel.release(move endings)
+    std.sync.Channel.release(move signals)
+    std.sync.Channel.release(move entered)
+    std.sync.Channel.release(move askings)
+    std.sync.Channel.release(move status_asked)
+    std.sync.Channel.release(move answered)
+    for move_gate in [meet_gate.is_open.load(.Acquire), ask_gate.is_open.load(.Acquire), status_gate.is_open.load(.Acquire), read_gate.is_open.load(.Acquire)] { let _ = move_gate }
+}
+
+fn Fake.allow(f: Fake, kinds: [awaaz.core.Access]) { f.state.with { mut s => s.allowed = kinds.to_vec() } }
+fn Fake.asks(f: Fake) -> Vec<Ask> { f.state.with { s => s.asks.clone() } }
+fn Fake.answer(f: Fake, move reply: Result<Reply, TranscribeFailure>) { f.state.with { mut s => s.reply = move reply } }
+fn Fake.step(f: Fake, move step: Step) { let _ = f.steps.send(move step) }
+
+/// The longest a test waits for anything, so a fault fails it instead of leaving it waiting.
+const PATIENCE_NS: u64 = 20_000_000_000
+
+fn first<T: std.Portable>(ch: std.sync.Channel<T>) -> Option<T> { ch.recv_timeout(PATIENCE_NS).ok() }
+
+layer Hearing(f: Fake): RemoteHearing needs { std.os.Libc, std.sys.Clock } {
+    fn status() -> RemoteStatus {
+        let _ = f.status_asked.send(true)
+        f.status_gate.wait()
+        f.report.clone()
+    }
+    fn transcribe(request: TranscribeRequest, audio: i32, server: RemoteServer, call: RemoteCall) -> Transcript fails { TranscribeFailure } {
+        while f.steps.try_recv() is .Ok(_) {}
+        let content: [u8; 64] = [0; 64]
+        let count = std.os.Libc.pread(audio, mut content, 0) ?? 0
+        let _ = f.calls.send(Heard { request: request.clone(), audio, content: content[0..count.to_u64()].to_vec(), call })
+        while true {
+            if server.is_cancelled(call) { break }
+            match f.steps.recv_timeout(500_000) {
+                .Ok(step) => match step {
+                    .Update(update) => server.update(call, update)
+                    .Finish(transcript) => {
+                        let _ = f.endings.send(.None)
+                        return transcript.clone()
+                    }
+                    .Fail(failure) => {
+                        let _ = f.endings.send(.Some(failure))
+                        fail failure
+                    }
+                }
+                .Err(_) => ()
+            }
+        }
+        let _ = f.endings.send(.Some(.Cancelled))
+        fail .Cancelled
+    }
+    fn allows(ask: Ask) -> bool {
+        let allowed = f.state.with { mut s =>
+            s.asks.push(ask.clone())
+            s.allowed.contains(ask.access())
+        }
+        let _ = f.askings.send(ask.clone())
+        f.ask_gate.wait()
+        allowed
+    }
+    fn meetings(request: MeetingsRequest) -> Reply fails { TranscribeFailure } {
+        let reply = f.state.with { s => s.reply.clone() }
+        let _ = f.answered.send(true)
+        f.read_gate.wait()
+        reply?
+    }
+    fn meet(signal: MeetSignal, call: u64) {
+        let _ = f.entered.send(signal.clone())
+        f.meet_gate.wait()
+        let _ = f.signals.send((signal.clone(), call))
+    }
+}
+
+struct Rig { dir: std.r#test.TempDir, folder: str, server: RemoteServer }
+
+/// A private folder, its path short enough for a socket's.
+fn make_folder() -> std.r#test.TempDir needs { std.sys.Fs, std.sys.Env, std.sys.Random, Sockets } fails { std.sys.IoError, std.os.Errno } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    change_mode(dir.path(), 0o700)?
+    dir
+}
+
+fn Rig.new(limits: ServerLimits) -> Rig needs { std.sys.Fs, std.sys.Env, std.sys.Random, Sockets } fails { std.sys.IoError, std.os.Errno } { Rig.for_user(.None, limits)? }
+
+fn Rig.for_user(user: Option<u32>, limits: ServerLimits) -> Rig needs { std.sys.Fs, std.sys.Env, std.sys.Random, Sockets } fails { std.sys.IoError, std.os.Errno } {
+    let dir = make_folder()?
+    let folder = dir.path()
+    let server = RemoteServer.new("$folder/$SOCKET_NAME", user, limits)
+    assert (try server.start()) == Result.Ok(())
+    Rig { dir, folder, server }
+}
+
+fn Rig.release(move r: Rig) needs { Ground, std.sys.Env } {
+    let Rig { dir, server, .. } = move r
+    server.stop()
+    server.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+/// A server with `f` as its app, serving while `body` runs; then every gate opens and it stops.
+@inline
+fn Fake.served(f: Fake, user: Option<u32>, limits: ServerLimits, body: |Rig| -> () from { body }) needs { Ground, std.sys.Env, std.sys.Random, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.os.Errno } {
+    let rig = Rig.for_user(user, limits)?
+    let server: view RemoteServer = rig.server
+    provide { Hearing(f) } {
+        scope {
+            let serving = fork { (try server.serve()) is .Ok(_) }
+            body(rig)
+            f.open_all()
+            server.stop()
+            assert std.tasks.Task.join_ok(move serving)
+        }
+    }
+    rig.release()
+}
+
+fn next_call(f: Fake) -> Heard {
+    let call = first(f.calls)
+    assert call is .Some(_)
+    call ?? Heard { request: TranscribeRequest {}, audio: -1, content: [], call: RemoteCall { id: 0, token: 0, live: false } }
+}
+
+fn Fake.next_signal(f: Fake) -> Option<MeetSignal> { first(f.signals).map({ move s => s.0 }) }
+
+fn kinds(f: Fake) -> Vec<AskKind> {
+    let out: Vec<AskKind> = []
+    for ask in f.asks() { out.push(ask.what) }
+    out
+}
+
+/// Both ends of a stream; the far end reads as ended once every copy of the near one is closed.
+fn stream_pair() -> (i32, i32) needs { std.os.Libc } {
+    match move (try std.os.unix_pair()) {
+        .Ok((near, far)) => (std.os.into_raw(move near), std.os.into_raw(move far))
+        .Err(_) => {
+            assert false
+            (-1, -1)
+        }
+    }
+}
+
+/// Whether the far end `fd` reads as ended before the test's patience does; it closes `fd`.
+fn closed_everywhere(fd: i32) -> bool needs { Ground } {
+    let batch = std.os.poll_batch(fd, std.os.POLLIN)
+    let _ = try std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 20_000)
+    let _ = try std.os.fcntl_nonblocking(fd, true)
+    let byte: [u8; 1] = [0]
+    let ended = (try std.os.Libc.read(fd, mut byte)) is .Ok(0)
+    close_files([fd])
+    ended
+}
+
+fn Rig.connect(r: Rig) -> RemoteClient needs { Sockets } { connected(r.server.path) }
+
+fn connected(path: str) -> RemoteClient needs { Sockets } {
+    match try RemoteClient.connect(path) {
+        .Ok(client) => client
+        .Err(e) => {
+            assert Option.Some(e) is .None
+            RemoteClient { socket: LineSocket.new(-1, 0, 0) }
+        }
+    }
+}
+
+/// The next event; a test that waits too long fails here.
+fn next_event(mut c: RemoteClient) -> Option<Event> needs { Ground } {
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    while !c.has_line() && !c.is_over() {
+        assert std.sys.Clock.now() < end
+        let _ = c.wait(NO_FILE, .Some(1_000_000_000))
+    }
+    if !c.has_line() { return .None }
+    let taken = try c.take()
+    assert taken is .Ok(_)
+    taken.ok()
+}
+
+fn asked(mut c: RemoteClient, request: Request) -> Option<Event> needs { Ground } {
+    c.send(request, NO_FILE)
+    next_event(mut c)
+}
+
+/// Sends a transcribe with an open file of nothing.
+fn transcribe(mut c: RemoteClient, request: TranscribeRequest) needs { Ground } {
+    let null = opened("/dev/null")
+    c.send(.Transcribe(request.clone()), null)
+    close_files([null])
+}
+
+fn opened(path: str) -> i32 needs { std.os.Libc } {
+    let fd = try std.os.open(path, std.os.O_RDONLY | std.os.O_CLOEXEC, 0)
+    match move fd {
+        .Ok(fd) => std.os.into_raw(move fd)
+        .Err(_) => {
+            assert false
+            -1
+        }
+    }
+}
+
+fn asked_transcribe(mut c: RemoteClient) -> Option<Event> needs { Ground } {
+    transcribe(mut c, TranscribeRequest {})
+    next_event(mut c)
+}
+
+fn bytes_line(text: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    out.push_byte('\n')
+    out
+}
+
+fn update(text: str) -> TranscriptUpdate { TranscriptUpdate { text: text.clone() } }
+fn transcript(text: str, ns: u64, engine: Engine) -> Transcript { Transcript { text: text.clone(), heard_ns: ns, engine } }

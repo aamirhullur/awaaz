@@ -1,0 +1,252 @@
+namespace awaaz.remote
+
+const HELLO: str = "Hello world."
+
+fn heard() -> Event { .Finished(transcript(HELLO, 2_500_000_000, .Parakeet)) }
+fn finish() -> Step { .Finish(transcript(HELLO, 2_500_000_000, .Parakeet)) }
+
+test "status reports the app" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert asked(mut c, .Status) == Option.Some(Event.Status(fake.report.clone()))
+            c.close()
+        })?
+    }
+}
+
+test "a live transcribe sends updates then finishes" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            let request = TranscribeRequest { locale: .Some("en-US"), shaped: false, live: true }
+            transcribe(mut c, request)
+            assert next_call(fake).request == request
+            fake.step(.Update(update("hel")))
+            fake.step(.Update(update("Hello wor")))
+            fake.step(finish())
+            assert next_event(mut c) == Option.Some(Event.Update(update("hel")))
+            assert next_event(mut c) == Option.Some(Event.Update(update("Hello wor")))
+            assert next_event(mut c) == Option.Some(heard())
+            c.close()
+        })?
+    }
+}
+
+test "a transcribe that is not live sends no updates" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest {})
+            let _ = next_call(fake)
+            fake.step(.Update(update("Hello")))
+            fake.step(finish())
+            assert next_event(mut c) == Option.Some(heard())
+            c.close()
+        })?
+    }
+}
+
+test "a second request is busy until the first ends" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let one = rig.connect()
+            let two = rig.connect()
+            transcribe(mut one, TranscribeRequest {})
+            let _ = next_call(fake)
+            assert asked_transcribe(mut two) == Option.Some(Event.Failed(.Busy))
+            assert asked_transcribe(mut one) == Option.Some(Event.Failed(.Busy))
+            fake.step(.Fail(.UnsupportedAudio))
+            assert next_event(mut one) == Option.Some(Event.Failed(.UnsupportedAudio))
+            transcribe(mut two, TranscribeRequest {})
+            let _ = next_call(fake)
+            fake.step(finish())
+            assert next_event(mut two) == Option.Some(heard())
+            one.close()
+            two.close()
+        })?
+    }
+}
+
+test "cancel stops the request" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest {})
+            let _ = next_call(fake)
+            assert asked(mut c, .Cancel) == Option.Some(Event.Failed(.Cancelled))
+            assert first(fake.endings) == Option.Some(Option.Some(TranscribeFailure.Cancelled))
+            c.close()
+        })?
+    }
+}
+
+test "closing the connection cancels the request" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest {})
+            let _ = next_call(fake)
+            c.close()
+            assert first(fake.endings) == Option.Some(Option.Some(TranscribeFailure.Cancelled))
+        })?
+    }
+}
+
+test "a bad line is rejected and the connection still works" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send_line(bytes_line("not json"), NO_FILE)
+            assert next_event(mut c) == Option.Some(Event.Rejected(.UnreadableLine))
+            c.send_line(bytes_line("{\"v\":1,\"type\":\"transcribe\"}"), NO_FILE)
+            assert next_event(mut c) == Option.Some(Event.Rejected(.NoFile))
+            c.send_line(bytes_line("x".repeat(70_000)), NO_FILE)
+            assert next_event(mut c) == Option.Some(Event.Rejected(.LineTooLong))
+            assert asked(mut c, .Status) == Option.Some(Event.Status(fake.report.clone()))
+            c.close()
+        })?
+    }
+}
+
+test "a peer on a newer protocol is told so" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send_line(bytes_line("{\"v\":2,\"type\":\"listen\",\"source\":\"mic\"}"), NO_FILE)
+            assert next_event(mut c) == Option.Some(Event.Rejected(.NewerProtocol))
+            c.close()
+        })?
+    }
+}
+
+test "a peer run by another user is refused" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.Some(own_user() + 1), ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert asked(mut c, .Status) is .None
+            c.close()
+        })?
+    }
+}
+
+test "the socket is only for its owner" {
+    provide { Machine } {
+        let rig = Rig.new(ServerLimits {})?
+        defer rig.release()
+        let info = std.os.lstat(rig.server.path)?
+        assert std.sys.stat_mode(info).to_u32() == 0o140600
+        assert std.sys.stat_uid(info) == own_user()
+    }
+}
+
+fn started(s: RemoteServer) -> Result<(), RemoteError> needs { Sockets } { try s.start() }
+
+fn answers_once(server: RemoteServer, fake: Fake) needs { Serving, std.tasks.Tasks } {
+    scope {
+        let serving = fork { (try server.serve()) is .Ok(_) }
+        let c = connected(server.path)
+        assert asked(mut c, .Status) == Option.Some(Event.Status(fake.report.clone()))
+        c.close()
+        server.stop()
+        assert std.tasks.Task.join_ok(move serving)
+    }
+}
+
+fn answers(server: RemoteServer, fake: Fake) needs { Ground, std.sys.Poll, std.tasks.Tasks } { provide { Hearing(fake) } { answers_once(server, fake) } }
+
+fn no_server(path: str) -> bool needs { Sockets } {
+    match try RemoteClient.connect(path) {
+        .Ok(c) => {
+            let other = c
+            other.close()
+            false
+        }
+        .Err(e) => e == .NotRunning
+    }
+}
+
+test "two servers racing for one path leave one listening" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        let rig = Rig.new(ServerLimits {})?
+        defer rig.release()
+        rig.server.stop()
+        let contenders: Vec<RemoteServer> = Vec.new_linear()
+        for _ in 0..8u64 { contenders.push_linear(RemoteServer.new(rig.server.path, .None, ServerLimits {})) }
+        let results = race(contenders)
+        let winner: u64 = 8
+        for i in 0..8u64 {
+            if results[i] is .Ok(_) {
+                assert winner == 8
+                winner = i
+            } else {
+                assert results[i] == Result.Err(RemoteError.AlreadyRunning)
+            }
+        }
+        assert winner < 8
+        for i in 0..8u64 { if i != winner { contenders[i].stop() } }
+        answers(contenders[winner], fake)
+        contenders[winner].stop()
+        assert !(std.sys.Fs.exists(rig.server.path) ?? true)
+        assert no_server(rig.server.path)
+        contenders.drain_with({ move s => s.release() })
+    }
+}
+
+fn race(servers: Vec<RemoteServer>) -> Vec<Result<(), RemoteError>> needs { Sockets, std.tasks.Tasks } {
+    scope {
+        let tasks: Vec<std.tasks.Task<Result<(), RemoteError>, std.tasks.NoError>> = Vec.new_linear()
+        for i in 0..servers.len() {
+            let server: view RemoteServer = servers[i]
+            tasks.push_linear(fork { started(server) })
+        }
+        let results: Vec<Result<(), RemoteError>> = []
+        tasks.drain_with({ move t => results.push(std.tasks.Task.join_ok(move t)) })
+        results
+    }
+}
+
+test "a stale socket file is replaced" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        let rig = Rig.new(ServerLimits {})?
+        defer rig.release()
+        rig.server.stop()
+        let stale = std.os.unix_listen(rig.server.path, 1)?
+        std.os.close_quiet(move stale)
+        assert no_server(rig.server.path)
+        let server = RemoteServer.new(rig.server.path, .None, ServerLimits {})
+        defer server.release()
+        server.start() ?? fail std.os.Errno { code: 1 }
+        answers(server, fake)
+    }
+}
+
+test "a path too long for a socket is refused" {
+    provide { Machine } {
+        let server = RemoteServer.new("/tmp/${"a".repeat(120)}", .None, ServerLimits {})
+        defer server.release()
+        assert started(server) == Result.Err(RemoteError.PathTooLong)
+    }
+}

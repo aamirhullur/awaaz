@@ -1,0 +1,202 @@
+/// Serves requests over a Unix domain socket to clients run by the same user. One task owns every connection and does nothing but read, write and decide; `WORKERS` more call the app, and say what came of it through the exchange.
+namespace awaaz.remote
+
+/// How many calls into the app can run at once.
+pub const WORKERS: u64 = 8
+
+pub struct RemoteServer {
+    /// The socket's path.
+    pub path: str
+    user: u32
+    outbox_limit: u64
+    // ADR 0015 D21
+    meet_backlog: u64
+    meet_budget: u64
+    exchange: std.sync.Mutex<Exchange>
+}
+
+/// What the other tasks leave for the one that owns the connections.
+priv struct Exchange {
+    messages: Vec<Message> = []
+    waker: Option<std.sys.Waker> = .None
+    /// The listening socket until `serve` takes it.
+    listener: i32 = -1
+    /// The lock file, held while the server has the path.
+    lock: i32 = -1
+    cancelled: Set<u64> = Set.new()
+}
+
+priv enum Message {
+    Reported { id: u64, line: std.bytes.Bytes }
+    Update { id: u64, token: u64, line: std.bytes.Bytes }
+    Heard { id: u64, token: u64, line: std.bytes.Bytes }
+    Answer { id: u64, token: u64, lines: Vec<std.bytes.Bytes> }
+    MeetAllowed { id: u64, allowed: bool }
+    MeetTaken { id: u64 }
+    Revoke(Vec<awaaz.core.Access>)
+    Grant(Vec<awaaz.core.Access>)
+    Stop
+}
+
+priv enum Job {
+    Status { id: u64 }
+    Transcribe { id: u64, token: u64, request: TranscribeRequest, audio: i32, caller: Option<str> }
+    Read { id: u64, token: u64, request: MeetingsRequest, caller: Option<str> }
+    MeetAllows { id: u64, caller: Option<str> }
+    Meet { id: u64, signal: MeetSignal }
+}
+
+pub struct ServerLimits { pub outbox: u64 = OUTBOX_LIMIT, pub meet_backlog: u64 = 1024, pub meet_budget: u64 = 4096 }
+
+/// A server for the socket at `path` that admits only `user`, or whoever runs this program.
+pub fn RemoteServer.new(path: str, user: Option<u32>, limits: ServerLimits) -> RemoteServer {
+    RemoteServer {
+        path: path.clone(), user: user ?? own_user(), outbox_limit: limits.outbox
+        meet_backlog: limits.meet_backlog, meet_budget: limits.meet_budget
+        exchange: std.sync.Mutex.new(Exchange {})
+    }
+}
+
+pub fn own_user() -> u32 { std.os.current_euid() ?? 0 }
+
+/// Frees a server that stopped.
+pub fn RemoteServer.release(move s: RemoteServer) {
+    let RemoteServer { exchange, .. } = move s
+    let Exchange { waker, .. } = std.sync.Mutex.into_inner(move exchange)
+    drop_waker(move waker)
+}
+
+priv fn drop_waker(move waker: Option<std.sys.Waker>) { match move waker { .Some(w) => w.release(), .None => () } }
+
+/// Takes the socket's path and listens; fails `AlreadyRunning` when another server holds it. `serve` answers whoever connects.
+pub fn RemoteServer.start(s: RemoteServer) needs { Sockets } fails { RemoteError } {
+    check_path(s.path)?
+    let started: Result<(), RemoteError> = s.exchange.with { mut x => try {
+        if x.lock >= 0 { return .Ok(()) }
+        require_own_folder(folder_of(s.path), own_user())?
+        // ADR 0015 D1
+        let lock = open_lock("${s.path}.lock")?
+        let locked = try std.os.flock(lock, .ExclusiveNonBlocking)
+        if locked is .Err(e) {
+            std.os.close_quiet(move lock)
+            if e.code == std.os.EAGAIN { fail RemoteError.AlreadyRunning }
+            fail system("flock", e)
+        }
+        match try listen_at(s.path) {
+            .Ok(fd) => {
+                x.listener = std.os.into_raw(move fd)
+                x.lock = std.os.into_raw(move lock)
+            }
+            .Err(e) => {
+                std.os.close_quiet(move lock)
+                fail e.clone()
+            }
+        }
+    } }
+    started?
+}
+
+priv fn RemoteServer.tell(s: RemoteServer, move message: Message) {
+    s.exchange.with { mut x =>
+        x.messages.push(move message)
+        if x.waker is .Some(w) { w.wake() }
+    }
+}
+
+/// Ends every running request whose kind is in `kinds` with failed off, and every Meet connection when Names from Meet is among them; the person turned those switches off.
+pub fn RemoteServer.revoke(s: RemoteServer, kinds: [awaaz.core.Access]) { s.tell(.Revoke(kinds.to_vec())) }
+
+/// Ends every Meet connection that was refused, so its helper connects again and sends its call afresh; the person turned those switches on.
+pub fn RemoteServer.grant(s: RemoteServer, kinds: [awaaz.core.Access]) { s.tell(.Grant(kinds.to_vec())) }
+
+/// Stops listening and removes the socket, and has `serve` end every running request with failed off, then every connection, and return; safe to call again.
+pub fn RemoteServer.stop(s: RemoteServer) needs { std.os.Libc } {
+    s.exchange.with { mut x =>
+        if x.lock < 0 { return () }
+        std.os.unlink_quiet(s.path)
+        std.os.close_quiet(std.os.from_raw(x.lock))
+        x.lock = -1
+        if x.listener >= 0 {
+            // Nobody served it.
+            std.os.close_quiet(std.os.from_raw(x.listener))
+            x.listener = -1
+            return ()
+        }
+        x.messages.push(.Stop)
+        if x.waker is .Some(w) { w.wake() }
+    }
+}
+
+/// Text heard so far, for the client that asked to follow along.
+pub fn RemoteServer.update(s: RemoteServer, call: RemoteCall, update: TranscriptUpdate) {
+    if call.live { s.tell(.Update { id: call.id, token: call.token, line: event_line(.Update(update.clone())) }) }
+}
+
+pub fn RemoteServer.is_cancelled(s: RemoteServer, call: RemoteCall) -> bool { s.exchange.with { x => x.cancelled.contains(call.token) } }
+
+priv fn work(s: RemoteServer, jobs: std.sync.Channel<Job>) needs { RemoteHearing, std.os.Libc } {
+    while (try jobs.recv()) is .Ok(job) {
+        match job {
+            .Status { id } => s.tell(.Reported { id, line: event_line(.Status(RemoteHearing.status())) })
+            .Transcribe { id, token, request, audio, caller } => {
+                let event: Event = if RemoteHearing.allows(Ask { what: .HearFile, caller: caller.clone() }) {
+                    match try RemoteHearing.transcribe(request, audio, s, RemoteCall { id, token, live: request.live }) {
+                        .Ok(transcript) => .Finished(transcript)
+                        .Err(failure) => .Failed(failure)
+                    }
+                } else {
+                    .Failed(.Off)
+                }
+                std.os.close_quiet(std.os.from_raw(audio))
+                s.tell(.Heard { id, token, line: event_line(event) })
+            }
+            .Read { id, token, request, caller } => {
+                let lines: Vec<std.bytes.Bytes> = []
+                if RemoteHearing.allows(Ask { what: request.kind(), caller: caller.clone() }) {
+                    match try RemoteHearing.meetings(request) {
+                        .Ok(reply) => {
+                            for event in reply.events { lines.push(event_line(event)) }
+                            lines.push(event_line(.Done))
+                        }
+                        .Err(failure) => lines.push(event_line(.Failed(failure)))
+                    }
+                } else {
+                    lines.push(event_line(.Failed(.Off)))
+                }
+                s.tell(.Answer { id, token, lines })
+            }
+            .MeetAllows { id, caller } => s.tell(.MeetAllowed { id, allowed: RemoteHearing.allows(Ask { what: .MeetCall, caller: caller.clone() }) })
+            .Meet { id, signal } => {
+                RemoteHearing.meet(signal, id)
+                s.tell(.MeetTaken { id })
+            }
+        }
+    }
+}
+
+/// What a server does its work with.
+pub bundle Serving = { RemoteHearing, Sockets, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.Log }
+
+/// Answers whoever connects, from `start` until `stop`: it returns once every connection closed and every call into the app came back.
+pub fn RemoteServer.serve(s: RemoteServer) needs { Serving, std.tasks.Tasks } fails { std.sys.IoError } {
+    let desk = Desk { poller: std.sys.Poll.open()? }
+    defer { let _ = try std.sys.Poll.close(mut desk.poller) }
+    let waker = desk.poller.waker(std.sys.WAKE_TOKEN)?
+    let (listener, old) = s.exchange.with { mut x => (std.mem.replace(mut x.listener, -1), std.mem.replace(mut x.waker, .Some(move waker))) }
+    drop_waker(move old)
+    desk.listener = listener
+    let jobs = std.sync.Channel.new<Job>(0)
+    let served: Result<(), std.sys.IoError> = if listener < 0 { .Ok(()) } else {
+        scope {
+            let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+            for _ in 0..WORKERS { workers.push_linear(fork { work(s, jobs) }) }
+            let served: Result<(), std.sys.IoError> = try Desk.run(mut desk, s, jobs)
+            std.sync.Channel.close(jobs)
+            workers.drain_with({ move w => std.tasks.Task.join_ok(move w) })
+            served
+        }
+    }
+    std.sync.Channel.release(move jobs)
+    drop_waker(s.exchange.with { mut x => std.mem.replace(mut x.waker, .None) })
+    served?
+}

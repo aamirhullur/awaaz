@@ -1,0 +1,385 @@
+namespace awaaz.remote
+
+const READ: Request = .Meetings(.Show { meeting: .Last, format: .Lines })
+
+/// Lines whose text is 200 characters and the line's number.
+fn meeting_lines(count: u64) -> Vec<MeetingLine> {
+    let out: Vec<MeetingLine> = Vec.with_capacity(count)
+    for i in 0..count {
+        let start = i.to_f64()
+        out.push(MeetingLine { start, end: start + 0.5, track: if i % 2 == 0 { .You } else { .Them }, speaker: "Speaker 1", text: "${"word ".repeat(40)}$i" })
+    }
+    out
+}
+
+fn reading(lines: [MeetingLine], shut: Shut) -> Fake {
+    let fake = Fake.new(awaaz.core.ALL_ACCESS, shut)
+    let reply = Reply {}
+    for line in lines { reply.events.push(.MeetingLine(line.clone())) }
+    fake.answer(.Ok(reply))
+    fake
+}
+
+struct Whole { lines: Vec<MeetingLine> = [], end: Option<Event> = .None }
+
+/// The lines that come before anything else, and that.
+fn read_all(mut c: RemoteClient) -> Whole needs { Ground } {
+    let out = Whole {}
+    while next_event(mut c) is .Some(event) {
+        if event is .MeetingLine(line) {
+            out.lines.push(line.clone())
+        } else {
+            out.end = .Some(event.clone())
+            return out
+        }
+    }
+    out
+}
+
+fn is_status(event: Option<Event>) -> bool { event is .Some(.Status(_)) }
+fn is_line(event: Option<Event>) -> bool { event is .Some(.MeetingLine(_)) }
+
+/// Sends what the client still holds until `ch` has said `count` times that the app was asked.
+fn sent_until(mut c: RemoteClient, ch: std.sync.Channel<bool>, count: u64) needs { Ground } {
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    let seen: u64 = 0
+    while seen < count {
+        assert std.sys.Clock.now() < end
+        if ch.try_recv() is .Ok(_) { seen += 1 } else { let _ = c.wait(NO_FILE, .Some(1_000_000)) }
+    }
+}
+
+test "a read the switch forbids is refused as off" {
+    provide { Machine } {
+        let fake = Fake.new([], Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert asked(mut c, .Meetings(.List { limit: 3 })) == Option.Some(Event.Failed(.Off))
+            c.close()
+        })?
+    }
+}
+
+test "a failed read sends no done" {
+    provide { Machine } {
+        let fake = Fake.all()
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            fake.answer(.Err(.NotFound))
+            let c = rig.connect()
+            assert asked(mut c, .Meetings(.Show { meeting: .Last, format: .Markdown })) == Option.Some(Event.Failed(.NotFound))
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "a transcribe behind a read is busy after its done and holds nothing" {
+    provide { Machine } {
+        let lines = meeting_lines(5_000)
+        let fake = reading(lines, Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            transcribe(mut c, TranscribeRequest {})
+            let whole = read_all(mut c)
+            assert whole.lines == lines
+            assert whole.end == Option.Some(Event.Done)
+            assert next_event(mut c) == Option.Some(Event.Failed(.Busy))
+            c.close()
+            let next = rig.connect()
+            transcribe(mut next, TranscribeRequest {})
+            let _ = next_call(fake)
+            fake.step(.Finish(transcript("Hi.", 1_000_000_000, .Apple)))
+            assert next_event(mut next) == Option.Some(Event.Finished(transcript("Hi.", 1_000_000_000, .Apple)))
+            next.close()
+        })?
+    }
+}
+
+test "a status behind a read is answered after its done" {
+    provide { Machine } {
+        let lines = meeting_lines(5_000)
+        let fake = reading(lines, Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            c.send(.Status, NO_FILE)
+            let whole = read_all(mut c)
+            assert whole.lines == lines
+            assert whole.end == Option.Some(Event.Done)
+            assert is_status(next_event(mut c))
+            c.close()
+        })?
+    }
+}
+
+test "a cancel after the first line stops a fast read without its done" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(20_000), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert is_line(next_event(mut c))
+            c.send(.Cancel, NO_FILE)
+            let whole = read_all(mut c)
+            assert whole.lines.len() < 19_999
+            assert whole.end == Option.Some(Event.Failed(.Cancelled))
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "a cancel after the hand over keeps a reply queued behind the answer" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(20_000), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert is_line(next_event(mut c))
+            c.send(.Status, NO_FILE)
+            assert first(fake.status_asked) is .Some(_)
+            c.send(.Cancel, NO_FILE)
+            let whole = read_all(mut c)
+            assert whole.lines.len() < 19_999
+            assert whole.end == Option.Some(Event.Failed(.Cancelled))
+            assert is_status(next_event(mut c))
+            c.close()
+        })?
+    }
+}
+
+test "a cancel before the hand over drops the answer and the next read is whole" {
+    provide { Machine } {
+        let lines = meeting_lines(2_000)
+        let fake = reading(lines, Shut { reads: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert first(fake.answered) is .Some(_)
+            c.send(.Cancel, NO_FILE)
+            assert next_event(mut c) == Option.Some(Event.Failed(.Cancelled))
+            fake.read_gate.open()
+            c.send(READ, NO_FILE)
+            let whole = read_all(mut c)
+            assert whole.lines == lines
+            assert whole.end == Option.Some(Event.Done)
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "a read right after a late cancel is busy after the cancel's ending" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(20_000), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert is_line(next_event(mut c))
+            let both = request_line(.Cancel)
+            both.push_bytes(request_line(READ))
+            c.send_line(both, NO_FILE)
+            let whole = read_all(mut c)
+            assert whole.lines.len() < 19_999
+            assert whole.end == Option.Some(Event.Failed(.Cancelled))
+            assert next_event(mut c) == Option.Some(Event.Failed(.Busy))
+            c.close()
+        })?
+    }
+}
+
+test "a cancel after the answer left the queue gets no reply and the read ends done" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(1), Shut { reads: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            let wanted: u64 = 8_000
+            for _ in 0..wanted { c.send(.Status, NO_FILE) }
+            sent_until(mut c, fake.status_asked, wanted)
+            fake.read_gate.open()
+            assert is_line(next_event(mut c))
+            c.send(.Cancel, NO_FILE)
+            assert next_event(mut c) == Option.Some(Event.Done)
+            for _ in 0..wanted { assert is_status(next_event(mut c)) }
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "an answer past the outbox limit closes the connection" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(2_000), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits { outbox: 64 * 1024 }, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            let whole = read_all(mut c)
+            assert whole.lines.is_empty()
+            assert whole.end is .None
+            c.close()
+        })?
+    }
+}
+
+test "a client gone mid read leaves the server free" {
+    provide { Machine } {
+        let lines = meeting_lines(20_000)
+        let fake = reading(lines, Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let gone = rig.connect()
+            gone.send(READ, NO_FILE)
+            let _ = next_event(mut gone)
+            gone.close()
+            let next = rig.connect()
+            next.send(READ, NO_FILE)
+            let whole = read_all(mut next)
+            assert whole.lines == lines
+            assert whole.end == Option.Some(Event.Done)
+            transcribe(mut next, TranscribeRequest {})
+            let _ = next_call(fake)
+            fake.step(.Fail(.Cancelled))
+            assert next_event(mut next) == Option.Some(Event.Failed(.Cancelled))
+            next.close()
+        })?
+    }
+}
+
+test "two clients read the same long meeting at once" {
+    provide { Machine } {
+        let lines = meeting_lines(10_000)
+        let fake = reading(lines, Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let one = rig.connect()
+            let two = rig.connect()
+            one.send(READ, NO_FILE)
+            two.send(READ, NO_FILE)
+            for whole in [read_all(mut one), read_all(mut two)] {
+                assert whole.lines == lines
+                assert whole.end == Option.Some(Event.Done)
+            }
+            one.close()
+            two.close()
+        })?
+    }
+}
+
+// Turning a switch off or on under a request.
+
+test "a refused transcribe ends off on the wire and frees the recognizer" {
+    provide { Machine } {
+        let fake = Fake.new([], Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert asked_transcribe(mut c) == Option.Some(Event.Failed(.Off))
+            assert asked_transcribe(mut c) == Option.Some(Event.Failed(.Off))
+            assert asked(mut c, .Status) == Option.Some(Event.Status(fake.report.clone()))
+            c.close()
+        })?
+    }
+}
+
+test "revoking reads ends a read not yet handed over with off" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(2_000), Shut { reads: true })
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert first(fake.answered) is .Some(_)
+            rig.server.revoke([.ReadTakes])
+            assert next_event(mut c) == Option.Some(Event.Failed(.Off))
+            fake.read_gate.open()
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "revoking reads stops an answer already handed to a slow reader" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(20_000), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert is_line(next_event(mut c))
+            rig.server.revoke([.ReadTakes])
+            let whole = read_all(mut c)
+            assert whole.lines.len() < 19_999
+            assert whole.end == Option.Some(Event.Failed(.Off))
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "revoking hearing ends a running transcribe with off and leaves reads" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(3), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let hearer = rig.connect()
+            transcribe(mut hearer, TranscribeRequest {})
+            let _ = next_call(fake)
+            let reader = rig.connect()
+            reader.send(READ, NO_FILE)
+            rig.server.revoke([.HearFiles])
+            assert next_event(mut hearer) == Option.Some(Event.Failed(.Off))
+            assert first(fake.endings) == Option.Some(Option.Some(TranscribeFailure.Cancelled))
+            assert read_all(mut reader).end == Option.Some(Event.Done)
+            hearer.close()
+            reader.close()
+        })?
+    }
+}
+
+test "an update the recognizer sends after the revoke never reaches the caller" {
+    provide { Machine } {
+        let fake = Fake.new([.HearFiles], Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            transcribe(mut c, TranscribeRequest { locale: .Some("en-US"), shaped: false, live: true })
+            let heard = next_call(fake)
+            rig.server.revoke([.HearFiles])
+            assert first(fake.endings) == Option.Some(Option.Some(TranscribeFailure.Cancelled))
+            rig.server.update(heard.call, update("Hello wor"))
+            assert next_event(mut c) == Option.Some(Event.Failed(.Off))
+            assert is_status(asked(mut c, .Status))
+            c.close()
+        })?
+    }
+}
+
+test "stopping right after the revoke still ends a slow read with off" {
+    provide { Machine } {
+        let fake = reading(meeting_lines(20_000), Shut {})
+        defer fake.release()
+        fake.served(.None, ServerLimits {}, { rig =>
+            let c = rig.connect()
+            c.send(READ, NO_FILE)
+            assert is_line(next_event(mut c))
+            rig.server.revoke([.ReadTakes])
+            rig.server.stop()
+            let whole = read_all(mut c)
+            assert whole.lines.len() < 19_999
+            assert whole.end == Option.Some(Event.Failed(.Off))
+            c.close()
+        })?
+    }
+}

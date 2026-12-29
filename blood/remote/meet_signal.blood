@@ -1,0 +1,105 @@
+namespace awaaz.remote
+
+/// One thing the Meet extension saw on a call, relayed by the awaaz helper.
+@derive(Eq, Show)
+pub enum MeetSignal {
+    /// The names Meet draws on the call, the person included, and the meeting code when the address has one.
+    Roster { names: Vec<str>, code: Option<str> }
+    /// Someone other than the person began speaking, on the browser's clock.
+    Speaking { name: str, start_ms: i64 }
+    /// That person went quiet.
+    Stopped { name: str, end_ms: i64 }
+    /// The person's microphone was muted or unmuted.
+    Muted(bool)
+    /// The person left the call; nothing follows on this connection.
+    Left
+}
+
+// ADR 0015 D23
+pub const NAME_LIMIT: u64 = 200
+pub const ROSTER_LIMIT: u64 = 1000
+pub const CODE_LIMIT: u64 = 64
+pub const LATEST_TIME: f64 = 4102444800000.0
+
+/// Reads one message as the extension sends it, such as `{"type":"left"}`; none for anything malformed or of a type this version does not know.
+pub fn MeetSignal.from_message(message: [u8]) -> Option<MeetSignal> {
+    if !is_text(message) { return .None }
+    let fields = match try std.json.Value.parse_bytes(message) {
+        .Ok(value) => value
+        .Err(_) => return .None
+    }
+    let read: Result<MeetSignal, Rejection> = try { signal_of(text_at(fields, "type")?, fields)? }
+    if read is .Ok(signal) { .Some(signal.clone()) } else { .None }
+}
+
+/// A signal of the given kind from its fields, every one of them held to its bounds.
+pub fn signal_of(kind: str, fields: std.json.Value) -> MeetSignal fails { Rejection } {
+    // A field of the wrong type spoils the message even when its kind does not use it.
+    let names = texts_at(fields, "names")?
+    let code = opt_text_at(fields, "code")?
+    let name = opt_text_at(fields, "name")?
+    let start = opt_real_at(fields, "start")?
+    let end = opt_real_at(fields, "end")?
+    let value = opt_bool_at(fields, "value")?
+    match kind {
+        "roster" => {
+            let names = names ?? fail Rejection.UnreadableLine
+            if names.len() > ROSTER_LIMIT || !names.all({ n => is_name(n) }) { fail .UnreadableLine }
+            if code is .Some(c) && !is_code(c) { fail .UnreadableLine }
+            names.sort()
+            names.dedup()
+            .Roster { names, code }
+        }
+        "speaking" => .Speaking { name: name_of(name)?, start_ms: time_of(start)? }
+        "stopped" => .Stopped { name: name_of(name)?, end_ms: time_of(end)? }
+        "muted" => .Muted(value ?? fail Rejection.UnreadableLine)
+        "left" => .Left
+        _ => fail .UnreadableLine
+    }
+}
+
+priv fn name_of(name: Option<str>) -> str fails { Rejection } {
+    match name {
+        .Some(n) => if is_name(n) { n.clone() } else { fail .UnreadableLine }
+        .None => fail .UnreadableLine
+    }
+}
+
+priv fn time_of(ms: Option<f64>) -> i64 fails { Rejection } {
+    match ms {
+        .Some(x) => if x >= 0.0 && x <= LATEST_TIME { (x + 0.5).floor().to_i64() } else { fail .UnreadableLine }
+        .None => fail .UnreadableLine
+    }
+}
+
+pub fn MeetSignal.kind(s: MeetSignal) -> str {
+    match s {
+        .Roster { .. } => "roster"
+        .Speaking { .. } => "speaking"
+        .Stopped { .. } => "stopped"
+        .Muted(_) => "muted"
+        .Left => "left"
+    }
+}
+
+pub fn is_name(name: str) -> bool {
+    if name.is_empty() || std.text.trim(name).len() != name.len() { return false }
+    for c in name.chars() { if awaaz.core.Printable.hides(c) || awaaz.core.is_joiner(c) { return false } }
+    if name.len() <= NAME_LIMIT { return true }
+    let (at, count) = (0u64, 0u64)
+    while at < name.len() && count <= NAME_LIMIT {
+        at = std.text.next_grapheme_bytes(name, at)
+        count += 1
+    }
+    count <= NAME_LIMIT
+}
+
+pub fn is_code(code: str) -> bool {
+    if code.is_empty() || code.len() > CODE_LIMIT { return false }
+    for i in 0..code.len() {
+        let b = code.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if !ok { return false }
+    }
+    true
+}

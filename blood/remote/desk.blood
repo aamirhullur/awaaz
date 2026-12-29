@@ -1,0 +1,464 @@
+/// The task that owns every connection of a server.
+namespace awaaz.remote
+
+struct Desk {
+    listener: i32 = -1
+    poller: std.sys.Poller
+    peers: Vec<Peer> = []
+    calls: Vec<MeetCall> = []
+    /// The connection whose transcribe holds the recognizer.
+    holder: Option<u64> = .None
+    next_id: u64 = 0
+    next_token: u64 = 0
+    /// Signals waiting for the app across all connections.
+    meet_pending: u64 = 0
+    /// Calls into the app that have not come back.
+    out: u64 = 0
+    stopping: bool = false
+}
+
+priv struct Peer {
+    id: u64
+    socket: LineSocket
+    caller: Option<str>
+    // ADR 0015 D16
+    slot: Slot = Slot {}
+    /// What the poller watches it for: 1 to read, 2 to write.
+    watched: u8 = 0
+    /// When a finishing connection is closed whatever is left.
+    finish_at_ns: u64 = 0
+}
+
+/// A connection's one request; token 0 is none.
+priv struct Slot {
+    token: u64 = 0
+    is_read: bool = false
+    what: AskKind = .HearFile
+    handed: bool = false
+    revoked: bool = false
+    waiting: Vec<std.bytes.Bytes> = []
+}
+
+// ADR 0015 D29
+/// The one answer to whether a Meet connection's signals reach the app, and what came of the switch since it was asked.
+pub struct Permit { answer: Option<bool> = .None, granted: bool = false, ever_allowed: bool = false }
+
+pub fn Permit.allowed(p: Permit) -> bool { p.answer == Option.Some(true) }
+
+/// Takes the switch's answer; true when the connection was refused though the switch has turned on since, so it must close and ask again.
+pub fn Permit.settle(mut p: Permit, allowed: bool) -> bool {
+    if p.answer is .Some(_) { return false }
+    p.answer = .Some(allowed)
+    p.ever_allowed = allowed
+    !allowed && p.granted
+}
+
+pub fn Permit.revoke(mut p: Permit) { p.answer = .Some(false) }
+
+/// The switch turned on; true when the connection had been refused, so it must close and ask again.
+pub fn Permit.grant(mut p: Permit) -> bool {
+    match p.answer {
+        .None => {
+            p.granted = true
+            false
+        }
+        .Some(allowed) => !allowed
+    }
+}
+
+// ADR 0015 D25
+/// One connection's Meet signals on their way to the app, one at a time and in order. It outlives its connection by the signals it still holds.
+priv struct MeetCall {
+    id: u64
+    permit: Permit = Permit {}
+    signals: Vec<MeetSignal> = []
+    /// Whether the app has the last signal, or the question whether it may have any.
+    busy: bool = true
+    left: bool = false
+    gone: bool = false
+}
+
+priv const LISTENER: u64 = 0
+
+fn Desk.run(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>) needs { Serving } fails { std.sys.IoError } {
+    let chunk: Vec<u8> = Vec.filled(CHUNK, 0u8)
+    let events: Vec<std.sys.PollEvent> = []
+    let listened: Result<(), std.sys.IoError> = try { std.sys.Poll.register(mut d.poller, d.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))? }
+    let failure: Option<std.sys.IoError> = if listened is .Err(e) { .Some(e.clone()) } else { .None }
+    if failure is .Some(_) { d.stop() }
+    while !d.stopping || d.peers.len() > 0 || d.out > 0 {
+        d.watch()
+        match try std.sys.Poll.wait(mut d.poller, mut events, d.patience()) {
+            .Ok(_) => ()
+            .Err(e) => {
+                if failure is .None { failure = .Some(e.clone()) }
+                for i in 0..d.peers.len() { d.peers[i].socket.shut() }
+                d.stop()
+                // Without readiness there is only waiting for the calls that are out.
+                std.sys.Clock.sleep(std.time.nanos(10_000_000))
+            }
+        }
+        for i in 0..d.peers.len() { if d.peers[i].socket.more { d.peers[i].socket.flush() } }
+        for event in events {
+            let id = event.token.raw
+            if id == std.sys.WAKE_TOKEN.raw { continue }
+            if id == LISTENER {
+                d.accept_all(s)
+                continue
+            }
+            let at = d.at(id) ?? continue
+            if event.writable || d.peers[at].socket.finishing { d.peers[at].socket.flush() }
+            if !d.peers[at].socket.finishing { d.read(s, jobs, at, mut chunk) }
+        }
+        let messages = s.exchange.with { mut x => std.mem.replace(mut x.messages, []) }
+        for message in messages { d.take(s, jobs, message) }
+        d.settle(s, jobs)
+    }
+    if d.listener >= 0 { std.os.close_quiet(std.os.from_raw(d.listener)) }
+    if failure is .Some(e) { fail e.clone() }
+}
+
+priv fn Desk.at(d: Desk, id: u64) -> Option<u64> {
+    for i in 0..d.peers.len() { if d.peers[i].id == id { return .Some(i) } }
+    .None
+}
+
+priv fn Desk.call_at(d: Desk, id: u64) -> Option<u64> {
+    for i in 0..d.calls.len() { if d.calls[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// How long to wait for something to happen: not at all when a turn was cut short, else until the next finishing connection runs out of time.
+priv fn Desk.patience(d: Desk) -> Option<u64> needs { std.sys.Clock } {
+    let until: Option<u64> = .None
+    for peer in d.peers {
+        if peer.socket.more { return .Some(0) }
+        if peer.finish_at_ns > 0 && (until is .None || (until is .Some(t) && peer.finish_at_ns < t)) { until = .Some(peer.finish_at_ns) }
+    }
+    match until {
+        .Some(t) => {
+            let now = std.sys.Clock.now()
+            .Some(if t > now { t - now } else { 0 })
+        }
+        .None => .None
+    }
+}
+
+/// Has the poller watch each connection for what it waits for now.
+priv fn Desk.watch(mut d: Desk) needs { std.sys.Poll, Sockets } {
+    for i in 0..d.peers.len() {
+        let wanted: u8 = (if d.peers[i].socket.finishing { 0 } else { 1 }) | (if d.peers[i].socket.blocked { 2 } else { 0 })
+        let watched = d.peers[i].watched
+        if wanted == watched { continue }
+        let token = std.sys.Token { raw: d.peers[i].id }
+        let interest = match wanted {
+            1 => std.sys.Interest.of(.Readable)
+            2 => std.sys.Interest.of(.Writable)
+            _ => std.sys.Interest.of(.Readable).with(.Writable)
+        }
+        let fd = d.peers[i].socket.fd
+        let done: Result<(), std.sys.IoError> = try {
+            if wanted == 0 { std.sys.Poll.deregister(mut d.poller, fd)? }
+            else if watched == 0 { std.sys.Poll.register(mut d.poller, fd, token, interest)? }
+            else { std.sys.Poll.modify(mut d.poller, fd, token, interest)? }
+        }
+        if done is .Ok(_) { d.peers[i].watched = wanted } else { d.peers[i].socket.shut() }
+    }
+}
+
+// ADR 0015 D3
+priv fn Desk.accept_all(mut d: Desk, s: RemoteServer) needs { Sockets, std.sys.Fs, std.Log } {
+    if d.stopping { return }
+    let listener = std.os.from_raw(d.listener)
+    while true {
+        let fd = match try std.os.unix_accept(listener) {
+            .Ok(fd) => fd
+            .Err(e) => if e.code == std.os.EINTR { continue } else { break }
+        }
+        let user: Option<u32> = match try std.os.unix_peer(fd) { .Ok(peer) => .Some(peer.uid()), .Err(_) => .None }
+        if user != Option.Some(s.user) {
+            std.Log.error("refused a peer run by another user")
+            std.os.close_quiet(move fd)
+            continue
+        }
+        let caller = caller_of(fd)
+        d.next_id += 1
+        d.peers.push(Peer { id: d.next_id, socket: LineSocket.new(std.os.into_raw(move fd), s.outbox_limit, REQUEST_LINE_LIMIT), caller })
+    }
+    let _ = std.os.into_raw(move listener)
+}
+
+priv fn Desk.read(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>, at: u64, mut chunk: [u8]) needs { Sockets, std.Log } {
+    let lines: Vec<Received> = []
+    let open = d.peers[at].socket.drain(mut chunk, mut lines)
+    for received in lines { d.handle(s, jobs, at, received) }
+    if !open { d.peers[at].socket.shut() }
+}
+
+priv fn Desk.handle(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>, at: u64, received: Received) needs { Sockets, std.Log } {
+    if d.peers[at].socket.closed {
+        close_files(received.files)
+        return
+    }
+    let parsed: Result<Request, Rejection> = match received.line {
+        .TooLong => .Err(.LineTooLong)
+        .Text(bytes) => try read_request(bytes)
+    }
+    let request = match parsed {
+        .Ok(request) => request
+        .Err(rejection) => {
+            close_files(received.files)
+            d.reply(at, event_line(.Rejected(rejection)))
+            return
+        }
+    }
+    if !(request is .Transcribe(_)) { close_files(received.files) }
+    let id = d.peers[at].id
+    match request {
+        .Status => d.ask(jobs, .Status { id })
+        .Cancel => d.cancel(s, at)
+        .Transcribe(transcribe) => d.start_transcribe(jobs, at, transcribe, received.files)
+        .Meetings(meetings) => {
+            // ADR 0015 D14
+            if d.claim(at, true, meetings.kind()) is .Some(token) {
+                d.ask(jobs, .Read { id, token, request: meetings, caller: d.peers[at].caller.clone() })
+            } else {
+                d.reply(at, event_line(.Failed(.Busy)))
+            }
+        }
+        .Meet(signal) => d.meet(s, jobs, at, signal)
+    }
+}
+
+priv fn Desk.ask(mut d: Desk, jobs: std.sync.Channel<Job>, move job: Job) {
+    d.out += 1
+    let _ = jobs.send(move job)
+}
+
+// ADR 0015 D16
+/// Takes the connection's one request slot, or none when a request has it.
+priv fn Desk.claim(mut d: Desk, at: u64, is_read: bool, what: AskKind) -> Option<u64> {
+    if d.peers[at].slot.token != 0 { return .None }
+    d.next_token += 1
+    d.peers[at].slot = Slot { token: d.next_token, is_read, what }
+    .Some(d.next_token)
+}
+
+priv fn Desk.start_transcribe(mut d: Desk, jobs: std.sync.Channel<Job>, at: u64, request: TranscribeRequest, files: [i32]) needs { Sockets, std.Log } {
+    // ADR 0010 D101
+    if files.len() != 1 {
+        close_files(files)
+        d.reply(at, event_line(.Rejected(.NoFile)))
+        return
+    }
+    let token: Option<u64> = if d.holder is .None { d.claim(at, false, .HearFile) } else { .None }
+    match token {
+        .Some(token) => {
+            let id = d.peers[at].id
+            d.holder = .Some(id)
+            d.ask(jobs, .Transcribe { id, token, request: request.clone(), audio: files[0], caller: d.peers[at].caller.clone() })
+        }
+        .None => {
+            close_files(files)
+            d.reply(at, event_line(.Failed(.Busy)))
+        }
+    }
+}
+
+// ADR 0015 D16
+/// Sends a line, or holds it until the read before it has its answer.
+priv fn Desk.reply(mut d: Desk, at: u64, move line: std.bytes.Bytes) needs { Sockets, std.Log } {
+    if d.peers[at].slot.token != 0 && d.peers[at].slot.is_read && !d.peers[at].slot.handed {
+        d.peers[at].slot.waiting.push(move line)
+    } else {
+        d.peers[at].socket.put(move line, NO_FILE, .Event, false)
+    }
+}
+
+// ADR 0015 D16
+priv fn Desk.cancel(mut d: Desk, s: RemoteServer, at: u64) needs { Sockets, std.Log } {
+    let token = d.peers[at].slot.token
+    if token == 0 { return }
+    if d.peers[at].slot.is_read { d.end_read(at, .Cancelled) } else { s.forget(token) }
+}
+
+/// Ends the read of a connection with `failure`: in place of the answer's unsent lines, or before the lines that waited for it.
+priv fn Desk.end_read(mut d: Desk, at: u64, failure: TranscribeFailure) needs { Sockets, std.Log } {
+    let ending = event_line(.Failed(failure))
+    if d.peers[at].slot.handed {
+        d.peers[at].socket.cancel_answer(move ending)
+        // The slot stays taken until the ending has moved on, in the socket's next turn.
+        if !d.peers[at].socket.blocked { d.peers[at].socket.more = true }
+        return
+    }
+    let waiting: Vec<std.bytes.Bytes> = std.mem.replace(mut d.peers[at].slot.waiting, [])
+    d.peers[at].slot = Slot {}
+    d.peers[at].socket.put(move ending, NO_FILE, .Event, false)
+    for line in waiting { d.peers[at].socket.put(line.clone(), NO_FILE, .Event, false) }
+}
+
+/// Marks a transcribe as cancelled, for whoever hears it to see.
+priv fn RemoteServer.forget(s: RemoteServer, token: u64) { s.exchange.with { mut x => let _ = x.cancelled.insert(token) } }
+
+// ADR 0015 D25
+priv fn Desk.meet(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>, at: u64, signal: MeetSignal) needs { Sockets, std.Log } {
+    let id = d.peers[at].id
+    if d.call_at(id) is .None {
+        d.calls.push(MeetCall { id })
+        d.ask(jobs, .MeetAllows { id, caller: d.peers[at].caller.clone() })
+    }
+    let c = d.call_at(id) ?? return
+    if d.calls[c].left { return }
+    let is_left = signal is .Left
+    if !is_left && (d.calls[c].signals.len() >= s.meet_backlog || d.meet_pending >= s.meet_budget) {
+        std.Log.error("closed a connection that sent Meet signals faster than the app took them")
+        d.peers[at].socket.shut()
+        return
+    }
+    d.calls[c].signals.push(signal.clone())
+    d.calls[c].left = is_left
+    d.meet_pending += 1
+    d.pump(jobs, c)
+}
+
+/// Hands the app the call's next signal once it is done with the one before, or refuses it.
+priv fn Desk.pump(mut d: Desk, jobs: std.sync.Channel<Job>, c: u64) needs { Sockets, std.Log } {
+    let next: u64 = 0
+    while !d.calls[c].busy && next < d.calls[c].signals.len() {
+        let is_left = d.calls[c].signals[next] is .Left
+        if if is_left { d.calls[c].permit.ever_allowed } else { d.calls[c].permit.allowed() } {
+            let signal = d.calls[c].signals[next].clone()
+            d.calls[c].busy = true
+            d.ask(jobs, .Meet { id: d.calls[c].id, signal })
+        } else if !is_left && d.at(d.calls[c].id) is .Some(at) {
+            d.reply(at, event_line(.Failed(.Off)))
+        }
+        next += 1
+    }
+    if next == 0 { return }
+    if !d.calls[c].gone { d.meet_pending -= next }
+    let left = d.calls[c].signals.len() - next
+    for i in 0..left { d.calls[c].signals[i] = d.calls[c].signals[i + next].clone() }
+    d.calls[c].signals.truncate(left)
+}
+
+priv fn Desk.take(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>, message: Message) needs { Sockets, std.sys.Poll, std.sys.Clock, std.Log } {
+    match message {
+        .Reported { id, line } => {
+            d.out -= 1
+            if d.at(id) is .Some(at) { d.reply(at, line.clone()) }
+        }
+        .Update { id, token, line } => {
+            // ADR 0015 D20
+            let at = d.at(id) ?? return
+            let current = d.peers[at].slot.token == token && !d.peers[at].slot.revoked
+            if current { d.peers[at].socket.put(line.clone(), NO_FILE, .Update, false) }
+        }
+        .Heard { id, token, line } => {
+            d.out -= 1
+            s.exchange.with { mut x => let _ = x.cancelled.remove(token) }
+            if d.holder == Option.Some(id) { d.holder = .None }
+            let at = d.at(id) ?? return
+            let revoked = d.peers[at].slot.token == token && d.peers[at].slot.revoked
+            if d.peers[at].slot.token == token { d.peers[at].slot = Slot {} }
+            d.peers[at].socket.put(if revoked { event_line(.Failed(.Off)) } else { line.clone() }, NO_FILE, .End, false)
+        }
+        .Answer { id, token, lines } => {
+            d.out -= 1
+            let at = d.at(id) ?? return
+            if d.peers[at].slot.token != token { return }
+            d.peers[at].slot.handed = true
+            let behind: Vec<std.bytes.Bytes> = std.mem.replace(mut d.peers[at].slot.waiting, [])
+            d.peers[at].socket.put_answer(lines.clone(), move behind)
+        }
+        .MeetAllowed { id, allowed } => {
+            d.out -= 1
+            let c = d.call_at(id) ?? return
+            d.calls[c].busy = false
+            if d.calls[c].permit.settle(allowed) && d.at(id) is .Some(at) { d.peers[at].socket.shut() }
+            d.pump(jobs, c)
+        }
+        .MeetTaken { id } => {
+            d.out -= 1
+            let c = d.call_at(id) ?? return
+            d.calls[c].busy = false
+            d.pump(jobs, c)
+        }
+        .Revoke(kinds) => d.revoke(s, kinds)
+        .Grant(kinds) => {
+            // ADR 0015 D29
+            if kinds.contains(.MeetNames) {
+                for c in 0..d.calls.len() {
+                    if d.calls[c].permit.grant() && d.at(d.calls[c].id) is .Some(at) { d.peers[at].socket.shut() }
+                }
+            }
+        }
+        .Stop => {
+            // ADR 0015 D21
+            for at in 0..d.peers.len() {
+                let token = d.peers[at].slot.token
+                if token != 0 && !d.peers[at].slot.is_read {
+                    s.forget(token)
+                    d.peers[at].socket.put(event_line(.Failed(.Off)), NO_FILE, .End, false)
+                } else if token != 0 && !d.peers[at].slot.revoked {
+                    d.end_read(at, .Off)
+                }
+                d.peers[at].socket.finish()
+                d.peers[at].finish_at_ns = std.sys.Clock.now() + FINISH_LIMIT_NS
+            }
+            d.stop()
+        }
+    }
+}
+
+priv fn Desk.stop(mut d: Desk) needs { std.sys.Poll, std.os.Libc } {
+    if d.stopping { return }
+    d.stopping = true
+    let _ = try std.sys.Poll.deregister(mut d.poller, d.listener)
+    std.os.close_quiet(std.os.from_raw(d.listener))
+    d.listener = -1
+}
+
+// ADR 0015 D20
+priv fn Desk.revoke(mut d: Desk, s: RemoteServer, kinds: Vec<awaaz.core.Access>) needs { Sockets, std.Log } {
+    for at in 0..d.peers.len() {
+        let token = d.peers[at].slot.token
+        if token == 0 || d.peers[at].slot.revoked || !kinds.contains(d.peers[at].slot.what.access()) { continue }
+        d.peers[at].slot.revoked = true
+        if d.peers[at].slot.is_read { d.end_read(at, .Off) } else { s.forget(token) }
+    }
+    // ADR 0015 D29
+    if !kinds.contains(.MeetNames) { return }
+    for c in 0..d.calls.len() {
+        d.calls[c].permit.revoke()
+        if d.at(d.calls[c].id) is .Some(at) { d.peers[at].socket.shut() }
+    }
+}
+
+/// Frees the slots whose answers have left and the connections that closed.
+priv fn Desk.settle(mut d: Desk, s: RemoteServer, jobs: std.sync.Channel<Job>) needs { Sockets, std.sys.Poll, std.sys.Clock, std.Log } {
+    let i: u64 = 0
+    while i < d.peers.len() {
+        if d.peers[i].finish_at_ns > 0 && std.sys.Clock.now() >= d.peers[i].finish_at_ns { d.peers[i].socket.shut() }
+        if !d.peers[i].socket.closed {
+            if d.peers[i].slot.handed && d.peers[i].socket.is_drained() { d.peers[i].slot = Slot {} }
+            i += 1
+            continue
+        }
+        if d.peers[i].slot.token != 0 && !d.peers[i].slot.is_read { s.forget(d.peers[i].slot.token) }
+        if d.peers[i].watched != 0 { let _ = try std.sys.Poll.deregister(mut d.poller, d.peers[i].socket.fd) }
+        d.peers[i].socket.release()
+        // ADR 0015 D24
+        if d.call_at(d.peers[i].id) is .Some(c) {
+            d.meet_pending -= d.calls[c].signals.len()
+            d.calls[c].gone = true
+            if !d.calls[c].left {
+                d.calls[c].left = true
+                d.calls[c].signals.push(.Left)
+            }
+            d.pump(jobs, c)
+        }
+        let _ = d.peers.swap_remove(i) ?? return
+    }
+    d.calls.retain { c => !(c.gone && !c.busy && c.signals.is_empty()) }
+}

@@ -1,0 +1,38 @@
+namespace awaaz.remote
+
+fn info(bundle_id: str) -> str { """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>CFBundleIdentifier</key>
+\t<string>$bundle_id</string>
+\t<key>CFBundlePackageType</key>
+\t<string>APPL</string>
+</dict>
+</plist>
+""" }
+
+test "the command inside each app finds only that app" {
+    provide { Machine } {
+        for (bundle_id, folder) in [("com.razah.awaaz", "Awaaz"), ("com.razah.awaaz.dev", "Awaaz Dev")] {
+            let dir = make_folder()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let contents = "${dir.path()}/$folder.app/Contents"
+            for part in ["${dir.path()}/$folder.app", contents.clone(), "$contents/Helpers"] { std.sys.Fs.create_dir(part)? }
+            std.sys.Fs.write("$contents/Info.plist", std.bytes.of_str(info(bundle_id)))?
+            std.sys.Fs.write("$contents/Helpers/awaaz", [])?
+            assert socket_path_beside("$contents/Helpers/awaaz", "/Users/x") == Option.Some("/Users/x/Library/Application Support/$folder/remote.sock")
+        }
+    }
+}
+
+test "any other bundle has no socket" {
+    for bundle_id in ["com.razah.awaaz.e2e.dev", "com.example.other", "com.example.other.dev", ""] { assert socket_path(bundle_id, "/Users/x") is .None }
+}
+
+test "a command outside an app has no default" {
+    provide { Machine } {
+        assert socket_path_beside("/usr/local/bin/awaaz", "/Users/x") is .None
+    }
+}

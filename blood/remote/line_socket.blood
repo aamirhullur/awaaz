@@ -1,0 +1,299 @@
+namespace awaaz.remote
+
+/// What a socket does its work with.
+pub bundle Sockets = { std.os.Libc, Messages }
+
+// ADR 0015 D8
+pub const REQUEST_LINE_LIMIT: u64 = 64 * 1024
+pub const EVENT_LINE_LIMIT: u64 = 4 * 1024 * 1024
+// ADR 0015 D5
+pub const OUTBOX_LIMIT: u64 = 2 * EVENT_LINE_LIMIT
+// ADR 0015 D15
+pub const FEED_LOW_WATER: u64 = 64 * 1024
+pub const TURN_LIMIT: u64 = 4 * FEED_LOW_WATER
+// ADR 0015 D21
+pub const FINISH_LIMIT_NS: u64 = 1_000_000_000
+
+pub const CHUNK: u64 = 16 * 1024
+/// No file goes with a line.
+pub const NO_FILE: i32 = -1
+
+pub struct Received { pub line: Line, pub files: Vec<i32> }
+
+/// What a line is to the ones around it: an update gives way to the next, and an ending takes the place of an update.
+@derive(Copy, Eq, Show)
+pub enum LineKind { Event, Update, End }
+
+priv struct Outgoing { bytes: std.bytes.Bytes, sent: u64 = 0, file: i32 = NO_FILE, replaceable: bool = false, answer: bool = false }
+
+/// First in, first out.
+priv struct Fifo<T: std.Storable> { items: Vec<T> = [], head: u64 = 0 }
+
+priv fn Fifo.len<T: std.Storable>(q: Fifo<T>) -> u64 { q.items.len() - q.head }
+priv fn Fifo.is_empty<T: std.Storable>(q: Fifo<T>) -> bool { q.head == q.items.len() }
+
+/// Forgets the first item, whose buffer the caller took or is done with.
+priv fn Fifo.drop_first<T: std.Storable>(mut q: Fifo<T>) {
+    q.head += 1
+    if q.head == q.items.len() {
+        q.items.clear()
+        q.head = 0
+    } else if q.head >= 1024 && q.head * 2 >= q.items.len() {
+        let (rest, at): (Vec<T>, u64) = ([], 0)
+        std.mem.replace(mut q.items, []).drain_with({ move x =>
+            if at >= q.head { rest.push(move x) }
+            at += 1
+        })
+        q.items = move rest
+        q.head = 0
+    }
+}
+
+/// One end of a connection: lines and files in, lines and files out, never waiting for the other side. It belongs to one task; `flush` and `drain` do as much as the socket takes now.
+pub struct LineSocket {
+    pub fd: i32
+    outbox_limit: u64
+    inbox: LineBuffer
+    arrived: Vec<i32> = []
+    outbox: Fifo<Outgoing> = Fifo {}
+    outbox_bytes: u64 = 0
+    feed: Fifo<std.bytes.Bytes> = Fifo {}
+    feed_bytes: u64 = 0
+    /// How many lines at the head of the feed are of the answer being sent.
+    answer_lines: u64 = 0
+    /// The socket took no more, so it is worth trying again only once it is writable.
+    pub blocked: bool = false
+    /// A turn ended with more to send.
+    pub more: bool = false
+    pub closed: bool = false
+    /// Nothing more is read, and it closes once what was sent has left.
+    pub finishing: bool = false
+}
+
+pub fn LineSocket.new(fd: i32, outbox_limit: u64, line_limit: u64) -> LineSocket needs { Sockets } {
+    let _ = try std.os.fcntl_nonblocking(fd, true)
+    LineSocket { fd, outbox_limit, inbox: LineBuffer { limit: line_limit } }
+}
+
+pub fn close_files(files: [i32]) needs { Sockets } { for file in files { std.os.close_quiet(std.os.from_raw(file)) } }
+
+/// Whether every line sent, and every one held in the feed, has gone out.
+pub fn LineSocket.is_empty(s: LineSocket) -> bool { s.outbox.is_empty() && s.feed.is_empty() }
+
+/// Whether the last line of the feed has moved to the outbox, so another answer may come.
+pub fn LineSocket.is_drained(s: LineSocket) -> bool { s.feed.is_empty() }
+
+/// Sends one line, with an open file that the socket closes once it left. A connection whose unsent lines pass the limit is closed, or loses this line when `drops_when_full`.
+pub fn LineSocket.put(mut s: LineSocket, move bytes: std.bytes.Bytes, file: i32, kind: LineKind, drops_when_full: bool) needs { Sockets, std.Log } {
+    if s.closed || s.finishing {
+        if file >= 0 { std.os.close_quiet(std.os.from_raw(file)) }
+        return
+    }
+    let size = bytes.len()
+    // ADR 0015 D9
+    if !(kind is .Event) && !s.outbox.is_empty() {
+        let last = s.outbox.items.len() - 1
+        if s.outbox.items[last].replaceable && s.outbox.items[last].sent == 0 {
+            s.outbox_bytes -= s.outbox.items[last].bytes.len()
+            s.outbox.items.truncate(last)
+        }
+    }
+    if s.outbox_bytes + s.feed_bytes + size > s.outbox_limit {
+        if file >= 0 { std.os.close_quiet(std.os.from_raw(file)) }
+        if drops_when_full { return }
+        std.Log.error("closed a connection that stopped reading")
+        s.shut()
+        return
+    }
+    // ADR 0015 D15
+    if !s.feed.is_empty() && file < 0 {
+        s.feed.items.push(move bytes)
+        s.feed_bytes += size
+    } else {
+        s.outbox.items.push(Outgoing { bytes: move bytes, file, replaceable: kind is .Update && file < 0 })
+        s.outbox_bytes += size
+    }
+    s.flush()
+}
+
+// ADR 0015 D15
+/// Sends the lines of an answer as the other side reads them, then the lines that waited behind it.
+pub fn LineSocket.put_answer(mut s: LineSocket, move lines: Vec<std.bytes.Bytes>, move behind: Vec<std.bytes.Bytes>) needs { Sockets, std.Log } {
+    if s.closed || s.finishing { return }
+    assert s.feed.is_empty() && s.answer_lines == 0
+    let size: u64 = 0
+    for line in lines { size += line.len() }
+    for line in behind { size += line.len() }
+    if s.outbox_bytes + size > s.outbox_limit {
+        std.Log.error("closed a connection whose answer passed the outbox limit")
+        s.shut()
+        return
+    }
+    s.answer_lines = lines.len()
+    s.feed.items.append_move(move lines)
+    s.feed.items.append_move(move behind)
+    s.feed_bytes += size
+    s.flush()
+}
+
+// ADR 0015 D16
+/// Drops what of the answer has not started to leave and sends `ending` in its place, ahead of the lines that waited behind it; nothing when the answer already left.
+pub fn LineSocket.cancel_answer(mut s: LineSocket, move ending: std.bytes.Bytes) {
+    let place = s.outbox.head
+    while place < s.outbox.items.len() && !(s.outbox.items[place].answer && s.outbox.items[place].sent == 0) { place += 1 }
+    if place == s.outbox.items.len() && s.answer_lines == 0 { return }
+    let feed: Vec<std.bytes.Bytes> = []
+    s.feed_bytes += ending.len()
+    feed.push(move ending)
+    for i in place..s.outbox.items.len() {
+        let size = s.outbox.items[i].bytes.len()
+        s.outbox_bytes -= size
+        if s.outbox.items[i].answer { continue }
+        assert s.outbox.items[i].file < 0
+        s.feed_bytes += size
+        feed.push(std.mem.replace(mut s.outbox.items[i].bytes, std.bytes.Bytes.new()))
+    }
+    s.outbox.items.truncate(place)
+    if s.outbox.is_empty() { s.outbox = Fifo {} }
+    let old: Vec<std.bytes.Bytes> = std.mem.replace(mut s.feed.items, [])
+    let first = s.feed.head
+    for i in first..old.len() {
+        if i < first + s.answer_lines {
+            s.feed_bytes -= old[i].len()
+        } else {
+            feed.push(std.mem.replace(mut old[i], std.bytes.Bytes.new()))
+        }
+    }
+    s.answer_lines = 0
+    s.feed = Fifo { items: move feed }
+}
+
+/// Stops reading, and closes once every line sent has left; the caller closes it when that takes too long.
+pub fn LineSocket.finish(mut s: LineSocket) needs { Sockets } {
+    if s.closed { return }
+    s.finishing = true
+    s.flush()
+}
+
+/// Sends until the socket takes no more, everything left, or a turn's worth went, so no connection keeps the others waiting.
+pub fn LineSocket.flush(mut s: LineSocket) needs { Sockets } {
+    if s.closed { return }
+    let sent: u64 = 0
+    s.blocked = false
+    s.more = false
+    while true {
+        s.refill()
+        if s.outbox.is_empty() { break }
+        // ADR 0015 D16
+        if sent >= TURN_LIMIT {
+            s.more = true
+            return
+        }
+        let head = s.outbox.head
+        let from = s.outbox.items[head].sent
+        let file = s.outbox.items[head].file
+        match try send_with(s.fd, s.outbox.items[head].bytes.view_of()[from..], file) {
+            .Ok(count) => {
+                if count == 0 {
+                    s.shut()
+                    return
+                }
+                if file >= 0 { std.os.close_quiet(std.os.from_raw(file)) }
+                s.outbox.items[head].file = NO_FILE
+                s.outbox.items[head].sent = from + count
+                s.outbox_bytes -= count
+                sent += count
+                if from + count == s.outbox.items[head].bytes.len() { s.outbox.drop_first() }
+            }
+            .Err(e) => {
+                if e.code == std.os.EINTR { continue }
+                if e.code == std.os.EAGAIN {
+                    s.blocked = true
+                    return
+                }
+                s.shut()
+                return
+            }
+        }
+    }
+    if s.finishing { s.shut() }
+}
+
+priv fn LineSocket.refill(mut s: LineSocket) {
+    while s.outbox_bytes < FEED_LOW_WATER && !s.feed.is_empty() {
+        let head = s.feed.head
+        let bytes = std.mem.replace(mut s.feed.items[head], std.bytes.Bytes.new())
+        s.feed.drop_first()
+        s.feed_bytes -= bytes.len()
+        s.outbox_bytes += bytes.len()
+        let answer = s.answer_lines > 0
+        if answer { s.answer_lines -= 1 }
+        s.outbox.items.push(Outgoing { bytes: move bytes, answer })
+    }
+}
+
+/// Reads what has arrived, at most a turn's worth, and appends its whole lines; false once the other side is gone or misbehaved.
+pub fn LineSocket.drain(mut s: LineSocket, mut chunk: [u8], mut lines: Vec<Received>) -> bool needs { Sockets, std.Log } {
+    if s.closed || s.finishing { return true }
+    let taken: u64 = 0
+    while true {
+        let before = s.arrived.len()
+        match try receive_with(s.fd, mut chunk, mut s.arrived) {
+            .Ok(count) => {
+                if count == 0 { return false }
+                for i in before..s.arrived.len() { let _ = try std.os.Libc.fcntl(s.arrived[i], std.os.F_SETFD, std.os.FD_CLOEXEC) }
+                let ended = s.inbox.append(chunk[0..count])
+                // Linux joins lines sent before a file to the one sent with it, so what came now is the last line's; macOS starts a read at the file.
+                let late: Vec<i32> = []
+                if LINUX && !ended.is_empty() && s.arrived.len() > before {
+                    for i in before..s.arrived.len() { late.push(s.arrived[i]) }
+                    s.arrived.truncate(before)
+                }
+                ended.drain_with({ move line => lines.push(Received { line: move line, files: std.mem.replace(mut s.arrived, []) }) })
+                if !late.is_empty() {
+                    if chunk[count - 1] == '\n' { lines[lines.len() - 1].files.append_move(move late) } else { s.arrived = move late }
+                }
+                // ADR 0015 D10
+                if s.arrived.len() > FILES_PER_READ {
+                    std.Log.error("closed a connection that sent files without a line")
+                    return false
+                }
+                taken += count
+                // ADR 0015 D16
+                if taken >= TURN_LIMIT { return true }
+            }
+            .Err(e) => {
+                if e.code == std.os.EINTR { continue }
+                return e.code == std.os.EAGAIN
+            }
+        }
+    }
+    true
+}
+
+// ADR 0015 D11
+/// Ends the connection and everything waiting on it. Its descriptor stays open until `release`, for whoever still watches it.
+pub fn LineSocket.shut(mut s: LineSocket) needs { Sockets } {
+    if s.closed { return }
+    s.closed = true
+    s.blocked = false
+    s.more = false
+    close_files(s.arrived)
+    s.arrived.clear()
+    for i in s.outbox.head..s.outbox.items.len() {
+        let file = s.outbox.items[i].file
+        if file >= 0 { std.os.close_quiet(std.os.from_raw(file)) }
+    }
+    s.outbox = Fifo {}
+    s.outbox_bytes = 0
+    s.feed = Fifo {}
+    s.feed_bytes = 0
+    s.answer_lines = 0
+}
+
+/// Closes the descriptor of a connection that ended, once nothing watches it; safe to call again.
+pub fn LineSocket.release(mut s: LineSocket) needs { Sockets } {
+    s.shut()
+    if s.fd >= 0 { std.os.close_quiet(std.os.from_raw(s.fd)) }
+    s.fd = -1
+}

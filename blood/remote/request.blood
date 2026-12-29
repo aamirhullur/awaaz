@@ -1,0 +1,87 @@
+namespace awaaz.remote
+
+/// A request a client sends, one JSON line each; replies carry no request id and can come in either order, so read a request's last event before sending another that is answered (a cancel may go while a request runs, and a Meet signal is answered only when refused).
+@derive(Eq, Show)
+pub enum Request {
+    Status
+    Transcribe(TranscribeRequest)
+    Cancel
+    Meetings(MeetingsRequest)
+    /// Something the Meet extension saw on a call; answered only when the app refuses it.
+    Meet(MeetSignal)
+}
+
+/// Asks the app to hear the audio file sent with the request as an open file descriptor.
+@derive(Eq, Show)
+pub struct TranscribeRequest {
+    /// A locale identifier such as en-US, or none for the app's own choice.
+    pub locale: Option<str> = .None
+    /// True for text with the dictionary, replacements and snippets applied, false for raw text.
+    pub shaped: bool = true
+    /// True to receive update events while the file is heard.
+    pub live: bool = false
+}
+
+/// Asks the app for its recorded meetings; it only reads them.
+@derive(Copy, Eq, Show)
+pub enum MeetingsRequest {
+    /// The newest meetings first, at most `limit` of them.
+    List { limit: i64 }
+    /// One meeting, as Markdown text or as its fields and lines.
+    Show { meeting: MeetingReference, format: MeetingFormat }
+}
+
+/// Which meeting a request means.
+@derive(Copy, Eq, Show)
+pub enum MeetingReference {
+    Id(std.Uuid)
+    /// The meeting that started last.
+    Last
+}
+
+/// Reads `last` or a meeting's id, or none for anything else.
+pub fn MeetingReference.from_text(text: str) -> Option<MeetingReference> {
+    if text == "last" { return .Some(.Last) }
+    if text.len() != 36 { return .None }
+    match try std.Uuid.parse(text) { .Ok(id) => .Some(.Id(id)), .Err(_) => .None }
+}
+
+pub fn MeetingReference.text(r: MeetingReference) -> str {
+    match r { .Id(id) => awaaz.core.uuid_text(id), .Last => "last" }
+}
+
+/// How a meeting is sent back.
+@derive(Copy, Eq, Show)
+pub enum MeetingFormat {
+    /// The text Copy as Markdown gives on the Meetings page, in text events.
+    Markdown
+    /// A meeting event, then one line event per line in time order.
+    Lines
+}
+
+/// What a request that needs one of the person's switches does, without its content.
+@derive(Copy, Eq, Show)
+pub enum AskKind { HearFile, ListMeetings, ReadMeeting, MeetCall }
+
+/// The switch that lets other apps do this.
+pub fn AskKind.access(k: AskKind) -> awaaz.core.Access {
+    match k {
+        .HearFile => .HearFiles
+        .ListMeetings | .ReadMeeting => .ReadTakes
+        .MeetCall => .MeetNames
+    }
+}
+
+pub fn MeetingsRequest.kind(r: MeetingsRequest) -> AskKind {
+    match r { .List { .. } => .ListMeetings, .Show { .. } => .ReadMeeting }
+}
+
+/// A request that needs one of the person's switches, as the server asks the app to allow it.
+@derive(Eq, Show)
+pub struct Ask {
+    pub what: AskKind
+    /// The name of the program that sent it, or none when the socket cannot tell.
+    pub caller: Option<str> = .None
+}
+
+pub fn Ask.access(a: Ask) -> awaaz.core.Access { a.what.access() }
