@@ -124,6 +124,12 @@ fn Rig.release(move r: Rig) needs { Machine } {
 
 fn Rig.field(r: Rig) -> str { std.sync.Shared.with_mutex(r.mac, { mut m => m.field.clone() }) }
 
+/// What the pointer and the popover send for a word fixed with Always.
+fn always_steps(word: awaaz.core.Range, written: str) -> Vec<awaaz.screens.FixMsg> {
+    let place = awaaz.fixes.Rect { x: 300.0, y: 200.0, width: 400.0, height: 44.0 }
+    [.Press { at: word, clicks: 2, place }, .Release, .Open, .Written(written.clone()), .Always]
+}
+
 test "a key held while a file is heard pastes the words and the Takes page has the take" {
     provide { Machine, NoKeychain, NoEnclave } {
         let dir = std.r#test.TempDir.new()?
@@ -158,6 +164,14 @@ test "a key held while a file is heard pastes the words and the Takes page has t
             d.open_page(rig.hands, .Takes)
             assert d.window_open
             assert drawn(d).contains("hello from the desk")
+
+            // Always, in Fix a word, changes the take and is a rule from then on.
+            let id = d.app.history.at(0).id
+            d.takes_did(rig.hands, .Select(id))
+            let word = awaaz.core.Range { lo: 15, hi: 19 }
+            for step in always_steps(word, "bench") { d.takes_did(rig.hands, .Fix(step.clone())) }
+            assert d.app.history.at(0).final_text == "hello from the bench"
+            assert d.app.vocabulary.vocabulary.typed_replacements().any({ r => r.spoken == "desk" && r.written == "bench" })
             d.release()
         }
         rig.release()

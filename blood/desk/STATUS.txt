@@ -152,9 +152,6 @@ LEFT OUT
   - The flags --e2e-now, --e2e-export and --e2e-carry.
 
 TO CHECK ON A MAC
-  - The form KeyboardShortcuts stores a shortcut in ("KeyboardShortcuts_<name>": JSON text, or false),
-    and its recorder's rules, were written from memory of the package: compare with its source or with
-    `defaults read` of a Swift install.
   - Recording: that the keys come to the local monitor and not to the window, and that the tap rests.
   - The download: /usr/bin/aa, the redirect to GitHub's store, and the load after it. Quitting waits for
     the piece of the answer under way (up to a minute on a dead connection), and for a hash or unpacking.

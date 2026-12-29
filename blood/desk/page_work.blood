@@ -123,8 +123,10 @@ pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMs
         .Export(ids) => d.export_takes(hands, ids)
         .Play(id) => d.play(hands, id)
         .StopPlaying => d.playback.stop()
-        // The rule waits for the learning from fixes; the text is saved.
-        .Fixed(_) => {
+        .Fixed(rule) => {
+            if rule is .Some(always) {
+                d.with_store(hands) { s, mut _d => if (try s.set_replacement(always, now)) is .Err(why) { std.Log.error("the rule was not saved: $why") } }
+            }
             d.mark_ends_ms = .Some(now + awaaz.look.Timing.INSERTED_HOLD_MS)
             d.reload_dictionary(hands)
         }
