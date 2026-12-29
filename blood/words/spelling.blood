@@ -1,0 +1,87 @@
+namespace awaaz.words
+
+/// How many letters must change, go or come to turn `a` into `b`.
+pub fn edit_distance(a: str, b: str) -> u64 {
+    if a.is_ascii() && b.is_ascii() { return byte_edits(a, b) }
+    edits_between(glyph_hashes(a), glyph_hashes(b))
+}
+
+/// One number for each character, equal when the characters are written the same.
+priv fn glyph_hashes(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let b: [u8] = s
+    let at: u64 = 0
+    while at < s.len() {
+        let g = glyph_at(s, at)
+        out.push(if g.single { g.c.to_u64() } else { word_hash(b[at..g.end]) | (1 << 63) })
+        at = g.end
+    }
+    out
+}
+
+priv fn edits_between(a: [u64], b: [u64]) -> u64 {
+    let row: Vec<u64> = [i for i in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let diagonal = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let swap = diagonal + (if a[i] == b[j] { 0 } else { 1 })
+            diagonal = row[j + 1]
+            row[j + 1] = std.num.min(std.num.min(diagonal, row[j]) + 1, swap)
+        }
+    }
+    row[b.len()]
+}
+
+/// [[edit_distance]] of ASCII text, without a buffer of its own for words of up to 63 letters.
+@overflow(wrap)
+priv fn byte_edits(a: [u8], b: [u8]) -> u64 {
+    let n = b.len()
+    if n >= 64 {
+        return edits_between([c.to_u64() for c in a], [c.to_u64() for c in b])
+    }
+    let row: [u8; 64] = [0; 64]
+    if a.len() > 190 { return edits_between([c.to_u64() for c in a], [c.to_u64() for c in b]) }
+    for j in 0..n + 1 { row[j] = j.to_u8() }
+    for i in 0..a.len() {
+        let diagonal = row[0]
+        row[0] = (i + 1).to_u8()
+        let left = row[0]
+        for j in 0..n {
+            let above = row[j + 1]
+            let swap = diagonal + (if a[i] == b[j] { 0 } else { 1 })
+            let step = (if above < left { above } else { left }) + 1
+            left = if step < swap { step } else { swap }
+            diagonal = above
+            row[j + 1] = left
+        }
+    }
+    row[n].to_u64()
+}
+
+/// How many beats an English word has, by its spelling.
+// ADR 0008 D47
+pub fn syllables(word: str) -> u64 {
+    let b: [u8] = word
+    let count: u64 = 0
+    let in_vowel = false
+    for c in b {
+        let vowel = is_vowel_or_y(c)
+        if vowel && !in_vowel { count += 1 }
+        in_vowel = vowel
+    }
+    let n = b.len()
+    if count <= 1 || (n < 8 && character_count(word) <= 3) || n <= 3 { return std.num.max(count, 1) }
+    let before = b[n - 3]
+    let second = b[n - 2]
+    let last = b[n - 1]
+    if last == 'e' && second != 'l' && !is_vowel_or_y(second) {
+        count -= 1
+    } else if second == 'e' && last == 'd' && before != 't' && before != 'd' {
+        count -= 1
+    } else if second == 'e' && last == 's'
+        && before != 's' && before != 'x' && before != 'z' && before != 'h' && before != 'c' {
+        count -= 1
+    }
+    std.num.max(count, 1)
+}

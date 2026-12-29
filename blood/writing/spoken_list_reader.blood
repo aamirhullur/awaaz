@@ -1,0 +1,1558 @@
+namespace awaaz.writing
+
+// ADR 0008 D148
+/// Where a spoken list sits, in words: its items, the heading before an item that opens another
+/// list (an empty range for none), where it starts and where it ends.
+pub struct SpokenList {
+    pub is_bulleted: bool
+    pub items: Vec<awaaz.core.Range>
+    pub headings: Vec<awaaz.core.Range>
+    pub lead: u64
+    pub end: u64
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Cardinal, Ordinal, Bullet }
+
+@derive(Copy, Eq)
+priv enum Trust { Sure, Fair, Weak }
+
+const NO_PLACE: u64 = std.u64.MAX
+
+@derive(Copy)
+priv struct Marker {
+    kind: Kind
+    value: u64
+    index: u64
+    start: u64
+    content: u64
+    trust: Trust
+    /// The word before the number, as `short` packs it; 0 for none.
+    noun: u64 = 0
+    needs_three: bool = false
+    /// Where the heading of another list starts; NO_PLACE for none.
+    heading: u64 = NO_PLACE
+}
+
+@derive(Copy)
+priv struct SpokenNumber { kind: Kind, value: u64, last: u64 }
+
+@derive(Copy)
+priv struct Trigger { start: u64, content: u64, opens_sentence: bool, is_bulleted: bool }
+
+/// A run of words with a key, as places in `live`.
+@derive(Copy)
+priv struct Keys { lo: u64, hi: u64 }
+
+// ADR 0008 D148
+pub struct SpokenListReader {
+    text: view str
+    /// Every word, and one empty one after them that stands for any place outside.
+    pub words: Vec<Atom>
+    pub count: u64
+    /// The words that have a key, and how many of them come before each word.
+    live: Vec<u64>
+    rank: Vec<u64>
+}
+
+const K_NUMBER: u64 = short("number")
+const K_FIRST: u64 = short("first")
+const K_NEXT: u64 = short("next")
+const K_LAST: u64 = short("last")
+const K_BULLET: u64 = short("bullet")
+const K_POINT: u64 = short("point")
+const K_BULLETS: u64 = short("bullets")
+const K_TO: u64 = short("to")
+const K_AND: u64 = short("and")
+const K_OR: u64 = short("or")
+const K_BUT: u64 = short("but")
+const K_A: u64 = short("a")
+const K_AN: u64 = short("an")
+const K_IS: u64 = short("is")
+const K_ARE: u64 = short("are")
+const K_DO: u64 = short("do")
+const K_OF: u64 = short("of")
+const K_THAT: u64 = short("that")
+const K_PLEASE: u64 = short("please")
+const K_PLUS: u64 = short("plus")
+const K_LIST: u64 = short("list")
+const K_THIS: u64 = short("this")
+const K_THESE: u64 = short("these")
+const K_THOSE: u64 = short("those")
+
+priv const NOT_LEAST: [u64; 4] = [K_LAST, K_BUT, short("not"), short("least")]
+priv const BULLET_POINT: [u64; 2] = [K_BULLET, K_POINT]
+
+/// Phrases one after another, each ended by an empty key.
+priv const CLOSINGS_ANYWHERE: [WordKey; 12] = closings_anywhere()
+priv const CLOSINGS: [WordKey; 82] = closings()
+/// The last one asks for numbers.
+priv const LIST_PHRASES: [WordKey; 19] = list_phrases()
+priv const NUMBER_PHRASE_AT: u64 = 16
+
+priv fn closings_anywhere() -> [WordKey; 12] {
+    let out: [WordKey; 12] = [WordKey { k0: 0, k1: 0 }; 12]
+    fill_phrases(mut out, "thats it|thats all|that is all|anyway")
+    out
+}
+
+priv fn closings() -> [WordKey; 82] {
+    let out: [WordKey; 82] = [WordKey { k0: 0, k1: 0 }; 82]
+    fill_phrases(mut out, "overall|all in all|all told|in short|in summary|in conclusion|to sum up|to summarize|to summarise|either way|that should do it|that covers it|that about covers it|thats about it|thats everything|thanks|thank you|let me know|please let me know|see you|talk soon|talk to you soon|speak soon|cheers")
+    out
+}
+
+priv fn list_phrases() -> [WordKey; 19] {
+    let out: [WordKey; 19] = [WordKey { k0: 0, k1: 0 }; 19]
+    fill_phrases(mut out, "bullet points|bulleted points|bullet point list|bulleted list|bullet list|numbered list")
+    out
+}
+
+priv fn fill_phrases(mut out: [WordKey], list: str) {
+    let b: [u8] = list
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < b.len() {
+        let hi = at
+        while hi < b.len() && b[hi] != ' ' && b[hi] != '|' { hi += 1 }
+        out[count] = WordKey.of(b[at..hi])
+        count += if hi < b.len() && b[hi] == '|' { 2 } else { 1 }
+        at = hi + 1
+    }
+}
+
+
+/// The reader of `text`, whose parts in `written` came from the dictionary, a replacement or a
+/// snippet: a mark there is no mark.
+// ADR 0008 D150
+pub fn SpokenListReader.new(text: view str, atoms: Vec<Atom>, written: [awaaz.core.Range]) -> SpokenListReader {
+    let n = atoms.len()
+    let words = Vec.with_capacity<Atom>(n + 1)
+    let live = Vec.with_capacity<u64>(n)
+    let rank = Vec.with_capacity<u64>(n + 1)
+    for i in 0..n {
+        let word = atoms[i]
+        for part in written {
+            if word.mark != 0 && part.lo <= word.mark_at && word.mark_at < part.hi {
+                word.mark = 0
+                word.mark_at = word.hi
+            }
+            if part.lo < word.hi && word.lo < part.hi { word.is_heard = false }
+            if word.has_break_before && part.lo < word.lo && atoms[i - 1].hi < part.hi {
+                word.has_break_before = false
+            }
+        }
+        rank.push(live.len())
+        if word.key_len > 0 { live.push(i) }
+        words.push(word)
+    }
+    rank.push(live.len())
+    words.push(NO_ATOM)
+    SpokenListReader { text, words, count: n, live, rank }
+}
+
+@inline
+pub fn SpokenListReader.word(r: SpokenListReader, index: u64) -> view Atom {
+    r.words[if index < r.count { index } else { r.count }]
+}
+
+/// The word `back` before `index`, the empty one before the first.
+@inline
+@overflow(wrap)
+priv fn SpokenListReader.before(r: SpokenListReader, index: u64, back: u64) -> view Atom {
+    r.words[if back <= index && index - back < r.count { index - back } else { r.count }]
+}
+
+@inline
+priv fn pauses(a: Atom) -> bool { a.mark == '.' || a.mark == ',' || a.mark == ':' || a.mark == ';' }
+
+@inline
+priv fn is_plain(a: Atom) -> bool { a.other_at >= a.mark_at }
+
+priv fn is_shortened(a: Atom) -> bool { a.key_count < 2 || a.dot_at < a.mark_at || a.among(TITLES) }
+
+@inline
+priv fn says(a: Atom) -> bool { a.key_len > 0 }
+
+/// The lists the word before an apostrophe is on: "it" in "it's".
+priv fn SpokenListReader.contraction(r: SpokenListReader, index: u64) -> WordSet {
+    let word = r.word(index)
+    if word.other_at >= word.mark_at { return NO_SETS }
+    let b: [u8] = r.text
+    let low = std.bytes.Bytes.new()
+    awaaz.unicode.push_lower(mut low, b[word.lo..word.mark_at])
+    let from: u64 = 0
+    while from < low.len() && !awaaz.unicode.is_wordy(awaaz.unicode.scalar_at(low, from).c) {
+        from = awaaz.unicode.char_end(low, from)
+    }
+    let at = from
+    while at < low.len() {
+        let c = awaaz.unicode.scalar_at(low, at).c
+        if c == '\'' || c == 0x2019 { break }
+        at = awaaz.unicode.char_end(low, at)
+    }
+    let after = at
+    while after < low.len() {
+        if awaaz.unicode.is_letter(awaaz.unicode.scalar_at(low, after).c) {
+            if at - from > 16 { return NO_SETS }
+            let key = WordKey.of(low.view_of()[from..at])
+            return sets_of(key.k0, key.k1)
+        }
+        after = awaaz.unicode.char_end(low, after)
+    }
+    NO_SETS
+}
+
+/// Whether any word could be part of a list's mark. Without one there is no list.
+@overflow(wrap)
+pub fn may_list(atoms: Vec<Atom>) -> bool {
+    let seen = CARDINALS.or(ORDINALS).or(ORDINAL_ADVERBS).or(BULLETISH)
+    let numbers: u64 = 0
+    for atom in atoms {
+        if atom.among(BULLETISH) { return true }
+        if atom.among(seen) || atom.has_ascii_digit { numbers += 1 }
+    }
+    numbers > 0
+}
+
+pub fn SpokenListReader.list(r: SpokenListReader) -> Option<SpokenList> {
+    let markers = r.phrased_markers()
+    if markers.is_empty() { markers = r.numbered_markers(false) }
+    if markers.is_empty() { markers = r.sequenced_markers() }
+    if markers.is_empty() { markers = r.numbered_markers(true) }
+    let is_numbered = !markers.is_empty()
+    if !is_numbered { markers = r.bullet_markers() }
+    if markers.is_empty() { return r.pointed_list() }
+    let count = markers.len()
+    let first = markers[0]
+    let items: Vec<awaaz.core.Range> = []
+    let headings: Vec<awaaz.core.Range> = []
+    for i in 0..count {
+        let marker = markers[i]
+        headings.push(if marker.heading == NO_PLACE { awaaz.core.Range { lo: 0, hi: 0 } }
+            else { awaaz.core.Range { lo: marker.heading, hi: marker.start } })
+        if i + 1 < count {
+            let next = markers[i + 1]
+            let hi = if next.heading == NO_PLACE { next.start } else { next.heading }
+            items.push(awaaz.core.Range { lo: marker.content, hi })
+        }
+    }
+    let end = r.list_end(markers[count - 1].content, items)
+    items.push(awaaz.core.Range { lo: markers[count - 1].content, hi: end })
+    for item in items { if !r.says_something(item) { return .None } }
+    if is_numbered {
+        if r.trigger() is .Some(asked) && asked.content == first.start {
+            return .Some(SpokenList { is_bulleted: asked.is_bulleted, items, headings, lead: asked.start, end })
+        }
+    }
+    .Some(SpokenList { is_bulleted: !is_numbered, items, headings, lead: first.start, end })
+}
+
+// ADR 0008 D153
+priv fn SpokenListReader.joined(r: SpokenListReader, index: u64, floor: u64) -> u64 {
+    let start = index
+    while start > floor && r.word(start - 1).is_heard && !r.word(start).has_break_before {
+        let last = r.word(start - 1)
+        let is_late = last.among(LATE)
+        if (is_late || last.among(JOINERS))
+            && (last.mark == 0 || last.mark == ',' || (is_late && pauses(last))) {
+            start -= 1
+        } else if start >= floor + 4 && r.matches(NOT_LEAST, start - 4) {
+            start -= 4
+        } else {
+            break
+        }
+    }
+    while start < index && !r.opens_clause(start) && !r.word(start).reads(K_AND)
+        && !r.matches(NOT_LEAST, start)
+        && (r.word(start).mark != 0 || !r.word(start).among(JOINERS)) {
+        start += 1
+    }
+    start
+}
+
+priv fn SpokenListReader.settle(r: SpokenListReader, mut markers: Vec<Marker>) {
+    for place in 1..markers.len() {
+        if markers[place].heading == NO_PLACE {
+            markers[place].start = r.joined(markers[place].index, markers[place - 1].content)
+        }
+    }
+}
+
+/// Adds the marker of a closing "finally" or "last" and settles where each one starts.
+priv fn SpokenListReader.end_markers(r: SpokenListReader, mut markers: Vec<Marker>) {
+    if markers.is_empty() { return }
+    let first = markers[0]
+    let last = markers[markers.len() - 1]
+    let is_running = false
+    for place in 1..markers.len() {
+        if !r.opens_sentence(markers[place].start) { is_running = true; break }
+    }
+    let index = last.content + 1
+    while index + 1 < r.count {
+        let word = r.word(index)
+        if word.among(CLOSERS) && word.is_heard
+            && (pauses(word) || (word.mark == 0 && !word.reads(K_LAST))) {
+            let start = r.opener_start(index)
+            if r.opens_sentence(start) || (is_running && r.opens_clause(start)) {
+                markers.push(Marker {
+                    kind: last.kind, value: last.value + 1, index, start, content: index + 1,
+                    trust: .Sure, noun: first.noun,
+                })
+                break
+            }
+        }
+        index += 1
+    }
+    r.settle(mut markers)
+}
+
+// ADR 0008 D149
+priv fn SpokenListReader.phrased_markers(r: SpokenListReader) -> Vec<Marker> {
+    let markers: Vec<Marker> = []
+    let is_led = false
+    for index in 0..r.count {
+        let .Some(marker) = r.phrased_marker(index) else { continue }
+        let is_later = !markers.is_empty()
+        let last = if is_later { markers[markers.len() - 1] } else { marker }
+        let opens = r.opens_clause(marker.start)
+            || (is_later && r.opens_clause(r.joined(index, last.content)))
+        let is_named = if is_later { is_led } else { r.is_introduced(marker.start) }
+        if r.is_owned(marker, is_later) { continue }
+        let is_next = marker.value == if is_later { last.value + 1 } else { 1 }
+        if r.runs_on(marker, is_later, is_named, opens) {
+            if is_later && is_next { return [] }
+            continue
+        }
+        if is_next {
+            is_led = is_named
+        } else if is_later && marker.value == 1 && last.value > 1
+            && r.section_start(marker.start) > last.content {
+            marker.heading = r.section_start(marker.start)
+        } else if is_later && (opens || marker.value == 1) {
+            return []
+        } else {
+            continue
+        }
+        markers.push(marker)
+    }
+    if markers.len() < 2 || markers[markers.len() - 1].value < 2 { return [] }
+    r.settle(mut markers)
+    if !r.counts_items(markers, is_led) { return [] }
+    r.end_markers(mut markers)
+    markers
+}
+
+priv fn SpokenListReader.phrased_marker(r: SpokenListReader, index: u64) -> Option<Marker> {
+    if !r.word(index).reads(K_NUMBER) { return .None }
+    let .Some(spoken) = r.number_at(index) else { return .None }
+    let last = r.word(spoken.last)
+    if !says(r.word(spoken.last + 1)) || last.has_break_before || (last.mark != 0 && !pauses(last)) {
+        return .None
+    }
+    .Some(Marker {
+        kind: .Cardinal, value: spoken.value, index, start: r.opener_start(index),
+        content: spoken.last + 1, trust: .Sure, noun: K_NUMBER,
+    })
+}
+
+/// Whether the words before the markers are not all one word.
+priv fn SpokenListReader.leads_differ(r: SpokenListReader, markers: Vec<Marker>) -> bool {
+    for marker in markers {
+        if !r.same_key(r.before(marker.start, 1), r.before(markers[0].start, 1)) { return true }
+    }
+    false
+}
+
+/// Whether the words after the markers are not all one word.
+priv fn SpokenListReader.contents_differ(r: SpokenListReader, markers: Vec<Marker>) -> bool {
+    for marker in markers {
+        if !r.same_key(r.word(marker.content), r.word(markers[0].content)) { return true }
+    }
+    false
+}
+
+@inline
+priv fn SpokenListReader.same_key(r: SpokenListReader, a: Atom, other: Atom) -> bool { a.same_key(other, r.text) }
+
+priv fn SpokenListReader.counts_items(r: SpokenListReader, markers: Vec<Marker>, is_led: bool) -> bool {
+    let first = markers[0]
+    let any_opens = false
+    let any_paused = false
+    for place in 0..markers.len() {
+        let marker = markers[place]
+        if r.opens_clause(marker.start) { any_opens = true }
+        if pauses(r.word(marker.content - 1)) { any_paused = true }
+        if place > 0 && markers[place - 1].content == marker.start { return false }
+    }
+    let opening = r.word(first.content)
+    if !any_opens && !r.leads_differ(markers) { return false }
+    if !any_paused && !r.contents_differ(markers) && !opening.among(OBJECT) && !opening.reads(K_TO)
+        && !r.opens_item(first.content) {
+        return false
+    }
+    r.opens_clause(first.start) || (pauses(r.word(first.content - 1)) && any_opens) || is_led
+        || r.is_cut(first, markers.len())
+}
+
+priv fn SpokenListReader.is_owned(r: SpokenListReader, marker: Marker, is_later: bool) -> bool {
+    if r.opens_clause(marker.start) { return false }
+    let before = marker.start - 1
+    let last = r.word(before)
+    if is_later {
+        if last.among(ARTICLES) { return true }
+    } else if last.among(DETERMINERS) && !last.among(POINTING) {
+        return true
+    }
+    let next = r.word(marker.content)
+    if r.contraction(before).meets(PEOPLE)
+        || (last.among(BEING) && r.before(before, 1).among(PEOPLE))
+        || (!pauses(r.word(marker.content - 1)) && last.among(GIVING))
+        || next.reads(K_AND) || next.reads(K_OR) || next.reads(K_BUT) {
+        return true
+    }
+    if !is_later { return false }
+    last.among(HOLDING)
+        || ((last.among(VERBS.or(NOUN_VERBS)) || is_past(last)) && r.opens_clause(r.opener_start(before)))
+}
+
+priv fn SpokenListReader.runs_on(
+    r: SpokenListReader, marker: Marker, is_later: bool, is_led: bool, opens: bool,
+) -> bool {
+    let word = r.word(marker.content)
+    let next = r.word(marker.content + 1)
+    if (word.reads(K_OR) || word.reads(K_PLUS) || word.reads(short("minus")))
+        && (next.among(UNSURE) || next.reads(K_NUMBER)) {
+        return true
+    }
+    if pauses(r.word(marker.content - 1)) { return false }
+    if word.among(GOING_ON) {
+        let end = r.sentence_end(marker.content, r.count)
+        return !next.among(PEOPLE.or(SUBJECTS)) && r.word(end - 1).mark != '?'
+    }
+    if !is_later && !is_led && !opens && word.among(CONDITIONS) { return true }
+    if word.reads(K_TO) {
+        return !r.asks_for_something(marker.content + 1, .Cardinal)
+            && (!is_led || next.among(DETERMINERS))
+    }
+    word.among(LINKING)
+        || (if is_later { word.reads(K_OF) } else { !word.reads(K_PLUS) && word.among(PREPOSITIONS) })
+        || (!is_led && is_past(word))
+}
+
+priv fn SpokenListReader.is_cut(r: SpokenListReader, marker: Marker, item_count: u64) -> bool {
+    let index = marker.content
+    let lead = r.sentence_before(marker.start)
+    let word = r.word(index)
+    if word.among(TAILS) || (word.among(DETERMINERS) && r.word(index + 1).among(DEGREES)) { return false }
+    let count = lead.len()
+    if count == 0 { return true }
+    let first = r.said(lead, 0)
+    let last = r.said(lead, count - 1)
+    if last.among(GIVING) || (r.same_key(first, last) && last.among(HELPERS)) { return false }
+    if r.opens_item(index) || r.greets(lead)
+        || (std.num.max(count, item_count) > 2 && r.is_title(lead)) || r.all_among(lead, FILLERS) {
+        return true
+    }
+    if pauses(r.word(index - 1)) && last.among(REACHING) { return false }
+    if count > 1 && last.among(NEEDING) { return true }
+    let is_verb = last.among(VERBS.or(NOUN_VERBS))
+        || (is_past(last) && count > 1 && !r.said(lead, count - 2).among(HELPERS))
+    item_count > 2 && !is_verb
+}
+
+priv fn SpokenListReader.opens_item(r: SpokenListReader, index: u64) -> bool {
+    let word = r.word(index)
+    word.reads(K_A) || word.reads(K_AN) || word.reads(short("some"))
+        || r.asks_for_something(index, .Cardinal)
+        || r.shows_statement(index, index, index + 2)
+        || (!word.among(JOINS.or(PORTIONS)) && r.word(index + 1).among(ACTING) && word.mark == 0)
+}
+
+priv fn SpokenListReader.is_introduced(r: SpokenListReader, index: u64) -> bool {
+    r.announces(r.sentence_before(index), 0) || r.asks_for_list_before(index, false)
+}
+
+priv fn SpokenListReader.section_start(r: SpokenListReader, index: u64) -> u64 {
+    if index == 0 || !r.opens_clause(index) { return 0 }
+    let whole = r.opens_sentence(index)
+    let start = index - 1
+    while !(if whole { r.opens_sentence(start) } else { r.opens_clause(start) }) { start -= 1 }
+    start
+}
+
+// ADR 0008 D149
+priv fn SpokenListReader.numbered_markers(r: SpokenListReader, anywhere: bool) -> Vec<Marker> {
+    let markers: Vec<Marker> = []
+    let index: u64 = 0
+    while index < r.count {
+        let .Some(marker) = r.number_marker(index, markers, anywhere) else {
+            index += 1
+            continue
+        }
+        if !markers.is_empty() {
+            if marker.kind == markers[0].kind {
+                if marker.value != markers.len() + 1 { return [] }
+                markers.push(marker)
+            }
+        } else if marker.value == 1 {
+            markers.push(marker)
+        }
+        index = marker.content
+    }
+    if markers.len() < 2 || r.goes_on(markers) || r.describes(markers) { return [] }
+    r.end_markers(mut markers)
+    for at in markers[0].start..r.count {
+        let word = r.word(at)
+        if word.reads(K_NEXT) && pauses(word) && r.opens_sentence(at) {
+            let is_read = false
+            for marker in markers { if marker.start <= at && at < marker.content { is_read = true; break } }
+            if !is_read { return [] }
+        }
+    }
+    if r.is_told(markers) { markers } else { [] }
+}
+
+priv fn SpokenListReader.ordinal_marker(r: SpokenListReader, value: u64, index: u64) -> Marker {
+    Marker {
+        kind: .Ordinal, value, index, start: r.opener_start(index), content: index + 1, trust: .Sure,
+    }
+}
+
+priv fn SpokenListReader.sequenced_markers(r: SpokenListReader) -> Vec<Marker> {
+    let opening: u64 = 0
+    while opening < r.count {
+        let word = r.word(opening)
+        if word.reads(K_FIRST) && word.is_heard && pauses(word) && r.opens_clause(r.opener_start(opening)) {
+            break
+        }
+        opening += 1
+    }
+    if opening == r.count { return [] }
+    let first = r.ordinal_marker(1, opening)
+    let lead = r.sentence_before(first.start)
+    let is_led = lead.len() > 0 && (r.said(lead, 0).reads(K_TO)
+        || (lead.len() > 1 && r.said(lead, 0).reads(short("how")) && r.said(lead, 1).reads(K_TO)))
+    if !is_led && !r.asks_for_list_before(first.start, false) { return [] }
+    let markers: Vec<Marker> = [first]
+    let index = opening + 1
+    while index + 1 < r.count {
+        if r.number_at(index) is .Some(found) && found.kind == .Ordinal { return [] }
+        let word = r.word(index)
+        let is_last = word.among(CLOSERS)
+        let next = r.word(index + 1)
+        if (is_last || word.among(SEQUENCE)) && word.is_heard && pauses(word)
+            && r.opens_sentence(r.opener_start(index)) && !(next.among(CLOSERS) && pauses(next)) {
+            markers.push(r.ordinal_marker(markers.len() + 1, index))
+            if is_last { break }
+        }
+        index += 1
+    }
+    if markers.len() < 3 { return [] }
+    for marker in markers { if !r.orders_something(marker.content) { return [] } }
+    r.settle(mut markers)
+    markers
+}
+
+priv fn SpokenListReader.orders_something(r: SpokenListReader, index: u64) -> bool {
+    if index >= r.count { return false }
+    let word = r.word(index)
+    let next = r.word(index + 1)
+    r.asks_for_something(index, .Cardinal)
+        || (word.reads(short("let")) && !next.reads(short("me")) && !next.reads(short("us")))
+        || (!word.among(NEVER_REQUESTS) && next.among(REQUESTED))
+}
+
+/// Where the item of `markers[place]` stops.
+priv fn SpokenListReader.stop(r: SpokenListReader, markers: Vec<Marker>, place: u64) -> u64 {
+    if place + 1 < markers.len() { markers[place + 1].start } else { r.count }
+}
+
+priv fn SpokenListReader.is_told(r: SpokenListReader, markers: Vec<Marker>) -> bool {
+    let count = markers.len()
+    let first = markers[0]
+    let entry = if first.noun == K_NUMBER { 0 } else { first.noun }
+    let needs_three = false
+    let is_weak = false
+    let gives_reason = false
+    let later_open = true
+    for place in 0..count {
+        let marker = markers[place]
+        if (if marker.noun == K_NUMBER { 0 } else { marker.noun }) != entry { return false }
+        if marker.needs_three { needs_three = true }
+        if marker.trust == .Weak { is_weak = true }
+        if r.gives_reason(marker.content) { gives_reason = true }
+        if place > 0 && !r.opens_sentence(marker.start) { later_open = false }
+    }
+    if count < 3 && needs_three { return false }
+    if first.noun == K_NUMBER { return true }
+    let lead = r.sentence_before(first.start)
+    let is_titled = r.announces(lead, 0) || r.is_title(lead)
+    let is_written = r.word(first.content - 1).is_all_digits
+    let is_asked = r.asks_for_list_before(first.start, count == 2 && !is_written)
+    if is_weak && (count < 3 || !(is_asked || is_titled)) { return false }
+    let opens = r.opens_sentence(first.start) || r.before(first.start, 1).mark == ':' || r.greets(lead)
+    let stand_alone = opens && later_open
+    let statements: u64 = 0
+    for place in 0..count {
+        if r.is_statement(markers[place].content, r.stop(markers, place)) { statements += 1 }
+    }
+    if statements > 0 {
+        if !(is_asked && stand_alone) && gives_reason { return false }
+        return is_asked || (stand_alone && first.noun == short("step"))
+            || (count > 2 && stand_alone && r.is_title(lead) && statements * 2 < count
+                && r.orders_something(first.content))
+    }
+    if stand_alone { return true }
+    for place in 0..count {
+        if r.word(markers[place].content).among(ASIDES) { return false }
+        if r.is_subject(markers[place].content, r.stop(markers, place)) { return false }
+    }
+    opens || is_titled || r.announces(lead, count) || r.starts_to_do(lead) || count > 2
+}
+
+priv fn SpokenListReader.is_subject(r: SpokenListReader, lo: u64, hi: u64) -> bool {
+    let end = r.sentence_end(lo, hi)
+    for index in lo + 1..end {
+        if r.word(index - 1).mark != 0 && r.word(index).among(ACTING) { return true }
+    }
+    false
+}
+
+priv fn SpokenListReader.asks_for_list_before(r: SpokenListReader, index: u64, is_pair: bool) -> bool {
+    if index == 0 { return false }
+    let start = r.sentence_start(index - 1)
+    let is_question = r.word(index - 1).mark == '?'
+    if r.asks_for_list(r.keys(start, index), is_question, is_pair) { return true }
+    let clause = index - 1
+    while clause > start && r.word(clause - 1).mark == 0 { clause -= 1 }
+    clause > start && r.asks_for_list(r.keys(clause, index), is_question, is_pair)
+}
+
+priv fn SpokenListReader.asks_for_list(r: SpokenListReader, said: Keys, as_question: bool, is_pair: bool) -> bool {
+    let keys = r.without_openers(said)
+    let count = keys.len()
+    for place in (if count > 4 { count - 4 } else { 0 })..count {
+        if r.said(keys, place).among(FOLLOWING) { return true }
+    }
+    if r.starts_to_do(keys) { return true }
+    for place in 2..count {
+        if r.said(keys, place).reads(K_LIST) && r.said(keys, place - 1).reads(K_A)
+            && r.said(keys, place - 2).among(MAKING) {
+            return true
+        }
+    }
+    if count == 0 { return false }
+    let first = r.said(keys, 0)
+    let last = r.said(keys, count - 1)
+    if !as_question && first.among(ASKERS) {
+        if count < 2 || r.said(keys, 1).among(HELPERS) { return false }
+        let is_asked = false
+        for place in 0..count {
+            let word = r.said(keys, place)
+            if word.reads(K_IS) || word.reads(K_ARE) || word.reads(short("was")) || word.reads(short("were")) {
+                return false
+            }
+            if place > 0 && (word.among(PEOPLE) || word.reads(K_TO) || is_past(word)) { is_asked = true }
+        }
+        return is_asked
+    }
+    let is_shown = first.among(HERE) || last.reads(K_IS) || last.reads(K_ARE)
+    if first.among(HERE) {
+        keys.lo += 1
+        if keys.len() > 0 && (r.said(keys, 0).reads(K_IS) || r.said(keys, 0).reads(K_ARE)) { keys.lo += 1 }
+    }
+    let is_plain_so_far = true
+    for place in 0..keys.len() {
+        let word = r.said(keys, place)
+        if is_plain_so_far && !as_question && is_shown {
+            if word.among(ASKED_FOR.or(LIST_NAMES)) { return true }
+        } else if is_plain_so_far && !as_question {
+            if r.titles_list(place, keys, is_pair) is .Some(answer) { return answer }
+        } else if !is_plain_so_far && word.among(ASKED_FOR) && r.is_counted(place, keys) {
+            return true
+        }
+        if word.among(ENDS_PLAIN_WORDS) || is_past(word) { is_plain_so_far = false }
+    }
+    false
+}
+
+priv fn SpokenListReader.titles_list(r: SpokenListReader, index: u64, keys: Keys, is_pair: bool) -> Option<bool> {
+    let noun = r.said(keys, index)
+    if !noun.among(THINGS.or(LIST_NAMES)) { return .None }
+    if index + 1 == keys.len() {
+        if index == 0 { return .Some(true) }
+        let last = r.said(keys, index - 1)
+        return .Some(!(is_pair && noun.among(VAGUE) && r.is_counted(index, keys))
+            && !last.among(JUDGEMENTS) && (ends_in_s(noun) || last.among(DETERMINERS)))
+    }
+    let next = r.said(keys, index + 1)
+    if next.among(SUBJECTS.or(PEOPLE)) || next.reads(K_THIS) || next.reads(K_THAT)
+        || next.reads(K_THESE) || next.reads(K_THOSE) {
+        return .Some(true)
+    }
+    if !next.among(TITLE_LINKS) { return .None }
+    for place in index + 1..keys.len() {
+        let word = r.said(keys, place)
+        if word.among(HELPERS) || is_past(word) { return .Some(false) }
+    }
+    .Some(true)
+}
+
+priv fn SpokenListReader.is_counted(r: SpokenListReader, index: u64, keys: Keys) -> bool {
+    for place in (if index > 4 { index - 4 } else { 0 })..index {
+        let word = r.said(keys, place)
+        if word.among(QUANTITIES.or(CARDINALS)) || word.is_all_digits { return true }
+    }
+    false
+}
+
+priv fn SpokenListReader.is_statement(r: SpokenListReader, lo: u64, hi: u64) -> bool {
+    let start = lo + if r.word(lo).reads(K_PLEASE) { 1 } else { 0 }
+    let first = r.word(start)
+    let next = r.word(start + 1)
+    if first.among(SPOKEN) { return true }
+    let end = hi
+    for index in start..hi {
+        if r.word(index).mark != 0 || r.word(index + 1).has_break_before { end = index + 1; break }
+    }
+    if first.among(VERBS.or(NOUN_VERBS)) && (!first.reads(K_DO) || !next.among(PEOPLE)) {
+        if first.among(VERBS) || next.among(OBJECTS) { return false }
+        for index in start + 1..end {
+            if r.word(index).among(LINKS) { end = index; break }
+        }
+    } else if start + 1 < end && !first.among(NEVER_REQUESTS) && next.among(REQUESTED) {
+        return false
+    }
+    for index in start..end { if r.shows_statement(index, start, end) { return true } }
+    false
+}
+
+/// Whether the word shows that the clause `lo..hi` around it says something, instead of asking for it.
+priv fn SpokenListReader.shows_statement(r: SpokenListReader, index: u64, lo: u64, hi: u64) -> bool {
+    let word = r.word(index)
+    let last = if index > lo { r.word(index - 1) } else { r.word(r.count) }
+    let next = if index + 1 < hi { r.word(index + 1) } else { r.word(r.count) }
+    if r.contraction(index).meets(CONTRACTING) { return true }
+    if word.among(SPEAKERS) { return true }
+    if word.among(PEOPLE) && says(next) && (!last.among(BEFORE_THINGS) || last.among(LINKS)) { return true }
+    if index == lo {
+        return r.gives_reason(index)
+            || (word.among(ACTING) && next.among(DETERMINERS) && !word.among(IMPERATIVE_HELPERS))
+    }
+    if word.reads(short("who")) { return true }
+    let follows_noun = !last.among(NOUN_FOLLOWS)
+    if word.among(ACTING) {
+        return follows_noun && (!word.among(HELPERS) || (says(next) && !next.reads(K_OF)))
+    }
+    if is_past(word) { return follows_noun && !is_amount(last) }
+    if last.among(BEFORE_THINGS) { return false }
+    if word.among(OBJECT) && index > lo + 1 { return !is_amount(last) && !last.among(MEASURES) }
+    ends_in_s(last) && (last.tail & 0xFFFF) != 0x7373 && word.among(VERBS)
+}
+
+priv fn SpokenListReader.gives_reason(r: SpokenListReader, index: u64) -> bool {
+    let word = r.word(index)
+    word.reads(short("because"))
+        || (word.reads(K_THAT) && r.word(index + 1).among(PEOPLE.or(DETERMINERS)))
+}
+
+@inline
+priv fn is_amount(a: Atom) -> bool { a.among(SPELLED_NUMBERS) || (says(a) && a.is_all_digits) }
+
+@inline
+priv fn ends_in_s(a: Atom) -> bool { (a.tail & 0xFF) == 0x73 }
+
+/// On the list of past forms, or ending in "ed" but not in "eed".
+@inline
+priv fn is_past(a: Atom) -> bool {
+    a.among(PAST)
+        || ((a.tail & 0xFFFF) == 0x6564 && (a.tail & 0xFFFFFF) != 0x656564 && !a.among(NOT_PAST))
+}
+
+priv fn SpokenListReader.opener_start(r: SpokenListReader, index: u64) -> u64 {
+    let start = index
+    while start > 0 {
+        let last = r.word(start - 1)
+        if !last.among(OPENERS) || !last.is_heard || (last.mark != 0 && last.mark != ',')
+            || r.word(start).has_break_before {
+            break
+        }
+        start -= 1
+    }
+    start
+}
+
+/// Whether the numbers that end right before `index` start a clause.
+priv fn SpokenListReader.counts_on_before(r: SpokenListReader, index: u64) -> bool {
+    let at = index
+    while at > 0 && is_number_word(r.word(at - 1)) {
+        at -= 1
+        if r.opens_clause(at) { return true }
+    }
+    false
+}
+
+priv fn SpokenListReader.is_part_of_sentence(r: SpokenListReader, start: u64, is_paused: bool) -> bool {
+    let last = r.before(start, 1)
+    last.among(DETERMINERS)
+        || (last.among(COUNTED_AFTER) && !(if is_paused { last.among(LEADING_IN) } else { last.reads(K_TO) }))
+}
+
+priv fn SpokenListReader.number_marker(
+    r: SpokenListReader, index: u64, markers: Vec<Marker>, anywhere: bool,
+) -> Option<Marker> {
+    let .Some(spoken) = r.number_at(index) else { return .None }
+    let last = r.word(spoken.last)
+    let content = spoken.last + 1
+    let has_noun = spoken.last > index
+    if content >= r.count || (has_noun && last.has_break_before) { return .None }
+    let start = r.opener_start(index)
+    let is_joined = start < index
+    let is_clause = r.opens_clause(start)
+    let opens = r.opens_sentence(start)
+    let noun: u64 = if has_noun { r.word(index).k0 } else { 0 }
+    if noun != K_NUMBER && is_clause && !opens && r.counts_on_before(start) { return .None }
+    let next = r.word(content)
+    let is_paused = pauses(last)
+    let may_be = next.among(UNSURE) && opens && is_paused && !is_number_word(r.word(content + 1))
+    if !says(next) || (!may_be && next.among(DOUBTS)) { return .None }
+    let needs_three = false
+    if is_number_word(next) {
+        needs_three = !opens && !has_noun
+        if !is_paused || !r.counts_something(content) || (needs_three && !anywhere) { return .None }
+    }
+    let marker = Marker { kind: spoken.kind, value: spoken.value, index, start, content, trust: .Sure, noun }
+    let is_first = anywhere && spoken.value == 1 && !is_clause && noun != K_NUMBER
+        && !r.is_part_of_sentence(start, is_paused)
+    if is_paused {
+        let is_digits = last.has_ascii_digit
+        if r.before(start, 1).mark == ',' && (last.mark == '.' || last.mark == ';') && !is_digits {
+            return .None
+        }
+        let is_written = is_digits && last.mark == '.'
+        if is_clause || (is_joined && r.continues(markers, is_written))
+            || (spoken.value == 1 && r.is_announced(index)) {
+            marker.needs_three = needs_three
+            return .Some(marker)
+        }
+        let is_later = anywhere && spoken.value > 1 && is_written && !is_number_word(next)
+            && !next.is_capitalized
+        if !is_first && !is_later { return .None }
+        marker.needs_three = true
+        return .Some(marker)
+    }
+    if last.mark != 0 { return .None }
+    let is_next_verb = spoken.kind == .Cardinal && markers.len() > 1
+        && spoken.value == markers.len() + 1 && next.among(NOUN_VERBS)
+    if is_next_verb || r.asks_for_something(content, spoken.kind) || last.among(ORDINAL_ADVERBS) {
+        marker.trust = .Fair
+        if !is_clause && !is_joined && noun != K_NUMBER {
+            if spoken.value == 1 {
+                if !r.is_announced(index) {
+                    if !is_first { return .None }
+                    marker.needs_three = true
+                    return .Some(marker)
+                }
+            } else {
+                let counted = if spoken.kind == .Cardinal { COUNTED_AFTER } else { DETERMINERS }
+                if r.before(index, 1).among(counted) { return .None }
+            }
+        }
+        return .Some(marker)
+    }
+    if spoken.kind == .Ordinal && opens && next.among(SUBJECTS) {
+        marker.trust = .Fair
+        return .Some(marker)
+    }
+    if !opens || !next.among(NAMING) { return .None }
+    marker.trust = .Weak
+    .Some(marker)
+}
+
+priv fn SpokenListReader.continues(r: SpokenListReader, markers: Vec<Marker>, is_written: bool) -> bool {
+    let is_announced = false
+    for marker in markers {
+        if marker.trust != .Sure { return false }
+        if is_written && r.is_announced(marker.start) { is_announced = true }
+    }
+    markers.len() > 1 || is_announced
+}
+
+priv fn SpokenListReader.counts_something(r: SpokenListReader, index: u64) -> bool {
+    for at in index..r.count {
+        let word = r.word(at)
+        if !is_number_word(word) { return !word.among(DOUBTS) }
+        if word.mark != 0 { return false }
+    }
+    false
+}
+
+priv fn SpokenListReader.number_at(r: SpokenListReader, index: u64) -> Option<SpokenNumber> {
+    let last = index
+    let opening = r.word(index)
+    if opening.mark == 0 && opening.is_heard && index + 1 < r.count
+        && (opening.among(PREFIXES) || r.is_entry(index)) {
+        last = index + 1
+    }
+    let word = r.word(last)
+    if !word.is_heard || !is_plain(word) { return .None }
+    if word.among(CARDINALS) {
+        return .Some(SpokenNumber { kind: .Cardinal, value: place_of(CARDINAL_WORDS, word.k0), last })
+    }
+    if says(word) && word.key_len < 3 && word.is_all_digits && (word.k0 & 0xFF) != '0' {
+        let tens = (word.k0 & 0xFF) - '0'
+        let value = if word.key_len == 1 { tens } else { tens * 10 + (word.k0 >> 8) - '0' }
+        return .Some(SpokenNumber { kind: .Cardinal, value, last })
+    }
+    if last != index || !word.among(ORDINALS.or(ORDINAL_ADVERBS)) { return .None }
+    let value = place_of(if word.among(ORDINALS) { ORDINAL_WORDS } else { ORDINAL_ADVERB_WORDS }, word.k0)
+    .Some(SpokenNumber { kind: .Ordinal, value, last })
+}
+
+priv fn SpokenListReader.is_entry(r: SpokenListReader, index: u64) -> bool {
+    r.word(index).among(ENTRIES) && pauses(r.word(index + 1)) && r.opens_sentence(r.opener_start(index))
+}
+
+priv fn SpokenListReader.asks_for_something(r: SpokenListReader, from: u64, kind: Kind) -> bool {
+    let index = from
+    if r.word(index).reads(K_PLEASE) && r.word(index).mark == 0 { index += 1 }
+    let verb = r.word(index)
+    if verb.among(VERBS) { return true }
+    if !verb.among(NOUN_VERBS) || verb.mark != 0 { return false }
+    let object = r.word(index + 1)
+    if kind == .Cardinal && !verb.is_capitalized && object.is_capitalized && !object.among(SUBJECTS) {
+        return true
+    }
+    object.among(if kind == .Cardinal { OBJECTS } else { ORDINAL_OBJECTS })
+        || (object.reads(K_TO) && verb.among(TOWARD_VERBS))
+}
+
+priv fn are_sure(markers: Vec<Marker>) -> bool {
+    for marker in markers { if marker.trust != .Sure { return false } }
+    true
+}
+
+priv fn SpokenListReader.goes_on(r: SpokenListReader, markers: Vec<Marker>) -> bool {
+    let last = markers[markers.len() - 1]
+    let is_sure = are_sure(markers)
+    for index in last.content..r.count {
+        let .Some(next) = r.number_at(index) else { continue }
+        if next.kind == last.kind && next.value == last.value + 1
+            && (!is_sure || pauses(r.word(next.last)) || (index > last.content && r.opens_clause(index))) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn SpokenListReader.describes(r: SpokenListReader, markers: Vec<Marker>) -> bool {
+    if markers[0].kind != .Ordinal || are_sure(markers) { return false }
+    for place in 0..markers.len() {
+        let content = markers[place].content
+        if !r.word(content).among(NOUN_VERBS) { continue }
+        for index in content..r.stop(markers, place) { if r.word(index).among(TENSED) { return true } }
+    }
+    false
+}
+
+/// What the text says of all its bullets.
+@derive(Copy)
+priv struct Bullets { total: u64, is_running: bool, is_counted: bool }
+
+// ADR 0008 D151
+priv fn SpokenListReader.bullet_markers(r: SpokenListReader) -> Vec<Marker> {
+    let places: Vec<u64> = []
+    for index in 0..r.count {
+        let word = r.word(index)
+        if word.reads(K_BULLET) && word.is_heard
+            && !(word.mark == 0 && r.word(index + 1).among(NOT_BULLETS)) {
+            places.push(index)
+        }
+    }
+    if places.is_empty() { return [] }
+    let opening = places[0]
+    let is_running = places.len() > 1
+    let at = opening
+    while is_running && at + 1 < r.count {
+        if r.word(at).mark != 0 { is_running = false }
+        at += 1
+    }
+    let is_counted = true
+    for place in 0..places.len() {
+        let index = places[place]
+        let count = if r.is_point(index) { r.number_after(index + 1) } else { Option<SpokenNumber>.None }
+        if !(count is .Some(found) && found.kind == .Cardinal && found.value == place + 1) {
+            is_counted = false
+        }
+    }
+    let bullets = Bullets { total: places.len(), is_running, is_counted }
+    let markers: Vec<Marker> = []
+    for place in places {
+        if r.bullet_marker(place, markers.len(), bullets) is .Some(marker) {
+            markers.push(marker)
+        } else if !r.is_point(place) || !r.is_mentioned(place, markers.len()) {
+            return []
+        }
+    }
+    let says_points = r.is_point(opening)
+    if markers.is_empty() || (markers.len() == 1 && markers[0].trust != .Sure)
+        || r.reads_as_sentence(markers, says_points, is_running) {
+        return []
+    }
+    let first = markers[0]
+    r.settle(mut markers)
+    for next in 1..markers.len() {
+        let end = markers[next].start
+        let start = r.sentence_start(end - 1)
+        if start <= markers[next - 1].content { continue }
+        if r.is_heading(r.keys(start, end), r.sentence_before(first.start)) {
+            markers[next].heading = start
+        } else if !says_points && (!r.opens_sentence(end) || r.is_title(r.keys(start, end))) {
+            return []
+        }
+    }
+    if r.closing_marker(markers[markers.len() - 1]) is .Some(closer) { markers.push(closer) }
+    r.settle(mut markers)
+    markers
+}
+
+priv fn SpokenListReader.reads_as_sentence(
+    r: SpokenListReader, markers: Vec<Marker>, says_points: bool, is_running: bool,
+) -> bool {
+    let counts_up = true
+    let any_statement = false
+    let all_statements = true
+    for place in 0..markers.len() {
+        let marker = markers[place]
+        if marker.trust != .Weak { return false }
+        let subject = r.word(marker.content)
+        let verb = r.word(marker.content + 1)
+        if !subject.among(CARDINALS) || place_of(CARDINAL_WORDS, subject.k0) != place + 1 { counts_up = false }
+        if verb.among(FINITE) && !subject.among(SUBJECTS) { any_statement = true }
+        if !verb.among(FINITE) || subject.among(PEOPLE.or(SUBJECTS)) { all_statements = false }
+    }
+    if counts_up { return true }
+    if !says_points { return !is_running && any_statement }
+    all_statements && !r.is_introduced(markers[0].start) && !r.is_title(r.sentence_before(markers[0].start))
+}
+
+priv fn SpokenListReader.closing_marker(r: SpokenListReader, last: Marker) -> Option<Marker> {
+    let start = r.sentence_end(last.content, r.count)
+    for closer in start..start + 2 {
+        if closer + 1 >= r.count { return .None }
+        let word = r.word(closer)
+        if !word.among(CLOSERS) { continue }
+        if r.opener_start(closer) != start || !word.is_heard || !pauses(word) { return .None }
+        return .Some(Marker {
+            kind: .Bullet, value: 0, index: closer, start, content: closer + 1, trust: .Fair,
+        })
+    }
+    .None
+}
+
+@inline
+priv fn SpokenListReader.is_point(r: SpokenListReader, index: u64) -> bool { r.matches(BULLET_POINT, index) }
+
+priv fn SpokenListReader.number_after(r: SpokenListReader, index: u64) -> Option<SpokenNumber> {
+    if index + 1 < r.count { r.number_at(index + 1) } else { .None }
+}
+
+priv fn SpokenListReader.is_mentioned(r: SpokenListReader, bullet: u64, count: u64) -> bool {
+    let last = r.before(bullet, 1)
+    let is_placed = is_number_word(last) || last.among(BULLET_ORDER)
+    if r.before(bullet, if is_placed { 2 } else { 1 }).among(DETERMINERS) { return true }
+    let .Some(found) = r.number_after(bullet + 1) else { return false }
+    found.value != count + 1 && !r.counts_something(bullet + 2)
+}
+
+// ADR 0008 D151
+priv fn SpokenListReader.is_heading(r: SpokenListReader, heading: Keys, before: Keys) -> bool {
+    let lead = r.without_determiner(before)
+    let said = r.without_determiner(heading)
+    if said.len() == 0 || lead.len() == 0 { return false }
+    let is_titled = r.is_title(said)
+    if r.same_key(r.said(said, 0), r.said(lead, 0))
+        && (is_titled || (said.len() > 1 && r.said(said, 1).reads(K_THAT))) {
+        return true
+    }
+    said.len() < 4 && is_titled && r.said(said, said.len() - 1).among(LIST_WORDS.or(LIST_NAMES))
+}
+
+priv fn SpokenListReader.without_openers(r: SpokenListReader, keys: Keys) -> Keys {
+    let said = keys
+    while said.len() > 0 && r.said(said, 0).among(OPENERS) { said.lo += 1 }
+    said
+}
+
+priv fn SpokenListReader.without_determiner(r: SpokenListReader, keys: Keys) -> Keys {
+    let said = r.without_openers(keys)
+    if said.len() > 0 && r.said(said, 0).among(DETERMINERS) { said.lo += 1 }
+    said
+}
+
+priv fn SpokenListReader.bullet_marker(
+    r: SpokenListReader, bullet: u64, count: u64, bullets: Bullets,
+) -> Option<Marker> {
+    let says_point = r.is_point(bullet)
+    let placed = r.before(bullet, 1)
+    let is_placed = placed.among(BULLET_ORDER) && placed.mark == 0 && placed.is_heard
+        && !r.word(bullet).has_break_before
+    let index = if is_placed { bullet - 1 } else { bullet }
+    let start = if says_point && count > 0 { r.joined(index, 0) } else { r.opener_start(index) }
+    let is_clause = r.opens_clause(start)
+    let last = if says_point { bullet + 1 } else { bullet }
+    if r.word(last).mark == 0 {
+        if r.number_after(last) is .Some(found) {
+            if says_point && found.value != count + 1 && !is_clause && !r.counts_something(last + 1) {
+                return .None
+            }
+            if found.kind == .Cardinal && (bullets.is_counted || pauses(r.word(found.last))) { last = found.last }
+        }
+    }
+    let content = last + 1
+    let is_paused = pauses(r.word(last))
+    if content >= r.count || (r.word(last).mark != 0 && !is_paused) { return .None }
+    let marker = Marker { kind: .Bullet, value: 0, index, start, content, trust: .Weak }
+    let prior = r.before(start, 1)
+    if is_placed && (r.word(index).reads(short("new")) || r.word(index).reads(K_NEXT)) {
+        if !is_clause && prior.among(DETERMINERS) { return .None }
+        marker.trust = if r.opens_sentence(start) && is_paused { .Sure } else { .Fair }
+        return .Some(marker)
+    }
+    if is_clause && is_paused {
+        marker.trust = .Fair
+        return .Some(marker)
+    }
+    let is_shown = says_point && (prior.reads(K_IS) || prior.reads(K_ARE))
+    let next = r.word(content)
+    if !is_clause {
+        if next.reads(K_AND) || next.reads(K_OR) || next.reads(K_BUT) { return .None }
+        if says_point && count > 0 {
+            if prior.among(ARTICLES) { return .None }
+        } else {
+            let leads_in = is_shown
+                || (says_point && (is_paused || bullets.total > 2) && prior.among(LEADING_IN))
+            if is_number_word(prior) || prior.among(DETERMINERS) || (!leads_in && prior.among(JOINS)) {
+                return .None
+            }
+        }
+    }
+    if says_point && is_paused && !is_placed {
+        marker.trust = .Fair
+        return .Some(marker)
+    }
+    if is_paused || (!says_point && is_placed) { return .None }
+    let is_cut = is_clause || (bullets.is_running && count > 0) || is_shown
+        || r.announces(r.sentence_before(bullet), 0)
+        || (says_point && r.opens_point(content, start, count, bullets.total))
+    if !is_cut { return .None }
+    if next.among(ACTING) {
+        return if says_point && r.word(content + 1).among(PEOPLE.or(SUBJECTS)) { .Some(marker) } else { .None }
+    }
+    let is_kept = if says_point {
+        !(start == 0 && next.among(JOINS)) && !next.among(GOING_AFTER)
+    } else {
+        !next.among(JOINS) && !is_past(next)
+    }
+    if is_kept { .Some(marker) } else { .None }
+}
+
+priv fn SpokenListReader.opens_point(
+    r: SpokenListReader, content: u64, start: u64, count: u64, total: u64,
+) -> bool {
+    let lead = r.sentence_before(start)
+    count > 0 || r.is_introduced(start) || (r.is_title(lead) && std.num.max(lead.len(), total) > 2)
+        || r.word(content).among(DETERMINERS) || r.opens_item(content)
+        || (total > 2 && r.before(start, 1).among(NEEDING.or(LEADING_IN)))
+}
+
+/// Where a phrase that asks for a list ends, and whether it asks for bullets.
+priv fn SpokenListReader.list_phrase(r: SpokenListReader, at: u64, is_led: bool) -> Option<(u64, bool)> {
+    if r.word(at).among(BULLETISH) {
+        let from: u64 = 0
+        while from < LIST_PHRASES.len() {
+            let end = from
+            while LIST_PHRASES[end].k0 != 0 { end += 1 }
+            if r.matches_keys(LIST_PHRASES[from..end], at) {
+                return .Some((at + end - from, from != NUMBER_PHRASE_AT))
+            }
+            from = end + 1
+        }
+        if is_led && r.word(at).reads(K_BULLETS) { return .Some((at + 1, true)) }
+    }
+    .None
+}
+
+priv fn SpokenListReader.trigger(r: SpokenListReader) -> Option<Trigger> {
+    for start in 0..r.count {
+        let phrase = start
+        let opening = r.word(start)
+        if (opening.reads(short("in")) || opening.reads(short("as"))) && opening.mark == 0 {
+            phrase += 1
+            if r.word(phrase).reads(K_A) && r.word(phrase).mark == 0 { phrase += 1 }
+        }
+        let .Some((content, is_bulleted)) = r.list_phrase(phrase, phrase > start) else { continue }
+        if content >= r.count { continue }
+        let is_heard = true
+        for index in start..content { if !r.word(index).is_heard { is_heard = false } }
+        let mark = r.word(content - 1).mark
+        if !is_heard || (mark != '.' && mark != ',' && mark != ':') { continue }
+        if r.opens_sentence(start) {
+            return .Some(Trigger { start, content, opens_sentence: true, is_bulleted })
+        }
+        let before = r.keys(r.sentence_start(start), start)
+        if (mark == ':' && r.word(start - 1).mark == ',' && r.is_title(before))
+            || (phrase > start && r.is_own_plan(before)) {
+            return .Some(Trigger { start, content, opens_sentence: false, is_bulleted })
+        }
+    }
+    .None
+}
+
+priv fn no_headings(count: u64) -> Vec<awaaz.core.Range> {
+    Vec.filled<awaaz.core.Range>(count, awaaz.core.Range { lo: 0, hi: 0 })
+}
+
+priv fn SpokenListReader.pointed_list(r: SpokenListReader) -> Option<SpokenList> {
+    let .Some(asked) = r.trigger() else { return .None }
+    let is_paused = r.word(asked.content - 1).mark == ','
+    let end = r.closing(asked.content, r.count)
+    let first = r.sentence_end(asked.content, end)
+    let items = r.series(asked.content, first, is_paused)
+    let count = items.len()
+    if count > 2 || (count == 2 && first == end && !is_paused) {
+        return .Some(SpokenList {
+            is_bulleted: asked.is_bulleted, items, headings: no_headings(count), lead: asked.start, end: first,
+        })
+    }
+    if is_paused { return .None }
+    let sentences: Vec<awaaz.core.Range> = []
+    let start = asked.content
+    while start < end {
+        let stop = r.sentence_end(start, end)
+        let sentence = awaaz.core.Range { lo: start, hi: stop }
+        if !r.says_something(sentence) { return .None }
+        if !asked.opens_sentence && !r.starts_with_verb(start) { return .None }
+        sentences.push(sentence)
+        start = stop
+    }
+    if sentences.len() < 2 { return .None }
+    let headings = no_headings(sentences.len())
+    .Some(SpokenList { is_bulleted: asked.is_bulleted, items: sentences, headings, lead: asked.start, end })
+}
+
+priv fn SpokenListReader.series(r: SpokenListReader, lo: u64, hi: u64, after_pause: bool) -> Vec<awaaz.core.Range> {
+    let items: Vec<awaaz.core.Range> = []
+    let start = lo
+    let ends_in_and = false
+    for index in lo..hi {
+        let mark = r.word(index).mark
+        if index + 1 != hi && mark != ',' && mark != ';' { continue }
+        ends_in_and = !items.is_empty() && r.word(start).reads(K_AND)
+        if ends_in_and { start += 1 }
+        if start > index { return [] }
+        items.push(awaaz.core.Range { lo: start, hi: index + 1 })
+        start = index + 1
+    }
+    if items.is_empty() { return [] }
+    let last = items[items.len() - 1]
+    if !ends_in_and && r.only_last_has_and(items) is .Some(joint)
+        && joint - last.lo <= 4 && last.hi - joint <= 5
+        && r.starts_with_verb(last.lo) == r.starts_with_verb(joint + 1) {
+        items.truncate(items.len() - 1)
+        items.push(awaaz.core.Range { lo: last.lo, hi: joint })
+        items.push(awaaz.core.Range { lo: joint + 1, hi: last.hi })
+    }
+    if r.starts_with_verb(items[0].lo) {
+        for item in items { if !r.starts_with_verb(item.lo) { return [] } }
+    }
+    for item in items {
+        let said = r.keys(item.lo, item.hi)
+        if said.len() == 0 || r.said(said, 0).among(ASIDES) { return [] }
+        if after_pause && !r.starts_with_verb(item.lo) {
+            if item.hi - item.lo > 3 { return [] }
+            for place in 0..said.len() { if r.said(said, place).among(FINITE) { return [] } }
+        }
+    }
+    items
+}
+
+/// The one "and" inside the last item, when no other item has one inside.
+priv fn SpokenListReader.only_last_has_and(r: SpokenListReader, items: Vec<awaaz.core.Range>) -> Option<u64> {
+    let found: Option<u64> = .None
+    for place in 0..items.len() {
+        for index in items[place].lo + 1..items[place].hi {
+            if index + 1 == items[place].hi || !r.word(index).reads(K_AND) { continue }
+            if place + 1 < items.len() || found is .Some(_) { return .None }
+            found = .Some(index)
+        }
+    }
+    found
+}
+
+/// Whether the word before a list's first mark takes a colon.
+// ADR 0008 D152
+pub fn SpokenListReader.takes_colon(r: SpokenListReader, mark: u64, item_count: u64) -> bool {
+    let start = r.sentence_start(mark - 1)
+    let said = r.keys(start, mark)
+    if said.len() > 0 && r.said(said, 0).among(GREETINGS) {
+        let comma = start
+        while comma < mark - 1 && r.word(comma).mark != ',' { comma += 1 }
+        said = r.keys(comma + 1, mark)
+    }
+    match r.word(mark - 1).mark {
+        0 => true
+        '.' => r.introduces(said, item_count)
+        ',' | ';' => !r.all_among(said, BARE)
+        _ => false
+    }
+}
+
+priv fn SpokenListReader.introduces(r: SpokenListReader, keys: Keys, item_count: u64) -> bool {
+    let count = keys.len()
+    if count == 0 { return false }
+    let first = r.said(keys, 0)
+    if first.reads(short("thanks")) || first.reads(short("thank")) { return false }
+    let last = r.said(keys, count - 1)
+    if first.among(HERE) || last.reads(K_THESE) { return true }
+    if count > 1 && last.reads(K_THIS) {
+        let prior = r.said(keys, count - 2)
+        if prior.reads(K_DO) || prior.reads(short("like")) { return true }
+    }
+    r.any_among(keys, LIST_WORDS) || r.counts_things(keys, item_count) || r.is_title(keys)
+        || (r.is_half_said(keys) && !r.has_clause(Keys { lo: keys.lo + 2, hi: keys.hi }))
+}
+
+priv fn SpokenListReader.is_half_said(r: SpokenListReader, keys: Keys) -> bool {
+    if keys.len() < 2 { return false }
+    r.starts_to_do(keys) || (r.said(keys, 0).among(LINKS) && r.said(keys, 1).among(SUBJECTS))
+}
+
+/// Whether the words open with "to do".
+priv fn SpokenListReader.starts_to_do(r: SpokenListReader, keys: Keys) -> bool {
+    keys.len() > 1 && r.said(keys, 0).reads(K_TO) && r.said(keys, 1).reads(K_DO)
+}
+
+priv fn SpokenListReader.announces(r: SpokenListReader, keys: Keys, item_count: u64) -> bool {
+    if keys.len() == 0 { return false }
+    let last = r.said(keys, keys.len() - 1)
+    let is_open = last.reads(K_IS) || last.reads(K_ARE)
+    if is_open {
+        let said = r.without_openers(keys)
+        if said.len() > 0 && r.said(said, 0).reads(short("what")) { return true }
+    }
+    last.among(HEADINGS) || r.counts_things(keys, item_count)
+        || (r.any_among(keys, LIST_WORDS) && (is_open || r.is_title(keys)))
+}
+
+priv fn SpokenListReader.is_announced(r: SpokenListReader, index: u64) -> bool {
+    if index == 0 { return false }
+    let start = std.num.max(r.sentence_start(index - 1), if index > 8 { index - 8 } else { 0 })
+    r.announces(r.keys(start, index), 0)
+}
+
+priv fn SpokenListReader.greets(r: SpokenListReader, keys: Keys) -> bool {
+    keys.len() < 5 && keys.len() > 0 && r.said(keys, 0).among(GREETINGS)
+}
+
+priv fn SpokenListReader.is_title(r: SpokenListReader, keys: Keys) -> bool {
+    if keys.len() == 0 { return false }
+    let first = r.said(keys, 0)
+    if first.among(BARE.or(VERBS).or(GREETINGS)) { return false }
+    if keys.len() > 1 {
+        let next = r.said(keys, 1)
+        if first.among(NOUN_VERBS) && next.among(OBJECTS) { return false }
+        if first.among(ASKERS) && !next.reads(K_A) && !next.reads(K_AN) { return true }
+        if next.among(SUBJECTS) && (first.reads(short("people")) || ends_in_s(first))
+            && !first.among(NOT_PLURALS) {
+            return true
+        }
+        if !first.among(BEFORE_THINGS.or(PORTIONS)) && next.among(ORDINAL_OBJECTS) { return false }
+    }
+    !r.has_clause(keys)
+}
+
+priv fn SpokenListReader.has_clause(r: SpokenListReader, keys: Keys) -> bool {
+    for place in 0..keys.len() {
+        let word = r.said(keys, place)
+        if word.among(CLAUSE_WORDS) { return true }
+        if is_past(word) && !(place > 0 && r.said(keys, place - 1).among(DETERMINERS)) { return true }
+    }
+    false
+}
+
+/// The number the key says, spelled or in digits, when it is a small one.
+priv fn SpokenListReader.count_said(r: SpokenListReader, word: Atom) -> u64 {
+    if word.among(CARDINALS) { return place_of(CARDINAL_WORDS, word.k0) }
+    if !says(word) || !word.is_all_digits { return 0 }
+    let value: u64 = 0
+    let b: [u8] = r.text
+    for c in b[word.lo..word.hi] {
+        if std.text.is_ascii_digit(c) { value = std.num.min(value * 10 + (c - '0').to_u64(), 1_000_000) }
+    }
+    value
+}
+
+priv fn SpokenListReader.counts_things(r: SpokenListReader, keys: Keys, count: u64) -> bool {
+    for index in 0..keys.len() {
+        let word = r.said(keys, index)
+        if word.among(THINGS) && r.is_counted(index, keys) { return true }
+        if count > 1 && ends_in_s(word) && !word.among(NOT_COUNTED) {
+            for place in (if index > 2 { index - 2 } else { 0 })..index {
+                if r.count_said(r.said(keys, place)) == count { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn SpokenListReader.is_own_plan(r: SpokenListReader, keys: Keys) -> bool {
+    if keys.len() == 0 || !r.said(keys, 0).among(PLANNERS) || !r.counts_things(keys, 0)
+        || r.any_among(keys, OTHERS) {
+        return false
+    }
+    if r.any_among(keys, HAVING) { return true }
+    for place in 1..keys.len() {
+        if r.said(keys, place - 1).reads(K_TO) && r.said(keys, place).among(PLANNED) { return true }
+    }
+    false
+}
+
+// ADR 0008 D153
+priv fn SpokenListReader.list_end(r: SpokenListReader, start: u64, earlier: Vec<awaaz.core.Range>) -> u64 {
+    let end = r.closing(start, r.count)
+    for item in earlier {
+        for index in item.lo..item.hi { if index + 1 < item.hi && r.is_done(index) { return end } }
+    }
+    for index in start..end { if r.is_done(index) { return index + 1 } }
+    end
+}
+
+priv fn SpokenListReader.is_done(r: SpokenListReader, index: u64) -> bool {
+    let word = r.word(index)
+    if !word.ends_sentence() || is_shortened(word) || index + 1 >= r.count { return false }
+    word.mark != '.' || r.word(index + 1).is_capitalized
+}
+
+/// Where a closing line or a line break after `start` ends the list, or `end`.
+priv fn SpokenListReader.closing(r: SpokenListReader, start: u64, end: u64) -> u64 {
+    for index in start + 1..end {
+        if r.word(index).has_break_before { return index }
+        if !r.word(index).among(CLOSING_STARTS) { continue }
+        let opener = r.opener_start(index)
+        let is_closing = r.matches_any(CLOSINGS_ANYWHERE, index)
+        if opener > start && r.opens_sentence(opener) && (is_closing || r.matches_any(CLOSINGS, index)) {
+            return opener
+        }
+        if is_closing && r.opens_clause(index) { return index }
+    }
+    end
+}
+
+priv fn SpokenListReader.says_something(r: SpokenListReader, item: awaaz.core.Range) -> bool {
+    let said = r.keys(item.lo, item.hi)
+    if said.len() == 0 { return false }
+    let is_all_numbers = true
+    for place in 0..said.len() { if !is_number_word(r.said(said, place)) { is_all_numbers = false; break } }
+    !is_all_numbers && (said.len() > 1 || !r.said(said, 0).among(BARE))
+}
+
+priv fn SpokenListReader.starts_with_verb(r: SpokenListReader, index: u64) -> bool {
+    r.word(index).among(VERBS.or(NOUN_VERBS).or(REQUESTS))
+}
+
+@inline
+priv fn is_number_word(a: Atom) -> bool {
+    a.has_ascii_digit || a.among(SPELLED_NUMBERS.or(ORDINALS).or(ORDINAL_ADVERBS))
+}
+
+@inline
+@overflow(wrap)
+pub fn Keys.len(k: Keys) -> u64 { if k.hi > k.lo { k.hi - k.lo } else { 0 } }
+
+@inline
+priv fn SpokenListReader.keys(r: SpokenListReader, lo: u64, hi: u64) -> Keys {
+    Keys { lo: r.rank[lo], hi: r.rank[hi] }
+}
+
+/// The word at `place` of `keys`.
+@inline
+priv fn SpokenListReader.said(r: SpokenListReader, keys: Keys, place: u64) -> view Atom {
+    r.words[r.live[keys.lo + place]]
+}
+
+priv fn SpokenListReader.any_among(r: SpokenListReader, keys: Keys, set: WordSet) -> bool {
+    for place in 0..keys.len() { if r.said(keys, place).among(set) { return true } }
+    false
+}
+
+priv fn SpokenListReader.all_among(r: SpokenListReader, keys: Keys, set: WordSet) -> bool {
+    for place in 0..keys.len() { if !r.said(keys, place).among(set) { return false } }
+    true
+}
+
+priv fn SpokenListReader.sentence_before(r: SpokenListReader, index: u64) -> Keys {
+    if index > 0 { r.keys(r.sentence_start(index - 1), index) } else { Keys { lo: 0, hi: 0 } }
+}
+
+/// Whether the words at `at` are `phrase`, with no mark or line break between them.
+priv fn SpokenListReader.matches(r: SpokenListReader, phrase: [u64], at: u64) -> bool {
+    if at + phrase.len() > r.count { return false }
+    for place in 0..phrase.len() {
+        let word = r.word(at + place)
+        if !word.reads(phrase[place]) || (place > 0 && word.has_break_before)
+            || (place + 1 < phrase.len() && word.mark != 0) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn SpokenListReader.matches_keys(r: SpokenListReader, phrase: [WordKey], at: u64) -> bool {
+    if at + phrase.len() > r.count { return false }
+    for place in 0..phrase.len() {
+        let word = r.word(at + place)
+        if word.k0 != phrase[place].k0 || word.k1 != phrase[place].k1
+            || (place > 0 && word.has_break_before) || (place + 1 < phrase.len() && word.mark != 0) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn SpokenListReader.matches_any(r: SpokenListReader, phrases: [WordKey], at: u64) -> bool {
+    let from: u64 = 0
+    while from < phrases.len() {
+        let end = from
+        while phrases[end].k0 != 0 { end += 1 }
+        if r.matches_keys(phrases[from..end], at) { return true }
+        from = end + 1
+    }
+    false
+}
+
+@inline
+priv fn SpokenListReader.opens_sentence(r: SpokenListReader, index: u64) -> bool {
+    index == 0 || r.word(index - 1).ends_sentence() || r.word(index).has_break_before
+}
+
+@inline
+priv fn SpokenListReader.opens_clause(r: SpokenListReader, index: u64) -> bool {
+    index == 0 || r.word(index - 1).mark != 0 || r.word(index).has_break_before
+}
+
+priv fn SpokenListReader.sentence_start(r: SpokenListReader, index: u64) -> u64 {
+    let start = index
+    while !r.opens_sentence(start) { start -= 1 }
+    start
+}
+
+priv fn SpokenListReader.sentence_end(r: SpokenListReader, start: u64, end: u64) -> u64 {
+    for index in start..end {
+        if r.word(index).ends_sentence() || (index + 1 < end && r.word(index + 1).has_break_before) {
+            return index + 1
+        }
+    }
+    end
+}

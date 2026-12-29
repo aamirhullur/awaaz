@@ -1,0 +1,6 @@
+Package {
+    name: "awaaz.cli"
+    entry: "awaaz.cli.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "awaaz.core" }, Dep { name: "awaaz.unicode" }, Dep { name: "awaaz.words" }, Dep { name: "awaaz.writing" }]
+}

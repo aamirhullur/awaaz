@@ -1,0 +1,223 @@
+namespace awaaz.writing
+
+fn broken_by(output: str, input: str) -> Option<WriteRule> { WriteRule.broken(output, input, .Dictate, STANDARD_LIMITS) }
+
+fn rewritten(output: str, input: str) -> Option<WriteRule> {
+    WriteRule.broken(output, input, .Rewrite { selection: input.clone() }, STANDARD_LIMITS)
+}
+
+test "WriteRuleTests: a blank write for a spoken take breaks the empty rule" {
+    assert broken_by("  \n", "file the vosk ticket") == .Some(.Empty)
+    assert broken_by("", "   ") is .None
+}
+
+fn repeated(text: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(text) }
+    out
+}
+
+test "WriteRuleTests: a write past 1.25 times the input plus 10 characters breaks the length rule" {
+    let input = repeated("brin ", 8)
+    let most = repeated("brin ", 12)
+    assert rewritten(most, input) is .None
+    assert rewritten("${most}b", input) == .Some(.Length)
+    assert broken_by("${most}b", input) == .Some(.Length)
+}
+
+test "WriteRuleTests: a rewrite may put the numbers in another order" {
+    assert rewritten("Rooms 5 and 7 on floor 2.", "rooms 7 and 5 on floor 2") is .None
+}
+
+test "WriteRuleTests: a rewrite may move a negation to another word" {
+    let input = "we can go to the brindle fair but not tomorrow"
+    assert rewritten("We can't go to the brindle fair, but tomorrow.", input) is .None
+}
+
+test "WriteRuleTests: a curly apostrophe counts as a negation like a straight one" {
+    assert Spoken.new("we don\u{2019}t and won't").negations == 2
+}
+
+test "WriteRuleTests: a rewrite may change most words" {
+    assert rewritten("Notify Brisa the oxle deploy slipped.", "tell vimsy the quarn build is late") is .None
+}
+
+test "WriteRuleTests: in a rewrite, an added, dropped or changed number breaks the numbers rule" {
+    assert rewritten("Ship 13 crates of trelk.", "ship 12 crates of trelk") == .Some(.Numbers)
+    assert rewritten("Ship crates of trelk.", "ship 12 crates of trelk") == .Some(.Numbers)
+    assert rewritten("Ship 2 crates of trelk.", "ship crates of trelk") == .Some(.Numbers)
+}
+
+test "WriteRuleTests: in a rewrite, a dropped or added negation breaks the negations rule" {
+    assert rewritten("The plinth is ready.", "the plinth is not ready") == .Some(.Negations)
+    assert rewritten("We can ship the morv.", "we can't ship the morv") == .Some(.Negations)
+    assert rewritten("We can never ship the morv.", "we can ship the morv") == .Some(.Negations)
+    assert rewritten("Go with the gorse.", "go without the gorse") == .Some(.Negations)
+}
+
+test "WriteRuleTests: in a rewrite, a chat opener the input did not have breaks the opener rule" {
+    assert rewritten("Sure, send the drell notes.", "send the drell notes") == .Some(.ChatOpener)
+    assert rewritten("Here is the drell notes.", "send the drell notes") == .Some(.ChatOpener)
+    assert rewritten("Okay. Send the drell notes.", "send the drell notes") == .Some(.ChatOpener)
+}
+
+test "WriteRuleTests: in a rewrite, an opener the input had, after any lead-in, is kept" {
+    assert rewritten("Sure, send the drell notes.", "sure send the drell notes") is .None
+    assert rewritten("Yeah, that works.", "uh yeah that works") is .None
+    assert rewritten("Sure, send the drell notes.", "um so sure send the drell notes") is .None
+    assert rewritten("Yeah, that works.", "all right yeah that works") is .None
+}
+
+test "WriteRuleTests: a faithful cleanup passes every rule" {
+    // a sound filler goes; so and basically were not dropped, so they stay
+    assert broken_by("So basically we need to ship it.", "um so basically we need to ship it") is .None
+    // a repeated word goes
+    assert broken_by("We should go.", "we we should go") is .None
+    // a repeated phrase goes
+    assert broken_by("I think we're done.", "i think i think we're done") is .None
+    // a cut-off fragment ending in - goes
+    assert broken_by("The plan works.", "th- the plan works") is .None
+    // a word corrected with no goes with its cue
+    assert broken_by("Yellow.", "green, no, yellow") is .None
+    // a filler between the cue and the repair goes
+    assert broken_by("Yellow.", "green, no, um, yellow") is .None
+    // a number corrected by a number goes with its cue
+    assert broken_by("Meet at 4.", "meet at 3, no, 4") is .None
+    // a corrected run said again with one word changed goes
+    assert broken_by("Meet at 4.", "meet at 3, no, meet at 4") is .None
+    // the changed word may be the run's first
+    assert broken_by("We need three chairs.", "we need two chairs, sorry, three chairs") is .None
+    // a repair may leave one word out
+    assert broken_by("Send it to the office.", "send it to the main office, sorry, to the office") is .None
+    // a repair may add one word
+    assert broken_by("Meet at about 4.", "meet at 3, no, at about 4") is .None
+    // a time word corrected by a number goes
+    assert broken_by("Meet at one.", "meet at noon, sorry, at one") is .None
+    // a corrected run goes with sorry, and the repair keeps its not
+    assert broken_by("Tell Sam it's not ready.", "tell sam it's ready, sorry, it's not ready") is .None
+    // a whole corrected clause goes with i mean
+    assert broken_by("We don't ship Monday.", "we ship monday, i mean we don't ship monday") is .None
+    // two cues in a row go with the corrected name
+    assert broken_by("Ping Sam.", "ping dana, sorry, i mean sam") is .None
+    // openers set off at the very start go
+    assert broken_by("Send it.", "okay, well, send it") is .None
+    // so at the very start goes with no comma
+    assert broken_by("We ship it.", "so we ship it") is .None
+    // you know set off by commas goes
+    assert broken_by("We just need to ship it.", "we just need to, you know, ship it") is .None
+    // you know at the start of the take goes
+    assert broken_by("It works.", "You know, it works") is .None
+    // number one, number two become the list's markers
+    assert broken_by("1. Milk\n2. Eggs\n3. Bread", "number one milk number two eggs number three bread") is .None
+    // first, second become the list's markers
+    assert broken_by("1. Call the vendor\n2. Send the deck", "first call the vendor second send the deck") is .None
+    // firstly, secondly become the list's markers
+    assert broken_by("1. Call the vendor\n2. Send the deck", "firstly call the vendor secondly send the deck") is .None
+    // two said words joined by a hyphen are both kept
+    assert broken_by("We need a follow-up call.", "we need a follow up call") is .None
+    // digit cues become the list's markers and a number inside an item stays
+    assert broken_by("1. Order 4 crates.\n2. Call Drennick.", "1, order 4 crates. 2, call drennick") is .None
+    // a bullet is layout, not a word
+    assert broken_by("- Buy milk", "buy milk") is .None
+    // yeah the person said is kept
+    assert broken_by("Yeah, that works.", "uh yeah that works") is .None
+    // numbers and negations kept in place pass
+    assert broken_by("Move the zelk sync to 3, not 4, and don't tell Prandor.", "um move the zelk sync to 3 not 4 and uh don't tell prandor") is .None
+    // several fillers in a row go
+    assert broken_by("We should leave at noon.", "we should leave at, uh, um, noon") is .None
+}
+
+test "WriteRuleTests: a cleanup that changes what was said breaks the said words rule" {
+    // a moved not
+    assert broken_by("It's not okay to reply.", "it's okay not to reply") == .Some(.SaidWords)
+    // a not moved past sorry
+    assert broken_by("I'm not sorry to come.", "i'm sorry not to come") == .Some(.SaidWords)
+    // spoken numbers turned into list markers not numbered from 1
+    assert broken_by("2. Buy milk.\n3. Eggs.", "buy 2 milk 3 eggs") == .Some(.SaidWords)
+    // a quantity turned into a list marker
+    assert broken_by("3. Order crates.", "order 3 crates") == .Some(.SaidWords)
+    // an invented number
+    assert broken_by("Give them five.", "give them one or two") == .Some(.SaidWords)
+    // numbers merged into one
+    assert broken_by("I need ten days.", "i need one two maybe three days") == .Some(.SaidWords)
+    // the repair dropped and the corrected word kept
+    assert broken_by("Ping Dana.", "ping dana, sorry, i mean sam") == .Some(.SaidWords)
+    // a cue with no repair kept after it
+    assert broken_by("Send the money.", "send the money no wait don't send it") == .Some(.SaidWords)
+    // a no with nothing after it is not a cue
+    assert broken_by("I said.", "i said no") == .Some(.SaidWords)
+    // a not moved to the other payee
+    assert broken_by("Do pay Alice and do not pay Bob.", "do not pay alice and pay bob") == .Some(.SaidWords)
+    // swapped numbers
+    assert broken_by("Send 1200 to account 500.", "send 500 to account 1200") == .Some(.SaidWords)
+    // a chat reply
+    assert broken_by("I will do that for you.", "pick up the dry cleaning") == .Some(.SaidWords)
+    // an added chat opener
+    assert broken_by("Sure, send the drell notes.", "send the drell notes") == .Some(.SaidWords)
+    // like is a word, not a filler
+    assert broken_by("I pizza.", "i like pizza") == .Some(.SaidWords)
+    // honestly is a word, not a filler
+    assert broken_by("I don't care.", "honestly i don't care") == .Some(.SaidWords)
+    // a dropped not
+    assert broken_by("We ship Friday.", "we do not ship friday") == .Some(.SaidWords)
+    // you know not set off by commas
+    assert broken_by("Do the way.", "do you know the way") == .Some(.SaidWords)
+    // a no in a sentence of its own
+    assert broken_by("Send it. Keep it.", "send it. no. keep it") == .Some(.SaidWords)
+    // a no that corrects only a filler
+    assert broken_by("I want it.", "um no i want it") == .Some(.SaidWords)
+    // an opener that does not open the take
+    assert broken_by("We ship today maybe.", "we ship today well maybe") == .Some(.SaidWords)
+    // a correction reaching back more than 10 words
+    assert broken_by("Pack the rug.", "pack the tent the stove the rope the map the lamp the axe, no, the rug") == .Some(.SaidWords)
+    // a word that starts the next one is kept unless it was cut off with -
+    assert broken_by("Do notify the team.", "do not notify the team") == .Some(.SaidWords)
+    // a restart with no - looks like not before notify, so it is kept
+    assert broken_by("The plan works.", "th the plan works") == .Some(.SaidWords)
+    // a cue with no comma before it
+    assert broken_by("I did sign it.", "i did not actually sign it") == .Some(.SaidWords)
+    // a no inside a sentence
+    assert broken_by("Budget for travel.", "there is no budget for travel") == .Some(.SaidWords)
+    // a wait inside a sentence
+    assert broken_by("Until Friday.", "we can wait until friday") == .Some(.SaidWords)
+    // a corrected run that holds a not
+    assert broken_by("I did sign it.", "i did not, actually, sign it") == .Some(.SaidWords)
+    // a no with no punctuation after it
+    assert broken_by("One came.", "i checked, no one came") == .Some(.SaidWords)
+    // amounts turned into list markers
+    assert broken_by("I need\n1. Apple and\n2. Pears.", "i need one apple and two pears") == .Some(.SaidWords)
+    // a repeat across a sentence end
+    assert broken_by("I said, no one came.", "i said no. no one came") == .Some(.SaidWords)
+    // a repeat across a comma
+    assert broken_by("I said no one came.", "i said no, no one came") == .Some(.SaidWords)
+    // an opener with no comma after it
+    assert broken_by("Water is unsafe.", "well water is unsafe") == .Some(.SaidWords)
+    // a clause after an apology is not a repair
+    assert broken_by("Traffic is bad.", "i'll be late, sorry, traffic is bad") == .Some(.SaidWords)
+    // a next clause that starts with the same word is not a repair
+    assert broken_by("I'll call you.", "i'll be late, sorry, i'll call you") == .Some(.SaidWords)
+    // a repair changes at most one word of the run
+    assert broken_by("The deploy failed.", "the build is green, actually, the deploy failed") == .Some(.SaidWords)
+    // a cue word that starts the run is a word
+    assert broken_by("For Sam.", "wait for dana, sorry, for sam") == .Some(.SaidWords)
+    // a shorter repair keeps the run's first word
+    assert broken_by("Home is far.", "go home, sorry, home is far") == .Some(.SaidWords)
+    // an answer is not a corrected word
+    assert broken_by("I was on mute.", "yes, sorry, i was on mute") == .Some(.SaidWords)
+    // a hedge is not a corrected word
+    assert broken_by("We should wait.", "maybe, actually, we should wait") == .Some(.SaidWords)
+    // a repeated not is not a stutter
+    assert broken_by("It's not working.", "it's not not working") == .Some(.SaidWords)
+    // half is a number
+    assert broken_by("It costs more.", "it costs half, sorry, it costs more") == .Some(.SaidWords)
+    // a clause with a number is not a corrected run
+    assert broken_by("The room was booked.", "meeting moved to 3, sorry, the room was booked") == .Some(.SaidWords)
+    // a number is corrected only by a number
+    assert broken_by("The total is, I checked twice.", "the total is 40, actually, i checked twice") == .Some(.SaidWords)
+    // a repeated digit may be part of a code
+    assert broken_by("The code is 7 3 1.", "the code is 7 7 3 1") == .Some(.SaidWords)
+    // a hyphenated word is not a repeat
+    assert broken_by("The results were so.", "the results were so-so") == .Some(.SaidWords)
+    // half a hyphenated word is not an opener
+    assert broken_by("Known people came.", "well-known people came") == .Some(.SaidWords)
+}

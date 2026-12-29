@@ -1,0 +1,29 @@
+namespace awaaz.words
+
+test "every listed word is found and near ones are not" {
+    let common = list_words(COMMON_LIST)
+    assert common.len() == 29665
+    for i in 0..common.len() {
+        assert CommonWords.contains(common[i])
+        if i > 0 { assert common[i - 1] < common[i] }
+    }
+    let everyday = list_words(EVERYDAY_LIST)
+    assert everyday.len() == 4972
+    for w in everyday { assert EverydayWords.contains(w) }
+    for w in ["", "Zurich", "dresc", "awaaz", "zurichzurichzurichzurichzurichzurich", "caf\u{E9}"] {
+        assert !CommonWords.contains(w)
+        assert !EverydayWords.contains(w)
+    }
+}
+
+test "a phrase of everyday words" {
+    assert EverydayWords.make_up("to do") && EverydayWords.make_up("Today") && EverydayWords.make_up("")
+    assert EverydayWords.make_up("Today's to-do!") && !EverydayWords.make_up("to dresc")
+}
+
+test "small words" {
+    assert SmallWords.all().len() == 61
+    for w in SmallWords.all() { assert SmallWords.contains(w) }
+    assert SmallWords.contains("let's") && SmallWords.contains("they're") && SmallWords.contains("i'd")
+    assert !SmallWords.contains("let") && !SmallWords.contains("'") && !SmallWords.contains("cat")
+}

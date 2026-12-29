@@ -1,0 +1,211 @@
+namespace awaaz.words
+
+// Swift asks a `Character` whether it is a letter, a number or a capital, and answers from its
+// first scalar. These answer the same of that scalar, and the walks below step by grapheme
+// cluster, so a letter with a combining accent stays one letter.
+
+/// The first scalar of the character at `at` and where the character ends.
+@derive(Copy)
+pub struct Glyph {
+    pub c: u32
+    pub end: u64
+    /// Whether the character is one scalar.
+    pub single: bool
+}
+
+/// The character that starts at byte `at` of `s`, which must be a boundary before the end.
+@inline
+@overflow(wrap)
+pub fn glyph_at(s: str, at: u64) -> Glyph {
+    let b: [u8] = s
+    let c = b[at]
+    if c < 128 && c != '\r' && (at + 1 >= b.len() || b[at + 1] < 128) {
+        return Glyph { c: c.to_u32(), end: at + 1, single: true }
+    }
+    glyph_slow(s, at)
+}
+
+@cold
+priv fn glyph_slow(s: str, at: u64) -> Glyph {
+    let end = std.text.next_grapheme(s, at)
+    let d = std.text.decode_char(s, at)
+    Glyph { c: d.c, end, single: at + d.len == end }
+}
+
+/// The start of the character that ends at byte `at`.
+@inline
+pub fn glyph_before(s: str, at: u64) -> u64 {
+    let b: [u8] = s
+    if at >= 2 && b[at - 1] < 128 && b[at - 1] != '\n' { return at - 1 }
+    std.text.prev_grapheme(s, at)
+}
+
+@inline
+@overflow(wrap)
+pub fn is_letter(c: u32) -> bool {
+    if c < 128 { ((c | 32) - 97) <= 25 } else { std.text.is_alphabetic(std.text.Char(c)) }
+}
+
+/// Whether the scalar has a numeric value. The ideographs that also stand for a number, which
+/// Swift counts, are letters here and not numbers.
+@inline
+@overflow(wrap)
+pub fn is_number(c: u32) -> bool {
+    if c < 128 { (c - 48) <= 9 } else { is_number_slow(c) }
+}
+
+@cold
+priv fn is_number_slow(c: u32) -> bool {
+    let ch = std.text.Char(c)
+    if !std.text.is_alphanumeric(ch) { return false }
+    if !std.text.is_alphabetic(ch) { return true }
+    (c >= 0x2160 && c <= 0x2182) || (c >= 0x2185 && c <= 0x2188) || c == 0x3007
+        || (c >= 0x3021 && c <= 0x3029) || (c >= 0x3038 && c <= 0x303A)
+        || (c >= 0x16EE && c <= 0x16F0) || (c >= 0xA6E6 && c <= 0xA6EF)
+        || (c >= 0x10140 && c <= 0x10174) || c == 0x10341 || c == 0x1034A
+        || (c >= 0x103D1 && c <= 0x103D5) || (c >= 0x12400 && c <= 0x1246E)
+}
+
+@inline
+@overflow(wrap)
+pub fn is_letter_or_number(c: u32) -> bool {
+    if c < 128 { ((c | 32) - 97) <= 25 || (c - 48) <= 9 } else { std.text.is_alphanumeric(std.text.Char(c)) }
+}
+
+@inline
+@overflow(wrap)
+pub fn is_uppercase(c: u32) -> bool {
+    if c < 128 { return (c - 65) <= 25 }
+    let ch = std.text.Char(c)
+    std.text.lower_char(ch) != ch && std.text.upper_char(ch) == ch
+}
+
+@inline
+@overflow(wrap)
+pub fn is_lowercase(c: u32) -> bool {
+    if c < 128 { return (c - 97) <= 25 }
+    let ch = std.text.Char(c)
+    (std.text.upper_char(ch) != ch && std.text.lower_char(ch) == ch) || is_uncased_lowercase(c)
+}
+
+/// The lowercase letters no single capital answers to.
+@cold
+priv fn is_uncased_lowercase(c: u32) -> bool {
+    c == 0xAA || c == 0xBA || c == 0xDF || c == 0x138 || c == 0x149 || c == 0x18D || c == 0x1AA
+        || c == 0x1AB || c == 0x1BA || c == 0x1F0 || (c >= 0x2B0 && c <= 0x2B8)
+        || (c >= 0x2E0 && c <= 0x2E4) || c == 0x390 || c == 0x3B0 || c == 0x587
+        || (c >= 0x1E96 && c <= 0x1E9D) || (c >= 0xFB00 && c <= 0xFB06)
+}
+
+@inline
+pub fn is_whitespace(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+@inline
+pub fn is_newline(c: u32) -> bool {
+    (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029
+}
+
+/// The scalar's lowercase, one scalar for one.
+@inline
+pub fn lower_scalar(c: u32) -> u32 {
+    let low = std.text.lower_char(std.text.Char(c))
+    low + 0
+}
+
+/// Appends `s` in lowercase, as Swift's `lowercased()` writes it.
+@overflow(wrap)
+pub fn push_lowercased(mut out: std.bytes.Bytes, s: str) {
+    let b: [u8] = s
+    let n = b.len()
+    let at: u64 = 0
+    while at < n {
+        let c = b[at]
+        if c < 128 {
+            out.push_byte(if (c - 65) <= 25 { c + 32 } else { c })
+            at += 1
+        } else {
+            let d = std.text.decode_char(s, at)
+            if d.c == 0x130 {
+                out.push_str("i\u{307}")
+            } else {
+                let _ = out.push_scalar(std.text.lower_char(std.text.Char(d.c)))
+            }
+            at += d.len
+        }
+    }
+}
+
+/// `s` in lowercase, as Swift's `lowercased()` writes it.
+pub fn lowercased(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8)
+    push_lowercased(mut out, s)
+    out.to_str() ?? ""
+}
+
+/// The capitals a lowercase letter becomes when they are more than one.
+@cold
+priv fn wide_capital(c: u32) -> view str {
+    if c == 0xDF { return "SS" }
+    if c == 0x149 { return "\u{2BC}N" }
+    if c == 0x1F0 { return "J\u{30C}" }
+    if c == 0x587 { return "\u{535}\u{552}" }
+    if c == 0x1E96 { return "H\u{331}" }
+    if c == 0x1E97 { return "T\u{308}" }
+    if c == 0x1E98 { return "W\u{30A}" }
+    if c == 0x1E99 { return "Y\u{30A}" }
+    if c == 0x1E9A { return "A\u{2BE}" }
+    if c == 0xFB00 { return "FF" }
+    if c == 0xFB01 { return "FI" }
+    if c == 0xFB02 { return "FL" }
+    if c == 0xFB03 { return "FFI" }
+    if c == 0xFB04 { return "FFL" }
+    if c == 0xFB05 || c == 0xFB06 { return "ST" }
+    ""
+}
+
+/// `s` in capitals, as Swift's `uppercased()` writes it, except for Greek letters with an iota
+/// subscript or two accents, which keep their one-letter capital.
+pub fn uppercased(s: str) -> str {
+    let b: [u8] = s
+    let n = b.len()
+    let out = std.bytes.Bytes.with_capacity(n + 8)
+    let at: u64 = 0
+    while at < n {
+        let c = b[at]
+        if c < 128 {
+            out.push_byte(std.text.ascii_upper(c))
+            at += 1
+        } else {
+            let d = std.text.decode_char(s, at)
+            let wide = wide_capital(d.c)
+            if wide.len() > 0 {
+                out.push_str(wide)
+            } else {
+                let _ = out.push_scalar(std.text.upper_char(std.text.Char(d.c)))
+            }
+            at += d.len
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// `s` with its first character in capitals.
+pub fn capitalized_first(s: str) -> str {
+    if s.is_empty() { return "" }
+    let end = glyph_at(s, 0).end
+    let head: view str = s[0..end]
+    let tail: view str = s[end..]
+    let out = uppercased(head)
+    out.push(tail)
+    out
+}
+
+/// How many characters `s` has.
+@inline
+pub fn character_count(s: str) -> u64 { std.text.grapheme_count(s) }
+
+/// The first scalar of `s`, 0 when it is empty.
+@inline
+pub fn first_scalar(s: str) -> u32 {
+    if s.is_empty() { 0 } else { glyph_at(s, 0).c }
+}

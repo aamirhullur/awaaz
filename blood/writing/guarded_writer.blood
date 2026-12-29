@@ -1,0 +1,103 @@
+namespace awaaz.writing
+
+/// Why a guarded writer kept the text unchanged, for the caller to log.
+@derive(Eq, Show)
+pub enum WriterFallback {
+    /// The input was over the size cap, so the writer never ran.
+    TooLong { bytes: u64 }
+    /// An earlier write was still running, so the writer never ran.
+    Busy
+    /// The writer did not answer within its budget.
+    TimedOut { budget_ns: u64 }
+    /// The caller's task was cancelled while the writer ran.
+    Cancelled
+    /// The writer failed, a cancellation of its own included.
+    Failed(str)
+    /// The writer answered instead of writing.
+    Answered(str)
+    /// The writer could not apply the request.
+    CannotApply(str)
+    /// The write broke a rule.
+    Rejected(WriteRule)
+}
+
+/// What a guarded writer gives back: the text to type, and why the writer's own was not used.
+@derive(Eq, Show)
+pub struct GuardedWrite {
+    /// The text to type.
+    pub text: str
+    /// Why the writer's text is not used, `.None` when it is.
+    pub fallback: Option<WriterFallback>
+}
+
+priv fn unchanged(request: WriteRequest, move fallback: WriterFallback) -> GuardedWrite {
+    GuardedWrite { text: request.material().to_owned(), fallback: .Some(fallback) }
+}
+
+priv enum Finish { Answer(WriterAnswer), Failed(str) }
+
+/// Wraps the `Writer` so a failure, a refusal, a slow writer or a bad write leaves the text
+/// unchanged.
+// ADR 0008 D137
+pub struct GuardedWriter {
+    limits: WriterLimits
+    is_flying: std.sync.Atomic<bool>
+}
+
+pub fn GuardedWriter.new(limits: WriterLimits) -> GuardedWriter {
+    GuardedWriter { limits, is_flying: std.sync.Atomic.new(false) }
+}
+
+/// Gives `deliver` the writer's text when every guard passes, else the text it worked on,
+/// unchanged. A task here ends with the scope it started in, so the call returns once the writer has
+/// stopped; `deliver` is called at once when the time is up or the caller is cancelled.
+pub fn GuardedWriter.write(
+    g: GuardedWriter, request: WriteRequest, deliver: |GuardedWrite| -> (),
+) needs { Writer, std.tasks.Tasks } {
+    let bytes = request.material().len()
+    if bytes > g.limits.max_input_bytes { deliver(unchanged(request, .TooLong { bytes })); return }
+    if std.tasks.scope_cancelled() { deliver(unchanged(request, .Cancelled)); return }
+    let (_, took_off) = g.is_flying.compare_exchange(false, true, .AcqRel, .Acquire)
+    if !took_off { deliver(unchanged(request, .Busy)); return }
+    let budget_ns = g.limits.budget_ns(bytes)
+    let landings: std.sync.Channel<Finish> = std.sync.Channel.new<Finish>(1)
+    scope {
+        let flight = fork {
+            let finish = answer_to(request)
+            g.is_flying.store(false, .Release)
+            let _ = landings.try_send(finish)
+        }
+        match landings.recv_timeout(budget_ns) {
+            .Ok(finish) => {
+                deliver(judge(request, finish, g.limits))
+                std.tasks.Task.join_ok(move flight)
+            }
+            .Err(_) => {
+                deliver(unchanged(request, if std.tasks.scope_cancelled() { .Cancelled } else { .TimedOut { budget_ns } }))
+                std.tasks.Task.cancel(move flight)
+            }
+        }
+    }
+    std.sync.Channel.release(move landings)
+}
+
+priv fn answer_to(request: WriteRequest) -> Finish needs { Writer } {
+    try { .Answer(Writer.write(request)?) } catch { WriterFailure { message } => .Failed(message) }
+}
+
+priv fn judge(request: WriteRequest, finish: Finish, limits: WriterLimits) -> GuardedWrite {
+    match finish {
+        .Answer(.Write(text)) => {
+            let input = request.material().to_owned()
+            let broken = WriteRule.broken(text, input, request.mode, limits)
+            if broken is .Some(rule) { return unchanged(request, .Rejected(rule)) }
+            GuardedWrite { text: text.clone(), fallback: .None }
+        }
+        .Answer(.Answer(text)) => unchanged(request, .Answered(text.clone()))
+        .Answer(.CannotApply(reason)) => unchanged(request, .CannotApply(reason.clone()))
+        .Failed(message) => unchanged(request, .Failed(message.clone()))
+    }
+}
+
+/// Whether a write is running, so that another one would fall back.
+pub fn GuardedWriter.is_busy(g: GuardedWriter) -> bool { g.is_flying.load(.Acquire) }
