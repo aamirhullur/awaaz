@@ -105,3 +105,8 @@ fn obstruct(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.create_dir(path)?
     std.sys.Fs.write(std.path.join(path, "held"), [1])?
 }
+
+fn bytes_of(text: str) -> Vec<u8> {
+    let data: [u8] = text
+    data.to_vec()
+}

@@ -655,8 +655,13 @@ test "a delete all that cannot commit keeps everything and says so" {
         desk.store.save(take, .Some([1]))?
         desk.save_meeting()?
         let history = desk.page(AFTERNOON)
-        desk.script("CREATE TRIGGER refuse BEFORE DELETE ON takes BEGIN SELECT RAISE(ABORT, 'no'); END")?
-        desk.delete_all(mut history)
+        let reader = awaaz.store.TakeStore.open_with(desk.path("store"), desk.key, false)?
+        defer reader.release()
+        reader.queue.read<()> { mut tx => try {
+            tx.int("SELECT COUNT(*) FROM takes", [])?
+            history.delete_all(.Some(desk.store), desk.key, AFTERNOON)
+        } }?
+        history.audio_removed(.Some(desk.store), try desk.store.remove_deleted_audio(|| ()), AFTERNOON)
         assert starts(history.error, "Not all history could be deleted")
         assert !history.is_deleting_all
         assert row_ids(history.rows) == [take.id]

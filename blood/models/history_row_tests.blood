@@ -1,0 +1,185 @@
+namespace awaaz.models
+
+fn uuid_at(n: u64) -> std.Uuid { std.Uuid { hi: 1, lo: n } }
+
+fn a_row(n: u64, started_at_ms: i64, seconds: i64) -> HistoryRow {
+    HistoryRow.new(awaaz.store.TakeRecord {
+        id: uuid_at(n), started_at_ms, duration_ms: seconds * 1000, raw_text: "hello", final_text: "Hello.", mode: .Dictate
+        app_bundle_id: .Some("com.apple.mail"), app_name: .Some("Mail")
+    })
+}
+
+fn heard_on(microphone: str, transport: str, bridged_ms: Option<i64>) -> HistoryRow {
+    HistoryRow.new(awaaz.store.TakeRecord {
+        id: uuid_at(1), started_at_ms: LONG_AGO, duration_ms: 4000, raw_text: "hello", final_text: "Hello.", mode: .Dictate
+        microphone: .Some(microphone.clone()), microphone_transport: .Some(transport.clone()), bridged_ms
+    })
+}
+
+test "the microphone line names the device, how it was connected and the bridge's share" {
+    let cases: [(str, str, Option<i64>, str); 9] = [
+        ("MacBook Pro Microphone", "builtIn", .None, "MacBook Pro Microphone")
+        ("AirPods Pro", "bluetooth", .Some(700), "AirPods Pro, Bluetooth (first 0.7 s on the Mac mic)")
+        ("AirPods Pro", "bluetooth", .Some(1260), "AirPods Pro, Bluetooth (first 1.3 s on the Mac mic)")
+        ("AirPods Pro", "bluetooth", .Some(0), "AirPods Pro, Bluetooth")
+        ("AirPods Pro", "bluetooth", .Some(40), "AirPods Pro, Bluetooth")
+        ("AirPods Pro", "bluetooth", .None, "AirPods Pro, Bluetooth")
+        ("Yeti", "usb", .None, "Yeti, USB")
+        ("iPhone Microphone", "continuity", .None, "iPhone Microphone, Continuity")
+        ("Dock Mic", "thunderbolt", .None, "Dock Mic")
+    ]
+    for (name, transport, bridged_ms, expected) in cases { assert heard_on(name, transport, bridged_ms).microphone_label() == .Some(expected.clone()) }
+}
+
+test "a take saved before the microphone was kept shows none" {
+    let row = a_row(1, LONG_AGO, 4)
+    assert row.microphone_label() == .None
+    assert row.microphone_symbol() == .None
+}
+
+test "only a take off the Mac's own microphone gets a symbol in the list" {
+    assert heard_on("MacBook Pro Microphone", "builtIn", .None).microphone_symbol() == .None
+    assert heard_on("AirPods Pro", "bluetooth", .None).microphone_symbol() == .Some(.Headset)
+    assert heard_on("Yeti", "usb", .None).microphone_symbol() == .Some(.Microphone)
+}
+
+fn after_noon(n: u64, minutes: i64, seconds: i64) -> HistoryRow { a_row(n, MIDNIGHT + 12 * HOUR_MS + minutes * MINUTE_MS, seconds) }
+
+fn gap(earlier: HistoryRow, later: HistoryRow) -> Option<HistoryQuietGap> { HistoryQuietGap.of(earlier, later, Calendar.utc()) }
+
+test "an hour or more is named in hours and minutes" {
+    assert gap(after_noon(1, 0, 60), after_noon(2, 396, 10)) == .Some(HistoryQuietGap { id: uuid_at(2), label: "6 h 35 m quiet" })
+}
+
+test "whole hours leave the minutes out" {
+    assert gap(after_noon(1, 0, 0), after_noon(2, 120, 10)) == .Some(HistoryQuietGap { id: uuid_at(2), label: "2 h quiet" })
+}
+
+// ADR 0011 D337
+test "the quiet runs from the end of the earlier take" { assert gap(after_noon(1, 0, 60), after_noon(2, 60, 10)) == .None }
+
+test "under an hour gets no rule" { assert gap(after_noon(1, 0, 10), after_noon(2, 59, 10)) == .None }
+
+test "takes on different days get no rule" { assert gap(after_noon(1, -24 * 60, 10), after_noon(2, 0, 10)) == .None }
+
+test "a day's entries put the rule between the two takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let noon = MIDNIGHT + 12 * HOUR_MS
+        for minutes in [0i64, 30, 200] {
+            let take = said(noon + minutes * MINUTE_MS, "hello")?
+            take.duration_ms = 10_000
+            desk.store.save(take, .None)?
+        }
+        let history = desk.page(noon + 240 * MINUTE_MS)
+        let entries = history.sections[0].entries.clone()
+        assert entries == [HistoryEntry.Take(0), HistoryEntry.Quiet(HistoryQuietGap { id: history.rows[0].id, label: "2 h 49 m quiet" }), HistoryEntry.Take(1), HistoryEntry.Take(2)]
+        history.set_query(.Some(desk.store), "hello", noon)
+        assert history.sections[0].entries == [HistoryEntry.Take(0), HistoryEntry.Take(1), HistoryEntry.Take(2)]
+    }
+}
+
+test "the filter menu names all apps and counts the rest" {
+    assert HistoryChip { filter: .All, count: 6 }.menu_title() == "All apps"
+    assert HistoryChip { filter: .App("Mail"), count: 2 }.menu_title() == "Mail (2)"
+    assert HistoryChip { filter: .Missed, count: 1 }.menu_title() == "Did not land (1)"
+}
+
+fn four_days() -> Vec<HistoryRow> {
+    let rows: Vec<HistoryRow> = []
+    for index in 0i64..4 { rows.push(a_row(index.to_u64(), MIDNIGHT - index * DAY_MS, 1)) }
+    rows
+}
+
+test "the list leads with the top visible row" {
+    let rows = four_days()
+    let tracker = DayTracker.new()
+    assert tracker.row(rows[2].id, true, rows) == .Some(rows[2].id)
+    assert tracker.row(rows[1].id, true, rows) == .Some(rows[1].id)
+    assert tracker.row(rows[1].id, false, rows) == .Some(rows[2].id)
+}
+
+test "rows a header scroll brings into view never lead" {
+    let rows = four_days()
+    let tracker = DayTracker.new()
+    tracker.header_scrolled()
+    assert tracker.row(rows[0].id, true, rows) == .None
+    assert tracker.row(rows[3].id, true, rows) == .None
+    assert tracker.row(rows[0].id, false, rows) == .None
+}
+
+test "a person scrolling takes the lead back" {
+    let rows = four_days()
+    let tracker = DayTracker.new()
+    tracker.header_scrolled()
+    tracker.row(rows[1].id, true, rows)
+    tracker.row(rows[2].id, true, rows)
+    assert tracker.list_scrolled(rows) == .Some(rows[1].id)
+    assert tracker.row(rows[0].id, true, rows) == .Some(rows[0].id)
+}
+
+test "a scroll while the list leads leaves the day to its rows" {
+    let rows = four_days()
+    let tracker = DayTracker.new()
+    tracker.row(rows[1].id, true, rows)
+    assert tracker.list_scrolled(rows) == .None
+    assert tracker.row(rows[2].id, true, rows) == .Some(rows[1].id)
+}
+
+test "a scroll with no row in view leads nowhere" {
+    let rows = four_days()
+    let tracker = DayTracker.new()
+    tracker.header_scrolled()
+    assert tracker.list_scrolled(rows) == .None
+}
+
+test "the earlier day is previous and the later one next" {
+    assert HistoryDayDirection.of(MIDNIGHT, MIDNIGHT - DAY_MS) == .Some(.Previous)
+    assert HistoryDayDirection.of(MIDNIGHT - DAY_MS, MIDNIGHT) == .Some(.Next)
+    assert HistoryDayDirection.of(MIDNIGHT, MIDNIGHT) == .None
+}
+
+test "the arrows record which way the day moved" {
+    provide { Machine } {
+        let history = HistoryModel.new(Calendar.utc(), AFTERNOON)
+        history.show_day_by(.None, -1, AFTERNOON)
+        assert history.day_direction == .Previous
+        history.show_day_by(.None, -3, AFTERNOON)
+        assert history.day_direction == .Previous
+        history.show_day_by(.None, 1, AFTERNOON)
+        assert history.day_direction == .Next
+    }
+}
+
+test "staying on the day keeps the last direction" {
+    provide { Machine } {
+        let history = HistoryModel.new(Calendar.utc(), AFTERNOON)
+        history.show_day_by(.None, -2, AFTERNOON)
+        history.show(.None, history.shown_day_ms + 5 * HOUR_MS, AFTERNOON)
+        assert history.day_direction == .Previous
+    }
+}
+
+test "next at today stays on today and moves nothing" {
+    provide { Machine } {
+        let history = HistoryModel.new(Calendar.utc(), AFTERNOON)
+        let today = history.shown_day_ms
+        history.show_day_by(.None, -1, AFTERNOON)
+        history.show_day_by(.None, 5, AFTERNOON)
+        assert history.shown_day_ms == today
+        assert history.day_direction == .Next
+    }
+}
+
+test "a short swipe moves no day" { for travel in [0.0f64, 12.0, 40.0, -40.0] { assert DaySwipe.step(travel) == .None } }
+
+test "fingers moving left show the next day" {
+    assert DaySwipe.step(-41.0) == .Some(1)
+    assert DaySwipe.step(-300.0) == .Some(1)
+}
+
+test "fingers moving right show the previous day" {
+    assert DaySwipe.step(41.0) == .Some(-1)
+    assert DaySwipe.step(300.0) == .Some(-1)
+}

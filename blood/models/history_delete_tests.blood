@@ -1,0 +1,176 @@
+/// Deleting many takes at once and undoing it.
+// ADR 0007 D125
+namespace awaaz.models
+
+const SPOKEN_AT: i64 = 978_307_200_000 + 780_000_000_000
+
+fn Desk.save_plims(d: Desk, count: i64) -> Vec<std.Uuid> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let ids: Vec<std.Uuid> = []
+    for index in 0i64..count {
+        let take = said_in("Notes", SPOKEN_AT + index / 3 * 1000, "plim $index")?
+        take.duration_ms = 1000
+        take.final_text = "Plim $index."
+        take.words = .Some([awaaz.core.HeardWord { text: "plim", start: 0.0, end: 0.5, confidence: 0.5, alternatives: [] }])
+        d.store.save(take, if index % 4 == 3 { .None } else { .Some(bytes_of("m4a $index")) })?
+        ids.push(take.id)
+        if index % 2 != 0 { continue }
+        d.store.record_fix_outcome(awaaz.store.FixOutcome { take_id: take.id, kind: .Learned, pasted: "plim", typed: "Plym", at_ms: SPOKEN_AT + index * 1000 })?
+        d.store.record_pending_fix(awaaz.core.PendingFix { heard: "plim $index", written: "Plym", take_id: take.id, at_ms: SPOKEN_AT + index * 1000 })?
+    }
+    ids
+}
+
+/// Every row of the tables an undo writes, as text, but for the numbers the database gives them.
+fn Desk.contents(d: Desk) -> Vec<str> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let all: Vec<str> = []
+    for (table, own) in [("takes", "createdAt"), ("fix_outcomes", "id"), ("pending_fixes", "id")] {
+        let columns = d.table("SELECT 'quote(' || name || ')' FROM pragma_table_info('$table') WHERE name <> '$own'")?
+        let row = std.text.join(columns, " || '|' || ")
+        let rows = d.table("SELECT $row FROM main.$table ORDER BY 1")?
+        all.push(table.clone())
+        all.append_move(rows)
+    }
+    all
+}
+
+fn Desk.audio_of(d: Desk, ids: [std.Uuid]) -> Vec<Vec<u8>> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    let all: Vec<Vec<u8>> = []
+    for id in ids {
+        let has = d.store.take(id)? is .Some(take) && take.audio_path is .Some(_)
+        all.push(if has { d.store.audio(id)? } else { [] })
+    }
+    all
+}
+
+fn reversed(ids: [std.Uuid]) -> Vec<std.Uuid> {
+    let out: Vec<std.Uuid> = []
+    let i = ids.len()
+    while i > 0 {
+        i -= 1
+        out.push(ids[i])
+    }
+    out
+}
+
+test "a selection goes and comes back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = desk.save_plims(30)?
+        let history = desk.page(AFTERNOON)
+        let removed = history.delete(.Some(desk.store), ids[5..25], AFTERNOON)
+        assert history.error is .None
+        assert removed.len() == 20
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+    }
+}
+
+test "an undo gives back the same takes, audio, fixes and order" {
+    let cases: [(u64, u64); 5] = [(0, 0), (0, 1), (29, 30), (0, 30), (4, 21)]
+    for (lo, hi) in cases {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            let ids = desk.save_plims(30)?
+            let history = desk.page(AFTERNOON)
+            let contents = desk.contents()?
+            let audio = desk.audio_of(ids)?
+            let order = row_ids(history.rows)
+            assert order == reversed(ids)
+
+            let removed = history.delete(.Some(desk.store), ids[lo..hi], AFTERNOON)
+            let left = ids[0..lo].to_vec()
+            for id in ids[hi..] { left.push(id) }
+            assert row_ids(history.rows) == reversed(left)
+            assert desk.store.takes(100, .None)?.len() == left.len()
+            let sealed: u64 = 0
+            for i in 0..ids.len() { if (i < lo || i >= hi) && i % 4 != 3 { sealed += 1 } }
+            assert desk.store.sealed_audio_files()?.len() == sealed
+            assert desk.store.pending_fixes_of(ids[lo..hi])?.is_empty()
+
+            history.restore(.Some(desk.store), move removed, AFTERNOON)
+            assert history.error is .None
+            assert desk.contents()? == contents
+            assert desk.audio_of(ids)? == audio
+            assert same_set(set_of(row_ids(history.rows)), set_of(order))
+            for i in 0..history.rows.len() { assert history.rows[i].started_at_ms == SPOKEN_AT + (29 - i.to_i64()) / 3 * 1000 }
+            if hi - lo == ids.len() { assert row_ids(history.rows) == order }
+            assert same_set(history.selection, set_of(ids[lo..hi]))
+        }
+    }
+}
+
+test "a take whose audio cannot be read stays and the others go" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = desk.save_plims(6)?
+        let history = desk.page(AFTERNOON)
+        let file = desk.audio_file(ids[2])
+        std.sys.Fs.write(file, bytes_of("torn"))?
+        let removed = history.delete(.Some(desk.store), ids, AFTERNOON)
+        assert removed.map { one => one.take.record.id } == [ids[0], ids[1], ids[3], ids[4], ids[5]]
+        assert row_ids(history.rows) == [ids[2]]
+        assert starts(history.error, "A take could not be deleted")
+        assert is_there(file)
+    }
+}
+
+test "audio that would not go is told and the takes can still be undone" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = desk.save_plims(6)?
+        let history = desk.page(AFTERNOON)
+        let contents = desk.contents()?
+        // The delete finds a folder where the first take's audio should be.
+        obstruct(desk.path("store/takes/stuck"))?
+        desk.script("CREATE TRIGGER stick AFTER DELETE ON fix_outcomes BEGIN UPDATE takes SET audioPath = 'takes/stuck' WHERE id = OLD.takeID AND rawText = 'plim 0'; END")?
+        let removed = history.delete(.Some(desk.store), ids, AFTERNOON)
+        desk.script("DROP TRIGGER stick")?
+        assert removed.len() == 6
+        assert history.rows.is_empty()
+        assert starts(history.error, "A take could not be deleted")
+        assert is_there(desk.audio_file(ids[0]))
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+        assert desk.contents()? == contents
+        assert desk.store.audio(ids[0])? == bytes_of("m4a 0")
+    }
+}
+
+test "a delete that cannot be written leaves every take with its audio" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = desk.save_plims(6)?
+        let history = desk.page(AFTERNOON)
+        let contents = desk.contents()?
+        let audio = desk.audio_of(ids)?
+        desk.script("CREATE TRIGGER refuse BEFORE DELETE ON takes WHEN OLD.rawText = 'plim 3' BEGIN SELECT RAISE(ABORT, 'no'); END")?
+        let removed = history.delete(.Some(desk.store), ids, AFTERNOON)
+        assert removed.is_empty()
+        assert starts(history.error, "A take could not be deleted")
+        assert history.rows.len() == 6
+        assert desk.contents()? == contents
+        assert desk.audio_of(ids)? == audio
+    }
+}
+
+test "an undo that cannot put one take back still puts the earlier ones back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = desk.save_plims(6)?
+        let history = desk.page(AFTERNOON)
+        let removed = history.delete(.Some(desk.store), ids, AFTERNOON)
+        assert removed.map { one => one.take.record.id } == ids
+        desk.script("CREATE TRIGGER refuse BEFORE INSERT ON takes WHEN NEW.rawText = 'plim 4' BEGIN SELECT RAISE(ABORT, 'no'); END")?
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert starts(history.error, "A take could not be restored")
+        assert row_ids(history.rows) == reversed(ids[0..4])
+        assert desk.store.audio(ids[0])? == bytes_of("m4a 0")
+        assert desk.store.sealed_audio_files()?.len() == 3
+    }
+}
