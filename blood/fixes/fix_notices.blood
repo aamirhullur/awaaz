@@ -1,0 +1,237 @@
+namespace awaaz.fixes
+
+/// What a fix saved: a rule, or a dictionary word with the words it was heard as.
+@derive(Eq, Show)
+pub enum FixSaved {
+    Rule { spoken: str }
+    Word { word: str, heard: Option<str> }
+}
+
+/// One change a fix taught, as its notice tells it and undoes it.
+@derive(Eq, Show)
+pub struct LearnedChange {
+    pub saved: FixSaved
+    pub pasted: str
+    pub typed: str
+    /// Where [[put_back_caret]] found the typed word.
+    pub put_back_caret: Option<u64> = .None
+}
+
+/// What the takes pasted into one message taught, waiting to be told.
+// ADR 0009 D9
+@derive(Eq, Show)
+pub struct FixNotice {
+    pub message: std.Uuid
+    pub takes: Vec<std.Uuid>
+    pub bundle_id: Option<str>
+    pub ended_at_ms: i64
+    // ADR 0009 D10
+    pub added: Vec<(std.Uuid, Vec<LearnedChange>)>
+    // ADR 0009 D11
+    pub misfires: Vec<(std.Uuid, RuleOnRecord)>
+    priv weighing: u64
+    // ADR 0009 D12
+    pub has_shown: bool
+}
+
+/// What a notice is about.
+@derive(Eq, Show)
+pub enum FixNoticeSubject {
+    Added(Vec<LearnedChange>)
+    Misfire(RuleOnRecord)
+}
+
+/// Every change of the message, in the order its takes were pasted.
+pub fn FixNotice.words(n: FixNotice) -> Vec<LearnedChange> {
+    let out: Vec<LearnedChange> = []
+    for take in n.takes {
+        for entry in n.added {
+            if entry.0 == take { for change in entry.1 { out.push(change.clone()) } }
+        }
+    }
+    out
+}
+
+pub fn FixNotice.learned_a_rule(n: FixNotice) -> bool {
+    n.added.any { entry => entry.1.any { change => change.saved is .Rule { spoken: _ } } }
+}
+
+priv fn FixNotice.first_misfire(n: FixNotice) -> Option<RuleOnRecord> {
+    for take in n.takes {
+        for entry in n.misfires {
+            if entry.0 == take { return .Some(entry.1.clone()) }
+        }
+    }
+    .None
+}
+
+/// The notices this one is told as: a word added beside a misfire is told after the question about
+/// the rule.
+// ADR 0009 D13
+priv fn FixNotice.parts(move n: FixNotice) -> Vec<FixNotice> {
+    if n.learned_a_rule() || n.words().is_empty() || n.first_misfire() is .None { return [n] }
+    let asking = n.clone()
+    asking.added = []
+    n.misfires = []
+    [asking, n]
+}
+
+// ADR 0009 D14
+pub fn FixNotice.subject(n: FixNotice) -> Option<FixNoticeSubject> {
+    if !n.learned_a_rule() {
+        if n.first_misfire() is .Some(record) { return .Some(.Misfire(record.clone())) }
+    }
+    let words = n.words()
+    if words.is_empty() { .None } else { .Some(.Added(words)) }
+}
+
+/// The notices about what fixes taught: gathered by message while its takes are weighed, then shown
+/// one at a time while they are fresh, the app they were made in is in front and nothing else is on
+/// the pill.
+pub struct FixNotices {
+    priv gathering: Vec<FixNotice>
+    priv queued: Vec<FixNotice>
+    priv noticed: Vec<std.Uuid>
+    priv notice_times: Vec<i64>
+}
+
+/// What [[FixNotices.next]] found: the notice to show, and those that came too late.
+pub struct NextNotice {
+    pub show: Option<FixNotice>
+    pub too_late: Vec<FixNotice>
+}
+
+pub fn FixNotices.new() -> FixNotices { FixNotices { gathering: [], queued: [], noticed: [], notice_times: [] } }
+
+pub fn FixNotices.is_empty(s: FixNotices) -> bool { s.queued.is_empty() && s.gathering.is_empty() }
+
+/// Forgets what waits, as when learning is turned off.
+pub fn FixNotices.stop(mut s: FixNotices) {
+    s.gathering = []
+    s.queued = []
+}
+
+/// The watch of `take`, one of those pasted into `message`, ended and its fix is about to be weighed.
+// ADR 0009 D21
+pub fn FixNotices.watched(
+    mut s: FixNotices, message: std.Uuid, take: std.Uuid, bundle_id: Option<str>, ended_at_ms: i64,
+) {
+    for i in 0..s.gathering.len() {
+        if s.gathering[i].message != message { continue }
+        s.gathering[i].takes.push(take)
+        s.gathering[i].ended_at_ms = std.num.max(s.gathering[i].ended_at_ms, ended_at_ms)
+        s.gathering[i].weighing += 1
+        return
+    }
+    s.gathering.push(FixNotice {
+        message, takes: [take], bundle_id: bundle_id.clone(), ended_at_ms, added: [], misfires: [], weighing: 1
+        has_shown: false
+    })
+}
+
+/// What the fix of `take` taught, and the rule it changed back.
+pub fn FixNotices.learned(
+    mut s: FixNotices, message: std.Uuid, take: std.Uuid, move added: Vec<LearnedChange>
+    move misfire: Option<RuleOnRecord>,
+) {
+    for i in 0..s.gathering.len() {
+        if s.gathering[i].message != message { continue }
+        s.gathering[i].added.push((take, move added))
+        if move misfire is .Some(record) { s.gathering[i].misfires.push((take, move record)) }
+        return
+    }
+}
+
+/// One take of `message` was weighed; after the last, what they taught waits to be shown.
+pub fn FixNotices.settle(mut s: FixNotices, message: std.Uuid, now_ms: i64) {
+    for i in 0..s.gathering.len() {
+        if s.gathering[i].message != message { continue }
+        s.gathering[i].weighing -= 1
+        if s.gathering[i].weighing > 0 { return }
+        let gathered = s.gathering.remove(i) ?? return
+        for part in move gathered.parts() {
+            if part.subject() is .Some(_) { s.queue(move part, now_ms) }
+        }
+        return
+    }
+}
+
+priv fn FixNotices.queue(mut s: FixNotices, move notice: FixNotice, now_ms: i64) {
+    if s.noticed.contains(notice.message) { return }
+    s.notice_times.retain { at => now_ms - at <= QUIET_WINDOW_MS }
+    if !notice.learned_a_rule() && s.notice_times.len() >= NOTICES_BEFORE_QUIET { return }
+    s.queued.push(move notice)
+}
+
+/// A take started over a notice: it is shown again once the take is done.
+// ADR 0009 D18
+pub fn FixNotices.wait_again(mut s: FixNotices, move notice: FixNotice) {
+    let _: std.Result<(), std.NotFound> = try s.queued.insert(0, move notice)
+}
+
+/// The next notice to show when nothing else is on the pill, `front` being the app in front.
+pub fn FixNotices.next(mut s: FixNotices, now_ms: i64, front: Option<str>, is_free: bool) -> NextNotice {
+    let out = NextNotice { show: .None, too_late: [] }
+    while !s.queued.is_empty() {
+        let first = s.queued[0]
+        let is_fresh = now_ms - first.ended_at_ms < FRESH_FOR_MS && first.bundle_id is .Some(_) && first.bundle_id == front
+        if is_fresh && !is_free { return out }
+        let notice = s.queued.remove(0) ?? return out
+        if !is_fresh {
+            out.too_late.push(move notice)
+            continue
+        }
+        if !notice.has_shown {
+            s.noticed.push(notice.message)
+            if s.noticed.len() > REMEMBERED_TAKES { let _: Option<std.Uuid> = try s.noticed.remove(0) }
+            s.notice_times.push(now_ms)
+            notice.has_shown = true
+        }
+        out.show = .Some(move notice)
+        return out
+    }
+    out
+}
+
+/// A rule taken back through its notice: what it was, the one it had replaced, and whether the pair
+/// is now never learned.
+pub struct UndoneRule {
+    pub rule: awaaz.core.Replacement
+    pub restored: Option<awaaz.core.Replacement>
+    pub never_learn: bool
+}
+
+/// What the pill says after a notice's undo.
+@derive(Eq, Show)
+pub enum AfterFixUndo {
+    /// The same change was undone twice, so it is never learned again.
+    UndoneTwice
+    /// The rule that the undone one had replaced is back.
+    RuleBack { heard: str, written: str }
+    /// One change was undone and its word can be put back, if its field is still there.
+    PutBack { pasted: str, caret: u64 }
+    Removed
+}
+
+// ADR 0009 D34
+pub fn after_undo(changes: [LearnedChange], undone: [UndoneRule], word_never_learned: bool) -> AfterFixUndo {
+    if word_never_learned || undone.any({ u => u.never_learn }) { return .UndoneTwice }
+    if changes.len() == 0 { return .Removed }
+    for back in undone {
+        let .Some(restored) = back.restored else { continue }
+        let heard = changes[0].pasted.clone()
+        for change in changes {
+            if change.saved is .Rule { spoken } && spoken == back.rule.spoken {
+                heard = change.pasted.clone()
+                break
+            }
+        }
+        return .RuleBack { heard, written: restored.written.clone() }
+    }
+    if changes.len() == 1 {
+        if changes[0].put_back_caret is .Some(caret) {
+            return .PutBack { pasted: changes[0].pasted.clone(), caret }
+        }
+    }
+    .Removed
+}

@@ -34,11 +34,11 @@ pub enum FixDecision {
 /// A short stable name for the outcome, for the Dev log.
 pub fn FixDecision.code(d: FixDecision) -> str {
     match d {
-        .Learn { heard: _, written: _, kind } => "learn.{kind.raw_value()}"
-        .Pending { heard: _, written: _, reason } => "pending.{reason.raw_value()}"
+        .Learn { heard: _, written: _, kind } => "learn.${kind.raw_value()}"
+        .Pending { heard: _, written: _, reason } => "pending.${reason.raw_value()}"
         .Misfire { by: .Replacement(_), typed: _ } => "misfire.replacement"
         .Misfire { by: .Matcher(_), typed: _ } => "misfire.matcher"
-        .Reject(rejection) => "reject.{rejection.code()}"
+        .Reject(rejection) => "reject.${rejection.code()}"
     }
 }
 
@@ -198,7 +198,7 @@ pub fn FixRejection.code(r: FixRejection) -> str {
         .NotHeardTogether => "not-heard-together"
         .RuleCaseOnly => "rule-case-only"
         .OtherScript => "other-script"
-        .AddWrittenAsWord { word: _, because } => "add-written-as-word.{because.raw_value()}"
+        .AddWrittenAsWord { word: _, because } => "add-written-as-word.${because.raw_value()}"
         .CommonHeard => "common-heard"
         .Digits => "digits"
         .CaseOnlyCommon => "case-only-common"

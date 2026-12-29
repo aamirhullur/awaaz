@@ -41,17 +41,19 @@ priv const BACKOFF_MS: [i64; 3] = [100, 300, 900]
 // ADR 0007 D86
 /// Keeps the DataKey in the data-protection keychain so only this signed app can read it.
 pub layer KeyCustody.Keychain: KeyCustody needs { KeychainItems, std.sys.Clock, std.sys.Random } {
-    fn load_or_create() -> DataKey fails { KeyCustodyError } {
-        if read_item()? is .Some(key) { return key }
-        let fresh = new_key()?
-        let status = KeychainItems.add(KeychainItem { data: fresh.bytes.to_vec() })
-        if status == ERR_SEC_SUCCESS { return fresh }
-        if status != ERR_SEC_DUPLICATE_ITEM { fail status_error(status) }
-        // ADR 0007 D44
-        match read_item()? {
-            .Some(theirs) => theirs
-            .None => fail .Keychain { status: ERR_SEC_ITEM_NOT_FOUND }
-        }
+    fn load_or_create() -> DataKey fails { KeyCustodyError } { keychain_key()? }
+}
+
+fn keychain_key() -> DataKey needs { KeychainItems, std.sys.Clock, std.sys.Random } fails { KeyCustodyError } {
+    if read_item()? is .Some(key) { return key }
+    let fresh = new_key()?
+    let status = KeychainItems.add(KeychainItem { data: fresh.bytes.to_vec() })
+    if status == ERR_SEC_SUCCESS { return fresh }
+    if status != ERR_SEC_DUPLICATE_ITEM { fail status_error(status) }
+    // ADR 0007 D44
+    match read_item()? {
+        .Some(theirs) => theirs
+        .None => fail .Keychain { status: ERR_SEC_ITEM_NOT_FOUND }
     }
 }
 

@@ -1,0 +1,201 @@
+namespace awaaz.fixes
+
+priv fn said(spoken: str, written: str) -> awaaz.core.Replacement {
+    awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }
+}
+
+// ADR 0009 D155
+test "aNearMissOfTwoRulesWritingTheWordCountsForNeither" {
+    let rules = [said("cube", "Kube"), said("coob", "Kube")]
+    assert rule_the_matcher_wrote("Kube", "kub", rules, []) is .None
+    assert rule_the_matcher_wrote("Kube", "coob", rules, []) == .Some(rules[1].clone())
+}
+
+// ADR 0009 D156
+test "aRecasedWordIsNoRulesFiring" {
+    let rules: Vec<awaaz.core.Replacement> = [said("cube nets", "Kubernetes")]
+    let matcher = awaaz.words.DictionaryMatcher.with_replacements([], rules, [], awaaz.words.ScreenWords.new())
+    std.test.assert_eq("recased", matcher.correct("deploy kubernetes"), "deploy Kubernetes")
+    assert rule_the_matcher_wrote("Kubernetes", "kubernetes", rules, []) is .None
+}
+
+// ADR 0009 D157
+test "aRuleSpokenWithItsOwnPossessiveCountsAFiring" {
+    let rules = [said("macy's", "Macy's")]
+    assert rule_the_matcher_wrote("Macy's", "macy's", rules, ["Macy's"]) == .Some(rules[0].clone())
+}
+
+// ADR 0008 D94
+// ADR 0009 D154
+/// The naming half of the coordinator's test: the possessive said is not in the rule, and a near
+/// miss is the only rule's writing the word.
+test "aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring" {
+    let rules = [said("zersell", "Zercel")]
+    for heard in ["zersell's", "zersell\u{2019}s", "zersel"] {
+        assert rule_the_matcher_wrote("Zercel", heard, rules, []) == .Some(rules[0].clone())
+    }
+}
+
+test "aMisfireNamesTheLearnedRuleFirst" {
+    let records = [
+        RuleOnRecord { replacement: said("cube", "Kube") }
+        RuleOnRecord { replacement: said("coob", "Kube"), is_learned: true }
+    ]
+    assert record_of(.Matcher("Kube"), records) == .Some(1)
+    assert record_of(.Replacement(said("cube", "Kube")), records) == .Some(0)
+    assert record_of(.Matcher("Zercel"), records) is .None
+    assert !is_removed_after(records[0], 5) && !is_removed_after(records[1], 1) && is_removed_after(records[1], 2)
+}
+
+test "aRuleSaysWhereItCameFrom" {
+    let r = RuleOnRecord { replacement: said("coob", "Kube"), is_learned: true, app_name: .Some("Notes") }
+    std.test.assert_eq("no day", r.describe(0), "coob to Kube, learned in Notes")
+    for c in [
+        (951_782_400_000i64, "29 Feb"), (951_868_800_000, "1 Mar"), (946_684_799_999, "31 Dec"), (0, "1 Jan")
+        (-1, "31 Dec"), (1_758_307_200_000, "19 Sept"),
+    ] {
+        r.created_at_ms = .Some(c.0)
+        std.test.assert_eq(c.1, r.origin(0), "learned in Notes, ${c.1}")
+    }
+    r.is_learned = false
+    r.created_at_ms = .Some(-1)
+    std.test.assert_eq("ahead of UTC", r.origin(3_600_000), "added by you, 1 Jan")
+}
+
+test "aWordGoesBackOnlyWhereItIsOnce" {
+    assert put_back_caret("Aetme", "na\u{EF}ve \u{1F600} Aetme now", 100) == .Some(114)
+    assert put_back_caret("Aetme", "Aetme and Aetme", 0) is .None
+    assert put_back_caret("Aetme", "gone", 0) is .None
+    assert put_back_caret("", "gone", 0) is .None
+}
+
+priv fn uuid(n: u64) -> std.Uuid { std.Uuid { hi: 1, lo: n } }
+
+priv fn added_word(word: str) -> LearnedChange {
+    LearnedChange { saved: .Word { word: word.clone(), heard: .None }, pasted: "heard", typed: word.clone() }
+}
+
+priv fn added_rule(spoken: str) -> LearnedChange {
+    LearnedChange { saved: .Rule { spoken: spoken.clone() }, pasted: spoken.clone(), typed: "Aetme" }
+}
+
+/// Gathers one take of its own message, sent at `at_ms`.
+priv fn tell(mut s: FixNotices, n: u64, move added: Vec<LearnedChange>, at_ms: i64) {
+    s.watched(uuid(n), uuid(n + 1000), .Some("app"), at_ms)
+    s.learned(uuid(n), uuid(n + 1000), move added, .None)
+    s.settle(uuid(n), at_ms)
+}
+
+/// The queue's half of the coordinator's test of the same name.
+test "twoWordsFromOneMessageMakeOneNotice" {
+    let s = FixNotices.new()
+    for take in [1u64, 2] { s.watched(uuid(9), uuid(take), .Some("app"), take.to_i64()) }
+    s.learned(uuid(9), uuid(2), [added_word("two")], .None)
+    s.settle(uuid(9), 3)
+    assert s.next(3, .Some("app"), true).show is .None
+    s.learned(uuid(9), uuid(1), [added_word("one")], .None)
+    s.settle(uuid(9), 3)
+    let shown = s.next(3, .Some("app"), true).show.get()?
+    assert shown.subject() == .Some(.Added([added_word("one"), added_word("two")]))
+    assert s.is_empty()
+}
+
+/// The queue's half of the coordinator's test of the same name.
+test "aWordAddedBesideAMisfireStillAsksAboutTheRule" {
+    let record = RuleOnRecord { replacement: said("cube", "Kube") }
+    let s = FixNotices.new()
+    s.watched(uuid(9), uuid(1), .Some("app"), 0)
+    s.learned(uuid(9), uuid(1), [added_word("one")], .Some(record.clone()))
+    s.settle(uuid(9), 0)
+    let first = s.next(0, .Some("app"), true).show.get()?
+    assert first.subject() == .Some(.Misfire(record.clone()))
+    let second = s.next(0, .Some("app"), true).show.get()?
+    assert second.subject() == .Some(.Added([added_word("one")]))
+    // A rule learned beside a misfire is the one notice.
+    s.watched(uuid(8), uuid(2), .Some("app"), 0)
+    s.learned(uuid(8), uuid(2), [added_rule("etme")], .Some(record))
+    s.settle(uuid(8), 0)
+    let third = s.next(0, .Some("app"), true).show.get()?
+    assert third.subject() == .Some(.Added([added_rule("etme")])) && s.is_empty()
+}
+
+/// The queue's half of the coordinator's `theNoticeIsFreshFromTheSend` and of the waiting ones.
+test "aNoticeWaitsForThePillAndIsDroppedOnceStale" {
+    let s = FixNotices.new()
+    tell(mut s, 1, [added_word("one")], 1000)
+    assert s.next(1000, .Some("app"), false).show is .None
+    let shown = s.next(10_999, .Some("app"), true).show.get()?
+    assert shown.has_shown
+    s.wait_again(shown)
+    let late = s.next(11_000, .Some("app"), true)
+    assert late.show is .None && late.too_late.len() == 1 && late.too_late[0].has_shown
+    tell(mut s, 2, [added_word("two")], 0)
+    assert s.next(0, .Some("other"), true).too_late.len() == 1
+}
+
+/// The queue's half of the coordinator's test of the same name.
+test "aLearnedRuleIsAnnouncedAfterNoticesGoQuiet" {
+    let s = FixNotices.new()
+    for n in 1u64..4u64 {
+        tell(mut s, n, [added_word("word")], 0)
+        assert s.next(0, .Some("app"), true).show is .Some(_)
+    }
+    tell(mut s, 4, [added_word("word")], 0)
+    assert s.is_empty()
+    tell(mut s, 5, [added_rule("etme")], 0)
+    assert s.next(0, .Some("app"), true).show is .Some(_)
+    tell(mut s, 6, [added_word("word")], QUIET_WINDOW_MS + 1)
+    assert s.next(QUIET_WINDOW_MS + 1, .Some("app"), true).show is .Some(_)
+    // A message is told once.
+    tell(mut s, 6, [added_word("word")], QUIET_WINDOW_MS + 1)
+    assert s.is_empty()
+}
+
+priv fn undone(restored: Option<awaaz.core.Replacement>, never_learn: bool) -> UndoneRule {
+    UndoneRule { rule: said("etme", "Aetme"), restored: restored.clone(), never_learn }
+}
+
+test "whatAnUndoSays" {
+    let change = added_rule("etme")
+    assert after_undo([change.clone()], [undone(.None, true)], false) == .UndoneTwice
+    assert after_undo([change.clone()], [], true) == .UndoneTwice
+    assert after_undo([change.clone()], [undone(.Some(said("etme", "Etme Inc")), false)], false)
+        == .RuleBack { heard: "etme", written: "Etme Inc" }
+    assert after_undo([change.clone()], [undone(.None, false)], false) == .Removed
+    change.put_back_caret = .Some(12)
+    assert after_undo([change.clone()], [undone(.None, false)], false) == .PutBack { pasted: "etme", caret: 12 }
+    assert after_undo([change.clone(), added_word("one")], [undone(.None, false)], false) == .Removed
+}
+
+priv const FIX_AT_MS: i64 = 1_758_307_200_000
+
+/// Knows no word and corrects none.
+priv layer KnowingSpelling: awaaz.words.SpellChecking {
+    fn guesses(_word: str) -> Option<Vec<str>> { .None }
+    fn knows(_word: str) -> bool { false }
+}
+
+priv fn fix_from(before: str, after: str) -> ObservedFix {
+    ObservedFix {
+        before: before.clone(), after: after.clone(), shaped: awaaz.core.ShapedText.from_heard(before.clone())
+        take_id: uuid(1), locale: "en_US", at_ms: FIX_AT_MS
+    }
+}
+
+test "aFixTurnedDownForItsWordsReadsNoTranscript" {
+    let fix = fix_from("log into etme and check the claim", "log into Aetme and check the claim")
+    let asked: Vec<Vec<str>> = []
+    provide { KnowingSpelling } {
+        let typed = FixKnowledge { typed: [said("etme", "Etme Inc")] }
+        let _ = FixLearner.decide<std.Malformed>(fix, typed, { pieces =>
+            asked.push(pieces.clone())
+            []
+        })
+        assert asked.is_empty()
+        let _ = FixLearner.decide<std.Malformed>(fix, FixKnowledge {}, { pieces =>
+            asked.push(pieces.clone())
+            []
+        })
+    }
+    assert asked == [["etme"]]
+}

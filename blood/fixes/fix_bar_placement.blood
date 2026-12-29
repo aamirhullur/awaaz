@@ -1,0 +1,45 @@
+namespace awaaz.fixes
+
+/// A rectangle whose y grows downwards, as in the text's flipped view.
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+pub fn Rect.max_x(r: Rect) -> f64 { r.x + r.width }
+pub fn Rect.max_y(r: Rect) -> f64 { r.y + r.height }
+pub fn Rect.mid_x(r: Rect) -> f64 { r.x + r.width / 2.0 }
+
+/// Whether the rectangles share some area.
+pub fn Rect.intersects(r: Rect, other: Rect) -> bool {
+    r.x < other.max_x() && other.x < r.max_x() && r.y < other.max_y() && other.y < r.max_y()
+}
+
+@derive(Copy, Eq, Show)
+pub enum FixBarEdge { Above, Below }
+
+/// Where the bar over a selection goes.
+// ADR 0011 D111
+@derive(Copy, Eq, Show)
+pub struct FixBarPlacement {
+    pub frame: Rect
+    pub edge: FixBarEdge
+    pub arrow_x: f64
+}
+
+/// What keeps a bar of one size off its selection and inside its pane.
+@derive(Copy)
+pub struct FixBarMetrics { pub width: f64, pub height: f64, pub gap: f64, pub margin: f64, pub arrow_inset: f64 }
+
+// ADR 0011 D112
+pub fn FixBarPlacement.new(selection: Rect, bounds: Rect, m: FixBarMetrics) -> FixBarPlacement {
+    let leading = bounds.x + m.margin
+    let trailing = bounds.max_x() - m.margin - m.width
+    let x = std.num.max(leading, std.num.min(selection.mid_x() - m.width / 2.0, trailing))
+    let above = selection.y - m.gap - m.height
+    let edge: FixBarEdge = if above >= bounds.y { .Above } else { .Below }
+    let y = if edge is .Above { above } else { selection.max_y() + m.gap }
+    let inset = std.num.min(m.arrow_inset, m.width / 2.0)
+    FixBarPlacement {
+        frame: Rect { x, y, width: m.width, height: m.height }, edge
+        arrow_x: std.num.max(inset, std.num.min(selection.mid_x() - x, m.width - inset))
+    }
+}

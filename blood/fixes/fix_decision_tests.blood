@@ -1,0 +1,18 @@
+namespace awaaz.fixes
+
+test "everyOutcomeHasAShortName" {
+    let rule = awaaz.core.Replacement { spoken: "cube", written: "Kube" }
+    let rows: Vec<(FixDecision, str)> = [
+        (.Learn { heard: "a", written: "b", kind: .OneFix }, "learn.one-fix")
+        (.Learn { heard: "a", written: "b", kind: .RepeatedFix }, "learn.repeated-fix")
+        (.Pending { heard: "a", written: "b", reason: .NeedsSecondFix }, "pending.needs-second-fix")
+        (.Pending { heard: "a", written: "b", reason: .FixRatio }, "pending.fix-ratio")
+        (.Misfire { by: .Replacement(rule.clone()), typed: "b" }, "misfire.replacement")
+        (.Misfire { by: .Matcher("Kube"), typed: "b" }, "misfire.matcher")
+        (.Reject(.TooMuchChanged { percent: 60 }), "reject.too-much-changed")
+        (.Reject(.TypedRule(rule)), "reject.typed-rule")
+        (.Reject(.AddWrittenAsWord { word: "b", because: .CommonHeard }), "reject.add-written-as-word.common-heard")
+        (.Reject(.AddWrittenAsWord { word: "b", because: .Digits }), "reject.add-written-as-word.digits")
+    ]
+    for row in rows { std.test.assert_eq(row.1, row.0.code(), row.1) }
+}
