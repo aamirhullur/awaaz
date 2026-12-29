@@ -115,14 +115,12 @@ pub fn TakeStore.sweep_unclaimed_audio(s: TakeStore, listed: [str], changed_befo
     while next < left.len() {
         reached(.Removing)
         if giving_way { s.queue.wait_for_others() }
-        let before = out.removed
-        next = s.queue.write<u64> { mut tx => try { s.sweep_some(mut tx, left, next, changed_before_ns, mut out)? } }?
-        for _ in before..out.removed { reached(.Removed) }
+        next = s.queue.write<u64> { mut tx => try { s.sweep_some(mut tx, left, next, changed_before_ns, mut out, reached)? } }?
     }
     out
 }
 
-priv fn TakeStore.sweep_some(s: TakeStore, mut tx: Tx, left: [str], from: u64, changed_before_ns: Option<i64>, mut out: Swept) -> u64 needs { StoreHost } fails { TakeStoreError } {
+priv fn TakeStore.sweep_some(s: TakeStore, mut tx: Tx, left: [str], from: u64, changed_before_ns: Option<i64>, mut out: Swept, reached: |HousekeepingPoint| -> () from { reached }) -> u64 needs { StoreHost } fails { TakeStoreError } {
     let end = std.sys.Clock.now() + LONGEST_HOLD_NS
     let next = from
     while next < left.len() && (next == from || std.sys.Clock.now() < end) {
@@ -133,7 +131,10 @@ priv fn TakeStore.sweep_some(s: TakeStore, mut tx: Tx, left: [str], from: u64, c
         let path = s.path("${TakeStore.TAKES_PREFIX}$name")
         if changed_before_ns is .Some(limit) && !was_changed_before(path, limit) { continue }
         match try std.sys.Fs.remove(path) {
-            .Ok(_) => out.removed += 1
+            .Ok(_) => {
+                out.removed += 1
+                reached(.Removed)
+            }
             .Err(e) => if !(e.kind is .NotFound) && out.failure is .None { out.failure = .Some(file_error(e)) }
         }
     }

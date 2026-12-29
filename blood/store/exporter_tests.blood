@@ -1,0 +1,160 @@
+namespace awaaz.store
+
+fn short_take(started_at_ms: i64, text: str) -> TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    TakeRecord { id: std.Uuid.v4()?, started_at_ms, duration_ms: 1, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate }
+}
+
+test "the export writes JSON and the audio in the clear into a dated folder" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let plain = random_bytes(700)?
+        let source = desk.path("take.m4a")
+        std.sys.Fs.write(source, plain)?
+        let receipt = awaaz.core.Receipt { app_name: .Some("Notes"), bundle_id: .Some("com.apple.Notes"), text: "Hello.", inserted_at_ms: START + 3500, anchor_caret: .Some(6) }
+        let spoken = TakeRecord { id: std.Uuid.v4()?, started_at_ms: START + 250, duration_ms: 900, raw_text: "hello", final_text: "Hello.", mode: .Rewrite { selection: "hi" }, app_bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), window_title: .Some("Untitled"), receipt: .Some(receipt), live_text: .Some("Hello."), microphone: .Some("AirPods Pro"), microphone_transport: .Some("bluetooth"), bridged_ms: .Some(700) }
+        let silent = TakeRecord { id: std.Uuid.v4()?, started_at_ms: START + 10_000, duration_ms: 300, raw_text: "raw", final_text: "raw", mode: .Raw }
+        desk.store.save_file(spoken, .Some(source))?
+        desk.store.save_file(silent, .None)?
+        let folder = desk.store.export([spoken.id, silent.id], desk.path("out"), ExportParts {}, START)?
+        let name = std.path.file_name(folder)?
+        assert name == export_folder_name(START)
+        assert name.len() == 23
+        assert name.ends_with("-awaaz-export")
+        assert names_in(folder)? == ["${key_of(spoken.id)}.m4a", "takes.json"]
+        assert std.sys.Fs.read(std.path.join(folder, "${key_of(spoken.id)}.m4a"))? == plain
+        let text = exported_text(folder, "takes.json")?
+        spoken.audio_path = .Some(audio_path(spoken.id))
+        assert exported_takes(folder)? == [move spoken, move silent]
+        for part in ["\"insertedAt\" : \"2025-", "\"liveText\" : \"Hello.\"", "\"microphone\" : \"AirPods Pro\"", "\"bridgedMs\" : 700"] { assert text.contains(part) }
+    }
+}
+
+test "an unknown id fails before anything is written" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = short_take(START, "a")?
+        desk.store.save(take, .None)?
+        let missing = std.Uuid.v4()?
+        assert refusal(try desk.store.export([take.id, missing], desk.path("out"), ExportParts {}, START)) == Option.Some(TakeStoreError.NotFound { id: missing })
+        assert !is_there(desk.path("out"))
+    }
+}
+
+test "a failed export removes the partial folder" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let (first, second) = (short_take(START, "a")?, short_take(START, "b")?)
+        desk.store.save(first, .Some([1]))?
+        desk.store.save(second, .Some([2]))?
+        std.sys.Fs.remove(desk.audio_file(second.id))?
+        assert (try desk.store.export([first.id, second.id], desk.path("out"), ExportParts {}, START)) is .Err(_)
+        assert names_in(desk.path("out"))?.len() == 0
+    }
+}
+
+test "only an export of everything includes pending fixes from pruned takes" {
+    provide { Machine } {
+        for whole in [false, true] {
+            let desk = Desk.new()?
+            defer desk.release()
+            let old = short_take(START - DAY_MS, "other")?
+            let take = short_take(START, "a")?
+            desk.store.save(old, .None)?
+            desk.store.save(take, .None)?
+            desk.store.add_word("Awaaz", START)?
+            let _ = desk.store.learn_replacement(rule("etme", "Aetme"), FixPlace { app_name: .Some("Slack"), take_id: .Some(take.id) }, START)?
+            let fix = pending("kona base", "Konabase", take.id, START)
+            let retained = pending("other", "Other", old.id, old.started_at_ms)
+            desk.store.record_pending_fix(fix)?
+            desk.store.record_pending_fix(retained)?
+            let outcome = FixOutcome { take_id: take.id, kind: .AddedWord, pasted: "Mark", typed: "Marc", spoken: .Some("Mark"), written: .Some("Marc"), range: .Some(awaaz.core.Range { lo: 0, hi: 4 }), at_ms: START }
+            desk.store.record_fix_outcome(outcome)?
+            assert desk.store.delete_takes(START, .None)? == 1
+            assert desk.store.take(old.id)? is .None
+            assert desk.store.pending_fixes(.None)? == [retained.clone(), fix.clone()]
+            let takes_only = desk.store.export([take.id], desk.path("takes"), ExportParts {}, START)?
+            assert names_in(takes_only)? == ["takes.json"]
+            let folder = if whole { desk.store.export_all(desk.key, desk.path("all"))? } else { desk.store.export([take.id], desk.path("all"), ExportParts { dictionary: true }, START)? }
+            assert names_in(folder)? == if whole { ["dictionary.json", "fixes.json", "meetings.json", "takes.json"].to_vec() } else { ["dictionary.json", "fixes.json", "takes.json"].to_vec() }
+            let w = JsonWriter.exporting()
+            write_vocabulary(mut w, desk.store.vocabulary()?)
+            assert exported_text(folder, "dictionary.json")? == w.finish()
+            let fixes = std.json.Cursor.new(exported_text(folder, "fixes.json")?)
+            assert elements<FixOutcome>(fixes.field("outcomes")?, { c => try { FixOutcome.from_json(c)? } })? == [outcome]
+            let heard = elements<str>(fixes.field("pending")?, { c => try { c.field("heard")?.as_str()? } })?
+            assert heard == if whole { ["other", "kona base"].to_vec() } else { ["kona base"].to_vec() }
+            let rules = elements<str>(fixes.field("replacements")?, { c => try { c.field("replacement")?.field("written")?.as_str()? } })?
+            assert rules == ["Aetme"]
+        }
+    }
+}
+
+test "an export of everything leaves out a take deleted after it started" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let (kept, gone) = (short_take(START, "a")?, short_take(START - 60_000, "b")?)
+        desk.store.save(kept, .None)?
+        desk.store.save(gone, .Some([1, 2, 3]))?
+        let moment = desk.store.moment(desk.key)?
+        defer moment.release()
+        desk.store.delete(gone.id)?
+        let folder = desk.store.export_all_from(moment, desk.path("out"))?
+        assert names_in(folder)? == ["dictionary.json", "fixes.json", "meetings.json", "takes.json"]
+        assert ids_of(exported_takes(folder)?) == [kept.id]
+    }
+}
+
+test "the export carries a name the person gave a voice" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let meeting = MeetingRecord { id: std.Uuid.v4()?, started_at_ms: START, ended_at_ms: .Some(START + 600_000), state: .Ready, locale: "en-US" }
+        desk.store.create_meeting(meeting, [])?
+        let _ = say(desk.store, meeting.id, .Call, .None, 1.0, 2.0, "Hi.")?
+        let priya = desk.store.name_unsorted_lines(meeting.id, .Call, .None, "Priya")?
+        let folder = desk.store.export([], desk.path("all"), ExportParts { dictionary: true, meetings: true }, START)?
+        let read = exported_meetings(folder)?
+        assert read[0].speakers == [MeetingSpeakerRecord { id: priya, label: 1, name: .Some("Priya"), name_source: .Some(.Person) }]
+        assert pointed(read[0].lines, [priya]) == [1]
+    }
+}
+
+test "the export writes every meeting as text beside the takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = short_take(START, "a")?
+        desk.store.save(take, .None)?
+        let you = voice(1, "Robin", .You)?
+        let older = MeetingRecord { id: std.Uuid.v4()?, started_at_ms: START, ended_at_ms: .Some(START + 1_800_000), title: .Some("Standup"), app_bundle_id: .Some("us.zoom.xos"), app_name: .Some("zoom.us"), state: .Ready, locale: "en-US" }
+        let newer = MeetingRecord { id: std.Uuid.v4()?, started_at_ms: START + 90_000_000, locale: "en-GB" }
+        desk.store.create_meeting(older, [you.clone()])?
+        desk.store.create_meeting(newer, [])?
+        let line = a_line(.You, .Some(you.id), 1.5, 1.875, "hello", "Hello.")
+        line.words = [MeetingWord { text: "hello", start: 1.5, end: 1.875 }]
+        let id = desk.store.append_line(older.id, line)?
+        desk.store.add_meeting_names([MeetingName { name: "Priya", source: .Invite }], older.id)?
+        desk.store.add_speaking_marks([SpeakingMark { name: "Priya", start: 4.0, end: 9.25 }], older.id)?
+        desk.store.add_bookmark(7.25, older.id)?
+        let takes_only = desk.store.export([take.id], desk.path("takes"), ExportParts { dictionary: true }, START)?
+        assert !is_there(std.path.join(takes_only, "meetings.json"))
+        let folder = desk.store.export([take.id], desk.path("all"), ExportParts { dictionary: true, meetings: true }, START)?
+        assert names_in(folder)? == ["dictionary.json", "fixes.json", "meetings.json", "takes.json"]
+        let text = exported_text(folder, "meetings.json")?
+        let expected = MeetingLineRecord { id, track: .You, speaker_id: .Some(you.id), start: 1.5, end: 1.875, heard: "hello", text: "Hello.", words: [MeetingWord { text: "hello", start: 1.5, end: 1.875 }] }
+        assert exported_meetings(folder)? == [
+            StoredMeeting { meeting: move newer, speakers: [], lines: [], names: [], marks: [], bookmarks: [] }
+            StoredMeeting { meeting: move older, speakers: [move you], lines: [move expected], names: [MeetingName { name: "Priya", source: .Invite }], marks: [SpeakingMark { name: "Priya", start: 4.0, end: 9.25 }], bookmarks: [7.25] }
+        ]
+        assert text.contains("\"startedAt\" : \"2025-")
+        assert text.contains("\"text\" : \"Hello.\"")
+        let selected = desk.store.export([take.id], desk.path("all"), ExportParts {}, START)?
+        assert selected != folder
+        assert names_in(selected)? == ["takes.json"]
+        assert exported_text(folder, "meetings.json")? == text
+    }
+}

@@ -1,0 +1,47 @@
+awaaz.take: the part of Sources/Awaaz/Take that needs no AppKit
+
+Files
+AudioPump.swift          partly: AudioPump.receive keeps the samples, the levels and the first-audio log line, and says whether the recognizer is fed. Feeding it and writing the m4a are the caller's.
+BoxesModel.swift         ported: box_keys.blood, boxes_model.blood. The store is an argument, so record changes memory and save writes it.
+Delivery.swift           ported: delivery.blood
+FocusReturn.swift        ported: focus_return.blood over `service AppActivation`, which the Mac layer implements. The end-to-end mode's "stay in the background" check is the caller's.
+GlobeKeyUsage.swift      ported: globe_key_usage.blood; reading the preference and opening Settings are the Mac layer's
+Landing.swift            ported: FrontApp in delivery.blood; asking NSWorkspace is the Mac layer's
+LevelHistory.swift       ported: level_history.blood. Times are f64 seconds, not milliseconds: frames and the glide fall between milliseconds.
+LineBreaks.swift         ported
+LineDictionary.swift, TextRules.swift   ported: text_rules.blood. TextRules builds its two shapers once, where Swift builds one for every text.
+MissedTake, RecordedAudio, RemovedTake, TakeAudio   ported: delivery.blood
+PasteAgainOutcome.swift  ported: paste_again.blood
+RecognizerLine.swift, Turn.swift   ported as one state machine: recognizer_line.blood. The waiting, hearing and cancelling tasks are the caller's, driven by free, piece_gate, next_due and tick.
+TakePruner.swift         ported: take_pruner.blood. It runs where it is called and returns whether the pages reload and when to wake. The evidence window repeats FixLearner's 30 days.
+TakeSamples.swift        ported: take_samples.blood
+From other folders, because the above need them:
+  Preview/PreviewPhase, PreviewIndicator, PreviewNotice, Trace/TraceStyle   ported: preview_phase.blood, preview_notice.blood
+  Brand: only the trace's numbers and tracePoint (brand_trace.blood)
+  SwiftUI's Spring for one damping ratio below 1 (spring.blood), from the equation of a damped spring. Its values were not compared with SwiftUI's.
+Not ported:
+  CarryOutline, FrontChanges   AppKit windows and notifications
+  FieldWatching                the watcher is awaaz.insert's FieldWatcher; the relay is a channel to it
+  FileFeed                     decodes through AVAudioFile
+  LiveEngine                   routes between Apple's recognizer and Parakeet
+  TakeCoordinator              2,202 lines that join all of these to AppKit, SwiftUI models and the engines. No Blood code runs a whole take yet.
+
+A difference in RecognizerLine: a piece already waiting for an engine hears Busy as soon as a take holds the line. Swift lets it wait until the engine is free, then says busy.
+
+Tests
+LevelHistoryTests, FocusReturnTests, GlobeKeyUsageTests, TextRulesTests, PreviewPhaseTests, LineBreaksTests, BoxStorageTests   all ported
+  FocusReturnTests: the two "activation arrives" tests are one; the fake gives its notes in order instead of from another task.
+TakePrunerTests    all ported against SQLCipher. The two about privacy actions ask the store's has_history, since HistoryModel is not ported. The two expiring tests are one.
+BrowserBoxTests    the three about BoxesModel; the Chromium and never-mute ones belong to other files. Browsers has its tests in awaaz.core.
+MissedTakeTests    the first five; HistoryRow's half of the first is left out. The other 15 need HistoryModel or TakeCoordinator.
+AudioPumpTests     samples, and the refused and cancelled takes (one flag). aTakeWithARecordingKeepsBoth needs the m4a recorder.
+StuckRecognizerTests, RemoteTakeTests, TakeLineTests, TakeDeadlineTests   not ported: they drive TakeCoordinator. recognizer_line_tests.blood has new tests of the same rules, which do not replace them.
+
+macOS: nothing here has run on a Mac.
+
+Benches (benches.blood, blood bench -O3, median). Nothing was tuned after measuring.
+  one frame of the trace, 41 points      122 ns
+  a level pushed                          53 ns
+  a released trace's whole glide          21 us
+  a meeting line, 62 words and 60 rules    2.1 us
+  the line dictionary found unchanged      2.0 us

@@ -1,0 +1,45 @@
+namespace awaaz.take
+
+// ADR 0005 D11
+pub const BoxesModel.CODE_EDITORS: [str; 7] = [
+    "com.apple.dt.Xcode", "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders",
+    "com.todesktop.230313mzl4w4u92", // ADR 0005 D12
+    "dev.zed.Zed", "com.jetbrains.intellij", "com.sublimetext.4",
+]
+
+pub fn is_code_editor(bundle_id: str) -> bool {
+    for editor in BoxesModel.CODE_EDITORS { if editor == bundle_id { return true } }
+    false
+}
+
+/// The terminals' profile when `bundle_id` is a terminal, else the default one.
+fn is_terminal(bundle_id: str) -> bool {
+    let terminal = awaaz.core.AppProfile.terminal()
+    let id = terminal.id.clone()
+    awaaz.core.AppProfileResolver.new([terminal], awaaz.core.AppProfile.default()).profile(.Some(bundle_id.clone())).id == id
+}
+
+pub fn BoxesModel.key(bundle_id: str, site: str) -> str { "$bundle_id#$site" }
+
+pub fn BoxesModel.bundle_id_of_key(key: str) -> str {
+    let b: [u8] = key
+    // Swift's split drops empty parts, so a key that starts with the mark is its rest.
+    let lo: u64 = 0
+    while lo < b.len() && b[lo] == 35 { lo += 1 }
+    if lo == b.len() { return key.clone() }
+    let hi = lo
+    while hi < b.len() && b[hi] != 35 { hi += 1 }
+    key[lo..hi]
+}
+
+pub fn BoxesModel.site_name(host: str) -> str {
+    let lo: u64 = 0
+    for prefix in ["www.", "app."] { if host[lo..].starts_with(prefix) { lo += prefix.len() } }
+    host[lo..]
+}
+
+// ADR 0005 D14
+pub fn BoxesModel.never_learns(key: str) -> bool {
+    let bundle_id = BoxesModel.bundle_id_of_key(key)
+    is_code_editor(bundle_id) || is_terminal(bundle_id)
+}

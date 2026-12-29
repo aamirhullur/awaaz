@@ -1,0 +1,23 @@
+/// The numbers of Sources/Awaaz/Brand that the trace is drawn with.
+namespace awaaz.take
+
+pub const TRACE_HEIGHT: f64 = 12.0
+pub const TRACE_MIN_POINT_HEIGHT: f64 = 2.0
+pub const TRACE_SLOT_MIN_WIDTH: f64 = 4.0
+// ADR 0011 D91
+pub const TRACE_SLOT_MAX_WIDTH: f64 = 40.0
+pub const TRACE_BUCKETS: u64 = 40
+const TRACE_FLOOR_DECIBELS: f32 = -50.0
+const TRACE_CEILING_DECIBELS: f32 = -10.0
+const TRACE_LEVEL_RESPONSE: f64 = 0.10
+const TRACE_LEVEL_DAMPING: f64 = 0.90
+
+pub fn trace_level() -> Spring { Spring.new(TRACE_LEVEL_RESPONSE, TRACE_LEVEL_DAMPING) }
+
+// ADR 0011 D92
+/// How high the trace stands for a bucket of `rms`, as a part of its height.
+pub fn trace_point(rms: f32) -> f64 {
+    let decibels: f32 = 20.0 * std.f64.log10(std.f32.max(rms, 0.000001).to_f64()).to_f32()
+    let unit = std.f32.clamp((decibels - TRACE_FLOOR_DECIBELS) / (TRACE_CEILING_DECIBELS - TRACE_FLOOR_DECIBELS), 0.0, 1.0)
+    (TRACE_MIN_POINT_HEIGHT + (TRACE_HEIGHT - TRACE_MIN_POINT_HEIGHT) * unit.to_f64()) / TRACE_HEIGHT
+}
