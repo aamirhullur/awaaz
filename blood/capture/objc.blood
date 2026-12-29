@@ -1,0 +1,73 @@
+/// The few Objective-C objects Core Audio's calls take: strings, numbers, arrays, dictionaries and tap descriptions.
+namespace awaaz.capture
+
+@derive(Copy)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Class { priv raw: u64 }
+
+pub shareable extern service Objc {
+    priv fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    priv fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+    priv fn autorelease(o: Obj) -> Obj = "objc_autorelease"
+
+    @objc_class("NSString") priv fn ns_string() -> Class
+    @objc_class("NSNumber") priv fn ns_number() -> Class
+    @objc_class("NSMutableArray") priv fn ns_array() -> Class
+    @objc_class("NSMutableDictionary") priv fn ns_dictionary() -> Class
+    @objc_class("NSUUID") priv fn ns_uuid() -> Class
+    @objc_class("NSURL") priv fn ns_url() -> Class
+    @objc_class("NSBundle") priv fn ns_bundle() -> Class
+    @objc_class("NSRunningApplication") priv fn ns_running() -> Class
+    @objc_class("CATapDescription") priv fn tap_description() -> Class
+
+    @objc("alloc") priv fn alloc(c: Class) -> Obj
+    @objc("new") priv fn new(c: Class) -> Obj
+    @objc("initWithBytes:length:encoding:") priv fn string_bytes(o: Obj, bytes: [u8], encoding: u64) -> Option<Obj>
+    @objc("lengthOfBytesUsingEncoding:") priv fn string_length(o: Obj, encoding: u64) -> u64
+    @objc("getCString:maxLength:encoding:") priv fn string_copy(o: Obj, mut out: [u8], encoding: u64) -> bool
+    @objc("numberWithUnsignedInt:") priv fn number(c: Class, v: u32) -> Obj
+    @objc("numberWithBool:") priv fn boolean(c: Class, v: bool) -> Obj
+    @objc("count") priv fn count(o: Obj) -> u64
+    @objc("addObject:") priv fn add(o: Obj, item: Obj)
+    @objc("setObject:forKey:") priv fn put(o: Obj, value: Obj, key: Obj)
+    @objc("UUIDString") priv fn uuid_text(o: Obj) -> Obj
+    @objc("fileURLWithPath:") priv fn file_url(c: Class, path: Obj) -> Obj
+    @objc("bundleWithPath:") priv fn bundle_at(c: Class, path: Obj) -> Option<Obj>
+    @objc("bundleIdentifier") priv fn bundle_id(o: Obj) -> Option<Obj>
+    @objc("runningApplicationsWithBundleIdentifier:") priv fn running(c: Class, bundle_id: Obj) -> Obj
+
+    @objc("initMonoMixdownOfProcesses:") priv fn mono_mixdown(o: Obj, processes: Obj) -> Obj
+    @objc("initStereoGlobalTapButExcludeProcesses:") priv fn stereo_global(o: Obj, processes: Obj) -> Obj
+    @objc("setUUID:") priv fn set_uuid(o: Obj, uuid: Obj)
+    @objc("setPrivate:") priv fn set_private(o: Obj, is_private: bool)
+    @objc("setMuteBehavior:") priv fn set_mute(o: Obj, behavior: i64)
+}
+
+const NS_UTF8: u64 = 4
+
+/// An autoreleased string.
+priv fn ns(text: str) -> Obj needs { Objc } {
+    match Objc.string_bytes(Objc.alloc(Objc.ns_string()), std.bytes.of_str(text), NS_UTF8) {
+        .Some(made) => Objc.autorelease(made)
+        .None => Objc.autorelease(Objc.new(Objc.ns_string()))
+    }
+}
+
+priv fn text_from(o: Obj) -> str needs { Objc } {
+    let out: Vec<u8> = Vec.filled(Objc.string_length(o, NS_UTF8) + 1, 0u8)
+    if !Objc.string_copy(o, mut out, NS_UTF8) { return "" }
+    text_until_zero(out) ?? ""
+}
+
+priv fn bundle_id_at(path: str) -> Option<str> needs { Objc } {
+    let bundle = Objc.bundle_at(Objc.ns_bundle(), ns(path)) ?? return .None
+    let id = Objc.bundle_id(bundle) ?? return .None
+    .Some(text_from(id))
+}
+
+priv fn is_app_open(bundle_id: str) -> bool needs { Objc } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    Objc.count(Objc.running(Objc.ns_running(), ns(bundle_id))) > 0
+}

@@ -1,0 +1,605 @@
+namespace awaaz.parakeet
+
+priv fn tone_at(decibels: f32, seconds: f64) -> Vec<f32> {
+    let amplitude = std.f32.pow(10.0, decibels / 20.0) * std.f32.sqrt(2.0)
+    let out: Vec<f32> = Vec.filled(4_800, 0.0001f32)
+    for i in 0..(seconds * 16_000.0).to_u64() {
+        out.push(amplitude * std.f64.sin(2.0 * std.f64.PI * 200.0 * i.to_f64() / 16_000.0).to_f32())
+    }
+    for _ in 0..4_800u64 { out.push(0.0001) }
+    out
+}
+
+test "a tap or a whisper is faint" {
+    assert voice_in(tone_at(-60.0, 0.4)) == .Faint
+    assert voice_in(tone_at(-47.0, 0.4)) == .Faint
+    assert voice_in([]) == .Faint
+}
+
+test "a quiet take is unsure" { assert voice_in(tone_at(-43.0, 0.4)) == .Unsure }
+
+test "a short word at speaking level holds a voice" { assert voice_in(tone_at(-30.0, 0.25)) == .Clear }
+
+// ADR 0013 D453
+test "a take waits the budget until the eval lifts it" {
+    let r = UnifiedRecognizer.new(false)
+    assert r.whole_take_wait == .Some(1_500_000_000)
+    r.wait_for_whole_take()
+    assert r.whole_take_wait == .None
+    assert budget_left(.None, 5, 5) == .None
+    assert budget_left(.Some(100), 5, 45) == .Some(60)
+    assert budget_left(.Some(100), 5, 500) == .Some(0)
+}
+
+test "English is heard and no other language" {
+    assert hears("en_US")
+    assert hears("en")
+    assert hears("en-GB")
+    assert !hears("de_DE")
+    assert !hears("enm")
+}
+
+test "a pause is quiet and a word is not" {
+    let body = tone_at(-20.0, 3.0)
+    assert is_quiet([], body)
+    assert is_quiet(Vec.filled(4_800, 0.0001f32), body)
+    assert !is_quiet(tone_at(-20.0, 0.2), body)
+    assert !is_quiet(tone_at(-30.0, 0.2), tone_at(-20.0, 0.1))
+}
+
+priv fn steady(decibels: f32, seconds: f64) -> Vec<f32> {
+    let out = tone(seconds, 200.0, 0)
+    let gain = std.f32.pow(10.0, decibels / 20.0) * std.f32.sqrt(2.0) / 0.3
+    for i in 0..out.len() { out[i] = out[i] * gain }
+    out
+}
+
+// ADR 0002 D70
+test "a noisy room is quiet near its noise, and not above it" {
+    let body = steady(-40.0, 1.0)
+    awaaz.audio.append_slice(mut body, steady(-10.0, 1.0))
+    assert is_quiet(steady(-32.0, 0.3), body)
+    assert !is_quiet(steady(-26.0, 0.3), body)
+    let near = steady(-40.0, 1.0)
+    awaaz.audio.append_slice(mut near, steady(-20.0, 1.0))
+    assert !is_quiet(steady(-32.0, 0.3), near)
+}
+
+// ADR 0002 D121
+test "a failed load is tried again after each wait" {
+    let retry = LoadRetry { waits: [10.0, 30.0] }
+    let failed = AsrError.ProcessingFailed { reason: "" }
+    assert retry.next_wait(failed) == .Some(10.0)
+    assert retry.next_wait(failed) == .Some(30.0)
+    assert retry.attempt == 2
+}
+
+test "the last failure is thrown when the waits run out" {
+    let retry = LoadRetry { waits: [10.0] }
+    let failed = AsrError.ProcessingFailed { reason: "" }
+    assert retry.next_wait(failed) == .Some(10.0)
+    assert retry.next_wait(failed) == .None
+}
+
+test "a cancelled load is not tried again" {
+    let retry = LoadRetry { waits: [10.0] }
+    assert retry.next_wait(.Cancelled) == .None
+    assert retry.attempt == 0
+}
+
+const WORDS_VOCAB: str = "{\"0\": \"\\u2581plim\", \"1\": \",\", \"2\": \"\\u2581the\", \"3\": \"\\u2581vor\", \"4\": \"rel\", \"5\": \"\\u2581grask\", \"6\": \"\\u2581plum\", \"7\": \"l\"}"
+
+/// Emissions by encoder frame of the take, which each encoded frame carries as its first value.
+@derive(Copy)
+priv struct Scripted {
+    frame: u64
+    token: i32
+    prob: f32
+    /// The runner-up and its probability, -1 for none.
+    second: i32 = -1
+    second_prob: f32 = 0.0
+}
+
+priv fn words_script() -> Vec<Scripted> {
+    [
+        Scripted { frame: 3, token: 0, prob: 0.95, second: 6, second_prob: 0.03 }
+        Scripted { frame: 5, token: 1, prob: 0.4 }
+        Scripted { frame: 12, token: 2, prob: 0.99 }
+        Scripted { frame: 20, token: 3, prob: 0.9 }
+        Scripted { frame: 22, token: 4, prob: 0.5, second: 7, second_prob: 0.2 }
+        Scripted { frame: 40, token: 5, prob: 0.8 }
+    ]
+}
+
+priv struct ScriptState {
+    /// How many frames of the take each encoder run held.
+    first: u64 = 0
+    said: std.Set<u64> = std.Set.new()
+    is_broken: bool = false
+}
+
+/// Encodes each frame as its number in the take, read from the ramp the test's samples carry in
+/// the window: a window's last frames are the take's last, so the count of runs places it.
+priv layer ScriptedModels(state: std.sync.Shared<std.sync.Mutex<ScriptState>>, starts: Vec<u64>): Models {
+    fn encode(input: EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { AsrError } {
+        let run = std.sync.Shared.with_mutex<ScriptState, Option<u64>>(state, |mut s: ScriptState| -> Option<u64> {
+            s.first += 1
+            if s.is_broken { .None } else { .Some(s.first - 1) }
+        }) ?? fail .ProcessingFailed { reason: "broken" }
+        let start = starts[std.num.min(run, starts.len() - 1)]
+        let frames = input.valid_frames / 8
+        out.truncate(0)
+        for f in 0..frames {
+            out.push((start + f).to_f32())
+            awaaz.audio.append_zeros(mut out, 3)
+        }
+        frames
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { AsrError } {
+        next_h[0] = h[0]
+        next_c[0] = c[0]
+        output[0] = 0.0
+    }
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> JointDecision fails { AsrError } {
+        let frame = encoder_step[0].to_u64()
+        let ids = [0i32; 8]
+        let logits = [0.0f32; 8]
+        for one in words_script() {
+            if one.frame != frame { continue }
+            let is_new = std.sync.Shared.with_mutex<ScriptState, bool>(state, |mut s: ScriptState| -> bool { s.said.insert(frame) })
+            if !is_new { break }
+            ids[0] = one.token
+            ids[1] = one.second
+            logits[1] = if one.second < 0 { -100.0 } else { std.f32.ln(one.second_prob / one.prob) }
+            let ranked: u64 = if one.second < 0 { 1 } else { 2 }
+            return JointDecision { token: one.token, prob: one.prob, ranked, ids, logits }
+        }
+        JointDecision { token: 1024, prob: 1.0, ranked: 0, ids, logits }
+    }
+}
+
+priv fn live_engine_of(vocab: str) -> LiveUnifiedEngine fails { std.json.Bad } {
+    LiveUnifiedEngine.new(UnifiedConfig { encoder_dim: 4 }, Tokenizer.from_json(vocab)?)
+}
+
+priv fn window_starts() -> Vec<u64> {
+    let config = UnifiedConfig { encoder_dim: 4 }
+    let window = config.window_samples() / config.frame_samples
+    // A window ends `right_frames` past the chunk it decodes, one chunk further each run.
+    let starts: Vec<u64> = []
+    for run in 0..64u64 {
+        let end = config.chunk_frames * (run + 1) + config.right_frames
+        starts.push(end - std.num.min(end, window))
+    }
+    starts
+}
+
+priv fn ready_recognizer(vocab: str, has_whole: bool) -> UnifiedRecognizer fails { std.json.Bad } {
+    let r = UnifiedRecognizer.new(has_whole)
+    r.warm_up()
+    let engine = live_engine_of(vocab)?
+    match r.next_load() {
+        .Some(.Live { latency }) => r.loaded_live(latency, .Ok(move engine))
+        _ => ()
+    }
+    if r.next_load() is .Some(.Whole) { r.loaded_whole(true) }
+    r
+}
+
+priv layer NoWhole: WholeTakeHearing {
+    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings fails { AsrError } {
+        fail .ProcessingFailed { reason: "no whole-take engine" }
+    }
+}
+
+test "a streamed take's words join into its text" {
+    let state = std.sync.Shared.new_mutex<ScriptState>(ScriptState { })
+    defer std.sync.Shared.release_mutex<ScriptState>(move state)
+    provide { std.sys.Clock.Live, NoWhole, ScriptedModels(state, window_starts()) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.set_whole_take(false)
+        r.start("en_US")?
+        for i in 0..8u64 { let _ = r.feed(tone(0.5, 200.0, i * 8_000)) }
+        let done = r.finish()?
+        assert done.text == "plim, the vorrel grask"
+        let words = done.words.get()?
+        let texts: Vec<str> = []
+        for w in words { texts.push(w.text.clone()) }
+        assert texts == ["plim,", "the", "vorrel", "grask"]
+        assert awaaz.core.HeardWord.aligned(words, done.text) == .Some(words.clone())
+        let sure: Vec<f32> = []
+        for w in words { sure.push(w.confidence) }
+        assert sure == [0.95f32, 0.99, 0.5, 0.8]
+        assert words[0].alternatives.len() == 1
+        assert words[0].alternatives[0].text == "plum"
+        assert words[2].alternatives.len() == 1
+        assert words[2].alternatives[0].text == "vorl"
+        for i in 1..words.len() { assert words[i - 1].start < words[i].start }
+        assert r.last_pasted == .Some(.Streaming)
+        assert !r.is_running()
+    }
+}
+
+// ADR 0002 D129
+test "a failed take loads the models again" {
+    let state = std.sync.Shared.new_mutex<ScriptState>(ScriptState { is_broken: true })
+    defer std.sync.Shared.release_mutex<ScriptState>(move state)
+    provide { std.sys.Clock.Live, NoWhole, ScriptedModels(state, window_starts()) } {
+        let r = ready_recognizer(WORDS_VOCAB, false)?
+        assert r.readiness() == .Ready
+        r.start("en_US")?
+        let _ = r.feed(tone(2.0, 200.0, 0))
+        assert (try r.finish()) is .Err(.AnalyzerFailed { .. })
+        assert !r.is_running()
+        assert r.readiness() == .Preparing
+        assert (try r.start("en_US")) is .Err(.ModelsPreparing)
+        assert r.next_load() == .Some(.Live { latency: .Seconds1 })
+        assert r.next_load() == .None
+        r.loaded_live(.Seconds1, .Ok(live_engine_of(WORDS_VOCAB)?))
+        assert r.readiness() == .Ready
+    }
+}
+
+// ADR 0002 D130
+test "a failed whole-take load is tried again" {
+    let r = UnifiedRecognizer.new(true)
+    r.warm_up()
+    let _ = r.next_load()
+    assert r.next_load() == .Some(.Whole)
+    r.set_whole_take(true)
+    assert r.next_load() == .None
+    r.loaded_whole(false)
+    r.set_whole_take(true)
+    assert r.next_load() == .Some(.Whole)
+}
+
+test "a load for a latency no longer wanted is dropped" {
+    let r = UnifiedRecognizer.new(false)
+    r.warm_up()
+    assert r.next_load() == .Some(.Live { latency: .Seconds1 })
+    r.set_latency(.Millis320)
+    assert r.next_load() == .Some(.Live { latency: .Millis320 })
+    r.loaded_live(.Seconds1, .Ok(live_engine_of(WORDS_VOCAB)?))
+    assert r.readiness() == .Preparing
+    r.loaded_live(.Millis320, .Err(.ProcessingFailed { reason: "x" }))
+    assert r.readiness() is .Failed { .. }
+}
+
+test "a take is refused while one runs and in another language" {
+    let r = ready_recognizer(WORDS_VOCAB, false)?
+    assert (try r.start("de_DE")) is .Err(.LocaleUnsupported { .. })
+    r.start("en_US")?
+    assert (try r.start("en_US")) is .Err(.AlreadyRunning)
+    r.cancel()
+    r.start("en_US")?
+}
+
+/// The whole-take engine of a counted take: a sample below zero tells where in the take it is, and
+/// each stretch of one level above zero, as long as a word, is the word of that level.
+// ADR 0002 D195
+const WORD_SAMPLES: u64 = 4_800
+
+priv fn counted_take(starts: [f64], seconds: f64) -> Vec<f32> {
+    let samples: Vec<f32> = []
+    for i in 0..(seconds * 16_000.0).to_u64() { samples.push((i + 1).to_f32() * -0.0000000001) }
+    for i in 0..starts.len() {
+        let first = (starts[i] * 16_000.0).to_u64()
+        for at in first..first + WORD_SAMPLES { samples[at] = 0.1f32 + i.to_f32() * 0.0001 }
+    }
+    samples
+}
+
+// ADR 0002 D125
+priv fn talk_name(index: u64) -> str {
+    let out = "b"
+    let rest = index
+    loop {
+        out.push_byte((97 + rest % 26).to_u8())
+        rest /= 26
+        if rest == 0 { return out }
+    }
+}
+
+priv struct Windows {
+    ranges: Vec<(u64, u64)> = []
+    is_broken: bool = false
+    asked: Vec<u64> = []
+}
+
+priv layer CountingWhole(state: std.sync.Shared<std.sync.Mutex<Windows>>): WholeTakeHearing {
+    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings fails { AsrError } {
+        let place: Option<u64> = .None
+        for i in 0..samples.len() {
+            if samples[i] < 0.0 {
+                place = .Some(std.f64.round(samples[i].to_f64() * -10000000000.0).to_u64() - 1 - i)
+                break
+            }
+        }
+        let is_broken = std.sync.Shared.with_mutex<Windows, bool>(state, |mut s: Windows| -> bool {
+            s.asked.push(samples.len())
+            if place is .Some(first) { s.ranges.push((first, first + samples.len())) }
+            s.is_broken
+        })
+        if is_broken { fail .ProcessingFailed { reason: "broken" } }
+        let timings: Vec<TokenTiming> = []
+        let text = ""
+        let at: u64 = 0
+        while at < samples.len() {
+            if samples[at] <= 0.0 {
+                at += 1
+                continue
+            }
+            let first = at
+            while at < samples.len() && samples[at] == samples[first] { at += 1 }
+            // ADR 0002 D126
+            if at - first != WORD_SAMPLES { continue }
+            let token = " ${talk_name(std.f32.round((samples[first] - 0.1) * 10000.0).to_u64())}"
+            text.push(token)
+            timings.push(TokenTiming { token, token_id: 0, start_time: first.to_f64() / 16_000.0, end_time: at.to_f64() / 16_000.0, confidence: 1.0, alternatives: [] })
+        }
+        TranscriptionWithTimings { text, token_timings: timings }
+    }
+}
+
+priv fn talk(parts: [(f64, f64)]) -> Vec<f64> {
+    let all: Vec<f64> = []
+    for (from, to) in parts {
+        let at = from
+        let count: u64 = 0
+        while at < to {
+            all.push(at)
+            count += 1
+            at += if count % 8 == 0 { 0.9 } else { 0.5 }
+        }
+    }
+    all
+}
+
+priv layer SilentModels: Models {
+    fn encode(input: EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { AsrError } {
+        out.truncate(0)
+        0
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { AsrError } { }
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> JointDecision fails { AsrError } {
+        JointDecision { token: 1024, prob: 1.0, ranked: 0, ids: [0i32; 8], logits: [0.0f32; 8] }
+    }
+}
+
+priv fn windows_heard(state: std.sync.Shared<std.sync.Mutex<Windows>>) -> Vec<(u64, u64)> {
+    std.sync.Shared.with_mutex<Windows, Vec<(u64, u64)>>(state, |mut s: Windows| -> Vec<(u64, u64)> { s.ranges.clone() })
+}
+
+// ADR 0002 D195
+priv fn check_talk(parts: [(f64, f64)], seconds: f64) needs { std.sys.Clock } fails { std.json.Bad, awaaz.speech.RecognitionError } {
+    let state = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move state)
+    provide { SilentModels, CountingWhole(state) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.set_rolling_pass(true)
+        r.wait_for_whole_take()
+        let starts = talk(parts)
+        let samples = counted_take(starts, seconds)
+        r.start("en_US")?
+        let first: u64 = 0
+        while first < samples.len() {
+            let end = std.num.min(first + 1_600, samples.len())
+            let _ = r.feed(samples[first..end])
+            r.run_whole(.None)
+            first = end
+        }
+        let before = windows_heard(state).len()
+        r.released()
+        let done = r.finish()?
+        let expected = ""
+        for i in 0..starts.len() {
+            if i > 0 { expected.push(" ") }
+            expected.push(talk_name(i))
+        }
+        assert done.text == expected
+        let windows = windows_heard(state)
+        for i in 0..windows.len() {
+            for j in 0..i { assert windows[i] != windows[j] }
+            let (from, to) = windows[i]
+            assert to - from <= RollingPass.WINDOW_SAMPLES
+        }
+        assert windows.len() - before <= 2
+        assert r.last_pasted == .Some(.HeadStart)
+    }
+}
+
+test "a pause never stops the rolling pass: no pause" {
+    provide { std.sys.Clock.Live } { check_talk([(0.2, 60.0)], 60.6)? }
+}
+test "a pause never stops the rolling pass: a short pause" {
+    provide { std.sys.Clock.Live } { check_talk([(0.2, 6.0), (14.0, 50.0)], 50.6)? }
+}
+test "a pause never stops the rolling pass: a pause as long as a window" {
+    provide { std.sys.Clock.Live } { check_talk([(0.2, 6.0), (21.0, 60.0)], 60.6)? }
+}
+test "a pause never stops the rolling pass: a long pause" {
+    provide { std.sys.Clock.Live } { check_talk([(0.2, 20.0), (60.0, 100.0)], 100.6)? }
+}
+test "a pause never stops the rolling pass: two long pauses" {
+    provide { std.sys.Clock.Live } { check_talk([(0.2, 9.0), (30.0, 50.0), (75.0, 90.0)], 90.6)? }
+}
+test "a pause never stops the rolling pass: one word, then a long pause" {
+    provide { std.sys.Clock.Live } { check_talk([(1.0, 1.4), (40.0, 60.0)], 60.6)? }
+}
+test "a pause never stops the rolling pass: a long quiet start" {
+    provide { std.sys.Clock.Live } { check_talk([(33.0, 70.0)], 70.6)? }
+}
+test "a pause never stops the rolling pass: a long quiet end" {
+    provide { std.sys.Clock.Live } { check_talk([(0.2, 9.0)], 70.0)? }
+}
+
+priv fn stretch(amplitude: f32, seconds: f64) -> Vec<f32> {
+    let out = tone(seconds, 200.0, 0)
+    for i in 0..out.len() { out[i] = out[i] * (amplitude / 0.3f32) }
+    out
+}
+
+/// Hears one word: "alpha" in loud audio and "bravo" in quiet audio.
+priv layer LoudnessWhole(state: std.sync.Shared<std.sync.Mutex<Windows>>): WholeTakeHearing {
+    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings fails { AsrError } {
+        std.sync.Shared.with_mutex<Windows, ()>(state, |mut s: Windows| -> () { s.asked.push(samples.len()) })
+        let (peak, _) = awaaz.audio.peak_and_power(samples)
+        let token = if peak > 0.25 { " alpha" } else { " bravo" }
+        let timings: Vec<TokenTiming> = [TokenTiming { token: move token, token_id: 0, start_time: 0.1, end_time: 0.2, confidence: 1.0, alternatives: [] }]
+        TranscriptionWithTimings { text: "", token_timings: timings }
+    }
+}
+
+priv fn asked_lengths(state: std.sync.Shared<std.sync.Mutex<Windows>>) -> Vec<u64> {
+    std.sync.Shared.with_mutex<Windows, Vec<u64>>(state, |mut s: Windows| -> Vec<u64> { s.asked.clone() })
+}
+
+// ADR 0002 D194
+test "a live model that fails costs no words and is loaded again" {
+    let state = std.sync.Shared.new_mutex<ScriptState>(ScriptState { is_broken: true })
+    defer std.sync.Shared.release_mutex<ScriptState>(move state)
+    let heard = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move heard)
+    provide { std.sys.Clock.Live, LoudnessWhole(heard), ScriptedModels(state, window_starts()) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.3, 3.0))
+        assert r.finish()?.text == "alpha"
+        assert r.last_pasted == .Some(.WholeTake)
+        assert r.next_load() == .Some(.Live { latency: .Seconds1 })
+        r.loaded_live(.Seconds1, .Ok(live_engine_of(WORDS_VOCAB)?))
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.2, 0.5))
+        assert r.finish()?.text == "bravo"
+    }
+}
+
+// ADR 0002 D117
+test "a cancelled take's rolling window leaves the next take alone" {
+    let heard = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move heard)
+    provide { std.sys.Clock.Live, LoudnessWhole(heard), SilentModels } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.set_rolling_pass(true)
+        r.start("en_US")?
+        for _ in 0..125u64 { let _ = r.feed(stretch(0.3, 0.1)) }
+        let work = r.next_whole().get()?
+        assert r.next_whole() == .None
+        r.cancel()
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.2, 0.5))
+        r.heard_whole(work.id, try WholeTakeHearing.transcribe_with_timings(work.samples))
+        assert r.finish()?.text == "bravo"
+    }
+}
+
+test "a head start the take outgrew is heard again whole" {
+    let heard = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move heard)
+    provide { std.sys.Clock.Live, LoudnessWhole(heard), SilentModels } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.2, 1.0))
+        r.released()
+        r.run_whole(.None)
+        let _ = r.feed(stretch(0.3, 0.5))
+        assert r.finish()?.text == "alpha"
+        assert r.last_pasted == .Some(.WholeTake)
+        assert asked_lengths(heard) == [20_800u64, 28_800]
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.2, 1.0))
+        r.released()
+        let _ = r.feed(Vec.filled(1_600, 0.0f32))
+        assert r.finish()?.text == "bravo"
+        assert r.last_pasted == .Some(.HeadStart)
+        assert asked_lengths(heard) == [20_800u64, 28_800, 20_800]
+    }
+}
+
+test "a take with no voice pastes nothing" {
+    provide { std.sys.Clock.Live, NoWhole, SilentModels } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.start("en_US")?
+        let _ = r.feed(Vec.filled(16_000, 0.0001f32))
+        r.released()
+        let done = r.finish()?
+        assert done.text == ""
+        assert done.words == .None
+        assert r.last_pasted == .Some(.Quiet)
+        assert (try r.finish()) is .Err(.NotStarted)
+    }
+}
+
+/// Gives the same timings for every window it is asked for.
+priv layer ScriptedWhole(state: std.sync.Shared<std.sync.Mutex<Windows>>, timings: Vec<TokenTiming>): WholeTakeHearing {
+    fn transcribe_with_timings(samples: [f32]) -> TranscriptionWithTimings fails { AsrError } {
+        std.sync.Shared.with_mutex<Windows, ()>(state, |mut s: Windows| -> () { s.asked.push(samples.len()) })
+        TranscriptionWithTimings { text: "", token_timings: timings.clone() }
+    }
+}
+
+priv fn timed(token: str, start_time: f64, end_time: f64, confidence: f32) -> TokenTiming {
+    TokenTiming { token: token.clone(), token_id: 0, start_time, end_time, confidence, alternatives: [] }
+}
+
+test "a piece is heard as words with their times and least sure token" {
+    let state = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move state)
+    let timings: Vec<TokenTiming> = [
+        timed(" Fet", 0.32, 0.4, 0.9), timed("an", 0.4, 0.48, 0.6), timed(" said", 0.8, 0.88, 0.95),
+        timed(" hi", 1.2, 1.28, 1.0), timed(".", 1.28, 1.36, 0.97),
+    ]
+    provide { ScriptedWhole(state, timings) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        let heard = r.hear_piece(Vec.filled(32_000, 0.1f32))?
+        assert heard.words == [
+            awaaz.core.HeardWord { text: "Fetan", start: 0.32, end: 0.48, confidence: 0.6, alternatives: [] },
+            awaaz.core.HeardWord { text: "said", start: 0.8, end: 0.88, confidence: 0.95, alternatives: [] },
+            awaaz.core.HeardWord { text: "hi.", start: 1.2, end: 1.36, confidence: 1.0, alternatives: [] },
+        ]
+        assert heard.text() == "Fetan said hi."
+        assert asked_lengths(state) == [36_800u64]
+    }
+}
+
+test "a word heard in the padding ends with the piece" {
+    let heard = heard_piece([timed(" so", 0.4, 0.48, 1.0), timed(" late", 1.12, 1.2, 1.0)], 1.0)
+    assert heard.words[0].start == 0.4 && heard.words[0].end == 0.48
+    assert heard.words[1].start == 1.0 && heard.words[1].end == 1.0
+}
+
+test "a piece is refused while a take runs, before the engine loads and past one run" {
+    let state = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move state)
+    provide { ScriptedWhole(state, [timed(" hi", 0.1, 0.2, 1.0)]) } {
+        let unloaded = UnifiedRecognizer.new(true)
+        assert (try unloaded.hear_piece(Vec.filled(16_000, 0.1f32))) is .Err(.ModelsPreparing)
+        assert unloaded.next_load() == .None
+        assert !unloaded.pieces_ready()
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        assert r.pieces_ready()
+        r.start("en_US")?
+        assert (try r.hear_piece(Vec.filled(16_000, 0.1f32))) is .Err(.AlreadyRunning)
+        r.cancel()
+        assert (try r.hear_piece(Vec.filled(RollingPass.WINDOW_SAMPLES + 1, 0.1f32))) == .Err(.PieceTooLong { seconds: 239_361.0 / 16_000.0 })
+        assert r.hear_piece([])? == awaaz.speech.HeardPiece { }
+        assert asked_lengths(state).is_empty()
+        assert r.hear_piece(Vec.filled(16_000, 0.1f32))?.text() == "hi"
+        let _ = r.hear_piece(Vec.filled(RollingPass.WINDOW_SAMPLES, 0.1f32))?
+        assert asked_lengths(state) == [20_800u64, RollingPass.WINDOW_SAMPLES]
+    }
+}
+
+test "a short last word the engine emits in the padding is kept" {
+    let take = TrackTake.new()
+    take.add(Vec.filled(16_000, 0.0f32), 10.0)
+    let _ = take.open(10.0)
+    take.end_phrase(11.0)
+    let window = take.next().get()?
+    assert window.start() == 10.0 && window.end() == 11.0
+    let piece = heard_piece([timed(" Yes", 0.2, 0.5, 1.0), timed(" sir", 1.12, 1.2, 1.0)], 1.0)
+    let made = take.heard(piece, window).get()?
+    assert made.words.len() == 2
+    assert made.words[0].text == "Yes" && made.words[1].text == "sir"
+    assert made.words[1].start == 11.0 && made.words[1].end == 11.0
+}

@@ -280,7 +280,7 @@ priv fn halves_hi(a: simd<f32, 8>, b: simd<f32, 8>) -> simd<f32, 8> {
 }
 
 @inline(always)
-priv fn transpose8(
+pub fn transpose8(
     a: simd<f32, 8>, b: simd<f32, 8>, c: simd<f32, 8>, d: simd<f32, 8>, e: simd<f32, 8>,
     f: simd<f32, 8>, g: simd<f32, 8>, h: simd<f32, 8>
 ) -> (

@@ -1,0 +1,285 @@
+namespace awaaz.parakeet
+
+/// Where the download is.
+@derive(Eq, Show)
+pub enum DownloadState {
+    Idle
+    /// The share of the archive downloaded so far, 0 to 1.
+    Downloading { fraction: f64 }
+    Verifying
+    Unpacking
+    /// Unpacked and ready to load, in this folder.
+    Ready { path: str }
+    Failed { failure: DownloadFailure }
+}
+
+/// Why a download stopped.
+@derive(Eq, Show)
+pub enum DownloadFailure {
+    /// The Mac is offline.
+    Offline
+    /// The connection dropped, more times than are tried again.
+    Interrupted
+    /// The archive did not match its pinned SHA-256, twice.
+    Damaged
+    /// The server answered with this status.
+    Server { status: i32 }
+    /// The models folder could not be written, or the archive not unpacked.
+    Disk { reason: str }
+}
+
+/// Why a transfer ended without its last byte.
+@derive(Eq, Show)
+pub enum TransferError {
+    /// No network, or the server's name does not resolve.
+    Offline
+    Dropped
+}
+
+// ADR 0014 D24
+/// The head of an answer. A source that is no web server, such as a file, answers with no status.
+@derive(Copy, Eq, Show)
+pub struct TransferReply {
+    pub status: Option<i32>
+    pub range_start: Option<u64> = .None
+}
+
+// ADR 0014 D23
+/// One transfer at a time, its bytes read as they come: CFNetwork in the app, a script in tests.
+pub service Transfer {
+    /// Asks for `url` from byte `from` on, whole at 0, and returns the head of the answer.
+    fn begin(url: str, from: u64) -> TransferReply fails { TransferError }
+    /// Appends the next bytes to `into` and returns how many, 0 once the body ended.
+    fn next(mut into: std.bytes.Bytes) -> u64 fails { TransferError }
+    fn end()
+}
+
+/// Unpacks an Apple Archive file into a folder it makes.
+pub service Unpacking {
+    fn unpack(archive: str, folder: str) fails { DownloadFailure }
+}
+
+/// Hears every change of a download's state.
+pub service DownloadWatching {
+    fn changed(state: DownloadState)
+}
+
+/// Where a `Content-Range` header says its bytes start.
+pub fn range_start(header: str) -> Option<u64> {
+    if !header.starts_with("bytes ") { return .None }
+    let end: u64 = 6
+    while end < header.len() && header.byte(end) != '-' { end += 1 }
+    (try header[6..end].parse_u64()).ok()
+}
+
+const RESUMES: u64 = 3
+// ADR 0014 D17
+const MARKER_NAME: str = ".archive-sha256"
+
+/// The unpacked model for `archive` in `folder`, none until one is fully installed.
+pub fn installed_model(archive: ModelArchive, folder: str) -> Option<str> needs { std.sys.Fs } {
+    let directory = "$folder/${archive.folder_name()}"
+    let marker = (try std.sys.Fs.read("$directory/$MARKER_NAME")).ok() ?? return .None
+    if std.bytes.eq(marker, std.bytes.of_str(archive.sha256)) { .Some(directory) } else { .None }
+}
+
+// ADR 0002 D151
+/// Downloads a model archive into the models folder, checks its SHA-256 against the pin and unpacks it. One task owns it; `run` returns when the download ended.
+pub struct ModelDownloader {
+    pub archive: ModelArchive
+    pub source: str
+    pub folder: str
+    /// How long to wait before a dropped connection is taken up again.
+    pub resume_delay_ns: i64
+    state: DownloadState
+}
+
+pub fn ModelDownloader.new(move archive: ModelArchive, move source: str, move folder: str) -> ModelDownloader {
+    ModelDownloader { archive, source, folder, resume_delay_ns: 2_000_000_000, state: .Idle }
+}
+
+pub fn ModelDownloader.state(d: ModelDownloader) -> DownloadState { d.state.clone() }
+
+priv fn ModelDownloader.set(mut d: ModelDownloader, state: DownloadState) needs { DownloadWatching } {
+    if d.state == state { return }
+    d.state = state.clone()
+    DownloadWatching.changed(state)
+}
+
+/// Downloads the model unless it is ready; after a failure it resumes from the part file.
+pub fn ModelDownloader.run(mut d: ModelDownloader) -> DownloadState
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, Transfer, Unpacking, DownloadWatching }
+{
+    if installed_model(d.archive, d.folder) is .Some(path) {
+        d.set(.Ready { path: path.clone() })
+        return d.state.clone()
+    }
+    let resumes_left = RESUMES
+    let fresh_tries_left: u64 = 1
+    loop {
+        match move try d.attempt() {
+            .Ok(.Some(path)) => {
+                d.set(.Ready { path })
+                return d.state.clone()
+            }
+            .Ok(.None) => {
+                if fresh_tries_left == 0 {
+                    d.set(.Failed { failure: .Damaged })
+                    return d.state.clone()
+                }
+                fresh_tries_left -= 1
+            }
+            .Err(failure) => {
+                if failure != .Interrupted || resumes_left == 0 {
+                    d.set(.Failed { failure })
+                    return d.state.clone()
+                }
+                resumes_left -= 1
+                std.sys.Clock.sleep(std.time.Duration { ns: d.resume_delay_ns })
+            }
+        }
+    }
+}
+
+/// One try: the installed model, or none when what arrived was damaged and is gone.
+priv fn ModelDownloader.attempt(mut d: ModelDownloader) -> Option<str>
+    needs { std.sys.Fs, std.sys.Process, Transfer, Unpacking, DownloadWatching } fails { DownloadFailure }
+{
+    let part = "${d.folder}/${d.archive.part_name()}"
+    match try std.sys.Fs.make_dir_all(d.folder) { .Ok(_) => (), .Err(_) => fail unwritable() }
+    d.fetch(part)?
+    d.set(.Verifying)
+    let digest = match try file_sha256(part) { .Ok(found) => found.clone(), .Err(_) => fail .Disk { reason: "The archive cannot be read." } }
+    if digest != d.archive.sha256 {
+        // ADR 0014 D18
+        let _ = try std.sys.Fs.remove(part)
+        return .None
+    }
+    d.set(.Unpacking)
+    .Some(d.install(part)?)
+}
+
+priv fn unwritable() -> DownloadFailure { .Disk { reason: "The models folder cannot be written." } }
+
+priv fn ModelDownloader.fetch(mut d: ModelDownloader, part: str) needs { std.sys.Fs, Transfer, DownloadWatching } fails { DownloadFailure } {
+    let have: u64 = 0
+    if (try std.sys.Fs.stat(part)) is .Ok(stat) { have = stat.len }
+    if have > d.archive.byte_count {
+        let _ = try std.sys.Fs.remove(part)
+        have = 0
+    }
+    if have == d.archive.byte_count { return }
+    let file = match move try std.sys.Fs.open(part, .ReadWriteCreate) { .Ok(fd) => fd, .Err(_) => fail unwritable() }
+    let received = try d.receive(file, have)
+    let closed = try std.sys.Fs.close(move file)
+    received?
+    if closed is .Err(_) { fail unwritable() }
+}
+
+priv fn ModelDownloader.receive(mut d: ModelDownloader, file: std.os.Fd, have: u64) needs { std.sys.Fs, Transfer, DownloadWatching } fails { DownloadFailure } {
+    d.set(.Downloading { fraction: d.fraction(have) })
+    let reply = match try Transfer.begin(d.source, have) { .Ok(found) => found, .Err(error) => fail transfer_failure(error) }
+    defer Transfer.end()
+    let written = have
+    match reply.status {
+        .None => {
+            // ADR 0002 D28
+            empty_file(file)?
+            written = 0
+        }
+        .Some(200) => {
+            // ADR 0002 D28
+            empty_file(file)?
+            written = 0
+        }
+        .Some(206) => {
+            if reply.range_start != .Some(have) {
+                // ADR 0002 D29
+                empty_file(file)?
+                fail .Interrupted
+            }
+        }
+        .Some(416) => {
+            // ADR 0002 D29
+            empty_file(file)?
+            fail .Interrupted
+        }
+        .Some(status) => fail .Server { status }
+    }
+    let buffer = std.bytes.Bytes.with_capacity(1_048_576)
+    loop {
+        buffer.clear()
+        let count = match try Transfer.next(mut buffer) { .Ok(found) => found, .Err(error) => fail transfer_failure(error) }
+        if count == 0 { break }
+        // ADR 0014 D19
+        if written + count > d.archive.byte_count {
+            empty_file(file)?
+            fail .Damaged
+        }
+        if (try std.sys.Fs.write_at(file, written, buffer)) is .Err(_) { fail unwritable() }
+        let before = d.fraction(written)
+        written += count
+        let after = d.fraction(written)
+        // ADR 0014 D20
+        if std.f64.floor(after * 100.0) != std.f64.floor(before * 100.0) { d.set(.Downloading { fraction: after }) }
+    }
+    // ADR 0002 D30
+    if written != d.archive.byte_count { fail .Interrupted }
+    d.set(.Downloading { fraction: 1.0 })
+}
+
+priv fn empty_file(file: std.os.Fd) needs { std.sys.Fs } fails { DownloadFailure } {
+    if (try std.sys.Fs.truncate(file, 0)) is .Err(_) { fail unwritable() }
+}
+
+priv fn transfer_failure(error: TransferError) -> DownloadFailure { if error == .Offline { .Offline } else { .Interrupted } }
+
+priv fn ModelDownloader.fraction(d: ModelDownloader, written: u64) -> f64 {
+    if d.archive.byte_count == 0 { return 0.0 }
+    std.f64.min(1.0, written.to_f64() / d.archive.byte_count.to_f64())
+}
+
+// ADR 0014 D21
+priv fn ModelDownloader.install(d: ModelDownloader, part: str) -> str needs { std.sys.Fs, std.sys.Process, Unpacking } fails { DownloadFailure } {
+    let place = "${d.folder}/${d.archive.folder_name()}"
+    let staging = "$place.unpacking-${std.sys.Process.pid()}"
+    let _ = try std.sys.Fs.remove_tree(staging)
+    if (try Unpacking.unpack(part, staging)) is .Err(_) {
+        let _ = try std.sys.Fs.remove_tree(staging)
+        fail .Disk { reason: "The model could not be unpacked." }
+    }
+    if (try std.sys.Fs.write_atomic("$staging/$MARKER_NAME", std.bytes.of_str(d.archive.sha256))) is .Err(_) { fail unwritable() }
+    let _ = try std.sys.Fs.remove_tree(place)
+    if (try std.sys.Fs.rename(staging, place)) is .Err(_) { fail unwritable() }
+    let _ = try std.sys.Fs.remove(part)
+    d.remove_retired()
+    place
+}
+
+priv fn ModelDownloader.remove_retired(d: ModelDownloader) needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(d.folder)).ok() ?? return
+    for entry in entries {
+        if d.archive.is_retired(entry.name) { let _ = try std.sys.Fs.remove_tree("${d.folder}/${entry.name}") }
+    }
+}
+
+pub fn file_sha256(file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Read)?
+    let hasher = std.crypto.Sha256.new()
+    let read = try hash_file(fd, mut hasher)
+    std.sys.Fs.close(move fd)?
+    read?
+    std.enc.hex_32(hasher.finish())
+}
+
+priv fn hash_file(fd: std.os.Fd, mut hasher: std.crypto.Sha256) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let buffer = std.bytes.Bytes.with_capacity(4_194_304)
+    let at: u64 = 0
+    loop {
+        buffer.clear()
+        let count = std.sys.Fs.read_at(fd, at, 4_194_304, mut buffer)?
+        if count == 0 { return }
+        hasher.update(buffer)
+        at += count
+    }
+}

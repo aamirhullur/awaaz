@@ -1,0 +1,374 @@
+namespace awaaz.audio
+
+// FakeHAL.swift
+// ADR 0003 D201
+priv struct FakeMac {
+    processes: Vec<AudioProcess>
+    devices: Vec<u32>
+    uptime_ns: u64 = 0
+    listeners: Vec<Signal> = []
+    refused: Vec<Signal> = []
+    ticking: Option<u64> = .None
+    open_apps: Vec<str> = []
+}
+
+priv layer FakeHal(state: std.sync.Shared<std.sync.Mutex<FakeMac>>): Hal {
+    fn processes() -> Vec<AudioProcess> {
+        std.sync.Shared.with_mutex<FakeMac, Vec<AudioProcess>>(state, |mut s: FakeMac| -> Vec<AudioProcess> { s.processes.clone() })
+    }
+    fn input_devices() -> Vec<HalDevice> {
+        std.sync.Shared.with_mutex<FakeMac, Vec<HalDevice>>(state, |mut s: FakeMac| -> Vec<HalDevice> {
+            let is_running = false
+            for p in s.processes { if p.is_recording { is_running = true } }
+            let out: Vec<HalDevice> = []
+            for object in s.devices { out.push(HalDevice { object, is_running }) }
+            out
+        })
+    }
+    fn uptime_ns() -> u64 { std.sync.Shared.with_mutex<FakeMac, u64>(state, |mut s: FakeMac| -> u64 { s.uptime_ns }) }
+    fn listen(signal: Signal) -> i32 {
+        std.sync.Shared.with_mutex<FakeMac, i32>(state, |mut s: FakeMac| -> i32 {
+            if s.refused.contains(signal) {
+                s.refused.clear()
+                return 560947818
+            }
+            s.listeners.push(signal)
+            0
+        })
+    }
+    fn unlisten(signal: Signal) {
+        let _ = std.sync.Shared.with_mutex<FakeMac, bool>(state, |mut s: FakeMac| -> bool {
+            let kept: Vec<Signal> = []
+            for l in s.listeners { if l != signal { kept.push(l) } }
+            s.listeners = kept
+            true
+        })
+    }
+    fn set_ticking(every_ns: Option<u64>) {
+        let _ = std.sync.Shared.with_mutex<FakeMac, bool>(state, |mut s: FakeMac| -> bool {
+            s.ticking = every_ns
+            true
+        })
+    }
+    fn is_app_running(bundle_id: str) -> bool {
+        std.sync.Shared.with_mutex<FakeMac, bool>(state, |mut s: FakeMac| -> bool { s.open_apps.contains(bundle_id) })
+    }
+}
+
+priv fn new_mac(processes: Vec<AudioProcess>, devices: Vec<u32>, open_apps: Vec<str>) -> std.sync.Shared<std.sync.Mutex<FakeMac>> {
+    std.sync.Shared.new_mutex<FakeMac>(FakeMac { processes: processes.clone(), devices: devices.clone(), open_apps: open_apps.clone() })
+}
+
+priv fn hears(listened: Signal, notified: Signal) -> bool {
+    listened.object == notified.object && listened.selector == notified.selector
+        && (listened.scope == notified.scope || listened.scope == SCOPE_WILDCARD || notified.scope == SCOPE_WILDCARD)
+}
+
+/// Changes what the Mac's audio does after `wait_ms`, tells the watch when it listens for `signal`, and appends its report to `reports`.
+priv fn change_mac(
+    state: std.sync.Shared<std.sync.Mutex<FakeMac>>, mut watch: InputWatch, processes: Vec<AudioProcess>, wait_ms: u64,
+    signal: Signal, mut reports: Vec<AudioUse>,
+) needs { Hal } {
+    let is_heard = std.sync.Shared.with_mutex<FakeMac, bool>(state, |mut s: FakeMac| -> bool {
+        s.processes = processes.clone()
+        s.uptime_ns += wait_ms * 1_000_000
+        s.listeners.any(|l: Signal| hears(l, signal))
+    })
+    if is_heard { keep(watch.look(.Signalled { signal }), mut reports) }
+}
+
+priv fn keep(use: Option<AudioUse>, mut reports: Vec<AudioUse>) {
+    if use is .Some(found) { reports.push(found.clone()) }
+}
+
+priv fn listeners_of(state: std.sync.Shared<std.sync.Mutex<FakeMac>>) -> Vec<Signal> {
+    std.sync.Shared.with_mutex<FakeMac, Vec<Signal>>(state, |mut s: FakeMac| -> Vec<Signal> { s.listeners.clone() })
+}
+
+priv fn ticking_of(state: std.sync.Shared<std.sync.Mutex<FakeMac>>) -> Option<u64> {
+    std.sync.Shared.with_mutex<FakeMac, Option<u64>>(state, |mut s: FakeMac| -> Option<u64> { s.ticking })
+}
+
+// InputUseTests.swift
+
+const EMBER: str = "com.example.ember"
+const EMBER_HELPER: u32 = 0x7FFF0020
+const MICROPHONE: u32 = 0x7FFF0030
+const ZOOM: str = "us.zoom.xos"
+
+priv fn ember(is_recording: bool, is_playing: bool) -> AudioProcess {
+    AudioProcess { object: EMBER_HELPER, pid: 200, bundle_id: "com.example.ember.helper", app: EMBER, is_recording, is_playing }
+}
+priv fn zoom_recording() -> AudioProcess {
+    AudioProcess { object: 0x7FFF0013, pid: 130, bundle_id: ZOOM, app: ZOOM, is_recording: true }
+}
+priv fn softphone() -> AudioProcess {
+    AudioProcess {
+        object: 0x7FFF0018, pid: 180, bundle_id: "com.acme.softphone",
+        executable: "/Library/Application Support/Acme/SoftphoneAudio", is_recording: true,
+    }
+}
+priv fn zoom_first() -> AudioUse { AudioUse { recording: [ZOOM], unheard: [ZOOM] } }
+priv const NO_USE: AudioUse = AudioUse { }
+
+const RUNS_INPUT: Signal = Signal { object: EMBER_HELPER, selector: PROCESS_IS_RUNNING_INPUT }
+const RUNS_IO: Signal = Signal { object: EMBER_HELPER, selector: PROCESS_IS_RUNNING }
+const INPUT_DEVICES_CHANGE: Signal = Signal { object: EMBER_HELPER, selector: PROCESS_DEVICES, scope: SCOPE_INPUT }
+const MICROPHONE_RUNS: Signal = Signal { object: MICROPHONE, selector: DEVICE_IS_RUNNING_SOMEWHERE }
+
+priv fn apps_among(processes: Vec<AudioProcess>, own_pid: i32, open_apps: Vec<str>) -> Vec<str> {
+    let state = new_mac([], [], open_apps)
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } { recording_apps(processes, own_pid) }
+}
+
+// ADR 0003 D200
+test "a helper recording counts as its app" {
+    let helper = AudioProcess { object: 11, pid: 110, bundle_id: "com.google.Chrome.helper", app: "com.google.Chrome", is_recording: true }
+    assert apps_among([helper], 1, []) == ["com.google.Chrome"]
+}
+
+test "WebKit recording counts as Safari" {
+    let web_kit = AudioProcess { object: 12, pid: 120, bundle_id: "com.apple.WebKit.GPU", is_recording: true }
+    assert apps_among([web_kit], 1, []) == ["com.apple.Safari"]
+}
+
+test "only processes running an input count" {
+    let music = AudioProcess { object: 14, pid: 140, bundle_id: "com.apple.Music", app: "com.apple.Music" }
+    assert apps_among([zoom_recording(), music], 1, []) == [ZOOM]
+}
+
+test "awaaz leaves itself out" {
+    let awaaz = AudioProcess { object: 15, pid: 999, bundle_id: "com.razah.awaaz", app: "com.razah.awaaz", is_recording: true }
+    assert apps_among([awaaz], 999, ["com.razah.awaaz"]).is_empty()
+}
+
+test "a process in no app is left out" {
+    let core_speech = AudioProcess {
+        object: 16, pid: 160, bundle_id: "com.apple.CoreSpeech",
+        executable: "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd", is_recording: true,
+    }
+    let nameless = AudioProcess { object: 17, pid: 170, bundle_id: "", is_recording: true }
+    let conference = AudioProcess {
+        object: 18, pid: 180, bundle_id: "com.apple.avconferenced", executable: "/usr/libexec/avconferenced", is_recording: true,
+    }
+    assert app_path(core_speech.executable).is_none()
+    assert apps_among([core_speech, nameless, conference], 1, ["com.apple.FaceTime", "com.apple.mobilephone"]).is_empty()
+}
+
+// ADR 0003 D208
+test "a process outside an app counts as the open app with its bundle id" {
+    assert app_path(softphone().executable).is_none()
+    assert apps_among([softphone()], 1, ["com.acme.softphone"]) == ["com.acme.softphone"]
+}
+
+// ADR 0003 D208
+test "a tool with no open app is left out" {
+    let recorder = AudioProcess { object: 19, pid: 190, bundle_id: "recorder", executable: "/usr/local/bin/recorder", is_recording: true }
+    assert apps_among([recorder], 1, ["com.acme.softphone"]).is_empty()
+}
+
+// ADR 0003 D220
+test "the first report is who is recording now, and heard none of them start" {
+    let state = new_mac([zoom_recording()], [], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        assert watch.look(.Start) == .Some(zoom_first())
+    }
+}
+
+// ADR 0003 D208
+test "the watch reports a process outside an app as its open app" {
+    let state = new_mac([softphone()], [], ["com.acme.softphone"])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        assert watch.look(.Start).get()?.recording == ["com.acme.softphone"]
+    }
+}
+
+// ADR 0003 D220
+test "an app listed before the watch is heard taking the microphone later" {
+    for signal in [RUNS_INPUT, RUNS_IO, INPUT_DEVICES_CHANGE, MICROPHONE_RUNS] {
+        let state = new_mac([ember(false, false)], [MICROPHONE], [])
+        defer std.sync.Shared.release_mutex<FakeMac>(move state)
+        provide { FakeHal(state) } {
+            let watch = InputWatch.new(1)
+            let reports: Vec<AudioUse> = []
+            keep(watch.look(.Start), mut reports)
+            change_mac(state, mut watch, [ember(true, false)], 5000, signal, mut reports)
+            assert reports == [NO_USE, AudioUse { recording: [EMBER] }]
+        }
+    }
+}
+
+// ADR 0003 D220
+test "an app whose helper is listed already recording is heard" {
+    let state = new_mac([zoom_recording()], [], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        change_mac(
+            state, mut watch, [zoom_recording(), ember(true, false)], 5000,
+            Signal { object: SYSTEM_OBJECT, selector: PROCESS_OBJECT_LIST }, mut reports)
+        assert reports == [zoom_first(), AudioUse { recording: [EMBER, ZOOM], unheard: [ZOOM] }]
+    }
+}
+
+priv fn zoom_then_ember(wait_ms: u64, signal: Signal) -> Vec<AudioUse> {
+    let state = new_mac([zoom_recording(), ember(false, false)], [MICROPHONE], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        change_mac(state, mut watch, [zoom_recording(), ember(true, false)], wait_ms, signal, mut reports)
+        reports
+    }
+}
+
+// ADR 0003 D220
+test "an app found by a signal not tied to its start is unheard" {
+    let untied: Vec<Signal> = [
+        Signal { object: 0x7FFF0013, selector: PROCESS_IS_RUNNING }, MICROPHONE_RUNS,
+        Signal { object: SYSTEM_OBJECT, selector: DEVICES }, Signal { object: SYSTEM_OBJECT, selector: PROCESS_OBJECT_LIST },
+    ]
+    for signal in untied {
+        assert zoom_then_ember(5000, signal) == [zoom_first(), AudioUse { recording: [EMBER, ZOOM], unheard: [EMBER, ZOOM] }]
+    }
+}
+
+// ADR 0003 D220
+test "an app found within the tie of a read that saw it off is heard whatever the signal" {
+    for ms in [5u64, 250] {
+        assert zoom_then_ember(ms, MICROPHONE_RUNS) == [zoom_first(), AudioUse { recording: [EMBER, ZOOM], unheard: [ZOOM] }]
+    }
+}
+
+// ADR 0003 D220
+test "an app found just past the tie is unheard" {
+    assert zoom_then_ember(251, MICROPHONE_RUNS) == [zoom_first(), AudioUse { recording: [EMBER, ZOOM], unheard: [EMBER, ZOOM] }]
+}
+
+// ADR 0003 D220
+test "an app that leaves and takes the microphone again is heard the second time" {
+    let state = new_mac([ember(true, false)], [], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        change_mac(state, mut watch, [ember(false, false)], 5000, RUNS_INPUT, mut reports)
+        change_mac(state, mut watch, [ember(true, false)], 5000, RUNS_INPUT, mut reports)
+        assert reports == [AudioUse { recording: [EMBER], unheard: [EMBER] }, NO_USE, AudioUse { recording: [EMBER] }]
+    }
+}
+
+// ADR 0003 D220
+test "an app that starts playing is reported playing" {
+    let state = new_mac([ember(false, false)], [], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        change_mac(
+            state, mut watch, [ember(false, true)], 5000,
+            Signal { object: EMBER_HELPER, selector: PROCESS_DEVICES, scope: SCOPE_OUTPUT }, mut reports)
+        assert reports == [NO_USE, AudioUse { playing: [EMBER] }]
+    }
+}
+
+test "a microphone that appears is heard when an app starts it" {
+    let state = new_mac([ember(false, false)], [], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        let _ = std.sync.Shared.with_mutex<FakeMac, bool>(state, |mut s: FakeMac| -> bool {
+            s.devices = [MICROPHONE]
+            true
+        })
+        change_mac(state, mut watch, [ember(false, false)], 5000, Signal { object: SYSTEM_OBJECT, selector: DEVICES }, mut reports)
+        assert listeners_of(state).contains(MICROPHONE_RUNS)
+        change_mac(state, mut watch, [ember(true, false)], 5000, MICROPHONE_RUNS, mut reports)
+        assert reports == [NO_USE, AudioUse { recording: [EMBER] }]
+    }
+}
+
+test "a watch that ends leaves no listener" {
+    let state = new_mac([ember(true, false)], [MICROPHONE], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        assert watch.look(.Start) == .Some(AudioUse { recording: [EMBER], unheard: [EMBER] })
+        assert !listeners_of(state).is_empty()
+        watch.cancel()
+        assert listeners_of(state).is_empty()
+        assert ticking_of(state).is_none()
+    }
+}
+
+// ADR 0003 D221
+test "an app the HAL never announces is found within a second and heard taking the microphone" {
+    let state = new_mac([zoom_recording(), ember(false, false)], [MICROPHONE], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        assert reports == [zoom_first()]
+        assert ticking_of(state) == .Some(LOOK_AGAIN_NS)
+        change_mac(state, mut watch, [zoom_recording(), ember(true, false)], 6000, Signal { object: 0, selector: 0 }, mut reports)
+        keep(watch.look(.Tick), mut reports)
+        let found: Vec<AudioUse> = [zoom_first(), AudioUse { recording: [EMBER, ZOOM], unheard: [ZOOM] }]
+        assert reports == found
+        change_mac(state, mut watch, [zoom_recording(), ember(true, false)], 5000, RUNS_INPUT, mut reports)
+        keep(watch.look(.Tick), mut reports)
+        assert reports == found
+    }
+}
+
+// ADR 0003 D221
+test "nothing wakes the watch while no microphone runs" {
+    let state = new_mac([ember(false, false)], [MICROPHONE], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        assert reports == [NO_USE]
+        assert ticking_of(state).is_none()
+        change_mac(state, mut watch, [ember(true, false)], 5000, MICROPHONE_RUNS, mut reports)
+        assert reports.len() == 2
+        assert ticking_of(state) == .Some(LOOK_AGAIN_NS)
+        change_mac(state, mut watch, [ember(false, false)], 5000, MICROPHONE_RUNS, mut reports)
+        assert reports.len() == 3
+        assert ticking_of(state).is_none()
+    }
+}
+
+// ADR 0003 D201
+test "a listener the HAL refuses is asked for again at the next read" {
+    let state = new_mac([ember(false, false)], [MICROPHONE], [])
+    defer std.sync.Shared.release_mutex<FakeMac>(move state)
+    let _ = std.sync.Shared.with_mutex<FakeMac, bool>(state, |mut s: FakeMac| -> bool {
+        s.refused.push(RUNS_IO)
+        true
+    })
+    provide { FakeHal(state) } {
+        let watch = InputWatch.new(1)
+        let reports: Vec<AudioUse> = []
+        keep(watch.look(.Start), mut reports)
+        assert reports == [NO_USE]
+        assert !listeners_of(state).contains(RUNS_IO)
+        assert watch.refused.len() == 1
+        change_mac(state, mut watch, [ember(true, false)], 5000, INPUT_DEVICES_CHANGE, mut reports)
+        assert reports.len() == 2
+        assert listeners_of(state).contains(RUNS_IO)
+    }
+}

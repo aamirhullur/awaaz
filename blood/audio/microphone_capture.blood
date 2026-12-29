@@ -1,0 +1,367 @@
+namespace awaaz.audio
+
+// ADR 0003 D170
+/// Captures a take from one input device, opened straight from the HAL, and hands it on as `CaptureStream` makes it. One task owns it: it starts and stops the take and passes on what the inputs report. Swift's locks and hops between queues are not needed.
+pub struct MicrophoneCapture {
+    priv take: Option<Take> = .None
+    priv ready: Option<Ready> = .None
+    /// Why the last take ended on its own.
+    pub failure: Option<CaptureError> = .None
+}
+
+priv struct Take {
+    device: AudioDevice
+    stream: CaptureStream
+    // ADR 0003 D74
+    microphone: Option<u64> = .None
+    /// Whether the microphone was asked for and does not run yet.
+    is_opening: bool = false
+    /// Whether the microphone opens again on its new format, so that one that will not ends the take.
+    is_reopening: bool = false
+    // ADR 0003 D75
+    bridge: Option<u64> = .None
+    // ADR 0003 D76
+    is_bridged: bool = false
+    // ADR 0003 D77
+    is_ready: bool = false
+    stopping: Option<Stopping> = .None
+}
+
+@derive(Copy)
+priv struct Stopping {
+    called: u64
+    tail: ReleaseTail
+}
+
+// ADR 0003 D78
+priv struct Ready {
+    device: AudioDevice
+    input: u64
+    // ADR 0003 D79
+    ring: Vec<CapturedBuffer> = []
+    // ADR 0003 D81
+    heard_through: u64 = 0
+}
+
+/// What a start needs to know of the Mac: its inputs, whether its lid is closed, the microphone grant and the host clock.
+pub struct CaptureRoom {
+    pub devices: Vec<AudioDevice>
+    pub lid_closed: bool = false
+    pub authorization: MicrophoneAuthorization
+    pub now: u64
+}
+
+priv const MS: u64 = 1_000_000
+
+// ADR 0003 D83
+pub const UNTIL_QUIET: ReleaseTail = ReleaseTail {
+    minimum_ns: 80 * MS, quiet_ns: .Some(100 * MS), maximum_ns: 300 * MS, settled_ns: .Some(300 * MS),
+}
+// ADR 0003 D84
+pub const TAIL_GRACE_NS: u64 = 300 * MS
+/// How often the owner asks `is_stop_due` while a take ends.
+pub const STOP_POLL_NS: u64 = 5 * MS
+// ADR 0003 D85
+priv const PRE_ROLL: u64 = 10_800_000
+priv const RING: u64 = 24_000_000
+priv const READY_STALE: u64 = 7_200_000
+// ADR 0003 D86
+/// The buffers a take's reader may fall behind by before the oldest is dropped.
+pub const STREAM_CAPACITY: u64 = 64
+
+// ADR 0003 D82
+pub fn ReleaseTail.for_device(device: AudioDevice) -> ReleaseTail {
+    if device.transport == .Bluetooth { ReleaseTail.fixed(450 * MS) } else { UNTIL_QUIET }
+}
+
+pub fn MicrophoneCapture.is_running(m: MicrophoneCapture) -> bool { m.take.is_some() }
+
+// ADR 0003 D87
+/// Checks the microphone grant without prompting and starts `device`, or the default input when none. `pressed` is when the person asked, on the host clock; without `pre_roll` nothing from before it is heard.
+pub fn MicrophoneCapture.start(
+    mut m: MicrophoneCapture, device: Option<AudioDevice>, room: CaptureRoom, pressed: u64, pre_roll: bool,
+    mut out: Vec<CapturedBuffer>,
+) needs { Inputs } fails { CaptureError } {
+    if room.authorization != .Authorized { fail .MicrophoneNotAuthorized { status: room.authorization } }
+    let wanted = device ?? default_of(room.devices) ?? fail .EngineFailed { reason: "no input device" }
+    if m.take.is_some() { fail .AlreadyRunning }
+    m.failure = .None
+    if m.take_ready(wanted, room.now, pressed, pre_roll, mut out) { return }
+    m.close_ready()
+    let bridge: Option<u64> = match AudioDevice.bridge(.Some(wanted.clone()), room.devices, room.lid_closed) {
+        // ADR 0003 D94
+        .Some(mac) => (try Inputs.open(.Device { id: mac.id })).ok()
+        .None => .None
+    }
+    let take = Take {
+        device: wanted.clone(), stream: CaptureStream.new(bridge.is_some(), false), bridge, is_bridged: bridge.is_some(),
+    }
+    // ADR 0003 D88
+    if bridge.is_some() {
+        take.microphone = .Some(Inputs.open_later(.Device { id: wanted.id }))
+        take.is_opening = true
+    } else {
+        take.microphone = .Some(Inputs.open(.Device { id: wanted.id })?)
+    }
+    m.take = .Some(move take)
+}
+
+priv fn default_of(devices: [AudioDevice]) -> Option<AudioDevice> {
+    for d in devices { if d.is_default { return .Some(d.clone()) } }
+    .None
+}
+
+// ADR 0003 D90
+priv fn MicrophoneCapture.take_ready(
+    mut m: MicrophoneCapture, device: AudioDevice, now: u64, pressed: u64, pre_roll: bool, mut out: Vec<CapturedBuffer>
+) -> bool {
+    if device.transport == .Bluetooth { return false }
+    let ring: Vec<CapturedBuffer> = []
+    match move std.mem.replace(mut m.ready, .None) {
+        .None => { return false }
+        .Some(found) => {
+            let ready = found
+            let is_usable = ready.device.id == device.id && !is_stale(ready.heard_through, now)
+            if is_usable { ring = std.mem.take(mut ready.ring) }
+            m.ready = .Some(move ready)
+            if !is_usable { return false }
+        }
+    }
+    let stream = CaptureStream.new(false, false)
+    let cut = if pre_roll { pressed - std.num.min(pressed, PRE_ROLL) } else { pressed }
+    for b in move ring {
+        if b.end() > cut { let _ = stream.receive(b, .Microphone, mut out) }
+    }
+    m.take = .Some(Take { device: device.clone(), stream, is_ready: true })
+    true
+}
+
+priv fn is_stale(heard_through: u64, now: u64) -> bool { now > heard_through && now - heard_through > READY_STALE }
+
+// ADR 0003 D168
+/// Keeps `device` open between takes so the next take begins before its press; none, a Bluetooth headset or no grant closes it.
+pub fn MicrophoneCapture.keep_ready(mut m: MicrophoneCapture, device: Option<AudioDevice>, authorization: MicrophoneAuthorization, now: u64)
+    needs { Inputs }
+{
+    if m.take.is_some() { return }
+    let is_kept = match (m.ready, device) {
+        (.Some(ready), .Some(wanted)) =>
+            wanted.transport != .Bluetooth && authorization == .Authorized && ready.device.id == wanted.id
+                && !is_stale(ready.heard_through, now)
+        _ => false
+    }
+    if is_kept { return }
+    m.close_ready()
+    let wanted = device ?? return
+    if wanted.transport == .Bluetooth || authorization != .Authorized { return }
+    let input = (try Inputs.open(.Device { id: wanted.id })).ok() ?? return
+    m.ready = .Some(Ready { device: wanted.clone(), input })
+}
+
+priv fn MicrophoneCapture.close_ready(mut m: MicrophoneCapture) needs { Inputs } {
+    let input: u64 = match m.ready { .Some(ready) => ready.input, .None => { return } }
+    let last: Vec<CapturedBuffer> = []
+    Inputs.close(input, mut last)
+    m.ready = .None
+}
+
+/// Takes what an input reports, and appends the take's buffers to `out`.
+pub fn MicrophoneCapture.receive(mut m: MicrophoneCapture, move from: FromInput, now: u64, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let input = from.input
+    let is_from_ready = match m.ready { .Some(ready) => ready.input == input, .None => false }
+    match move from.event {
+        .Heard { captured } => {
+            if is_from_ready { m.ready_heard(captured, mut out) } else { m.heard(captured, input, mut out) }
+        }
+        .Ended { ending } => {
+            if is_from_ready { m.ready_ended(ending, now, mut out) } else { m.ended(input, ending, mut out) }
+        }
+        .Started => { m.started(input) }
+        .Refused { .. } => { m.refused(input, mut out) }
+    }
+}
+
+priv fn MicrophoneCapture.started(mut m: MicrophoneCapture, input: u64) {
+    match move std.mem.replace(mut m.take, .None) {
+        .None => {}
+        .Some(found) => {
+            let take = found
+            if take.microphone == .Some(input) {
+                take.is_opening = false
+                take.is_reopening = false
+            }
+            m.take = .Some(move take)
+        }
+    }
+}
+
+// ADR 0003 D95
+/// The headset did not start, so the bridge carries the take; or the microphone did not open on its new format, so the take ends.
+priv fn MicrophoneCapture.refused(mut m: MicrophoneCapture, input: u64, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let ends = false
+    match move std.mem.replace(mut m.take, .None) {
+        .None => {}
+        .Some(found) => {
+            let take = found
+            if take.microphone == .Some(input) {
+                take.microphone = .None
+                take.is_opening = false
+                ends = take.is_reopening
+            }
+            m.take = .Some(move take)
+        }
+    }
+    if ends { let _ = m.end(.Some(.ConfigurationChanged), mut out) }
+}
+
+priv fn MicrophoneCapture.heard(mut m: MicrophoneCapture, move captured: CapturedBuffer, input: u64, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    match move std.mem.replace(mut m.take, .None) {
+        .None => {}
+        .Some(found) => {
+            let take = found
+            if take.microphone == .Some(input) {
+                if take.stream.receive(captured, .Microphone, mut out) { take.retire_bridge(mut out) }
+            } else if take.bridge == .Some(input) {
+                if take.stream.receive(captured, .Bridge, mut out) { take.retire_bridge(mut out) }
+            }
+            m.take = .Some(move take)
+        }
+    }
+}
+
+// ADR 0003 D98
+priv fn Take.retire_bridge(mut t: Take, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let input = t.bridge ?? return
+    t.bridge = .None
+    t.close(input, .Bridge, mut out)
+}
+
+/// Closes an input of the take and hears the last of it.
+priv fn Take.close(mut t: Take, input: u64, source: CaptureSource, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let last: Vec<CapturedBuffer> = []
+    Inputs.close(input, mut last)
+    for b in move last { let _ = t.stream.receive(b, source, mut out) }
+}
+
+// ADR 0003 D92
+priv fn MicrophoneCapture.ready_heard(mut m: MicrophoneCapture, move captured: CapturedBuffer, mut out: Vec<CapturedBuffer>) {
+    let end = captured.end()
+    let is_feeding = false
+    match move std.mem.replace(mut m.take, .None) {
+        .None => {}
+        .Some(found) => {
+            let take = found
+            is_feeding = take.is_ready
+            if is_feeding { let _ = take.stream.receive(captured.clone(), .Microphone, mut out) }
+            m.take = .Some(move take)
+        }
+    }
+    match move std.mem.replace(mut m.ready, .None) {
+        .None => {}
+        .Some(found) => {
+            let ready = found
+            ready.heard_through = std.num.max(ready.heard_through, end)
+            if !is_feeding {
+                ready.ring.push(captured)
+                let keep = ready.heard_through - std.num.min(ready.heard_through, RING)
+                let old: u64 = 0
+                while old < ready.ring.len() && ready.ring[old].end() < keep { old += 1 }
+                if old > 0 { drain_front(mut ready.ring, old) }
+            }
+            m.ready = .Some(move ready)
+        }
+    }
+}
+
+// ADR 0003 D93
+priv fn MicrophoneCapture.ready_ended(mut m: MicrophoneCapture, ending: Ending, now: u64, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let device: AudioDevice = match m.ready { .Some(ready) => ready.device.clone(), .None => { return } }
+    m.close_ready()
+    let is_feeding = match m.take { .Some(take) => take.is_ready, .None => false }
+    if is_feeding {
+        let failure: CaptureError = if ending == .FormatChanged { .ConfigurationChanged } else { .DeviceGone { device } }
+        let _ = m.end(.Some(failure), mut out)
+    } else if ending == .FormatChanged {
+        m.keep_ready(.Some(device), .Authorized, now)
+    }
+}
+
+// ADR 0003 D96
+/// The microphone stopped on its own: opened again when only its format changed, and the end of the take when it is gone.
+priv fn MicrophoneCapture.ended(mut m: MicrophoneCapture, input: u64, ending: Ending, mut out: Vec<CapturedBuffer>) needs { Inputs } {
+    let gone: Option<AudioDevice> = .None
+    match move std.mem.replace(mut m.take, .None) {
+        .None => {}
+        .Some(found) => {
+            let take = found
+            if take.microphone == .Some(input) {
+                if ending == .Gone {
+                    gone = .Some(take.device.clone())
+                } else if !take.is_opening {
+                    take.close(input, .Microphone, mut out)
+                    take.microphone = .Some(Inputs.open_later(.Device { id: take.device.id }))
+                    take.is_opening = true
+                    take.is_reopening = true
+                }
+            }
+            m.take = .Some(move take)
+        }
+    }
+    if gone is .Some(device) { let _ = m.end(.Some(.DeviceGone { device: device.clone() }), mut out) }
+}
+
+// ADR 0003 D169
+/// Asks the take to stop. Its inputs go on until `is_stop_due`, so that the audio the device's tail asks for is heard, and `end` then ends it.
+pub fn MicrophoneCapture.begin_stop(mut m: MicrophoneCapture, now: u64) {
+    let tail: ReleaseTail = match m.take { .Some(take) => ReleaseTail.for_device(take.device), .None => { return } }
+    m.begin_stop_after(now, tail)
+}
+
+/// `begin_stop` with a tail of its own.
+pub fn MicrophoneCapture.begin_stop_after(mut m: MicrophoneCapture, now: u64, tail: ReleaseTail) {
+    match move std.mem.replace(mut m.take, .None) {
+        .None => {}
+        .Some(found) => {
+            let take = found
+            if take.stopping.is_none() { take.stopping = .Some(Stopping { called: now, tail }) }
+            m.take = .Some(move take)
+        }
+    }
+}
+
+/// Whether a take that was asked to stop can `end`: its tail has been heard, or its audio stopped coming.
+pub fn MicrophoneCapture.is_stop_due(m: MicrophoneCapture, now: u64) -> bool {
+    match m.take {
+        .None => true
+        .Some(take) => {
+            let stopping = take.stopping ?? return false
+            let tail = stopping.tail
+            if tail.maximum_ns == 0 { return true }
+            let longest = host_time((tail.maximum_ns + TAIL_GRACE_NS).to_f64() / 1e9)
+            now >= stopping.called + longest
+                || tail.is_complete(stopping.called, take.stream.sent_through, take.stream.voice_through)
+        }
+    }
+}
+
+/// Ends the take now, whether it was asked to stop or not, and appends the last of its audio. A microphone kept ready stays open.
+pub fn MicrophoneCapture.stop(mut m: MicrophoneCapture, mut out: Vec<CapturedBuffer>) -> Option<CaptureSummary> needs { Inputs } {
+    m.end(.None, mut out)
+}
+
+priv fn MicrophoneCapture.end(mut m: MicrophoneCapture, failure: Option<CaptureError>, mut out: Vec<CapturedBuffer>)
+    -> Option<CaptureSummary> needs { Inputs }
+{
+    match move std.mem.replace(mut m.take, .None) {
+        .None => .None
+        .Some(found) => {
+            let take = found
+            m.failure = failure.clone()
+            if take.bridge is .Some(input) { take.close(input, .Bridge, mut out) }
+            if take.microphone is .Some(input) { take.close(input, .Microphone, mut out) }
+            take.stream.finish(mut out)
+            let bridged: Option<f64> = if take.is_bridged { .Some(take.stream.bridged_seconds()) } else { .None }
+            .Some(CaptureSummary { device: take.device.clone(), bridged })
+        }
+    }
+}

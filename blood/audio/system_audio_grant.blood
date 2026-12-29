@@ -1,0 +1,115 @@
+namespace awaaz.audio
+
+// ADR 0003 D214
+/// Whether macOS lets awaaz read what other apps play (System Audio Recording), which no public call reports. The check taps awaaz's own process, plays an inaudible tone once the tap reads, and looks for it.
+pub struct GrantCheck {
+    priv output: AudioOutput
+    priv has_tone: bool = false
+    priv counted: f64 = 0.0
+    priv waited: f64 = 0.0
+}
+
+/// Seconds of tone the check must play, and read back as only zeros, before it says the grant is missing.
+pub const GRANT_LISTEN: f64 = 0.5
+// ADR 0003 D216
+/// Seconds of reads the check waits for its tone to start, and then for it to keep playing, before it answers unknown.
+pub const GRANT_GIVE_UP: f64 = 1.5
+pub const TONE_FREQUENCY: f64 = 440.0
+pub const TONE_RATE: f64 = 48_000.0
+// ADR 0003 D215
+/// -100 dBFS.
+pub const TONE_LEVEL: f32 = 0.00001
+
+/// What the check hears while it runs. `rendered` is how many seconds of its tone had played by the read.
+@derive(Copy, Eq, Show)
+pub enum GrantHeard {
+    OutputChanged
+    Read { sounds: bool, seconds: f64, rendered: f64 }
+    Ended
+}
+
+@derive(Copy, Eq, Show)
+pub enum GrantAnswer {
+    Allowed
+    Denied
+    /// The check could not tell.
+    Unknown
+}
+
+/// The default output and its physical format.
+@derive(Copy, Eq, Show)
+pub struct AudioOutput {
+    pub device: u32
+    pub format: StreamFormat
+}
+
+/// The tone and the output the check asks about. The tap's own reads come to its owner.
+pub service GrantParts {
+    fn output() -> Option<AudioOutput>
+    /// Starts the tone; false when it will not play.
+    fn play() -> bool
+    fn is_playing() -> bool
+}
+
+/// A check on the current output, before the tap is made; none when the output cannot carry the tone.
+pub fn GrantCheck.begin() -> Option<GrantCheck> needs { GrantParts } {
+    let output = GrantParts.output() ?? return .None
+    // ADR 0003 D217
+    if !output.format.carries_tone() { return .None }
+    .Some(GrantCheck { output })
+}
+
+/// Takes one read of the tap or change of the output, starts the tone at the first, and answers once it can.
+pub fn GrantCheck.receive(mut c: GrantCheck, heard: GrantHeard) -> Option<GrantAnswer> needs { GrantParts } {
+    match c.count(heard) {
+        .Some(.Denied) => {
+            // ADR 0003 D216
+            if !c.has_tone || !GrantParts.is_playing() { return .Some(.Unknown) }
+            // ADR 0003 D217
+            let now = GrantParts.output() ?? return .Some(.Unknown)
+            .Some(if now.device == c.output.device && now.format.carries_tone() { .Denied } else { .Unknown })
+        }
+        .Some(answer) => .Some(answer)
+        .None => {
+            // ADR 0003 D216
+            if !c.has_tone {
+                if !GrantParts.play() { return .Some(.Unknown) }
+                c.has_tone = true
+            }
+            .None
+        }
+    }
+}
+
+// ADR 0003 D216
+priv fn GrantCheck.count(mut c: GrantCheck, heard: GrantHeard) -> Option<GrantAnswer> {
+    match heard {
+        .OutputChanged | .Ended => .Some(.Unknown)
+        .Read { sounds, seconds, rendered } => {
+            if sounds { return .Some(.Allowed) }
+            if rendered <= 0.0 {
+                c.waited += seconds
+                return if c.waited >= GRANT_GIVE_UP { .Some(.Unknown) } else { .None }
+            }
+            c.counted += seconds
+            if c.counted >= GRANT_LISTEN && rendered >= GRANT_LISTEN { return .Some(.Denied) }
+            if c.counted >= GRANT_GIVE_UP { .Some(.Unknown) } else { .None }
+        }
+    }
+}
+
+// ADR 0003 D217
+pub fn StreamFormat.carries_tone(f: StreamFormat) -> bool { f.is_float || f.bits > 16 }
+
+pub fn StreamFormat.description(f: StreamFormat) -> str {
+    let kind = if f.is_float { "float" } else { "int" }
+    "${f.sample_rate.to_i64()} Hz, ${f.channels} ch, ${f.bits}-bit $kind"
+}
+
+/// Writes the tone into `out`, going on from sample `first` of it.
+pub fn write_tone(first: u64, mut out: [f32]) {
+    for i in 0..out.len() {
+        let phase = 2.0 * std.f64.PI * TONE_FREQUENCY * (first + i).to_f64() / TONE_RATE
+        out[i] = TONE_LEVEL * std.f64.sin(phase).to_f32()
+    }
+}

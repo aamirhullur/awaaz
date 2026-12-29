@@ -1,0 +1,15 @@
+namespace awaaz.speech
+
+test "a heard piece's text joins its words" {
+    let said: Vec<str> = ["Yes", "sir."]
+    let words: Vec<awaaz.core.HeardWord> = []
+    for text in said { words.push(awaaz.core.HeardWord { text: text.clone(), start: 0.0, end: 0.1, confidence: 1.0, alternatives: [] }) }
+    assert HeardPiece { words }.text() == "Yes sir."
+    assert TranscriptUpdate { committed: "a", tentative: " b" }.text() == "a b"
+}
+
+test "recognition errors describe themselves" {
+    assert RecognitionError.PieceTooLong { seconds: 15.04 }.description() == "a piece of 15.0 s is longer than one run of the engine"
+    assert RecognitionError.FileUnreadable { path: "/tmp/a.m4a", reason: "gone" }.description() == "cannot read a.m4a: gone"
+    assert RecognitionError.AssetsMissing { locale: "en_US", status: .NotInstalled }.description() == "speech assets for en_US are notInstalled"
+}

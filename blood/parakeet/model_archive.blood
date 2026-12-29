@@ -1,0 +1,106 @@
+namespace awaaz.parakeet
+
+// ADR 0014 D98
+/// One model packed as a release carries it: one Apple Archive file, its SHA-256 and its size.
+@derive(Eq, Show)
+pub struct ModelArchive {
+    /// The model's folder name, as the bundle carries it.
+    pub name: str
+    /// The release asset's file name.
+    pub file_name: str
+    /// The archive's SHA-256, lowercase hex.
+    pub sha256: str
+    /// The archive's size in bytes.
+    pub byte_count: u64
+    /// Where the release keeps it, unless a source override names another place.
+    pub url: str
+}
+
+const DIGEST_PREFIX: u64 = 12
+
+// ADR 0014 D22
+/// Parakeet Unified as the release carries it, for a build without it in the bundle.
+pub fn ModelArchive.english() -> ModelArchive {
+    ModelArchive {
+        name: MODELS_FOLDER.clone(), file_name: "parakeet-unified-en-0.6b.aar",
+        sha256: "823a752d315c9d01cc9b7f17bb200081aedd2e1626e7f835eb3bc87ec346f9e3", byte_count: 552_794_375,
+        url: "https://github.com/aamirhullur/awaaz/releases/download/model-parakeet-unified-en-0.6b-823a752d315c/parakeet-unified-en-0.6b.aar",
+    }
+}
+
+// ADR 0002 D150
+/// The folder the model unpacks into, named after the archive's digest.
+pub fn ModelArchive.folder_name(a: ModelArchive) -> str { "${a.name}-${a.sha256[..DIGEST_PREFIX]}" }
+
+// ADR 0014 D15
+pub fn ModelArchive.part_name(a: ModelArchive) -> str { "${a.folder_name()}.aar.part" }
+
+// ADR 0014 D16
+/// Whether `entry` of the models folder is this model under another digest.
+pub fn ModelArchive.is_retired(a: ModelArchive, entry: str) -> bool {
+    if !entry.starts_with("${a.name}-") || entry == a.folder_name() || entry == a.part_name() { return false }
+    let from = a.name.len() + 1
+    if entry.len() < from + DIGEST_PREFIX { return false }
+    for i in from..from + DIGEST_PREFIX { if !is_hex_digit(entry.byte(i)) { return false } }
+    true
+}
+
+priv fn is_hex_digit(b: u8) -> bool { (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+/// Where the English model comes from: the bundle's copy, then the downloaded one, else missing and downloaded.
+@derive(Eq, Show)
+pub enum ModelLocation {
+    /// Carried in the app bundle; nothing is ever downloaded.
+    Bundled { path: str }
+    /// Downloaded, verified and unpacked into the models folder.
+    Downloaded { path: str }
+    /// Not here yet: a build made with AWAAZ_BUNDLE_MODELS=0 before its download.
+    Missing
+}
+
+/// The model folder, none while it is missing.
+pub fn ModelLocation.directory(l: ModelLocation) -> Option<str> {
+    match l {
+        .Bundled { path } => .Some(path.clone())
+        .Downloaded { path } => .Some(path.clone())
+        .Missing => .None
+    }
+}
+
+/// The model's location given the bundle's copy, if any, and the downloads folder.
+pub fn ModelLocation.locate(bundled: Option<str>, downloads: str, archive: ModelArchive) -> ModelLocation needs { std.sys.Fs } {
+    if bundled is .Some(path) { return .Bundled { path: path.clone() } }
+    match installed_model(archive, downloads) {
+        .Some(path) => .Downloaded { path }
+        .None => .Missing
+    }
+}
+
+/// The bundle's copy of the model named `name`, in the folder `resources`, none in a build without it.
+pub fn ModelLocation.bundled_directory(name: str, resources: str) -> Option<str> needs { std.sys.Fs } {
+    let directory = "$resources/Models/$name"
+    if (try std.sys.Fs.exists(directory)).ok() ?? false { .Some(directory) } else { .None }
+}
+
+/// The environment variable that overrides where the archive is fetched.
+pub const MODEL_SOURCE_ENVIRONMENT: str = "AWAAZ_MODEL_URL"
+/// The defaults key that overrides it.
+pub const MODEL_SOURCE_DEFAULTS: str = "modelSourceURL"
+
+// ADR 0014 D99
+/// The URL to fetch `archive` from: the environment's value first, then the defaults', then the pin.
+pub fn ModelArchive.source(a: ModelArchive, environment: Option<str>, defaults: Option<str>) -> str {
+    if environment is .Some(url) && has_scheme(url) { return url.clone() }
+    if defaults is .Some(url) && has_scheme(url) { return url.clone() }
+    a.url.clone()
+}
+
+priv fn has_scheme(url: str) -> bool {
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        if b == ':' { return i > 0 }
+        let is_letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if !is_letter && (i == 0 || !((b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.')) { return false }
+    }
+    false
+}

@@ -1,0 +1,295 @@
+namespace awaaz.parakeet
+
+// ADR 0014 D105
+@derive(Eq, std.Json, Show)
+pub struct SettledRecord {
+    pub bundle: Vec<str> = []
+    pub settled: Vec<str> = []
+    pub fingerprint: str = ""
+}
+
+// ADR 0014 D26
+/// The copy of the bundle's models outside the bundle, which CoreML compiles once: a rebuilt app
+/// with the same models finds the same files.
+pub struct ModelHome { }
+
+// ADR 0014 D34
+/// The bytes one SHA-256 covers of a file, so that the pieces hash on every core.
+pub const ModelHome.PIECE_BYTES: u64 = 16_777_216
+const HASH_READ_BYTES: u64 = 1_048_576
+
+// ADR 0014 D106
+/// Where the models at `bundled` settle in the folder `models`: under the name the folder has on disk, however `bundled` spells it.
+pub fn ModelHome.home_for(bundled: str, models: str) -> Option<str> needs { std.sys.Fs } {
+    let path = trimmed_path(bundled)
+    let wanted = volume_item(path) ?? return .None
+    let folder = folder_of(path)
+    let entries = (try std.sys.Fs.list(folder)).ok() ?? return .None
+    let own = name_of(path)
+    for entry in entries { if entry.name == own { return .Some("$models/$own") } }
+    for entry in entries {
+        if volume_item("$folder/${entry.name}") == .Some(wanted) { return .Some("$models/${entry.name}") }
+    }
+    .None
+}
+
+pub fn ModelHome.is_in_bundle(models: str, bundle: str) -> bool { models.starts_with("${trimmed_path(bundle)}/") }
+
+// ADR 0014 D28
+/// Copies `bundled` to `home` unless the same files are there, and returns the folder to load: `bundled` itself without a home or when the copy cannot be made.
+pub fn ModelHome.settle(bundled: str, home: Option<str>) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let to = home ?? return bundled.clone()
+    match try settle_locked(trimmed_path(bundled), to) {
+        .Ok(_) => to.clone()
+        .Err(_) => bundled.clone()
+    }
+}
+
+priv fn settle_locked(bundled: str, home: str) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder_of(home))?
+    let file = std.sys.Fs.open("$home.lock", .ReadWriteCreate)?
+    // Closing the file gives the lock back.
+    let locked = try lock_settling(file)
+    let settled: std.Result<(), std.sys.IoError> = match move locked {
+        .Ok(_) => try settle_bundled(bundled, home)
+        .Err(error) => .Err(error)
+    }
+    std.sys.Fs.close(move file)?
+    settled?
+}
+
+// ADR 0014 D28
+priv fn lock_settling(file: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.sys.Fs.lock(file, .ExclusiveNonBlocking) {
+        .Ok(_) => { return }
+        .Err(error) => {
+            if error.kind == .WouldBlock {
+                match try std.sys.Fs.lock(file, .Exclusive) {
+                    .Ok(_) => { return }
+                    .Err(waited) => { if !cannot_lock(waited.kind) { fail waited.clone() } }
+                }
+            } else if !cannot_lock(error.kind) {
+                fail error.clone()
+            }
+        }
+    }
+}
+
+// ADR 0014 D108
+/// Whether the volume cannot lock files at all, so that settling goes on without waiting for other processes.
+priv fn cannot_lock(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .Other { code } => code == std.os.ENOTSUP || code == DARWIN_EOPNOTSUPP
+        _ => false
+    }
+}
+
+const DARWIN_EOPNOTSUPP: i32 = 102
+
+priv fn settle_bundled(bundled: str, home: str) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    remove_retired(home, folder_of(bundled))
+    remove_leftovers(home)
+    let record_file = "$home.record"
+    let record = read_record(record_file)
+    let shipped = ModelHome.identities(bundled)?
+    let settled = (try ModelHome.identities(home)).ok()
+    // ADR 0014 D105
+    if record is .Some(known) && settled is .Some(there) {
+        if known.bundle == shipped && known.settled == there { return }
+    }
+    let wanted = ModelHome.fingerprint(bundled)?
+    if settled is .Some(there) {
+        let known: Option<str> = .None
+        if record is .Some(kept) && kept.settled == there { known = .Some(kept.fingerprint.clone()) }
+        if known.is_none() { known = (try ModelHome.fingerprint(home)).ok() }
+        if known == .Some(wanted.clone()) {
+            save_record(SettledRecord { bundle: shipped, settled: there.clone(), fingerprint: wanted }, record_file)
+            return
+        }
+    }
+    // ADR 0014 D30
+    let staging = "$home.partial-${std.sys.Process.pid()}"
+    match try copy_folder(bundled, staging) {
+        .Ok(_) => ()
+        .Err(error) => {
+            let _ = try std.sys.Fs.remove_tree(staging)
+            fail error.clone()
+        }
+    }
+    let _ = try std.sys.Fs.remove(record_file)
+    let _ = try std.sys.Fs.remove_tree(home)
+    match try std.sys.Fs.rename(staging, home) {
+        .Ok(_) => ()
+        .Err(error) => {
+            let _ = try std.sys.Fs.remove_tree(staging)
+            fail error.clone()
+        }
+    }
+    if (try ModelHome.identities(home)) is .Ok(published) {
+        save_record(SettledRecord { bundle: shipped, settled: published.clone(), fingerprint: wanted }, record_file)
+    }
+}
+
+priv fn read_record(file: str) -> Option<SettledRecord> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read(file)).ok() ?? return .None
+    let words = std.bytes.to_str(text) ?? return .None
+    (try std.json.decode<SettledRecord>(words)).ok()
+}
+
+/// A record that cannot be written costs the next launch a fingerprint, no more.
+priv fn save_record(record: SettledRecord, file: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(record)))
+}
+
+priv fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for entry in std.sys.Fs.list(from)? {
+        if entry.kind == .Dir {
+            copy_folder("$from/${entry.name}", "$to/${entry.name}")?
+        } else {
+            let _ = std.sys.Fs.copy_file("$from/${entry.name}", "$to/${entry.name}")?
+        }
+    }
+}
+
+// ADR 0014 D31
+/// Removes what an earlier build settled beside `home` of a model `bundled_models` no longer holds.
+pub fn ModelHome.remove_retired(home: str, bundled_models: str) needs { std.sys.Fs } { remove_retired(home, bundled_models) }
+
+priv fn remove_retired(home: str, bundled_models: str) needs { std.sys.Fs } {
+    let shipped = (try std.sys.Fs.list(bundled_models)).ok() ?? return
+    let folder = folder_of(home)
+    let settled = (try std.sys.Fs.list(folder)).ok() ?? return
+    for entry in settled {
+        // ADR 0014 D32
+        let is_shipped = false
+        for model in shipped { if suffix_of(folder, entry.name, model.name).is_some() { is_shipped = true } }
+        if !is_shipped { let _ = try std.sys.Fs.remove_tree("$folder/${entry.name}") }
+    }
+}
+
+// ADR 0014 D33
+// ADR 0014 D105
+priv fn remove_leftovers(home: str) needs { std.sys.Fs } {
+    let folder = folder_of(home)
+    let entries = (try std.sys.Fs.list(folder)).ok() ?? return
+    for entry in entries {
+        let rest = suffix_of(folder, entry.name, name_of(home)) ?? continue
+        if rest.starts_with(".partial") || rest == ".fingerprint" { let _ = try std.sys.Fs.remove_tree("$folder/${entry.name}") }
+    }
+}
+
+// ADR 0014 D106
+/// What follows `model` in `name`, where the volume calls them the same model: it may ignore case.
+priv fn suffix_of(folder: str, name: str, model: str) -> Option<str> needs { std.sys.Fs } {
+    if name.len() < model.len() { return .None }
+    if name.len() > model.len() && name.byte(model.len()) != '.' { return .None }
+    let rest = name[model.len()..].clone()
+    if !name.starts_with(model) {
+        let item = volume_item("$folder/$name") ?? return .None
+        if volume_item("$folder/$model$rest") != .Some(item) { return .None }
+    }
+    .Some(rest)
+}
+
+priv fn volume_item(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } {
+    let stat = (try std.sys.Fs.stat(path)).ok() ?? return .None
+    .Some((stat.dev, stat.inode))
+}
+
+priv struct ModelFile {
+    path: str
+    size: u64
+    item: u64
+    modified: i64
+}
+
+priv fn model_files(directory: str) -> Vec<ModelFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<ModelFile> = []
+    collect_files(directory, "", mut files)?
+    files
+}
+
+priv fn collect_files(directory: str, inside: str, mut files: Vec<ModelFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list("$directory/$inside")? {
+        let path = "$inside${entry.name}"
+        if entry.kind == .Dir {
+            collect_files(directory, "$path/", mut files)?
+        } else if entry.kind == .File {
+            let stat = std.sys.Fs.stat("$directory/$path")?
+            files.push(ModelFile { path, size: stat.len, item: stat.inode, modified: stat.modified.ns })
+        }
+    }
+}
+
+// ADR 0014 D105
+/// Each file with its size, its number on the volume and when it was written, which tell a changed folder without reading a byte of it.
+pub fn ModelHome.identities(directory: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = []
+    for f in model_files(trimmed_path(directory))? { lines.push("${f.path}\t${f.size}\t${f.item}\t${f.modified}") }
+    lines.sort()
+    lines
+}
+
+// ADR 0014 D34
+// ADR 0014 D104
+/// Each file with its size and the digest of its bytes, the same however `directory` is spelled.
+pub fn ModelHome.fingerprint(directory: str) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let folder = trimmed_path(directory)
+    let lines: Vec<str> = []
+    for f in model_files(folder)? { lines.push("${f.path}\t${f.size}\t${digest_of("$folder/${f.path}", f.size)?}") }
+    lines.sort()
+    joined_lines(lines)
+}
+
+priv fn joined_lines(lines: [str]) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+// ADR 0014 D34
+priv fn digest_of(file: str, size: u64) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let pieces: Vec<u64> = []
+    for i in 0..std.num.max(1, (size + ModelHome.PIECE_BYTES - 1) / ModelHome.PIECE_BYTES) { pieces.push(i) }
+    let sums = std.tasks.par_map<u64, Option<str>>(pieces, |piece: u64| -> Option<str> { (try piece_digest(file, piece * ModelHome.PIECE_BYTES)).ok() })
+    let lines: Vec<str> = []
+    for sum in sums { lines.push(sum.clone() ?? fail std.sys.IoError { kind: .UnexpectedEof, path: file.clone() }) }
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(joined_lines(lines))))
+}
+
+// ADR 0014 D107
+priv fn piece_digest(file: str, from: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Read)?
+    let hasher = std.crypto.Sha256.new()
+    let read = try hash_piece(fd, from, mut hasher)
+    std.sys.Fs.close(move fd)?
+    read?
+    std.enc.hex_32(hasher.finish())
+}
+
+priv fn hash_piece(fd: std.os.Fd, from: u64, mut hasher: std.crypto.Sha256) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let buffer = std.bytes.Bytes.with_capacity(HASH_READ_BYTES)
+    let at = from
+    let end = from + ModelHome.PIECE_BYTES
+    while at < end {
+        buffer.clear()
+        let count = std.sys.Fs.read_at(fd, at, std.num.min(end - at, HASH_READ_BYTES), mut buffer)?
+        if count == 0 { return }
+        hasher.update(buffer)
+        at += count
+    }
+}
+
+/// `path` without the slashes that end it.
+priv fn trimmed_path(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[..end].clone()
+}
+
+priv fn folder_of(path: str) -> str { match try path.rfind("/") { .Ok(slash) => path[..slash].clone(), .Err(_) => ".".clone() } }
+priv fn name_of(path: str) -> str { match try path.rfind("/") { .Ok(slash) => path[slash + 1..].clone(), .Err(_) => path.clone() } }

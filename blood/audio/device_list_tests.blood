@@ -1,0 +1,93 @@
+namespace awaaz.audio
+
+priv fn device(id: u32, uid: str, name: str, is_default: bool, transport: Transport) -> AudioDevice {
+    AudioDevice { id, uid: uid.clone(), name: name.clone(), is_default, transport }
+}
+
+priv fn devices() -> Vec<AudioDevice> {
+    [
+        device(1, "builtin", "MacBook Air Microphone", false, .Other), device(2, "usb-1", "Studio Microphone", true, .Other),
+        device(3, "teams", "Microsoft Teams Audio", false, .Other),
+    ]
+}
+
+priv fn picked(priority: [str], list: [AudioDevice], lid_closed: bool) -> str {
+    match AudioDevice.pick(priority, list, lid_closed) { .Some(d) => d.uid.clone(), .None => "none" }
+}
+
+priv fn headset() -> Vec<AudioDevice> {
+    [device(1, "builtin", "MacBook Air Microphone", false, .BuiltIn), device(4, "airpods", "AirPods", true, .Bluetooth)]
+}
+
+test "a name in the priority list wins" { assert picked(["Studio Microphone"], devices(), false) == "usb-1" }
+
+test "the priority order beats the list order" { assert picked(["missing", "usb-1", "builtin"], devices(), false) == "usb-1" }
+
+test "it falls back to the default" {
+    assert picked(["missing"], devices(), false) == "usb-1"
+    assert picked([], devices(), false) == "usb-1"
+}
+
+test "it falls back to the first without a default" {
+    let list = devices()
+    for i in 0..list.len() { list[i].is_default = false }
+    assert picked([], list, false) == "builtin"
+}
+
+test "nothing to pick from" { assert picked(["builtin"], [], false) == "none" }
+
+test "a Bluetooth default gives way to the Mac's microphone" { assert picked([], headset(), false) == "builtin" }
+
+test "a Bluetooth default is the microphone with the lid closed" { assert picked([], headset(), true) == "airpods" }
+
+test "a headset chosen by name is used" { assert picked(["airpods"], headset(), false) == "airpods" }
+
+test "a Bluetooth default without a built-in microphone is used" {
+    assert picked([], [device(4, "airpods", "AirPods", true, .Bluetooth)], false) == "airpods"
+}
+
+test "only a Bluetooth take under an open lid is bridged by the built-in microphone" {
+    let list = headset()
+    assert AudioDevice.bridge(.Some(list[1].clone()), list, false) == .Some(list[0].clone())
+    assert AudioDevice.bridge(.Some(list[1].clone()), list, true) == .None
+    assert AudioDevice.bridge(.Some(list[0].clone()), list, false) == .None
+    assert AudioDevice.bridge(.Some(list[1].clone()), list[1..], false) == .None
+}
+
+test "the HAL transport type folds into the kinds the app names" {
+    assert Transport.from_hal(four_cc("bltn")) == .BuiltIn
+    assert Transport.from_hal(four_cc("usb ")) == .Usb
+    assert Transport.from_hal(four_cc("blea")) == .Bluetooth
+    assert Transport.from_hal(four_cc("ccwl")) == .Continuity
+    assert Transport.from_hal(four_cc("grup")) == .Virtual
+    assert Transport.from_hal(four_cc("hdmi")) == .Other
+    assert Transport.from_hal(0) == .Other
+}
+
+priv fn stream(channels: u32, bits: u32) -> StreamFormat {
+    StreamFormat { sample_rate: 48_000.0, is_linear_pcm: true, is_float: true, bits, channels }
+}
+
+test "a device with many inputs is heard on its first two" {
+    for (inputs, heard) in [(1u64, 1u64), (2, 2), (4, 2), (18, 2)] {
+        let format = stream(inputs.to_u32(), 32).heard_as().get()?
+        assert format.channel_count == heard && format.sample_rate == 48_000.0
+        let assembler = ChunkAssembler.new(format, false)
+        let samples: Vec<f32> = []
+        for i in 0..960 * inputs { samples.push((i % inputs + 1).to_f32()) }
+        let chunks: Vec<Chunk> = []
+        assembler.append(samples, 960, inputs, 0.0, .None, mut chunks)
+        assert !chunks.is_empty()
+        for channel in 0..heard {
+            let at = chunks[0].buffer.channel_start(channel)
+            assert chunks[0].buffer.floats[at] == (channel + 1).to_f32()
+            assert chunks[0].buffer.floats[at + 959] == (channel + 1).to_f32()
+        }
+        let _ = FormatConverter.new(format, .Float32)?
+    }
+}
+
+test "a device with no input or another sample size is refused" {
+    assert stream(0, 32).heard_as() == .None
+    assert stream(2, 16).heard_as() == .None
+}
