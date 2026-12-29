@@ -1,0 +1,81 @@
+/// The threads of a run without the Mac's microphone or models. The app's own are in `live.blood`.
+namespace awaaz.desk
+
+/// The threads to wait for at the end.
+pub linear struct Crew { priv threads: Vec<Option<std.sys.Thread<()>>> }
+
+pub fn Crew.new() -> Crew { Crew { threads: Vec.new_linear<Option<std.sys.Thread<()>>>() } }
+/// None is one that could not start.
+pub fn Crew.add(mut c: Crew, move thread: Option<std.sys.Thread<()>>) { c.threads.push_linear(move thread) }
+
+/// Waits for all of them. Close their channels first.
+pub fn Crew.join(move c: Crew) {
+    let Crew { threads } = move c
+    Vec.drain_with(move threads) { move one => if move one is .Some(thread) { std.sys.Thread.join(move thread) } }
+}
+
+pub linear struct FixedJob {
+    seat: awaaz.hear.HearSeat
+    heard: str
+    wake_fd: i32
+}
+
+pub linear struct WavJob {
+    seat: EarSeat
+    wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>
+    wake_fd: i32
+}
+
+fn FixedJob.release(move j: FixedJob) {
+    let FixedJob { seat, .. } = move j
+    seat.release()
+}
+
+fn WavJob.release(move j: WavJob) {
+    let WavJob { seat, wav, .. } = move j
+    seat.release()
+    std.sync.Shared.release_mutex(move wav)
+}
+
+fn hear_fixed(move j: FixedJob) needs { std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
+    let board = j.seat.board()
+    let running = std.sync.Shared.new_atomic<bool>(false)
+    provide { std.Log.Null, awaaz.hear.BoardStop(board), FixedHearing(j.heard.clone(), running), awaaz.hear.WavFile, PipeWaking(j.wake_fd, EVENT_HEARD) } { awaaz.hear.run_hearing(j.seat) }
+    std.sync.Shared.release_atomic(move running)
+    std.sync.Shared.release_mutex(move board)
+    j.release()
+}
+
+fn listen_to_wav(move j: WavJob) needs { std.sys.Clock, awaaz.appkit.PipeSys } {
+    provide { std.Log.Null, WavInputs(j.wav), NoTakeFile, PipeWaking(j.wake_fd, EVENT_CAPTURED) } { run_ear(j.seat) }
+    j.release()
+}
+
+/// A spawn that failed gives its job back; the caller lets go of it.
+fn spawned<A: ?Discard + std.Portable>(move result: std.Result<std.sys.Thread<()>, std.sys.Thread.SpawnError<A>>, give_up: (move A) -> ()) -> Option<std.sys.Thread<()>> {
+    match move result {
+        .Ok(thread) => .Some(move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            give_up(move arg)
+            .None
+        }
+    }
+}
+
+pub fn start_fixed_engine(move seat: awaaz.hear.HearSeat, heard: str, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(FixedJob { seat, heard: heard.clone(), wake_fd }, { move j => hear_fixed(move j) }), { move j => j.release() })
+}
+
+pub fn start_wav_ear(move seat: EarSeat, move wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(WavJob { seat, wav, wake_fd }, { move j => listen_to_wav(move j) }), { move j => j.release() })
+}
+
+/// Puts the file in the made-up microphone; false when it is not a WAV file.
+pub fn say_file(wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, path: str) -> bool needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { return false }
+    let .Ok(audio) = try awaaz.audio.read_wav(bytes) else { return false }
+    let audio = audio
+    std.sync.Shared.with_mutex(wav, { mut w => w.say(awaaz.audio.WavAudio { sample_rate: audio.sample_rate, samples: audio.samples.clone() }) })
+    true
+}

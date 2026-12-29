@@ -1,0 +1,112 @@
+/// A whole take over a pretend Mac: a scripted key, a WAV file as the microphone, an engine that hears fixed words, the threads as the app starts them, and the real encrypted store.
+namespace awaaz.desk
+
+bundle Machine = {
+    awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live
+    std.sys.Threads.Live, awaaz.appkit.PipeSys, std.Log.Null, awaaz.insert.OwnWrites.None
+}
+
+layer NoKeychain: awaaz.store.KeychainItems {
+    fn copy_data(item: awaaz.store.KeychainItem) -> awaaz.store.KeychainRead { awaaz.store.KeychainRead { status: -34018 } }
+    fn add(item: awaaz.store.KeychainItem) -> i32 { -34018 }
+}
+layer NoEnclave: awaaz.store.Enclave {
+    fn is_available() -> bool { false }
+    fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
+    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
+}
+
+/// 16-bit mono at 16 kHz: a tone a person's voice is as loud as.
+fn tone_wav(seconds: f64) -> Vec<u8> {
+    let frames = (seconds * 16_000.0).to_u64()
+    let out: Vec<u8> = []
+    word(mut out, "RIFF", (36 + frames * 2).to_u32())
+    out.append_copy(std.bytes.of_str("WAVE"))
+    word(mut out, "fmt ", 16)
+    for half in [1u32, 1u32] { push_le(mut out, half, 2) }
+    push_le(mut out, 16_000, 4)
+    push_le(mut out, 32_000, 4)
+    push_le(mut out, 2, 2)
+    push_le(mut out, 16, 2)
+    word(mut out, "data", (frames * 2).to_u32())
+    for i in 0..frames {
+        let level = (i.to_f64() * 0.0864).sin() * 9000.0
+        push_le(mut out, (level.to_i32() + 65536).to_u32() % 65536, 2)
+    }
+    out
+}
+
+fn word(mut out: Vec<u8>, name: str, value: u32) {
+    out.append_copy(std.bytes.of_str(name))
+    push_le(mut out, value, 4)
+}
+
+fn push_le(mut out: Vec<u8>, value: u32, count: u32) { for i in 0..count { out.push((value >> (i * 8) & 255).to_u8()) } }
+
+fn a_start(root: str) -> DeskStart {
+    DeskStart {
+        app: awaaz.app.AppStart { flavor: .Dev, bundle_id: awaaz.app.E2E_BUNDLE_ID, is_e2e: true, calendar: awaaz.models.Calendar.utc() }
+        place: awaaz.app.StorePlace.new(.Dev, root, root, .Some(root.clone()), false)
+        icons: awaaz.screens.AppIcons.drawn()
+    }
+}
+
+/// Runs the loop's work until `is_done`, or says after 10 s that it never was.
+fn run_until(mut d: Desk, hands: Hands, is_done: |Desk| -> bool) -> bool needs { DeskHost } {
+    let ends = std.sys.Clock.now() + 10_000_000_000
+    while std.sys.Clock.now() < ends {
+        let _ = d.hear_back(hands)
+        if is_done(d) { return true }
+        if d.next_due() is .Some(at) && at <= wall_ms() { d.tick(hands) }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    false
+}
+
+test "a key held while a file is heard pastes the words and the Takes page has the take" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.6))?
+        let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
+        defer std.sync.Shared.release_mutex(move mac)
+        let wav = std.sync.Shared.new_mutex(WavMicrophone.new())
+        defer std.sync.Shared.release_mutex(move wav)
+        assert say_file(wav, speech)
+        let pipe = awaaz.appkit.EventPipe.open()?
+        let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
+        load_seat.release()
+        let (ear, ear_seat) = Ear.new(hearing.feed())
+        let hands = Hands { hearing, ear }
+        let crew = Crew.new()
+        crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
+        crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
+        provide { Pretend(mac), PretendReading(mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(hands, [])
+            assert d.app.store is .Open { .. }
+            assert d.app.hotkey_active
+
+            d.key(hands, .Down)
+            assert run_until(mut d, hands, { d => !d.takes.preview.text.is_empty() })
+            assert d.app.activity == .Listening
+            assert run_until(mut d, hands, { d => d.takes.preview.levels.count > 0 })
+            std.sys.Clock.sleep(std.time.millis(500))
+            d.key(hands, .Up)
+            assert run_until(mut d, hands, { d => d.stored == 1 && d.app.activity == .Idle })
+
+            assert std.sync.Shared.with_mutex(mac, { mut m => m.field.clone() }) == "hello from the desk "
+            assert (try std.sys.Fs.read_text(std.path.join(root, "landings.txt"))).ok() == .Some("hello from the desk \n")
+            assert (try std.sys.Fs.read_text(std.path.join(root, "stored-takes.txt"))).ok() == .Some("1")
+            assert d.app.history.count() == 1
+            assert d.app.history.at(0).final_text == "hello from the desk"
+            d.release()
+        }
+        hands.close()
+        crew.join()
+        hands.release()
+        pipe.close()
+    }
+}
