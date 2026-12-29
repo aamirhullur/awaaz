@@ -12,7 +12,7 @@ Package {
         Dep { name: "awaaz.parakeet" }
         Dep { name: "awaaz.speech" }
         Dep { name: "awaaz.speakers", caps: [.Scheduler, .Fs] }
-        Dep { name: "awaaz.take", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.take", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.words" }
         Dep { name: "awaaz.db" }
         Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }

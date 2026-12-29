@@ -8,7 +8,7 @@ Package {
         Dep { name: "awaaz.core" }
         Dep { name: "awaaz.meetings" }
         Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
-        Dep { name: "awaaz.take", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.take", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.parakeet" }
         Dep { name: "awaaz.db" }
         Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
