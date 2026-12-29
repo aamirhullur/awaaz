@@ -1,0 +1,95 @@
+namespace awaaz.remote
+
+fn message(json: str) -> Option<MeetSignal> { MeetSignal.from_message(json) }
+
+fn roster(names: [str], code: Option<str>) -> MeetSignal { .Roster { names: names.to_vec(), code: code.clone() } }
+
+test "every message the extension sends is read" {
+    assert message("{\"type\":\"roster\",\"code\":\"abc-defg-hij\",\"names\":[\"Rin Kato\",\"Ada Ode\"]}") == .Some(roster(["Ada Ode", "Rin Kato"], .Some("abc-defg-hij")))
+    assert message("{\"type\":\"roster\",\"names\":[]}") == .Some(roster([], .None))
+    assert message("{\"type\":\"speaking\",\"name\":\"Ada Ode\",\"start\":1796406303411}") == .Some(.Speaking { name: "Ada Ode", start_ms: 1_796_406_303_411 })
+    assert message("{\"type\":\"stopped\",\"name\":\"Ada Ode\",\"end\":1796406304213}") == .Some(.Stopped { name: "Ada Ode", end_ms: 1_796_406_304_213 })
+    assert message("{\"type\":\"muted\",\"value\":true}") == .Some(.Muted(true))
+    assert message("{\"type\":\"left\"}") == .Some(.Left)
+    assert message("{\"type\":\"left\",\"extra\":1}") == .Some(.Left)
+}
+
+test "a malformed or unknown message is dropped" {
+    let messages = [
+        "", "not json", "[]", "{\"names\":[\"Ada\"]}", "{\"type\":\"chat\",\"text\":\"hi\"}"
+        "{\"type\":\"captions\"}", "{\"type\":7}", "{\"type\":\"roster\"}"
+        "{\"type\":\"roster\",\"names\":\"Ada\"}", "{\"type\":\"roster\",\"names\":[\"\"]}"
+        "{\"type\":\"roster\",\"names\":[\" Ada\"]}", "{\"type\":\"roster\",\"names\":[\"Ada\\nOde\"]}"
+        "{\"type\":\"roster\",\"names\":[\"Ada\\u202eOde\"]}", "{\"type\":\"roster\",\"names\":[1]}"
+        "{\"type\":\"roster\",\"names\":[\"Ada\"],\"code\":\"abc/../x\"}"
+        "{\"type\":\"roster\",\"names\":[\"Ada\"],\"code\":\"\"}", "{\"type\":\"speaking\",\"name\":\"Ada\"}"
+        "{\"type\":\"speaking\",\"start\":5}", "{\"type\":\"speaking\",\"name\":\"Ada\",\"start\":-1}"
+        "{\"type\":\"speaking\",\"name\":\"Ada\",\"start\":\"5\"}"
+        "{\"type\":\"speaking\",\"name\":\"Ada\",\"start\":1e300}", "{\"type\":\"stopped\",\"name\":\"Ada\"}"
+        "{\"type\":\"muted\"}", "{\"type\":\"muted\",\"value\":\"yes\"}"
+    ]
+    for json in messages { assert message(json) is .None }
+}
+
+test "overlong names and rosters are dropped" {
+    let long = ""
+    for _ in 0..NAME_LIMIT { long.push("a") }
+    assert message("{\"type\":\"speaking\",\"name\":\"$long\",\"start\":1}") is .Some(_)
+    assert message("{\"type\":\"speaking\",\"name\":\"${long}a\",\"start\":1}") is .None
+    let names = ""
+    for i in 0..=ROSTER_LIMIT { names.push("${if i > 0 { "," } else { "" }}\"Person $i\"") }
+    assert message("{\"type\":\"roster\",\"names\":[$names]}") is .None
+}
+
+test "a name's length is counted in characters" {
+    let long = ""
+    for _ in 0..NAME_LIMIT { long.push("e\u{301}") }
+    assert is_name(long)
+    long.push("e")
+    assert !is_name(long)
+}
+
+test "a Meet request crosses the wire whole" {
+    let signals: Vec<MeetSignal> = [
+        roster(["Ada Ode", "Rin Kato"], .Some("abc-defg-hij")), roster([], .None)
+        .Speaking { name: "Rin Kato", start_ms: 1_796_406_303_411 }, .Stopped { name: "Rin Kato", end_ms: 1_796_406_304_213 }
+        .Muted(false), .Left
+    ]
+    for signal in signals { assert read_request(body(request_line(.Meet(signal.clone()))))? == .Meet(signal.clone()) }
+    assert text_of(request_line(.Meet(.Muted(true)))) == "{\"signal\":\"muted\",\"type\":\"meet\",\"v\":1,\"value\":true}\n"
+    assert text_of(request_line(.Meet(signals[2].clone()))) == "{\"name\":\"Rin Kato\",\"signal\":\"speaking\",\"start\":1796406303411,\"type\":\"meet\",\"v\":1}\n"
+}
+
+test "a Meet line the server cannot trust is unreadable" {
+    let lines = ["{\"v\":1,\"type\":\"meet\"}", "{\"v\":1,\"type\":\"meet\",\"signal\":\"chat\"}", "{\"v\":1,\"type\":\"meet\",\"signal\":\"roster\",\"names\":[\"\\u0007\"]}"]
+    for line in lines { assert request_of(line) == Result.Err(Rejection.UnreadableLine) }
+}
+
+fn widened(text: str, before: u64, after: u64, mark: [u8]) -> Vec<u8> {
+    let out = mark.to_vec()
+    for b in std.bytes.of_str(text) {
+        for _ in 0..before { out.push(0) }
+        out.push(b)
+        for _ in 0..after { out.push(0) }
+    }
+    out
+}
+
+test "only UTF-8 is read" {
+    let json = "{\"type\":\"roster\",\"names\":[\"Ada Ode\"]}"
+    let line = "{\"v\":1,\"type\":\"meet\",\"signal\":\"roster\",\"names\":[\"Ada Ode\"]}"
+    // UTF-16 with its mark, little and big endian, and UTF-32 with its mark.
+    let marks: [Vec<u8>; 4] = [[0xFF, 0xFE], [], [], [0xFF, 0xFE, 0, 0]]
+    let shapes = [(0u64, 1u64), (0, 1), (1, 0), (0, 3)]
+    for i in 0..4u64 {
+        let (before, after) = shapes[i]
+        assert MeetSignal.from_message(widened(json, before, after, marks[i])) is .None
+        let read: Result<Request, Rejection> = try read_request(widened(line, before, after, marks[i]))
+        assert read == Result.Err(Rejection.UnreadableLine)
+    }
+    let broken = std.bytes.of_str("{\"type\":\"roster\",\"names\":[\"Ada ")
+    broken.push(0xFF)
+    broken.push_bytes("\"]}")
+    assert MeetSignal.from_message(broken) is .None
+    assert message(json) == .Some(roster(["Ada Ode"], .None))
+}

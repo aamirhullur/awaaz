@@ -43,7 +43,10 @@ priv fn bind(db: u64, stmt: u64, params: [awaaz.db.Param]) needs { Sqlite } fail
             .Null => Sqlite.bind_null(stmt, at)
             .Int(value) => Sqlite.bind_int64(stmt, at, value)
             .Real(value) => Sqlite.bind_double(stmt, at, value)
-            .Text(text) => Sqlite.bind_text(stmt, at, text, text.len().to_i32(), 0)
+            .Text(whole) => {
+                let text = awaaz.db.until_nul(whole)
+                Sqlite.bind_text(stmt, at, text, text.len().to_i32(), 0)
+            }
             .Blob(data) => if data.len() == 0 { Sqlite.bind_zeroblob(stmt, at, 0) } else { Sqlite.bind_blob(stmt, at, data, data.len().to_i32(), 0) }
         }
         if code != OK { fail failure(db, code) }
@@ -190,6 +193,8 @@ pub layer Live: awaaz.db.Db needs { Sqlite } {
     }
 
     fn encrypts() -> bool { true }
+    fn watches() -> bool { true }
+    fn reads_unnamed() -> bool { true }
 }
 
 priv fn close_quietly(db: u64) needs { Sqlite } { let _ = Sqlite.close_v2(db) }

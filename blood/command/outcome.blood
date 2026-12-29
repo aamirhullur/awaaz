@@ -1,0 +1,69 @@
+/// How the command ends, and what it says about it.
+namespace awaaz.command
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Done, Failed, Usage, NotRunning, Off, Busy, NotReady, Cancelled }
+
+/// The process's exit code.
+pub fn Outcome.code(o: Outcome) -> u8 {
+    match o { .Done => 0, .Failed => 1, .Usage => 2, .NotRunning => 3, .Off => 4, .Busy => 5, .NotReady => 6, .Cancelled => 130 }
+}
+
+pub fn Outcome.from_failure(failure: awaaz.remote.TranscribeFailure) -> Outcome {
+    match failure {
+        .Busy => .Busy
+        .Off => .Off
+        .ModelsPreparing => .NotReady
+        .Cancelled => .Cancelled
+        .FileUnreadable | .UnsupportedAudio | .UnsupportedLocale | .TooLong | .NotFound | .Stuck | .Internal => .Failed
+    }
+}
+
+pub fn failure_message(failure: awaaz.remote.TranscribeFailure, locale: Option<str>) -> str {
+    match failure {
+        .Busy => "Awaaz is busy with a take, another request or the end of a meeting; try again when it ends."
+        .Off => off_message(.HearFiles)
+        .ModelsPreparing => "Awaaz is still preparing its models; try again shortly."
+        .Cancelled => "Cancelled."
+        .Stuck => "The speech engine in Awaaz got stuck; try again, and if it is still stuck, quit and reopen Awaaz."
+        .FileUnreadable => "Awaaz could not read the file it was sent."
+        .UnsupportedAudio => "Awaaz cannot hear this kind of audio file."
+        .UnsupportedLocale => "Awaaz cannot hear ${locale ?? "its own language"} on this Mac."
+        .TooLong => "This file is longer than the 2 hours Awaaz hears in one request."
+        .NotFound | .Internal => "Awaaz could not hear the file."
+    }
+}
+
+// ADR 0015 D18
+pub fn off_message(access: awaaz.core.Access) -> str { "${access.name()} is off in Awaaz Settings, General, Other apps." }
+
+/// What a failure says to someone reading meetings.
+pub fn read_failure_message(failure: awaaz.remote.TranscribeFailure, request: awaaz.remote.MeetingsRequest) -> str {
+    match failure {
+        .NotFound => if request is .Show { meeting: .Id(id), .. } { "Awaaz has no meeting ${awaaz.core.uuid_text(id)}." } else { "Awaaz has no meetings yet." }
+        .Internal => "Awaaz could not read its meetings."
+        .Off => off_message(.ReadTakes)
+        _ => failure_message(failure, .None)
+    }
+}
+
+pub const TAKEN_BACK: str = "A take or the end of a meeting in Awaaz needed the recognizer, so the request stopped; try again when it ends."
+pub const OLDER_APP: str = "The running Awaaz is older than this awaaz command; update Awaaz."
+priv const CONFUSED: str = "Awaaz and this awaaz command do not understand each other."
+
+/// What the app's refusal of a line says; an app that cannot read a request for meetings is older than those.
+pub fn refusal_message(rejection: awaaz.remote.Rejection, reads: bool) -> str {
+    match rejection {
+        .NewerProtocol => "This awaaz command is newer than the running app; update Awaaz."
+        .UnreadableLine => if reads { OLDER_APP } else { CONFUSED }
+        .LineTooLong | .NoFile => CONFUSED
+    }
+}
+
+/// What a line from the app that this command cannot read says.
+pub fn unread_message(rejection: awaaz.remote.Rejection) -> str {
+    match rejection {
+        .NewerProtocol => "This awaaz command is older than the running app; use the awaaz inside Awaaz.app."
+        .UnreadableLine | .LineTooLong | .NoFile => CONFUSED
+    }
+}

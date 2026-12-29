@@ -1,0 +1,124 @@
+namespace awaaz.remote
+
+const MEETING_ID: str = "E2E00000-0000-4000-9000-000000000001"
+const GUEST: str = "0B7C1D2E-1111-4222-8333-444455556666"
+
+fn uuid_of(text: str) -> std.Uuid { match MeetingReference.from_text(text) { .Some(.Id(id)) => id, _ => std.Uuid.nil() } }
+
+fn text_of(line: std.bytes.Bytes) -> str { std.text.from_utf8_lossy(line) }
+
+fn request_of(line: str) -> Result<Request, Rejection> { try read_request(line) }
+
+fn body(line: std.bytes.Bytes) -> Vec<u8> {
+    assert line.byte(line.len() - 1) == '\n'
+    let out: Vec<u8> = []
+    for i in 0..line.len() - 1 {
+        assert line.byte(i) != '\n'
+        out.push(line.byte(i))
+    }
+    out
+}
+
+test "a request survives one line" {
+    let requests: Vec<Request> = [
+        .Status, .Cancel, .Transcribe(TranscribeRequest {})
+        .Transcribe(TranscribeRequest { locale: .Some("hi-IN"), shaped: false, live: true })
+        .Meetings(.List { limit: 20 }), .Meetings(.Show { meeting: .Last, format: .Markdown })
+        .Meetings(.Show { meeting: .Id(uuid_of(MEETING_ID)), format: .Lines })
+    ]
+    for request in requests { assert read_request(body(request_line(request)))? == request }
+}
+
+test "an event survives one line" {
+    let events: Vec<Event> = [
+        .Status(RemoteStatus { app_version: "1.2.3", english: .Preparing, take_running: true })
+        .Update(TranscriptUpdate { text: "Hello wor" })
+        .Finished(Transcript { text: "Line one\nline \"two\"", heard_ns: 1_250_000_000, engine: .Apple })
+        .Failed(.Internal), .Failed(.ModelsPreparing), .Failed(.UnsupportedLocale), .Failed(.TooLong), .Failed(.NotFound)
+        .Rejected(.NewerProtocol)
+        .Meeting(MeetingInfo { id: uuid_of(MEETING_ID), started_ms: 1_791_000_000_000, title: "Parley call", app: .Some("Parley"), minutes: 0, state: .Recording, line_count: 0 })
+        .MeetingLine(MeetingLine { start: 1.25, end: 2.5, track: .Them, speaker: "Speaker 2", speaker_id: .Some(uuid_of(GUEST)), text: "Line \"one\"", marks: [2.0f64] })
+        .Text("# Title\n\n**You** (0:01): Hi.\n"), .Done
+    ]
+    for event in events { assert read_event(body(event_line(event)))? == event }
+}
+
+test "a line reads as a person would type it" {
+    assert text_of(request_line(.Transcribe(TranscribeRequest {}))) == "{\"live\":false,\"shaped\":true,\"type\":\"transcribe\",\"v\":1}\n"
+    assert request_of("{\"v\":1,\"type\":\"transcribe\"}")? == .Transcribe(TranscribeRequest {})
+}
+
+test "every line has its keys sorted" {
+    let meeting = MeetingInfo { id: uuid_of(MEETING_ID), started_ms: 1_791_000_000_000, ended_ms: .Some(1_791_001_440_250), title: "a/b", app: .Some("Parley"), minutes: 24, state: .Ready, line_count: 2, people: ["Priya"], marks: .Some([3.0f64, 4.5]) }
+    assert text_of(event_line(.Meeting(meeting))) == "{\"app\":\"Parley\",\"ended\":\"2026-10-03T04:24:00.250Z\",\"id\":\"$MEETING_ID\",\"lineCount\":2,\"marks\":[3,4.5],\"minutes\":24,\"people\":[\"Priya\"],\"started\":\"2026-10-03T04:00:00.000Z\",\"state\":\"ready\",\"title\":\"a/b\",\"type\":\"meeting\",\"v\":1}\n"
+    let line = MeetingLine { start: 1.0, end: 4.0, track: .You, speaker: "You", text: "Hi" }
+    assert text_of(event_line(.MeetingLine(line))) == "{\"end\":4,\"marks\":[],\"speaker\":\"You\",\"start\":1,\"text\":\"Hi\",\"track\":\"you\",\"type\":\"line\",\"v\":1}\n"
+}
+
+test "a line that is no request is unreadable" {
+    let lines = [
+        "{\"type\":\"status\"}", "{\"v\":0,\"type\":\"status\"}", "{\"v\":\"1\",\"type\":\"status\"}"
+        "{\"v\":1,\"type\":\"sing\"}", "{\"v\":1,\"type\":\"transcribe\",\"shaped\":\"yes\"}"
+        "{\"v\":1,\"type\":\"update\",\"text\":\"a\"}", "[]", ""
+        "{\"v\":1,\"type\":\"meetings.show\",\"id\":\"yesterday\"}"
+        "{\"v\":1,\"type\":\"meetings.list\",\"limit\":0}", "{\"v\":1,\"type\":\"meetings.list\"}"
+    ]
+    for line in lines { assert request_of(line) == Result.Err(Rejection.UnreadableLine) }
+}
+
+test "a newer version is named whatever it carries" {
+    let line = "{\"v\":7,\"shape\":\"unknown\"}"
+    assert request_of(line) == Result.Err(Rejection.NewerProtocol)
+    let read: Result<Event, Rejection> = try read_event(line)
+    assert read == Result.Err(Rejection.NewerProtocol)
+}
+
+test "a file too long is named on the wire" {
+    assert text_of(event_line(.Failed(.TooLong))) == "{\"reason\":\"tooLong\",\"type\":\"failed\",\"v\":1}\n"
+}
+
+test "a reason from a newer app reads as internal" {
+    assert read_event("{\"v\":1,\"type\":\"failed\",\"reason\":\"tooLoud\"}")? == .Failed(.Internal)
+}
+
+test "lines split on newlines and refuse a long one" {
+    let buffer = LineBuffer { limit: 4 }
+    assert buffer.append("ab") == []
+    assert buffer.append("c\nd\n") == [Line.Text(std.bytes.of_str("abc")), .Text([100])]
+    assert buffer.append("toolong") == [Line.TooLong]
+    assert buffer.append("still\nok\n") == [Line.Text(std.bytes.of_str("ok"))]
+}
+
+test "text goes in pieces cut only between characters" {
+    let text = ""
+    for _ in 0..4000u64 { text.push("naive caf\u{E9} \u{1F44B}\u{1F3FD} ") }
+    let reply = Reply {}
+    reply.append_text(text)
+    let joined = ""
+    for event in reply.events {
+        if event is .Text(piece) {
+            assert piece.len() <= PIECE_LIMIT
+            // Each piece ends on a character of its own, not inside the waving hand.
+            assert !piece.starts_with("\u{1F3FD}")
+            joined.push(piece)
+        } else {
+            assert false
+        }
+    }
+    assert reply.events.len() > 1
+    assert joined == text
+}
+
+test "a character longer than a piece goes whole" {
+    let long = "e"
+    for _ in 0..10_000u64 { long.push("\u{301}") }
+    let reply = Reply {}
+    reply.append_text("a${long}b")
+    assert reply.events == [Event.Text("a"), .Text(long), .Text("b")]
+}
+
+test "no text makes no event" {
+    let reply = Reply {}
+    reply.append_text("")
+    assert reply.events.is_empty()
+}

@@ -1,0 +1,334 @@
+namespace awaaz.command
+
+const ROSTER: str = "{\"type\":\"roster\",\"code\":\"abc-defg-hij\",\"names\":[\"Rin Kato\",\"Ada Ode\"]}"
+const LEFT: str = "{\"type\":\"left\"}"
+
+fn roster() -> awaaz.remote.MeetSignal { .Roster { names: ["Ada Ode", "Rin Kato"], code: .Some("abc-defg-hij") } }
+
+fn send_raw(fd: i32, bytes: [u8]) needs { std.os.Libc } {
+    let at: u64 = 0
+    while at < bytes.len() { at += (std.os.Libc.write(fd, bytes[at..]) ?? return ()).to_u64() }
+}
+
+/// Sends the helper one message, as the browser does.
+fn send_to(fd: i32, json: [u8]) needs { std.os.Libc } { send_raw(fd, native_frame(json)) }
+
+fn frames_of(messages: [str]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for message in messages { out.push_bytes(native_frame(message)) }
+    out
+}
+
+/// The next signal the app took, and the call it came from.
+fn next_of(fake: awaaz.remote.Fake) -> (Option<awaaz.remote.MeetSignal>, u64) {
+    match awaaz.remote.first(fake.signals) { .Some(got) => (.Some(got.0.clone()), got.1), .None => (.None, 0) }
+}
+
+test "frames are read by their little-endian length" {
+    let big: Vec<u8> = Vec.filled(FRAME_LIMIT + 1, 0x61u8)
+    let input = native_frame("one")
+    input.push_bytes(native_frame([]))
+    input.push_bytes(native_frame(big))
+    input.push_bytes(native_frame("two"))
+    input.push_bytes([9u8, 0, 0, 0])
+    input.push_bytes("cut")
+    for step in [1u64, 7, 70_000, 1_000_000] {
+        let frames = NativeFrames {}
+        let out: Vec<Frame> = []
+        let at: u64 = 0
+        while at < input.len() {
+            let end = std.num.min(at + step, input.len())
+            frames.append(input[at..end], mut out)
+            at = end
+        }
+        assert out == [Frame.Message(std.bytes.of_str("one")), .Message([]), .Oversized, .Message(std.bytes.of_str("two"))]
+    }
+    assert native_frame([1u8, 2]) == [2u8, 0, 0, 0, 1, 2]
+    let zeros: Vec<u8> = Vec.filled(0x0102, 0u8)
+    assert native_frame(zeros)[0..4].to_vec() == [2u8, 1, 0, 0]
+}
+
+test "a roster on the helper's input reaches the app and left ends the helper" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = [ORIGIN, "--socket", rig.server.path.clone()]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                send_to(p.input_far, ROSTER)
+                let (first, call) = next_of(fake)
+                assert first == Option.Some(roster())
+                send_to(p.input_far, "{\"type\":\"speaking\",\"name\":\"Ada Ode\",\"start\":1796406303411}")
+                send_to(p.input_far, "{\"type\":\"stopped\",\"name\":\"Ada Ode\",\"end\":1796406304213}")
+                send_to(p.input_far, LEFT)
+                assert next_of(fake) == (Option.Some(awaaz.remote.MeetSignal.Speaking { name: "Ada Ode", start_ms: 1_796_406_303_411 }), call)
+                assert next_of(fake) == (Option.Some(awaaz.remote.MeetSignal.Stopped { name: "Ada Ode", end_ms: 1_796_406_304_213 }), call)
+                assert next_of(fake) == (Option.Some(awaaz.remote.MeetSignal.Left), call)
+                std.tasks.Task.join_ok(move running)
+            }
+            assert p.shown(outcome) == Run { outcome: .Done, output: "", errors: "" }
+        })?
+    }
+}
+
+test "malformed, oversized and unknown messages are dropped and the call goes on" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = [ORIGIN, "--socket", rig.server.path.clone()]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                send_to(p.input_far, "{not json")
+                send_to(p.input_far, [0xFFu8, 0xFE, 0x00])
+                send_to(p.input_far, "{\"type\":\"chat\",\"text\":\"hello\"}")
+                send_to(p.input_far, "{\"type\":\"speaking\",\"name\":\"\",\"start\":1}")
+                send_to(p.input_far, "{\"type\":\"roster\",\"names\":[\"${"a".repeat(FRAME_LIMIT)}\"]}")
+                send_to(p.input_far, "{\"type\":\"muted\",\"value\":true}")
+                let (first, call) = next_of(fake)
+                assert first == Option.Some(awaaz.remote.MeetSignal.Muted(true))
+                let c = rig.connect()
+                assert awaaz.remote.asked(mut c, .Status) == Option.Some(awaaz.remote.Event.Status(fake.report.clone()))
+                c.close()
+                send_raw(p.input_far, [5u8, 0, 0, 0, 0x7B])
+                awaaz.remote.close_files([p.input_far])
+                assert next_of(fake) == (Option.Some(awaaz.remote.MeetSignal.Left), call)
+                std.tasks.Task.join_ok(move running)
+            }
+            p.input_far = -1
+            assert p.shown(outcome) == Run { outcome: .Done, output: "", errors: "" }
+        })?
+    }
+}
+
+test "input that ends without left is taken as left" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let p = Pipes.new()
+            let words: Vec<str> = [ORIGIN, "--socket", rig.server.path.clone()]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                send_to(p.input_far, ROSTER)
+                let (_, call) = next_of(fake)
+                awaaz.remote.close_files([p.input_far])
+                assert next_of(fake) == (Option.Some(awaaz.remote.MeetSignal.Left), call)
+                std.tasks.Task.join_ok(move running)
+            }
+            p.input_far = -1
+            assert p.shown(outcome) == Run { outcome: .Done, output: "", errors: "" }
+        })?
+    }
+}
+
+test "a client that goes without left is taken as left" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let c = rig.connect()
+            awaaz.remote.say(mut c, .Muted(false))
+            let (_, call) = next_of(fake)
+            c.close()
+            assert next_of(fake) == (Option.Some(awaaz.remote.MeetSignal.Left), call)
+        })?
+    }
+}
+
+/// The helper's part until it has said everything that `messages` hold.
+fn handle(mut host: MeetHost, messages: [str]) needs { awaaz.remote.Sockets, std.Log } { host.take(frames_of(messages)) }
+
+/// Has the helper act on the app's side until `ch` brings something.
+fn tended<T: std.Portable>(mut host: MeetHost, ch: std.sync.Channel<T>) -> Option<T> needs { awaaz.remote.Sockets, std.sys.Clock, std.Log } {
+    let end = std.sys.Clock.now() + awaaz.remote.PATIENCE_NS
+    while std.sys.Clock.now() < end {
+        if ch.try_recv() is .Ok(got) { return .Some(got) }
+        let _ = host.tend(awaaz.remote.NO_FILE, .Some(1_000_000))
+    }
+    .None
+}
+
+fn tended_signal(mut host: MeetHost, fake: awaaz.remote.Fake) -> Option<awaaz.remote.MeetSignal> needs { awaaz.remote.Sockets, std.sys.Clock, std.Log } {
+    match tended(mut host, fake.signals) { .Some(got) => .Some(got.0.clone()), .None => .None }
+}
+
+test "the roster and mute are sent again when the app comes up mid call" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let null = awaaz.remote.opened("/dev/null")
+            let host = MeetHost.new("${rig.folder}/late.sock", null)
+            handle(mut host, [
+                ROSTER, "{\"type\":\"muted\",\"value\":false}", "{\"type\":\"speaking\",\"name\":\"Rin Kato\",\"start\":10}"
+                "{\"type\":\"stopped\",\"name\":\"Rin Kato\",\"end\":20}"
+            ])
+            assert (try std.os.rename(rig.server.path, "${rig.folder}/late.sock")) is .Ok(_)
+            handle(mut host, ["{\"type\":\"speaking\",\"name\":\"Ada Ode\",\"start\":30}"])
+            assert fake.next_signal() == Option.Some(roster())
+            assert fake.next_signal() == Option.Some(awaaz.remote.MeetSignal.Muted(false))
+            assert fake.next_signal() == Option.Some(awaaz.remote.MeetSignal.Speaking { name: "Ada Ode", start_ms: 30 })
+            handle(mut host, [LEFT])
+            host.end()
+            assert fake.next_signal() == Option.Some(awaaz.remote.MeetSignal.Left)
+            awaaz.remote.close_files([null])
+        })?
+    }
+}
+
+test "turning it on again brings the roster and mute back at once and loses no mark" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.new([.HearFiles], awaaz.remote.Shut { ask: true })
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let null = awaaz.remote.opened("/dev/null")
+            let host = MeetHost.new(rig.server.path, null)
+            handle(mut host, [ROSTER, "{\"type\":\"muted\",\"value\":true}"])
+            assert tended(mut host, fake.askings).map({ move a => a.what }) == Option.Some(awaaz.remote.AskKind.MeetCall)
+            fake.allow([.HearFiles, .MeetNames])
+            rig.server.grant([.MeetNames])
+            fake.ask_gate.open()
+            assert tended_signal(mut host, fake) == Option.Some(roster())
+            assert tended_signal(mut host, fake) == Option.Some(awaaz.remote.MeetSignal.Muted(true))
+            handle(mut host, ["{\"type\":\"speaking\",\"name\":\"Ada Ode\",\"start\":30}"])
+            assert tended_signal(mut host, fake) == Option.Some(awaaz.remote.MeetSignal.Speaking { name: "Ada Ode", start_ms: 30 })
+            handle(mut host, [LEFT])
+            host.end()
+            assert fake.next_signal() == Option.Some(awaaz.remote.MeetSignal.Left)
+            awaaz.remote.close_files([null])
+        })?
+    }
+}
+
+test "Meet signals are refused when Names from Meet is off" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.new([.HearFiles, .ReadTakes, .ChangeDictionary, .ControlRecording], awaaz.remote.Shut {})
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert awaaz.remote.asked(mut c, .Meet(.Muted(true))) == Option.Some(awaaz.remote.Event.Failed(.Off))
+            c.close()
+            let p = Pipes.new()
+            let words: Vec<str> = [ORIGIN, "--socket", rig.server.path.clone()]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                send_to(p.input_far, ROSTER)
+                send_to(p.input_far, LEFT)
+                std.tasks.Task.join_ok(move running)
+            }
+            assert p.shown(outcome).outcome == .Done
+            assert fake.signals.try_recv() is .Err(_)
+        })?
+    }
+}
+
+test "a transcribe is refused when only Names from Meet is on" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.new([.MeetNames], awaaz.remote.Shut {})
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let c = rig.connect()
+            assert awaaz.remote.asked_transcribe(mut c) == Option.Some(awaaz.remote.Event.Failed(.Off))
+            assert awaaz.remote.asked(mut c, .Status) == Option.Some(awaaz.remote.Event.Status(fake.report.clone()))
+            awaaz.remote.say(mut c, .Muted(true))
+            assert fake.next_signal() == Option.Some(awaaz.remote.MeetSignal.Muted(true))
+            c.close()
+        })?
+    }
+}
+
+test "with nothing allowed the helper finds no app and ends quietly" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            rig.server.stop()
+            let p = Pipes.new()
+            let words: Vec<str> = [ORIGIN, "--socket", rig.server.path.clone()]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                send_to(p.input_far, ROSTER)
+                send_to(p.input_far, LEFT)
+                std.tasks.Task.join_ok(move running)
+            }
+            assert p.shown(outcome) == Run { outcome: .Done, output: "", errors: "" }
+            assert !(std.sys.Fs.exists(rig.server.path) ?? true)
+        })?
+    }
+}
+
+test "another origin is refused before anything is read" {
+    provide { Machine } {
+        let run = ran(["chrome-extension://aaaabbbbccccddddeeeeffffgggghhhh/", "--socket", "/tmp/none.sock"])
+        assert run == Run { outcome: .Usage, output: "", errors: "awaaz answers only the Awaaz Meet extension.\n" }
+    }
+}
+
+test "the manifest names the helper and only the extension" {
+    provide { Machine } {
+        let run = ran(["meet-manifest"])
+        assert run.outcome == .Done
+        let m = std.json.Value.parse(run.output)?
+        assert text_in(m, "name") == "com.razah.awaaz.meet"
+        assert text_in(m, "type") == "stdio"
+        assert (awaaz.remote.texts_at(m, "allowed_origins") ?? .None) == Option.Some(["chrome-extension://blcliebjnpmobfcgbkaaoobiebhcjmoa/"])
+        assert text_in(m, "path") == place_in("/").executable
+    }
+}
+
+fn guests() -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..100u64 { out.push("Guest Number $i Of A Long Call") }
+    out
+}
+
+test "an offer past the outbox is dropped and the connection stays" {
+    provide { Machine } {
+        let dir = awaaz.remote.make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/remote.sock"
+        let listener = std.os.unix_listen(path, 4)?
+        defer std.os.close_quiet(move listener)
+        let client = awaaz.remote.RemoteClient.connect_with(path, 64 * 1024) ?? awaaz.remote.RemoteClient.none()
+        for _ in 0..300u64 { assert client.offer(.Meet(.Roster { names: guests(), code: .None })) }
+        let far = std.os.unix_accept(listener)?
+        defer std.os.close_quiet(move far)
+        std.os.write_all(far, awaaz.remote.event_line(.Failed(.Off)))?
+        assert awaaz.remote.next_event(mut client) == Option.Some(awaaz.remote.Event.Failed(.Off))
+        client.close()
+    }
+}
+
+test "an app that stops reading cannot keep the helper after left" {
+    provide { Machine } {
+        let dir = awaaz.remote.make_folder()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/remote.sock"
+        let listener = std.os.unix_listen(path, 4)?
+        defer std.os.close_quiet(move listener)
+        let named = ""
+        for guest in guests() { named = if named.is_empty() { "\"$guest\"" } else { "$named,\"$guest\"" } }
+        let roster = "{\"type\":\"roster\",\"names\":[$named]}"
+        let messages: Vec<str> = []
+        for _ in 0..40u64 { messages.push(roster.clone()) }
+        messages.push(LEFT.clone())
+        let null = awaaz.remote.opened("/dev/null")
+        let host = MeetHost.new(path, null)
+        host.drain_limit_ns = 200_000_000
+        let began = std.sys.Clock.now()
+        handle(mut host, messages)
+        assert host.left
+        host.end()
+        assert std.sys.Clock.now() - began < 10_000_000_000
+        awaaz.remote.close_files([null])
+    }
+}

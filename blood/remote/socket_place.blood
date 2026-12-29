@@ -1,0 +1,37 @@
+/// Where each app keeps its socket, so Awaaz and Awaaz Dev never share one.
+namespace awaaz.remote
+
+/// The socket's file name inside an app's data folder.
+pub const SOCKET_NAME: str = "remote.sock"
+
+/// The socket path for the Awaaz app with this bundle id under the person's home folder, or none for any other app.
+pub fn socket_path(bundle_id: str, home: str) -> Option<str> {
+    let folder = awaaz.core.DataFolder.from_bundle_id(bundle_id)?
+    .Some("$home/Library/Application Support/${folder.name()}/$SOCKET_NAME")
+}
+
+/// The socket path of the Awaaz app bundle that holds this executable, or none outside one.
+pub fn socket_path_beside(executable: str, home: str) -> Option<str> needs { std.sys.Fs } {
+    let real = std.path.resolve(executable) ?? executable.clone()
+    let folder = std.path.parent(real) ?? return .None
+    while folder.len() > 1 {
+        if folder.ends_with(".app") {
+            let info = std.sys.Fs.read_text("$folder/Contents/Info.plist") ?? return .None
+            return socket_path(bundle_id_in(info)?, home)
+        }
+        folder = std.path.parent(folder) ?? return .None
+    }
+    .None
+}
+
+/// The bundle id in an XML property list, which is what the app's own is.
+pub fn bundle_id_in(info: str) -> Option<str> {
+    let key = "<key>CFBundleIdentifier</key>"
+    let at = std.bytes.find(info, 0, info.len(), key)
+    if at == info.len() { return .None }
+    let open = std.bytes.find(info, at, info.len(), "<string>")
+    if open == info.len() || !info[at + key.len()..open].trim().is_empty() { return .None }
+    let close = std.bytes.find(info, open, info.len(), "</string>")
+    if close == info.len() { return .None }
+    .Some(info[open + 8..close].clone())
+}

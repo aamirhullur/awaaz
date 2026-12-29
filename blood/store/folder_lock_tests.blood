@@ -1,0 +1,97 @@
+// ADR 0013 D215
+namespace awaaz.store
+
+fn write_with_mode(path: str, mode: u32) -> str needs { Hands } fails { std.sys.IoError, std.os.Errno } {
+    let _ = try std.sys.Fs.create_dir_mode(std.path.parent(path) ?? "/", 0o755)
+    std.sys.Fs.write(path, std.bytes.of_str("sealed"))?
+    give_mode(path, mode)?
+    path.clone()
+}
+
+fn lock_all(folder: str) -> u64 needs { Hands } { FolderLock.apply(folder, { => true }, { (_: str, _: str) -> () => () }) }
+
+test "it tightens a loose folder and everything in it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let store = desk.path("Awaaz")
+        std.sys.Fs.create_dir(store)?
+        let takes = std.path.join(store, "takes")
+        let database = write_with_mode(std.path.join(store, "awaaz.sqlite"), 0o644)?
+        let wal = write_with_mode(std.path.join(store, "awaaz.sqlite-wal"), 0o666)?
+        let audio = write_with_mode(std.path.join(takes, "one.m4a.enc"), 0o644)?
+        let key = write_with_mode(std.path.join(store, "data.key.sealed"), 0o600)?
+        give_mode(takes, 0o755)?
+        give_mode(store, 0o777)?
+        assert lock_all(store) == 5
+        assert mode_bits(store)? == 0o700
+        assert mode_bits(takes)? == 0o700
+        for file in [database, wal, audio, key] { assert mode_bits(file)? == 0o600 }
+        assert lock_all(store) == 0
+    }
+}
+
+// ADR 0007 D68
+test "it sets the exact modes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let store = desk.path("Awaaz")
+        std.sys.Fs.create_dir(store)?
+        let read_only = write_with_mode(std.path.join(store, "awaaz.sqlite"), 0o400)?
+        give_mode(store, 0o700)?
+        assert lock_all(store) == 1
+        assert mode_bits(read_only)? == 0o600
+    }
+}
+
+// ADR 0007 D69
+test "it never follows a link" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let store = desk.path("Awaaz")
+        std.sys.Fs.create_dir(store)?
+        let folder = desk.path("outside")
+        let outside = write_with_mode(std.path.join(folder, "shared.txt"), 0o644)?
+        give_mode(folder, 0o755)?
+        std.sys.Fs.symlink(outside, std.path.join(store, "shared.txt"))?
+        std.sys.Fs.symlink(folder, std.path.join(store, "outside"))?
+        let _ = lock_all(store)
+        assert mode_bits(outside)? == 0o644
+        assert mode_bits(folder)? == 0o755
+    }
+}
+
+test "a missing folder changes nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        assert lock_all(desk.path("missing")) == 0
+    }
+}
+
+// ADR 0007 D70
+test "opening a store locks it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.save(new_take(START)?, .Some(random_bytes(100)?))?
+        desk.store.close()?
+        let root = desk.path("store")
+        let database = std.path.join(root, TakeStore.DATABASE_NAME)
+        let takes = std.path.join(root, "takes")
+        assert mode_bits(database)? == 0o600
+        let sealed = names_in(takes)?
+        assert sealed.len() == 1
+        assert mode_bits(std.path.join(takes, sealed[0]))? == 0o600
+        give_mode(database, 0o644)?
+        give_mode(takes, 0o755)?
+        give_mode(root, 0o755)?
+        let again = TakeStore.open_with(root, desk.key, true)?
+        defer again.release()
+        assert mode_bits(root)? == 0o700
+        assert mode_bits(takes)? == 0o700
+        assert mode_bits(database)? == 0o600
+    }
+}

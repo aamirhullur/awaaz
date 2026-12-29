@@ -1,0 +1,574 @@
+namespace awaaz.store
+
+const HOUR: i64 = 3_600_000
+
+fn rule(spoken: str, written: str) -> awaaz.core.Replacement { awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() } }
+
+fn typed(r: awaaz.core.Replacement) -> ReplacementRecord { ReplacementRecord { replacement: r.clone(), origin: .Typed } }
+
+fn never(heard: str, written: str, reason: awaaz.core.NeverLearnReason, at_ms: Option<i64>) -> awaaz.core.NeverLearnPair { awaaz.core.NeverLearnPair.new(heard, written, reason, at_ms) }
+
+fn pending(heard: str, written: str, take_id: std.Uuid, at_ms: i64) -> awaaz.core.PendingFix {
+    awaaz.core.PendingFix.new(awaaz.core.PendingFix { heard: heard.clone(), written: written.clone(), take_id, at_ms })
+}
+
+fn heard_sides(pairs: [awaaz.core.NeverLearnPair]) -> Vec<str> {
+    let out: Vec<str> = []
+    for pair in pairs { out.push(pair.heard.clone()) }
+    out
+}
+
+const TAKE: str = "00000000-0000-0000-0000-000000000001"
+
+fn undone(r: awaaz.core.Replacement, restored: Option<awaaz.core.Replacement>, never_learn: bool) -> LearnUndoOutcome { .Undone { rule: r.clone(), restored: restored.clone(), never_learn } }
+
+fn sql_rule() -> awaaz.core.Replacement { rule("sequel", "SQL") }
+fn etme() -> awaaz.core.Replacement { rule("etme", "Aetme") }
+
+fn spoken_of(s: TakeStore) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let out: Vec<str> = []
+    for r in s.vocabulary()?.replacements { out.push(r.spoken.clone()) }
+    out
+}
+
+fn teach(d: Desk, r: awaaz.core.Replacement) -> LearnOutcome needs { awaaz.db.Db } fails { TakeStoreError } { d.store.learn_replacement(r, FixPlace {}, START)? }
+
+test "replacements saved before learning are migrated as typed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        old_store(desk.path("old"), desk.key, "v3", "INSERT INTO replacements (spoken, written) VALUES ('sequel', 'SQL')")?
+        let store = TakeStore.open_with(desk.path("old"), desk.key, true)?
+        defer store.release()
+        assert store.replacement_records()? == [typed(sql_rule())]
+        assert store.vocabulary()?.replacements == [sql_rule()]
+        assert store.vocabulary()?.learned.len() == 0
+        assert store.never_learn_pairs()?.len() == 0
+        assert store.pending_fixes(.None)?.len() == 0
+    }
+}
+
+test "a typed replacement records when it was added" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_replacement(sql_rule(), START)?
+        desk.store.record_firings(["sequel"], START)?
+        desk.store.set_replacement(rule("sequel", "SQLite"), START + HOUR)?
+        let expected = typed(rule("sequel", "SQLite"))
+        expected.created_at_ms = .Some(START)
+        expected.fired_count = 1
+        expected.last_fired_at_ms = .Some(START)
+        assert desk.store.replacement_records()? == [expected]
+    }
+}
+
+test "learning adds a learned rule with where it came from" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = std.Uuid.parse(TAKE)?
+        desk.store.record_pending_fix(pending("Etme", "Aetme", std.Uuid.v4()?, START))?
+        desk.store.record_pending_fix(pending("other", "Other", std.Uuid.v4()?, START))?
+        let place = FixPlace { app_bundle_id: .Some("com.tinyspeck.slackmacgap"), app_name: .Some("Slack"), take_id: .Some(take) }
+        assert desk.store.learn_replacement(etme(), place, START)? == LearnOutcome.Added
+        assert desk.store.replacement_records()? == [ReplacementRecord { replacement: etme(), origin: .Learned, created_at_ms: .Some(START), app_bundle_id: .Some("com.tinyspeck.slackmacgap"), app_name: .Some("Slack"), take_id: .Some(take) }]
+        let v = desk.store.vocabulary()?
+        assert v.learned == ["etme"]
+        assert v.learned_replacements() == [etme()]
+        assert v.typed_replacements().len() == 0
+        let left = desk.store.pending_fixes(.None)?
+        assert left.len() == 1
+        assert left[0].heard == "other"
+        assert teach(desk, etme())? == LearnOutcome.Unchanged
+    }
+}
+
+test "a word a fix added keeps where it came from across a reopen" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = std.Uuid.parse(TAKE)?
+        assert desk.store.learn_word("5TROX", .Some("5 trox"), FixPlace { app_bundle_id: .Some("com.example.chat"), app_name: .Some("Chat"), take_id: .Some(take) }, START)?
+        desk.store.add_word("aevon", START)?
+        assert !desk.store.learn_word("aevon", .Some("avvon"), FixPlace {}, START)?
+        desk.store.close()?
+        let reopened = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer reopened.release()
+        assert reopened.word_records()? == [
+            WordRecord { word: "5TROX", origin: .Some(.Learned), heard: .Some("5 trox"), created_at_ms: .Some(START), app_bundle_id: .Some("com.example.chat"), app_name: .Some("Chat"), take_id: .Some(take) }
+            WordRecord { word: "aevon", origin: .Some(.Typed), created_at_ms: .Some(START) }
+        ]
+        assert reopened.vocabulary()?.words == ["5TROX", "aevon"]
+    }
+}
+
+test "a word saved before words kept history has none" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        old_store(desk.path("old"), desk.key, "v10", "INSERT INTO vocabulary_words (word) VALUES ('abaz')")?
+        let store = TakeStore.open_with(desk.path("old"), desk.key, true)?
+        defer store.release()
+        assert store.word_records()? == [WordRecord { word: "abaz" }]
+    }
+}
+
+test "removing a learned word never learns its pair" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = desk.store.learn_word("5TROX", .Some("5 trox"), FixPlace {}, START)?
+        desk.store.add_word("aevon", START)?
+        desk.store.remove_learned_word("5TROX", START)?
+        desk.store.remove_learned_word("aevon", START)?
+        assert desk.store.word_records()?.len() == 0
+        assert desk.store.never_learn_pairs()? == [never("5 trox", "5TROX", .Removed, .Some(START))]
+        assert desk.store.learn_health()?.removed == 1
+    }
+}
+
+test "removing every learned rule takes the learned words too" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = desk.store.learn_word("5TROX", .Some("5 trox"), FixPlace {}, START)?
+        desk.store.add_word("aevon", START)?
+        let _ = teach(desk, rule("zersal", "zercel"))?
+        assert desk.store.remove_learned_replacements()? == 2
+        assert desk.store.vocabulary()?.words == ["aevon"]
+        assert desk.store.never_learn_pairs()?.len() == 0
+    }
+}
+
+test "learning never overwrites a typed rule in any case" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let mine = rule("Etme", "Mount Etme")
+        desk.store.set_replacement(mine, START)?
+        assert teach(desk, etme())? == LearnOutcome.KeptTyped(mine.clone())
+        assert desk.store.vocabulary()?.replacements == [mine]
+    }
+}
+
+test "learning over a learned rule keeps it for undo" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let loud = rule("etme", "AETME")
+        let _ = teach(desk, etme())?
+        assert teach(desk, loud)? == LearnOutcome.Replaced { previous: etme() }
+        assert desk.store.replacement_records()?[0].previous_written == Option.Some("Aetme")
+        assert desk.store.undo_learned("etme", START)? == undone(loud, .Some(etme()), false)
+        assert desk.store.vocabulary()?.replacements == [etme()]
+        assert desk.store.vocabulary()?.learned == ["etme"]
+        assert desk.store.replacement_records()?[0].previous_written is .None
+    }
+}
+
+test "undoing a replaced rule brings back its own history" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = std.Uuid.parse(TAKE)?
+        let other = std.Uuid.parse("00000000-0000-0000-0000-000000000002")?
+        let _ = desk.store.learn_replacement(etme(), FixPlace { app_bundle_id: .Some("com.apple.mail"), app_name: .Some("Mail"), take_id: .Some(take) }, START)?
+        let _ = desk.store.record_revert("etme", START)?
+        let _ = desk.store.learn_replacement(rule("etme", "AETME"), FixPlace { app_bundle_id: .Some("com.tinyspeck.slack"), app_name: .Some("Slack"), take_id: .Some(other) }, START + HOUR)?
+        let _ = desk.store.undo_learned("etme", START)?
+        let record = desk.store.replacement_records()?[0].clone()
+        assert record.replacement == etme()
+        assert record.created_at_ms == Option.Some(START)
+        assert record.app_bundle_id == Option.Some("com.apple.mail")
+        assert record.app_name == Option.Some("Mail")
+        assert record.take_id == Option.Some(take)
+        assert record.times_reverted == 1
+        assert !record.feeds_matcher()
+    }
+}
+
+// ADR 0009 D105
+test "the same change undone in two phrases is never learned" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let squash = rule("squash march", "squash merge")
+        let please = rule("please march", "please merge")
+        let _ = teach(desk, squash)?
+        assert desk.store.undo_learned("squash march", START)? == undone(squash, .None, false)
+        let _ = teach(desk, please)?
+        assert desk.store.undo_learned("please march", START)? == undone(please, .None, true)
+        assert desk.store.never_learn_pairs()? == [never("please march", "please merge", .UndoneTwice, .Some(START))]
+    }
+}
+
+test "undo never touches a typed rule" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_replacement(sql_rule(), START)?
+        assert desk.store.undo_learned("sequel", START)? == LearnUndoOutcome.NotLearned
+        assert desk.store.vocabulary()?.replacements.len() == 1
+    }
+}
+
+test "remove can add the pair to never learn" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = teach(desk, etme())?
+        desk.store.set_replacement(sql_rule(), START)?
+        desk.store.remove_replacement_on_page("etme", true, START)?
+        desk.store.remove_replacement_on_page("sequel", false, START)?
+        desk.store.remove_replacement_on_page("never there", true, START)?
+        assert desk.store.vocabulary()?.replacements.len() == 0
+        assert desk.store.never_learn_pairs()? == [never("etme", "Aetme", .Removed, .Some(START))]
+        assert desk.store.vocabulary()?.never_learn == desk.store.never_learn_pairs()?
+    }
+}
+
+// ADR 0009 D106
+test "editing a learned rule makes it typed and keeps its history" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = desk.store.learn_replacement(etme(), FixPlace { app_bundle_id: .Some("com.tinyspeck.slack"), app_name: .Some("Slack"), take_id: .Some(std.Uuid.parse(TAKE)?) }, START)?
+        desk.store.record_firings(["etme"], START)?
+        let _ = desk.store.record_revert("etme", START)?
+        let edited = START + 60_000
+        desk.store.set_replacement(rule("etme", "Aetme Inc"), edited)?
+        assert desk.store.replacement_records()? == [ReplacementRecord { replacement: rule("etme", "Aetme Inc"), origin: .Typed, created_at_ms: .Some(edited), fired_count: 1, last_fired_at_ms: .Some(START), times_reverted: 1 }]
+        assert desk.store.vocabulary()?.learned.len() == 0
+    }
+}
+
+test "removing every learned rule is a clean slate" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_replacement(sql_rule(), START)?
+        let _ = teach(desk, etme())?
+        let _ = desk.store.undo_learned("etme", START)?
+        let _ = teach(desk, etme())?
+        let _ = teach(desk, rule("post grass", "Postgres"))?
+        desk.store.add_never_learn(never("cash", "cache", .Removed, .None))?
+        assert desk.store.remove_learned_replacements()? == 2
+        assert spoken_of(desk.store)? == ["sequel"]
+        // ADR 0009 D107
+        assert heard_sides(desk.store.never_learn_pairs()?) == ["cash"]
+        let _ = teach(desk, etme())?
+        assert desk.store.undo_learned("etme", START)? == undone(etme(), .None, false)
+    }
+}
+
+test "the clean slate forgets undos of a spelling that was replaced" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let second = rule("etme", "Etme")
+        let _ = teach(desk, etme())?
+        let _ = teach(desk, second)?
+        let _ = desk.store.undo_learned("etme", START)?
+        assert desk.store.remove_learned_replacements()? == 1
+        let _ = teach(desk, second)?
+        assert desk.store.undo_learned("etme", START)? == undone(second, .None, false)
+        assert desk.store.never_learn_pairs()?.len() == 0
+    }
+}
+
+test "the health line counts what learning did" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let s: view TakeStore = desk.store
+        assert s.learn_health()? == LearnHealth {}
+        let later = START + 60_000
+        let nowhere = FixPlace {}
+        let _ = s.learn_replacement(rule("post grass", "Postgres"), nowhere, START)?
+        let _ = s.learn_replacement(etme(), nowhere, later)?
+        let _ = s.learn_replacement(etme(), nowhere, later)?
+        s.set_replacement(sql_rule(), later)?
+        s.record_firings(["etme", "sequel", "etme"], later)?
+        let _ = s.record_revert("etme", later)?
+        let _ = s.record_revert("sequel", later)?
+        let _ = s.undo_learned("post grass", later)?
+        s.record_put_back(later)?
+        s.remove_replacement_on_page("sequel", true, later)?
+        let _ = s.learn_replacement(rule("cube cuddle", "kubectl"), nowhere, later)?
+        s.remove_replacement_on_page("cube cuddle", false, later)?
+        s.remove_replacement_on_page("etme", true, later)?
+        assert s.learn_health()? == LearnHealth { learned: 3, undone: 1, removed: 1, put_back: 1, fired: 2, reverted: 1, since_ms: .Some(START) }
+    }
+}
+
+test "an import is not counted as learning" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = desk.store.merge(Vocabulary { replacements: [etme()], learned: ["etme"] }, START)?
+        assert desk.store.vocabulary()?.learned == ["etme"]
+        assert desk.store.learn_health()? == LearnHealth {}
+    }
+}
+
+test "a typed rule clears its pair from never learn and replaces a learned one" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = teach(desk, etme())?
+        desk.store.add_never_learn(never("Etme", "AETME", .Removed, .None))?
+        desk.store.add_never_learn(never("post grass", "Postgres", .Removed, .None))?
+        desk.store.set_replacement(rule("Etme", "Aetme"), START)?
+        assert heard_sides(desk.store.never_learn_pairs()?) == ["post grass"]
+        let records = desk.store.replacement_records()?
+        assert records.len() == 1
+        assert records[0].replacement.spoken == "Etme"
+        assert records[0].origin == .Typed
+    }
+}
+
+test "never learn adds, updates and removes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.add_never_learn(never("Etme", "Aetme", .Removed, .None))?
+        desk.store.add_never_learn(never("etme", "aetme", .UndoneTwice, .Some(START)))?
+        assert desk.store.never_learn_pairs()? == [never("etme", "aetme", .UndoneTwice, .Some(START))]
+        desk.store.remove_never_learn("ETME", "Aetme")?
+        desk.store.remove_never_learn("never", "there")?
+        assert desk.store.never_learn_pairs()?.len() == 0
+    }
+}
+
+// ADR 0009 D108
+test "a pair let back in starts from no undos" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for _ in 0..2 {
+            let _ = teach(desk, etme())?
+            let _ = desk.store.undo_learned("etme", START)?
+        }
+        assert desk.store.never_learn_pairs()?.len() == 1
+        desk.store.remove_never_learn("etme", "Aetme")?
+        let _ = teach(desk, etme())?
+        assert desk.store.undo_learned("etme", START)? == undone(etme(), .None, false)
+        assert desk.store.never_learn_pairs()?.len() == 0
+    }
+}
+
+test "a typed rule forgets the pair's undos" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for _ in 0..2 {
+            let _ = teach(desk, etme())?
+            let _ = desk.store.undo_learned("etme", START)?
+        }
+        desk.store.set_replacement(etme(), START)?
+        desk.store.remove_replacement("etme")?
+        assert desk.store.never_learn_pairs()?.len() == 0
+        let _ = teach(desk, etme())?
+        assert desk.store.undo_learned("etme", START)? == undone(etme(), .None, false)
+        assert desk.store.never_learn_pairs()?.len() == 0
+    }
+}
+
+// ADR 0009 D109
+test "deleting a take drops its pending fixes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        desk.store.save(take, .None)?
+        let other = pending("post grass", "Postgres", std.Uuid.v4()?, START)
+        desk.store.record_pending_fix(pending("etme", "Aetme", take.id, START))?
+        desk.store.record_pending_fix(other)?
+        desk.store.delete(take.id)?
+        assert desk.store.pending_fixes(.None)? == [other]
+    }
+}
+
+test "pending fixes of takes list only those takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let one = pending("etme", "Aetme", std.Uuid.v4()?, START)
+        let two = pending("jira", "Jira", std.Uuid.v4()?, START)
+        desk.store.record_pending_fix(one)?
+        desk.store.record_pending_fix(two)?
+        desk.store.record_pending_fix(pending("post grass", "Postgres", std.Uuid.v4()?, START))?
+        let ids: [std.Uuid; 2] = [one.take_id, two.take_id]
+        assert desk.store.pending_fixes_of(ids)? == [one, two]
+        assert desk.store.pending_fixes_of([])?.len() == 0
+    }
+}
+
+test "pending fixes are recorded, listed and expire" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let old = pending("Etme", "Aetme", std.Uuid.v4()?, START)
+        old.app_bundle_id = .Some("com.apple.Notes")
+        old.app_name = .Some("Notes")
+        let recent = pending("etme", "Aetme", std.Uuid.v4()?, START + 24 * HOUR)
+        let other = pending("post grass", "Postgres", std.Uuid.v4()?, START + HOUR)
+        desk.store.record_pending_fix(recent)?
+        desk.store.record_pending_fix(old)?
+        desk.store.record_pending_fix(other)?
+        assert desk.store.pending_fixes(.None)? == [old.clone(), other.clone(), recent.clone()]
+        assert desk.store.pending_fixes(.Some("ETME"))? == [old, recent.clone()]
+        assert desk.store.expire_pending_fixes(START + 60_000)? == 1
+        assert desk.store.pending_fixes(.None)? == [other, recent]
+    }
+}
+
+test "firings and reverts are counted" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = teach(desk, etme())?
+        desk.store.record_firings(["etme", "never there"], START)?
+        desk.store.record_firings(["etme"], START + 10_000)?
+        assert desk.store.record_revert("etme", START)? == 1
+        assert desk.store.record_revert("never there", START)? == 0
+        let record = desk.store.replacement_records()?[0].clone()
+        assert record.fired_count == 2
+        assert record.last_fired_at_ms == Option.Some(START + 10_000)
+        assert record.times_reverted == 1
+        assert !record.feeds_matcher()
+    }
+}
+
+test "a learned rule feeds the matcher until it is changed back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = teach(desk, rule("zersal", "zercel"))?
+        assert desk.store.replacement_records()?[0].feeds_matcher()
+        let _ = desk.store.record_revert("zersal", START)?
+        assert !desk.store.replacement_records()?[0].feeds_matcher()
+    }
+}
+
+fn noticed(outcomes: [FixOutcome]) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for o in outcomes { out.push(o.noticed) }
+    out
+}
+
+test "fix outcomes are kept by take and go with it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let s: view TakeStore = desk.store
+        let take = new_take(START)?
+        s.save_file(take, .None)?
+        let other = std.Uuid.v4()?
+        let learned = FixOutcome { take_id: take.id, kind: .Learned, pasted: "Etme", typed: "Aetme", spoken: .Some("etme"), written: .Some("Aetme"), range: .Some(awaaz.core.Range { lo: 9, hi: 13 }), at_ms: START }
+        let word = FixOutcome { take_id: take.id, kind: .AddedWord, pasted: "Mark", typed: "Marc", spoken: .Some("Mark"), written: .Some("Marc"), range: .Some(awaaz.core.Range { lo: 7, hi: 11 }), at_ms: START + 1000 }
+        let removed = FixOutcome { take_id: other, kind: .RuleRemoved, pasted: "Aetme", typed: "Etme", spoken: .Some("etme"), written: .Some("Aetme"), reverts: 2, at_ms: START }
+        s.record_fix_outcome(learned)?
+        s.record_fix_outcome(word)?
+        s.record_fix_outcome(removed)?
+        assert s.fix_outcomes([take.id])? == [learned, word]
+        assert s.fix_outcomes([other])? == [removed.clone()]
+        assert s.fix_outcomes([])?.len() == 0
+
+        s.set_fix_outcomes_noticed(true, [take.id, other])?
+        assert noticed(s.fix_outcomes([take.id])?) == [true, true]
+        assert noticed(s.fix_outcomes([other])?) == [false]
+        s.set_fix_outcomes_noticed(false, [take.id])?
+        assert noticed(s.fix_outcomes([take.id])?) == [false, false]
+
+        s.delete(take.id)?
+        assert s.fix_outcomes([take.id])?.len() == 0
+        assert s.fix_outcomes([other])? == [removed]
+    }
+}
+
+test "heard transcripts are the raw text newest first" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let first = new_take(START)?
+        let second = new_take(START + 60_000)?
+        desk.store.save(first, .None)?
+        desk.store.save(second, .None)?
+        assert desk.store.heard_transcripts([], .None)? == [
+            awaaz.core.HeardTranscript { take_id: second.id, started_at_ms: second.started_at_ms, text: "um hello world" }
+            awaaz.core.HeardTranscript { take_id: first.id, started_at_ms: first.started_at_ms, text: "um hello world" }
+        ]
+        let late = desk.store.heard_transcripts([], .Some(START + 1000))?
+        assert late.len() == 1
+        assert late[0].take_id == second.id
+    }
+}
+
+fn held(s: TakeStore, pieces: [str]) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let out: Vec<str> = []
+    for t in s.heard_transcripts(pieces, .None)? { out.push(t.text.clone()) }
+    out
+}
+
+// ADR 0009 D203
+test "heard transcripts hold every piece as it is written" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let texts: [str; 8] = ["ask Etme about 100% of it", "ask etme about 1000 of it", "ETME ask", "ask about it", "a_b", "acb", "a\\b", "note\0 etme"]
+        for i in 0..texts.len() {
+            let take = new_take(START - i.to_i64() * 1000)?
+            take.raw_text = texts[i].clone()
+            desk.store.save(take, .None)?
+        }
+        let s: view TakeStore = desk.store
+        assert held(s, ["etme"])? == texts[0..3]
+        assert held(s, ["ask", "etme"])? == texts[0..3]
+        assert held(s, ["etme", "about"])? == texts[0..2]
+        assert held(s, ["100%"])? == texts[0..1]
+        assert held(s, ["a_b"])? == ["a_b"]
+        assert held(s, ["a\\b"])? == ["a\\b"]
+        assert held(s, ["nowhere"])?.len() == 0
+        assert held(s, ["note"])? == ["note"]
+    }
+}
+
+test "a merge adds, and carries never learn as deletions" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.set_replacement(sql_rule(), START)?
+        let _ = teach(desk, etme())?
+        let _ = teach(desk, rule("cube cuddle", "kubectl"))?
+        let file = Vocabulary {
+            words: ["Awaaz"]
+            replacements: [rule("post grass", "Postgres"), rule("Sequel", "Postgres SQL"), rule("see vix", "cvix")]
+            snippets: [awaaz.core.Snippet { trigger: "my email", text: "a@example.com" }]
+            learned: ["post grass", "Sequel"]
+            never_learn: [never("Etme", "Aetme", .Removed, .Some(START))]
+        }
+        assert desk.store.merge(file, START)? == VocabularyMerge { words: 1, replacements: 2, snippets: 1, never_learn: 1, removed: 1 }
+        let v = desk.store.vocabulary()?
+        assert v.words == ["Awaaz"]
+        assert v.replacements == [rule("cube cuddle", "kubectl"), rule("post grass", "Postgres"), rule("see vix", "cvix"), sql_rule()]
+        assert v.learned == ["cube cuddle", "post grass"]
+        assert v.snippets == file.snippets
+        assert v.never_learn == file.never_learn
+    }
+}
+
+test "a file from before learning still decodes" {
+    let v = Vocabulary.from_json(std.json.Cursor.new(r#"{"replacements":[{"spoken":"sequel","written":"SQL"}],"snippets":[],"words":["Awaaz"]}"#))?
+    assert v == Vocabulary { words: ["Awaaz"], replacements: [sql_rule()] }
+}
+
+test "a vocabulary round trips through JSON" {
+    let v = Vocabulary { words: ["Awaaz"], replacements: [etme()], learned: ["etme"], never_learn: [never("cash", "cache", .UndoneTwice, .Some(START))] }
+    let w = JsonWriter.compact()
+    write_vocabulary(mut w, v)
+    assert Vocabulary.from_json(std.json.Cursor.new(w.finish()))? == v
+    let newer = Vocabulary.from_json(std.json.Cursor.new(r#"{"words":[],"replacements":[],"snippets":[],"neverLearn":[{"heard":"a","written":"b","reason":"something newer"}]}"#))?
+    assert newer.never_learn == [never("a", "b", .Removed, .None)]
+}

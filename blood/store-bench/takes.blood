@@ -1,0 +1,78 @@
+/// The takes that every run stores, the same ones for the same seed on any machine and in either language.
+namespace awaaz.store.bench
+
+/// SplitMix64, as `SeededGenerator` of TakeSearchStoreTests has it.
+pub struct Dice { pub state: u64 }
+
+pub fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state.wrapping_add(0x9E37_79B9_7F4A_7C15)
+    let mixed = d.state
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB)
+    mixed ^ (mixed >> 31)
+}
+
+/// 64 words, so six bits of a number choose one.
+pub const WORDS: [str; 64] = [
+    "the", "a", "of", "to", "and", "in", "that", "we", "is", "it", "for", "on", "with", "as", "this", "at"
+    "meeting", "report", "window", "server", "budget", "river", "garden", "engine", "letter", "paper", "market", "summer", "winter", "bridge", "signal", "number"
+    "please", "send", "write", "check", "review", "update", "schedule", "remember", "finish", "start", "change", "move", "open", "close", "build", "test"
+    "tomorrow", "today", "yesterday", "morning", "evening", "quickly", "slowly", "again", "never", "always", "maybe", "about", "before", "after", "under", "over"
+]
+
+pub const APPS: [(str, str); 4] = [("com.apple.Notes", "Notes"), ("com.apple.mail", "Mail"), ("com.apple.Safari", "Safari"), ("com.apple.TextEdit", "TextEdit")]
+
+/// When the first take starts; each later one starts a minute after the one before.
+pub const START_MS: i64 = 1_758_307_200_000
+
+/// Take `i`. The numbers are drawn in this order: two for the id, one for how many words, one for each word, one for the app, one for each level.
+pub fn take_at(i: u64, mut dice: Dice) -> awaaz.store.TakeRecord {
+    let id = id_of(dice.next(), dice.next())
+    let count = 5 + dice.next() % 36
+    let raw = ""
+    for n in 0..count {
+        if n > 0 { raw.push(" ") }
+        raw.push(WORDS[dice.next() & 63])
+    }
+    let final_text = sentence(raw)
+    let app = dice.next() & 3
+    let levels: Vec<u8> = Vec.with_capacity(count * 5)
+    for _ in 0..count * 5 { levels.push((dice.next() >> 56).to_u8()) }
+    awaaz.store.TakeRecord {
+        id, started_at_ms: START_MS + i.to_i64() * 60_000, duration_ms: count.to_i64() * 400, raw_text: raw, final_text, mode: .Dictate
+        app_bundle_id: .Some(APPS[app].0.clone()), app_name: .Some(APPS[app].1.clone()), window_title: .Some("Untitled"), levels
+        microphone: .Some("MacBook Pro Microphone"), microphone_transport: .Some("builtIn")
+    }
+}
+
+/// The words with a capital first letter and a full stop.
+priv fn sentence(raw: str) -> str {
+    let out = ""
+    out.push(raw[0..1].upper())
+    out.push(raw[1..raw.len()])
+    out.push(".")
+    out
+}
+
+/// A random UUID (version 4) whose bytes are the two numbers, the most significant first.
+pub fn id_of(high: u64, low: u64) -> std.Uuid {
+    std.Uuid { hi: (high & 0xFFFF_FFFF_FFFF_0FFF) | 0x4000, lo: (low & 0x3FFF_FFFF_FFFF_FFFF) | 0x8000_0000_0000_0000 }
+}
+
+/// One number for a list of takes, to compare two languages' takes by: FNV-1a over each take's id in capitals, raw text, final text and levels.
+pub fn digest(takes: [awaaz.store.TakeRecord]) -> u64 {
+    let h: u64 = 0xCBF2_9CE4_8422_2325
+    for take in takes {
+        h = folded(h, std.bytes.of_str(awaaz.core.uuid_text(take.id)))
+        h = folded(h, std.bytes.of_str(take.raw_text))
+        h = folded(h, std.bytes.of_str(take.final_text))
+        h = folded(h, take.levels)
+    }
+    h
+}
+
+priv fn folded(from: u64, bytes: [u8]) -> u64 {
+    let h = from
+    for b in bytes { h = (h ^ b.to_u64()).wrapping_mul(0x100_0000_01B3) }
+    h
+}

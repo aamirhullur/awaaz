@@ -1,0 +1,179 @@
+namespace awaaz.remote
+
+/// A message the app sends back, one JSON line each.
+@derive(Eq, Show)
+pub enum Event {
+    Status(RemoteStatus)
+    Update(TranscriptUpdate)
+    Finished(Transcript)
+    Failed(TranscribeFailure)
+    Rejected(Rejection)
+    /// One meeting's fields, in a list or ahead of its lines.
+    Meeting(MeetingInfo)
+    /// One line of the meeting before it.
+    MeetingLine(MeetingLine)
+    /// A piece of a text answer; the pieces join with nothing between them.
+    Text(str)
+    /// Ends a read; every event of its answer came before it.
+    Done
+}
+
+/// What the running app reports about itself.
+@derive(Eq, Show)
+pub struct RemoteStatus {
+    /// The app's version, as its bundle shows it.
+    pub app_version: str
+    /// Whether the English models can hear now.
+    pub english: ModelState
+    /// True while a request sent now would be answered busy: a take or a request holds the recognizer, a cancelled request is still being put away, or a meeting is ending.
+    pub take_running: bool
+}
+
+/// Whether a set of models is loaded.
+@derive(Copy, Eq, Show)
+pub enum ModelState { Ready, Preparing, Missing }
+
+/// The text heard so far; a later update may change any of it.
+@derive(Eq, Show)
+pub struct TranscriptUpdate {
+    /// Everything heard so far, replacing the text of the update before it.
+    pub text: str
+}
+
+/// The final text of a request.
+@derive(Eq, Show)
+pub struct Transcript {
+    /// The text, shaped or raw as the request asked.
+    pub text: str
+    /// How much audio was heard.
+    pub heard_ns: u64
+    /// The engine that heard it.
+    pub engine: Engine
+}
+
+/// The recognizer that heard a request.
+@derive(Copy, Eq, Show)
+pub enum Engine { Parakeet, Apple }
+
+/// Why a request ended without its answer.
+@derive(Copy, Eq, Show)
+pub enum TranscribeFailure {
+    Busy
+    ModelsPreparing
+    FileUnreadable
+    UnsupportedAudio
+    /// The app has no speech model on this Mac for the locale asked for.
+    UnsupportedLocale
+    /// The file is longer than the app hears in one request.
+    TooLong
+    Off
+    /// The meeting asked for is not in the store.
+    NotFound
+    Cancelled
+    /// The speech engine got stuck on this request or an earlier take or request; reopening Awaaz frees it.
+    Stuck
+    Internal
+}
+
+/// Why a line was refused before it became a request.
+@derive(Copy, Eq, Show)
+pub enum Rejection {
+    UnreadableLine
+    NewerProtocol
+    LineTooLong
+    /// A transcribe line came without exactly one open file descriptor.
+    NoFile
+}
+
+/// Why the server could not start or a client could not connect.
+@derive(Eq, Show)
+pub enum RemoteError {
+    PathTooLong
+    AlreadyRunning
+    NotRunning
+    /// The path holds something that is not this server's socket; it is left alone.
+    Occupied(str)
+    /// The socket's folder is missing, a link, not the user's own, or open to others.
+    UnsafeFolder(str)
+    System { call: str, errno: i32 }
+}
+
+/// How far along a meeting is.
+@derive(Copy, Eq, Show)
+pub enum MeetingState { Recording, Sorting, Ready, Interrupted }
+
+/// One meeting's fields, as a list or a meeting's header sends them.
+@derive(Eq, Show)
+pub struct MeetingInfo {
+    pub id: std.Uuid
+    pub started_ms: i64
+    /// None while it records, or when the app stopped first.
+    pub ended_ms: Option<i64> = .None
+    /// Its title, or the call app's name and the word call.
+    pub title: str
+    /// The call app's name, when it is known.
+    pub app: Option<str> = .None
+    /// Its length, rounded to whole minutes.
+    pub minutes: i64
+    pub state: MeetingState
+    pub line_count: i64
+    /// The names of the other people in it, without the person's own.
+    pub people: Vec<str> = []
+    /// The moments the person marked, in seconds from its start; none in a list.
+    pub marks: Option<Vec<f64>> = .None
+}
+
+/// Which recording a line was heard on: the person's microphone, or the call app's audio.
+@derive(Copy, Eq, Show)
+pub enum LineTrack { You, Them }
+
+/// One line of a meeting, as a script compares it.
+@derive(Eq, Show)
+pub struct MeetingLine {
+    /// Seconds from the meeting's start.
+    pub start: f64
+    pub end: f64
+    pub track: LineTrack
+    /// The name the Meetings page shows for its voice, such as You, Priya, Speaker 2 or Them.
+    pub speaker: str
+    /// The voice's id; none before its voices are sorted.
+    pub speaker_id: Option<std.Uuid> = .None
+    pub text: str
+    /// The moments the person marked while it was said, in seconds from the meeting's start.
+    pub marks: Vec<f64> = []
+}
+
+/// A read's answer: its events go out one line each as the client reads them, and `Done` ends it.
+@derive(Eq, Show)
+pub struct Reply {
+    /// The events in the order they are sent, `Done` not included.
+    pub events: Vec<Event> = []
+}
+
+// ADR 0015 D15
+pub const PIECE_LIMIT: u64 = 16 * 1024
+
+/// Adds text as text events of at most 16 KiB each, cut only between characters.
+pub fn Reply.append_text(mut r: Reply, text: str) {
+    let start: u64 = 0
+    while start < text.len() {
+        let end = piece_end(text, start)
+        r.events.push(.Text(text[start..end].clone()))
+        start = end
+    }
+}
+
+/// The last character boundary at most a piece past `start`, or the end of a character longer than that.
+priv fn piece_end(text: str, start: u64) -> u64 {
+    if text.len() - start <= PIECE_LIMIT { return text.len() }
+    let limit = start + PIECE_LIMIT
+    // Two ASCII bytes are two characters, all but a carriage return and its newline.
+    let end = limit
+    while end > start && !(text.byte(end) < 0x80 && text.byte(end - 1) < 0x80 && text.byte(end) != '\n') { end -= 1 }
+    while end < limit {
+        let next = std.text.next_grapheme_bytes(text, end)
+        if next > limit { return if end > start { end } else { next } }
+        end = next
+    }
+    end
+}

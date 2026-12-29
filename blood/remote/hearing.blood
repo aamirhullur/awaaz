@@ -1,0 +1,23 @@
+namespace awaaz.remote
+
+/// What the app does for the server: report itself, hear a file with its loaded models and read its meetings. The server calls it from several tasks at once.
+pub shareable service RemoteHearing {
+    /// Reports the app's version, its models and whether a take is running.
+    fn status() -> RemoteStatus
+
+    /// Hears the open file `audio`, calling `server.update(call, ...)` before it returns; the server closes `audio` after. It fails `Cancelled` soon after `server.is_cancelled(call)` turns true.
+    fn transcribe(request: TranscribeRequest, audio: i32, server: RemoteServer, call: RemoteCall) -> Transcript fails { TranscribeFailure }
+
+    /// Whether the person lets other apps make this request; the server asks before serving each one that needs a switch, served or not.
+    fn allows(ask: Ask) -> bool
+
+    /// Reads meetings without changing them; fails `NotFound` for a meeting the store does not hold.
+    fn meetings(request: MeetingsRequest) -> Reply fails { TranscribeFailure }
+
+    /// Takes one signal from a Meet call, in the order it was sent; `call` is the same for every signal of one connection, which ends with left.
+    fn meet(signal: MeetSignal, call: u64)
+}
+
+/// One transcribe the server runs.
+@derive(Copy)
+pub struct RemoteCall { id: u64, token: u64, live: bool }

@@ -1,0 +1,6 @@
+/// `awaaz.relaunch`: what the helper that waits for the app to end decides, and what it remembers (Sources/AwaazRelaunch).
+Package {
+    name: "awaaz.relaunch"
+    caps: []
+    deps: [Dep { name: "awaaz.core" }]
+}

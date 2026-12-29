@@ -1,0 +1,115 @@
+/// The layers of awaaz.live, driven through the services they answer.
+namespace awaaz.probe
+
+/// `FocusReading` and `FieldEditing` in TextEdit, as an undo uses them.
+priv fn live_field() -> Outcome needs { awaaz.insert.FocusReading, awaaz.insert.FieldEditing, awaaz.insert.WatchedFields, awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    let wrong = Vec.new<str>()
+    let snapshot = awaaz.insert.FocusReading.snapshot(true)
+    if snapshot is .Some(s) {
+        if !s.is_editable || s.is_secure { wrong.push("the snapshot is not of an open text field") }
+        if s.caret_frame.is_none() { wrong.push("no caret frame") }
+    } else { wrong.push("no snapshot") }
+    if awaaz.insert.FocusReading.class_names() is .Some(names) && names.len() > 0 { wrong.push("web class names in TextEdit") }
+    if awaaz.insert.FieldEditing.frontmost_bundle_id() != .Some("com.apple.TextEdit") { wrong.push("another app is in front") }
+    let .Some(field) = awaaz.insert.FieldEditing.focused_field(.None) else { return failed("no focused field") }
+    let .Some(r) = field.element else { return failed("the field has no name") }
+    if awaaz.insert.WatchedFields.focused() != .Some(r) { wrong.push("the same field has two ids") }
+    let word = awaaz.core.Range { lo: 4, hi: 9 }
+    if !awaaz.insert.FieldEditing.watch_selection(r) { wrong.push("selection not watched") }
+    if !awaaz.insert.FieldEditing.select(word, r) { wrong.push("select refused") }
+    // The notification comes through this thread's run loop, so it runs before the wait.
+    awaaz.appkit.pump_app(0.5)
+    if !awaaz.insert.FieldEditing.wait_selection_change(r, 1_000_000_000) { wrong.push("no selection change heard") }
+    if awaaz.insert.FieldEditing.selected_range(r) != .Some(word) { wrong.push("wrong selection") }
+    awaaz.insert.FieldEditing.unwatch_selection(r)
+    if !awaaz.insert.FieldEditing.replace_selection("slow", r) { wrong.push("replace refused") }
+    let after = (try awaaz.insert.WatchedFields.value(r)).ok() ?? ""
+    if !after.starts_with("The slow brown fox.") { wrong.push("after the edit: ${after.len()} bytes") }
+    if wrong.is_empty() { passed("read, selected, heard and replaced through the services") } else { failed(std.text.join(wrong, "; ")) }
+}
+
+priv fn with_live_field(may_hide: bool) -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers,
+} {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Ok(fields) = try awaaz.live.Fields.new(pipe, may_hide) else { return failed("no pipe") }
+    let reader = awaaz.live.FocusReader.new()
+    let result = provide { awaaz.live.LiveFields(fields), awaaz.live.LiveFieldEditing(fields) } {
+        provide { awaaz.live.LiveFocus(fields, reader) } { live_field() }
+    }
+    awaaz.live.FocusReader.close(move reader)
+    awaaz.live.Fields.close(move fields)
+    result
+}
+
+pub fn check_live_field() -> Outcome needs {
+    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, std.sys.Process, std.sys.Fs, std.sys.Clock,
+} {
+    if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
+    let .Some(pid) = open_editor("awaaz-probe-live") else { return failed("TextEdit did not come to the front, or was open") }
+    let result = with_live_field(awaaz.input.may_hide_focus())
+    let _ = Program.kill(pid, 9)
+    result
+}
+
+/// Pastes through the services into TextEdit with a real Command V, then puts the clipboard back.
+pub fn check_live_paste() -> Outcome needs {
+    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.input.Ax, awaaz.input.Keys, std.sys.Process, std.sys.Fs, std.sys.Clock, std.Unsafe,
+} {
+    if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
+    let .Some(pid) = open_editor("awaaz-probe-paste") else { return failed("TextEdit did not come to the front, or was open") }
+    let result = provide { awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents } { paste_into(pid) }
+    let _ = Program.kill(pid, 9)
+    result
+}
+
+priv fn paste_into(pid: i32) -> Outcome needs { awaaz.insert.Pasteboard, awaaz.insert.KeyEvents, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.input.Ax, std.sys.Clock } {
+    let before = awaaz.insert.Pasteboard.contents()
+    let wrote = try awaaz.insert.Pasteboard.write(awaaz.insert.PasteboardContents.text("pasted by the probe "))
+    if wrote is .Err(_) { return failed("the pasteboard refused the text") }
+    let start = std.sys.Clock.now()
+    if (try awaaz.insert.KeyEvents.post(awaaz.insert.KeyStroke.command_v())) is .Err(_) { return failed("no key event") }
+    let landed = false
+    for _ in 0..30 {
+        awaaz.appkit.pump_app(0.05)
+        if awaaz.input.focused_text(.Some(pid), .Some(pid)).value is .Some(v) && v.contains("pasted by the probe") {
+            landed = true
+            break
+        }
+    }
+    let took = (std.sys.Clock.now() - start) / 1_000_000
+    let restored = (try awaaz.insert.Pasteboard.write(before)).is_ok() && awaaz.insert.Pasteboard.contents() == before
+    outcome(landed && restored, "landed $landed after about $took ms, clipboard put back $restored")
+}
+
+/// The reads around a take, through `AccessibilityReading`.
+pub fn check_live_context() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.appkit.PasteboardSys, awaaz.input.Ax, awaaz.input.Observers,
+} {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Ok(fields) = try awaaz.live.Fields.new(pipe, awaaz.input.may_hide_focus()) else { return failed("no pipe") }
+    let result = provide { awaaz.live.LiveAccessibility(fields), awaaz.live.LivePasteboardReading } { read_context() }
+    awaaz.live.Fields.close(move fields)
+    result
+}
+
+priv fn read_context() -> Outcome needs { awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading } {
+    let .Some(app) = awaaz.context.AccessibilityReading.frontmost_app() else { return failed("no app in front") }
+    let title = awaaz.context.AccessibilityReading.window_title(app.pid)
+    let focused = awaaz.context.AccessibilityReading.focused_text()
+    let window = awaaz.context.AccessibilityReading.window_text(app.pid)
+    let unchanged = awaaz.context.clipboard_changed(awaaz.context.clipboard_mark()).is_none()
+    outcome(app.pid > 0 && unchanged, "front ${app.bundle_id}, titled ${title.is_some()}, value ${(focused.value ?? "").len()} bytes, window ${window.len()} bytes, clipboard still $unchanged")
+}
+
+/// Clicks heard from other apps need another app's window; this only starts and stops the monitor.
+pub fn check_carry_monitor() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.CarrySys, awaaz.input.CarryEvent, objc.BlockRuntime,
+} {
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let .Some(m) = awaaz.input.CarryMonitor.start(pipe) else { return failed("the system gave no monitor") }
+    awaaz.appkit.pump_app(0.2)
+    m.stop()
+    passed("started and stopped")
+}

@@ -1,0 +1,180 @@
+namespace awaaz.probe
+
+priv fn check_os() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    let v = awaaz.appkit.os_version()
+    outcome(v.major >= 14 && awaaz.appkit.os_at_least(v.major, v.minor) && !awaaz.appkit.os_at_least(v.major + 1, 0), "${v.major}.${v.minor}.${v.patch}")
+}
+
+priv fn check_permissions() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.PermissionSys } {
+    let microphone = awaaz.appkit.microphone_permission()
+    let accessibility = awaaz.appkit.accessibility_permission()
+    let calendar = awaaz.appkit.calendar_permission()
+    passed("microphone $microphone, accessibility $accessibility, calendar $calendar")
+}
+
+priv fn check_pipe() -> Outcome needs { awaaz.appkit.PipeSys } {
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let first = awaaz.appkit.uptime_ns()
+    let sent = awaaz.appkit.post_event(pipe.write_fd, awaaz.appkit.Event { kind: 1, tag: 7, at: 0.5, seen_ns: first, extra: 9 })
+    let events = Vec.new<awaaz.appkit.Event>()
+    let got = pipe.drain(mut events)
+    let took = awaaz.appkit.uptime_ns() - first
+    outcome(sent && got == 1 && events[0].tag == 7 && events[0].at == 0.5, "round trip $took ns")
+}
+
+priv const TEXTS: [str; 5] = ["plain", "", "caf\u{E9} \u{1F600} \u{0928}\u{092E}", "a\0b", "line\nline"]
+
+priv fn check_strings() -> Outcome needs { awaaz.appkit.Objc } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    for t in TEXTS {
+        let back = awaaz.appkit.text_of(awaaz.appkit.ns(t))
+        if back != t { return failed("${t.len()} bytes came back as ${back.len()}") }
+    }
+    let smile = awaaz.appkit.ns("a\u{1F600}b")
+    let half = awaaz.appkit.text_in(smile, 0, 2) ?? ""
+    outcome(half == "a\u{FFFD}" && awaaz.appkit.text_units(smile) == 4, "texts hold, half a pair reads as U+FFFD")
+}
+
+priv const SUITE: str = "awaaz.blood.probe"
+
+priv fn check_defaults() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.DefaultsSys } {
+    let .Some(d) = awaaz.appkit.Defaults.suite(SUITE) else { return failed("no suite") }
+    d.set_text("text", "caf\u{E9}")
+    d.set_int("int", -42)
+    d.set_double("double", 0.25)
+    d.set_bool("bool", true)
+    d.set_data("data", [1, 0, 255])
+    d.set_texts("texts", ["one", "two"])
+    let ok = d.text("text") == .Some("caf\u{E9}") && d.int("int") == .Some(-42) && d.double("double") == .Some(0.25)
+        && d.bool("bool") == .Some(true) && d.data("data") == .Some([1, 0, 255]) && d.texts("texts") == .Some(["one", "two"])
+        && d.int("text").is_none() && d.text("int").is_none() && d.int("missing").is_none()
+    d.remove("int")
+    let gone = d.int("int").is_none()
+    d.remove_domain(SUITE)
+    awaaz.appkit.Defaults.close(move d)
+    outcome(ok && gone, "every kind reads back as it was written")
+}
+
+priv fn check_pasteboard() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.PasteboardSys } {
+    let p = awaaz.appkit.Pasteboard.unique()
+    let before = p.change_count()
+    let text = std.bytes.of_str("caf\u{E9}")
+    let items: Vec<Vec<awaaz.appkit.TypedData>> = [
+        [
+            awaaz.appkit.TypedData { kind: awaaz.appkit.PLAIN_TEXT, data: text },
+            awaaz.appkit.TypedData { kind: "org.nspasteboard.TransientType", data: [] },
+        ],
+        [awaaz.appkit.TypedData { kind: "com.razah.awaaz.take", data: [0, 1, 2] }],
+    ]
+    let wrote = p.write(items)
+    let back = p.contents()
+    let same = back.len() == 2 && back[0].len() == 2 && back[0][0] == items[0][0] && back[0][1] == items[0][1] && back[1] == items[1]
+    let read = p.text() ?? ""
+    let moved = p.change_count() != before
+    p.discard()
+    outcome(wrote.is_some() && same && moved && read == "caf\u{E9}", "2 items, 3 types, text $read")
+}
+
+/// Reads only that there is one: what the person copied stays theirs.
+priv fn check_general_pasteboard() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.PasteboardSys } {
+    passed("change count ${awaaz.appkit.Pasteboard.general().change_count()}")
+}
+
+priv fn check_spelling() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.SpellSys } {
+    let guesses = awaaz.appkit.spelling_guesses("recieve") ?? []
+    let knows = awaaz.appkit.spelling_knows("hello")
+    outcome(knows && guesses.contains("receive"), "recieve: ${std.text.join(guesses, ", ")}")
+}
+
+priv fn check_front_app() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    let front = awaaz.appkit.front_app()
+    let finder = awaaz.appkit.app_path("com.apple.finder") ?? ""
+    let name = match front { .Some(a) => (a.bundle_id ?? "no bundle").clone(), .None => "nothing" }
+    outcome(finder.ends_with("Finder.app") && awaaz.appkit.app_path("com.example.none").is_none(), "front $name, Finder at $finder")
+}
+
+priv fn check_screens() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    let all = awaaz.appkit.screens()
+    if all.is_empty() { return failed("no screen") }
+    let s = all[0]
+    let active = awaaz.appkit.active_screen()
+    outcome(s.frame.size.width > 0.0 && active.is_some(), "${all.len()} screen(s), first ${s.frame.size.width}x${s.frame.size.height} at ${s.scale}x, id ${s.id}")
+}
+
+priv fn check_urls() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    // A scheme nobody handles is refused; a real one would open something.
+    let refused = !awaaz.appkit.open_url("awaaz-no-such-scheme-probe://x")
+    outcome(refused, "an unknown scheme is refused")
+}
+
+priv fn check_sound() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys } {
+    outcome(awaaz.appkit.play_sound("Tink") && !awaaz.appkit.play_sound("NoSuchSoundProbe"), "Tink plays")
+}
+
+/// Handles events until one of `kind` is drained or the time is up.
+priv fn wait_for(pipe: awaaz.appkit.EventPipe, kind: u32, seconds: f64) -> Option<awaaz.appkit.Event> needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys } {
+    let end = awaaz.appkit.uptime_ns() + (seconds * 1e9).to_u64()
+    let events = Vec.new<awaaz.appkit.Event>()
+    while awaaz.appkit.uptime_ns() < end {
+        awaaz.appkit.pump_app(0.02)
+        events.clear()
+        let _ = pipe.drain(mut events)
+        for e in events { if e.kind == kind { return .Some(e) } }
+    }
+    .None
+}
+
+priv fn check_status_item() -> Outcome needs {
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, std.Unsafe,
+} {
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let target = awaaz.appkit.EventTarget.new(pipe)
+    let item = awaaz.appkit.StatusItem.open(target)
+    let menu: Vec<awaaz.appkit.MenuEntry> = [
+        .Header("Last take"), .Line("Hold Fn to talk"),
+        .Action(awaaz.appkit.MenuAction { id: 41, title: "Settings...", key: "," }), .Separator,
+        .Submenu { title: "More", entries: [.Action(awaaz.appkit.MenuAction { id: 42, title: "Checked", checked: true })] },
+    ]
+    item.set_menu(menu, true)
+    let kinds: Vec<awaaz.appkit.StatusIcon> = [.Idle, .Listening, .Writing, .Paused, .Attention, .Error]
+    for icon in kinds { item.show(icon, "", "awaaz") }
+    awaaz.appkit.pump_app(0.2)
+    let count = item.menu_count()
+    item.choose(2)
+    let chosen = match wait_for(pipe, awaaz.appkit.EVENT_MENU, 3.0) { .Some(e) => e.tag, .None => 0 }
+    item.show_meeting(awaaz.appkit.MeetingLabel { minute: 12, is_paused: false, is_open: true }, "")
+    awaaz.appkit.pump_app(0.2)
+    let spot = item.spot()
+    let policy = awaaz.appkit.activation_policy()
+    awaaz.appkit.StatusItem.close(move item)
+    outcome(count == 5 && chosen == 41 && policy is .Accessory, "$count items, chose $chosen, policy $policy, at $spot")
+}
+
+/// Opens Calculator behind the other apps and waits for the notice of its launch.
+priv fn check_workspace_events() -> Outcome needs {
+    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, std.sys.Process, std.Unsafe,
+} {
+    let id = "com.apple.calculator"
+    if awaaz.appkit.apps_with_bundle(id).len() > 0 { return failed("Calculator is open already; quit it to run this check") }
+    awaaz.appkit.launch_app(.Accessory)
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
+    let target = awaaz.appkit.EventTarget.new(pipe)
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { launched: true, terminated: true, sleeps: true, screens: true })
+    if !run_program("/usr/bin/open", ["-g", "-b", id.clone()]) { return failed("open failed") }
+    let .Some(launched) = wait_for(pipe, awaaz.appkit.EVENT_APP_LAUNCHED, 20.0) else { return failed("no launch notice") }
+    let who = awaaz.appkit.app_with_pid(launched.tag)
+    let is_it = if who is .Some(a) { (a.bundle_id ?? "") == id } else { false }
+    if is_it { let _ = Program.kill(launched.tag, 15) }
+    let ended = is_it && wait_for(pipe, awaaz.appkit.EVENT_APP_TERMINATED, 10.0).is_some()
+    awaaz.appkit.unwatch_system(target)
+    outcome(is_it && ended, "launched pid ${launched.tag}, quit noticed $ended")
+}
+
+priv fn run_program(path: str, args: [str]) -> bool needs { std.sys.Process } {
+    let command = std.sys.command(path)
+    for a in args { std.sys.arg(mut command, a) }
+    std.sys.timeout(mut command, 20_000_000_000)
+    try { let _ = std.sys.Process.run(command)?; true } catch { std.sys.Nonzero { .. } => false, std.sys.IoError { .. } => false }
+}

@@ -1,0 +1,134 @@
+/// What the shell knows and how a message changes it. Nothing here touches the system, so it is
+/// tested on Linux; `main.blood` gives it the system's events and carries out what it asks for.
+namespace awaaz.shell
+
+@derive(Copy, Eq, Show)
+pub enum WinId { Home, Pill, Settings }
+
+/// The ids of the status item's menu.
+pub const MENU_PAUSE: i32 = 1
+pub const MENU_TAKES: i32 = 2
+pub const MENU_SETTINGS: i32 = 3
+pub const MENU_QUIT: i32 = 4
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    /// The event pipe holds something.
+    Woke
+    MenuChosen { id: i32 }
+    HotkeyDown
+    HotkeyUp
+    FrontAppChanged { pid: i32 }
+    HomeClosed
+    SettingsClosed
+    QuitAsked
+    Tick
+}
+
+@derive(Copy, Eq, Show)
+pub struct State {
+    is_paused: bool = false
+    is_listening: bool = false
+    home_open: bool = false
+    settings_open: bool = false
+    front_pid: i32 = 0
+    ticks: u32 = 0
+    pill_at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    quits: bool = false
+}
+
+pub fn State.apply(mut s: State, m: Msg) {
+    match m {
+        .MenuChosen { id } => match id {
+            MENU_PAUSE => {
+                s.is_paused = !s.is_paused
+                s.is_listening = false
+            }
+            MENU_TAKES => s.home_open = true
+            MENU_SETTINGS => s.settings_open = true
+            MENU_QUIT => s.quits = true
+            _ => {}
+        }
+        .HotkeyDown => s.is_listening = !s.is_paused
+        .HotkeyUp => s.is_listening = false
+        .FrontAppChanged { pid } => s.front_pid = pid
+        .HomeClosed => s.home_open = false
+        .SettingsClosed => s.settings_open = false
+        .QuitAsked => s.quits = true
+        .Tick => s.ticks += 1
+        .Woke => {}
+    }
+}
+
+/// The message an event from the pipe stands for.
+pub fn message_of(e: awaaz.appkit.Event) -> Option<Msg> {
+    match e.kind {
+        awaaz.appkit.EVENT_MENU => .Some(.MenuChosen { id: e.tag })
+        awaaz.appkit.EVENT_APP_ACTIVATED => .Some(.FrontAppChanged { pid: e.tag })
+        awaaz.input.EVENT_COMBO_DOWN => .Some(.HotkeyDown)
+        awaaz.input.EVENT_COMBO_UP => .Some(.HotkeyUp)
+        _ => .None
+    }
+}
+
+pub fn State.menu(s: State) -> Vec<awaaz.appkit.MenuEntry> {
+    [
+        .Line(if s.is_paused { "Paused" } else { "Hold Control-Option-Space to talk" }),
+        .Action(awaaz.appkit.MenuAction { id: MENU_PAUSE, title: if s.is_paused { "Resume Listening" } else { "Pause Listening" } }),
+        .Separator,
+        .Action(awaaz.appkit.MenuAction { id: MENU_TAKES, title: "Takes..." }),
+        .Action(awaaz.appkit.MenuAction { id: MENU_SETTINGS, title: "Settings...", key: "," }),
+        .Separator,
+        .Action(awaaz.appkit.MenuAction { id: MENU_QUIT, title: "Quit awaaz", key: "q" }),
+    ]
+}
+
+pub fn State.icon(s: State) -> awaaz.appkit.StatusIcon {
+    if s.is_paused { .Paused } else if s.is_listening { .Listening } else { .Idle }
+}
+
+pub const PILL: ui.Size = ui.Size { w: 160.0, h: 44.0 }
+
+/// Every window the app has. All three stay declared for the life of the app: `Home` is what
+/// keeps the loop's descriptor watch attached while nothing is on screen.
+pub fn windows(s: State, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) {
+    sh.window_with(.Home, "awaaz", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: 900.0, h: 600.0 }, close: .Ask, visible: s.home_open }
+    })
+    sh.on_close(.HomeClosed)
+    sh.window_with(.Settings, "Settings", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.Size { w: 520.0, h: 420.0 }, close: .Ask, visible: s.settings_open }
+    })
+    sh.on_close(.SettingsClosed)
+    sh.window_with(.Pill, "awaaz pill", ui.app.WindowSpec {
+        kind: .OverlayHud { size: PILL, origin: .Some(s.pill_at), visible: s.is_listening }
+        screen_share_private: true
+    })
+    sh.on_quit(.QuitAsked)
+    sh.fd(wake_fd, .Woke)
+}
+
+pub fn draw(id: WinId, s: State, mut v: ui.View<Msg>) {
+    match id {
+        .Home => v.label("Takes")
+        .Settings => {
+            v.col("settings", ui.Box { gap: 8.0 }) { mut v =>
+                v.label("Front app: ${s.front_pid}")
+                v.button("pause", if s.is_paused { "Resume" } else { "Pause" }, .MenuChosen { id: MENU_PAUSE })
+            }
+        }
+        .Pill => {
+            let pill = v.style(ui.Style { bg: .Some(ui.Color.srgb(20, 20, 24, 1.0)), radius: 22.0, pad: ui.Insets.all(12.0) })
+            v.col("pill", ui.Box { h: .Fill, align: .Center, justify: .Center, style: pill }) { mut v => v.label("Listening") }
+        }
+    }
+}
+
+/// How far the pill sits above the bottom of the screen's visible part.
+priv const PILL_RISE: f64 = 24.0
+
+/// Both sides measure from the bottom left of the first screen, y up.
+pub fn pill_origin(visible: awaaz.appkit.Rect) -> ui.app.Point {
+    let x = visible.origin.x + (visible.size.width - PILL.w.to_f64()) / 2.0
+    ui.app.Point { x: x.floor().to_f32(), y: (visible.origin.y + PILL_RISE).floor().to_f32() }
+}

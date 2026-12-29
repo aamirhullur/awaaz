@@ -57,7 +57,7 @@ priv fn roll_back(mut tx: Tx) needs { awaaz.db.Db } {
 
 // ADR 0012 D73
 /// One connection shared by every task: one access at a time, and none after it is closed.
-pub linear struct StoreQueue {
+pub struct StoreQueue {
     /// Held by the access that has the connection out of `slot`.
     turn: std.sync.Semaphore
     /// The connection between accesses; `.None` once it is closed.
@@ -115,13 +115,14 @@ priv fn leave(q: StoreQueue) {
 
 priv fn queued<T>(q: StoreQueue, begin: str, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> T needs { awaaz.db.Db } fails { TakeStoreError } {
     let _ = q.wanted.fetch_add(1, .Relaxed)
-    let got = try take(q)
-    let _ = q.wanted.fetch_sub(1, .Relaxed)
-    let tx = match move got { .Ok(tx) => tx, .Err(e) => fail e }
+    defer drop_want(q)
+    let tx = take(q)?
     let done = begin_and_run(mut tx, begin, body)
     give(q, move tx)
     done?
 }
+
+priv fn drop_want(q: StoreQueue) { let _ = q.wanted.fetch_sub(1, .Relaxed) }
 
 priv fn begin_and_run<T>(mut tx: Tx, begin: str, body: |mut Tx| -> Result<T, TakeStoreError> from { body }) -> Result<T, TakeStoreError> needs { awaaz.db.Db } {
     try tx.in_transaction(begin, body)

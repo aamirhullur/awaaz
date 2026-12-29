@@ -1,0 +1,8 @@
+/// `awaaz.remote`: how other programs of the same user ask the running app to hear a file or read its meetings, as JSON lines over a Unix socket: the wire, the server and the client (Sources/AwaazRemote).
+Package {
+    name: "awaaz.remote"
+    caps: [.Clock, .Fs, .Net, .Scheduler]
+    test_caps: [.Env, .Process, .Random]
+    ffi: Ffi { symbols: ["sendmsg", "recvmsg", "memmove", "fchmodat", "proc_pidinfo", "getpid"] }
+    deps: [Dep { name: "awaaz.core" }]
+}

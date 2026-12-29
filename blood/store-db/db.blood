@@ -23,6 +23,9 @@ pub enum Param {
     Blob([u8])
 }
 
+/// `text` up to its first zero byte, which is where the Swift app's binding ends it too.
+pub fn until_nul(text: str) -> view str from { text } { text[0..std.bytes.find_byte(text, 0, text.len(), 0)] }
+
 pub fn Param.of_opt_text(value: Option<str>) -> Param from { value } {
     match value {
         .Some(text) => .Text(text)
@@ -85,8 +88,21 @@ pub fn Rows.int(r: Rows, row: u64, column: u64) -> i64 {
     match r.cell(row, column) {
         .Int(value) => value
         .Real(value) => value.to_i64()
+        .Text { at, len } => leading_int(r.bytes[at..at + len])
         _ => 0
     }
+}
+
+/// The number text begins with, 0 without one; SQLCipher answers some pragmas with text.
+priv fn leading_int(text: [u8]) -> i64 {
+    let negative = text.len > 0 && text[0] == 45
+    let out: i64 = 0
+    for i in (if negative { 1u64 } else { 0 })..text.len {
+        let digit = text[i].to_i64() - 48
+        if digit < 0 || digit > 9 { break }
+        out = out.saturating_mul(10).saturating_add(digit)
+    }
+    if negative { -out } else { out }
 }
 
 pub fn Rows.real(r: Rows, row: u64, column: u64) -> f64 {
@@ -150,4 +166,8 @@ pub shareable service Db {
     fn backup(mut from: Conn, mut to: Conn) fails { DbError };
     /// Whether files this layer writes are encrypted with the key.
     fn encrypts() -> bool;
+    /// Whether a temporary trigger may watch the file's own tables.
+    fn watches() -> bool;
+    /// Whether an open file is read on after its name is removed.
+    fn reads_unnamed() -> bool;
 }

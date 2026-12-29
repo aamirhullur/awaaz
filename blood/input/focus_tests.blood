@@ -1,0 +1,167 @@
+namespace awaaz.input.tests
+
+priv const MARKED: awaaz.core.Rect = awaaz.core.Rect { x: 40.0, y: 60.0, width: 2.0, height: 18.0 }
+priv const RANGED: awaaz.core.Rect = awaaz.core.Rect { x: 41.0, y: 61.0, width: 0.0, height: 13.0 }
+
+priv layer Recorded(asked: view std.sync.Mutex<Vec<str>>, marker: awaaz.input.MarkerBounds, offset: Option<awaaz.core.Rect>): awaaz.input.CaretRequests {
+    fn by_marker() -> awaaz.input.MarkerBounds {
+        asked.with({ mut a => a.push("marker") })
+        marker
+    }
+    fn by_offset() -> Option<awaaz.core.Rect> {
+        asked.with({ mut a => a.push("offset") })
+        offset
+    }
+    fn is_on_screen(p: awaaz.core.Point) -> bool { p.x >= 0.0 && p.x < 1000.0 && p.y >= 0.0 && p.y < 800.0 }
+}
+
+priv fn located(is_empty: bool, marker: awaaz.input.MarkerBounds, offset: Option<awaaz.core.Rect>) -> (Option<awaaz.core.Rect>, Vec<str>) {
+    let asked = std.sync.Mutex.new(Vec.new<str>())
+    let bounds = provide { Recorded(asked, marker, offset) } { awaaz.input.caret_bounds(is_empty) }
+    (bounds, std.sync.Mutex.into_inner(move asked))
+}
+
+test "a marker's caret needs no request by offset" {
+    let (bounds, asked) = located(true, .Found(MARKED), .Some(RANGED))
+    assert bounds == .Some(MARKED)
+    assert asked == ["marker"]
+}
+
+test "a selection is located by offset alone" {
+    let (bounds, asked) = located(false, .Found(MARKED), .Some(RANGED))
+    assert bounds == .Some(RANGED)
+    assert asked == ["offset"]
+}
+
+test "an unusable marker answer falls back to the offset" {
+    let huge = std.f64.MAX
+    let cases: Vec<awaaz.input.MarkerBounds> = [
+        .Nothing
+        .Found(awaaz.core.Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 })
+        .Found(awaaz.core.Rect { x: std.f64.INFINITY, y: std.f64.INFINITY, width: 0.0, height: 0.0 })
+        .Found(awaaz.core.Rect { x: -huge / 2.0, y: -huge / 2.0, width: huge, height: huge })
+        .Found(awaaz.core.Rect { x: 40.0, y: 60.0, width: 2.0, height: 0.0 })
+        .Found(awaaz.core.Rect { x: 40.0, y: 60.0, width: 0.0, height: 18.0 })
+        .Found(awaaz.core.Rect { x: 40.0, y: 60.0, width: 600.0, height: 300.0 })
+        .Found(awaaz.core.Rect { x: 40.0, y: 2000.0, width: 2.0, height: 18.0 })
+        .Found(awaaz.core.Rect { x: -300.0, y: 60.0, width: 2.0, height: 18.0 })
+    ]
+    for marker in cases {
+        let (bounds, asked) = located(true, marker, .Some(RANGED))
+        assert bounds == .Some(RANGED)
+        assert asked == ["marker", "offset"]
+        assert located(true, marker, .None).0.is_none()
+    }
+}
+
+test "an app that does not answer is not asked twice" {
+    let (bounds, asked) = located(true, .NoAnswer, .Some(RANGED))
+    assert bounds.is_none()
+    assert asked == ["marker"]
+}
+
+priv fn element(role: Option<str>) -> awaaz.input.FocusedElement {
+    awaaz.input.FocusedElement {
+        pid: 7, role: role.clone(), subrole: .None, value: .Text, is_value_settable: false,
+        is_selected_text_settable: false, caret: .Some(5), frame: .None, caret_frame: .None,
+    }
+}
+
+test "settable value makes any role editable" {
+    let e = element(.Some("AXGroup"))
+    e.is_value_settable = true
+    let snapshot = e.snapshot()
+    assert snapshot.is_editable && !snapshot.is_secure
+    assert snapshot.role == "AXGroup"
+    assert snapshot.pid == 7
+    assert snapshot.caret == .Some(5)
+}
+
+test "text roles are editable even when the value is not settable" {
+    for role in ["AXTextField", "AXTextArea", "AXComboBox"] {
+        let e = element(.Some(role.clone()))
+        e.value = .None
+        assert e.is_editable()
+    }
+}
+
+test "web area needs the contenteditable hint" {
+    let e = element(.Some("AXWebArea"))
+    e.value = .None
+    assert !e.is_editable()
+    e.is_selected_text_settable = true
+    assert e.is_editable()
+}
+
+test "other roles are not editable" {
+    for role in ["AXButton", "AXStaticText", "AXGroup", "AXWindow"] {
+        let e = element(.Some(role.clone()))
+        e.value = .None
+        e.is_selected_text_settable = true
+        assert !e.is_editable()
+    }
+}
+
+test "non-text value is never editable" {
+    let e = element(.Some("AXTextField"))
+    e.value = .Other
+    e.is_value_settable = true
+    assert !e.is_editable()
+}
+
+test "secure subrole is flagged" {
+    let e = element(.Some("AXTextField"))
+    e.subrole = .Some("AXSecureTextField")
+    let snapshot = e.snapshot()
+    assert snapshot.is_secure && snapshot.is_editable
+}
+
+test "missing role becomes an empty string" {
+    let e = element(.None)
+    e.value = .None
+    e.caret = .None
+    let snapshot = e.snapshot()
+    assert snapshot.role == ""
+    assert !snapshot.is_editable
+    assert snapshot.caret.is_none()
+}
+
+test "frames carry into the snapshot" {
+    let e = element(.Some("AXTextField"))
+    e.frame = .Some(awaaz.core.Rect { x: 10.0, y: 20.0, width: 300.0, height: 24.0 })
+    e.caret_frame = .Some(awaaz.core.Rect { x: 60.0, y: 22.0, width: 1.0, height: 18.0 })
+    let snapshot = e.snapshot()
+    assert snapshot.frame == e.frame
+    assert snapshot.caret_frame == e.caret_frame
+}
+
+test "Accessibility rects flip to AppKit coordinates" {
+    let flipped = awaaz.input.app_kit_rect(awaaz.core.Rect { x: 100.0, y: 50.0, width: 200.0, height: 30.0 }, 1000.0)
+    assert flipped == awaaz.core.Rect { x: 100.0, y: 920.0, width: 200.0, height: 30.0 }
+    let above = awaaz.input.app_kit_rect(awaaz.core.Rect { x: 0.0, y: -400.0, width: 50.0, height: 100.0 }, 1000.0)
+    assert above == awaaz.core.Rect { x: 0.0, y: 1300.0, width: 50.0, height: 100.0 }
+}
+
+test "seen processes report the first sighting only" {
+    let seen = awaaz.input.SeenProcesses.new()
+    assert seen.first_sighting(1)
+    assert !seen.first_sighting(1)
+    assert seen.first_sighting(2)
+    assert !seen.first_sighting(2)
+}
+
+test "the app in front is asked only where macOS may hide the focus" {
+    assert awaaz.input.focused_for_request(9, .None, true, false) == .Some(9)
+    assert awaaz.input.focused_for_request(9, .None, false, false).is_none()
+    assert awaaz.input.focused_for_request(9, .None, true, true).is_none()
+}
+
+test "the app macOS names is asked over the app in front" {
+    assert awaaz.input.focused_for_request(9, .Some(12), true, false) == .Some(12)
+}
+
+test "Awaaz's own elements are asked on the main thread" {
+    assert awaaz.input.RequestPlace.of(.Some(9), 7) == awaaz.input.RequestPlace.Worker
+    assert awaaz.input.RequestPlace.of(.Some(7), 7) == awaaz.input.RequestPlace.Main
+    assert awaaz.input.RequestPlace.of(.None, 7) == awaaz.input.RequestPlace.Main
+}

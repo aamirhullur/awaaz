@@ -1,0 +1,14 @@
+/// `awaaz.store.bench`: times the history at the size of a long-time user's, over SQLCipher or Blood's own SQLite. STATUS.txt of awaaz.store says how to make the same takes in Swift.
+Package {
+    name: "awaaz.store.bench"
+    entry: "awaaz.store.bench.main"
+    caps: [.Clock, .Env, .Fs, .Random, .Stdio]
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.db" }
+        Dep { name: "awaaz.db.cipher", allow_ffi: true }
+        Dep { name: "awaaz.db.plain", caps: [.Clock, .Fs, .Stdio] }
+    ]
+    ffi: Ffi {}
+}

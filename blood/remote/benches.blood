@@ -1,0 +1,39 @@
+namespace awaaz.remote
+
+priv fn sample_line() -> Event {
+    .MeetingLine(MeetingLine { start: 1.25, end: 3.5, track: .Them, speaker: "Speaker 1", text: "${"word ".repeat(40)}7", marks: [2.0] })
+}
+
+pub fn bench_encode_meeting_line(mut b: std.perf.Bencher) -> u64 {
+    let event = sample_line()
+    let sum: u64 = 0
+    while b.step() { sum += event_line(event).len() }
+    sum
+}
+
+pub fn bench_decode_meeting_line(mut b: std.perf.Bencher) -> u64 {
+    let line = event_line(sample_line())
+    line.truncate(line.len() - 1)
+    let sum: u64 = 0
+    while b.step() { if (try read_event(line)) is .Ok(.MeetingLine(got)) { sum += got.text.len() } }
+    sum
+}
+
+/// Sixty-four meeting lines arriving in reads of 16 KiB.
+pub fn bench_split_lines(mut b: std.perf.Bencher) -> u64 {
+    let all = std.bytes.Bytes.new()
+    let line = event_line(sample_line())
+    for _ in 0..64u64 { all.push_bytes(line) }
+    let bytes = all.view_of()
+    let sum: u64 = 0
+    while b.step() {
+        let buffer = LineBuffer { limit: EVENT_LINE_LIMIT }
+        let at: u64 = 0
+        while at < bytes.len() {
+            let end = std.num.min(at + CHUNK, bytes.len())
+            sum += buffer.append(bytes[at..end]).len()
+            at = end
+        }
+    }
+    sum
+}

@@ -1,0 +1,19 @@
+awaaz.probe: a self-test of the macOS layers
+
+STATE: checked and built to macOS arm64 IR. NOT RUN ON macOS YET.
+
+RUN (macOS, in a login session)
+  blood build awaaz.probe.main -o awaaz-probe
+  ./awaaz-probe            every check, each in a process of its own with a time limit
+  ./awaaz-probe screens    one check in this process
+OUTPUT
+  One JSON line per check: {"check","ok","value","error","ms"}. Exit code 0 when all are ok, else 1.
+  A check that lacks a permission is not ok and its error starts with "permission". The check
+  `permissions` tells the state of each and asks for none.
+NEED ACCESSIBILITY  combo, hotkey_tap, focus, field, window_text, live_field, live_paste.
+OPEN OTHER APPS     field, window_text, live_field, live_paste: TextEdit on a new file in /tmp, which
+                    they end by its process id; workspace_events: Calculator. Each refuses to run
+                    when that app is open already. Do not run it on a Mac someone is using:
+                    live_paste changes the clipboard and puts it back, and combo and hotkey_tap
+                    post keys.
+ALSO  blood/shell --self-test covers the status item, its menu and the windows on Runner.

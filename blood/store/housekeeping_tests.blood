@@ -1,0 +1,367 @@
+// ADR 0007 D122
+namespace awaaz.store
+
+/// What is done to the store in the middle of its housekeeping.
+@derive(Copy, Eq, Show)
+enum Meanwhile { Save, UndoOfALeftover, DeleteAndUndo, Delete, DeleteAll, Retention, SaveBeside, UndoBeside, SecondAppStore, Close }
+
+const EVERY_MEANWHILE: [Meanwhile; 10] = [.Save, .UndoOfALeftover, .DeleteAndUndo, .Delete, .DeleteAll, .Retention, .SaveBeside, .UndoBeside, .SecondAppStore, .Close]
+
+struct Kept { id: std.Uuid, data: Vec<u8> }
+
+/// A store of four takes with audio, opened after a crash left the audio of a deleted take and 20 strays in it.
+struct House { desk: Desk, audio: Vec<Kept>, deleted: TakeRecord, deleted_audio: Vec<u8>, strays: Vec<str> }
+
+fn House.new() -> House needs { Hands } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let desk = Desk.new()?
+    errdefer desk.release()
+    let audio: Vec<Kept> = []
+    for days in 1..=4i64 {
+        let take = new_take(START - days * DAY_MS)?
+        let data = random_bytes(200)?
+        desk.store.save(take, .Some(data.clone()))?
+        audio.push(Kept { id: take.id, data })
+    }
+    let deleted = new_take(START - DAY_MS / 2)?
+    let deleted_audio = random_bytes(200)?
+    desk.store.save(deleted, .Some(deleted_audio.clone()))?
+    lose_row(desk.store, deleted.id)?
+    let strays: Vec<str> = []
+    for _ in 0..20u64 {
+        let name = "${awaaz.core.uuid_text(std.Uuid.v4()?)}.m4a.enc"
+        std.sys.Fs.write(desk.path("store/takes/$name"), bytes_of("left"))?
+        strays.push(name)
+    }
+    desk.store.close()?
+    let store = TakeStore.open_with(desk.path("store"), desk.key, true)?
+    let Desk { dir, store: old, key } = move desk
+    old.release()
+    House { desk: Desk { dir, store, key }, audio, deleted, deleted_audio, strays }
+}
+
+fn House.release(move h: House) needs { Hands } {
+    let House { desk, .. } = move h
+    desk.release()
+}
+
+fn House.beside(h: House, sweeps: bool) -> TakeStore needs { Hands } fails { TakeStoreError } { TakeStore.open_with(h.desk.path("store"), h.desk.key, sweeps)? }
+
+fn audio_names(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } { names_in(std.path.join(folder, "takes"))? }
+
+fn sealed_names(kept: [Kept]) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in kept { out.push("${awaaz.core.uuid_text(one.id)}.m4a.enc") }
+    out.sort()
+    out
+}
+
+fn put(s: TakeStore, take: TakeRecord, data: Vec<u8>, mut kept: Vec<Kept>) needs { Hands } fails { TakeStoreError } {
+    let record = take.clone()
+    record.audio_path = .None
+    s.save(record, .Some(data.clone()))?
+    kept.push(Kept { id: take.id, data: data.clone() })
+}
+
+/// Does `action` to the store, and keeps `kept` what the store must still hold.
+fn House.act(h: House, action: Meanwhile, mut kept: Vec<Kept>) needs { Hands } fails { TakeStoreError, std.os.Errno } {
+    let store: view TakeStore = h.desk.store
+    let fresh = new_take(START)?
+    let data = random_bytes(200)?
+    let listed = store.takes(10, .None)?
+    let oldest = listed[listed.len() - 1].clone()
+    match action {
+        .Save => put(store, fresh, data, mut kept)?
+        .UndoOfALeftover => put(store, h.deleted, h.deleted_audio, mut kept)?
+        .DeleteAndUndo => {
+            let was = store.audio(oldest.id)?
+            store.delete(oldest.id)?
+            kept.retain { one => one.id != oldest.id }
+            put(store, oldest, was, mut kept)?
+        }
+        .Delete => {
+            store.delete(oldest.id)?
+            kept.retain { one => one.id != oldest.id }
+        }
+        .DeleteAll => {
+            store.delete_history(h.desk.key)?
+            store.remove_deleted_audio({ => () })?
+            kept.clear()
+        }
+        .Retention => {
+            assert store.delete_takes(START - DAY_MS * 7 / 2, .None)? == 1
+            kept.retain { one => one.id != oldest.id }
+        }
+        .SaveBeside => {
+            let other = h.beside(false)?
+            defer other.release()
+            put(other, fresh, data, mut kept)?
+        }
+        .UndoBeside => {
+            let other = h.beside(false)?
+            defer other.release()
+            put(other, h.deleted, h.deleted_audio, mut kept)?
+        }
+        .SecondAppStore => {
+            let other = h.beside(true)?
+            defer other.release()
+            let _ = sweep_house(other)
+            put(other, h.deleted, h.deleted_audio, mut kept)?
+        }
+        .Close => store.close()?
+    }
+}
+
+/// Runs the housekeeping, or only its check of what the takes claim.
+fn House.clean(h: House, whole: bool, reached: |HousekeepingPoint| -> () from { reached }) needs { Hands } {
+    if whole {
+        let _ = h.desk.store.keep_house(reached)
+    } else {
+        let done = try h.desk.store.remove_unclaimed_audio(.None, .None, reached)
+        assert done is .Ok(_) || done is .Err(.Closed)
+    }
+}
+
+fn every_take_kept(h: House, whole: bool, point: HousekeepingPoint, action: Meanwhile) needs { Hands } fails { TakeStoreError, std.sys.IoError, std.os.Errno } {
+    let kept: Vec<Kept> = []
+    for one in h.audio { kept.push(Kept { id: one.id, data: one.data.clone() }) }
+    let (acted, failed) = (false, false)
+    h.clean(whole, { reached =>
+        if reached == point && !acted {
+            acted = true
+            let done: Option<()> = try h.act(action, mut kept)
+            failed = done is .None
+        }
+    })
+    assert acted
+    assert !failed
+    let reopened = h.beside(true)?
+    defer reopened.release()
+    let now: view TakeStore = if action is .Close { reopened } else { h.desk.store }
+    let ids = ids_of(now.takes(20, .None)?)
+    assert ids.len() == kept.len()
+    for one in kept {
+        assert ids.contains(one.id)
+        assert now.audio(one.id)? == one.data
+    }
+    let folder = h.desk.path("store")
+    if action is .Close {
+        let left = audio_names(folder)?
+        for name in h.strays { assert left.contains(name) }
+        assert sweep_house(now) == h.strays.len() + 1
+    }
+    assert audio_names(folder)? == sealed_names(kept)
+}
+
+test "housekeeping never takes the audio of a take whatever happens meanwhile" {
+    provide { Machine } {
+        for point in [HousekeepingPoint.Listed, .ReadingClaims, .Removing] {
+            for action in EVERY_MEANWHILE {
+                let house = House.new()?
+                defer house.release()
+                every_take_kept(house, true, point, action)?
+            }
+        }
+    }
+}
+
+test "the claim check alone never takes the audio of a take" {
+    provide { Machine } {
+        for point in [HousekeepingPoint.ReadingClaims, .Removing] {
+            for action in EVERY_MEANWHILE {
+                let house = House.new()?
+                defer house.release()
+                every_take_kept(house, false, point, action)?
+            }
+        }
+    }
+}
+
+test "a store is in use before its files are checked" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        house.desk.store.close()?
+        let root = house.desk.path("store")
+        let takes = std.path.join(root, "takes")
+        let (database, key) = (database_of(root), std.path.join(root, "data.key.sealed"))
+        std.sys.Fs.write(key, bytes_of("sealed"))?
+        let names = audio_names(root)?
+        for name in names { give_mode(std.path.join(takes, name), 0o644)? }
+        for file in [database.clone(), key.clone()] { give_mode(file, 0o644)? }
+        for folder in [takes.clone(), root.clone()] { give_mode(folder, 0o755)? }
+        let store = house.beside(true)?
+        defer store.release()
+        for folder in [takes.clone(), root.clone()] { assert mode_bits(folder)? == 0o700 }
+        for file in [database, key] { assert mode_bits(file)? == 0o600 }
+        for name in names { assert mode_bits(std.path.join(takes, name))? == 0o644 }
+        store.save(new_take(START)?, .Some([1]))?
+        assert store.takes(10, .None)?.len() == 5
+        assert sweep_house(store) == house.strays.len() + 1
+        for name in audio_names(root)? { assert mode_bits(std.path.join(takes, name))? == 0o600 }
+        for one in house.audio { assert store.audio(one.id)? == one.data }
+    }
+}
+
+test "housekeeping ends once the house is kept" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        assert sweep_house(house.desk.store) == house.strays.len() + 1
+        assert audio_names(house.desk.path("store"))?.len() == house.audio.len()
+        assert sweep_house(house.desk.store) == 0
+        house.desk.store.close()?
+        assert sweep_house(house.desk.store) == 0
+    }
+}
+
+test "a store beside the app locks files and removes none" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        let root = house.desk.path("store")
+        let stray = house.desk.path("store/takes/${house.strays[0]}")
+        give_mode(stray, 0o666)?
+        let before = audio_names(root)?
+        let other = house.beside(false)?
+        defer other.release()
+        assert sweep_house(other) == 0
+        assert audio_names(root)? == before
+        assert mode_bits(stray)? == 0o600
+    }
+}
+
+test "leftovers behind a linked takes folder still go" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        let (takes, elsewhere) = (house.desk.path("store/takes"), house.desk.path("elsewhere"))
+        std.sys.Fs.rename(takes, elsewhere)?
+        std.sys.Fs.symlink(elsewhere, takes)?
+        assert sweep_house(house.desk.store) == house.strays.len() + 1
+        for one in house.audio { assert house.desk.store.audio(one.id)? == one.data }
+    }
+}
+
+test "a file that will not go leaves the rest to go" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        let kept = house.desk.path("store/takes/${house.strays[3]}")
+        obstruct(kept)?
+        assert house.desk.store.remove_unclaimed_audio(.None, .None, { _ => () })? == house.strays.len()
+        assert is_there(kept)
+        std.sys.Fs.remove_tree(kept)?
+        std.sys.Fs.write(kept, [1])?
+        assert house.desk.store.remove_unclaimed_audio(.None, .None, { _ => () })? == 1
+    }
+}
+
+// ADR 0007 D101
+test "it removes what a sweep under one lock removed" {
+    provide { Machine } {
+        for count in [0u64, 1, 500, 501, 1250] {
+            let desk = Desk.new()?
+            defer desk.release()
+            let rows: Vec<TakeRow> = []
+            let names: Vec<str> = []
+            for i in 0..count {
+                let take = new_take(START)?
+                take.audio_path = .Some(if i == 0 { "takes/odd.m4a.enc" } else { audio_path(take.id) })
+                if i > 0 { names.push("${awaaz.core.uuid_text(take.id)}.m4a.enc") }
+                rows.push(TakeRow.of(take, START))
+            }
+            desk.store.queue.write<()> { mut tx => try { for row in rows { row.insert(mut tx)? } } }?
+            names.sort()
+            let files: Vec<str> = ["odd.m4a.enc", ".m4a.enc", "notes.txt", "x.m4a", "00000000.m4a.enc", "~.m4a.enc", "caf\u{E9}.m4a.enc"]
+            let stray = awaaz.core.uuid_text(std.Uuid.v4()?)
+            files.push("$stray.m4a.enc")
+            files.push("${awaaz.core.uuid_text(std.Uuid.v4()?).lower()}.m4a.enc")
+            let expected: Vec<str> = ["notes.txt", "x.m4a"]
+            if count > 0 { expected.push("odd.m4a.enc") }
+            if names.len() > 0 {
+                expected.push(names[0].clone())
+                expected.push(names[names.len() - 1].clone())
+                files.push(names[0].clone())
+                files.push(names[names.len() - 1].clone())
+            }
+            for name in files { std.sys.Fs.write(desk.path("store/takes/$name"), bytes_of("sealed"))? }
+            desk.store.close()?
+            let store = TakeStore.open_with(desk.path("store"), desk.key, true)?
+            defer store.release()
+            let _ = sweep_house(store)
+            expected.sort()
+            assert audio_names(desk.path("store"))? == expected
+        }
+    }
+}
+
+test "a file made since the store opened stays even with no take" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        let store: view TakeStore = house.desk.store
+        let fresh = new_take(START)?
+        // A file system's clock may stand a tick behind the store's.
+        std.sys.Clock.sleep(std.time.nanos(20_000_000))
+        store.save(fresh, .Some([1]))?
+        lose_row(store, fresh.id)?
+        assert sweep_house(store) == house.strays.len() + 1
+        assert is_there(house.desk.audio_file(fresh.id))
+        std.sys.Clock.sleep(std.time.nanos(20_000_000))
+        let next = house.beside(true)?
+        defer next.release()
+        assert sweep_house(next) == 1
+        assert !is_there(house.desk.audio_file(fresh.id))
+    }
+}
+
+// ADR 0007 D101
+test "a take kept without audio still owns its file name" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        let silent = house.deleted.clone()
+        house.desk.store.save(silent, .None)?
+        assert sweep_house(house.desk.store) == house.strays.len()
+        assert is_there(house.desk.audio_file(silent.id))
+        house.desk.store.delete(silent.id)?
+        assert sweep_house(house.desk.store) == 1
+    }
+}
+
+test "a walk stops where it is told to" {
+    provide { Machine } {
+        let house = House.new()?
+        defer house.release()
+        let files = std.sync.Atomic.new<i64>(0)
+        let _ = FolderLock.apply(house.desk.path("store"), { => files.load(.Relaxed) < 3 }, { (_: str, _: str) -> () => let _ = files.fetch_add(1, .Relaxed) })
+        assert files.load(.Relaxed) == 3
+    }
+}
+
+test "housekeeping waits for an access in flight" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let store: view TakeStore = desk.store
+        let order = std.sync.Atomic.new<i64>(0)
+        let started = std.sync.Atomic.new(false)
+        scope {
+            let waiter = fork {
+                while !started.load(.Acquire) { std.sys.Clock.sleep(std.time.nanos(50_000)) }
+                store.queue.wait_for_others()
+                order.compare_exchange(1, 2, .AcqRel, .Acquire).1
+            }
+            let read = try store.queue.read<()> { mut tx => try {
+                let _ = tx.int("SELECT 1", [])?
+                started.store(true, .Release)
+                std.sys.Clock.sleep(std.time.nanos(5_000_000))
+                order.store(1, .Release)
+            } }
+            let waited = std.tasks.Task.join_ok(move waiter)
+            assert read is .Ok(_)
+            assert waited
+        }
+        assert order.load(.Acquire) == 2
+    }
+}

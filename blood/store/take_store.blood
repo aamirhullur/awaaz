@@ -6,18 +6,40 @@ pub const TakeStore.TAKES_DIRECTORY_NAME: str = "takes"
 pub const TakeStore.TAKES_PREFIX: str = "takes/"
 pub const TakeStore.SEALED_AUDIO_SUFFIX: str = ".m4a.enc"
 
-/// Every service a store works with; `Files` and `std.os.Libc` are C calls on files that `std.sys.Fs` has no operation for.
+/// Every service a store works with; a program provides `Files.Live` and `FileCalls` for the changes to files that `std.sys.Fs` has no operation for.
 pub bundle StoreHost = { awaaz.db.Db, Files, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random }
 
-/// The C calls no std service has.
-pub shareable extern service Files {
+/// The two changes to a file that no std service makes.
+pub shareable service Files {
+    /// Cuts the file at `path` down to `size` bytes, by its path: closing a descriptor of the database would drop the locks SQLite holds on it.
+    fn cut(path: str, size: i64) fails { std.os.Errno };
+    /// Gives `name`, in the open folder `folder`, its mode.
+    fn set_mode(folder: i32, name: str, mode: u32, flags: i32) fails { std.os.Errno };
+}
+
+pub shareable extern service FileCalls {
     fn truncate(path: std.ffi.CStr, size: i64) -> i32 fails { std.os.Errno } = "truncate"
     fn fchmodat(folder: i32, name: std.ffi.CStr, mode: u32, flags: i32) -> i32 fails { std.os.Errno } = "fchmodat"
 }
 
+pub layer Files.Live: Files needs { FileCalls } {
+    fn cut(path: str, size: i64) fails { std.os.Errno } {
+        provide { std.mem.Arena } {
+            let text = try { std.ffi.CStr.from_str(path)? } catch { _ => fail std.os.Errno { code: std.os.EINVAL } }
+            let _ = FileCalls.truncate(text, size)?
+        }
+    }
+    fn set_mode(folder: i32, name: str, mode: u32, flags: i32) fails { std.os.Errno } {
+        provide { std.mem.Arena } {
+            let text = try { std.ffi.CStr.from_str(name)? } catch { _ => fail std.os.Errno { code: std.os.EINVAL } }
+            let _ = FileCalls.fchmodat(folder, text, mode, flags)?
+        }
+    }
+}
+
 // ADR 0007 D100
 /// The encrypted history. It is linear: `release` ends it. `close` shuts the database while others may still hold it.
-pub linear struct TakeStore {
+pub struct TakeStore {
     /// The store's root directory.
     pub directory: str
     pub queue: StoreQueue
@@ -235,18 +257,29 @@ pub fn TakeStore.search(s: TakeStore, query: str, limit: i64, before_ms: i64, go
 
 pub fn TakeStore.search_in_slices(s: TakeStore, query: str, limit: i64, before_ms: i64, size: i64, goes_on: || -> bool from { goes_on }) -> Option<Vec<TakeRecord>> needs { awaaz.db.Db, std.sys.Clock } fails { TakeStoreError } {
     let found: Vec<TakeRecord> = []
-    let end: Option<f64> = .Some(reference_s(before_ms))
+    let before = reference_s(before_ms)
     let pattern = like_pattern(query)
-    while end is .Some(before) && found.len().to_i64() < limit {
-        if !goes_on() { return .None }
-        let left = limit - found.len().to_i64()
-        let slice = s.queue.read<Slice> { mut tx => try { read_slice(mut tx, size, pattern, left, before)? } }?
-        let Slice { takes, start } = move slice
-        found.append_move(move takes)
-        end = start
-        if s.queue.is_wanted() { std.sys.Clock.sleep(std.time.nanos(SEARCH_PAUSE_NS)) }
+    let (reading, stopped) = (true, false)
+    while reading && !stopped && found.len().to_i64() < limit {
+        if goes_on() {
+            let start = s.append_slice(size, pattern, limit, before, mut found)?
+            reading = start is .Some(_)
+            before = start ?? before
+            if s.queue.is_wanted() { std.sys.Clock.sleep(std.time.nanos(SEARCH_PAUSE_NS)) }
+        } else {
+            stopped = true
+        }
     }
-    .Some(found)
+    if stopped { .None } else { .Some(found) }
+}
+
+/// Adds the takes of one slice that match, and returns where the slice started; `.None` for the last.
+priv fn TakeStore.append_slice(s: TakeStore, size: i64, pattern: str, limit: i64, before: f64, mut found: Vec<TakeRecord>) -> Option<f64> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let left = limit - found.len().to_i64()
+    let slice = s.queue.read<Slice> { mut tx => try { read_slice(mut tx, size, pattern, left, before)? } }?
+    let Slice { takes, start } = move slice
+    found.append_move(move takes)
+    start
 }
 
 /// The takes of one slice that match, and where it started; `.None` for the last.

@@ -1,0 +1,136 @@
+namespace awaaz.store.bench
+
+const USAGE: str = "usage: store-bench cipher|plain <takes> <folder>\nA folder that an earlier run made is only read.\n"
+
+/// How often what only reads is run; the middle time is printed.
+const RUNS: u64 = 15
+
+pub bundle Bench = { awaaz.store.StoreHost, std.sys.Stdio }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } {
+        provide { awaaz.store.Files.Live } {
+            let words = std.os.args()
+            let count: Option<u64> = if words.len() == 3 { (try std.num.parse_u64(words[1])).ok() } else { Option.None }
+            let .Some(count) = count else {
+                say(USAGE)
+                return 64
+            }
+            let done: Result<(), awaaz.store.TakeStoreError> = match words[0] {
+                "cipher" => { provide { awaaz.db.cipher.Sqlite } { provide { awaaz.db.cipher.Live } { try measured(count, words[2]) } } }
+                "plain" => { provide { awaaz.db.plain.Live } { try measured(count, words[2]) } }
+                _ => {
+                    say(USAGE)
+                    return 64
+                }
+            }
+            match done {
+                .Ok(_) => 0
+                .Err(e) => {
+                    say("failed: $e\n")
+                    1
+                }
+            }
+        }
+    }
+}
+
+fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(text) }
+
+fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+
+fn line(name: str, ns: u64) needs { std.sys.Stdio } { say("$name\t${ns.to_f64() / 1_000_000.0} ms\n") }
+
+fn measured(count: u64, folder: str) needs { Bench } fails { awaaz.store.TakeStoreError } {
+    if !(std.sys.Fs.exists(std.path.join(folder, "one")) ?? false) { made(count, folder)? }
+    read_back(count, folder)?
+}
+
+fn made(count: u64, folder: str) needs { Bench } fails { awaaz.store.TakeStoreError } {
+    let key = awaaz.store.DataKey { bytes: [7; 32] }
+    let dice = Dice { state: 1 }
+    let takes: Vec<awaaz.store.TakeRecord> = Vec.with_capacity(count)
+    let began = now()
+    for i in 0..count { takes.push(take_at(i, mut dice)) }
+    line("make the takes", now() - began)
+    say("digest\t${digest(takes)}\n")
+
+    awaaz.store.make_folder(folder)?
+    began = now()
+    let store = awaaz.store.TakeStore.open_with(std.path.join(folder, "one"), key, true)?
+    line("make a store", now() - began)
+    began = now()
+    let saved = try save_each(store, takes)
+    let took = now() - began
+    store.release()
+    saved?
+    line("insert, a commit each", took)
+
+    let bulk: Vec<awaaz.store.TakeToSave> = Vec.with_capacity(count)
+    for take in takes { bulk.push(awaaz.store.TakeToSave { record: take.clone() }) }
+    let other = awaaz.store.TakeStore.open_with(std.path.join(folder, "all"), key, true)?
+    began = now()
+    let restored = try other.restore(bulk, [], [])
+    took = now() - began
+    other.release()
+    restored?
+    line("insert, one commit", took)
+    live_speakers(std.path.join(folder, "call"))?
+}
+
+fn read_back(count: u64, folder: str) needs { Bench } fails { awaaz.store.TakeStoreError } {
+    let key = awaaz.store.DataKey { bytes: [7; 32] }
+    let opens: Vec<u64> = []
+    for _ in 0..RUNS {
+        let began = now()
+        let again = awaaz.store.TakeStore.open_with(std.path.join(folder, "one"), key, true)?
+        opens.push(now() - began)
+        again.release()
+    }
+    line("open", middle(mut opens))
+    let kept = awaaz.store.TakeStore.open_with(std.path.join(folder, "one"), key, true)?
+    defer kept.release()
+    reads(kept, count)?
+
+    let began = now()
+    let exported = kept.export_all(key, std.path.join(folder, "export"))?
+    line("export", now() - began)
+    if (try std.sys.Fs.stat(std.path.join(exported, "takes.json"))).ok() is .Some(file) { say("exported bytes\t${file.len}\n") }
+}
+
+fn save_each(store: awaaz.store.TakeStore, takes: [awaaz.store.TakeRecord]) needs { Bench } fails { awaaz.store.TakeStoreError } {
+    for take in takes { store.save(take, .None)? }
+}
+
+fn reads(store: awaaz.store.TakeStore, count: u64) needs { Bench } fails { awaaz.store.TakeStoreError } {
+    let far = START_MS + count.to_i64() * 60_000
+    let found: u64 = 0
+    for (name, query) in [("search, a word in most", "river"), ("search, in the last words", "River garden"), ("search, in none", "quzz")] {
+        let times: Vec<u64> = []
+        for _ in 0..RUNS {
+            let began = now()
+            let takes = store.search(query, 200, far, { => true })? ?? []
+            times.push(now() - began)
+            found = takes.len()
+        }
+        line(name, middle(mut times))
+        say("found\t$found\n")
+    }
+    let pages: Vec<u64> = []
+    let stats: Vec<u64> = []
+    for _ in 0..RUNS {
+        let began = now()
+        found = store.takes(100, .None)?.len()
+        pages.push(now() - began)
+        began = now()
+        let _ = store.stats(START_MS, far, { ms => (ms / 3_600_000 % 24).to_u64() })?
+        stats.push(now() - began)
+    }
+    line("the newest 100", middle(mut pages))
+    line("statistics of all", middle(mut stats))
+}
+
+fn middle(mut times: Vec<u64>) -> u64 {
+    times.sort()
+    times[times.len() / 2]
+}

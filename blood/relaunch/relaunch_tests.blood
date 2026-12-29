@@ -1,0 +1,168 @@
+namespace awaaz.relaunch
+
+const START: i64 = 1_000_000_000
+
+/// What a watch came to: the verdict, how often the app was opened, and the alerts.
+@derive(Eq, Show)
+struct Seen { opened: u64 = 0, alerts: Vec<str> = [] }
+
+layer Staged(ending: Option<Ending>, at_ms: i64, opens: bool, seen: std.sync.Mutex<Seen>): Watched {
+    fn wait_for_end() -> Option<Ending> { ending }
+    fn now_ms() -> i64 { at_ms }
+    fn relaunch() -> bool {
+        seen.with { mut s => s.opened += 1 }
+        opens
+    }
+    fn alert(message: str) { seen.with { mut s => s.alerts.push(message.clone()) } }
+}
+
+fn staged(ending: Option<Ending>, at_ms: i64, opens: bool, seen: view std.sync.Mutex<Seen>) -> Verdict needs { awaaz.core.Defaults, std.Log } {
+    provide { Staged(ending, at_ms, opens, seen) } { watch("Awaaz Test") }
+}
+
+fn seen_in(ending: Option<Ending>, seconds: i64, opens: bool) -> (Verdict, Seen) needs { awaaz.core.Defaults, std.Log } {
+    let seen = std.sync.Mutex.new(Seen {})
+    let verdict = staged(ending, START + seconds * 1000, opens, seen)
+    (verdict, std.sync.Mutex.into_inner(move seen))
+}
+
+/// The verdict on one ending, and whether the app was opened once.
+fn watched(ending: Option<Ending>, seconds: i64) -> (Verdict, bool) needs { awaaz.core.Defaults, std.Log } {
+    let (verdict, seen) = seen_in(ending, seconds, true)
+    (verdict, seen.opened == 1)
+}
+
+// ADR 0010 D84
+test "a clean exit stays closed" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        assert watched(.Some(.Exited(0)), 0) == (Verdict.Leave, false)
+        assert relaunches().is_empty()
+    }
+}
+
+// ADR 0010 D85
+test "a stop signal stays closed" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for signal in [SIGTERM, SIGINT, SIGHUP] {
+            assert watched(.Some(.Signaled(signal)), 0) == (Verdict.Leave, false)
+            assert relaunches().is_empty()
+        }
+    }
+}
+
+// ADR 0010 D86
+test "a crash relaunches" {
+    for signal in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE, SIGKILL] {
+        provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+            assert watched(.Some(.Signaled(signal)), 5) == (Verdict.Relaunch, true)
+            assert relaunches() == [START + 5000]
+        }
+    }
+}
+
+test "a failed exit relaunches" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        assert watched(.Some(.Exited(1)), 0) == (Verdict.Relaunch, true)
+    }
+}
+
+// ADR 0010 D87
+test "an unreadable ending stays closed" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        assert watched(.None, 0) == (Verdict.Leave, false)
+        assert relaunches().is_empty()
+    }
+}
+
+test "the fourth crash in two minutes stays closed" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for seconds in [0i64, 10, 20] { assert watched(.Some(.Signaled(SIGSEGV)), seconds) == (Verdict.Relaunch, true) }
+        assert watched(.Some(.Signaled(SIGSEGV)), 30) == (Verdict.GiveUp, false)
+        assert relaunches().len() == 3
+    }
+}
+
+test "relaunches older than two minutes no longer count" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for seconds in [0i64, 10, 20] { let _ = watched(.Some(.Signaled(SIGABRT)), seconds) }
+        assert watched(.Some(.Signaled(SIGABRT)), 120) == (Verdict.Relaunch, true)
+        assert relaunches() == [START + 10_000, START + 20_000, START + 120_000]
+    }
+}
+
+// ADR 0010 D88
+test "a clean exit leaves the guard as it was" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        let _ = watched(.Some(.Signaled(SIGSEGV)), 0)
+        let _ = watched(.Some(.Exited(0)), 5)
+        assert relaunches() == [START]
+    }
+}
+
+// ADR 0010 D89
+test "every crash is recorded and nothing else" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        let _ = watched(.Some(.Exited(0)), 0)
+        let _ = watched(.Some(.Signaled(SIGTERM)), 1)
+        for seconds in [2i64, 3, 4, 5] { let _ = watched(.Some(.Signaled(SIGTRAP)), seconds) }
+        let expected: Vec<Crash> = []
+        for seconds in [2i64, 3, 4, 5] { expected.push(Crash { at_ms: START + seconds * 1000, reason: "signal 5 (SIGTRAP)" }) }
+        assert crashes() == expected
+    }
+}
+
+test "the record keeps the newest twenty" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for second in 0..25i64 { record_crash(START + second * 1000, "exit status 1") }
+        assert crashes().len() == CRASH_LIMIT
+        assert crashes()[0].at_ms == START + 5000
+    }
+}
+
+// ADR 0010 D90
+test "a failed relaunch alerts" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        assert seen_in(.Some(.Signaled(SIGTRAP)), 0, false) == (Verdict.Relaunch, Seen { opened: 1, alerts: [could_not_reopen("Awaaz Test")] })
+    }
+}
+
+test "a crash loop alerts" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for seconds in [0i64, 10, 20] { assert seen_in(.Some(.Signaled(SIGSEGV)), seconds, true).1.alerts.is_empty() }
+        assert seen_in(.Some(.Signaled(SIGSEGV)), 30, true).1.alerts == [crash_loop("Awaaz Test")]
+    }
+}
+
+test "a relaunch that works shows nothing" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        assert seen_in(.Some(.Signaled(SIGBUS)), 0, true).1.alerts.is_empty()
+    }
+}
+
+test "relaunch times after now are ignored" {
+    let later = START + 60_000
+    assert recent([later, later, later], START).is_empty()
+    assert verdict_for(.Signaled(SIGSEGV), [later, later, later], START) == .Relaunch
+}
+
+// ADR 0010 D91
+test "a wait status reads as the ending" {
+    assert Ending.from_wait_status(11) == .Signaled(SIGSEGV)
+    assert Ending.from_wait_status(6) == .Signaled(SIGABRT)
+    assert Ending.from_wait_status(15) == .Signaled(SIGTERM)
+    assert Ending.from_wait_status(1792) == .Exited(7)
+    assert Ending.from_wait_status(0) == .Exited(0)
+}
+
+test "the records keep the Swift app's form" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        record_crash(1_791_000_000_250, "exit status 1")
+        save_relaunches([1_791_000_000_000, 1_791_000_000_500])
+        assert awaaz.core.Defaults.json(CRASHES_KEY) == Option.Some("[{\"at\":1791000000.25,\"reason\":\"exit status 1\"}]")
+        assert awaaz.core.Defaults.json(RELAUNCHES_KEY) == Option.Some("[1791000000,1791000000.5]")
+    }
+}
+
+test "an alert's quotes are escaped" {
+    assert alert_script("a \"b\"", "T") == "display alert \"T\" message \"a \\\"b\\\"\" as critical"
+}

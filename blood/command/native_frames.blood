@@ -1,0 +1,40 @@
+/// The messages a browser sends its helper: each a little-endian length and that many bytes.
+namespace awaaz.command
+
+pub const FRAME_LIMIT: u64 = 64 * 1024
+
+@derive(Eq, Show)
+pub enum Frame { Message(Vec<u8>), Oversized }
+
+// ADR 0015 D23
+pub struct NativeFrames { pending: Vec<u8> = [], length: u64 = 0, header: u64 = 0, skipping: u64 = 0 }
+
+/// Takes bytes as they arrive and appends every message they end; the bytes of one past the limit are let go as they come.
+pub fn NativeFrames.append(mut f: NativeFrames, bytes: [u8], mut frames: Vec<Frame>) {
+    let at: u64 = 0
+    while true {
+        if f.header < 4 {
+            if at == bytes.len() { return }
+            f.length |= bytes[at].to_u64() << (f.header * 8)
+            f.header += 1
+            at += 1
+            if f.header == 4 && f.length > FRAME_LIMIT { f.skipping = f.length }
+            continue
+        }
+        let wanted = if f.length > FRAME_LIMIT { f.skipping } else { f.length - f.pending.len() }
+        let taken = std.num.min(wanted, bytes.len() - at)
+        if f.length > FRAME_LIMIT { f.skipping -= taken } else { f.pending.push_bytes(bytes[at..at + taken]) }
+        at += taken
+        if taken < wanted { return }
+        if f.length > FRAME_LIMIT { frames.push(.Oversized) } else { frames.push(.Message(std.mem.replace(mut f.pending, []))) }
+        f.length = 0
+        f.header = 0
+    }
+}
+
+pub fn native_frame(message: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(message.len() + 4)
+    for i in 0..4u64 { out.push((message.len() >> (i * 8) & 0xFF).to_u8()) }
+    out.push_bytes(message)
+    out
+}

@@ -1,0 +1,36 @@
+namespace awaaz.remote
+
+@derive(Eq, Show)
+pub enum Line {
+    Text(Vec<u8>)
+    TooLong
+}
+
+/// Bytes as they arrive, split into lines of at most `limit` bytes.
+pub struct LineBuffer { limit: u64, pending: Vec<u8> = [], skipping: bool = false }
+
+pub fn LineBuffer.append(mut b: LineBuffer, bytes: [u8]) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.bytes.find_byte(bytes, at, bytes.len(), 10)
+        if !b.skipping {
+            if b.pending.len() + (end - at) > b.limit {
+                lines.push(.TooLong)
+                b.pending = []
+                b.skipping = true
+            } else {
+                b.pending.push_bytes(bytes[at..end])
+            }
+        }
+        if end == bytes.len() { break }
+        if !b.skipping {
+            let line: Vec<u8> = []
+            std.mem.swap(mut line, mut b.pending)
+            lines.push(.Text(line))
+        }
+        b.skipping = false
+        at = end + 1
+    }
+    lines
+}

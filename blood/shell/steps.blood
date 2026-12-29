@@ -1,0 +1,70 @@
+namespace awaaz.shell
+
+@derive(std.Json)
+priv struct Step { check: str, ok: bool, value: str }
+
+pub fn say(check: str, ok: bool, value: str) needs { std.sys.Stdio } {
+    let line = std.json.encode(Step { check: check.clone(), ok, value: value.clone() })
+    try { std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub const STEPS: u32 = 7
+
+/// Plays one step per tick and checks the last one's effect at the next, so each effect has gone
+/// through the pipe, the loop and the state as a person's action does.
+pub struct SelfTest { done: u32 = 0, failed: u32 = 0, at_tick: u32 = 0 }
+
+pub fn SelfTest.step(mut t: SelfTest, mut s: State, item: awaaz.appkit.StatusItem, pipe: awaaz.appkit.EventPipe) needs {
+    awaaz.appkit.Objc, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, std.sys.Stdio, std.sys.Threads, Own,
+} {
+    if s.ticks == t.at_tick { return }
+    t.at_tick = s.ticks
+    match t.done {
+        0 => {
+            t.check("menu_items", item.menu_count() == 7, "${item.menu_count()} items")
+            item.choose(1)
+        }
+        1 => {
+            t.check("pause_from_menu", s.is_paused && item.menu_count() == 7, "paused ${s.is_paused}")
+            item.choose(1)
+        }
+        2 => {
+            t.check("resume_from_menu", !s.is_paused, "paused ${s.is_paused}")
+            // From another thread, as the hotkey's comes.
+            let fd = pipe.write_fd
+            match std.sys.Thread.spawn(fd, { move fd => post_from_worker(fd, awaaz.input.EVENT_COMBO_DOWN) }) {
+                .Ok(thread) => { let _ = std.sys.Thread.join(move thread) }
+                .Err(_) => {}
+            }
+        }
+        3 => {
+            let front = awaaz.appkit.front_app()
+            let is_own = if front is .Some(a) { a.pid == Own.getpid() } else { false }
+            t.check("pill_without_focus", s.is_listening && !is_own && !awaaz.appkit.has_key_window(), "listening ${s.is_listening}, front own $is_own, key window ${awaaz.appkit.has_key_window()}")
+            let _ = awaaz.appkit.post_event(pipe.write_fd, awaaz.appkit.Event { kind: awaaz.input.EVENT_COMBO_UP, tag: HOTKEY_ID, at: 0.0, seen_ns: 0, extra: 0 })
+        }
+        4 => {
+            t.check("pill_gone", !s.is_listening, "listening ${s.is_listening}")
+            item.choose(4)
+        }
+        5 => {
+            t.check("settings_from_menu", s.settings_open && awaaz.appkit.has_key_window(), "open ${s.settings_open}, key window ${awaaz.appkit.has_key_window()}")
+            s.settings_open = false
+        }
+        6 => {
+            t.check("settings_hidden", !awaaz.appkit.has_key_window(), "key window ${awaaz.appkit.has_key_window()}")
+            item.choose(6)
+        }
+        _ => {}
+    }
+}
+
+priv fn SelfTest.check(mut t: SelfTest, name: str, ok: bool, value: str) needs { std.sys.Stdio } {
+    t.done += 1
+    if !ok { t.failed += 1 }
+    say(name, ok, value)
+}
+
+priv fn post_from_worker(fd: i32, kind: u32) needs { awaaz.appkit.PipeSys } {
+    let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event { kind, tag: HOTKEY_ID, at: 0.0, seen_ns: 0, extra: 0 })
+}

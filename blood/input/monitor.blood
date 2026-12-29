@@ -1,0 +1,332 @@
+// ADR 0004 D79
+/// Watches the push-to-talk key through a listen-only CGEvent tap on modifier changes that runs on its own thread, and streams its edges.
+///
+/// Swift guards the tap's state with a lock that the main thread also takes. Here the tap's thread
+/// owns all of it: the main thread sends commands and wakes that thread's run loop, so a command
+/// takes effect some microseconds after the call returns.
+namespace awaaz.input
+
+@repr(C) @derive(Copy)
+priv struct SourceContext {
+    version: i64, info: u64, retain: u64, release: u64, describe: u64,
+    equal: u64, hash: u64, schedule: u64, cancel: u64, perform: std.ffi.CFn<fn(u64) -> ()>,
+}
+
+@repr(C) @derive(Copy)
+priv struct MachTimebase { numer: u32, denom: u32 }
+
+pub shareable extern service Tap {
+    @c_symbol("awaaz_input_tapped") priv fn callback() -> std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>
+    @c_symbol("awaaz_input_woken") priv fn woken() -> std.ffi.CFn<fn(u64) -> ()>
+    priv fn create(tap: u32, place: u32, options: u32, mask: u64, f: std.ffi.CFn<fn(u64, u32, u64, u64) -> u64>, context: u64) -> u64 = "CGEventTapCreate"
+    priv fn enable(tap: awaaz.appkit.Obj, on: bool) = "CGEventTapEnable"
+    priv fn invalidate(tap: awaaz.appkit.Obj) = "CFMachPortInvalidate"
+    priv fn port_source(allocator: u64, port: awaaz.appkit.Obj, order: i64) -> u64 = "CFMachPortCreateRunLoopSource"
+    priv fn integer(event: u64, field: u32) -> i64 = "CGEventGetIntegerValueField"
+    priv fn flags(event: u64) -> u64 = "CGEventGetFlags"
+    priv fn timestamp(event: u64) -> u64 = "CGEventGetTimestamp"
+
+    priv fn source(allocator: u64, order: i64, context: SourceContext) -> u64 = "CFRunLoopSourceCreate"
+    priv fn signal(source: awaaz.appkit.Obj) = "CFRunLoopSourceSignal"
+    priv fn wake(loop_: awaaz.appkit.Obj) = "CFRunLoopWakeUp"
+    priv fn current_loop() -> awaaz.appkit.Obj = "CFRunLoopGetCurrent"
+    priv fn add_source(loop_: awaaz.appkit.Obj, source: awaaz.appkit.Obj, mode: awaaz.appkit.Obj) = "CFRunLoopAddSource"
+    priv fn remove_source(loop_: awaaz.appkit.Obj, source: awaaz.appkit.Obj, mode: awaaz.appkit.Obj) = "CFRunLoopRemoveSource"
+    priv fn run(mode: awaaz.appkit.Obj, seconds: f64, one: bool) -> i32 = "CFRunLoopRunInMode"
+    priv fn set_quality(class: u32, priority: i32) -> i32 = "pthread_set_qos_class_self_np"
+    priv fn timebase(mut out: MachTimebase) -> i32 = "mach_timebase_info"
+}
+
+priv const SESSION_TAP: u32 = 1
+priv const HEAD_INSERT: u32 = 0
+priv const LISTEN_ONLY: u32 = 1
+priv const FIELD_AUTOREPEAT: u32 = 8
+priv const FIELD_KEY_CODE: u32 = 9
+priv const FIELD_USER_DATA: u32 = 42
+priv const QUALITY_USER_INTERACTIVE: u32 = 0x21
+priv const DEFAULT_MODE: str = "kCFRunLoopDefaultMode"
+/// The run loop returns after one source anyway; this only bounds a wait with none.
+priv const LONG_WAIT_S: f64 = 3600.0
+
+/// Copies the event into the tap thread's box; that thread reads it once the run loop returns.
+@c_fn("awaaz_input_tapped")
+pub fn on_tapped(_proxy: u64, event_type: u32, event: u64, context: u64) -> u64 {
+    provide { Tap } {
+        let e = if event_type >= awaaz.hotkey.EVENT_TAP_DISABLED_BY_TIMEOUT {
+            awaaz.hotkey.TapEvent { event_type }
+        } else {
+            awaaz.hotkey.TapEvent {
+                event_type, key_code: Tap.integer(event, FIELD_KEY_CODE), flags: Tap.flags(event),
+                is_autorepeat: Tap.integer(event, FIELD_AUTOREPEAT) != 0,
+                user_data: Tap.integer(event, FIELD_USER_DATA), timestamp: Tap.timestamp(event),
+            }
+        }
+        let _ = std.hot.try_with_box_mut<Vec<awaaz.hotkey.TapEvent>, ()>(context, { mut events => events.push(e) })
+        event
+    }
+}
+
+@c_fn("awaaz_input_woken")
+pub fn on_woken(_info: u64) {}
+
+@derive(Copy)
+priv enum Command {
+    Watch { watched: bool, read: u64 }
+    Combo { is_down: bool, at: f64, seen_ns: u64 }
+    /// A paste is watched now, or no longer.
+    Sync
+    Stop
+}
+
+/// The tap thread's run loop and the source that wakes it, as addresses. Zero when it has no tap.
+@derive(Copy)
+priv struct TapReady { run_loop: u64, wake: u64 }
+
+priv linear struct TapArgs {
+    hotkey: awaaz.core.Hotkey
+    keys: std.sync.Shared<awaaz.core.PersonKeys>
+    out: std.sync.Sink<awaaz.hotkey.KeyEdge>
+    commands: std.sync.Channel<Command>
+    ready: std.sync.Sink<TapReady>
+}
+
+priv linear struct Running {
+    thread: std.sys.Thread<()>
+    commands: std.sync.Sink<Command>
+    ready: TapReady
+}
+
+/// A monitor for the key that records the person's key downs into keys.
+pub linear struct HotkeyMonitor {
+    priv hotkey: awaaz.core.Hotkey
+    priv keys: std.sync.Shared<awaaz.core.PersonKeys>
+    priv running: std.sync.Mutex<Option<Running>>
+}
+
+pub fn HotkeyMonitor.new(hotkey: awaaz.core.Hotkey, keys: std.sync.Shared<awaaz.core.PersonKeys>) -> HotkeyMonitor {
+    HotkeyMonitor { hotkey: hotkey.clone(), keys: keys.share(), running: std.sync.Mutex.new(Option<Running>.None) }
+}
+
+/// True while the tap is installed and delivering edges.
+pub fn HotkeyMonitor.is_active(m: HotkeyMonitor) -> bool { m.running.with({ r => r.is_some() }) }
+
+// ADR 0004 D78
+/// Installs the tap and sends its edges to `out`; false, with `out` closed, when Accessibility is not granted or the system refuses the tap. Call it on the main thread.
+pub fn HotkeyMonitor.start(m: HotkeyMonitor, move out: std.sync.Sink<awaaz.hotkey.KeyEdge>) -> bool needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, Ax, Tap, std.sys.Clock, std.sys.Threads } {
+    m.stop()
+    if !Ax.is_trusted() {
+        out.close()
+        std.sync.Sink.release(move out)
+        return false
+    }
+    let commands = std.sync.Channel.unbounded<Command>()
+    let sender = commands.sink()
+    let answers = std.sync.Channel.new<TapReady>(1)
+    let args = TapArgs {
+        hotkey: m.hotkey.clone(), keys: m.keys.share(), out, commands, ready: answers.sink(),
+    }
+    let options = std.sys.Thread.Options { name: .Some("com.razah.awaaz.hotkey") }
+    let spawned = std.sys.Thread.spawn(move args, options, { move a => run_tap(move a) })
+    match move spawned {
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            end_args(move arg)
+            std.sync.Sink.release(move sender)
+            std.sync.Channel.release(move answers)
+            false
+        }
+        .Ok(thread) => {
+            let none = TapReady { run_loop: 0, wake: 0 }
+            let ready = try { answers.recv()? } catch { std.sync.ChannelClosed => none }
+            std.sync.Channel.release(move answers)
+            if ready.wake == 0 {
+                std.sync.Sink.release(move sender)
+                std.sys.Thread.join(move thread)
+                return false
+            }
+            let next = Option.Some(Running { thread, commands: sender, ready })
+            // `stop` emptied it, so there is nothing to end.
+            end_running(move m.running.with({ mut r => std.mem.replace(mut r, move next) }))
+            true
+        }
+    }
+}
+
+priv fn end_args(move a: TapArgs) {
+    let TapArgs { hotkey: _, keys, out, commands, ready } = move a
+    out.close()
+    std.sync.Sink.release(move out)
+    std.sync.Shared.release(move keys)
+    std.sync.Channel.release(move commands)
+    std.sync.Sink.release(move ready)
+}
+
+priv fn send(r: Running, c: Command) needs { Ax, Tap } {
+    let _ = r.commands.send(c)
+    if Ax.borrow(r.ready.wake) is .Some(source) { Tap.signal(source) }
+    if Ax.borrow(r.ready.run_loop) is .Some(run_loop) { Tap.wake(run_loop) }
+}
+
+priv fn HotkeyMonitor.tell(m: HotkeyMonitor, c: Command) needs { awaaz.appkit.Objc, Ax, Tap } {
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    m.running.with({ r => if r is .Some(running) { send(running, c) } })
+}
+
+// ADR 0004 D77
+/// Removes the tap and closes the sink; safe to call more than once.
+pub fn HotkeyMonitor.stop(m: HotkeyMonitor) needs { awaaz.appkit.Objc, Ax, Tap } {
+    end_running(move m.running.with({ mut r => std.mem.replace(mut r, Option<Running>.None) }))
+}
+
+priv fn end_running(move taken: Option<Running>) needs { awaaz.appkit.Objc, Ax, Tap } {
+    let .Some(running) = move taken else { return }
+    let pool = awaaz.appkit.Objc.pool_push()
+    defer awaaz.appkit.Objc.pool_pop(pool)
+    send(running, .Stop)
+    let Running { thread, commands, ready } = move running
+    std.sys.Thread.join(move thread)
+    std.sync.Sink.release(move commands)
+    // The thread kept both alive for this; taking them over releases them with the pool.
+    let _ = Ax.adopt(ready.wake)
+    let _ = Ax.adopt(ready.run_loop)
+}
+
+// ADR 0004 D76
+/// Watches keystrokes for Escape while watched, held, or a press or release is unread.
+pub fn HotkeyMonitor.watch_keys(m: HotkeyMonitor, watched: bool, read: u64) needs { awaaz.appkit.Objc, Ax, Tap } {
+    m.tell(.Watch { watched, read })
+}
+
+/// Tells the tap that `PersonKeys.watch` answered true.
+pub fn HotkeyMonitor.paste_watch_changed(m: HotkeyMonitor) needs { awaaz.appkit.Objc, Ax, Tap } { m.tell(.Sync) }
+
+/// The key combo's system hotkey went down or up (`Combos`), when the hotkey is a combo.
+pub fn HotkeyMonitor.combo_key(m: HotkeyMonitor, is_down: bool, at: f64, seen_ns: u64) needs { awaaz.appkit.Objc, Ax, Tap } {
+    m.tell(.Combo { is_down, at, seen_ns })
+}
+
+pub fn HotkeyMonitor.close(move m: HotkeyMonitor) needs { awaaz.appkit.Objc, Ax, Tap } {
+    let HotkeyMonitor { hotkey: _, keys, running } = move m
+    std.sync.Shared.release(move keys)
+    end_running(std.sync.Mutex.into_inner(move running))
+}
+
+/// The key tap and its run loop source.
+@derive(Copy)
+priv struct KeyTap { tap: awaaz.appkit.Obj, source: awaaz.appkit.Obj }
+
+priv fn make_tap(mask: u64, events: u64) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax, Tap } {
+    let raw = Tap.create(SESSION_TAP, HEAD_INSERT, LISTEN_ONLY, mask, Tap.callback(), events)
+    let .Some(tap) = Ax.adopt(raw) else { return .None }
+    .Some(awaaz.appkit.Objc.retain(tap))
+}
+
+priv fn attach(tap: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj> needs { awaaz.appkit.Objc, Ax, Tap } {
+    let .Some(source) = Ax.adopt(Tap.port_source(0, tap, 0)) else { return .None }
+    Tap.add_source(Tap.current_loop(), source, awaaz.appkit.ns(DEFAULT_MODE))
+    .Some(awaaz.appkit.Objc.retain(source))
+}
+
+priv fn detach(k: KeyTap) needs { awaaz.appkit.Objc, Tap } {
+    Tap.enable(k.tap, false)
+    Tap.invalidate(k.tap)
+    Tap.remove_source(Tap.current_loop(), k.source, awaaz.appkit.ns(DEFAULT_MODE))
+    awaaz.appkit.Objc.release(k.source)
+    awaaz.appkit.Objc.release(k.tap)
+}
+
+priv fn run_tap(move a: TapArgs) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, Ax, Tap, std.sys.Clock } {
+    let _ = Tap.set_quality(QUALITY_USER_INTERACTIVE, 0)
+    let pool = awaaz.appkit.Objc.pool_push()
+    let events = std.hot.box_new(Vec.with_capacity<awaaz.hotkey.TapEvent>(64))
+    // ADR 0004 D37
+    let made = make_tap(awaaz.hotkey.HOTKEY_MASK, events)
+    if made is .Some(tap) && attach(tap) is .Some(source) {
+        let context = SourceContext {
+            version: 0, info: 0, retain: 0, release: 0, describe: 0, equal: 0, hash: 0,
+            schedule: 0, cancel: 0, perform: Tap.woken(),
+        }
+        let wake = Tap.source(0, 0, context)
+        let run_loop = awaaz.appkit.Objc.retain(Tap.current_loop())
+        if Ax.borrow(wake) is .Some(w) { Tap.add_source(run_loop, w, awaaz.appkit.ns(DEFAULT_MODE)) }
+        let _ = a.ready.send(TapReady { run_loop: run_loop.address(), wake })
+        awaaz.appkit.Objc.pool_pop(pool)
+        tap_loop(a, tap, events)
+        detach(KeyTap { tap, source })
+    } else {
+        let _ = a.ready.send(TapReady { run_loop: 0, wake: 0 })
+        awaaz.appkit.Objc.pool_pop(pool)
+    }
+    let _ = std.hot.try_box_drop<Vec<awaaz.hotkey.TapEvent>>(events)
+    end_args(move a)
+}
+
+priv fn tap_loop(a: TapArgs, tap: awaaz.appkit.Obj, events: u64) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, Ax, Tap, std.sys.Clock } {
+    let raw = MachTimebase { numer: 1, denom: 1 }
+    let _ = Tap.timebase(mut raw)
+    let timebase = awaaz.hotkey.Timebase { numer: raw.numer.to_u64(), denom: raw.denom.to_u64() }
+    let reader = awaaz.hotkey.KeyEdgeReader.new(a.hotkey)
+    let key_tap: Option<KeyTap> = .None
+    let batch = Vec.with_capacity<awaaz.hotkey.TapEvent>(64)
+    while true {
+        let pool = awaaz.appkit.Objc.pool_push()
+        defer awaaz.appkit.Objc.pool_pop(pool)
+        // ADR 0004 D87
+        // ADR 0004 D38
+        if a.keys.with({ k => reader.needs_key_tap(k) }) {
+            if key_tap.is_none() { key_tap = add_key_tap(events) }
+        } else if key_tap is .Some(k) {
+            detach(k)
+            key_tap = .None
+        }
+        let _ = Tap.run(awaaz.appkit.ns(DEFAULT_MODE), LONG_WAIT_S, true)
+        std.hot.try_with_box_mut<Vec<awaaz.hotkey.TapEvent>, ()>(events, { mut waiting => std.mem.swap(mut waiting, mut batch) })
+        for e in batch {
+            let now = awaaz.appkit.uptime_ns()
+            let seen = std.sys.Clock.now()
+            match a.keys.with({ k => reader.handle(k, e, now, seen, timebase) }) {
+                .Nothing => {}
+                // ADR 0004 D40
+                .Edge(edge) => { let _ = a.out.send(edge) }
+                .EnableTaps => {
+                    Tap.enable(tap, true)
+                    if key_tap is .Some(k) { Tap.enable(k.tap, true) }
+                }
+            }
+        }
+        batch.clear()
+        let stopping = false
+        while a.commands.try_recv() is .Ok(command) {
+            match command {
+                .Watch { watched, read } => reader.watch(watched, read)
+                .Combo { is_down, at, seen_ns } => {
+                    if reader.combo_key(is_down, at, seen_ns) is .Some(edge) { let _ = a.out.send(edge) }
+                }
+                .Sync => {}
+                .Stop => { stopping = true }
+            }
+        }
+        if stopping { break }
+    }
+    if key_tap is .Some(k) { detach(k) }
+}
+
+// ADR 0004 D41
+priv fn add_key_tap(events: u64) -> Option<KeyTap> needs { awaaz.appkit.Objc, Ax, Tap } {
+    let .Some(tap) = make_tap(awaaz.hotkey.KEY_MASK, events) else { return .None }
+    let .Some(source) = attach(tap) else {
+        awaaz.appkit.Objc.release(tap)
+        return .None
+    }
+    .Some(KeyTap { tap, source })
+}
+
+// ADR 0013 D313
+/// `HotkeyWatching` over a monitor. Key combos also need `Combos` and `combo_key`, which the main loop feeds.
+pub layer LiveHotkey(m: view HotkeyMonitor): awaaz.hotkey.HotkeyWatching needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, Ax, Tap, std.sys.Clock, std.sys.Threads } {
+    fn is_active() -> bool { m.is_active() }
+    fn start(move out: std.sync.Sink<awaaz.hotkey.KeyEdge>) { let _ = m.start(move out) }
+    fn stop() { m.stop() }
+    fn watch_keys(watched: bool, read: u64) { m.watch_keys(watched, read) }
+}

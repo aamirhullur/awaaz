@@ -1,0 +1,95 @@
+/// What the command was asked to do.
+namespace awaaz.command
+
+@derive(Eq, Show)
+pub enum Action {
+    Status
+    MeetManifest
+    Transcribe { file: str, request: awaaz.remote.TranscribeRequest }
+    Meetings(awaaz.remote.MeetingsRequest)
+}
+
+@derive(Eq, Show)
+pub struct Invocation {
+    pub action: Action
+    pub json: bool = false
+    pub socket: Option<str> = .None
+}
+
+pub const USAGE: str = """
+usage: awaaz [--socket <path>] status [--json]
+       awaaz [--socket <path>] transcribe <file> [--raw] [--locale <id>] [--live] [--json]
+       awaaz [--socket <path>] meetings list [--limit <n>] [--json]
+       awaaz [--socket <path>] meetings show <id|last> [--json]
+       awaaz meet-manifest > <browser support folder>/NativeMessagingHosts/com.razah.awaaz.meet.json
+"""
+
+pub const LIST_LIMIT: i64 = 20
+
+/// Whether it asks for meetings, whose answer is printed whole.
+pub fn Invocation.reads(i: Invocation) -> bool { i.action is .Meetings(_) }
+
+pub fn Invocation.locale(i: Invocation) -> Option<str> { if i.action is .Transcribe { request, .. } { request.locale.clone() } else { .None } }
+
+/// Reads the words after the program's name; `directory` is where a relative file is looked for.
+pub fn Invocation.parse(words: [str], directory: str) -> Option<Invocation> {
+    let loose: Vec<str> = []
+    let (json, raw, live) = (false, false, false)
+    let socket: Option<str> = .None
+    let locale: Option<str> = .None
+    let limit: Option<i64> = .None
+    let at: u64 = 0
+    while at < words.len() {
+        let word: view str = words[at]
+        at += 1
+        match word {
+            "--json" => json = true
+            "--raw" => raw = true
+            "--live" => live = true
+            "--socket" | "--locale" | "--limit" => {
+                if at == words.len() { return .None }
+                let value: view str = words[at]
+                at += 1
+                match word {
+                    "--socket" => socket = .Some(value.to_owned())
+                    "--locale" => locale = .Some(value.to_owned())
+                    _ => {
+                        let count = whole(value)?
+                        if count <= 0 { return .None }
+                        limit = .Some(count)
+                    }
+                }
+            }
+            _ => if word.starts_with("--") { return .None } else { loose.push(word.to_owned()) }
+        }
+    }
+    if loose.is_empty() { return .None }
+    let plain = locale is .None && !raw && !live
+    match loose[0] {
+        "status" => if loose.len() == 1 && plain && limit is .None { .Some(Invocation { action: .Status, json, socket }) } else { .None }
+        "meetings" => {
+            if !plain || loose.len() < 2 { return .None }
+            if loose[1] == "list" && loose.len() == 2 {
+                return .Some(Invocation { action: .Meetings(.List { limit: limit ?? LIST_LIMIT }), json, socket })
+            }
+            if loose[1] != "show" || loose.len() != 3 || limit is .Some(_) { return .None }
+            let meeting = awaaz.remote.MeetingReference.from_text(loose[2])?
+            .Some(Invocation { action: .Meetings(.Show { meeting, format: if json { .Lines } else { .Markdown } }), json, socket })
+        }
+        "meet-manifest" => if loose.len() == 1 && plain && !json && limit is .None && socket is .None { .Some(Invocation { action: .MeetManifest }) } else { .None }
+        "transcribe" => {
+            if loose.len() != 2 || limit is .Some(_) { return .None }
+            let file = std.path.normalize(if loose[1].starts_with("/") { loose[1].clone() } else { "$directory/${loose[1]}" })
+            .Some(Invocation { action: .Transcribe { file, request: awaaz.remote.TranscribeRequest { locale, shaped: !raw, live } }, json, socket })
+        }
+        _ => .None
+    }
+}
+
+/// A decimal number as Swift's `Int` reads one: digits behind at most one sign.
+priv fn whole(text: str) -> Option<i64> {
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    if digits.is_empty() || digits.starts_with("+") { return .None }
+    for i in 0..digits.len() { if !(digits.byte(i) >= '0' && digits.byte(i) <= '9') && !(i == 0 && digits.byte(0) == '-') { return .None } }
+    (try std.num.parse_i64(digits)).ok()
+}

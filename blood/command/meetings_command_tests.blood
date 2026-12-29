@@ -1,0 +1,195 @@
+namespace awaaz.command
+
+const MEETING_ID: str = "E2E00000-0000-4000-9000-000000000001"
+
+fn meeting_id() -> std.Uuid { match awaaz.remote.MeetingReference.from_text(MEETING_ID) { .Some(.Id(id)) => id, _ => std.Uuid.nil() } }
+
+fn meeting() -> awaaz.remote.MeetingInfo {
+    awaaz.remote.MeetingInfo {
+        id: meeting_id(), started_ms: 1_791_000_000_000, ended_ms: .Some(1_791_001_440_000), title: "Launch plan", app: .Some("Parley")
+        minutes: 24, state: .Ready, line_count: 2, people: ["Priya"], marks: .Some([3.0])
+    }
+}
+
+fn lines() -> Vec<awaaz.remote.MeetingLine> {
+    [
+        awaaz.remote.MeetingLine { start: 1.0, end: 4.0, track: .Them, speaker: "Priya", speaker_id: .Some(meeting_id()), text: "Offline mode ships Monday.", marks: [3.0] }
+        awaaz.remote.MeetingLine { start: 5.0, end: 7.0, track: .You, speaker: "You", text: "Then the email leads with it." }
+    ]
+}
+
+const MARKDOWN: str = "# Launch plan\n\n**Priya** (0:01): Offline mode ships Monday.\n"
+
+/// An app that answers every read with `reply`.
+fn answering(allowed: [awaaz.core.Access], events: [awaaz.remote.Event]) -> awaaz.remote.Fake {
+    let fake = awaaz.remote.Fake.new(allowed, awaaz.remote.Shut {})
+    fake.answer(.Ok(awaaz.remote.Reply { events: events.to_vec() }))
+    fake
+}
+
+fn listing(allowed: [awaaz.core.Access]) -> awaaz.remote.Fake { answering(allowed, [.Meeting(meeting())]) }
+
+test "meetings parse noun then verb" {
+    let cases: Vec<(Vec<str>, awaaz.remote.MeetingsRequest)> = [
+        (["meetings", "list"], .List { limit: LIST_LIMIT }), (["meetings", "list", "--limit", "5", "--json"], .List { limit: 5 })
+        (["meetings", "show", "last"], .Show { meeting: .Last, format: .Markdown }), (["meetings", "show", "last", "--json"], .Show { meeting: .Last, format: .Lines })
+        (["meetings", "show", std.text.lower(MEETING_ID)], .Show { meeting: .Id(meeting_id()), format: .Markdown })
+    ]
+    for (words, request) in cases { assert Invocation.parse(words, "/tmp/").map({ move i => i.action }) == Option.Some(Action.Meetings(request.clone())) }
+}
+
+test "a wrong meetings invocation is usage" {
+    let wrong: Vec<Vec<str>> = [
+        ["meetings"], ["meetings", "show"], ["meetings", "show", "yesterday"], ["meetings", "list", "extra"], ["meetings", "list", "--limit", "0"]
+        ["meetings", "show", "last", "--limit", "2"], ["meetings", "show", "last", "--raw"], ["meeting", "last"], ["status", "--limit", "3"]
+    ]
+    for words in wrong { assert Invocation.parse(words, "/tmp/") is .None }
+}
+
+test "list prints one row each and JSON prints one array" {
+    provide { Machine } {
+        let fake = listing(awaaz.core.ALL_ACCESS)
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let run = ran(["--socket", rig.server.path.clone(), "meetings", "list"])
+            assert run == Run { outcome: .Done, output: "$MEETING_ID  ${day(1_791_000_000_000)}  24 min  ready  2 lines  Launch plan\n", errors: "" }
+            let json = ran(["--socket", rig.server.path.clone(), "meetings", "list", "--json"])
+            assert json.outcome == .Done
+            let value = std.json.Value.parse(json.output) ?? std.json.Value.Null
+            assert value.len() == 1
+            assert (try awaaz.remote.meeting_of(value.at_view(0) ?? value)) == Result.Ok(meeting())
+        })?
+    }
+}
+
+test "show prints the Markdown and JSON prints the meeting with its lines" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let markdown = awaaz.remote.Reply {}
+            markdown.append_text(MARKDOWN)
+            fake.answer(.Ok(markdown))
+            assert ran(["--socket", rig.server.path.clone(), "meetings", "show", "last"]) == Run { outcome: .Done, output: MARKDOWN, errors: "" }
+            let whole: Vec<awaaz.remote.Event> = [.Meeting(meeting())]
+            for line in lines() { whole.push(.MeetingLine(line.clone())) }
+            fake.answer(.Ok(awaaz.remote.Reply { events: whole }))
+            let json = ran(["--socket", rig.server.path.clone(), "meetings", "show", "last", "--json"])
+            assert json.outcome == .Done
+            let value = std.json.Value.parse(json.output) ?? std.json.Value.Null
+            assert (try awaaz.remote.meeting_of(value)) == Result.Ok(meeting())
+            let shown = value.get_view("lines") ?? value
+            assert shown.len() == 2
+            for i in 0..2u64 { assert (try awaaz.remote.line_of(shown.at_view(i) ?? shown)) == Result.Ok(lines()[i].clone()) }
+            assert json.output.ends_with("}\n")
+            assert !json.output[0..json.output.len() - 1].contains("\n")
+        })?
+    }
+}
+
+test "a meeting the store does not hold is named" {
+    provide { Machine } {
+        let fake = awaaz.remote.Fake.all()
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            fake.answer(.Err(.NotFound))
+            let other = "0B7C1D2E-1111-4222-8333-444455556666"
+            assert ran(["--socket", rig.server.path.clone(), "meetings", "show", other.clone()]) == Run { outcome: .Failed, output: "", errors: "Awaaz has no meeting $other.\n" }
+        })?
+    }
+}
+
+// ADR 0015 D18
+test "with only hear on, meetings are refused and files are heard" {
+    provide { Machine } {
+        let fake = listing([.HearFiles])
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            assert ran(["--socket", rig.server.path.clone(), "meetings", "list"]) == Run { outcome: .Off, output: "", errors: "Read takes and meetings is off in Awaaz Settings, General, Other apps.\n" }
+            let p = Pipes.new()
+            let words: Vec<str> = ["--socket", rig.server.path.clone(), "transcribe", audio(rig.folder)]
+            let place = place_in(rig.folder)
+            let outcome = scope {
+                let running = fork { go(words, place, p) }
+                let _ = awaaz.remote.next_call(fake)
+                fake.step(hello())
+                std.tasks.Task.join_ok(move running)
+            }
+            let run = p.shown(outcome)
+            assert run == Run { outcome: .Done, output: "Hello world.\n", errors: "" }
+        })?
+    }
+}
+
+// ADR 0015 D18
+test "with only read on, files are refused and meetings are listed" {
+    provide { Machine } {
+        let fake = listing([.ReadTakes])
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            assert ran(["--socket", rig.server.path.clone(), "transcribe", audio(rig.folder)]) == Run { outcome: .Off, output: "", errors: "Hear audio files is off in Awaaz Settings, General, Other apps.\n" }
+            let list = ran(["--socket", rig.server.path.clone(), "meetings", "list"])
+            assert list.outcome == .Done
+            assert list.output.contains("Launch plan")
+        })?
+    }
+}
+
+// ADR 0015 D19
+test "every ask names its kind and the program that sent it" {
+    provide { Machine } {
+        let fake = listing([.ReadTakes])
+        defer fake.release()
+        fake.served(.None, awaaz.remote.ServerLimits {}, { rig =>
+            let asks: Vec<Vec<str>> = [["meetings", "list"], ["meetings", "show", "last"], ["transcribe", audio(rig.folder)], ["status"]]
+            for words in asks {
+                let all: Vec<str> = ["--socket", rig.server.path.clone()]
+                all.append_move(words.clone())
+                let _ = ran(all)
+            }
+            assert awaaz.remote.kinds(fake) == [awaaz.remote.AskKind.ListMeetings, .ReadMeeting, .HearFile]
+            let mine = awaaz.remote.process(this_process()).map({ move p => p.name })
+            for ask in fake.asks() { assert ask.caller == mine }
+        })?
+    }
+}
+
+fn titled(title: str, line_count: i64) -> awaaz.remote.MeetingInfo {
+    awaaz.remote.MeetingInfo { id: meeting_id(), started_ms: 1_791_000_000_000, title: title.clone(), app: .Some("Parley"), minutes: 1, state: .Ready, line_count }
+}
+
+fn text_in(value: std.json.Value, name: str) -> str { (awaaz.remote.opt_text_at(value, name) ?? .None) ?? "" }
+
+// ADR 0015 D17
+test "a title with a hidden character above U+FFFF prints as JSON and reads back whole" {
+    let titles: Vec<str> = [
+        "Rugby \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} squad"
+        "Rugby \u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} squad"
+        "Rugby \u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F} squad"
+        "Number \u{110BD} sign"
+    ]
+    for title in titles {
+        let shown = json_line(meetings_json([titled(title, 0)]))
+        for c in shown[0..shown.len() - 1].chars() { assert !awaaz.core.Printable.hides(c) }
+        let list = std.json.Value.parse(shown)?
+        assert text_in(list.at_view(0) ?? list, "title") == title
+    }
+}
+
+test "a tag character is written as its two code units" {
+    assert escaped("a\u{E0067}b") == "a\\uDB40\\uDC67b"
+    assert escaped("a\u{7F}b\u{202E}") == "a\\u007Fb\\u202E"
+}
+
+test "JSON writes every hidden character as an escape and keeps its text" {
+    let hidden = "\u{1B}]0;x\u{07}\u{7F}\u{85}\u{9B}\u{200E}\u{200F}\u{061C}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"
+    let title = "Call $hidden"
+    let text = "hi $hidden there"
+    let line = awaaz.remote.MeetingLine { start: 0.0, end: 1.0, track: .You, speaker: "You", text: text.clone() }
+    let shown = json_line(shown_json(titled(title, 1), [line]))
+    for i in 0..shown.len() { assert shown.byte(i) >= 0x20 && shown.byte(i) < 0x7F || shown.byte(i) == 0x0A }
+    let object = std.json.Value.parse(shown)?
+    assert text_in(object, "title") == title
+    let inside = object.get_view("lines") ?? object
+    assert text_in(inside.at_view(0) ?? inside, "text") == text
+}
