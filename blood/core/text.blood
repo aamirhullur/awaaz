@@ -73,9 +73,9 @@ pub fn utf16_len(s: view str) -> u64 { utf16_offset(s, s.len()) }
 
 /// The UTF-16 offset of byte `at`, which is a character boundary.
 pub fn utf16_offset(s: view str, at: u64) -> u64 {
-    let units: u64 = 0
-    let bytes: [u8] = s
-    for b in bytes[0..at] {
+    let bytes: [u8] = s[0..at]
+    let units = std.bytes.find_non_ascii(bytes, 0, bytes.len())
+    for b in bytes[units..] {
         // A continuation byte adds nothing; a four byte character is a surrogate pair.
         if b & 0xC0 != 0x80 { units += 1 }
         if b >= 0xF0 { units += 1 }
@@ -85,9 +85,9 @@ pub fn utf16_offset(s: view str, at: u64) -> u64 {
 
 /// The byte offset of UTF-16 offset `units`; inside a surrogate pair gives the character's start, past the end the length.
 pub fn byte_offset(s: view str, units: u64) -> u64 {
-    let seen: u64 = 0
     let bytes: [u8] = s
-    let at: u64 = 0
+    let at = std.bytes.find_non_ascii(bytes, 0, std.num.min(units, bytes.len()))
+    let seen = at
     while at < bytes.len() {
         let b = bytes[at]
         let wide: u64 = if b >= 0xF0 { 2 } else { 1 }

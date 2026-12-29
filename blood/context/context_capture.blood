@@ -1,0 +1,71 @@
+namespace awaaz.context
+
+/// The application that owns the frontmost window at hotkey down.
+@derive(Eq, Show)
+pub struct FrontmostApp { pub bundle_id: Option<str>, pub name: Option<str>, pub pid: i32 }
+
+/// The text the focused element exposes: what is selected and its whole value.
+@derive(Eq, Show)
+pub struct FocusedText { pub selection: Option<str> = .None, pub value: Option<str> = .None }
+
+/// The system reads a context snapshot needs; the real one asks NSWorkspace and the Accessibility API, tests answer with canned values.
+pub service AccessibilityReading {
+    /// The frontmost application, if any.
+    fn frontmost_app() -> Option<FrontmostApp>;
+    /// The title of the process's focused window.
+    fn window_title(pid: i32) -> Option<str>;
+    /// The selection and value of the element with keyboard focus; nothing for a secure field.
+    fn focused_text() -> FocusedText;
+    // ADR 0006 D40
+    /// The text of the process's front window, a line break between separate pieces of it; empty when it cannot be read.
+    fn window_text(pid: i32) -> str;
+}
+
+/// The two things the clipboard watcher asks a pasteboard.
+pub service PasteboardReading {
+    /// Moves on every write to the pasteboard.
+    fn change_count() -> i64;
+    /// The plain text on the pasteboard, if any.
+    fn string() -> Option<str>;
+}
+
+// ADR 0006 D41
+/// The change count now, to hand to `clipboard_changed` later: tells whether the clipboard changed since, without polling.
+pub fn clipboard_mark() -> i64 needs { PasteboardReading } { PasteboardReading.change_count() }
+
+/// The clipboard text if the change count moved since `mark`, else `.None`.
+pub fn clipboard_changed(mark: i64) -> Option<str> needs { PasteboardReading } {
+    if PasteboardReading.change_count() == mark { return .None }
+    PasteboardReading.string()
+}
+
+/// Field text of this many characters or more is dropped rather than carried into the prompt.
+pub const FIELD_TEXT_LIMIT: u64 = 20000
+
+// ADR 0006 D42
+/// Assembles the take context once, at hotkey down: the frontmost app, its focused window title, the focus just read, selection, field text and the clipboard text if it moved past `clipboard_since`.
+pub fn capture_context(move focus: Option<awaaz.core.FocusSnapshot>, clipboard_since: Option<i64>) -> awaaz.core.TakeContext needs { AccessibilityReading, PasteboardReading, std.sys.Clock, std.Log } {
+    let app = AccessibilityReading.frontmost_app()
+    let is_secure = focus is .Some(f) && f.is_secure
+    let context = awaaz.core.TakeContext { focus, started_at_ms: std.sys.Clock.wall().ns.div_floor(1_000_000) }
+    if app is .Some(a) {
+        context.app_bundle_id = a.bundle_id.clone()
+        context.app_name = a.name.clone()
+        context.window_title = AccessibilityReading.window_title(a.pid)
+    }
+    // ADR 0006 D11
+    if is_secure {
+        std.Log.debug("secure field focused, text and clipboard not read")
+        return context
+    }
+    let text = AccessibilityReading.focused_text()
+    if text.value is .Some(value) {
+        if is_short(value) { context.field_text = .Some(value.clone()) } else { std.Log.debug("field text dropped, over the limit") }
+    }
+    if text.selection is .Some(selection) && !selection.is_empty() { context.selection = .Some(selection.clone()) }
+    if clipboard_since is .Some(mark) { context.clipboard = clipboard_changed(mark) }
+    context
+}
+
+/// Counts the characters only when the bytes leave it open.
+priv fn is_short(value: str) -> bool { value.len() < FIELD_TEXT_LIMIT || std.text.grapheme_count(value) < FIELD_TEXT_LIMIT }

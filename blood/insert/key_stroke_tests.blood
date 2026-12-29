@@ -1,0 +1,62 @@
+namespace awaaz.insert
+
+/// A layout that types `v` on `plain` with nothing held and on `command` with Command held.
+priv layer Layout(plain: Option<u16>, command: Option<u16>): KeyLayout {
+    fn character(key_code: u16, modifiers: u32) -> Option<str> {
+        let v = if modifiers == KEY_LAYOUT_COMMAND { command } else { plain }
+        if v == .Some(key_code) { .Some("v") } else { .Some("k") }
+    }
+}
+
+priv fn code_in(plain: Option<u16>, command: Option<u16>, stroke: KeyStroke) -> u16 {
+    provide { Layout(plain, command) } { stroke.key_code_in_layout() }
+}
+
+test "US and AZERTY paste on the ANSI V" {
+    assert code_in(.Some(9), .Some(9), KeyStroke.command_v()) == 9
+}
+
+test "Dvorak pastes on the key that types V" {
+    assert code_in(.Some(47), .Some(47), KeyStroke.command_v()) == 47
+}
+
+// ADR 0005 D179
+test "Dvorak QWERTY Command keeps the QWERTY shortcut" {
+    assert code_in(.Some(47), .Some(9), KeyStroke.command_v()) == 9
+}
+
+// ADR 0005 D180
+test "non-Latin layouts find V with Command" {
+    assert code_in(.None, .Some(9), KeyStroke.command_v()) == 9
+}
+
+test "no layout or no letter keeps the stroke's key code" {
+    assert code_in(.None, .None, KeyStroke.command_v()) == 9
+    assert code_in(.Some(47), .Some(47), KeyStroke.delete()) == 51
+    assert code_in(.Some(47), .Some(47), KeyStroke { key_code: 9, flags: MASK_COMMAND, character: .Some("\u{263A}") }) == 9
+}
+
+// ADR 0005 D165
+test "Escape and Command V end a carry" {
+    assert CarryKey.of(53, 0, 9) == .Some(CarryKey.Escape)
+    assert CarryKey.of(9, MASK_COMMAND, 9) == .Some(CarryKey.Paste)
+    assert CarryKey.of(9, MASK_COMMAND | 0x1_0000, 9) == .Some(CarryKey.Paste)
+}
+
+// ADR 0005 D166
+test "other keys do not end a carry" {
+    assert CarryKey.of(9, 0, 9) is .None
+    assert CarryKey.of(9, MASK_COMMAND | 0x2_0000, 9) is .None
+    assert CarryKey.of(8, MASK_COMMAND, 9) is .None
+}
+
+// ADR 0005 D167
+test "the paste key follows the layout" {
+    provide { Layout(.Some(47), .Some(47)) } {
+        assert paste_key_code() == 47
+        assert CarryKey.of(47, MASK_COMMAND, paste_key_code()) == .Some(CarryKey.Paste)
+        assert CarryKey.of(9, MASK_COMMAND, paste_key_code()) is .None
+    }
+    provide { Layout(.Some(47), .Some(9)) } { assert paste_key_code() == 9 }
+    provide { Layout(.None, .None) } { assert paste_key_code() == 9 }
+}

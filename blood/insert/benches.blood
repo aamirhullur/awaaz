@@ -1,0 +1,86 @@
+namespace awaaz.insert
+
+/// A field of about `units` units that ends with the paste, as a long note does.
+priv fn long_field(units: u64) -> str {
+    let out = std.text.with_capacity(units + 64)
+    while out.len() < units { out.push("Notes from the plan, with a few words more. ") }
+    out.push("Hello there, this is the take.")
+    out
+}
+
+pub fn bench_locate_in_a_long_field(mut b: std.perf.Bencher) -> u64 {
+    let value = long_field(19_000)
+    let anchor = value.len().to_i64()
+    let sum: u64 = 0
+    while b.step() {
+        if locate("Hello there, this is the take.", value, [anchor]) is .Some(r) { sum += r.lo }
+    }
+    sum
+}
+
+pub fn bench_pasted_range_in_a_long_field(mut b: std.perf.Bencher) -> u64 {
+    let value = long_field(19_000)
+    let anchor = value.len().to_i64()
+    let sum: u64 = 0
+    while b.step() {
+        if pasted_range("Hello there, this is the take.", value, .Some(anchor)) is .Some(r) { sum += r.lo }
+    }
+    sum
+}
+
+pub fn bench_window_change(mut b: std.perf.Bencher) -> u64 {
+    let units = std.utf16.utf8_to_utf16(long_field(200))
+    let w = FieldWindow { start: 0, field_count: units.len(), units: units.clone() }
+    units[120] = 65
+    let sum: u64 = 0
+    while b.step() {
+        if w.change(units.len(), units, 0) is .Edit { first, .. } { sum += first }
+    }
+    sum
+}
+
+pub fn bench_pasted_text(mut b: std.perf.Bencher) -> u64 {
+    let text = long_field(300)
+    let around: Option<CaretSurroundings> = .Some(CaretSurroundings { before: .Some("g"), after: .Some("w") })
+    let sum: u64 = 0
+    while b.step() { sum += pasted_text(text, .Dictate, around, false).len() }
+    sum
+}
+
+/// One watched field for the engine's bench, whose text never changes.
+priv layer StillField(text: str): WatchedFields {
+    fn focused() -> Option<FieldRef> { .Some(FieldRef { pid: 1, id: 0 }) }
+    fn frontmost_pid() -> Option<i32> { .Some(1) }
+    fn observe(_f: FieldRef) -> bool { false }
+    fn unobserve(_f: FieldRef) {}
+    fn character_count(_f: FieldRef) -> u64 fails { FieldReadError } { text.len() }
+    fn string_in(_f: FieldRef, range: awaaz.core.Range) -> str fails { FieldReadError } { text[range.lo..range.hi].clone() }
+    fn value(_f: FieldRef) -> str fails { FieldReadError } { text.clone() }
+    fn selection(_f: FieldRef) -> Option<awaaz.core.Range> { .None }
+    fn is_secure(_f: FieldRef) -> bool { false }
+    fn is_composing(_f: FieldRef) -> bool { false }
+    fn is_focused(_f: FieldRef) -> bool { true }
+    fn class_names(_f: FieldRef) -> Vec<str> { [] }
+}
+
+priv layer StillClock(now_s: f64): InputClock {
+    fn now() -> f64 { now_s }
+    fn last_input() -> f64 { 0.0 }
+    fn key_down_count() -> u32 { 0 }
+    fn watch_keys(_watched: bool) {}
+}
+
+pub fn bench_poll_of_a_watched_field(mut b: std.perf.Bencher) -> u64 {
+    let text = long_field(19_000)
+    let sum: u64 = 0
+    provide { StillField(text), StillClock(1.0), std.sys.Random.Fixed, std.Log.Null } {
+        let e = FieldWatchEngine.new()
+        let receipt = awaaz.core.Receipt { text: "Hello there, this is the take.", inserted_at_ms: 0, anchor_caret: .Some(text.len().to_i64()) }
+        e.begin(receipt, std.Uuid.nil(), 0.0)
+        while b.step() {
+            e.tick()
+            sum += e.watch_count()
+        }
+    }
+    sum
+}
