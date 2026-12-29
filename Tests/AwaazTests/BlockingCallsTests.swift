@@ -12,6 +12,12 @@ import Testing
         "AwaazStore/KeychainKeyCustody.swift": (
             1, "keychain retries back off while the store opens, off the main actor"
         ),
+        "AwaazStore/StoreQueue.swift": (
+            1,
+            "work done in many short accesses lets the access in flight and those waiting go "
+                + "first, off the main actor but for Don't keep's delete at quit, which waited "
+                + "for the store's lock the same"
+        ),
         "Awaaz/Reliability/HangWatchdog.swift": (
             3,
             "the watchdog's own thread, outside Swift concurrency: its sleep, sample and footprint"

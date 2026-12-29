@@ -132,6 +132,7 @@ import Testing
 
             let reopened = try TakeStore(
                 directory: store.directory, custody: InMemoryKeyCustody(key: key))
+            #expect(reopened.keepHouse() == 1)
             #expect(!files.fileExists(atPath: sealedFile(takes[0].id, in: reopened)))
             #expect(try !reopened.audio(for: takes[1].id).isEmpty)
         }
@@ -150,6 +151,7 @@ import Testing
 
             let reopened = try TakeStore(
                 directory: store.directory, custody: InMemoryKeyCustody(key: key))
+            #expect(reopened.keepHouse() == 1)
             let files = FileManager.default
             #expect(!files.fileExists(atPath: sealedFile(takes[0].id, in: reopened)))
             #expect(try !reopened.audio(for: takes[1].id).isEmpty)
@@ -213,7 +215,8 @@ import Testing
                 try TakeStore.writeOwnerOnly(
                     SealedFile.seal(audio!, key: key.fileKey),
                     to: folder.appending(path: stored.audioPath!))
-                _ = try TakeStore(directory: folder, custody: InMemoryKeyCustody(key: key))
+                let app = try TakeStore(directory: folder, custody: InMemoryKeyCustody(key: key))
+                #expect(app.keepHouse() == 0)
             }
 
             #expect(try beside.take(id: record.id) != nil)
