@@ -49,10 +49,7 @@ fn check_whole(folder: str, key: DataKey, expected: [Vec<str>]) -> u64 needs { H
 
 /// A disk that refuses to cut a file.
 layer NoCut: Files needs { Files } {
-    fn cut(path: str, size: i64) fails { std.os.Errno } {
-        let _ = (path, size)
-        fail std.os.Errno { code: std.os.EIO }
-    }
+    fn cut(_path: str, _size: i64) fails { std.os.Errno } { fail std.os.Errno { code: std.os.EIO } }
     fn set_mode(folder: i32, name: str, mode: u32, flags: i32) fails { std.os.Errno } { Files.set_mode(folder, name, mode, flags)? }
 }
 
