@@ -1,0 +1,10 @@
+/// `awaaz.download`: the English model's download as the app runs it: the HTTPS transfer, the unpacker, the thread that runs both, and what the windows show of it.
+Package {
+    name: "awaaz.download"
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.speech" }
+        Dep { name: "awaaz.parakeet" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

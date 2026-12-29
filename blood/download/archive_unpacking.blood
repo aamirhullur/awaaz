@@ -1,0 +1,14 @@
+namespace awaaz.download
+
+/// macOS's own Apple Archive tool.
+pub const ARCHIVE_TOOL: str = "/usr/bin/aa"
+
+/// Unpacks with `tool`, `ARCHIVE_TOOL` in the app: libAppleArchive's flags are C macros, which Blood cannot read.
+pub layer ArchiveUnpacking(tool: str): awaaz.parakeet.Unpacking needs { std.sys.Fs, std.sys.Process } {
+    fn unpack(archive: str, folder: str) fails { awaaz.parakeet.DownloadFailure } {
+        if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { fail .Disk { reason: "The models folder cannot be written." } }
+        let command = std.sys.command(tool)
+        for word in ["extract", "-i", archive.clone(), "-d", folder.clone()] { command.args.push(word.clone()) }
+        try { let _ = std.sys.Process.run(command)? } catch { _ => fail .Disk { reason: "The archive cannot be read." } }
+    }
+}

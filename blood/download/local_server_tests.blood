@@ -1,0 +1,271 @@
+/// The whole download against a server on this machine: real sockets, real files, and a shell script in place of `aa`.
+namespace awaaz.download
+
+@derive(Copy, Eq)
+priv enum Manner {
+    /// Sends the client to another path first, as GitHub does.
+    Redirects
+    /// Closes the first connection half way through the body.
+    DropsOnce
+    /// Changes one byte in every answer.
+    Damages
+    Refuses
+    /// Names another range than the one asked for, then serves the whole.
+    Misplaces
+}
+
+priv linear struct Server {
+    listener: std.os.Fd
+    manner: Manner
+    bytes: Vec<u8>
+    asked: std.sync.Sink<str>
+}
+
+priv fn serve(move s: Server) needs { std.sys.Net } {
+    let Server { listener, manner, bytes, asked } = move s
+    let answered: u64 = 0
+    loop {
+        let fd = match move try std.sys.Net.accept(listener) { .Ok(found) => found, .Err(_) => break }
+        let request = std.bytes.Bytes.new()
+        while !(request.to_str() ?? "").contains("\r\n\r\n") {
+            if (try std.sys.Net.recv(fd, mut request)) is .Ok(n) && n > 0 { continue }
+            break
+        }
+        let text = request.to_str() ?? ""
+        let is_over = text.starts_with("GET /stop")
+        if !is_over {
+            let _ = asked.send(line_of(text))
+            let reply = answer(manner, bytes, text, answered)
+            answered += 1
+            let _ = try std.sys.Net.send(fd, reply)
+        }
+        let _ = try std.sys.Net.close(move fd)
+        if is_over { break }
+    }
+    let _ = try std.sys.Net.close(move listener)
+    std.sync.Sink.release(move asked)
+}
+
+/// The path, and the range when one is asked for.
+priv fn line_of(request: str) -> str {
+    let path = request.split(" ")[1].clone()
+    for line in request.lines() { if line.lower().starts_with("range: ") { return "$path ${line[7..]}" } }
+    path
+}
+
+priv fn answer(manner: Manner, bytes: [u8], request: str, index: u64) -> Vec<u8> {
+    let head = std.bytes.Bytes.new()
+    if manner == .Refuses {
+        head.push_str("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        return std.bytes.Bytes.into_vec(move head)
+    }
+    if manner == .Redirects && request.starts_with("GET /model.aar") {
+        head.push_str("HTTP/1.1 302 Found\r\nLocation: /asset?name=a%20b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        return std.bytes.Bytes.into_vec(move head)
+    }
+    let from: u64 = 0
+    for line in request.lines() {
+        if line.lower().starts_with("range: bytes=") { from = line[13..line.len() - 1].parse_u64() ?? 0 }
+    }
+    let body = bytes[from..].to_vec()
+    let length = body.len()
+    if manner == .Damages { body[length / 2] = body[length / 2] ^ 0xFF }
+    if index == 0 && manner is .DropsOnce | .Misplaces { body.truncate(length / 2) }
+    let named = if manner == .Misplaces && index == 1 { from + 1 } else { from }
+    head.push_str(if from == 0 { "HTTP/1.1 200 OK\r\n" } else { "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $named-${bytes.len() - 1}/${bytes.len()}\r\n" })
+    head.push_str("Content-Length: $length\r\nConnection: close\r\n\r\n")
+    head.push_bytes(body)
+    std.bytes.Bytes.into_vec(move head)
+}
+
+priv fn stop_server(port: u16) needs { std.sys.Net } {
+    match move try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) {
+        .Ok(fd) => {
+            let _ = try std.sys.Net.send(fd, std.bytes.of_str("GET /stop HTTP/1.1\r\n\r\n"))
+            let _ = try std.sys.Net.close(move fd)
+        }
+        .Err(_) => ()
+    }
+}
+
+/// Counts the wakes, as the app's loop would hear them.
+priv layer CountsWakes(count: std.sync.Shared<std.sync.Atomic<u64>>): awaaz.speech.Waking {
+    fn wake() { std.sync.Shared.with(count, { c => { let _ = c.fetch_add(1, .Relaxed) } }) }
+}
+
+priv fn noise(count: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(count)
+    let x: u64 = 88_172_645_463_325_252
+    for _ in 0..count {
+        x = x ^ (x << 13)
+        x = x ^ (x >> 7)
+        x = x ^ (x << 17)
+        out.push((x & 255).to_u8())
+    }
+    out
+}
+
+priv struct Seen {
+    states: Vec<awaaz.parakeet.DownloadState>
+    asked: Vec<str>
+    wakes: u64
+    archive: awaaz.parakeet.ModelArchive
+}
+
+/// Copies the archive in as a model's weights, as `aa extract -i archive -d folder` is called.
+const FAKE_TOOL: str = "#!/bin/sh\n[ \"$$1\" = extract ] && [ \"$$2\" = -i ] && [ \"$$4\" = -d ] || exit 1\nmkdir -p \"$$5/Encoder.mlmodelc\" && cp \"$$3\" \"$$5/Encoder.mlmodelc/weights.bin\"\n"
+
+priv linear struct Job {
+    seat: DownloadSeat
+    tool: str
+    wakes: std.sync.Shared<std.sync.Atomic<u64>>
+}
+
+priv fn work(move job: Job) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    let Job { seat, tool, wakes } = move job
+    provide { ArchiveUnpacking(tool), CountsWakes(wakes) } { let _ = run_download(move seat) }
+    std.sync.Shared.release(move wakes)
+}
+
+priv fn download_from(manner: Manner, folder: str, bytes: [u8], tool: str) -> Seen
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Threads }
+    fails { std.sys.IoError }
+{
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+    let port = std.sys.Net.local_port(listener) ?? 0
+    let asked = std.sync.Channel.unbounded<str>()
+    let server = std.sys.Thread.spawn(Server { listener, manner, bytes: bytes.to_vec(), asked: asked.sink() }, { move s => serve(move s) })
+    let sha256 = std.enc.hex_32(std.crypto.sha256(bytes))
+    let archive = awaaz.parakeet.ModelArchive { name: "test-model", file_name: "test-model.aar", sha256, byte_count: bytes.len(), url: "http://127.0.0.1:$port/model.aar" }
+    let downloader = awaaz.parakeet.ModelDownloader.new(archive.clone(), archive.url.clone(), folder.clone())
+    downloader.resume_delay_ns = 1_000_000
+    let download = ModelDownload.new()
+    let wakes = std.sync.Shared.new(std.sync.Atomic.new(0u64))
+    let job = Job { seat: download.seat(downloader), tool: tool.clone(), wakes: wakes.share() }
+    match move std.sys.Thread.spawn(move job, { move j => work(move j) }) {
+        .Ok(thread) => std.sys.Thread.join(move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            let Job { seat, tool: _, wakes } = move arg
+            seat.release()
+            std.sync.Shared.release(move wakes)
+        }
+    }
+    stop_server(port)
+    match move server {
+        .Ok(thread) => std.sys.Thread.join(move thread)
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            let Server { listener, asked, .. } = move arg
+            let _ = try std.sys.Net.close(move listener)
+            std.sync.Sink.release(move asked)
+        }
+    }
+    let states: Vec<awaaz.parakeet.DownloadState> = []
+    let _ = download.drain(mut states)
+    download.release()
+    let count = std.sync.Shared.with(wakes, { c => c.load(.Relaxed) })
+    std.sync.Shared.release(move wakes)
+    Seen { states, asked: std.sync.Channel.into_vec(move asked), wakes: count, archive }
+}
+
+priv bundle Machine = { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, http.DnsLookup }
+
+priv fn with_tool(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let tool = "$folder/aa"
+    std.sys.Fs.write(tool, std.bytes.of_str(FAKE_TOOL))?
+    let command = std.sys.command("chmod")
+    command.args = ["755", tool.clone()]
+    let _ = std.sys.Process.run(command)?
+    tool
+}
+
+test "a redirected download reports its way to an unpacked model and wakes the loop each time" {
+    provide { Machine } {
+        let place = std.r#test.TempDir.with_prefix("hear")?
+        defer std.r#test.TempDir.close_quiet(move place)
+        let bytes = noise(3_000_000)
+        let tool = with_tool(place.path())?
+        let models = "${place.path()}/models"
+        let seen = download_from(.Redirects, models, bytes, tool)?
+        let path = "$models/${seen.archive.folder_name()}"
+        assert seen.states[seen.states.len() - 1] == .Ready { path: path.clone() }
+        assert seen.asked == ["/model.aar", "/asset?name=a%20b"]
+        assert seen.states.len() > 10
+        assert seen.wakes == seen.states.len()
+        assert std.sys.Fs.read("$path/Encoder.mlmodelc/weights.bin")? == bytes
+        assert awaaz.parakeet.installed_model(seen.archive, models) == .Some(path)
+        assert !std.sys.Fs.exists("$models/${seen.archive.part_name()}")?
+    }
+}
+
+test "a dropped connection asks for the rest" {
+    provide { Machine } {
+        let place = std.r#test.TempDir.with_prefix("hear")?
+        defer std.r#test.TempDir.close_quiet(move place)
+        let bytes = noise(1_000_000)
+        let tool = with_tool(place.path())?
+        let seen = download_from(.DropsOnce, place.path(), bytes, tool)?
+        assert seen.asked == ["/model.aar", "/model.aar bytes=500000-"]
+        assert seen.states[seen.states.len() - 1] is .Ready { .. }
+        assert std.sys.Fs.read("${place.path()}/${seen.archive.folder_name()}/Encoder.mlmodelc/weights.bin")? == bytes
+    }
+}
+
+test "a range the server misplaces starts over" {
+    provide { Machine } {
+        let place = std.r#test.TempDir.with_prefix("hear")?
+        defer std.r#test.TempDir.close_quiet(move place)
+        let tool = with_tool(place.path())?
+        let seen = download_from(.Misplaces, place.path(), noise(100_000), tool)?
+        assert seen.asked == ["/model.aar", "/model.aar bytes=50000-", "/model.aar"]
+        assert seen.states[seen.states.len() - 1] is .Ready { .. }
+    }
+}
+
+test "damaged twice, a refusal and a broken unpacker each say so" {
+    provide { Machine } {
+        let place = std.r#test.TempDir.with_prefix("hear")?
+        defer std.r#test.TempDir.close_quiet(move place)
+        let tool = with_tool(place.path())?
+        let damaged = download_from(.Damages, "${place.path()}/a", noise(100_000), tool)?
+        assert damaged.asked.len() == 2
+        assert damaged.states[damaged.states.len() - 1] == .Failed { failure: .Damaged }
+        let refused = download_from(.Refuses, "${place.path()}/b", noise(100_000), tool)?
+        assert refused.states[refused.states.len() - 1] == .Failed { failure: .Server { status: 503 } }
+        let broken = download_from(.Redirects, "${place.path()}/c", noise(100_000), "/bin/false")?
+        assert broken.states[broken.states.len() - 1] == .Failed { failure: .Disk { reason: "The model could not be unpacked." } }
+    }
+}
+
+priv fn failure_of(source: str) -> Option<awaaz.parakeet.TransferError> needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } {
+    provide { http.Client.Reactor(client_config(source)), http.Client.Redirects(http.RedirectConfig { }), WebTransfer } {
+        let failed = (try awaaz.parakeet.Transfer.begin(source, 0)).err()
+        awaaz.parakeet.Transfer.end()
+        failed
+    }
+}
+
+test "a name that does not resolve is offline and a closed port is a dropped connection" {
+    provide { Machine } {
+        assert failure_of("https://nothing.invalid/model.aar") == .Some(.Offline)
+        assert failure_of("http://127.0.0.1:1/model.aar") == .Some(.Dropped)
+        assert failure_of("file:///nowhere/model.aar") == .Some(.Dropped)
+    }
+}
+
+test "a file source is read from disk with no status" {
+    provide { Machine } {
+        let place = std.r#test.TempDir.with_prefix("hear")?
+        defer std.r#test.TempDir.close_quiet(move place)
+        std.sys.Fs.write("${place.path()}/a model.aar", noise(600_000))?
+        provide { http.Client.Reactor(client_config("")), WebTransfer } {
+            let reply = awaaz.parakeet.Transfer.begin("file://${place.path()}/a%20model.aar", 10)?
+            assert reply == awaaz.parakeet.TransferReply { status: .None }
+            let read = std.bytes.Bytes.new()
+            while awaaz.parakeet.Transfer.next(mut read)? > 0 { }
+            assert read.view_of() == noise(600_000)
+            awaaz.parakeet.Transfer.end()
+        }
+    }
+}

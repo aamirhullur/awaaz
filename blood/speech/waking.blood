@@ -1,0 +1,6 @@
+namespace awaaz.speech
+
+/// Tells the loop that owns the app that a worker's channel holds something new. It is called on the worker's thread, so it must not wait.
+pub shareable service Waking {
+    fn wake()
+}
