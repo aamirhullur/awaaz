@@ -1,0 +1,62 @@
+namespace awaaz.core
+
+/// The voice the writer leans toward where the speaker's wording leaves room.
+@derive(Copy, Eq, Show)
+pub enum AppProfile.Tone { Plain, Casual, Neutral, Professional }
+
+/// How far the writer may go beyond removing fillers and fixing punctuation.
+@derive(Copy, Eq, Show)
+pub enum AppProfile.RewriteLevel { Light, Standard, Full }
+
+/// How dictation should read in one app: tone, list policy, rewrite depth and extra prompt text.
+@derive(Eq, Show)
+pub struct AppProfile {
+    /// A stable identifier, such as "terminal".
+    pub id: str
+    pub name: str
+    /// Bundle identifiers, exact or ending in `.*` to match a prefix such as `com.tinyspeck.*`.
+    pub bundle_ids: Vec<str>
+    pub tone: AppProfile.Tone
+    /// Whether the writer may produce lists when the speaker clearly enumerates.
+    pub allows_lists: bool
+    pub rewrite_level: AppProfile.RewriteLevel
+    /// Extra instructions appended to the system prompt, if any.
+    pub prompt: Option<str> = .None
+}
+
+/// Terminals: plain tone, never lists, light edits so commands survive.
+pub fn AppProfile.terminal() -> AppProfile {
+    AppProfile {
+        id: "terminal"
+        name: "Terminal"
+        bundle_ids: [
+            "com.apple.Terminal", // ADR 0006 D17
+            "com.googlecode.iterm2", // ADR 0006 D18
+            "com.mitchellh.ghostty", // ADR 0006 D17
+            "com.cmuxterm.app", // ADR 0006 D19
+            // ADR 0006 D20
+            "dev.warp.Warp-Stable",
+            "dev.warp.*",
+            // ADR 0006 D21
+            "net.kovidgoyal.kitty",
+            "net.kovidgoyal.*",
+            "org.alacritty", // ADR 0006 D22
+            "com.github.wez.wezterm", // ADR 0006 D23
+        ]
+        tone: .Plain
+        allows_lists: false
+        rewrite_level: .Light
+    }
+}
+
+/// Every other app: neutral tone, lists allowed on explicit enumeration.
+pub fn AppProfile.default() -> AppProfile {
+    AppProfile {
+        id: "default"
+        name: "Default"
+        bundle_ids: []
+        tone: .Neutral
+        allows_lists: true
+        rewrite_level: .Standard
+    }
+}

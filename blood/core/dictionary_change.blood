@@ -1,0 +1,50 @@
+namespace awaaz.core
+
+// ADR 0008 D107
+/// One change the dictionary made to a take's text as it was shaped: a replacement's written side, or a dictionary word the matcher wrote.
+@derive(Eq, Hash, Show, std.Json)
+pub struct DictionaryChange {
+    /// The heard words it wrote over.
+    pub heard: str
+    /// What it wrote.
+    pub written: str
+    /// Where it sits in the shaped text, in UTF-16 code units: it is stored without the text, and stored takes count so.
+    pub range: Range
+    /// What wrote it: a replacement, or the matcher with the dictionary word.
+    pub origin: ShapedSpan.Origin
+}
+
+// ADR 0008 D106
+/// What the dictionary changed, in order: one change per replacement or matcher span.
+pub fn ShapedText.dictionary_changes(t: ShapedText) -> Vec<DictionaryChange> {
+    let out: Vec<DictionaryChange> = []
+    // Where `units` of `text` is known in UTF-16, so the text is counted once.
+    let counted: u64 = 0
+    let units: u64 = 0
+    let i: u64 = 0
+    while i < t.spans.len() {
+        let span = t.spans[i]
+        i += 1
+        if !(span.origin is .Replacement(_) | .Matcher(_)) { continue }
+        // ADR 0008 D13
+        let hi = span.range.hi
+        while i < t.spans.len() && t.spans[i].range.lo == hi && t.spans[i].heard_range == span.heard_range && t.spans[i].origin == span.origin {
+            hi = t.spans[i].range.hi
+            i += 1
+        }
+        let heard = t.heard_text(span.heard_range)
+        let written = t.text_in(Range { lo: span.range.lo, hi })
+        if heard == written { continue }
+        units += utf16_len(slice(t.text, Range { lo: counted, hi: span.range.lo }))
+        let end = units + utf16_len(written)
+        out.push(DictionaryChange {
+            heard: heard.to_owned()
+            written: written.to_owned()
+            range: Range { lo: units, hi: end }
+            origin: span.origin.clone()
+        })
+        counted = hi
+        units = end
+    }
+    out
+}
