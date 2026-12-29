@@ -31,9 +31,9 @@ def script_module(name):
 registries = script_module("registries")
 
 
-# A finder takes a file's text and its code, the same text with comments and strings blanked, and
-# yields the offset of each hit.
 def matches(pattern):
+    """A finder: it takes a file's text and its code, the same text with comments and strings
+    blanked, and yields the offset of each hit."""
     compiled = re.compile(pattern)
     return lambda text, code: (m.start() for m in compiled.finditer(code))
 
