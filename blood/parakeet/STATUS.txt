@@ -10,9 +10,8 @@ Download/: ModelArchive, ModelLocation, ModelSource, PinnedModel, ModelDownloade
 Elsewhere: AudioConverter is awaaz.audio.FormatConverter; MLModelConfigurationUtils and UnifiedFeatureProviders are in
 awaaz.coreml.
 
-Not ported: Log. Download/Transfer is the service Transfer with no live layer, and Unpacking has none either, so nothing
-downloads a model yet: that needs an HTTP client and Apple Archive. No live layer joins WholeTakeHearing,
-SpeechRecognizing or PieceHearing to the engines yet.
+Not ported: Log. The live layers of Transfer and Unpacking are in awaaz.download; those that join the engines to
+WholeTakeHearing, SpeechRecognizing and PieceHearing are in awaaz.hear.
 
 The mel spectrogram transforms eight frames at once, one per SIMD lane. Against a direct Fourier transform in f64 its
 largest error is under 0.0005 in log units. Swift has no test of the mel, so there is no reference from Swift to compare.

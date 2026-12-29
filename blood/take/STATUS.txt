@@ -22,8 +22,8 @@ From other folders, because the above need them:
 Not ported:
   CarryOutline, FrontChanges   in awaaz.appkit
   FieldWatching                the watcher is awaaz.insert's FieldWatcher; the relay is a channel to it
-  FileFeed                     decodes through AVAudioFile
-  LiveEngine                   routes between Apple's recognizer and Parakeet
+  FileFeed                     in awaaz.hear
+  LiveEngine                   in awaaz.hear
   TakeCoordinator              2,202 lines that join all of these to AppKit, SwiftUI models and the engines. No Blood code runs a whole take yet.
 
 A difference in RecognizerLine: a piece already waiting for an engine hears Busy as soon as a take holds the line. Swift lets it wait until the engine is free, then says busy.

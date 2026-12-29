@@ -1,0 +1,172 @@
+namespace awaaz.hear
+
+@derive(Copy, Eq, Show)
+pub struct AudioFileInfo {
+    pub format: awaaz.audio.AudioFormat
+    /// How many frames its header claims.
+    pub frames: u64
+}
+
+@derive(Eq, Show)
+pub struct AudioFileError { pub reason: str }
+
+/// Reads one audio file at a time, a tenth of a second at a go: Core Audio in the app, a WAV reader elsewhere.
+pub service AudioFileReading {
+    fn open(path: str) -> AudioFileInfo fails { AudioFileError }
+    /// The next frames, none at the end.
+    fn next() -> Option<awaaz.audio.PcmBuffer> fails { AudioFileError }
+    fn close()
+}
+
+priv struct WavReader {
+    audio: awaaz.audio.WavAudio
+    at: u64
+}
+
+/// WAV files, whole in memory.
+pub layer WavFile: AudioFileReading needs { std.sys.Fs } {
+    let reader: std.sync.Mutex<Option<WavReader>> = std.sync.Mutex.new(Option<WavReader>.None)
+
+    fn open(path: str) -> AudioFileInfo fails { AudioFileError } {
+        let bytes = match try std.sys.Fs.read(path) { .Ok(found) => found.clone(), .Err(error) => fail AudioFileError { reason: "$error" } }
+        let audio = match move try awaaz.audio.read_wav(bytes) { .Ok(found) => found, .Err(error) => fail AudioFileError { reason: error.reason } }
+        let info = AudioFileInfo { format: awaaz.audio.AudioFormat { sample_rate: audio.sample_rate }, frames: audio.samples.len() }
+        reader.with({ mut r => { r = .Some(WavReader { audio, at: 0 }) } })
+        info
+    }
+    fn next() -> Option<awaaz.audio.PcmBuffer> fails { AudioFileError } {
+        reader.with({ mut r =>
+            match move std.mem.replace(mut r, .None) {
+                .None => Option<awaaz.audio.PcmBuffer>.None
+                .Some(held) => {
+                    let WavReader { audio, at } = held
+                    let to = std.num.min(audio.samples.len(), at + (audio.sample_rate / 10.0).to_u64())
+                    let next: Option<awaaz.audio.PcmBuffer> = if at == to { .None } else { .Some(awaaz.audio.PcmBuffer.mono(audio.samples[at..to].to_vec(), audio.sample_rate)) }
+                    r = .Some(WavReader { audio, at: to })
+                    next
+                }
+            }
+        })
+    }
+    fn close() { reader.with({ mut r => { r = .None } }) }
+}
+
+@derive(Eq, Show)
+pub struct HeardFile {
+    pub text: str
+    pub seconds: f64
+}
+
+// ADR 0001 D69
+/// The longest file heard in one request, in seconds.
+pub const LONGEST_FILE: f64 = 7_200.0
+
+// ADR 0013 D94
+/// A buffer of the samples fed at a time.
+pub const FEED_CHUNK: u64 = 320
+
+@derive(Eq, Show)
+pub struct FileRequest {
+    pub path: str
+    pub locale: str
+    pub vocabulary: Vec<str> = []
+    /// In seconds.
+    pub longest: f64 = LONGEST_FILE
+}
+
+/// Hears a file on the calling thread. `began` gets the file's length in seconds and `updates` each change of the transcript.
+pub fn hear_file(request: FileRequest, began: f64 -> (), updates: awaaz.speech.TranscriptUpdate -> ()) -> HeardFile
+    needs { std.sys.Fs, AudioFileReading, awaaz.speech.SpeechRecognizing, HearingStop, std.Log } fails { awaaz.remote.TranscribeFailure }
+{
+    let kind = match try std.sys.Fs.stat(request.path) { .Ok(stat) => stat.kind, .Err(_) => fail .FileUnreadable }
+    // ADR 0010 D101
+    if kind != .File { fail .UnsupportedAudio }
+    let info = match try AudioFileReading.open(request.path) { .Ok(found) => found, .Err(_) => fail .UnsupportedAudio }
+    defer AudioFileReading.close()
+    let converter = match move try awaaz.audio.FormatConverter.new(info.format, .Float32) { .Ok(made) => made, .Err(_) => fail .UnsupportedAudio }
+    let seconds = info.frames.to_f64() / info.format.sample_rate
+    if seconds > request.longest { fail .TooLong }
+    // ADR 0001 D77
+    began(seconds)
+    if HearingStop.is_stopped() { fail .Cancelled }
+    match try awaaz.speech.SpeechRecognizing.start(request.locale, request.vocabulary) {
+        .Ok(_) => ()
+        .Err(.ModelsPreparing) => fail .ModelsPreparing
+        .Err(.LocaleUnsupported { .. }) => fail .UnsupportedLocale
+        .Err(.AssetsMissing { .. }) => fail .UnsupportedLocale
+        .Err(error) => {
+            std.Log.error("remote request could not start the recognizer: ${error.description()}")
+            fail .Internal
+        }
+    }
+    let limit = (request.longest * awaaz.speech.SPEECH_SAMPLE_RATE).to_u64()
+    let fed = match try decode(mut converter, info.frames, limit, updates) {
+        .Ok(count) => count
+        .Err(failure) => {
+            awaaz.speech.SpeechRecognizing.cancel()
+            fail failure
+        }
+    }
+    if HearingStop.is_stopped() {
+        awaaz.speech.SpeechRecognizing.cancel()
+        fail .Cancelled
+    }
+    awaaz.speech.SpeechRecognizing.released()
+    let finished = try awaaz.speech.SpeechRecognizing.finish()
+    // ADR 0002 D194
+    awaaz.speech.SpeechRecognizing.until_put_away()
+    if HearingStop.is_stopped() { fail .Cancelled }
+    match finished {
+        .Ok(done) => HeardFile { text: done.text.clone(), seconds: fed.to_f64() / awaaz.speech.SPEECH_SAMPLE_RATE }
+        .Err(error) => {
+            std.Log.error("remote request recognition failed: ${error.description()}")
+            fail .Internal
+        }
+    }
+}
+
+// ADR 0001 D70
+/// Feeds the open file in chunks and returns how many samples that was.
+priv fn decode(mut converter: awaaz.audio.FormatConverter, frames: u64, limit: u64, updates: awaaz.speech.TranscriptUpdate -> ()) -> u64
+    needs { AudioFileReading, awaaz.speech.SpeechRecognizing, HearingStop, std.Log } fails { awaaz.remote.TranscribeFailure }
+{
+    let pending: Vec<f32> = []
+    let fed: u64 = 0
+    let has_ended = false
+    while !has_ended && !HearingStop.is_stopped() {
+        let read = match move try AudioFileReading.next() {
+            .Ok(found) => found
+            .Err(error) => {
+                std.Log.error("remote request could not decode its file: ${error.reason}")
+                fail .UnsupportedAudio
+            }
+        }
+        let block = match move read {
+            .Some(buffer) => match move try converter.convert(buffer) { .Ok(made) => made, .Err(_) => fail .UnsupportedAudio }
+            .None => {
+                has_ended = true
+                converter.flush()
+            }
+        }
+        awaaz.audio.append_slice(mut pending, block.channel_data())
+        let from: u64 = 0
+        while pending.len() - from >= FEED_CHUNK || (has_ended && from < pending.len()) {
+            let to = std.num.min(from + FEED_CHUNK, pending.len())
+            if fed + to - from > limit { fail .TooLong }
+            if HearingStop.is_stopped() { return fed }
+            if awaaz.speech.SpeechRecognizing.feed(feed_buffer(pending[from..to], fed)) is .Some(update) { updates(update) }
+            fed += to - from
+            from = to
+        }
+        pending = pending[from..].to_vec()
+    }
+    if fed == 0 && frames != 0 && !HearingStop.is_stopped() { fail .UnsupportedAudio }
+    fed
+}
+
+/// Samples at 16 kHz as capture would hand them over, `position` samples into the take.
+pub fn feed_buffer(samples: [f32], position: u64) -> awaaz.audio.CapturedBuffer {
+    let captured = awaaz.audio.CapturedBuffer.new(awaaz.audio.PcmBuffer.mono(samples.to_vec(), awaaz.speech.SPEECH_SAMPLE_RATE), .None)
+    captured.time.sample_time = position.to_i64()
+    captured
+}

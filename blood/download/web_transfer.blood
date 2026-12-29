@@ -1,0 +1,135 @@
+namespace awaaz.download
+
+priv enum Coming {
+    Web { body: http.BodyHandle, is_done: bool }
+    File { fd: std.os.Fd, at: u64 }
+}
+
+const READ_BYTES: u64 = 262_144
+
+// ADR 0014 D23
+/// `Transfer` over pkg/http, whose layers follow the release's redirect to where GitHub keeps the file; a `file://` source is read from disk.
+pub layer WebTransfer: awaaz.parakeet.Transfer needs { http.Client, std.sys.Fs } {
+    let coming: std.sync.Mutex<Option<Coming>> = std.sync.Mutex.new(Option<Coming>.None)
+    defer end_coming(move coming)
+
+    fn begin(url: str, from: u64) -> awaaz.parakeet.TransferReply fails { awaaz.parakeet.TransferError } {
+        if url.starts_with("file://") {
+            // ADR 0014 D24
+            let fd = match move try std.sys.Fs.open(file_path(url), .Read) { .Ok(opened) => opened, .Err(_) => fail .Dropped }
+            replace_coming(coming, .Some(.File { fd, at: 0 }))
+            return awaaz.parakeet.TransferReply { status: .None }
+        }
+        let request = http.ClientRequest.get(url).with_timeout(TRANSFER_TIMEOUT)
+        if from > 0 {
+            request = match move try request.with_header("Range", "bytes=$from-") { .Ok(made) => made, .Err(_) => fail .Dropped }
+        }
+        match move try http.Client.open(request) {
+            .Err(error) => fail transfer_error(error)
+            .Ok(opened) => {
+                let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+                replace_coming(coming, .Some(.Web { body, is_done: false }))
+                let start: Option<u64> = .None
+                if headers.get("Content-Range") is .Some(range) { start = awaaz.parakeet.range_start(range) }
+                awaaz.parakeet.TransferReply { status: .Some(status.to_i32()), range_start: start }
+            }
+        }
+    }
+    fn next(mut into: std.bytes.Bytes) -> u64 fails { awaaz.parakeet.TransferError } {
+        match move take_coming(coming) {
+            .None => 0
+            .Some(.File { fd, at }) => {
+                let read = try std.sys.Fs.read_at(fd, at, READ_BYTES, mut into)
+                let count: u64 = match read { .Ok(n) => n, .Err(_) => 0 }
+                replace_coming(coming, .Some(.File { fd, at: at + count }))
+                if read is .Err(_) { fail .Dropped }
+                count
+            }
+            .Some(.Web { body, is_done }) => {
+                let handle = body
+                let before = into.len()
+                let finished = is_done
+                let failure: Option<awaaz.parakeet.TransferError> = .None
+                while !finished && into.len() == before {
+                    match move try http.Client.read_body(mut handle, READ_BYTES) {
+                        .Ok(chunk) => {
+                            into.push_bytes(chunk.data)
+                            finished = chunk.done
+                        }
+                        .Err(error) => {
+                            failure = .Some(transfer_error(error))
+                            finished = true
+                        }
+                    }
+                }
+                replace_coming(coming, .Some(.Web { body: move handle, is_done: finished }))
+                if failure is .Some(why) { fail why.clone() }
+                into.len() - before
+            }
+        }
+    }
+    fn end() { replace_coming(coming, .None) }
+}
+
+// URLSession waits a minute for each piece of an answer and seven days for the whole.
+const TRANSFER_TIMEOUT: http.ClientTimeout = http.ClientTimeout { connect_ms: 60_000, headers_ms: 60_000, total_ms: 0, idle_ms: 60_000 }
+
+priv fn take_coming(cell: std.sync.Mutex<Option<Coming>>) -> Option<Coming> { cell.with({ mut c => std.mem.replace(mut c, .None) }) }
+
+priv fn replace_coming(cell: std.sync.Mutex<Option<Coming>>, move new: Option<Coming>) needs { http.Client, std.sys.Fs } {
+    close_coming(move cell.with({ mut c => std.mem.replace(mut c, move new) }))
+}
+
+priv fn end_coming(move cell: std.sync.Mutex<Option<Coming>>) needs { http.Client, std.sys.Fs } {
+    close_coming(move std.sync.Mutex.into_inner(move cell))
+}
+
+priv fn close_coming(move old: Option<Coming>) needs { http.Client, std.sys.Fs } {
+    match move old {
+        .None => ()
+        .Some(.Web { body, .. }) => http.Client.close_body_quiet(move body)
+        .Some(.File { fd, .. }) => std.sys.Fs.close_quiet(move fd)
+    }
+}
+
+/// Swift asks URLSession's error code; here a name that does not resolve, or no route at all, says the Mac is offline.
+pub fn transfer_error(error: http.ClientError) -> awaaz.parakeet.TransferError {
+    match error {
+        .Request { kind, .. } => match kind {
+            .Dns { .. } => .Offline
+            .Connect { detail } => if is_unreachable(detail) { .Offline } else { .Dropped }
+            _ => .Dropped
+        }
+        .Response { .. } => .Dropped
+    }
+}
+
+priv fn is_unreachable(detail: str) -> bool {
+    detail.ends_with(std.sys.IoKind.Other { code: std.os.ENETUNREACH }.message())
+}
+
+/// The path of a `file://` URL, its `%` escapes undone.
+priv fn file_path(url: str) -> str {
+    let rest = url[7..]
+    let from = rest.find("/") ?? 0
+    let out = std.bytes.Bytes.new()
+    let i = from
+    while i < rest.len() {
+        let b = rest.byte(i)
+        if b == '%' && i + 2 < rest.len() && hex_value(rest.byte(i + 1)) is .Some(high) && hex_value(rest.byte(i + 2)) is .Some(low) {
+            out.push_byte(high * 16 + low)
+            i += 3
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? rest[from..].clone()
+}
+
+priv fn hex_value(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}

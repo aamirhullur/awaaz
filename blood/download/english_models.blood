@@ -1,0 +1,25 @@
+namespace awaaz.download
+
+// ADR 0014 D10
+/// The Info.plist key that says whether this build downloads the English model.
+pub const DOWNLOADS_KEY: str = "AwaazDownloadsModels"
+
+// ADR 0014 D12
+/// The models folder of the app whose data folder is `data`, inside `home`; `e2e_root` stands in for both in the end-to-end mode.
+pub fn models_folder(home: str, data: awaaz.core.DataFolder, e2e_root: Option<str>) -> str {
+    if e2e_root is .Some(root) { return "$root/models" }
+    "$home/Library/Application Support/${data.name()}/models"
+}
+
+/// Where the English model is now: in the bundle's `resources`, in the models folder, or nowhere.
+pub fn locate_english(resources: str, folder: str) -> awaaz.parakeet.ModelLocation needs { std.sys.Fs } {
+    let archive = awaaz.parakeet.ModelArchive.english()
+    awaaz.parakeet.ModelLocation.locate(awaaz.parakeet.ModelLocation.bundled_directory(archive.name, resources), folder, archive)
+}
+
+/// The downloader of the English model into `folder`; `environment` and `defaults` are the two values that may name another source.
+pub fn english_downloader(folder: str, environment: Option<str>, defaults: Option<str>) -> awaaz.parakeet.ModelDownloader {
+    let archive = awaaz.parakeet.ModelArchive.english()
+    let source = archive.source(environment, defaults)
+    awaaz.parakeet.ModelDownloader.new(archive, source, folder.clone())
+}

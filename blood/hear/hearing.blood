@@ -1,0 +1,321 @@
+/// The thread that owns the speech engine, as the app holds it.
+///
+/// `Hearing.new` gives the app its end and two seats. One thread takes `HearSeat` and runs
+/// `run_hearing`; another takes `LoadSeat` and runs `run_loads`, so a take pressed while the models
+/// load is refused at once instead of waiting. The app sends requests and drains the answers when
+/// `Waking.wake` tells its loop to.
+///
+/// Every job, a take, a file or a piece, has an id of the app's choosing, never used twice.
+namespace awaaz.hear
+
+pub enum HearRequest {
+    /// The models are in this folder: load them, and send English to them from now on.
+    UseModels { directory: str }
+    Set { setting: HearSetting }
+    /// Answered by `Started` or `Refused`.
+    Start { job: u64, locale: str, vocabulary: Vec<str> }
+    /// Audio of the take that runs; any other job's is dropped.
+    Feed { job: u64, captured: awaaz.audio.CapturedBuffer }
+    // ADR 0002 D175
+    Released { job: u64 }
+    /// Answered by `Finished` or `Failed`.
+    Finish { job: u64 }
+    /// Always answered by `Cancelled`, once the engine is free, also when the job had ended.
+    Cancel { job: u64 }
+    /// Answered by `FileBegan`, any number of `Partial`, then `FileHeard` or `FileFailed`.
+    File { job: u64, file: FileRequest }
+    /// Answered by `PieceHeard` or `PieceFailed`.
+    Piece { job: u64, samples: Vec<f32> }
+    /// Answered by `PiecesReady`, once a load that runs has ended.
+    AskPieces { job: u64 }
+    /// From `run_loads` alone.
+    Loaded { done: Loaded }
+}
+
+@derive(Eq, Show)
+pub enum HearAnswer {
+    Readiness { state: awaaz.parakeet.Readiness }
+    Started { job: u64 }
+    Refused { job: u64, error: awaaz.speech.RecognitionError }
+    Partial { job: u64, update: awaaz.speech.TranscriptUpdate }
+    Finished { job: u64, finished: awaaz.speech.Finished }
+    Failed { job: u64, error: awaaz.speech.RecognitionError }
+    Cancelled { job: u64 }
+    FileBegan { job: u64, seconds: f64 }
+    FileHeard { job: u64, heard: HeardFile }
+    FileFailed { job: u64, failure: awaaz.remote.TranscribeFailure }
+    PieceHeard { job: u64, piece: awaaz.speech.HeardPiece }
+    PieceFailed { job: u64, error: awaaz.speech.RecognitionError }
+    PiecesReady { job: u64, is_ready: bool }
+}
+
+/// Which jobs were called off, seen by the engine while it works.
+pub struct CancelBoard {
+    priv running: Option<u64> = .None
+    priv cancelled: Vec<u64> = []
+}
+
+/// `HearingStop` over the board.
+pub layer BoardStop(board: std.sync.Shared<std.sync.Mutex<CancelBoard>>): HearingStop {
+    fn is_stopped() -> bool {
+        std.sync.Shared.with_mutex(board, { mut b => if b.running is .Some(job) { b.cancelled.contains(job) } else { false } })
+    }
+}
+
+pub struct LoadJob {
+    pub wanted: awaaz.parakeet.LoadWanted
+    pub directory: str
+}
+
+/// The app's end.
+pub linear struct Hearing {
+    requests: std.sync.Sink<HearRequest>
+    answers: std.sync.Channel<HearAnswer>
+    board: std.sync.Shared<std.sync.Mutex<CancelBoard>>
+}
+
+pub linear struct HearSeat {
+    requests: std.sync.Channel<HearRequest>
+    answers: std.sync.Sink<HearAnswer>
+    loads: std.sync.Sink<LoadJob>
+    board: std.sync.Shared<std.sync.Mutex<CancelBoard>>
+}
+
+pub linear struct LoadSeat {
+    loads: std.sync.Channel<LoadJob>
+    done: std.sync.Sink<HearRequest>
+}
+
+/// The end of the thread that captures: it feeds a take without the app's loop.
+pub linear struct HearFeed { requests: std.sync.Sink<HearRequest> }
+
+pub fn Hearing.new() -> (Hearing, HearSeat, LoadSeat) {
+    let requests = std.sync.Channel.unbounded<HearRequest>()
+    let answers = std.sync.Channel.unbounded<HearAnswer>()
+    let loads = std.sync.Channel.unbounded<LoadJob>()
+    let board = std.sync.Shared.new_mutex(CancelBoard { })
+    let hearing = Hearing { requests: requests.sink(), answers, board: board.share() }
+    let done = requests.sink()
+    let load_sink = loads.sink()
+    let answer_sink = hearing.answers.sink()
+    (move hearing, HearSeat { requests, answers: answer_sink, loads: load_sink, board }, LoadSeat { loads, done })
+}
+
+/// Sends a request, or says that the thread is gone. A cancel goes through `cancel`.
+pub fn Hearing.send(h: Hearing, move request: HearRequest) -> bool { h.requests.send(move request).is_ok() }
+
+/// Calls `job` off: the engine stops at its next window, and `Cancelled` tells when it is free.
+pub fn Hearing.cancel(h: Hearing, job: u64) -> bool {
+    std.sync.Shared.with_mutex(h.board, { mut b => b.cancelled.push(job) })
+    h.send(.Cancel { job })
+}
+
+/// Moves every answer that arrived to the end of `out`. Never waits.
+pub fn Hearing.drain(h: Hearing, mut out: Vec<HearAnswer>) -> u64 { h.answers.drain(mut out) }
+
+/// The next answer, waiting for one at most `timeout_ns`.
+pub fn Hearing.wait(h: Hearing, timeout_ns: u64) -> Option<HearAnswer> { h.answers.recv_timeout(timeout_ns).ok() }
+
+pub fn Hearing.feed(h: Hearing) -> HearFeed { HearFeed { requests: std.sync.Sink.share(h.requests) } }
+
+/// Ends both threads: the one that hears after the window it is in, the other after its load.
+pub fn Hearing.close(h: Hearing) {
+    std.sync.Shared.with_mutex(h.board, { mut b => if b.running is .Some(job) { b.cancelled.push(job) } })
+    h.requests.close()
+}
+
+pub fn Hearing.release(move h: Hearing) {
+    h.close()
+    let Hearing { requests, answers, board } = move h
+    std.sync.Sink.release(move requests)
+    std.sync.Channel.release(move answers)
+    std.sync.Shared.release_mutex(move board)
+}
+
+pub fn HearFeed.send(f: HearFeed, job: u64, move captured: awaaz.audio.CapturedBuffer) -> bool { f.requests.send(.Feed { job, captured }).is_ok() }
+
+pub fn HearFeed.release(move f: HearFeed) {
+    let HearFeed { requests } = move f
+    std.sync.Sink.release(move requests)
+}
+
+pub fn HearSeat.release(move s: HearSeat) {
+    let HearSeat { requests, answers, loads, board } = move s
+    requests.close()
+    loads.close()
+    std.sync.Channel.release(move requests)
+    std.sync.Sink.release(move answers)
+    std.sync.Sink.release(move loads)
+    std.sync.Shared.release_mutex(move board)
+}
+
+pub fn LoadSeat.release(move s: LoadSeat) {
+    let LoadSeat { loads, done } = move s
+    std.sync.Channel.release(move loads)
+    std.sync.Sink.release(move done)
+}
+
+pub fn HearSeat.board(s: HearSeat) -> std.sync.Shared<std.sync.Mutex<CancelBoard>> { s.board.share() }
+
+priv struct Owner {
+    take: Option<u64> = .None
+    directory: str = ""
+    told: Option<awaaz.parakeet.Readiness> = .None
+    is_whole_loading: bool = false
+    asks: Vec<u64> = []
+}
+
+/// Hears until the app closes its end. The seat is only read, so the caller releases it.
+pub fn run_hearing(seat: HearSeat)
+    needs {
+        awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, EngineTending, HearingStop, AudioFileReading, awaaz.speech.Waking, std.sys.Fs, std.Log,
+    }
+{
+    let owner = Owner { }
+    loop {
+        let request: Option<HearRequest> = match move seat.requests.try_recv() {
+            .Ok(found) => .Some(move found)
+            .Err(why) => {
+                if why is .Closed { break }
+                // Rolling windows and the pass begun at release run while no request waits.
+                if EngineTending.step() { continue }
+                match move try seat.requests.recv() { .Ok(found) => .Some(move found), .Err(_) => .None }
+            }
+        }
+        let next = move request ?? break
+        owner.handle(seat, move next)
+        owner.hand_out_loads(seat)
+        owner.tell_readiness(seat)
+    }
+    if owner.take.is_some() { awaaz.speech.SpeechRecognizing.cancel() }
+}
+
+priv fn HearSeat.tell(s: HearSeat, move answer: HearAnswer) needs { awaaz.speech.Waking } {
+    let _ = s.answers.send(move answer)
+    awaaz.speech.Waking.wake()
+}
+
+priv fn HearSeat.begin(s: HearSeat, job: u64) { std.sync.Shared.with_mutex(s.board, { mut b => { b.running = .Some(job) } }) }
+
+/// Ends the job, and says whether it was called off, which its `Cancel` answers.
+priv fn HearSeat.end(s: HearSeat, job: u64) -> bool {
+    std.sync.Shared.with_mutex(s.board, { mut b =>
+        b.running = .None
+        b.cancelled.contains(job)
+    })
+}
+
+priv fn HearSeat.is_cancelled(s: HearSeat, job: u64) -> bool { std.sync.Shared.with_mutex(s.board, { mut b => b.cancelled.contains(job) }) }
+
+priv fn Owner.handle(mut o: Owner, seat: HearSeat, move request: HearRequest)
+    needs {
+        awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, EngineTending, HearingStop, AudioFileReading, awaaz.speech.Waking, std.sys.Fs, std.Log,
+    }
+{
+    match move request {
+        .UseModels { directory } => {
+            o.directory = directory
+            EngineTending.use_models()
+        }
+        .Set { setting } => EngineTending.apply(setting)
+        .Start { job, locale, vocabulary } => {
+            if seat.is_cancelled(job) { return }
+            if o.take.is_some() {
+                seat.tell(.Refused { job, error: .AlreadyRunning })
+                return
+            }
+            match move try awaaz.speech.SpeechRecognizing.start(locale, vocabulary) {
+                .Ok(_) => {
+                    o.take = .Some(job)
+                    seat.begin(job)
+                    seat.tell(.Started { job })
+                }
+                .Err(error) => seat.tell(.Refused { job, error })
+            }
+        }
+        .Feed { job, captured } => {
+            if o.take != .Some(job) || seat.is_cancelled(job) { return }
+            if awaaz.speech.SpeechRecognizing.feed(captured) is .Some(update) { seat.tell(.Partial { job, update: update.clone() }) }
+        }
+        .Released { job } => { if o.take == .Some(job) && !seat.is_cancelled(job) { awaaz.speech.SpeechRecognizing.released() } }
+        .Finish { job } => {
+            if o.take != .Some(job) {
+                if !seat.is_cancelled(job) { seat.tell(.Failed { job, error: .NotStarted }) }
+                return
+            }
+            if seat.is_cancelled(job) { return }
+            let ended = try awaaz.speech.SpeechRecognizing.finish()
+            o.take = .None
+            if seat.end(job) { return }
+            match move ended {
+                .Ok(finished) => seat.tell(.Finished { job, finished })
+                .Err(error) => seat.tell(.Failed { job, error })
+            }
+        }
+        .Cancel { job } => {
+            if o.take == .Some(job) {
+                awaaz.speech.SpeechRecognizing.cancel()
+                o.take = .None
+                let _ = seat.end(job)
+            }
+            let kept: Vec<u64> = []
+            for ask in o.asks { if ask != job { kept.push(ask) } }
+            o.asks = kept
+            std.sync.Shared.with_mutex(seat.board, { mut b => b.cancelled.retain({ id => id != job }) })
+            seat.tell(.Cancelled { job })
+        }
+        .File { job, file } => {
+            if seat.is_cancelled(job) { return }
+            if o.take.is_some() {
+                seat.tell(.FileFailed { job, failure: .Busy })
+                return
+            }
+            seat.begin(job)
+            let heard = try hear_file(file, { seconds => seat.tell(.FileBegan { job, seconds }) }, { update => seat.tell(.Partial { job, update: update.clone() }) })
+            if seat.end(job) { return }
+            match move heard {
+                .Ok(found) => seat.tell(.FileHeard { job, heard: found })
+                .Err(failure) => seat.tell(.FileFailed { job, failure })
+            }
+        }
+        .Piece { job, samples } => {
+            if seat.is_cancelled(job) { return }
+            // Refused, a piece must not take the running take's place on the board.
+            if o.take.is_none() { seat.begin(job) }
+            let heard = try awaaz.speech.PieceHearing.hear_piece(samples)
+            if o.take.is_none() && seat.end(job) { return }
+            match move heard {
+                .Ok(piece) => seat.tell(.PieceHeard { job, piece })
+                .Err(error) => seat.tell(.PieceFailed { job, error })
+            }
+        }
+        .AskPieces { job } => {
+            if awaaz.speech.PieceHearing.pieces_ready() || !o.is_whole_loading {
+                seat.tell(.PiecesReady { job, is_ready: awaaz.speech.PieceHearing.pieces_ready() })
+            } else { o.asks.push(job) }
+        }
+        .Loaded { done } => {
+            let is_whole = done is .Whole { .. }
+            EngineTending.loaded(move done)
+            if is_whole {
+                o.is_whole_loading = false
+                for job in std.mem.take(mut o.asks) { seat.tell(.PiecesReady { job, is_ready: awaaz.speech.PieceHearing.pieces_ready() }) }
+            }
+        }
+    }
+}
+
+priv fn Owner.hand_out_loads(mut o: Owner, seat: HearSeat) needs { EngineTending } {
+    while EngineTending.next_load() is .Some(wanted) {
+        if wanted is .Whole { o.is_whole_loading = true }
+        let _ = seat.loads.send(LoadJob { wanted, directory: o.directory.clone() })
+    }
+}
+
+priv fn Owner.tell_readiness(mut o: Owner, seat: HearSeat) needs { EngineTending, awaaz.speech.Waking } {
+    if !EngineTending.has_models() { return }
+    let state = EngineTending.readiness()
+    if o.told == .Some(state.clone()) { return }
+    o.told = .Some(state.clone())
+    seat.tell(.Readiness { state })
+}
