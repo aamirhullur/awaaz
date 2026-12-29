@@ -1,6 +1,7 @@
 import AwaazCore
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 
 @testable import AwaazStore
@@ -1118,6 +1119,199 @@ import Testing
                 try store.meetings(limit: 10).first { $0.meeting.id == recording.id }?.duration == 4
             )
             #expect(try store.interruptUnfinishedMeetings() == 0)
+        }
+    }
+
+    private func summary(_ id: UUID, in store: TakeStore) throws -> MeetingSummary {
+        let read = try #require(try store.meeting(id: id))
+        let speakers = read.speakers.map { speaker in
+            var speaker = speaker
+            speaker.voice = nil
+            speaker.speech = nil
+            return speaker
+        }
+        return MeetingSummary(
+            meeting: read.meeting,
+            duration: read.meeting.endedAt.map { $0.timeIntervalSince(read.meeting.startedAt) }
+                ?? read.lines.map(\.end).max() ?? 0,
+            lineCount: read.lines.count, speakers: speakers, firstLine: read.lines.first?.text,
+            lastLine: read.lines.last?.text,
+            you: read.lines.first { $0.track == .you && $0.speakerID != nil }?.speakerID)
+    }
+
+    // ADR 0007 D121
+    @Test func theListSaysWhatEachMeetingsLinesSay() throws {
+        try withStore { store in
+            let states: [MeetingRecord.State] = [.recording, .sorting, .ready, .interrupted]
+            for (place, state) in states.enumerated() {
+                for lines in [0, 1, 7] {
+                    for hasSpeakers in [false, true] {
+                        var meeting = Self.meeting(
+                            startedAt: Self.day.addingTimeInterval(Double(place * 10 + lines)),
+                            state: state)
+                        if state == .ready || state == .sorting {
+                            meeting.endedAt = meeting.startedAt.addingTimeInterval(500)
+                        }
+                        let speakers =
+                            hasSpeakers
+                            ? [
+                                MeetingSpeakerRecord(
+                                    label: 1, name: "Wren", nameSource: .person, voice: [1, 0],
+                                    speech: 40),
+                                MeetingSpeakerRecord(label: 2, voice: [0, 1], speech: 9),
+                            ] : []
+                        try store.createMeeting(meeting, speakers: speakers)
+                        for line in 0..<lines {
+                            try store.appendLine(
+                                to: meeting.id, track: line % 3 == 1 ? .you : .call,
+                                speakerID: line > 3 ? speakers.first?.id : nil,
+                                start: Double(line * 5 % 11 / 2), end: Double(30 - line),
+                                heard: "h\(line)", text: "Line \(line)")
+                        }
+                    }
+                }
+            }
+            let all = try store.meetings(limit: 100)
+            #expect(all.count == 24)
+            #expect(all == (try all.map { try summary($0.meeting.id, in: store) }))
+            #expect(all == (try store.meetings(limit: 100)))
+        }
+    }
+
+    private func expectTheListIsRead(
+        in store: TakeStore, _ step: Comment, at location: SourceLocation = #_sourceLocation
+    ) throws {
+        let listed = try store.meetings(limit: 100)
+        #expect(
+            listed == (try listed.map { try summary($0.meeting.id, in: store) }), step,
+            sourceLocation: location)
+        #expect(
+            listed.count == (try count("meetings", in: store)), step, sourceLocation: location)
+    }
+
+    // ADR 0007 D121
+    @Test func aMeetingNothingWroteToIsNotReadAgain() throws {
+        try withStore { store in
+            let meetings = (0..<3).map {
+                Self.meeting(startedAt: Self.day.addingTimeInterval(Double(-$0)), state: .ready)
+            }
+            for meeting in meetings { try store.createMeeting(meeting) }
+            _ = try store.meetings(limit: 10)
+            store.listed.withLock { listed in
+                for id in listed.summaries.keys { listed.summaries[id]?.firstLine = "kept" }
+            }
+            try store.appendLine(
+                to: meetings[1].id, track: .you, start: 0, end: 1, heard: "a", text: "A")
+            #expect(try store.meetings(limit: 10).map(\.firstLine) == ["kept", "A", "kept"])
+        }
+    }
+
+    // ADR 0007 D121
+    @Test func noWriteToAMeetingCanLeaveTheListAsItWas() throws {
+        try withStore { store in
+            let ids = try (0..<4).map { index in
+                let speakers = [MeetingSpeakerRecord(label: 1), MeetingSpeakerRecord(label: 2)]
+                let meeting = Self.meeting(
+                    startedAt: Self.day.addingTimeInterval(Double(-index)), state: .ready)
+                try store.createMeeting(meeting, speakers: speakers)
+                for line in 0..<3 {
+                    try store.appendLine(
+                        to: meeting.id, track: line == 1 ? .you : .call,
+                        speakerID: speakers[line % 2].id, start: Double(line),
+                        end: Double(line + 1), heard: "a", text: "Line \(line)")
+                }
+                return meeting.id.uuidString
+            }
+            try expectTheListIsRead(in: store, "the first list")
+            let triggers = try store.queue.read { db in
+                try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM temp.sqlite_master WHERE type = 'trigger'")
+            }
+            #expect(triggers == 9, "insert, update and delete of three tables")
+            let (one, other) = ("'\(ids[1])'", "'\(ids[3])'")
+            let writes: [String] = [
+                "UPDATE meeting_lines SET text = 'Reworded' WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET text = 'Reworded again' WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET endSeconds = 90, startSeconds = 9 - startSeconds WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET track = 'call' WHERE meetingID = \(one)",
+                "UPDATE meeting_lines SET track = 'you' WHERE meetingID = \(one)",
+                "UPDATE meetings SET endedAt = startedAt + 60 WHERE id = \(one)",
+                "UPDATE meetings SET endedAt = NULL, title = 'Plan' WHERE id = \(one)",
+                "UPDATE meeting_speakers SET name = 'Wren' WHERE meetingID = \(one)",
+                "UPDATE meeting_speakers SET label = label + 5 WHERE meetingID = \(one)",
+                "INSERT INTO meeting_speakers (id, meetingID, label) VALUES ('\(UUID().uuidString)', \(one), 9)",
+                "UPDATE meeting_speakers SET meetingID = \(other) WHERE label = 9",
+                "DELETE FROM meeting_speakers WHERE label = 9",
+                "INSERT OR IGNORE INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES (\(one), 'call', 20, 21, 'z', 'Z')",
+                "DELETE FROM meeting_speakers WHERE label = 6 AND meetingID = \(one)",
+                "UPDATE meeting_lines SET meetingID = \(other) WHERE startSeconds = 9 AND meetingID = \(one)",
+                "INSERT OR REPLACE INTO meeting_lines (id, meetingID, track, startSeconds, endSeconds, heard, text) SELECT MIN(id), \(other), 'call', 0, 1, 'r', 'R' FROM meeting_lines WHERE meetingID = \(one)",
+                "UPDATE OR REPLACE meeting_lines SET id = (SELECT MIN(id) FROM meeting_lines WHERE meetingID = \(one)) WHERE id = (SELECT MIN(id) FROM meeting_lines WHERE meetingID = \(other))",
+                "INSERT INTO meeting_lines (meetingID, track, startSeconds, endSeconds, heard, text) VALUES (\(one), 'call', 30, 31, 'l', 'L')",
+                "DELETE FROM meeting_lines WHERE meetingID = \(one)",
+                "DELETE FROM meetings WHERE id = \(one)",
+            ]
+            for sql in writes {
+                let changed = try store.queue.write { db in
+                    try db.execute(sql: sql)
+                    return db.changesCount
+                }
+                #expect(changed > 0, "\(sql)")
+                try expectTheListIsRead(in: store, "\(sql)")
+            }
+            #expect(throws: DatabaseError.self) {
+                try store.queue.write { db in
+                    try db.execute(sql: "UPDATE meeting_lines SET text = 'Undone'")
+                    try db.execute(sql: "INSERT INTO meetings (id) VALUES (NULL)")
+                }
+            }
+            try expectTheListIsRead(in: store, "a write rolled back")
+            try store.queue.write { try $0.execute(sql: "UPDATE meeting_lines SET text = 'Last'") }
+            try expectTheListIsRead(in: store, "a write after the one rolled back")
+            #expect(try store.meetings(limit: 1).first?.firstLine == "Last")
+            try store.deleteAllMeetings()
+            #expect(try store.meetings(limit: 10).isEmpty)
+        }
+    }
+
+    // ADR 0007 D121
+    @Test func aWriteThroughAnotherConnectionIsReadToo() throws {
+        try withTemporaryDirectory { directory in
+            let custody = InMemoryKeyCustody()
+            let store = try TakeStore(directory: directory, custody: custody)
+            let meeting = Self.meeting(state: .ready)
+            try store.createMeeting(meeting)
+            let line = try store.appendLine(
+                to: meeting.id, track: .call, start: 0, end: 1, heard: "a", text: "A")
+            let beside = try TakeStore(directory: directory, custody: custody, sweepsAudio: false)
+            #expect(try store.meetings(limit: 1).first?.firstLine == "A")
+            try beside.updateLine(id: line, text: "B")
+            #expect(try store.meetings(limit: 1).first?.firstLine == "B")
+            try beside.updateLine(id: line, text: "C")
+            #expect(try store.meetings(limit: 1).first?.firstLine == "C")
+            try beside.close()
+        }
+    }
+
+    // ADR 0007 D121
+    @Test func aMeetingReadWithoutItsWordsHasEverythingElse() throws {
+        try withStore { store in
+            let speaker = MeetingSpeakerRecord(label: 1, voice: [1, 0], speech: 40)
+            let meeting = Self.meeting()
+            try store.createMeeting(meeting, speakers: [speaker])
+            let line = try store.appendLine(
+                to: meeting.id, track: .call, speakerID: speaker.id, start: 1, end: 2,
+                heard: "a b", text: "A b.",
+                words: [
+                    MeetingWord(text: "a", start: 1, end: 1.5),
+                    MeetingWord(text: "b", start: 1.5, end: 2),
+                ])
+            try store.updateLine(id: line, text: "A, b.")
+            var whole = try #require(try store.meeting(id: meeting.id))
+            #expect(whole.lines.first?.words.count == 2)
+            whole.lines[0].words = []
+            #expect(try store.meeting(id: meeting.id, words: false) == whole)
+            #expect(try store.meeting(id: UUID(), words: false) == nil)
         }
     }
 

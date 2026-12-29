@@ -19,17 +19,21 @@ import Testing
             path: "awaaz-meetings-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(
-            directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+        var leftovers = Leftovers()
         try await AppClock.freeze(at: Self.now) {
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
             let fixture = E2EFixture(now: Self.now, calendar: AppClock.calendar)
             if seeded {
                 try fixture.seed(into: store, scratch: directory.appending(path: "seed"))
             }
             let model = MeetingsModel(center: NotificationCenter())
             model.store = store
+            leftovers = Leftovers(model, store)
             try await body(model, store, fixture)
         }
+        // ADR 0013 D430
+        #expect(await eventually { leftovers.gone }, "outlived the test: \(leftovers)")
     }
 
     @Test func meetingsAreListedByDayNewestFirst() async throws {
@@ -80,7 +84,6 @@ import Testing
             model.open(E2EFixture.namedMeetingID)
             let conversation = try #require(model.conversation)
             #expect(conversation.title == "Safari call")
-            #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
             #expect(conversation.people.map(\.name) == ["You", "Priya", "Speaker 3"])
             #expect(
                 conversation.turns.map(\.speaker) == [

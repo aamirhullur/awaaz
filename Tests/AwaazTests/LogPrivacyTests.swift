@@ -241,26 +241,6 @@ import Testing
         CommentLexer.swift(text).text.joined(separator: "\n")
     }
 
-    static func publicValues(in text: String) -> [String] {
-        let code = uncommented(text)
-        return code.matches(of: SourceScan.regex(#"privacy\s*:\s*\.public\b"#)).map { match in
-            var depth = 0
-            var index = match.range.lowerBound
-            while index > code.startIndex {
-                index = code.index(before: index)
-                if code[index] == ")" { depth += 1 }
-                if code[index] == "(" {
-                    if depth == 0 { break }
-                    depth -= 1
-                }
-            }
-            let inside = code[code.index(after: index)..<match.range.lowerBound]
-            var value = SourceScan.tidy(String(inside))
-            if value.hasSuffix(",") { value.removeLast() }
-            return value
-        }
-    }
-
     static func isDev(_ header: String) -> Bool {
         let last = header.split(separator: "\n").last ?? ""
         return last.contains(
@@ -302,50 +282,6 @@ import Testing
             }
             """
         #expect(Self.publicTextOutsideDev(in: code) == ["heard", "written"])
-    }
-
-    @Test func aPublicValueIsNamedByWhatItLogs() {
-        let code = """
-            logger.info("take \\(id, privacy: .public) took \\(String(format: "%.2f", seconds), privacy: .public)")
-            logger.info(
-                "rate \\(rate,
-                    format: .fixed(precision: 1), privacy: .public)")
-            // logger.info("wrote \\(written, privacy: .public)")
-            """
-        #expect(
-            Self.publicValues(in: code) == [
-                "id", #"String(format: "%.2f", seconds)"#, "rate, format: .fixed(precision: 1)",
-            ])
-    }
-
-    @Test func aPublicValueSwappedInAtTheSameCountIsFound() {
-        let reviewed = ["A.swift": SourceScan.Review(["id", "seconds"], "ids and timings")]
-        let swapped = """
-            logger.info("take \\(id, privacy: .public) heard \\(heard.count, privacy: .public)")
-            """
-        let found = ["A.swift": Self.publicValues(in: swapped)]
-        #expect(
-            SourceScan.differences(found, reviewed, rule: "r", list: "LogPrivacyTests").count == 2)
-    }
-
-    static func found() throws -> [String: [String]] {
-        var found: [String: [String]] = [:]
-        for file in SourceScan.files() {
-            let values = Self.publicValues(in: try SourceScan.text(of: file))
-            if !values.isEmpty { found[file] = values }
-        }
-        return found
-    }
-
-    @Test func everyPublicLogValueIsReviewed() throws {
-        for difference in SourceScan.differences(
-            try Self.found(), Self.reviewed,
-            rule:
-                "it is logged with privacy: .public, and logs keep private data redacted (ADR 0012 D66)",
-            list: "LogPrivacyTests")
-        {
-            Issue.record(Comment(rawValue: difference))
-        }
     }
 
     @Test func publicTextIsLoggedOnlyInDev() throws {

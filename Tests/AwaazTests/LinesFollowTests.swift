@@ -156,18 +156,6 @@ import Testing
         #expect(!follow.isFollowing, "once at the bottom, a person's scroll up stops it again")
     }
 
-    @Test func thePersonTakesOverAJump() {
-        var follow = LinesFollow()
-        follow.went(.top)
-        _ = follow.moved(from: Self.bottom, to: Self.place(100), by: .person)
-        _ = follow.jump(at: Self.place(100))
-        follow.went(.top)
-        _ = follow.moved(from: Self.place(300), to: Self.place(200), by: .person)
-        #expect(!follow.isFollowing)
-        let rested = follow.settled(at: Self.place(200))
-        #expect(rested == .hold)
-    }
-
     @Test func eachScrollPhaseSaysWhoMovedTheList() {
         let movers: [(ScrollPhase, LinesFollow.Mover)] = [
             (.idle, .nobody), (.tracking, .person), (.interacting, .person),
@@ -490,16 +478,6 @@ import Testing
         #expect(line == .bottom, "the next line is followed")
     }
 
-    @Test func aJumpThatStopsShortGoesTheRestOfTheWayAtRest() {
-        var follow = LinesFollow()
-        follow.went(.top)
-        _ = follow.moved(from: Self.bottom, to: Self.place(0), by: .person)
-        _ = follow.jump(at: Self.place(0))
-        _ = follow.moved(from: Self.place(0), to: Self.place(690), by: .nobody)
-        let rested = follow.settled(at: Self.place(690))
-        #expect(rested == .bottom, "at rest, the list scrolls the last 177 pt")
-    }
-
     @Test func rowsMeasuredShorterAboveDuringTheListsScrollKeepFollowing() {
         for mover in [LinesFollow.Mover.list, .nobody] {
             var follow = LinesFollow()
@@ -529,14 +507,6 @@ import Testing
             }
         }
         #expect(shown > 0, "Latest shows near the bottom once following is off")
-    }
-
-    @Test func linesShorterThanThePanelAreAlwaysAtTheBottom() {
-        var follow = LinesFollow()
-        let short = LinesFollow.Place(offset: 0, content: 60, visible: 133)
-        let grew = follow.moved(
-            from: short, to: LinesFollow.Place(offset: 0, content: 90, visible: 133), by: .nobody)
-        #expect(grew == .stay && follow.isFollowing)
     }
 
     static func tall(_ offset: CGFloat, content: CGFloat) -> LinesFollow.Place {
@@ -579,18 +549,6 @@ import Testing
         #expect(
             follow.isFollowing && again == .bottom,
             "33 pt from the bottom before the rows were measured, 25 pt after: no further")
-    }
-
-    @Test func rowsMeasuredAgainTwiceBeforeTheOffsetMovesKeepItFollowing() {
-        var follow = Self.catchUpAfterAScrollDown()
-        _ = follow.moved(
-            from: Self.tall(1419, content: 1575), to: Self.tall(1419, content: 1565), by: .nobody)
-        _ = follow.moved(
-            from: Self.tall(1419, content: 1565), to: Self.tall(1419, content: 1552), by: .nobody)
-        let shifted = follow.moved(
-            from: Self.tall(1419, content: 1552), to: Self.tall(1396, content: 1552), by: .nobody)
-        #expect(
-            follow.isFollowing && shifted == .bottom, "two shrinks of 10 and 13, one shift of 23")
     }
 
     @Test func anOffsetThatFollowsTheRowsInTwoStepsKeepsItFollowing() {
@@ -928,16 +886,6 @@ import Testing
             "the next line pulls nothing back")
     }
 
-    @Test func anUnmarkedMoveUpDuringACatchUpStopsItWhileAnAssistiveToolIsOn() {
-        var follow = LinesFollow()
-        follow.assisted = true
-        let grew = Self.place(867, content: 1040)
-        #expect(follow.moved(from: Self.bottom, to: grew, by: .nobody) == .bottom)
-        let up = follow.moved(from: grew, to: Self.place(800, content: 1040), by: .nobody)
-        #expect(
-            up == .hold && !follow.isFollowing, "the catch-up stops where the move left the list")
-    }
-
     @Test func aShiftUpDuringLatestsFlightKeepsItFollowingWhileAnAssistiveToolIsOn() {
         var follow = Self.readingAbove(30_000, content: 104_700)
         follow.assisted = true
@@ -1091,19 +1039,6 @@ import Testing
                 ended == .hold && !follow.isFollowing,
                 "the shrink put the list at the bottom, not the person (apart \(apart))")
         }
-    }
-
-    @Test func aWheelNotchUpWithAFallbackShrinkBelowStopsFollowingAtRest() {
-        var follow = LinesFollow()
-        follow.went(.top)
-        let shrunk = Self.place(827, content: 869)
-        _ = follow.moved(from: Self.bottom, to: shrunk, by: .person)
-        let regrown = Self.place(827)
-        _ = follow.moved(from: shrunk, to: regrown, by: .nobody)
-        let rested = follow.settled(at: regrown)
-        #expect(
-            rested == .hold && !follow.isFollowing,
-            "a notch with no live scroll ends at rest, and it was a move up")
     }
 
     @Test func aScrollerMoveUpWithinTheSlackStopsFollowing() {

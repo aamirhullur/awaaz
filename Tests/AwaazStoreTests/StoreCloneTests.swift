@@ -91,8 +91,9 @@ import Testing
             var clones = 0
             var refused = 0
             while !over.withLock({ $0 }), clones < 20 || seen.count < 5 {
+                await Task.yield()
                 do {
-                    let moment = try await store.onQueue { try $0.moment() }
+                    let moment = try store.moment()
                     let held = try Self.held(by: moment)
                     #expect(held.count == 1, "one commit, not parts of two: \(held)")
                     if held != ["0"] { clones += 1 }

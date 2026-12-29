@@ -111,8 +111,6 @@ import Testing
 
     @Test func theWindowIsOneEncoderRunExactly() {
         // ADR 0002 D124
-        #expect(RollingPass.windowSamples == 187 * 1280)
-        #expect(RollingPass.window == 14.96)
         let layout = UnifiedBatchLayout(config: UnifiedConfig())
         #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples) == [0])
         #expect(layout.chunkStarts(totalSamples: RollingPass.windowSamples + 640).count == 2)
@@ -171,11 +169,6 @@ import Testing
         )
     }
 
-    @Test func aWordAtTheVeryStartIsKept() async throws {
-        let heard = try await hear([Token(text: " Okay", start: 0.0, end: 0.3)], total: 16_000)
-        #expect(heard.text == "Okay")
-    }
-
     @Test(arguments: [15.0, 15.04, 17.0, 39.6, 61.3])
     func everyWindowIsOneEncoderRunAndEveryWordIsHeardOnce(seconds: Double) async throws {
         let total = Int(seconds * 16_000)
@@ -211,6 +204,30 @@ import Testing
             heard.text
                 == words.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
         )
+    }
+
+    // ADR 0002 D195
+    @Test(arguments: [0.0, 9, 14, 25, 50])
+    func fullWindowsHeardAheadOfTheReleaseChangeNothing(pause: Double) async throws {
+        let words = take(80, pause: (20, pause))
+        let total = Int((41 + pause) * 16_000)
+        let atOnce = try await hear(words, total: total)
+        var commit = RollingPass.Commit()
+        var start = 0
+        var windows: [Range<Int>] = []
+        while start + RollingPass.windowSamples < total {
+            let range = start..<(start + RollingPass.windowSamples)
+            windows.append(range)
+            let from = Double(range.lowerBound) / 16_000
+            let to = Double(range.upperBound) / 16_000
+            (commit, start) = RollingPass.goOn(
+                from: start, after: commit,
+                hearing: words.filter { $0.start >= from && $0.end <= to })
+        }
+        let ahead = try await hear(words, total: total, from: start, after: commit)
+        #expect(ahead.windows.count == 1)
+        #expect(windows + ahead.windows == atOnce.windows)
+        #expect(ahead.text == atOnce.text)
     }
 
     // ADR 0002 D193

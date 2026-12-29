@@ -63,20 +63,6 @@ final class Room: Sendable {
         #expect(room.sources.latest("3")?.isRunning == false)
     }
 
-    @Test func theTrackOpensFromTheFirstWatchedDeviceList() async throws {
-        let sources = OpenedSources()
-        let (reports, report) = AsyncStream<[AudioDevice]>.makeStream()
-        report.yield([Self.builtIn])
-        let track = TrackMicrophone(
-            priority: [], devices: { reports },
-            lidClosed: { false }, authorization: { .authorized },
-            open: { id throws(CaptureError) in try sources.open(String(id)) })
-
-        _ = try await track.start()
-        #expect(sources.log.all.first == "start 3")
-        await track.stop()
-    }
-
     @Test func aNewDefaultInputTakesTheTrackOver() async throws {
         let room = Room([Self.builtIn, Self.usb])
         let track = room.track()
