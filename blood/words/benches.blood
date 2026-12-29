@@ -3,10 +3,10 @@ namespace awaaz.words
 // The inputs come from one small generator and no file, so that another implementation can make the
 // same ones: `BenchRandom` is `x = x * 1664525 + 1013904223` in 32 bits, read from its high half.
 
-priv struct BenchRandom { state: u32 }
+struct BenchRandom { state: u32 }
 
 @overflow(wrap)
-priv fn BenchRandom.below(mut r: BenchRandom, n: u64) -> u64 {
+fn BenchRandom.below(mut r: BenchRandom, n: u64) -> u64 {
     r.state = r.state * 1664525 + 1013904223
     (r.state >> 16).to_u64() % n
 }

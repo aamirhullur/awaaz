@@ -1,0 +1,43 @@
+namespace awaaz.words
+
+/// The cut words of `text`, where the spoken commands touch the words numbered `lo..hi`.
+/// `awaaz.writing` finds the commands; these cases state them by hand.
+priv fn cut_words_touching(text: str, lo: u64, hi: u64) -> CutWords {
+    let atoms: Vec<CutAtom> = []
+    let start = 0
+    for word in text.split(" ") {
+        let end = start + word.len()
+        atoms.push(CutAtom {
+            range: awaaz.core.Range { lo: start, hi: end },
+            ends_sentence: word.ends_with("."),
+        })
+        start = end + 1
+    }
+    let from = if lo < atoms.len() { atoms[lo].range.lo } else { text.len() }
+    let to = if hi > lo { atoms[hi - 1].range.hi } else { from }
+    CutWords.from_atoms(text, atoms, |at| at < from || at >= to)
+}
+
+priv fn segment(lo: u64, hi: u64) -> awaaz.core.Range { awaaz.core.Range { lo, hi } }
+
+test "commandsAndTheSentenceScratchedAreNeverTagged" {
+    let text = cut_words_touching("Send it today. Send it maybe Friday. Scratch that. Send it Monday.", 3, 9)
+    assert text.segments == [segment(0, 3), segment(9, 12)]
+}
+
+test "aNewLineSplitsTheTextIntoTwoSegments" {
+    let text = cut_words_touching("We should, we need to go. New line. Then lunch.", 6, 8)
+    assert text.segments == [segment(0, 6), segment(8, 10)]
+}
+
+test "aScratchRightAfterAScratchReachesBackAWholeSentence" {
+    let text = cut_words_touching("Keep this. Drop this. Scratch that. Scratch that. Last one.", 0, 8)
+    assert text.segments == [segment(8, 10)]
+}
+
+test "textWithNoCommandIsOneSegment" {
+    let text = cut_words_touching("Let's meet on Thursday, no wait, on Friday.", 8, 8)
+    assert text.segments == [segment(0, 8)]
+    assert text.words[3] == "Thursday,"
+    assert text.ends_sentence == [false, false, false, false, false, false, false, true]
+}
