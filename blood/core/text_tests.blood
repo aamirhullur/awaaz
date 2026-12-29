@@ -46,3 +46,7 @@ test "shaped text maps back to what was heard" {
     assert shaped.text_in(Range { lo: 0, hi: 5 }) == "Hello"
     assert ShapedText.from_heard("").spans.is_empty()
 }
+
+test "the words are counted as they are split" {
+    for text in ["", " ", "one", " one  two ", "caf\u{E9}\u{A0}noir", "a\u{B}b", "\u{2003}", "x\u{200B}y z"] { assert word_count(text) == words(text).len() }
+}

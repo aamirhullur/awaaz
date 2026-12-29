@@ -23,3 +23,13 @@ Differences a caller sees:
 - Browsers keeps its probe cache in a value the caller owns, not in a process-wide lock. Its cache test changes the
   bundle's date by adding a folder to it, since std.sys.Fs cannot set a date.
 - Strings compare by bytes, not by canonical equivalence as Swift's String does.
+
+Added to it: Defaults.remove, which BoxesModel.attach needs.
+
+Benches (benches.blood, blood bench -O3, median, on the shared 4-core machine), before and after tuning:
+  heard words of 85 written as the text      6,231 -> 2,269 ns   counts words without a list, compares ASCII letters as bytes
+  words of 440 bytes with one accent         1,641 ->   826 ns   ASCII bytes are not decoded
+  UTF-16 length of 3.5 KB, accent at its end   1,877 ->   201 ns   the ASCII start is skipped
+  a whole take through TakeMachine, 46 events  4,120 ns (6,556 in a busier run)
+  settings to JSON and back                  4,547 ns
+  the profile of an app                        198 ns

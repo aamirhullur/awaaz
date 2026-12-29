@@ -1,0 +1,67 @@
+namespace awaaz.core
+
+priv const BENCH_TEXT: str = "the vorrel notes go to plim today and then we ask grask about the plan for next week "
+
+/// Eighty heard words, and their text with capitals and stops.
+pub fn bench_heard_words_aligned(mut b: std.perf.Bencher) -> u64 {
+    let text = "The vorrel, notes go to Plim today. And then we ask Grask about the plan for next week.".repeat(5)
+    let spaced = text.replace(".The", ". The")
+    let heard: Vec<HeardWord> = []
+    for word in words(BENCH_TEXT.repeat(5)) {
+        heard.push(HeardWord { text: word.to_owned(), start: 0.0, end: 0.3, confidence: 0.9f32, alternatives: [] })
+    }
+    let sum: u64 = 0
+    while b.step() { if HeardWord.aligned(heard, spaced) is .Some(out) { sum += out.len() } }
+    sum
+}
+
+/// A whole take: the press, forty transcripts growing by a word or two, the release, the paste and the save.
+pub fn bench_take_machine(mut b: std.perf.Bencher) -> u64 {
+    let long = BENCH_TEXT.repeat(4)
+    let m = TakeMachine.new(["cvix", "Awaaz"])
+    let effects: u64 = 0
+    while b.step() {
+        let context = TakeContext { app_bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), window_title: .Some("Plan"), started_at_ms: 1 }
+        effects += m.handle(.HotkeyDown(context, .Dictate)).len()
+        for i in 0..40u64 { effects += m.handle(.Transcript { committed: long[0..i * 8].clone(), volatile: "and so on" }).len() }
+        effects += m.handle(.HotkeyUp).len()
+        effects += m.handle(.TranscriptFinished(long.clone())).len()
+        effects += m.handle(.Shaped(long.clone())).len()
+        effects += m.handle(.Inserted(.None)).len()
+        effects += m.handle(.Stored).len()
+    }
+    effects
+}
+
+/// The UTF-16 length of a long take with one accented letter near its end.
+pub fn bench_utf16_len(mut b: std.perf.Bencher) -> u64 {
+    let text = "${BENCH_TEXT.repeat(40)}caf\u{E9} ${BENCH_TEXT}"
+    let sum: u64 = 0
+    while b.step() { sum += utf16_len(text) }
+    sum
+}
+
+pub fn bench_words(mut b: std.perf.Bencher) -> u64 {
+    let text = "${BENCH_TEXT.repeat(4)}caf\u{E9} ${BENCH_TEXT}"
+    let sum: u64 = 0
+    while b.step() { sum += words(text).len() }
+    sum
+}
+
+pub fn bench_settings_round_trip(mut b: std.perf.Bencher) -> u64 {
+    let settings = Settings {}
+    let sum: u64 = 0
+    while b.step() {
+        let json: str = std.json.encode(settings)
+        if (try std.json.decode<Settings>(json)) is .Ok(back) { sum += json.len() + back.call_rules.len() }
+    }
+    sum
+}
+
+pub fn bench_profile_of_terminal(mut b: std.perf.Bencher) -> u64 {
+    let resolver = AppProfileResolver.new([AppProfile.terminal()], AppProfile.default())
+    let app: Option<str> = .Some("com.example.ternpad")
+    let sum: u64 = 0
+    while b.step() { sum += resolver.profile(app).id.len() }
+    sum
+}

@@ -14,15 +14,37 @@ pub fn words(s: view str) -> Vec<view str> {
     let from: u64 = 0
     let at: u64 = 0
     while at < s.len() {
-        let c = s.decode_char(at)
-        if std.text.is_whitespace(std.text.Char(c.c)) {
+        let (space, len) = space_at(s, at)
+        if space {
             if from < at { let part: view str = s[from..at]; out.push(part) }
-            from = at + c.len
+            from = at + len
         }
-        at += c.len
+        at += len
     }
     if from < at { let part: view str = s[from..at]; out.push(part) }
     out
+}
+
+/// How many `words` gives.
+pub fn word_count(s: view str) -> u64 {
+    let count: u64 = 0
+    let inside = false
+    let at: u64 = 0
+    while at < s.len() {
+        let (space, len) = space_at(s, at)
+        if !space && !inside { count += 1 }
+        inside = !space
+        at += len
+    }
+    count
+}
+
+/// Whether the character at `at` is white space, and its length in bytes.
+priv fn space_at(s: view str, at: u64) -> (bool, u64) {
+    let b: [u8] = s
+    if b[at] < 0x80 { return (b[at] == 32 || (b[at] >= 9 && b[at] <= 13), 1) }
+    let c = s.decode_char(at)
+    (std.text.is_whitespace(std.text.Char(c.c)), c.len)
 }
 
 /// White space to Swift that `std.text.is_ascii_space` leaves out.
