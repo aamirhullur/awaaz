@@ -20,7 +20,7 @@ From other folders, because the above need them:
   Brand: only the trace's numbers and tracePoint (brand_trace.blood)
   SwiftUI's Spring for one damping ratio below 1 (spring.blood), from the equation of a damped spring. Its values were not compared with SwiftUI's.
 Not ported:
-  CarryOutline, FrontChanges   AppKit windows and notifications
+  CarryOutline, FrontChanges   in awaaz.appkit
   FieldWatching                the watcher is awaaz.insert's FieldWatcher; the relay is a channel to it
   FileFeed                     decodes through AVAudioFile
   LiveEngine                   routes between Apple's recognizer and Parakeet

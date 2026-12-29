@@ -15,7 +15,7 @@ CutWords.swift                    partly. CutWords.from_atoms takes the atoms an
                                   there. ShapedText.cutting(words:) is SpokenCleanup's, there too.
 NumberSpeller.swift               ported by hand-written spelling; Swift uses NumberFormatter
 SpellChecking.swift               partly. The service is here. SystemSpellChecker (NSSpellChecker) is
-                                  in the mac work's awaaz.appkit; no layer joins the two yet.
+                                  in awaaz.appkit; awaaz.live's LiveSpelling joins the two.
 DictionaryMatcher.swift           ported (dictionary_matcher, _take, _term, _correct, slice_index)
 DictionaryMatcher+Keeping.swift   ported (same files)
 ScreenWords.swift                 ported

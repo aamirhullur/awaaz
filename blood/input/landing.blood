@@ -130,10 +130,13 @@ priv fn click_is_on(p: awaaz.core.Point, hit: awaaz.appkit.Obj, focus: awaaz.app
 
 // ADR 0005 D240
 /// Asks the field's app to focus it; true when the app took the request.
-pub fn LandingField.focus(f: LandingField) -> bool needs { awaaz.appkit.Objc, Ax } {
+pub fn LandingField.focus(f: LandingField) -> bool needs { awaaz.appkit.Objc, Ax } { f.element.take_focus() }
+
+// ADR 0005 D240
+pub fn Element.take_focus(e: Element) -> bool needs { awaaz.appkit.Objc, Ax } {
     let pool = awaaz.appkit.Objc.pool_push()
     defer awaaz.appkit.Objc.pool_pop(pool)
-    set_true(f.element.ref, "AXFocused") == AX_SUCCESS
+    set_true(e.ref, "AXFocused") == AX_SUCCESS
 }
 
 /// Each change of the focused element in the app pid from now on, as events of `kind`; none when the app cannot be watched.

@@ -157,5 +157,8 @@ pub fn own_windows_cover(point: Point) -> bool needs { Objc, AppSys, WindowSys }
     for w in own_windows() {
         if WindowSys.is_visible(w) && WindowSys.is_on_active_space(w) && !WindowSys.ignores_mouse(w) { frames.push(WindowSys.frame(w)) }
     }
-    frames_cover(point, frames, WindowSys.display_bounds(WindowSys.main_display()).size.height)
+    frames_cover(point, frames, primary_height())
 }
+
+/// The height of the display that holds the menu bar, over which Accessibility's coordinates flip.
+pub fn primary_height() -> f64 needs { WindowSys } { WindowSys.display_bounds(WindowSys.main_display()).size.height }

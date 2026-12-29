@@ -7,6 +7,8 @@ Package {
         Dep { name: "awaaz.hotkey" }
         Dep { name: "awaaz.insert", caps: [.Random] }
         Dep { name: "awaaz.context" }
+        Dep { name: "awaaz.words" }
+        Dep { name: "awaaz.audio" }
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "awaaz.appkit", allow_ffi: true }
         Dep { name: "awaaz.input", allow_ffi: true }

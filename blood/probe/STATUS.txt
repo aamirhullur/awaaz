@@ -10,6 +10,10 @@ OUTPUT
   One JSON line per check: {"check","ok","value","error","ms"}. Exit code 0 when all are ok, else 1.
   A check that lacks a permission is not ok and its error starts with "permission". The check
   `permissions` tells the state of each and asks for none.
+NO PERMISSION, NO OTHER APP   presence, front_changes, copy, playback, export_panel, app_icons, carry_outline,
+                    live_spelling, live_landing. playback needs an audio output; export_panel opens the
+                    panel and cancels it after half a second; presence shows a window for a second and
+                    takes the front. login_item asks to take the login item away only when it is not on.
 NEED ACCESSIBILITY  combo, hotkey_tap, focus, field, window_text, live_field, live_paste.
 OPEN OTHER APPS     field, window_text, live_field, live_paste: TextEdit on a new file in /tmp, which
                     they end by its process id; workspace_events: Calculator. Each refuses to run

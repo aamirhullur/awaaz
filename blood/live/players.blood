@@ -1,0 +1,53 @@
+namespace awaaz.live
+
+priv struct Shelf { players: Vec<(u64, awaaz.appkit.SystemPlayer)>, next_id: u64 }
+
+/// The players `LivePlayers` made and has not released.
+pub struct PlayerShelf { priv shelf: std.sync.Mutex<Shelf>, priv pipe: awaaz.appkit.EventPipe }
+
+/// `pipe` gets `EVENT_PLAYER_ENDED`: give its tag to `AudioPlayback.finished` with `ended_player`.
+pub fn PlayerShelf.new(pipe: awaaz.appkit.EventPipe) -> PlayerShelf {
+    PlayerShelf { shelf: std.sync.Mutex.new(Shelf { players: Vec.new<(u64, awaaz.appkit.SystemPlayer)>(), next_id: 1 }), pipe }
+}
+
+/// Lets go of every player left.
+pub fn PlayerShelf.close(move s: PlayerShelf) needs { awaaz.appkit.Objc, awaaz.appkit.PlayerSys } {
+    let Shelf { players, .. } = std.sync.Mutex.into_inner(move s.shelf)
+    for p in players { p.1.release() }
+}
+
+/// The player that reached its end, none for another event.
+pub fn ended_player(e: awaaz.appkit.Event) -> Option<u64> {
+    if e.kind == awaaz.appkit.EVENT_PLAYER_ENDED { .Some(e.tag.to_u64()) } else { .None }
+}
+
+priv fn PlayerShelf.find(s: PlayerShelf, id: u64) -> Option<awaaz.appkit.SystemPlayer> {
+    s.shelf.with({ t =>
+        for p in t.players { if p.0 == id { return .Some(p.1) } }
+        Option<awaaz.appkit.SystemPlayer>.None
+    })
+}
+
+/// `Players` over AVAudioPlayer. Main thread only.
+pub layer LivePlayers(s: view PlayerShelf): awaaz.audio.Players needs { awaaz.appkit.Objc, awaaz.appkit.PlayerSys, std.Unsafe } {
+    fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } {
+        let id = s.shelf.with({ mut t => t.next_id += 1; t.next_id - 1 })
+        match try awaaz.appkit.SystemPlayer.new(audio, id.to_i32(), s.pipe) {
+            .Ok(p) => s.shelf.with({ mut t => t.players.push((id, p)) })
+            .Err(e) => fail awaaz.audio.PlayerError { reason: e.message.clone() }
+        }
+        id
+    }
+    fn current_time(player: u64) -> f64 { if s.find(player) is .Some(p) { p.current_time() } else { 0.0 } }
+    fn set_current_time(player: u64, seconds: f64) { if s.find(player) is .Some(p) { p.set_current_time(seconds) } }
+    fn duration(player: u64) -> f64 { if s.find(player) is .Some(p) { p.duration() } else { 0.0 } }
+    fn is_playing(player: u64) -> bool { if s.find(player) is .Some(p) { p.is_playing() } else { false } }
+    fn play(player: u64) { if s.find(player) is .Some(p) { p.play() } }
+    fn pause(player: u64) { if s.find(player) is .Some(p) { p.pause() } }
+    fn stop(player: u64) { if s.find(player) is .Some(p) { p.stop() } }
+    fn release(player: u64) {
+        let .Some(p) = s.find(player) else { return }
+        s.shelf.with({ mut t => t.players.retain({ row => row.0 != player }) })
+        p.release()
+    }
+}

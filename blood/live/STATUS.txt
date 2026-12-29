@@ -1,7 +1,8 @@
 awaaz.live: the layers that answer awaaz.insert's and awaaz.context's services on macOS
 
 STATE: checked and built to macOS arm64 IR through awaaz.probe (checks live_field, live_paste,
-live_context, carry_monitor). NOT RUN ON macOS YET. Tested on Linux: 2 tests, how carry events read.
+live_context, carry_monitor,
+live_spelling, live_landing, playback). NOT RUN ON macOS YET. Tested on Linux: 2 tests, how carry events read.
 
 LAYERS
   WatchedFields   LiveFields(fields)            FieldEditing  LiveFieldEditing(fields)
@@ -18,7 +19,7 @@ USE
   A field in one of Awaaz's own windows answers on the main thread only.
   A carry: provide LiveCarryEvents(CarryEars.new(main pipe)); the main loop reads EVENT_CARRY_* with
   CarryHeard.of and feeds a ClickTracker and the Carrier.
-NOT WRITTEN
-  SpellChecking (awaaz.writing's): awaaz.appkit's spelling_guesses and spelling_knows.
-  LandingFinding: awaaz.input's landing_at, landing_matching, focused_print, site_in,
-  LandingField.focus, focus_changes, click_focused_field and ring_frame.
+  SpellChecking (awaaz.words): LiveSpelling, main thread only.
+  LandingFinding (awaaz.insert): LiveLanding(fields, FocusWatch.new()).
+  Players (awaaz.audio): LivePlayers(PlayerShelf.new(main pipe)); when ended_player reads an event as
+  a player's end, call AudioPlayback.finished.

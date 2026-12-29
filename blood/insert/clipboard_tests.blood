@@ -21,5 +21,8 @@ priv layer RefusingBoard: Pasteboard {
 }
 
 test "a refused copy does not fail the caller" {
-    provide { RefusingBoard, std.Log.Null } { copy_text("text") }
+    provide { RefusingBoard, std.Log.Null } {
+        copy_text("text")
+        assert Pasteboard.change_count() == 0
+    }
 }

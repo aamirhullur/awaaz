@@ -72,9 +72,7 @@ pub layer LiveFieldEditing(f: view Fields): awaaz.insert.FieldEditing needs { aw
     }
     fn selected_range(r: awaaz.insert.FieldRef) -> Option<awaaz.core.Range> { f.ask(r, .None, { e => range_of(e.selection()) }) }
     fn wait_selection_change(_r: awaaz.insert.FieldRef, timeout_ns: u64) -> bool {
-        // Rounded up, so a wait of less than a millisecond still waits.
-        let ms = std.num.min(timeout_ns.saturating_add(999_999) / 1_000_000, 0x7FFF_FFFF)
-        f.selection_pipe.wait(ms.to_u32()) && f.drain_selection() > 0
+        f.selection_pipe.wait(wait_ms(timeout_ns)) && f.drain_selection() > 0
     }
     fn unwatch_selection(_r: awaaz.insert.FieldRef) { f.end_selection() }
     fn replace_selection(text: str, r: awaaz.insert.FieldRef) -> bool { f.ask(r, false, { e => e.replace_selection(text) }) }

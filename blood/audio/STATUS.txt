@@ -14,6 +14,9 @@ SystemAudioGrant: the check's rules. The tone, the tap on awaaz's own process an
 
 Not ported: Clock+Stopwatch, Deadline, Log, SystemAudioProbe
 
+From Sources/Awaaz/History: AudioPlayback and Player, player.blood, with all of AudioPlaybackTests. The release cases
+check that the player is given back, since nothing here counts references.
+
 Added: wav.blood reads a WAV file for awaaz.transcribe.
 
 Shape: Swift's actors and streams became values one task owns. That task hands them events and the time, and they fill
