@@ -221,6 +221,7 @@ import Testing
             rig.key.press(at: 0)
             #expect(await eventually { rig.recognizer.fed >= 10 })
             rig.key.key(53, at: 1)
+            rig.key.release(at: 1.1)
             #expect(await eventually { rig.recognizer.finishesWaiting == 1 })
             #expect(rig.preview.phase == .idle)
             #expect(rig.coordinator.activity == .idle)
