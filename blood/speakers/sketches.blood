@@ -1,0 +1,158 @@
+/// Sixteen numbers a row that bound its distance to any other from below, so a scan reads the
+/// 1 KiB rows of only the points that can still be nearest.
+///
+/// Fifteen are the row's inner products with an orthonormal basis Q, the last the length of what Q
+/// leaves out. For two rows a and b, |a - b|^2 >= |Qa - Qb|^2 + (rest(a) - rest(b))^2, the
+/// triangle inequality on the part Q leaves out. Each number is taken in double precision and
+/// rounded once, so one is off by at most 2 u R (u = 2^-24, R the longest row) and the bound, with
+/// its own rounding, by at most 200 u R^2. `CloseRows` drops a row when the bound is more than
+/// `slack` = 8 (d + 8) u R^2 above another row's single precision distance, itself off by at most
+/// 3 (d + 3) u R^2 (ADR 0016 D32), and the asking row's norm is off by (d + 2) u R^2: from 128
+/// dimensions up, what is left of `slack` is positive, so a dropped row is never nearest, nor tied.
+namespace awaaz.speakers
+
+/// The fewest dimensions the bound is sound for.
+priv const SKETCH_DIMENSIONS: u64 = 128
+/// Below this many rows the sketches cost more than they save.
+priv const SKETCH_ROWS: u64 = 256
+priv const SKETCH: u64 = 16
+priv const BASIS: u64 = 15
+/// The most rows the basis is taken from.
+priv const SKETCH_SAMPLE: u64 = 480
+
+pub struct Sketches {
+    priv dimension: u64
+    /// `BASIS` orthonormal rows; empty when there are no sketches.
+    priv basis: Vec<f64>
+    /// Eight rows to a block, number by number.
+    priv blocks: Vec<f32>
+    priv count: u64
+}
+
+priv fn no_sketches() -> Sketches { Sketches { dimension: 0, basis: [], blocks: [], count: 0 } }
+
+priv fn sketches_of(points: [f64], count: u64, dimension: u64) -> Sketches {
+    if dimension < SKETCH_DIMENSIONS || count < SKETCH_ROWS { return no_sketches() }
+    let s = Sketches { dimension, basis: sketch_basis(points, count, dimension), blocks: Vec.with_capacity((count + count / 31 + 16) * SKETCH), count: 0 }
+    for r in 0..count { s.add(points[r * dimension..(r + 1) * dimension]) }
+    s
+}
+
+/// Close to the directions the rows vary in most: the rows farthest from the span of those picked
+/// before, then one round of orthogonal iteration.
+priv fn sketch_basis(points: [f64], count: u64, d: u64) -> Vec<f64> {
+    let step = (count + SKETCH_SAMPLE - 1) / SKETCH_SAMPLE
+    let sampled = (count + step - 1) / step
+    let rest: Vec<f64> = Vec.with_capacity(sampled)
+    for i in 0..sampled {
+        let row = points[i * step * d..(i * step + 1) * d]
+        rest.push(dot_f64(row, row))
+    }
+    let basis: Vec<f64> = Vec.with_capacity(BASIS * d)
+    for _ in 0..BASIS {
+        let far: u64 = 0
+        for i in 1..sampled { if rest[i] > rest[far] { far = i } }
+        for x in points[far * step * d..(far * step + 1) * d] { basis.push(x) }
+        orthonormalize_last(mut basis, d)
+        let last = basis.view_of()[basis.len() - d..basis.len()]
+        for i in 0..sampled {
+            let along = dot_f64(last, points[i * step * d..(i * step + 1) * d])
+            rest[i] = rest[i] - along * along
+        }
+        rest[far] = 0.0
+    }
+    let turned: Vec<f64> = Vec.with_capacity(BASIS * d)
+    for q in 0..BASIS {
+        let sum: Vec<f64> = Vec.filled(d, 0.0)
+        for i in 0..sampled {
+            let row = points[i * step * d..(i * step + 1) * d]
+            add_scaled_f64(mut sum.view_of_mut(), dot_f64(basis.view_of()[q * d..(q + 1) * d], row), row)
+        }
+        for x in sum { turned.push(x) }
+        orthonormalize_last(mut turned, d)
+    }
+    turned
+}
+
+/// Takes the last row's part along the rows before it away, twice for full precision, and scales
+/// it to length one; a row with nothing left becomes zero, which keeps the bound true.
+priv fn orthonormalize_last(mut basis: Vec<f64>, d: u64) {
+    let at = basis.len() - d
+    let row = basis.view_of()[at..at + d].to_vec()
+    let whole = dot_f64(row, row)
+    for _ in 0u64..2 {
+        for q in 0..at / d {
+            let before = basis.view_of()[q * d..(q + 1) * d]
+            let along = dot_f64(before, row)
+            add_scaled_f64(mut row.view_of_mut(), -along, before)
+        }
+    }
+    let left = dot_f64(row, row)
+    let scale = if left > whole * 1e-20 && left > 0.0 { 1.0 / left.sqrt() } else { 0.0 }
+    for k in 0..d { basis[at + k] = row[k] * scale }
+}
+
+priv fn sketch_row(s: Sketches, row: [f64]) -> [f32; 16] {
+    let d = s.dimension
+    let out: [f32; 16] = [0.0; 16]
+    let rest = dot_f64(row, row)
+    let q: u64 = 0
+    while q < BASIS {
+        let three = dots_f64_1x3(row, s.basis.view_of()[q * d..(q + 1) * d], s.basis.view_of()[(q + 1) * d..(q + 2) * d], s.basis.view_of()[(q + 2) * d..(q + 3) * d])
+        for k in 0u64..3 {
+            out[q + k] = three[k].to_f32()
+            rest -= three[k] * three[k]
+        }
+        q += 3
+    }
+    out[BASIS] = if rest > 0.0 { rest.sqrt().to_f32() } else { 0.0 }
+    out
+}
+
+pub fn Sketches.add(mut s: Sketches, row: [f64]) {
+    let sketch = sketch_row(s, row)
+    let lane = s.count % 8
+    if lane == 0 { for _ in 0..8 * SKETCH { s.blocks.push(std.f32.INFINITY) } }
+    let at = s.count / 8 * 8 * SKETCH + lane
+    for k in 0..SKETCH { s.blocks[at + k * 8] = sketch[k] }
+    s.count += 1
+}
+
+pub fn Sketches.at(s: Sketches, row: u64) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    let at = row / 8 * 8 * SKETCH + row % 8
+    for k in 0..SKETCH { out[k] = s.blocks[at + k * 8] }
+    out
+}
+
+/// A row that never comes near again.
+pub fn Sketches.drop_row(mut s: Sketches, row: u64) {
+    s.blocks[row / 8 * 8 * SKETCH + row % 8] = std.f32.INFINITY
+}
+
+pub fn Sketches.move_row(mut s: Sketches, from: u64, to: u64) {
+    let a = from / 8 * 8 * SKETCH + from % 8
+    let b = to / 8 * 8 * SKETCH + to % 8
+    for k in 0..SKETCH { s.blocks[b + k * 8] = s.blocks[a + k * 8] }
+}
+
+/// Keeps the first `count` rows.
+pub fn Sketches.truncate(mut s: Sketches, count: u64) {
+    for row in count..std.num.min((count + 7) / 8 * 8, s.count) { s.drop_row(row) }
+    s.blocks.truncate((count + 7) / 8 * 8 * SKETCH)
+    s.count = count
+}
+
+/// The bounds of eight rows, those of block `block`.
+@inline(always)
+priv fn block_bounds(blocks: [f32], block: u64, sketch: [f32; 16]) -> simd<f32, 8> {
+    let eight = blocks[block * 8 * SKETCH..(block + 1) * 8 * SKETCH]
+    let sum = std.simd.f32x8.splat(0.0)
+    let k: u64 = 0
+    while k < SKETCH {
+        let x = std.simd.f32x8.load_slice(eight, k * 8) - std.simd.f32x8.splat(sketch[k])
+        sum = x.fma(x, sum)
+        k += 1
+    }
+    sum
+}

@@ -107,6 +107,7 @@ priv struct Linkage {
     /// Whether `close` answers; the ordered sums run for every active point where not.
     priv bounded: bool
     priv close: CloseRows
+    priv scan: CloseScan
     priv members: Vec<f64>
     priv succ: Vec<u64>
     priv pred: Vec<u64>
@@ -153,7 +154,7 @@ pub fn CentroidLinkage.linkage(move data: Vec<f64>, count: u64, dimension: u64) 
     let state = Linkage {
         n, points: Points { dimension, values: move data, slots }, bounded, close, members: Vec.filled(nodes, 1.0),
         succ, pred, start: 0, neighbor: Vec.filled(nodes, 0u64), min_distance: Vec.filled(nodes, 0.0),
-        heap_size: n - 1, heap, position, others: []
+        heap_size: n - 1, heap, position, scan: CloseScan.new(), others: []
     }
     .Some(state.run()?)
 }
@@ -161,7 +162,7 @@ pub fn CentroidLinkage.linkage(move data: Vec<f64>, count: u64, dimension: u64) 
 priv fn Linkage.nearest_before(mut s: Linkage, node: u64) -> Nearest needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
     if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
     if s.bounded {
-        s.close.candidates(node, mut s.others)
+        s.close.candidates(node, mut s.scan, mut s.others)
     } else {
         s.others.clear()
         let j = s.start

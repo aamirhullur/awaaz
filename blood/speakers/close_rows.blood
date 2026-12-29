@@ -45,6 +45,16 @@ priv fn Found.drain(mut f: Found, mut out: Vec<u64>) {
     f.limit = std.f32.INFINITY
 }
 
+/// What one scan needs, kept between scans.
+pub struct CloseScan {
+    priv found: Found
+    /// Each row's bound, and the places whose bound could not drop them.
+    priv bounds: Vec<f32>
+    priv left: Vec<u64>
+}
+
+pub fn CloseScan.new() -> CloseScan { CloseScan { found: Found.new(), bounds: [], left: [] } }
+
 pub struct CloseRows {
     priv dimension: u64
     priv slack: f32
@@ -53,7 +63,7 @@ pub struct CloseRows {
     priv nodes: Vec<u64>
     priv places: Vec<u64>
     priv merged: u64
-    priv found: Found
+    priv sketches: Sketches
 }
 
 /// None where single precision's error is not bounded by `slack`: the ordered sums run for every
@@ -81,11 +91,11 @@ pub fn CloseRows.from_points(points: [f64], count: u64, dimension: u64) -> Optio
     }
     for _ in 1..count { places.push(0) }
     let slack = 4.0 * (dimension + 8).to_f32() * std.f32.EPSILON * longest
-    .Some(CloseRows { dimension, slack, rows, norms, nodes, places, merged: 0, found: Found.new() })
+    .Some(CloseRows { dimension, slack, rows, norms, nodes, places, merged: 0, sketches: sketches_of(points, count, dimension) })
 }
 
 priv fn no_close_rows() -> CloseRows {
-    CloseRows { dimension: 0, slack: 0.0, rows: [], norms: [], nodes: [], places: [], merged: 0, found: Found.new() }
+    CloseRows { dimension: 0, slack: 0.0, rows: [], norms: [], nodes: [], places: [], merged: 0, sketches: no_sketches() }
 }
 
 /// Every node of `from..to` with the nodes before it that may be nearest, in node order. Only
@@ -97,6 +107,14 @@ pub fn CloseRows.first_candidates(close: CloseRows, from: u64, to: u64, visit: (
     let found: Vec<Found> = Vec.with_capacity(CLOSE_BLOCK)
     for _ in 0..CLOSE_BLOCK { found.push(Found.new()) }
     let candidates: Vec<u64> = []
+    if close.sketches.count > 0 {
+        let scan = CloseScan.new()
+        for node in std.num.max(from, 1)..to {
+            close.candidates(node, mut scan, mut candidates)
+            visit(node, candidates)
+        }
+        return
+    }
     let start = from
     while start < to {
         let end = std.num.min(start + CLOSE_BLOCK, to)
@@ -158,11 +176,78 @@ priv fn scan_rows(rows: [f32], norms: [f32], nodes: [u64], d: u64, from: u64, to
     }
 }
 
+/// Shows the row at `place` the rows before it whose bound does not already put them too far.
+priv fn scan_near(close: CloseRows, place: u64, mut bounds: Vec<f32>, mut left: Vec<u64>, mut found: Found) {
+    if place == 0 { return }
+    let sketch = close.sketches.at(place)
+    let blocks = close.sketches.blocks.view_of()
+    let rows = close.rows.view_of()
+    let norms = close.norms.view_of()
+    let d = close.dimension
+    let row = rows[place * d..(place + 1) * d]
+    let count = (place + 7) / 8
+    while bounds.len() < count * 8 { bounds.push(0.0) }
+    let least = std.simd.f32x8.splat(std.f32.INFINITY)
+    let least_at = std.simd.u32x8.splat(0)
+    let out = bounds.view_of_mut()
+    for block in 0..count {
+        let eight = block_bounds(blocks, block, sketch)
+        eight.store_slice(mut out, block * 8)
+        if block * 8 + 8 <= place {
+            let less = eight < least
+            least = std.simd.f32x8.select(less, eight, least)
+            least_at = std.simd.u32x8.select(less, std.simd.u32x8.splat(block.to_u32()), least_at)
+        }
+    }
+    let values = least.to_array()
+    let places = least_at.to_array()
+    let nearest: u64 = 0
+    let bound = bounds[0]
+    for lane in 0u64..8 {
+        if values[lane] < bound {
+            bound = values[lane]
+            nearest = places[lane].to_u64() * 8 + lane
+        }
+    }
+    found.least = norms[nearest] - 2.0 * VDSPOperations.dot_product(row, rows[nearest * d..(nearest + 1) * d])
+    found.limit = found.least + close.slack
+
+    left.clear()
+    let own = norms[place]
+    let limit = std.simd.f32x8.splat(found.limit + own)
+    for block in 0..count {
+        let bits = (std.simd.f32x8.load_slice(bounds, block * 8) <= limit).bitmask()
+        while bits != 0 {
+            let at = block * 8 + std.u32.trailing_zeros(bits).to_u64()
+            if at < place { left.push(at) }
+            bits = bits & (bits - 1)
+        }
+    }
+    let i: u64 = 0
+    while i + 4 <= left.len() {
+        let p: [u64; 4] = [left[i], left[i + 1], left[i + 2], left[i + 3]]
+        let dots = dots_1x4(
+            row, rows[p[0] * d..(p[0] + 1) * d], rows[p[1] * d..(p[1] + 1) * d],
+            rows[p[2] * d..(p[2] + 1) * d], rows[p[3] * d..(p[3] + 1) * d])
+        for q in 0u64..4 { found.see(norms[p[q]] - 2.0 * dots[q], close.nodes[p[q]], close.slack) }
+        i += 4
+    }
+    while i < left.len() {
+        let at = left[i]
+        found.see(norms[at] - 2.0 * VDSPOperations.dot_product(row, rows[at * d..(at + 1) * d]), close.nodes[at], close.slack)
+        i += 1
+    }
+}
+
 /// The active nodes before `node` that may be nearest to it, in node order.
-pub fn CloseRows.candidates(mut close: CloseRows, node: u64, mut out: Vec<u64>) {
+pub fn CloseRows.candidates(close: CloseRows, node: u64, mut scan: CloseScan, mut out: Vec<u64>) {
     let place = close.places[node]
-    scan_rows(close.rows, close.norms, close.nodes, close.dimension, 0, place, place, close.slack, mut close.found)
-    close.found.drain(mut out)
+    if close.sketches.count > 0 {
+        scan_near(close, place, mut scan.bounds, mut scan.left, mut scan.found)
+    } else {
+        scan_rows(close.rows, close.norms, close.nodes, close.dimension, 0, place, place, close.slack, mut scan.found)
+    }
+    scan.found.drain(mut out)
 }
 
 /// Lets go of two merged nodes and takes the node they became, last in order.
@@ -171,6 +256,10 @@ pub fn CloseRows.merge(mut close: CloseRows, first: u64, second: u64, node: u64,
     let b = close.places[second]
     close.norms[a] = std.f32.INFINITY
     close.norms[b] = std.f32.INFINITY
+    if close.sketches.count > 0 {
+        close.sketches.drop_row(a)
+        close.sketches.drop_row(b)
+    }
     close.merged += 2
     if close.merged * 16 > close.nodes.len() { close.pack() }
     let place = close.nodes.len()
@@ -181,6 +270,7 @@ pub fn CloseRows.merge(mut close: CloseRows, first: u64, second: u64, node: u64,
     close.norms.push(norm)
     close.nodes.push(node)
     close.places[node] = place
+    if close.sketches.count > 0 { close.sketches.add(centroid) }
 }
 
 priv fn CloseRows.pack(mut close: CloseRows) {
@@ -194,6 +284,7 @@ priv fn CloseRows.pack(mut close: CloseRows) {
             close.rows.copy_within(kept * d, place * d, d)
             close.norms[kept] = norm
             close.nodes[kept] = node
+            if close.sketches.count > 0 { close.sketches.move_row(place, kept) }
         }
         close.places[node] = kept
         kept += 1
@@ -201,5 +292,31 @@ priv fn CloseRows.pack(mut close: CloseRows) {
     close.rows.truncate(kept * d)
     close.norms.truncate(kept)
     close.nodes.truncate(kept)
+    if close.sketches.count > 0 { close.sketches.truncate(kept) }
     close.merged = 0
+}
+
+/// One row asked against 2048 rows of 256 values.
+pub fn bench_scan_rows(mut b: std.perf.Bencher) -> u64 {
+    let rows = SyntheticCall.of_windows(1024, 7).unit_rows()
+    let close = CloseRows.from_points(rows, 2048, 256).unwrap_or(no_close_rows())
+    let scan = CloseScan.new()
+    let out: Vec<u64> = []
+    let sum: u64 = 0
+    while b.step() {
+        close.candidates(2047, mut scan, mut out)
+        sum = sum.wrapping_add(out.len())
+    }
+    sum
+}
+
+/// A block of 32 rows asked against the 2016 before it.
+pub fn bench_first_candidates(mut b: std.perf.Bencher) -> u64 {
+    let rows = SyntheticCall.of_windows(1024, 7).unit_rows()
+    let close = CloseRows.from_points(rows, 2048, 256).unwrap_or(no_close_rows())
+    let sum: u64 = 0
+    while b.step() {
+        close.first_candidates(2016, 2048, { _: u64, near: [u64] => sum = sum.wrapping_add(near.len()) })
+    }
+    sum
 }
