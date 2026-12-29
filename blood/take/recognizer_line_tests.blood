@@ -1,6 +1,6 @@
 namespace awaaz.take
 
-const DEADLINE: u64 = 30_000 * MS
+const DEADLINE: u64 = 30_000 * NS_PER_MS
 
 fn an_id(n: u64) -> std.Uuid { std.Uuid.v7_from(n, 0, 0) }
 
@@ -90,10 +90,10 @@ test "a request that outlives its audio by the deadline is given back" {
         let line = RecognizerLine.new(DEADLINE)
         let turn = line.begin_remote(an_id(1))?
         assert line.next_due() is .None
-        line.remote_opened(an_id(1), 1000 * MS, 0)
-        assert line.next_due() == Option.Some(DEADLINE + 1000 * MS)
+        line.remote_opened(an_id(1), 1000 * NS_PER_MS, 0)
+        assert line.next_due() == Option.Some(DEADLINE + 1000 * NS_PER_MS)
         assert line.tick(DEADLINE) is .None
-        assert line.tick(DEADLINE + 1000 * MS) == Option.Some(an_id(1))
+        assert line.tick(DEADLINE + 1000 * NS_PER_MS) == Option.Some(an_id(1))
         assert line.holder() == .Nobody
         assert !line.accepts_remote_request()
         line.remote_ended(an_id(1), turn)

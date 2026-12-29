@@ -1,43 +1,5 @@
 namespace awaaz.take
 
-fn a_long_take() -> LevelHistory {
-    let h = LevelHistory.new()
-    for i in 0..200 { h.push([0.2 + (i % 7).to_f64() * 0.1], i.to_f64() * 0.08) }
-    h
-}
-
-/// One frame of the pill's trace: 41 points, the newest on its spring.
-pub fn bench_trace_frame(mut b: std.perf.Bencher) -> u64 {
-    let h = a_long_take()
-    let out: Vec<LevelHistory.Point> = Vec.with_capacity(LevelHistory.CAPACITY + 1)
-    let sum: u64 = 0
-    while b.step() {
-        out.clear()
-        h.points_into(199.0 * 0.08 + 0.02, true, mut out)
-        sum += out.len()
-    }
-    sum
-}
-
-pub fn bench_trace_push(mut b: std.perf.Bencher) -> u64 {
-    let h = a_long_take()
-    let at = 200.0 * 0.08
-    while b.step() {
-        h.push([0.4], at)
-        at += 0.08
-    }
-    h.count
-}
-
-/// All the frames of a released trace until it rests.
-pub fn bench_trace_glide(mut b: std.perf.Bencher) -> u64 {
-    let h = a_long_take()
-    h.release(16.0)
-    let sum: u64 = 0
-    while b.step() { sum += h.glide(16.01, true).points.len() }
-    sum
-}
-
 /// What each tick of the live transcript asks when nothing changed.
 pub fn bench_line_dictionary_reused(mut b: std.perf.Bencher) -> u64 {
     let rules = bench_rules()

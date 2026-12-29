@@ -207,3 +207,16 @@ test "a meeting with no app still shows as recording" {
     assert status.title() == "Recording"
     assert status.hint("Fn", false) == "Meeting"
 }
+
+fn notice_change(new: str) -> PreviewNotice.Change { PreviewNotice.Change { old: "x", new: new.clone() } }
+
+test "a notice lists what it added" {
+    let one = PreviewNotice.added([notice_change("Aetme")], true, false)
+    assert one.caption == "Added to your dictionary"
+    assert one.announcement == "Aetme added to your dictionary. Undo with Control Option Z."
+    let three = PreviewNotice.added([notice_change("A"), notice_change("B"), notice_change("C")], false, true)
+    assert three.caption == "3 words added to your dictionary"
+    assert three.announcement == "A, B and C added to your dictionary."
+    assert three.for_voice_over(true).hold_ms == PreviewNotice.VOICE_OVER_HOLD
+    assert PreviewNotice.removed().for_voice_over(true).hold_ms == PreviewNotice.REMOVED_HOLD
+}

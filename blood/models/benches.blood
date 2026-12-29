@@ -184,3 +184,40 @@ pub fn bench_conversation_search(mut b: std.perf.Bencher) -> u64 {
     while b.step() { made += read.found("invoicf").len() }
     made
 }
+
+priv fn a_long_take() -> LevelHistory {
+    let l = LevelHistory {}
+    for i in 0i64..200 { l.push([0.2 + (i % 7).to_f64() * 0.1], i * 80) }
+    l
+}
+
+/// One frame of the pill's trace: 41 points, the newest on its spring.
+pub fn bench_trace_frame(mut b: std.perf.Bencher) -> u64 {
+    let l = a_long_take()
+    let out: Vec<LevelHistory.Point> = Vec.with_capacity(LevelHistory.CAPACITY + 1)
+    let sum: u64 = 0
+    while b.step() {
+        l.points_into(199 * 80 + 20, true, mut out)
+        sum += out.len()
+    }
+    sum
+}
+
+pub fn bench_trace_push(mut b: std.perf.Bencher) -> u64 {
+    let l = a_long_take()
+    let at: i64 = 200 * 80
+    while b.step() {
+        l.push([0.4], at)
+        at += 80
+    }
+    l.count
+}
+
+/// All the frames of a released trace until it rests.
+pub fn bench_trace_glide(mut b: std.perf.Bencher) -> u64 {
+    let l = a_long_take()
+    l.release(16_000)
+    let sum: u64 = 0
+    while b.step() { sum += l.glide(16_010, true).points.len() }
+    sum
+}

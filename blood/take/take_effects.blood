@@ -1,0 +1,179 @@
+namespace awaaz.take
+
+/// What the host does for the coordinator, in the order given. One with a `take` or a `ticket` is answered by the event its comment names, with the same id.
+@derive(Eq)
+pub enum TakeCoordinator.Effect {
+    // ADR 0009 D73
+    /// Tell the learning that a take starts: it ends its watches.
+    TakeWillStart
+    // ADR 0001 D73
+    /// Ask first whether Awaaz's own panel holds the keys (`PressRead.gives_way`), then let it give way and keep these words out of a meeting.
+    DictationBegan { at_ms: i64 }
+    DictationEnded { at_ms: i64 }
+    /// Read what the press found, then mute, at once: `press_read`, before the next key.
+    ReadPress { take: std.Uuid, mute: Option<MuteOthers> }
+    // ADR 0006 D46
+    /// Read the press once the panel has given the keys back, or after `KEYS_BACK_LIMIT_MS`: `context_read`.
+    ReadPressLater { take: std.Uuid }
+    // ADR 0006 D8
+    /// Read the words in the front window: `screen_read`.
+    ReadScreen { take: std.Uuid }
+    // ADR 0006 D49
+    /// Nobody waits for the take's press or screen any more: read nothing further.
+    StopReads { take: std.Uuid }
+    // ADR 0019 D13
+    PrepareCutter
+    /// Open the microphone, the system's default one or the first of the person's: `capture_started` or `capture_failed`, then `levels`.
+    StartCapture { take: std.Uuid, pressed_ms: i64, pre_roll: bool, uses_default: bool, records: bool }
+    /// Close it: `capture_stopped`, and `capture_ended` once the last buffer was heard.
+    StopCapture { take: std.Uuid }
+    // ADR 0003 D17
+    UnmuteOthers
+    /// Start hearing, then feed what was captured since the press: `recognition_started` or `recognition_refused`, then `transcript`.
+    StartRecognition { take: std.Uuid, locale: str, words: Vec<str> }
+    // ADR 0002 D16
+    /// The key was let go: the recognizer may begin its last work.
+    RecognizerReleased { take: std.Uuid }
+    /// `recognition_finished`, and `engine_freed` once the engine is put away.
+    FinishRecognition { take: std.Uuid }
+    /// `engine_freed` once the engine is put away.
+    CancelRecognition { take: std.Uuid }
+    /// The take was cancelled: feed and draw nothing more of it.
+    DropTake { take: std.Uuid }
+    // ADR 0001 D67
+    /// Cancel this remote request, then `remote_ended`.
+    CancelRemote { request: std.Uuid }
+    // ADR 0019 D12
+    /// Cut the corrected words out, by `due_ms`: `words_cut`.
+    CutWords { take: std.Uuid, text: awaaz.core.ShapedText, due_ms: i64 }
+    /// Read the app in front, then its focused field with the caret's place: `field_read`.
+    ReadField { take: std.Uuid }
+    // ADR 0005 D32
+    /// Nothing has focus. Find the app's or the site's key when `remembers`, and the pointer when `points`: `landing_read`.
+    ReadLanding { take: std.Uuid, front: FrontApp, remembers: bool, points: bool }
+    /// `box_found`.
+    FindBox { take: std.Uuid, pid: i32, search: BoxSearch }
+    /// Focus the box just found and wait up to `within_ms` for an editable focus: `box_focused`.
+    FocusBox { take: std.Uuid, pid: i32, within_ms: i64 }
+    /// Read the text around the caret, the field's classes when `class_names`, and last the app in front: `around_read`.
+    ReadAround { take: std.Uuid, pid: Option<i32>, class_names: bool }
+    /// Paste now: `pasted`, before anything else.
+    Paste { take: std.Uuid, text: str, context: awaaz.core.TakeContext }
+    /// Put the text on the clipboard now: `copied`, before anything else.
+    Copy { take: std.Uuid, text: str }
+    // ADR 0009 D74
+    /// Watch the pasted text for fixes.
+    WatchPaste { take: std.Uuid, receipt: awaaz.core.Receipt, shaped: awaaz.core.ShapedText, locale: str, from_fallback: bool, from_writing_mode: bool }
+    // ADR 0005 D34
+    /// Find the app's key and the focused box's print: `box_learned`, when both were found.
+    LearnBox { front: FrontApp }
+    /// The boxes under this key changed.
+    SaveBoxes { key: str }
+    /// Save the take, with its recording when there is one: `saved`.
+    Save { record: awaaz.store.TakeRecord, recording: Option<str> }
+    UpdateReceipt { take: std.Uuid, receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing> }
+    ReloadHistory
+    ReloadHistoryAfter { take: std.Uuid }
+    /// Count the dictionary's rules that fired.
+    RecordFirings { shaped: awaaz.core.ShapedText }
+    Stored { take: std.Uuid }
+    /// The take's own audio file is no longer needed.
+    RemoveRecording { take: std.Uuid }
+    // ADR 0009 D72
+    /// No take is in the way of a notice about the dictionary.
+    LearningMayShow
+    /// Send clicks, Escape and Command V to `carry_*`, and outline the text at the pointer.
+    StartCarry
+    StopCarry
+    // ADR 0005 D38
+    /// Read what the click focused: `click_read`.
+    ReadClick { attempt: awaaz.insert.CarryAttempt }
+    /// Paste the carried text now: `dropped`, before anything else.
+    Drop { attempt: awaaz.insert.CarryAttempt, text: str, context: awaaz.core.TakeContext }
+    /// Undo what the dictionary just learned, if its notice shows: `learned_undone`.
+    UndoLearned { ticket: u64 }
+    /// `undone`.
+    Undo { ticket: u64, receipt: Option<awaaz.core.Receipt> }
+    /// `last_copied`.
+    CopyAsText { text: str }
+    // ADR 0005 D25
+    /// Give the focus back to the app before Awaaz, then read its field: `focus_returned`.
+    ReturnFocus { take: std.Uuid }
+    /// `pasted_again`.
+    PasteAgain { take: std.Uuid, text: str, context: awaaz.core.TakeContext }
+    /// `copied_again`.
+    CopyAgain { take: std.Uuid, text: str }
+    PasteAgainEnded { take: std.Uuid, outcome: awaaz.models.PasteAgainOutcome }
+    // ADR 0004 D48
+    WatchKeys { watched: bool, read: u64 }
+    /// Start the key tap again for the new hotkey.
+    RestartHotkey
+    // ADR 0003 D9
+    /// Hold the first microphone of the person's open, or let it go.
+    KeepMicrophoneReady { is_on: bool }
+    // ADR 0003 D154
+    PrepareMuting
+}
+
+/// Which apps a mute leaves playing.
+@derive(Eq, Show)
+pub struct MuteOthers { pub sparing: Vec<str>, pub calls: Vec<str> }
+
+@derive(Eq, Show)
+pub enum BoxSearch {
+    At(awaaz.core.Point)
+    Matching(Vec<awaaz.core.BoxPrint>)
+}
+
+/// What the host found when the key went down.
+pub struct PressRead {
+    /// Empty while Awaaz's panel gives way.
+    pub context: awaaz.core.TakeContext
+    // ADR 0006 D46
+    pub gives_way: bool = false
+    pub raw_shortcut_held: bool = false
+    // ADR 0003 D6
+    /// Where the audio it muted played.
+    pub muted: Option<awaaz.audio.OutputRoute> = .None
+}
+
+/// A finished capture's audio.
+@derive(Eq, Show)
+pub struct CapturedAudio {
+    /// `AudioLevel.loudest_window` of its samples.
+    pub loudest_decibels: f32 = awaaz.audio.AudioLevel.SILENCE_DECIBELS
+    pub recording: Option<RecordedAudio> = .None
+}
+
+pub struct FieldRead { pub front: Option<FrontApp> = .None, pub focus: Option<awaaz.core.FocusSnapshot> = .None }
+
+// ADR 0005 D35
+/// What an app's boxes are remembered under: the app, or the site in a browser.
+@derive(Eq, Show)
+pub struct AppMemory { pub key: str, pub name: str }
+
+pub struct LandingRead {
+    pub memory: Option<AppMemory> = .None
+    // ADR 0005 D22
+    pub pointer: Option<awaaz.core.Point> = .None
+    pub own_window_covers: bool = false
+}
+
+pub struct FoundBox { pub role: str, pub is_secure: bool = false }
+
+pub struct AroundRead {
+    pub around: Option<awaaz.insert.CaretSurroundings> = .None
+    pub class_names: Option<Vec<str>> = .None
+    pub front: Option<FrontApp> = .None
+}
+
+/// The field a drop or a paste again would go into.
+pub struct TargetRead {
+    pub front: Option<FrontApp> = .None
+    pub focus: Option<awaaz.core.FocusSnapshot> = .None
+    pub around: Option<awaaz.insert.CaretSurroundings> = .None
+    pub class_names: Option<Vec<str>> = .None
+    pub context: awaaz.core.TakeContext
+    /// Whether the same app was still in front after the reads.
+    pub still_in_front: bool = true
+}

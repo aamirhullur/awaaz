@@ -1,7 +1,7 @@
 /// `awaaz.take`: what Sources/Awaaz/Take decides without AppKit, from the pill's trace to the keeping of takes.
 Package {
     name: "awaaz.take"
-    caps: [.Clock, .Fs, .Random]
+    caps: [.Clock, .Fs, .Random, .Scheduler]
     test_caps: [.Env, .Stdio]
     ffi: Ffi {}
     deps: [
@@ -11,6 +11,10 @@ Package {
         Dep { name: "awaaz.insert", caps: [.Random] }
         Dep { name: "awaaz.audio" }
         Dep { name: "awaaz.db" }
+        Dep { name: "awaaz.hotkey" }
+        Dep { name: "awaaz.meetings" }
+        Dep { name: "awaaz.speech" }
+        Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
     ]
     test_deps: [Dep { name: "awaaz.db.cipher", allow_ffi: true }]

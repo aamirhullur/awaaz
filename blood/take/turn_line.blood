@@ -1,0 +1,20 @@
+namespace awaaz.take
+
+// ADR 0001 D28
+/// Places in line for one thing takes use one after another: the microphone, or the paste.
+pub struct TurnLine { open: Vec<u64> = [], next: u64 = 0 }
+
+pub fn TurnLine.join(mut l: TurnLine) -> u64 {
+    let turn = l.next
+    l.next += 1
+    l.open.push(turn)
+    turn
+}
+
+pub fn TurnLine.done(mut l: TurnLine, turn: u64) { l.open.retain({ open => open != turn }) }
+
+/// Whether every turn before this one is over.
+pub fn TurnLine.is_free(l: TurnLine, turn: u64) -> bool {
+    for open in l.open { if open < turn { return false } }
+    true
+}

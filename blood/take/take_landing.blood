@@ -1,0 +1,528 @@
+/// Where a take's text goes: the focused field, a box found for it, the clipboard, or the next click; and what is kept of it.
+namespace awaaz.take
+
+/// A take whose text is on its way to a field.
+struct Inserting {
+    text: str
+    context: awaaz.core.TakeContext
+    step: InsertStep = .Waiting
+    front: Option<FrontApp> = .None
+    focus: Option<awaaz.core.FocusSnapshot> = .None
+    landed: Option<awaaz.core.Landing> = .None
+    // ADR 0005 D32
+    ways: Vec<LandingWay> = []
+    around: Option<awaaz.insert.CaretSurroundings> = .None
+    list: Option<awaaz.core.ShapedText> = .None
+    /// Carried takes whose words go with this one's.
+    joined: Vec<std.Uuid> = []
+}
+
+@derive(Copy, Eq, Show)
+enum InsertStep { Waiting, Field, Ways, Box, Focus, Around, Pasting, Copying }
+
+struct LandingWay { landing: awaaz.core.Landing, search: BoxSearch }
+
+// ADR 0001 D49
+fn TakeCoordinator.start_inserts(mut t: TakeCoordinator, now_ms: i64) needs { std.Log } {
+    for i in 0..t.takes.len() {
+        if !t.is_inserting(i, .Waiting) || !t.insert_line.is_free(t.takes[i].insert_turn) { continue }
+        let id = t.takes[i].id
+        t.log_release("ready to insert", i, now_ms)
+        if t.pastes {
+            t.step_to(i, .Field)
+            t.want(.ReadField { take: id })
+        } else {
+            std.Log.info("take $id not inserted: pasting is off")
+            t.inserted(id, .Held, .None, now_ms)
+        }
+    }
+}
+
+fn TakeCoordinator.is_inserting(t: TakeCoordinator, i: u64, step: InsertStep) -> bool {
+    if t.takes[i].inserting is .Some(inserting) { inserting.step == step } else { false }
+}
+
+fn TakeCoordinator.step_to(mut t: TakeCoordinator, i: u64, step: InsertStep) {
+    if t.takes[i].inserting.take() is .Some(inserting) {
+        inserting.step = step
+        t.takes[i].inserting = .Some(move inserting)
+    }
+}
+
+/// The insertion of a running take when it is at `step`, taken out to be changed and put back.
+fn TakeCoordinator.take_insert(mut t: TakeCoordinator, id: std.Uuid, step: InsertStep) -> Option<Inserting> {
+    let .Some(i) = t.live(id) else { return .None }
+    if t.is_inserting(i, step) { t.takes[i].inserting.take() } else { .None }
+}
+
+fn TakeCoordinator.put_insert(mut t: TakeCoordinator, id: std.Uuid, move inserting: Inserting, step: InsertStep) {
+    let .Some(i) = t.live(id) else { return }
+    inserting.step = step
+    t.takes[i].inserting = .Some(move inserting)
+}
+
+/// The insertion is over, whatever became of the text.
+fn TakeCoordinator.inserted(mut t: TakeCoordinator, id: std.Uuid, move delivery: awaaz.models.Delivery, move receipt: Option<awaaz.core.Receipt>, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    t.takes[i].inserting = .None
+    t.takes[i].delivery = move delivery
+    t.insert_line.done(t.takes[i].insert_turn)
+    t.handle(.Inserted(move receipt), id, now_ms)
+}
+
+// ADR 0005 D254
+pub fn TakeCoordinator.field_read(mut t: TakeCoordinator, id: std.Uuid, move read: FieldRead, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.take_insert(id, .Field) is .Some(inserting) {
+        let FieldRead { front, focus } = move read
+        inserting.front = front
+        inserting.focus = focus
+        let decision = awaaz.insert.InsertionDecision.at(inserting.focus)
+        // ADR 0005 D27
+        if decision is .ClipboardOnly { .. } && inserting.front is .Some(app) {
+            t.want(.ReadLanding { take: id, front: app.clone(), remembers: t.settings.remembers_boxes, points: t.settings.lands_where_pointed })
+            t.put_insert(id, move inserting, .Ways)
+        } else {
+            t.decided(id, move inserting, move decision, now_ms)
+        }
+    }
+    t.settle(now_ms)
+}
+
+// ADR 0005 D32
+pub fn TakeCoordinator.landing_read(mut t: TakeCoordinator, id: std.Uuid, move read: LandingRead, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.take_insert(id, .Ways) is .Some(inserting) {
+        // ADR 0005 D255
+        if t.settings.lands_where_pointed && read.pointer is .Some(point) {
+            if read.own_window_covers {
+                std.Log.info("landing: pointed: the pointer is on awaaz's own window")
+            } else {
+                inserting.ways.push(LandingWay { landing: .Pointed, search: .At(point) })
+            }
+        }
+        if t.settings.remembers_boxes && read.memory is .Some(memory) {
+            let prints = t.boxes.trusted(memory.key)
+            if !prints.is_empty() { inserting.ways.push(LandingWay { landing: .Remembered { app: memory.name.clone() }, search: .Matching(prints) }) }
+        }
+        if inserting.ways.is_empty() { std.Log.info("landing: no way to try (switches off, or no box learned for this app)") }
+        t.try_way(id, move inserting, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.try_way(mut t: TakeCoordinator, id: std.Uuid, move inserting: Inserting, now_ms: i64) needs { std.Log } {
+    if inserting.ways.is_empty() || inserting.front is .None {
+        let decision = awaaz.insert.InsertionDecision.at(inserting.focus)
+        t.decided(id, move inserting, move decision, now_ms)
+        return
+    }
+    let pid = if inserting.front is .Some(app) { app.pid } else { 0 }
+    t.want(.FindBox { take: id, pid, search: inserting.ways[0].search.clone() })
+    t.put_insert(id, move inserting, .Box)
+}
+
+// ADR 0005 D33
+pub fn TakeCoordinator.box_found(mut t: TakeCoordinator, id: std.Uuid, move found: Option<FoundBox>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.take_insert(id, .Box) is .Some(inserting) {
+        let caption = inserting.ways[0].landing.caption()
+        if found is .Some(field) {
+            if field.is_secure {
+                // ADR 0005 D31
+                t.decided(id, move inserting, .Refuse { reason: "The text field found is a password field." }, now_ms)
+            } else {
+                let pid = if inserting.front is .Some(app) { app.pid } else { 0 }
+                t.want(.FocusBox { take: id, pid, within_ms: t.waits.landing_settle_ms * TakeCoordinator.LANDING_CHECKS })
+                t.put_insert(id, move inserting, .Focus)
+            }
+        } else {
+            std.Log.info("landing: $caption: no box found")
+            if (try inserting.ways.remove(0)).is_err() { inserting.ways = [] }
+            t.try_way(id, move inserting, now_ms)
+        }
+    }
+    t.settle(now_ms)
+}
+
+/// The editable focus the box took, or `.None` when the app refused it or it went nowhere.
+pub fn TakeCoordinator.box_focused(mut t: TakeCoordinator, id: std.Uuid, move focus: Option<awaaz.core.FocusSnapshot>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.take_insert(id, .Focus) is .Some(inserting) {
+        let .Ok(way) = try inserting.ways.remove(0) else { return t.settle(now_ms) }
+        if focus is .Some(_) {
+            std.Log.info("landed with nothing focused: ${way.landing.caption()}")
+            inserting.landed = .Some(way.landing.clone())
+            inserting.focus = focus
+            let decision = awaaz.insert.InsertionDecision.at(inserting.focus)
+            t.decided(id, move inserting, move decision, now_ms)
+        } else {
+            std.Log.info("landing: ${way.landing.caption()}: the focus did not move there")
+            t.try_way(id, move inserting, now_ms)
+        }
+    }
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.decided(mut t: TakeCoordinator, id: std.Uuid, move inserting: Inserting, move decision: awaaz.insert.InsertionDecision, now_ms: i64) needs { std.Log } {
+    if !(decision is .Paste) {
+        t.put_text(id, move inserting, move decision, now_ms)
+        return
+    }
+    let .Some(i) = t.live(id) else { return }
+    // ADR 0008 D154
+    if t.takes[i].shaped is .Some(shaped) {
+        let list = awaaz.writing.SpokenLists.laid_out(shaped.clone(), t.takes[i].mode, t.takes[i].locale)
+        if list.text != shaped.text { inserting.list = .Some(list) }
+    }
+    let pid: Option<i32> = if inserting.front is .Some(app) { .Some(app.pid) } else { .None }
+    t.want(.ReadAround { take: id, pid, class_names: inserting.list is .Some(_) })
+    t.put_insert(id, move inserting, .Around)
+}
+
+pub fn TakeCoordinator.around_read(mut t: TakeCoordinator, id: std.Uuid, move read: AroundRead, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.take_insert(id, .Around) is .Some(inserting) {
+        let AroundRead { around, class_names, front } = move read
+        inserting.around = around
+        // ADR 0005 D258
+        if inserting.list is .Some(_) && !keeps_line_breaks(inserting.focus, class_names, inserting.front) {
+            std.Log.info("take $id keeps its list on one line: its field may not keep line breaks")
+            inserting.list = .None
+        }
+        // ADR 0005 D254
+        let moved = if inserting.front is .Some(app) { !(front is .Some(now) && now.pid == app.pid) } else { false }
+        let decision: awaaz.insert.InsertionDecision = if moved { .ClipboardOnly { reason: "The app in front changed while its field was read." } } else { .Paste }
+        t.put_text(id, move inserting, move decision, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+fn keeps_line_breaks(focus: Option<awaaz.core.FocusSnapshot>, class_names: Option<Vec<str>>, front: Option<FrontApp>) -> bool {
+    let role: Option<str> = if focus is .Some(field) { .Some(field.role.clone()) } else { .None }
+    let app: Option<str> = if front is .Some(one) { one.bundle_id.clone() } else { .None }
+    let .Some(names) = class_names else { return false }
+    LineBreaks.stay(role, .Some(names.view_of()), app)
+}
+
+fn TakeCoordinator.put_text(mut t: TakeCoordinator, id: std.Uuid, move inserting: Inserting, move decision: awaaz.insert.InsertionDecision, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    // ADR 0001 D50
+    if t.carrier.is_carrying() && t.carried.take() is .Some(carried) {
+        inserting.text = "${carried.text} ${inserting.text}"
+        inserting.joined = carried.takes.clone()
+        t.end_carry(now_ms)
+    }
+    match move decision {
+        .Paste => {
+            let mode = t.takes[i].mode.clone()
+            let opens_line = false
+            // ADR 0008 D154
+            if inserting.joined.is_empty() && inserting.list.take() is .Some(list) {
+                inserting.text = list.text.clone()
+                opens_line = awaaz.writing.SpokenLists.opens_with_mark(inserting.text)
+                t.takes[i].shaped = .Some(list)
+                t.handle(.LaidOut(inserting.text.clone()), id, now_ms)
+            }
+            let context = inserting.context.clone()
+            context.focus = inserting.focus.clone()
+            // ADR 0005 D28
+            if inserting.front is .Some(app) {
+                context.app_bundle_id = app.bundle_id.clone()
+                context.app_name = app.name.clone()
+            }
+            let text = awaaz.insert.pasted_text(inserting.text, mode, inserting.around, opens_line)
+            t.want(.Paste { take: id, text, context })
+            t.put_insert(id, move inserting, .Pasting)
+        }
+        .ClipboardOnly { reason } => {
+            std.Log.info("take $id copied to the clipboard: $reason")
+            t.want(.Copy { take: id, text: inserting.text.clone() })
+            t.put_insert(id, move inserting, .Copying)
+        }
+        // ADR 0005 D30
+        .Refuse { reason } => {
+            std.Log.info("take $id not inserted: $reason")
+            t.inserted(id, .Refused, .None, now_ms)
+        }
+    }
+}
+
+pub fn TakeCoordinator.pasted(mut t: TakeCoordinator, id: std.Uuid, move result: Result<awaaz.core.Receipt, awaaz.insert.PasteFailure>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(inserting) = t.take_insert(id, .Pasting) else { return t.settle(now_ms) }
+    match move result {
+        .Ok(receipt) => {
+            t.last_receipt = .Some(receipt.clone())
+            t.latest_paste = .Some(id)
+            // ADR 0009 D74
+            if inserting.joined.is_empty() { t.watch(id, receipt, inserting.text) }
+            if t.is_current(id) { t.preview.dispatch_target = if inserting.focus is .Some(field) { field.insertion_point() } else { .None } }
+            t.remember_box(inserting.front)
+            t.mark_delivered(inserting.joined, receipt, inserting.landed)
+            std.Log.info("take $id inserted ${inserting.text.len()} bytes")
+            let delivery: awaaz.models.Delivery = if inserting.landed is .Some(landing) { .Landed(landing.clone()) } else { .Pasted }
+            t.inserted(id, move delivery, .Some(receipt.clone()), now_ms)
+        }
+        // ADR 0005 D29
+        .Err(.PasteboardRejected { .. }) => {
+            std.Log.error("take $id paste failed, the pasteboard refused the text")
+            t.inserted(id, .Rejected, .None, now_ms)
+        }
+        .Err(_) => {
+            std.Log.error("take $id paste failed, the text stays on the clipboard")
+            t.inserted(id, .Clipboard, .None, now_ms)
+        }
+    }
+    t.settle(now_ms)
+}
+
+pub fn TakeCoordinator.copied(mut t: TakeCoordinator, id: std.Uuid, is_copied: bool, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let .Some(inserting) = t.take_insert(id, .Copying) else { return t.settle(now_ms) }
+    let .Some(i) = t.live(id) else { return t.settle(now_ms) }
+    if !is_copied {
+        // ADR 0005 D29
+        std.Log.error("take $id copy to the clipboard failed")
+        t.inserted(id, .Rejected, .None, now_ms)
+    } else if t.settings.carries_to_click {
+        let mode = t.takes[i].mode.clone()
+        inserting.joined.push(id)
+        t.carry(Carried { text: inserting.text.clone(), mode, takes: inserting.joined.clone() }, now_ms)
+        t.inserted(id, .Carried, .None, now_ms)
+    } else {
+        t.inserted(id, .Clipboard, .None, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.watch(mut t: TakeCoordinator, id: std.Uuid, receipt: awaaz.core.Receipt, text: str) {
+    let .Some(i) = t.live(id) else { return }
+    let .Some(shaped) = t.takes[i].shaped.clone() else { return }
+    let from_writing_mode = t.takes[i].mode is .Rewrite(_) || text != shaped.text
+    t.want(.WatchPaste {
+        take: id, receipt: receipt.clone(), shaped, locale: t.takes[i].locale.clone()
+        from_fallback: t.takes[i].recognition.from_fallback, from_writing_mode
+    })
+}
+
+fn TakeCoordinator.remember_box(mut t: TakeCoordinator, front: Option<FrontApp>) {
+    if t.settings.remembers_boxes && front is .Some(app) { t.want(.LearnBox { front: app.clone() }) }
+}
+
+pub fn TakeCoordinator.box_learned(mut t: TakeCoordinator, memory: AppMemory, move print: awaaz.core.BoxPrint, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    if t.boxes.record(move print, memory.key, .Some(memory.name.clone()), now_ms) { t.want(.SaveBoxes { key: memory.key.clone() }) }
+    t.settle(now_ms)
+}
+
+// ADR 0005 D37
+/// Marks carried takes as delivered, those still being saved and those saved before.
+fn TakeCoordinator.mark_delivered(mut t: TakeCoordinator, takes: [std.Uuid], receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing>) {
+    let stored = false
+    for id in takes {
+        if t.live(id) is .Some(i) {
+            t.takes[i].delivery = if landing is .Some(way) { .Landed(way.clone()) } else { .Pasted }
+            t.takes[i].late_paste = .Some(LatePaste { receipt: receipt.clone(), landing: landing.clone() })
+        } else {
+            t.want(.UpdateReceipt { take: id, receipt: receipt.clone(), landing: landing.clone() })
+            stored = true
+        }
+    }
+    if stored { t.want(.ReloadHistory) }
+}
+
+// The carried text.
+
+/// The carrier's own listening is the host's: the coordinator says when with `StartCarry` and `StopCarry`.
+priv layer HostListens: awaaz.insert.CarryEvents {
+    fn start() {}
+    fn stop() {}
+}
+
+fn TakeCoordinator.carry(mut t: TakeCoordinator, move carried: Carried, now_ms: i64) {
+    t.carried = .Some(move carried)
+    t.want(.StartCarry)
+    provide { HostListens } { t.carrier.start(ns_of(t.waits.landing_settle_ms), ns_of(now_ms)) }
+}
+
+fn TakeCoordinator.end_carry(mut t: TakeCoordinator, now_ms: i64) {
+    if t.carrier.is_carrying() { t.want(.StopCarry) }
+    provide { HostListens } { t.carrier.cancel() }
+    t.carried = .None
+    if t.preview.phase.is_carrying() { t.preview.set_phase(.LeftOnClipboard, now_ms) }
+}
+
+// ADR 0005 D36
+fn TakeCoordinator.resume_carry_if_idle(mut t: TakeCoordinator, now_ms: i64) {
+    // ADR 0001 D52
+    if !t.has_take_in_flight() && t.carrier.resume(ns_of(now_ms)) { t.preview.show_alone(.Carrying, now_ms) }
+}
+
+pub fn TakeCoordinator.carry_click(mut t: TakeCoordinator, point: awaaz.core.Point, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    t.carrier.click(point, ns_of(now_ms))
+    t.settle(now_ms)
+}
+
+/// Escape, or the card's Done.
+pub fn TakeCoordinator.carry_escape(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let step = provide { HostListens } { t.carrier.escape() }
+    t.carry_did(step, now_ms)
+    t.settle(now_ms)
+}
+
+// ADR 0005 D193
+/// The person pressed Command V.
+pub fn TakeCoordinator.carry_pasted_by_hand(mut t: TakeCoordinator, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let step = provide { HostListens } { t.carrier.pasted_by_hand() }
+    t.carry_did(step, now_ms)
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.poll_carry(mut t: TakeCoordinator, now_ms: i64) needs { std.Log } {
+    let step = provide { HostListens } { t.carrier.poll(ns_of(now_ms)) }
+    t.carry_did(step, now_ms)
+}
+
+fn TakeCoordinator.carry_did(mut t: TakeCoordinator, step: awaaz.insert.CarryStep, now_ms: i64) needs { std.Log } {
+    match step {
+        .Wait => ()
+        .Attempt(attempt) => t.want(.ReadClick { attempt })
+        .Missed => if t.preview.phase.is_carrying() {
+            std.Log.info("carried take not dropped: the click found no text box")
+            t.preview.set_phase(.CarryMissed, now_ms)
+        }
+        .Ended(ending) => {
+            t.carried = .None
+            t.want(.StopCarry)
+            if !t.preview.phase.is_carrying() { return }
+            // ADR 0001 D51
+            t.preview.set_phase(if ending == .PastedByHand { .Idle } else { .LeftOnClipboard }, now_ms)
+        }
+    }
+}
+
+// ADR 0005 D38
+/// What a click focused. `.None` for one on Awaaz's own window, or not into a text field.
+pub fn TakeCoordinator.click_read(mut t: TakeCoordinator, attempt: awaaz.insert.CarryAttempt, move read: Option<TargetRead>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    // ADR 0001 D53
+    let is_current = t.carrier.is_current(attempt)
+    if is_current && read is .Some(target) && t.carried is .Some(carried) {
+        // ADR 0005 D254
+        if target.still_in_front && awaaz.insert.InsertionDecision.at(target.focus) is .Paste {
+            let context = target.context.clone()
+            context.focus = target.focus.clone()
+            let text = awaaz.insert.pasted_text(carried.text, carried.mode, target.around, false)
+            t.drop_target = .Some(DropTarget { front: target.front.clone(), point: if target.focus is .Some(field) { field.insertion_point() } else { .None } })
+            t.want(.Drop { attempt, text, context })
+            return t.settle(now_ms)
+        }
+    }
+    t.click_over(attempt, false, now_ms)
+    t.settle(now_ms)
+}
+
+fn TakeCoordinator.click_over(mut t: TakeCoordinator, attempt: awaaz.insert.CarryAttempt, landed: bool, now_ms: i64) needs { std.Log } {
+    let step = provide { HostListens } { t.carrier.attempted(attempt, landed, ns_of(now_ms)) }
+    t.carry_did(step, now_ms)
+}
+
+pub fn TakeCoordinator.dropped(mut t: TakeCoordinator, attempt: awaaz.insert.CarryAttempt, move result: Result<awaaz.core.Receipt, awaaz.insert.PasteFailure>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let target = t.drop_target.take()
+    let receipt: Option<awaaz.core.Receipt> = match move result { .Ok(receipt) => .Some(receipt), .Err(_) => .None }
+    if receipt is .Some(pasted) && t.carried.take() is .Some(carried) {
+        t.last_receipt = .Some(pasted.clone())
+        t.latest_paste = .Some(carried.takes[carried.takes.len() - 1])
+        t.want(.StopCarry)
+        let front: Option<FrontApp> = if target is .Some(one) { one.front.clone() } else { .None }
+        t.remember_box(front)
+        let app = if front is .Some(one) && one.name is .Some(name) { name.clone() } else { "the app" }
+        let landing: awaaz.core.Landing = .Dropped { app }
+        t.mark_delivered(carried.takes, pasted, .Some(landing.clone()))
+        if t.preview.phase.is_carrying() {
+            t.preview.dispatch_target = if target is .Some(one) { one.point } else { .None }
+            t.preview.set_phase(.Landed(landing), now_ms)
+        }
+        std.Log.info("carried take dropped, ${carried.text.len()} bytes")
+        t.click_over(attempt, true, now_ms)
+    } else {
+        std.Log.error("carried take drop failed")
+        t.click_over(attempt, false, now_ms)
+    }
+    t.settle(now_ms)
+}
+
+/// Where the text a click dropped goes.
+struct DropTarget { front: Option<FrontApp>, point: Option<awaaz.core.Point> }
+
+// The history.
+
+fn TakeCoordinator.store(mut t: TakeCoordinator, id: std.Uuid, move text: str, move raw: str, move context: awaaz.core.TakeContext, move receipt: Option<awaaz.core.Receipt>, now_ms: i64) needs { std.Log } {
+    let .Some(i) = t.live(id) else { return }
+    let words = t.kept_words(i, raw)
+    let recording: Option<RecordedAudio> = if t.takes[i].capture.audio is .Some(audio) { audio.recording.clone() } else { .None }
+    let duration_ms = if recording is .Some(file) { (file.duration_s * 1000.0).round().to_i64() } else { (t.takes[i].released_ms ?? now_ms) - context.started_at_ms }
+    let late: Option<LatePaste> = if t.takes[i].late_paste is .Some(paste) { .Some(LatePaste { receipt: paste.receipt.clone(), landing: paste.landing.clone() }) } else { .None }
+    let landing = t.takes[i].delivery.landing()
+    if late is .Some(paste) && paste.landing is .Some(way) { landing = .Some(way.clone()) }
+    let kept = receipt
+    if kept is .None && late is .Some(paste) { kept = .Some(paste.receipt.clone()) }
+    let record = awaaz.store.TakeRecord {
+        id, started_at_ms: context.started_at_ms, duration_ms, raw_text: raw.clone(), final_text: text, mode: t.takes[i].mode.clone()
+        app_bundle_id: context.app_bundle_id.clone(), app_name: context.app_name.clone(), window_title: context.window_title.clone()
+        receipt: kept, levels: t.takes[i].levels.clone()
+        live_text: TakeCoordinator.live_text(t.takes[i].recognition.live_so_far, raw)
+        landing, words
+    }
+    if t.takes[i].capture.microphone is .Some(microphone) {
+        record.microphone = .Some(microphone.device.name.clone())
+        record.microphone_transport = .Some(microphone.device.transport.name())
+        if microphone.bridged is .Some(seconds) { record.bridged_ms = .Some((seconds * 1000.0).to_i64()) }
+    }
+    // ADR 0007 D27
+    if t.takes[i].shaped is .Some(shaped) { record.dictionary_changes = shaped.dictionary_changes() }
+    if !t.store_is_open {
+        std.Log.error("take $id not saved: the history store is not open")
+        t.handle(.Failed(.StoreFailed("the history store is not open")), id, now_ms)
+        return
+    }
+    t.savings.push(Saving { id, shaped: t.takes[i].shaped.clone(), has_receipt: record.receipt is .Some(_) })
+    t.want(.Save { record, recording: if recording is .Some(file) { .Some(file.path.clone()) } else { .None } })
+}
+
+// ADR 0002 D192
+fn TakeCoordinator.kept_words(t: TakeCoordinator, i: u64, raw: str) -> Option<Vec<awaaz.core.HeardWord>> needs { std.Log } {
+    let id = t.takes[i].id
+    if t.takes[i].recognition.from_fallback {
+        std.Log.info("take $id words dropped: fallback")
+        return .None
+    }
+    let .Some(heard) = t.takes[i].recognition.heard_words else {
+        std.Log.info("take $id words dropped: none heard")
+        return .None
+    }
+    let words = awaaz.core.HeardWord.aligned(heard, raw)
+    if words is .None { std.Log.info("take $id words dropped: mismatch, ${heard.len()} heard for ${awaaz.core.word_count(raw)} in the text") }
+    words
+}
+
+/// The take is in the store, or why it is not.
+pub fn TakeCoordinator.saved(mut t: TakeCoordinator, id: std.Uuid, result: Result<(), str>, now_ms: i64) -> Vec<TakeCoordinator.Effect> needs { std.Log } {
+    let at: Option<u64> = .None
+    for i in 0..t.savings.len() { if t.savings[i].id == id { at = .Some(i) } }
+    let .Some(place) = at else { return t.settle(now_ms) }
+    let .Ok(saving) = try t.savings.remove(place) else { return t.settle(now_ms) }
+    let Saving { shaped, has_receipt, .. } = move saving
+    if result is .Err(why) {
+        std.Log.error("take $id store failed: $why")
+        t.handle(.Failed(.StoreFailed(why.clone())), id, now_ms)
+        return t.settle(now_ms)
+    }
+    std.Log.info("take $id stored")
+    // ADR 0007 D28
+    if !has_receipt && t.live(id) is .Some(i) && t.takes[i].late_paste.take() is .Some(late) {
+        let LatePaste { receipt, landing } = move late
+        t.want(.UpdateReceipt { take: id, receipt, landing })
+    }
+    t.want(.ReloadHistoryAfter { take: id })
+    if shaped is .Some(text) { t.want(.RecordFirings { shaped: text }) }
+    // ADR 0001 D55
+    if t.live(id) is .Some(_) {
+        t.handle(.Stored, id, now_ms)
+        t.end(id, false, now_ms)
+    }
+    t.want(.Stored { take: id })
+    t.settle(now_ms)
+}

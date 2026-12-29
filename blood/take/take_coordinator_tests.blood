@@ -1,0 +1,57 @@
+namespace awaaz.take
+
+fn focused(is_secure: bool, selection: Option<str>) -> awaaz.core.TakeContext {
+    let role = if is_secure { "AXTextField" } else { "AXTextArea" }
+    let focus = awaaz.core.FocusSnapshot { pid: 42, role, is_editable: true, is_secure, caret: .Some(3) }
+    awaaz.core.TakeContext { focus: .Some(focus), selection: selection.clone(), started_at_ms: 0 }
+}
+
+test "a selection in an ordinary field rewrites" {
+    assert TakeCoordinator.mode_for(focused(false, .Some("make it shorter")), false) == .Rewrite { selection: "make it shorter" }
+}
+
+test "a secure focus never rewrites" {
+    assert TakeCoordinator.mode_for(focused(true, .Some("hunter2")), false) == .Dictate
+    assert TakeCoordinator.mode_for(focused(true, .Some("hunter2")), true) == .Raw
+}
+
+test "the raw shortcut wins over a selection" {
+    assert TakeCoordinator.mode_for(focused(false, .Some("make it shorter")), true) == .Raw
+}
+
+test "no selection dictates" {
+    assert TakeCoordinator.mode_for(focused(false, .None), false) == .Dictate
+    assert TakeCoordinator.mode_for(focused(false, .Some("")), false) == .Dictate
+}
+
+// ADR 0002 D137
+test "the live text is kept when the whole take pass heard otherwise" {
+    assert TakeCoordinator.live_text("Check out Avvon files float.md. ", "Check out evan files float.md.") == .Some("Check out Avvon files float.md.")
+    assert TakeCoordinator.live_text("Merge it. ", "Merge it.") is .None
+    assert TakeCoordinator.live_text("  ", "Merge it.") is .None
+}
+
+test "a take is stuck only well after its release" {
+    let now: i64 = 1_000_000
+    let limit = TakeCoordinator.STUCK_AFTER_MS
+    assert !TakeCoordinator.is_stuck(.None, now)
+    assert !TakeCoordinator.is_stuck(.Some(now - limit + 1000), now)
+    assert TakeCoordinator.is_stuck(.Some(now - limit - 1000), now)
+    assert TakeCoordinator.STUCK_AFTER_MS > TakeCoordinator.LIVE_LIMIT_MS
+}
+
+test "a lock press starts, replaces its own tap's take, or is dropped while paused" {
+    let cases: [(bool, bool, bool, TakeCoordinator.LockStart); 6] = [
+        (false, false, false, .Start)
+        (false, true, false, .Start)
+        (true, true, false, .ReplaceTapTake)
+        (true, false, false, .Start)
+        (false, false, true, .Ignore)
+        (true, true, true, .Ignore)
+    ]
+    for c in cases { assert TakeCoordinator.lock_start(c.0, c.1, c.2) == c.3 }
+}
+
+test "a locked take stops itself after ten minutes" {
+    assert TakeCoordinator.LOCK_LIMIT_MS == 600_000
+}

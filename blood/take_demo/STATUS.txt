@@ -1,0 +1,6 @@
+awaaz.take.demo: a pretend Mac for awaaz.take's TakeCoordinator
+
+  blood run awaaz.take.demo.main   plays three takes and prints each phase, the card and what was asked of the Mac: one that pastes, one with nothing focused that a click drops, and one ended with Escape.
+  blood test take_demo/            the Swift tests that drove a whole coordinator. blood/take/STATUS.txt lists them, and what is left out.
+
+fake_mac.blood answers every effect at once, or later when told to `hold` it. It is no model of macOS: no thread, no real clock.
