@@ -99,8 +99,17 @@ fn meetings_empty(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>) {
         // The menu bar's picture has an empty edge.
         v.row("mark", ui.Box { pad: ui.Insets { left: 3.0, top: 3.0 }, ..ui.Box.fixed(side, side) }) { mut v => l.mark_in(mut v, "mark", 20.0, l.text_tertiary(), l.text_tertiary()) }
         l.text(mut v, "title", "No meetings yet", awaaz.look.Font.EMPTY_TITLE, l.text_primary())
-        let ink = v.style(ui.Style { font: ui.Font { align: .Center, ..awaaz.look.Font.SETTINGS_BODY.font(0.0) }, color: .Some(l.text_secondary()) })
-        v.col("body", ui.Box { max_w: awaaz.look.Meetings.EMPTY_BODY_WIDTH }) { mut v => v.text_box("text", MEETINGS_EMPTY_BODY, .Fill, .Hug, ink) }
+        v.col("body", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            let t = awaaz.look.Font.SETTINGS_BODY
+            let index: u64 = 0
+            for line in MEETINGS_EMPTY_BODY.split("\n") {
+                for part in wrapped(mut v, line, t, awaaz.look.Meetings.EMPTY_BODY_WIDTH) {
+                    v.row_ix(index, ui.Box { w: .Hug }) { mut v => l.text(mut v, "text", line[part.lo..part.hi], t, l.text_secondary()) }
+                    index += 1
+                }
+            }
+        }
+        v.describe_label(MEETINGS_EMPTY_BODY)
     }
 }
 

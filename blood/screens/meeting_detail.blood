@@ -135,7 +135,7 @@ fn whole_turn(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPag
     let is_revealed = false
     if m.revealed is .Some(line) { for one in open.lines(turn) { is_revealed = is_revealed || one.id == line } }
     let ground = if is_revealed { l.picked(l.page()) } else { l.page() }
-    turn_box(l, mut v, turn, is_revealed) { mut v =>
+    turn_box(l, mut v, turn, is_revealed, awaaz.look.Meetings.TURN_PADDING - 1.0) { mut v =>
         let place: NamePlace = .Turn(turn.id)
         v.stack("speaker", ui.Box { h: .Fixed(awaaz.look.Meetings.SPEAKER.line()) }) { mut v =>
             let asked = renaming_at(page.renaming, turn.voice, place)
@@ -151,10 +151,11 @@ fn whole_turn(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPag
     }
 }
 
+/// A paragraph brings one point of `bottom` itself, the line spacing under its last line.
 /// The time, and `words` beside it, which begin `NAME_WASH` before the text.
-fn turn_box(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, turn: awaaz.models.MeetingConversation.Turn, is_revealed: bool, words: |mut ui.View<MeetingsMsg>| -> ()) {
+fn turn_box(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, turn: awaaz.models.MeetingConversation.Turn, is_revealed: bool, bottom: f32, words: |mut ui.View<MeetingsMsg>| -> ()) {
     let style = v.style(ui.Style { bg: if is_revealed { .Some(l.picked(l.page())) } else { .None }, radius: awaaz.look.Journal.ROW_RADIUS, squircle: true })
-    let pad = ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, awaaz.look.Meetings.TURN_PADDING)
+    let pad = ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Meetings.TURN_PADDING, right: awaaz.look.Journal.ROW_PADDING, bottom }
     v.row("meetings.turn", ui.Box { gap: awaaz.look.Journal.COLUMN_GAP - awaaz.look.Meetings.NAME_WASH, pad, style }) { mut v =>
         v.col("when", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH), pad: ui.Insets { top: 1.0 } }) { mut v => l.text(mut v, "time", awaaz.models.MeetingConversation.clock(turn.start), awaaz.look.Journal.TIME, l.text_tertiary()) }
         v.col("words", ui.Box {}) { mut v => words(mut v) }
@@ -172,7 +173,7 @@ fn results(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.Meet
         let turn = m.found[i]
         let text = open.text(turn)
         v.col_ix(i, ui.Box {}) { mut v =>
-            turn_box(l, mut v, turn, false) { mut v =>
+            turn_box(l, mut v, turn, false, awaaz.look.Meetings.TURN_PADDING) { mut v =>
                 v.col("result", ui.Box { gap: awaaz.look.Spacing.XS, pad: ui.Insets { left: awaaz.look.Meetings.NAME_WASH } }) { mut v =>
                     let speaker = fitted(mut v, turn.speaker, awaaz.look.Meetings.SPEAKER, 0.0, inner)
                     l.text(mut v, "speaker", speaker, awaaz.look.Meetings.SPEAKER, if turn.voice == .You { l.listening() } else { l.text_secondary() })

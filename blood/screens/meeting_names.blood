@@ -43,15 +43,29 @@ fn people_parts<Msg>(mut v: ui.View<Msg>, people: [awaaz.models.MeetingConversat
         part.before_width = part.width
         if item.person is .Some(index) {
             let person = people[index]
-            let after = wide(mut v, item.after, t)
-            let more = after
+            let room = std.num.max(look.width - part.before_width, 0.0)
+            let more = 0.0f32
+            // The offer gives way before the name does.
             if offer_of(suggestions, person.voice, look.can_rename) is .Some(offer) {
                 let question = wide(mut v, "?", t)
-                part.offered = fitted(mut v, offer.name, t, 0.0, awaaz.look.Meetings.SUGGESTION_WIDTH - question)
-                more += OFFER_GAP + wide(mut v, part.offered, t) + question
+                let after = wide(mut v, item.after, t)
+                part.name = fitted(mut v, person.name, t, 0.0, room)
+                part.name_width = wide(mut v, part.name, t)
+                let left_over = std.num.max(room - part.name_width - OFFER_GAP - after, 0.0)
+                part.offered = fitted(mut v, offer.name, t, 0.0, std.num.max(std.num.min(awaaz.look.Meetings.SUGGESTION_WIDTH, left_over) - question, 0.0))
+                more = OFFER_GAP + wide(mut v, part.offered, t) + question + after
+            } else {
+                // The name and the words after it are one text, cut as one.
+                let whole = "${person.name}${item.after}"
+                if wide(mut v, whole, t) > room {
+                    part.name = fitted(mut v, whole, t, 0.0, room)
+                    part.item.after = ""
+                } else {
+                    part.name = person.name.clone()
+                    more = wide(mut v, item.after, t)
+                }
+                part.name_width = wide(mut v, part.name, t)
             }
-            part.name = fitted(mut v, person.name, t, 0.0, std.num.max(look.width - part.before_width - more, 0.0))
-            part.name_width = wide(mut v, part.name, t)
             part.width += part.name_width + more
         }
         if left > 0.0 && left + part.width > look.width {
@@ -163,6 +177,8 @@ fn offer_button(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, speaker: str, p
 
 /// Between a name and its popover.
 const POPOVER_GAP: f32 = 6.0
+/// Taller than any popover: a box does not grow past the one it is in.
+const POPOVER_ROOM: f32 = 400.0
 
 /// The popover under a name whose middle is `middle` from the left, inside `width`. `under` is how tall the name is.
 fn rename_popover(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, renaming: Renaming, name: str, offer: Option<view awaaz.models.SuggestedName>, middle: f32, width: f32, under: f32) {
@@ -173,8 +189,8 @@ fn rename_popover(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, renaming: Ren
         overlay: true, bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.floating_edge(face)), radius: awaaz.look.Radius.MD, squircle: true
         shadow_blur: awaaz.look.Panel.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Panel.SHADOW_OFFSET, shadow_alpha: l.panel_shadow()
     })
-    v.stack("popover", ui.Box.fixed(1.0, 1.0)) { mut v =>
-        v.row("place", ui.Box { w: .Hug, pad: ui.Insets { left, top: under + POPOVER_GAP } }) { mut v =>
+    v.stack("popover", ui.Box.fixed(left + w, under + POPOVER_ROOM)) { mut v =>
+        v.row("place", ui.Box { w: .Hug, align: .Start, pad: ui.Insets { left, top: under + POPOVER_GAP } }) { mut v =>
             v.col("face", ui.Box { w: .Fixed(w), style }) { mut v => rename_view(l, mut v, renaming, name, offer) }
         }
     }
