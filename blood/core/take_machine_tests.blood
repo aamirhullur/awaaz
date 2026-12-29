@@ -1,0 +1,297 @@
+namespace awaaz.core
+
+@derive(Copy, Eq, Show)
+priv enum Stage { Idle, Armed, Recording, Finalizing, Shaping, Inserting, Storing, Failed }
+
+priv const STAGES: [Stage; 8] = [.Idle, .Armed, .Recording, .Finalizing, .Shaping, .Inserting, .Storing, .Failed]
+
+priv fn vocabulary() -> Vec<str> { ["cvix", "Awaaz"] }
+
+priv fn context() -> TakeContext {
+    TakeContext { app_bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), window_title: .Some("Plan"), started_at_ms: 1_000_000 }
+}
+
+priv fn receipt() -> Receipt {
+    Receipt {
+        app_name: .Some("Notes"), bundle_id: .Some("com.apple.Notes"), text: "Hello there."
+        inserted_at_ms: 1_001_000, anchor_caret: .Some(12)
+    }
+}
+
+priv fn fresh() -> TakeMachine { TakeMachine.new(vocabulary()) }
+
+priv fn event_modes() -> Vec<TakeMode> { [.Dictate, .Raw, .Rewrite("old text")] }
+
+// ADR 0013 D108
+priv fn machine(stage: Stage, mode: TakeMode) -> TakeMachine {
+    let m = fresh()
+    if stage == .Failed {
+        let _ = m.handle(.Failed(.NoEditableTarget))
+        return m
+    }
+    let path: Vec<TakeEvent> = [
+        .HotkeyDown(context(), mode.clone()),
+        .Transcript { committed: "hello", volatile: "there" },
+        .HotkeyUp,
+        .TranscriptFinished("hello there"),
+        .Shaped("Hello there."),
+        .Inserted(.Some(receipt())),
+    ]
+    let steps: u64 = match stage {
+        .Idle | .Failed => 0, .Armed => 1, .Recording => 2, .Finalizing => 3, .Shaping => 4, .Inserting => 5, .Storing => 6
+    }
+    for i in 0..steps { let _ = m.handle(path[i].clone()) }
+    m
+}
+
+priv fn at(stage: Stage) -> TakeMachine { machine(stage, .Dictate) }
+
+priv fn arming() -> Vec<TakeEffect> { [.ShowPreview, .StartCapture, .StartRecognition(vocabulary())] }
+
+test "hotkey down from idle arms and starts capture and recognition" {
+    let m = fresh()
+    assert m.handle(.HotkeyDown(context(), .Dictate)) == arming()
+    assert m.phase == .Armed(context(), .Dictate)
+}
+
+test "hotkey down from failed behaves like from idle" {
+    let m = at(.Failed)
+    assert m.handle(.HotkeyDown(context(), .Raw)) == arming()
+    assert m.phase == .Armed(context(), .Raw)
+}
+
+test "the first transcript moves armed to recording" {
+    let m = at(.Armed)
+    assert m.handle(.Transcript { committed: "hello", volatile: "the" }).is_empty()
+    assert m.phase == .Recording { context: context(), mode: .Dictate, committed: "hello", volatile: "the" }
+}
+
+test "later transcripts update the recording text" {
+    let m = at(.Recording)
+    assert m.handle(.Transcript { committed: "hello there", volatile: "friend" }).is_empty()
+    assert m.phase == .Recording { context: context(), mode: .Dictate, committed: "hello there", volatile: "friend" }
+}
+
+test "hotkey up finalizes" {
+    for stage in [Stage.Armed, Stage.Recording] {
+        let m = at(stage)
+        assert m.handle(.HotkeyUp) == [.StopCapture, .FinishRecognition]
+        let committed: str = if stage == .Recording { "hello" } else { "" }
+        assert m.phase == .Finalizing { context: context(), mode: .Dictate, committed }
+    }
+}
+
+// ADR 0006 D46
+test "a press read once the panel gave way replaces the context and mode until the take shapes" {
+    let read = TakeContext { app_bundle_id: .Some("com.example.Editor"), app_name: .Some("Editor"), selection: .Some("old text"), started_at_ms: 1_000_000 }
+    let mode = TakeMode.Rewrite("old text")
+    let armed = at(.Armed)
+    assert armed.handle(.ContextRead(read.clone(), mode.clone())).is_empty()
+    assert armed.phase == .Armed(read.clone(), mode.clone())
+    let recording = at(.Recording)
+    assert recording.handle(.ContextRead(read.clone(), mode.clone())).is_empty()
+    assert recording.phase == .Recording { context: read.clone(), mode: mode.clone(), committed: "hello", volatile: "there" }
+    let finalizing = at(.Finalizing)
+    assert finalizing.handle(.ContextRead(read.clone(), mode.clone())).is_empty()
+    assert finalizing.phase == .Finalizing { context: read.clone(), mode: mode.clone(), committed: "hello" }
+}
+
+// ADR 0006 D46
+test "a press read that comes once the take is shaping or over changes nothing" {
+    for stage in [Stage.Idle, Stage.Shaping, Stage.Inserting, Stage.Storing, Stage.Failed] {
+        let m = at(stage)
+        assert m.handle(.ContextRead(context(), .Raw)).is_empty()
+        assert m == at(stage)
+    }
+}
+
+test "a finished transcript shapes in every mode, raw included, with the mode" {
+    for mode in event_modes() {
+        let m = machine(.Finalizing, mode)
+        assert m.handle(.TranscriptFinished("hello there")) == [.Shape("hello there", mode.clone())]
+        assert m.phase == .Shaping { context: context(), mode: mode.clone(), transcript: "hello there" }
+    }
+}
+
+test "shaped text that is empty, everything scratched, ends the take like nothing heard" {
+    for mode in event_modes() {
+        let m = machine(.Shaping, mode)
+        assert m.handle(.Shaped(" \n")) == [.HidePreview]
+        assert m.phase == .Idle
+        assert m == fresh()
+    }
+}
+
+test "an empty final transcript goes straight back to idle" {
+    for text in ["", "  ", "\n\t "] {
+        let m = at(.Finalizing)
+        assert m.handle(.TranscriptFinished(text.clone())) == [.HidePreview]
+        assert m.phase == .Idle
+    }
+}
+
+test "shaped text inserts outside raw mode too" {
+    let modes: Vec<TakeMode> = [.Dictate, .Rewrite("old text")]
+    for mode in modes {
+        let m = machine(.Shaping, mode)
+        assert m.handle(.Shaped("Hello there.")) == [.Insert("Hello there.", context())]
+        assert m.phase == .Inserting { context: context(), mode: mode.clone(), text: "Hello there." }
+    }
+}
+
+// ADR 0008 D154
+test "a list laid out for its field is the text stored" {
+    let m = at(.Inserting)
+    assert m.handle(.LaidOut("1. Milk\n2. Eggs")).is_empty()
+    assert m.phase == .Inserting { context: context(), mode: .Dictate, text: "1. Milk\n2. Eggs" }
+    assert m.handle(.Inserted(.Some(receipt()))) == [
+        .Store { text: "1. Milk\n2. Eggs", raw: "hello there", context: context(), receipt: .Some(receipt()) },
+    ]
+}
+
+test "a raw take stores the shaped text, the transcript as heard as raw, no receipt needed" {
+    let m = fresh()
+    let _ = m.handle(.HotkeyDown(context(), .Raw))
+    let _ = m.handle(.HotkeyUp)
+    let _ = m.handle(.TranscriptFinished("um hello new line there"))
+    let _ = m.handle(.Shaped("um hello\nthere"))
+    assert m.handle(.Inserted(.None)) == [
+        .Store { text: "um hello\nthere", raw: "um hello new line there", context: context(), receipt: .None },
+    ]
+    assert m.phase == .Storing { context: context(), mode: .Raw, text: "um hello\nthere", receipt: .None }
+}
+
+priv fn run_all(mut m: TakeMachine, move events: Vec<TakeEvent>) -> Vec<TakeEffect> {
+    let effects: Vec<TakeEffect> = []
+    for event in move events { effects.append_move(m.handle(event)) }
+    effects
+}
+
+test "a raw take runs from idle to idle through the shaper and never the writer" {
+    let m = fresh()
+    let effects = run_all(mut m, [
+        .HotkeyDown(context(), .Raw),
+        .Transcript { committed: "um ping", volatile: "" },
+        .HotkeyUp,
+        .TranscriptFinished("um ping. Scratch that. Pong"),
+        .Shaped("Pong"),
+        .Inserted(.Some(receipt())),
+        .Stored,
+    ])
+    assert effects == [
+        .ShowPreview, .StartCapture, .StartRecognition(vocabulary()),
+        .StopCapture, .FinishRecognition,
+        .Shape("um ping. Scratch that. Pong", .Raw),
+        .Insert("Pong", context()),
+        .Store { text: "Pong", raw: "um ping. Scratch that. Pong", context: context(), receipt: .Some(receipt()) },
+        .HidePreview,
+    ]
+    assert m.phase == .Idle
+}
+
+test "stored returns to idle and hides the preview" {
+    let m = at(.Storing)
+    assert m.handle(.Stored) == [.HidePreview]
+    assert m.phase == .Idle
+    assert m == fresh()
+}
+
+test "escape cancels from every phase except idle" {
+    for stage in STAGES {
+        if stage == .Idle { continue }
+        let m = at(stage)
+        assert m.handle(.Escape) == [.CancelAll, .HidePreview]
+        assert m.phase == .Idle
+        assert m == fresh()
+    }
+}
+
+test "escape and hotkey up while idle are ignored" {
+    let events: Vec<TakeEvent> = [.Escape, .HotkeyUp]
+    for event in events {
+        let m = fresh()
+        assert m.handle(event.clone()).is_empty()
+        assert m.phase == .Idle
+    }
+}
+
+test "a failure moves any phase to failed" {
+    for stage in STAGES {
+        let m = at(stage)
+        assert m.handle(.Failed(.CaptureFailed("no input device"))) == [.CancelAll]
+        assert m.phase == .Failed(.CaptureFailed("no input device"))
+    }
+}
+
+test "events that do not apply to a phase are ignored" {
+    let cases: Vec<(Stage, TakeEvent)> = [
+        (.Idle, .Transcript { committed: "x", volatile: "" }),
+        (.Idle, .TranscriptFinished("x")),
+        (.Idle, .Shaped("x")),
+        (.Idle, .Inserted(.None)),
+        (.Idle, .Stored),
+        (.Armed, .HotkeyDown(TakeContext { started_at_ms: 0 }, .Raw)),
+        (.Armed, .TranscriptFinished("x")),
+        (.Armed, .Shaped("x")),
+        (.Armed, .Stored),
+        (.Recording, .Inserted(.None)),
+        (.Finalizing, .Transcript { committed: "x", volatile: "" }),
+        (.Finalizing, .HotkeyUp),
+        (.Finalizing, .Shaped("x")),
+        (.Shaping, .TranscriptFinished("x")),
+        (.Shaping, .LaidOut("x")),
+        (.Inserting, .Stored),
+        (.Storing, .Inserted(.None)),
+        (.Storing, .LaidOut("x")),
+        (.Storing, .HotkeyUp),
+        (.Failed, .HotkeyUp),
+        (.Failed, .Stored),
+        (.Failed, .Transcript { committed: "x", volatile: "" }),
+    ]
+    for (stage, event) in cases {
+        let m = at(stage)
+        assert m.handle(event.clone()).is_empty()
+        assert m == at(stage)
+    }
+}
+
+test "preview text follows the phase" {
+    let cases: Vec<(Stage, str, str)> = [
+        (.Idle, "", ""),
+        (.Armed, "", ""),
+        (.Recording, "hello", "there"),
+        (.Finalizing, "hello", ""),
+        (.Shaping, "hello there", ""),
+        (.Inserting, "Hello there.", ""),
+        (.Storing, "Hello there.", ""),
+        (.Failed, "", ""),
+    ]
+    for (stage, committed, volatile) in cases {
+        let m = at(stage)
+        let (one, two) = m.preview_text()
+        assert one == committed && two == volatile
+    }
+}
+
+test "a dictate take runs from idle to idle with the effects in order" {
+    let m = fresh()
+    let effects = run_all(mut m, [
+        .HotkeyDown(context(), .Dictate),
+        .Transcript { committed: "", volatile: "ping" },
+        .Transcript { committed: "ping zovek", volatile: "" },
+        .HotkeyUp,
+        .TranscriptFinished("ping zovek"),
+        .Shaped("Ping Zovek."),
+        .Inserted(.Some(receipt())),
+        .Stored,
+    ])
+    assert effects == [
+        .ShowPreview, .StartCapture, .StartRecognition(vocabulary()),
+        .StopCapture, .FinishRecognition,
+        .Shape("ping zovek", .Dictate),
+        .Insert("Ping Zovek.", context()),
+        .Store { text: "Ping Zovek.", raw: "ping zovek", context: context(), receipt: .Some(receipt()) },
+        .HidePreview,
+    ]
+    assert m.phase == .Idle
+}

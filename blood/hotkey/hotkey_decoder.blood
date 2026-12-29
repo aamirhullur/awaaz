@@ -1,0 +1,151 @@
+namespace awaaz.hotkey
+
+/// What the push-to-talk key did.
+@derive(Copy, Eq, Show)
+pub enum HotkeyEvent {
+    /// Pressed: a take starts, or stops when it was locked.
+    Down
+    /// Released: the take ends. A press that stops a locked take also reports this.
+    Up
+    /// Pressed again right after a tap: the take records hands-free until the next press.
+    Lock
+    /// Escape while the key is held or a take is locked.
+    Escape
+    /// Another key while the hotkey's modifier keys were held, as Command C with Command as the hotkey: the take they started is cancelled.
+    Abandon
+}
+
+// ADR 0004 D26
+@derive(Copy, Eq, Show)
+priv enum HotkeyDecoder.State {
+    Idle
+    // ADR 0004 D27
+    Tapped { released_at: f64 }
+    Locked
+    // ADR 0004 D28
+    Holding { pressed_at: f64 }
+    // ADR 0004 D29
+    Escaped
+    // ADR 0004 D30
+    Locking
+    // ADR 0004 D31
+    LockEnded
+    // ADR 0004 D32
+    Spent
+}
+
+// ADR 0004 D75
+/// Turns the push-to-talk key's edges into hotkey events, with the lock gesture.
+@derive(Copy, Eq, Show)
+pub struct HotkeyDecoder {
+    // ADR 0004 D74
+    /// Whether a press locks the take on its own, with no hold and no double tap.
+    pub toggles: bool = false
+    priv state: HotkeyDecoder.State = .Idle
+}
+
+/// The longest press that still counts as a tap, in seconds.
+pub const HotkeyDecoder.TAP_LIMIT: f64 = 0.3
+/// How soon after a tap's release a press locks, in seconds.
+pub const HotkeyDecoder.LOCK_WINDOW: f64 = 0.4
+
+pub fn HotkeyDecoder.new(toggles: bool) -> HotkeyDecoder { HotkeyDecoder { toggles } }
+
+/// Whether the key is down right now.
+pub fn HotkeyDecoder.is_held(d: HotkeyDecoder) -> bool { !(d.state is .Idle | .Tapped(_) | .Locked) }
+
+/// Whether a take is locked on.
+pub fn HotkeyDecoder.is_locked(d: HotkeyDecoder) -> bool { d.state is .Locked | .Locking }
+
+/// Whether Escape counts, which is when the take needs the tap to see keystrokes.
+pub fn HotkeyDecoder.watches_escape(d: HotkeyDecoder) -> bool { d.is_held() || d.is_locked() }
+
+/// Decodes an edge, or `.None` when it does not change the take.
+pub fn HotkeyDecoder.decode(mut d: HotkeyDecoder, edge: KeyEdge) -> Option<HotkeyEvent> {
+    match edge {
+        .Down { at, .. } => if d.is_held() { .None } else { .Some(d.press(at)) }
+        .Up { at, .. } => if d.is_held() { d.release(at) } else { .None }
+        .Escape => {
+            if !d.watches_escape() { return .None }
+            // ADR 0004 D34
+            d.state = match d.state {
+                .Holding(_) | .Escaped => .Escaped
+                .Locking | .LockEnded | .Spent => .Spent
+                .Idle | .Tapped(_) | .Locked => .Idle
+            }
+            .Some(.Escape)
+        }
+        .OtherKey => {
+            // ADR 0004 D33
+            if !(d.state is .Holding(_) | .Locking | .LockEnded) { return .None }
+            // ADR 0004 D35
+            d.state = .Spent
+            .Some(.Abandon)
+        }
+    }
+}
+
+/// Ends a lock the app ended itself, at its time limit or on a failure, so the next press starts a take again.
+pub fn HotkeyDecoder.unlock(mut d: HotkeyDecoder) {
+    match d.state {
+        .Locked => d.state = .Idle
+        .Locking => d.state = .LockEnded
+        _ => {}
+    }
+}
+
+// ADR 0004 D73
+/// The tap that saw the key go down stopped, so its release never comes. Returns what the take should hear.
+pub fn HotkeyDecoder.forget_press(mut d: HotkeyDecoder) -> Option<HotkeyEvent> {
+    match d.state {
+        .Holding(_) | .Escaped => {
+            d.state = .Idle
+            .Some(.Up)
+        }
+        .Locking => {
+            d.state = .Locked
+            .None
+        }
+        .LockEnded | .Spent => {
+            d.state = .Idle
+            .None
+        }
+        .Idle | .Tapped(_) | .Locked => .None
+    }
+}
+
+priv fn HotkeyDecoder.press(mut d: HotkeyDecoder, time: f64) -> HotkeyEvent {
+    if d.state is .Locked {
+        d.state = .Spent
+        return .Up
+    }
+    let after_tap = d.state is .Tapped(released_at) && time - released_at <= HotkeyDecoder.LOCK_WINDOW
+    if after_tap || d.toggles {
+        d.state = .Locking
+        return .Lock
+    }
+    d.state = .Holding(time)
+    .Down
+}
+
+priv fn HotkeyDecoder.release(mut d: HotkeyDecoder, time: f64) -> Option<HotkeyEvent> {
+    match d.state {
+        .Locking => {
+            d.state = .Locked
+            .None
+        }
+        .LockEnded | .Spent => {
+            d.state = .Idle
+            .None
+        }
+        .Holding(pressed_at) if time - pressed_at <= HotkeyDecoder.TAP_LIMIT => {
+            d.state = .Tapped(time)
+            .Some(.Up)
+        }
+        .Holding(_) | .Escaped => {
+            d.state = .Idle
+            .Some(.Up)
+        }
+        .Idle | .Tapped(_) | .Locked => .None
+    }
+}

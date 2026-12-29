@@ -1,0 +1,25 @@
+namespace awaaz.hotkey
+
+// ADR 0004 D81
+/// What the push-to-talk key physically did, as the tap's thread saw it.
+@derive(Copy, Eq, Show)
+pub enum KeyEdge {
+    // ADR 0004 D80
+    /// The hotkey went down at time, in seconds on the uptime clock; the tap saw it at `seen_ns` on the monotonic clock.
+    Down { at: f64, seen_ns: u64 }
+    /// The hotkey came up, timed as `Down` is.
+    Up { at: f64, seen_ns: u64 }
+    /// Escape went down while keystrokes were watched.
+    Escape
+    /// Another key went down while the hotkey's modifier keys were held.
+    OtherKey
+}
+
+/// When the tap saw the hotkey go down or up; `.None` for a keystroke.
+pub fn KeyEdge.seen(e: KeyEdge) -> Option<u64> {
+    match e {
+        .Down { seen_ns, .. } => .Some(seen_ns)
+        .Up { seen_ns, .. } => .Some(seen_ns)
+        .Escape | .OtherKey => .None
+    }
+}

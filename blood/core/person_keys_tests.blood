@@ -1,0 +1,29 @@
+namespace awaaz.core
+
+test "Awaaz's tagged keys never count and every other key does" {
+    let keys = PersonKeys.new()
+    assert !keys.key_down(PersonKeys.AWAAZ_TAG, .Some(10.0))
+    assert keys.downs() == 0
+    assert keys.last_down() == -std.f64.INFINITY
+    assert keys.key_down(0, .Some(11.0))
+    assert keys.key_down(7, .Some(12.0))
+    assert keys.downs() == 2
+    assert keys.last_down() == 12.0
+}
+
+test "a key seen late never moves the last key back" {
+    let keys = PersonKeys.new()
+    let _ = keys.key_down(0, .Some(12.0))
+    let _ = keys.key_down(0, .Some(11.0))
+    assert keys.last_down() == 12.0
+    assert keys.downs() == 2
+}
+
+test "the tap hears only when the watch changes" {
+    let keys = PersonKeys.new()
+    let heard: Vec<bool> = []
+    for watched in [true, true, false, false] {
+        if keys.watch(watched) { heard.push(keys.is_watched()) }
+    }
+    assert heard == [true, false]
+}
