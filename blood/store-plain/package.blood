@@ -1,0 +1,10 @@
+/// `awaaz.db.plain`: Blood's own SQLite engine behind `awaaz.db.Db`. It cannot encrypt, so it is only for tests and benchmarks.
+Package {
+    name: "awaaz.db.plain"
+    caps: [.Clock, .Fs, .Stdio]
+    test_caps: [.Env]
+    deps: [
+        Dep { name: "awaaz.db" }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}
