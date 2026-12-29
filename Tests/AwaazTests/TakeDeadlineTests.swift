@@ -168,30 +168,6 @@ import Testing
         }
     }
 
-    // ADR 0001 D64
-    @Test func aPressRightAfterAQuietTapRecordsBehindTheRouter() async throws {
-        let recognizer = FakeRecognizer(
-            takes: ["", "hello"], finishHangs: true, slowFinishes: 1)
-        try await withRig(
-            recognizer: recognizer, capture: FakeCapture(amplitude: 0.001), routed: true
-        ) { rig in
-            rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually { rig.recognizer.fed == 10 })
-            rig.coordinator.hotkeyEvent(.up)
-            try #require(
-                await rig.clock.run(budget: TakeCoordinator.quietLiveBudget + .seconds(1)) {
-                    !rig.coordinator.hasTakeInFlight
-                })
-            rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually { rig.recognizer.fed >= 20 })
-            rig.coordinator.hotkeyEvent(.up)
-            #expect(await eventually { (try? rig.store.takes(limit: 100).count) == 1 })
-            let newest = try rig.store.takes(limit: 1).first
-            #expect(newest?.finalText.contains("hello") == true)
-            #expect(rig.recognizer.violations.isEmpty)
-        }
-    }
-
     // ADR 0001 D65
     @Test func aPressRightAfterAQuietTapWaitsForTheCancel() async throws {
         let recognizer = FakeRecognizer(

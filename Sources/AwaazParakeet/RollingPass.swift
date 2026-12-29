@@ -154,6 +154,11 @@ public enum RollingPass {
         max(0, min(end - window, commit.boundary - context))
     }
 
+    // ADR 0002 D195
+    static func fullWindowStart(after commit: Commit) -> Int {
+        Int((windowStart(ending: .infinity, after: commit) * sampleRate).rounded(.down))
+    }
+
     // ADR 0002 D157
     /// The window's words after the committed ones, found by the last committed words' text, else by time.
     public static func keep(_ tokens: [Token], after commit: Commit) -> Kept {
@@ -273,23 +278,28 @@ public enum RollingPass {
                     text: join(commit.text, punctuation: kept.punctuation, kept.words),
                     words: heardWords(of: commit.heard + kept.heard))
             }
-            let startSeconds = Double(start) / sampleRate
-            let endSeconds = Double(end) / sampleRate
-            var next = commit
-            if let cut = cut(tokens, ending: endSeconds, after: commit, latest: true),
-                cut.boundary - context > startSeconds
-            {
-                next = cut
-            } else {
-                next = forcedCut(tokens, ending: endSeconds, after: commit)
-            }
-            commit = next
-            // ADR 0002 D36
-            let resume =
-                commit.boundary - context > startSeconds
-                ? commit.boundary - context : endSeconds - context
-            start = max(start + 1, Int((resume * sampleRate).rounded(.down)))
+            (commit, start) = goOn(from: start, after: commit, hearing: tokens)
         }
+    }
+
+    // ADR 0002 D195
+    static func goOn(
+        from start: Int, after commit: Commit, hearing tokens: [Token]
+    ) -> (commit: Commit, start: Int) {
+        let startSeconds = Double(start) / sampleRate
+        let endSeconds = Double(start + windowSamples) / sampleRate
+        var next = commit
+        if let cut = cut(tokens, ending: endSeconds, after: commit, latest: true),
+            cut.boundary - context > startSeconds
+        {
+            next = cut
+        } else {
+            next = forcedCut(tokens, ending: endSeconds, after: commit)
+        }
+        // ADR 0002 D36
+        let resume =
+            next.boundary - context > startSeconds ? next.boundary - context : endSeconds - context
+        return (next, max(start + 1, Int((resume * sampleRate).rounded(.down))))
     }
 
     // ADR 0002 D152

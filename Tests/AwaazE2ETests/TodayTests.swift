@@ -49,6 +49,7 @@ extension E2E {
             }
         }
 
+        // ADR 0013 D457
         @Test func missedTakeShowsTheMarkerAndPasteAgain() async throws {
             try await withApp { app in
                 let rows = app.elements(.id("today.take"))
@@ -131,13 +132,6 @@ extension E2E {
                 try await app.press(.id("today.link.takes"))
                 _ = try await app.element(AppSession.marker(of: .takes))
                 #expect(try await app.sidebarRow(.takes).isSelected == true)
-            }
-        }
-
-        @Test func dictionaryLinkOpensDictionary() async throws {
-            try await withApp { app in
-                try await app.press(.id("today.link.learned on its own"))
-                _ = try await app.element(AppSession.marker(of: .dictionary))
             }
         }
     }

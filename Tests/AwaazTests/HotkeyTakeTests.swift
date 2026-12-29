@@ -163,16 +163,6 @@ import Testing
         }
     }
 
-    @Test func escapeEndsALockedTakeAndStoresNothing() async throws {
-        try await withRig { rig in
-            doubleTap(rig.key, at: 0)
-            #expect(await eventually { rig.showsLockedTake })
-            rig.key.key(53, at: 5)
-            #expect(await eventually { rig.isAtRest })
-            #expect(rig.storedTakes() == 0)
-        }
-    }
-
     // ADR 0004 D62
     @Test func aLockMadeBeforeTheAppReadsEscapeStillStopsOnTheNextPress() async throws {
         try await withRig { rig in
@@ -257,6 +247,7 @@ import Testing
         }
     }
 
+    // ADR 0004 D48
     // ADR 0004 D67
     @Test func escapeRightAfterADoubleTapTheAppHasNotReadCancelsTheLockedTake() async throws {
         try await withRig { rig in

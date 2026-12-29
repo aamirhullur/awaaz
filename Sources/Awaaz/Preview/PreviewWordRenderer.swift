@@ -10,8 +10,15 @@ nonisolated struct PreviewWordRenderer: TextRenderer {
     let arrive: Brand.Motion.WordMotion
     let settleOut: Brand.Motion.WordMotion
     let settleIn: Brand.Motion.WordMotion
+    let dropped: Int
+    let starts: [Int]
+    let check: PreviewLineCheck
+    let lineSpacing: CGFloat
+    let displayScale: CGFloat
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        check.compare(layout, with: starts)
+        context.translateBy(x: 0, y: offset(of: layout))
         for line in layout {
             for run in line {
                 guard let index = run[PreviewWordIndex.self]?.index, words.indices.contains(index)
@@ -28,6 +35,20 @@ nonisolated struct PreviewWordRenderer: TextRenderer {
                 copy.draw(run)
             }
         }
+    }
+
+    // ADR 0011 D427
+    private func offset(of layout: Text.Layout) -> CGFloat {
+        guard dropped > 0, layout.count > 1, let first = layout.first, let last = layout.last
+        else { return 0 }
+        let pitch =
+            (last.typographicBounds.rect.minY - first.typographicBounds.rect.minY)
+            / CGFloat(layout.count - 1)
+        func height(_ lines: Int) -> CGFloat {
+            let natural = CGFloat(lines) * pitch - lineSpacing
+            return (natural * displayScale).rounded(.up) / displayScale
+        }
+        return height(layout.count) - height(layout.count + dropped) + CGFloat(dropped) * pitch
     }
 
     private func opacity(of word: PreviewText.Word) -> Double {

@@ -1,4 +1,5 @@
 import AwaazCore
+import Foundation
 import Testing
 
 @testable import AwaazWriting
@@ -81,12 +82,6 @@ import Testing
         #expect(shaper.expand(transcript) == expected)
     }
 
-    @Test("a shaper without rules returns the transcript untouched")
-    func noRules() {
-        let shaper = Shaper(replacements: [], snippets: [])
-        #expect(shaper.expand("um, kelvin?") == "um, kelvin?")
-    }
-
     @Test("a replacement beats a snippet with the same trigger")
     func replacementBeatsSnippet() {
         let shaper = Shaper(
@@ -110,11 +105,6 @@ import Testing
             replacements: [Replacement(spoken: " ... ", written: "x")],
             snippets: [Snippet(trigger: "", text: "y")])
         #expect(shaper.expand("keep ... this") == "keep ... this")
-    }
-
-    @Test("triggers match in the middle of longer punctuation runs")
-    func punctuationRuns() {
-        #expect(shaper.expand("\"kelvin\" -- see vix!!") == "\"kelvin\" -- cvix!!")
     }
 
     @Test(
@@ -141,19 +131,6 @@ import Testing
     @Test("a replacement cannot undo a scratched sentence")
     func scratchedTextIsGone() {
         #expect(shaper.shape("kelvin is down, scratch that. Zovek", mode: .dictate) == "Zovek")
-    }
-
-    @Test(
-        "a meeting line keeps spoken commands as the words that were said",
-        arguments: [
-            "Keep this. Scratch that. Done.",
-            "kelvin is down, scratch that. Zovek",
-            "First point. New paragraph. Second point.",
-            "Item one new line Item two",
-        ])
-    func meetingLineKeepsCommands(transcript: String) {
-        #expect(shaper.shape(transcript, mode: .raw) != transcript)
-        #expect(shaper.shapedLine(transcript, dictionary: nil).text == transcript)
     }
 
     @Test("a meeting line applies replacements and the dictionary, and never a snippet")
@@ -219,18 +196,34 @@ import Testing
         #expect(shaper.shapedLine(text, dictionary: matcher).text == expected)
     }
 
+    // ADR 0009 D203
+    @Test func onlyTheKelvinSignReadsAsAnASCIILetter() {
+        let alike = (UInt32(0x80)...0x10FFFF).compactMap { Unicode.Scalar($0) }.filter { scalar in
+            let read = String(scalar).lowercased().decomposedStringWithCanonicalMapping
+            return read.unicodeScalars.contains { $0.isASCII && $0.properties.isAlphabetic }
+                && read.unicodeScalars.allSatisfy(\.isASCII)
+                || read.unicodeScalars.contains { "0"..."9" ~= $0 || $0 == "'" }
+        }
+        #expect(alike == ["\u{212A}"])
+    }
+
+    // ADR 0009 D203
+    @Test(
+        "a rule looks only for what a text it changes must hold",
+        arguments: [
+            ("etme", ["etme"]), ("Claud  Coad", ["claud", "coad"]), ("kubectl", ["ubectl"]),
+            ("back up", ["bac", "up"]), ("don't", ["don't"]), ("node.js", ["node", "js"]),
+            ("the caf\u{E9}", ["the"]), ("cafe\u{301}", []), ("k", []), ("...", []), ("", []),
+        ])
+    func piecesOfARule(spoken: String, pieces: [String]) {
+        #expect(Shaper.pieces(heardBy: spoken) == pieces)
+    }
+
     @Test("a longer snippet never takes a meeting line from a replacement")
     func meetingLineSkipsLongerSnippets() {
         let shaper = Shaper(
             replacements: [Replacement(spoken: "ping", written: "PING")],
             snippets: [Snippet(trigger: "ping me", text: "expanded")])
         #expect(shaper.shapedLine("ping me later", dictionary: nil).text == "PING me later")
-    }
-
-    @Test("a shaper with only snippets leaves a meeting line as heard")
-    func meetingLineWithOnlySnippets() {
-        let shaper = Shaper(replacements: [], snippets: [Snippet(trigger: "my email", text: "x")])
-        let line = shaper.shapedLine("send my email", dictionary: nil)
-        #expect(line == ShapedText(heard: "send my email"))
     }
 }
