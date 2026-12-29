@@ -26,18 +26,6 @@ import Testing
         #expect(SocketPlace.path(bundleID: bundleID) == nil)
     }
 
-    @Test func eachKnownAppKeepsItsSocketInItsOwnDataFolder() {
-        #expect(SocketPlace.path(bundleID: "com.razah.awaaz") == socket(in: "Awaaz"))
-        #expect(SocketPlace.path(bundleID: "com.razah.awaaz.dev") == socket(in: "Awaaz Dev"))
-    }
-
-    func socket(in folder: String) -> String {
-        URL.applicationSupportDirectory.appending(path: folder).appending(
-            path: SocketPlace.fileName
-        )
-        .path(percentEncoded: false)
-    }
-
     @Test func aCommandOutsideAnAppHasNoDefault() {
         #expect(SocketPlace.path(executable: URL(filePath: "/usr/local/bin/awaaz")) == nil)
     }

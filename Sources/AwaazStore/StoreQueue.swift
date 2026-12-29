@@ -1,22 +1,44 @@
 import AwaazCore
+import Dispatch
 import GRDB
+import Synchronization
 import os
 
 // ADR 0012 D73
 final class StoreQueue: Sendable {
+    private let wanted = Atomic(0)
     private let database: DatabaseQueue
     private let closed = OSAllocatedUnfairLock(initialState: false)
+    private let closing = Atomic(false)
+    // ADR 0007 D122
+    private let accesses = DispatchGroup()
+
+    var isClosing: Bool { closing.load(ordering: .relaxed) }
+
+    // ADR 0007 D122
+    func waitForOthers() {
+        accesses.wait()
+    }
 
     init(_ database: DatabaseQueue) {
         self.database = database
     }
 
+    // ADR 0007 D99
+    var isWanted: Bool { wanted.load(ordering: .relaxed) > 0 }
+
+    private func queued<T>(_ access: () throws -> T) throws -> T {
+        wanted.add(1, ordering: .relaxed)
+        defer { wanted.subtract(1, ordering: .relaxed) }
+        return try open(access)
+    }
+
     func read<T>(_ value: (Database) throws -> T) throws -> T {
-        try open { try database.read(value) }
+        try queued { try database.read(value) }
     }
 
     func write<T>(_ updates: (Database) throws -> T) throws -> T {
-        try open { try database.write(updates) }
+        try queued { try database.write(updates) }
     }
 
     func write<T: Sendable>(
@@ -29,10 +51,11 @@ final class StoreQueue: Sendable {
         _ kind: Database.TransactionKind? = nil,
         _ updates: (Database) throws -> Database.TransactionCompletion
     ) throws {
-        try open { try database.inTransaction(kind, updates) }
+        try queued { try database.inTransaction(kind, updates) }
     }
 
     func close() throws {
+        closing.store(true, ordering: .relaxed)
         try closed.withLockUnchecked { closed in
             guard !closed else { return }
             try database.close()
@@ -41,7 +64,9 @@ final class StoreQueue: Sendable {
     }
 
     private func open<T>(_ access: () throws -> T) throws -> T {
-        try closed.withLockUnchecked { closed in
+        accesses.enter()
+        defer { accesses.leave() }
+        return try closed.withLockUnchecked { closed in
             guard !closed else { throw TakeStoreError.closed }
             return try access()
         }

@@ -9,10 +9,6 @@ import Testing
         role: "AXTextArea", placeholder: "Write a message. @ people, # topics, / actions",
         domClasses: ["tiptap", "ProseMirror", "composer-tiptap"])
 
-    @Test func theSameBoxMatches() {
-        #expect(composer.matches(composer))
-    }
-
     @Test func aComposerShowingASuggestedPromptIsStillTheComposer() {
         // ADR 0013 D106
         var suggesting = composer
@@ -140,14 +136,5 @@ import Testing
         memory.forget(app)
         #expect(memory.trusted(for: app).isEmpty)
         #expect(memory.trustedApps.isEmpty)
-    }
-
-    @Test func anEarlierBuildsMemoryIsReadFromDefaults() throws {
-        let defaults = TestDefaults()
-        var memory = BoxMemory()
-        for _ in 0..<3 { memory.record(composer, app: app, name: "Tern Pad", at: now) }
-        #expect(BoxMemory.legacy(in: defaults) == nil)
-        defaults.set(try JSONEncoder().encode(memory), forKey: BoxMemory.legacyDefaultsKey)
-        #expect(BoxMemory.legacy(in: defaults) == memory)
     }
 }

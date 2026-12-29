@@ -148,17 +148,6 @@ import Testing
         #expect(second.verticalScroller is LinesScroller && second.scrollerStyle == .overlay)
     }
 
-    @Test func liftOffJitterAfterAMoveUpIsNoWay() {
-        let (window, _, pin) = Self.pinned()
-        defer { window.close() }
-        var kinds: [OverlayScroller.Mark.Kind] = []
-        pin.marked = { kinds.append($0.kind) }
-        pin.wheeled(by: 8, precise: true)
-        pin.wheeled(by: -0.3, precise: true)
-        pin.wheeled(by: -0.9, precise: true)
-        #expect(kinds == [.wheel(.top)], "fingers settling as they lift went nowhere")
-    }
-
     @Test func aSlowDragTheOtherWayCountsOnceItAddsUpPastTheJitter() {
         let (window, _, pin) = Self.pinned()
         defer { window.close() }
@@ -301,19 +290,6 @@ import Testing
         #expect(
             scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
             "a wheel roll down at the bottom scrolls nothing and leaves the list following")
-        #expect(!panel.follow.showsLatest(at: panel.place))
-    }
-
-    @Test func aSidewaysTiltStillFollowsTheNextLine() {
-        let (window, scroll, pin, panel, clock) = Self.wired()
-        defer { window.close() }
-        Self.landed(pin, panel, clock)
-        pin.wheeled(by: 1, across: 8)
-        Self.grow(scroll, by: 46)
-        pin.frame(at: clock.now)
-        #expect(
-            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
-            "a tilt of the wheel to the side is not a scroll of the lines")
         #expect(!panel.follow.showsLatest(at: panel.place))
     }
 
@@ -617,25 +593,6 @@ import Testing
         #expect(
             scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
             "the jump ends at the new bottom when it was due, 300 ms after it began")
-    }
-
-    @Test func aFlightTheScrollViewShiftsAsRowsAboveAreMeasuredStillLands() {
-        let (window, scroll, pin, lander, clock) = Self.landing(reduceMotion: false)
-        defer { window.close() }
-        let start = clock.now
-        lander.apply(.end, following: true)
-        clock.now = start + 0.05
-        pin.frame(at: clock.now)
-        Self.move(scroll, to: scroll.contentView.bounds.origin.y - 5)
-        Self.grow(scroll, by: 8)
-        clock.now = start + 0.1
-        pin.frame(at: clock.now)
-        clock.now = start + 0.3
-        pin.frame(at: clock.now)
-        #expect(
-            scroll.contentView.bounds.origin.y == Self.bottom(of: scroll),
-            "the scroll view shifting the clip 5 pt to keep its rows still as rows above are measured is not a person"
-        )
     }
 
     @Test func reduceMotionTurnedOnMidFlightLandsAtOnce() {

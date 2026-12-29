@@ -14,6 +14,18 @@ nonisolated struct PreviewText: Equatable {
         var bare: Substring {
             text.drop(while: \.isWhitespace)
         }
+
+        // ADR 0011 D426
+        var holdsRightToLeft: Bool {
+            text.unicodeScalars.contains {
+                switch $0.value {
+                case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF,
+                    0x1E800...0x1EFFF:
+                    true
+                default: false
+                }
+            }
+        }
     }
 
     private(set) var words: [Word] = []
@@ -26,8 +38,8 @@ nonisolated struct PreviewText: Equatable {
         words.isEmpty && leaving.isEmpty
     }
 
-    func visible(at now: Date) -> [Word] {
-        now < leavingEnds ? leaving : words
+    func isLeaving(at now: Date) -> Bool {
+        now < leavingEnds
     }
 
     mutating func reset() {
@@ -127,11 +139,16 @@ nonisolated struct PreviewText: Equatable {
         }
     }
 
-    func settlesAt(firm: Brand.Motion.WordMotion, in arrival: Brand.Motion.WordMotion) -> Date {
+    // ADR 0011 D443
+    func settlesAt(
+        firm: Brand.Motion.WordMotion, arrive: Brand.Motion.WordMotion,
+        in arrival: Brand.Motion.WordMotion
+    ) -> Date {
         words.reduce(leavingEnds) { latest, word in
             let firmed = word.firmStart?.addingTimeInterval(firm.duration) ?? .distantPast
             let appeared = word.appearStart?.addingTimeInterval(arrival.duration) ?? .distantPast
-            return max(latest, firmed, appeared)
+            let arrived = word.arriveStart?.addingTimeInterval(arrive.duration) ?? .distantPast
+            return max(latest, firmed, appeared, arrived)
         }
     }
 

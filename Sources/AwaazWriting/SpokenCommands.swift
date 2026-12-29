@@ -137,6 +137,13 @@ public enum SpokenCommands {
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?"]
     // ADR 0008 D90
     private static let sentencePunctuation: Set<Character> = [".", "?", "!"]
+    private static let closers: Set<Character> = [
+        "\"", "'", ")", "]", "\u{2019}", "\u{201D}",
+    ]
+    // ADR 0008 D90
+    private static let neverLast: Set<String> = [
+        "dr", "mr", "mrs", "ms", "mx", "prof", "vs", "e.g", "i.e",
+    ]
 
     private static func match(
         in text: String, at start: String.Index
@@ -201,13 +208,36 @@ public enum SpokenCommands {
         while let last = output.characters.last, sentencePunctuation.contains(last) {
             output.removeLast()
         }
-        if let end = output.characters.lastIndex(where: {
-            $0 == "\n" || sentencePunctuation.contains($0)
-        }) {
-            output.keep(end + 1)
-        } else {
-            output.keep(0)
+        output.keep(endOfLastSentence(in: output.characters))
+    }
+
+    private static func endOfLastSentence(in text: [Character]) -> Int {
+        for index in text.indices.reversed() {
+            if text[index] == "\n" { return index + 1 }
+            if let end = sentenceEnd(at: index, in: text) { return end }
         }
+        return 0
+    }
+
+    // ADR 0008 D90
+    private static func sentenceEnd(at mark: Int, in text: [Character]) -> Int? {
+        guard sentencePunctuation.contains(text[mark]) else { return nil }
+        let after = text[(mark + 1)...]
+        let end = after.firstIndex { !closers.contains($0) } ?? text.endIndex
+        guard end < text.endIndex, text[end].isWhitespace else { return nil }
+        guard text[mark] == "." else { return end }
+        let word = String(text[..<mark].reversed().prefix { $0.isLetter || $0 == "." }.reversed())
+            .lowercased()
+        if neverLast.contains(word) { return nil }
+        guard word == "etc" || isInitials(word) else { return end }
+        let next = text[end...].drop { $0.isWhitespace }.prefix { !$0.isWhitespace }
+        let goesOn = next.first?.isLowercase == true && !next.contains { $0.isUppercase }
+        return goesOn ? nil : end
+    }
+
+    private static func isInitials(_ word: String) -> Bool {
+        let letters = word.split(separator: ".", omittingEmptySubsequences: false)
+        return letters.count > 1 && letters.allSatisfy { $0.count == 1 }
     }
 
     private static func trimTrailingSpaces(of output: inout Output) {

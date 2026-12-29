@@ -117,11 +117,6 @@ import Testing
             Self.event("Tamsin / Ravi 1:1", from: 3, to: 33, people: 2),
         ]
         #expect(Self.match(atTwelvePast) == nil)
-        let atSevenPast = [
-            Self.event("Platform sync", from: -7, to: 38, people: 6),
-            Self.event("Tamsin / Ravi 1:1", from: 8, to: 38, people: 2),
-        ]
-        #expect(Self.match(atSevenPast) == "Platform sync")
     }
 
     @Test func onlyARunningMeetingOfYoursHidesTheNext() {

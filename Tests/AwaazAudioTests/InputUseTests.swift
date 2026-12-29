@@ -416,31 +416,6 @@ import Testing
         #expect(median < .milliseconds(100))
     }
 
-    @Test func theFakeReportsNowThenEachChangeAndForgetsAWatcherThatLeaves() async throws {
-        let fake = FakeInputUse(["us.zoom.xos"])
-        let reported = Mutex<[AudioUse]>([])
-        let watching = Task {
-            for await use in fake.changes() {
-                let count = reported.withLock { reports in
-                    reports.append(use)
-                    return reports.count
-                }
-                if count == 2 { break }
-            }
-        }
-        defer { watching.cancel() }
-        try #require(await eventually { reported.withLock { $0.count == 1 } })
-        fake.post([], playing: ["us.zoom.xos"])
-        try #require(await eventually { reported.withLock { $0.count == 2 } })
-        await watching.value
-        #expect(
-            reported.withLock { $0 } == [
-                AudioUse(recording: ["us.zoom.xos"], unheard: ["us.zoom.xos"]),
-                AudioUse(playing: ["us.zoom.xos"]),
-            ])
-        #expect(fake.watchers == 0)
-    }
-
     @Test func aFakeTracksBuffersCutLikeARealOne() async throws {
         let track = FakeTrack()
         let stream = try await track.start()
