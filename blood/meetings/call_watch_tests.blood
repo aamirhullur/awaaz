@@ -1,0 +1,334 @@
+namespace awaaz.meetings
+
+// ADR 0017 D34
+const OWN: str = "com.example.awaaz"
+
+fn steady(bundle_id: str, name: str) -> CallWatch.MicUser {
+    CallWatch.MicUser { bundle_id: bundle_id.clone(), name: name.clone(), is_steady: true }
+}
+
+fn zoom() -> CallWatch.MicUser { steady("us.zoom.xos", "zoom.us") }
+fn slack() -> CallWatch.MicUser { steady("com.tinyspeck.slackmacgap", "Slack") }
+fn parley() -> CallWatch.MicUser { steady("com.example.parley", "Parley") }
+fn chrome() -> CallWatch.MicUser {
+    CallWatch.MicUser { is_browser: true, ..steady("com.google.Chrome", "Google Chrome") }
+}
+fn chrome_on_meet() -> CallWatch.MicUser { CallWatch.MicUser { tab: .Some(.Meet), ..chrome() } }
+
+fn call(user: CallWatch.MicUser, service: Option<CallApps.Service>) -> CallWatch.Call {
+    CallWatch.Call { bundle_id: user.bundle_id.clone(), app_name: user.name.clone(), service }
+}
+
+fn none() -> Map<str, awaaz.core.CallRule> { Map.new() }
+
+fn rules(pairs: Vec<(str, awaaz.core.CallRule)>) -> Map<str, awaaz.core.CallRule> {
+    let all: Map<str, awaaz.core.CallRule> = Map.new()
+    for pair in pairs { all.insert(pair.0.clone(), pair.1) }
+    all
+}
+
+test "a recorder is never a call" {
+    let watch = CallWatch.new(OWN, ["com.granola.app", "ai.krisp.krispMac"])
+    let notes = CallWatch.MicUser { bundle_id: "com.granola.app", name: "Granola" }
+    let filter = CallWatch.MicUser { bundle_id: "ai.krisp.krispmac", name: "Krisp" }
+    assert watch.mic_users([notes, filter], none()) == []
+    assert watch.calls.is_empty()
+}
+
+test "a call app taking the microphone is asked about once" {
+    let watch = CallWatch.new(OWN, [])
+    assert watch.mic_users([zoom()], none()) == [.Ask(call(zoom(), .Some(.Zoom)))]
+    assert watch.mic_users([zoom()], none()) == []
+    assert watch.mic_users([zoom(), parley()], none()) == []
+    assert watch.asking == Option.Some(call(zoom(), .Some(.Zoom)))
+}
+
+test "always starts without asking" {
+    let watch = CallWatch.new(OWN, [])
+    assert watch.mic_users([slack()], rules([(slack().bundle_id, .Always)])) == [.Start(call(slack(), .Some(.SlackHuddle)))]
+    assert watch.asking == .None
+}
+
+test "never stays silent but the menu still offers it" {
+    let watch = CallWatch.new(OWN, [])
+    assert watch.mic_users([zoom()], rules([(zoom().bundle_id, .Never)])) == []
+    assert watch.calls == [call(zoom(), .Some(.Zoom))]
+}
+
+test "a browser without a call service is asked about under the browsers rule" {
+    let watch = CallWatch.new(OWN, [])
+    let plain = call(chrome(), .None)
+    assert watch.mic_users([chrome()], none()) == [.Ask(plain.clone())]
+    assert watch.calls.len() == 1 && watch.calls[0].name() == "Google Chrome Call"
+    assert plain.rule_key() == "com.google.Chrome"
+    let rules = rules([("com.google.Chrome", .Never)])
+    let never = CallWatch.new(OWN, [])
+    assert never.mic_users([chrome()], rules) == []
+    let meet_in_it = CallWatch.new(OWN, [])
+    assert meet_in_it.mic_users([chrome_on_meet()], rules) == [.Ask(call(chrome_on_meet(), .Some(.Meet)))]
+}
+
+test "a browser on a meet tab is asked about as meet and its rule is meets" {
+    let watch = CallWatch.new(OWN, [])
+    let meet = call(chrome_on_meet(), .Some(.Meet))
+    assert watch.mic_users([chrome_on_meet()], none()) == [.Ask(meet.clone())]
+    assert meet.name() == "Google Meet Call"
+    assert meet.rule_key() == "meet"
+    let other = CallWatch.new(OWN, [])
+    assert other.mic_users([chrome_on_meet()], rules([("meet", .Always)])) == [.Start(meet.clone())]
+}
+
+test "dictation is never a call" {
+    let watch = CallWatch.new(OWN, [])
+    let awaaz = CallWatch.MicUser { bundle_id: OWN.clone(), name: "Awaaz" }
+    let dev = CallWatch.MicUser { bundle_id: "${OWN}.dev", name: "Awaaz Dev" }
+    assert watch.mic_users([awaaz.clone(), dev.clone()], none()) == []
+    assert watch.calls.is_empty()
+}
+
+test "an app off the table is asked about under its own name" {
+    let watch = CallWatch.new(OWN, [])
+    assert watch.mic_users([parley()], none()) == [.Ask(call(parley(), .None))]
+    assert watch.calls.len() == 1 && watch.calls[0].name() == "Parley Call"
+    assert call(parley(), .None).rule_key() == parley().bundle_id
+}
+
+test "an app not yet holding the microphone two seconds is offered but not asked or started" {
+    let watch = CallWatch.new(OWN, [])
+    let fresh = CallWatch.MicUser { bundle_id: parley().bundle_id, name: parley().name, is_steady: false }
+    assert watch.mic_users([fresh.clone()], none()) == []
+    assert watch.mic_users([fresh.clone()], rules([(parley().bundle_id, .Always)])) == []
+    assert watch.calls.len() == 1 && watch.calls[0].name() == "Parley Call"
+    assert watch.mic_users([], none()) == []
+    assert watch.mic_users([parley()], none()) == [.Ask(call(parley(), .None))]
+}
+
+test "a mic user is not steady until it says so" {
+    let unsaid = CallWatch.MicUser { bundle_id: parley().bundle_id, name: parley().name }
+    assert !unsaid.is_steady
+}
+
+test "a browser call with no service is asked about under always and takes no always" {
+    let watch = CallWatch.new(OWN, [])
+    let plain = call(chrome(), .None)
+    assert watch.mic_users([chrome()], rules([(chrome().bundle_id, .Always)])) == [.Ask(plain.clone())]
+    assert !watch.takes_always(plain)
+    let meet_in_it = CallWatch.new(OWN, [])
+    let meet = call(chrome_on_meet(), .Some(.Meet))
+    assert meet_in_it.mic_users([chrome_on_meet()], rules([(chrome().bundle_id, .Always)])) == [.Ask(meet.clone())]
+    assert meet_in_it.takes_always(meet)
+    let app = CallWatch.new(OWN, [])
+    assert app.mic_users([parley()], none()) == [.Ask(call(parley(), .None))]
+    assert app.takes_always(call(parley(), .None))
+}
+
+test "a call steady while another is asked about is asked once that ask closes" {
+    let watch = CallWatch.new(OWN, [])
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let parley_call = call(parley(), .None)
+    assert watch.mic_users([zoom()], none()) == [.Ask(zoom_call.clone())]
+    assert watch.mic_users([zoom(), parley()], none()) == []
+    assert watch.answered(zoom_call, false, none()) == [.Ask(parley_call.clone())]
+    assert watch.asking == Option.Some(parley_call.clone())
+    assert watch.answered(parley_call, false, none()) == []
+}
+
+test "a call waiting is asked when the ask showing ends is taken back or its app quits" {
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let parley_call = call(parley(), .None)
+    let ends = CallWatch.new(OWN, [])
+    let _ = ends.mic_users([zoom()], none())
+    let _ = ends.mic_users([zoom(), parley()], none())
+    assert ends.mic_users([parley()], none()) == [.Grace(zoom_call.clone())]
+    assert ends.grace_ended(zoom_call, none()) == [.Ended(zoom_call.clone()), .Ask(parley_call.clone())]
+    let never = CallWatch.new(OWN, [])
+    let _ = never.mic_users([zoom()], none())
+    let _ = never.mic_users([zoom(), parley()], none())
+    assert never.mic_users([zoom(), parley()], rules([(zoom().bundle_id, .Never)])) == [.Withdraw(zoom_call.clone()), .Ask(parley_call.clone())]
+    let quits = CallWatch.new(OWN, [])
+    let _ = quits.mic_users([zoom()], none())
+    let _ = quits.mic_users([zoom(), parley()], none())
+    assert quits.quit(zoom().bundle_id, none()) == [.Ended(zoom_call.clone()), .Ask(parley_call.clone())]
+}
+
+test "a call waiting on an ask is asked only while it holds the microphone under its rule" {
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let parley_call = call(parley(), .None)
+    let gone = CallWatch.new(OWN, [])
+    let _ = gone.mic_users([zoom()], none())
+    let _ = gone.mic_users([zoom(), parley()], none())
+    assert gone.mic_users([zoom()], none()) == [.Grace(parley_call.clone())]
+    assert gone.answered(zoom_call, false, none()) == []
+    assert gone.asking == .None
+    let meet_in_safari = CallWatch.MicUser { bundle_id: "com.apple.Safari", name: "Safari", is_browser: true, tab: .Some(.Meet), is_steady: true }
+    let never = CallWatch.new(OWN, [])
+    let _ = never.mic_users([chrome_on_meet()], none())
+    let _ = never.mic_users([chrome_on_meet(), meet_in_safari.clone()], none())
+    assert never.answered(call(chrome_on_meet(), .Some(.Meet)), false, rules([("meet", .Never)])) == []
+    assert never.asking == .None
+}
+
+test "keeping a call asks none waiting unless its meeting never starts" {
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let parley_call = call(parley(), .None)
+    let kept = CallWatch.new(OWN, [])
+    let _ = kept.mic_users([zoom()], none())
+    let _ = kept.mic_users([zoom(), parley()], none())
+    assert kept.answered(zoom_call, true, none()) == []
+    assert kept.mic_users([zoom(), parley()], none()) == []
+    assert kept.meeting(true, none()) == []
+    assert kept.meeting(false, none()) == []
+    assert kept.mic_users([zoom(), parley()], none()) == []
+    let failed = CallWatch.new(OWN, [])
+    let _ = failed.mic_users([zoom()], none())
+    let _ = failed.mic_users([zoom(), parley()], none())
+    assert failed.answered(zoom_call, true, none()) == []
+    assert failed.meeting(false, none()) == [.Ask(parley_call.clone())]
+}
+
+test "a call waiting that lets go of the microphone for a moment is asked once it holds it again" {
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let parley_call = call(parley(), .None)
+    let parley_back = CallWatch.MicUser { bundle_id: parley().bundle_id, name: parley().name }
+    let after = CallWatch.new(OWN, [])
+    let _ = after.mic_users([zoom()], none())
+    assert after.mic_users([zoom(), parley()], none()) == []
+    assert after.mic_users([zoom()], none()) == [.Grace(parley_call.clone())]
+    assert after.mic_users([zoom(), parley_back.clone()], none()) == [.Resume(parley_call.clone())]
+    assert after.answered(zoom_call, false, none()) == []
+    assert after.mic_users([zoom(), parley()], none()) == [.Ask(parley_call.clone())]
+    let during = CallWatch.new(OWN, [])
+    let _ = during.mic_users([zoom()], none())
+    let _ = during.mic_users([zoom(), parley()], none())
+    let _ = during.mic_users([zoom()], none())
+    assert during.answered(zoom_call, false, none()) == []
+    assert during.mic_users([zoom(), parley()], none()) == [.Resume(parley_call.clone()), .Ask(parley_call.clone())]
+}
+
+test "an always start that fails asks the calls waiting and those that held the microphone meanwhile" {
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let parley_call = call(parley(), .None)
+    let rules = rules([(slack().bundle_id, .Always)])
+    let watch = CallWatch.new(OWN, [])
+    assert watch.mic_users([zoom()], rules) == [.Ask(zoom_call.clone())]
+    assert watch.mic_users([zoom(), slack()], rules) == []
+    assert watch.mic_users([zoom(), slack(), parley()], rules) == []
+    assert watch.answered(zoom_call, false, rules) == [.Start(call(slack(), .Some(.SlackHuddle)))]
+    assert watch.mic_users([zoom(), slack(), parley(), chrome_on_meet()], rules) == []
+    assert watch.asking == .None
+    assert watch.meeting(false, rules) == [.Ask(parley_call.clone())]
+    assert watch.answered(parley_call, false, rules) == [.Ask(call(chrome_on_meet(), .Some(.Meet)))]
+}
+
+test "the call waiting is asked under the rules as they stand when its turn comes" {
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let never = rules([(parley().bundle_id, .Never)])
+    let ends = CallWatch.new(OWN, [])
+    let _ = ends.mic_users([zoom()], none())
+    let _ = ends.mic_users([zoom(), parley()], none())
+    let _ = ends.mic_users([parley()], none())
+    assert ends.grace_ended(zoom_call, never) == [.Ended(zoom_call.clone())]
+    let quits = CallWatch.new(OWN, [])
+    let _ = quits.mic_users([zoom()], none())
+    let _ = quits.mic_users([zoom(), parley()], none())
+    assert quits.quit(zoom().bundle_id, never) == [.Ended(zoom_call.clone())]
+    let failed = CallWatch.new(OWN, [])
+    let _ = failed.mic_users([zoom()], none())
+    let _ = failed.mic_users([zoom(), parley()], none())
+    let _ = failed.answered(zoom_call, true, none())
+    assert failed.meeting(false, never) == []
+}
+
+test "a second call app while one records starts no second meeting" {
+    let watch = CallWatch.new(OWN, [])
+    let rules = rules([(zoom().bundle_id, .Always), (slack().bundle_id, .Always)])
+    assert watch.mic_users([zoom()], rules) == [.Start(call(zoom(), .Some(.Zoom)))]
+    assert watch.mic_users([zoom(), slack()], rules) == []
+    assert watch.meeting(true, none()) == []
+    assert watch.mic_users([zoom(), slack(), chrome_on_meet()], none()) == []
+}
+
+test "two calls at once show one ask" {
+    let watch = CallWatch.new(OWN, [])
+    assert watch.mic_users([zoom(), slack()], none()) == [.Ask(call(slack(), .Some(.SlackHuddle)))]
+}
+
+test "a call ends only once its grace runs out off the microphone" {
+    let watch = CallWatch.new(OWN, [])
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let _ = watch.mic_users([zoom()], none())
+    assert watch.mic_users([], none()) == [.Grace(zoom_call.clone())]
+    assert watch.mic_users([], none()) == []
+    assert watch.asking == Option.Some(zoom_call.clone())
+    assert watch.grace_ended(zoom_call, none()) == [.Ended(zoom_call.clone())]
+    assert watch.asking == .None
+    assert watch.grace_ended(zoom_call, none()) == []
+    assert watch.mic_users([zoom()], none()) == [.Ask(zoom_call.clone())]
+}
+
+test "a call back on the microphone inside its grace goes on unasked" {
+    let watch = CallWatch.new(OWN, [])
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let _ = watch.mic_users([zoom()], none())
+    let _ = watch.answered(zoom_call, false, none())
+    assert watch.mic_users([], none()) == [.Grace(zoom_call.clone())]
+    assert watch.mic_users([zoom()], none()) == [.Resume(zoom_call.clone())]
+    assert watch.grace_ended(zoom_call, none()) == []
+    assert watch.mic_users([zoom()], none()) == []
+}
+
+test "an ask is taken back when a recording starts" {
+    let watch = CallWatch.new(OWN, [])
+    let _ = watch.mic_users([zoom()], none())
+    assert watch.meeting(true, none()) == [.Withdraw(call(zoom(), .Some(.Zoom)))]
+}
+
+test "a meeting still starting holds asks back" {
+    let watch = CallWatch.new(OWN, [])
+    let _ = watch.meeting(true, none())
+    assert watch.mic_users([zoom()], rules([(zoom().bundle_id, .Always)])) == []
+    assert watch.asking == .None
+}
+
+test "a call still on the microphone after its meeting stops is not asked again" {
+    let watch = CallWatch.new(OWN, [])
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let _ = watch.mic_users([zoom()], none())
+    let _ = watch.answered(zoom_call, false, none())
+    let _ = watch.meeting(true, none())
+    let _ = watch.meeting(false, none())
+    assert watch.mic_users([zoom()], none()) == []
+    assert watch.mic_users([], none()) == [.Grace(zoom_call.clone())]
+    assert watch.grace_ended(zoom_call, none()) == [.Ended(zoom_call.clone())]
+    assert watch.mic_users([zoom()], none()) == [.Ask(zoom_call.clone())]
+}
+
+test "a tab moving to another service is a new call under its rule" {
+    let watch = CallWatch.new(OWN, [])
+    let chrome_on_zoom = CallWatch.MicUser { bundle_id: "com.google.Chrome", name: "Google Chrome", is_browser: true, tab: .Some(.Zoom), is_steady: true }
+    let meet = call(chrome_on_meet(), .Some(.Meet))
+    let zoom_tab = call(chrome_on_zoom, .Some(.Zoom))
+    assert watch.mic_users([chrome_on_meet()], none()) == [.Ask(meet.clone())]
+    assert watch.mic_users([chrome_on_zoom.clone()], rules([("zoom", .Always)])) == [.Withdraw(meet.clone()), .Grace(meet.clone()), .Start(zoom_tab.clone())]
+    assert watch.asking == .None
+}
+
+test "an app that quits ends its call at once and a relaunch is a new call" {
+    let watch = CallWatch.new(OWN, [])
+    let zoom_call = call(zoom(), .Some(.Zoom))
+    let _ = watch.mic_users([zoom()], none())
+    let _ = watch.answered(zoom_call, false, none())
+    assert watch.mic_users([], none()) == [.Grace(zoom_call.clone())]
+    assert watch.quit(zoom().bundle_id, none()) == [.Ended(zoom_call.clone())]
+    assert watch.grace_ended(zoom_call, none()) == []
+    assert watch.mic_users([zoom()], none()) == [.Ask(zoom_call.clone())]
+}
+
+test "a call service is found from its tabs host" {
+    assert CallApps.service_at_host("meet.google.com") == Option.Some(CallApps.Service.Meet)
+    assert CallApps.service_at_host("app.slack.com") == Option.Some(CallApps.Service.SlackHuddle)
+    assert CallApps.service_at_host("us06web.zoom.us") == Option.Some(CallApps.Service.Zoom)
+    assert CallApps.service_at_host("teams.microsoft.com") == Option.Some(CallApps.Service.Teams)
+    assert CallApps.service_at_host("docs.google.com") == .None
+    assert CallApps.service_at_host("notzoom.us") == .None
+}

@@ -1,0 +1,98 @@
+namespace awaaz.meetings
+
+// ADR 0017 D33
+/// A call service, named on the call it carries whether it runs in its own app or a browser tab.
+@derive(Copy, Eq, Hash, Show)
+pub enum CallApps.Service { Meet, SlackHuddle, Teams, Zoom, Facetime, Webex }
+
+pub const CallApps.Service.ALL_CASES: [CallApps.Service; 6] = [.Meet, .SlackHuddle, .Teams, .Zoom, .Facetime, .Webex]
+
+pub fn CallApps.Service.raw_value(s: CallApps.Service) -> str {
+    match s {
+        .Meet => "meet"
+        .SlackHuddle => "slackHuddle"
+        .Teams => "teams"
+        .Zoom => "zoom"
+        .Facetime => "facetime"
+        .Webex => "webex"
+    }
+}
+
+pub fn CallApps.Service.from_raw(raw: str) -> Option<CallApps.Service> {
+    for service in CallApps.Service.ALL_CASES { if service.raw_value() == raw { return .Some(service) } }
+    .None
+}
+
+/// How a call of this service is named, as in Record Slack Huddle.
+pub fn CallApps.Service.call_name(s: CallApps.Service) -> str {
+    match s {
+        .Meet => "Google Meet Call"
+        .SlackHuddle => "Slack Huddle"
+        .Teams => "Teams Call"
+        .Zoom => "Zoom Call"
+        .Facetime => "FaceTime Call"
+        .Webex => "Webex Call"
+    }
+}
+
+/// The service's own name, as in Always for Google Meet.
+pub fn CallApps.Service.title(s: CallApps.Service) -> str {
+    match s {
+        .Meet => "Google Meet"
+        .SlackHuddle => "Slack"
+        .Teams => "Teams"
+        .Zoom => "Zoom"
+        .Facetime => "FaceTime"
+        .Webex => "Webex"
+    }
+}
+
+/// A call of this service in a sentence, as in Keep this Slack huddle as text.
+pub fn CallApps.Service.in_sentence(s: CallApps.Service) -> str {
+    if s == .SlackHuddle { "Slack huddle" } else { "${s.title()} call" }
+}
+
+priv const HOSTS: [(str, CallApps.Service); 9] = [
+    ("meet.google.com", .Meet), ("app.slack.com", .SlackHuddle), ("teams.microsoft.com", .Teams),
+    ("teams.live.com", .Teams), ("teams.cloud.microsoft", .Teams), ("app.zoom.us", .Zoom), ("zoom.us", .Zoom),
+    ("facetime.apple.com", .Facetime), ("webex.com", .Webex)
+]
+
+/// The call apps by bundle id, each with the service its calls carry.
+pub const CallApps.CALLS: [(str, CallApps.Service); 7] = [
+    ("Cisco-Systems.Spark", .Webex), ("com.apple.FaceTime", .Facetime), ("com.cisco.webexmeetingsapp", .Webex),
+    ("com.microsoft.teams", .Teams), ("com.microsoft.teams2", .Teams), ("com.tinyspeck.slackmacgap", .SlackHuddle),
+    ("us.zoom.xos", .Zoom)
+]
+
+/// The service of a call app's own calls, none for an app off the table.
+pub fn CallApps.service_of_app(bundle_id: str) -> Option<CallApps.Service> {
+    for call in CallApps.CALLS { if call.0 == bundle_id { return .Some(call.1) } }
+    .None
+}
+
+// ADR 0017 D56
+/// The call apps whose own calls carry `service`, sorted, none for a service with no app.
+pub fn CallApps.apps(service: CallApps.Service) -> Vec<str> {
+    let apps: Vec<str> = []
+    for call in CallApps.CALLS { if call.1 == service { apps.push(call.0.clone()) } }
+    apps
+}
+
+// ADR 0017 D33
+/// The service a browser tab on `host` carries, none for any other site.
+pub fn CallApps.service_at_host(host: str) -> Option<CallApps.Service> {
+    for one in HOSTS { if is_at(host, one.0) { return .Some(one.1) } }
+    .None
+}
+
+/// Whether `host` is `site` or under it, whatever its case.
+pub fn is_at(host: str, site: str) -> bool {
+    if host.len() < site.len() { return false }
+    let from = host.len() - site.len()
+    let bytes: [u8] = host
+    if from > 0 && bytes[from - 1] != '.' { return false }
+    let name: [u8] = site
+    for i in 0..site.len() { if std.text.ascii_lower(bytes[from + i]) != name[i] { return false } }
+    true
+}

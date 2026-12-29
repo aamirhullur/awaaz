@@ -1,0 +1,54 @@
+namespace awaaz.meetings
+
+fn piece(track: Track, start: f64, duration: f64) -> PieceQueue.Piece {
+    PieceQueue.Piece { track, start, samples: [0.1, 0.1, 0.1, 0.1], duration, level: 0.1 }
+}
+
+fn starts(pieces: Vec<PieceQueue.Piece>) -> Vec<f64> { pieces.map { one => one.start } }
+
+test "pieces from both tracks come out in the order they started" {
+    let queue = PieceQueue.new()
+    for one in [
+        piece(.You, 5.0, 2.0), piece(.Call, 3.0, 2.0), piece(.Call, 9.0, 2.0), piece(.You, 1.0, 2.0),
+        piece(.Call, 5.0, 2.0)
+    ] { assert queue.add(one.clone()).is_empty() }
+    let tracks: Vec<Track> = []
+    let times: Vec<f64> = []
+    while queue.next() is .Some(next) {
+        tracks.push(next.track)
+        times.push(next.start)
+    }
+    let order: Vec<Track> = [.You, .Call, .You, .Call, .Call]
+    assert times == [1.0f64, 3.0, 5.0, 5.0, 9.0]
+    assert tracks == order
+    assert queue.is_empty()
+    assert queue.seconds == 0.0
+}
+
+test "past five minutes the oldest pieces are dropped" {
+    let queue = PieceQueue.new()
+    let dropped: Vec<PieceQueue.Piece> = []
+    for index in 0..35 { dropped.append_move(queue.add(piece(.Call, index.to_f64() * 10.0, 10.0))) }
+    assert queue.seconds == PieceQueue.LIMIT
+    assert starts(dropped) == [0.0f64, 10.0, 20.0, 30.0, 40.0]
+    let .Some(first) = queue.pieces.front() else {
+        assert false
+        return
+    }
+    let .Some(last) = queue.pieces.back() else {
+        assert false
+        return
+    }
+    assert first.start == 50.0
+    assert last.start == 340.0
+}
+
+test "removing every piece leaves the queue empty" {
+    let queue = PieceQueue.new()
+    assert queue.add(piece(.You, 1.0, 2.0)).is_empty()
+    assert queue.add(piece(.Call, 7.0, 2.0)).is_empty()
+    assert queue.add(piece(.Call, 4.0, 2.0)).is_empty()
+    assert starts(queue.remove_all()) == [1.0f64, 4.0, 7.0]
+    assert queue.is_empty()
+    assert queue.seconds == 0.0
+}

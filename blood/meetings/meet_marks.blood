@@ -1,0 +1,286 @@
+namespace awaaz.meetings
+
+/// When Google Meet showed each person speaking in one meeting, in seconds from the meeting's start, and the names those marks give its call lines and voices.
+pub struct MeetMarks {
+    /// The marks, in the order they began.
+    marks: Vec<MeetMarks.Mark>
+    // ADR 0017 D45
+    /// The names whose mark is still open.
+    speaking: Set<str>
+    /// The people the marks name, sorted, without one marked through everyone else's turns.
+    priv people: Vec<Marked>
+}
+
+/// A person and when they were marked, the stretches that touch joined.
+priv struct Marked { name: str, spans: Vec<Span> }
+
+@derive(Copy)
+priv struct Span { start: f64, end: f64 }
+
+/// One stretch Meet showed one person speaking.
+@derive(Eq, Show)
+pub struct MeetMarks.Mark {
+    name: str
+    start: f64
+    end: f64
+    // ADR 0017 D45
+    /// Whether Meet still showed them speaking when the marks were read, so the mark ends there only for now.
+    open: bool = false
+}
+
+/// One call line: when it was said and, once the call's voices are sorted, whose voice it is.
+@derive(Copy, Eq, Show)
+pub struct MeetMarks.Line { start: f64, end: f64, voice: Option<u64> = .None }
+
+/// The names the marks give a call's voices, and the lines that have no voice.
+pub struct MeetMarks.Naming {
+    /// A name for each voice the marks name.
+    voices: Map<u64, str>
+    /// A name for each line, in the order given, for the lines with no voice; none when the marks name no one.
+    lines: Vec<Option<str>>
+}
+
+// ADR 0017 D45
+/// The most recent call lines the lag is read from, and named again, while the call goes on.
+pub const MeetMarks.LAG_LINES: u64 = 30
+/// A line takes a name only when its marks cover this share of it...
+pub const MeetMarks.LEAST_SHARE: f64 = 0.3
+/// ...and this share more than the next name's.
+pub const MeetMarks.LEAST_MARGIN: f64 = 0.15
+/// A voice takes a name only when its marks cover `LEAST_SHARE` of its lines and the name holds at least this share of its marked time.
+pub const MeetMarks.LEAST_VOICE_SHARE: f64 = 0.5
+/// A name marked through this share of the time the others are marked names no one...
+pub const MeetMarks.MOST_SHARED: f64 = 0.75
+/// ...once the others are marked this many seconds.
+pub const MeetMarks.LEAST_OTHERS: f64 = 10.0
+// ADR 0017 D42
+/// The lags tried between Meet's marks and the call track, Meet's late: every eighth of a second between these two.
+pub const MeetMarks.LEAST_LAG: f64 = -1.0
+pub const MeetMarks.MOST_LAG: f64 = 2.0
+priv const LAG_STEP: f64 = 0.125
+
+/// Marks from their parts.
+pub fn MeetMarks.new(move parts: Vec<MeetMarks.Mark>) -> MeetMarks {
+    let marks = move parts
+    marks.retain { mark => mark.end > mark.start }
+    marks.sort_by { a, b =>
+        let order = by_time(a.start, a.end, b.start, b.end)
+        if order == .Equal { a.name.cmp(b.name) } else { order }
+    }
+    let speaking: Set<str> = Set.new()
+    let people: Vec<Marked> = []
+    let last: u64 = 0
+    for mark in marks {
+        if mark.open { speaking.insert(mark.name.clone()) }
+        if last >= people.len() || people[last].name != mark.name {
+            last = people.view_of().partition_point { one => one.name < mark.name }
+            if last == people.len() || people[last].name != mark.name {
+                people.insert(last, Marked { name: mark.name.clone(), spans: [] }) ?? ()
+            }
+        }
+        let count = people[last].spans.len()
+        if count > 0 && mark.start <= people[last].spans[count - 1].end {
+            people[last].spans[count - 1].end = std.num.max(people[last].spans[count - 1].end, mark.end)
+        } else {
+            people[last].spans.push(Span { start: mark.start, end: mark.end })
+        }
+    }
+    while stuck(people) is .Some(at) { if (try people.remove(at)).is_err() { break } }
+    MeetMarks { marks: move marks, speaking: move speaking, people: move people }
+}
+
+/// The marks of a Meet record, in seconds since `start_ms`; a turn still open ends at `now_ms`.
+pub fn MeetMarks.from_signals(signals: MeetSignals, start_ms: i64, now_ms: i64) -> MeetMarks {
+    let marks: Vec<MeetMarks.Mark> = Vec.with_capacity(signals.turns.len())
+    for turn in signals.turns {
+        let end = turn.end_ms ?? std.num.max(now_ms, turn.start_ms)
+        marks.push(MeetMarks.Mark {
+            name: turn.name.clone(), start: seconds(start_ms, turn.start_ms), end: seconds(start_ms, end),
+            open: turn.end_ms is .None
+        })
+    }
+    MeetMarks.new(move marks)
+}
+
+/// Whether there are no marks.
+pub fn MeetMarks.is_empty(m: MeetMarks) -> bool { m.marks.is_empty() }
+
+// ADR 0017 D45
+/// The marks without those still open.
+pub fn MeetMarks.closed(m: MeetMarks) -> MeetMarks {
+    let marks: Vec<MeetMarks.Mark> = []
+    for mark in m.marks { if !mark.open { marks.push(mark.clone()) } }
+    MeetMarks.new(move marks)
+}
+
+// ADR 0017 D45
+/// Whether a mark still open overlaps `start` to `end`, the marks shifted back by `lag`.
+pub fn MeetMarks.is_open(m: MeetMarks, start: f64, end: f64, lag: f64) -> bool {
+    !m.speaking.is_empty() && m.marks.any { mark => mark.open && mark.start < end + lag && mark.end > start + lag }
+}
+
+// ADR 0017 D42
+/// The lag that lines the marks up best with `lines`: the one under which the marks overlap them the most, the smallest such on a tie.
+pub fn MeetMarks.lag(m: MeetMarks, lines: [MeetMarks.Line]) -> f64 {
+    if m.marks.is_empty() || lines.is_empty() { return 0.0 }
+    let best = 0.0
+    let most = -1.0
+    let size = 0.0
+    while size <= MeetMarks.MOST_LAG {
+        for lag in [-size, size] {
+            if lag < MeetMarks.LEAST_LAG { continue }
+            let covered = 0.0
+            for line in lines {
+                for one in m.people { covered += marked(one.spans, line.start + lag, line.end + lag) }
+            }
+            if covered > most + 1e-9 {
+                best = lag
+                most = covered
+            }
+        }
+        size += LAG_STEP
+    }
+    best
+}
+
+/// The seconds each name was marked from `start` to `end`, the marks shifted back by `lag`; a name `MOST_SHARED` leaves out counts for nothing.
+pub fn MeetMarks.overlap(m: MeetMarks, start: f64, end: f64, lag: f64) -> Map<str, f64> {
+    let covered: Map<str, f64> = Map.new()
+    for one in m.people {
+        let time = marked(one.spans, start + lag, end + lag)
+        if time > 0.0 { covered.insert(one.name.clone(), time) }
+    }
+    covered
+}
+
+// ADR 0017 D42
+/// The name the marks give the line from `start` to `end`: the one marked over most of it, when it covers `LEAST_SHARE` of it and `LEAST_MARGIN` more than the next; none when no name is that clear.
+pub fn MeetMarks.name(m: MeetMarks, start: f64, end: f64, lag: f64) -> Option<str> {
+    let length = end - start
+    if length <= 0.0 { return .None }
+    let best = 0.0
+    let next = 0.0
+    let who = m.people.len()
+    for i in 0..m.people.len() {
+        let time = marked(m.people[i].spans, start + lag, end + lag)
+        if time > best {
+            next = best
+            best = time
+            who = i
+        } else if time > next {
+            next = time
+        }
+    }
+    if who < m.people.len() && best >= MeetMarks.LEAST_SHARE * length && best - next >= MeetMarks.LEAST_MARGIN * length {
+        .Some(m.people[who].name.clone())
+    } else {
+        .None
+    }
+}
+
+// ADR 0017 D43
+/// The names the marks give a call's lines once its voices are sorted: each voice the name marked over most of its lines, when its marks cover `LEAST_SHARE` of its lines and that name holds `LEAST_VOICE_SHARE` of their marked time; each line with no voice its own name.
+pub fn MeetMarks.names(m: MeetMarks, lines: [MeetMarks.Line]) -> MeetMarks.Naming {
+    let lag = m.lag(lines)
+    let count = m.people.len()
+    let order: Map<u64, u64> = Map.new()
+    let said: Vec<f64> = []
+    let times: Vec<f64> = []
+    let own: Vec<Option<str>> = []
+    for line in lines {
+        let .Some(voice) = line.voice else {
+            own.push(m.name(line.start, line.end, lag))
+            continue
+        }
+        let at = order.lookup(voice) ?? said.len()
+        if at == said.len() {
+            order.insert(voice, at)
+            said.push(0.0)
+            for _ in 0..count { times.push(0.0) }
+        }
+        said[at] += line.end - line.start
+        for i in 0..count { times[at * count + i] += marked(m.people[i].spans, line.start + lag, line.end + lag) }
+    }
+    let voices: Map<u64, str> = Map.new()
+    for v in 0..order.len() {
+        let at = order.values_view()[v]
+        let total = 0.0
+        let best = 0.0
+        let who: u64 = 0
+        for i in 0..count {
+            let time = times[at * count + i]
+            total += time
+            if time > best {
+                best = time
+                who = i
+            }
+        }
+        if total > 0.0 && total >= MeetMarks.LEAST_SHARE * said[at] && best >= MeetMarks.LEAST_VOICE_SHARE * total {
+            voices.insert(order.keys_view()[v], m.people[who].name.clone())
+        }
+    }
+    MeetMarks.Naming { voices: move voices, lines: move own }
+}
+
+/// The seconds of `spans` from `from` to `to`.
+priv fn marked(spans: [Span], from: f64, to: f64) -> f64 {
+    let at = spans.partition_point { span => span.end <= from }
+    let total = 0.0
+    while at < spans.len() && spans[at].start < to {
+        let time = std.num.min(spans[at].end, to) - std.num.max(spans[at].start, from)
+        if time > 0.0 { total += time }
+        at += 1
+    }
+    total
+}
+
+@derive(Copy)
+priv struct Edge { time: f64, opens: bool, who: u64 }
+
+// ADR 0017 D42
+/// The person most marked while others are, when it is through most of their turns: a mark Meet never took down.
+priv fn stuck(people: [Marked]) -> Option<u64> {
+    let edges: Vec<Edge> = []
+    for who in 0..people.len() {
+        for span in people[who].spans {
+            edges.push(Edge { time: span.start, opens: true, who })
+            edges.push(Edge { time: span.end, opens: false, who })
+        }
+    }
+    if edges.is_empty() { return .None }
+    edges.sort_by { a, b =>
+        if a.time < b.time { Ordering.Less } else if a.time > b.time { Ordering.Greater } else { a.opens.cmp(b.opens) }
+    }
+    let alone: Vec<f64> = Vec.filled(people.len(), 0.0)
+    let anyone = 0.0
+    let open: u64 = 0
+    // The sum of the open people's indices, so the index of the only one when one is open.
+    let sum: u64 = 0
+    let last = edges[0].time
+    for edge in edges {
+        if open > 0 { anyone += edge.time - last }
+        if open == 1 { alone[sum] += edge.time - last }
+        last = edge.time
+        if edge.opens {
+            open += 1
+            sum += edge.who
+        } else {
+            open -= 1
+            sum -= edge.who
+        }
+    }
+    let most: Option<u64> = .None
+    let most_share = 0.0
+    for who in 0..people.len() {
+        let others = anyone - alone[who]
+        if others < MeetMarks.LEAST_OTHERS { continue }
+        let time = 0.0
+        for span in people[who].spans { time += span.end - span.start }
+        let share = (time - alone[who]) / others
+        if share >= MeetMarks.MOST_SHARED && share > most_share {
+            most = .Some(who)
+            most_share = share
+        }
+    }
+    most
+}

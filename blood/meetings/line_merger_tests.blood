@@ -1,0 +1,109 @@
+namespace awaaz.meetings
+
+fn heard(track: Track, text: str, from: f64, to: f64, level: f32) -> HeardLine {
+    let words: Vec<HeardLine.Word> = []
+    let step = (to - from) / std.num.max(text.split(" ").len(), 1).to_f64()
+    for word in text.split(" ") {
+        let at = words.len().to_f64()
+        words.push(HeardLine.Word { text: word.clone(), start: from + at * step, end: from + (at + 1.0) * step })
+    }
+    HeardLine { track, start: from, end: to, words, text: text.clone(), level }
+}
+
+fn green() -> HeardLine {
+    heard(.Call, "So the build is green, and we can ship it on Tuesday.", 10.0, 13.4, 0.08)
+}
+
+// ADR 0017 D5
+struct EchoCase { name: str, you: HeardLine, on_speakers: bool = true, share: f64, echo: bool }
+
+fn echo_cases() -> Vec<EchoCase> {
+    [
+        .{
+            name: "the call's words 0.15 s later, quieter", share: 1.0, echo: true,
+            you: heard(.You, "so the build is green and we can ship it on tuesday", 10.15, 13.55, 0.012)
+        }, .{
+            name: "the call misheard in two words", share: 9.0 / 11.0, echo: true,
+            you: heard(.You, "so the bill is green and we can shift on tuesday", 10.1, 13.5, 0.012)
+        }, .{
+            name: "the call's second half, cut at a piece edge", share: 1.0, echo: true,
+            you: heard(.You, "we can ship it on tuesday", 11.9, 13.5, 0.01)
+        }, .{
+            name: "the call's words emitted 0.8 s late", share: 1.0, echo: true,
+            you: heard(.You, "so the build is green and we can ship it on tuesday", 10.8, 14.2, 0.012)
+        }, .{
+            name: "the call through a reverberant room, half its words wrong", share: 7.0 / 13.0, echo: false,
+            you: heard(.You, "so they built his green and we can sip it on choose day", 10.1, 13.5, 0.012)
+        }, .{
+            name: "the person answering over the call, louder", share: 4.0 / 6.0, echo: false,
+            you: heard(.You, "great, ship it on Tuesday then", 12.6, 14.4, 0.1)
+        }, .{
+            name: "the person talking over the call, quieter", share: 5.0 / 12.0, echo: false,
+            you: heard(.You, "I think we should wait for QA, the build is green though", 10.4, 13.8, 0.05)
+        }, .{
+            name: "the call's words on headphones", on_speakers: false, share: 1.0, echo: false,
+            you: heard(.You, "so the build is green and we can ship it on tuesday", 10.15, 13.55, 0.012)
+        }, .{
+            name: "the same words said half a minute later", share: 0.0, echo: false,
+            you: heard(.You, "ship it on tuesday", 40.0, 41.2, 0.01)
+        }
+    ]
+}
+
+test "echo fixtures" {
+    let wrong = ""
+    for one in echo_cases() {
+        if (LineMerger.share(one.you, [green()]) - one.share).abs() >= 1e-9 { wrong.push("${one.name}: share\n") }
+        let merger = LineMerger.new()
+        let kept = merger.add(green(), one.on_speakers)
+        kept.append_move(merger.add(one.you.clone(), one.on_speakers))
+        kept.append_move(merger.finish())
+        if kept.contains(one.you) == one.echo { wrong.push("${one.name}: echo\n") }
+        if !kept.contains(green()) { wrong.push("${one.name}: the call\n") }
+        if merger.echoes != (if one.echo { 1 } else { 0 }) { wrong.push("${one.name}: count\n") }
+    }
+    assert wrong == ""
+}
+
+test "on speakers a You line waits until the call is heard past it" {
+    let merger = LineMerger.new()
+    let you = heard(.You, "can everyone hear me", 4.0, 5.5, 0.05)
+    assert merger.add(you.clone(), true).is_empty()
+    assert merger.call_heard(6.0).is_empty()
+    assert merger.call_heard(6.5) == [you]
+    assert merger.finish().is_empty()
+}
+
+test "an echo heard before its call line is dropped when the call line arrives" {
+    let merger = LineMerger.new()
+    let echo = heard(.You, "so the build is green and we can ship it on tuesday", 10.15, 13.55, 0.012)
+    assert merger.add(echo, true).is_empty()
+    assert merger.add(green(), true) == [green()]
+    assert merger.echoes == 1
+    assert merger.call_heard(100.0).is_empty()
+}
+
+test "settled lines come out in start order" {
+    let merger = LineMerger.new()
+    let first = heard(.You, "morning all", 1.0, 2.0, 0.05)
+    let second = heard(.You, "shall we start", 3.0, 4.0, 0.05)
+    let call = heard(.Call, "yes let's go", 2.2, 2.9, 0.01)
+    assert merger.add(second.clone(), true).is_empty()
+    assert merger.add(first.clone(), true).is_empty()
+    assert merger.add(call.clone(), true) == [call]
+    assert merger.call_heard(10.0) == [first, second]
+}
+
+test "ending the meeting settles every held line" {
+    let merger = LineMerger.new()
+    let you = heard(.You, "thanks everyone", 50.0, 51.0, 0.05)
+    assert merger.add(you.clone(), true).is_empty()
+    assert merger.finish() == [you]
+}
+
+test "words compare without case or punctuation" {
+    assert LineMerger.keys("Tuesday.") == ["tuesday"]
+    assert LineMerger.keys("don't,") == ["don't"]
+    assert LineMerger.keys("follow-up") == ["follow", "up"]
+    assert LineMerger.keys("--").is_empty()
+}

@@ -20,3 +20,33 @@ pub struct InviteList.Person { name: str, declined: bool = false }
 pub fn InviteList.is_same_person(one: str, other: str) -> bool {
     one == other || InvitedNames.is_same(name_parts(one), name_parts(other))
 }
+
+/// Reads the list from `event`, leaving out rooms and the person's own addresses, with one person for each name.
+pub fn InviteList.from_event(event: CalendarEvent) -> InviteList {
+    let guests = event.guests()
+    let you: Option<str> = .None
+    for one in event.attendees {
+        if one.is_you {
+            you = MeetingEventContext.name(one)
+            break
+        }
+    }
+    let people: Vec<InviteList.Person> = []
+    let seen: Set<str> = Set.new()
+    let names: Set<str> = Set.new()
+    if you is .Some(name) { names.insert(whole(name)) }
+    let is_whole = true
+    for declined in [false, true] {
+        for one in guests {
+            if (one.response == .Declined) != declined { continue }
+            let given = MeetingEventContext.name(one)
+            if one.kind != .Person || given is .None { is_whole = false }
+            if one.kind == .Group { continue }
+            let .Some(name) = given else { continue }
+            if !seen.insert(if one.email is .Some(email) { email.lower() } else { name.lower() }) { continue }
+            if names.insert(whole(name)) { people.push(InviteList.Person { name: move name, declined }) }
+        }
+    }
+    let every = people.len() == seen.len()
+    InviteList { you: move you, people: move people, is_whole: is_whole && every }
+}

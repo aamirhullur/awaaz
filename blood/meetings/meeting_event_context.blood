@@ -1,0 +1,274 @@
+namespace awaaz.meetings
+
+/// What a meeting knows from its calendar event: its title and the names that may be said in it; it lives in memory only, for that meeting.
+@derive(Eq, Show)
+pub struct MeetingEventContext {
+    title: Option<str>
+    /// The invited people's names, the person's own included.
+    people: Vec<str>
+    /// The companies in the title, as the invitees' work addresses or its capitalized names give them.
+    companies: Vec<str>
+    // ADR 0017 D55
+    /// The one person invited besides the person, when the event invites exactly one other person and links a call the recorded app can be; none otherwise.
+    invited: Option<str> = .None
+    // ADR 0017 D57
+    /// The people the call's voices can be named from.
+    invites: InviteList = InviteList {}
+}
+
+/// Reads a context from `event`, recorded in the call app `call_app`, a browser when `is_browser` says so.
+pub fn MeetingEventContext.from_event(
+    event: CalendarEvent, call_app: Option<view str>, is_browser: bool
+) -> MeetingEventContext {
+    let title = one_line(event.title)
+    let names: Vec<str> = []
+    let from_mail: Vec<str> = []
+    for one in event.people() {
+        if MeetingEventContext.name(one) is .Some(name) { names.push(move name) }
+        if one.email is .Some(email) {
+            if MeetingEventContext.company(email, title) is .Some(company) { from_mail.push(move company) }
+        }
+    }
+    let people = unique(names)
+    let companies = unique(from_mail)
+    let taken: Set<str> = Set.new()
+    for name in companies { taken.insert(name.lower()) }
+    for name in people {
+        let lower = name.lower()
+        for word in lower.words_views() { taken.insert_str_view(word) }
+        taken.insert(move lower)
+    }
+    for name in move title_names(title) {
+        let lower = name.lower()
+        if !taken.contains(lower) && taken.insert(move lower) { companies.push(move name) }
+    }
+    let invited: Option<str> = .None
+    if call_app is .Some(app) {
+        if event.services.any_runs(app, is_browser) { invited = MeetingEventContext.invited_in(event) }
+    }
+    MeetingEventContext {
+        title: if title.is_empty() { .None } else { .Some(title.clone()) }, people: move people,
+        companies: move companies, invited: move invited, invites: InviteList.from_event(event)
+    }
+}
+
+// ADR 0017 D55
+// ADR 0017 D61
+/// The one person `event` invites besides the person, whose name its call takes in an app its link opens in; none when it links no call or invites no one else or several.
+pub fn MeetingEventContext.invited_in(event: CalendarEvent) -> Option<str> {
+    if event.services.is_empty() { return .None }
+    let seen: Set<str> = Set.new()
+    let others: u64 = 0
+    let only: Option<str> = .None
+    for guest in event.guests() {
+        if guest.response == .Declined { continue }
+        if guest.kind != .Person { return .None }
+        let name = MeetingEventContext.name(guest)
+        let is_new = if guest.email is .Some(email) {
+            seen.insert(email.lower())
+        } else if name is .Some(given) {
+            seen.insert(given.lower())
+        } else {
+            true
+        }
+        if is_new {
+            others += 1
+            only = move name
+        }
+    }
+    if others == 1 { only } else { .None }
+}
+
+// ADR 0017 D61
+/// Who an event invites besides the person, without those who declined.
+@derive(Eq, Show)
+pub struct MeetingEventContext.Others {
+    names: Vec<str>
+    /// How many more are invited: groups, and people whose name neither the calendar nor their address gives.
+    unnamed: u64
+}
+
+// ADR 0017 D61
+/// Reads who `event` invites besides the person, each address counted once.
+pub fn MeetingEventContext.others(event: CalendarEvent) -> MeetingEventContext.Others {
+    let guests = event.guests()
+    let names: Vec<str> = []
+    let counted: Set<str> = Set.new()
+    for guest in guests {
+        if guest.response == .Declined || guest.kind == .Group { continue }
+        if MeetingEventContext.name(guest) is .Some(name) {
+            names.push(move name)
+            if guest.email is .Some(email) { counted.insert(email.lower()) }
+        }
+    }
+    let unnamed: u64 = 0
+    for guest in guests {
+        if guest.response == .Declined { continue }
+        if guest.kind != .Group && MeetingEventContext.name(guest) is .Some(_) { continue }
+        if guest.email is .Some(email) { if !counted.insert(email.lower()) { continue } }
+        unnamed += 1
+    }
+    MeetingEventContext.Others { names: unique(names), unnamed }
+}
+
+/// Every name the meeting's lines can be checked against: the people, then the companies.
+pub fn MeetingEventContext.known_names(c: MeetingEventContext) -> Vec<str> {
+    let names = c.people.clone()
+    for company in c.companies { names.push(company.clone()) }
+    names
+}
+
+// ADR 0017 D28
+/// The name the calendar gives an invitee, or their address, as in first.last; none for a group's.
+pub fn MeetingEventContext.name(attendee: CalendarEvent.Attendee) -> Option<str> {
+    if attendee.name is .Some(written) {
+        let given = one_line(written)
+        if !given.is_empty() && !given.contains("@") {
+            return if InvitedNames.is_group(given) { .None } else { .Some(move given) }
+        }
+    }
+    let .Some(email) = attendee.email else { return .None }
+    let sides = split_where(email) { c => c == '@' }
+    if sides.is_empty() { return .None }
+    let parts = split_where(sides[0]) { c => c == '.' || c == '-' || c == '_' }
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    let name = ""
+    for part in parts {
+        if part.len() < 2 || !all_characters(part, is_letter) { return .None }
+        let first = std.text.next_grapheme(part, 0)
+        if first == part.len() { return .None }
+        if !name.is_empty() { name.push(" ") }
+        name.push(part[..first].upper())
+        name.push(part[first..].lower())
+    }
+    if InvitedNames.is_group(name) { .None } else { .Some(move name) }
+}
+
+// ADR 0017 D28
+/// The company of a work address, as the title spells it.
+pub fn MeetingEventContext.company(email: str, title: str) -> Option<str> {
+    if !email.contains("@") { return .None }
+    let sides = split_where(email) { c => c == '@' }
+    if sides.is_empty() { return .None }
+    let domain = sides[sides.len() - 1].lower()
+    if MailDomains.is_personal(domain) { return .None }
+    let .Some(label) = MailDomains.organization(domain) else { return .None }
+    let squeezed = label.replace("-", "")
+    let words = split_where(title) { c => !is_letter_or_number(c) }
+    for i in 0..words.len() {
+        let one = words[i].lower()
+        if one == squeezed { return spelled(words[i].to_owned()) }
+        if i + 1 < words.len() && squeezed.starts_with(one) && "$one${words[i + 1].lower()}" == squeezed {
+            return spelled("${words[i]} ${words[i + 1]}")
+        }
+    }
+    .None
+}
+
+priv fn spelled(move name: str) -> Option<str> { if any_character(name, is_upper) { .Some(move name) } else { .None } }
+
+// ADR 0017 D28
+/// The names in a title: each run of capitalized words that are no common ones.
+pub fn title_names(title: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let run = ""
+    for token in pieces(title) {
+        let (lo, hi) = letters_in(token)
+        let word: view str = token[lo..hi]
+        let is_name = is_title_name(word)
+        if (!is_name || lo > 0) && !run.is_empty() { names.push(std.mem.take(mut run)) }
+        if is_name {
+            if !run.is_empty() { run.push(" ") }
+            run.push(word)
+            if hi < token.len() { names.push(std.mem.take(mut run)) }
+        }
+    }
+    if !run.is_empty() { names.push(move run) }
+    names
+}
+
+priv fn is_title_name(word: str) -> bool {
+    if word.is_empty() || !is_upper(scalar(word, 0)) || std.text.next_grapheme(word, 0) == word.len() { return false }
+    if !all_characters(word, { c => is_letter(c) || c == '\'' }) { return false }
+    let lower = word.lower()
+    for common in COMMON { if lower == common { return false } }
+    true
+}
+
+/// Where a token's letters begin and end.
+priv fn letters_in(token: str) -> (u64, u64) {
+    let bytes: [u8] = token
+    let at: u64 = 0
+    let lo = token.len()
+    let hi = token.len()
+    while at < bytes.len() {
+        let (c, next) = character(bytes, at)
+        if is_letter(c) {
+            if lo == token.len() { lo = at }
+            hi = next
+        }
+        at = next
+    }
+    (lo, hi)
+}
+
+// ADR 0017 D28
+priv const PERSONAL: [str; 43] = [
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com",
+    "ymail.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me",
+    "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com", "zohomail.com", "yandex.com",
+    "yandex.ru", "fastmail.com", "hey.com", "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com",
+    "naver.com", "rediffmail.com", "hotmail.co.uk", "yahoo.co.uk", "yahoo.co.in", "outlook.in", "live.co.uk",
+    "btinternet.com", "comcast.net", "verizon.net", "att.net", "sbcglobal.net"
+]
+
+priv const CALENDAR_SYSTEM: str = "calendar.google.com"
+
+priv const TWO_PART_SUFFIXES: [str; 19] = [
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.in", "co.jp", "co.kr",
+    "com.br", "com.mx", "com.sg", "com.cn", "com.hk", "co.za", "com.tr", "co.il"
+]
+
+pub fn MailDomains.is_personal(domain: str) -> bool {
+    for one in PERSONAL { if domain == one { return true } }
+    is_at(domain, CALENDAR_SYSTEM)
+}
+
+// ADR 0017 D55
+/// Whether an address is a calendar's rather than a person's.
+pub fn is_calendar_address(address: str) -> bool {
+    let end = address.len()
+    while end > 0 && address.byte(end - 1) == '@' { end -= 1 }
+    let kept: view str = address[..end]
+    let from = end
+    while from > 0 && address.byte(from - 1) != '@' { from -= 1 }
+    is_at(kept[from..], CALENDAR_SYSTEM)
+}
+
+/// The label of a domain before its suffix.
+pub fn MailDomains.organization(domain: str) -> Option<str> {
+    let labels = split_where(domain) { c => c == '.' }
+    let count = labels.len()
+    if count < 2 { return .None }
+    let suffix = "${labels[count - 2]}.${labels[count - 1]}"
+    let back: u64 = 2
+    for one in TWO_PART_SUFFIXES { if suffix == one { back = 3 } }
+    if count < back { return .None }
+    let label: view str = labels[count - back]
+    if any_character(label, is_letter) { .Some(label.to_owned()) } else { .None }
+}
+
+// ADR 0017 D28
+priv const COMMON: [str; 109] = [
+    "a", "about", "agenda", "all", "an", "and", "at", "biweekly", "board", "brainstorm", "busy", "by", "call",
+    "canceled", "cancelled", "catch", "catchup", "chat", "check", "client", "coffee", "customer", "daily",
+    "demo", "design", "discussion", "eng", "engineering", "external", "facetime", "focus", "follow",
+    "followup", "for", "from", "fw", "fwd", "general", "google", "hands", "hold", "hours", "huddle", "in",
+    "internal", "interview", "intro", "introduction", "invitation", "kick", "kickoff", "lunch", "marketing",
+    "meet", "meeting", "microsoft", "monthly", "my", "new", "notes", "of", "off", "office", "on", "one",
+    "ops", "our", "pair", "pairing", "partner", "partners", "phone", "plan", "planning", "prep", "product",
+    "project", "quarterly", "re", "recurring", "retro", "retrospective", "review", "roadmap", "sales",
+    "session", "stand", "standing", "standup", "status", "strategy", "sprint", "sync", "team", "teams", "the",
+    "time", "to", "training", "up", "update", "updated", "updates", "video", "webex", "weekly", "with",
+    "workshop", "zoom"
+]
