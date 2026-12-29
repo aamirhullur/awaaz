@@ -23,7 +23,7 @@ priv fn reference_mel(m: AudioMelSpectrogram, audio: [f32], t: u64) -> Vec<f64> 
         if at >= 0 && at < audio.len().to_i64() {
             let k = at.to_u64()
             let previous = if k == 0 { 0.0 } else { audio[k - 1].to_f64() }
-            frame[56 + i] = m.window[i].to_f64() * (audio[k].to_f64() - 0.97 * previous)
+            frame[56 + i] = m.padded_window[56 + i].to_f64() * (audio[k].to_f64() - 0.97 * previous)
         }
     }
     let mel = Vec.with_capacity<f64>(128)
@@ -40,7 +40,7 @@ priv fn reference_mel(m: AudioMelSpectrogram, audio: [f32], t: u64) -> Vec<f64> 
     }
     for band in m.bands {
         let sum = 0.0f64
-        for i in 0..band.count { sum += m.weights[band.at + i].to_f64() * power[band.first + i] }
+        for i in 0..band.count { sum += 4.0 * m.weights[band.at + i].to_f64() * power[band.first + i] }
         mel.push(std.f64.ln(sum + DEFAULT_LOG_FLOOR.to_f64()))
     }
     mel
@@ -122,4 +122,60 @@ pub fn bench_mel_60s(mut b: std.perf.Bencher) -> u64 {
         sum = sum.wrapping_add(rows[frames + 7].abs().to_u64())
     }
     sum
+}
+
+/// Eight 512-point real transforms, as far as the half-length complex one goes.
+pub fn bench_mel_fft_x8(mut b: std.perf.Bencher) -> u64 {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let re: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.5); 256]
+    let im: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.0); 256]
+    let zero = std.simd.f32x8.splat(0.001)
+    while b.step() {
+        fft256(mut re, mut im, m.twiddle_re, m.twiddle_im)
+        re[1] = zero
+        for i in 0..256u64 { re[i] = re[i] * zero }
+        for i in 0..256u64 { im[i] = im[i] * zero }
+    }
+    re[3].reduce_add().abs().to_u64()
+}
+
+pub fn bench_mel_load_x8(mut b: std.perf.Bencher) -> u64 {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let audio = speechlike(4_000)
+    let samples: [f32; 4096] = [0.0; 4096]
+    let re: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.0); 256]
+    let im: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.0); 256]
+    let sum: f32 = 0.0
+    while b.step() {
+        load_frames(m, audio, 0.0, 0, 1, mut samples, mut re, mut im)
+        sum += im[77].lane(3)
+    }
+    sum.abs().to_u64()
+}
+
+pub fn bench_mel_power_x8(mut b: std.perf.Bencher) -> u64 {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let re: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.5); 256]
+    let im: [simd<f32, 8>; 256] = [std.simd.f32x8.splat(0.25); 256]
+    let power: [f32; 2056] = [0.0; 2056]
+    let sum: f32 = 0.0
+    while b.step() {
+        re[3] = std.simd.f32x8.splat(sum)
+        power_spectrum(m, re, im, mut power)
+        sum = power[99] * 0.01
+    }
+    sum.abs().to_u64()
+}
+
+pub fn bench_mel_log_x8(mut b: std.perf.Bencher) -> u64 {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let power: [f32; 2056] = [0.3; 2056]
+    let out = Vec.filled(1024, 0.0f32)
+    let sum: f32 = 0.0
+    while b.step() {
+        power[9] = sum
+        log_mel(m, power, 0, 8, 8, mut out)
+        sum = out[99].abs()
+    }
+    sum.to_u64()
 }
