@@ -15,11 +15,14 @@ test "a new monitor is not active" {
     std.sync.Shared.release(move keys)
 }
 
-test "the text kept from a window is its end, in whole scalars" {
-    assert awaaz.input.last_scalars("abc", 5) == "abc"
-    assert awaaz.input.last_scalars("abc", 2) == "bc"
-    assert awaaz.input.last_scalars("a\u{1F600}\u{E9}", 2) == "\u{1F600}\u{E9}"
-    assert awaaz.input.last_scalars("abc", 0) == ""
+test "the text kept from a window is its end, in whole characters" {
+    assert awaaz.input.last_characters("abc", 5) == "abc"
+    assert awaaz.input.last_characters("abc", 2) == "bc"
+    assert awaaz.input.last_characters("a\u{1F600}\u{E9}", 2) == "\u{1F600}\u{E9}"
+    assert awaaz.input.last_characters("abc", 0) == ""
+    assert awaaz.input.last_characters("xe\u{301}", 1) == "e\u{301}"
+    assert awaaz.input.last_characters("ab\r\n", 2) == "b\r\n"
+    assert awaaz.input.last_characters("a\u{1F468}\u{200D}\u{1F469}", 1) == "\u{1F468}\u{200D}\u{1F469}"
 }
 
 test "a point packed into an event comes back" {

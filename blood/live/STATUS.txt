@@ -1,0 +1,25 @@
+awaaz.live: the layers that answer awaaz.insert's services on macOS
+
+STATE: checked and built to macOS arm64 IR through awaaz.probe (checks live_field, live_paste,
+carry_monitor). NOT RUN ON macOS YET. Tested on Linux: 2 tests, how carry events read.
+
+LAYERS
+  WatchedFields   LiveFields(fields)            FieldEditing  LiveFieldEditing(fields)
+  FocusReading    LiveFocus(fields, reader)     InputClock    LiveInputClock(keys, monitor)
+  Pasteboard      LivePasteboard                KeyEvents     LiveKeyEvents
+  KeyLayout       LiveKeyLayout(layout)         CarryEvents   LiveCarryEvents(ears)
+  HotkeyWatching is awaaz.input.LiveHotkey(monitor).
+USE
+  Make one Fields with Fields.new(pipe, awaaz.input.may_hide_focus()) on the main thread. Give the
+  watcher's task that pipe: it drains it, and Fields.event turns each event into the FieldEvent
+  that FieldWatcher.handle takes. Tell set_own_key_window when a window of Awaaz's becomes key.
+  The notifications need the main run loop to run, which Runner.next does.
+  A field in one of Awaaz's own windows answers on the main thread only.
+  A carry: provide LiveCarryEvents(CarryEars.new(main pipe)); the main loop reads EVENT_CARRY_* with
+  CarryHeard.of and feeds a ClickTracker and the Carrier.
+NOT WRITTEN
+  AccessibilityReading (awaaz.context had not landed): awaaz.appkit.front_app and awaaz.input's
+  window_title, focused_text and window_text are its four answers.
+  SpellChecking (awaaz.writing's): awaaz.appkit's spelling_guesses and spelling_knows.
+  LandingFinding: awaaz.input's landing_at, landing_matching, focused_print, site_in,
+  LandingField.focus, focus_changes, click_focused_field and ring_frame.

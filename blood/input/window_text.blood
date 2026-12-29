@@ -64,7 +64,7 @@ pub fn window_text(pid: i32) -> str needs { awaaz.appkit.Objc, Ax, awaaz.appkit.
         if awaaz.appkit.Objc.count(values) != 4 { continue }
         if walked_text(values) is .Some(value) {
             if !out.is_empty() { out.push(if step.parent == last_parent { " " } else { "\n" }) }
-            out.push(last_scalars(value, ELEMENT_LIMIT))
+            out.push(last_characters(value, ELEMENT_LIMIT))
             last_parent = step.parent
         }
         if step.depth >= WALK_DEPTH { continue }
@@ -86,15 +86,16 @@ priv fn walked_text(values: awaaz.appkit.Obj) -> Option<str> needs { awaaz.appki
     if value.is_empty() { .None } else { .Some(value.clone()) }
 }
 
-/// The last `limit` characters.
-pub fn last_scalars(s: str, limit: u64) -> view str from { s } {
-    let bytes = s.len()
-    if bytes <= limit { return s[..] }
-    let at = bytes
-    let left = limit
-    while at > 0 && left > 0 {
-        at = s.floor_char_boundary(at - 1)
-        left = left - 1
+/// The last `limit` characters, where a character is a grapheme cluster, as Swift's is.
+pub fn last_characters(s: str, limit: u64) -> view str from { s } {
+    if s.len() <= limit { return s[..] }
+    let bytes: [u8] = s
+    let at = bytes.len()
+    for _ in 0..limit {
+        if at == 0 { break }
+        // Two ASCII bytes are two characters, but for a carriage return with its line feed.
+        let is_plain = at >= 2 && bytes[at - 1] < 0x80 && bytes[at - 2] < 0x80 && !(bytes[at - 1] == 10 && bytes[at - 2] == 13)
+        at = if is_plain { at - 1 } else { std.text.prev_grapheme(s, at) }
     }
     s[at..]
 }
