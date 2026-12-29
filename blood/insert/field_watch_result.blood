@@ -1,0 +1,67 @@
+namespace awaaz.insert
+
+/// What told the watcher the person was done.
+@derive(Copy, Eq, Show)
+pub enum WatchEnding {
+    /// The field emptied, as a chat field does on send.
+    FieldEmptied
+    /// The element was destroyed, as when a composer re-mounts.
+    ElementDestroyed
+    /// The next take started with focus in another element.
+    NextTake
+    /// Nothing happened for a while, or the five minute limit came.
+    TimedOut
+}
+
+/// The name logs and stored records use.
+pub fn WatchEnding.raw_value(e: WatchEnding) -> str {
+    match e {
+        .FieldEmptied => "fieldEmptied"
+        .ElementDestroyed => "elementDestroyed"
+        .NextTake => "nextTake"
+        .TimedOut => "timedOut"
+    }
+}
+
+// ADR 0005 D226
+/// What a watch on a pasted region saw by the time the person was done with it.
+@derive(Eq, Show)
+pub struct FieldWatchResult {
+    /// The take whose paste was watched.
+    pub take: std.Uuid
+    // ADR 0009 D174
+    /// Shared by the results of every take pasted into the same element, which end together.
+    pub message: std.Uuid
+    /// The bundle identifier of the app the text went to.
+    pub bundle_id: Option<str>
+    /// The display name of that app.
+    pub app_name: Option<str>
+    // ADR 0005 D225
+    /// The region as read back right after the paste.
+    pub pasted: str
+    /// The region's last-known text.
+    pub final_text: str
+    // ADR 0009 D173
+    /// Whether every edit inside the region came with the person's own key or mouse input in the second before it.
+    pub is_all_user: bool
+    /// What ended the watch.
+    pub ending: WatchEnding
+    /// When the paste happened.
+    pub pasted_at_ms: i64
+    /// How many seconds after the paste the region was last edited; `.None` when it never was.
+    pub last_edit_after: Option<f64>
+    /// How many seconds after the paste the watch ended.
+    pub ended_after: f64
+    /// The region's UTF-16 range in the field when the watch ended; `.None` when the field emptied or the element went away.
+    pub range: Option<awaaz.core.Range> = .None
+    /// The process that owns the watched field; `.None` when it was not named.
+    pub pid: Option<i32> = .None
+}
+
+/// Whether anything inside the region changed.
+pub fn FieldWatchResult.is_edited(r: FieldWatchResult) -> bool { r.last_edit_after is .Some(_) }
+
+/// When the watch ended, as near as the paste's time and the watch's length tell.
+pub fn FieldWatchResult.ended_at_ms(r: FieldWatchResult) -> i64 {
+    r.pasted_at_ms + (r.ended_after * 1000.0).round().to_i64()
+}

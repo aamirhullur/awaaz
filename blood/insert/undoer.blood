@@ -1,0 +1,77 @@
+namespace awaaz.insert
+
+/// How long the field may take to show the pasted text selected before the undo is refused.
+pub const SELECTION_DEADLINE_NS: u64 = 500_000_000
+
+/// Undoes the paste `receipt` records; `.None` is nothing to undo.
+pub fn undo_paste(receipt: Option<awaaz.core.Receipt>) -> UndoOutcome needs { FieldEditing, KeyEvents, OwnWrites, std.sys.Clock, std.Log } {
+    undo_naming_field(receipt).0
+}
+
+// ADR 0005 D250
+/// Removes the last paste, and only when the undo guard proves it is still there; names the field it deleted from when it did.
+pub fn undo_naming_field(receipt: Option<awaaz.core.Receipt>) -> (UndoOutcome, Option<FieldRef>) needs { FieldEditing, KeyEvents, OwnWrites, std.sys.Clock, std.Log } {
+    let .Some(r) = receipt else { return (.NothingToUndo, .None) }
+    let focused = focused_for(r)
+    let range = match UndoDecision.of(r, FieldEditing.frontmost_bundle_id(), focused) {
+        .Delete(range) => range
+        .Refuse { reason } => return refused(reason)
+    }
+    let .Some(field) = focused else { return refused("No element has keyboard focus.") }
+    // ADR 0005 D254
+    let .Some(target) = field.element else { return refused("The field changed before the deletion.") }
+    OwnWrites.awaaz_will_write(r.pid)
+    if !FieldEditing.select(range, target) { return refused("The field would not select the pasted text.") }
+    if !shows(range, target) { return refused("The field did not show the pasted text selected.") }
+    // ADR 0005 D253
+    if !still_selects(range, target, r) { return refused("The field changed before the deletion.") }
+    if field.is_selected_text_settable && !field.is_web_content {
+        if !FieldEditing.replace_selection("", target) { return refused("The field refused the deletion.") }
+    } else {
+        // ADR 0005 D254
+        if FieldEditing.frontmost_bundle_id() != r.bundle_id { return refused("The field changed before the deletion.") }
+        if (try KeyEvents.post(KeyStroke.delete())) is .Err(e) {
+            std.Log.error("undo failed: the Delete key could not be sent: $e")
+            return (.Refused { reason: "The Delete key could not be sent." }, .None)
+        }
+    }
+    std.Log.info("undid a paste of ${std.text.grapheme_count(r.text)} characters")
+    (.Undone, .Some(target))
+}
+
+priv fn refused(reason: str) -> (UndoOutcome, Option<FieldRef>) needs { std.Log } {
+    std.Log.info("undo refused: $reason")
+    (.Refused { reason: reason.clone() }, .None)
+}
+
+// ADR 0005 D254
+/// The focused field an undo of `receipt` acts on, asked of the receipt's app once it is in front; `.None` while another app is.
+pub fn focused_for(receipt: awaaz.core.Receipt) -> Option<EditableField> needs { FieldEditing } {
+    if receipt.bundle_id is .None || receipt.bundle_id != FieldEditing.frontmost_bundle_id() { return .None }
+    FieldEditing.focused_field(receipt.pid)
+}
+
+// ADR 0005 D253
+priv fn still_selects(range: awaaz.core.Range, target: FieldRef, receipt: awaaz.core.Receipt) -> bool needs { FieldEditing } {
+    let front = FieldEditing.frontmost_bundle_id()
+    if receipt.bundle_id is .None || receipt.bundle_id != front { return false }
+    let now = FieldEditing.focused_field(.Some(target.pid))
+    let .Some(field) = now else { return false }
+    if field.element != .Some(target) || field.selection != .Some(range) { return false }
+    UndoDecision.of(receipt, front, now) == .Delete(range)
+}
+
+// ADR 0005 D253
+/// Whether the field shows `range` selected before the deadline.
+priv fn shows(range: awaaz.core.Range, target: FieldRef) -> bool needs { FieldEditing, std.sys.Clock } {
+    let deadline = std.sys.Clock.now() + SELECTION_DEADLINE_NS
+    let is_watched = FieldEditing.watch_selection(target)
+    defer { FieldEditing.unwatch_selection(target) }
+    while true {
+        if FieldEditing.selected_range(target) == .Some(range) { return true }
+        let now = std.sys.Clock.now()
+        if !is_watched || now >= deadline { return false }
+        if !FieldEditing.wait_selection_change(target, deadline - now) { return false }
+    }
+    false
+}

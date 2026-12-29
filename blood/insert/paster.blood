@@ -1,0 +1,93 @@
+namespace awaaz.insert
+
+/// How long a paste leaves the text on the pasteboard before it puts back what was there.
+pub const RESTORE_DELAY_NS: u64 = 250_000_000
+
+priv struct PasteRestore { contents: PasteboardContents, written: i64, due_ns: u64 }
+
+// ADR 0005 D247
+/// Inserts text at the caret by pasting. The main task owns it, and calls `restore_due` when `next_restore` says.
+pub struct Paster {
+    pub restore_delay_ns: u64 = RESTORE_DELAY_NS
+    /// What each paste that is not over yet puts back, oldest first.
+    priv restores: Vec<PasteRestore> = []
+}
+
+pub fn Paster.new(restore_delay_ns: u64) -> Paster { Paster { restore_delay_ns } }
+
+// ADR 0005 D246
+/// Pastes the text into the focused field and returns the receipt.
+pub fn Paster.paste(mut p: Paster, text: str, context: awaaz.core.TakeContext) -> awaaz.core.Receipt needs { KeyEvents, Pasteboard, OwnWrites, std.sys.Clock, std.Log } fails { PasteFailure } {
+    let previous = p.contents_to_restore()
+    let written = write_or_put_back(PasteboardContents.text(text), previous)?
+    let pid: Option<i32> = if context.focus is .Some(f) { .Some(f.pid) } else { .None }
+    OwnWrites.awaaz_will_write(pid)
+    KeyEvents.post(KeyStroke.command_v())?
+    let inserted_at_ms = std.sys.Clock.wall().ns.div_floor(1_000_000)
+    p.restores.push(PasteRestore { contents: previous, written, due_ns: std.sys.Clock.now() + p.restore_delay_ns })
+    std.Log.info("pasted ${std.text.grapheme_count(text)} characters into ${context.app_name ?? "unknown app"}")
+    let anchor_caret: Option<i64> = if context.focus is .Some(f) && f.caret is .Some(caret) {
+        .Some(caret + awaaz.core.utf16_len(text).to_i64())
+    } else { .None }
+    awaaz.core.Receipt {
+        app_name: context.app_name.clone()
+        bundle_id: context.app_bundle_id.clone()
+        text: text.clone()
+        inserted_at_ms
+        anchor_caret
+        pid
+    }
+}
+
+// ADR 0005 D247
+/// What was on the pasteboard before the paste, or before the one still on it.
+priv fn Paster.contents_to_restore(p: Paster) -> PasteboardContents needs { Pasteboard } {
+    let found = Pasteboard.contents().restorable()
+    if p.restores.is_empty() { return found }
+    let waiting = p.restores.len() - 1
+    if Pasteboard.change_count() != p.restores[waiting].written { return found }
+    p.restores[waiting].contents.clone()
+}
+
+/// When `restore_due` has something to do, on the monotonic clock.
+pub fn Paster.next_restore(p: Paster) -> Option<u64> { if p.restores.is_empty() { .None } else { .Some(p.restores[0].due_ns) } }
+
+/// Puts back what each paste due at `now_ns` replaced, unless something else was written since.
+pub fn Paster.restore_due(mut p: Paster, now_ns: u64) needs { Pasteboard, std.Log } {
+    while !p.restores.is_empty() && p.restores[0].due_ns <= now_ns {
+        let .Some(r) = (try p.restores.remove(0)).ok() else { return }
+        if Pasteboard.change_count() != r.written {
+            std.Log.info("pasteboard changed during the paste, leaving it alone")
+            continue
+        }
+        if (try Pasteboard.write(r.contents)) is .Err(e) { std.Log.error("restoring the pasteboard failed: $e") }
+    }
+}
+
+// ADR 0005 D245
+/// Leaves the text on the pasteboard for the person to paste themselves.
+pub fn copy_take(text: str) needs { Pasteboard, std.Log } fails { PasteFailure } {
+    let previous = Pasteboard.contents().restorable()
+    let _ = write_or_put_back(PasteboardContents.copied_take(text), previous)?
+    std.Log.info("copied ${std.text.grapheme_count(text)} characters to the pasteboard")
+}
+
+// ADR 0005 D244
+/// Puts the text on the pasteboard as an ordinary copy, which clipboard managers keep.
+pub fn copy_as_text(text: str) needs { Pasteboard, std.Log } fails { PasteFailure } {
+    let previous = Pasteboard.contents().restorable()
+    let _ = write_or_put_back(PasteboardContents.plain(text), previous)?
+    std.Log.info("copied ${std.text.grapheme_count(text)} characters to the pasteboard as text")
+}
+
+// ADR 0005 D143
+/// Writes `contents`, or puts `previous` back when the pasteboard refuses them.
+priv fn write_or_put_back(contents: PasteboardContents, previous: PasteboardContents) -> i64 needs { Pasteboard, std.Log } fails { PasteFailure } {
+    match try Pasteboard.write(contents) {
+        .Ok(count) => count
+        .Err(refusal) => {
+            if (try Pasteboard.write(previous)) is .Err(e) { std.Log.error("pasteboard not put back after a refused write: $e") }
+            fail refusal
+        }
+    }
+}
