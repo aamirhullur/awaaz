@@ -11,32 +11,66 @@ pub fn undo_paste(receipt: Option<awaaz.core.Receipt>) -> UndoOutcome needs { Fi
 // ADR 0005 D250
 /// Removes the last paste, and only when the undo guard proves it is still there; names the field it deleted from when it did.
 pub fn undo_naming_field(receipt: Option<awaaz.core.Receipt>) -> (UndoOutcome, Option<FieldRef>) needs { FieldEditing, KeyEvents, OwnWrites, std.sys.Clock, std.Log } {
-    let .Some(r) = receipt else { return (.NothingToUndo, .None) }
+    match begin_undo(receipt) {
+        .Over(outcome) => (outcome, .None)
+        .Selected(undo) => {
+            if !shows(undo.range, undo.target) { return refused(NOT_SHOWN) }
+            undo.delete()
+        }
+    }
+}
+
+const NOT_SHOWN: str = "The field did not show the pasted text selected."
+
+/// An undo whose text the field was asked to select, and may not show selected yet.
+pub struct SelectedUndo {
+    priv receipt: awaaz.core.Receipt
+    priv range: awaaz.core.Range
+    priv target: FieldRef
+    priv types_delete: bool
+    priv ends_ns: u64
+}
+
+pub enum UndoStart { Over(UndoOutcome), Selected(SelectedUndo) }
+
+/// The first half of an undo, for a loop that may not wait: `SelectedUndo.look` is the other.
+pub fn begin_undo(receipt: Option<awaaz.core.Receipt>) -> UndoStart needs { FieldEditing, OwnWrites, std.sys.Clock, std.Log } {
+    let .Some(r) = receipt else { return .Over(.NothingToUndo) }
     let focused = focused_for(r)
     let range = match UndoDecision.of(r, FieldEditing.frontmost_bundle_id(), focused) {
         .Delete(range) => range
-        .Refuse { reason } => return refused(reason)
+        .Refuse { reason } => return .Over(refused(reason).0)
     }
-    let .Some(field) = focused else { return refused("No element has keyboard focus.") }
+    let .Some(field) = focused else { return .Over(refused("No element has keyboard focus.").0) }
     // ADR 0005 D254
-    let .Some(target) = field.element else { return refused("The field changed before the deletion.") }
+    let .Some(target) = field.element else { return .Over(refused("The field changed before the deletion.").0) }
     OwnWrites.awaaz_will_write(r.pid)
-    if !FieldEditing.select(range, target) { return refused("The field would not select the pasted text.") }
-    if !shows(range, target) { return refused("The field did not show the pasted text selected.") }
+    if !FieldEditing.select(range, target) { return .Over(refused("The field would not select the pasted text.").0) }
+    .Selected(SelectedUndo { receipt: r.clone(), range, target, types_delete: !field.is_selected_text_settable || field.is_web_content, ends_ns: std.sys.Clock.now() + SELECTION_DEADLINE_NS })
+}
+
+/// Deletes once the field shows the selection, and gives up at the deadline; `.None` is to look again.
+pub fn SelectedUndo.look(u: SelectedUndo) -> Option<UndoOutcome> needs { FieldEditing, KeyEvents, std.sys.Clock, std.Log } {
+    if FieldEditing.selected_range(u.target) == .Some(u.range) { return .Some(u.delete().0) }
+    if std.sys.Clock.now() < u.ends_ns { return .None }
+    .Some(refused(NOT_SHOWN).0)
+}
+
+priv fn SelectedUndo.delete(u: SelectedUndo) -> (UndoOutcome, Option<FieldRef>) needs { FieldEditing, KeyEvents, std.Log } {
     // ADR 0005 D253
-    if !still_selects(range, target, r) { return refused("The field changed before the deletion.") }
-    if field.is_selected_text_settable && !field.is_web_content {
-        if !FieldEditing.replace_selection("", target) { return refused("The field refused the deletion.") }
+    if !still_selects(u.range, u.target, u.receipt) { return refused("The field changed before the deletion.") }
+    if !u.types_delete {
+        if !FieldEditing.replace_selection("", u.target) { return refused("The field refused the deletion.") }
     } else {
         // ADR 0005 D254
-        if FieldEditing.frontmost_bundle_id() != r.bundle_id { return refused("The field changed before the deletion.") }
+        if FieldEditing.frontmost_bundle_id() != u.receipt.bundle_id { return refused("The field changed before the deletion.") }
         if (try KeyEvents.post(KeyStroke.delete())) is .Err(e) {
             std.Log.error("undo failed: the Delete key could not be sent: $e")
             return (.Refused { reason: "The Delete key could not be sent." }, .None)
         }
     }
-    std.Log.info("undid a paste of ${std.text.grapheme_count(r.text)} characters")
-    (.Undone, .Some(target))
+    std.Log.info("undid a paste of ${std.text.grapheme_count(u.receipt.text)} characters")
+    (.Undone, .Some(u.target))
 }
 
 priv fn refused(reason: str) -> (UndoOutcome, Option<FieldRef>) needs { std.Log } {

@@ -6,6 +6,8 @@ pub struct PanelState {
     pub view: awaaz.screens.MeetingPanel = awaaz.screens.MeetingPanel {}
     /// Its bottom left corner on the screen.
     priv at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
+    /// When its lines last moved.
+    framed_ms: i64 = 0
     /// The menu asked for from the panel's corner.
     priv wants_menu: bool = false
 }

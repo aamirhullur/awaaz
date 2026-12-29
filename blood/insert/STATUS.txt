@@ -5,7 +5,7 @@ services.blood holds what the logic asks of the system: WatchedFields, InputCloc
 Ported
 CaretSurroundings, EditableField, FieldText, FieldWatchEngine, FieldWatchResult, FieldWindow, InsertionDecision, InsertionPolicy, KeyStroke, PasteFailure, PasteLocation, PasteboardContents, PastedText, UndoDecision, UndoOutcome, UndoPolicy, Undoer, WatchedRegion, WatchableField, FieldEdit, FieldEditing, FocusReading, KeyEventPosting, OwnWriteObserving, PasteboardWriting
     PasteLocation keeps the range and the units; `before`, `after`, `contextLength`, `field` and `pid` had no reader outside their own test.
-    Undoer waits for the selection on the calling thread (FieldEditing.wait_selection_change), so call it from a task of its own.
+    Undoer waits for the selection on the calling thread (FieldEditing.wait_selection_change), so call it from a task of its own. A loop calls begin_undo, then SelectedUndo.look until it answers.
 FieldWatcher    the inbox and the ticking are ported: `run` serves a channel, `handle` and `tick` serve a run loop. The thread, the CFRunLoop and the NSWorkspace observers are the Mac layer's; they send WatchMessage.
 Paster          the restore is a queue: the owner calls restore_due when next_restore says, in place of a sleeping Task for each paste. copy and copyAsText are free functions; a separate copy pasteboard is another Pasteboard layer around the call.
 Carrier         a state machine: the owner calls click, escape, pasted_by_hand and poll, and runs the attempts, in place of closures and Tasks. GlobalCarryEvents' click, drag and key rules are ClickTracker and CarryKey; its monitor is the Mac layer's.

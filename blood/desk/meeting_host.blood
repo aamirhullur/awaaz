@@ -379,7 +379,7 @@ fn Desk.do_watch(mut d: Desk, want: awaaz.models.CallWatcher.Want) needs { DeskH
 // Time.
 
 fn Desk.meeting_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
-    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { return .Some(wall_ms() + PANEL_FRAME_MS) }
+    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { return .Some(d.meeting.panel.framed_ms + PANEL_FRAME_MS) }
     match (d.meeting.due, d.app.call_watcher.next_due()) {
         (.Some(a), .Some(b)) => .Some(std.num.min(a, b))
         (.Some(a), .None) => .Some(a)
@@ -388,7 +388,10 @@ fn Desk.meeting_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
 }
 
 fn Desk.meeting_tick(mut d: Desk, now: i64) needs { DeskHost } {
-    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() { d.meeting.panel.view.list.frame(now) }
+    if d.meeting.panel.is_open && d.meeting.panel.view.list.moves_now() {
+        d.meeting.panel.framed_ms = now
+        d.meeting.panel.view.list.frame(now)
+    }
     if d.meeting.due is .Some(at) && at <= now { d.with_recorder({ mut r, moment => r.tick(moment) }) }
     if d.app.call_watcher.next_due() is .Some(at) && at <= now { d.app.call_watcher.tick(now) }
 }

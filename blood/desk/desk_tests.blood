@@ -225,3 +225,46 @@ test "a line that is no step is named" {
     assert (try read_steps("open nowhere")).is_err()
     assert (try read_steps("wait-for stored")).is_err()
 }
+
+test "Undo Last Take in the menu takes back what was pasted, once the field shows it selected" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let undone: Vec<Vec<Step>> = []
+        for n in 1..4 { undone.push(read_steps("say $speech\npress\nwait 600\nrelease\nwait-for stored $n\nwait-for idle\nmenu Undo Last Take")?) }
+        let rig = Rig.new(root)?
+        std.sync.Shared.with_mutex(rig.mac, { mut m => m.front = .Some(awaaz.take.FrontApp { pid: 1, bundle_id: .Some("com.example.notes"), name: .Some("Notes") }) })
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            for is_web in [false, true] {
+                std.sync.Shared.with_mutex(rig.mac, { mut m =>
+                    m.is_web = is_web
+                    m.shows_selection_after = 3
+                })
+                let s = Script.new(undone[d.stored].clone(), std.sys.Clock.now())
+                play(mut s, mut d, rig.hands, rig.wav)
+                assert failures(s) == []
+                assert d.undoing is .Some(_)
+                assert rig.field() == "hello from the desk "
+                assert run_until(mut d, rig.hands, { d => d.undoing is .None })
+                assert rig.field() == ""
+                assert d.takes.preview.phase is .Undone
+            }
+
+            // A field that never shows it keeps its text.
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.shows_selection_after = 1_000_000 })
+            let s = Script.new(undone[2].clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            assert run_until(mut d, rig.hands, { d => d.undoing is .None })
+            assert rig.field() == "hello from the desk "
+            assert d.takes.preview.phase == .Error(awaaz.models.PreviewPhase.UNDO_REFUSED_CAPTION)
+            d.release()
+        }
+        rig.release()
+    }
+}

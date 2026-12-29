@@ -167,8 +167,13 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.takes.dropped(attempt, move result, now)
         }
         .UndoLearned { ticket } => d.takes.learned_undone(ticket, false, now)
-        // Undo waits for the field's selection, which must not hold the loop: it comes with a thread of its own.
-        .Undo { ticket, .. } => d.takes.undone(ticket, .Refused { reason: "undo is not carried out yet" }, now)
+        .Undo { ticket, receipt } => match awaaz.insert.begin_undo(receipt) {
+            .Over(outcome) => d.takes.undone(ticket, outcome, now)
+            .Selected(undo) => {
+                d.undoing = .Some((ticket, undo))
+                d.look_at_undo(now)
+            }
+        }
         .CopyAsText { text } => {
             let is_copied = (try awaaz.insert.copy_as_text(text)).is_ok()
             d.takes.last_copied(is_copied, now)
@@ -227,6 +232,14 @@ fn reload_after(store: awaaz.store.TakeStore, mut history: awaaz.models.HistoryM
 fn the_context() -> awaaz.core.TakeContext needs { DeskHost } { awaaz.context.capture_context(awaaz.insert.FocusReading.snapshot(true), .None) }
 
 fn names_when(wanted: bool) -> Option<Vec<str>> needs { awaaz.insert.FocusReading } { if wanted { awaaz.insert.FocusReading.class_names() } else { .None } }
+
+/// Ends the undo under way once the field shows the text it selects.
+fn Desk.look_at_undo(mut d: Desk, now_ms: i64) -> Vec<awaaz.take.TakeCoordinator.Effect> needs { DeskHost } {
+    let .Some((ticket, undo)) = d.undoing.clone() else { return [] }
+    let .Some(outcome) = undo.look() else { return [] }
+    d.undoing = .None
+    d.takes.undone(ticket, outcome, now_ms)
+}
 
 /// The field in front as a drop or a paste again needs it.
 fn the_target() -> awaaz.take.TargetRead needs { DeskHost } {

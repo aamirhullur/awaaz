@@ -279,7 +279,7 @@ priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Ha
     let ears = awaaz.live.CarryEars.new(pipe)
     let shelf = PlayerShelf.new()
     provide {
-        LivePlayers(shelf, pipe), awaaz.live.LiveFields(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
+        LivePlayers(shelf, pipe), awaaz.live.LiveFields(side.fields), awaaz.live.LiveFieldEditing(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
         awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveMeetingSide(pipe), LiveOutside(side, run.root, run.plays_key, ears)
     } {
         run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() })

@@ -64,6 +64,13 @@ pub struct PretendMac {
     /// The folder an export goes to; `.None` cancels it.
     pub export_folder: Option<str> = .None
     pub permissions: awaaz.models.Permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted }
+    /// The app in front, whose field the text goes to; an undo needs its name.
+    pub front: Option<awaaz.take.FrontApp> = .None
+    /// The part of the field that is selected, and how often it is asked for before it shows.
+    selection: Option<awaaz.core.Range> = .None
+    pub shows_selection_after: u64 = 0
+    /// Whether the field is a web page's, where only the Delete key deletes.
+    pub is_web: bool = false
     playing: bool = false
 }
 
@@ -72,6 +79,15 @@ pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone()
 priv fn noted(m: std.sync.Shared<std.sync.Mutex<PretendMac>>, what: str) { std.sync.Shared.with_mutex(m, { mut p => p.asked.push(what.clone()) }) }
 
 priv const PRETEND_PID: i32 = 1
+priv const PRETEND_FIELD: awaaz.insert.FieldRef = awaaz.insert.FieldRef { pid: PRETEND_PID, id: 1 }
+
+priv fn PretendMac.replace_selected(mut p: PretendMac, text: str) {
+    let .Some(range) = p.selection else { return }
+    let lo = awaaz.core.byte_offset(p.field, range.lo)
+    let hi = awaaz.core.byte_offset(p.field, range.hi)
+    p.field = "${p.field[0..lo]}$text${p.field[hi..p.field.len()]}"
+    p.selection = .None
+}
 priv const PLAIN_TEXT: str = "public.utf8-plain-text"
 
 priv fn text_of(contents: awaaz.insert.PasteboardContents) -> str {
@@ -90,7 +106,7 @@ priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
 }
 
 pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
-    Outside, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    Outside, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
     needs { std.sys.Fs, std.sys.Clock, std.Log }
 {
     fn is_browser(app: str) -> bool { awaaz.core.Browsers.contains(app) }
@@ -101,7 +117,7 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn may_record() -> Option<bool> { .Some(true) }
     fn tracks_now() -> u64 { ticks_of(std.sys.Clock.now()) }
 
-    fn front() -> Option<awaaz.take.FrontApp> { .None }
+    fn front() -> Option<awaaz.take.FrontApp> { std.sync.Shared.with_mutex(m, { mut p => p.front.clone() }) }
     fn is_front(pid: i32) -> bool { pid == PRETEND_PID }
     fn return_focus() -> Option<i32> { .Some(PRETEND_PID) }
     fn pointer() -> Option<awaaz.core.Point> { .None }
@@ -149,6 +165,7 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     }
 
     fn post(stroke: awaaz.insert.KeyStroke) fails { awaaz.insert.PasteFailure } {
+        if stroke == awaaz.insert.KeyStroke.delete() { std.sync.Shared.with_mutex(m, { mut p => p.replace_selected("") }) }
         if stroke != awaaz.insert.KeyStroke.command_v() { return }
         let (root, text) = std.sync.Shared.with_mutex(m, { mut p =>
             let text = text_of(p.clipboard)
@@ -156,6 +173,35 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
             (p.root.clone(), text)
         })
         log_landing(root, text)
+    }
+    fn frontmost_bundle_id() -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => if p.front is .Some(app) { app.bundle_id.clone() } else { Option<str>.None } }) }
+    fn focused_field(pid: Option<i32>) -> Option<awaaz.insert.EditableField> {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            if p.has_field {
+                Option<awaaz.insert.EditableField>.Some(awaaz.insert.EditableField {
+                    is_editable: true, is_secure: false, is_selected_text_settable: true, value: .Some(p.field.clone()), is_web_content: p.is_web, element: .Some(PRETEND_FIELD), selection: p.selection
+                })
+            } else { Option<awaaz.insert.EditableField>.None }
+        })
+    }
+    fn select(range: awaaz.core.Range, f: awaaz.insert.FieldRef) -> bool {
+        std.sync.Shared.with_mutex(m, { mut p => p.selection = .Some(range) })
+        true
+    }
+    fn watch_selection(f: awaaz.insert.FieldRef) -> bool { false }
+    fn selected_range(f: awaaz.insert.FieldRef) -> Option<awaaz.core.Range> {
+        std.sync.Shared.with_mutex(m, { mut p =>
+            if p.shows_selection_after > 0 {
+                p.shows_selection_after -= 1
+                Option<awaaz.core.Range>.None
+            } else { p.selection }
+        })
+    }
+    fn wait_selection_change(f: awaaz.insert.FieldRef, timeout_ns: u64) -> bool { false }
+    fn unwatch_selection(f: awaaz.insert.FieldRef) {}
+    fn replace_selection(text: str, f: awaaz.insert.FieldRef) -> bool {
+        std.sync.Shared.with_mutex(m, { mut p => p.replace_selected(text) })
+        true
     }
     fn change_count() -> i64 { std.sync.Shared.with_mutex(m, { mut p => p.changes }) }
     fn contents() -> awaaz.insert.PasteboardContents { std.sync.Shared.with_mutex(m, { mut p => p.clipboard.clone() }) }

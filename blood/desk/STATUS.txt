@@ -1,13 +1,13 @@
 awaaz.desk: the app itself, on one ui.app.Runner loop
 
 STATE
-  Linux: checked, and tested with `blood test desk/` (8 tests): a whole take over the real encrypted
+  Linux: checked, and tested with `blood test desk/` (9 tests): a whole take over the real encrypted
   store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
   script that plays two takes; a person who clicks through every page, adds a word, turns two settings
   and finds them stored, dictates, sees the take on Today and Takes, deletes it and takes it back;
   a whole meeting (two WAV files as its tracks, words by loudness, two scripted voices) with a
   dictation in the middle; a meeting ended by quitting; the meeting panel; meetings started and stopped
-  by the button of the Meetings page and by the menu, with the page following them.
+  by the button of the Meetings page and by the menu, with the page following them; Undo Last Take.
   Linux, the loop itself: awaaz.deskshot runs run_loop, the threads and the windows over
   Runner.open_headless, and a step photographs a window. Every page, two sheets, six settings tabs, the
   pill, the meeting panel, the Meetings page during a call and the first three welcome steps were looked at, most in one of light and dark.
@@ -85,6 +85,7 @@ RULES LEARNED
   - The desk is the Runner's state and changes at each message, not after the turn: two letters typed
     in one turn were one letter when it waited. So it holds nothing linear, and the open store is in
     the Keeper: Desk.with_store and Desk.beside_store borrow it.
+  - A time in Desk.next_due must be one that comes. "Now plus 20 ms" never does: tick is not called.
   - `meeting start` in a script waits for the store, which opens on its own thread.
   - Scene.field_route knows only the field that has the caret. Fields are found by their role.
 
@@ -92,10 +93,13 @@ DIFFERENT FROM THE SWIFT APP
   - Its folder is Application Support/Awaaz-Blood and its bundle identifier com.razah.awaaz.blood, so
     it never opens the Swift app's store or settings. It asks for its own grants.
   - `--e2e` works in every build of it; Swift takes it in the end-to-end bundle only.
+  - Undo Last Take asks the field from the loop, where Swift asks another app from a thread. While the
+    field does not show the selection it is read every 20 ms, for the same 500 ms, where Swift hears
+    of the change; so a field that cannot be watched is tried until the end and not refused at once.
 
 LEFT OUT
-  - Undo Last Take, in the menu and beside a take, answers that it was refused. Learning from fixes,
-    RecordFirings and spoken announcements do nothing. CutWords gives the text back uncut.
+  - Learning from fixes, so that Undo Last Take never takes back a learned word; RecordFirings and
+    spoken announcements do nothing. CutWords gives the text back uncut.
   - Recording a new push-to-talk key ("cannot record a new key yet") and the global shortcuts.
   - Other apps' requests, the downloads of models, crash reports and updates.
   - Of meetings: the calendar (EventKit), so no title, people or names; the names on Google Meet's
@@ -120,6 +124,7 @@ TO CHECK ON A MAC
   - That the call's process tap and the meeting's own microphone run beside a dictation's.
   - That the panel's window takes clicks and the wheel without taking the keys, and hangs under the
     item; that a click on the item reaches the loop once its menu is off it.
+  - Undo Last Take in a native field and in a web page: LiveFieldEditing is checked as IR only.
   - Whether two sets of the decoder and joint (one with each encoder) cost memory worth saving.
   - The menu bar item, pop-up menus (they hold the loop while open), the pill's panel and its clicks
     through, playing audio, the folder chooser, the login item and the Dock setting: IR only.
