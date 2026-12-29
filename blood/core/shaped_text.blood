@@ -1,0 +1,149 @@
+namespace awaaz.core
+
+/// What wrote a span.
+@derive(Eq, Hash, Show)
+pub enum ShapedSpan.Origin {
+    /// Copied from the transcript as the engine heard it.
+    Heard
+    /// A dictionary word the matcher wrote over heard words; `term` is as the person wrote it in their dictionary or a replacement.
+    Matcher { term: str }
+    /// A replacement's written side, over the words its spoken side matched.
+    Replacement(Replacement)
+    /// A snippet's text, over the words of its trigger.
+    Snippet(Snippet)
+    /// A line break a spoken command put in, or a mark a spoken list put in, over the words that asked for it.
+    Command
+    /// A word the cleanup rewrote, over the word as heard: the capital of a sentence whose first word it removed. Its letters line up with the heard word's one for one.
+    Cleanup
+}
+
+// ADR 0008 D146
+/// Whether each byte of the span sits where its heard counterpart does, so a part of it maps onto the transcript by offset.
+pub fn ShapedSpan.Origin.keeps_heard_places(o: ShapedSpan.Origin) -> bool { o is .Heard | .Cleanup }
+
+/// One part of shaped text and where it came from. Ranges are UTF-8 bytes.
+@derive(Eq, Hash, Show)
+pub struct ShapedSpan {
+    /// Where the span sits in the shaped text.
+    pub range: Range
+    pub origin: ShapedSpan.Origin
+    /// The transcript part the span came from: the same text for a heard span, else the words the pass wrote over; empty when none.
+    pub heard_range: Range
+}
+
+// ADR 0009 D172
+/// Text the shaping passes made from what the engine heard, with where each part of it came from. Ranges are UTF-8 bytes.
+@derive(Eq, Hash, Show)
+pub struct ShapedText {
+    /// The engine's transcript, before any pass.
+    pub heard: str
+    /// The text after the passes.
+    pub text: str
+    /// Consecutive spans that cover `text` exactly, in order.
+    pub spans: Vec<ShapedSpan>
+    /// The transcript ranges a pass took out of the text with nothing written over them, in the order they were removed.
+    pub removed: Vec<Range> = []
+}
+
+/// The transcript as heard, before any pass: one heard span over all of it.
+pub fn ShapedText.from_heard(move heard: str) -> ShapedText {
+    let all = Range { lo: 0, hi: heard.len() }
+    let spans: Vec<ShapedSpan> = []
+    if !all.is_empty() { spans.push(ShapedSpan { range: all, origin: .Heard, heard_range: all }) }
+    let text = heard.clone()
+    ShapedText { heard, text, spans, removed: [] }
+}
+
+/// Whether `span` shares at least one byte with `range`, or holds an empty `range`.
+priv fn covers(span: ShapedSpan, range: Range) -> bool {
+    if range.is_empty() { span.range.contains(range.lo) } else { span.range.overlaps(range) }
+}
+
+/// The spans that share at least one byte with `range`, or the one that holds an empty `range`.
+pub fn ShapedText.spans_overlapping(t: ShapedText, range: Range) -> Vec<view ShapedSpan> {
+    let out: Vec<view ShapedSpan> = []
+    for i in 0..t.spans.len() {
+        let span: view ShapedSpan = t.spans[i]
+        if covers(span, range) { out.push(span) }
+    }
+    out
+}
+
+/// The transcript range the text in `range` was copied from; `.None` when any part came from a pass that changed its letters' places, or `range` is not wholly inside the text.
+pub fn ShapedText.heard_range(t: ShapedText, range: Range) -> Option<Range> {
+    if range.hi > t.text.len() { return .None }
+    // ADR 0008 D14
+    let found: Option<Range> = .None
+    for span in t.spans {
+        if !covers(span, range) { continue }
+        if !span.origin.keeps_heard_places() { return .None }
+        let lo = span.heard_range.lo + (std.num.max(range.lo, span.range.lo) - span.range.lo)
+        let hi = span.heard_range.lo + (std.num.min(range.hi, span.range.hi) - span.range.lo)
+        found = match found {
+            .None => .Some(Range { lo, hi })
+            .Some(before) => {
+                if before.hi != lo { return .None }
+                .Some(Range { lo: before.lo, hi })
+            }
+        }
+    }
+    found
+}
+
+/// The transcript text in `range`, a range of `heard`.
+pub fn ShapedText.heard_text(t: ShapedText, range: Range) -> view str { slice(t.heard, range) }
+
+/// The shaped text in `range`, a range of `text`.
+pub fn ShapedText.text_in(t: ShapedText, range: Range) -> view str { slice(t.text, range) }
+
+/// `s` in `range`, cut to its ends; empty when an end cuts a character in two.
+pub fn slice(s: view str, range: Range) -> view str {
+    let lo = std.num.min(range.lo, s.len())
+    let hi = std.num.max(lo, std.num.min(range.hi, s.len()))
+    if s.is_char_boundary(lo) && s.is_char_boundary(hi) { s[lo..hi] } else { s[0..0] }
+}
+
+@derive(std.Json)
+priv struct ReplacementPayload { _0: Replacement }
+@derive(std.Json)
+priv struct SnippetPayload { _0: Snippet }
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv enum OriginWire {
+    Heard
+    Matcher { term: str }
+    Replacement { @std.Json(flatten) payload: ReplacementPayload }
+    Snippet { @std.Json(flatten) payload: SnippetPayload }
+    Command
+    Cleanup
+}
+
+impl std.Json for ShapedSpan.Origin {
+    fn to_json(x: ShapedSpan.Origin, mut out: [u8], mut at: u64) {
+        match x {
+            .Heard => put_case(mut out, mut at, "heard")
+            .Matcher(term) => put_case_with(mut out, mut at, "matcher", "term", term)
+            .Replacement(r) => put_case_with(mut out, mut at, "replacement", "_0", r)
+            .Snippet(s) => put_case_with(mut out, mut at, "snippet", "_0", s)
+            .Command => put_case(mut out, mut at, "command")
+            .Cleanup => put_case(mut out, mut at, "cleanup")
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> ShapedSpan.Origin fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> ShapedSpan.Origin fails { std.json.Bad } {
+        let w: OriginWire = std.Json.from_json_at(bytes, mut at, depth)?
+        match move w {
+            .Heard => .Heard
+            .Matcher(term) => .Matcher(term)
+            .Replacement(p) => .Replacement(p._0)
+            .Snippet(p) => .Snippet(p._0)
+            .Command => .Command
+            .Cleanup => .Cleanup
+        }
+    }
+    fn absent() -> ShapedSpan.Origin fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "an origin", found: .Missing }
+    }
+}

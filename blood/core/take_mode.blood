@@ -1,0 +1,40 @@
+namespace awaaz.core
+
+/// How a take turns speech into text: cleaned up, verbatim, or applied to a selection.
+@derive(Eq, Show)
+pub enum TakeMode {
+    /// Clean the transcript up with the writer before inserting it.
+    Dictate
+    /// Insert the transcript as heard with only the spoken commands applied: no replacements, snippets or writing.
+    Raw
+    /// Rewrite the selected text according to the spoken instruction.
+    Rewrite { selection: str }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv enum TakeModeWire { Dictate, Raw, Rewrite { selection: str } }
+
+impl std.Json for TakeMode {
+    fn to_json(x: TakeMode, mut out: [u8], mut at: u64) {
+        match x {
+            .Dictate => put_case(mut out, mut at, "dictate")
+            .Raw => put_case(mut out, mut at, "raw")
+            .Rewrite(selection) => put_case_with(mut out, mut at, "rewrite", "selection", selection)
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> TakeMode fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> TakeMode fails { std.json.Bad } {
+        let w: TakeModeWire = std.Json.from_json_at(bytes, mut at, depth)?
+        match move w {
+            .Dictate => .Dictate
+            .Raw => .Raw
+            .Rewrite(selection) => .Rewrite(selection)
+        }
+    }
+    fn absent() -> TakeMode fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a take mode", found: .Missing }
+    }
+}

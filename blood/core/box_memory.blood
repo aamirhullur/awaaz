@@ -1,0 +1,109 @@
+namespace awaaz.core
+
+/// One remembered box of one app.
+@derive(Eq, Show)
+pub struct BoxMemory.Box {
+    pub print: BoxPrint
+    pub pastes: i64
+    pub last_used_ms: i64
+}
+
+// ADR 0005 D206
+/// The text box each app's takes go into, learned from successful pastes: per app, up to `PER_APP` boxes with how often a take landed in each.
+@derive(Eq, std.Json)
+pub struct BoxMemory {
+    /// An app's boxes, most used first.
+    pub boxes: Map<str, Vec<BoxMemory.Box>>
+    /// The app names, for the Settings list.
+    pub names: Map<str, str>
+}
+
+/// An app with a trusted box: its bundle id, its name and its most used box.
+pub struct BoxMemory.TrustedApp { pub bundle_id: str, pub name: str, pub box: BoxMemory.Box }
+
+/// How many boxes an app keeps; the least used goes when a new one comes.
+pub const BoxMemory.PER_APP: u64 = 3
+/// How many pastes before a box is used to land a take.
+pub const BoxMemory.TRUSTED_AFTER: i64 = 3
+/// The defaults key the memory was kept under before it moved into the store.
+pub const BoxMemory.LEGACY_DEFAULTS_KEY: str = "awaaz.landing.boxes"
+
+pub fn BoxMemory.new() -> BoxMemory { BoxMemory { boxes: Map.new(), names: Map.new() } }
+
+/// Counts a paste into the box `print` in the app `bundle_id`.
+pub fn BoxMemory.record(mut m: BoxMemory, move print: BoxPrint, bundle_id: str, name: Option<str>, at_ms: i64) {
+    if !print.is_distinctive() { return }
+    let list = m.boxes.remove(bundle_id) ?? []
+    let known = list.find_index { b => b.print.matches(print) }
+    if known is .Some(i) {
+        list[i].pastes += 1
+        list[i].last_used_ms = at_ms
+        // ADR 0005 D40
+        list[i].print = print
+    } else {
+        list.push(BoxMemory.Box { print, pastes: 1, last_used_ms: at_ms })
+    }
+    list.sort_by { a, b => if a.pastes != b.pastes { b.pastes.cmp(a.pastes) } else { b.last_used_ms.cmp(a.last_used_ms) } }
+    list.truncate(BoxMemory.PER_APP)
+    m.boxes.insert(bundle_id.clone(), list)
+    if name is .Some(n) { m.names.insert(bundle_id.clone(), n.clone()) }
+}
+
+/// The boxes of `bundle_id` trusted enough to land a take in, most used first.
+pub fn BoxMemory.trusted(m: BoxMemory, bundle_id: str) -> Vec<BoxPrint> {
+    let .Some(list) = m.boxes.get_view_str(bundle_id) else { return [] }
+    let out: Vec<BoxPrint> = []
+    for b in list {
+        if b.pastes >= BoxMemory.TRUSTED_AFTER { out.push(b.print.clone()) }
+    }
+    out
+}
+
+/// The apps with a trusted box, for the Settings list, the apps with the most pastes first.
+pub fn BoxMemory.trusted_apps(m: BoxMemory) -> Vec<BoxMemory.TrustedApp> {
+    let out: Vec<BoxMemory.TrustedApp> = []
+    for bundle_id in m.boxes.keys_view() {
+        let .Some(list) = m.boxes.get_view_str(bundle_id) else { continue }
+        if list.is_empty() || list[0].pastes < BoxMemory.TRUSTED_AFTER { continue }
+        let name = m.names.get_cloned_str(bundle_id) ?? bundle_id.clone()
+        out.push(BoxMemory.TrustedApp { bundle_id: bundle_id.clone(), name, box: list[0].clone() })
+    }
+    out.sort_by { a, b => if a.box.pastes != b.box.pastes { b.box.pastes.cmp(a.box.pastes) } else { b.name.cmp(a.name) } }
+    out
+}
+
+/// Forgets everything learned in `bundle_id`.
+pub fn BoxMemory.forget(mut m: BoxMemory, bundle_id: str) {
+    let _ = m.boxes.remove(bundle_id)
+    let _ = m.names.remove(bundle_id)
+}
+
+/// The memory left in the defaults by an earlier build, if any.
+pub fn BoxMemory.legacy() -> Option<BoxMemory> needs { Defaults } {
+    let .Some(data) = Defaults.data(BoxMemory.LEGACY_DEFAULTS_KEY) else { return .None }
+    (try std.json.decode_bytes<BoxMemory>(data)).ok()
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct BoxWire { print: BoxPrint, pastes: i64, last_used: SwiftDate }
+
+impl std.Json for BoxMemory.Box {
+    fn to_json(x: BoxMemory.Box, mut out: [u8], mut at: u64) {
+        let m = JsonObject {}
+        m.put(mut out, mut at, "print", x.print)
+        m.put(mut out, mut at, "pastes", x.pastes)
+        m.put(mut out, mut at, "lastUsed", SwiftDate { ms: x.last_used_ms })
+        m.end(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> BoxMemory.Box fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> BoxMemory.Box fails { std.json.Bad } {
+        let w: BoxWire = std.Json.from_json_at(bytes, mut at, depth)?
+        BoxMemory.Box { print: w.print, pastes: w.pastes, last_used_ms: w.last_used.ms }
+    }
+    fn absent() -> BoxMemory.Box fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "a box", found: .Missing }
+    }
+}

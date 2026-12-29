@@ -1,0 +1,70 @@
+namespace awaaz.core
+
+/// The bundle identifier prefixes of the listed browsers.
+pub const Browsers.BUNDLE_IDS: [str; 12] = [
+    "com.google.Chrome", "com.apple.Safari", "company.thebrowser.Browser",
+    "org.mozilla.firefox", "com.brave.Browser", "com.microsoft.edgemac", "net.imput.helium",
+    "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "app.zen-browser.zen",
+    "company.thebrowser.dia", "org.chromium.Chromium",
+]
+
+// ADR 0005 D13
+/// The web browsers Awaaz knows: a listed one by bundle identifier, matched by prefix so its helpers, web apps, betas and nightlies count, or any Chromium browser by its bundle. Holds the bundles already read.
+pub struct Browsers { priv probed: Map<str, Browsers.Probe> }
+
+@derive(Copy)
+priv struct Browsers.Probe { changed_ns: Option<i64>, is_chromium: bool }
+
+pub fn Browsers.new() -> Browsers { Browsers { probed: Map.new() } }
+
+/// Whether `bundle_id` is a listed browser or one of its helpers.
+pub fn Browsers.contains(bundle_id: str) -> bool {
+    for prefix in Browsers.BUNDLE_IDS {
+        if bundle_id.starts_with(prefix) { return true }
+    }
+    false
+}
+
+/// Whether the app `bundle_id`, at `app` when known, is a browser: listed, or a Chromium browser read once from the outermost app bundle around `app`. Reads the disk; keep it off the main thread.
+pub fn Browsers.contains_at(mut b: Browsers, bundle_id: str, app: Option<str>) -> bool needs { std.sys.Fs } {
+    if Browsers.contains(bundle_id) { return true }
+    let .Some(path) = app else { return false }
+    let bundle = outermost_app(path)
+    // ADR 0005 D13
+    let changed_ns: Option<i64> = match try std.sys.Fs.stat(bundle) {
+        .Ok(st) => .Some(st.modified.ns)
+        .Err(_) => .None
+    }
+    if b.probed.get_cloned_str(bundle) is .Some(known) && known.changed_ns == changed_ns {
+        return known.is_chromium
+    }
+    let found = is_chromium(bundle)
+    b.probed.insert_str_view(bundle, Browsers.Probe { changed_ns, is_chromium: found })
+    found
+}
+
+// ADR 0005 D13
+priv fn is_chromium(app: str) -> bool needs { std.sys.Fs } {
+    let frameworks = "$app/Contents/Frameworks"
+    for framework in std.sys.Fs.list(frameworks) ?? [] {
+        if !framework.name.ends_with(".framework") { continue }
+        let versions = "$frameworks/${framework.name}/Versions"
+        for version in std.sys.Fs.list(versions) ?? [] {
+            if (try std.sys.Fs.stat("$versions/${version.name}/Helpers/app_mode_loader")) is .Ok(st) && st.mode & 0o111 != 0 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The path up to and with its first part that ends in `.app`, or the whole path.
+priv fn outermost_app(path: view str) -> view str {
+    let from: u64 = 0
+    while from < path.len() {
+        let end = path.find_from("/", from) ?? path.len()
+        if path[from..end].ends_with(".app") { return path[0..end] }
+        from = end + 1
+    }
+    path
+}
