@@ -345,7 +345,9 @@ import Testing
         #expect(CallApps.service(atHost: "meet.google.com") == .meet)
         #expect(CallApps.service(atHost: "app.slack.com") == .slackHuddle)
         #expect(CallApps.service(atHost: "us06web.zoom.us") == .zoom)
+        #expect(CallApps.service(atHost: "example.zoomgov.com") == .zoom)
         #expect(CallApps.service(atHost: "teams.microsoft.com") == .teams)
+        #expect(CallApps.service(atHost: "teams.cloud.microsoft") == .teams)
         #expect(CallApps.service(atHost: "docs.google.com") == nil)
         #expect(CallApps.service(atHost: "notzoom.us") == nil)
     }

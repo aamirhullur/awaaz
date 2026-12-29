@@ -91,7 +91,7 @@ public struct CalendarEvent: Sendable, Equatable {
     // ADR 0017 D27
     // ADR 0017 D31
     /// The call services its location, link or notes name.
-    public let services: Set<CallService>
+    public let services: Set<CallApps.Service>
 
     // ADR 0017 D31
     /// Creates an event; `location`, `url` and `notes` are read for `services` and not kept.
@@ -112,8 +112,8 @@ public struct CalendarEvent: Sendable, Equatable {
         self.externalID = externalID
         self.calendarID = calendarID
         services = [location, url?.absoluteString, notes].compactMap(\.self).reduce(
-            CallService.placed(in: location ?? "")
-        ) { $0.union(CallService.linked(in: $1)) }
+            CallApps.Service.placed(in: location ?? "")
+        ) { $0.union(CallApps.Service.linked(in: $1)) }
     }
 
     // ADR 0017 D60

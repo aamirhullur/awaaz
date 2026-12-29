@@ -41,15 +41,20 @@ public enum CallApps {
             self == .slackHuddle ? "Slack huddle" : "\(title) call"
         }
 
-        var hosts: [String] {
+        // ADR 0017 D33
+        private var hosts: [String] {
             switch self {
             case .meet: ["meet.google.com"]
             case .slackHuddle: ["app.slack.com"]
             case .teams: ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"]
-            case .zoom: ["app.zoom.us", "zoom.us"]
+            case .zoom: ["zoom.us", "zoomgov.com"]
             case .facetime: ["facetime.apple.com"]
             case .webex: ["webex.com"]
             }
+        }
+
+        func isAt(host: String) -> Bool {
+            hosts.contains { host == $0 || host.hasSuffix("." + $0) }
         }
     }
 
@@ -79,8 +84,6 @@ public enum CallApps {
     /// The service a browser tab on `host` carries, nil for any other site.
     public static func service(atHost host: String) -> Service? {
         let host = host.lowercased()
-        return Service.allCases.first { service in
-            service.hosts.contains { host == $0 || host.hasSuffix("." + $0) }
-        }
+        return Service.allCases.first { $0.isAt(host: host) }
     }
 }
