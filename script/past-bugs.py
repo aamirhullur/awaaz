@@ -15,6 +15,7 @@ import sys
 
 USAGE = "usage: past-bugs.py [--replay]"
 SELF = "script/past-bugs.py"
+FLAGS = "Sources/Awaaz/App/LaunchFlag.swift"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -94,13 +95,20 @@ def child_inherits_output(text, code):
             yield found.start()
 
 
+def job_flags():
+    """The jobs in the table isHeadlessLaunch asks, LaunchFlag.all (ADR 0010 D109)."""
+    with open(os.path.join(ROOT, FLAGS), encoding="utf-8") as table:
+        return set(re.findall(r'"(--[a-z-]+)": \.init\(\.job\b', table.read()))
+
+
 def unlisted_headless_flag(text, code):
     runs = re.search(r"func runReplay\(\)[^{]*\{", code)
     listed = re.search(r"var isHeadlessLaunch\b[^{]*\{", code)
     if not runs or not listed:
         return
     flag = r'"(--[a-z-]+)"'
-    known = set(re.findall(flag, text[listed.end():close(code, listed.end() - 1)]))
+    body = text[listed.end():close(code, listed.end() - 1)]
+    known = job_flags() if "LaunchFlag.startsJob" in body else set(re.findall(flag, body))
     end = close(code, runs.end() - 1)
     for found in re.finditer(r"\b(if|guard)\b[^{\n]*(?:argument\(after:|arguments\.contains\()[^\n]*", code[runs.end():end]):
         start = runs.end() + found.start()
@@ -282,7 +290,7 @@ RULES = [
          {"Sources/AwaazAudio/SystemAudioProbe.swift": (1, "stopped before the probe ends"),
           "Sources/AwaazRelaunch/RelaunchWatch.swift": (2, "the relaunch helper, whose own output is /dev/null")}),
     Rule("unlisted-headless-flag", ["f73cd883"], "Sources/Awaaz/App/", unlisted_headless_flag,
-         "the flag runs a job without the app, so isHeadlessLaunch must name it, or the whole app opens around the job"),
+         "the flag runs a job without the app, so LaunchFlag.all must call it a job, or the whole app opens around the job"),
     Rule("rewrites-all", ["36135901"], "Sources/AwaazStore/", rewrites_all,
          "deleting every child row to insert them again rewrites and redraws what did not change; write the difference"),
     Rule("fixed-delay", ["36dc1806"], "Sources/", matches(r"\b(?:Task|Thread)\.sleep\b"),
