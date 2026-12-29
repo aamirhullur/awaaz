@@ -1,0 +1,25 @@
+namespace awaaz.writing
+
+test "an atom keeps its key, its mark and what surrounds them" {
+    let text = "Hello, \"yes.\"\n(It's) 3.5 caf\u{C9}! \u{130}x I\u{2019}m"
+    let b: [u8] = text
+    let atoms: Vec<Atom> = []
+    Atom.scan(text, mut atoms)
+    assert atoms.len() == 7
+    assert atoms[0].reads(short("hello")) && atoms[0].mark == ',' && atoms[0].is_capitalized
+    assert atoms[1].reads(short("yes")) && atoms[1].mark == '.' && atoms[1].mark_at == 11
+    assert atoms[2].has_break_before && atoms[2].reads(short("its")) && atoms[2].mark == 0
+    assert atoms[2].is_capitalized && atoms[2].word(b) == "it's"
+    assert atoms[3].is_all_digits && atoms[3].reads(short("35")) && atoms[3].mark == 0
+    assert atoms[4].key_count == 4 && atoms[4].key_len == 5 && atoms[4].mark == '!'
+    assert atoms[4].other_at == atoms[4].mark_at
+    assert atoms[5].reads(short("ix")) && atoms[5].is_capitalized
+    assert atoms[6].is_pronoun_i(b) && !atoms[2].is_pronoun_i(b)
+}
+
+test "capitals" {
+    assert (capitalized("'hello,") ?? "") == "'Hello,"
+    assert capitalized("iPhone") is .None && capitalized("5pm") is .None && capitalized("Now") is .None
+    assert capitalized("\u{DF}a") is .None
+    assert (capitalized("\u{E9}t\u{E9}") ?? "") == "\u{C9}t\u{E9}"
+}
