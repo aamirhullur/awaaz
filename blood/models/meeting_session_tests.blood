@@ -1,0 +1,554 @@
+namespace awaaz.models
+
+const CALL_ID_APP: str = "com.example.call"
+const CALL_BEGAN: i64 = REFERENCE_DATE + 800_000_000_000
+
+fn session_recording(n: u64, app: Option<str>) -> MeetingRecording {
+    let name: Option<str> = if app is .Some(id) { .Some(if id == EMBER { "Ember" } else { "Call" }) } else { .None }
+    MeetingRecording { id: uuid_at(n), app_bundle_id: app.clone(), app_name: name, started_at_ms: CALL_BEGAN }
+}
+fn session_of(app: Option<str>, was_found: bool) -> MeetingSession {
+    let s = MeetingSession.new()
+    let source: MeetingSource = if app is .Some(id) { if was_found { .Found { app: id.clone(), name: "Call" } } else { .Chosen { app: id.clone(), name: "Ember" } } } else { .EveryApp }
+    assert s.starting(source)
+    s.began(MeetingSession.Begun { recording: session_recording(1, app), was_found, is_browser: false }, CALL_BEGAN)
+    s
+}
+fn found_session() -> MeetingSession { session_of(.Some(CALL_ID_APP.clone()), true) }
+fn all_sound_session() -> MeetingSession { session_of(.None, false) }
+
+fn after_call(seconds: f64) -> i64 { CALL_BEGAN + (seconds * 1000.0).to_i64() }
+/// What the session asked for since the last look.
+fn MeetingSession.asked(mut s: MeetingSession) -> Vec<MeetingSession.Want> { std.mem.take(mut s.wants) }
+/// How the call ended, if it did.
+fn stops(wants: [MeetingSession.Want]) -> Vec<Option<awaaz.store.MeetingRecord.Ending>> {
+    let out: Vec<Option<awaaz.store.MeetingRecord.Ending>> = []
+    for want in wants { if want is .Stop { ending } { out.push(ending) } }
+    out
+}
+fn has_stopped(mut s: MeetingSession) -> bool { let wants = s.asked(); stops(wants).len() == 1 && s.phase is .Stopping(_) }
+fn ended_quiet(mut s: MeetingSession) -> bool { let wants = s.asked(); stops(wants) == [Option.Some(.Quiet)] }
+fn grant_ticket(wants: [MeetingSession.Want]) -> u64 {
+    for want in wants { if want is .CheckGrant { ticket } { return ticket } }
+    0
+}
+fn window_ticket(wants: [MeetingSession.Want]) -> u64 {
+    for want in wants { if want is .ReadWindow { ticket } { return ticket } }
+    0
+}
+
+// ADR 0017 D50
+test "an app chosen by hand ends by the microphone only once seen there" {
+    let s = session_of(.Some(EMBER.clone()), false)
+    s.call_app(false, false, after_call(1.0))
+    s.tick(after_call(301.0))
+    // An app never seen on the microphone has not left it.
+    assert s.is_recording()
+    s.call_app(true, false, after_call(301.0))
+    s.call_app(false, false, after_call(302.0))
+    s.tick(after_call(316.9))
+    assert s.is_recording()
+    s.tick(after_call(317.0))
+    assert has_stopped(mut s)
+}
+
+// ADR 0017 D53
+test "a meeting no one speaks in for fifteen minutes ends on its own and says why" {
+    let s = all_sound_session()
+    assert (s.recording() is .Some(shown) && shown.app_bundle_id is .None && shown.app_name is .None)
+    s.tick(after_call(899.0))
+    assert s.is_recording()
+    s.tick(after_call(900.0))
+    assert ended_quiet(mut s)
+}
+
+// ADR 0017 D53
+test "speech on either track holds off the quiet end" {
+    let tracks: [awaaz.meetings.Track; 2] = [.You, .Call]
+    for track in tracks {
+        let s = all_sound_session()
+        s.tick(after_call(600.0))
+        s.spoke(track, after_call(600.0))
+        s.tick(after_call(1200.0))
+        // 20 min in, but only 10 since someone spoke.
+        assert s.is_recording()
+        s.tick(after_call(1500.0))
+        assert ended_quiet(mut s)
+    }
+}
+
+// ADR 0017 D53
+test "a pause longer than the quiet end does not end the meeting" {
+    let s = all_sound_session()
+    s.pause(CALL_BEGAN)
+    s.tick(after_call(1200.0))
+    assert s.is_recording()
+    let wants = s.asked()
+    assert stops(wants).is_empty()
+}
+
+// ADR 0017 D53
+test "after a resume the quiet end counts from the resume" {
+    let s = all_sound_session()
+    s.pause(CALL_BEGAN)
+    s.tick(after_call(1200.0))
+    s.resume(after_call(1200.0))
+    s.tick(after_call(2099.0))
+    assert s.is_recording()
+    s.tick(after_call(2100.0))
+    assert ended_quiet(mut s)
+}
+
+// ADR 0017 D53
+test "an app seen on the microphone ends by the microphone not by quiet" {
+    let s = session_of(.Some(EMBER.clone()), false)
+    s.call_app(true, false, CALL_BEGAN)
+    s.tick(after_call(1200.0))
+    assert s.is_recording()
+}
+
+// ADR 0011 D398
+test "a failed start keeps which start failed" {
+    let s = MeetingSession.new()
+    assert s.starting(.EveryApp)
+    assert !s.starting(.EveryApp)
+    s.start_failed(.Microphone, .EveryApp)
+    assert s.failed == .Some(FailedStart { failure: .Microphone, source: .EveryApp })
+    assert s.phase == .Idle
+    assert s.starting(.EveryApp) && s.failed is .None
+}
+
+// ADR 0017 D10
+test "the meeting ends fifteen seconds after the call app leaves the microphone" {
+    let s = found_session()
+    s.call_app(false, false, CALL_BEGAN)
+    s.tick(after_call(14.0))
+    assert s.is_recording()
+    s.tick(after_call(15.0))
+    assert has_stopped(mut s)
+}
+
+// ADR 0017 D10
+test "a call app back inside the grace keeps the meeting going" {
+    let s = found_session()
+    s.call_app(false, false, CALL_BEGAN)
+    s.tick(after_call(10.0))
+    s.call_app(true, false, after_call(10.0))
+    s.spoke(.Call, after_call(10.0))
+    // Call speech alone starts no grace.
+    s.tick(after_call(70.0))
+    assert s.is_recording()
+    s.call_app(false, false, after_call(70.0))
+    s.tick(after_call(85.0))
+    assert has_stopped(mut s)
+}
+
+// ADR 0017 D10
+test "a muted call app that still plays keeps the meeting going" {
+    let s = found_session()
+    s.call_app(false, false, CALL_BEGAN)
+    s.call_app(false, true, after_call(5.0))
+    s.tick(after_call(65.0))
+    // Muted, the call app still plays the others.
+    assert s.is_recording()
+    s.call_app(false, false, after_call(65.0))
+    s.tick(after_call(79.0))
+    assert s.is_recording()
+    s.tick(after_call(80.0))
+    assert has_stopped(mut s)
+}
+
+// ADR 0017 D10
+test "a call app that only plays ends the meeting two quiet minutes after the call was heard" {
+    let s = found_session()
+    s.call_app(false, true, CALL_BEGAN)
+    s.tick(after_call(60.0))
+    s.spoke(.Call, after_call(60.0))
+    // Speech on the call track starts the two minutes over.
+    s.tick(after_call(60.0 + 134.0))
+    assert s.is_recording()
+    s.tick(after_call(60.0 + 135.0))
+    assert has_stopped(mut s)
+}
+
+// ADR 0017 D10
+test "a muted call that keeps talking never ends" {
+    let s = found_session()
+    s.call_app(false, false, CALL_BEGAN)
+    for turn in 0i64..5 {
+        s.spoke(.Call, CALL_BEGAN + turn * 14_000)
+        s.tick(CALL_BEGAN + (turn + 1) * 14_000)
+        assert s.is_recording()
+    }
+}
+
+// ADR 0017 D19
+test "while paused the end waits for resume" {
+    let s = found_session()
+    s.call_app(false, false, CALL_BEGAN)
+    s.pause(CALL_BEGAN)
+    // Paused, Awaaz cannot hear whether the call went quiet.
+    s.tick(after_call(30.0))
+    assert s.is_recording()
+    s.resume(after_call(30.0))
+    s.tick(after_call(44.0))
+    assert s.is_recording()
+    s.tick(after_call(45.0))
+    assert has_stopped(mut s)
+}
+
+fn is_skip(want: MeetingSession.Want, track: awaaz.meetings.Track) -> bool { if want is .Skip { track: given, .. } { given == track } else { false } }
+fn is_keep(want: MeetingSession.Want, track: awaaz.meetings.Track) -> bool { if want is .Keep { track: given, .. } { given == track } else { false } }
+fn holds_dictation(e: MeetingExcerpt) -> bool { e.rows.any({ row => row.content is .Dictation }) }
+
+// ADR 0017 D19
+test "a take while paused does not reopen the You track" {
+    let s = found_session()
+    s.pause(after_call(0.5))
+    let paused = s.asked()
+    assert paused.any({ want => is_skip(want, .You) }) && paused.any({ want => is_skip(want, .Call) })
+    s.dictation_began(after_call(1.0))
+    s.dictation_ended(after_call(3.0))
+    assert s.asked().is_empty()
+    s.resume(after_call(6.5))
+    assert s.asked().any({ want => is_keep(want, .You) })
+    assert !holds_dictation(s.excerpt)
+}
+
+// ADR 0017 D15
+test "two dictations at once leave the track out until both end" {
+    let s = found_session()
+    let _ = s.asked()
+    s.dictation_began(after_call(1.0))
+    s.dictation_began(after_call(2.0))
+    assert s.asked() == [MeetingSession.Want.Skip { track: .You, at_ms: after_call(1.0) }]
+    assert holds_dictation(s.excerpt) && s.excerpt.rows.len() == 1
+    s.dictation_ended(after_call(3.0))
+    assert s.asked().is_empty()
+    s.dictation_ended(after_call(4.0))
+    assert s.asked() == [MeetingSession.Want.Keep { track: .You, at_ms: after_call(4.0) }]
+    s.dictation_ended(after_call(5.0))
+    assert s.asked().is_empty()
+}
+
+test "a mark flags its line and shows its tag for a moment" {
+    let s = MeetingSession.new()
+    assert s.mark_offset(CALL_BEGAN) is .None
+    s = found_session()
+    s.stored([heard_line(.Call, 0.5, "Welcome to Awaaz.", .None)], [1], .None, after_call(4.0))
+    let .Some(at) = s.mark_offset(after_call(4.0)) else { assert false; return }
+    assert at == 4.0
+    s.marked(at, s.minute, after_call(4.0))
+    assert s.marked_minute == .Some(0)
+    assert s.excerpt.flagged().len() == 1 && s.excerpt.flagged().contains(s.excerpt.rows[0].id)
+    s.tick(after_call(5.499))
+    assert s.marked_minute == .Some(0)
+    s.tick(after_call(5.5))
+    assert s.marked_minute is .None
+    s.pause(after_call(6.0))
+    // No mark while paused.
+    assert s.mark_offset(after_call(6.0)) is .None
+    s.stop(.None)
+    assert s.next_due() is .None
+}
+
+// ADR 0017 D22
+test "the call's lines and marks leave the panel when it ends" {
+    let s = found_session()
+    s.stored([heard_line(.Call, 0.5, "Welcome to Awaaz.", .None)], [1], .None, after_call(4.0))
+    s.marked(4.0, 0, after_call(4.0))
+    assert !s.excerpt.flagged().is_empty()
+    s.stop(.None)
+    let _ = s.closed()
+    s.sorting()
+    assert s.phase is .Sorting(_)
+    assert s.excerpt.rows.is_empty() && s.excerpt.flagged().is_empty()
+    assert s.lines_stored == 1
+    assert !s.ended(uuid_at(2))
+    assert s.ended(uuid_at(1))
+    assert s.phase == .Idle
+}
+
+// ADR 0017 D20
+test "the minute counts only while a meeting records" {
+    let s = found_session()
+    assert s.minute == 0
+    s.tick(after_call(59.0))
+    assert s.minute == 0
+    s.tick(after_call(60.0))
+    assert s.minute == 1
+    s.pause(after_call(60.0))
+    s.tick(after_call(120.0))
+    // Paused, the call goes on.
+    assert s.minute == 2
+    s.resume(after_call(120.0))
+    s.stop(.None)
+    // Nothing wakes between calls.
+    assert s.next_due() is .None
+    s.tick(after_call(720.0))
+    assert s.minute == 2
+}
+
+// ADR 0017 D46
+test "a call awaaz may not hear says so within seconds and offers its settings" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    assert !s.call_unheard()
+    let wants = s.asked()
+    s.grant_checked(grant_ticket(wants), .Some(false))
+    assert s.call_unheard()
+    let menu = MeetingMenu { phase: s.phase.clone(), calendar: .Denied, now_ms: CALL_BEGAN, call_unheard: s.call_unheard() }
+    assert menu_items(menu) == [menu_line("Recording Call call, 0:00"), menu_line("Awaaz can't hear the call."), .AudioSettings, .Stop]
+    // The line clears once the call is heard.
+    s.heard(.Sounding, after_call(5.0))
+    assert s.hearing == .Heard && !s.call_unheard()
+    s.heard(.Silent, after_call(20.0))
+    assert s.hearing == .Heard && s.asked().is_empty()
+}
+
+// ADR 0017 D46
+test "a silent call awaaz may hear never says it and is checked once" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    let wants = s.asked()
+    s.grant_checked(grant_ticket(wants), .Some(true))
+    assert s.hearing == .Quiet
+    s.heard(.Silent, after_call(30.0))
+    let later = s.asked()
+    assert grant_ticket(later) == 0
+}
+
+// ADR 0017 D46
+test "a check that never answers gives up without the line" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    let wants = s.asked()
+    s.tick(after_call(5.9))
+    assert s.hearing == .Checking
+    s.tick(after_call(6.0))
+    assert s.hearing == .Quiet
+    assert s.asked() == [MeetingSession.Want.DropGrantCheck]
+    s.grant_checked(grant_ticket(wants), .Some(false))
+    assert s.hearing == .Quiet
+}
+
+// ADR 0017 D46
+test "a denied check whose tone starts late still shows the line" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    let wants = s.asked()
+    s.tick(after_call(5.1))
+    s.grant_checked(grant_ticket(wants), .Some(false))
+    assert s.call_unheard()
+}
+
+fn MeetingSession.next_call(mut s: MeetingSession, n: u64) {
+    s.stop(.None)
+    let _ = s.closed()
+    let .Some(shown) = s.recording() else { assert false; return }
+    assert s.ended(shown.id)
+    let _ = s.asked()
+    assert s.starting(.Found { app: CALL_ID_APP.clone(), name: "Call" })
+    s.began(MeetingSession.Begun { recording: session_recording(n, .Some(CALL_ID_APP.clone())), was_found: true, is_browser: false }, CALL_BEGAN)
+}
+
+// ADR 0017 D46
+test "a late answer for one recording never reaches the next" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    let first = s.asked()
+    s.next_call(2)
+    s.heard(.Silent, after_call(4.0))
+    let second = s.asked()
+    s.grant_checked(grant_ticket(first), .Some(false))
+    assert s.hearing == .Checking
+    s.grant_checked(grant_ticket(second), .Some(true))
+    assert s.hearing == .Quiet
+}
+
+// ADR 0017 D46
+test "stopping quitting or the other side speaking ends the check" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    s.stop(.None)
+    assert s.asked().contains(.DropGrantCheck)
+    let quit = found_session()
+    quit.heard(.Silent, after_call(3.0))
+    quit.end_at_quit()
+    assert quit.asked().contains(.DropGrantCheck)
+    assert quit.phase == .Idle
+    let spoken = found_session()
+    spoken.heard(.Silent, after_call(3.0))
+    let wants = spoken.asked()
+    spoken.heard(.Sounding, after_call(3.5))
+    assert spoken.asked().contains(.DropGrantCheck)
+    // A no that lands after the call sounds never shows the line.
+    spoken.grant_checked(grant_ticket(wants), .Some(false))
+    assert spoken.hearing == .Heard && !spoken.call_unheard()
+}
+
+// ADR 0017 D46
+test "silence that arrives as the recording stops starts no check" {
+    let s = found_session()
+    s.stop(.None)
+    s.heard(.Silent, after_call(4.0))
+    let wants = s.asked()
+    assert grant_ticket(wants) == 0
+    assert s.hearing == .Waiting
+}
+
+// ADR 0017 D46
+test "the line goes with the recording" {
+    let s = found_session()
+    s.heard(.Silent, after_call(3.0))
+    let wants = s.asked()
+    s.grant_checked(grant_ticket(wants), .Some(false))
+    s.stop(.None)
+    let _ = s.closed()
+    assert !s.call_unheard()
+    assert s.ended(uuid_at(1))
+    assert menu_items(MeetingMenu { phase: s.phase.clone(), calendar: .Denied, now_ms: CALL_BEGAN, call_unheard: s.call_unheard() }) == [MeetingMenu.Item.RecordByHand(.EveryApp)]
+}
+
+// ADR 0017 D25
+test "the call window is read again each minute" {
+    let s = found_session()
+    let first = s.asked()
+    assert window_ticket(first) != 0
+    assert s.window_read(window_ticket(first), awaaz.words.ScreenWords.new())
+    s.tick(after_call(59.0))
+    assert s.asked().is_empty()
+    s.tick(after_call(60.0))
+    let second = s.asked()
+    assert window_ticket(second) != 0
+    s.stop(.None)
+    let _ = s.closed()
+    let _ = s.asked()
+    s.tick(after_call(660.0))
+    // Nothing reads the window between calls.
+    assert s.asked().is_empty()
+}
+
+test "a paused meeting does not read the call window and resume reads it again" {
+    let s = found_session()
+    let first = s.asked()
+    assert s.window_read(window_ticket(first), awaaz.words.ScreenWords.new())
+    s.pause(after_call(5.5))
+    s.tick(after_call(60.0))
+    assert s.minute == 1
+    let paused = s.asked()
+    assert window_ticket(paused) == 0
+    s.resume(after_call(61.0))
+    let resumed = s.asked()
+    assert window_ticket(resumed) != 0
+}
+
+test "a browser call a language with no dictionary and names on screen turned off read no window" {
+    let begun: [(bool, bool, bool); 3] = [(true, true, true), (false, false, true), (false, true, false)]
+    for (is_browser, uses_dictionary, uses_screen_words) in begun {
+        let s = MeetingSession.new()
+        s.uses_screen_words = uses_screen_words
+        s.began(MeetingSession.Begun { recording: session_recording(1, .Some(CALL_ID_APP.clone())), was_found: true, is_browser, uses_dictionary }, CALL_BEGAN)
+        assert s.asked().is_empty()
+    }
+}
+
+test "a read for an earlier call does not apply to the next one" {
+    let s = found_session()
+    let first = s.asked()
+    s.next_call(2)
+    assert !s.window_read(window_ticket(first), awaaz.words.ScreenWords.new())
+    assert s.reads_window()
+}
+
+test "a read that lands while paused is not used" {
+    let s = found_session()
+    let first = s.asked()
+    s.pause(after_call(5.0))
+    assert !s.window_read(window_ticket(first), awaaz.words.ScreenWords.new())
+    assert !s.reads_window()
+    s.resume(after_call(6.0))
+    let resumed = s.asked()
+    assert window_ticket(resumed) != 0
+}
+
+test "a read in flight across pause and resume is dropped and the window read again" {
+    let s = found_session()
+    let first = s.asked()
+    s.pause(after_call(1.0))
+    s.resume(after_call(2.0))
+    let crossed = s.asked()
+    assert window_ticket(crossed) == 0
+    assert !s.window_read(window_ticket(first), awaaz.words.ScreenWords.new())
+    let again = s.asked()
+    assert window_ticket(again) != 0
+    assert s.window_read(window_ticket(again), awaaz.words.ScreenWords.new())
+}
+
+test "a read that crossed a pause starts no read while the meeting stops" {
+    let s = found_session()
+    let first = s.asked()
+    s.pause(after_call(1.0))
+    s.resume(after_call(2.0))
+    s.stop(.None)
+    let _ = s.asked()
+    assert !s.window_read(window_ticket(first), awaaz.words.ScreenWords.new())
+    assert !s.reads_window()
+    assert s.asked().is_empty()
+}
+
+// ADR 0017 D60
+test "an event names the call and its people until its calendar is turned off" {
+    let s = found_session()
+    assert s.wants_event()
+    let context = awaaz.meetings.MeetingEventContext { title: .Some("Kestrel weekly sync"), people: ["Mira Castellanos", "Tamsin Hale"], companies: ["Kestrel"], invited: .Some("Tamsin Hale") }
+    s.stored([heard_line(.Call, 10.0, "hello", .None)], [1], .None, after_call(12.0))
+    assert s.matched(context, .Some("work"), .None) == .Some("Kestrel weekly sync")
+    assert !s.wants_event()
+    assert s.event_title is .None
+    s.titled(uuid_at(9), "Another call")
+    assert s.event_title is .None
+    s.titled(uuid_at(1), "Kestrel weekly sync")
+    assert s.event_title == .Some("Kestrel weekly sync")
+    assert s.excerpt.rows[0].name() == .Some("Tamsin Hale")
+    s.calendars_off.insert("work")
+    s.use_event(.None)
+    assert s.event_context() is .None
+    assert s.excerpt.rows[0].name() is .None
+    s.calendars_off.clear()
+    s.use_event(.None)
+    s.stop(.None)
+    assert s.closed() is .Some(_)
+    // The names and the title go with the meeting.
+    assert s.event_context() is .None
+    assert s.ended(uuid_at(1)) && s.event_title is .None
+}
+
+// ADR 0017 D45
+test "Meet's roster goes to the panel and its marks name the lines" {
+    let s = MeetingSession.new()
+    s.began(MeetingSession.Begun { recording: session_recording(1, .Some(EMBER.clone())), was_found: true, is_browser: true }, CALL_BEGAN)
+    let calls = MeetCalls.new()
+    calls.receive(meet_roster(["You", "Tam Hale", "Ines Okafor"]), 1, CALL_BEGAN)
+    assert s.meet_changed(calls.record(CALL_BEGAN, after_call(1.0)), after_call(1.0))
+    assert s.people == ["Ines Okafor", "Tam Hale"]
+    assert !s.meet_changed(calls.record(CALL_BEGAN, after_call(1.0)), after_call(1.0))
+    calls.receive(meet_speaking("Tam Hale", after_call(10.0)), 1, after_call(10.0))
+    calls.receive(meet_stopped("Tam Hale", after_call(11.0)), 1, after_call(11.0))
+    s.stored([heard_line(.Call, 10.0, "hello", .None)], [1], calls.record(CALL_BEGAN, after_call(12.0)), after_call(12.0))
+    assert s.excerpt.rows[0].name() == .Some("Tam Hale")
+}
+
+test "the people line keeps the list format" {
+    assert people_items(3, .American) == [PeopleItem { before: "With ", person: .Some(0), after: ", " }, PeopleItem { person: .Some(1), after: ", and " }, PeopleItem { person: .Some(2) }]
+    assert people_items(2, .American) == [PeopleItem { before: "With ", person: .Some(0), after: " and " }, PeopleItem { person: .Some(1) }]
+    assert people_items(1, .American) == [PeopleItem { before: "With ", person: .Some(0) }]
+    let names = ["You", "Priya", "Dev", "Bo"]
+    for style in [DateStyle.American, .British] {
+        for count in 1u64..5 {
+            let line = ""
+            for item in people_items(count, style) { line.push("${item.before}${names[item.person ?? 0]}${item.after}") }
+            assert line == "With ${and_list(names[0..count], style)}"
+        }
+    }
+}

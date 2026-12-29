@@ -1,0 +1,22 @@
+namespace awaaz.models
+
+// ADR 0011 D373
+/// One person of a meeting's "With You, Priya, and Bo" line, with the words around them.
+@derive(Eq, Show)
+pub struct PeopleItem {
+    pub before: str = ""
+    /// The person's place in the list; `.None` when the line names nobody.
+    pub person: Option<u64> = .None
+    pub after: str = ""
+}
+
+/// The line for `count` people, a name a piece so that each can be a button; `style` decides the last comma.
+pub fn people_items(count: u64, style: DateStyle) -> Vec<PeopleItem> {
+    if count == 0 { return [PeopleItem { before: "With " }] }
+    let out: Vec<PeopleItem> = Vec.with_capacity(count)
+    for i in 0..count {
+        let after = if i + 1 == count { "" } else if i + 2 < count { ", " } else if count > 2 && style == .American { ", and " } else { " and " }
+        out.push(PeopleItem { before: if i == 0 { "With " } else { "" }, person: .Some(i), after })
+    }
+    out
+}

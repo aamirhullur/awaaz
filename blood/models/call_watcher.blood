@@ -1,0 +1,434 @@
+namespace awaaz.models
+
+// ADR 0017 D39
+/// Watches the apps on the microphone for a call to ask about or start. It is told what happened and when; what the Mac must do for it waits in `wants`.
+pub struct CallWatcher {
+    pub calls: Vec<awaaz.meetings.CallWatch.Call> = []
+    /// The call the panel asks about, and the calendar event it is taken for.
+    pub asking: Option<awaaz.meetings.CallWatch.Call> = .None
+    // ADR 0017 D54
+    pub asking_event: Option<str> = .None
+    /// What the host keeps up to date.
+    pub world: CallWatcher.World = CallWatcher.World {}
+    /// What the host does next and answers, in order; it empties the list.
+    pub wants: Vec<CallWatcher.Want> = []
+    priv watch: awaaz.meetings.CallWatch
+    priv now_ms: i64 = 0
+    priv apps: Set<str> = Set.new()
+    priv seen: Option<awaaz.audio.AudioUse> = .None
+    priv tickets: u64 = 0
+    /// Each app checked, and whether it is a browser.
+    priv browsers: Map<str, bool> = Map.new()
+    priv probing: Set<str> = Set.new()
+    /// The tab each browser on the microphone was in as it took it.
+    priv tabs: Map<str, BrowserTab> = Map.new()
+    /// When each call off the microphone is over, by the call's id.
+    priv graces: Map<str, CallGrace> = Map.new()
+    /// When each browser's tab is forgotten.
+    priv forgets: Map<str, i64> = Map.new()
+    /// When each app has held the microphone long enough.
+    priv holding: Map<str, i64> = Map.new()
+    priv steady: Set<str> = Set.new()
+    /// A start that waits for the store to open, and whether the person asked for it.
+    priv held: Option<HeldStart> = .None
+    priv quitting: Set<str> = Set.new()
+    priv is_starting: bool = false
+    /// The calendar read under way for each app.
+    priv reads: Map<str, u64> = Map.new()
+    /// The events around each app's take of the microphone.
+    priv schedules: Map<str, Vec<awaaz.meetings.CalendarEvent>> = Map.new()
+}
+
+pub struct CallWatcher.World {
+    /// The open apps that can hold a call.
+    pub open: Vec<CallApp.User> = []
+    pub rules: Map<str, awaaz.core.CallRule> = Map.new()
+    // ADR 0017 D60
+    /// The calendars the person turned off.
+    pub calendars_off: Set<str> = Set.new()
+    pub meeting_runs: bool = false
+    /// Whether the store is open.
+    pub can_start: bool = true
+}
+
+@derive(Eq, Show)
+pub enum CallWatcher.Want {
+    /// Is the app a browser? `probed` answers.
+    Probe { bundle_id: str, pid: i32 }
+    // ADR 0017 D48
+    /// Which site is the browser's front tab on? `tab_read` answers.
+    ReadTab { bundle_id: str, pid: i32, ticket: u64 }
+    // ADR 0017 D54
+    /// Which events are between these times? `calendar_read` answers, only with access.
+    ReadCalendar { bundle_id: str, ticket: u64, from_ms: i64, to_ms: i64 }
+    /// Record the call; `started` answers.
+    Start { call: awaaz.meetings.CallWatch.Call, event: Option<str>, by_rule: bool }
+    // ADR 0017 D56
+    /// Say that a call was recorded by its rule.
+    Kept { call: awaaz.meetings.CallWatch.Call, event: Option<str> }
+}
+
+priv struct BrowserTab { ticket: u64, service: Option<awaaz.meetings.CallApps.Service> }
+priv struct CallGrace { due_ms: i64, call: awaaz.meetings.CallWatch.Call }
+priv struct HeldStart { call: awaaz.meetings.CallWatch.Call, is_kept: bool }
+
+// ADR 0017 D34
+/// How long an app must hold the microphone before its call is asked about or started.
+pub const CallWatcher.HOLD_MS: i64 = 2000
+/// How long a call may be off the microphone before it is over.
+pub const CALL_END_GRACE_MS: i64 = 15_000
+
+pub fn CallWatcher.new(own_bundle_id: str) -> CallWatcher { CallWatcher { watch: awaaz.meetings.CallWatch.new(own_bundle_id, NEVER_CALL_IDS) } }
+
+// ADR 0017 D39
+/// Forgets what was on the microphone and every timer, as when watching is turned off.
+pub fn CallWatcher.stop(mut w: CallWatcher) {
+    w.graces.clear()
+    w.forgets.clear()
+    w.holding.clear()
+    w.reads.clear()
+    w.steady.clear()
+    w.schedules.clear()
+    w.tabs.clear()
+    w.seen = .None
+}
+
+// ADR 0011 D387
+pub fn CallWatcher.may_ask(w: CallWatcher) -> bool { !w.world.meeting_runs && !w.is_starting && w.held is .None }
+
+// ADR 0017 D35
+/// Whether the ask may offer to record every call like this one.
+pub fn CallWatcher.takes_always(w: CallWatcher, call: awaaz.meetings.CallWatch.Call) -> bool { w.watch.takes_always(call) }
+
+/// A meeting began or ended.
+pub fn CallWatcher.meeting(mut w: CallWatcher, is_running: bool, now_ms: i64) {
+    w.now_ms = now_ms
+    // ADR 0017 D54
+    if is_running { w.reads.clear() }
+    if w.is_starting || w.held is .Some(_) { return }
+    let next = w.watch.meeting(is_running, w.world.rules)
+    w.act(next)
+}
+
+/// The person closed the ask.
+pub fn CallWatcher.answered(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call, now_ms: i64) {
+    w.now_ms = now_ms
+    w.answer(call, false)
+}
+
+// ADR 0017 D34
+priv fn CallWatcher.answer(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call, keeps: bool) {
+    let next = w.watch.answered(call, keeps, w.world.rules)
+    w.stop_asking(call)
+    w.act(next)
+}
+
+priv fn CallWatcher.stop_asking(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call) {
+    let is_asked = if w.asking is .Some(asked) { asked == call } else { false }
+    if !is_asked { return }
+    w.asking = .None
+    w.asking_event = .None
+}
+
+// ADR 0017 D40
+/// The person said yes to the ask.
+pub fn CallWatcher.keep(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call, now_ms: i64) {
+    w.now_ms = now_ms
+    w.answer(call, true)
+    w.reads.clear()
+    if w.world.can_start { w.start(call, false) } else { w.held = .Some(HeldStart { call: call.clone(), is_kept: true }) }
+}
+
+// ADR 0017 D39
+/// The store opened: a held start goes on if its rule still says so.
+pub fn CallWatcher.starts_allowed(mut w: CallWatcher, now_ms: i64) {
+    w.now_ms = now_ms
+    let waiting = std.mem.take(mut w.held)
+    let .Some(HeldStart { call, is_kept }) = move waiting else { return }
+    if is_kept || (w.world.rules.get(call.rule_key()) ?? .Ask) is .Always {
+        w.start(call, !is_kept)
+        return
+    }
+    w.watch.not_started(call)
+    w.look_again()
+}
+
+// ADR 0017 D39
+/// The rules in `world` changed.
+pub fn CallWatcher.rules_changed(mut w: CallWatcher, now_ms: i64) {
+    w.now_ms = now_ms
+    w.evaluate()
+}
+
+// ADR 0017 D39
+/// Takes a report of the apps on the microphone.
+pub fn CallWatcher.saw(mut w: CallWatcher, move use_: awaaz.audio.AudioUse, now_ms: i64) {
+    w.now_ms = now_ms
+    let was_unheard: Vec<str> = []
+    if w.seen is .Some(seen) {
+        if seen.recording == use_.recording && seen.unheard == use_.unheard { return }
+        was_unheard = seen.unheard.clone()
+    }
+    let apps: Set<str> = Set.with_capacity(use_.recording.len())
+    for id in use_.recording { apps.insert(id.clone()) }
+    w.quitting.retain({ id => apps.contains(id) })
+    // ADR 0017 D49
+    for id in was_unheard { if !use_.unheard.contains(id) && apps.contains(id) && w.apps.contains(id) && w.is_browser(id) && !w.tabs.contains(id) { w.tabs.insert(id.clone(), unread_tab()) } }
+    for id in w.apps.items() {
+        if apps.contains(id) { continue }
+        if w.is_browser(id) && w.service_in(id) is .None {
+            w.tabs.insert(id.clone(), unread_tab())
+            w.forgets.insert(id.clone(), now_ms + CALL_END_GRACE_MS)
+        }
+        // ADR 0017 D34
+        w.let_go(id)
+    }
+    for id in use_.recording {
+        if w.apps.contains(id) { continue }
+        let _ = w.forgets.remove(id)
+        w.start_hold(id)
+    }
+    w.seen = .Some(move use_)
+    w.apps = move apps
+    w.evaluate()
+}
+
+/// A tab nothing will read: its browser is asked about under its own name.
+priv fn unread_tab() -> BrowserTab { BrowserTab { ticket: 0, service: .None } }
+
+priv fn CallWatcher.is_browser(w: CallWatcher, bundle_id: str) -> bool { w.browsers.get(bundle_id) ?? false }
+
+priv fn CallWatcher.service_in(w: CallWatcher, bundle_id: str) -> Option<awaaz.meetings.CallApps.Service> {
+    if w.tabs.get_view(bundle_id) is .Some(tab) { return tab.service }
+    .None
+}
+
+// ADR 0017 D34
+/// An app quit; its call ends at once, though the microphone may still report it.
+pub fn CallWatcher.quit(mut w: CallWatcher, bundle_id: str, now_ms: i64) {
+    w.now_ms = now_ms
+    if w.apps.contains(bundle_id) { w.quitting.insert(bundle_id.clone()) }
+    w.let_go(bundle_id)
+    let _ = w.tabs.remove(bundle_id)
+    let _ = w.forgets.remove(bundle_id)
+    let next = w.watch.quit(bundle_id, w.world.rules)
+    w.act(next)
+    w.calls = w.watch.calls.clone()
+}
+
+// ADR 0017 D39
+/// An app opened, perhaps again while the microphone still reports the copy that quit.
+pub fn CallWatcher.launched(mut w: CallWatcher, bundle_id: str, now_ms: i64) {
+    w.now_ms = now_ms
+    if !w.quitting.remove(bundle_id) { return }
+    w.start_hold(bundle_id)
+    w.evaluate()
+}
+
+// ADR 0017 D34
+priv fn CallWatcher.start_hold(mut w: CallWatcher, bundle_id: str) { w.holding.insert(bundle_id.clone(), w.now_ms + CallWatcher.HOLD_MS) }
+
+priv fn CallWatcher.let_go(mut w: CallWatcher, bundle_id: str) {
+    let _ = w.holding.remove(bundle_id)
+    let _ = w.reads.remove(bundle_id)
+    let _ = w.steady.remove(bundle_id)
+    let _ = w.schedules.remove(bundle_id)
+}
+
+priv enum WatchTimer { Hold { bundle_id: str }, Forget { bundle_id: str }, Grace { id: str } }
+
+/// When `tick` is next due.
+pub fn CallWatcher.next_due(w: CallWatcher) -> Option<i64> { if w.next_timer() is .Some((due, _)) { .Some(due) } else { .None } }
+
+priv fn CallWatcher.next_timer(w: CallWatcher) -> Option<(i64, WatchTimer)> {
+    let first: Option<(i64, WatchTimer)> = .None
+    let least = std.i64.MAX
+    for id in w.holding.keys_view() {
+        let due = w.holding.get(id) ?? least
+        if due < least {
+            least = due
+            first = .Some((due, .Hold { bundle_id: id.clone() }))
+        }
+    }
+    for id in w.forgets.keys_view() {
+        let due = w.forgets.get(id) ?? least
+        if due < least {
+            least = due
+            first = .Some((due, .Forget { bundle_id: id.clone() }))
+        }
+    }
+    for grace in w.graces.values_view() {
+        if grace.due_ms < least {
+            least = grace.due_ms
+            first = .Some((least, .Grace { id: grace.call.id() }))
+        }
+    }
+    first
+}
+
+/// Fires every timer due by `now_ms`, each at its own time.
+pub fn CallWatcher.tick(mut w: CallWatcher, now_ms: i64) {
+    loop {
+        let next = w.next_timer()
+        let .Some((due, timer)) = move next else { break }
+        if due > now_ms { break }
+        w.now_ms = due
+        w.fire(timer)
+    }
+    w.now_ms = now_ms
+}
+
+priv fn CallWatcher.fire(mut w: CallWatcher, timer: WatchTimer) {
+    match timer {
+        .Hold { bundle_id } => {
+            let _ = w.holding.remove(bundle_id)
+            if !w.apps.contains(bundle_id) || w.quitting.contains(bundle_id) { return }
+            w.steady.insert(bundle_id.clone())
+            w.evaluate()
+        }
+        // ADR 0017 D49
+        .Forget { bundle_id } => {
+            let _ = w.forgets.remove(bundle_id)
+            if !w.apps.contains(bundle_id) && w.service_in(bundle_id) is .None { let _ = w.tabs.remove(bundle_id) }
+        }
+        .Grace { id } => {
+            let ended = w.graces.remove(id)
+            let .Some(grace) = move ended else { return }
+            let next = w.watch.grace_ended(grace.call, w.world.rules)
+            w.act(next)
+        }
+    }
+}
+
+// ADR 0017 D54
+priv fn CallWatcher.read_calendar(mut w: CallWatcher, bundle_id: str) {
+    w.tickets += 1
+    w.reads.insert(bundle_id.clone(), w.tickets)
+    w.wants.push(.ReadCalendar { bundle_id: bundle_id.clone(), ticket: w.tickets, from_ms: w.now_ms, to_ms: w.now_ms + CALENDAR_AHEAD_MS })
+}
+
+priv const CALENDAR_AHEAD_MS: i64 = 180_000
+
+/// The events a calendar read found; one that was dropped since is ignored.
+pub fn CallWatcher.calendar_read(mut w: CallWatcher, bundle_id: str, ticket: u64, move events: Vec<awaaz.meetings.CalendarEvent>) {
+    if (w.reads.get(bundle_id) ?? 0) != ticket { return }
+    let _ = w.reads.remove(bundle_id)
+    w.schedules.insert(bundle_id.clone(), move events)
+}
+
+pub fn CallWatcher.has_schedule(w: CallWatcher, bundle_id: str) -> bool { w.schedules.contains(bundle_id) }
+
+// ADR 0017 D54
+priv fn CallWatcher.event_for(w: CallWatcher, call: awaaz.meetings.CallWatch.Call) -> Option<str> {
+    let .Some(events) = w.schedules.get_view(call.bundle_id) else { return .None }
+    // ADR 0017 D60
+    let on: Vec<awaaz.meetings.CalendarEvent> = []
+    for event in events { if !event.is_off(w.world.calendars_off) { on.push(event.clone()) } }
+    if awaaz.meetings.EventMatch.asked_event(w.now_ms, call.bundle_id, w.is_browser(call.bundle_id), on) is .Some(found) { return .Some(found.title.clone()) }
+    .None
+}
+
+priv fn CallWatcher.evaluate(mut w: CallWatcher) {
+    let users: Vec<awaaz.meetings.CallWatch.MicUser> = []
+    let wants: Vec<CallWatcher.Want> = []
+    let ids = w.apps.items()
+    ids.sort()
+    for id in ids {
+        if w.quitting.contains(id) { continue }
+        let .Some(at) = w.world.open.find_index({ user => user.app.bundle_id == id && user.app.can_hold_a_call() }) else { continue }
+        let pid = w.world.open[at].app.pid
+        let known: Option<bool> = if w.browsers.contains(id) { .Some(w.is_browser(id)) } else { .None }
+        if known is .None {
+            if w.probing.insert(id.clone()) { wants.push(.Probe { bundle_id: id.clone(), pid }) }
+        } else if known == .Some(true) && !w.tabs.contains(id) && w.was_heard(id) {
+            // ADR 0017 D48
+            w.tickets += 1
+            w.tabs.insert(id.clone(), BrowserTab { ticket: w.tickets, service: .None })
+            wants.push(.ReadTab { bundle_id: id.clone(), pid, ticket: w.tickets })
+        }
+        // ADR 0017 D35
+        let is_steady = w.steady.contains(id) && known is .Some(_)
+        users.push(awaaz.meetings.CallWatch.MicUser { bundle_id: id.clone(), name: w.world.open[at].name.clone(), is_browser: known ?? false, tab: w.service_in(id), is_steady })
+    }
+    for want in move wants { w.wants.push(move want) }
+    let next = w.watch.mic_users(users, w.world.rules)
+    w.act(next)
+    w.calls = w.watch.calls.clone()
+    // ADR 0017 D54
+    if !w.may_ask() { return }
+    let unread: Vec<str> = []
+    for call in w.calls { if w.holding.contains(call.bundle_id) && !w.reads.contains(call.bundle_id) && !w.schedules.contains(call.bundle_id) { unread.push(call.bundle_id.clone()) } }
+    for id in unread { w.read_calendar(id) }
+}
+
+/// Whether the watch heard the app take the microphone.
+priv fn CallWatcher.was_heard(w: CallWatcher, bundle_id: str) -> bool { if w.seen is .Some(seen) { !seen.unheard.contains(bundle_id) } else { false } }
+
+/// The answer to a `Probe`.
+pub fn CallWatcher.probed(mut w: CallWatcher, bundle_id: str, is_browser: bool, now_ms: i64) {
+    w.now_ms = now_ms
+    let _ = w.probing.remove(bundle_id)
+    w.browsers.insert(bundle_id.clone(), is_browser)
+    if w.apps.contains(bundle_id) { w.evaluate() }
+}
+
+/// The host of the tab a `ReadTab` found; the tab of an earlier take, or on no call site, names nothing.
+pub fn CallWatcher.tab_read(mut w: CallWatcher, bundle_id: str, ticket: u64, host: Option<str>, now_ms: i64) {
+    w.now_ms = now_ms
+    let is_wanted = if w.tabs.get_view(bundle_id) is .Some(tab) { tab.ticket == ticket } else { false }
+    let .Some(site) = host else { return }
+    let service = awaaz.meetings.CallApps.service_at_host(site)
+    if !is_wanted || service is .None { return }
+    w.tabs.insert(bundle_id.clone(), BrowserTab { ticket, service })
+    w.evaluate()
+}
+
+/// Asks the watch what to do now that a start is no longer in the way.
+priv fn CallWatcher.look_again(mut w: CallWatcher) {
+    let next = w.watch.meeting(w.world.meeting_runs, w.world.rules)
+    w.act(next)
+}
+
+priv fn CallWatcher.act(mut w: CallWatcher, decisions: [awaaz.meetings.CallWatch.Decision]) {
+    for decision in decisions {
+        match decision {
+            .Ask { call } => {
+                w.asking_event = w.event_for(call)
+                w.asking = .Some(call.clone())
+            }
+            .Withdraw { call } => w.stop_asking(call)
+            .Ended { call } => w.ended(call)
+            .Start { call } => {
+                w.reads.clear()
+                if w.world.can_start { w.start(call, true) } else { w.held = .Some(HeldStart { call: call.clone(), is_kept: false }) }
+            }
+            .Grace { call } => w.graces.insert(call.id(), CallGrace { due_ms: w.now_ms + CALL_END_GRACE_MS, call: call.clone() })
+            .Resume { call } => { let _ = w.graces.remove(call.id()) }
+        }
+    }
+}
+
+priv fn CallWatcher.ended(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call) {
+    w.stop_asking(call)
+    let was_held = if w.held is .Some(held) { held.call == call } else { false }
+    if was_held {
+        w.held = .None
+        w.look_again()
+    }
+    let _ = w.graces.remove(call.id())
+    if !w.apps.contains(call.bundle_id) { let _ = w.tabs.remove(call.bundle_id) }
+}
+
+priv fn CallWatcher.start(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call, by_rule: bool) {
+    w.is_starting = true
+    // ADR 0017 D56
+    w.wants.push(.Start { call: call.clone(), event: if by_rule { w.event_for(call) } else { .None }, by_rule })
+}
+
+/// The answer to a `Start`, with what it carried; `world.meeting_runs` is set before it.
+pub fn CallWatcher.started(mut w: CallWatcher, call: awaaz.meetings.CallWatch.Call, event: Option<str>, by_rule: bool, did_start: bool, now_ms: i64) {
+    w.now_ms = now_ms
+    w.is_starting = false
+    w.look_again()
+    if did_start && by_rule { w.wants.push(.Kept { call: call.clone(), event: event.clone() }) }
+}
