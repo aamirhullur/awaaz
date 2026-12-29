@@ -11,7 +11,7 @@ test "a record fits its fixed size" {
 test "events come out whole and in order, over more than one batch" {
     provide { PipeSys } {
         let p = EventPipe.open()?
-        for i in 0..70 { post_event(p.write_fd, event(EVENT_MENU, i.to_i32())) }
+        for i in 0..70 { assert post_event(p.write_fd, event(EVENT_MENU, i.to_i32())) }
         let out = Vec.new<Event>()
         assert p.drain(mut out) == 70
         for i in 0..70 { assert out[i] == event(EVENT_MENU, i.to_i32()) }
@@ -24,7 +24,7 @@ test "events come out whole and in order, over more than one batch" {
 test "a full pipe drops an event and never waits" {
     provide { PipeSys } {
         let p = EventPipe.open()?
-        for i in 0..5000 { post_event(p.write_fd, event(EVENT_MENU, i.to_i32())) }
+        for i in 0..5000 { assert post_event(p.write_fd, event(EVENT_MENU, i.to_i32())) == (i < 2048) }
         let out = Vec.new<Event>()
         assert p.drain(mut out) == 2048
         assert out[2047].tag == 2047

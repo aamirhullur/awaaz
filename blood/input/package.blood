@@ -1,0 +1,12 @@
+/// The keyboard and Accessibility on macOS: the hotkey tap, key posting, focus, fields, observers.
+Package {
+    name: "awaaz.input"
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.appkit", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon"] }
+    }
+}

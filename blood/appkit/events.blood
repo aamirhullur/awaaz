@@ -96,9 +96,9 @@ pub fn EventPipe.drain(p: EventPipe, mut out: Vec<Event>) -> u64 needs { PipeSys
     taken
 }
 
-/// Writes one event. A full pipe (2,048 events nobody drained) drops it.
-pub fn post_event(write_fd: i32, e: Event) needs { PipeSys } {
-    let _ = PipeSys.write(write_fd, e, EVENT_BYTES)
+/// Writes one event. A full pipe (2,048 events nobody drained) drops it, and this is false.
+pub fn post_event(write_fd: i32, e: Event) -> bool needs { PipeSys } {
+    PipeSys.write(write_fd, e, EVENT_BYTES) == EVENT_BYTES.to_i64()
 }
 
 /// Close it only once nothing that writes to it is left.

@@ -56,7 +56,7 @@ pub fn ask_microphone(pipe: EventPipe) needs { Objc, PermissionSys, PipeSys, obj
 
 priv fn answer(fd: i32, kind: u32, granted: u8) needs { PipeSys } {
     let tag: i32 = if granted != 0 { 1 } else { 0 }
-    post_event(fd, Event { kind, tag, at: 0.0, seen_ns: 0, extra: 0 })
+    let _ = post_event(fd, Event { kind, tag, at: 0.0, seen_ns: 0, extra: 0 })
 }
 
 // ADR 0010 D72

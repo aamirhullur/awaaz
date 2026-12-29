@@ -68,7 +68,7 @@ priv fn target_class() -> Class needs { Objc, TargetSys } {
 
 priv fn send(this: u64, kind: u32, tag: i32) needs { TargetSys, PipeSys, std.Unsafe } {
     let fd = std.ffi.Ptr.from_raw<i32>(TargetSys.ivars(this)).read()
-    post_event(fd, Event { kind, tag, at: 0.0, seen_ns: uptime_ns(), extra: 0 })
+    let _ = post_event(fd, Event { kind, tag, at: 0.0, seen_ns: uptime_ns(), extra: 0 })
 }
 
 priv fn send_app(this: u64, kind: u32, note: u64) needs { Objc, TargetSys, PipeSys, std.Unsafe } {

@@ -130,6 +130,19 @@ pub fn text_of(o: Obj) -> str needs { Objc } {
     std.utf16.utf16_to_utf8_lossy(wide)
 }
 
+/// Its length in UTF-16 units.
+pub fn text_units(o: Obj) -> i64 needs { Objc } { Objc.cf_length(o) }
+
+/// The text of a UTF-16 range, none when the range is not inside it.
+pub fn text_in(o: Obj, lo: i64, hi: i64) -> Option<str> needs { Objc } {
+    if lo < 0 || hi < lo || hi > Objc.cf_length(o) { return .None }
+    if hi == lo { return .Some("") }
+    let wide = Vec.filled<u16>((hi - lo).to_u64(), 0)
+    let part = Range { location: lo, length: hi - lo }
+    Objc.cf_characters(o, move part, mut wide.view_of_mut())
+    .Some(std.utf16.utf16_to_utf8_lossy(wide))
+}
+
 pub fn text_or_none(o: Option<Obj>) -> Option<str> needs { Objc } {
     if o is .Some(s) { .Some(text_of(s)) } else { .None }
 }

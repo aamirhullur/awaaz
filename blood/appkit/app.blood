@@ -96,6 +96,12 @@ pub extern service AppSys {
 
     @objc("mainBundle") priv fn main_bundle(c: Class) -> Obj
 
+    @objc_class("NSProcessInfo") priv fn ns_process_info() -> Class
+    @objc("processInfo") priv fn process_info(c: Class) -> Obj
+    @objc("isOperatingSystemAtLeastVersion:") priv fn os_at_least(o: Obj, move v: OsVersion) -> bool
+    @objc("operatingSystemVersion") priv fn os_version(o: Obj) -> OsVersion
+    @objc("keyWindow") priv fn key_window(app: Obj) -> Option<Obj>
+
     @objc("mainAppService") priv fn main_app(c: Class) -> Obj
     @objc("status") priv fn service_status(s: Obj) -> i64
     @objc("registerAndReturnError:") priv fn register(s: Obj, mut error: u64) -> bool
@@ -126,6 +132,22 @@ pub fn activate_app() needs { AppSys } { AppSys.activate(app()) }
 pub fn deactivate_app() needs { AppSys } { AppSys.deactivate(app()) }
 pub fn app_is_active() -> bool needs { AppSys } { AppSys.is_active(app()) }
 pub fn quit_app() needs { AppSys } { AppSys.terminate(app(), .None) }
+
+/// Whether one of this app's windows holds the keys.
+pub fn has_key_window() -> bool needs { AppSys } { AppSys.key_window(app()).is_some() }
+
+/// `NSOperatingSystemVersion`.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct OsVersion { major: i64, minor: i64, patch: i64 }
+
+pub fn os_version() -> OsVersion needs { AppSys } {
+    AppSys.os_version(AppSys.process_info(AppSys.ns_process_info()))
+}
+
+pub fn os_at_least(major: i64, minor: i64) -> bool needs { AppSys } {
+    let info = AppSys.process_info(AppSys.ns_process_info())
+    AppSys.os_at_least(info, move OsVersion { major, minor, patch: 0 })
+}
 
 /// The identifier of this app's bundle; none when the program runs outside one.
 pub fn own_bundle_id() -> Option<str> needs { Objc, AppSys } {
