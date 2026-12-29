@@ -1,0 +1,209 @@
+namespace awaaz.coreml
+
+const UTF8: u64 = 4
+
+/// An autoreleased `NSString`.
+priv fn ns(s: str) -> Obj needs { CoreMl } {
+    let made = CoreMl.string_bytes(CoreMl.alloc(CoreMl.ns_string()), std.bytes.of_str(s), UTF8)
+    let .Some(text) = made else { return CoreMl.autorelease(CoreMl.new(CoreMl.ns_string())) }
+    CoreMl.autorelease(text)
+}
+
+priv fn text_of(o: Obj) -> str needs { CoreMl } {
+    let length = CoreMl.string_length(o, UTF8)
+    let out = Vec.zeroed_u8(length + 1)
+    if !CoreMl.string_copy(o, mut out, UTF8) { return "" }
+    out.truncate(length)
+    Vec.into_str_lossy(move out)
+}
+
+/// The text of the `NSError` a call left at `error`, an address or 0.
+priv fn error_of(error: u64) -> str needs { CoreMl } {
+    if error == 0 { return "no reason given" }
+    if CoreMl.error_text(Obj { raw: error }) is .Some(text) { text_of(text) } else { "no reason given" }
+}
+
+priv fn failed(action: str, error: u64) -> CoreMlError needs { CoreMl } {
+    CoreMlError { action: action.clone(), reason: error_of(error) }
+}
+
+/// A retained `MLMultiArray` in memory CoreML laid out, dense, one row after the other. The engines
+/// make one per model input and write into it before each prediction, so a prediction allocates none.
+@derive(Copy)
+pub struct Tensor {
+    priv array: Obj
+    priv data: u64
+    priv count: u64
+    priv data_type: DataType
+}
+
+pub fn Tensor.new(shape: [u64], data_type: DataType) -> Tensor needs { CoreMl } fails { CoreMlError } {
+    let pool = CoreMl.pool_push()
+    defer CoreMl.pool_pop(pool)
+    let dimensions = CoreMl.autorelease(CoreMl.new(CoreMl.ns_array()))
+    for d in shape { CoreMl.add(dimensions, CoreMl.number(CoreMl.ns_number(), d.to_i64())) }
+    let raw_type = match data_type { .Float32 => FLOAT32, .Int32 => INT32 }
+    let error: u64 = 0
+    let made = CoreMl.array_init(CoreMl.alloc(CoreMl.ml_array()), dimensions, raw_type, mut error)
+    let .Some(array) = made else { fail failed("making an array", error) }
+    Tensor { array, data: CoreMl.data(array), count: CoreMl.count(array), data_type }
+}
+
+pub fn Tensor.write(t: Tensor, values: [f32]) needs { CoreMl } requires t.data_type == .Float32 && values.len() == t.count {
+    let _ = CoreMl.write(t.data, values, values.len() * 4)
+}
+
+/// Writes the one number of an i32 array, which must not be negative.
+pub fn Tensor.write_integer(t: Tensor, value: i32) needs { CoreMl } requires t.data_type == .Int32 && t.count == 1 {
+    let _ = CoreMl.write(t.data, [std.f32.from_bits(value.to_u32())], 4)
+}
+
+pub fn Tensor.release(t: Tensor) needs { CoreMl } { CoreMl.release(t.array) }
+
+/// The named inputs of a model: a feature provider over tensors, kept from one prediction to the next.
+@derive(Copy)
+pub struct Features { priv provider: Obj }
+
+pub fn Features.new(names: [str], tensors: [Tensor]) -> Features needs { CoreMl } fails { CoreMlError }
+    requires names.len() == tensors.len()
+{
+    let pool = CoreMl.pool_push()
+    defer CoreMl.pool_pop(pool)
+    let dictionary = CoreMl.autorelease(CoreMl.new(CoreMl.ns_dictionary()))
+    for i in 0..names.len() { CoreMl.put(dictionary, tensors[i].array, ns(names[i])) }
+    let error: u64 = 0
+    let made = CoreMl.features_init(CoreMl.alloc(CoreMl.ml_features()), dictionary, mut error)
+    let .Some(provider) = made else { fail failed("naming the inputs", error) }
+    Features { provider }
+}
+
+pub fn Features.release(f: Features) needs { CoreMl } { CoreMl.release(f.provider) }
+
+/// A retained `MLModel`, until `release`.
+@derive(Copy)
+pub struct Model { priv model: Obj }
+
+/// Loads the compiled model (`.mlmodelc`) at `path`, or its `function` when it holds several (macOS 15).
+pub fn Model.load(path: str, units: ComputeUnits, function: Option<str>) -> Model needs { CoreMl } fails { CoreMlError } {
+    let pool = CoreMl.pool_push()
+    defer CoreMl.pool_pop(pool)
+    let configuration = CoreMl.autorelease(CoreMl.new(CoreMl.ml_configuration()))
+    CoreMl.set_units(configuration, match units { .CpuOnly => 0, .CpuAndGpu => 1, .All => 2, .CpuAndNeuralEngine => 3 })
+    CoreMl.set_low_precision(configuration, units != .CpuOnly)
+    if function is .Some(name) { CoreMl.set_function(configuration, ns(name)) }
+    let url = CoreMl.file_url(CoreMl.ns_url(), ns(path))
+    let error: u64 = 0
+    let loaded = CoreMl.load(CoreMl.ml_model(), url, configuration, mut error)
+    let .Some(model) = loaded else { fail failed("loading $path", error) }
+    Model { model: CoreMl.retain(model) }
+}
+
+pub fn Model.release(m: Model) needs { CoreMl } { CoreMl.release(m.model) }
+
+/// Runs the model. Its outputs live until `Outputs.end`, which the caller owes.
+pub fn Model.predict(m: Model, inputs: Features) -> Outputs needs { CoreMl } fails { CoreMlError } {
+    let pool = CoreMl.pool_push()
+    let error: u64 = 0
+    if CoreMl.predict(m.model, inputs.provider, mut error) is .Some(provider) { return Outputs { provider, pool } }
+    let why = failed("predicting", error)
+    CoreMl.pool_pop(pool)
+    fail why
+}
+
+@derive(Copy)
+pub struct Outputs {
+    priv provider: Obj
+    priv pool: u64
+}
+
+/// Frees the outputs and all that reading them made.
+pub fn Outputs.end(o: Outputs) needs { CoreMl } { CoreMl.pool_pop(o.pool) }
+
+priv fn Outputs.array(o: Outputs, name: str) -> Option<Obj> needs { CoreMl } {
+    let value = CoreMl.feature(o.provider, ns(name)) ?? return .None
+    CoreMl.feature_array(value)
+}
+
+priv fn Outputs.wanted(o: Outputs, name: str) -> Obj needs { CoreMl } fails { CoreMlError } {
+    if o.array(name) is .Some(found) { found } else { fail CoreMlError { action: "reading $name", reason: "the model gave no such output" } }
+}
+
+/// Copies the output's first values into `out`, as many as fit. Fails when it is not dense f32.
+pub fn Outputs.floats(o: Outputs, name: str, mut out: [f32]) needs { CoreMl } fails { CoreMlError } {
+    let array = o.wanted(name)?
+    if CoreMl.data_type(array) != FLOAT32 || CoreMl.count(array) < out.len() || !is_dense(array) {
+        fail CoreMlError { action: "reading $name", reason: "not a dense f32 array of ${out.len()} values" }
+    }
+    let bytes = out.len() * 4
+    let _ = CoreMl.read(mut out, CoreMl.data(array), bytes)
+}
+
+/// The output's first number, whatever its type.
+pub fn Outputs.integer(o: Outputs, name: str) -> i64 needs { CoreMl } fails { CoreMlError } {
+    CoreMl.integer(CoreMl.subscript(o.wanted(name)?, 0))
+}
+
+pub fn Outputs.float(o: Outputs, name: str) -> Option<f32> needs { CoreMl } {
+    if o.array(name) is .Some(array) { .Some(CoreMl.float(CoreMl.subscript(array, 0))) } else { .None }
+}
+
+/// Reads up to 8 of the output's integers and returns how many, 0 when there is no such output.
+pub fn Outputs.first_integers(o: Outputs, name: str, mut out: [i32; 8]) -> u64 needs { CoreMl } {
+    let array = o.array(name) ?? return 0
+    let count = std.num.min(CoreMl.count(array), 8)
+    if CoreMl.data_type(array) == INT32 && is_dense(array) {
+        let bits = [0.0f32; 8]
+        let _ = CoreMl.read(mut bits, CoreMl.data(array), count * 4)
+        for i in 0..count { out[i] = bits[i].to_bits().to_i32() }
+    } else {
+        for i in 0..count { out[i] = CoreMl.integer(CoreMl.subscript(array, i.to_i64())).to_i32() }
+    }
+    count
+}
+
+pub fn Outputs.first_floats(o: Outputs, name: str, mut out: [f32; 8]) -> u64 needs { CoreMl } {
+    let array = o.array(name) ?? return 0
+    let count = std.num.min(CoreMl.count(array), 8)
+    if CoreMl.data_type(array) == FLOAT32 && is_dense(array) {
+        let _ = CoreMl.read(mut out, CoreMl.data(array), count * 4)
+    } else {
+        for i in 0..count { out[i] = CoreMl.float(CoreMl.subscript(array, i.to_i64())) }
+    }
+    count
+}
+
+/// Copies a `[1, rows, columns]` f32 output into `out` with its columns as rows, one after the other,
+/// honoring the strides CoreML gave it, and returns (rows, columns).
+pub fn Outputs.transposed(o: Outputs, name: str, mut out: Vec<f32>) -> (u64, u64) needs { CoreMl } fails { CoreMlError } {
+    let array = o.wanted(name)?
+    let shape = CoreMl.shape(array)
+    let strides = CoreMl.strides(array)
+    if CoreMl.data_type(array) != FLOAT32 { fail CoreMlError { action: "reading $name", reason: "not an f32 array" } }
+    let rows = CoreMl.integer(CoreMl.at(shape, 1)).to_u64()
+    let columns = CoreMl.integer(CoreMl.at(shape, 2)).to_u64()
+    let row_stride = CoreMl.integer(CoreMl.at(strides, 1)).to_u64()
+    let column_stride = CoreMl.integer(CoreMl.at(strides, 2)).to_u64()
+    if rows == 0 || columns == 0 { fail CoreMlError { action: "reading $name", reason: "it is empty" } }
+    let span = (rows - 1) * row_stride + (columns - 1) * column_stride + 1
+    let laid_out = Vec.filled(span, 0.0f32)
+    let _ = CoreMl.read(mut laid_out, CoreMl.data(array), span * 4)
+    transpose(laid_out, rows, columns, row_stride, column_stride, mut out)
+    (rows, columns)
+}
+
+/// Whether every dimension longer than one sits right after the ones inside it.
+priv fn is_dense(array: Obj) -> bool needs { CoreMl } {
+    let shape = CoreMl.shape(array)
+    let strides = CoreMl.strides(array)
+    let at = dimension_count(shape)
+    let expected: i64 = 1
+    while at > 0 {
+        at -= 1
+        let length = CoreMl.integer(CoreMl.at(shape, at))
+        if length > 1 && CoreMl.integer(CoreMl.at(strides, at)) != expected { return false }
+        expected *= length
+    }
+    true
+}
+
+priv fn dimension_count(shape: Obj) -> u64 needs { CoreMl } { CoreMl.count(shape) }

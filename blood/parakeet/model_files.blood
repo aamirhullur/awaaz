@@ -1,0 +1,41 @@
+namespace awaaz.parakeet
+
+@derive(std.Json)
+priv struct CompiledFunction { name: str = "" }
+
+@derive(std.Json)
+priv struct CompiledModel { functions: Vec<CompiledFunction> = [] }
+
+/// Where an encoder is: a compiled model, and the function of it to load when it holds several.
+@derive(Eq, Show)
+pub struct EncoderFile {
+    pub path: str
+    pub function: Option<str>
+}
+
+/// The offline encoder of the whole-take pass in `directory`.
+pub fn EncoderFile.whole(directory: str) -> EncoderFile {
+    EncoderFile { path: "$directory/${offline_encoder_file(.Int8)}", function: .None }
+}
+
+/// The streaming encoder for `context_suffix`: its own file, or a function of the offline encoder's
+/// file, which then holds the weights both share once (601 MB where the two files are 1.13 GB).
+pub fn EncoderFile.streaming(directory: str, context_suffix: str) -> Option<EncoderFile> needs { std.sys.Fs } {
+    let own = "$directory/${streaming_encoder_file(.Int8, context_suffix)}"
+    if (try std.sys.Fs.exists(own)).ok() ?? false { return .Some(EncoderFile { path: own, function: .None }) }
+    let shared = EncoderFile.whole(directory)
+    let function = "streaming_$context_suffix"
+    let metadata = (try std.sys.Fs.read_text("${shared.path}/metadata.json")).ok() ?? ""
+    if !functions_of(metadata).contains(function) { return .None }
+    .Some(EncoderFile { path: shared.path, function: .Some(function) })
+}
+
+/// The function names a compiled model lists in its metadata.json, empty for a model
+/// with one function or none.
+pub fn functions_of(metadata: str) -> Vec<str> {
+    let models = (try std.json.decode<Vec<CompiledModel>>(metadata)).ok() ?? return []
+    let names: Vec<str> = []
+    if models.len() == 0 { return names }
+    for f in models[0].functions { if !f.name.is_empty() { names.push(f.name.clone()) } }
+    names
+}

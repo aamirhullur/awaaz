@@ -1,0 +1,117 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference): Tokenizer.swift and
+// the TokenTiming of AsrTypes.swift, by way of Awaaz's copies.
+namespace awaaz.parakeet
+
+/// The vocabulary: each token id's piece.
+pub struct Tokenizer {
+    /// By id; an id the vocabulary leaves out has an empty piece.
+    priv pieces: Vec<str>
+    /// The pieces with a space for the word-boundary marker, as text shows them.
+    priv texts: Vec<str>
+}
+
+/// Reads vocab.json: an object of pieces by id.
+pub fn Tokenizer.from_json(text: str) -> Tokenizer fails { std.json.Bad } {
+    let t = Tokenizer { pieces: [], texts: [] }
+    let bytes = std.bytes.of_str(text)
+    let fields = std.json.Cursor.new(bytes)
+    while fields.next_field()? is .Some(field) {
+        let key = (field.key_raw.to_str()) ?? continue
+        let id = (key.parse_u64()) ?? continue
+        if id < 1_000_000 { t.set(id, field.value.as_str()?) }
+    }
+    t
+}
+
+pub fn Tokenizer.from_pieces(pieces: [(u64, str)]) -> Tokenizer {
+    let t = Tokenizer { pieces: [], texts: [] }
+    for (id, piece) in pieces { t.set(id, piece) }
+    t
+}
+
+priv fn Tokenizer.set(mut t: Tokenizer, id: u64, piece: str) {
+    while t.pieces.len() <= id {
+        t.pieces.push("")
+        t.texts.push("")
+    }
+    t.texts[id] = piece.replace(WORD_BOUNDARY, " ")
+    t.pieces[id] = piece.clone()
+}
+
+pub fn Tokenizer.is_empty(t: Tokenizer) -> bool { t.pieces.is_empty() }
+
+/// The raw SentencePiece piece of a token id, `.None` when the vocabulary has none.
+pub fn Tokenizer.piece(t: Tokenizer, id: i64) -> Option<view str> {
+    if id < 0 || id >= t.pieces.len().to_i64() || t.pieces[id.to_u64()].is_empty() { return .None }
+    let piece: view str = t.pieces[id.to_u64()]
+    .Some(piece)
+}
+
+/// The piece as text: a space where a word begins.
+pub fn Tokenizer.text(t: Tokenizer, id: i64) -> Option<view str> {
+    if id < 0 || id >= t.pieces.len().to_i64() || t.pieces[id.to_u64()].is_empty() { return .None }
+    let text: view str = t.texts[id.to_u64()]
+    .Some(text)
+}
+
+pub fn Tokenizer.decode(t: Tokenizer, emissions: [Emission]) -> str {
+    let out = ""
+    for e in emissions {
+        if t.text(e.token) is .Some(text) { out.push(text) }
+    }
+    out.trim()
+}
+
+// ADR 0002 D193
+/// The decoder's runners-up as the text of their pieces.
+pub fn Tokenizer.alternatives(t: Tokenizer, candidates: [RunnerUp]) -> Vec<awaaz.core.HeardWord.Alternative> {
+    let out: Vec<awaaz.core.HeardWord.Alternative> = []
+    for candidate in candidates {
+        let piece = t.piece(candidate.token) ?? continue
+        if (piece.starts_with("<") && piece.ends_with(">")) || !spells(piece) { continue }
+        out.push(awaaz.core.HeardWord.Alternative { text: t.texts[candidate.token.to_u64()].clone(), score: candidate.prob })
+    }
+    out
+}
+
+/// Whether `text` holds a letter or a digit.
+pub fn spells(text: view str) -> bool {
+    for c in text.chars() { if std.text.is_alphanumeric(c) { return true } }
+    false
+}
+
+/// One token with when it was heard, in seconds.
+@derive(Eq, Show)
+pub struct TokenTiming {
+    pub token: str
+    pub token_id: i64
+    pub start_time: f64
+    pub end_time: f64
+    pub confidence: f32
+    // ADR 0002 D193
+    /// The pieces the decoder ranked next at this token, as text.
+    pub alternatives: Vec<awaaz.core.HeardWord.Alternative>
+}
+
+/// Appends `emission` to `timings`, `.false` when the vocabulary has no piece for it.
+///
+/// RNNT tokens have no intrinsic duration: the previous token's end is moved back to this token's
+/// start when it would overrun it, so durations reflect real gaps, and this one gets a provisional
+/// end one frame on, until the next emission.
+pub fn append_timing(mut timings: Vec<TokenTiming>, t: Tokenizer, emission: Emission, seconds_per_frame: f64) -> bool {
+    let text = t.text(emission.token) ?? return false
+    let start = emission.frame.to_f64() * seconds_per_frame
+    clamp_last(mut timings, start)
+    timings.push(TokenTiming {
+        token: text.to_owned(), token_id: emission.token, start_time: start, end_time: start + seconds_per_frame,
+        confidence: emission.prob, alternatives: t.alternatives(emission.alternatives),
+    })
+    true
+}
+
+/// Ends the last token at `time`, never before its start, when it goes on past it.
+pub fn clamp_last(mut timings: Vec<TokenTiming>, time: f64) {
+    if timings.is_empty() { return }
+    let last = timings.len() - 1
+    if timings[last].end_time > time { timings[last].end_time = std.f64.max(timings[last].start_time, time) }
+}

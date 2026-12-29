@@ -1,0 +1,107 @@
+namespace awaaz.audio
+
+/// Peak and RMS of one buffer as linear amplitude in 0...1.
+@derive(Copy, Eq, Show)
+pub struct AudioLevel {
+    pub peak: f32
+    pub rms: f32
+}
+
+/// Where the decibel scale bottoms out; silence reports exactly this.
+pub const AudioLevel.SILENCE_DECIBELS: f32 = -100.0
+
+/// The loudest 100 ms of a take must reach this RMS, in dBFS, for it to hold a voice: below it the take was a tap or room noise.
+pub const AudioLevel.SPEECH_FLOOR: f32 = -50.0
+
+// ADR 0003 D161
+/// A take whose loudest 100 ms stays under this, in dBFS, was a tap or a whisper, though over the speech floor.
+pub const AudioLevel.TAP_CEILING: f32 = -45.0
+
+/// No signal at all.
+pub const AudioLevel.SILENCE: AudioLevel = AudioLevel { peak: 0.0, rms: 0.0 }
+
+/// Measures channel 0 of a Float32 buffer; other sample formats measure as silence.
+pub fn AudioLevel.measuring(buffer: PcmBuffer) -> AudioLevel {
+    AudioLevel.measuring_samples(buffer.channel_data(), buffer.stride())
+}
+
+/// Measures every `stride`th sample, which isolates channel 0 of interleaved data.
+pub fn AudioLevel.measuring_samples(samples: [f32], stride: u64) -> AudioLevel {
+    let step = std.num.max(stride, 1u64)
+    if step == 1 {
+        let (peak, sum) = peak_and_power(samples)
+        let n = samples.len()
+        return AudioLevel { peak, rms: if n > 0 { (sum / n.to_f32()).sqrt() } else { 0.0 } }
+    }
+    let peak: f32 = 0.0
+    let sum: f32 = 0.0
+    let count: u64 = 0
+    let index: u64 = 0
+    while index < samples.len() {
+        let sample = samples[index]
+        if sample.abs() > peak { peak = sample.abs() }
+        sum += sample * sample
+        count += 1
+        index += step
+    }
+    AudioLevel { peak, rms: if count > 0 { (sum / count.to_f32()).sqrt() } else { 0.0 } }
+}
+
+/// The RMS level in dBFS, never below `SILENCE_DECIBELS`.
+pub fn AudioLevel.decibels(level: AudioLevel) -> f32 { to_decibels(level.rms) }
+
+/// Converts a linear amplitude to dBFS, clamped at `SILENCE_DECIBELS`.
+pub fn to_decibels(amplitude: f32) -> f32 {
+    if amplitude > 0.0 {
+        std.f32.max(20.0 * std.f32.log10(amplitude), AudioLevel.SILENCE_DECIBELS)
+    } else {
+        AudioLevel.SILENCE_DECIBELS
+    }
+}
+
+/// The RMS level on a 0...1 meter scale where `floor` dB is empty and 0 dB is full; Swift's default floor is -60.
+pub fn AudioLevel.normalized(level: AudioLevel, floor: f32) -> f32 requires floor < 0.0 {
+    std.f32.clamp((level.decibels() - floor) / -floor, 0.0, 1.0)
+}
+
+/// The RMS of the loudest 100 ms of `samples`, in dBFS; minus infinity for silence.
+pub fn AudioLevel.loudest_window(samples: [f32], sample_rate: f64) -> f32 {
+    let window = std.num.max((sample_rate / 10.0).to_u64(), 1u64)
+    let loudest: f32 = 0.0
+    let start: u64 = 0
+    while start < samples.len() {
+        let end = std.num.min(start + window, samples.len())
+        let (_, power) = peak_and_power(samples[start..end])
+        loudest = std.f32.max(loudest, power / (end - start).to_f32())
+        start += window
+    }
+    if loudest > 0.0 { 10.0 * std.f32.log10(loudest) } else { std.f32.NEG_INFINITY }
+}
+
+/// The largest magnitude and the sum of squares.
+pub fn peak_and_power(samples: [f32]) -> (f32, f32) {
+    let n = samples.len()
+    let peak_a = std.simd.f32x8.splat(0.0)
+    let peak_b = peak_a
+    let sum_a = peak_a
+    let sum_b = peak_a
+    let i: u64 = 0
+    while i + 16 <= n {
+        let a = std.simd.f32x8.load_slice(samples, i)
+        let b = std.simd.f32x8.load_slice(samples, i + 8)
+        peak_a = std.simd.f32x8.max(peak_a, std.simd.f32x8.max(a, -a))
+        peak_b = std.simd.f32x8.max(peak_b, std.simd.f32x8.max(b, -b))
+        sum_a = std.simd.f32x8.fma(a, a, sum_a)
+        sum_b = std.simd.f32x8.fma(b, b, sum_b)
+        i += 16
+    }
+    let peak = std.simd.f32x8.reduce_max(std.simd.f32x8.max(peak_a, peak_b))
+    let sum = std.simd.f32x8.reduce_add(sum_a + sum_b)
+    while i < n {
+        let x = samples[i]
+        peak = std.f32.max(peak, x.abs())
+        sum += x * x
+        i += 1
+    }
+    (peak, sum)
+}

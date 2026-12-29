@@ -1,0 +1,74 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedStreamingWindower.swift, by way of Awaaz's copy.
+namespace awaaz.parakeet
+
+/// Pure window/frame bookkeeping for unified chunked streaming.
+///
+/// Mirrors NeMo's `StreamingBatchedAudioBuffer` inference loop: the first step
+/// waits for chunk+right samples (initial latency), subsequent steps for chunk
+/// samples. Each step encodes the last `window_samples` ending at the consumed
+/// position and decodes every not-yet-decoded encoder frame while holding back
+/// the right context (re-encoded with more future audio next step).
+@derive(Copy)
+pub struct UnifiedStreamingWindower {
+    pub config: UnifiedConfig
+    /// Global samples fed to the encoder so far.
+    pub consumed_samples: u64 = 0
+    /// Global encoder frames decoded so far.
+    pub decoded_frames: u64 = 0
+    /// Whether the final window (holdback 0) has been emitted. Termination
+    /// must not depend on re-deriving the encoder's exact length formula:
+    /// the final flush is emitted at most once.
+    pub final_flush_emitted: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct WindowPlan {
+    /// Global sample range to place in the encoder window (zero-padded to window_samples).
+    pub buffer_start: u64
+    pub buffer_end: u64
+    /// Global encoder frame index of the window start.
+    pub buffer_start_frame: u64
+    /// Encoder frames withheld from decoding (right context; 0 on the final window).
+    pub holdback_frames: u64
+}
+
+/// Plans the next encoder window, or returns `.None` when not enough audio has
+/// accumulated (or, with `is_final`, no audio remains).
+pub fn UnifiedStreamingWindower.next_window(mut w: UnifiedStreamingWindower, total_samples: u64, is_final: bool) -> Option<WindowPlan> {
+    if w.final_flush_emitted { return .None }
+    let chunk = w.config.chunk_samples()
+    let feed = if w.consumed_samples == 0 { chunk + w.config.right_samples() } else { chunk }
+    let consumed = if w.consumed_samples + feed <= total_samples {
+        w.consumed_samples + feed
+    } else if is_final && total_samples > 0 && total_samples >= w.consumed_samples {
+        // When the stream ended exactly on a chunk boundary there is no new audio to feed,
+        // but the right context held back by the last window still needs
+        // decoding. Re-encode the final window with holdback 0.
+        total_samples
+    } else {
+        return .None
+    }
+    let is_last = is_final && consumed >= total_samples
+    if is_last { w.final_flush_emitted = true }
+    let frame = w.config.frame_samples
+    let start = consumed - std.num.min(consumed, w.config.window_samples())
+    // Frame-align upward so the buffer never exceeds the window.
+    let buffer_start = start + (frame - start % frame) % frame
+    w.consumed_samples = consumed
+    .Some(WindowPlan {
+        buffer_start, buffer_end: consumed, buffer_start_frame: buffer_start / frame,
+        holdback_frames: if is_last { 0 } else { w.config.right_frames },
+    })
+}
+
+/// Local encoder-frame range to decode for this window, given the
+/// encoder's reported valid length. Advances the global decode position.
+pub fn UnifiedStreamingWindower.decode_range(mut w: UnifiedStreamingWindower, encoder_length: u64, plan: WindowPlan) -> Option<(u64, u64)> {
+    if w.decoded_frames < plan.buffer_start_frame || encoder_length <= plan.holdback_frames { return .None }
+    let start = w.decoded_frames - plan.buffer_start_frame
+    let end = encoder_length - plan.holdback_frames
+    if end <= start { return .None }
+    w.decoded_frames += end - start
+    .Some((start, end))
+}

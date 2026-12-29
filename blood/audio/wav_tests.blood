@@ -1,0 +1,39 @@
+namespace awaaz.audio
+
+priv fn put(mut out: Vec<u8>, value: u64, count: u64) { for i in 0..count { out.push(((value >> (8 * i)) & 0xFF).to_u8()) } }
+
+priv fn header(format: u64, channels: u64, bits: u64, data: u64) -> Vec<u8> {
+    let out = std.bytes.of_str("RIFF")
+    put(mut out, 36 + data, 4)
+    out.append_copy(std.bytes.of_str("WAVEfmt "))
+    put(mut out, 16, 4)
+    put(mut out, format, 2)
+    put(mut out, channels, 2)
+    put(mut out, 16_000, 4)
+    put(mut out, 16_000 * channels * bits / 8, 4)
+    put(mut out, channels * bits / 8, 2)
+    put(mut out, bits, 2)
+    out.append_copy(std.bytes.of_str("data"))
+    put(mut out, data, 4)
+    out
+}
+
+test "stereo 16-bit PCM is averaged into one channel" {
+    let file = header(1, 2, 16, 8)
+    for v in [16_384u64, 0, 0x8000, 0x8000] { put(mut file, v, 2) }
+    let audio = read_wav(file)?
+    assert audio.sample_rate == 16_000.0
+    assert audio.samples == [0.25, -1.0]
+}
+
+test "a float file reads as it is" {
+    let file = header(3, 1, 32, 8)
+    put(mut file, 0x3F00_0000, 4)
+    put(mut file, 0xBE80_0000, 4)
+    assert read_wav(file)?.samples == [0.5, -0.25]
+}
+
+test "what is no WAV is refused by name" {
+    assert (try read_wav([1, 2, 3])) is .Err(_)
+    assert (try read_wav(header(2, 1, 4, 8))) is .Err(_)
+}

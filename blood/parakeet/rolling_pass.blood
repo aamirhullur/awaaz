@@ -1,0 +1,390 @@
+namespace awaaz.parakeet
+
+// ADR 0002 D163
+/// The rolling pass hears a long take whole as it goes instead of all at once at the release: its
+/// rules, and one pass over a take from `start` on, window by window.
+pub struct RollingPass {
+    pub commit: Commit
+    pub start: u64
+    /// Where the take ends, in samples.
+    pub total: u64
+}
+
+// ADR 0002 D162
+/// Samples the offline encoder decodes in one run: 187 frames of 80 ms, 14.96 s.
+pub const RollingPass.WINDOW_SAMPLES: u64 = 239_360
+/// `WINDOW_SAMPLES` in seconds.
+pub const RollingPass.WINDOW: f64 = 14.96
+// ADR 0002 D161
+/// How far a word's emission moves between two windows, in seconds.
+pub const RollingPass.JITTER: f64 = 0.12
+// ADR 0002 D160
+const REACH_ONE_WORD: f64 = 0.5
+const REACH: f64 = 1.0
+// ADR 0002 D159
+/// Seconds of uncommitted take before a pass hears it and commits up to a gap between words.
+pub const RollingPass.CUT_AFTER: f64 = 12.0
+/// Seconds before a pass that found no gap to cut at is tried again.
+pub const RollingPass.CUT_RETRY: f64 = 2.0
+// ADR 0002 D158
+/// At a cut, words that ended this close to the window's end stay uncommitted.
+pub const RollingPass.FORCED_CUT_MARGIN: f64 = 2.0
+/// Seconds of committed speech a window hears again before its first kept word, at least.
+pub const RollingPass.CONTEXT: f64 = 2.0
+// ADR 0002 D155
+const CLEAR_GAP: f64 = 0.2
+
+/// One token of a window: text starts with a space when it begins a word; start and end are seconds into the take; confidence is the engine's, 0 to 1.
+@derive(Eq, Show)
+pub struct Token {
+    pub text: str
+    pub start: f64
+    pub end: f64
+    pub confidence: f32 = 1.0
+    /// The pieces the engine ranked next at this token, most likely first.
+    pub alternatives: Vec<awaaz.core.HeardWord.Alternative> = []
+}
+
+/// The timing's token `offset` seconds later, nothing past `limit`.
+pub fn Token.from_timing(move timing: TokenTiming, offset: f64, limit: f64) -> Token {
+    Token {
+        text: timing.token, start: std.f64.min(timing.start_time + offset, limit),
+        end: std.f64.min(timing.end_time + offset, limit), confidence: timing.confidence,
+        alternatives: timing.alternatives,
+    }
+}
+
+pub fn tokens_from(move timings: Vec<TokenTiming>, offset: f64) -> Vec<Token> {
+    let tokens: Vec<Token> = Vec.with_capacity(timings.len())
+    for timing in move timings { tokens.push(Token.from_timing(move timing, offset, std.f64.INFINITY)) }
+    tokens
+}
+
+pub fn Token.starts_word(t: Token) -> bool { t.text.starts_with(" ") && !is_punctuation(t.text) }
+
+priv fn is_punctuation(text: view str) -> bool {
+    let bare = text.trim_view()
+    if bare.is_empty() { return false }
+    for i in 0..bare.len() { if !is_mark(bare.byte(i)) { return false } }
+    true
+}
+
+priv fn is_mark(b: u8) -> bool { b == '.' || b == ',' || b == '!' || b == '?' || b == ';' || b == ':' }
+
+// ADR 0002 D34
+@derive(Eq, Show)
+pub struct Word {
+    text: str
+    start: f64
+    end: f64
+    confidence: f32
+    // ADR 0002 D35
+    is_word: bool = true
+    // ADR 0002 D193
+    alternatives: Vec<awaaz.core.HeardWord.Alternative> = []
+    /// Its letters in lower case, empty for what begins no word.
+    key: str = ""
+}
+
+priv fn Word.heard(w: Word) -> awaaz.core.HeardWord {
+    awaaz.core.HeardWord {
+        text: w.text.trim(), start: w.start, end: w.end, confidence: w.confidence, alternatives: w.alternatives.clone(),
+    }
+}
+
+// ADR 0002 D193
+priv fn word_alternatives(token: Token, prefix: str) -> Vec<awaaz.core.HeardWord.Alternative> {
+    let out: Vec<awaaz.core.HeardWord.Alternative> = []
+    for candidate in token.alternatives {
+        if out.len() == ALTERNATIVES_KEPT { break }
+        if candidate.text.starts_with(" ") != token.text.starts_with(" ") { continue }
+        let text = "$prefix${candidate.text}".trim()
+        if !text.is_empty() { out.push(awaaz.core.HeardWord.Alternative { text, score: candidate.score }) }
+    }
+    out
+}
+
+priv fn key_of(text: str) -> str {
+    let lowered = awaaz.core.lowercased(text)
+    let out = std.text.with_capacity(lowered.len())
+    for c in lowered.chars() { if std.text.is_alphabetic(c) { out.push_char(c) } }
+    out
+}
+
+priv fn trailing_marks(text: str) -> str {
+    let at = text.len()
+    while at > 0 && is_mark(text.byte(at - 1)) { at -= 1 }
+    text[at..]
+}
+
+/// What the take has committed so far, and how the next window finds where to go on.
+@derive(Eq, Show)
+pub struct Commit {
+    pub text: str = ""
+    /// Seconds into the take the committed words reach; the audio before it is heard again only as context.
+    pub until: f64 = 0.0
+    /// When the last committed word was emitted.
+    pub boundary: f64 = 0.0
+    /// The last committed words, by their letters, for finding them in the next window.
+    pub tail: Vec<str> = []
+    // ADR 0002 D192
+    heard: Vec<Word> = []
+}
+
+/// What a window adds after the commit.
+@derive(Eq, Show)
+pub struct Kept {
+    pub words: str
+    /// The punctuation the window put after the last committed word, `.None` when it heard no committed word.
+    pub punctuation: Option<str>
+    /// When the last kept word was emitted, `.None` when none was.
+    pub last_start: Option<f64>
+    pub keys: Vec<str>
+    // ADR 0002 D192
+    heard: Vec<Word>
+}
+
+// ADR 0002 D192
+/// What a pass heard: its text, and its words with their evidence.
+@derive(Eq, Show)
+pub struct Heard {
+    pub text: str
+    pub words: Vec<awaaz.core.HeardWord>
+}
+
+// ADR 0002 D177
+/// Where a window ending at `end` starts: a window back, or further when the uncommitted stretch and its context need more.
+pub fn RollingPass.window_start(end: f64, after: Commit) -> f64 {
+    std.f64.max(0.0, std.f64.min(end - RollingPass.WINDOW, after.boundary - RollingPass.CONTEXT))
+}
+
+// ADR 0002 D195
+pub fn RollingPass.full_window_start(after: Commit) -> u64 {
+    std.f64.floor(RollingPass.window_start(std.f64.INFINITY, after) * SAMPLE_RATE).to_u64()
+}
+
+// ADR 0002 D157
+/// The window's words after the committed ones, found by the last committed words' text, else by time.
+pub fn RollingPass.keep(tokens: [Token], after: Commit) -> Kept { keep_words(words_of(tokens), after) }
+
+priv fn keep_words(words: [Word], after: Commit) -> Kept {
+    let first: u64 = 0
+    if !after.text.is_empty() || !after.tail.is_empty() {
+        match match_commit(after, words) {
+            .Some(matched) => { first = matched + 1 }
+            .None => {
+                while first < words.len() && (words[first].key.is_empty() || words[first].start <= after.boundary + RollingPass.JITTER) {
+                    first += 1
+                }
+            }
+        }
+    }
+    let punctuation: Option<str> = .None
+    if first > 0 { punctuation = .Some(trailing_marks(words[first - 1].text).clone()) }
+    let rest: [Word] = words[first..]
+    kept_from(rest, move punctuation)
+}
+
+priv fn kept_from(words: [Word], move punctuation: Option<str>) -> Kept {
+    let text = ""
+    let keys: Vec<str> = []
+    let heard: Vec<Word> = []
+    for w in words {
+        heard.push(w.clone())
+        text.push(w.text)
+        if !w.key.is_empty() { keys.push(w.key.clone()) }
+    }
+    let last_start: Option<f64> = if words.is_empty() { .None } else { .Some(words[words.len() - 1].start) }
+    Kept { words: awaaz.core.trimmed(text).to_owned(), punctuation, last_start, keys, heard }
+}
+
+/// The commit after a window's `kept` words, heard up to `until`.
+pub fn RollingPass.commit_kept(kept: Kept, after: Commit, until: f64) -> Commit {
+    let tail = after.tail.clone()
+    for key in kept.keys { tail.push(key.clone()) }
+    while tail.len() > 3 { let _ = tail.remove(0) ?? "" }
+    let heard = after.heard.clone()
+    for w in kept.heard { heard.push(w.clone()) }
+    Commit {
+        text: RollingPass.join(after.text, kept.punctuation, kept.words), until,
+        boundary: kept.last_start ?? after.boundary, tail, heard,
+    }
+}
+
+// ADR 0002 D156
+/// `committed` with `words` after it; the later window's punctuation after the committed words wins.
+pub fn RollingPass.join(committed: str, punctuation: Option<str>, words: str) -> str {
+    let text = awaaz.core.trimmed(committed).to_owned()
+    if punctuation is .Some(marks) {
+        if !marks.is_empty() {
+            let at = text.len()
+            while at > 0 && is_mark(text.byte(at - 1)) { at -= 1 }
+            let bare = text[..at]
+            text = "$bare$marks"
+        }
+    }
+    let more = awaaz.core.trimmed(words)
+    if more.is_empty() { return text }
+    if text.is_empty() { return more.to_owned() }
+    text.push(" ")
+    let last = text.byte(text.len() - 2)
+    let first = more.decode_char(0)
+    let c = std.text.Char(first.c)
+    if (last == '.' || last == '!' || last == '?') && std.text.is_alphabetic(c) && std.text.upper_char(c) != c {
+        text.push(more[..first.len].upper())
+        text.push(more[first.len..])
+    } else {
+        text.push(more)
+    }
+    text
+}
+
+/// The commit a cut makes from a window, up to the widest gap before `end` less the margin, or the latest clear gap with `is_latest`.
+pub fn RollingPass.cut(tokens: [Token], end: f64, after: Commit, is_latest: bool) -> Option<Commit> {
+    let all = words_of(tokens)
+    let kept = keep_words(all, after)
+    let real = kept_indices(all, kept.keys.len())
+    if real.len() < 2 { return .None }
+    let last_end = end - RollingPass.FORCED_CUT_MARGIN
+    let best: Option<u64> = .None
+    let widest: f64 = 0.08
+    for i in 1..real.len() {
+        let previous = real[i - 1]
+        if all[previous].end > last_end { continue }
+        let gap = all[real[i]].start - all[previous].end
+        if gap > widest || (is_latest && gap >= CLEAR_GAP) {
+            best = .Some(real[i])
+            widest = gap
+        }
+    }
+    let at = best ?? return .None
+    let partial = kept_from(all[real[0]..at], kept.punctuation.clone())
+    .Some(RollingPass.commit_kept(partial, after, all[at - 1].end))
+}
+
+/// The words with letters among the last `count` such words of `all`.
+priv fn kept_indices(all: [Word], count: u64) -> Vec<u64> {
+    let real: Vec<u64> = []
+    for i in 0..all.len() { if !all[i].key.is_empty() { real.push(i) } }
+    let skipped = real.len() - std.num.min(count, real.len())
+    real[skipped..].to_vec()
+}
+
+// ADR 0002 D154
+pub fn RollingPass.forced_cut(tokens: [Token], end: f64, after: Commit) -> Commit {
+    let all = words_of(tokens)
+    let kept = keep_words(all, after)
+    let real = kept_indices(all, kept.keys.len())
+    let count: u64 = 0
+    while count < real.len() && all[real[count]].end <= end - RollingPass.FORCED_CUT_MARGIN { count += 1 }
+    if count == 0 { return after.clone() }
+    let last = real[count - 1]
+    let partial = kept_from(all[real[0]..last + 1], kept.punctuation.clone())
+    RollingPass.commit_kept(partial, after, all[last].end)
+}
+
+// ADR 0002 D153
+/// A pass over samples `start..total` of a take whose words up to there are in `commit`.
+pub fn RollingPass.new(start: u64, total: u64, move commit: Commit) -> RollingPass { RollingPass { commit, start, total } }
+
+/// The samples to hear next, at most `WINDOW_SAMPLES` of them.
+pub fn RollingPass.next_window(p: RollingPass) -> (u64, u64) {
+    (p.start, std.num.min(p.total, p.start + RollingPass.WINDOW_SAMPLES))
+}
+
+/// Takes what the next window held, its times counted from the take's start, and gives the take's
+/// text joined to the commit once that was the last.
+pub fn RollingPass.hear(mut p: RollingPass, tokens: [Token]) -> Option<Heard> {
+    let (_, end) = p.next_window()
+    if end < p.total {
+        let (commit, start) = RollingPass.go_on(p.start, p.commit, tokens)
+        p.commit = commit
+        p.start = start
+        return .None
+    }
+    let kept = RollingPass.keep(tokens, p.commit)
+    let words = heard_words(p.commit.heard)
+    for w in heard_words(kept.heard) { words.push(w.clone()) }
+    .Some(Heard { text: RollingPass.join(p.commit.text, kept.punctuation, kept.words), words })
+}
+
+// ADR 0002 D195
+/// Where a full window from sample `start` leaves the take: the new commit and where the next window starts.
+pub fn RollingPass.go_on(start: u64, after: Commit, tokens: [Token]) -> (Commit, u64) {
+    let start_seconds = start.to_f64() / SAMPLE_RATE
+    let end_seconds = (start + RollingPass.WINDOW_SAMPLES).to_f64() / SAMPLE_RATE
+    let found = RollingPass.cut(tokens, end_seconds, after, true)
+    let next = match move found {
+        .Some(cut) => if cut.boundary - RollingPass.CONTEXT > start_seconds { cut } else { RollingPass.forced_cut(tokens, end_seconds, after) }
+        .None => RollingPass.forced_cut(tokens, end_seconds, after)
+    }
+    // ADR 0002 D36
+    let resume = if next.boundary - RollingPass.CONTEXT > start_seconds {
+        next.boundary - RollingPass.CONTEXT
+    } else {
+        end_seconds - RollingPass.CONTEXT
+    }
+    (next, std.num.max(start + 1, std.f64.floor(resume * SAMPLE_RATE).to_u64()))
+}
+
+// ADR 0002 D152
+pub fn words_of(tokens: [Token]) -> Vec<Word> {
+    let words: Vec<Word> = []
+    for token in tokens {
+        let is_word = token.starts_word()
+        if is_word || words.is_empty() {
+            words.push(Word {
+                text: token.text.clone(), start: token.start, end: token.end, confidence: token.confidence, is_word,
+                alternatives: word_alternatives(token, ""),
+            })
+            continue
+        }
+        let last = words.len() - 1
+        // ADR 0002 D193
+        if spells(token.text) && (token.confidence < words[last].confidence || !spells(words[last].text)) {
+            words[last].alternatives = word_alternatives(token, words[last].text)
+            words[last].confidence = token.confidence
+        }
+        words[last].text.push(token.text)
+        words[last].end = token.end
+    }
+    for i in 0..words.len() { if words[i].is_word { words[i].key = key_of(words[i].text) } }
+    words
+}
+
+// ADR 0002 D192
+/// What the tokens spell, as words.
+pub fn heard_words_of(tokens: [Token]) -> Vec<awaaz.core.HeardWord> { heard_words(words_of(tokens)) }
+
+pub fn heard_words(words: [Word]) -> Vec<awaaz.core.HeardWord> {
+    let out: Vec<awaaz.core.HeardWord> = []
+    for w in words {
+        let heard = w.heard()
+        if !heard.text.is_empty() { out.push(heard) }
+    }
+    out
+}
+
+/// The word the commit ends with: the last of the nearest run of its last three words, else two, else one.
+priv fn match_commit(commit: Commit, words: [Word]) -> Option<u64> {
+    let count = std.num.min(3u64, commit.tail.len())
+    while count > 0 {
+        let reach = if count == 1 { REACH_ONE_WORD } else { REACH }
+        let from = commit.tail.len() - count
+        let best: Option<u64> = .None
+        let nearest = std.f64.INFINITY
+        for first in 0..words.len() + 1 - std.num.min(count, words.len() + 1) {
+            let is_same = true
+            for i in 0..count { if words[first + i].key != commit.tail[from + i] { is_same = false; break } }
+            if !is_same { continue }
+            let distance = (words[first + count - 1].start - commit.boundary).abs()
+            if distance <= reach && distance < nearest {
+                best = .Some(first + count - 1)
+                nearest = distance
+            }
+        }
+        if best.is_some() { return best }
+        count -= 1
+    }
+    .None
+}

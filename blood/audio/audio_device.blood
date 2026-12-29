@@ -1,0 +1,41 @@
+namespace awaaz.audio
+
+/// An input device as the CoreAudio HAL reports it.
+@derive(Eq, Show, Hash)
+pub struct AudioDevice {
+    /// The HAL object id, valid only until the device is unplugged.
+    pub id: u32
+    /// The persistent unique id, stable across reconnects and reboots.
+    pub uid: str
+    /// The name System Settings shows.
+    pub name: str
+    /// Whether this is the system default input right now.
+    pub is_default: bool
+    /// How the device is connected.
+    pub transport: Transport = .Other
+}
+
+// ADR 0003 D158
+/// How the device is connected, from the HAL's transport type.
+@derive(Copy, Eq, Show, Hash)
+pub enum Transport {
+    BuiltIn
+    Usb
+    Bluetooth
+    /// An iPhone microphone over Continuity, wired or wireless.
+    Continuity
+    Virtual
+    Other
+}
+
+/// The name Swift's raw values give it.
+pub fn Transport.name(t: Transport) -> str {
+    match t {
+        .BuiltIn => "builtIn"
+        .Usb => "usb"
+        .Bluetooth => "bluetooth"
+        .Continuity => "continuity"
+        .Virtual => "virtual"
+        .Other => "other"
+    }
+}
