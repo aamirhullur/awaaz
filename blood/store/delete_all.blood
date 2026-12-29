@@ -50,7 +50,7 @@ priv fn quoted(name: str) -> str { "\"${name.replace("\"", "\"\"")}\"" }
 
 priv fn copy_rows(table: str, mut tx: Tx, mut copy: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
     let name = quoted(table)
-    let columns = tx.fetch("SELECT name FROM pragma_table_info(?)", [.Text(table)])?
+    let columns = tx.fetch("SELECT name FROM pragma_table_info(?, 'main')", [.Text(table)])?
     let names = "rowid"
     let marks = "?"
     for row in 0..columns.len() {
@@ -61,19 +61,26 @@ priv fn copy_rows(table: str, mut tx: Tx, mut copy: Tx) needs { awaaz.db.Db } fa
     let rows = tx.fetch("SELECT $names FROM main.$name ORDER BY rowid", [])?
     let insert = "INSERT INTO $name ($names) VALUES ($marks)"
     for row in 0..rows.len() {
-        let values: Vec<awaaz.db.Param> = Vec.with_capacity(rows.width)
         let texts: Vec<str> = []
         for column in 0..rows.width { texts.push(if rows.cell(row, column) is .Text { .. } { rows.text(row, column) } else { "" }) }
-        for column in 0..rows.width {
-            values.push(match rows.cell(row, column) {
-                .Null => .Null
-                .Int(value) => .Int(value)
-                .Real(value) => .Real(value)
-                .Text { .. } => .Text(texts[column])
-                .Blob { .. } => .Blob(rows.data(row, column))
-            })
-        }
-        copy.run(insert, values)?
+        insert_row(insert, rows, row, texts, mut copy)?
+    }
+}
+
+/// Writes one row as it is; `texts` holds the text of each column that has some.
+priv fn insert_row(sql: str, rows: awaaz.db.Rows, row: u64, texts: [str], mut copy: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let values: Vec<awaaz.db.Param> = Vec.with_capacity(rows.width)
+    for column in 0..rows.width { values.push(value_at(rows, row, column, texts)) }
+    let _ = copy.run(sql, values)?
+}
+
+priv fn value_at(rows: awaaz.db.Rows, row: u64, column: u64, texts: [str]) -> awaaz.db.Param from { rows, texts } {
+    match rows.cell(row, column) {
+        .Null => .Null
+        .Int(value) => .Int(value)
+        .Real(value) => .Real(value)
+        .Text { .. } => .Text(texts[column])
+        .Blob { .. } => .Blob(rows.data(row, column))
     }
 }
 

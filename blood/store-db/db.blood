@@ -88,8 +88,21 @@ pub fn Rows.int(r: Rows, row: u64, column: u64) -> i64 {
     match r.cell(row, column) {
         .Int(value) => value
         .Real(value) => value.to_i64()
+        .Text { at, len } => leading_int(r.bytes[at..at + len])
         _ => 0
     }
+}
+
+/// The number text begins with, 0 without one; SQLCipher answers some pragmas with text.
+priv fn leading_int(text: [u8]) -> i64 {
+    let negative = text.len > 0 && text[0] == 45
+    let out: i64 = 0
+    for i in (if negative { 1u64 } else { 0 })..text.len {
+        let digit = text[i].to_i64() - 48
+        if digit < 0 || digit > 9 { break }
+        out = out.saturating_mul(10).saturating_add(digit)
+    }
+    if negative { -out } else { out }
 }
 
 pub fn Rows.real(r: Rows, row: u64, column: u64) -> f64 {
