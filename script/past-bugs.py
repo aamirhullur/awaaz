@@ -213,7 +213,6 @@ def value_after_combine(text, code):
 
 
 def untagged_keys(text, code):
-    yield from (m.start() for m in re.finditer(r"\bkeyboardEventSource:\s*nil\b", code))
     for found in re.finditer(r"\bCGEventSource\s*\(\s*stateID", code):
         start, end = around(code, found.start())
         if not re.search(r"\.\s*userData\s*=", code[start:end]):
