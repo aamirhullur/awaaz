@@ -205,9 +205,6 @@ public final class MicrophoneCapture: AudioCapturing {
     // ADR 0003 D225
     static let openingLimit = 8
 
-    // ADR 0003 D234
-    static let hearLimit: Duration = .seconds(3)
-
     // ADR 0003 D235
     static let missedLimit: Duration = .milliseconds(500)
 
@@ -643,14 +640,13 @@ public final class MicrophoneCapture: AudioCapturing {
             }
             return
         }
-        take.stream.breakOff(at: hostTime())
-        waitToHear(take.id)
         guard ending == .formatChanged, take.route.openings < Self.openingLimit else {
             Log.audio.error("an input of a running take went away")
             carryOn(take.id, without: input.device, as: input.role)
             return
         }
         Log.audio.notice("an input of a running take changed its format, opening it again")
+        interrupt(take, for: .rateChange)
         change(take.id) { $0.route.openings += 1 }
         openAside(input.device, as: input.role, for: take)
     }
@@ -660,6 +656,7 @@ public final class MicrophoneCapture: AudioCapturing {
         _ id: UUID, without device: AudioDevice, as role: CaptureStream.Source
     ) {
         guard let take = change(id, { $0.route.left.insert(device.uid) }) else { return }
+        interrupt(take, for: .loss)
         // ADR 0003 D228
         take.stream.lose(role)
         moveOn(take, from: device)
@@ -680,7 +677,6 @@ public final class MicrophoneCapture: AudioCapturing {
             $0.bridge = nil
             $0.underWay += 1
         }
-        waitToHear(id)
         // ADR 0012 D65
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var route = take.route
@@ -729,13 +725,19 @@ public final class MicrophoneCapture: AudioCapturing {
     }
 
     // ADR 0003 D234
+    private func interrupt(_ take: Take, for cause: Interruption) {
+        take.stream.breakOff(for: cause, at: hostTime())
+        waitToHear(take.id)
+    }
+
+    // ADR 0003 D234
     private func waitToHear(_ id: UUID) {
-        guard let take = state.withLock({ $0.take }), take.id == id, take.stream.isSilent else {
-            return
-        }
+        guard let take = state.withLock({ $0.take }), take.id == id,
+            let patience = take.stream.interruption?.patience
+        else { return }
         let number = take.waits + 1
         let wait = Task { [weak self, clock] in
-            guard (try? await clock.sleep(for: Self.hearLimit)) != nil, let self else { return }
+            guard (try? await clock.sleep(for: patience)) != nil, let self else { return }
             devices.async { [self] in giveUp(id, on: number) }
         }
         take.wait?.cancel()
@@ -748,7 +750,7 @@ public final class MicrophoneCapture: AudioCapturing {
     // ADR 0003 D234
     private func giveUp(_ id: UUID, on wait: Int) {
         guard let take = state.withLock({ $0.take }), take.id == id, take.waits == wait,
-            take.stream.isSilent
+            take.stream.interruption != nil
         else { return }
         guard take.underWay == 0 else {
             Log.audio.error("the next microphone does not open, the take ends without it")
@@ -756,7 +758,8 @@ public final class MicrophoneCapture: AudioCapturing {
             return
         }
         Log.audio.error("a microphone brought no audio, the take goes on without it")
-        for input in [take.bridge, take.microphone].compactMap({ $0 }) where take.stream.isSilent {
+        for input in [take.bridge, take.microphone].compactMap({ $0 })
+        where take.stream.interruption != nil {
             ended(input, .gone)
         }
     }
