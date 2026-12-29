@@ -102,7 +102,7 @@ priv fn first_command_among(text: str, atoms: Vec<Atom>) -> Option<u64> {
     for atom in atoms {
         if atom.other_at >= atom.mark_at {
             let opening = atom.k0 & 0xFFFFFF
-            if opening != short("new") && opening != short("scr") { continue }
+            if opening != K_NEW && opening != K_SCR { continue }
             if command_at(text, atom.lo) is .Some(_) { return .Some(atom.lo) }
         } else if first_command_in(text, atom.lo, atom.hi) is .Some(at) {
             return .Some(at)

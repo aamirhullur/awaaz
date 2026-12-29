@@ -115,10 +115,10 @@ priv fn is_slip(atoms: Vec<Atom>, b: [u8], live: Vec<u64>, position: u64, size: 
 /// Whether the words are the ones of a spoken command.
 priv fn is_command(atoms: Vec<Atom>, words: [u64]) -> bool {
     let first = atoms[words[0]]
-    if words.len() == 1 { return first.reads(short("newline")) }
+    if words.len() == 1 { return first.reads(K_NEWLINE) }
     let second = atoms[words[1]]
-    (first.reads(short("new")) && (second.reads(short("line")) || (second.k0 == short("paragrap") && second.k1 == short("h"))))
-        || (first.reads(short("scratch")) && second.reads(short("that")))
+    (first.reads(K_NEW) && (second.reads(K_LINE) || (second.k0 == K_PARAGRAP && second.k1 == K_H)))
+        || (first.reads(K_SCRATCH) && second.reads(K_THAT))
 }
 
 @inline
@@ -130,7 +130,7 @@ priv fn is_meant(atoms: Vec<Atom>, b: [u8], live: Vec<u64>, position: u64, size:
     let all_small = true
     for i in 0..size { if !is_small(atoms[live[position + i]], b) { all_small = false; break } }
     if all_small {
-        return size == 1 && (first.reads(short("is")) || first.reads(short("was")))
+        return size == 1 && (first.reads(K_IS) || first.reads(K_WAS))
             && is_asked(atoms, live[position])
     }
     if position > 0 && atoms[live[position - 1]].same_key(atoms[live[position + size - 1]], b) { return true }
@@ -151,8 +151,8 @@ priv fn is_asked(atoms: Vec<Atom>, index: u64) -> bool {
     while at > 0 && !atoms[at - 1].ends_sentence() {
         at -= 1
         let a = atoms[at]
-        if a.reads(short("what")) || a.reads(short("who")) || a.reads(short("where")) || a.reads(short("when"))
-            || a.reads(short("why")) || a.reads(short("how")) {
+        if a.reads(K_WHAT) || a.reads(K_WHO) || a.reads(K_WHERE) || a.reads(K_WHEN)
+            || a.reads(K_WHY) || a.reads(K_HOW) {
             return true
         }
     }

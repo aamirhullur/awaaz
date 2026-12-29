@@ -407,8 +407,8 @@ priv fn build_rows() -> [WordRow; 2048] {
             || (row.set.meets(BEFORE_THINGS) && !row.set.meets(DETERMINERS)) {
             more = more.or(ENDS_PLAIN_WORDS)
         }
-        if row.k0 == short("do") || row.k0 == short("dont") || row.k0 == short("need")
-            || row.k0 == short("have") {
+        if row.k0 == K_DO || row.k0 == K_DONT || row.k0 == K_NEED
+            || row.k0 == K_HAVE {
             more = WordSet { a: more.a & ~GOING_ON.a, b: more.b & ~GOING_ON.b }
         }
         rows[i] = WordRow { k0: row.k0, k1: row.k1, set: row.set.or(more) }
@@ -445,3 +445,35 @@ priv fn place_of(words: str, k0: u64) -> u64 {
         place += 1
     }
 }
+
+const K_NEW: u64 = short("new")
+const K_SCR: u64 = short("scr")
+const K_NEWLINE: u64 = short("newline")
+const K_LINE: u64 = short("line")
+const K_PARAGRAP: u64 = short("paragrap")
+const K_H: u64 = short("h")
+const K_SCRATCH: u64 = short("scratch")
+const K_WAS: u64 = short("was")
+const K_WHAT: u64 = short("what")
+const K_WHO: u64 = short("who")
+const K_WHERE: u64 = short("where")
+const K_WHEN: u64 = short("when")
+const K_WHY: u64 = short("why")
+const K_HOW: u64 = short("how")
+const K_MINUS: u64 = short("minus")
+const K_SOME: u64 = short("some")
+const K_LET: u64 = short("let")
+const K_ME: u64 = short("me")
+const K_US: u64 = short("us")
+const K_STEP: u64 = short("step")
+const K_WERE: u64 = short("were")
+const K_BECAUSE: u64 = short("because")
+const K_IN: u64 = short("in")
+const K_AS: u64 = short("as")
+const K_THANKS: u64 = short("thanks")
+const K_THANK: u64 = short("thank")
+const K_LIKE: u64 = short("like")
+const K_PEOPLE: u64 = short("people")
+const K_DONT: u64 = short("dont")
+const K_NEED: u64 = short("need")
+const K_HAVE: u64 = short("have")
