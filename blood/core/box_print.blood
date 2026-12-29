@@ -1,0 +1,128 @@
+namespace awaaz.core
+
+// ADR 0005 D209
+/// What a text box is remembered by, as Accessibility describes it: never its text.
+@derive(Eq, Hash, Show, std.Json)
+pub struct BoxPrint {
+    /// The element's role, such as AXTextArea.
+    pub role: str
+    /// The element's subrole, when it has one.
+    @std.Json(omit_empty) pub subrole: Option<str> = .None
+    /// The grey text shown while the box is empty.
+    @std.Json(omit_empty) pub placeholder: Option<str> = .None
+    /// The element's description, its accessible name.
+    @std.Json(omit_empty) pub label: Option<str> = .None
+    /// The DOM id, in a web view.
+    @std.Json(rename: "domID", omit_empty) pub dom_id: Option<str> = .None
+    /// The DOM classes, in a web view, sorted.
+    @std.Json(rename: "domClasses") pub dom_classes: Vec<str> = []
+}
+
+/// `p` with empty strings as missing and its classes sorted, each once.
+pub fn BoxPrint.new(move p: BoxPrint) -> BoxPrint {
+    let BoxPrint { role, subrole, placeholder, label, dom_id, dom_classes } = move p
+    let classes: Vec<str> = [c for c in move dom_classes if !c.is_empty()]
+    classes.sort()
+    classes.dedup()
+    BoxPrint {
+        role
+        subrole: non_empty(move subrole)
+        placeholder: non_empty(move placeholder)
+        label: non_empty(move label)
+        dom_id: non_empty(move dom_id)
+        dom_classes: classes
+    }
+}
+
+priv fn non_empty(move text: Option<str>) -> Option<str> {
+    let .Some(t) = text else { return .None }
+    let kept = trimmed(t)
+    if kept.is_empty() { .None } else { .Some(kept.to_owned()) }
+}
+
+/// How sure a match is, weakest first: the box's classes alone, its name, its DOM id.
+@derive(Copy, Eq, Ord, Show)
+pub enum BoxPrint.Likeness { Classes, Name, Id }
+
+// ADR 0005 D208
+/// How `other` is the same box, or `.None`: same role, then same DOM id, a placeholder or label alike enough, or mostly the same DOM classes.
+pub fn BoxPrint.likeness(p: BoxPrint, other: BoxPrint) -> Option<BoxPrint.Likeness> {
+    if p.role != other.role || p.subrole != other.subrole { return .None }
+    if p.dom_id is .Some && p.dom_id == other.dom_id { return .Some(.Id) }
+    if both_alike(p.placeholder, other.placeholder) || both_alike(p.label, other.label) {
+        return .Some(.Name)
+    }
+    if overlap(p.dom_classes, other.dom_classes) >= CLASS_OVERLAP { .Some(.Classes) } else { .None }
+}
+
+/// Whether `other` is the same box, by any likeness.
+pub fn BoxPrint.matches(p: BoxPrint, other: BoxPrint) -> bool { p.likeness(other) is .Some }
+
+// ADR 0005 D207
+/// The index of the one candidate most like this box; `.None` when none is alike, or when two are alike at the best likeness.
+pub fn BoxPrint.closest(p: BoxPrint, candidates: [BoxPrint]) -> Option<u64> {
+    let best: Option<BoxPrint.Likeness> = .None
+    let at: u64 = 0
+    let ties: u64 = 0
+    for i in 0..candidates.len() {
+        let .Some(likeness) = p.likeness(candidates[i]) else { continue }
+        if best is .Some(b) {
+            if likeness == b { ties += 1 }
+            if likeness <= b { continue }
+        }
+        best = .Some(likeness)
+        at = i
+        ties = 0
+    }
+    if best is .Some && ties == 0 { .Some(at) } else { .None }
+}
+
+/// Whether the print says enough to find the box again: a DOM id, classes or a name.
+pub fn BoxPrint.is_distinctive(p: BoxPrint) -> bool {
+    p.dom_id is .Some || !p.dom_classes.is_empty() || p.placeholder is .Some || p.label is .Some
+}
+
+// ADR 0006 D35
+priv const CLASS_OVERLAP: f64 = 0.8
+
+/// How many of the classes on either side are on both.
+priv fn overlap(one: [str], other: [str]) -> f64 {
+    let shared: u64 = 0
+    let first: u64 = 0
+    for i in 0..one.len() {
+        if holds(one[0..i], one[i]) { continue }
+        first += 1
+        if holds(other, one[i]) { shared += 1 }
+    }
+    let second: u64 = 0
+    for i in 0..other.len() {
+        if !holds(other[0..i], other[i]) { second += 1 }
+    }
+    let either = first + second - shared
+    if either == 0 { 0.0 } else { shared.to_f64() / either.to_f64() }
+}
+
+priv fn holds(classes: [str], wanted: str) -> bool {
+    for c in classes {
+        if c == wanted { return true }
+    }
+    false
+}
+
+priv fn both_alike(one: Option<str>, other: Option<str>) -> bool {
+    match (one, other) {
+        (.Some(a), .Some(b)) => alike(a, b)
+        _ => false
+    }
+}
+
+// ADR 0006 D36
+priv fn alike(one: str, other: str) -> bool {
+    let one = lowercased(one)
+    let other = lowercased(other)
+    let a = words(one)
+    let b = words(other)
+    let shared: u64 = 0
+    while shared < a.len() && shared < b.len() && a[shared] == b[shared] { shared += 1 }
+    shared > 0 && shared * 2 >= std.num.max(a.len(), b.len())
+}

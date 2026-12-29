@@ -1,0 +1,99 @@
+/// Text the way Swift's `String` treats it, where `std.text` differs.
+namespace awaaz.core
+
+/// `lowercased()`: each scalar's lowercase. Only U+0130 grows, to `i` and U+0307.
+pub fn lowercased(s: str) -> str {
+    if s.is_ascii() || !s.contains("\u{130}") { return s.lower() }
+    s.replace("\u{130}", "i\u{307}").lower()
+}
+
+/// The parts of `s` between runs of Unicode white space, as `split(whereSeparator: \.isWhitespace)` gives them.
+pub fn words(s: view str) -> Vec<view str> {
+    if s.is_ascii() && !has_vertical_tab(s) { return s.words_views() }
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let c = s.decode_char(at)
+        if std.text.is_whitespace(std.text.Char(c.c)) {
+            if from < at { let part: view str = s[from..at]; out.push(part) }
+            from = at + c.len
+        }
+        at += c.len
+    }
+    if from < at { let part: view str = s[from..at]; out.push(part) }
+    out
+}
+
+/// White space to Swift that `std.text.is_ascii_space` leaves out.
+priv fn has_vertical_tab(s: view str) -> bool { s.find_byte_from(0, { b => b == 11 }) is .Some }
+
+/// The words of `s` joined with single spaces.
+pub fn single_spaced(s: view str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for word in words(s) {
+        if !out.is_empty() { out.push_byte(' ') }
+        out.push(word)
+    }
+    out
+}
+
+/// Whether `s` is empty or all white space.
+pub fn is_blank(s: view str) -> bool {
+    let at: u64 = 0
+    while at < s.len() {
+        let c = s.decode_char(at)
+        if !std.text.is_whitespace(std.text.Char(c.c)) { return false }
+        at += c.len
+    }
+    true
+}
+
+/// `trimmingCharacters(in: .whitespacesAndNewlines)`, whose set also holds U+200B.
+pub fn trimmed(s: view str) -> view str {
+    let lo: u64 = 0
+    while lo < s.len() {
+        let c = s.decode_char(lo)
+        if !is_trimmed(c.c) { break }
+        lo += c.len
+    }
+    let hi = s.len()
+    while hi > lo {
+        let at = s.char_start_before(hi)
+        if !is_trimmed(s.decode_char(at).c) { break }
+        hi = at
+    }
+    s[lo..hi]
+}
+
+priv fn is_trimmed(c: u32) -> bool { c == 0x200B || std.text.is_whitespace(std.text.Char(c)) }
+
+/// The text's length in UTF-16 code units.
+pub fn utf16_len(s: view str) -> u64 { utf16_offset(s, s.len()) }
+
+/// The UTF-16 offset of byte `at`, which is a character boundary.
+pub fn utf16_offset(s: view str, at: u64) -> u64 {
+    let units: u64 = 0
+    let bytes: [u8] = s
+    for b in bytes[0..at] {
+        // A continuation byte adds nothing; a four byte character is a surrogate pair.
+        if b & 0xC0 != 0x80 { units += 1 }
+        if b >= 0xF0 { units += 1 }
+    }
+    units
+}
+
+/// The byte offset of UTF-16 offset `units`; inside a surrogate pair gives the character's start, past the end the length.
+pub fn byte_offset(s: view str, units: u64) -> u64 {
+    let seen: u64 = 0
+    let bytes: [u8] = s
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b = bytes[at]
+        let wide: u64 = if b >= 0xF0 { 2 } else { 1 }
+        if seen + wide > units { return at }
+        seen += wide
+        at += if b < 0x80 { 1 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else { 4 }
+    }
+    at
+}

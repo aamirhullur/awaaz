@@ -1,0 +1,15 @@
+namespace awaaz.core
+
+// ADR 0008 D109
+/// A deterministic "say X, write Y" rule applied before any rewriting.
+@derive(Eq, Hash, Show, std.Json)
+pub struct Replacement {
+    /// The form the recognizer produces.
+    pub spoken: str
+    /// What goes into the text instead.
+    pub written: str
+}
+
+// ADR 0008 D108
+/// One side of a rule as rules are told apart: lowercase, each run of whitespace one space, none at either end.
+pub fn Replacement.key(side: str) -> str { single_spaced(lowercased(side)) }
