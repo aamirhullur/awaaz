@@ -66,3 +66,9 @@ test "a place far into a long text is found the same, whatever comes before it" 
         assert locate("next bit  ", value, [end + 4]) == units(start, start + 12)
     }
 }
+
+test "a field that decomposes or composes the paste's accents still holds it" {
+    assert locate("caf\u{E9} noir", "cafe\u{301} noir", [10]) == units(0, 10)
+    assert locate("cafe\u{301} noir", "caf\u{E9} noir", [9]) == units(0, 9)
+    assert locate("caf\u{E9} noir", "cafe\u{300} noir", [10]) == .None
+}

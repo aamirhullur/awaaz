@@ -55,3 +55,9 @@ test "the space after is left out when a space or closing punctuation already fo
     ]
     for c in cases { std.test.assert_eq(c.0, pasted_text("hello", .Dictate, on_each_side(.None, .Some(c.0.clone())), false), c.1) }
 }
+
+test "a character that is a letter or a number to Swift ends a word" {
+    for before in ["\u{BD}", "\u{B2}", "\u{24D0}", "\u{2167}", "\u{4E94}", "\u{E9}", "e\u{301}"] {
+        std.test.assert_eq(before, pasted_text("cups", .Dictate, on_each_side(.Some(before.clone()), .None), false), " cups ")
+    }
+}

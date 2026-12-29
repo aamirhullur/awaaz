@@ -17,7 +17,7 @@ Not here, since they are Accessibility or AppKit calls (the Mac layer's `input` 
 AccessibilityFieldEditor, AccessibilityFocusReader, AccessibilityRequests, AccessibilityWatchSystem, AccessibilityWatchedField, ElementChanges, FocusedElement, FieldElement, LandingFinder, SeenProcesses, GeneralPasteboardWriter, SystemKeyEvents (but its key code choice is KeyStroke.key_code_in_layout), Log (std.Log)
 
 Differs from Swift
-FieldText compares characters by their bytes; Swift's Character also equates a composed and a decomposed letter. The two match only when the app rewrote the paste's normalisation.
+FieldText compares characters outside ASCII in form C, for Swift's canonical equivalence; the few that compose to an ASCII one (U+212A, the Kelvin sign) do not match it.
 Undoer passes the pid to focused_field; which thread asks is the layer's choice.
 
 Tests
