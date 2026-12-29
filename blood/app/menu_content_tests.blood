@@ -1,0 +1,181 @@
+/// What the menu shows in each state, and what each of its entries does.
+namespace awaaz.app
+
+fn seven(text: str) -> f64 { text.len().to_f64() * 7.0 }
+
+fn menu_of(s: AppState) -> MenuContent { MenuContent.of(s, MenuFacts.initial(s.flavor), seven) }
+
+/// Each entry in a line of text: "--" for a line between groups.
+fn shown(m: MenuContent) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in m.entries {
+        match entry {
+            .Line(text) => out.push("| ${text}")
+            .Header(text) => out.push("# ${text}")
+            .Separator => out.push("--")
+            .Action(a) => out.push("${if a.checked { "[x] " } else { "" }}${a.title}${if a.enabled { "" } else { " (off)" }}")
+            .Submenu { title, .. } => out.push("> ${title}")
+        }
+    }
+    out
+}
+
+fn choice_of(m: MenuContent, title: str) -> Option<MenuChoice> {
+    for entry in m.entries { if entry is .Action(a) && a.title == title { return m.choice(a.id) } }
+    .None
+}
+
+fn choose(mut s: AppState, m: MenuContent, title: str) -> Option<MenuWish> {
+    let choice = choice_of(m, title)
+    assert choice is .Some(_)
+    if choice is .Some(found) { s.menu_chose(found, NOON) } else { .None }
+}
+
+fn a_take() -> awaaz.models.HistoryRow {
+    awaaz.models.HistoryRow.new(awaaz.store.TakeRecord {
+        id: std.Uuid { hi: 1, lo: 7 }, started_at_ms: NOON, duration_ms: 2000, raw_text: "hello", final_text: "Hello there.", mode: .Dictate, app_name: .Some("Mail")
+    })
+}
+
+const TAIL: [str; 8] = ["--", "Takes...", "Settings...", "--", "Show Pill in Screenshots", "--", "Quit awaaz", ""]
+
+fn with_tail(move head: Vec<str>) -> Vec<str> {
+    for line in TAIL { if !line.is_empty() { head.push(line.clone()) } }
+    head
+}
+
+test "a quiet app says how to dictate and offers every sound" {
+    let s = open_app()
+    assert shown(menu_of(s)) == with_tail(["| Tap Fn to dictate", "Pause Listening", "--", "Record Meeting, All Sound"])
+}
+
+test "the first line says what is in the way, the worst first" {
+    let s = open_app()
+    s.english_model = .Some(.Preparing)
+    assert s.status_line(false) == "Preparing English model"
+    s.english_model = .Some(.Failed { reason: "no" })
+    assert s.status_line(false) == "English model failed to load"
+    s.english_model = .Some(.Ready)
+    s.stored.main.taps_to_toggle = false
+    assert s.status_line(false) == "Hold Fn to dictate"
+    s.activity = .Error("No microphone")
+    assert s.status_line(false) == "No microphone"
+    assert s.status_line(true) == "Speech engine stuck. Quit and reopen Awaaz."
+    s.permissions_missing = true
+    assert s.status_line(true) == "Permissions needed"
+}
+
+test "the second line grants, pauses or resumes" {
+    let s = open_app()
+    assert choice_of(menu_of(s), "Pause Listening") == .Some(MenuChoice.Pause { on: true })
+    assert s.menu_chose(.Pause { on: true }, NOON) is .None
+    assert s.is_paused
+    assert choice_of(menu_of(s), "Resume Listening") == .Some(MenuChoice.Pause { on: false })
+    s.permissions_missing = true
+    let m = menu_of(s)
+    assert choice_of(m, "Resume Listening") is .None
+    let _ = taken(mut s)
+    assert choose(mut s, m, "Grant Permissions...") is .None
+    assert taken(mut s) == [Effect.ShowPermissions]
+}
+
+test "the last take stands between the meeting and the windows" {
+    let s = open_app()
+    s.history.rows.push(a_take())
+    let m = menu_of(s)
+    assert shown(m)[3..10] == ["Record Meeting, All Sound", "--", "# Last take, ${s.history.calendar.time(NOON)} in Mail", "| Hello there.", "Copy", "Undo Last Take (off)", "Fix a Word..."]
+    let facts = MenuFacts.initial(.Prod)
+    facts.can_undo = true
+    assert shown(MenuContent.of(s, facts, seven)).contains("Undo Last Take")
+    assert choose(mut s, m, "Copy") == .Some(MenuWish.CopyLastTake)
+    assert choose(mut s, m, "Undo Last Take") == .Some(MenuWish.UndoLastTake)
+    assert taken(mut s) == []
+    s.is_window_ready = true
+    assert choose(mut s, m, "Fix a Word...") == .Some(MenuWish.FocusText { take: std.Uuid { hi: 1, lo: 7 } })
+    assert taken(mut s).contains(Effect.OpenMainWindow) && s.stored.page == .Takes
+}
+
+test "the last take's entries show the keys that work everywhere" {
+    let s = open_app()
+    s.history.rows.push(a_take())
+    for (flavor, shift) in [(AppFlavor.Prod, false), (AppFlavor.Dev, true)] {
+        s.flavor = flavor
+        let keys: Vec<(str, awaaz.appkit.KeyMods)> = []
+        for entry in menu_of(s).entries { if entry is .Action(a) && !a.key.is_empty() { keys.push((a.key.clone(), a.mods)) } }
+        let mods = awaaz.appkit.KeyMods { control: true, option: true, shift }
+        let command = awaaz.appkit.KeyMods { command: true }
+        assert keys == [("c", mods), ("z", mods), (",", command), ("q", command)]
+    }
+}
+
+test "a found call is offered with the app in front and a refused microphone above them" {
+    let s = open_app()
+    s.call_watcher.calls.push(ZOOM_CALL.clone())
+    s.meetings.failed = .Some(awaaz.models.FailedStart { failure: .Microphone, source: .EveryApp })
+    s.calendar_access = .Undecided
+    let m = menu_of(s)
+    assert shown(m)[3..8] == ["| Awaaz can't use the microphone.", "Turn On Microphone Access...", "Record Zoom Call", "Record Meeting, All Sound", "Name Meetings from Calendar..."]
+    let _ = taken(mut s)
+    assert choose(mut s, m, "Record Zoom Call") is .None
+    assert choose(mut s, m, "Record Meeting, All Sound") is .None
+    assert taken(mut s) == [Effect.StartMeeting(.Found { app: "us.zoom.xos", name: "zoom.us" }), .StartMeeting(.EveryApp)]
+    assert choose(mut s, m, "Turn On Microphone Access...") == .Some(MenuWish.OpenMicrophoneSettings)
+    assert choose(mut s, m, "Name Meetings from Calendar...") is .None
+    assert taken(mut s)[0] == Effect.AskForCalendar && s.stored.page == .Settings && s.stored.settings_tab == .Meetings
+}
+
+test "a recording is counted from when the menu opened, and stopped from it" {
+    let s = open_app()
+    let recording = awaaz.models.MeetingRecording { id: std.Uuid { hi: 1, lo: 1 }, app_bundle_id: .Some("us.zoom.xos"), app_name: .Some("Zoom"), started_at_ms: NOON }
+    s.meetings.phase = .Recording(recording)
+    s.meetings.hearing = .Unheard
+    s.menu_opened(false, NOON + 245_000)
+    let m = menu_of(s)
+    assert shown(m)[3..7] == ["| Recording Zoom call, 4:05", "| Awaaz can't hear the call.", "Turn On System Audio Recording...", "Stop Recording"]
+    let _ = taken(mut s)
+    assert choose(mut s, m, "Stop Recording") is .None
+    assert taken(mut s) == [Effect.StopMeeting]
+    assert choose(mut s, m, "Turn On System Audio Recording...") == .Some(MenuWish.OpenAudioSettings)
+}
+
+test "each flavor has its own switches, checked while they are on" {
+    for (flavor, lines) in [
+        (AppFlavor.Prod, "[x] Show Pill in Screenshots, --, Quit awaaz"), (AppFlavor.Dev, "[x] Paste Takes, --, Quit awaaz")
+        (AppFlavor.Unbundled, "[x] Paste Takes, --, [x] Show Pill in Screenshots, --, Quit awaaz")
+    ] {
+        let s = open_app()
+        s.flavor = flavor
+        s.stored.pastes = true
+        s.stored.pill_in_screenshots = true
+        let all = shown(menu_of(s))
+        assert std.text.join(all[8..all.len()].to_owned(), ", ") == lines
+    }
+    let s = open_app()
+    s.flavor = .Unbundled
+    s.stored.pastes = true
+    let m = menu_of(s)
+    assert choose(mut s, m, "Paste Takes") is .None && !s.stored.pastes
+    assert choose(mut s, m, "Show Pill in Screenshots") is .None && s.stored.pill_in_screenshots
+}
+
+test "Option held at the opening shows the preview's next state" {
+    let s = open_app()
+    assert choice_of(menu_of(s), "Preview: Next State (debug)") is .None
+    s.menu_opened(true, NOON)
+    let m = menu_of(s)
+    assert choose(mut s, m, "Preview: Next State (debug)") is .None
+    assert s.demo is .Some(_)
+}
+
+test "the windows and the end are asked of the host, and an id of no entry asks nothing" {
+    let s = open_app()
+    s.is_window_ready = true
+    let m = menu_of(s)
+    for (title, page) in [("Settings...", Page.Settings), ("Takes...", Page.Takes)] {
+        assert choose(mut s, m, title) is .None
+        assert s.stored.page == page && taken(mut s).contains(Effect.OpenMainWindow)
+    }
+    assert choose(mut s, m, "Quit awaaz") is .None
+    assert taken(mut s) == [Effect.Terminate]
+    assert m.choice(0) is .None && m.choice(-1) is .None && m.choice(m.choices.len().to_i32() + 1) is .None
+}
