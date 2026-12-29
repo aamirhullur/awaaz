@@ -419,3 +419,10 @@ pub fn MeetingsModel.finish_suggesting(mut m: MeetingsModel, store: awaaz.store.
 }
 
 priv fn MeetingsModel.fail_with(mut m: MeetingsModel, what: str, e: awaaz.store.TakeStoreError) { m.error = .Some("${what}: $e") }
+
+/// The name a voice of the open meeting is offered, `.None` where it may not take one.
+pub fn MeetingsModel.offer(m: MeetingsModel, voice: MeetingConversation.Voice) -> Option<view SuggestedName> from { m } {
+    if !m.can_change_open() { return .None }
+    let .Speaker { id } = voice else { return .None }
+    m.suggestions.get_view(id)
+}

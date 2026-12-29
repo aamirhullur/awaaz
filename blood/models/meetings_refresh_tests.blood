@@ -1,0 +1,287 @@
+// ADR 0011 D424
+namespace awaaz.models
+
+fn Desk.refresh(d: Desk, mut m: MeetingsModel) needs { awaaz.store.StoreHost } { m.refresh(.Some(d.store), EVENING) }
+
+/// Whether the page shows what one opened now would.
+fn Desk.shows_all(d: Desk, m: MeetingsModel) -> bool needs { awaaz.store.StoreHost } {
+    let fresh = d.meetings()
+    if m.open_id is .Some(id) { fresh.open(.Some(d.store), id, EVENING) }
+    m.rows == fresh.rows && m.sections == fresh.sections && m.has_older == fresh.has_older && m.conversation == fresh.conversation && m.error is .None
+}
+fn any_person(m: MeetingsModel, name: str) -> bool { m.rows.any({ row => row.people.contains(name) }) }
+
+// ADR 0011 D367
+test "a refresh shows whatever changed in the store" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.seeded()?
+        let live = desk.live()?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        m.open(.Some(desk.store), live, EVENING)
+        let first = desk.say(live, .Call, 0.0, 4.0, "The beta ships on Monday.")?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        for i in 1i64..5 { let _ = desk.say(live, .Call, i.to_f64() * 10.0, 4.0, "Point $i.")? }
+        let late = desk.say(live, .You, 5.0, 4.0, "Right.")?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert (m.conversation is .Some(c) && c.transcript.lines[1].id == late)
+        assert m.rows[0].preview == .Some("Point 4.")
+        desk.store.update_line(first, "The beta ships on Tuesday.")?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert open_texts(m)[0] == "The beta ships on Tuesday."
+        let one = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1 }
+        let owner: Map<i64, std.Uuid> = Map.new()
+        owner.insert(first, one.id)
+        desk.store.keep_live_speakers(live, 1, [one.clone()], owner)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert open_speakers(m)[0] == "Speaker 1"
+
+        // Titles and a name given elsewhere.
+        let _ = desk.store.title_untitled_meeting(live, "Beta plan")?
+        let _ = desk.store.title_untitled_meeting(UNSORTED_MEETING, "Dinner")?
+        desk.store.rename_speaker(seed_speaker(3), .Some("Juno"), .Person)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert any_person(m, "Juno")
+        assert m.rows.any({ row => row.title == Option.Some("Dinner") })
+
+        // A line of a finished meeting reworded.
+        desk.store.update_line(1, "Can you both hear me?")?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert m.rows.any({ row => row.preview == Option.Some("Can you both hear me?") })
+
+        // Two voices made one elsewhere.
+        let .Some(named) = desk.record(NAMED_MEETING)? else { assert false; return }
+        let names = SpeakerNames.new(named)
+        let owners: Map<i64, std.Uuid> = Map.new()
+        for line in named.lines { if line.speaker_id is .Some(id) { owners.insert(line.id, if id == seed_speaker(3) { seed_speaker(2) } else { id }) } }
+        desk.store.replace_speakers(NAMED_MEETING, [names.speakers[0].clone(), names.speakers[1].clone()], owners)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert !any_person(m, "Juno")
+
+        // A call that ended.
+        desk.store.end_meeting(live, EVENING + 90_000, .Sorting, .None)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert !m.can_change_open()
+
+        // Every speaker replaced at the end.
+        let wren = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Wren"), name_source: .Some(.Meet) }
+        let other = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 2 }
+        let sorted: Map<i64, std.Uuid> = Map.new()
+        let .Some(ended) = desk.record(live)? else { assert false; return }
+        for line in ended.lines { if line.track is .Call { sorted.insert(line.id, if sorted.len() % 2 == 0 { wren.id } else { other.id }) } }
+        desk.store.complete_speaker_sorting(live, [wren.clone(), other.clone()], sorted)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert m.rows[0].people == ["Wren", "Speaker 2"]
+        assert open_speakers(m).contains("Wren")
+        assert m.can_change_open()
+
+        desk.store.delete_meeting(UNSORTED_MEETING)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert !listed_ids(m).contains(UNSORTED_MEETING)
+        assert m.open_id == .Some(live)
+
+        let undo = m.delete_open(.Some(desk.store), EVENING)
+        assert desk.shows_all(m)
+        assert !listed_ids(m).contains(live)
+        let .Some(removed) = undo else { assert false; return }
+        m.restore(.Some(desk.store), removed, EVENING)
+        assert desk.shows_all(m)
+        assert m.rows[0].id == live
+        assert m.open_id == .Some(live)
+
+        // Retention.
+        let _ = desk.store.delete_meetings(EVENING - 10_000)?
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        assert listed_ids(m) == [live]
+
+        desk.store.delete_history(desk.key)?
+        desk.refresh(mut m)
+        // The open meeting was deleted.
+        assert m.open_id is .None
+        assert desk.shows_all(m)
+        assert !m.has_meetings()
+    }
+}
+
+test "a refresh shows nothing until its read is answered" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.seeded()?
+        let live = desk.live()?
+        m.open(.Some(desk.store), live, EVENING)
+        let _ = desk.say(live, .Call, 0.0, 4.0, "The beta ships on Monday.")?
+        let asked = m.asked()
+        let page = asked.run(desk.store)
+        assert open_texts(m).is_empty()
+        assert m.answered(asked, move page, EVENING)
+        assert open_texts(m).len() == 1
+        assert desk.shows_all(m)
+    }
+}
+
+test "a refresh that started before the meeting was left never brings it back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let asked = m.asked()
+        let page = asked.run(desk.store)
+        m.close()
+        assert !m.answered(asked, move page, EVENING)
+        assert m.open_id is .None && m.conversation is .None
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+    }
+}
+
+test "an error shown while a refresh is under way stays" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.open_seeded(NAMED_MEETING)?
+        let asked = m.asked()
+        let page = asked.run(desk.store)
+        desk.store.delete_meeting(NAMED_MEETING)?
+        let _ = desk.rename(mut m, .You, "Robin")
+        assert m.error is .Some(_)
+        let _ = m.answered(asked, move page, EVENING)
+        assert m.error is .Some(_)
+        desk.refresh(mut m)
+        assert m.error is .None
+        assert m.open_id is .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+enum PageChange { Line, Reword, End, Rename, UndoRename, Delete, UndoDelete, Open, Close, DeleteAll }
+
+test "a change made while a refresh is under way is what the page ends on" {
+    let changes: [PageChange; 10] = [.Line, .Reword, .End, .Rename, .UndoRename, .Delete, .UndoDelete, .Open, .Close, .DeleteAll]
+    for change in changes {
+        provide { Machine } {
+            let desk = Desk.new()?
+            defer desk.release()
+            desk.change_during(change)?
+        }
+    }
+}
+
+fn Desk.change_during(d: Desk, change: PageChange) needs { awaaz.store.StoreHost, std.sys.Random } fails { awaaz.store.TakeStoreError, std.os.Errno, std.Malformed } {
+    let m = d.seeded()?
+    let live = d.live()?
+    let first = d.say(live, .Call, 0.0, 4.0, "The beta ships on Monday.")?
+    m.reload(.Some(d.store), EVENING)
+    m.open(.Some(d.store), if change is .Line || change is .End { live } else { NAMED_MEETING }, EVENING)
+    let renamed: Option<SpeakerNames> = .None
+    let removed: Option<awaaz.store.StoredMeeting> = .None
+    if change is .UndoRename { renamed = d.rename(mut m, .You, "Robin") }
+    if change is .UndoDelete { removed = m.delete_open(.Some(d.store), EVENING) }
+    let asked = m.asked()
+    let page = asked.run(d.store)
+    match change {
+        .Line => { let _ = d.say(live, .Call, 5.0, 4.0, "So does the site.")? }
+        .Reword => d.store.update_line(first, "The beta ships on Tuesday.")?
+        .End => d.store.end_meeting(live, EVENING + 9000, .Ready, .None)?
+        .Rename => { let _ = d.rename(mut m, .You, "Robin") }
+        .UndoRename => { let _ = d.put(mut m, renamed) }
+        .UndoDelete => if removed is .Some(gone) { m.restore(.Some(d.store), gone, EVENING) }
+        .Delete => { let _ = m.delete_open(.Some(d.store), EVENING) }
+        .Open => m.open(.Some(d.store), live, EVENING)
+        .Close => m.close()
+        .DeleteAll => d.store.delete_history(d.key)?
+    }
+    // A read that began before the change is made again.
+    if !m.answered(asked, move page, EVENING) { d.refresh(mut m) }
+    if change is .Line || change is .Reword || change is .End || change is .DeleteAll { d.refresh(mut m) }
+    assert d.shows_all(m)
+    assert m.open_id is .None == (change is .Delete || change is .Close || change is .DeleteAll)
+}
+
+// ADR 0011 D367
+test "no line is missed while the page follows a burst" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.seeded()?
+        let live = desk.live()?
+        m.open(.Some(desk.store), live, EVENING)
+        for i in 0u64..60 {
+            let _ = desk.say(live, .Call, i.to_f64(), 0.9, "Point $i.")?
+            if m.follow(MeetingProgress { phase: .Idle, lines: i + 1, speakers: 0, title: .None }) { desk.refresh(mut m) }
+        }
+        assert (m.conversation is .Some(c) && c.transcript.lines.len() == 60)
+        assert m.rows[0].preview == .Some("Point 59.")
+        assert !m.follow(MeetingProgress { phase: .Idle, lines: 60, speakers: 0, title: .None })
+    }
+}
+
+test "a click reads only the meeting it opens" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let m = desk.seeded()?
+        let rows = m.rows.clone()
+        let _ = desk.live()?
+        m.open(.Some(desk.store), NAMED_MEETING, EVENING)
+        assert open_texts(m).len() == 7
+        // The list is read by the page's refresh, not the click.
+        assert m.rows == rows
+        desk.refresh(mut m)
+        assert desk.shows_all(m)
+        desk.store.delete_meeting(UNSORTED_MEETING)?
+        m.open(.Some(desk.store), UNSORTED_MEETING, EVENING)
+        assert m.open_id is .None
+        assert desk.shows_all(m)
+    }
+}
+
+// ADR 0011 D364
+test "the first list is read by a refresh" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let _ = desk.seeded()?
+        let m = MeetingsModel.new(Calendar { zone: time.TimeZone.utc() })
+        desk.refresh(mut m)
+        assert m.rows.len() == 3
+        assert desk.shows_all(m)
+    }
+}
+
+// ADR 0011 D364
+test "the last row brings the next two hundred once" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for one in seed_meetings() { desk.store.restore_meeting(one)? }
+        for i in 0i64..400 { desk.store.create_meeting(awaaz.store.MeetingRecord { id: std.Uuid.v4()?, started_at_ms: EVENING - i * 60_000, state: .Ready, locale: "en_US" }, [])? }
+        let m = desk.meetings()
+        assert m.rows.len() == 200
+        assert m.has_older
+        assert m.load_older()
+        assert !m.load_older()
+        desk.refresh(mut m)
+        assert m.rows.len() == 400
+        assert m.has_older
+        assert m.load_older()
+        desk.refresh(mut m)
+        assert !m.has_older
+        let ids = [one.meeting.id for one in desk.store.meetings(1000, .None, .None)?]
+        assert listed_ids(m) == ids
+        assert ids.len() == 403
+    }
+}
