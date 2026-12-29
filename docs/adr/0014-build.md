@@ -964,3 +964,23 @@ Where a hit is right, the rule lists the file, how many hits it holds and why, a
 Three things a scan of the app cannot see are checked by running them. `verify.py --self-test` now gives `verify` a stand-in for the build and the bundle, so a run whose tests failed, hung or never ran must fail and must drop an earlier pass, and it runs a bundle that never ends, which must be stopped with the process it started. `e2e-selftest.sh` (ADR 0013 D336) had guarded three past bugs with no workflow running it, so the E2E workflow runs it before it builds, and a rule fails on any self-test in `script/` that no workflow runs.
 
 What this gives up: a scan reads one file at a time and knows no types, so it finds the spellings it was written for. The same mistake in a new spelling, or spread over two functions, passes, and one `await` in a detached task's body clears it whatever else the body does. Three rules (`fixed-delay`, `wall-clock` and `commit-per-item`) list more right uses than their bugs had wrong ones; they stay because each new use is worth a sentence of why. A rule was left out when most of what it found on main was right and no such list would settle it, such as a clock advanced with nobody yet waiting on it.
+
+### D146. A benchmark waits until no other run needs a Mac
+
+Where: `script/bench-turn.py` (in_the_way, wait, self_test), `.github/workflows/bench-turn.yml`, `.github/workflows/ci.yml` (turn), `.github/workflows/e2e.yml` (turn)
+
+From 2026-12-20 to 29 the repo's `xcode-27` jobs ran for 278 hours, and 139 of them were runs started by hand on `bench/` branches. In the same days a pull request's job typically waited 20 to 49 minutes for a Mac, and hours at worst. GitHub's own shortage is the larger cause on some days: from 2026-12-28, while something waited, two or fewer Macs ran 73 percent of the time, of the five the account may use. The benchmarks are the part the repo controls, and nobody waits on one the way they wait on a pull request.
+
+So a run started by hand on a `bench/` branch first holds a job on Ubuntu, which lets the Mac job start only when no other run has a job waiting for a Mac and no earlier benchmark is still running, twice in a row three minutes apart. The second look covers the minute in which the runner retry (D133) puts a dropped job back. The waiting jobs share one concurrency group with `queue: max`, so only one of them asks GitHub and holds an Ubuntu slot, and a newer one does not cancel an older one, as the default would. An answer that fails counts as not clear.
+
+What this gives up: when the Macs are busy for 5 hours 40 minutes on end the benchmark fails and is started again by hand, since a hosted job may last 6 hours. A pull request that arrives after a benchmark got its Mac waits beside it as before. The rule reaches only branches cut from a main that has it, only the jobs that say `needs: turn`, and not a matrix without `max-parallel: 1`; AGENTS.md asks for both, and nothing checks them.
+
+### D147. E2E runs on a pull request once it is ready to merge
+
+Where: `.github/workflows/e2e.yml` (on, e2e)
+
+E2E ran on every push to a pull request that touched the app: 155 Mac jobs and 30 hours from 2026-12-20 to 29, 11 percent of the repo's Mac time, each waiting in the same queue as CI. Most of those pushes were followed by another. It now runs on a pull request only while it has the label `ready to merge`, and on every push to main as before (ADR 0013 D346). A label and not GitHub's draft state, since pull requests here are opened ready for review and pushed to many times after.
+
+Any label added to a pull request that is already ready starts E2E again. A run that skipped its job for that label would show as the newest check and hide the real result.
+
+What this gives up: a mistake only E2E sees is found later, at the end of a pull request and not at its first push. A pull request merged without the label shows E2E as skipped, not failed, so nothing stops that merge, and main's own run is the first to test it.

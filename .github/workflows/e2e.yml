@@ -20,7 +20,9 @@ on:
       - "script/e2e-verdict.py"
       - ".github/workflows/e2e.yml"
       - ".github/e2e-expected-skips.tsv"
+  # ADR 0014 D147
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "Sources/**"
       - "Resources/**"
@@ -48,9 +50,18 @@ permissions:
   contents: read
 
 jobs:
+  # ADR 0014 D146
+  turn:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'bench/') }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/bench-turn.yml
+
   e2e:
+    needs: turn
     # ADR 0014 D1
-    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    if: ${{ !cancelled() && needs.turn.result != 'failure' && needs.turn.result != 'cancelled' && (!github.event.repository.private || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready to merge')) }}
     # ADR 0013 D343
     runs-on: xcode-27
     timeout-minutes: 45
