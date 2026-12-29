@@ -212,6 +212,19 @@ pub fn TakeStore.oldest_take_start(s: TakeStore) -> Option<i64> needs { awaaz.db
 // ADR 0007 D122
 /// Checks every file's permissions and removes the audio no take names, for a task that runs after the store is in use; returns how many files it removed, once it is done or the store closes.
 pub fn TakeStore.keep_house(s: TakeStore, reached: |HousekeepingPoint| -> () from { reached }) -> u64 needs { StoreHost } {
+    let sealed = s.lock_files(reached)
+    reached(.Listed)
+    // ADR 0007 D122
+    let removed = if sealed.len() == 0 {
+        try s.remove_unclaimed_audio(.None, .Some(s.opened_at_ns), reached)
+    } else {
+        try s.remove_unclaimed_audio(.Some(sealed), .Some(s.opened_at_ns), reached)
+    }
+    if removed is .Ok(count) { count } else { 0 }
+}
+
+/// Gives every file its mode, and returns the names of the sealed audio it passed.
+priv fn TakeStore.lock_files(s: TakeStore, reached: |HousekeepingPoint| -> () from { reached }) -> Vec<str> needs { StoreHost } {
     let sealed: Vec<str> = []
     let _ = FolderLock.apply(s.directory, {
         =>
@@ -224,8 +237,5 @@ pub fn TakeStore.keep_house(s: TakeStore, reached: |HousekeepingPoint| -> () fro
             sealed.push(name.clone())
         }
     })
-    reached(.Listed)
-    // ADR 0007 D122
-    let among: Option<[str]> = if sealed.len() == 0 { .None } else { .Some(sealed.view_of()) }
-    (try s.remove_unclaimed_audio(among, .Some(s.opened_at_ns), reached)).unwrap_or(0)
+    sealed
 }

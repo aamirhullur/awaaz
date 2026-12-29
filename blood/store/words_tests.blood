@@ -1,0 +1,158 @@
+// ADR 0007 D118
+namespace awaaz.store
+
+const HEARD: str = "plim the vorrel and grask it twice"
+
+fn heard_words(text: str) -> Vec<awaaz.core.HeardWord> {
+    let out: Vec<awaaz.core.HeardWord> = []
+    let index: u64 = 0
+    for word in text.split(" ") {
+        let unsure = index % 3 == 1
+        let alternatives: Vec<awaaz.core.HeardWord.Alternative> = []
+        if unsure {
+            alternatives.push(awaaz.core.HeardWord.Alternative { text: "${word}s", score: 0.305 })
+            alternatives.push(awaaz.core.HeardWord.Alternative { text: "b${word[1..word.len()]}", score: 0.052 })
+        }
+        out.push(awaaz.core.HeardWord { text: word.clone(), start: (index * 480 + 160).to_f64() / 1000.0, end: (index * 480 + 400).to_f64() / 1000.0, confidence: if unsure { 0.412 } else { 0.987 }, alternatives })
+        index += 1
+    }
+    out
+}
+
+fn heard_take(words: Option<Vec<awaaz.core.HeardWord>>, seconds: i64) -> TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    TakeRecord { id: std.Uuid.v4()?, started_at_ms: START + seconds * 1000, duration_ms: 3400, raw_text: HEARD, final_text: "Plim the vorrel and grask it twice.", mode: .Dictate, words: words.clone() }
+}
+
+test "a version sixteen store keeps every take with no words" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let ids = [std.Uuid.v4()?, std.Uuid.v4()?, std.Uuid.v4()?]
+        let sql = ""
+        for i in 0..3u64 {
+            sql.push("INSERT INTO takes (id, startedAt, durationMs, mode, rawText, finalText, createdAt) VALUES ('${awaaz.core.uuid_text(ids[i])}', ${780_000_000 + i}, 1500, '{\"kind\":\"dictate\"}', 'plim the vorrel', 'Plim the vorrel.', 780000001);")
+        }
+        let folder = desk.path("old")
+        old_store(folder, desk.key, "v16", sql)?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let takes = store.takes(10, .None)?
+        assert ids_of(takes) == [ids[2], ids[1], ids[0]]
+        for take in takes {
+            assert take.words is .None
+            assert take.raw_text == "plim the vorrel"
+        }
+        let fresh = heard_take(.Some(heard_words(HEARD)), 10)?
+        store.save(fresh, .None)?
+        assert store.take(fresh.id)? == Option.Some(fresh)
+    }
+}
+
+test "words are saved to the thousandth and a take without them reads none" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let heard = heard_take(.Some(heard_words(HEARD)), 0)?
+        let none = heard_take(.None, 1)?
+        desk.store.save(heard, .None)?
+        desk.store.save(none, .None)?
+        assert desk.store.take(heard.id)? == Option.Some(heard)
+        assert desk.store.take(none.id)? == Option.Some(none.clone())
+        assert desk.number("SELECT words IS NULL FROM takes WHERE id = '${awaaz.core.uuid_text(none.id)}'")? == 1
+    }
+}
+
+test "list, search and since reads leave the words out and one take reads them" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = heard_take(.Some(heard_words(HEARD)), 0)?
+        desk.store.save(take, .None)?
+        let later = START + 1000
+        let reads = [desk.store.takes(10, .None)?, search_all(desk.store, "vorrel", 10, later)?, desk.store.takes_among([take.id], "vorrel", later)?, desk.store.takes_since(START)?]
+        for read in reads {
+            assert ids_of(read) == [take.id]
+            assert read[0].words is .None
+            assert read[0].raw_text == HEARD
+        }
+        assert desk.store.take(take.id)? == Option.Some(take)
+    }
+}
+
+test "words this build cannot read leave an exported take readable" {
+    provide { Machine } {
+        let take = heard_take(.None, 0)?
+        let json = take.to_json()
+        let changed = "${json[0..json.len() - 1]},\"words\":[{\"text\":\"plim\"}]}"
+        let read = TakeRecord.from_json(std.json.Cursor.new(changed))?
+        assert read.raw_text == HEARD
+        assert read.words is .None
+    }
+}
+
+test "migrating to seventeen ignores an orphan row elsewhere" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("old")
+        old_store(folder, desk.key, "v16", "PRAGMA foreign_keys = OFF; INSERT INTO meeting_marks (meetingID, name, startSeconds, endSeconds) VALUES ('gone', 'plim', 1, 2)")?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        assert store.queue.read<i64> { mut tx => try { tx.int("SELECT COUNT(*) FROM pragma_table_info('takes') WHERE name = 'words'", [])? } }? == 1
+    }
+}
+
+test "a word blob this build cannot read leaves the take readable" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = heard_take(.Some(heard_words(HEARD)), 0)?
+        desk.store.save(take, .None)?
+        desk.script("UPDATE takes SET words = CAST('[\"plim\",1]' AS BLOB)")?
+        let read = desk.store.take(take.id)?.get()?
+        assert read.raw_text == HEARD
+        assert read.words is .None
+    }
+}
+
+test "the export writes each word keyed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = heard_take(.Some(heard_words(HEARD)), 0)?
+        desk.store.save(take, .None)?
+        let folder = desk.store.export([take.id], desk.path("out"), ExportParts {}, START)?
+        let text = exported_text(folder, "takes.json")?
+        assert exported_takes(folder)? == [take]
+        assert text.contains("\"words\" : [")
+        assert text.contains("\"confidence\" : ")
+        assert text.contains("\"alternatives\" : [")
+    }
+}
+
+fn exported_text(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(folder, name))?) }
+
+fn exported_takes(folder: str) -> Vec<TakeRecord> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let text = exported_text(folder, "takes.json")?
+    elements<TakeRecord>(std.json.Cursor.new(text), { c => try { TakeRecord.from_json(c)? } })?
+}
+
+fn exported_meetings(folder: str) -> Vec<StoredMeeting> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let text = exported_text(folder, "meetings.json")?
+    elements<StoredMeeting>(std.json.Cursor.new(text), { c => try { StoredMeeting.from_json(c)? } })?
+}
+
+// ADR 0007 D118
+test "a take's words cost few bytes" {
+    let text = ""
+    for i in 0..60u64 {
+        if i > 0 { text.push(" ") }
+        text.push(["plim", "vorrel", "grask", "the", "twice"][i % 5])
+    }
+    let words = heard_words(text)
+    let bytes = stored_heard_words(words)?.len()
+    let w = JsonWriter.compact()
+    write_heard_words(mut w, words)
+    assert bytes / words.len() < 40
+    assert bytes * 2 < w.out.len()
+}

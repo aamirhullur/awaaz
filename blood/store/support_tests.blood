@@ -101,3 +101,66 @@ fn old_store(folder: str, key: DataKey, version: str, sql: str) needs { Hands } 
 const FAR_FUTURE: i64 = 64_092_211_200_000
 /// 1 January of year 1, its distant past.
 const FAR_PAST: i64 = -62_135_596_800_000
+
+fn give_mode(path: str, mode: u32) needs { Hands } { assert set_mode(std.os.AT_FDCWD, path, mode, 0) }
+
+/// Every cell of every row of the store's tables, and what the schema says, as text to compare two stores by.
+fn contents_of(s: TakeStore) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.read<Vec<str>> { mut tx => try { contents_in(mut tx)? } }?
+}
+
+fn contents_in(mut tx: Tx) -> Vec<str> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let out: Vec<str> = []
+    let schema = tx.fetch("SELECT type, name, tbl_name, sql FROM main.sqlite_master ORDER BY name", [])?
+    for row in 0..schema.len() { out.push("schema: ${row_text(schema, row)}") }
+    let tables = tx.fetch("SELECT name FROM main.sqlite_master WHERE type = 'table' ORDER BY name", [])?
+    for t in 0..tables.len() {
+        let table = tables.text(t, 0)
+        let rows = tx.fetch("SELECT rowid, * FROM main.\"$table\" ORDER BY rowid", [])?
+        for row in 0..rows.len() { out.push("$table: ${row_text(rows, row)}") }
+    }
+    out
+}
+
+fn row_text(rows: awaaz.db.Rows, row: u64) -> str {
+    let out = ""
+    for column in 0..rows.width {
+        match rows.cell(row, column) {
+            .Null => out.push("null|")
+            .Int(value) => out.push("i$value|")
+            .Real(value) => out.push("r$value|")
+            .Text { .. } => out.push("t${rows.text(row, column)}|")
+            .Blob { .. } => out.push("b${std.enc.hex_str(rows.data(row, column))}|")
+        }
+    }
+    out
+}
+
+fn rows_of(contents: [str], table: str) -> u64 {
+    let count: u64 = 0
+    for line in contents { if line.starts_with("$table: ") { count += 1 } }
+    count
+}
+
+fn copy_folder(from: str, to: str) needs { Hands } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(to, 0o700)?
+    for item in std.sys.Fs.list(from)? {
+        let source = std.path.join(from, item.name)
+        let target = std.path.join(to, item.name)
+        if std.sys.Fs.stat(source)?.kind is .Dir { copy_folder(source, target)? } else { std.sys.Fs.write(target, std.sys.Fs.read(source)?)? }
+    }
+}
+
+/// Steele and Vigna's SplitMix64, as the Swift tests draw from it.
+struct Dice { state: u64 }
+
+fn Dice.next(mut d: Dice) -> u64 {
+    d.state = d.state.wrapping_add(0x9E37_79B9_7F4A_7C15)
+    let mixed = d.state
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB)
+    mixed ^ (mixed >> 31)
+}
+
+/// One of 0 up to `count`, which is left out.
+fn Dice.below(mut d: Dice, count: u64) -> u64 { d.next() % count }
