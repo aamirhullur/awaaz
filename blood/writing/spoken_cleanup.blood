@@ -15,11 +15,12 @@ pub fn SpokenCleanup.applies(locale: str) -> bool {
 pub fn SpokenCleanup.apply(move text: awaaz.core.ShapedText) -> awaaz.core.ShapedText {
     let atoms: Vec<Atom> = []
     Atom.scan(text.text, mut atoms)
-    clean_atoms(text, atoms) ?? text
+    let _ = clean_atoms(mut text, atoms)
+    text
 }
 
-/// The text cleaned up, `.None` when there is nothing to clean.
-priv fn clean_atoms(text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> Option<awaaz.core.ShapedText> {
+/// Cleans up the text; whether it changed.
+priv fn clean_atoms(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> bool {
     let b: [u8] = text.text
     let fillers = false
     let repeats = false
@@ -33,10 +34,10 @@ priv fn clean_atoms(text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> Option<awa
         before = last
         last = atom.k0
     }
-    if !fillers && !repeats { return .None }
+    if !fillers && !repeats { return false }
     let cut = filler_cuts(atoms, b)
     repeat_cuts(atoms, b, mut cut)
-    cutting(text, atoms, cut)
+    cutting(mut text, atoms, cut)
 }
 
 /// `text` without the words whose places are in `words`.
@@ -46,13 +47,14 @@ pub fn SpokenCleanup.cutting(move text: awaaz.core.ShapedText, words: [u64]) -> 
     Atom.scan(text.text, mut atoms)
     let cut: Vec<bool> = Vec.filled<bool>(atoms.len(), false)
     for word in words { if word < cut.len() { cut[word] = true } }
-    cutting(text, atoms, cut) ?? text
+    let _ = cutting(mut text, atoms, cut)
+    text
 }
 
-priv fn cutting(text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -> Option<awaaz.core.ShapedText> {
+priv fn cutting(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -> bool {
     let any = false
     for is_cut in cut { if is_cut { any = true; break } }
-    if !any { return .None }
+    if !any { return false }
     let dropped: Vec<awaaz.core.Range> = []
     let w = weave_kept(text, atoms, cut, mut dropped)
     let removed: Vec<awaaz.core.Range> = []
@@ -62,7 +64,8 @@ priv fn cutting(text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -
         if cut[i] { removed.push(awaaz.core.Range { lo: atoms[i].lo, hi: atoms[i].hi }) }
     }
     while next < dropped.len() { removed.push(dropped[next]); next += 1 }
-    .Some(w.finish(text.clone(), removed))
+    w.finish(mut text, removed)
+    true
 }
 
 // ADR 0008 D143

@@ -16,6 +16,8 @@ priv fn fold(b: [u8], mut out: std.bytes.Bytes) {
 }
 
 priv struct Rule {
+    /// The first word's first 16 bytes; it is as long as `words[0]`.
+    first: WordKey
     /// Folded.
     words: Vec<std.bytes.Bytes>
     separators: Vec<std.bytes.Bytes>
@@ -48,7 +50,7 @@ priv fn Rule.new(trigger: str, text: str, adapts_case: bool, move origin: awaaz.
         last = i
     }
     if first == tokens.len() { return .None }
-    let rule = Rule { words: [], separators: [], text: text.clone(), adapts_case, length: 0, origin }
+    let rule = Rule { first: WordKey { k0: 0, k1: 0 }, words: [], separators: [], text: text.clone(), adapts_case, length: 0, origin }
     // ADR 0008 D84
     for i in first..last + 1 {
         let part = tokens[i].text(trigger)
@@ -64,6 +66,7 @@ priv fn Rule.new(trigger: str, text: str, adapts_case: bool, move origin: awaaz.
             rule.separators.push(folded)
         }
     }
+    rule.first = WordKey.of(rule.words[0])
     .Some(rule)
 }
 
@@ -95,13 +98,6 @@ pub fn Shaper.new(replacements: [awaaz.core.Replacement], snippets: [awaaz.core.
     Shaper.indexed(rules)
 }
 
-@overflow(wrap)
-priv fn hash_of(b: [u8]) -> u64 {
-    let h: u64 = 0xCBF29CE484222325
-    for c in b { h = (h ^ c.to_u64()) * 0x100000001B3 }
-    h ^ (h >> 29)
-}
-
 priv fn Shaper.indexed(move rules: Vec<Rule>) -> Shaper {
     let size: u64 = 16
     while size < rules.len() * 4 { size *= 2 }
@@ -110,7 +106,7 @@ priv fn Shaper.indexed(move rules: Vec<Rule>) -> Shaper {
     let i = rules.len()
     while i > 0 {
         i -= 1
-        let slot = hash_of(rules[i].words[0]) & (size - 1)
+        let slot = key_slot(rules[i].first.k0, rules[i].first.k1) & (size - 1)
         chain[i] = heads[slot]
         heads[slot] = (i + 1).to_u32()
     }
@@ -129,8 +125,8 @@ pub fn Shaper.shape(s: Shaper, transcript: str, mode: awaaz.core.TakeMode) -> st
 pub fn Shaper.shape_text(
     s: Shaper, move text: awaaz.core.ShapedText, mode: awaaz.core.TakeMode,
 ) -> awaaz.core.ShapedText {
-    let commanded = SpokenCommands.apply_shaped(text)
-    if mode is .Raw { commanded } else { s.expanded(commanded, false) }
+    let _ = SpokenCommands.apply_to(mut text)
+    if mode is .Raw { text } else { s.expanded(text, false) }
 }
 
 /// The text a take pastes, with where every part of it came from.
@@ -202,63 +198,83 @@ pub fn Shaper.pieces_heard_by(spoken: str) -> Vec<str> {
     out
 }
 
+/// A rule that matches: the last word it takes is bytes `lo..hi`.
 @derive(Copy)
-priv struct Hit { rule: u64, end: u64, is_possessive: bool }
-
-/// The folded words and separators of a text, folded when first asked for.
-priv struct Folds { word: std.bytes.Bytes, more: std.bytes.Bytes }
+priv struct Hit { rule: u64, lo: u64, hi: u64, is_possessive: bool }
 
 priv fn Shaper.expanded(s: Shaper, move text: awaaz.core.ShapedText, only_replacements: bool) -> awaaz.core.ShapedText {
     if s.rules.is_empty() { return text }
-    let tokens = awaaz.words.TextToken.tokenize(text.text)
-    let folds = Folds { word: std.bytes.Bytes.with_capacity(32), more: std.bytes.Bytes.with_capacity(32) }
-    let n = tokens.len()
-    let index: u64 = 0
-    let hit: Option<Hit> = .None
-    while index < n {
-        if tokens[index].is_word {
-            hit = s.match_at(index, tokens, text.text, only_replacements, mut folds)
-            if hit is .Some(_) { break }
-        }
-        index += 1
+    let atoms: Vec<Atom> = []
+    Atom.scan(text.text, mut atoms)
+    let _ = s.expand_atoms(mut text, atoms, only_replacements)
+    text
+}
+
+/// A text's words that may start a rule, and what has become of the text before them.
+priv struct Expansion {
+    w: Weave
+    /// Whether a rule matched.
+    any: bool
+    /// The bytes before this one are dealt with.
+    at: u64
+    word: std.bytes.Bytes
+    more: std.bytes.Bytes
+}
+
+/// Applies the rules to a text whose atoms are known; whether one matched.
+pub fn Shaper.expand_atoms(
+    s: Shaper, mut text: awaaz.core.ShapedText, atoms: Vec<Atom>, only_replacements: bool,
+) -> bool {
+    if s.rules.is_empty() { return false }
+    let mask = s.heads.len() - 1
+    let e = Expansion {
+        w: Weave.empty(), any: false, at: 0, word: std.bytes.Bytes.with_capacity(32), more: std.bytes.Bytes.with_capacity(32)
     }
-    if hit is .None { return text }
-    let w = Weave.new(text)
-    w.take(text, 0, tokens[index].lo)
-    while index < n {
-        let .Some(found) = hit else {
-            w.take(text, tokens[index].lo, tokens[index].hi)
-            index += 1
-            if index < n && tokens[index].is_word {
-                hit = s.match_at(index, tokens, text.text, only_replacements, mut folds)
-            }
-            continue
-        }
-        let rule: view Rule = s.rules[found.rule]
-        let last = tokens[found.end]
-        let written = rule.written(text.text, tokens, index, found)
-        if found.is_possessive {
-            let source: [u8] = text.text
-            written.push(awaaz.unicode.text_of(source[last.hi - 2..last.hi]))
-        }
-        w.write(text, written, tokens[index].lo, last.hi, rule.origin.clone())
-        index = found.end + 1
-        if rule.text.is_empty() {
-            if index < n && !tokens[index].is_word && is_all_space(tokens[index].text(text.text)) {
-                index += 1
-            } else {
-                let b: [u8] = w.out
-                if b.len() > 0 && awaaz.unicode.is_space(first_at(b, awaaz.unicode.char_start(b, b.len()))) {
-                    w.remove_last()
-                }
-            }
-        }
-        hit = .None
-        if index < n && tokens[index].is_word {
-            hit = s.match_at(index, tokens, text.text, only_replacements, mut folds)
+    for atom in atoms {
+        if atom.other_at >= atom.mark_at && atom.key_len == atom.key_count && atom.key_len <= 16 && atom.lo >= e.at {
+            if s.heads[key_slot(atom.k0, atom.k1) & mask] == 0 || atom.key_len == 0 { continue }
+            s.expand_word(text, atom.lo, atom.mark_at, only_replacements, mut e)
+        } else if atom.hi > e.at {
+            s.expand_words(text, atom, only_replacements, mut e)
         }
     }
-    w.finish(text, [])
+    if !e.any { return false }
+    let Expansion { w, at, .. } = e
+    w.take(text, at, text.text.len())
+    w.finish(mut text, [])
+    true
+}
+
+/// [[Shaper.expand_word]] for each word of an atom that holds more than one word, or other marks.
+priv fn Shaper.expand_words(
+    s: Shaper, text: awaaz.core.ShapedText, atom: Atom, only_replacements: bool, mut e: Expansion,
+) {
+    let b: [u8] = text.text
+    let lo = word_start(b, std.num.max(atom.lo, e.at))
+    while lo < atom.hi {
+        let hi = word_end(b, lo)
+        s.expand_word(text, lo, hi, only_replacements, mut e)
+        lo = word_start(b, std.num.max(hi, e.at))
+    }
+}
+
+/// Writes the rule that matches from the word `lo..hi` on, when one does.
+priv fn Shaper.expand_word(
+    s: Shaper, text: awaaz.core.ShapedText, lo: u64, hi: u64, only_replacements: bool, mut e: Expansion,
+) {
+    let b: [u8] = text.text
+    let .Some(hit) = s.match_at(b, lo, hi, only_replacements, mut e.word, mut e.more) else { return }
+    if !e.any { e.w = Weave.new(text); e.any = true }
+    e.w.take(text, e.at, lo)
+    let rule: view Rule = s.rules[hit.rule]
+    let written = rule.written(b, lo, hit)
+    if hit.is_possessive { written.push(awaaz.unicode.text_of(b[hit.hi - 2..hit.hi])) }
+    e.w.write(text, written, lo, hit.hi, rule.origin.clone())
+    e.at = hit.hi
+    if !rule.text.is_empty() { return }
+    let next = word_start(b, hit.hi)
+    if next > hit.hi && is_all_space(b[hit.hi..next]) { e.at = next; return }
+    if e.w.ends_in_space() { e.w.remove_last() }
 }
 
 priv fn is_all_space(b: [u8]) -> bool {
@@ -270,20 +286,53 @@ priv fn is_all_space(b: [u8]) -> bool {
     true
 }
 
-/// The first rule that matches the words from `start` on.
-// ADR 0008 D82
+/// Whether the character at `at` is in a word: a letter or a number.
 @inline
+priv fn is_word_at(b: [u8], at: u64) -> bool {
+    if at >= b.len() { return false }
+    if b[at] < 128 { (BYTE_KINDS[b[at]] & BYTE_ALNUM) != 0 } else { awaaz.unicode.is_wordy(first_at(b, at)) }
+}
+
+/// Where the first word at or after `from`, which is in no word, starts, as
+/// [[awaaz.words.TextToken.tokenize]] cuts words.
+priv fn word_start(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() && !is_word_at(b, at) { at = awaaz.unicode.char_end(b, at) }
+    at
+}
+
+/// Where the word that starts at `from` ends.
+priv fn word_end(b: [u8], from: u64) -> u64 {
+    let at = from
+    while at < b.len() {
+        if is_word_at(b, at) {
+            at = if at + 1 < b.len() && b[at + 1] < 128 && b[at] < 128 { at + 1 } else { awaaz.unicode.char_end(b, at) }
+        } else if b[at] == '\'' && is_single(b, at) && is_word_at(b, at + 1) {
+            at += 1
+        } else {
+            break
+        }
+    }
+    at
+}
+
+/// The first rule that matches the words from `lo..hi` on.
+// ADR 0008 D82
 priv fn Shaper.match_at(
-    s: Shaper, start: u64, tokens: Vec<awaaz.words.TextToken>, text: str, only_replacements: bool, mut folds: Folds,
+    s: Shaper, b: [u8], lo: u64, hi: u64, only_replacements: bool, mut folded: std.bytes.Bytes, mut more: std.bytes.Bytes,
 ) -> Option<Hit> {
-    let b: [u8] = text
-    fold(b[tokens[start].lo..tokens[start].hi], mut folds.word)
-    let word = folds.word.view_of()
+    fold(b[lo..hi], mut folded)
+    let word = folded.view_of()
+    let key = WordKey.of(word)
     let mask = s.heads.len() - 1
-    let at = s.heads[hash_of(word) & mask].to_u64()
+    let at = s.heads[key_slot(key.k0, key.k1) & mask].to_u64()
     // ADR 0008 D83
     let owned = word.len() > 2 && word[word.len() - 2] == '\'' && word[word.len() - 1] == 's'
-    let other = if owned { s.heads[hash_of(word[0..word.len() - 2]) & mask].to_u64() } else { 0 }
+    let other: u64 = 0
+    if owned {
+        let owner = WordKey.of(word[0..word.len() - 2])
+        other = s.heads[key_slot(owner.k0, owner.k1) & mask].to_u64()
+    }
     // Both chains rise, and the lowest place wins.
     while at != 0 || other != 0 {
         let next = if at == 0 { other } else if other == 0 { at } else { std.num.min(at, other) }
@@ -297,47 +346,40 @@ priv fn Shaper.match_at(
             if rule.words.len() > 1 || !owned || rule.text.is_empty() || first != word[0..word.len() - 2] { continue }
             is_possessive = true
         }
-        if rule.words.len() == 1 { return .Some(Hit { rule: next - 1, end: start, is_possessive }) }
-        if rule.matches_rest(start, tokens, text, mut folds.more) is .Some(possessive) {
-            return .Some(Hit { rule: next - 1, end: start + 2 * (rule.words.len() - 1), is_possessive: possessive })
-        }
+        let hit = Hit { rule: next - 1, lo, hi, is_possessive }
+        if rule.words.len() == 1 || rule.matches_rest(b, mut hit, mut more) { return .Some(hit) }
     }
     .None
 }
 
-/// Whether the words after the first match, and whether the last one is possessive.
-priv fn Rule.matches_rest(
-    r: Rule, start: u64, tokens: Vec<awaaz.words.TextToken>, text: str, mut buffer: std.bytes.Bytes,
-) -> Option<bool> {
+/// Whether the words after the first match; `hit` then ends at the last one.
+priv fn Rule.matches_rest(r: Rule, b: [u8], mut hit: Hit, mut buffer: std.bytes.Bytes) -> bool {
     let count = r.words.len()
-    if start + 2 * (count - 1) >= tokens.len() { return .None }
-    let is_possessive = false
     for place in 1..count {
-        let separator = tokens[start + 2 * place - 1]
-        let token = tokens[start + 2 * place]
-        if separator.is_word || !token.is_word { return .None }
-        push_separator(separator.text(text), mut buffer)
-        if buffer.view_of() != r.separators[place - 1].view_of() { return .None }
-        fold(token.text(text), mut buffer)
+        let lo = word_start(b, hit.hi)
+        if lo == hit.hi || lo >= b.len() { return false }
+        push_separator(awaaz.unicode.text_of(b[hit.hi..lo]), mut buffer)
+        if buffer.view_of() != r.separators[place - 1].view_of() { return false }
+        hit.lo = lo
+        hit.hi = word_end(b, lo)
+        fold(b[lo..hit.hi], mut buffer)
         let heard = buffer.view_of()
         let word = r.words[place].view_of()
         if heard == word { continue }
         if place + 1 < count || r.text.is_empty() || heard.len() != word.len() + 2
             || heard[0..word.len()] != word || heard[word.len()] != '\'' || heard[word.len() + 1] != 's' {
-            return .None
+            return false
         }
-        is_possessive = true
+        hit.is_possessive = true
     }
-    .Some(is_possessive)
+    true
 }
 
 /// The rule's text in the case of the words it replaces.
 // ADR 0008 D85
-priv fn Rule.written(r: Rule, text: str, tokens: Vec<awaaz.words.TextToken>, start: u64, hit: Hit) -> str {
+priv fn Rule.written(r: Rule, b: [u8], lo: u64, hit: Hit) -> str {
     if !r.adapts_case { return r.text.clone() }
-    let b: [u8] = text
-    let lo = tokens[start].lo
-    let hi = tokens[hit.end].hi - if hit.is_possessive { 1 } else { 0 }
+    let hi = hit.hi - if hit.is_possessive { 1 } else { 0 }
     let letters: u64 = 0
     let all_upper = true
     let at = lo

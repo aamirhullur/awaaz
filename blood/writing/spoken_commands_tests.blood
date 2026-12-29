@@ -77,7 +77,9 @@ test "SpokenCommandsTests: commands apply left to right, whole phrases only" {
     ]
     for c in cases {
         assert SpokenCommands.apply(c[0]) == c[1]
-        assert SpokenCommands.apply_shaped(awaaz.core.ShapedText.from_heard(c[0].clone())).text == c[1]
+        let text = awaaz.core.ShapedText.from_heard(c[0].clone())
+        assert SpokenCommands.apply_to(mut text) == (c[0] != c[1])
+        assert text.text == c[1]
     }
 }
 
@@ -106,7 +108,9 @@ test "ScratchThatTests: scratch that takes the whole sentence, whatever full sto
     ]
     for c in cases {
         assert SpokenCommands.apply(c[0]) == c[1]
-        assert SpokenCommands.apply_shaped(awaaz.core.ShapedText.from_heard(c[0].clone())).text == c[1]
+        let text = awaaz.core.ShapedText.from_heard(c[0].clone())
+        assert SpokenCommands.apply_to(mut text) == (c[0] != c[1])
+        assert text.text == c[1]
     }
 }
 
@@ -135,6 +139,8 @@ test "ScratchThatTests: a sentence that ends still stops it" {
     ]
     for c in cases {
         assert SpokenCommands.apply(c[0]) == c[1]
-        assert SpokenCommands.apply_shaped(awaaz.core.ShapedText.from_heard(c[0].clone())).text == c[1]
+        let text = awaaz.core.ShapedText.from_heard(c[0].clone())
+        assert SpokenCommands.apply_to(mut text) == (c[0] != c[1])
+        assert text.text == c[1]
     }
 }
