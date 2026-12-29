@@ -1,0 +1,8 @@
+awaaz.unicode: what Foundation and Swift's Character gave the passes for free: character classes,
+lower and upper case, form C, grapheme edges, UTF-16 lengths. It ports no Swift file. Pure Blood.
+Tests: 4 cases, all pass (blood test unicode/).
+
+- tables.blood is made by gen_tables.py from Python's Unicode data, 15.1. Swift uses the system's,
+  which may be newer, and awaaz.words uses std's 18.0. A character assigned in between can differ.
+- isUppercase and isLowercase are the Unicode properties of the first scalar, not Swift's rule for a
+  character of several.
