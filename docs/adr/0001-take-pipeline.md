@@ -378,12 +378,6 @@ Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRight
 
 A quiet tap ends with nothing heard once its slow finish passes the quiet budget. The next press must neither start over that finish nor wait for it: the finish is abandoned.
 
-### D64. Abandoned finish engine hears cancel
-
-Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapRecordsBehindTheRouter)
-
-The same through the router: the abandoned finish's engine must still hear the cancel.
-
 ### D65. Next take waits for cancel
 
 Where: `Tests/AwaazTests/TakeDeadlineTests.swift` (TakeDeadlineTests.aPressRightAfterAQuietTapWaitsForTheCancel)

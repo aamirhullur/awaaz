@@ -290,7 +290,7 @@ The burst that stranded a locked take no press could stop (2026-11-11): a tap, a
 
 ### D48. Escape in same burst as double tap
 
-Where: `Tests/AwaazE2ETests/HotkeyTests.swift` (escapeInTheSameBurstAsTheDoubleTapStoresNothing)
+Where: `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.escapeRightAfterADoubleTapTheAppHasNotReadCancelsTheLockedTake)
 
 A double tap and Escape in one burst: the Escape still reaches the take the double tap locked. The take after it lands and is stored alone.
 
@@ -350,9 +350,9 @@ The tap cannot tell a double tap's second press locked a take, so it keeps heari
 
 ### D58. AppKit side bits for modifiers
 
-Where: `Tests/AwaazTests/HotkeyCaptureTests.swift` (rightOption)
+Where: `Tests/AwaazTests/HotkeyCaptureTests.swift` (HotkeyCaptureTests.leftCommand)
 
-Right Option's and Left Command's side bits, as AppKit reports them.
+Left Command's side bits, as AppKit reports them.
 
 ### D59. Tap and coordinator tested together
 

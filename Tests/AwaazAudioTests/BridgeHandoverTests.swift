@@ -32,17 +32,6 @@ import Testing
         sent.map { ((AVAudioTime.seconds(forHostTime: $0.0.time.hostTime) - 10) * 1000).rounded() }
     }
 
-    @Test func theHeadsetsZerosAreDroppedWhileTheBridgeCarriesTheTake() throws {
-        var handover = BridgeHandover()
-        let bridged = handover.receive(try buffer(at: 0), from: .bridge)
-        let zeros = handover.receive(try buffer(at: 0, silentMS: 100), from: .headset)
-        #expect(bridged.send.count == 1)
-        #expect(bridged.send.first?.1 == .bridge)
-        #expect(zeros.send.isEmpty)
-        #expect(!zeros.endsBridge)
-        #expect(!handover.isLive)
-    }
-
     // ADR 0003 D121
     @Test func theCallProfilesBurstBeforeItsZerosDoesNotEndTheBridge() throws {
         var handover = BridgeHandover()

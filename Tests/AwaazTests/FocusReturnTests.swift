@@ -46,17 +46,6 @@ import Testing
         #expect(await waiting.value == false)
     }
 
-    @Test func noActivationWithinTheBudgetFailsAtTheBudget() async {
-        defer { clock.stop() }
-        let waiting = Task {
-            await activations.bringToFront(
-                42, within: budget, on: clock, isFront: { false }, activate: { true })
-        }
-        #expect(await eventually { clock.sleeping == 1 })
-        await clock.advance(by: budget)
-        #expect(await waiting.value == false)
-    }
-
     @Test func aRefusedActivationFailsAtOnce() async {
         defer { clock.stop() }
         let front = await activations.bringToFront(

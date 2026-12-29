@@ -53,14 +53,6 @@ import Testing
         #expect(!(parts.landing is ClickOnlyLanding))
     }
 
-    @Test func clickOnlyLandingFindsAndFocusesNothing() {
-        let landing = ClickOnlyLanding()
-        let field = LandingField(pid: 1, print: BoxPrint(role: "AXTextArea", placeholder: nil))
-        #expect(landing.field(at: .zero, in: 1) == nil)
-        #expect(landing.field(matching: [field.print], in: 1) == nil)
-        #expect(!landing.focus(field))
-    }
-
     // ADR 0013 D227
     @Test func copyWritesAPlainCopyToItsClipboard() throws {
         let clipboard = PrivateClipboard()

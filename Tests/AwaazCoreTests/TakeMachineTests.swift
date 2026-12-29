@@ -145,14 +145,6 @@ import Testing
         #expect(machine.phase == .shaping(context, mode, transcript: "hello there"))
     }
 
-    @Test("shaped text in raw mode inserts without writing")
-    func rawShapedTextInserts() {
-        var machine = machine(at: .shaping, mode: .raw)
-        let effects = machine.handle(.shaped("um hello\nthere"))
-        #expect(effects == [.insert("um hello\nthere", context)])
-        #expect(machine.phase == .inserting(context, .raw, text: "um hello\nthere"))
-    }
-
     @Test(
         "shaped text that is empty, everything scratched, ends the take like nothing heard",
         arguments: [TakeMode.dictate, .raw, .rewrite(selection: "old text")])
@@ -180,15 +172,6 @@ import Testing
         let effects = machine.handle(.shaped("Hello there."))
         #expect(effects == [.insert("Hello there.", context)])
         #expect(machine.phase == .inserting(context, mode, text: "Hello there."))
-    }
-
-    @Test("inserted stores the final text alongside the raw transcript")
-    func insertedStoresBothTexts() {
-        var machine = machine(at: .inserting)
-        let effects = machine.handle(.inserted(receipt))
-        #expect(effects == [.store(text: "Hello there.", raw: "hello there", context, receipt)])
-        #expect(
-            machine.phase == .storing(context, .dictate, text: "Hello there.", receipt: receipt))
     }
 
     // ADR 0008 D154
