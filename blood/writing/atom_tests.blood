@@ -23,3 +23,21 @@ test "capitals" {
     assert capitalized("\u{DF}a") is .None
     assert (capitalized("\u{E9}t\u{E9}") ?? "") == "\u{C9}t\u{E9}"
 }
+
+test "the quick scan reads an atom as the slow one does" {
+    let long = "I a. Ab! abcdefg, ABCDEFGH abcdefghi; Abcdefghijklmno? abcdefghijklmnop 12 3rd 2024. x1: it's (no) e.g. end.. 7 \t\n The z z z z z z z z z z z z z z z z z z z"
+    let b: [u8] = long
+    let atoms: Vec<Atom> = []
+    Atom.scan(long, mut atoms)
+    let quick: u64 = 0
+    for atom in atoms {
+        let slow = scan_one(b, atom.lo)
+        if scan_plain(b, atom.lo) is .Some(_) { quick += 1 }
+        assert atom.hi == slow.hi && atom.k0 == slow.k0 && atom.k1 == slow.k1 && atom.set == slow.set
+        assert atom.mark == slow.mark && atom.mark_at == slow.mark_at && atom.other_at == slow.other_at
+        assert atom.dot_at == slow.dot_at && atom.key_len == slow.key_len && atom.key_count == slow.key_count
+        assert atom.tail == slow.tail && atom.is_capitalized == slow.is_capitalized
+        assert atom.has_ascii_digit == slow.has_ascii_digit && atom.is_all_digits == slow.is_all_digits
+    }
+    assert quick > 20
+}

@@ -1,0 +1,145 @@
+namespace awaaz.cuts
+
+/// Why the tagger stopped before every part of the text was tagged.
+@derive(Eq, Show)
+pub enum TaggerStop {
+    Deadline
+    Scores { expected: u64, got: u64 }
+}
+
+/// Some words of a text and their tokens, few enough for one line of the model.
+@derive(Eq, Show)
+pub struct TagChunk {
+    pub words: awaaz.core.Range
+    pub tokens: WordTokens
+}
+
+/// Splits a text into lines the model can read and reads the words to cut from its scores.
+// ADR 0019 D4
+pub struct WordTagger {
+    pub tokenizer: CutTokenizer
+    pub runtime: CutRuntime
+}
+
+/// The places of the words to cut, in order.
+pub fn WordTagger.cuts(t: WordTagger, text: awaaz.words.CutWords, deadline_ns: u64) -> Vec<u64>
+    needs { CutScoring, std.sys.Clock } fails { TaggerStop, CutModelError }
+{
+    let cuts: Vec<u64> = []
+    for segment in text.segments {
+        let marked: Vec<u64> = []
+        for chunk in t.chunks(segment, text, deadline_ns)? {
+            // ADR 0019 D9
+            if std.sys.Clock.now() >= deadline_ns { fail .Deadline }
+            let before = marked.len()
+            t.mark(chunk, segment.lo, mut marked)?
+            if std.sys.Clock.now() >= deadline_ns { fail .Deadline }
+            // ADR 0019 D7
+            if marked.len() - before >= chunk.words.hi - chunk.words.lo { marked.truncate(before) }
+        }
+        // ADR 0019 D7
+        if marked.len() >= segment.hi - segment.lo { continue }
+        // ADR 0019 D16
+        for place in CutReason.reasoned(marked, text.words[segment.lo..segment.hi]) { cuts.push(segment.lo + place) }
+    }
+    cuts
+}
+
+/// Adds the words of `chunk` the model would cut, counted from `base`.
+// ADR 0019 D4
+priv fn WordTagger.mark(t: WordTagger, chunk: TagChunk, base: u64, mut marked: Vec<u64>)
+    needs { CutScoring } fails { TaggerStop, CutModelError }
+{
+    let line = t.tokenizer.line_of(chunk.tokens)
+    let scores = CutScoring.p_cut(line.ids)?
+    if scores.len() != line.ids.len() { fail .Scores { expected: line.ids.len(), got: scores.len() } }
+    for place in 0..line.first_tokens.len() {
+        // ADR 0019 D2
+        if line.first_tokens[place] is .Some(first) && scores[first] >= t.runtime.threshold {
+            marked.push(chunk.words.lo + place - base)
+        }
+    }
+}
+
+/// Encodes the words of one text, each checked against the deadline first.
+priv struct ChunkEncoder {
+    room: u64
+    deadline_ns: u64
+    ids: Vec<i32>
+    scratch: TokenScratch
+}
+
+priv fn ChunkEncoder.push(mut e: ChunkEncoder, tokenizer: CutTokenizer, word: str, is_spaced: bool, mut out: WordTokens)
+    needs { std.sys.Clock } fails { TaggerStop }
+{
+    // ADR 0019 D9
+    if std.sys.Clock.now() >= e.deadline_ns { fail .Deadline }
+    e.ids.clear()
+    tokenizer.encode_into(word, is_spaced, mut e.ids, mut e.scratch)
+    out.push(e.ids, e.room)
+}
+
+/// The words of `segment` in lines of whole sentences, a sentence too long for a line in lines of
+/// whole words.
+// ADR 0019 D5
+pub fn WordTagger.chunks(t: WordTagger, segment: awaaz.core.Range, text: awaaz.words.CutWords, deadline_ns: u64) -> Vec<TagChunk>
+    needs { std.sys.Clock } fails { TaggerStop }
+{
+    if t.runtime.max_tokens <= 2 { return [] }
+    let room = (t.runtime.max_tokens - 2).to_u64()
+    let e = ChunkEncoder { room, deadline_ns, ids: [], scratch: TokenScratch.new() }
+    let spaced = WordTokens.new()
+    for word in segment.lo..segment.hi { e.push(t.tokenizer, text.words[word], true, mut spaced)? }
+    let chunks: Vec<TagChunk> = []
+    let open = TagChunk { words: awaaz.core.Range { lo: segment.lo, hi: segment.lo }, tokens: WordTokens.new() }
+    let leading = WordTokens.new()
+    let start = segment.lo
+    while start < segment.hi {
+        let end = start + 1
+        while end < segment.hi && !text.ends_sentence[end - 1] { end += 1 }
+        leading.ids.clear()
+        leading.ends.clear()
+        e.push(t.tokenizer, text.words[start], false, mut leading)?
+        let (lo, hi) = (start - segment.lo, end - segment.lo)
+        if leading.ids.len() + (spaced.ends[hi - 1] - spaced.ends[lo]) <= room {
+            add_unit(mut chunks, mut open, awaaz.core.Range { lo: start, hi: end }, spaced, segment.lo, leading, room)
+        } else {
+            for word in start..end {
+                let unit = awaaz.core.Range { lo: word, hi: word + 1 }
+                let place = word - segment.lo
+                if open.tokens.len() > 0 && open.tokens.ids.len() + spaced.word(place).len() > room {
+                    leading.ids.clear()
+                    leading.ends.clear()
+                    e.push(t.tokenizer, text.words[word], false, mut leading)?
+                }
+                add_unit(mut chunks, mut open, unit, spaced, segment.lo, leading, room)
+            }
+        }
+        start = end
+    }
+    if open.tokens.len() > 0 { chunks.push(open) }
+    chunks
+}
+
+/// Adds the words of `unit` to the line that is open, or to a fresh one that starts with `leading`
+/// when they do not fit.
+priv fn add_unit(
+    mut chunks: Vec<TagChunk>, mut open: TagChunk, unit: awaaz.core.Range, spaced: WordTokens, base: u64,
+    leading: WordTokens, room: u64,
+) {
+    let (lo, hi) = (unit.lo - base, unit.hi - base)
+    let extra = spaced.ends[hi - 1] - spaced.start(lo)
+    let from = lo
+    if open.tokens.len() == 0 || open.tokens.ids.len() + extra > room {
+        if open.tokens.len() > 0 {
+            chunks.push(TagChunk { words: open.words, tokens: open.tokens.clone() })
+            open.tokens.ids.clear()
+            open.tokens.ends.clear()
+        }
+        open.words = awaaz.core.Range { lo: unit.lo, hi: unit.lo }
+        open.tokens.push(leading.word(0), room)
+        from += 1
+    }
+    for place in from..hi { open.tokens.push(spaced.word(place), room) }
+    open.words = awaaz.core.Range { lo: open.words.lo, hi: unit.hi }
+}

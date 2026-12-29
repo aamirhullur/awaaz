@@ -1,0 +1,123 @@
+namespace awaaz.cuts
+
+const WAITING: u32 = 0
+const TAKEN: u32 = 1
+const LEFT: u32 = 2
+
+/// A take's text on its way to the task that owns the model.
+pub linear struct CutJob {
+    text: awaaz.core.ShapedText
+    words: awaaz.words.CutWords
+    directory: str
+    deadline_ns: u64
+    /// `WAITING` until the model is ready and works on it, or the take has left at its deadline.
+    phase: std.sync.Shared<std.sync.Atomic<u32>>
+    reply: std.sync.Sink<awaaz.words.CutText>
+}
+
+pub linear enum CutRequest { Prepare(str), Cut(CutJob) }
+
+/// Where takes leave their text for the one task that owns the cut model, as the Swift actor and
+/// its queue do: [[serve_desk]] runs on that task until the desk closes. A desk is a channel and no
+/// type of its own, since a `linear` struct around one cannot be lent to another task.
+pub fn new_desk() -> std.sync.Channel<CutRequest> { std.sync.Channel.new<CutRequest>(0) }
+
+/// Ends the desk, whatever waits there still; [[serve_desk]] has returned.
+pub fn release_desk(move desk: std.sync.Channel<CutRequest>) {
+    std.sync.Channel.close_drain(move desk) { move request => drop_request(move request) }
+}
+
+priv fn drop_request(move request: CutRequest) {
+    match move request {
+        .Prepare(_) => {}
+        .Cut(job) => {
+            let CutJob { phase, reply, .. } = job
+            std.sync.Shared.release_atomic(move phase)
+            std.sync.Sink.release(move reply)
+        }
+    }
+}
+
+/// Starts loading the model in `directory`, so the take that is starting does not wait for it.
+// ADR 0019 D13
+pub fn desk_prepare(desk: std.sync.Channel<CutRequest>, directory: str) {
+    match desk.try_send(.Prepare(directory.clone())) {
+        .Ok(_) => {}
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_request(move item)
+    }
+}
+
+/// `text` without the words to cut, or unchanged with the reason. A model still loading at the
+/// deadline leaves the text as it is and goes on loading for the next take.
+// ADR 0019 D14
+pub fn desk_cut(desk: std.sync.Channel<CutRequest>, text: awaaz.core.ShapedText, directory: Option<str>, deadline_ns: u64) -> awaaz.words.CutText
+    needs { std.sys.Clock }
+{
+    let words = cut_words(text.text)
+    if words.segments.is_empty() { return awaaz.words.CutText.cut(text.clone()) }
+    // ADR 0019 D9
+    let .Some(folder) = directory else { return unchanged(text, .NotInstalled) }
+    let phase = std.sync.Shared.new_atomic<u32>(WAITING)
+    let replies = std.sync.Channel.new<awaaz.words.CutText>(1)
+    let job = CutJob { text: text.clone(), words, directory: folder.clone(), deadline_ns, phase: phase.share(), reply: replies.sink() }
+    match desk.try_send(.Cut(job)) {
+        .Ok(_) => {}
+        .Err(.Full { item }) | .Err(.Closed { item }) => drop_request(move item)
+    }
+    let now = std.sys.Clock.now()
+    let answer = match replies.recv_timeout(if deadline_ns > now { deadline_ns - now } else { 0 }) {
+        .Ok(cut) => cut
+        .Err(_) => {
+            let (_, left) = std.sync.Shared.with(phase) { p => p.compare_exchange(WAITING, LEFT, .AcqRel, .Acquire) }
+            if left { unchanged(text, .Deadline) } else { replies.recv() ?? unchanged(text, .Failed) }
+        }
+    }
+    std.sync.Channel.release(move replies)
+    std.sync.Shared.release_atomic(move phase)
+    answer
+}
+
+/// Owns the model: loads it when a take asks, tags one text at a time, and lets the model go when
+/// no take has used it for a while. Returns once the channel is closed and what waited is answered.
+// ADR 0019 D8
+pub fn serve_desk(desk: std.sync.Channel<CutRequest>) needs { CutScoring, std.sys.Clock, std.sys.Fs } {
+    let tagger = CutTagger.new()
+    loop {
+        let wait_ns = match tagger.due_ns() {
+            .Some(due) => {
+                let now = std.sys.Clock.now()
+                if due > now { due - now } else { 0 }
+            }
+            .None => IDLE_LIMIT_NS
+        }
+        match desk.recv_timeout(wait_ns) {
+            .Ok(request) => tagger.answer(move request)
+            .Err(.Timeout) => tagger.expire()
+            .Err(.Closed) => { break }
+        }
+    }
+    if tagger.is_loaded() { CutScoring.unload() }
+}
+
+priv fn CutTagger.answer(mut t: CutTagger, move request: CutRequest) needs { CutScoring, std.sys.Clock, std.sys.Fs } {
+    match move request {
+        .Prepare(directory) => t.prepare(directory)
+        .Cut(job) => {
+            let CutJob { text, words, directory, deadline_ns, phase, reply } = job
+            t.prepare(directory)
+            let (_, taken) = std.sync.Shared.with(phase) { p => p.compare_exchange(WAITING, TAKEN, .AcqRel, .Acquire) }
+            if taken { let _ = reply.try_send(t.tagged(text, words, deadline_ns)) }
+            std.sync.Shared.release_atomic(move phase)
+            std.sync.Sink.release(move reply)
+        }
+    }
+}
+
+/// `WordCutting` at a desk another task serves; `models` is the folder the models are installed in.
+pub layer DeskCutting(desk: std.sync.Channel<CutRequest>, move models: str): awaaz.words.WordCutting needs { std.sys.Clock, std.sys.Fs } {
+    fn is_installed() -> bool { CutTagger.installed(models) is .Some(_) }
+    fn prepare() { if CutTagger.installed(models) is .Some(folder) { desk_prepare(desk, folder) } }
+    fn cut(text: awaaz.core.ShapedText, deadline_ns: u64) -> awaaz.words.CutText {
+        desk_cut(desk, text, CutTagger.installed(models), deadline_ns)
+    }
+}

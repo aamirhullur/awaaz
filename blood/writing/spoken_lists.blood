@@ -14,12 +14,13 @@ pub fn SpokenLists.laid_out(
     if !(mode is .Dictate) || !SpokenCleanup.applies(locale) { return text }
     let atoms: Vec<Atom> = []
     Atom.scan(text.text, mut atoms)
-    laid_out_atoms(text, atoms)
+    let _ = lay_out_list(mut text, atoms)
+    text
 }
 
-/// [[SpokenLists.laid_out]] for a text whose atoms are known.
-pub fn laid_out_atoms(move text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> awaaz.core.ShapedText {
-    if !may_list(atoms) { return text }
+/// [[SpokenLists.laid_out]] for a text whose atoms are known; whether it says a list.
+priv fn lay_out_list(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> bool {
+    if !may_list(atoms) { return false }
     let written: Vec<awaaz.core.Range> = []
     for span in text.spans {
         if span.origin is .Matcher(_) | .Replacement(_) | .Snippet(_) { written.push(span.range) }
@@ -29,10 +30,12 @@ pub fn laid_out_atoms(move text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> awa
     }
     {
         let reader = SpokenListReader.new(text.text, atoms, written)
-        let .Some(list) = reader.list() else { return text }
+        let .Some(list) = reader.list() else { return false }
         lay_out(list, reader, text, mut page)
     }
-    page.w.finish(text, page.removed)
+    let Page { w, removed, .. } = page
+    w.finish(mut text, removed)
+    true
 }
 
 /// The text on one line when it holds a list laid out before, and unchanged when it holds none.

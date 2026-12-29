@@ -1,0 +1,85 @@
+namespace awaaz.cuts
+
+@derive(Copy)
+priv struct VocabularySlot { hash: u64, at: u32, len: u32, id: i32 }
+
+const NO_ID: i32 = -1i32
+
+/// The ids of a tokenizer file's symbols, in one table over one run of bytes.
+pub struct Vocabulary {
+    priv names: std.bytes.Bytes
+    priv entries: Vec<VocabularySlot>
+    priv slots: Vec<VocabularySlot>
+    priv mask: u64
+}
+
+/// Reads `{"symbol": id, ...}`.
+pub fn Vocabulary.read(from: std.json.Cursor) -> Vocabulary fails { std.json.Bad } {
+    let names = std.bytes.Bytes.with_capacity(1 << 16)
+    let entries: Vec<VocabularySlot> = []
+    let cursor = from
+    while cursor.next_field()? is .Some(field) {
+        let at = names.len()
+        push_text(mut names, field.key_raw)?
+        entries.push(VocabularySlot {
+            hash: hash_of(names.view_of()[at..names.len()]), at: at.to_u32(), len: (names.len() - at).to_u32(),
+            id: field.value.decode<i32>()?,
+        })
+    }
+    let size = table_size(entries.len())
+    let vocabulary = Vocabulary {
+        names, entries: [], slots: std.Vec.filled(size, VocabularySlot { hash: 0, at: 0, len: 0, id: NO_ID }), mask: size - 1,
+    }
+    for entry in entries {
+        let slot = entry.hash & vocabulary.mask
+        while vocabulary.slots[slot].id != NO_ID { slot = (slot + 1) & vocabulary.mask }
+        vocabulary.slots[slot] = entry
+    }
+    vocabulary
+}
+
+/// The id of `name`, or `NO_ID`.
+@overflow(wrap)
+pub fn Vocabulary.id_of(v: Vocabulary, name: [u8]) -> i32 {
+    let hash = hash_of(name)
+    let slot = hash & v.mask
+    loop {
+        let entry = v.slots[slot]
+        if entry.id == NO_ID { return NO_ID }
+        if entry.hash == hash && entry.len.to_u64() == name.len() {
+            let at = entry.at.to_u64()
+            if v.names.view_of()[at..at + name.len()] == name { return entry.id }
+        }
+        slot = (slot + 1) & v.mask
+    }
+}
+
+/// A power of two that leaves half of a table for `count` entries empty.
+priv fn table_size(count: u64) -> u64 {
+    let size: u64 = 16
+    while size < count * 2 { size *= 2 }
+    size
+}
+
+/// Adds the text of a JSON string, given without its quotes.
+priv fn push_text(mut out: std.bytes.Bytes, raw: [u8]) fails { std.json.Bad } {
+    let is_plain = true
+    for b in raw { if b == '\\' { is_plain = false; break } }
+    if is_plain { out.push_bytes(raw) } else { out.push_str(std.json.key_str(raw)?) }
+}
+
+@inline
+@overflow(wrap)
+priv fn hash_of(name: [u8]) -> u64 {
+    let hash = name.len() * 0x9E3779B97F4A7C15
+    let at: u64 = 0
+    while at + 8 <= name.len() {
+        hash = (hash ^ std.bytes.load_u64_le(name, at)) * 0xD6E8FEB86659FD93
+        hash ^= hash >> 32
+        at += 8
+    }
+    let rest: u64 = 0
+    while at < name.len() { rest = (rest << 8) | name[at].to_u64(); at += 1 }
+    hash = (hash ^ rest) * 0xD6E8FEB86659FD93
+    hash ^ (hash >> 32)
+}

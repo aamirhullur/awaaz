@@ -102,7 +102,7 @@ pub fn Atom.scan(text: str, mut out: Vec<Atom>) {
             }
         }
         if at >= n { break }
-        let atom = scan_one(b, at)
+        let atom = scan_plain(b, at) ?? scan_one(b, at)
         atom.has_break_before = breaks && !out.is_empty()
         breaks = false
         at = atom.hi
@@ -110,7 +110,51 @@ pub fn Atom.scan(text: str, mut out: Vec<Atom>) {
     }
 }
 
-@inline
+/// The atom at `start` when it is up to 15 ASCII letters and digits with at most one mark after
+/// them, as most are: its key comes from two loads.
+@inline(always)
+@overflow(wrap)
+priv fn scan_plain(b: [u8], start: u64) -> Option<Atom> {
+    if start + 17 > b.len() { return .None }
+    let bytes = std.simd.u8x16.load_slice(b, start)
+    let letters = std.simd.u8x16.in_range(std.simd.u8x16.to_ascii_lower(bytes), 'a', 'z').bitmask()
+    let digits = std.simd.u8x16.in_range(bytes, '0', '9').bitmask()
+    let len = (~(letters.to_u64() | digits.to_u64())).trailing_zeros()
+    if len == 0 || len > 15 { return .None }
+    let at = start + len
+    let mark = b[at]
+    let hi = at
+    let dot = at
+    if (BYTE_KINDS[mark] & BYTE_SPACE) != 0 {
+        mark = 0
+    } else if (BYTE_KINDS[mark] & BYTE_MARK) != 0 && (BYTE_KINDS[b[at + 1]] & BYTE_SPACE) != 0 {
+        hi = at + 1
+        if mark != '.' { dot = hi }
+    } else {
+        return .None
+    }
+    // Setting this bit makes a capital small and leaves a digit as it is.
+    let k0 = std.bytes.load_u64_le(b, start) | 0x2020202020202020
+    let k1 = std.bytes.load_u64_le(b, start + 8) | 0x2020202020202020
+    if len < 8 {
+        k0 &= (1 << (len * 8)) - 1
+        k1 = 0
+    } else {
+        k1 &= (1 << ((len - 8) * 8)) - 1
+    }
+    let last = if len >= 8 { (k0 >> ((len - 8) * 8)) | (k1 << ((16 - len) * 8)) } else { k0 << ((8 - len) * 8) }
+    if len == 8 { last = k0 }
+    let mask = (1 << len) - 1
+    let digits_here = digits.to_u64() & mask
+    .Some(Atom {
+        lo: start, hi, k0, k1, set: sets_of(k0, k1), mark_at: at, other_at: at, dot_at: dot,
+        key_len: len.to_u32(), key_count: len.to_u32(), tail: (last >> 32).to_u32().swap_bytes(), mark,
+        is_capitalized: std.text.is_ascii_upper(b[start]), has_ascii_digit: digits_here != 0,
+        is_all_digits: digits_here == mask, has_break_before: false, is_heard: true,
+    })
+}
+
+@inline(never)
 @overflow(wrap)
 priv fn scan_one(b: [u8], start: u64) -> Atom {
     let n = b.len()

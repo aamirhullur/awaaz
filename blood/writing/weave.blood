@@ -20,6 +20,14 @@ pub fn Weave.new(text: awaaz.core.ShapedText) -> Weave {
     }
 }
 
+/// One that holds nothing yet, for a pass that may not need it.
+pub fn Weave.empty() -> Weave { Weave { out: std.bytes.Bytes.new(), spans: [] } }
+
+pub fn Weave.ends_in_space(w: Weave) -> bool {
+    let b: [u8] = w.out
+    b.len() > 0 && awaaz.unicode.is_space(first_at(b, awaaz.unicode.char_start(b, b.len())))
+}
+
 /// Copies bytes `lo..hi` of the input.
 // ADR 0008 D122
 @inline
@@ -69,7 +77,7 @@ pub fn Weave.remove_last(mut w: Weave) {
 }
 
 /// Gives the copied bytes their spans.
-priv fn Weave.settle(mut w: Weave, text: awaaz.core.ShapedText) {
+pub fn Weave.settle(mut w: Weave, text: awaaz.core.ShapedText) {
     if w.hi <= w.lo { return }
     let start = w.out.len() - (w.hi - w.lo)
     let i = span_past(text.spans, w.lo, w.near)
@@ -128,9 +136,9 @@ priv fn heard_under(text: awaaz.core.ShapedText, lo: u64, hi: u64, mut near: u64
     out
 }
 
-/// The shaped text the pass made of `text`, less the ranges of `text` in `cut`.
+/// Makes `text` what the pass made of it, less the ranges of `text` in `cut`.
 // ADR 0008 D76
-pub fn Weave.finish(move w: Weave, move text: awaaz.core.ShapedText, cut: [awaaz.core.Range]) -> awaaz.core.ShapedText {
+pub fn Weave.finish(move w: Weave, mut text: awaaz.core.ShapedText, cut: [awaaz.core.Range]) {
     w.settle(text)
     // ADR 0008 D146
     let near: u64 = 0
@@ -140,5 +148,4 @@ pub fn Weave.finish(move w: Weave, move text: awaaz.core.ShapedText, cut: [awaaz
     }
     text.spans = w.spans
     text.text = awaaz.unicode.text_of(w.out)
-    text
 }

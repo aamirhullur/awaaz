@@ -1,0 +1,109 @@
+namespace awaaz.cuts_mac
+
+/// The installed cut model, kept between texts until the tagger lets it go. The layer is its owner.
+// ADR 0019 D8
+pub layer CoreMlCuts: awaaz.cuts.CutScoring needs { CutsMl, std.sys.Fs } {
+    let held: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    defer let_go(held)
+    fn load(directory: str) -> awaaz.cuts.CutFiles fails { awaaz.cuts.CutModelError } {
+        let files = awaaz.cuts.CutFiles.read(directory)?
+        let model = loaded(directory)?
+        let line = files.tokenizer.line(["Warm", "up."])
+        let warmed = try scores(model, line.ids)
+        if warmed is .Err(error) {
+            CutsMl.release(model)
+            fail error
+        }
+        let_go(held)
+        held.store(model.raw, .Release)
+        files
+    }
+    fn unload() { let_go(held) }
+    fn p_cut(ids: [i32]) -> Vec<f32> fails { awaaz.cuts.CutModelError } {
+        let raw = held.load(.Acquire)
+        if raw == 0 { fail .Model("no model is loaded") }
+        scores(Obj { raw }, ids)?
+    }
+}
+
+priv fn let_go(held: std.sync.Atomic<u64>) needs { CutsMl } {
+    let raw = held.load(.Acquire)
+    held.store(0, .Release)
+    if raw != 0 { CutsMl.release(Obj { raw }) }
+}
+
+/// The retained model of `directory`: the compiled one kept there, compiled again when it does not load.
+priv fn loaded(directory: str) -> Obj needs { CutsMl, std.sys.Fs } fails { awaaz.cuts.CutModelError } {
+    let pool = CutsMl.pool_push()
+    defer CutsMl.pool_pop(pool)
+    let kept = "$directory/${awaaz.cuts.COMPILED_NAME}"
+    match try opened_in(directory) {
+        .Ok(model) => model
+        .Err(_) => {
+            let _ = try std.sys.Fs.remove_tree(kept)
+            opened_in(directory)?
+        }
+    }
+}
+
+priv fn opened_in(directory: str) -> Obj needs { CutsMl, std.sys.Fs } fails { awaaz.cuts.CutModelError } {
+    opened(compiled(directory)?)?
+}
+
+priv fn opened(path: str) -> Obj needs { CutsMl } fails { awaaz.cuts.CutModelError } {
+    let configuration = CutsMl.autorelease(CutsMl.new(CutsMl.ml_configuration()))
+    CutsMl.set_units(configuration, CPU_ONLY)
+    let error: u64 = 0
+    let found = CutsMl.load(CutsMl.ml_model(), CutsMl.file_url(CutsMl.ns_url(), ns(path)), configuration, mut error)
+    let .Some(model) = found else { fail refused("loading $path", error) }
+    CutsMl.retain(model)
+}
+
+/// The path of the compiled model, compiled first when the folder does not keep one.
+priv fn compiled(directory: str) -> str needs { CutsMl, std.sys.Fs } fails { awaaz.cuts.CutModelError } {
+    let kept = "$directory/${awaaz.cuts.COMPILED_NAME}"
+    if std.sys.Fs.exists(kept) ?? false { return kept }
+    let package = "$directory/${awaaz.cuts.PACKAGE_NAME}"
+    let error: u64 = 0
+    let made = CutsMl.compile(CutsMl.ml_model(), CutsMl.file_url(CutsMl.ns_url(), ns(package)), mut error)
+    let .Some(url) = made else { fail refused("compiling $package", error) }
+    let .Some(place) = CutsMl.url_path(url) else { fail .Model("the compiled model has no path") }
+    let fresh = text_of(place)
+    // A model that cannot be kept, on another volume say, is used where CoreML put it.
+    let moved = try std.sys.Fs.rename(fresh, kept)
+    if moved is .Ok(_) { kept } else { fresh }
+}
+
+priv fn int_array(ids: [i32]) -> Obj needs { CutsMl } fails { awaaz.cuts.CutModelError } {
+    let shape = CutsMl.autorelease(CutsMl.new(CutsMl.ns_array()))
+    CutsMl.add(shape, CutsMl.number(CutsMl.ns_number(), 1))
+    CutsMl.add(shape, CutsMl.number(CutsMl.ns_number(), ids.len().to_i64()))
+    let error: u64 = 0
+    let made = CutsMl.array_init(CutsMl.alloc(CutsMl.ml_array()), shape, INT32, mut error)
+    let .Some(array) = made else { fail refused("making the input", error) }
+    // One row, so the numbers lie one after another whatever the strides.
+    let _ = CutsMl.write(CutsMl.data(array), ids, ids.len() * 4)
+    CutsMl.autorelease(array)
+}
+
+priv fn scores(model: Obj, ids: [i32]) -> Vec<f32> needs { CutsMl } fails { awaaz.cuts.CutModelError } {
+    let pool = CutsMl.pool_push()
+    defer CutsMl.pool_pop(pool)
+    let mask = std.Vec.filled(ids.len(), 1i32)
+    let inputs = CutsMl.autorelease(CutsMl.new(CutsMl.ns_dictionary()))
+    CutsMl.put(inputs, int_array(ids)?, ns("input_ids"))
+    CutsMl.put(inputs, int_array(mask)?, ns("attention_mask"))
+    let error: u64 = 0
+    let named = CutsMl.features_init(CutsMl.alloc(CutsMl.ml_features()), inputs, mut error)
+    let .Some(features) = named else { fail refused("naming the inputs", error) }
+    let _ = CutsMl.autorelease(features)
+    let answered = CutsMl.predict(model, features, mut error)
+    let .Some(output) = answered else { fail refused("predicting", error) }
+    let missing = "p_cut is missing or not ${ids.len()} long"
+    let .Some(value) = CutsMl.feature(output, ns("p_cut")) else { fail .Output(missing) }
+    let .Some(array) = CutsMl.feature_array(value) else { fail .Output(missing) }
+    if CutsMl.count(array) != ids.len() { fail .Output(missing) }
+    let out: Vec<f32> = Vec.with_capacity(ids.len())
+    for i in 0..ids.len() { out.push(CutsMl.float(CutsMl.at(array, i.to_i64()))) }
+    out
+}

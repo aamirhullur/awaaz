@@ -1,0 +1,10 @@
+/// The cut model on a Mac: CoreML behind `awaaz.cuts.CutScoring`.
+Package {
+    name: "awaaz.cuts-mac"
+    caps: [.Fs, .Clock, .Stdio, .Env]
+    deps: [Dep { name: "awaaz.core" }, Dep { name: "awaaz.words" }, Dep { name: "awaaz.cuts", caps: [.Clock, .Fs] }]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["Foundation", "CoreML"] }
+    }
+}

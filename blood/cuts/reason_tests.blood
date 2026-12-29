@@ -1,0 +1,164 @@
+namespace awaaz.cuts
+
+/// The words of a marked sentence and the run in brackets.
+priv fn unmarked(marked: str) -> (Vec<str>, awaaz.core.Range) {
+    let words: Vec<str> = []
+    let run = awaaz.core.Range { lo: 0, hi: 0 }
+    for part in marked.split_views(" ") {
+        if part.starts_with("[") { run.lo = words.len() }
+        if part.ends_with("]") { run.hi = words.len() + 1 }
+        let word = part.to_owned()
+        words.push(word.replace("[", "").replace("]", ""))
+    }
+    (words, run)
+}
+
+priv fn places(run: awaaz.core.Range) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in run.lo..run.hi { out.push(i) }
+    out
+}
+
+fn words_of(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for part in text.split_views(" ") { words.push(part.to_owned()) }
+    words
+}
+
+fn has_reason(marked: str, reason: Option<CutReason>) -> bool {
+    let (words, run) = unmarked(marked)
+    if run.hi == 0 { return false }
+    let kept = CutReason.reasoned(places(run), words)
+    CutReason.find(run, words) == reason && (if reason is .None { kept.is_empty() } else { kept == places(run) })
+}
+
+test "a cut with a reason runs" {
+    assert has_reason("Meet [on Thursday, no wait,] on Friday.", .Some(.TakenBack))
+    assert has_reason("Book it [at 3 p.m. actually make it] 4 p.m.", .Some(.TakenBack))
+    assert has_reason("Meet [on Monday, no,] Tuesday.", .Some(.TakenBack))
+    assert has_reason("It opened in [2011 know] 2005.", .Some(.TakenBack))
+    assert has_reason("We have [50 weight] 60 seats.", .Some(.TakenBack))
+    assert has_reason("Ask [Dana, sari,] Omar.", .Some(.TakenBack))
+    assert has_reason("He wants [forty percent, or rather] thirty percent.", .Some(.TakenBack))
+    assert has_reason("It is sorted by [created at, no wait,] updated at.", .Some(.TakenBack))
+    assert has_reason("It is made out of [iron, sorry,] ferrite and glue.", .Some(.TakenBack))
+    assert has_reason("Put it [on the shelf, no,] under the shelf.", .Some(.TakenBack))
+    assert has_reason("[Order the medium one. Wait.] Order the large one.", .Some(.TakenBack))
+    assert has_reason("Meet outside [the museum, no] the library, at seven.", .Some(.TakenBack))
+    assert has_reason("[It was Ingrid who called, no] it was Tobiah who called.", .Some(.TakenBack))
+    assert has_reason("Move it [to the shed no] to the garage.", .Some(.TakenBack))
+    assert has_reason("[The hive on the right has, sorry,] the hive on the right has no queen.", .Some(.TakenBack))
+    assert has_reason("[The door is open. Scratch that.] We can go home now.", .Some(.TakenBack))
+    assert has_reason("I need [um] two chairs.", .Some(.Sound))
+    assert has_reason("I need [a] two chairs.", .Some(.Sound))
+    assert has_reason("Send [the] a note.", .Some(.SaidAgain))
+    assert has_reason("Put it [in] on the shelf.", .Some(.SaidAgain))
+    assert has_reason("Is this [the] the report?", .Some(.SaidAgain))
+    assert has_reason("[We should,] we need to finish.", .Some(.SaidAgain))
+    assert has_reason("[There\u{2019}s a] there are two ways.", .Some(.SaidAgain))
+    assert has_reason("[Have you,] has anyone seen it?", .Some(.SaidAgain))
+    assert has_reason("[Could you,] would you close the door?", .Some(.SaidAgain))
+    assert has_reason("[If we,] when we get there, call me.", .Some(.SaidAgain))
+    assert has_reason("[Who is.] Who was at the door?", .Some(.SaidAgain))
+    assert has_reason("[What is.] What are the options?", .Some(.SaidAgain))
+    assert has_reason("[Can we.] Can you send the file?", .Some(.SaidAgain))
+    assert has_reason("[Let's,] let's keep the first one.", .Some(.SaidAgain))
+    assert has_reason("Open the [proj] project.", .Some(.SaidAgain))
+    assert has_reason("Open [the proj] the project first.", .Some(.SaidAgain))
+    assert has_reason("So [the main reason,] the main reason I came is the noise.", .Some(.SaidAgain))
+}
+
+test "a cut with no reason keeps the words" {
+    assert has_reason("We are open on Friday, [Saturday,] Sunday.", .None)
+    assert has_reason("Ask [Dana,] Omar and Priya.", .None)
+    assert has_reason("It runs in [June,] July, August.", .None)
+    assert has_reason("We need [three,] four chairs.", .None)
+    assert has_reason("It was [like] a party.", .None)
+    assert has_reason("They did it, [you know,] in a day.", .None)
+    assert has_reason("Send the report [today.]", .None)
+    assert has_reason("Send it when you can, [no] rush.", .None)
+    assert has_reason("Is it for managers [or] everyone?", .None)
+    assert has_reason("Invite Dana and [Priya, no, not] Priya, Omar.", .None)
+    assert has_reason("I will have [tea, no] sugar.", .None)
+    assert has_reason("The hill is [steep, and I mean] steep.", .None)
+    assert has_reason("Call [four four seven, no,] on Monday.", .None)
+    assert has_reason("I was [late, sorry,] traffic was bad.", .None)
+    assert has_reason("It should [be blue, no,] seriously, blue is best.", .None)
+    assert has_reason("You know [the thing I mean,] the little one on the side.", .None)
+    assert has_reason("Add half [an onion, no,] a quarter leek.", .None)
+    assert has_reason("I am allergic to [walnuts, sorry,] not walnuts, cashews.", .None)
+    assert has_reason("[I will not,] I repeat, will not be there.", .None)
+    assert has_reason("Call five five [one two, no,] three four.", .None)
+    assert has_reason("It is a talk with [the old mayor, no,] the mayor was boring.", .None)
+    assert has_reason("Say yes [to the soup, no] to the salad.", .None)
+    assert has_reason("We land on [the Wednesday no] the flight is overnight.", .None)
+    assert has_reason("It is not the printer, it is [the cable,] the cable behind it.", .None)
+    assert has_reason("Send it to the [design team,] the whole team.", .None)
+    assert has_reason("[There are rules, and] there are rules.", .None)
+    assert has_reason("[I was thinking we could,] maybe Omar should drive.", .None)
+    assert has_reason("Drive safely tonight, [I mean it.]", .None)
+    assert has_reason("It is [kind of] late.", .None)
+    assert has_reason("[We sold the boat.] We sold the trailer.", .None)
+    assert has_reason("Okay, [what now?] What are the options?", .None)
+    assert has_reason("[Why not?] Why would we wait?", .None)
+    assert has_reason("[We won.] We are going out tonight.", .None)
+    assert has_reason("[Why us?] Why not ask Priya instead?", .None)
+    assert has_reason("[Who's here?] Who's got the spare key?", .None)
+    assert has_reason("[Is it] windy? Is it cold enough for a coat?", .None)
+    assert has_reason("[Should we wait?] Should we go ahead without them?", .None)
+    assert has_reason("[Do I delete it?] Do I archive it?", .None)
+    assert has_reason("[What does] this button do? What happens after that?", .None)
+    assert has_reason("We added [about an] hour to the trip.", .None)
+    assert has_reason("I missed you all, [and I mean that,] because it was long.", .None)
+    assert has_reason("Go, [go,] go, the shop closes soon!", .None)
+    assert has_reason("She read page [after page] after page.", .None)
+    assert has_reason("Thank you [thank you] thank you.", .None)
+    assert has_reason("[Thank you,] thank you for the soup.", .None)
+    assert has_reason("[We're in.] We're staying until Sunday.", .None)
+    assert has_reason("[Now] what? Now do we order lunch?", .None)
+    assert has_reason("We need twelve chairs. [Actually make it] fifteen.", .None)
+    assert has_reason("Meet by the gate, [no, make it] at seven.", .None)
+    assert has_reason("He wants forty percent [up front, or rather] thirty percent.", .None)
+    assert has_reason("It stops at [Selby,] Selby North and Goole.", .None)
+    assert has_reason("He said, \"at [noon, no wait,] at one,\" and hung up.", .None)
+    assert has_reason("[Never,] never leave it outside.", .None)
+    assert has_reason("What he [is] is a patient teacher.", .None)
+    assert has_reason("[I want the truth,] I want all of it, and I want it now.", .None)
+}
+
+test "eachRunNeedsItsOwnReason" {
+    let words = words_of("Meet Friday, Saturday, or on Monday, no, on Tuesday.")
+    assert CutReason.runs([1, 4, 5, 6]) == [awaaz.core.Range { lo: 1, hi: 2 }, awaaz.core.Range { lo: 4, hi: 7 }]
+    assert CutReason.reasoned([1, 4, 5, 6], words) == [4, 5, 6]
+}
+
+test "aCutReachesBackToWhereItsReplacementStarts" {
+    assert CutReason.reasoned([2, 3, 6], words_of("Meet on Monday, no, on Tuesday, um, at noon.")) == [1, 2, 3, 6]
+}
+
+fn left_of(marked: str) -> str {
+    let (words, run) = unmarked(marked)
+    let cut = CutReason.reasoned(places(run), words)
+    let out = ""
+    for i in 0..words.len() {
+        if cut.contains(i) { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(words[i])
+    }
+    out
+}
+
+test "a cut takes the whole of what was taken back" {
+    assert left_of("In ten [minutes, uh,] twenty minutes.") == "In twenty minutes."
+    assert left_of("Give him half [a tablet, no,] a quarter tablet.") == "Give him a quarter tablet."
+    assert left_of("It is on [the ninth, hang] on, the tenth.") == "It is on the tenth."
+    assert left_of("It is on [the ninth, no] wait, the tenth.") == "It is on the tenth."
+}
+
+test "aListTheModelWouldCutIsPastedWhole" {
+    let heard = heard_text("We are open on Friday, Saturday, Sunday.")
+    provide { std.sys.SystemFs } {
+        let target = target_of(["We", "are", "open", "on", "Friday,", "Saturday,", "Sunday."], 5)?
+        assert cut_with(heard, .Places([target])) == awaaz.words.CutText.cut(heard)
+    }
+}

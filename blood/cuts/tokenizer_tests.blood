@@ -1,0 +1,85 @@
+namespace awaaz.cuts
+
+// ADR 0019 D3
+test "CutTokenizerTests: everyReferenceSentenceGetsHuggingFacesIDs" {
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        let sentences = reference_sentences()?
+        assert sentences.len() == 14
+        for sentence in sentences {
+            assert std.text.join(sentence.words, " ") == sentence.text
+            assert tokenizer.line(sentence.words).ids == sentence.input_ids
+        }
+    }
+}
+
+test "CutTokenizerTests: eachWordEncodedAloneMatchesTheWholeLine" {
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        for sentence in reference_sentences()? {
+            let whole: Vec<i32> = [tokenizer.cls]
+            for id in tokenizer.encode(sentence.text, false) { whole.push(id) }
+            whole.push(tokenizer.sep)
+            assert whole == tokenizer.line(sentence.words).ids
+        }
+    }
+}
+
+test "CutTokenizerTests: accentedLettersAreComposedFirst" {
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        assert tokenizer.encode("caf\u{E9}", true) == tokenizer.encode("cafe\u{301}", true)
+    }
+}
+
+test "CutTokenizerTests: aFileThatIsNotByteLevelBPEIsRefused" {
+    let refused = try { CutTokenizer.from_json("{\"model\": {\"type\": \"WordPiece\", \"vocab\": {}, \"merges\": []}}")?; false } catch {
+        error => error == .Unsupported("model")
+    }
+    assert refused
+}
+
+// ADR 0019 D4
+test "FirstTokenTests: eachWordsFirstTokenMatchesTheReference" {
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        for sentence in reference_sentences()? {
+            let expected: Vec<Option<u64>> = []
+            for word in 0..sentence.words.len() {
+                let first: Option<u64> = .None
+                for place in 0..sentence.word_of_token.len() {
+                    if sentence.word_of_token[place] == .Some(word) { first = .Some(place); break }
+                }
+                expected.push(first)
+            }
+            assert tokenizer.line(sentence.words).first_tokens == expected
+        }
+    }
+}
+
+test "FirstTokenTests: eachWordIsDecidedByItsOwnFirstTokenTheLastIncluded" {
+    provide { std.sys.SystemFs } {
+        assert fixture_tokenizer()?.line(["A", "B", "C"]).first_tokens == [.Some(1), .Some(2), .Some(3)]
+    }
+}
+
+test "FirstTokenTests: aTokenThatHoldsOnlyTheSpaceNeverDecidesAWord" {
+    provide { std.sys.SystemFs } {
+        let tokenizer = fixture_tokenizer()?
+        let line = tokenizer.line(["Meet", "at", "\u{6771}\u{4EAC}", "station"])
+        let tokyo = tokenizer.encode("\u{6771}\u{4EAC}", true)
+        assert tokyo[0] == tokenizer.encode(" ", false)[0]
+        assert line.first_tokens == [.Some(1), .Some(2), .Some(4), .Some(3 + tokyo.len())]
+    }
+}
+
+test "FirstTokenTests: theReferenceScoresGiveTheReferenceCuts" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Reference, 512) } {
+        let tagger = wordtagger(512)?
+        for sentence in reference_sentences()? {
+            assert tagger.cuts(cut_words(sentence.text), 60 * SECOND)? == sentence.cuts
+        }
+    }
+}

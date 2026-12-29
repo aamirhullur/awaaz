@@ -1,0 +1,136 @@
+namespace awaaz.cuts
+
+// ADR 0019 D13
+test "CutTaggerLifetimeTests: prepareLoadsTheModelOnceForTheTakesThatFollow" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Nothing, 512) } {
+        let tagger = CutTagger.new()
+        tagger.prepare("/")
+        tagger.prepare("/")
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 60 * SECOND).fallback is .None
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 60 * SECOND).fallback is .None
+        assert loads_of(asked) == 1
+    }
+}
+
+test "CutTaggerLifetimeTests: anIdleModelUnloadsAfterFiveMinutes" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .Nothing, 512) } {
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 60 * SECOND).fallback is .None
+        std.sys.Clock.Test.advance(std.time.seconds(299))
+        tagger.expire()
+        tagger.prepare("/")
+        assert loads_of(asked) == 1 && unloads_of(asked) == 0
+        assert tagger.due_ns() == .Some(300 * SECOND)
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        tagger.expire()
+        assert unloads_of(asked) == 1
+        tagger.prepare("/")
+        assert loads_of(asked) == 2
+    }
+}
+
+test "CutTaggerLifetimeTests: aFailedLoadIsTriedAgainAfterAMinuteWhileThePersonKeepsDictating" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.Clock.Test, Scripted(asked, .FailsToLoad, 512) } {
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 60 * SECOND) == kept_whole(RESTART, .LoadFailed)
+        assert tagger.due_ns() == .Some(60 * SECOND)
+        std.sys.Clock.Test.advance(std.time.seconds(59))
+        assert tagger.cut(heard_text(RESTART), .Some("/"), 119 * SECOND) == kept_whole(RESTART, .LoadFailed)
+        tagger.prepare("/")
+        assert loads_of(asked) == 1
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        let _ = tagger.cut(heard_text(RESTART), .Some("/"), 120 * SECOND)
+        assert loads_of(asked) == 2
+    }
+}
+
+/// Puts a new folder in place of `directory`, as an update of the model does.
+fn install_again(directory: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let staging = "$directory.installing"
+    let aside = "$directory.old"
+    std.sys.Fs.create_dir(staging)?
+    std.sys.Fs.rename(directory, aside)?
+    std.sys.Fs.rename(staging, directory)?
+    std.sys.Fs.remove_tree(aside)?
+}
+
+test "CutTaggerLifetimeTests: aFailedLoadIsTriedAgainOnceTheModelFolderChanges" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Test, Scripted(asked, .FailsToLoad, 512) } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let directory = temp.join("model")?
+        std.sys.Fs.create_dir(directory)?
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND) == kept_whole(RESTART, .LoadFailed)
+        install_again(directory)?
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND) == kept_whole(RESTART, .LoadFailed)
+        assert loads_of(asked) == 2
+    }
+}
+
+test "CutTaggerLifetimeTests: aModelInstalledAgainIsLoadedAgain" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Test, Scripted(asked, .Nothing, 512) } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let directory = temp.join("model")?
+        std.sys.Fs.create_dir(directory)?
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND).fallback is .None
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND).fallback is .None
+        assert loads_of(asked) == 1
+        install_again(directory)?
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND).fallback is .None
+        assert loads_of(asked) == 2
+    }
+}
+
+test "CutTaggerLifetimeTests: theCompiledModelKeptInTheFolderDoesNotLoadItAgain" {
+    let asked = new_asked()
+    defer std.sync.Shared.release_mutex<Asked>(move asked)
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live, std.sys.Clock.Test, Scripted(asked, .Nothing, 512) } {
+        let temp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move temp)?
+        let directory = temp.join("model")?
+        std.sys.Fs.create_dir(directory)?
+        let tagger = CutTagger.new()
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND).fallback is .None
+        std.sys.Fs.create_dir("$directory/$COMPILED_NAME")?
+        assert tagger.cut(heard_text(RESTART), .Some(directory.clone()), 60 * SECOND).fallback is .None
+        assert loads_of(asked) == 1
+    }
+}
+
+/// A models folder with these empty files in the cut model's folder, and what is installed there.
+fn installed_with(names: [str]) -> (bool, bool) needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close(move temp)?
+    let folder = temp.join(FOLDER_NAME)?
+    std.sys.Fs.create_dir(folder)?
+    for name in names { std.sys.Fs.write("$folder/$name", [])? }
+    let found = CutTagger.installed(temp.path())
+    let (is_none, is_folder) = (found is .None, found == .Some(folder))
+    (is_none, is_folder)
+}
+
+// ADR 0019 D10
+test "InstalledModelTests: aFolderMissingAFileIsNotAModel" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live } {
+        assert installed_with(["Tagger.mlpackage", "runtime.json"])? == (true, false)
+    }
+}
+
+test "InstalledModelTests: aFolderWithEveryFileIsTheModel" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Random.Live } {
+        assert installed_with(["Tagger.mlpackage", "tokenizer.json", "runtime.json"])? == (false, true)
+    }
+}

@@ -15,11 +15,12 @@ pub fn SpokenCleanup.applies(locale: str) -> bool {
 pub fn SpokenCleanup.apply(move text: awaaz.core.ShapedText) -> awaaz.core.ShapedText {
     let atoms: Vec<Atom> = []
     Atom.scan(text.text, mut atoms)
-    clean_atoms(text, atoms) ?? text
+    let _ = clean_atoms(mut text, atoms)
+    text
 }
 
-/// The text cleaned up, `.None` when there is nothing to clean.
-priv fn clean_atoms(text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> Option<awaaz.core.ShapedText> {
+/// Cleans up the text; whether it changed.
+priv fn clean_atoms(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> bool {
     let b: [u8] = text.text
     let fillers = false
     let repeats = false
@@ -33,10 +34,10 @@ priv fn clean_atoms(text: awaaz.core.ShapedText, atoms: Vec<Atom>) -> Option<awa
         before = last
         last = atom.k0
     }
-    if !fillers && !repeats { return .None }
+    if !fillers && !repeats { return false }
     let cut = filler_cuts(atoms, b)
     repeat_cuts(atoms, b, mut cut)
-    cutting(text, atoms, cut)
+    cutting(mut text, atoms, cut)
 }
 
 /// `text` without the words whose places are in `words`.
@@ -46,13 +47,14 @@ pub fn SpokenCleanup.cutting(move text: awaaz.core.ShapedText, words: [u64]) -> 
     Atom.scan(text.text, mut atoms)
     let cut: Vec<bool> = Vec.filled<bool>(atoms.len(), false)
     for word in words { if word < cut.len() { cut[word] = true } }
-    cutting(text, atoms, cut) ?? text
+    let _ = cutting(mut text, atoms, cut)
+    text
 }
 
-priv fn cutting(text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -> Option<awaaz.core.ShapedText> {
+priv fn cutting(mut text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -> bool {
     let any = false
     for is_cut in cut { if is_cut { any = true; break } }
-    if !any { return .None }
+    if !any { return false }
     let dropped: Vec<awaaz.core.Range> = []
     let w = weave_kept(text, atoms, cut, mut dropped)
     let removed: Vec<awaaz.core.Range> = []
@@ -62,7 +64,8 @@ priv fn cutting(text: awaaz.core.ShapedText, atoms: Vec<Atom>, cut: Vec<bool>) -
         if cut[i] { removed.push(awaaz.core.Range { lo: atoms[i].lo, hi: atoms[i].hi }) }
     }
     while next < dropped.len() { removed.push(dropped[next]); next += 1 }
-    .Some(w.finish(text.clone(), removed))
+    w.finish(mut text, removed)
+    true
 }
 
 // ADR 0008 D143
@@ -112,10 +115,10 @@ priv fn is_slip(atoms: Vec<Atom>, b: [u8], live: Vec<u64>, position: u64, size: 
 /// Whether the words are the ones of a spoken command.
 priv fn is_command(atoms: Vec<Atom>, words: [u64]) -> bool {
     let first = atoms[words[0]]
-    if words.len() == 1 { return first.reads(short("newline")) }
+    if words.len() == 1 { return first.reads(K_NEWLINE) }
     let second = atoms[words[1]]
-    (first.reads(short("new")) && (second.reads(short("line")) || (second.k0 == short("paragrap") && second.k1 == short("h"))))
-        || (first.reads(short("scratch")) && second.reads(short("that")))
+    (first.reads(K_NEW) && (second.reads(K_LINE) || (second.k0 == K_PARAGRAP && second.k1 == K_H)))
+        || (first.reads(K_SCRATCH) && second.reads(K_THAT))
 }
 
 @inline
@@ -127,7 +130,7 @@ priv fn is_meant(atoms: Vec<Atom>, b: [u8], live: Vec<u64>, position: u64, size:
     let all_small = true
     for i in 0..size { if !is_small(atoms[live[position + i]], b) { all_small = false; break } }
     if all_small {
-        return size == 1 && (first.reads(short("is")) || first.reads(short("was")))
+        return size == 1 && (first.reads(K_IS) || first.reads(K_WAS))
             && is_asked(atoms, live[position])
     }
     if position > 0 && atoms[live[position - 1]].same_key(atoms[live[position + size - 1]], b) { return true }
@@ -148,8 +151,8 @@ priv fn is_asked(atoms: Vec<Atom>, index: u64) -> bool {
     while at > 0 && !atoms[at - 1].ends_sentence() {
         at -= 1
         let a = atoms[at]
-        if a.reads(short("what")) || a.reads(short("who")) || a.reads(short("where")) || a.reads(short("when"))
-            || a.reads(short("why")) || a.reads(short("how")) {
+        if a.reads(K_WHAT) || a.reads(K_WHO) || a.reads(K_WHERE) || a.reads(K_WHEN)
+            || a.reads(K_WHY) || a.reads(K_HOW) {
             return true
         }
     }
