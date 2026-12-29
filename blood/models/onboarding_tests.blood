@@ -1,0 +1,374 @@
+namespace awaaz.models
+
+const FIRST: OnboardingMode = .FirstLaunch
+const CHANGED: OnboardingMode = .SomethingChanged
+const DO_NOTHING: Option<GlobeKeyUsage> = .Some(.DoNothing)
+const EMOJI: Option<GlobeKeyUsage> = .Some(.ShowEmojiAndSymbols)
+
+fn grants_of(microphone: bool, accessibility: bool, hotkey: awaaz.core.Hotkey, globe_key: Option<GlobeKeyUsage>) -> OnboardingGrants {
+    OnboardingGrants { microphone, accessibility, hotkey: hotkey.clone(), globe_key, speech: .Some(.Installed) }
+}
+
+fn fn_grants(globe_key: Option<GlobeKeyUsage>) -> OnboardingGrants {
+    grants_of(true, true, awaaz.core.Hotkey.fn_globe(), globe_key)
+}
+
+fn all_granted() -> OnboardingGrants { fn_grants(DO_NOTHING) }
+
+fn at_step(step: OnboardingStep) -> OnboardingFlow { OnboardingFlow.new(FIRST, step, false) }
+
+test "Continue on the permissions step needs both grants" {
+    for one in [(false, false, false), (true, false, false), (false, true, false), (true, true, true)] {
+        let grants = grants_of(one.0, one.1, awaaz.core.Hotkey.fn_globe(), DO_NOTHING)
+        assert at_step(.Permissions).can_continue(grants) == one.2
+    }
+}
+
+test "the speech model does not hold up Continue" {
+    let grants = all_granted()
+    grants.speech = .Some(.Downloading)
+    assert at_step(.Permissions).can_continue(grants)
+    grants.speech = .None
+    assert at_step(.Permissions).can_continue(grants)
+}
+
+test "Fn needs the Globe key at Do Nothing on the key step" {
+    let cases: Vec<(Option<GlobeKeyUsage>, bool)> = [
+        (.Some(.DoNothing), true), (.Some(.ShowEmojiAndSymbols), false), (.Some(.ChangeInputSource), false),
+        (.Some(.StartDictation), false), (.Some(.SystemDefault), false), (.None, false)
+    ]
+    for one in cases {
+        assert at_step(.Key).can_continue(fn_grants(one.0)) == one.1
+        assert at_step(.Key).shows_globe_row(fn_grants(one.0))
+    }
+}
+
+test "Right Option never waits for the Globe key" {
+    let usages: Vec<Option<GlobeKeyUsage>> = [.Some(.DoNothing), .Some(.ShowEmojiAndSymbols), .Some(.SystemDefault), .None]
+    for usage in usages {
+        let grants = grants_of(true, true, awaaz.core.Hotkey.right_option(), usage)
+        assert at_step(.Key).can_continue(grants)
+        assert !at_step(.Key).shows_globe_row(grants)
+    }
+}
+
+test "Continue does not move past a step whose rule is unmet" {
+    let flow = at_step(.Welcome)
+    let no_microphone = grants_of(false, true, awaaz.core.Hotkey.fn_globe(), DO_NOTHING)
+    assert_moves(mut flow, no_microphone, true)
+    assert flow.step == .Permissions
+    assert_moves(mut flow, no_microphone, false)
+    assert flow.step == .Permissions
+    assert_moves(mut flow, fn_grants(.Some(.SystemDefault)), true)
+    assert flow.step == .Key
+    assert_moves(mut flow, fn_grants(.Some(.SystemDefault)), false)
+    assert_moves(mut flow, all_granted(), true)
+    assert flow.step == .TryIt
+}
+
+fn assert_moves(mut flow: OnboardingFlow, grants: OnboardingGrants, expected: bool) {
+    let moved = flow.advance(grants)
+    assert moved == expected
+}
+
+test "the try-it step has no Continue: it completes on a landed take" {
+    let flow = at_step(.TryIt)
+    assert !flow.can_continue(all_granted())
+    assert_moves(mut flow, all_granted(), false)
+    assert flow.step == .TryIt
+    flow.text = "Hello there."
+    flow.land(.Some("Hello there"))
+    assert flow.step == .Done
+    assert flow.has_landed
+    assert flow.text == "Hello there."
+}
+
+test "a take that has not reached the field lands with its own text" {
+    assert OnboardingFlow.landed_text("", .Some("From the store.")) == "From the store."
+    assert OnboardingFlow.landed_text("  \n", .Some("From the store.")) == "From the store."
+    assert OnboardingFlow.landed_text("In the field.", .Some("Other.")) == "In the field."
+    assert OnboardingFlow.landed_text("", .None) == ""
+}
+
+test "landing does nothing away from the try-it step" {
+    for step in OnboardingStep.ALL {
+        if step == .TryIt { continue }
+        let flow = at_step(step)
+        flow.land(.Some("Hello"))
+        assert flow.step == step
+        assert !flow.has_landed
+    }
+}
+
+test "a new newest take made since the step appeared is the landed take" {
+    let arrived: i64 = 1_000_000
+    let old: Option<std.Uuid> = .Some(.{ hi: 1, lo: 1 })
+    let new: Option<std.Uuid> = .Some(.{ hi: 1, lo: 2 })
+    assert OnboardingFlow.is_new_take(old, new, .Some(arrived + 2000), arrived)
+    assert OnboardingFlow.is_new_take(.None, new, .Some(arrived + 2000), arrived)
+    assert !OnboardingFlow.is_new_take(old, old, .Some(arrived + 2000), arrived)
+    assert !OnboardingFlow.is_new_take(old, .None, .None, arrived)
+    // ADR 0011 D339
+    assert !OnboardingFlow.is_new_take(.None, new, .Some(arrived - 60_000), arrived)
+}
+
+test "with the store closed the field going from empty to words is the landing" {
+    for one in [("", "Hello", true), (" ", "Hello", true), ("", " \n", false), ("Hi", "Hi there", false), ("", "", false)] {
+        assert OnboardingFlow.is_first_text(one.0, one.1) == one.2
+    }
+}
+
+test "Skip is only on the try-it step and goes to done with the field empty" {
+    for step in OnboardingStep.ALL { assert at_step(step).shows_skip() == (step == .TryIt) }
+    let flow = at_step(.TryIt)
+    flow.text = "half a sentence"
+    flow.skip()
+    assert flow.step == .Done
+    assert flow.text.is_empty()
+    assert !flow.has_landed
+    let elsewhere = at_step(.Key)
+    elsewhere.skip()
+    assert elsewhere.step == .Key
+}
+
+test "Back is on the permissions and key steps only and goes one step back" {
+    for step in OnboardingStep.ALL {
+        let flow = at_step(step)
+        let has_back = step == .Permissions || step == .Key
+        assert flow.shows_back() == has_back
+        flow.back()
+        assert flow.step == (if has_back { step.previous() ?? step } else { step })
+        assert (flow.step != step) == has_back
+    }
+}
+
+test "the done step has no way back to the try-it step" {
+    let flow = at_step(.TryIt)
+    flow.land(.Some("First take."))
+    assert flow.step == .Done
+    flow.back()
+    assert flow.step == .Done
+    assert flow.text == "First take."
+    assert flow.has_landed
+}
+
+test "the progress line shows on every step of the full flow but the welcome" {
+    for step in OnboardingStep.ALL { assert at_step(step).shows_progress() == (step != .Welcome) }
+    assert !OnboardingFlow.new(CHANGED, .Welcome, false).shows_progress()
+}
+
+test "Something changed is the permissions step alone with no Back Skip or progress" {
+    let flow = OnboardingFlow.new(CHANGED, .Done, false)
+    assert flow.step == .Permissions
+    assert !flow.shows_back()
+    assert !flow.shows_skip()
+    assert !flow.marks_completed()
+    assert_moves(mut flow, all_granted(), false)
+    flow.back()
+    flow.skip()
+    assert flow.step == .Permissions
+}
+
+test "Something changed enables Done once every shown row is done" {
+    let globe = awaaz.core.Hotkey.fn_globe()
+    let right = awaaz.core.Hotkey.right_option()
+    let cases: Vec<(bool, bool, awaaz.core.Hotkey, Option<GlobeKeyUsage>, bool)> = [
+        (true, true, globe.clone(), DO_NOTHING, true), (false, true, globe.clone(), DO_NOTHING, false),
+        (true, false, globe.clone(), DO_NOTHING, false), (true, true, globe.clone(), EMOJI, false),
+        (true, true, globe, .None, false), (true, true, right.clone(), EMOJI, true), (false, true, right, DO_NOTHING, false)
+    ]
+    for one in cases {
+        assert OnboardingFlow.new(CHANGED, .Welcome, false).can_continue(grants_of(one.0, one.1, one.2, one.3)) == one.4
+    }
+}
+
+test "Something changed shows the Globe key row while Fn is not at Do Nothing then keeps it" {
+    let flow = OnboardingFlow.new(CHANGED, .Welcome, false)
+    assert !flow.shows_globe_row(all_granted())
+    assert !flow.shows_globe_row(grants_of(true, true, awaaz.core.Hotkey.right_option(), .Some(.SystemDefault)))
+    assert flow.shows_globe_row(fn_grants(EMOJI))
+    flow.note(fn_grants(EMOJI))
+    assert flow.shows_globe_row(all_granted())
+    assert flow.can_continue(all_granted())
+}
+
+test "Something changed shows the speech model only while it is missing then keeps it" {
+    let flow = OnboardingFlow.new(CHANGED, .Welcome, false)
+    let grants = all_granted()
+    assert !flow.shows_speech_row(grants)
+    grants.speech = .Some(.NotInstalled)
+    assert flow.shows_speech_row(grants)
+    assert flow.can_continue(grants)
+    flow.note(grants)
+    grants.speech = .Some(.Installed)
+    assert flow.shows_speech_row(grants)
+}
+
+test "a showing starts from the launch argument then the defaults flag" {
+    assert OnboardingFlow.start(.None, false).mode == FIRST
+    assert OnboardingFlow.start(.None, false).step == .Welcome
+    assert OnboardingFlow.start(.None, true).mode == CHANGED
+    let full = OnboardingFlow.start(.Some(.Full), true)
+    assert full.mode == FIRST
+    assert full.step == .Welcome
+    assert full.marks_completed()
+    let sample = OnboardingFlow.start(.Some(.Step(.Key)), true)
+    assert sample.mode == FIRST
+    assert sample.step == .Key
+    assert sample.is_sample
+    assert !sample.marks_completed()
+}
+
+test "the sample done step shows the sample sentence as landed" {
+    let flow = OnboardingFlow.start(.Some(.Step(.Done)), false)
+    assert flow.text == OnboardingFlow.SAMPLE_SENTENCE
+    assert flow.has_landed
+    assert OnboardingFlow.start(.Some(.Step(.TryIt)), false).text.is_empty()
+}
+
+test "the launch shows the window while a grant is missing or the flow was never completed" {
+    let cases: Vec<(bool, bool, Option<OnboardingLaunch>, bool)> = [
+        (false, true, .None, false), (true, true, .None, true), (false, false, .None, true), (false, true, .Some(.Full), true),
+        (false, true, .Some(.Step(.Done)), true)
+    ]
+    for one in cases { assert OnboardingFlow.shows_at_launch(one.0, one.1, one.2) == one.3 }
+}
+
+test "Continue after Back travels forward again" {
+    let flow = at_step(.Key)
+    flow.back()
+    assert_moves(mut flow, all_granted(), true)
+    assert flow.step == .Key
+    assert flow.travel == .Forward
+}
+
+test "Back travels back" {
+    let flow = at_step(.Key)
+    flow.back()
+    assert flow.step == .Permissions
+    assert flow.travel == .Back
+}
+
+fn back_then_to_try_it() -> OnboardingFlow {
+    let flow = at_step(.Key)
+    flow.back()
+    assert_moves(mut flow, all_granted(), true)
+    assert_moves(mut flow, all_granted(), true)
+    flow
+}
+
+test "Skip travels forward" {
+    let flow = back_then_to_try_it()
+    flow.skip()
+    assert flow.step == .Done
+    assert flow.travel == .Forward
+}
+
+test "the first take lands in place" {
+    let flow = back_then_to_try_it()
+    flow.land(.Some("Hello there"))
+    assert flow.step == .Done
+    assert flow.travel == .Landed
+}
+
+test "a refused button records no travel" {
+    let flow = at_step(.Key)
+    flow.back()
+    assert_moves(mut flow, grants_of(false, true, awaaz.core.Hotkey.fn_globe(), DO_NOTHING), false)
+    assert flow.travel == .Back
+    flow.skip()
+    assert flow.step == .Permissions
+    assert flow.travel == .Back
+    flow.land(.Some("Not here"))
+    assert flow.travel == .Back
+}
+
+test "the step slides in the direction of travel and never under Reduce Motion" {
+    let cases: Vec<(OnboardingTravel, f64)> = [(.Forward, 1.0), (.Back, -1.0), (.Landed, 0.0)]
+    for one in cases {
+        assert one.0.slide(false) == one.1
+        assert one.0.slide(true) == 0.0
+    }
+}
+
+test "the landing keeps the try-it page so the field is drawn once" {
+    let flow = at_step(.Key)
+    assert_moves(mut flow, all_granted(), true)
+    assert flow.page() == .TryIt
+    flow.land(.Some("Hello there"))
+    assert flow.step == .Done
+    assert flow.page() == .TryIt
+}
+
+test "Skip moves to a done page of its own" {
+    let flow = at_step(.Key)
+    assert_moves(mut flow, all_granted(), true)
+    flow.skip()
+    assert flow.page() == .Done
+}
+
+test "every other step is its own page" {
+    let steps: [OnboardingStep; 3] = [.Welcome, .Permissions, .Key]
+    for step in steps { assert at_step(step).page() == step }
+}
+
+test "the launch arguments parse into a request" {
+    let cases: Vec<(Vec<str>, Option<OnboardingLaunch>)> = [
+        ([], .None), (["Awaaz"], .None), (["Awaaz", "--onboarding"], .Some(.Full)),
+        (["Awaaz", "--onboarding-step", "1"], .Some(.Step(.Welcome))),
+        (["Awaaz", "--onboarding-step", "3"], .Some(.Step(.Key))),
+        (["Awaaz", "--onboarding-step", "5"], .Some(.Step(.Done))), (["Awaaz", "--onboarding-step", "0"], .None),
+        (["Awaaz", "--onboarding-step", "6"], .None), (["Awaaz", "--onboarding-step", "two"], .None),
+        (["Awaaz", "--onboarding-step"], .None), (["Awaaz", "--preview-demo", "listening"], .None),
+        (["Awaaz", "--onboarding", "--onboarding-step", "4"], .Some(.Step(.TryIt)))
+    ]
+    for one in cases { assert OnboardingLaunch.parse(one.0) == one.1 }
+}
+
+test "the copy for Fn" {
+    let key = awaaz.core.Hotkey.fn_globe()
+    assert onboarding_instruction(key, false) == "Hold Fn to dictate. Let go to type."
+    assert onboarding_try_it(key, false) == "Click in the box, hold Fn, say something, let go."
+    assert onboarding_done(key, false) == "awaaz lives in the menu bar. Hold Fn in any text field."
+    assert onboarding_instruction(key, true) == "Tap Fn to dictate. Tap it again to type."
+    assert onboarding_try_it(key, true) == "Click in the box, tap Fn, say something, tap it again."
+    assert onboarding_done(key, true) == "awaaz lives in the menu bar. Tap Fn in any text field."
+    assert faces(key).map { face => face.label.clone() } == ["fn"]
+}
+
+test "the copy for Right Option" {
+    let key = awaaz.core.Hotkey.right_option()
+    assert onboarding_instruction(key, false) == "Hold Right Option to dictate. Let go to type."
+    assert onboarding_try_it(key, false) == "Click in the box, hold Right Option, say something, let go."
+    assert onboarding_done(key, false) == "awaaz lives in the menu bar. Hold Right Option in any text field."
+    assert faces(key).map { face => face.label.clone() } == ["option"]
+    assert faces(key).map { face => face.spoken.clone() } == ["Right Option"]
+}
+
+fn combo(code: i64, key: str, modifiers: [awaaz.core.Hotkey.Modifier]) -> awaaz.core.Hotkey {
+    awaaz.core.Hotkey.KeyCombo { key_code: code, key: key.clone(), modifiers: awaaz.core.Hotkey.ModifierSet.of(modifiers) }
+}
+
+test "the copy for a key combo" {
+    let key = combo(2, "D", [.Shift, .Command])
+    assert onboarding_instruction(key, false) == "Hold Shift+Command+D to dictate. Let go to type."
+    assert menu_status(key, true) == "Tap Shift+Command+D to dictate"
+    assert faces(key).map { face => face.label.clone() } == ["shift", "command", "D"]
+    assert faces(key).map { face => face.symbol.clone() } == [Option.Some("shift"), Option.Some("command"), Option.None]
+}
+
+test "every string is ASCII" {
+    let pair = awaaz.core.Hotkey.ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of([.LeftControl, .RightCommand]))
+    let keys: Vec<awaaz.core.Hotkey> = [
+        awaaz.core.Hotkey.fn_globe(), awaaz.core.Hotkey.right_option(), pair, combo(49, "Space", [.Control, .Option])
+    ]
+    for key in keys {
+        let strings: Vec<str> = [
+            onboarding_instruction(key, false), onboarding_instruction(key, true), onboarding_switch(false),
+            onboarding_switch(true), ONBOARDING_RECORDING.clone(), onboarding_try_it(key, false), onboarding_try_it(key, true),
+            onboarding_done(key, false), onboarding_done(key, true), OnboardingFlow.SAMPLE_SENTENCE.clone()
+        ]
+        for face in faces(key) { strings.push(face.label.clone()) }
+        for text in strings { assert text.is_ascii() }
+    }
+}

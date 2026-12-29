@@ -1,0 +1,245 @@
+namespace awaaz.models
+
+/// What pressing the Globe key does, as macOS has it.
+@derive(Copy, Eq, Show)
+pub enum GlobeKeyUsage {
+    DoNothing
+    ChangeInputSource
+    ShowEmojiAndSymbols
+    StartDictation
+    // ADR 0004 D14
+    SystemDefault
+}
+
+// ADR 0004 D15
+pub const GlobeKeyUsage.DOMAIN: str = "com.apple.HIToolbox"
+pub const GlobeKeyUsage.KEY: str = "AppleFnUsageType"
+pub const GlobeKeyUsage.SETTINGS_URL: str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+
+// ADR 0004 D16
+pub fn GlobeKeyUsage.from_stored(value: Option<i64>) -> GlobeKeyUsage {
+    match value {
+        .Some(0) => .DoNothing
+        .Some(1) => .ChangeInputSource
+        .Some(2) => .ShowEmojiAndSymbols
+        .Some(3) => .StartDictation
+        _ => .SystemDefault
+    }
+}
+
+/// Whether Apple's speech model for the language is on this Mac.
+@derive(Copy, Eq, Show)
+pub enum SpeechAssetStatus { Unsupported, NotInstalled, Downloading, Installed }
+
+@derive(Copy, Eq, Show)
+pub enum OnboardingMode { FirstLaunch, SomethingChanged }
+
+@derive(Copy, Eq, Ord, Show)
+pub enum OnboardingStep { Welcome, Permissions, Key, TryIt, Done }
+
+pub const OnboardingStep.ALL: [OnboardingStep; 5] = [.Welcome, .Permissions, .Key, .TryIt, .Done]
+
+/// The step's number, from 1.
+pub fn OnboardingStep.number(s: OnboardingStep) -> i64 {
+    match s {
+        .Welcome => 1
+        .Permissions => 2
+        .Key => 3
+        .TryIt => 4
+        .Done => 5
+    }
+}
+
+pub fn OnboardingStep.from_number(number: i64) -> Option<OnboardingStep> {
+    if number >= 1 && number <= 5 { .Some(OnboardingStep.ALL[(number - 1).to_u64()]) } else { .None }
+}
+
+pub fn OnboardingStep.next(s: OnboardingStep) -> Option<OnboardingStep> { OnboardingStep.from_number(s.number() + 1) }
+
+pub fn OnboardingStep.previous(s: OnboardingStep) -> Option<OnboardingStep> { OnboardingStep.from_number(s.number() - 1) }
+
+@derive(Copy, Eq, Show)
+pub enum OnboardingTravel { Forward, Back, Landed }
+
+// ADR 0011 D192
+/// Which way the step slides: 1 forward, -1 back, 0 in place.
+pub fn OnboardingTravel.slide(t: OnboardingTravel, reduces_motion: bool) -> f64 {
+    if reduces_motion { return 0.0 }
+    match t {
+        .Forward => 1.0
+        .Back => -1.0
+        .Landed => 0.0
+    }
+}
+
+/// What the launch arguments ask of onboarding.
+@derive(Copy, Eq, Show)
+pub enum OnboardingLaunch { Full, Step { step: OnboardingStep } }
+
+pub fn OnboardingLaunch.parse(arguments: [str]) -> Option<OnboardingLaunch> {
+    if arguments.find_index({ one => one == "--onboarding-step" }) is .Some(index) {
+        if index + 1 >= arguments.len() { return .None }
+        let parsed: Option<i64> = try std.num.parse_i64(arguments[index + 1])
+        let .Some(number) = parsed else { return .None }
+        let .Some(step) = OnboardingStep.from_number(number) else { return .None }
+        return .Some(.Step(step))
+    }
+    if arguments.any({ one => one == "--onboarding" }) { .Some(.Full) } else { .None }
+}
+
+/// What the person has allowed and set.
+@derive(Eq, Show)
+pub struct OnboardingGrants {
+    microphone: bool
+    accessibility: bool
+    hotkey: awaaz.core.Hotkey
+    globe_key: Option<GlobeKeyUsage>
+    speech: Option<SpeechAssetStatus>
+    hears_with_apple: bool = true
+}
+
+pub fn OnboardingGrants.is_globe_key_done(g: OnboardingGrants) -> bool {
+    !g.hotkey.uses_fn() || g.globe_key == Option.Some(GlobeKeyUsage.DoNothing)
+}
+
+// ADR 0011 D175
+/// Where the person is in the welcome.
+@derive(Eq, Show)
+pub struct OnboardingFlow {
+    mode: OnboardingMode
+    step: OnboardingStep
+    // ADR 0013 D66
+    /// Whether it only shows a step, and nothing is asked or kept.
+    is_sample: bool = false
+    /// The text in the box of the try-it step.
+    text: str = ""
+    has_landed: bool = false
+    travel: OnboardingTravel = .Forward
+    // ADR 0011 D176
+    priv keeps_globe_row: bool = false
+    priv keeps_speech_row: bool = false
+}
+
+pub const OnboardingFlow.SAMPLE_SENTENCE: str = "Can we do Thursday instead? I have the doctor on Wednesday afternoon and would rather not rush it."
+
+pub fn OnboardingFlow.new(mode: OnboardingMode, step: OnboardingStep, is_sample: bool) -> OnboardingFlow {
+    let shows_landed = is_sample && step == .Done
+    OnboardingFlow {
+        mode, step: if mode == .SomethingChanged { .Permissions } else { step }, is_sample
+        text: if shows_landed { OnboardingFlow.SAMPLE_SENTENCE.clone() } else { "" }, has_landed: shows_landed
+    }
+}
+
+pub fn OnboardingFlow.start(launch: Option<OnboardingLaunch>, is_completed: bool) -> OnboardingFlow {
+    match launch {
+        .Some(.Step(step)) => OnboardingFlow.new(.FirstLaunch, step, true)
+        .Some(.Full) => OnboardingFlow.new(.FirstLaunch, .Welcome, false)
+        .None => OnboardingFlow.new(if is_completed { .SomethingChanged } else { .FirstLaunch }, .Welcome, false)
+    }
+}
+
+pub fn OnboardingFlow.shows_at_launch(permissions_missing: bool, is_completed: bool, launch: Option<OnboardingLaunch>) -> bool {
+    permissions_missing || !is_completed || launch.is_some()
+}
+
+pub fn OnboardingFlow.shows_progress(f: OnboardingFlow) -> bool { f.mode == .FirstLaunch && f.step != .Welcome }
+
+pub fn OnboardingFlow.shows_back(f: OnboardingFlow) -> bool {
+    f.mode == .FirstLaunch && (f.step == .Permissions || f.step == .Key)
+}
+
+pub fn OnboardingFlow.shows_skip(f: OnboardingFlow) -> bool { f.mode == .FirstLaunch && f.step == .TryIt }
+
+// ADR 0011 D177
+/// The page drawn: the try-it page stays once a take has landed in it.
+pub fn OnboardingFlow.page(f: OnboardingFlow) -> OnboardingStep { if f.step == .Done && f.has_landed { .TryIt } else { f.step } }
+
+pub fn OnboardingFlow.marks_completed(f: OnboardingFlow) -> bool { f.mode == .FirstLaunch && !f.is_sample }
+
+pub fn OnboardingFlow.can_continue(f: OnboardingFlow, grants: OnboardingGrants) -> bool {
+    if f.mode == .SomethingChanged {
+        return grants.microphone && grants.accessibility && (!f.shows_globe_row(grants) || grants.is_globe_key_done())
+    }
+    match f.step {
+        .Welcome | .Done => true
+        .Permissions => grants.microphone && grants.accessibility
+        .Key => grants.is_globe_key_done()
+        .TryIt => false
+    }
+}
+
+pub fn OnboardingFlow.shows_globe_row(f: OnboardingFlow, grants: OnboardingGrants) -> bool {
+    if !grants.hotkey.uses_fn() { return false }
+    match f.mode {
+        .FirstLaunch => f.step == .Key
+        .SomethingChanged => f.keeps_globe_row || grants.globe_key != Option.Some(GlobeKeyUsage.DoNothing)
+    }
+}
+
+// ADR 0011 D178
+pub fn OnboardingFlow.shows_speech_row(f: OnboardingFlow, grants: OnboardingGrants) -> bool {
+    match f.mode {
+        .FirstLaunch => f.step == .Permissions
+        .SomethingChanged => {
+            let is_missing = if grants.speech is .Some(status) { status != .Installed } else { false }
+            f.keeps_speech_row || (grants.hears_with_apple && is_missing)
+        }
+    }
+}
+
+/// Keeps the rows shown now, so that one does not go as it is done.
+pub fn OnboardingFlow.note(mut f: OnboardingFlow, grants: OnboardingGrants) {
+    if f.mode != .SomethingChanged { return }
+    f.keeps_globe_row = f.shows_globe_row(grants)
+    f.keeps_speech_row = f.shows_speech_row(grants)
+}
+
+/// Moves on when the step's rule is met; whether it moved.
+pub fn OnboardingFlow.advance(mut f: OnboardingFlow, grants: OnboardingGrants) -> bool {
+    if f.mode != .FirstLaunch || f.step == .TryIt || !f.can_continue(grants) { return false }
+    let .Some(next) = f.step.next() else { return false }
+    f.step = next
+    f.travel = .Forward
+    true
+}
+
+pub fn OnboardingFlow.back(mut f: OnboardingFlow) {
+    if !f.shows_back() { return }
+    let .Some(previous) = f.step.previous() else { return }
+    f.step = previous
+    f.travel = .Back
+}
+
+pub fn OnboardingFlow.skip(mut f: OnboardingFlow) {
+    if !f.shows_skip() { return }
+    f.text = ""
+    f.has_landed = false
+    f.step = .Done
+    f.travel = .Forward
+}
+
+// ADR 0011 D179
+/// Notes that a take arrived while the person tried it.
+pub fn OnboardingFlow.land(mut f: OnboardingFlow, take: Option<str>) {
+    if f.mode != .FirstLaunch || f.step != .TryIt { return }
+    f.text = OnboardingFlow.landed_text(f.text, take)
+    f.has_landed = true
+    f.step = .Done
+    f.travel = .Landed
+}
+
+pub fn OnboardingFlow.landed_text(field: str, take: Option<str>) -> str {
+    if awaaz.core.is_blank(field) { take.clone() ?? field.clone() } else { field.clone() }
+}
+
+// ADR 0011 D180
+pub fn OnboardingFlow.is_new_take(
+    baseline: Option<std.Uuid>, newest_id: Option<std.Uuid>, newest_started_at_ms: Option<i64>, arrived_at_ms: i64
+) -> bool {
+    let .Some(id) = newest_id else { return false }
+    let .Some(started) = newest_started_at_ms else { return false }
+    baseline != Option.Some(id) && started >= arrived_at_ms
+}
+
+// ADR 0011 D181
+pub fn OnboardingFlow.is_first_text(old: str, new: str) -> bool { awaaz.core.is_blank(old) && !awaaz.core.is_blank(new) }

@@ -1,0 +1,223 @@
+namespace awaaz.models
+
+// ADR 0011 D276
+/// The words the preview shows, and when each began to change.
+@derive(Eq, Show)
+pub struct PreviewText {
+    words: Vec<PreviewText.Word> = []
+    /// The words that leave as the written text settles in.
+    leaving: Vec<PreviewText.Word> = []
+    leaving_ends_ms: i64 = NEVER
+    priv base: Option<Vec<PreviewText.Word>> = .None
+    priv is_settling: bool = false
+}
+
+// ADR 0011 D277
+/// One word with the whitespace before it.
+@derive(Eq, Show)
+pub struct PreviewText.Word {
+    text: str
+    is_volatile: bool = false
+    firm_start_ms: Option<i64> = .None
+    arrive_start_ms: Option<i64> = .None
+    appear_start_ms: Option<i64> = .None
+    leave_start_ms: Option<i64> = .None
+}
+
+/// Before every time there is.
+pub const NEVER: i64 = std.i64.MIN
+
+/// Where the word begins past its whitespace.
+@inline
+priv fn bare_at(text: [u8]) -> u64 {
+    let at: u64 = 0
+    while at < text.len() {
+        let (c, next) = awaaz.meetings.character(text, at)
+        if !awaaz.meetings.is_space(c) { break }
+        at = next
+    }
+    at
+}
+
+/// The word without its whitespace.
+pub fn PreviewText.Word.bare(w: PreviewText.Word) -> view str { w.text[bare_at(w.text)..] }
+
+// ADR 0011 D426
+pub fn holds_right_to_left(text: str) -> bool {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] < 128 {
+            at += 1
+            continue
+        }
+        if is_right_to_left(awaaz.meetings.scalar(bytes, at)) { return true }
+        at += std.text.scalar_len(bytes[at])
+    }
+    false
+}
+
+/// Whether the scalar is written from the right.
+pub fn is_right_to_left(c: u32) -> bool {
+    (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF)
+        || (c >= 0x10800 && c <= 0x10FFF) || (c >= 0x1E800 && c <= 0x1EFFF)
+}
+
+/// The next word at or after `at`: where its whitespace begins, where the word does, and where it ends; none past the last word.
+priv fn next_word(text: [u8], at: u64) -> Option<(u64, u64, u64)> {
+    let word = at
+    while true {
+        if word >= text.len() { return .None }
+        let (c, next) = awaaz.meetings.character(text, word)
+        if !awaaz.meetings.is_space(c) { break }
+        word = next
+    }
+    let end = word
+    while end < text.len() {
+        let (c, next) = awaaz.meetings.character(text, end)
+        if awaaz.meetings.is_space(c) { break }
+        end = next
+    }
+    .Some((at, word, end))
+}
+
+/// The words of `text`, each with the whitespace before it, but for the first.
+pub fn PreviewText.tokenize(text: view str) -> Vec<view str> {
+    let tokens: Vec<view str> = Vec.new()
+    let at = bare_at(text)
+    while next_word(text, at) is .Some(found) {
+        let token: view str = text[found.0..found.2]
+        tokens.push(token)
+        at = found.2
+    }
+    tokens
+}
+
+pub fn PreviewText.is_empty(t: PreviewText) -> bool { t.words.is_empty() && t.leaving.is_empty() }
+
+pub fn PreviewText.is_leaving(t: PreviewText, now_ms: i64) -> bool { now_ms < t.leaving_ends_ms }
+
+pub fn PreviewText.reset(mut t: PreviewText) { t = PreviewText {} }
+
+// ADR 0011 D278
+/// Shows what is heard: the words committed, then those the recognizer may still change.
+pub fn PreviewText.show(
+    mut t: PreviewText, committed: str, volatile: str, now_ms: i64, firm: WordMotion, arrive: WordMotion
+) {
+    let line = std.text.with_capacity(committed.len() + volatile.len() + 1)
+    line.push(committed)
+    if !committed.is_empty() && !volatile.is_empty() && !ends_in_space(committed) && bare_at(volatile) == 0 {
+        line.push(" ")
+    }
+    line.push(volatile)
+    let index: u64 = 0
+    let firming: i64 = 0
+    let arriving: i64 = 0
+    let at = bare_at(line)
+    while next_word(line, at) is .Some(found) {
+        let is_volatile = found.1 >= committed.len()
+        at = found.2
+        if index == t.words.len() {
+            t.words.push(PreviewText.Word {
+                text: line[found.0..found.2].clone(), is_volatile,
+                arrive_start_ms: .Some(now_ms + arriving * arrive.stagger_ms)
+            })
+            arriving += 1
+        } else {
+            let is_same = t.words[index].bare() == line[found.1..found.2]
+            if t.words[index].text != line[found.0..found.2] { t.words[index].text = line[found.0..found.2].clone() }
+            if !is_same {
+                t.words[index].firm_start_ms = .None
+                t.words[index].appear_start_ms = .None
+                t.words[index].leave_start_ms = .None
+            } else if t.words[index].is_volatile && !is_volatile {
+                t.words[index].firm_start_ms = .Some(now_ms + firming * firm.stagger_ms)
+                firming += 1
+            }
+            t.words[index].is_volatile = is_volatile
+        }
+        index += 1
+    }
+    t.words.truncate(index)
+}
+
+priv fn ends_in_space(text: str) -> bool {
+    let bytes: [u8] = text
+    let at = bytes.len()
+    while at > 0 {
+        at -= 1
+        if bytes[at] & 0xC0 != 0x80 { break }
+    }
+    awaaz.meetings.is_space(awaaz.meetings.scalar(bytes, at))
+}
+
+/// Commits every word still open, as the key is let go.
+pub fn PreviewText.firm_all(mut t: PreviewText, now_ms: i64, firm: WordMotion) {
+    let firming: i64 = 0
+    for word in mut t.words {
+        if word.is_volatile {
+            word.is_volatile = false
+            word.firm_start_ms = .Some(now_ms + firming * firm.stagger_ms)
+            firming += 1
+        }
+    }
+}
+
+// ADR 0011 D279
+/// Settles the written text in from its first word that is not the one heard.
+pub fn PreviewText.write(
+    mut t: PreviewText, text: str, is_final: bool, now_ms: i64, out: WordMotion, arrival: WordMotion
+) {
+    if t.base is .None { t.base = .Some(t.words.clone()) }
+    let target = PreviewText.tokenize(text)
+    if !t.is_settling {
+        let base = t.base.clone() ?? []
+        let .Some(diverges) = PreviewText.divergence(target, base, is_final) else { return }
+        t.is_settling = true
+        let departing = (base.len() - diverges).to_i64()
+        for i in diverges..base.len() {
+            base[i].leave_start_ms = .Some(now_ms + (i - diverges).to_i64() * out.stagger_ms)
+        }
+        t.words = base[..diverges].to_vec()
+        t.leaving = move base
+        t.leaving_ends_ms = if departing > 0 { now_ms + (departing - 1) * out.stagger_ms + out.duration_ms } else { now_ms }
+    }
+    let previous = NEVER
+    if !t.words.is_empty() { previous = t.words[t.words.len() - 1].appear_start_ms ?? NEVER }
+    for index in 0..target.len() {
+        if index < t.words.len() {
+            if t.words[index].text != target[index] { t.words[index].text = target[index].to_owned() }
+            continue
+        }
+        let start = std.num.max(std.num.max(now_ms, t.leaving_ends_ms), previous + arrival.stagger_ms)
+        t.words.push(PreviewText.Word { text: target[index].to_owned(), appear_start_ms: .Some(start) })
+        previous = start
+    }
+    t.words.truncate(target.len())
+}
+
+// ADR 0011 D443
+/// When the last word stops changing.
+pub fn PreviewText.settles_at(t: PreviewText, firm: WordMotion, arrive: WordMotion, arrival: WordMotion) -> i64 {
+    let latest = t.leaving_ends_ms
+    for word in t.words {
+        if word.firm_start_ms is .Some(start) { latest = std.num.max(latest, start + firm.duration_ms) }
+        if word.appear_start_ms is .Some(start) { latest = std.num.max(latest, start + arrival.duration_ms) }
+        if word.arrive_start_ms is .Some(start) { latest = std.num.max(latest, start + arrive.duration_ms) }
+    }
+    latest
+}
+
+// ADR 0011 D280
+/// The first word of `target` that is not the one in `base`; none while all agree so far.
+pub fn PreviewText.divergence(target: [view str], base: [PreviewText.Word], is_final: bool) -> Option<u64> {
+    for index in 0..target.len() {
+        if index >= base.len() { return .Some(index) }
+        let bare: view str = target[index][bare_at(target[index])..]
+        let expected = base[index].bare()
+        if bare == expected { continue }
+        if !is_final && index == target.len() - 1 && expected.starts_with(bare) { continue }
+        return .Some(index)
+    }
+    if is_final && base.len() > target.len() { .Some(target.len()) } else { .None }
+}

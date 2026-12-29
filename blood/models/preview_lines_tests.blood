@@ -1,0 +1,211 @@
+namespace awaaz.models
+
+const WIDTH: f64 = Panel.CARD_WIDTH - 2.0 * Panel.PADDING_HORIZONTAL
+
+/// Lines of characters all one width, broken before the word that does not fit, or inside one longer than a line.
+layer LineLayout.Even: LineLayout {
+    fn lines(text: str, width: f64) -> Vec<LaidLine> { even_lines(text, (width / 7.5).to_u64()) }
+}
+
+fn turns_right(text: [u8], from: u64) -> bool {
+    let at = from
+    while at < text.len() && text[at] != '\n' {
+        let c = awaaz.meetings.scalar(text, at)
+        if c == 0x200F || is_right_to_left(c) { return true }
+        if c == 0x200E || awaaz.meetings.is_letter(c) { return false }
+        at += std.text.scalar_len(text[at])
+    }
+    false
+}
+
+fn even_lines(text: str, columns: u64) -> Vec<LaidLine> {
+    let bytes: [u8] = text
+    let found: Vec<LaidLine> = []
+    if bytes.is_empty() { return found }
+    let is_right = turns_right(bytes, 0)
+    found.push(LaidLine { at: 0, begins_paragraph: true, is_right_to_left: is_right })
+    let line: u64 = 0
+    let column: u64 = 0
+    let word: u64 = 0
+    let word_column: u64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        let c = awaaz.meetings.scalar(bytes, at)
+        let next = at + std.text.scalar_len(bytes[at])
+        if c == '\n' {
+            is_right = turns_right(bytes, next)
+            line = next
+            word = next
+            column = 0
+            word_column = 0
+            found.push(LaidLine { at: next, begins_paragraph: true, is_right_to_left: is_right })
+        } else if c == ' ' {
+            column += 1
+            word = next
+            word_column = column
+        } else if c != 0x200E && c != 0x200F {
+            column += 1
+            if column > columns {
+                if word > line {
+                    line = word
+                    column -= word_column
+                } else {
+                    line = at
+                    word = at
+                    column = 1
+                }
+                word_column = 0
+                found.push(LaidLine { at: line, begins_paragraph: false, is_right_to_left: is_right })
+            }
+        }
+        at = next
+    }
+    found
+}
+
+const HEARD: [str; 17] = [
+    "please", "move", "the", "garden", "meeting", "to", "friday", "and", "tell", "marlow", "that", "our", "draft",
+    "needs", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "careful", "review"
+]
+
+fn words_of(text: str) -> Vec<PreviewText.Word> {
+    let words: Vec<PreviewText.Word> = []
+    for token in PreviewText.tokenize(text) { words.push(PreviewText.Word { text: token.to_owned() }) }
+    words
+}
+
+fn heard_words(count: u64, first: u64) -> Vec<PreviewText.Word> {
+    let text = ""
+    for i in 0..count {
+        if i > 0 { text.push(" ") }
+        text.push(HEARD[((i + first) * 7 + i / 9) % 17])
+    }
+    words_of(text)
+}
+
+fn joined(words: Vec<PreviewText.Word>) -> str {
+    let text = ""
+    for word in words { text.push(word.text) }
+    text
+}
+
+test "a short text is kept whole" {
+    provide { LineLayout.Even } {
+        for count in [0u64, 1, 12, 40, 120] {
+            let lines = PreviewLines.new()
+            let words = heard_words(count, 0)
+            let tail = lines.tail(words, WIDTH)
+            assert tail.words == words
+            assert tail.dropped == 0
+        }
+    }
+}
+
+// ADR 0011 D430
+test "nothing is cut up to fifteen lines" {
+    provide { LineLayout.Even } {
+        for one in [(14u64, 0u64), (15, 0), (16, 9), (17, 10)] {
+            let lines = PreviewLines.new()
+            let words: Vec<PreviewText.Word> = []
+            for i in 0..one.0 { words.push(.{ text: if i == 0 { "one" } else { "\nmore" } }) }
+            assert lines.tail(words, WIDTH).dropped == one.1
+        }
+    }
+}
+
+test "the words composed do not grow with the take" {
+    provide { LineLayout.Even } {
+        for count in [600u64, 9000] {
+            let lines = PreviewLines.new()
+            let words = heard_words(count, 0)
+            let tail = lines.tail(words, WIDTH)
+            let kept = joined(tail.words).replace("\u{200E}", "")
+            assert tail.dropped > 0
+            assert joined(words).ends_with(kept)
+            assert tail.words.len() >= 30 && tail.words.len() <= 200
+        }
+    }
+}
+
+test "a word with no end is cut too" {
+    provide { LineLayout.Even } {
+        let lines = PreviewLines.new()
+        let endless = PreviewText.Word { text: "abcde".repeat(4000) }
+        let tail = lines.tail([endless.clone()], WIDTH)
+        assert tail.words.len() == 1
+        assert tail.words[0].text.len() < 1000
+        assert endless.text.ends_with(tail.words[0].text)
+    }
+}
+
+test "following a take finds the lines a fresh look finds" {
+    provide { LineLayout.Even } {
+        let following = PreviewLines.new()
+        let edits: Vec<Vec<PreviewText.Word>> = []
+        for i in 1..41 { edits.push(heard_words(i * 9, 0)) }
+        let long = heard_words(400, 0)
+        edits.push(heard_words(400, 3))
+        for index in [0u64, 1, 200, 397, 398, 399] {
+            let changed = long.clone()
+            changed[index].text = " somewhat different"
+            edits.push(changed)
+            edits.push(long.clone())
+        }
+        edits.push(long[..150].to_vec())
+        edits.push([])
+        edits.push(long.clone())
+        edits.push(heard_words(30, 0))
+        edits.push(long)
+        for step in 0..edits.len() {
+            for width in [WIDTH, if step % 7 == 0 { 300.0 } else { WIDTH }] {
+                let fresh = PreviewLines.new()
+                let followed = following.tail(edits[step], width)
+                let found = fresh.tail(edits[step], width)
+                assert followed.words == found.words
+                assert followed.dropped == found.dropped
+                assert followed.starts == found.starts
+            }
+        }
+    }
+}
+
+// ADR 0011 D426
+test "the first letter decides the direction however late it comes" {
+    provide { LineLayout.Even } {
+        let following = PreviewLines.new()
+        let numbers: Vec<PreviewText.Word> = []
+        for i in 0..400 { numbers.push(.{ text: if i == 0 { "0" } else { " ${i * 37 % 1000}" } }) }
+        let hebrew = " \u{5E9}\u{5DC}\u{5D5}\u{5DD}"
+        let english = " garden"
+        let endings: Vec<Vec<str>> = [
+            [], [hebrew.clone()], [english.clone()], [english.clone(), hebrew.clone()], [hebrew, english], []
+        ]
+        for ending in endings {
+            let words = numbers.clone()
+            for text in ending { words.push(PreviewText.Word { text: text.clone() }) }
+            let fresh = PreviewLines.new()
+            let followed = following.tail(words, WIDTH)
+            let found = fresh.tail(words, WIDTH)
+            assert found.dropped > 7
+            assert texts(followed.words) == texts(found.words)
+        }
+    }
+}
+
+// ADR 0011 D430
+test "lines drawn elsewhere than found end the cutting" {
+    provide { LineLayout.Even } {
+        let lines = PreviewLines.new()
+        let words = heard_words(600, 0)
+        let tail = lines.tail(words, WIDTH)
+        let drawn: Vec<Option<u64>> = tail.starts.map { start => Option.Some(start + 5) }
+        lines.compare(drawn, tail.starts)
+        assert !lines.has_differed
+        drawn[3] = .Some(1)
+        lines.compare(drawn, tail.starts)
+        assert lines.has_differed
+        assert lines.tail(words, WIDTH).words == words
+        assert lines.tail([], WIDTH).words.is_empty()
+        assert lines.tail(words, WIDTH).dropped > 0
+    }
+}

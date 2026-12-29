@@ -1,0 +1,122 @@
+namespace awaaz.models
+
+const NOW: i64 = 1_778_307_200_000
+
+fn shown(mut text: PreviewText, committed: str, volatile: str, at: i64) {
+    text.show(committed, volatile, at, WordMotion.FIRM, WordMotion.ARRIVE)
+}
+
+fn written(mut text: PreviewText, words: str, is_final: bool, at: i64) {
+    text.write(words, is_final, at, WordMotion.SETTLE_OUT, WordMotion.SETTLE_IN)
+}
+
+fn texts(words: Vec<PreviewText.Word>) -> Vec<str> { words.map { word => word.text.clone() } }
+
+fn settles(text: PreviewText) -> i64 { text.settles_at(WordMotion.FIRM, WordMotion.ARRIVE, WordMotion.SETTLE_IN) }
+
+test "tokens carry the whitespace before them" {
+    let tokens = PreviewText.tokenize("  can you  send")
+    assert tokens.len() == 3
+    assert tokens[0] == "can"
+    assert tokens[1] == " you"
+    assert tokens[2] == "  send"
+    assert PreviewText.tokenize("").is_empty()
+}
+
+test "committing a word firms it and nothing else" {
+    let text = PreviewText {}
+    shown(mut text, "can", "you send", NOW)
+    assert text.words.map { word => word.is_volatile } == [false, true, true]
+    assert text.words.all { word => word.firm_start_ms is .None }
+    let later = NOW + 1000
+    shown(mut text, "can you send", "the", later)
+    assert text.words.map { word => word.is_volatile } == [false, false, false, true]
+    assert text.words[0].firm_start_ms is .None
+    assert text.words[1].firm_start_ms == Option.Some(later)
+    assert text.words[2].firm_start_ms == Option.Some(later + WordMotion.FIRM.stagger_ms)
+}
+
+test "new words fade in from the left and words that stay do not" {
+    let text = PreviewText {}
+    let gap = WordMotion.ARRIVE.stagger_ms
+    shown(mut text, "can you", "", NOW)
+    assert text.words.map { word => word.arrive_start_ms } == [Option.Some(NOW), Option.Some(NOW + gap)]
+    let later = NOW + 1000
+    shown(mut text, "can you send it", "", later)
+    assert text.words.map { word => word.arrive_start_ms }
+        == [Option.Some(NOW), Option.Some(NOW + gap), Option.Some(later), Option.Some(later + gap)]
+}
+
+test "a word that changes in place keeps its fade" {
+    let text = PreviewText {}
+    shown(mut text, "can", "yo", NOW)
+    shown(mut text, "can", "you", NOW + 50)
+    assert text.words[1].text == " you"
+    assert text.words[1].arrive_start_ms == Option.Some(NOW + WordMotion.ARRIVE.stagger_ms)
+}
+
+test "release firms the volatile tail from the left" {
+    let text = PreviewText {}
+    shown(mut text, "can", "you send", NOW)
+    text.firm_all(NOW, WordMotion.FIRM)
+    assert text.words.all { word => !word.is_volatile }
+    assert text.words.map { word => word.firm_start_ms }
+        == [Option.None, Option.Some(NOW), Option.Some(NOW + WordMotion.FIRM.stagger_ms)]
+}
+
+test "a writer that repeats the transcript moves nothing" {
+    let text = PreviewText {}
+    shown(mut text, "Hello there.", "", NOW)
+    written(mut text, "Hel", false, NOW)
+    written(mut text, "Hello there.", true, NOW)
+    assert text.leaving.is_empty()
+    assert texts(text.words) == ["Hello", " there."]
+    assert text.words.all { word => word.appear_start_ms is .None }
+}
+
+test "the settle starts at the first different word" {
+    let text = PreviewText {}
+    let out = WordMotion.SETTLE_OUT
+    shown(mut text, "um can you send it", "", NOW)
+    written(mut text, "Can you send it?", true, NOW)
+    assert text.leaving.len() == 5
+    assert text.leaving[0].leave_start_ms == Option.Some(NOW)
+    assert text.leaving[4].leave_start_ms == Option.Some(NOW + 4 * out.stagger_ms)
+    let gone = NOW + 4 * out.stagger_ms + out.duration_ms
+    assert text.leaving_ends_ms == gone
+    assert texts(text.words) == ["Can", " you", " send", " it?"]
+    assert text.words[0].appear_start_ms == Option.Some(gone)
+    assert text.words[1].appear_start_ms == Option.Some(gone + WordMotion.SETTLE_IN.stagger_ms)
+    assert text.is_leaving(NOW)
+    assert !text.is_leaving(gone)
+}
+
+test "words before the first change stay put" {
+    let text = PreviewText {}
+    shown(mut text, "send it to priya", "", NOW)
+    written(mut text, "send it to Priya", true, NOW)
+    assert text.leaving.map { word => word.leave_start_ms.is_some() } == [false, false, false, true]
+    assert text.words.map { word => word.appear_start_ms.is_some() } == [false, false, false, true]
+}
+
+test "a transcript longer than the final text leaves its tail" {
+    let base: Vec<PreviewText.Word> = [.{ text: "Hello" }, .{ text: " um" }]
+    assert PreviewText.divergence(PreviewText.tokenize("Hello"), base, true) == Option.Some(1)
+    assert PreviewText.divergence(PreviewText.tokenize("Hello"), base, false) is .None
+}
+
+// ADR 0011 D443
+test "the text settles when its last word stops changing" {
+    let text = PreviewText {}
+    assert settles(text) == NEVER
+    shown(mut text, "can", "you send", NOW)
+    assert settles(text) == NOW + 2 * WordMotion.ARRIVE.stagger_ms + WordMotion.ARRIVE.duration_ms
+    let later = NOW + 1000
+    text.firm_all(later, WordMotion.FIRM)
+    assert settles(text) == later + WordMotion.FIRM.stagger_ms + WordMotion.FIRM.duration_ms
+    written(mut text, "Can we go", true, later + 1000)
+    let end = settles(text)
+    assert end > text.leaving_ends_ms
+    let last = text.words[text.words.len() - 1].appear_start_ms ?? 0
+    assert end == last + WordMotion.SETTLE_IN.duration_ms
+}

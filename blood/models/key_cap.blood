@@ -1,0 +1,63 @@
+namespace awaaz.models
+
+/// How one key is drawn on a key cap.
+@derive(Eq, Hash, Show)
+pub struct KeyCapFace { symbol: Option<str>, label: str, spoken: str }
+
+pub fn modifier_symbol(m: awaaz.core.Hotkey.Modifier) -> str {
+    match m {
+        .Fn => "globe"
+        .Control => "control"
+        .Option => "option"
+        .Shift => "shift"
+        .Command => "command"
+    }
+}
+
+pub fn modifier_face(m: awaaz.core.Hotkey.Modifier) -> KeyCapFace {
+    KeyCapFace { symbol: .Some(modifier_symbol(m)), label: m.raw_value(), spoken: m.name() }
+}
+
+pub fn modifier_key_face(k: awaaz.core.Hotkey.ModifierKey) -> KeyCapFace {
+    let m = k.modifier()
+    KeyCapFace { symbol: .Some(modifier_symbol(m)), label: m.raw_value(), spoken: k.name() }
+}
+
+// ADR 0004 D11
+pub fn faces(hotkey: awaaz.core.Hotkey) -> Vec<KeyCapFace> {
+    match hotkey {
+        .ModifierKeys(keys) => keys.items().map { k => modifier_key_face(k) }
+        .KeyCombo { key, modifiers, .. } => {
+            let all = modifiers.items().map { m => modifier_face(m) }
+            all.push(KeyCapFace { symbol: .None, label: key.clone(), spoken: key.clone() })
+            all
+        }
+    }
+}
+
+pub fn menu_status(hotkey: awaaz.core.Hotkey, toggles: bool) -> str {
+    "${if toggles { "Tap" } else { "Hold" }} ${hotkey.name()} to dictate"
+}
+
+pub fn empty_history_body(hotkey: awaaz.core.Hotkey, toggles: bool) -> str {
+    let key = hotkey.name()
+    if toggles { "Tap $key, speak, and tap it again. Every take lands here." } else { "Hold $key, speak, and let go. Every take lands here." }
+}
+
+pub fn onboarding_instruction(hotkey: awaaz.core.Hotkey, toggles: bool) -> str {
+    let key = hotkey.name()
+    if toggles { "Tap $key to dictate. Tap it again to type." } else { "Hold $key to dictate. Let go to type." }
+}
+
+pub fn onboarding_switch(is_recording: bool) -> str { if is_recording { "Cancel" } else { "Choose another key" } }
+
+pub const ONBOARDING_RECORDING: str = "Press the key or keys you want. Escape cancels."
+
+pub fn onboarding_try_it(hotkey: awaaz.core.Hotkey, toggles: bool) -> str {
+    let key = hotkey.name()
+    if toggles { "Click in the box, tap $key, say something, tap it again." } else { "Click in the box, hold $key, say something, let go." }
+}
+
+pub fn onboarding_done(hotkey: awaaz.core.Hotkey, toggles: bool) -> str {
+    "awaaz lives in the menu bar. ${if toggles { "Tap" } else { "Hold" }} ${hotkey.name()} in any text field."
+}
