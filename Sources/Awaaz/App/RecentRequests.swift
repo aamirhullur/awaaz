@@ -31,7 +31,7 @@ import Observation
     private(set) var entries: [Entry] = []
     @ObservationIgnored private var count = 0
 
-    func note(_ ask: Ask, refused: Bool, at time: Date = Date()) {
+    func note(_ ask: Ask, refused: Bool, at time: Date = AppClock.now) {
         count += 1
         entries.insert(
             Entry(id: count, caller: ask.caller, what: ask.what, at: time, refused: refused),

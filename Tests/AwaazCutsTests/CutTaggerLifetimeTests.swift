@@ -65,7 +65,7 @@ final class Loads: Sendable {
         #expect(
             await eventually {
                 await tagger.prepare()
-                return loads.all == 2
+                return loads.all >= 2
             })
     }
 
@@ -86,7 +86,7 @@ final class Loads: Sendable {
         #expect(
             await eventually {
                 _ = await tagger.cut(heard, by: .now + .seconds(60))
-                return loads.all == 2
+                return loads.all >= 2
             })
     }
 

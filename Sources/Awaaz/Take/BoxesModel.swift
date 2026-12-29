@@ -19,7 +19,9 @@ final class BoxesModel {
         self.defaults = defaults
     }
 
-    func record(_ print: BoxPrint, app bundleID: String, name: String?, at date: Date = .now) {
+    func record(
+        _ print: BoxPrint, app bundleID: String, name: String?, at date: Date = AppClock.now
+    ) {
         guard !Self.neverLearns(bundleID) else { return }
         memory.record(print, app: bundleID, name: name, at: date)
         persist(bundleID)
