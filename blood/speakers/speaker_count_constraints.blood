@@ -1,0 +1,30 @@
+namespace awaaz.speakers
+
+/// Speaker count bounds for clustering, clamped to valid ranges.
+@derive(Copy, Eq)
+pub struct SpeakerCountConstraints {
+    pub num_speakers: Option<i64>,
+    pub min_speakers: i64,
+    pub max_speakers: i64,
+}
+
+/// `num_speakers` overrides both bounds; values <= 0 are clamped to 1. A `min_speakers` above
+/// `max_speakers` is clamped to it, which prevents crashes but may not reflect user intent.
+pub fn SpeakerCountConstraints.resolve(num_embeddings: i64, num_speakers: Option<i64>, min_speakers: Option<i64>, max_speakers: Option<i64>) -> SpeakerCountConstraints {
+    let least = std.num.max(1, std.num.min(num_embeddings, num_speakers ?? min_speakers ?? 1))
+    let most = std.num.max(1, std.num.min(num_embeddings, num_speakers ?? max_speakers ?? num_embeddings))
+    least = std.num.min(least, most)
+    SpeakerCountConstraints {
+        num_speakers: if least == most { .Some(least) } else { num_speakers },
+        min_speakers: least,
+        max_speakers: most,
+    }
+}
+
+pub fn SpeakerCountConstraints.needs_adjustment(c: SpeakerCountConstraints, detected: i64) -> bool {
+    detected < c.min_speakers || detected > c.max_speakers
+}
+
+pub fn SpeakerCountConstraints.target_count(c: SpeakerCountConstraints, detected: i64) -> i64 {
+    std.num.max(c.min_speakers, std.num.min(c.max_speakers, detected))
+}

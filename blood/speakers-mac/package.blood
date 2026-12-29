@@ -1,0 +1,10 @@
+/// The speaker pass's Core ML models on the Mac: the live `SpeakerNets` layer.
+Package {
+    name: "awaaz.speakers.mac"
+    entry: "awaaz.speakers.mac.main"
+    deps: [
+        Dep { name: "awaaz.speakers", caps: [.Fs, .Scheduler] },
+        Dep { name: "awaaz.coreml", allow_ffi: true },
+    ]
+    ffi: Ffi { symbols: [] }
+}

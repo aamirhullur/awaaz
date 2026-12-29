@@ -1,0 +1,213 @@
+/// ADR 0016 D4, D32
+namespace awaaz.speakers
+
+struct OddPoints { name: str, dimension: u64, bounded: bool, values: Vec<f64> }
+
+fn spread(count: u64, dimension: u64, mut random: SeededRandom) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for _ in 0..count {
+        let row: Vec<f64> = []
+        for _ in 0..dimension { row.push(random_in(mut random, -1.0, 1.0)) }
+        let sum: f64 = 0.0
+        for x in row { sum += x * x }
+        let length = sum.sqrt()
+        for x in row { out.push(x / length) }
+    }
+    out
+}
+
+fn near_points(count: u64, dimension: u64, step: f64, mut random: SeededRandom) -> Vec<f64> {
+    let center = spread(1, dimension, mut random)
+    let out: Vec<f64> = []
+    for _ in 0..count { for c in center { out.push(c + step * random_in(mut random, -1.0, 1.0)) } }
+    out
+}
+
+fn shells(count: u64, dimension: u64, mut random: SeededRandom) -> Vec<f64> {
+    let center = spread(1, dimension, mut random)
+    let out = center.clone()
+    for place in 1..count {
+        let away = spread(1, dimension, mut random)
+        let radius = 0.5 + (place % 7).to_f64() * 1e-9
+        for k in 0..dimension { out.push(center[k] + radius * away[k]) }
+    }
+    out
+}
+
+fn shuffled(count: u64, mut random: SeededRandom) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..count { out.push(i) }
+    shuffle(mut out, mut random)
+    out
+}
+
+fn scaled(xs: [f64], by: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in xs { out.push(x * by) }
+    out
+}
+
+fn join(a: [f64], b: [f64]) -> Vec<f64> {
+    let out = a.to_vec()
+    for x in b { out.push(x) }
+    out
+}
+
+fn two_to(power: i64) -> f64 { std.f64.from_bits((power + 1023).to_u64() << 52) }
+
+fn odd_points() -> Vec<OddPoints> {
+    let random = SeededRandom { state: 32 }
+    let all: Vec<OddPoints> = []
+    for d in [1u64, 2, 3, 17, 256] {
+        all.push(OddPoints { name: "spread over $d", dimension: d, bounded: true, values: spread(150, d, mut random) })
+    }
+    for step in [1e-3f64, 1e-5, 1e-7, 1e-9, 1e-15] {
+        all.push(OddPoints { name: "within $step of each other", dimension: 256, bounded: true, values: near_points(90, 256, step, mut random) })
+    }
+    all.push(OddPoints { name: "almost one distance from the first", dimension: 64, bounded: true, values: shells(120, 64, mut random) })
+    let few = spread(40, 16, mut random)
+    let copies: Vec<f64> = []
+    for place in shuffled(120, mut random) {
+        let from = place % 40 * 16
+        copies.append_copy(few.slice(from, from + 16))
+    }
+    all.push(OddPoints { name: "three of each", dimension: 16, bounded: true, values: move copies })
+    let same: Vec<f64> = []
+    for _ in 0u64..70 { same.append_copy(few.slice(0, 16)) }
+    all.push(OddPoints { name: "all the same", dimension: 16, bounded: true, values: move same })
+    let lattice: Vec<f64> = []
+    for place in shuffled(125, mut random) {
+        lattice.push((place % 5).to_f64())
+        lattice.push((place / 5 % 5).to_f64())
+        lattice.push((place / 25).to_f64())
+    }
+    let far: Vec<f64> = []
+    for x in lattice { far.push(x + 1000.0) }
+    all.push(OddPoints { name: "a lattice", dimension: 3, bounded: true, values: move lattice })
+    all.push(OddPoints { name: "a far lattice", dimension: 3, bounded: true, values: move far })
+    let corners: Vec<f64> = Vec.filled(64 * 64, 0.0)
+    for row in 0u64..64 { corners[row * 65] = 1.0 }
+    all.push(OddPoints { name: "one distance apart", dimension: 64, bounded: true, values: move corners })
+    let plain = spread(80, 32, mut random)
+    all.push(OddPoints { name: "just inside the smallest", dimension: 32, bounded: true, values: scaled(plain, 1.0625 * two_to(-30)) })
+    all.push(OddPoints { name: "just under the smallest", dimension: 32, bounded: false, values: scaled(plain, two_to(-31)) })
+    all.push(OddPoints { name: "tiny", dimension: 32, bounded: false, values: scaled(plain, 1e-30) })
+    all.push(OddPoints { name: "too small to square", dimension: 32, bounded: false, values: scaled(plain, 1e-170) })
+    all.push(OddPoints { name: "large", dimension: 32, bounded: true, values: scaled(plain, 1e15) })
+    all.push(OddPoints { name: "just inside the largest", dimension: 32, bounded: true, values: scaled(plain, 1.9375 * two_to(59)) })
+    all.push(OddPoints { name: "just over the largest", dimension: 32, bounded: false, values: scaled(plain, two_to(61)) })
+    all.push(OddPoints { name: "past single precision", dimension: 32, bounded: false, values: scaled(plain, 1e60) })
+    all.push(OddPoints { name: "too large to square", dimension: 32, bounded: false, values: scaled(plain, 1e160) })
+    let mixed = plain.clone()
+    for place in 0..mixed.len() { mixed[place] = mixed[place] * (10.0f64).pow((place / 32 % 12).to_f64() - 6.0) }
+    all.push(OddPoints { name: "norms from 1e-6 to 1e5", dimension: 32, bounded: true, values: move mixed })
+    all.push(OddPoints { name: "one far away", dimension: 32, bounded: true, values: join(plain, scaled(spread(1, 32, mut random), 1e9)) })
+    all.push(OddPoints { name: "one at zero", dimension: 32, bounded: true, values: join(plain, Vec.filled(32u64, 0.0f64)) })
+    all.push(OddPoints { name: "nothing but zeros", dimension: 4, bounded: false, values: Vec.filled(80, 0.0) })
+    all.push(OddPoints { name: "two points", dimension: 32, bounded: true, values: spread(2, 32, mut random) })
+    all.push(OddPoints { name: "the same two", dimension: 2, bounded: true, values: [1.0, 0.0, 1.0, 0.0] })
+    all.push(OddPoints { name: "the block's edge", dimension: 8, bounded: true, values: spread(65, 8, mut random) })
+    all
+}
+
+fn matches_fastcluster(name: str) needs { std.sys.Fs, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.tasks.Cancelled } {
+    let points = fixture_points("linkage-$name.f64")?
+    let rows = fixture_doubles("linkage-$name-rows.f64")?
+    let ordered = OrderedLinkage.linkage(points.values, points.count, points.dimension)
+    let .Some(first) = ordered else { assert false; return }
+    assert first.len() == (points.count - 1) * 4
+    assert same_bits(first, rows)
+    let linkage = CentroidLinkage.linkage(points.values.clone(), points.count, points.dimension)?
+    let .Some(second) = linkage else { assert false; return }
+    assert second.len() == (points.count - 1) * 4
+    assert same_bits(second, rows)
+}
+
+test "matches fastcluster to the bit: synth" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { matches_fastcluster("synth")? }
+}
+
+test "matches fastcluster to the bit: ties" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { matches_fastcluster("ties")? }
+}
+
+test "matches fastcluster to the bit: random" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { matches_fastcluster("random")? }
+}
+
+test "matches the ordered sums to the bit" {
+    let all = odd_points()
+    assert all.len() == 32
+    provide { std.tasks.PoolTasks } {
+        for points in all {
+            let count = points.values.len() / points.dimension
+            let bounded = CloseRows.from_points(points.values, count, points.dimension).is_some()
+            std.test.assert_eq(points.name, bounded, points.bounded)
+            let ordered = OrderedLinkage.linkage(points.values, count, points.dimension)
+            let linkage = CentroidLinkage.linkage(points.values.clone(), count, points.dimension)?
+            if ordered is .Some(a) && linkage is .Some(b) {
+                std.test.assert_eq(points.name, same_bits(a, b), true)
+            } else {
+                std.test.fail_msg(points.name)
+            }
+        }
+    }
+}
+
+/// Past `PARALLEL_POINTS` the first neighbors come from many tasks.
+test "a long call's linkage matches the ordered sums to the bit" {
+    let random = SeededRandom { state: 77 }
+    let points = spread(700, 24, mut random)
+    provide { std.tasks.PoolTasks } {
+        let linkage = CentroidLinkage.linkage(points.clone(), 700, 24)?
+        let ordered = OrderedLinkage.linkage(points, 700, 24)
+        assert (ordered is .Some(a)) && (linkage is .Some(b)) && same_bits(a, b)
+    }
+}
+
+test "far points are no candidates" {
+    let random = SeededRandom { state: 11 }
+    let points = spread(200, 256, mut random)
+    let .Some(close) = CloseRows.from_points(points, 200, 256) else { assert false; return }
+    let found: u64 = 0
+    close.first_candidates(0, 200, { _: u64, candidates: [u64] => found += candidates.len() })
+    assert found < 400
+    assert found >= 199
+}
+
+test "a cancelled task stops the linkage" {
+    provide { std.tasks.PoolTasks } {
+        for scale in [1.0f64, two_to(-40)] {
+            let random = SeededRandom { state: 5 }
+            let points = scaled(spread(40, 8, mut random), scale)
+            let stopped = scope {
+                std.tasks.scope_token().cancel()
+                try CentroidLinkage.linkage(move points, 40, 8)
+            }
+            assert stopped.is_err()
+        }
+    }
+}
+
+test "fewer than two points merge nothing" {
+    provide { std.tasks.PoolTasks } {
+        assert CentroidLinkage.linkage([], 0, 3)? == Option.Some(Vec.new<f64>())
+        assert CentroidLinkage.linkage([1.0, 2.0, 3.0], 1, 3)? == Option.Some(Vec.new<f64>())
+    }
+}
+
+test "two points merge at their distance" {
+    let row: Vec<f64> = [0.0, 1.0, 5.0, 2.0]
+    provide { std.tasks.PoolTasks } {
+        assert CentroidLinkage.linkage([0.0, 0.0, 3.0, 4.0], 2, 2)? == Option.Some(row.clone())
+        assert CentroidLinkage.linkage([3.0, 4.0, 0.0, 0.0], 2, 2)? == Option.Some(row.clone())
+    }
+}
+
+test "no dimension or a value not finite fails" {
+    provide { std.tasks.PoolTasks } {
+        assert CentroidLinkage.linkage([], 2, 0)?.is_none()
+        assert CentroidLinkage.linkage([0.0, std.f64.NAN, 1.0, 1.0], 2, 2)?.is_none()
+        assert CentroidLinkage.linkage([0.0, 1.0, std.f64.INFINITY, 1.0], 2, 2)?.is_none()
+    }
+}

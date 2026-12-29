@@ -1,0 +1,31 @@
+/// The four Core ML models of the speaker pass, behind one service: the Mac layer runs them, a fake
+/// one runs in tests.
+namespace awaaz.speakers
+
+/// A model's output, row-major.
+pub struct NetOutput { pub values: Vec<f32>, pub shape: Vec<u64> }
+
+/// The models loaded from one folder.
+@derive(Copy, Eq)
+pub struct LoadedNets {
+    pub id: u64
+    /// Samples the FBANK model takes a window.
+    pub audio_samples: u64
+    /// Frame weights the embedding model takes a window.
+    pub weight_frames: u64
+}
+
+pub service SpeakerNets {
+    /// Loads Segmentation, FBank, Embedding and PldaRho from the folder `directory`.
+    fn load(directory: str) -> LoadedNets fails { OfflineDiarizationError };
+    /// Lets go of the models `load` gave this id.
+    fn unload(id: u64);
+    /// Windows end to end in, `[windows, frames, classes]` scores out (or `[frames, classes]` for one).
+    fn segment(id: u64, audio: [f32], windows: u64) -> NetOutput fails { OfflineDiarizationError };
+    /// Windows of `audio_samples` in, `[windows, bands, frames]` log-mel features out.
+    fn fbank(id: u64, audio: [f32], windows: u64) -> NetOutput fails { OfflineDiarizationError };
+    /// One window's features, a row a band, and its frame weights in, its voice embedding out.
+    fn embed(id: u64, features: [f32], bands: u64, weights: [f32]) -> Vec<f32> fails { OfflineDiarizationError };
+    /// Voice embeddings end to end in, their PLDA-space rho features end to end out.
+    fn plda(id: u64, embeddings: [f32], count: u64) -> Vec<f32> fails { OfflineDiarizationError };
+}

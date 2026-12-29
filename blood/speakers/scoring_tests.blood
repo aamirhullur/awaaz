@@ -1,0 +1,64 @@
+/// The diarization error rate the Swift tests score by.
+namespace awaaz.speakers
+
+struct Turn { start: f64, end: f64, speaker: u64 }
+
+fn turns_of(sorting: SpeakerSorting) -> Vec<Turn> { sorting.spans.map { s => Turn { start: s.start, end: s.end, speaker: s.speaker } } }
+
+/// Who speaks in each hundredth of a second, a bit each.
+fn scored_frames(turns: Vec<Turn>, count: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(count, 0u64)
+    for t in turns {
+        let last = std.num.min(count, (t.end / 0.01).round().to_u64())
+        for i in (t.start / 0.01).round().to_u64()..last { out[i] = out[i] | (1u64 << t.speaker) }
+    }
+    out
+}
+
+fn der(reference: Vec<Turn>, hypothesis: Vec<Turn>) -> f64 {
+    let end: f64 = 0.0
+    let size: u64 = 0
+    for t in reference {
+        end = std.f64.max(end, t.end)
+        size = std.num.max(size, t.speaker + 1)
+    }
+    for t in hypothesis {
+        end = std.f64.max(end, t.end)
+        size = std.num.max(size, t.speaker + 1)
+    }
+    let count = (end / 0.01).to_u64() + 1
+    let truth = scored_frames(reference, count)
+    let heard = scored_frames(hypothesis, count)
+    let together: Vec<i64> = Vec.filled(size * size, 0i64)
+    for i in 0..count {
+        for v in 0..size { for s in 0..size {
+            if (heard[i] >> v) & 1 == 1 && (truth[i] >> s) & 1 == 1 { together[v * size + s] = together[v * size + s] + 1 }
+        } }
+    }
+    let largest: i64 = 0
+    for x in together { largest = std.num.max(largest, x) }
+    let speaker_of_voice = HungarianAssignment.solve(together.map { x => largest - x }, size)
+    let total: u64 = 0
+    let errors: u64 = 0
+    for i in 0..count {
+        let correct: u64 = 0
+        let voices: u64 = 0
+        let speakers: u64 = 0
+        for v in 0..size {
+            if (truth[i] >> v) & 1 == 1 { speakers += 1 }
+            if (heard[i] >> v) & 1 == 1 {
+                voices += 1
+                if (truth[i] >> speaker_of_voice[v].to_u64()) & 1 == 1 { correct += 1 }
+            }
+        }
+        total += speakers
+        errors += std.num.max(speakers, voices) - correct
+    }
+    if total == 0 { 0.0 } else { errors.to_f64() / total.to_f64() }
+}
+
+test "many fragments count as speaker errors" {
+    let reference: Vec<Turn> = [Turn { start: 0.0, end: 8.0, speaker: 0 }, Turn { start: 8.0, end: 16.0, speaker: 1 }]
+    let hypothesis: Vec<Turn> = Vec.from_fn(16, { i => Turn { start: i.to_f64(), end: (i + 1).to_f64(), speaker: i } })
+    assert der(reference, hypothesis) == 0.875
+}

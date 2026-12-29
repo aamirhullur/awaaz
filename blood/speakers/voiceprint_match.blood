@@ -1,0 +1,105 @@
+namespace awaaz.speakers
+
+/// What a voice in a call is to the saved voiceprints: a person, maybe a person, or no one known.
+@derive(Copy, Eq)
+pub enum VoiceprintMatch {
+    /// Surely the person with this voiceprint, by index.
+    Named { index: u64 },
+    /// Maybe the person with this voiceprint, by index, at this cosine distance: ask before naming.
+    Ask { index: u64, distance: f64 },
+    /// Close to no voiceprint.
+    Unknown,
+    /// Too little speech to judge.
+    TooLittleSpeech,
+}
+
+/// One voice of a call, with its seconds of speech.
+pub struct HeardVoice { pub voice: Vec<f32>, pub speech: f64 }
+
+/// ADR 0016 D10, ADR 0016 D23
+priv const NAME_WITHIN: f64 = 0.20
+priv const NAME_MARGIN: f64 = 0.25
+priv const ASK_WITHIN: f64 = 0.65
+/// The least speech a voice is judged on; a voice with less is `TooLittleSpeech`.
+pub const LEAST_SPEECH: f64 = 30.0
+
+/// Matches a voice with `speech` seconds of speech against one voiceprint per person.
+pub fn VoiceprintMatch.of_voice(voice: [f32], speech: f64, voiceprints: Vec<Vec<f32>>) -> VoiceprintMatch {
+    if speech < LEAST_SPEECH { return .TooLittleSpeech }
+    let best: Option<(u64, f64)> = .None
+    let runner_up = std.f64.INFINITY
+    for index in 0..voiceprints.len() {
+        if VoiceprintMatch.distance(voice, voiceprints[index]) is .Some(distance) {
+            if best is .Some((_, nearest)) {
+                if distance >= nearest {
+                    runner_up = std.f64.min(runner_up, distance)
+                    continue
+                }
+                runner_up = nearest
+            }
+            best = .Some((index, distance))
+        }
+    }
+    if best is .Some((index, distance)) {
+        if distance <= NAME_WITHIN && runner_up - distance >= NAME_MARGIN { return .Named { index } }
+        if distance <= ASK_WITHIN { return .Ask { index, distance } }
+    }
+    .Unknown
+}
+
+priv struct Claim { voice: u64, index: u64, distance: f64 }
+
+/// Matches each voice of one call as `of_voice` does, naming at most one voice by a voiceprint, the
+/// nearest, and none by one in `taken`; a voice that loses its name is asked about. ADR 0016 D23
+pub fn VoiceprintMatch.of_voices(voices: Vec<HeardVoice>, voiceprints: Vec<Vec<f32>>, taken: [u64] = []) -> Vec<VoiceprintMatch> {
+    let out: Vec<VoiceprintMatch> = []
+    let claims: Vec<Claim> = []
+    for v in 0..voices.len() {
+        let found = VoiceprintMatch.of_voice(voices[v].voice, voices[v].speech, voiceprints)
+        if found is .Named { index } {
+            if VoiceprintMatch.distance(voices[v].voice, voiceprints[index]) is .Some(distance) { claims.push(Claim { voice: v, index, distance }) }
+        }
+        out.push(found)
+    }
+    for claim in claims {
+        let loses = has(taken, claim.index)
+        for other in claims {
+            if other.index == claim.index && (other.distance < claim.distance || (other.distance == claim.distance && other.voice < claim.voice)) { loses = true }
+        }
+        if loses { out[claim.voice] = .Ask { index: claim.index, distance: claim.distance } }
+    }
+    out
+}
+
+priv fn has(xs: [u64], x: u64) -> bool {
+    for y in xs { if x == y { return true } }
+    false
+}
+
+/// The voice scaled to length one, none unless it is finite and nonzero.
+pub fn VoiceprintMatch.unit(voice: [f32]) -> Option<Vec<f32>> {
+    let sum: f64 = 0.0
+    for x in voice { sum += x.to_f64() * x.to_f64() }
+    let length = sum.sqrt()
+    if !(length.is_finite() && length > 0.0) { return .None }
+    let out: Vec<f32> = Vec.with_capacity(voice.len())
+    for x in voice { out.push((x.to_f64() / length).to_f32()) }
+    .Some(out)
+}
+
+/// One minus the cosine between two voices, none unless both are finite, nonzero and alike in length.
+pub fn VoiceprintMatch.distance(a: [f32], b: [f32]) -> Option<f64> {
+    if a.len() != b.len() || a.len() == 0 { return .None }
+    let dot: f64 = 0.0
+    let aa: f64 = 0.0
+    let bb: f64 = 0.0
+    for i in 0..a.len() {
+        let x = a[i].to_f64()
+        let y = b[i].to_f64()
+        dot += x * y
+        aa += x * x
+        bb += y * y
+    }
+    if !(dot.is_finite() && aa.is_finite() && bb.is_finite() && aa > 0.0 && bb > 0.0) { return .None }
+    .Some(1.0 - dot / (aa.sqrt() * bb.sqrt()))
+}

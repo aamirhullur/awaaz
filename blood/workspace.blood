@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["audio", "bench", "capture", "capture_check", "cli", "context", "core", "coreml", "cuts", "cuts-mac", "fixes", "hotkey", "insert", "mac", "parakeet", "speech", "store", "store-cipher", "store-db", "store-plain", "take", "transcribe", "unicode", "words", "writing"]
+    members: ["audio", "bench", "capture", "capture_check", "cli", "context", "core", "coreml", "cuts", "cuts-mac", "fixes", "hotkey", "insert", "mac", "parakeet", "speakers", "speakers-bench", "speakers-mac", "speech", "store", "store-cipher", "store-db", "store-plain", "take", "transcribe", "unicode", "words", "writing"]
 }

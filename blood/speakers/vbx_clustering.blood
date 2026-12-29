@@ -1,0 +1,264 @@
+/// Variational Bayes clustering (VBx) for speaker diarization.
+///
+/// Based on the VBx algorithm from BUT Speech@FIT (Brno University of Technology Speech@FIT group),
+/// https://github.com/BUTSpeechFIT/VBx, Apache License 2.0, Copyright 2021-2024 BUT Speech@FIT.
+///
+/// Uses variational inference to cluster speaker embeddings with a PLDA transformation,
+/// Expectation-Maximization iterations, an evidence lower bound (ELBO) to stop at, and speaker
+/// mixture weights (pi).
+namespace awaaz.speakers
+
+/// Result of the VBx refinement step.
+pub struct VBxOutput {
+    /// Each embedding's responsibilities, one column a speaker.
+    pub gamma: Matrix = Matrix {},
+    pub pi: Vec<f64> = [],
+    pub hard_clusters: Vec<u64> = [],
+    pub centroids: Matrix = Matrix {},
+    pub num_clusters: u64 = 0,
+    pub elbos: Vec<f64> = [],
+    /// Whether the speaker count was adjusted due to constraints.
+    pub was_adjusted: bool = false,
+    /// Cluster count before constraint adjustment (none if not adjusted).
+    pub original_cluster_count: Option<u64> = .None,
+}
+
+/// Mixture-weight epsilon below which a VBx cluster counts as collapsed.
+pub const ACTIVE_CLUSTER_EPSILON: f64 = 1e-7
+
+/// Number of clusters VBx actually kept (mixture weight above epsilon).
+///
+/// VBx is warm-started with the AHC cluster count (`num_clusters`) and prunes clusters by driving
+/// their mixture weight to zero, so this, not `num_clusters`, is the auto-detected speaker count
+/// (pyannote parity).
+///
+/// A cluster can keep trace mixture weight without ever being any embedding's best cluster;
+/// `assigned_cluster_count` is the count callers actually observe after hard assignment.
+pub fn VBxOutput.active_cluster_count(v: VBxOutput) -> u64 {
+    if v.pi.len() == 0 { return v.num_clusters }
+    let count: u64 = 0
+    for p in v.pi { if p > ACTIVE_CLUSTER_EPSILON { count += 1 } }
+    count
+}
+
+/// Number of clusters that win at least one embedding's argmax responsibility.
+///
+/// A cluster can survive the `pi > epsilon` test while never being any embedding's best cluster; it
+/// then receives no hard assignments and vanishes from the pipeline output. Speaker-count
+/// constraints must be checked against this count, the one callers see, or a request equal to the
+/// pi-census is silently ignored while the output shows fewer speakers.
+pub fn VBxOutput.assigned_cluster_count(v: VBxOutput) -> u64 {
+    if v.gamma.rows == 0 || v.gamma.width == 0 { return v.active_cluster_count() }
+    let wins: Vec<bool> = Vec.filled(v.gamma.width, false)
+    for r in 0..v.gamma.rows { wins[first_greatest(v.gamma.row(r))] = true }
+    let count: u64 = 0
+    for w in wins { if w { count += 1 } }
+    count
+}
+
+priv fn first_greatest(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() { if xs[i] > xs[best] { best = i } }
+    best
+}
+
+/// Refines hard clusters over the PLDA-transformed features; `psi` is the PLDA model's between-class
+/// variance, one value a dimension.
+pub fn VBxClustering.refine(rho_features: Matrix, psi: [f64], initial_clusters: [u64], config: OfflineDiarizerConfig) -> VBxOutput {
+    let frames = rho_features.rows
+    let d = rho_features.width
+    if frames == 0 || d == 0 { return VBxOutput {} }
+    let phi: Vec<f64> = if psi.len() == d { psi.to_vec() } else { Vec.filled(d, 1.0) }
+    let speakers = std.num.max(1, distinct(initial_clusters))
+    let gamma = Matrix.zeros(frames, speakers)
+    if initial_clusters.len() > 0 {
+        for i in 0..initial_clusters.len() { gamma.values[i * speakers + std.num.min(initial_clusters[i], speakers - 1)] = 1.0 }
+    } else {
+        for i in 0..gamma.values.len() { gamma.values[i] = 1.0 / speakers.to_f64() }
+    }
+    let run = run_vbx(rho_features, phi, mut gamma, config)
+    let hard: Vec<u64> = Vec.with_capacity(frames)
+    for t in 0..frames { hard.push(first_greatest(gamma.row(t))) }
+    VBxOutput { gamma, pi: run.pi, hard_clusters: hard, num_clusters: speakers, elbos: run.elbos }
+}
+
+priv fn distinct(xs: [u64]) -> u64 {
+    let sorted = xs.to_vec()
+    sorted.sort()
+    let count: u64 = 0
+    for i in 0..sorted.len() { if i == 0 || sorted[i] != sorted[i - 1] { count += 1 } }
+    count
+}
+
+priv struct VBxRun { pi: Vec<f64>, elbos: Vec<f64> }
+
+priv const INIT_SMOOTHING: f64 = 7.0
+
+/// The iterations. The E step makes each frame's row of `gamma` as it goes, so no frame's log
+/// probabilities are kept.
+priv fn run_vbx(features: Matrix, phi: [f64], mut gamma: Matrix, config: OfflineDiarizerConfig) -> VBxRun {
+    let frames = features.rows
+    let d = features.width
+    let speakers = gamma.width
+    let fa = config.clustering.warm_start_fa
+    let fb = config.clustering.warm_start_fb
+    let ratio = fa / fb
+    let even = 1.0 / speakers.to_f64()
+
+    for t in 0..frames {
+        let row = gamma.values.slice_mut(t * speakers, (t + 1) * speakers)
+        for s in 0..speakers { row[s] = row[s] * INIT_SMOOTHING }
+        let _ = to_responsibilities(mut row)
+        let sum: f64 = 0.0
+        for x in row { sum += x }
+        for s in 0..speakers { row[s] = if sum > 0.0 && sum.is_finite() { row[s] * (1.0 / sum) } else { even } }
+    }
+
+    let pi: Vec<f64> = Vec.filled(speakers, even)
+    let clamped: Vec<f64> = Vec.with_capacity(d)
+    let root: Vec<f64> = Vec.with_capacity(d)
+    for p in phi {
+        clamped.push(std.f64.max(p, 1e-12))
+        root.push(std.f64.max(p, 1e-12).sqrt())
+    }
+    let rho: Vec<f64> = Vec.with_capacity(features.values.len())
+    let g: Vec<f64> = Vec.with_capacity(frames)
+    let log_constant = d.to_f64() * (2.0 * std.f64.PI).ln()
+    for t in 0..frames {
+        let row = features.row(t)
+        for k in 0..d { rho.push(row[k] * root[k]) }
+        g.push(-0.5 * (dot_f64(row, row) + log_constant))
+    }
+
+    let alpha: Vec<f64> = Vec.filled(speakers * d, 0.0)
+    let offset: Vec<f64> = Vec.filled(speakers, 0.0)
+    let log_pi: Vec<f64> = Vec.filled(speakers, 0.0)
+    let weight: Vec<f64> = Vec.filled(speakers, 0.0)
+    column_sums(gamma, mut weight)
+    let elbos: Vec<f64> = []
+    let previous: f64 = 0.0
+    for iteration in 0..config.vbx.max_iterations.to_u64() {
+        let sum_log_inverse: f64 = 0.0
+        let sum_inverse: f64 = 0.0
+        let sum_alpha: f64 = 0.0
+        for s in 0..speakers {
+            let own = alpha.slice_mut(s * d, (s + 1) * d)
+            weighted_rows(gamma, s, rho, d, mut own)
+            let scale = ratio * weight[s]
+            let term: f64 = 0.0
+            for k in 0..d {
+                let inv = 1.0 / std.f64.max(1.0 + scale * clamped[k], 1e-12)
+                let a = own[k] * inv * ratio
+                own[k] = a
+                term += (a * a + inv) * clamped[k]
+                sum_inverse += inv
+                sum_alpha += a * a
+                sum_log_inverse += inv.ln()
+            }
+            offset[s] = -0.5 * term
+            log_pi[s] = std.f64.max(pi[s], 1e-8).ln()
+        }
+
+        let log_likelihood: f64 = 0.0
+        for t in 0..frames {
+            let row = gamma.values.slice_mut(t * speakers, (t + 1) * speakers)
+            let x = rho.view_of()[t * d..(t + 1) * d]
+            let s: u64 = 0
+            while s + 3 <= speakers {
+                let dots = dots_f64_1x3(x, alpha.view_of()[s * d..(s + 1) * d], alpha.view_of()[(s + 1) * d..(s + 2) * d], alpha.view_of()[(s + 2) * d..(s + 3) * d])
+                for q in 0u64..3 { row[s + q] = dots[q] }
+                s += 3
+            }
+            while s < speakers {
+                row[s] = dot_f64(x, alpha.view_of()[s * d..(s + 1) * d])
+                s += 1
+            }
+            for q in 0..speakers { row[q] = (row[q] + offset[q] + g[t]) * fa + log_pi[q] }
+            log_likelihood += to_responsibilities(mut row)
+        }
+
+        column_sums(gamma, mut weight)
+        let sum: f64 = 0.0
+        for w in weight { sum += w }
+        for s in 0..speakers { pi[s] = if sum > 0.0 && sum.is_finite() { weight[s] * (1.0 / sum) } else { even } }
+
+        let elbo = log_likelihood + fb * 0.5 * (sum_log_inverse - sum_inverse - sum_alpha + (speakers * d).to_f64())
+        elbos.push(elbo)
+        if iteration > 0 && (elbo - previous).abs() < config.vbx.convergence_tolerance { break }
+        previous = elbo
+    }
+    VBxRun { pi, elbos }
+}
+
+/// Turns a row of log weights into weights that sum to one, and returns the log of their sum.
+@inline(always)
+priv fn to_responsibilities(mut row: [f64]) -> f64 {
+    let most = -std.f64.MAX
+    for x in row { if x > most { most = x } }
+    let sum: f64 = 0.0
+    for s in 0..row.len() {
+        let e = (row[s] - most).exp()
+        row[s] = e
+        sum += e
+    }
+    if !(sum > 0.0) || !sum.is_finite() {
+        for s in 0..row.len() { row[s] = 1.0 / row.len().to_f64() }
+        return most
+    }
+    let scale = 1.0 / sum
+    for s in 0..row.len() { row[s] = row[s] * scale }
+    most + sum.ln()
+}
+
+priv fn column_sums(m: Matrix, mut out: [f64]) {
+    for s in 0..m.width { out[s] = 0.0 }
+    for t in 0..m.rows { for s in 0..m.width { out[s] = out[s] + m.values[t * m.width + s] } }
+}
+
+/// The rows' sum, each weighed by its `column` of `weights`. A responsibility is often exactly zero
+/// once the clusters part, and its row is passed over.
+priv fn weighted_rows(weights: Matrix, column: u64, rows: [f64], d: u64, mut out: [f64]) {
+    for k in 0..d { out[k] = 0.0 }
+    for t in 0..weights.rows {
+        let w = weights.values[t * weights.width + column]
+        if w != 0.0 { add_scaled_f64(mut out, w, rows[t * d..(t + 1) * d]) }
+    }
+}
+
+/// Refines clusters with optional speaker count constraints; `training_embeddings` are what K-Means
+/// clusters again when the count does not fit.
+pub fn VBxClustering.refine_with_constraints(rho_features: Matrix, psi: [f64], training_embeddings: Matrix, initial_clusters: [u64], constraints: Option<SpeakerCountConstraints>, config: OfflineDiarizerConfig) -> VBxOutput {
+    let output = VBxClustering.refine(rho_features, psi, initial_clusters, config)
+    VBxClustering.apply_constraints(output, training_embeddings, constraints)
+}
+
+/// Re-clusters a VBx output to satisfy speaker count constraints: `output`, or a K-Means
+/// re-clustering of it at the target count.
+pub fn VBxClustering.apply_constraints(move output: VBxOutput, training_embeddings: Matrix, constraints: Option<SpeakerCountConstraints>) -> VBxOutput {
+    let bounds = match constraints { .Some(c) => c, .None => { return output } }
+    // Both censuses have to fit the bounds, because both are visible downstream, and neither is the
+    // AHC warm-start count (gating on that re-clusters even when VBx already agrees, #801).
+    //
+    // The argmax census is the count embeddings actually land in: a cluster can keep trace mixture
+    // weight while winning no embedding's argmax, so gating on the pi census alone silently ignores
+    // a numSpeakers request that matches it while the caller sees fewer speakers (#802).
+    //
+    // The pi census still has to fit too. Centroid construction covers every cluster with pi >
+    // epsilon (pyannote parity), so constrained assignment can place a speaker sharing a chunk onto
+    // a cluster that won no argmax. That revives a cluster this check had excluded, and the result
+    // exceeds the bounds with no adjustment having run.
+    //
+    // The argmax census leads when both are out of bounds: it is what #802 tuned the adjustment
+    // around, so an under-count still re-clusters to the same target as before.
+    let assigned = output.assigned_cluster_count().to_i64()
+    let detected = if bounds.needs_adjustment(assigned) { assigned } else { output.active_cluster_count().to_i64() }
+    if !bounds.needs_adjustment(detected) { return output }
+    let target = bounds.target_count(detected).to_u64()
+    let kmeans = KMeansClustering.cluster_n_init(training_embeddings, target, 100, 10, 0)
+    output.hard_clusters = kmeans.clusters
+    output.centroids = kmeans.centroids
+    output.num_clusters = target
+    output.was_adjusted = true
+    output.original_cluster_count = .Some(detected.to_u64())
+    output
+}

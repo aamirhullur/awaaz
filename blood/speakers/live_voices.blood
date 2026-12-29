@@ -1,0 +1,125 @@
+namespace awaaz.speakers
+
+/// One voice heard so far.
+@derive(Eq)
+pub struct Voice {
+    /// The sum of its windows' unit embeddings: its direction is the voice, to compare with
+    /// voiceprints.
+    pub embedding: Vec<f32>
+    /// Seconds of speech heard from it, each moment counted at most once however many windows cover
+    /// it.
+    pub speech: f64
+}
+
+/// The voices of a call as the pass hears it, before the call ends: each window's voices join the
+/// nearest voice heard so far, or start one of their own. A voice is never merged or renumbered, so
+/// one person can split in two where the sorting at the end would not. ADR 0016 D22
+pub struct LiveVoices {
+    pub join_within: f64 = 0.4,
+    pub least_to_start: f64 = 1.0,
+    /// The voices heard so far, in the order they were first heard.
+    pub voices: Vec<Voice> = [],
+    /// The windows taken so far.
+    pub windows: u64 = 0,
+    priv spans: Vec<SpeakerSpan> = [],
+    priv heard_until: f64 = 0.0,
+    priv window_seconds: f64 = 0.0,
+}
+
+pub fn LiveVoices.new() -> LiveVoices { LiveVoices {} }
+
+/// Seconds of who spoke when that are kept.
+priv const LIVE_KEPT: f64 = 300.0
+
+/// The voice whose spans cover most of the time from `start` to `end`, the first heard on a tie; none
+/// when no voice covers any of it.
+pub fn LiveVoices.voice(live: LiveVoices, start: f64, end: f64) -> Option<u64> {
+    let covered: Vec<f64> = Vec.filled(live.voices.len(), 0.0)
+    for s in live.spans {
+        if s.start < end && s.end > start {
+            covered[s.speaker] = covered[s.speaker] + std.f64.min(s.end, end) - std.f64.max(s.start, start)
+        }
+    }
+    most_covering(covered)
+}
+
+/// Whether every window over the time up to `end` has run, so no window still to come covers any of
+/// it. ADR 0016 D25
+pub fn LiveVoices.has_heard_through(live: LiveVoices, end: f64) -> bool {
+    live.windows > 0 && live.heard_until >= end + live.window_seconds
+}
+
+priv struct Heard { local: u64, unit: Vec<f32>, active: u64 }
+
+pub fn LiveVoices.take(mut live: LiveVoices, analysis: WindowAnalysis) {
+    let duration = analysis.frame_duration
+    for window in 0..analysis.windows {
+        let mask = analysis.mask(window)
+        let offset = analysis.offsets[window]
+        let heard: Vec<Heard> = []
+        for e in analysis.embeddings {
+            if e.chunk_index != window { continue }
+            let active: u64 = 0
+            for bits in mask { active += ((bits >> e.speaker_index.to_u8()) & 1).to_u64() }
+            if active == 0 { continue }
+            if single_unit(e.embedding256) is .Some(unit) { heard.push(Heard { local: e.speaker_index, unit: unit.clone(), active }) }
+        }
+        heard.sort_by({ a, b => if a.active != b.active { b.active.cmp(a.active) } else { a.local.cmp(b.local) } })
+        let taken: Vec<u64> = []
+        for voice in heard {
+            let index = match live.place(voice.unit, voice.active.to_f64() * duration, taken) { .Some(i) => i, .None => { continue } }
+            taken.push(index)
+            let run: Option<u64> = .None
+            for frame in 0..mask.len() + 1 {
+                let on = frame < mask.len() && (mask[frame] >> voice.local.to_u8()) & 1 != 0
+                if on && run.is_none() { run = .Some(frame) }
+                if on { continue }
+                if run is .Some(first) {
+                    let start = offset + first.to_f64() * duration
+                    let end = offset + frame.to_f64() * duration
+                    live.spans.push(SpeakerSpan { start, end, speaker: index })
+                    live.voices[index].speech += std.f64.max(0.0, end - std.f64.max(start, live.heard_until))
+                    run = .None
+                }
+            }
+        }
+        live.window_seconds = mask.len().to_f64() * duration
+        live.heard_until = std.f64.max(live.heard_until, offset + live.window_seconds)
+    }
+    let kept: Vec<SpeakerSpan> = Vec.with_capacity(live.spans.len())
+    for s in live.spans { if !(s.end < live.heard_until - LIVE_KEPT) { kept.push(s) } }
+    live.spans = kept
+    live.windows += analysis.windows
+}
+
+priv fn LiveVoices.place(mut live: LiveVoices, unit: Vec<f32>, seconds: f64, taken: [u64]) -> Option<u64> {
+    let nearest: u64 = 0
+    let least = std.f64.INFINITY
+    for i in 0..live.voices.len() {
+        if has(taken, i) { continue }
+        if VoiceprintMatch.distance(unit, live.voices[i].embedding) is .Some(distance) {
+            if distance < least {
+                least = distance
+                nearest = i
+            }
+        }
+    }
+    if least <= live.join_within {
+        for k in 0..unit.len() { live.voices[nearest].embedding[k] = live.voices[nearest].embedding[k] + unit[k] }
+        return .Some(nearest)
+    }
+    if seconds < live.least_to_start { return .None }
+    live.voices.push(Voice { embedding: unit.clone(), speech: 0.0 })
+    .Some(live.voices.len() - 1)
+}
+
+/// `VoiceprintMatch.unit` in single precision throughout.
+priv fn single_unit(xs: [f32]) -> Option<Vec<f32>> {
+    let sum: f32 = 0.0
+    for x in xs { sum += x * x }
+    let norm = sum.sqrt()
+    if !(norm.is_finite() && norm > 0.0) { return .None }
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for x in xs { out.push(x / norm) }
+    .Some(out)
+}

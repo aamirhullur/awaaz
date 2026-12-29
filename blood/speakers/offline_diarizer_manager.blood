@@ -1,0 +1,232 @@
+/// The offline diarizer from end to end: models over windows, then clustering over what they gave.
+namespace awaaz.speakers
+
+/// Segmentation and embedding extraction over a whole track. Upstream runs the two side by side; here
+/// one follows the other, which gives the same values. `on_progress` gets the windows done and their
+/// total.
+pub fn OfflineDiarizerManager.prepare(move audio: Vec<f32>, models: OfflineDiarizerModels, config: OfflineDiarizerConfig, on_progress: (u64, u64) -> ()) -> PreparedDiarization needs { SpeakerNets } fails { OfflineDiarizationError } {
+    config.validate()?
+    let began = std.perf.now_ns()
+    let source = ArrayAudioSampleSource { samples: move audio }
+    let windows = OfflineSegmentationProcessor.all_windows(source.samples.len(), config)
+    let total = std.num.max(1, windows.len())
+    let segmentation = OfflineSegmentationProcessor.process(source, models.nets, config, windows, true, true, { done => on_progress(done, total) })?
+    let segmentation_seconds = seconds_since(began)
+    let extracting = std.perf.now_ns()
+    let embeddings = OfflineEmbeddingExtractor.extract(source, segmentation, models.nets, config, true)?
+    PreparedDiarization {
+        audio: move source, segmentation, timed_embeddings: embeddings, segmentation_seconds,
+        embedding_extraction_seconds: seconds_since(extracting), prepare_wall_seconds: seconds_since(began)
+    }
+}
+
+pub fn OfflineDiarizerManager.process(move audio: Vec<f32>, models: OfflineDiarizerModels, config: OfflineDiarizerConfig, on_progress: (u64, u64) -> ()) -> DiarizationResult needs { SpeakerNets, std.tasks.Tasks } fails { OfflineDiarizationError } {
+    let prepared = OfflineDiarizerManager.prepare(move audio, models, config, { done: u64, total: u64 => on_progress(done, total) })?
+    OfflineDiarizerManager.cluster(prepared, models, config)?
+}
+
+/// Clusters and reconstructs a prepared diarization without repeating model inference. A prepared value
+/// can be clustered again.
+pub fn OfflineDiarizerManager.cluster(prepared: PreparedDiarization, models: OfflineDiarizerModels, config: OfflineDiarizerConfig) -> DiarizationResult needs { SpeakerNets, std.tasks.Tasks } fails { OfflineDiarizationError } {
+    cluster_found(prepared.segmentation, prepared.timed_embeddings, prepared, models, config)?
+}
+
+/// `prepared` gives the audio to hear again and the times the models took; the windows and embeddings it
+/// holds are not read, so the pass can lend its own.
+priv fn cluster_found(segmentation: SegmentationOutput, timed: Vec<TimedEmbedding>, prepared: PreparedDiarization, models: OfflineDiarizerModels, config: OfflineDiarizerConfig) -> DiarizationResult needs { SpeakerNets, std.tasks.Tasks } fails { OfflineDiarizationError } {
+    let began = std.perf.now_ns()
+    if timed.len() == 0 { fail .NoSpeechDetected }
+    let dimension = timed[0].embedding256.len()
+    let features = Matrix { values: Vec.with_capacity(timed.len() * dimension), width: dimension }
+    let chunk_indices: Vec<u64> = Vec.with_capacity(timed.len())
+    for e in timed {
+        assert e.embedding256.len() == dimension
+        for x in e.embedding256 { features.values.push(x.to_f64()) }
+        features.rows += 1
+        chunk_indices.push(e.chunk_index)
+    }
+
+    let picked = training_rows(timed)
+    let whole = picked.len() == features.rows
+    let picked_features = if whole { Matrix {} } else { features.take_rows(picked) }
+    let training = if whole { features } else { picked_features }
+    let rho = Matrix { values: Vec.with_capacity(picked.len() * timed[picked[0]].rho128.len()) }
+    for at in picked { rho.push(timed[at].rho128) }
+
+    let initial: Vec<u64> = if training.rows >= 2 {
+        AHCClustering.cluster(training, config.clustering.threshold) catch { _ => { fail OfflineDiarizationError.Cancelled } }
+    } else {
+        Vec.filled(training.rows, 0u64)
+    }
+    let c = config.clustering
+    let constraints: Option<SpeakerCountConstraints> = if c.num_speakers.is_some() || c.min_speakers.is_some() || c.max_speakers.is_some() {
+        .Some(SpeakerCountConstraints.resolve(training.rows.to_i64(), c.num_speakers, c.min_speakers, c.max_speakers))
+    } else { .None }
+    let vbx = VBxClustering.refine_with_constraints(rho, models.plda_psi, training, initial, constraints, config)
+    let found = OfflineDiarizerManager.cluster_assignments(vbx, training, features, initial, chunk_indices, config)
+    let clusters = chunk_clusters(segmentation, timed, found.assignments, found.centroids.rows)
+    let clustering_seconds = seconds_since(began)
+
+    // Zero-vote runs carry no clustering evidence, so reconstruction re-embeds their exact audio span to
+    // pick a speaker.
+    let segments = OfflineReconstruction.build_segments(segmentation, clusters, found.centroids, config, { start: f64, end: f64 =>
+        try { .Some(OfflineEmbeddingExtractor.embed_span(prepared.audio, start, end, models.nets, config)?) } catch { _ => .None }
+    })
+    let centroids: Vec<Vec<f32>> = Vec.from_fn(found.centroids.rows, { r => single_row(found.centroids.row(r)) })
+    let database = OfflineReconstruction.build_speaker_database(segments, centroids)
+    let phase = seconds_since(began)
+    DiarizationResult {
+        segments, centroids, speaker_database: database,
+        chunk_embeddings: if config.expose_chunk_embeddings { .Some(public_chunk_embeddings(timed, found.assignments)) } else { .None },
+        timings: PipelineTimings {
+            model_compilation_seconds: models.compilation_seconds, audio_loading_seconds: prepared.audio_loading_seconds,
+            segmentation_seconds: prepared.segmentation_seconds, embedding_extraction_seconds: prepared.embedding_extraction_seconds,
+            speaker_clustering_seconds: clustering_seconds,
+            post_processing_seconds: std.f64.max(0.0, prepared.prepare_wall_seconds + phase - prepared.segmentation_seconds - prepared.embedding_extraction_seconds - clustering_seconds)
+        }
+    }
+}
+
+priv fn single_row(row: [f64]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(row.len())
+    for x in row { out.push(x.to_f32()) }
+    out
+}
+
+priv fn public_chunk_embeddings(timed: Vec<TimedEmbedding>, assignments: [i64]) -> Vec<ChunkEmbedding> {
+    let out: Vec<ChunkEmbedding> = Vec.with_capacity(timed.len())
+    for i in 0..timed.len() {
+        let e: view TimedEmbedding = timed[i]
+        out.push(ChunkEmbedding {
+            cluster: assignments[i], chunk_index: e.chunk_index, speaker_index: e.speaker_index,
+            start_time_seconds: e.start_time, end_time_seconds: e.end_time, embedding256: e.embedding256.clone(), rho128: e.rho128.clone()
+        })
+    }
+    out
+}
+
+/// The embeddings with every value finite, or all of them where none is.
+priv fn training_rows(timed: Vec<TimedEmbedding>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(timed.len())
+    for i in 0..timed.len() { if timed[i].embedding256.all({ x => x.is_finite() }) { out.push(i) } }
+    if out.len() > 0 { out } else { Vec.from_fn(timed.len(), { i => i }) }
+}
+
+pub struct ClusterAssignments {
+    pub centroids: Matrix
+    /// Each embedding's cluster, -2 for a dropped one.
+    pub assignments: Vec<i64>
+}
+
+/// Turns a VBx output into per-embedding cluster assignments. The speaker count a caller finally observes
+/// is the number of distinct assignments, which is what speaker count constraints have to hold for.
+pub fn OfflineDiarizerManager.cluster_assignments(vbx: VBxOutput, training: Matrix, features: Matrix, initial_clusters: [u64], chunk_indices: [u64], config: OfflineDiarizerConfig) -> ClusterAssignments {
+    let centroids = centroids_of(vbx, training, initial_clusters)
+    if centroids.rows == 0 { centroids = centroids_from_clusters(features, Vec.filled(features.rows, 0u64)) }
+    let scores = centroid_scores(features, centroids)
+    // pyannote parity: constrain co-chunk speakers to distinct clusters, but not when the count was forced
+    // via K-Means: the constraint can then artificially inflate the number of speakers.
+    let assignments = if config.clustering.constrained_assignment && !vbx.was_adjusted && centroids.rows > 1 {
+        ConstrainedClusterAssignment.assign(scores, chunk_indices)
+    } else {
+        best_scores(scores)
+    }
+    ClusterAssignments { centroids, assignments }
+}
+
+/// When K-Means was applied due to speaker count constraints, its centroids; else each kept speaker's mean
+/// of the training embeddings, weighed by gamma.
+priv fn centroids_of(vbx: VBxOutput, training: Matrix, initial_clusters: [u64]) -> Matrix {
+    if training.rows == 0 { return Matrix {} }
+    if vbx.was_adjusted && vbx.centroids.rows > 0 { return vbx.centroids.clone() }
+    let d = training.width
+    let out = Matrix { width: d }
+    if vbx.gamma.rows == training.rows {
+        let sum: Vec<f64> = Vec.filled(d, 0.0)
+        for s in 0..vbx.pi.len() {
+            if !(vbx.pi[s] > ACTIVE_CLUSTER_EPSILON) { continue }
+            weighted_rows(vbx.gamma, s, training.values, d, mut sum)
+            let total: f64 = 0.0
+            for t in 0..vbx.gamma.rows { total += vbx.gamma.values[t * vbx.gamma.width + s] }
+            for k in 0..d { sum[k] = if total > 0.0 { sum[k] / total } else { 0.0 } }
+            out.push(sum)
+        }
+    }
+    if out.rows > 0 { out } else { centroids_from_clusters(training, initial_clusters) }
+}
+
+/// Each cluster's mean, in order of cluster.
+priv fn centroids_from_clusters(embeddings: Matrix, clusters: [u64]) -> Matrix {
+    if embeddings.rows == 0 || embeddings.rows != clusters.len() { return Matrix {} }
+    let most: u64 = 0
+    for c in clusters { most = std.num.max(most, c) }
+    let out = Matrix { width: embeddings.width }
+    let sum: Vec<f64> = Vec.filled(embeddings.width, 0.0)
+    for cluster in 0..most + 1 {
+        for k in 0..sum.len() { sum[k] = 0.0 }
+        let count: u64 = 0
+        for i in 0..clusters.len() {
+            if clusters[i] == cluster {
+                add_scaled_f64(mut sum, 1.0, embeddings.row(i))
+                count += 1
+            }
+        }
+        if count == 0 { continue }
+        for k in 0..sum.len() { sum[k] = sum[k] / count.to_f64() }
+        out.push(sum)
+    }
+    out
+}
+
+/// Cosine similarity of every embedding against every centroid.
+priv fn centroid_scores(features: Matrix, centroids: Matrix) -> Matrix {
+    let out = Matrix { values: Vec.with_capacity(features.rows * centroids.rows), rows: features.rows, width: centroids.rows }
+    let unit = centroids.clone()
+    for c in 0..unit.rows {
+        let scale = unit_scale(centroids.row(c))
+        for k in 0..unit.width { unit.values[c * unit.width + k] = unit.values[c * unit.width + k] * scale }
+    }
+    for r in 0..features.rows {
+        let row = features.row(r)
+        let scale = unit_scale(row)
+        for c in 0..unit.rows { out.values.push(dot_f64(row, unit.row(c)) * scale) }
+    }
+    out
+}
+
+/// What scales a row to length one; a row of length zero stays as it is.
+priv fn unit_scale(row: [f64]) -> f64 {
+    let sum = dot_f64(row, row)
+    if sum <= 0.0 { 1.0 } else { 1.0 / sum.sqrt() }
+}
+
+priv fn best_scores(scores: Matrix) -> Vec<i64> {
+    let out: Vec<i64> = Vec.with_capacity(scores.rows)
+    for r in 0..scores.rows {
+        let row = scores.row(r)
+        let best: i64 = 0
+        let most = -std.f64.INFINITY
+        for c in 0..row.len() {
+            if row[c] > most {
+                most = row[c]
+                best = c.to_i64()
+            }
+        }
+        out.push(best)
+    }
+    out
+}
+
+/// The cluster of each window's local speakers, -2 for one with none.
+priv fn chunk_clusters(segmentation: SegmentationOutput, timed: Vec<TimedEmbedding>, assignments: [i64], cluster_count: u64) -> Vec<i64> {
+    let out: Vec<i64> = Vec.filled(segmentation.num_chunks * segmentation.num_speakers, -2i64)
+    for i in 0..timed.len() {
+        let chunk = timed[i].chunk_index
+        let speaker = timed[i].speaker_index
+        let cluster = assignments[i]
+        if chunk < segmentation.num_chunks && speaker < segmentation.num_speakers && cluster >= 0 && cluster < cluster_count.to_i64() {
+            out[chunk * segmentation.num_speakers + speaker] = cluster
+        }
+    }
+    out
+}

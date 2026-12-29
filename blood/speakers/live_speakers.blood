@@ -1,0 +1,75 @@
+namespace awaaz.speakers
+
+/// What one shown line reads.
+@derive(Copy, Eq)
+pub struct Label {
+    /// The line's speaker, numbered from 1 in the order voices first hold a line's label; none when no
+    /// window heard anyone over it.
+    pub speaker: Option<u64>
+    /// Whether every window over the line has run: a held label never changes again.
+    pub holds: bool
+}
+
+/// The speaker numbers the meeting panel shows on call lines before the call ends, read from the
+/// running sort. ADR 0016 D25
+@derive(Eq)
+pub struct LiveSpeakers {
+    /// The voice of each speaker, from speaker 1.
+    priv voices: Vec<u64> = [],
+    /// The voiceprint that named each speaker, from speaker 1.
+    priv printed: Vec<Option<u64>> = [],
+}
+
+pub fn LiveSpeakers.new() -> LiveSpeakers { LiveSpeakers {} }
+
+/// The label of the line from `start` to `end` that showed `shown` before: a held label stays, and any
+/// other follows the voice its windows hear most until every window over the line has run.
+pub fn LiveSpeakers.label(mut s: LiveSpeakers, start: f64, end: f64, shown: Option<Label>, live: LiveVoices) -> Option<Label> {
+    if shown is .Some(held) { if held.holds { return shown } }
+    let holds = live.has_heard_through(end)
+    let voice = match live.voice(start, end) {
+        .Some(v) => v,
+        .None => { return if holds { .Some(Label { speaker: .None, holds: true }) } else { shown } }
+    }
+    let number: u64 = 1
+    while number <= s.voices.len() && s.voices[number - 1] != voice { number += 1 }
+    if holds && number > s.voices.len() {
+        s.voices.push(voice)
+        s.printed.push(.None)
+    }
+    .Some(Label { speaker: .Some(number), holds })
+}
+
+/// The voiceprint, by index, that named the speaker numbered `speaker`; none while none has.
+/// ADR 0016 D26
+pub fn LiveSpeakers.voiceprint(s: LiveSpeakers, speaker: u64) -> Option<u64> {
+    if speaker == 0 || speaker > s.printed.len() { return .None }
+    s.printed[speaker - 1]
+}
+
+/// Names the speakers no voiceprint has named yet as `VoiceprintMatch.of_voices` names a call's
+/// voices, none by a voiceprint in `taken` or one already used; a speaker keeps its name for the rest
+/// of the call. Returns whether any was named. ADR 0016 D26
+pub fn LiveSpeakers.name(mut s: LiveSpeakers, live: LiveVoices, voiceprints: Vec<Vec<f32>>, taken: [u64]) -> bool {
+    let unnamed: Vec<u64> = []
+    let heard: Vec<HeardVoice> = []
+    let used = taken.to_vec()
+    for i in 0..s.voices.len() {
+        if s.printed[i] is .Some(print) { used.push(print) }
+        else if s.voices[i] < live.voices.len() {
+            let voice: view Voice = live.voices[s.voices[i]]
+            unnamed.push(i)
+            heard.push(HeardVoice { voice: voice.embedding.clone(), speech: voice.speech })
+        }
+    }
+    if unnamed.len() == 0 || voiceprints.len() == 0 { return false }
+    let matches = VoiceprintMatch.of_voices(heard, voiceprints, used)
+    let named = false
+    for i in 0..matches.len() {
+        if matches[i] is .Named { index } {
+            s.printed[unnamed[i]] = .Some(index)
+            named = true
+        }
+    }
+    named
+}

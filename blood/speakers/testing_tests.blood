@@ -1,0 +1,78 @@
+/// What the Swift tests' `SeededRandom` and `Fixture` give, for this package's tests.
+namespace awaaz.speakers
+
+struct SeededRandom { state: u64 }
+
+impl SwiftGenerator for SeededRandom {
+    @overflow(wrap)
+    fn next(mut g: SeededRandom) -> u64 {
+        g.state += 0x9E37_79B9_7F4A_7C15
+        let z = g.state
+        z = (z ^ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) * 0x94D0_49BB_1331_11EB
+        z ^ (z >> 31)
+    }
+}
+
+/// `Double.random(in: lower...upper, using:)`.
+fn random_in(mut g: SeededRandom, lower: f64, upper: f64) -> f64 {
+    let top: u64 = 1u64 << 53
+    let r = random_below(mut g, top + 1)
+    if r == top { return upper }
+    (upper - lower) * (r.to_f64() * (std.f64.EPSILON / 2.0)) + lower
+}
+
+/// `Double.random(in: lower..<upper, using:)`.
+fn random_up_to(mut g: SeededRandom, lower: f64, upper: f64) -> f64 {
+    while true {
+        let r = g.next() & ((1u64 << 53) - 1)
+        let x = (upper - lower) * (r.to_f64() * (std.f64.EPSILON / 2.0)) + lower
+        if x != upper { return x }
+    }
+    lower
+}
+
+/// `Float.random(in: 0...1, using:)`: Swift draws the significand as 32 bits.
+fn random_f32(mut g: SeededRandom) -> f32 {
+    let top: u32 = 1u32 << 24
+    let upper = top + 1
+    let m = g.next().to_u32().mul_wide(upper)
+    if m.lo < upper {
+        let t = (0u32).wrapping_sub(upper) % upper
+        while m.lo < t { m = g.next().to_u32().mul_wide(upper) }
+    }
+    if m.hi == top { return 1.0 }
+    m.hi.to_f32() * (std.f32.EPSILON / 2.0)
+}
+
+fn fixture_path(name: str) -> str needs { std.sys.Fs } {
+    let near = "../Tests/AwaazSpeakersTests/Fixtures/$name"
+    if (std.sys.Fs.exists(near) ?? false) { near } else { "Tests/AwaazSpeakersTests/Fixtures/$name" }
+}
+
+/// A fixture's little-endian doubles.
+fn fixture_doubles(name: str) -> Vec<f64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(fixture_path(name))?
+    let out: Vec<f64> = Vec.with_capacity(bytes.len() / 8)
+    let i: u64 = 0
+    while i + 8 <= bytes.len() {
+        let word: u64 = 0
+        for k in 0u64..8 { word = word | (bytes[i + k].to_u64() << (8 * k)) }
+        out.push(std.f64.from_bits(word))
+        i += 8
+    }
+    out
+}
+
+struct FixturePoints { count: u64, dimension: u64, values: Vec<f64> }
+
+fn fixture_points(name: str) -> FixturePoints needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = fixture_doubles(name)?
+    FixturePoints { count: all[0].to_u64(), dimension: all[1].to_u64(), values: all.view_of()[2..all.len()].to_vec() }
+}
+
+fn same_bits(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i].to_bits() != b[i].to_bits() { return false } }
+    true
+}

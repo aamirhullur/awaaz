@@ -1,0 +1,115 @@
+namespace awaaz.speakers
+
+/// Segmentation output aggregated across all processed windows, frame after frame, window after
+/// window.
+pub struct SegmentationOutput {
+    /// `classes` values a frame; may be empty.
+    pub log_probs: Vec<f32> = [],
+    pub classes: u64 = 0,
+    /// Speaker activity weights (0.0...1.0), `num_speakers` a frame. Windows past its end have none.
+    pub speaker_weights: Vec<f32> = [],
+    pub num_chunks: u64,
+    pub num_frames: u64,
+    pub num_speakers: u64,
+    pub chunk_offsets: Vec<f64> = [],
+    pub frame_duration: f64 = 0.0,
+}
+
+/// One window's weights, empty where it has none.
+pub fn SegmentationOutput.window_weights(s: SegmentationOutput, window: u64) -> [f32] from { s } {
+    let size = s.num_frames * s.num_speakers
+    if (window + 1) * size > s.speaker_weights.len() { return s.speaker_weights.view_of()[0..0] }
+    s.speaker_weights.view_of()[window * size..(window + 1) * size]
+}
+
+/// Intermediate representation of an embedding associated with its timeline.
+pub struct TimedEmbedding {
+    pub chunk_index: u64
+    pub speaker_index: u64
+    pub start_frame: u64
+    pub end_frame: u64
+    pub frame_weights: Vec<f32>
+    pub start_time: f64
+    pub end_time: f64
+    pub embedding256: Vec<f32>
+    pub rho128: Vec<f64>
+}
+
+/// Who spoke when. The segment's embedding is its speaker's centroid,
+/// `DiarizationResult.centroids`, which upstream copies into each segment.
+@derive(Copy, Eq)
+pub struct TimedSpeakerSegment {
+    /// From 0; `speaker_id` is upstream's name for it.
+    pub speaker: u64
+    pub start_time_seconds: f32
+    pub end_time_seconds: f32
+    pub quality_score: f32
+}
+
+pub fn TimedSpeakerSegment.duration_seconds(s: TimedSpeakerSegment) -> f32 { s.end_time_seconds - s.start_time_seconds }
+
+/// "S1", "S2", ...
+pub fn speaker_id(speaker: u64) -> str { "S${speaker + 1}" }
+
+/// Whether `a`'s id sorts before `b`'s as text, "S10" before "S2".
+priv fn id_before(a: u64, b: u64) -> bool {
+    if a == b { return false }
+    let x = a + 1
+    let y = b + 1
+    let px: u64 = 1
+    let py: u64 = 1
+    while x / px >= 10 { px *= 10 }
+    while y / py >= 10 { py *= 10 }
+    loop {
+        let dx = x / px % 10
+        let dy = y / py % 10
+        if dx != dy { return dx < dy }
+        if px == 1 || py == 1 { return px < py || (px == 1 && py > 1) }
+        px /= 10
+        py /= 10
+    }
+}
+
+/// Per-chunk speaker embedding: one a (segmentation chunk, local speaker slot) that got one.
+pub struct ChunkEmbedding {
+    /// Matches the segments' speaker. -2 where its slot was dropped, upstream's "S-1".
+    pub cluster: i64
+    pub chunk_index: u64
+    pub speaker_index: u64
+    pub start_time_seconds: f64
+    pub end_time_seconds: f64
+    /// As the extractor emitted it, not unit-norm.
+    pub embedding256: Vec<f32>
+    /// PLDA-whitened, un-normalized; magnitude carries confidence.
+    pub rho128: Vec<f64>
+}
+
+@derive(Copy)
+pub struct PipelineTimings {
+    pub model_compilation_seconds: f64 = 0.0,
+    pub audio_loading_seconds: f64 = 0.0,
+    pub segmentation_seconds: f64 = 0.0,
+    pub embedding_extraction_seconds: f64 = 0.0,
+    pub speaker_clustering_seconds: f64 = 0.0,
+    pub post_processing_seconds: f64 = 0.0,
+}
+
+pub fn PipelineTimings.total_inference_seconds(t: PipelineTimings) -> f64 {
+    t.segmentation_seconds + t.embedding_extraction_seconds + t.speaker_clustering_seconds
+}
+
+pub fn PipelineTimings.total_processing_seconds(t: PipelineTimings) -> f64 {
+    t.model_compilation_seconds + t.audio_loading_seconds + t.segmentation_seconds
+        + t.embedding_extraction_seconds + t.speaker_clustering_seconds + t.post_processing_seconds
+}
+
+pub struct DiarizationResult {
+    pub segments: Vec<TimedSpeakerSegment>
+    /// Each speaker's centroid, the embedding of its segments.
+    pub centroids: Vec<Vec<f32>> = [],
+    /// Speaker by speaker, the mean of its segments' embeddings; empty for one with no segment.
+    pub speaker_database: Vec<Vec<f32>> = [],
+    /// Present when `OfflineDiarizerConfig.expose_chunk_embeddings` is on.
+    pub chunk_embeddings: Option<Vec<ChunkEmbedding>> = .None,
+    pub timings: PipelineTimings = PipelineTimings {},
+}

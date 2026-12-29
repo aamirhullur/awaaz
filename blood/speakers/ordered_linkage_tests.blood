@@ -1,0 +1,191 @@
+/// The linkage with an ordered sum for every pair, as D4 had it, to compare rows against
+/// (ADR 0016 D32).
+namespace awaaz.speakers
+
+struct Ordered {
+    data: Vec<f64>
+    n: u64
+    d: u64
+    centroids: Vec<f64>
+    members: Vec<f64>
+    succ: Vec<u64>
+    pred: Vec<u64>
+    start: u64
+    neighbor: Vec<u64>
+    min_distance: Vec<f64>
+    heap_size: u64
+    heap: Vec<u64>
+    position: Vec<u64>
+}
+
+fn OrderedLinkage.linkage(data: [f64], n: u64, d: u64) -> Option<Vec<f64>> {
+    assert data.len() == n * d
+    if n == 0 { return .Some([]) }
+    if d == 0 { return .None }
+    if n == 1 { return .Some([]) }
+    for x in data { if !x.is_finite() { return .None } }
+    let nodes = 2 * n - 1
+    let succ: Vec<u64> = []
+    let pred: Vec<u64> = [0]
+    for i in 0..nodes { succ.push(i + 1); pred.push(i) }
+    succ.push(0)
+    let heap: Vec<u64> = []
+    let position: Vec<u64> = Vec.filled(2 * n - 2, 0u64)
+    for slot in 0..n - 1 { heap.push(slot + 1); position[slot + 1] = slot }
+    let s = Ordered {
+        data: data.to_vec(), n, d, centroids: Vec.filled((n - 1) * d, 0.0), members: Vec.filled(nodes, 1.0), succ, pred, start: 0,
+        neighbor: Vec.filled(2 * n - 2, 0u64), min_distance: Vec.filled(2 * n - 2, 0.0), heap_size: n - 1, heap, position,
+    }
+    .Some(s.run())
+}
+
+fn Ordered.value(s: Ordered, node: u64, k: u64) -> f64 {
+    if node < s.n { s.data[node * s.d + k] } else { s.centroids[(node - s.n) * s.d + k] }
+}
+
+fn Ordered.squared_distance(s: Ordered, i: u64, j: u64) -> f64 {
+    let sum: f64 = 0.0
+    for k in 0..s.d {
+        let x = s.value(i, k) - s.value(j, k)
+        sum = x.fma(x, sum)
+    }
+    sum
+}
+
+fn Ordered.deactivate(mut s: Ordered, i: u64) {
+    if i == s.start {
+        s.start = s.succ[i]
+    } else {
+        let p = s.pred[i]
+        let q = s.succ[i]
+        s.succ[p] = q
+        s.pred[q] = p
+    }
+    s.succ[i] = 0
+}
+
+fn Ordered.key_at(s: Ordered, slot: u64) -> f64 { s.min_distance[s.heap[slot]] }
+
+fn Ordered.swap_slots(mut s: Ordered, i: u64, j: u64) {
+    let a = s.heap[i]
+    let b = s.heap[j]
+    s.heap[i] = b
+    s.heap[j] = a
+    s.position[b] = i
+    s.position[a] = j
+}
+
+fn Ordered.sift_up(mut s: Ordered, from: u64) {
+    let i = from
+    while i > 0 {
+        let parent = (i - 1) >> 1
+        if !(s.key_at(i) < s.key_at(parent)) { break }
+        s.swap_slots(i, parent)
+        i = parent
+    }
+}
+
+fn Ordered.sift_down(mut s: Ordered, from: u64) {
+    let i = from
+    while true {
+        let j = 2 * i + 1
+        if j >= s.heap_size { break }
+        if s.key_at(j) >= s.key_at(i) {
+            j += 1
+            if j >= s.heap_size || s.key_at(j) >= s.key_at(i) { break }
+        } else if j + 1 < s.heap_size && s.key_at(j + 1) < s.key_at(j) {
+            j += 1
+        }
+        s.swap_slots(i, j)
+        i = j
+    }
+}
+
+fn Ordered.raise(mut s: Ordered, node: u64, distance: f64) {
+    s.min_distance[node] = distance
+    s.sift_down(s.position[node])
+}
+
+fn Ordered.lower(mut s: Ordered, node: u64, distance: f64) {
+    s.min_distance[node] = distance
+    s.sift_up(s.position[node])
+}
+
+fn Ordered.remove_from_heap(mut s: Ordered, node: u64) {
+    s.heap_size -= 1
+    let last = s.heap[s.heap_size]
+    s.position[last] = s.position[node]
+    s.heap[s.position[node]] = last
+    if s.key_at(s.heap_size) <= s.min_distance[node] { s.sift_up(s.position[node]) } else { s.sift_down(s.position[node]) }
+}
+
+fn Ordered.replace_in_heap(mut s: Ordered, old: u64, node: u64, distance: f64) {
+    s.position[node] = s.position[old]
+    s.heap[s.position[node]] = node
+    if distance <= s.min_distance[old] { s.lower(node, distance) } else { s.raise(node, distance) }
+}
+
+fn Ordered.run(mut s: Ordered) -> Vec<f64> {
+    let n = s.n
+    for i in 1..n {
+        let best = std.f64.INFINITY
+        let nearest: u64 = 0
+        for j in 0..i {
+            let distance = s.squared_distance(i, j)
+            if distance < best { best = distance; nearest = j }
+        }
+        s.min_distance[i] = best
+        s.neighbor[i] = nearest
+    }
+    let slot = s.heap_size >> 1
+    while slot > 0 { slot -= 1; s.sift_down(slot) }
+    let merges: Vec<(u64, u64, f64)> = []
+    for i in n..2 * n - 1 {
+        let first = s.heap[0]
+        while s.succ[s.neighbor[first]] == 0 {
+            let j = s.start
+            s.neighbor[first] = j
+            let best = s.squared_distance(first, j)
+            j = s.succ[j]
+            while j < first {
+                let distance = s.squared_distance(first, j)
+                if distance < best { best = distance; s.neighbor[first] = j }
+                j = s.succ[j]
+            }
+            s.raise(first, best)
+            first = s.heap[0]
+        }
+        let second = s.neighbor[first]
+        s.deactivate(first)
+        s.deactivate(second)
+        merges.push((first, second, s.min_distance[first]))
+        if i >= 2 * (n - 1) { continue }
+        let fm = s.members[first]
+        let sm = s.members[second]
+        for k in 0..s.d {
+            s.centroids[(i - n) * s.d + k] = s.value(first, k).fma(fm, s.value(second, k) * sm) / (fm + sm)
+        }
+        s.members[i] = fm + sm
+        s.neighbor[i] = s.start
+        let best = s.squared_distance(s.start, i)
+        let j = s.succ[s.start]
+        while j < i {
+            let distance = s.squared_distance(j, i)
+            if distance < best { best = distance; s.neighbor[i] = j }
+            j = s.succ[j]
+        }
+        s.remove_from_heap(if second < s.start { s.start } else { second })
+        s.replace_in_heap(first, i, best)
+    }
+    let rows: Vec<f64> = []
+    for m in merges {
+        let (left, right, distance) = m
+        let a = if left < n { 1.0 } else { rows[(left - n) * 4 + 3] }
+        let b = if right < n { 1.0 } else { rows[(right - n) * 4 + 3] }
+        rows.push(std.num.min(left, right).to_f64())
+        rows.push(std.num.max(left, right).to_f64())
+        rows.push(distance.sqrt())
+        rows.push(a + b)
+    }
+    rows
+}

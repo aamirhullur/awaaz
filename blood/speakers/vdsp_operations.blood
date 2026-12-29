@@ -1,0 +1,248 @@
+/// The vector sums the diarizer takes from Accelerate, as `std.simd` kernels: f32x8 and f64x4 lanes
+/// are one AVX2 register or two NEON ones.
+namespace awaaz.speakers
+
+/// Inner product of two rows, four chains of eight lanes.
+pub fn VDSPOperations.dot_product(a: [f32], b: [f32]) -> f32 requires a.len() == b.len() {
+    let n = a.len()
+    let s0 = std.simd.f32x8.splat(0.0)
+    let s1 = s0
+    let s2 = s0
+    let s3 = s0
+    let i: u64 = 0
+    while i + 32 <= n {
+        s0 = std.simd.f32x8.load_slice(a, i).fma(std.simd.f32x8.load_slice(b, i), s0)
+        s1 = std.simd.f32x8.load_slice(a, i + 8).fma(std.simd.f32x8.load_slice(b, i + 8), s1)
+        s2 = std.simd.f32x8.load_slice(a, i + 16).fma(std.simd.f32x8.load_slice(b, i + 16), s2)
+        s3 = std.simd.f32x8.load_slice(a, i + 24).fma(std.simd.f32x8.load_slice(b, i + 24), s3)
+        i += 32
+    }
+    while i + 8 <= n {
+        s0 = std.simd.f32x8.load_slice(a, i).fma(std.simd.f32x8.load_slice(b, i), s0)
+        i += 8
+    }
+    let sum = ((s0 + s1) + (s2 + s3)).reduce_add()
+    while i < n {
+        sum += a[i] * b[i]
+        i += 1
+    }
+    sum
+}
+
+/// Inner products of four rows with three, row by row into `out`: twelve chains, which with the
+/// three loaded rows and one more register fill AVX2's sixteen registers and NEON's thirty-two.
+@inline(always)
+priv fn dots_4x3(a0: [f32], a1: [f32], a2: [f32], a3: [f32], b0: [f32], b1: [f32], b2: [f32]) -> [f32; 12]
+requires a1.len() == a0.len() && a2.len() == a0.len() && a3.len() == a0.len() && b0.len() == a0.len() && b1.len() == a0.len() && b2.len() == a0.len() {
+    let n = a0.len()
+    let z = std.simd.f32x8.splat(0.0)
+    let s00 = z; let s01 = z; let s02 = z
+    let s10 = z; let s11 = z; let s12 = z
+    let s20 = z; let s21 = z; let s22 = z
+    let s30 = z; let s31 = z; let s32 = z
+    let i: u64 = 0
+    while i + 8 <= n {
+        let x0 = std.simd.f32x8.load_slice(b0, i)
+        let x1 = std.simd.f32x8.load_slice(b1, i)
+        let x2 = std.simd.f32x8.load_slice(b2, i)
+        let y = std.simd.f32x8.load_slice(a0, i)
+        s00 = y.fma(x0, s00); s01 = y.fma(x1, s01); s02 = y.fma(x2, s02)
+        y = std.simd.f32x8.load_slice(a1, i)
+        s10 = y.fma(x0, s10); s11 = y.fma(x1, s11); s12 = y.fma(x2, s12)
+        y = std.simd.f32x8.load_slice(a2, i)
+        s20 = y.fma(x0, s20); s21 = y.fma(x1, s21); s22 = y.fma(x2, s22)
+        y = std.simd.f32x8.load_slice(a3, i)
+        s30 = y.fma(x0, s30); s31 = y.fma(x1, s31); s32 = y.fma(x2, s32)
+        i += 8
+    }
+    let out: [f32; 12] = [
+        s00.reduce_add(), s01.reduce_add(), s02.reduce_add(),
+        s10.reduce_add(), s11.reduce_add(), s12.reduce_add(),
+        s20.reduce_add(), s21.reduce_add(), s22.reduce_add(),
+        s30.reduce_add(), s31.reduce_add(), s32.reduce_add(),
+    ]
+    while i < n {
+        out[0] += a0[i] * b0[i]; out[1] += a0[i] * b1[i]; out[2] += a0[i] * b2[i]
+        out[3] += a1[i] * b0[i]; out[4] += a1[i] * b1[i]; out[5] += a1[i] * b2[i]
+        out[6] += a2[i] * b0[i]; out[7] += a2[i] * b1[i]; out[8] += a2[i] * b2[i]
+        out[9] += a3[i] * b0[i]; out[10] += a3[i] * b1[i]; out[11] += a3[i] * b2[i]
+        i += 1
+    }
+    out
+}
+
+/// Inner products of one row with four others, two chains each.
+@inline(always)
+priv fn dots_1x4(a: [f32], b0: [f32], b1: [f32], b2: [f32], b3: [f32]) -> [f32; 4]
+requires b0.len() == a.len() && b1.len() == a.len() && b2.len() == a.len() && b3.len() == a.len() {
+    let n = a.len()
+    let z = std.simd.f32x8.splat(0.0)
+    let s0 = z; let s1 = z; let s2 = z; let s3 = z
+    let t0 = z; let t1 = z; let t2 = z; let t3 = z
+    let i: u64 = 0
+    while i + 16 <= n {
+        let x = std.simd.f32x8.load_slice(a, i)
+        let y = std.simd.f32x8.load_slice(a, i + 8)
+        s0 = x.fma(std.simd.f32x8.load_slice(b0, i), s0)
+        s1 = x.fma(std.simd.f32x8.load_slice(b1, i), s1)
+        s2 = x.fma(std.simd.f32x8.load_slice(b2, i), s2)
+        s3 = x.fma(std.simd.f32x8.load_slice(b3, i), s3)
+        t0 = y.fma(std.simd.f32x8.load_slice(b0, i + 8), t0)
+        t1 = y.fma(std.simd.f32x8.load_slice(b1, i + 8), t1)
+        t2 = y.fma(std.simd.f32x8.load_slice(b2, i + 8), t2)
+        t3 = y.fma(std.simd.f32x8.load_slice(b3, i + 8), t3)
+        i += 16
+    }
+    let out: [f32; 4] = [(s0 + t0).reduce_add(), (s1 + t1).reduce_add(), (s2 + t2).reduce_add(), (s3 + t3).reduce_add()]
+    while i < n {
+        out[0] += a[i] * b0[i]
+        out[1] += a[i] * b1[i]
+        out[2] += a[i] * b2[i]
+        out[3] += a[i] * b3[i]
+        i += 1
+    }
+    out
+}
+
+/// Inner product of two rows, four chains of four lanes.
+priv fn dot_f64(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() {
+    let n = a.len()
+    let z = std.simd.f64x4.splat(0.0)
+    let s0 = z; let s1 = z; let s2 = z; let s3 = z
+    let i: u64 = 0
+    while i + 16 <= n {
+        s0 = std.simd.f64x4.load_slice(a, i).fma(std.simd.f64x4.load_slice(b, i), s0)
+        s1 = std.simd.f64x4.load_slice(a, i + 4).fma(std.simd.f64x4.load_slice(b, i + 4), s1)
+        s2 = std.simd.f64x4.load_slice(a, i + 8).fma(std.simd.f64x4.load_slice(b, i + 8), s2)
+        s3 = std.simd.f64x4.load_slice(a, i + 12).fma(std.simd.f64x4.load_slice(b, i + 12), s3)
+        i += 16
+    }
+    let sum = ((s0 + s1) + (s2 + s3)).reduce_add()
+    while i < n {
+        sum += a[i] * b[i]
+        i += 1
+    }
+    sum
+}
+
+/// Inner products of one row with three others, two chains each.
+@inline(always)
+priv fn dots_f64_1x3(a: [f64], b0: [f64], b1: [f64], b2: [f64]) -> [f64; 3]
+requires b0.len() == a.len() && b1.len() == a.len() && b2.len() == a.len() {
+    let n = a.len()
+    let z = std.simd.f64x4.splat(0.0)
+    let s0 = z; let s1 = z; let s2 = z
+    let t0 = z; let t1 = z; let t2 = z
+    let i: u64 = 0
+    while i + 8 <= n {
+        let x = std.simd.f64x4.load_slice(a, i)
+        let y = std.simd.f64x4.load_slice(a, i + 4)
+        s0 = x.fma(std.simd.f64x4.load_slice(b0, i), s0)
+        s1 = x.fma(std.simd.f64x4.load_slice(b1, i), s1)
+        s2 = x.fma(std.simd.f64x4.load_slice(b2, i), s2)
+        t0 = y.fma(std.simd.f64x4.load_slice(b0, i + 4), t0)
+        t1 = y.fma(std.simd.f64x4.load_slice(b1, i + 4), t1)
+        t2 = y.fma(std.simd.f64x4.load_slice(b2, i + 4), t2)
+        i += 8
+    }
+    let out: [f64; 3] = [(s0 + t0).reduce_add(), (s1 + t1).reduce_add(), (s2 + t2).reduce_add()]
+    while i < n {
+        out[0] += a[i] * b0[i]
+        out[1] += a[i] * b1[i]
+        out[2] += a[i] * b2[i]
+        i += 1
+    }
+    out
+}
+
+/// `y += by * x`.
+priv fn add_scaled_f64(mut y: [f64], by: f64, x: [f64]) requires y.len() == x.len() {
+    let n = x.len()
+    let factor = std.simd.f64x4.splat(by)
+    let i: u64 = 0
+    while i + 4 <= n {
+        let sum = std.simd.f64x4.load_slice(x, i).fma(factor, std.simd.f64x4.load_slice(y, i))
+        sum.store_slice(mut y, i)
+        i += 4
+    }
+    while i < n {
+        y[i] = y[i] + by * x[i]
+        i += 1
+    }
+}
+
+/// The squared length of `a - b`.
+priv fn squared_distance(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() {
+    let n = a.len()
+    let s0 = std.simd.f64x4.splat(0.0)
+    let s1 = s0
+    let i: u64 = 0
+    while i + 8 <= n {
+        let x = std.simd.f64x4.load_slice(a, i) - std.simd.f64x4.load_slice(b, i)
+        let y = std.simd.f64x4.load_slice(a, i + 4) - std.simd.f64x4.load_slice(b, i + 4)
+        s0 = x.fma(x, s0)
+        s1 = y.fma(y, s1)
+        i += 8
+    }
+    let sum = (s0 + s1).reduce_add()
+    while i < n {
+        let x = a[i] - b[i]
+        sum += x * x
+        i += 1
+    }
+    sum
+}
+
+pub fn VDSPOperations.sum(xs: [f32]) -> f32 {
+    let s0 = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i + 8 <= xs.len() {
+        s0 = s0 + std.simd.f32x8.load_slice(xs, i)
+        i += 8
+    }
+    let sum = s0.reduce_add()
+    while i < xs.len() {
+        sum += xs[i]
+        i += 1
+    }
+    sum
+}
+
+pub fn VDSPOperations.l2_normalize(xs: [f32]) -> Vec<f32> {
+    let scale = 1.0 / std.f32.max(VDSPOperations.dot_product(xs, xs).sqrt(), 1e-12)
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for x in xs { out.push(x * scale) }
+    out
+}
+
+/// `-infinity` for no values.
+pub fn VDSPOperations.log_sum_exp(xs: [f32]) -> f32 {
+    let most = -std.f32.INFINITY
+    for x in xs { if x > most { most = x } }
+    if xs.len() == 0 { return most }
+    let sum: f32 = 0.0
+    for x in xs { sum += (x - most).exp() }
+    sum.ln() + most
+}
+
+pub fn VDSPOperations.softmax(xs: [f32]) -> Vec<f32> {
+    let most = -std.f32.INFINITY
+    for x in xs { if x > most { most = x } }
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    let sum: f32 = 0.0
+    for x in xs {
+        let e = (x - most).exp()
+        out.push(e)
+        sum += e
+    }
+    if !(sum > 0.0) { return Vec.filled(xs.len(), 1.0 / xs.len().to_f32()) }
+    let scale = 1.0 / sum
+    for i in 0..out.len() { out[i] = out[i] * scale }
+    out
+}
+
+test "dot" {
+    let a: Vec<f32> = Vec.with_capacity(75)
+    for i in 0u64..75 { a.push(i.to_f32()) }
+    assert VDSPOperations.dot_product(a, a) == 137_825.0
+}
