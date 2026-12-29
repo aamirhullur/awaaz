@@ -148,7 +148,8 @@ pub struct Script {
 pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32) }
 
 pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
-pub fn Script.is_over(s: Script) -> bool { s.at >= s.steps.len() }
+pub fn Script.left(s: Script) -> u64 { s.steps.len() - s.at }
+pub fn Script.is_over(s: Script) -> bool { s.left() == 0 }
 
 /// Says something that is no step, such as the first frame.
 pub fn Script.say(mut s: Script, step: str, ok: bool, value: str, since_ns: u64) needs { std.sys.Clock } {

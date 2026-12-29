@@ -67,7 +67,8 @@ LEFT OUT
   - The flags --e2e-now, --e2e-export and --e2e-carry.
 
 TO CHECK ON A MAC
-  - That a tap started from here gets Fn, and that a new Accessibility grant is taken up. The key is
-    asked for again only at the next launch or when it is changed.
-  - What an ad-hoc signed app gets from the keychain: the store opens with the key file if refused.
+  - That a tap started from here gets Fn. A new grant is looked for when another app comes to the
+    front, and the key starts then.
+  - Whether an ad-hoc signed app may use the Secure Enclave. When it may not, the store does not open
+    and no take is kept. An end-to-end run keeps its key in its folder and does not ask.
   - Whether two sets of the decoder and joint (one with each encoder) cost memory worth saving.

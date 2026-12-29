@@ -197,6 +197,12 @@ test "a script plays two takes and searches them" {
             let s = Script.new(steps.clone(), std.sys.Clock.now())
             play(mut s, mut d, rig.hands, rig.wav)
             assert s.is_over()
+            // A time that has passed and never goes away would keep the loop awake.
+            for _ in 0..200 {
+                let at = d.next_due() ?? break
+                if at <= wall_ms() { d.tick(rig.hands) }
+                std.sys.Clock.sleep(std.time.millis(20))
+            } else { assert (d.next_due() ?? std.i64.MAX) > wall_ms() + 1000 }
             let failed: Vec<str> = []
             for line in s.lines { if !line.ok { failed.push("${line.step}: ${line.value}") } }
             assert failed == ["wait-for stored 3 within 20: still idle, 2 stored"]

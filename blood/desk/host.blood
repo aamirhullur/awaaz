@@ -100,7 +100,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
 
         let is_key = awaaz.appkit.has_key_window()
         Outside.own_window_is_key(is_key)
-        let changed = !inbox.messages.is_empty()
+        let changed = inbox.messages.any({ m => !(m is .Woke || m is .Due) })
         events.clear()
         let _ = pipe.drain(mut events)
         for e in events { if d.told(hands, e) { changed = true } }
@@ -115,11 +115,12 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
             script.say("model", true, "", script.born_ns)
         }
         if !script.is_over() {
+            let left = script.left()
             if script.turn(mut d, hands, wav, main_drawn) is .Some(ask) {
                 let (ok, value) = answer_ask(mut runner, item, d, ask)
                 script.answered(ok, value)
             }
-            changed = true
+            if script.left() != left { changed = true }
         }
         for line in std.mem.take(mut script.lines) { say_line(line) }
 
