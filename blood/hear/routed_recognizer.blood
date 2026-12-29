@@ -1,0 +1,103 @@
+namespace awaaz.hear
+
+/// Apple's recognizer, for every language Parakeet does not hear. Its framework is Swift only, so this app has `NoApple` alone.
+pub service AppleRecognizing {
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate>
+    fn released()
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError }
+    fn until_put_away()
+    fn cancel()
+}
+
+/// Refuses every language by name.
+pub layer NoApple: AppleRecognizing {
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } { fail .LocaleUnsupported { locale: locale.clone() } }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> { .None }
+    fn released() { }
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } { fail .NotStarted }
+    fn until_put_away() { }
+    fn cancel() { }
+}
+
+@derive(Copy, Eq, Show)
+pub enum HearingEngine { Apple, Unified }
+
+@derive(Copy, Eq, Show)
+priv struct Route {
+    active: Option<HearingEngine> = .None
+    finished: Option<HearingEngine> = .None
+}
+
+// ADR 0002 D12
+pub fn hears_with_apple(locale: str, has_unified: bool) -> bool { !(has_unified && awaaz.parakeet.hears(locale)) }
+
+// ADR 0002 D10
+/// Sends each take to the English engine or to Apple's: a `SpeechRecognizing` over the English one below it.
+///
+/// Swift's answers a cancel while a finish waits; here one thread calls both, so that cancel comes
+/// through `HearingStop` instead.
+pub layer RoutedRecognizer: awaaz.speech.SpeechRecognizing needs { awaaz.speech.SpeechRecognizing, AppleRecognizing, EngineTending } {
+    let route: std.sync.Mutex<Route> = std.sync.Mutex.new(Route { })
+
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
+        let chosen: HearingEngine = if hears_with_apple(locale, EngineTending.has_models()) { .Apple } else { .Unified }
+        // ADR 0002 D14
+        set_active(route, .None)
+        match chosen {
+            .Apple => AppleRecognizing.start(locale, vocabulary)?
+            .Unified => awaaz.speech.SpeechRecognizing.start(locale, vocabulary)?
+        }
+        set_active(route, .Some(chosen))
+    }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
+        match active_of(route) {
+            .Some(.Apple) => AppleRecognizing.feed(buffer)
+            .Some(.Unified) => awaaz.speech.SpeechRecognizing.feed(buffer)
+            .None => .None
+        }
+    }
+    fn released() {
+        match active_of(route) {
+            .Some(.Apple) => AppleRecognizing.released()
+            .Some(.Unified) => awaaz.speech.SpeechRecognizing.released()
+            .None => ()
+        }
+    }
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
+        let engine = active_of(route) ?? fail .NotStarted
+        route.with({ mut r =>
+            r.active = .None
+            r.finished = .Some(engine)
+        })
+        match engine {
+            .Apple => AppleRecognizing.finish()?
+            .Unified => awaaz.speech.SpeechRecognizing.finish()?
+        }
+    }
+    // ADR 0002 D194
+    fn until_put_away() {
+        match route.with({ r => r.finished }) {
+            .Some(.Apple) => AppleRecognizing.until_put_away()
+            .Some(.Unified) => awaaz.speech.SpeechRecognizing.until_put_away()
+            .None => ()
+        }
+    }
+    fn cancel() {
+        let target = active_of(route)
+        set_active(route, .None)
+        match target {
+            .Some(.Apple) => AppleRecognizing.cancel()
+            .Some(.Unified) => awaaz.speech.SpeechRecognizing.cancel()
+            // ADR 0002 D194
+            .None => match route.with({ r => r.finished }) {
+                .Some(.Apple) => AppleRecognizing.until_put_away()
+                .Some(.Unified) => awaaz.speech.SpeechRecognizing.until_put_away()
+                .None => ()
+            }
+        }
+    }
+}
+
+priv fn active_of(route: std.sync.Mutex<Route>) -> Option<HearingEngine> { route.with({ r => r.active }) }
+priv fn set_active(route: std.sync.Mutex<Route>, engine: Option<HearingEngine>) { route.with({ mut r => { r.active = engine } }) }

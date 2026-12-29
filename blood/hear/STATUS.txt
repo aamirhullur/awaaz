@@ -1,0 +1,30 @@
+awaaz.hear: the thread that owns the speech engine, and the layers that join the ported engine to the services the app asks for.
+
+Ported:
+Sources/Awaaz/Take/LiveEngine.swift     routed_recognizer.blood (which engine hears a language), english_hearing.blood (the engine as SpeechRecognizing, PieceHearing and WholeTakeHearing), loading.blood (loads, tried again as the engine's rules say)
+Sources/Awaaz/Take/FileFeed.swift       file_feed.blood. Files are read through the service AudioFileReading; its only layer reads WAV.
+Added: hearing.blood, the requests, the answers and the body of the thread.
+
+Two threads. One hears: live windows, whole-take windows, files and pieces take turns on it. The other loads models, so a take pressed during a load is refused at once.
+
+Differences from Swift
+- A cancel is seen between windows, through the board, not by a task's cancellation.
+- Live and whole-take windows never run at the same time, as Swift's two actors could.
+- A piece asked for while a take runs is refused; one asked for while a file runs waits for its turn.
+- Every answer wakes the loop once, after it is in the channel.
+
+Not done
+- No layer loads the CoreML models: EngineLoading has only fakes. Nothing here has heard speech, and nothing has run on a Mac.
+- No layer reads m4a, mp3 or any other file than WAV.
+- No layer calls Apple's recognizer: NoApple refuses every language but English.
+- No layer of awaaz.speech.Waking posts to the app's loop.
+- Nothing starts these threads or the download's in the app.
+- AudioPump's writing of the m4a beside a take.
+
+Tests, all with fake models, over real threads
+LiveEngineTests          all three
+FileFeedTests            the cancel, the broken file, the limit, the cancel during the finish and the locale, with fakes of this package
+  aFinishThatFailsStopsTheWholeTakePassItsTakeStarted   left out: the pass runs on the thread that finishes, so none is left running
+RoutedRecognizerTests    aCancelDuringTheFinishReachesUnified, as the cancel during the finish
+  aCancelAfterTheAnswerWaitsForTheEngine                left out: the answer is sent only when the engine is free
+AudioPumpTests           aTakeWithARecordingKeepsBoth   left out, see above

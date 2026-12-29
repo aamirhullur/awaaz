@@ -1,6 +1,6 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["appkit", "audio", "bench", "capture", "capture_check", "cli", "command", "context", "core", "coreml", "cuts", "cuts-mac", "download", "fixes", "hotkey", "input", "insert", "live", "meetings", "models", "parakeet", "probe", "relaunch", "relaunch-mac", "remote", "shell", "speakers", "speakers-bench", "speakers-mac", "speech", "store", "store-bench", "store-cipher", "store-db", "store-mac", "store-plain", "take", "transcribe", "unicode", "words", "writing"]
+    members: ["appkit", "audio", "bench", "capture", "capture_check", "cli", "command", "context", "core", "coreml", "cuts", "cuts-mac", "download", "fixes", "hear", "hotkey", "input", "insert", "live", "meetings", "models", "parakeet", "probe", "relaunch", "relaunch-mac", "remote", "shell", "speakers", "speakers-bench", "speakers-mac", "speech", "store", "store-bench", "store-cipher", "store-db", "store-mac", "store-plain", "take", "transcribe", "unicode", "words", "writing"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

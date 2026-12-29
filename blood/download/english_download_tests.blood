@@ -40,12 +40,12 @@ test "every failure says why in a sentence" {
 }
 
 test "the models folder is in the data folder, not caches" {
-    let folder = models_folder("/Users/me", .Awaaz, .None)
+    let folder = models_folder("/person", .Awaaz, .None)
     assert folder.contains("/Application Support/")
     assert folder.ends_with("/models")
     assert !folder.contains("/Caches/")
-    assert models_folder("/Users/me", .AwaazDev, .None) == "/Users/me/Library/Application Support/Awaaz Dev/models"
-    assert models_folder("/Users/me", .Awaaz, .Some("/tmp/e2e")) == "/tmp/e2e/models"
+    assert models_folder("/person", .AwaazDev, .None) == "/person/Library/Application Support/Awaaz Dev/models"
+    assert models_folder("/person", .Awaaz, .Some("/tmp/e2e")) == "/tmp/e2e/models"
 }
 
 test "the states lead from waiting to a load, and a retry loads what is unpacked" {

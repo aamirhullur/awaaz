@@ -1,0 +1,130 @@
+namespace awaaz.hear
+
+/// A setting of the English engine, taken up from the next take.
+@derive(Copy, Eq, Show)
+pub enum HearSetting {
+    WholeTake { uses: bool }
+    RollingPass { uses: bool }
+    ShowsTail { shows: bool }
+    Latency { latency: awaaz.parakeet.UnifiedLatency }
+}
+
+/// What a load gave.
+pub enum Loaded {
+    Live { latency: awaaz.parakeet.UnifiedLatency, engine: std.Result<awaaz.parakeet.LiveUnifiedEngine, awaaz.parakeet.AsrError> }
+    Whole { engine: std.Result<awaaz.parakeet.WholeUnifiedEngine, awaaz.parakeet.AsrError> }
+}
+
+/// What the thread that owns an engine does for it between takes.
+pub service EngineTending {
+    /// The models are on disk: asks for their loads.
+    fn use_models()
+    fn has_models() -> bool
+    /// The next load to run, each given out once.
+    fn next_load() -> Option<awaaz.parakeet.LoadWanted>
+    fn loaded(move done: Loaded)
+    /// Runs one window that is due of the take's whole-take pass, or says there is none.
+    fn step() -> bool
+    fn readiness() -> awaaz.parakeet.Readiness
+    fn apply(setting: HearSetting)
+}
+
+/// Whether the work the thread is in was called off by another thread.
+pub service HearingStop {
+    fn is_stopped() -> bool
+}
+
+/// Where the loaded whole-take engine waits, for the two layers that use it.
+pub fn new_whole_slot() -> std.sync.Shared<std.sync.Mutex<Option<awaaz.parakeet.WholeUnifiedEngine>>> { std.sync.Shared.new_mutex(Option<awaaz.parakeet.WholeUnifiedEngine>.None) }
+
+/// The whole-take engine once it is loaded. A pass that was called off ends at its next window.
+pub layer WholeHearing(whole: std.sync.Shared<std.sync.Mutex<Option<awaaz.parakeet.WholeUnifiedEngine>>>): awaaz.parakeet.WholeTakeHearing needs { awaaz.parakeet.Models, HearingStop } {
+    fn transcribe_with_timings(samples: [f32]) -> awaaz.parakeet.TranscriptionWithTimings fails { awaaz.parakeet.AsrError } {
+        // ADR 0002 D180
+        if HearingStop.is_stopped() { fail .Cancelled }
+        let heard = std.sync.Shared.with_mutex(whole, { mut held =>
+            match move std.mem.replace(mut held, .None) {
+                .None => std.Result<awaaz.parakeet.TranscriptionWithTimings, awaaz.parakeet.AsrError>.Err(.NotInitialized)
+                .Some(found) => {
+                    let engine = found
+                    let answer = try engine.transcribe_with_timings(samples)
+                    held = .Some(move engine)
+                    answer
+                }
+            }
+        })
+        heard?
+    }
+}
+
+priv struct English {
+    recognizer: awaaz.parakeet.UnifiedRecognizer
+    has_models: bool = false
+}
+
+/// The English engine behind the services the app asks for. One thread calls it; the locks are never waited for.
+pub layer EnglishHearing(whole: std.sync.Shared<std.sync.Mutex<Option<awaaz.parakeet.WholeUnifiedEngine>>>):
+    awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, EngineTending
+    needs { awaaz.parakeet.Models, awaaz.parakeet.WholeTakeHearing, std.sys.Clock }
+{
+    let english: std.sync.Mutex<English> = std.sync.Mutex.new(English { recognizer: awaaz.parakeet.UnifiedRecognizer.new(true) })
+
+    fn start(locale: str, vocabulary: [str]) fails { awaaz.speech.RecognitionError } {
+        let began = english.with({ mut e => try e.recognizer.start(locale) })
+        began?
+    }
+    fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
+        english.with({ mut e => e.recognizer.feed(buffer.buffer.channel_data()) })
+    }
+    fn released() { english.with({ mut e => e.recognizer.released() }) }
+    fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
+        let ended = english.with({ mut e => try e.recognizer.finish() })
+        ended?
+    }
+    // ADR 0002 D194
+    /// `finish` returns with the engine free.
+    fn until_put_away() { }
+    fn cancel() { english.with({ mut e => e.recognizer.cancel() }) }
+
+    fn hear_piece(samples: [f32]) -> awaaz.speech.HeardPiece fails { awaaz.speech.RecognitionError } {
+        let heard = english.with({ mut e => try e.recognizer.hear_piece(samples) })
+        heard?
+    }
+    fn pieces_ready() -> bool { english.with({ e => e.recognizer.pieces_ready() }) }
+
+    fn use_models() {
+        english.with({ mut e =>
+            e.has_models = true
+            e.recognizer.warm_up()
+        })
+    }
+    fn has_models() -> bool { english.with({ e => e.has_models }) }
+    fn next_load() -> Option<awaaz.parakeet.LoadWanted> { english.with({ mut e => if e.has_models { e.recognizer.next_load() } else { .None } }) }
+    fn loaded(move done: Loaded) {
+        match move done {
+            .Live { latency, engine } => english.with({ mut e => e.recognizer.loaded_live(latency, move engine) })
+            .Whole { engine } => {
+                let is_loaded = engine.is_ok()
+                if move engine is .Ok(found) { std.sync.Shared.with_mutex(whole, { mut held => { held = .Some(move found) } }) }
+                english.with({ mut e => e.recognizer.loaded_whole(is_loaded) })
+            }
+        }
+    }
+    fn step() -> bool {
+        let work = english.with({ mut e => e.recognizer.next_whole() }) ?? return false
+        let heard = try awaaz.parakeet.WholeTakeHearing.transcribe_with_timings(work.samples)
+        english.with({ mut e => e.recognizer.heard_whole(work.id, move heard) })
+        true
+    }
+    fn readiness() -> awaaz.parakeet.Readiness { english.with({ e => e.recognizer.readiness() }) }
+    fn apply(setting: HearSetting) {
+        english.with({ mut e =>
+            match setting {
+                .WholeTake { uses } => e.recognizer.set_whole_take(uses)
+                .RollingPass { uses } => e.recognizer.set_rolling_pass(uses)
+                .ShowsTail { shows } => e.recognizer.set_shows_tail(shows)
+                .Latency { latency } => e.recognizer.set_latency(latency)
+            }
+        })
+    }
+}

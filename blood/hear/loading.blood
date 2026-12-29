@@ -1,0 +1,82 @@
+namespace awaaz.hear
+
+/// Loads models from a folder, once per call: CoreML in the app, a fake in tests.
+pub service EngineLoading {
+    fn load_live(directory: str, latency: awaaz.parakeet.UnifiedLatency) -> awaaz.parakeet.LiveUnifiedEngine fails { awaaz.parakeet.AsrError }
+    // ADR 0002 D98
+    /// The whole-take engine, warmed up with a second of silence.
+    fn load_whole(directory: str) -> awaaz.parakeet.WholeUnifiedEngine fails { awaaz.parakeet.AsrError }
+}
+
+priv struct Waiting {
+    job: LoadJob
+    retry: awaaz.parakeet.LoadRetry
+    /// When it is tried again.
+    due_ns: u64
+}
+
+/// Runs the loads the engine asks for, one after the other, until the hearing thread ends.
+// ADR 0002 D31
+pub fn run_loads(seat: LoadSeat, retry: awaaz.parakeet.LoadRetry) needs { EngineLoading, std.sys.Clock, std.Log } {
+    let waiting: Vec<Waiting> = []
+    loop {
+        let now = std.sys.Clock.now()
+        let first: Option<u64> = .None
+        for i in 0..waiting.len() {
+            if first is .Some(best) && waiting[best].due_ns <= waiting[i].due_ns { continue }
+            first = .Some(i)
+        }
+        if first is .Some(at) && waiting[at].due_ns <= now {
+            let next = waiting.remove(at) ?? return
+            if run_load(seat, mut next) { waiting.push(move next) }
+            continue
+        }
+        let arrived: std.Result<LoadJob, std.sync.RecvTimeoutError> = if first is .Some(at) {
+            seat.loads.recv_timeout(waiting[at].due_ns - now)
+        } else {
+            match move try seat.loads.recv() { .Ok(job) => .Ok(move job), .Err(_) => .Err(.Closed) }
+        }
+        match move arrived {
+            .Ok(job) => {
+                // ADR 0002 D90
+                if job.wanted is .Live { .. } { waiting.retain({ w => !(w.job.wanted is .Live { .. }) }) }
+                waiting.push(Waiting { job, retry: retry.clone(), due_ns: now })
+            }
+            .Err(why) => { if why is .Closed { return } }
+        }
+    }
+}
+
+/// Tries one load; true when it failed and is tried again.
+priv fn run_load(seat: LoadSeat, mut w: Waiting) -> bool needs { EngineLoading, std.sys.Clock, std.Log } {
+    let error: awaaz.parakeet.AsrError = .Cancelled
+    match w.job.wanted {
+        .Live { latency } => match move try EngineLoading.load_live(w.job.directory, latency) {
+            .Ok(engine) => {
+                let _ = seat.done.send(.Loaded { done: .Live { latency, engine: .Ok(move engine) } })
+                return false
+            }
+            .Err(failure) => { error = failure }
+        }
+        .Whole => match move try EngineLoading.load_whole(w.job.directory) {
+            .Ok(engine) => {
+                let _ = seat.done.send(.Loaded { done: .Whole { engine: .Ok(move engine) } })
+                return false
+            }
+            .Err(failure) => { error = failure }
+        }
+    }
+    // ADR 0002 D32
+    if w.retry.next_wait(error) is .Some(seconds) {
+        std.Log.error("unified models failed to load, attempt ${w.retry.attempt}, trying again: ${error.description()}")
+        w.due_ns = std.sys.Clock.now() + (seconds * 1e9).to_u64()
+        return true
+    }
+    std.Log.error("unified models failed to load: ${error.description()}")
+    let done: Loaded = match w.job.wanted {
+        .Live { latency } => .Live { latency, engine: .Err(error) }
+        .Whole => .Whole { engine: .Err(error) }
+    }
+    let _ = seat.done.send(.Loaded { done })
+    false
+}

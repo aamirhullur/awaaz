@@ -1,0 +1,50 @@
+namespace awaaz.hear
+
+priv fn heard_in(locale: str) -> str needs { awaaz.speech.SpeechRecognizing } fails { awaaz.speech.RecognitionError } {
+    awaaz.speech.SpeechRecognizing.start(locale, [])?
+    awaaz.speech.SpeechRecognizing.finish()?.text
+}
+
+test "English goes to Unified and everything else to Apple" {
+    let unified = engine_saying(["unified", "unified"])
+    defer std.sync.Shared.release_mutex(move unified)
+    let apple = engine_saying(["apple", "apple"])
+    defer std.sync.Shared.release_mutex(move apple)
+    provide { std.sys.Clock.Live, NeverStopped, FakeApple(apple), FakeEnglish(unified), RoutedRecognizer } {
+        assert heard_in("en_US")? == "unified"
+        assert heard_in("de_DE")? == "apple"
+        assert heard_in("en_IN")? == "unified"
+    }
+}
+
+test "a build without Unified hears everything with Apple" {
+    let unified = engine_saying([])
+    defer std.sync.Shared.release_mutex(move unified)
+    std.sync.Shared.with_mutex(unified, { mut s => { s.has_models = false } })
+    let apple = engine_saying(["apple"])
+    defer std.sync.Shared.release_mutex(move apple)
+    provide { std.sys.Clock.Live, NeverStopped, FakeApple(apple), FakeEnglish(unified), RoutedRecognizer } { assert heard_in("en_US")? == "apple" }
+}
+
+// ADR 0002 D134
+test "a refused English take is not handed to Apple" {
+    let unified = engine_saying(["unified"])
+    defer std.sync.Shared.release_mutex(move unified)
+    std.sync.Shared.with_mutex(unified, { mut s => { s.refusals = 1 } })
+    let apple = engine_saying(["apple"])
+    defer std.sync.Shared.release_mutex(move apple)
+    provide { std.sys.Clock.Live, NeverStopped, FakeApple(apple), FakeEnglish(unified), RoutedRecognizer } {
+        assert (try awaaz.speech.SpeechRecognizing.start("en_US", [])) == .Err(.ModelsPreparing)
+        assert (try awaaz.speech.SpeechRecognizing.finish()) == .Err(.NotStarted)
+        assert heard_in("en_US")? == "unified"
+        assert std.sync.Shared.with_mutex(apple, { mut s => s.taken }) == 0
+    }
+}
+
+test "without Apple's engine another language is refused by name" {
+    let unified = engine_saying([])
+    defer std.sync.Shared.release_mutex(move unified)
+    provide { std.sys.Clock.Live, NeverStopped, NoApple, FakeEnglish(unified), RoutedRecognizer } {
+        assert (try awaaz.speech.SpeechRecognizing.start("fr_FR", [])) == .Err(.LocaleUnsupported { locale: "fr_FR" })
+    }
+}
