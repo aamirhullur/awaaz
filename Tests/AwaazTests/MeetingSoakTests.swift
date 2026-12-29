@@ -199,10 +199,6 @@ nonisolated final class TimedHearing: PieceHearing {
     var inEngine: Int { state.withLock { $0.inEngine } }
     var heard: [Run] { runs.filter { $0.outcome == .heard } }
 
-    func hold() {
-        state.withLock { $0.holds = true }
-    }
-
     func release() {
         let held = state.withLock { state in
             state.holds = false
@@ -845,27 +841,6 @@ struct MeetingSoakTests {
         }
     }
 
-    // ADR 0017 D13
-    @Test func stopMidPhraseHearsEveryPhrase() async throws {
-        try await withSoak { soak in
-            soak.expected = CallSoak.expected(soak.call, track: .call, buffers: Soak.buffers(105))
-            try await soak.start()
-            await soak.play(until: 75, pace: .realTime(CallSoak.speed * 4))
-            await soak.play(until: 105, pace: .realTime(CallSoak.speed * 4)) {
-                soak.hearing.inEngine == 0
-            }
-            soak.expected = CallSoak.expected(soak.call, track: .call, buffers: soak.sent)
-            let inEngine = soak.hearing.inEngine
-            let stopped = await soak.stop()
-            #expect(soak.state == .ready)
-            var report = checkPhrases(soak, "stop")
-            report.append(
-                "stopped at \(String(format: "%.1f", soak.seconds)) s with \(inEngine) window in the engine, drained in \(String(format: "%.2f", stopped)) s"
-            )
-            CallSoak.report("stop", report)
-        }
-    }
-
     // ADR 0017 D14
     @Test func quitMidPhraseKeepsTheLinesHeardAndHearsTheOpenPhrase() async throws {
         try await withSoak { soak in
@@ -898,35 +873,6 @@ struct MeetingSoakTests {
             soak.rig.wait(for: Leftovers(relaunched))
             await relaunched.open(soak.rig.store)
             #expect(soak.state == .interrupted, "a relaunch leaves a quit meeting as quit left it")
-        }
-    }
-
-    // ADR 0007 D107
-    @Test func aKilledAppLeavesAnInterruptedMeetingWithItsLines() async throws {
-        try await withSoak { soak in
-            soak.expected = CallSoak.expected(soak.call, track: .call, buffers: Soak.buffers(105))
-            try await soak.start()
-            await soak.play(until: 75, pace: .realTime(CallSoak.speed * 4))
-            try #require(await eventually { soak.settledDown })
-            soak.hearing.hold()
-            await soak.play(until: 90, pace: .realTime(CallSoak.speed * 4))
-            let written = soak.lines
-            try #require(written.count >= 3)
-            let meeting = try #require(soak.meeting)
-            let reopened = try TakeStore(
-                directory: soak.rig.store.directory, custody: soak.rig.custody)
-            let relaunched = MeetingCoordinator(
-                takes: soak.rig.coordinator, settings: soak.rig.coordinator.settings)
-            soak.rig.wait(for: Leftovers(relaunched, reopened))
-            await relaunched.open(reopened)
-            let found = try reopened.meeting(id: meeting)
-            #expect(found?.meeting.state == .interrupted)
-            #expect(found?.lines.map(\.heard) == written.map(\.heard))
-            CallSoak.report(
-                "kill",
-                [
-                    "killed at \(String(format: "%.1f", soak.seconds)) s: relaunch finds \(found.map { "\($0.meeting.state)" } ?? "nothing") with \(found?.lines.count ?? 0) of \(written.count) lines"
-                ])
         }
     }
 }

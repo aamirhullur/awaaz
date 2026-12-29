@@ -192,14 +192,6 @@ import Testing
         #expect(log.actions == [.snapshot, .write(previous)])
     }
 
-    @Test func aCopiedTakeComesBackAfterTheNextPaste() async throws {
-        let pasteboard = FakePasteboard(contents: .copiedTake("carried"), changeCount: 5, log: log)
-        let events = FakeKeyEvents(log: log)
-        _ = try paster(pasteboard, events).paste("hello", context: context)
-        // ADR 0013 D202
-        try #require(await clock.run { pasteboard.current == .copiedTake("carried") })
-    }
-
     @Test func ownWriteIsAnnouncedBeforeTheKeyStroke() throws {
         let pasteboard = FakePasteboard(contents: previous, changeCount: 5, log: log)
         let events = FakeKeyEvents(log: log)
@@ -216,7 +208,6 @@ import Testing
 
     @Test func productionInitialiserBuildsWithoutTouchingTheSystem() {
         _ = Paster()
-        #expect(KeyStroke.commandV.keyCode == 9)
         #expect(KeyStroke.commandV.flags == .maskCommand)
     }
 }

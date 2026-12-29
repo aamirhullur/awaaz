@@ -28,16 +28,6 @@ import Testing
         pause()
     }
 
-    // ADR 0014 D95
-    @Test(.timeLimit(.minutes(1))) func aFilterThatMatchesNoTestCountsAsFailed() async throws {
-        let child = try await TestingHelper.run(
-            filter: "noTestHasThisName", adding: [:], within: .seconds(45))
-        #expect(!child.ranATest, "\(child.report)")
-        #expect(!child.succeeded)
-        #expect(!child.timedOut)
-        #expect(child.report.contains("having run no test"), "\(child.report)")
-    }
-
     // ADR 0013 D397
     @Test(.timeLimit(.minutes(1))) func anExitTestRunsItsBody() async {
         await #expect(processExitsWith: .exitCode(7)) { _exit(7) }

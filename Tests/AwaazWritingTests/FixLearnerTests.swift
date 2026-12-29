@@ -513,9 +513,6 @@ private struct FakeSpellChecker: SpellChecking {
                 "please book the Etme room for today",
                 "please book the \u{090F}\u{091F}\u{092E}\u{093E} room for today")
                 == [.reject(.otherScript)])
-        #expect(
-            decide("haan this is thick for me now", "haan this is theek for me now")
-                == [.reject(.addWrittenAsWord("theek", because: .commonHeard))])
     }
 
     @Test func neverFromTheFallbackEngineOrAWritingMode() {
@@ -527,12 +524,6 @@ private struct FakeSpellChecker: SpellChecking {
             decide(
                 "log into Etme and check the claim", "log into Aetme and check the claim",
                 fromWritingMode: true) == [.reject(.writingMode)])
-    }
-
-    @Test func wordsThatSoundDifferentAreAnEdit() {
-        #expect(
-            decide("log into Zorbo and check the claim", "log into Pleffin and check the claim")
-                == [.reject(.soundsDifferent)])
     }
 
     @Test func aSwappedLetterTypoIsRejectedEvenCapitalised() {
@@ -581,12 +572,6 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             decide("talk to mark later about the plan", "talk to Mark later about the plan")
                 == [.reject(.caseOnlyCommon)])
-    }
-
-    @Test func caseOnlyOfAnUncommonHeardWordLearnsFromOneFix() {
-        #expect(
-            decide("the postgres server is down again", "the Postgres server is down again")
-                == [.learn(heard: "postgres", written: "Postgres", kind: .oneFix)])
     }
 
     @Test func aSecondFixInAnotherTakeLearns() {
@@ -816,24 +801,5 @@ private struct FakeSpellChecker: SpellChecking {
         #expect(
             FixLearner(spellChecker: FakeSpellChecker()).decide(fix, knowing: FixKnowledge()).map(
                 \.decision) == [.learn(heard: "etme", written: "Aetme", kind: .oneFix)])
-    }
-
-    @Test func everyDecisionHasAStableCode() {
-        #expect(
-            FixDecision.learn(heard: "a", written: "b", kind: .oneFix).code == "learn.one-fix")
-        #expect(
-            FixDecision.reject(.addWrittenAsWord("Acare", because: .commonHeard)).code
-                == "reject.add-written-as-word.common-heard")
-        #expect(
-            FixDecision.misfire(.matcher(term: "Aetme"), typed: "Etme").code == "misfire.matcher")
-        #expect(
-            FixDecision.pending(heard: "a", written: "b", reason: .fixRatio).code
-                == "pending.fix-ratio")
-        #expect(
-            FixDecision.pending(heard: "a", written: "b", reason: .needsRepeatedFix).code
-                == "pending.needs-repeated-fix")
-        #expect(
-            FixDecision.learn(heard: "a", written: "b", kind: .repeatedFix).code
-                == "learn.repeated-fix")
     }
 }

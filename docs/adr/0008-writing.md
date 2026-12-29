@@ -524,9 +524,9 @@ What the transcriber puts after a command that is dropped with it.
 
 ### D90. Scratch that removes to sentence end
 
-Where: `Sources/AwaazWriting/SpokenCommands.swift` (sentencePunctuation)
+Where: `Sources/AwaazWriting/SpokenCommands.swift` (sentencePunctuation, sentenceEnd(at:in:), isInitials, neverLast)
 
-What ends a sentence in the text; "scratch that" removes back to the last one.
+What ends a sentence in the text; "scratch that" removes back to the last one. A mark ends a sentence only when a space follows it, so the stop in "3.5" or "example.com" does not. A full stop never ends one after a title or "e.g.", and after "etc." or initials such as "p.m." it does not when the next word is in lower case ("3 p.m. on Friday" goes on). "3 p.m. Then" does end there, as does any stop after an ordinary word, whatever follows ("Keep this. iPhone is broken."): when it could be either, less is removed.
 
 ### D91. Command only when not longer phrase
 
@@ -548,7 +548,7 @@ Letters and digits make words; an apostrophe does too when it sits between two o
 
 ### D94. Typed rule counts when matcher writes it
 
-Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (aTypedRuleTheMatcherWroteForCountsAFiring)
+Where: `Tests/AwaazTests/TakeCoordinatorLearningTests.swift` (TakeCoordinatorLearningTests.aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring)
 
 A typed rule is given to the matcher too: when the matcher writes its word first, the rule still counts as fired.
 

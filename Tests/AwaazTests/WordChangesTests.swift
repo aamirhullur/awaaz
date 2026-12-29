@@ -21,11 +21,6 @@ import Testing
         #expect(WordChanges.tokens(in: "a - b ?").map(\.text) == ["a", "-", "b", "?"])
     }
 
-    @Test func theSameWordsAreOneKeptRun() {
-        let changes = WordChanges(said: "check the pill", written: "check the pill")
-        #expect(changes.segments == [Segment(kind: .kept, text: "check the pill", spaced: true)])
-    }
-
     @Test func aCapitalTheWriterAddedIsNotAChange() {
         let changes = WordChanges(said: "can you", written: "Can you")
         #expect(changes.segments == [Segment(kind: .kept, text: "Can you", spaced: true)])

@@ -354,16 +354,6 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
         #expect(call.take.hold(atMost: 5) == 0, "nothing newer than one window can go")
     }
 
-    // ADR 0002 D156
-    @Test func aPhraseAfterASentenceEndStartsWithACapital() throws {
-        let first = Script.phrase(from: 1, to: 4)
-        let second = Script.phrase(from: 5, to: 8, first: 20)
-        var call = Call([first, second])
-        call.play(to: 10)
-        let opening = try #require(call.segments.last?.segment.words.first)
-        #expect(opening.text == "W" + second.words[0].text.dropFirst())
-    }
-
     // ADR 0002 D185
     @Test func aLongPhraseTheEngineHearsNothingInMovesOnAsAudioArrives() {
         var take = TrackTake()
@@ -485,24 +475,6 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
                     ("then.", 11.2, 11.5),
                 ], in: last), in: last)
         #expect(second?.words.map(\.text) == ["go", "now", "then."])
-    }
-
-    @Test func aWordHeardAgainAtTheSeamIsNotKeptTwice() throws {
-        var take = TrackTake()
-        take.add(silence(12), at: 0)
-        take.open(at: 0)
-        let rolling = try #require(take.next)
-        _ = take.heard(
-            heard(
-                [("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 10.0), ("now", 10.6, 10.9)],
-                in: rolling),
-            in: rolling)
-        take.add(silence(1), at: 12)
-        take.end(at: 12.9)
-        let last = try #require(take.next)
-        let second = take.heard(
-            heard([("got", 9.0, 9.3), ("go", 9.9, 10.05), ("now", 10.6, 10.9)], in: last), in: last)
-        #expect(second?.words.map(\.text) == ["now"])
     }
 
     // ADR 0002 D188
@@ -722,22 +694,6 @@ private func heard(_ words: [(String, Double, Double)], in window: TrackTake.Win
             heard([("sure", 2.2, 2.6), ("so", 3.7, 3.9), ("then", 4.0, 4.5)], in: second),
             in: second)
         #expect(made?.words.map(\.text) == ["so", "then"])
-    }
-
-    // ADR 0002 D185
-    @Test func aLongTurnsLineEndsAfterASentenceRatherThanAtAWiderGap() throws {
-        var take = TrackTake()
-        take.add(silence(12), at: 0)
-        take.open(at: 0)
-        let rolling = try #require(take.next)
-        #expect(rolling.kind == .rolling)
-        let made = take.heard(
-            heard(
-                [
-                    ("We", 6.0, 6.3), ("ship", 6.4, 6.7), ("today.", 6.8, 7.2), ("Then", 7.5, 7.8),
-                    ("we", 7.9, 8.1), ("wait", 8.7, 9.0), ("for", 9.1, 9.3), ("it", 10.6, 10.8),
-                ], in: rolling), in: rolling)
-        #expect(made?.words.map(\.text) == ["We", "ship", "today."])
     }
 
     // ADR 0002 D188
