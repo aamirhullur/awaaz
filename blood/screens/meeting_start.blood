@@ -1,0 +1,79 @@
+/// The header of the list: the title, and what starts or stops a recording.
+namespace awaaz.screens
+
+/// A start's own size: the button, and what it says went wrong.
+fn start_size(mut v: ui.View<MeetingsMsg>, start: awaaz.models.MeetingStart, is_main: bool, control: awaaz.models.MeetingStartControl) -> ui.Size {
+    let font = awaaz.look.Control.FONT
+    let symbol = if is_main { awaaz.look.symbol_box(font.size * awaaz.look.SMALL_SYMBOL) + awaaz.look.Control.SYMBOL_GAP } else { 0.0 }
+    let size = ui.Size { w: wide(mut v, start.title, font) + symbol + 2.0 * awaaz.look.Control.PADDING, h: awaaz.look.Control.HEIGHT }
+    if start.failure is .Some(failure) {
+        let gap = awaaz.look.PageHeader.SUBTITLE_GAP
+        size.w = std.num.max(size.w, wide(mut v, failure, awaaz.look.PageHeader.SUBTITLE))
+        size.h += gap + awaaz.look.PageHeader.SUBTITLE.line()
+        if control.opens_microphone_settings {
+            size.w = std.num.max(size.w, wide(mut v, awaaz.models.MeetingMenu.MICROPHONE_SETTINGS_TITLE, font) + 2.0 * awaaz.look.Control.PADDING)
+            size.h += gap + awaaz.look.Control.HEIGHT
+        }
+    }
+    size
+}
+
+// ADR 0011 D398
+/// The title is at the top and the starts at the bottom, side by side where there is room for both.
+fn meetings_header(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, control: awaaz.models.MeetingStartControl, width: f32) {
+    let gap = awaaz.look.PageHeader.SUBTITLE_GAP
+    let between = awaaz.look.PageHeader.ACTIONS_GAP
+    let figures = awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }
+    let subtitle = if m.has_meetings() { meetings_subtitle(m) } else { "" }
+    let title = Page.Meetings.title()
+    let title_width = std.num.max(awaaz.look.tracked_width(mut v, title, awaaz.look.PageHeader.TITLE, awaaz.look.PageHeader.TITLE_TRACKING), wide(mut v, subtitle, figures))
+    let main = start_size(mut v, control.main, true, control)
+    let hand = if control.by_hand is .Some(start) { start_size(mut v, start, false, control) } else { ui.Size { w: 0.0, h: 0.0 } }
+    let has_hand = control.by_hand is .Some(_)
+    let room = width - 2.0 * awaaz.look.Window.PAGE_MARGIN - title_width - awaaz.look.Spacing.LG
+    let beside = main.w + if has_hand { hand.w + between } else { 0.0 }
+    let is_stacked = has_hand && std.num.max(beside, wide(mut v, control.line, figures)) > room
+    let starts = if is_stacked { main.h + between + hand.h } else { std.num.max(main.h, hand.h) }
+    let actions = starts + gap + figures.line()
+    let words = awaaz.look.PageHeader.TITLE.line() + if subtitle.is_empty() { 0.0 } else { gap + figures.line() }
+    let line = fitted_middle(mut v, control.line, figures, room)
+    let bottom = awaaz.look.PageHeader.BOTTOM - if m.has_meetings() { awaaz.look.Panel.EDGE_WIDTH } else { 0.0 }
+    v.row("header", ui.Box { gap: awaaz.look.Spacing.LG, pad: ui.Insets { left: awaaz.look.Window.PAGE_MARGIN, top: awaaz.look.PageHeader.TOP, right: awaaz.look.Window.PAGE_MARGIN, bottom } }) { mut v =>
+        v.col("words", ui.Box { gap }) { mut v =>
+            l.tracked(mut v, "title", title, awaaz.look.PageHeader.TITLE, awaaz.look.PageHeader.TITLE_TRACKING, l.text_primary())
+            v.describe_heading()
+            if !subtitle.is_empty() { l.text(mut v, "subtitle", subtitle, figures, l.text_secondary()) }
+        }
+        v.col("actions", ui.Box { w: .Hug, gap, align: .End, pad: ui.Insets { top: std.num.max(words - actions, 0.0) } }) { mut v =>
+            if is_stacked {
+                v.col("starts", ui.Box { w: .Hug, gap: between, align: .End }) { mut v => both_starts(l, mut v, control) }
+            } else {
+                v.row("starts", ui.Box { w: .Hug, gap: between }) { mut v => both_starts(l, mut v, control) }
+            }
+            l.text(mut v, "meetings.recordLine", line, awaaz.look.PageHeader.SUBTITLE, l.text_secondary())
+        }
+    }
+    if m.has_meetings() { l.divider_line(mut v, "divider", l.page()) }
+}
+
+fn both_starts(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, control: awaaz.models.MeetingStartControl) {
+    // ADR 0017 D50
+    if control.by_hand is .Some(start) { one_start(l, mut v, "meetings.recordByHand", start, awaaz.look.ButtonSpec {}, control) }
+    let stops = control.main.press == .Some(.Stop)
+    let spec = awaaz.look.ButtonSpec {
+        kind: if stops { .Secondary } else { .Primary }, enabled: control.main.press is .Some(_)
+        symbol: if stops { awaaz.look.Symbol.STOP_RECORDING } else { awaaz.look.Symbol.RECORD }
+    }
+    one_start(l, mut v, "meetings.record", control.main, spec, control)
+}
+
+fn one_start(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, key: str, start: awaaz.models.MeetingStart, spec: awaaz.look.ButtonSpec, control: awaaz.models.MeetingStartControl) {
+    v.col(key, ui.Box { w: .Hug, gap: awaaz.look.PageHeader.SUBTITLE_GAP, align: .End }) { mut v =>
+        l.button(mut v, "press", start.title, spec, match start.press { .Some(press) => .Start(press.clone()), .None => .Start(.Stop) })
+        // ADR 0017 D52
+        if start.failure is .Some(failure) {
+            l.text(mut v, "failure", failure, awaaz.look.PageHeader.SUBTITLE, l.danger())
+            if control.opens_microphone_settings { l.button(mut v, "settings", awaaz.models.MeetingMenu.MICROPHONE_SETTINGS_TITLE, awaaz.look.ButtonSpec {}, .MicrophoneSettings) }
+        }
+    }
+}

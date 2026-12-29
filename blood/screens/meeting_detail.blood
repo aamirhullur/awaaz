@@ -1,0 +1,187 @@
+/// One meeting: who was on it, what each voice said, and the lines a search found.
+namespace awaaz.screens
+
+/// From the page's edge to a paragraph's.
+const DETAIL_INSET: f32 = awaaz.look.Window.PAGE_MARGIN - awaaz.look.Journal.ROW_PADDING
+
+// ADR 0011 D370
+fn meeting_detail(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, width: f32, now_ms: i64) {
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+    if page.renaming is .Some(_) {
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .Rename)
+        // A click anywhere else closes the popover, which lies over this.
+        let glass = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.clear()) })
+        v.stack("away.anchor", ui.Box.fixed(0.0, 0.0)) { mut v =>
+            v.rect("away", ui.Box { style: glass, ..ui.Box.fixed(width, AWAY_HEIGHT) })
+            v.on_click(.RenameCancelled)
+        }
+    }
+    detail_header(l, mut v, page, m, width, now_ms)
+    let .Some(open) = m.conversation else {
+        v.spacer("space", .Fill, .Fill)
+        return
+    }
+    let pad = ui.Insets.xy(DETAIL_INSET, awaaz.look.Spacing.LG)
+    let inner = width - 2.0 * (DETAIL_INSET + awaaz.look.Journal.ROW_PADDING) - awaaz.look.Journal.TIME_COLUMN_WIDTH - awaaz.look.Journal.COLUMN_GAP
+    if m.is_searching() {
+        v.scroll("meetings.results", ui.Box { h: .Fill, pad }) { mut v => results(l, mut v, m, open, inner) }
+    } else {
+        v.scroll("meetings.transcript", ui.Box { h: .Fill, pad }) { mut v => transcript(l, mut v, page, m, open, inner) }
+    }
+}
+
+/// Taller than any screen.
+const AWAY_HEIGHT: f32 = 8000.0
+
+/// The line under the title.
+pub fn meeting_subtitle(m: awaaz.models.MeetingsModel, now_ms: i64) -> str {
+    if m.is_searching() { return if m.found.len() == 1 { "1 result" } else { "${m.found.len()} results" } }
+    let .Some(open) = m.conversation else { return "" }
+    let start = open.transcript.meeting.started_at_ms
+    let time = m.calendar.time(start)
+    if is_live(m) { return "Recording since $time" }
+    "${awaaz.models.HistorySection.title_of(m.calendar.start_of_day(start), now_ms, m.calendar)}, $time, ${awaaz.models.duration_label(open.duration())}"
+}
+
+fn is_live(m: awaaz.models.MeetingsModel) -> bool { if m.conversation is .Some(open) { !m.is_searching() && open.transcript.meeting.state is .Recording } else { false } }
+
+fn detail_header(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, width: f32, now_ms: i64) {
+    let arrow = awaaz.look.Window.DAY_ARROW_SIZE
+    let margin = awaaz.look.Window.PAGE_MARGIN
+    let gap = awaaz.look.Spacing.XXS
+    let title: str = if m.conversation is .Some(open) { open.title() } else { "" }
+    let subtitle = meeting_subtitle(m, now_ms)
+    let live = is_live(m)
+    let figures = awaaz.look.Type { digits: true, ..awaaz.look.PageHeader.SUBTITLE }
+    let t = awaaz.look.Journal.TITLE
+    let tracking = awaaz.look.Journal.TITLE_TRACKING
+    let title_width = awaaz.look.tracked_width(mut v, title, t, tracking)
+    let dot = if live { awaaz.look.Meetings.LIVE_DOT + LIVE_GAP } else { 0.0 }
+    let words = std.num.max(title_width + gap, wide(mut v, subtitle, figures) + dot)
+    let font = awaaz.look.Control.FONT
+    let copy = if page.copied { "Copied" } else { "Copy as Markdown" }
+    let actions = wide(mut v, copy, font) + awaaz.look.symbol_box(font.size * awaaz.look.SMALL_SYMBOL) + awaaz.look.Control.SYMBOL_GAP + wide(mut v, "Delete", font) + 4.0 * awaaz.look.Control.PADDING + awaaz.look.Spacing.SM
+    let room = width - 2.0 * margin
+    let fit = HeaderFit.of(room, words, actions)
+    // ADR 0011 D423
+    let title_line = t.line()
+    if fit.is_stacked && title_width > room - gap {
+        let scale = std.num.max((room - gap) / title_width, awaaz.look.Meetings.TITLE_NARROWEST_SCALE)
+        t.size *= scale
+        tracking *= scale
+        title = fitted(mut v, title, t, tracking, room - gap)
+        title_line = std.num.max(t.line(), arrow)
+    }
+    let bottom = awaaz.look.Journal.HEADER_BOTTOM - awaaz.look.Panel.EDGE_WIDTH
+    v.col("header", ui.Box { pad: ui.Insets { top: awaaz.look.PageHeader.TOP } }) { mut v =>
+        // The arrow hangs in the margin.
+        v.row("line", ui.Box { align: .End, pad: ui.Insets { left: margin - arrow, right: margin, bottom: if fit.is_stacked { awaaz.look.Spacing.MD } else { bottom } } }) { mut v =>
+            v.col("words", ui.Box { gap: awaaz.look.Journal.SUBTITLE_GAP }) { mut v =>
+                v.row("title", ui.Box { w: .Hug, h: .Fixed(title_line), align: .Center, gap }) { mut v =>
+                    v.row("meetings.back", ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(arrow, arrow) }) { mut v => l.symbol(mut v, "symbol", awaaz.look.Symbol.PREVIOUS_DAY, awaaz.look.Font.PAGE_TITLE, l.text_secondary()) }
+                    v.describe_label("All meetings")
+                    v.on_click(.Back)
+                    l.tracked(mut v, "text", title, t, tracking, l.text_primary())
+                    v.describe_heading()
+                }
+                v.row("subtitle", ui.Box { align: .Center, pad: ui.Insets { left: arrow } }) { mut v =>
+                    if live {
+                        v.row("dot", ui.Box { w: .Hug, pad: ui.Insets { right: LIVE_GAP } }) { mut v => live_dot(l, mut v) }
+                        let word: u64 = "Recording".len()
+                        let w = wide(mut v, subtitle, figures) + 1.0
+                        marked_text(l, mut v, "text", subtitle, [awaaz.models.TextPart { lo: 0, hi: word }], figures, 0.0, w, l.text_secondary(), MarkLook { ink: l.listening() })
+                    } else { l.text(mut v, "text", subtitle, figures, l.text_secondary()) }
+                }
+            }
+            if !fit.is_stacked { v.row("tools", ui.Box { w: .Hug, gap: awaaz.look.Spacing.SM }) { mut v => detail_tools(l, mut v, page, m, copy, fit) } }
+        }
+        if fit.is_stacked {
+            v.row("tools", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: margin, right: margin, bottom } }) { mut v => detail_tools(l, mut v, page, m, copy, fit) }
+        }
+    }
+    l.divider_line(mut v, "divider", l.page())
+}
+
+fn detail_tools(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, copy: str, fit: HeaderFit) {
+    l.button(mut v, "meetings.copy", copy, awaaz.look.ButtonSpec { symbol: if page.copied { awaaz.look.Symbol.COPIED } else { awaaz.look.Symbol.COPY } }, .Copy)
+    l.button(mut v, "meetings.delete", "Delete", awaaz.look.ButtonSpec { kind: .Destructive, enabled: m.can_change_open() }, .Delete)
+    l.field(mut v, "meetings.search", "Search this meeting", m.query, fit.search_width, awaaz.look.FieldLook { symbol: awaaz.look.Symbol.SEARCH, focused: page.search_focused }, l.page()) { move text => .Query(move text) }
+}
+
+fn transcript(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, open: awaaz.models.MeetingConversation, inner: f32) {
+    let left = TEXT_LEFT - awaaz.look.Meetings.NAME_WASH
+    v.col("about", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets { left, bottom: awaaz.look.Spacing.MD } }) { mut v =>
+        let calls = page.calendar_is_undecided && open.has_unnamed_voice()
+        people_line(l, mut v, open.people, PeopleLook { can_rename: m.can_change_open(), offers_calendar: calls, width: inner, on: l.page() }, m.suggestions, page.renaming, m.calendar.style)
+        if open.note() is .Some(note) {
+            let t = awaaz.look.Journal.META
+            v.row("meetings.note", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: awaaz.look.Meetings.NAME_WASH } }) { mut v =>
+                l.symbol(mut v, "symbol", awaaz.look.Symbol.NOT_LANDED, t, l.missed())
+                l.paragraph(mut v, "text", note, t, 0.0, 0.0, 0.0, l.text_secondary())
+            }
+        }
+    }
+    if open.turns.is_empty() {
+        v.row("none", ui.Box { pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING } }) { mut v => l.text(mut v, "text", awaaz.models.empty_line(open.transcript.meeting.state is .Recording), awaaz.look.Font.TAKE_TEXT, l.text_tertiary()) }
+    }
+    for i in 0..open.turns.len() {
+        let turn = open.turns[i]
+        v.col_ix(i, ui.Box {}) { mut v => whole_turn(l, mut v, page, m, open, turn, inner) }
+    }
+}
+
+/// A paragraph of the meeting, its speaker a button.
+fn whole_turn(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, open: awaaz.models.MeetingConversation, turn: awaaz.models.MeetingConversation.Turn, inner: f32) {
+    let is_revealed = false
+    if m.revealed is .Some(line) { for one in open.lines(turn) { is_revealed = is_revealed || one.id == line } }
+    let ground = if is_revealed { l.picked(l.page()) } else { l.page() }
+    turn_box(l, mut v, turn, is_revealed, awaaz.look.Meetings.TURN_PADDING - 1.0) { mut v =>
+        let place: NamePlace = .Turn(turn.id)
+        v.stack("speaker", ui.Box { h: .Fixed(awaaz.look.Meetings.SPEAKER.line()) }) { mut v =>
+            let asked = renaming_at(page.renaming, turn.voice, place)
+            let ink = if turn.voice == .You { l.listening() } else { l.text_secondary() }
+            let name = fitted(mut v, turn.speaker, awaaz.look.Meetings.SPEAKER, 0.0, inner)
+            let w = wide(mut v, name, awaaz.look.Meetings.SPEAKER)
+            name_button(l, mut v, name, "", awaaz.look.Meetings.SPEAKER, ink, ground, m.can_change_open(), asked is .Some(_), .AskName { voice: turn.voice, place })
+            if asked is .Some(renaming) { rename_popover(l, mut v, renaming, turn.speaker, m.offer(turn.voice), w / 2.0 + awaaz.look.Meetings.NAME_WASH, inner, awaaz.look.Meetings.SPEAKER.line()) }
+        }
+        let text = open.text(turn)
+        v.row("said", ui.Box { pad: ui.Insets { left: awaaz.look.Meetings.NAME_WASH } }) { mut v => l.paragraph(mut v, "text", text, awaaz.look.Font.TAKE_TEXT, awaaz.look.Journal.TEXT_LINE_SPACING, awaaz.look.Spacing.XS, awaaz.look.Spacing.XXS / 2.0, l.text_primary()) }
+        v.describe_label("${turn.speaker}, ${awaaz.models.MeetingConversation.clock(turn.start)}, $text")
+    }
+}
+
+/// A paragraph brings one point of `bottom` itself, the line spacing under its last line.
+/// The time, and `words` beside it, which begin `NAME_WASH` before the text.
+fn turn_box(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, turn: awaaz.models.MeetingConversation.Turn, is_revealed: bool, bottom: f32, words: |mut ui.View<MeetingsMsg>| -> ()) {
+    let style = v.style(ui.Style { bg: if is_revealed { .Some(l.picked(l.page())) } else { .None }, radius: awaaz.look.Journal.ROW_RADIUS, squircle: true })
+    let pad = ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Meetings.TURN_PADDING, right: awaaz.look.Journal.ROW_PADDING, bottom }
+    v.row("meetings.turn", ui.Box { gap: awaaz.look.Journal.COLUMN_GAP - awaaz.look.Meetings.NAME_WASH, pad, style }) { mut v =>
+        v.col("when", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH), pad: ui.Insets { top: 1.0 } }) { mut v => l.text(mut v, "time", awaaz.models.MeetingConversation.clock(turn.start), awaaz.look.Journal.TIME, l.text_tertiary()) }
+        v.col("words", ui.Box {}) { mut v => words(mut v) }
+    }
+}
+
+fn results(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, open: awaaz.models.MeetingConversation, inner: f32) {
+    if m.found.is_empty() {
+        v.row("none", ui.Box { pad: ui.Insets { left: TEXT_LEFT, right: awaaz.look.Journal.ROW_PADDING } }) { mut v => l.paragraph(mut v, "text", "No line says \"${m.query}\".", awaaz.look.Font.TAKE_TEXT, 0.0, 0.0, 0.0, l.text_tertiary()) }
+        return
+    }
+    let needle = awaaz.models.Needle.loose(awaaz.core.trimmed(m.query))
+    let mark = MarkLook { ink: l.text_primary(), ground: .Some(awaaz.look.wash(l.listening(), awaaz.look.Meetings.FOUND_OPACITY, l.page())) }
+    for i in 0..m.found.len() {
+        let turn = m.found[i]
+        let text = open.text(turn)
+        v.col_ix(i, ui.Box {}) { mut v =>
+            turn_box(l, mut v, turn, false, awaaz.look.Meetings.TURN_PADDING) { mut v =>
+                v.col("result", ui.Box { gap: awaaz.look.Spacing.XS, pad: ui.Insets { left: awaaz.look.Meetings.NAME_WASH } }) { mut v =>
+                    let speaker = fitted(mut v, turn.speaker, awaaz.look.Meetings.SPEAKER, 0.0, inner)
+                    l.text(mut v, "speaker", speaker, awaaz.look.Meetings.SPEAKER, if turn.voice == .You { l.listening() } else { l.text_secondary() })
+                    marked_text(l, mut v, "text", text, needle.places(text), awaaz.look.Font.TAKE_TEXT, awaaz.look.Journal.TEXT_LINE_SPACING, inner, l.text_primary(), mark)
+                }
+            }
+            v.describe_label("${turn.speaker}, ${awaaz.models.MeetingConversation.clock(turn.start)}, $text")
+            v.on_click(.Reveal(turn.id))
+        }
+    }
+}

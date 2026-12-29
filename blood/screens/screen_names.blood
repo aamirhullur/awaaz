@@ -1,0 +1,112 @@
+/// The pictures of SpeakerRenameSnapshotTests.
+namespace awaaz.screens
+
+const LONG_PERSON: str = "Maximiliana Theodora Castellanos-Wordsworth of the Platform Reliability Team"
+const ACCENTED_PERSON: str = "Zo\u{EB} \u{C5}ngstr\u{F6}m-\u{D8}vergaard"
+
+fn voice_of(number: u64) -> awaaz.models.MeetingConversation.Voice { .Speaker { id: Sample.asking_speaker_id(number) } }
+
+fn said_name(kind: awaaz.store.SpeakerClue.Kind, words: str, by: str, name: str) -> awaaz.models.SuggestedName {
+    awaaz.models.SuggestedName { name: name.clone(), reason: .Said { clue: awaaz.store.SpeakerClue { name: name.clone(), kind, line: 1, words: words.clone() }, by: by.clone() } }
+}
+
+fn sounds_like(name: str) -> awaaz.models.SuggestedName { awaaz.models.SuggestedName { name: name.clone(), reason: .SoundsLike } }
+
+fn picture_of_popover(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, voice: awaaz.models.MeetingConversation.Voice, name: str, lines: u64, offer: Option<view awaaz.models.SuggestedName>) {
+    let paper = v.style(ui.Style { bg: .Some(popover_face(l)) })
+    v.col("paper", ui.Box { h: .Fill, style: paper }) { mut v => rename_view(l, mut v, Renaming { voice, place: .People, draft: name.clone(), lines }, name, offer) }
+}
+
+fn person(voice: awaaz.models.MeetingConversation.Voice, name: str) -> awaaz.models.MeetingConversation.Person { awaaz.models.MeetingConversation.Person { voice, name: name.clone() } }
+
+fn picture_of_line(w: World, mut v: ui.View<MeetingsMsg>, people: [awaaz.models.MeetingConversation.Person], names: Map<std.Uuid, awaaz.models.SuggestedName>) {
+    let paper = v.style(ui.Style { bg: .Some(w.look.page()) })
+    let pad = awaaz.look.Spacing.LG
+    v.col("paper", ui.Box { h: .Fill, pad: ui.Insets { left: pad - awaaz.look.Meetings.NAME_WASH, top: pad, right: pad, bottom: pad }, style: paper }) { mut v =>
+        people_line(w.look, mut v, people, PeopleLook { can_rename: true, width: w.width - 2.0 * pad, on: w.look.page() }, names, .None, .American)
+    }
+}
+
+fn draw_names(name: str, w: World, mut v: ui.View<MeetingsMsg>) {
+    let l = w.look
+    match name {
+        "renamePopover" => picture_of_popover(l, mut v, voice_of(3), "Speaker 3", 2, .None)
+        "renamePopoverThem" => picture_of_popover(l, mut v, .Them, "Them", 5, .None)
+        "renamePopoverSuggestion" => {
+            let offer = sounds_like(LONG_PERSON)
+            picture_of_popover(l, mut v, voice_of(2), "Speaker 2", 4, .Some(offer))
+        }
+        "renamePopoverReason" => {
+            let offer = said_name(.Thanked, "Thanks, Tom", "Lena", "Tom Becker")
+            picture_of_popover(l, mut v, voice_of(3), "Speaker 3", 6, .Some(offer))
+        }
+        "reasons" => draw_reasons(l, mut v)
+        "peopleLineAsks" => {
+            let people = [person(.You, "You"), person(voice_of(2), "Lena"), person(voice_of(3), "Speaker 3"), person(voice_of(4), "Speaker 4")]
+            let names: Map<std.Uuid, awaaz.models.SuggestedName> = Map.new()
+            names.insert(Sample.asking_speaker_id(3), said_name(.Thanked, "Thanks, Tom", "Lena", "Tom Becker"))
+            picture_of_line(w, mut v, people, names)
+        }
+        "peopleLineSuggestions" => {
+            let people = [person(.You, "You"), person(voice_of(1), "Speaker 1"), person(voice_of(2), "Speaker 2"), person(voice_of(3), "Speaker 3"), person(voice_of(4), "Speaker 4"), person(voice_of(5), "Dee"), person(.Them, "Them")]
+            let names: Map<std.Uuid, awaaz.models.SuggestedName> = Map.new()
+            names.insert(Sample.asking_speaker_id(1), sounds_like("Cy"))
+            names.insert(Sample.asking_speaker_id(2), sounds_like("Cy"))
+            names.insert(Sample.asking_speaker_id(3), sounds_like(LONG_PERSON))
+            names.insert(Sample.asking_speaker_id(4), sounds_like(ACCENTED_PERSON))
+            picture_of_line(w, mut v, people, names)
+        }
+        "twentyVoices" => {
+            let people: Vec<awaaz.models.MeetingConversation.Person> = [person(.You, "You")]
+            let names: Map<std.Uuid, awaaz.models.SuggestedName> = Map.new()
+            for i in 1u64..=20 {
+                let id = sample_uuid("E2E00000-0000-4000-9300-0000000000${if i < 10 { "0" } else { "" }}$i")
+                people.push(person(.Speaker { id }, "Speaker $i"))
+                if i % 2 == 0 { names.insert(id, sounds_like(if i == 10 { ACCENTED_PERSON } else { "Person $i" })) }
+            }
+            picture_of_line(w, mut v, people, names)
+        }
+        _ => draw_name_washes(name, w, mut v)
+    }
+}
+
+fn draw_reasons(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>) {
+    let offers = [
+        said_name(.Introduced, "Hi, I'm Tom", "Lena", "Tom Becker")
+        said_name(.Asked, "Tom, can you go next", "You", "Tom Becker")
+        said_name(.Greeted, "Hi, Tom", "Speaker 2", "Tom Becker")
+        said_name(.Thanked, "Thanks, Tom", "Lena", "Tom Becker")
+        said_name(.Last, "Thanks, Raj", "Lena", "Tom Becker")
+        said_name(.Asked, "Maximiliana, could you tell everyone where the quarterly numbers for the pilot...", ACCENTED_PERSON, "Maximiliana Theodora Castellanos-Wordsworth of the Platform Team")
+    ]
+    let paper = v.style(ui.Style { bg: .Some(popover_face(l)) })
+    v.col("paper", ui.Box { h: .Fill, gap: awaaz.look.Spacing.LG, pad: ui.Insets.all(awaaz.look.Spacing.MD), style: paper }) { mut v =>
+        for i in 0..offers.len() { v.col_ix(i, ui.Box {}) { mut v => reason_view(l, mut v, offers[i], "Speaker 3", Sample.asking_speaker_id(3), awaaz.look.Meetings.RENAME_WIDTH - 2.0 * awaaz.look.Spacing.MD) } }
+    }
+}
+
+fn draw_name_washes(name: str, w: World, mut v: ui.View<MeetingsMsg>) {
+    let l = w.look
+    let t = awaaz.look.Meetings.SPEAKER
+    let wash = awaaz.look.Meetings.NAME_WASH
+    let pad = awaaz.look.Spacing.LG
+    let on = l.background()
+    let inner = w.width - 2.0 * pad
+    let paper = v.style(ui.Style { bg: .Some(on) })
+    v.col("paper", ui.Box { h: .Fill, gap: pad, pad: ui.Insets { left: pad - wash, top: pad, right: 0.0, bottom: pad }, style: paper }) { mut v =>
+        if name == "renameName" {
+            v.row("names", ui.Box { gap: pad - 2.0 * wash }) { mut v =>
+                let names: [(str, str, bool); 4] = [("Speaker 3", "", false), ("Speaker 3", "", true), ("You", "", true), ("Priya", ", and ", true)]
+                for i in 0..names.len() {
+                    let (shown, after, is_open) = names[i]
+                    v.row_ix(i, ui.Box { w: .Hug }) { mut v => name_button(l, mut v, shown, after, t, if shown == "You" { l.listening() } else { l.text_secondary() }, on, true, is_open, .RenameCancelled) }
+                }
+            }
+        } else {
+            let long = "Priya Sharma-Venkataraman from the Platform Reliability Team in Bengaluru"
+            people_line(l, mut v, [person(.You, "You"), person(voice_of(2), long), person(.Them, "Them")], PeopleLook { can_rename: true, width: inner, on }, Map.new(), .None, .American)
+            let shown = fitted(mut v, long, t, 0.0, inner)
+            v.row("open", ui.Box {}) { mut v => name_button(l, mut v, shown, "", t, l.text_secondary(), on, true, true, .RenameCancelled) }
+        }
+    }
+}

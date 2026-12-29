@@ -10,6 +10,20 @@ pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool ne
         "dictionary-snippets" => screen_dictionary(mut w, .Snippets)
         "dictionary-neverLearn" => screen_dictionary(mut w, .NeverLearn)
         "addWord-empty" | "addWord-filled" | "addWord-taken" | "addSnippet" | "editWord" | "removeAllLearned" => screen_dictionary_sheet(mut w, name)
+        "meeting" => screen_meeting_offers_calendar(mut w, store)
+        "meetings" => w.page = .Meetings
+        "meetings-empty" => screen_meetings_empty(mut w)
+        "meetings-interrupted" => screen_meeting_open(mut w, store, Sample.INTERRUPTED_MEETING)
+        "meetings-open" => screen_meeting_open(mut w, store, Sample.NAMED_MEETING)
+        "meetings-paragraphs" => screen_meeting_open(mut w, store, Sample.UNSORTED_MEETING)
+        "meetings-recording" => screen_meetings_recording(mut w, store, false)
+        "meetings-recording-open" => screen_meetings_recording(mut w, store, true)
+        "meetings-renamed" => screen_meetings_renamed(mut w, store)
+        "meetings-renaming" => screen_meetings_renaming(mut w, store)
+        "meetings-searched" => screen_meetings_searched(mut w, store)
+        "meetings-titled" => screen_meetings_titled(mut w, store, false)
+        "meetings-titled-open" => screen_meetings_titled(mut w, store, true)
+        "renamePopover" | "renamePopoverThem" | "renamePopoverSuggestion" | "renamePopoverReason" | "renameName" | "longName" | "reasons" | "peopleLineAsks" | "peopleLineSuggestions" | "twentyVoices" => {}
         "takes" => screen_takes(mut w)
         "takes-didNotLand" => screen_takes_did_not_land(mut w, store)
         "takes-fixBar" => screen_takes_fix(mut w, false)
@@ -32,6 +46,7 @@ fn page_body(w: World, mut v: ui.View<SnapMsg>) {
         .Today => v.scope("today", |move _: TodayMsg| -> SnapMsg { .Ignored }) { mut v => today_page(w.look, mut v, w.today, w.history, today_summary(w.history, w.vocabulary, w.now_ms), w.icons, page_width(w.width)) }
         .Dictionary => v.scope("dictionary", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_page(w.look, mut v, w.dictionary, w.vocabulary, w.history.calendar, w.now_ms, page_width(w.width)) }
         .Takes => v.scope("takes", |move _: TakesMsg| -> SnapMsg { .Ignored }) { mut v => takes_page(w.look, mut v, w.takes, w.history, w.icons, page_width(w.width)) }
+        .Meetings => v.scope("meetings", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => meetings_page(w.look, mut v, w.meetings, w.transcripts, w.start, w.icons, page_width(w.width), w.now_ms) }
         _ => {}
     }
 }
@@ -42,6 +57,7 @@ pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
         "controls" => draw_controls(w, mut v)
         name if name.starts_with("onboarding-") => draw_onboarding(w, mut v)
         "addWord-empty" | "addWord-filled" | "addWord-taken" | "addSnippet" | "editWord" | "removeAllLearned" => v.scope("sheet", |move _: DictionaryMsg| -> SnapMsg { .Ignored }) { mut v => dictionary_sheet(w.look, mut v, w.dictionary, w.vocabulary) }
+        "renamePopover" | "renamePopoverThem" | "renamePopoverSuggestion" | "renamePopoverReason" | "renameName" | "longName" | "reasons" | "peopleLineAsks" | "peopleLineSuggestions" | "twentyVoices" => v.scope("names", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => draw_names(name, w, mut v) }
         _ => main_window(w.look, mut v, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
     }
 }

@@ -18,6 +18,10 @@ pub struct World {
     pub dictionary: DictionaryPage = DictionaryPage {}
     /// The development app's tag beside the word.
     pub tag: str = ""
+    pub transcripts: awaaz.models.MeetingsModel
+    pub meetings: MeetingsPage = MeetingsPage {}
+    /// What the Meetings page's record button does.
+    pub start: awaaz.models.MeetingStartControl = awaaz.models.MeetingStartControl.new(.Idle, [], .EveryApp, .None, 0)
 }
 
 /// A picture answers to nothing.
@@ -30,5 +34,7 @@ pub fn World.of(store: awaaz.store.TakeStore, look: awaaz.look.Look, width: f32,
     history.reload(.Some(store), Sample.NOW_MS)
     let vocabulary = awaaz.models.VocabularyModel {}
     vocabulary.reload(.Some(store))
-    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history, onboarding: awaaz.models.OnboardingModel.new(awaaz.core.Hotkey.fn_globe()), vocabulary }
+    let transcripts = awaaz.models.MeetingsModel.new(awaaz.models.Calendar.utc())
+    transcripts.reload(.Some(store), Sample.NOW_MS)
+    World { look, width, height, now_ms: Sample.NOW_MS, icons: AppIcons.drawn(), history, onboarding: awaaz.models.OnboardingModel.new(awaaz.core.Hotkey.fn_globe()), vocabulary, transcripts }
 }

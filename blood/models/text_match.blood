@@ -34,6 +34,37 @@ pub fn Needle.is_in(n: Needle, text: str) -> bool {
     has_lowered(bytes, wanted)
 }
 
+/// The bytes of a text from `lo` up to `hi`.
+@derive(Copy, Eq, Show)
+pub struct TextPart { pub lo: u64, pub hi: u64 }
+
+/// Every place in `text` the search is found, in order and apart.
+pub fn Needle.places(n: Needle, text: str) -> Vec<TextPart> {
+    let out: Vec<TextPart> = []
+    let wanted: [u8] = n.folded
+    if wanted.is_empty() { return out }
+    let bytes: [u8] = text
+    let folded: Vec<u8> = Vec.with_capacity(bytes.len())
+    // Where in `text` each folded byte is from.
+    let from: Vec<u64> = Vec.with_capacity(bytes.len())
+    let at: u64 = 0
+    while at < bytes.len() {
+        let next = at + std.text.scalar_len(bytes[at])
+        fold_into(mut folded, text[at..next], n.skips_marks)
+        while from.len() < folded.len() { from.push(at) }
+        at = next
+    }
+    let lo: u64 = 0
+    while lo + wanted.len() <= folded.len() {
+        let hi = lo + wanted.len()
+        if std.bytes.eq(folded[lo..hi], wanted) {
+            out.push(TextPart { lo: from[lo], hi: if hi < from.len() { from[hi] } else { bytes.len() } })
+            lo = hi
+        } else { lo += 1 }
+    }
+    out
+}
+
 /// Whether `bytes` has `wanted` in it, the ASCII capitals of `bytes` read as small letters.
 pub fn has_lowered(bytes: [u8], wanted: [u8]) -> bool {
     if wanted.len() > bytes.len() { return false }

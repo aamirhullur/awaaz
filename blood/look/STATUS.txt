@@ -78,7 +78,6 @@ LEFT OUT
   - Takes: the filter's menu (the page answers OpenFilterMenu), the right-click menu, scrolling to scroll_request and following the day while scrolling, load_older at the end, a click
     with Command or Shift, the Delete, Space, Cmd-C and Cmd-F keys, the day swipe, the dictionary lines under an open take and HistoryHeard. The empty page shows a waveform where Swift has the menu bar's mark, and the app gives its words (TakesPage.empty_words). The app has to clear TakesPage.copied after a second.
   - The list draws every loaded row. HistoryModel reads 200 at a time; a list that builds only what shows is not done.
-  - sample.blood has the takes and the vocabulary, not the meetings of E2EFixture.
   - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps it and shortens the others.
 
 THE PILL (screens/pill_*.blood, mini_pill.blood, snap_pill.blood; the window's calls in appkit/pill_window.blood)
@@ -102,3 +101,18 @@ THE PILL (screens/pill_*.blood, mini_pill.blood, snap_pill.blood; the window's c
   - Both: animations, help tags, and the caret and selected text of a focused field. Every row is drawn. Row keys, double click, and Enter and Escape in the sheet are wired but
     no test sends real input.
   - Dictionary's row lines are half strength on every row; Swift's pictures show full ones on some rows. The line for now on Today can be a pixel wider or narrower.
+THE MEETINGS PAGE
+  Files: meetings_page (state, messages, list, empty page), meeting_start (header and record buttons), meeting_detail (open meeting, search), meeting_names (people line, names,
+    popover), meetings_update, meeting_text (cut and wrapped text, marked words), sample_meetings, screen_meetings, screen_names.
+  The app calls meetings_page and meetings_update, and does what the MeetingsWish says. After each message it also looks at MeetingsModel.suggesting (voiceprints to compare) and
+    scroll_request, and it clears MeetingsPage.copied after a second.
+  snap: every reference of MainWindowSnapshotTests/meetings*, SpeakerRenameSnapshotTests and CalendarCardSnapshotTests/meetingBefore ("meeting"). "meetings-renaming" is
+    ours: the popover over the page.
+  A box does not grow past a fixed one it is in: the popover's anchor is POPOVER_ROOM tall, or its ground has no height and is not drawn.
+  LEFT OUT
+  - Scrolling: to scroll_request, to the end of a recording when it opens, and after new lines. The engine has no effect for it, so MeetingsFeatureTests' scroll cases are not ported.
+    The app has to send LoadOlder when the end of the list shows. Every row is drawn, not only those in view.
+  - The Delete key and Cmd-F, tooltips, fades, selecting words of a paragraph, and the 4 points a name's click reaches above and below it.
+  - The popover is drawn in the window: no arrow, it does not turn upward near the bottom (the scroll view cuts it), and its field's text is not selected.
+  - A failure to start is one line where Swift allows two.
+  - SpeakerRenameSnapshotTests' check of the popover's height is not ported. MeetingLiveSnapshots is the menu bar's panel, not this page.

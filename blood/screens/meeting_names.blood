@@ -1,0 +1,253 @@
+/// The voices of a meeting: their names as buttons, the names offered for them, and the popover that names one.
+namespace awaaz.screens
+
+struct PeopleLook {
+    can_rename: bool
+    /// Ends the line with the offer to name the next calls from the calendar.
+    offers_calendar: bool = false
+    width: f32
+    on: ui.Color
+}
+
+/// One person of the line with the words around them, cut to what fits.
+struct PersonPart {
+    item: awaaz.models.PeopleItem
+    /// The name as it is shown.
+    name: str = ""
+    /// The name offered for the voice, without its question mark; empty for none.
+    offered: str = ""
+    before_width: f32 = 0.0
+    name_width: f32 = 0.0
+    width: f32
+    row: u64 = 0
+    left: f32 = 0.0
+}
+
+/// Before an offered name.
+const OFFER_GAP: f32 = 2.0 * awaaz.look.Meetings.NAME_WASH + awaaz.look.Spacing.SM
+
+/// The name a voice is offered, where it may take one.
+fn offer_of(suggestions: Map<std.Uuid, awaaz.models.SuggestedName>, voice: awaaz.models.MeetingConversation.Voice, can_rename: bool) -> Option<view awaaz.models.SuggestedName> from { suggestions } {
+    if !can_rename { return .None }
+    let .Speaker { id } = voice else { return .None }
+    suggestions.get_view(id)
+}
+
+/// The parts in rows, as SwiftUI's WrappingLine places them.
+fn people_parts<Msg>(mut v: ui.View<Msg>, people: [awaaz.models.MeetingConversation.Person], look: PeopleLook, suggestions: Map<std.Uuid, awaaz.models.SuggestedName>, style: awaaz.models.DateStyle) -> Vec<PersonPart> {
+    let t = awaaz.look.Journal.META
+    let out: Vec<PersonPart> = []
+    let (row, left) = (0u64, 0.0f32)
+    for item in awaaz.models.people_items(people.len, style) {
+        let part = PersonPart { item: item.clone(), width: wide(mut v, item.before, t) }
+        part.before_width = part.width
+        if item.person is .Some(index) {
+            let person = people[index]
+            let room = std.num.max(look.width - part.before_width, 0.0)
+            let more = 0.0f32
+            // The offer gives way before the name does.
+            if offer_of(suggestions, person.voice, look.can_rename) is .Some(offer) {
+                let question = wide(mut v, "?", t)
+                let after = wide(mut v, item.after, t)
+                part.name = fitted(mut v, person.name, t, 0.0, room)
+                part.name_width = wide(mut v, part.name, t)
+                let left_over = std.num.max(room - part.name_width - OFFER_GAP - after, 0.0)
+                part.offered = fitted(mut v, offer.name, t, 0.0, std.num.max(std.num.min(awaaz.look.Meetings.SUGGESTION_WIDTH, left_over) - question, 0.0))
+                more = OFFER_GAP + wide(mut v, part.offered, t) + question + after
+            } else {
+                // The name and the words after it are one text, cut as one.
+                let whole = "${person.name}${item.after}"
+                if wide(mut v, whole, t) > room {
+                    part.name = fitted(mut v, whole, t, 0.0, room)
+                    part.item.after = ""
+                } else {
+                    part.name = person.name.clone()
+                    more = wide(mut v, item.after, t)
+                }
+                part.name_width = wide(mut v, part.name, t)
+            }
+            part.width += part.name_width + more
+        }
+        if left > 0.0 && left + part.width > look.width {
+            row += 1
+            left = 0.0
+        }
+        part.row = row
+        part.left = left
+        left += part.width
+        out.push(part)
+    }
+    out
+}
+
+// ADR 0011 D373
+/// "With You, Priya, and Speaker 3". It begins `NAME_WASH` before the text, for the wash of the first name.
+fn people_line(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, people: [awaaz.models.MeetingConversation.Person], look: PeopleLook, suggestions: Map<std.Uuid, awaaz.models.SuggestedName>, renaming: Option<Renaming>, style: awaaz.models.DateStyle) {
+    let t = awaaz.look.Journal.META
+    let parts = people_parts(mut v, people, look, suggestions, style)
+    let rows = parts[parts.len() - 1].row + 1
+    let calendar_left = parts[parts.len() - 1].left + parts[parts.len() - 1].width + awaaz.look.Spacing.MD
+    let calendar_width = wide(mut v, CALENDAR_OFFER, t)
+    let is_beside = look.offers_calendar && rows == 1 && calendar_left + calendar_width <= look.width
+    v.col("meetings.people", ui.Box {}) { mut v =>
+        for row in 0..rows {
+            v.stack_ix(row, ui.Box { h: .Fixed(t.line()) }) { mut v =>
+                for i in 0..parts.len() { if parts[i].row == row {
+                    v.row_ix(i, ui.Box { w: .Hug, pad: ui.Insets { left: parts[i].left } }) { mut v => one_person(l, mut v, people, look, renaming, parts[i]) }
+                } }
+                for part in parts { if part.row == row { if part.item.person is .Some(index) {
+                    let person = people[index]
+                    if renaming_at(renaming, person.voice, .People) is .Some(open) {
+                        rename_popover(l, mut v, open, person.name, offer_of(suggestions, person.voice, look.can_rename), part.left + part.before_width + part.name_width / 2.0 + awaaz.look.Meetings.NAME_WASH, look.width, t.line())
+                    }
+                } } }
+                if is_beside { v.row("calendar", ui.Box { w: .Hug, pad: ui.Insets { left: calendar_left } }) { mut v => calendar_offer(l, mut v) } }
+            }
+        }
+        if look.offers_calendar && !is_beside { calendar_offer(l, mut v) }
+    }
+}
+
+const CALENDAR_OFFER: str = "Name your next calls from your calendar"
+
+fn calendar_offer(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>) {
+    v.row("meetings.calendar", ui.Box { w: .Hug, pad: ui.Insets { left: awaaz.look.Meetings.NAME_WASH } }) { mut v => l.text(mut v, "text", CALENDAR_OFFER, awaaz.look.Journal.META, l.accent()) }
+    v.describe_label(CALENDAR_OFFER)
+    v.on_click(.Calendar)
+}
+
+fn one_person(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, people: [awaaz.models.MeetingConversation.Person], look: PeopleLook, renaming: Option<Renaming>, part: PersonPart) {
+    let t = awaaz.look.Journal.META
+    let ink = l.text_secondary()
+    let wash = awaaz.look.Meetings.NAME_WASH
+    v.stack("part", ui.Box { w: .Hug, h: .Fixed(t.line()) }) { mut v =>
+        if !part.item.before.is_empty() { v.row("before", ui.Box { w: .Hug, pad: ui.Insets { left: wash } }) { mut v => l.text(mut v, "text", part.item.before, t, ink) } }
+        let .Some(index) = part.item.person else { return }
+        let person = people[index]
+        let has_offer = !part.offered.is_empty()
+        let asked = renaming_at(renaming, person.voice, .People)
+        v.row("name", ui.Box { w: .Hug, pad: ui.Insets { left: part.before_width } }) { mut v =>
+            name_button(l, mut v, part.name, if has_offer { "" } else { part.item.after }, t, ink, look.on, look.can_rename, asked is .Some(_), .AskName { voice: person.voice, place: .People })
+        }
+        if has_offer { if person.voice is .Speaker { id } {
+            v.row("offer", ui.Box { w: .Hug, pad: ui.Insets { left: part.before_width + part.name_width + OFFER_GAP } }) { mut v => offer_button(l, mut v, person.name, part, id, look.on) }
+        } }
+    }
+}
+
+fn renaming_at(renaming: Option<Renaming>, voice: awaaz.models.MeetingConversation.Voice, place: NamePlace) -> Option<view Renaming> from { renaming } {
+    if renaming is .Some(open) { if open.voice == voice && open.place == place { return .Some(open) } }
+    .None
+}
+
+/// A name that opens the popover, with the words after it. The wash of the pointer reaches `NAME_WASH` past the name on both sides.
+fn name_button<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, name: str, after: str, t: awaaz.look.Type, ink: ui.Color, on: ui.Color, enabled: bool, is_open: bool, move msg: Msg) {
+    let wash = awaaz.look.Meetings.NAME_WASH
+    let w = wide(mut v, name, t) + 2.0 * wash
+    let style = v.style(ui.Style {
+        bg: if is_open { .Some(l.picked(on)) } else { .None }, hover_bg: if enabled && !is_open { .Some(l.hover(on)) } else { .None }, pressed_bg: if enabled { .Some(l.picked(on)) } else { .None }
+        inherit_hover: true, radius: awaaz.look.Meetings.NAME_WASH_RADIUS, squircle: true
+    })
+    v.stack("meetings.person", ui.Box { w: .Hug, h: .Fixed(t.line()) }) { mut v =>
+        v.rect("wash", ui.Box { style, ..ui.Box.fixed(w, t.line()) })
+        v.row("name", ui.Box { w: .Hug, pad: ui.Insets { left: wash } }) { mut v => l.text(mut v, "text", "$name$after", t, ink) }
+    }
+    v.describe_label(name)
+    if enabled { v.on_click(move msg) }
+}
+
+// ADR 0011 D402
+/// "Tom Becker?", which names the voice so. It begins `NAME_WASH` before the text.
+fn offer_button(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, speaker: str, part: PersonPart, id: std.Uuid, on: ui.Color) {
+    let t = awaaz.look.Journal.META
+    let wash = awaaz.look.Meetings.NAME_WASH
+    let style = v.style(ui.Style { hover_bg: .Some(l.hover(on)), inherit_hover: true, radius: awaaz.look.Meetings.NAME_WASH_RADIUS, squircle: true })
+    let name = "${part.offered}?"
+    let w = wide(mut v, name, t)
+    v.stack("meetings.suggestion", ui.Box { w: .Hug, h: .Fixed(t.line()) }) { mut v =>
+        v.rect("wash", ui.Box { style, ..ui.Box.fixed(w + 2.0 * wash, t.line()) })
+        v.row("name", ui.Box { w: .Hug, pad: ui.Insets { left: wash } }) { mut v =>
+            l.text(mut v, "text", name, t, l.accent())
+            if !part.item.after.is_empty() { l.text(mut v, "after", part.item.after, t, l.text_secondary()) }
+        }
+    }
+    v.describe_label("Name $speaker as ${part.offered}")
+    v.on_click(.Accept(id))
+}
+
+/// Between a name and its popover.
+const POPOVER_GAP: f32 = 6.0
+/// Taller than any popover: a box does not grow past the one it is in.
+const POPOVER_ROOM: f32 = 400.0
+
+/// The popover under a name whose middle is `middle` from the left, inside `width`. `under` is how tall the name is.
+fn rename_popover(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, renaming: Renaming, name: str, offer: Option<view awaaz.models.SuggestedName>, middle: f32, width: f32, under: f32) {
+    let w = awaaz.look.Meetings.RENAME_WIDTH
+    let left = std.num.max(std.num.min(middle - w / 2.0, width - w), 0.0)
+    let face = popover_face(l)
+    let style = v.style(ui.Style {
+        overlay: true, bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.floating_edge(face)), radius: awaaz.look.Radius.MD, squircle: true
+        shadow_blur: awaaz.look.Panel.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Panel.SHADOW_OFFSET, shadow_alpha: l.panel_shadow()
+    })
+    v.stack("popover", ui.Box.fixed(left + w, under + POPOVER_ROOM)) { mut v =>
+        v.row("place", ui.Box { w: .Hug, align: .Start, pad: ui.Insets { left, top: under + POPOVER_GAP } }) { mut v =>
+            v.col("face", ui.Box { w: .Fixed(w), style }) { mut v => rename_view(l, mut v, renaming, name, offer) }
+        }
+    }
+}
+
+/// The window's own color, which a popover has.
+fn popover_face(l: awaaz.look.Look) -> ui.Color { l.pick(0xFFFFFF, 0x1E1E1E) }
+
+/// Whether the popover's name can be given: it is one, and another than now.
+fn can_give(name: str, draft: str) -> bool {
+    let typed = awaaz.models.typed_name(draft)
+    !typed.is_empty() && typed != name
+}
+
+// ADR 0011 D373
+fn rename_view(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, renaming: Renaming, name: str, offer: Option<view awaaz.models.SuggestedName>) {
+    let inner = awaaz.look.Meetings.RENAME_WIDTH - 2.0 * awaaz.look.Spacing.MD
+    let t = awaaz.look.Font.HISTORY_META
+    v.col("meetings.rename", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets.all(awaaz.look.Spacing.MD) }) { mut v =>
+        // ADR 0011 D402
+        if offer is .Some(offered) { if renaming.voice is .Speaker { id } { reason_view(l, mut v, offered, name, id, inner) } }
+        l.field(mut v, "meetings.rename.field", "Name", renaming.draft, inner, awaaz.look.FieldLook { focused: true }, popover_face(l)) { move text => .Draft(move text) }
+        v.col("about", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+            if renaming.voice == .Them { l.paragraph(mut v, "them", "$name is everyone else on the call, not yet sorted by voice.", t, 0.0, 0.0, 0.0, l.text_primary()) }
+            l.text(mut v, "lines", if renaming.lines == 1 { "Renames its one line." } else { "Renames all ${renaming.lines} lines of this voice." }, t, l.text_secondary())
+        }
+        v.row("buttons", ui.Box { gap: awaaz.look.Spacing.SM, justify: .End }) { mut v =>
+            l.button(mut v, "meetings.rename.cancel", "Cancel", awaaz.look.ButtonSpec {}, .RenameCancelled)
+            l.button(mut v, "meetings.rename.save", "Rename", awaaz.look.ButtonSpec { kind: .Primary, enabled: can_give(name, renaming.draft) }, .Rename)
+        }
+    }
+}
+
+// ADR 0011 D421
+/// The offered name with Use beside it, and the words of the talk it is from.
+fn reason_view(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, offered: awaaz.models.SuggestedName, speaker: str, id: std.Uuid, inner: f32) {
+    let t = awaaz.look.Font.HISTORY_META
+    let is_voice = offered.reason == .SoundsLike
+    let question = if is_voice { "Sounds like ${offered.name}" } else { "${offered.name}?" }
+    let use_width = wide(mut v, "Use", awaaz.look.Control.FONT) + 2.0 * awaaz.look.Control.PADDING
+    v.col("reason", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
+        v.row("question", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v =>
+            // The first line stands on the button's.
+            v.row("name", ui.Box { pad: ui.Insets { top: 8.0 } }) { mut v => marked_text(l, mut v, "text", question, [], t, 0.0, inner - use_width - 2.0 * awaaz.look.Spacing.SM, if is_voice { l.text_secondary() } else { l.text_primary() }, MarkLook { ink: l.accent() }) }
+            l.button(mut v, "meetings.rename.suggestion", "Use", awaaz.look.ButtonSpec {}, .Accept(id))
+            v.describe_label("Name $speaker as ${offered.name}")
+        }
+        if !is_voice {
+            let why = offered.why()
+            let marks: Vec<awaaz.models.TextPart> = []
+            if offered.words() is .Some(words) {
+                let quote = "\"$words\""
+                let at: Option<u64> = try why.find(quote)
+                if at is .Some(lo) { marks.push(awaaz.models.TextPart { lo, hi: lo + quote.len() }) }
+            }
+            marked_text(l, mut v, "meetings.rename.reason", why, marks, t, 0.0, inner, l.text_secondary(), MarkLook { ink: l.accent() })
+            if offered.line() is .Some(line) { v.on_click(.Reveal(line)) }
+        }
+    }
+}

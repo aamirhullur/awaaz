@@ -1,0 +1,217 @@
+/// The Meetings page: the meetings by day, or the one that is open.
+namespace awaaz.screens
+
+/// What the page itself remembers; the meetings are the `MeetingsModel`'s.
+pub struct MeetingsPage {
+    /// The open meeting was copied a moment ago. The app clears it after `Timing.COPIED_HOLD_MS`.
+    pub copied: bool = false
+    pub search_focused: bool = false
+    /// The calendar was never asked for, so the page may offer it.
+    pub calendar_is_undecided: bool = false
+    /// The voice that is being named.
+    pub renaming: Option<Renaming> = .None
+}
+
+@derive(Eq, Show)
+pub struct Renaming {
+    pub voice: awaaz.models.MeetingConversation.Voice
+    pub place: NamePlace
+    pub draft: str
+    /// How many lines the voice said.
+    pub lines: u64
+}
+
+/// Where the name that was clicked is.
+@derive(Copy, Eq, Show)
+pub enum NamePlace {
+    People
+    /// The paragraph with that first line.
+    Turn(i64)
+}
+
+/// What the person did.
+@derive(Eq, Show)
+pub enum MeetingsMsg {
+    Open(std.Uuid)
+    /// The end of the list came into view.
+    LoadOlder
+    Start(awaaz.models.MeetingPress)
+    MicrophoneSettings
+    Back
+    Escape
+    Query(str)
+    Copy
+    Delete
+    Calendar
+    /// A found line, or the one a reason quotes.
+    Reveal(i64)
+    AskName { voice: awaaz.models.MeetingConversation.Voice, place: NamePlace }
+    Draft(str)
+    Rename
+    RenameCancelled
+    Accept(std.Uuid)
+}
+
+/// What the app has to do for the page: what it cannot do itself.
+pub enum MeetingsWish {
+    None
+    /// Read the page again: `MeetingsModel.asked`, then `answered`.
+    Refresh
+    Start(awaaz.models.MeetingPress)
+    OpenMicrophoneSettings
+    OpenCalendarSettings
+    CopyText(str)
+    /// Puts it where Undo finds it: `MeetingsModel.restore`.
+    Deleted(awaaz.store.StoredMeeting)
+    /// Puts the names where Undo finds them, `MeetingsModel.put`, and says `spoken` to VoiceOver.
+    Renamed { was: awaaz.models.SpeakerNames, spoken: Option<str> }
+    /// Gives the field in the popover the focus, its text selected.
+    FocusName
+}
+
+/// The page over `m`, `width` wide. `start` is what the record button does now.
+pub fn meetings_page(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, start: awaaz.models.MeetingStartControl, icons: AppIcons, width: f32, now_ms: i64) {
+    if m.open_id is .Some(_) {
+        meeting_detail(l, mut v, page, m, width, now_ms)
+    } else {
+        meetings_header(l, mut v, m, start, width)
+        if m.has_meetings() {
+            v.scroll("meetings.list", ui.Box { h: .Fill, pad: ui.Insets { left: LIST_INSET, right: LIST_INSET + LIST_END, bottom: awaaz.look.Spacing.SM } }) { mut v => meetings_list(l, mut v, m, icons, width) }
+        } else { meetings_empty(l, mut v) }
+    }
+    if m.error is .Some(error) {
+        let shown = fitted(mut v, error, awaaz.look.Font.HISTORY_META, 0.0, width - 2.0 * awaaz.look.Spacing.SM)
+        v.row("error", ui.Box { justify: .Center, pad: ui.Insets.all(awaaz.look.Spacing.SM) }) { mut v => l.text(mut v, "text", shown, awaaz.look.Font.HISTORY_META, l.danger()) }
+    }
+}
+
+/// "3 meetings".
+pub fn meetings_subtitle(m: awaaz.models.MeetingsModel) -> str {
+    let count = m.rows.len()
+    if count == 1 { "1 meeting" } else { "${awaaz.models.grouped(count.to_i64())}${if m.has_older { "+" } else { "" }} meetings" }
+}
+
+const MEETINGS_EMPTY_BODY: str = "On a call, press Record above or choose it from awaaz in the menu bar.\nWhat is said lands here as text. No audio is kept."
+
+fn meetings_empty(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>) {
+    let side = awaaz.look.Window.EMPTY_MARK_SIZE
+    v.col("empty", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS, pad: ui.Insets.all(awaaz.look.Spacing.XXXL) }) { mut v =>
+        // The menu bar's picture has an empty edge.
+        v.row("mark", ui.Box { pad: ui.Insets { left: 3.0, top: 3.0 }, ..ui.Box.fixed(side, side) }) { mut v => l.mark_in(mut v, "mark", 20.0, l.text_tertiary(), l.text_tertiary()) }
+        l.text(mut v, "title", "No meetings yet", awaaz.look.Font.EMPTY_TITLE, l.text_primary())
+        v.col("body", ui.Box { w: .Hug, align: .Center }) { mut v =>
+            let t = awaaz.look.Font.SETTINGS_BODY
+            let index: u64 = 0
+            for line in MEETINGS_EMPTY_BODY.split("\n") {
+                for part in wrapped(mut v, line, t, awaaz.look.Meetings.EMPTY_BODY_WIDTH) {
+                    v.row_ix(index, ui.Box { w: .Hug }) { mut v => l.text(mut v, "text", line[part.lo..part.hi], t, l.text_secondary()) }
+                    index += 1
+                }
+            }
+        }
+        v.describe_label(MEETINGS_EMPTY_BODY)
+    }
+}
+
+fn meetings_list(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, icons: AppIcons, width: f32) {
+    let index: u64 = 0
+    for section in m.sections {
+        v.row_ix(index, ui.Box { align: .End, gap: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS, pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Spacing.MD, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
+            l.text(mut v, "day", section.title, awaaz.look.Journal.DAY_HEADING, l.text_primary())
+            let count = section.hi - section.lo
+            l.text(mut v, "count", if count == 1 { "1 meeting" } else { "$count meetings" }, awaaz.look.Journal.META, l.text_tertiary())
+        }
+        v.describe_heading()
+        index += 1
+        for row in m.rows_of(section) {
+            v.col_ix(index, ui.Box {}) { mut v => meeting_row(l, mut v, m, icons, row, width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING) }
+            index += 1
+        }
+    }
+}
+
+/// `inner` is how wide its words may be.
+fn meeting_row(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, icons: AppIcons, row: awaaz.models.MeetingListRow, inner: f32) {
+    let style = v.style(ui.Style { hover_bg: .Some(l.hover(l.page())), radius: awaaz.look.Journal.ROW_RADIUS, squircle: true })
+    let pad = ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, awaaz.look.Journal.ROW_VERTICAL_PADDING)
+    v.row("meetings.row", ui.Box { gap: awaaz.look.Journal.COLUMN_GAP, pad, style }) { mut v =>
+        v.col("when", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH), gap: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v =>
+            l.text(mut v, "time", row.time(m.calendar), awaaz.look.Journal.TIME, l.text_tertiary())
+            if row.is_recording() {
+                v.row("live", ui.Box { w: .Hug, align: .Center, gap: LIVE_GAP }) { mut v =>
+                    live_dot(l, mut v)
+                    l.text(mut v, "text", "Recording", awaaz.look.Meetings.LIVE_LABEL, l.listening())
+                }
+            }
+        }
+        v.col("said", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
+            let said = row.preview.clone() ?? row.empty_line()
+            let is_heard = row.preview is .Some(_)
+            let inset = ui.Insets.xy(0.0, awaaz.look.Journal.TEXT_INSET)
+            // ADR 0011 D423
+            if row.title is .Some(title) {
+                v.col("titled", ui.Box { gap: awaaz.look.Journal.TEXT_LINE_SPACING, pad: inset }) { mut v =>
+                    let shown = fitted(mut v, title, awaaz.look.Meetings.ROW_TITLE, 0.0, inner)
+                    let line = fitted(mut v, said, awaaz.look.Meetings.ROW_LINE, 0.0, inner)
+                    l.text(mut v, "title", shown, awaaz.look.Meetings.ROW_TITLE, l.text_primary())
+                    l.text(mut v, "line", line, awaaz.look.Meetings.ROW_LINE, if is_heard { l.text_secondary() } else { l.text_tertiary() })
+                }
+            } else {
+                v.col("preview", ui.Box { gap: awaaz.look.Journal.TEXT_LINE_SPACING, pad: inset }) { mut v => preview(l, mut v, said, inner, if is_heard { l.text_primary() } else { l.text_tertiary() }) }
+            }
+            meeting_meta(l, mut v, m, icons, row, inner)
+        }
+    }
+    v.on_click(.Open(row.id))
+}
+
+/// Between the dot of a recording and its word.
+const LIVE_GAP: f32 = awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS / 2.0
+
+fn live_dot(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>) {
+    let dot = v.style(ui.Style { bg: .Some(l.listening()), corners: .Circle })
+    v.rect("dot", ui.Box { style: dot, ..ui.Box.fixed(awaaz.look.Meetings.LIVE_DOT, awaaz.look.Meetings.LIVE_DOT) })
+    v.decorative()
+}
+
+/// At most two lines.
+fn preview(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, said: str, inner: f32, ink: ui.Color) {
+    let t = awaaz.look.Font.TAKE_TEXT
+    if wide(mut v, said, t) <= inner {
+        l.text(mut v, "text", said, t, ink)
+        return
+    }
+    let seen = said[0..said.floor_char_boundary(std.num.min(LINE_BYTES, said.len()))].clone()
+    let lines = wrapped(mut v, seen, t, inner)
+    let shown = std.num.min(lines.len(), awaaz.look.Meetings.PREVIEW_LINES.to_u64())
+    for i in 0..shown {
+        let hi = if i + 1 == shown { seen.len() } else { lines[i].hi }
+        let rest = seen[lines[i].lo..hi].clone()
+        let line = fitted(mut v, rest, t, 0.0, inner)
+        v.row_ix(i, ui.Box {}) { mut v => l.text(mut v, "text", line, t, ink) }
+    }
+}
+
+fn meeting_meta(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, icons: AppIcons, row: awaaz.models.MeetingListRow, inner: f32) {
+    let t = awaaz.look.Journal.META
+    let ink = l.text_tertiary()
+    let gap = awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS
+    let is_interrupted = row.state is .Interrupted
+    v.row("meta", ui.Box { align: .Center, gap }) { mut v =>
+        app_icon(l, mut v, "icon", icons, row.app_bundle_id)
+        l.text(mut v, "app", row.app_name, t, ink)
+        l.text(mut v, "length", row.duration_label(), t, ink)
+        if !row.people.is_empty() {
+            let marker = if is_interrupted { gap + awaaz.look.symbol_box(t.size) + awaaz.look.Spacing.XS + wide(mut v, "Interrupted", t) } else { 0.0 }
+            let used = awaaz.look.Window.APP_ICON_SIZE + wide(mut v, row.app_name, t) + wide(mut v, row.duration_label(), t) + 3.0 * gap + marker
+            let people = fitted(mut v, "with ${awaaz.models.and_list(row.people, m.calendar.style)}", t, 0.0, inner - used)
+            l.text(mut v, "people", people, t, ink)
+        }
+        if is_interrupted {
+            v.row("interrupted", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS }) { mut v =>
+                l.symbol(mut v, "symbol", awaaz.look.Symbol.NOT_LANDED, t, l.missed())
+                l.text(mut v, "text", "Interrupted", t, l.missed())
+            }
+        }
+    }
+}
