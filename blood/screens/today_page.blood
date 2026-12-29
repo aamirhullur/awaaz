@@ -74,7 +74,8 @@ fn today_headline(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, summary: awaaz.m
     let spoken = head.spoken ?? ""
     let (lo, hi) = (head.lead.len(), head.lead.len() + spoken.len())
     let sentence = "${head.lead}$spoken${head.tail}"
-    let text = awaaz.look.broken(mut v, sentence, t, tracking, width, 8)
+    // The header keeps this much for buttons it does not have here.
+    let text = awaaz.look.broken(mut v, sentence, t, tracking, width - awaaz.look.Spacing.LG, 8)
     v.col("headline", ui.Box {}) { mut v =>
         let from: u64 = 0
         let index: u64 = 0

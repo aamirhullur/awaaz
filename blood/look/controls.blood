@@ -12,6 +12,8 @@ pub struct ButtonSpec {
     pub symbol: str = ""
     /// After the title: a menu's arrow.
     pub chevron: bool = false
+    /// What it stands on. A disabled button that knows it fades as AppKit fades one.
+    pub on: Option<ui.Color> = .None
 }
 
 /// SwiftUI's small image scale.
@@ -28,6 +30,16 @@ pub fn Look.button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, spec
         .Secondary => l.text_primary()
         .Destructive => l.danger()
     }
+    let quiet = l.text_tertiary()
+    let edge = l.hairline(fill)
+    let opacity: f32 = if spec.enabled { 1.0 } else { Control.DISABLED_OPACITY }
+    if !spec.enabled && spec.on is .Some(on) {
+        fill = wash(fill, opacity, on)
+        ink = wash(ink, opacity, on)
+        quiet = wash(quiet, opacity, on)
+        edge = wash(edge, opacity, on)
+        opacity = 1.0
+    }
     let edged = spec.kind == .Secondary || spec.kind == .Destructive
     let font = if spec.small { Control.SMALL_FONT } else { Control.FONT }
     let side = if spec.small { Control.SMALL_PADDING } else { Control.PADDING }
@@ -35,8 +47,8 @@ pub fn Look.button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, spec
         bg: .Some(fill)
         pressed_bg: if edged { .Some(l.well_deep()) } else { .None }
         border_w: if edged { Panel.EDGE_WIDTH } else { 0.0 }
-        border: if edged { .Some(l.hairline(fill)) } else { .None }
-        opacity: if spec.enabled { 1.0 } else { Control.DISABLED_OPACITY }
+        border: if edged { .Some(edge) } else { .None }
+        opacity
         ..rounded(Control.RADIUS)
     })
     let box = ui.Box {
@@ -46,7 +58,7 @@ pub fn Look.button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, spec
     v.row(key, box) { mut v =>
         if !spec.symbol.is_empty() { l.symbol(mut v, "symbol", spec.symbol, Type { size: font.size * SMALL_SYMBOL, weight: font.weight }, ink) }
         l.text(mut v, "title", title, font, ink)
-        if spec.chevron { l.symbol(mut v, "chevron", Symbol.FILTER_CHEVRON, Journal.CHEVRON, l.text_tertiary()) }
+        if spec.chevron { l.symbol(mut v, "chevron", Symbol.FILTER_CHEVRON, Journal.CHEVRON, quiet) }
     }
     v.describe_label(title)
     if spec.enabled { v.on_click(move msg) }
@@ -155,7 +167,9 @@ pub fn Look.field<Msg>(l: Look, mut v: ui.View<Msg>, key: str, hint: str, value:
         }
         v.row("face", ui.Box { h: .Fixed(Field.HEIGHT), align: .Center, gap: Spacing.SM, pad: ui.Insets.xy(Field.PADDING, 0.0), style: face }) { mut v =>
             if !look.symbol.is_empty() { l.symbol_in(mut v, "symbol", look.symbol, Font.SETTINGS_BODY, FIELD_SYMBOL, l.text_tertiary()) }
-            let bare = v.style(ui.Style { bg: .Some(l.control()), font: Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_primary()), pad: ui.Insets.xy(0.0, 0.0) })
+            // AppKit greys the hint of the field that has the focus, and only that one.
+            let ink = if look.focused && value.is_empty() { wash(l.pick(0x000000, 0xFFFFFF), if l.dark { 0.55 } else { 0.5 }, l.control()) } else { l.text_primary() }
+            let bare = v.style(ui.Style { bg: .Some(l.control()), font: Font.SETTINGS_BODY.font(0.0), color: .Some(ink), pad: ui.Insets.xy(0.0, 0.0) })
             v.field("input", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(Font.SETTINGS_BODY.line()), style: bare }, send)
         }
     }
@@ -213,7 +227,7 @@ pub fn Look.sheet<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, messa
         body(mut v)
         v.row("buttons", ui.Box { gap: Sheet.BUTTON_GAP, justify: .End }) { mut v =>
             l.button(mut v, "cancel", "Cancel", ButtonSpec {}, move cancel)
-            l.button(mut v, "confirm", action.title, ButtonSpec { kind: action.kind, enabled: action.enabled }, move confirm)
+            l.button(mut v, "confirm", action.title, ButtonSpec { kind: action.kind, enabled: action.enabled, on: .Some(l.background()) }, move confirm)
         }
     }
 }

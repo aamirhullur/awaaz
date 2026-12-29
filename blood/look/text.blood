@@ -42,7 +42,7 @@ pub fn Type.face(t: Type) -> u8 {
 pub fn Type.line(t: Type) -> f32 {
     let s = t.size
     if t.mono && s == 11.0 { return 13.0 }
-    if s >= 26.0 { 30.0 * s / 26.0 } else if s >= 20.0 { (s * 1.19).ceil() } else if s >= 19.0 { 23.0 } else if s >= 17.0 { 21.0 }
+    if s >= 26.0 { 30.0 * s / 26.0 } else if s >= 20.0 { (s * 1.19).ceil() } else if s >= 19.0 { 23.0 } else if s >= 17.0 { 20.0 }
     else if s >= 15.0 { 19.0 } else if s >= 13.0 { 16.0 } else if s >= 12.0 { 15.0 } else if s >= 11.0 { 14.0 } else if s >= 10.5 { 13.0 } else { (s * 1.2).ceil() }
 }
 
@@ -117,13 +117,16 @@ const LONGEST_LINE: u64 = 600
 pub fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: Type, width: f32) -> str {
     let font = t.font(0.0)
     if text.len() <= LONGEST_LINE && v.measure_text(text, font) <= width { return text.clone() }
-    let room = width - v.measure_text("\u{2026}", font)
-    let (lo, hi) = (0u64, std.num.min(text.len(), LONGEST_LINE))
-    while lo < hi {
-        let middle = (lo + hi + 1) / 2
-        if v.measure_text(text[0..text.floor_char_boundary(middle)], font) <= room { lo = middle } else { hi = middle - 1 }
+    // A letter's width is the same in every pass, so the cut stands from the second one on; a prefix's would be asked for anew each time.
+    let used = v.measure_text("\u{2026}", font)
+    let at: u64 = 0
+    while at < text.len() {
+        let next = at + std.text.decode_char(text, at).len
+        used += v.measure_text(text[at..next], font)
+        if used > width { break }
+        at = next
     }
-    "${text[0..text.floor_char_boundary(lo)].trim()}\u{2026}"
+    "${text[0..at].trim()}\u{2026}"
 }
 
 /// `text` with a line break where SwiftUI breaks it at `width`: a last line of one word takes the word before it along. At most `max_lines`
@@ -133,51 +136,47 @@ pub fn broken<Msg>(mut v: ui.View<Msg>, text: str, t: Type, tracking: f32, width
     let start: u64 = 0
     while start <= text.len() && lines.len() <= max_lines {
         let end = text.find_from("\n", start) ?? text.len()
-        let first = lines.len()
         break_line(mut v, text, start, end, t, tracking, width, max_lines, mut lines)
-        let count = lines.len()
-        if count > first + 1 && lines[count - 1].1 == end && !text[lines[count - 1].0..end].contains(" ") {
-            let (lo, hi) = lines[count - 2]
-            let cut = last_space(text, lo, hi)
-            if cut is .Some(cut) && tracked_width(mut v, text[cut + 1..end], t, tracking) <= width {
-                lines[count - 2] = (lo, cut)
-                lines[count - 1] = (cut + 1, end)
-            }
-        }
         start = end + 1
     }
     let out = ""
     for i in 0..std.num.min(lines.len(), max_lines) {
         if i > 0 { out.push("\n") }
-        if i + 1 == max_lines && lines.len() > max_lines { out.push(fitted(mut v, "${text[lines[i].0..std.num.min(text.len(), text.floor_char_boundary(lines[i].0 + LONGEST_LINE))]}\u{2026}", t, width)) }
-        else { out.push(text[lines[i].0..lines[i].1]) }
+        let (lo, hi) = lines[i]
+        if i + 1 == max_lines && lines.len() > max_lines { out.push(fitted(mut v, "${text[lo..text.floor_char_boundary(std.num.min(text.len(), lo + LONGEST_LINE))]}\u{2026}", t, width)) }
+        else { out.push(text[lo..hi]) }
     }
     out
 }
 
-/// Adds the lines of one paragraph, and stops once there is one more than `max_lines`.
+/// Adds the lines of one paragraph, and stops once there is one more than `max_lines`. It adds up the words' own widths, for the reason `fitted` does.
 priv fn break_line<Msg>(mut v: ui.View<Msg>, text: str, from: u64, end: u64, t: Type, tracking: f32, width: f32, max_lines: u64, mut lines: Vec<(u64, u64)>) {
+    let space = v.measure_text(" ", t.font(0.0)) + tracking
+    let first = lines.len()
     let start = from
-    let fits = from
     let at = from
+    let used: f32 = 0.0
+    // The last word of the line, and how wide it is.
+    let (word, word_width) = (from, 0.0f32)
     while at <= end {
         let next = std.num.min(text.find_from(" ", at) ?? end, end)
-        if fits > start && tracked_width(mut v, text[start..next], t, tracking) > width {
-            lines.push((start, fits))
-            if lines.len() > max_lines { return }
-            start = fits + 1
-        }
-        fits = next
+        let wide = tracked_width(mut v, text[at..next], t, tracking)
+        if at > start && used + space + wide > width {
+            let is_last = next == end
+            // The word before goes along when it is not alone on its line and both fit on the next.
+            if is_last && word > start && word_width + space + wide <= width {
+                lines.push((start, word - 1))
+                start = word
+            } else {
+                lines.push((start, at - 1))
+                start = at
+            }
+            if lines.len() - first > max_lines { return }
+            used = wide
+        } else { used += if at > start { space + wide } else { wide } }
+        word = at
+        word_width = wide
         at = next + 1
     }
     lines.push((start, end))
-}
-
-priv fn last_space(text: str, lo: u64, hi: u64) -> Option<u64> {
-    let at = hi
-    while at > lo {
-        at -= 1
-        if text.byte(at) == ' ' { return .Some(at) }
-    }
-    .None
 }

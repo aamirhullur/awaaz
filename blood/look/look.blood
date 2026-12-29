@@ -51,7 +51,7 @@ pub fn Look.arrival(l: Look, on: ui.Color) -> ui.Color { wash(l.accent(), if l.d
 /// SwiftUI's own `Divider`.
 pub fn Look.divider(l: Look, on: ui.Color) -> ui.Color { wash(l.pick(0x000000, 0xFFFFFF), 0.1, on) }
 /// The system's accent color, blue unless the person chose another.
-pub fn Look.system_accent(l: Look) -> ui.Color { l.pick(0x007AFF, 0x0A84FF) }
+pub fn Look.system_accent(l: Look) -> ui.Color { l.pick(0x007AFF, 0x007AFF) }
 
 pub fn Look.meeting_ink(l: Look) -> ui.Color { l.pick(0x1D1D1F, 0xF2F2F4) }
 pub fn Look.meeting_reverse_ink(l: Look) -> ui.Color { l.pick(0xFFFFFF, 0x1C1C1E) }

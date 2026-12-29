@@ -2,7 +2,7 @@ awaaz.look, awaaz.screens and snap
 
 WHAT THERE IS
   awaaz.look      colors (Look methods), sizes and type (brand.blood, the names of Sources/Awaaz/Brand in capitals), text, symbol, controls, wordmark, lines of sound.
-  awaaz.screens   the main window, the sidebar, the Takes page with its messages and update, the sample data, and snap, the entry.
+  awaaz.screens   the main window, the sidebar, the Takes, Today and Dictionary pages with their messages and updates, the word sheet, the sample data, and snap, the entry.
   scripts/snap_build.py   builds snap on Linux.   scripts/compare.py   Swift's picture, ours and the difference side by side.
 
 DRAW A SCREEN (from blood/)
@@ -22,15 +22,17 @@ ADD A SCREEN
      for Page, so run snap.
 
 TEXT
-  look.text(mut v, key, text, type, color) is one line, as tall as SwiftUI makes it: 10.5 13, 11 and 11.5 14 (mono 11 is 13), 12 15, 13 16, 15 19, 17 21, 19 23, 20 24, 26 30.
+  look.text(mut v, key, text, type, color) is one line, as tall as SwiftUI makes it: 10.5 13, 11 and 11.5 14 (mono 11 is 13), 12 15, 13 16, 15 19, 17 20, 19 23, 20 24, 26 30.
   look.paragraph wraps, with SwiftUI's lineSpacing. The engine puts that spacing around the lines too, so the gaps above and below are arguments and give it back.
+  look.broken gives the lines a text breaks into and look.fitted the text cut to a width. Both add up single words or letters, which the second pass has measured; a chain of
+  prefixes would need a pass each. A last line of one word takes the word before it along, as SwiftUI does.
   look.tracked spaces letters: the engine does that only on Android, so each letter is placed. It does not wrap.
   Inter stands in for San Francisco (Inter Display from 19 points) and JetBrains Mono for SF Mono. Text at 13 to 15 points is 2 to 4 percent wider than Swift's, so a
   sentence that just fits in Swift may wrap here, as in takes-didNotLand at the minimum size. The Mac has its own fonts.
 
 PITFALLS
   - The engine blends in linear light and AppKit in sRGB. A see-through color is mixed beforehand: wash(ink, alpha, on), and the Look colors that are see-through take on.
-    Style.opacity still blends in linear light, so a disabled control is a little lighter than Swift's.
+    Style.opacity still blends in linear light, so a disabled control is a little lighter than Swift's, unless ButtonSpec.on says what it stands on.
   - Style.border_w is SwiftUI's strokeBorder, inside the shape. A shadow's radius times SHADOW_BLUR is shadow_blur.
   - v.measure_text is right only after a second pass: snap uses Scene.step_host_with, which does it. Scene.step_with never measures and makes every box too wide.
   - A function with two closure parameters of different kinds that draws in one and calls the other (a send and a body) is refused with cannot_mutate_immutable_borrow. Give the
@@ -45,12 +47,15 @@ PITFALLS
 CHECKED
   blood test screens/: SidebarTests.swift, the header's arithmetic, and the page's messages.
   snap: takes, takes-selected, takes-severalSelected and takes-didNotLand, light and dark, at both sizes, looked at beside Swift's.
+  blood test screens/ also has the Today and Dictionary messages: add, edit, remove, undo, search, tab, filter, sort, paste again, copy.
+  snap: today, today-dev, today-prod, today-empty, today-pasteAgain, dictionary-all, -learned, -snippets, -neverLearn, addWord-empty, -filled, -taken, addSnippet, editWord and
+  removeAllLearned drawn in light and dark (pages at both sizes) and measured by compare.py; most, not all, looked at beside Swift's.
   macOS: blood build screens/ --target macos-arm64 --emit ir. NOT RUN on a Mac: system_symbol, the Mac's fonts, and real app icons.
 
 LEFT OUT
   - SidebarTests.onlyTheGroupHoldingThePageShowsItSelected: the two lists are one here, so there is no selection of each. every page has exactly one row covers it.
   - PageHeaderTests, all four: page_header does not wrap a long title or subtitle, and has no TitleFirst.frames. TraceDrawingTests compares two Mac drawings.
-  - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn, Today.burstDash (2 on, 2.5 off).
+  - Brand: Motion.rowSwap, WordMotion, Growth, stateSwap, lockBadge, the card close moves, Meeting.fadeRamp, settle and turn.
     Nothing uses Move yet: no animation is wired. DownloadProgress and TakeLineView are not drawn.
   - Takes: the filter's menu (the page answers OpenFilterMenu), the right-click menu, scrolling to scroll_request and following the day while scrolling, load_older at the end, a click
     with Command or Shift, the Delete, Space, Cmd-C and Cmd-F keys, the day swipe, selecting words and the fix popover, the dictionary lines under an open take, HistoryHeard, and
@@ -58,3 +63,9 @@ LEFT OUT
   - The list draws every loaded row. HistoryModel reads 200 at a time; a list that builds only what shows is not done.
   - sample.blood has the takes and the vocabulary, not the meetings of E2EFixture.
   - In Swift's own takes-didNotLand picture at the minimum size the Delete button has no title; ours keeps it and shortens the others.
+  - Today: the app scrolls to a take (TodayWish.ScrollTo), clears TodayPage.copied after a second and makes the summary again every minute.
+  - Dictionary: the filter, sort and right-click menus (wishes; the app shows them and sends back Filter, Sort, Edit or Remove). The app sets search_focused, places the sheet and
+    dims what is behind it. Without a store the update does nothing and the page is not dimmed. A failed undo is ignored where Swift logs it.
+  - Both: animations, help tags, and the caret and selected text of a focused field. Every row is drawn. Row keys, double click, and Enter and Escape in the sheet are wired but
+    no test sends real input.
+  - Dictionary's row lines are half strength on every row; Swift's pictures show full ones on some rows. The line for now on Today can be a pixel wider or narrower.

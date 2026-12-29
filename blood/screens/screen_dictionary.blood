@@ -21,7 +21,10 @@ fn screen_dictionary_sheet(mut w: World, name: str) {
             for row in w.vocabulary.replacement_rows { if row.heard == "tide field" { draft = awaaz.models.DictionaryDraft.editing(.Replacement, row) } }
         }
         "removeAllLearned" => {
-            w.dictionary.removing_learned = .Some(w.vocabulary.learned_count)
+            // The Swift test counts the replacements and leaves the learned word out.
+            let count: u64 = 0
+            for record in w.vocabulary.records { if record.origin == .Learned { count += 1 } }
+            w.dictionary.removing_learned = .Some(count)
             return
         }
         _ => {}

@@ -149,11 +149,11 @@ fn dictionary_header(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: Di
 
 fn dictionary_tools(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel, fit: DictionaryFit) {
     let tab = m.shown.tab
-    l.button(mut v, "filter", filter_in_force(m).title(), awaaz.look.ButtonSpec { chevron: true, enabled: tab.shows_replacements() }, .FilterMenu)
-    l.button(mut v, "sort", tab.sort(m.shown.sort).title(), awaaz.look.ButtonSpec { chevron: true, enabled: tab.sorts().len() >= 2 }, .SortMenu)
+    l.button(mut v, "filter", filter_in_force(m).title(), awaaz.look.ButtonSpec { chevron: true, enabled: tab.shows_replacements(), on: .Some(l.page()) }, .FilterMenu)
+    l.button(mut v, "sort", tab.sort(m.shown.sort).title(), awaaz.look.ButtonSpec { chevron: true, enabled: tab.sorts().len() >= 2, on: .Some(l.page()) }, .SortMenu)
     l.field(mut v, "dictionary.search", "Search", m.shown.query, fit.search_width, awaaz.look.FieldLook { symbol: awaaz.look.Symbol.SEARCH, focused: page.search_focused }, l.page()) { move text => .Query(move text) }
     // ADR 0009 D52
-    l.button(mut v, "add", add_title(m), awaaz.look.ButtonSpec { symbol: awaaz.look.Symbol.ADD, enabled: tab != .NeverLearn }, .Add)
+    l.button(mut v, "add", add_title(m), awaaz.look.ButtonSpec { symbol: awaaz.look.Symbol.ADD, enabled: tab != .NeverLearn, on: .Some(l.page()) }, .Add)
 }
 
 /// What was learned, or how to teach a word.
@@ -222,7 +222,7 @@ fn latest_line(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, latest: awaaz.
 }
 
 /// How far the small count sits below the top of its larger title, for one baseline.
-const COUNT_DROP: f32 = 2.0
+const COUNT_DROP: f32 = 1.0
 
 fn tab_bar(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.VocabularyModel, width: f32) {
     let has_button = m.shown.tab.shows_replacements()
@@ -244,7 +244,7 @@ fn tab_bar(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, m: awaaz.models.Vo
                 // ADR 0011 D212
                 let is_short = width < awaaz.look.Window.DICTIONARY_REMOVE_ALL_FULL_MIN_WIDTH
                 v.row("remove", ui.Box { w: .Hug, pad: ui.Insets { bottom: awaaz.look.Spacing.XS } }) { mut v =>
-                    l.button(mut v, "all", if is_short { "Remove All..." } else { "Remove All Learned Words..." }, awaaz.look.ButtonSpec { kind: .Destructive, small: true, enabled: m.learned_count > 0 }, .RemoveLearned)
+                    l.button(mut v, "all", if is_short { "Remove All..." } else { "Remove All Learned Words..." }, awaaz.look.ButtonSpec { kind: .Destructive, small: true, enabled: m.learned_count > 0, on: .Some(l.page()) }, .RemoveLearned)
                 }
             }
         }
