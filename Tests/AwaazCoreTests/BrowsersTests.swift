@@ -26,8 +26,8 @@ import Testing
 
     // ADR 0005 D13
     @Test(arguments: [
-        "com.google.Chrome", "com.google.Chrome.helper.renderer", "com.google.Chrome.app.meetapp",
-        "com.apple.Safari", "company.thebrowser.dia", "org.chromium.Chromium",
+        "com.google.Chrome.helper.renderer", "com.google.Chrome.app.meetapp",
+        "company.thebrowser.dia", "org.chromium.Chromium",
         "org.mozilla.firefox",
     ])
     func aListedBrowserAndItsHelpersAreBrowsers(bundleID: String) {

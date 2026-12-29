@@ -293,8 +293,8 @@ import Testing
         threads.wait()
     }
 
-    static func note(_ sign: String, _ id: UUID, in log: Int32) {
-        let bytes = Array("\(sign)\(id.uuidString)\n".utf8)
+    static func note(_ mark: String, _ id: UUID, in log: Int32) {
+        let bytes = Array("\(mark)\(id.uuidString)\n".utf8)
         _ = Darwin.write(log, bytes, bytes.count)
     }
 

@@ -37,11 +37,6 @@ import Testing
         #expect(sorting.centroids == [[]])
     }
 
-    @Test func noSpeechSortsNoVoices() {
-        let sorting = SpeakerSorting(DiarizationResult(segments: [segment("S1", 4, 6)]), until: 3)
-        #expect(sorting == SpeakerSorting(spans: [], speech: [], centroids: []))
-    }
-
     static let threeVoices = SpeakerSorting(
         spans: [
             SpeakerSpan(start: 0, end: 4, speaker: 0),

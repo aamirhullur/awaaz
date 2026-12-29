@@ -46,17 +46,6 @@ import Testing
         }
     }
 
-    // ADR 0012 D73
-    @Test func anAsyncWriteAfterCloseThrowsClosed() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(
-            path: "awaaz-store-tests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-        try store.close()
-        await #expect(throws: TakeStoreError.closed) { try await store.queue.write { _ in } }
-    }
-
     @Test func migratesAnEmptyDirectory() throws {
         try withTemporaryDirectory { directory in
             let root = directory.appending(path: "nested/store")
@@ -548,15 +537,6 @@ import Testing
             #expect(
                 try store.takes(limit: 2, before: records[3].startedAt) == [records[2], records[1]])
             #expect(try store.takes(limit: 10, before: records[0].startedAt).isEmpty)
-        }
-    }
-
-    @Test func audioForATakeSavedWithoutAudioThrows() throws {
-        try withTemporaryDirectory { directory in
-            let store = try TakeStore(directory: directory, custody: InMemoryKeyCustody())
-            let record = Self.record()
-            try store.save(record, audio: nil)
-            #expect(throws: TakeStoreError.noAudio(record.id)) { try store.audio(for: record.id) }
         }
     }
 

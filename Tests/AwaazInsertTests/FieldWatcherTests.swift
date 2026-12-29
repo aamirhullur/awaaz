@@ -82,6 +82,7 @@ import Testing
         #expect(result.ending == .fieldEmptied)
     }
 
+    // ADR 0013 D457
     @Test @MainActor func anOwnWriteMovesTheWatchAcrossThreads() async throws {
         let delivered = DeliveredResults()
         let watcher = watcher(delivered)
