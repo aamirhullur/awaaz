@@ -58,6 +58,8 @@ pub struct AppState {
     launch: Option<awaaz.models.OnboardingLaunch> = .None
     checks_launch: bool = false
     is_window_ready: bool = false
+    /// Whether other apps can be let in, which a demo and a headless job never do.
+    has_door: bool = false
     // ADR 0010 D12
     window_waits: bool = false
     demo: Option<awaaz.models.PreviewDemo> = .None
@@ -108,6 +110,8 @@ pub fn AppState.launch(mut s: AppState, arguments: [str], now_ms: i64) {
     s.wants.push(.OpenStore)
     s.wants.push(.FollowCalls)
     s.wants.push(.FollowFrontApp)
+    s.has_door = true
+    s.wants.push(.AllowOtherApps(s.stored.main.other_apps_may))
     if s.stored.onboarding_completed || s.is_e2e { s.start_english_download() }
     // ADR 0002 D4
     if s.has_unified { s.wants.push(.WarmUp { rolls: s.stored.main.hears_long_takes_as_you_go }) }
@@ -207,7 +211,7 @@ fn AppState.follow_settings(mut s: AppState) {
     s.permissions.hears_with_apple = hears_with_apple(s.locale(), s.has_unified)
     // ADR 0010 D106
     if !s.stored.main.other_apps_may.contains(.MeetNames) { s.wants.push(.EndMeetNames) }
-    s.wants.push(.AllowOtherApps(s.stored.main.other_apps_may))
+    if s.has_door { s.wants.push(.AllowOtherApps(s.stored.main.other_apps_may)) }
 }
 
 pub fn AppState.set_paused(mut s: AppState, is_paused: bool) {
@@ -311,7 +315,8 @@ pub fn AppState.housekeeping_done(mut s: AppState, removed: u64) { if removed > 
 
 fn AppState.prune(mut s: AppState) {
     s.prune_due_ms = .None
-    if s.store.is_open() { s.wants.push(.Prune) }
+    // Not before the meetings an earlier run left unfinished are ended.
+    if s.call_watcher.world.can_start { s.wants.push(.Prune) }
 }
 
 pub fn AppState.pruned(mut s: AppState, done: awaaz.take.TakePruner.Pruned, now_ms: i64) {

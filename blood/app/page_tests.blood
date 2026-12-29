@@ -1,0 +1,19 @@
+namespace awaaz.app
+
+test "a page round-trips through defaults" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for page in Page.ALL {
+            Stored { page }.save(.Page)
+            assert Page.stored() == page
+        }
+    }
+}
+
+test "a page that is no longer one opens Today" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for stored in ["history", "apps", ""] {
+            put_text(SettingsKey.PAGE, stored)
+            assert Page.stored() == .Today
+        }
+    }
+}

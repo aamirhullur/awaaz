@@ -1,0 +1,117 @@
+namespace awaaz.app
+
+test "nothing stored gives each setting its default" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        let s = Stored.load(.Prod)
+        assert s.main == awaaz.core.Settings {}
+        assert s.page == .Today && s.settings_tab == .General && s.dictionary_sort == .Name
+        assert s.preview_placement.offsets.is_empty()
+        assert !s.onboarding_completed && !s.fix_completed && !s.legacy_recordings_swept && !s.pill_in_screenshots && !s.first_notice_shown
+        assert s.pastes
+        assert s.crashes_told_s == 0.0
+        assert s.model_source is .None
+        assert Stored.load(.Dev).main.hotkey == awaaz.core.Hotkey.right_option()
+    }
+}
+
+test "both places are on when nothing is stored" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        let s = Stored.load(.Prod)
+        assert s.shows_in_menu_bar
+        assert s.shows_in_dock
+    }
+}
+
+test "the menu bar setting is saved and read back" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        Stored { shows_in_menu_bar: false }.save(.ShowsInMenuBar)
+        assert !Stored.load(.Prod).shows_in_menu_bar
+        assert Stored.load(.Prod).shows_in_dock
+    }
+}
+
+test "the Dock setting is read back" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        put_bool(SettingsKey.SHOWS_IN_DOCK, false)
+        assert !Stored.load(.Prod).shows_in_dock
+    }
+}
+
+// ADR 0010 D94
+test "both off at launch turns the icon back on" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        put_bool(SettingsKey.SHOWS_IN_MENU_BAR, false)
+        put_bool(SettingsKey.SHOWS_IN_DOCK, false)
+        let s = Stored.load(.Prod)
+        assert s.shows_in_menu_bar
+        assert !s.shows_in_dock
+        assert strict_bool(SettingsKey.SHOWS_IN_MENU_BAR) == .Some(true)
+    }
+}
+
+test "the icon off with the Dock on is kept" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        put_bool(SettingsKey.SHOWS_IN_MENU_BAR, false)
+        let s = Stored.load(.Prod)
+        assert !s.shows_in_menu_bar
+        assert s.shows_in_dock
+    }
+}
+
+test "the sort is remembered and an unknown one reads A to Z" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        assert stored_sort() == .Name
+        Stored { dictionary_sort: .MostUsed }.save(.DictionarySort)
+        assert stored_sort() == .MostUsed
+        put_text(SettingsKey.DICTIONARY_SORT, "byMood")
+        assert stored_sort() == .Name
+    }
+}
+
+test "every setting is written and read back" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        let main = awaaz.core.Settings { keep_takes: .SevenDays, hears_long_takes_as_you_go: false }
+        let s = Stored {
+            main, page: .Privacy, settings_tab: .History, dictionary_sort: .Newest, onboarding_completed: true, fix_completed: true, legacy_recordings_swept: true, shows_in_menu_bar: true, shows_in_dock: false
+            pill_in_screenshots: true, pastes: false, first_notice_shown: true, crashes_told_s: 1_791_000_000.5
+        }
+        s.preview_placement.offsets.insert("screen-1", awaaz.core.Point { x: 12.5, y: -3.0 })
+        let all: [Setting] = [
+            .Main, .Page, .SettingsTab, .DictionarySort, .PreviewOffsets, .OnboardingCompleted, .FixCompleted, .LegacyRecordingsSwept, .ShowsInMenuBar, .ShowsInDock, .PillInScreenshots, .Pastes, .FirstNoticeShown, .CrashesTold
+        ]
+        for one in all { s.save(one) }
+        let read = Stored.load(.Dev)
+        assert read.main == s.main
+        assert read.page == .Privacy && read.settings_tab == .History && read.dictionary_sort == .Newest
+        assert read.preview_placement.offsets.get("screen-1")? == awaaz.core.Point { x: 12.5, y: -3.0 }
+        assert read.onboarding_completed && read.fix_completed && read.legacy_recordings_swept && read.pill_in_screenshots && read.first_notice_shown
+        assert read.shows_in_menu_bar && !read.shows_in_dock && !read.pastes
+        assert read.crashes_told_s == 1_791_000_000.5
+        assert Stored.load(.Prod).pastes
+        Stored {}.save(.PreviewOffsets)
+        assert awaaz.core.Defaults.json(SettingsKey.PREVIEW_OFFSETS) is .None
+    }
+}
+
+test "a flag reads what a launch argument gives" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for said in ["YES", "true", "1"] {
+            put_text(SettingsKey.PILL_IN_SCREENSHOTS, said)
+            assert flag(SettingsKey.PILL_IN_SCREENSHOTS)
+        }
+        for said in ["NO", "false", "0", ""] {
+            put_text(SettingsKey.PILL_IN_SCREENSHOTS, said)
+            assert !flag(SettingsKey.PILL_IN_SCREENSHOTS)
+        }
+    }
+}
+
+test "retired settings are removed and the others kept" {
+    provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}), std.Log.Null } {
+        for key in RETIRED_KEYS { put_bool(key, true) }
+        put_bool(SettingsKey.PASTES, false)
+        remove_retired()
+        for key in RETIRED_KEYS { assert awaaz.core.Defaults.json(key) is .None }
+        assert strict_bool(SettingsKey.PASTES) == .Some(false)
+    }
+}

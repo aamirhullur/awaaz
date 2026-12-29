@@ -1,0 +1,153 @@
+// ADR 0012 D73
+namespace awaaz.app
+
+/// Answers each wait of the app before its store.
+fn Quit.drained(mut q: Quit, now_ms: i64) { for want in [Quit.Want.DrainMeeting, .AwaitExport, .AwaitAudioRemoval] { q.finished(want, now_ms) } }
+
+/// A write that has changed one of its two takes and waits before the second.
+struct HeldWrite { is_in: std.sync.Atomic<bool>, may_go: std.sync.Atomic<bool>, commits: std.sync.Atomic<bool> }
+
+fn HeldWrite.new() -> HeldWrite { HeldWrite { is_in: std.sync.Atomic.new(false), may_go: std.sync.Atomic.new(false), commits: std.sync.Atomic.new(true) } }
+
+fn wait_for(gate: std.sync.Atomic<bool>) needs { std.sys.Clock } {
+    let end = std.sys.Clock.now() + 20_000_000_000
+    while !gate.load(.Acquire) {
+        assert std.sys.Clock.now() < end
+        std.sys.Clock.sleep(std.time.nanos(100_000))
+    }
+}
+
+fn HeldWrite.run(h: HeldWrite, store: awaaz.store.TakeStore) -> bool needs { awaaz.db.Db, std.sys.Clock } {
+    let done = try store.queue.write<()> { mut tx => try {
+        tx.script("UPDATE takes SET finalText = 'held' WHERE rowid = (SELECT min(rowid) FROM takes)")?
+        h.is_in.store(true, .Release)
+        wait_for(h.may_go)
+        tx.script(if h.commits.load(.Acquire) { "UPDATE takes SET finalText = 'held'" } else { "UPDATE no_such_table SET x = 1" })?
+    } }
+    done is .Ok(_)
+}
+
+fn Desk.final_texts(d: Desk) -> Vec<str> needs { Hands } fails { awaaz.store.TakeStoreError } {
+    let store = awaaz.store.TakeStore.open_with(d.path("store"), d.key, false)?
+    defer store.release()
+    [take.final_text.clone() for take in store.takes(10, .None)?]
+}
+
+test "a write in flight at quit lands whole and the store closes before the reply" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for text in ["first", "second"] { desk.store.save(said(text)?, .None)? }
+        let held = HeldWrite.new()
+        let store: view awaaz.store.TakeStore = desk.store
+        let q = Quit.app()
+        q.drained(0)
+        scope {
+            let writing = fork { held.run(store) }
+            wait_for(held.is_in)
+            let closing = fork { close_store(store) }
+            q.tick(Quit.STORE_CLOSE_MS - 1)
+            assert q.closed is .None
+            held.may_go.store(true, .Release)
+            assert std.tasks.Task.join_ok(move writing)
+            q.store_closed(std.tasks.Task.join_ok(move closing))
+        }
+        assert q.closed == .Some(true)
+        assert (try desk.store.takes(1, .None)) is .Err(.Closed)
+        assert desk.final_texts()? == ["held", "held"]
+    }
+}
+
+test "a write after quit does not start and leaves no audio" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        assert close_store(desk.store)
+        let late = said("late")?
+        assert (try desk.store.save(late, .Some([1, 2]))) is .Err(.Closed)
+        assert !is_there(std.path.join(desk.path("store"), awaaz.store.audio_path(late.id)))
+        assert desk.reopened()?.is_empty()
+    }
+}
+
+test "a write that outlasts the bound replies not closed and leaves no rows changed" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let desk = Desk.new()?
+        defer desk.release()
+        for text in ["first", "second"] { desk.store.save(said(text)?, .None)? }
+        let held = HeldWrite.new()
+        let store: view awaaz.store.TakeStore = desk.store
+        let q = Quit.app()
+        q.drained(0)
+        scope {
+            let writing = fork { held.run(store) }
+            wait_for(held.is_in)
+            let closing = fork { close_store(store) }
+            q.tick(Quit.STORE_CLOSE_MS)
+            assert q.closed == .Some(false)
+            held.commits.store(false, .Release)
+            held.may_go.store(true, .Release)
+            assert !std.tasks.Task.join_ok(move writing)
+            q.store_closed(std.tasks.Task.join_ok(move closing))
+        }
+        assert q.closed == .Some(false)
+        assert (try desk.store.takes(1, .None)) is .Err(.Closed)
+        let texts = desk.final_texts()?
+        texts.sort()
+        assert texts == ["first", "second"]
+    }
+}
+
+test "a quit does its steps in order and starts the bound only at the store" {
+    let q = Quit.app()
+    assert std.mem.take(mut q.wants) == [Quit.Want.StopLearning, .DrainMeeting]
+    q.finished(.AwaitAudioRemoval, 100)
+    assert q.wants.is_empty()
+    q.finished(.DrainMeeting, 100)
+    assert std.mem.take(mut q.wants) == [Quit.Want.AwaitExport]
+    q.finished(.AwaitExport, 200)
+    assert std.mem.take(mut q.wants) == [Quit.Want.AwaitAudioRemoval]
+    // ADR 0007 D108
+    assert q.next_due() is .None
+    q.tick(1_000_000)
+    assert q.closed is .None
+    q.finished(.AwaitAudioRemoval, 1_000_000)
+    assert std.mem.take(mut q.wants) == [Quit.Want.EndMeetings, .PruneTakes, .CloseStore]
+    assert q.next_due() == .Some(1_000_000 + Quit.STORE_CLOSE_MS)
+    q.store_closed(true)
+    assert std.mem.take(mut q.wants) == [Quit.Want.Reply { closed: true }]
+    q.store_closed(false)
+    q.tick(9_000_000)
+    assert q.wants.is_empty()
+    assert q.closed == .Some(true)
+}
+
+// ADR 0012 D74
+test "a headless job ends only after its store is closed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let store = awaaz.store.TakeStore.open_with(desk.path("job"), desk.key, false)?
+        let headless = HeadlessStore {}
+        headless.take(Opened { store: move store, custody: .Ephemeral, key: desk.key })
+        let q = Quit.headless(0)
+        assert std.mem.take(mut q.wants) == [Quit.Want.CloseStore]
+        q.store_closed(headless.close())
+        assert q.closed == .Some(true)
+        assert headless.opened is .None
+        headless.release()
+    }
+}
+
+test "a headless job that opens no store closes at once" {
+    provide { Machine } {
+        let headless = HeadlessStore {}
+        assert headless.close()
+        headless.release()
+    }
+}
+
+test "with no quit the app terminates now" {
+    assert TerminateReply.of(false) == .Now
+    assert TerminateReply.of(true) == .Later
+}

@@ -1,0 +1,27 @@
+namespace awaaz.app
+
+test "the icon follows the take, then the pause" {
+    let cases: [(Activity, bool, AppStatus)] = [
+        (.Idle, false, .Idle), (.Idle, true, .Paused), (.Listening, false, .Listening), (.Listening, true, .Listening), (.Writing, false, .Writing), (.Writing, true, .Writing),
+        (.Error("no microphone"), false, .Error), (.Error("no microphone"), true, .Error),
+    ]
+    for (activity, is_paused, expected) in cases { assert AppStatus.of(false, activity, is_paused) == expected }
+}
+
+test "missing permissions come first" { for is_paused in [false, true] { assert AppStatus.of(true, .Listening, is_paused) == .Attention } }
+
+test "every status has its own image and label" {
+    let (images, labels): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for status in AppStatus.ALL {
+        images.insert(status.image_name())
+        labels.insert(status.accessibility_label())
+    }
+    assert images.len() == AppStatus.ALL.len()
+    assert labels.len() == AppStatus.ALL.len()
+}
+
+test "a call shows its minutes and keeps the item in the menu bar" {
+    let meeting = awaaz.models.MeetingSession.new()
+    assert StatusLook.of(.Idle, meeting, true, false) == StatusLook { status: .Idle, meeting: .None, is_visible: true }
+    assert !StatusLook.of(.Idle, meeting, false, false).is_visible
+}

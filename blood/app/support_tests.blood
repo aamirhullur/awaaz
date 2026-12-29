@@ -1,0 +1,63 @@
+/// SQLCipher as the app has it, and the machine's own files, clock and random numbers.
+namespace awaaz.app
+
+bundle Machine = {
+    awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live
+    std.Log.Null
+}
+/// What a test may do with a store and the folder it is in.
+bundle Hands = { awaaz.store.StoreHost, std.sys.Env }
+
+/// 6 October 2026, 14:00.
+const NOON: i64 = 1_791_295_200_000
+
+fn mode_bits(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(path)?.mode.to_u32() & 0o7777 }
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = [item.name.clone() for item in std.sys.Fs.list(path)?]
+    out.sort()
+    out
+}
+
+fn said(text: str) -> awaaz.store.TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    awaaz.store.TakeRecord { id: std.Uuid.v4()?, started_at_ms: NOON, duration_ms: 2000, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate }
+}
+
+/// A store in a new folder of its own, `store` inside `dir`.
+struct Desk { dir: std.r#test.TempDir, store: awaaz.store.TakeStore, key: awaaz.store.DataKey }
+
+fn Desk.new() -> Desk needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let key = awaaz.store.DataKey.random()?
+    let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), key, true)?
+    Desk { dir, store, key }
+}
+
+fn Desk.release(move d: Desk) needs { Hands } {
+    let Desk { dir, store, .. } = move d
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+fn Desk.path(d: Desk, name: str) -> str { std.path.join(d.dir.path(), name) }
+
+/// The takes a store opened again on the same folder has.
+fn Desk.reopened(d: Desk) -> Vec<std.Uuid> needs { Hands } fails { awaaz.store.TakeStoreError } {
+    let store = awaaz.store.TakeStore.open_with(d.path("store"), d.key, false)?
+    defer store.release()
+    [take.id for take in store.takes(10, .None)?]
+}
+
+/// Neither the keychain nor the Secure Enclave of a Mac.
+layer NoKeychain: awaaz.store.KeychainItems {
+    fn copy_data(item: awaaz.store.KeychainItem) -> awaaz.store.KeychainRead { awaaz.store.KeychainRead { status: -34018 } }
+    fn add(item: awaaz.store.KeychainItem) -> i32 { -34018 }
+}
+layer NoEnclave: awaaz.store.Enclave {
+    fn is_available() -> bool { false }
+    fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
+    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
+}
+bundle NoCustody = { NoKeychain, NoEnclave }

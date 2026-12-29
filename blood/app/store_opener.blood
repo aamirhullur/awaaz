@@ -136,7 +136,7 @@ pub enum StoreState {
     /// It is being opened; pages are empty and nothing is recorded yet.
     Opening
     Open { custody: Custody }
-    /// It did not open: another program holds it, its key is gone, or the disk refused.
+    /// It did not open: its key is gone or fits another store, or the disk refused.
     Failed { message: str }
 }
 
