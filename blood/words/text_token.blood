@@ -118,6 +118,5 @@ pub fn TextToken.text(t: TextToken, source: str) -> view str from { source } {
 
 /// What a separator says: one space for any white space, else the marks without the space around them.
 pub fn TextToken.normalize(separator: str) -> str {
-    let trimmed = separator.trim_view()
-    if trimmed.is_empty() { " " } else { trimmed.to_owned() }
+    if awaaz.core.is_blank(separator) { " " } else { awaaz.core.trimmed(separator).to_owned() }
 }

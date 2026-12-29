@@ -1,0 +1,10 @@
+Package {
+    name: "awaaz.fixes"
+    caps: []
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.unicode" }
+        Dep { name: "awaaz.words" }
+        Dep { name: "awaaz.writing" }
+    ]
+}
