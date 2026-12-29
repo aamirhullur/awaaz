@@ -1,0 +1,37 @@
+namespace awaaz.core
+
+priv fn heard_at(text: str, start: f64) -> HeardWord {
+    HeardWord { text: text.clone(), start, end: start + 0.3, confidence: 0.9f32, alternatives: [] }
+}
+
+priv fn plim_the_vorrel() -> Vec<HeardWord> { [heard_at("plim", 0.1), heard_at("the", 0.5), heard_at("vorrel", 0.9)] }
+
+// ADR 0002 D192
+test "words take the text's case and punctuation" {
+    let heard: Vec<HeardWord> = [heard_at("plim,", 0.1), heard_at("the", 0.5), heard_at("vorrel", 0.9)]
+    let .Some(aligned) = HeardWord.aligned(heard, "Plim the vorrel.") else { assert false; return }
+    assert [w.text.clone() for w in aligned] == ["Plim", "the", "vorrel."]
+    assert [w.start for w in aligned] == [0.1, 0.5, 0.9]
+}
+
+test "a word with a space inside takes as many parts of the text" {
+    let heard: Vec<HeardWord> = [heard_at("grask .", 0.1), heard_at("Twice", 0.5)]
+    let .Some(aligned) = HeardWord.aligned(heard, "grask . Twice") else { assert false; return }
+    assert [w.text.clone() for w in aligned] == ["grask .", "Twice"]
+}
+
+test "other words align to nothing" {
+    for text in ["plim the vorrel and more", "plim the", "plim a vorrel", "", "   "] {
+        assert HeardWord.aligned(plim_the_vorrel(), text) is .None
+    }
+}
+
+test "words that do not join into the text align to nothing" {
+    for text in ["plim  the vorrel", " plim the vorrel", "plim the vorrel ", "plim\nthe vorrel"] {
+        assert HeardWord.aligned(plim_the_vorrel(), text) is .None
+    }
+}
+
+test "no words align to nothing" {
+    assert HeardWord.aligned([], "plim") is .None
+}

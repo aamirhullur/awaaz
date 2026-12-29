@@ -63,13 +63,13 @@ pub fn Combos.open(pipe: awaaz.appkit.EventPipe) -> Option<Combos> needs { Carbo
     .Some(Combos { handler, registered: Map.new<i32, u64>() })
 }
 
-/// Registers a key by its virtual code with modifiers, replacing what `id` had. False when the
+/// Registers a key by its virtual code with modifiers (`FLAG_*`), replacing what `id` had. False when the
 /// system refuses, as when another app holds it.
-pub fn Combos.register(mut c: Combos, id: i32, code: i64, modifiers: awaaz.core.Hotkey.ModifierSet) -> bool needs { Carbon } {
+pub fn Combos.register(mut c: Combos, id: i32, code: i64, flags: u64) -> bool needs { Carbon } {
     c.unregister(id)
     let hot_key: u64 = 0
     let name = HotKeyId { signature: SIGNATURE, id: id.to_u32() }
-    if Carbon.register(code.to_u32(), carbon_modifiers(modifiers), move name, Carbon.target(), 0, mut hot_key) != 0 { return false }
+    if Carbon.register(code.to_u32(), carbon_modifiers(flags), move name, Carbon.target(), 0, mut hot_key) != 0 { return false }
     c.registered.insert(id, hot_key)
     true
 }
@@ -86,20 +86,7 @@ pub fn Combos.close(move c: Combos) needs { Carbon } {
 }
 
 /// `cmdKey`, `shiftKey`, `optionKey`, `controlKey`. Fn has no Carbon bit.
-pub fn carbon_modifiers(m: awaaz.core.Hotkey.ModifierSet) -> u32 {
-    (if m.contains(.Command) { 0x100 } else { 0 }) | (if m.contains(.Shift) { 0x200 } else { 0 })
-        | (if m.contains(.Option) { 0x800 } else { 0 }) | (if m.contains(.Control) { 0x1000 } else { 0 })
-}
-
-/// What `KeyboardShortcuts.Name` starts with: the key and the modifiers of each action. Awaaz Dev
-/// adds Shift. Raw mode has no default.
-@derive(Copy, Eq, Show)
-pub enum ShortcutName { RawMode, UndoLastTake, CopyLastTake, MarkMeeting }
-
-pub fn ShortcutName.default_key(n: ShortcutName) -> Option<i64> {
-    match n { .RawMode => .None, .UndoLastTake => .Some(6), .CopyLastTake => .Some(8), .MarkMeeting => .Some(46) }
-}
-
-pub fn default_modifiers(is_dev: bool) -> awaaz.core.Hotkey.ModifierSet {
-    if is_dev { awaaz.core.Hotkey.ModifierSet.of([.Control, .Option, .Shift]) } else { awaaz.core.Hotkey.ModifierSet.of([.Control, .Option]) }
+pub fn carbon_modifiers(flags: u64) -> u32 {
+    (if flags & FLAG_COMMAND != 0 { 0x100 } else { 0 }) | (if flags & FLAG_SHIFT != 0 { 0x200 } else { 0 })
+        | (if flags & FLAG_OPTION != 0 { 0x800 } else { 0 }) | (if flags & FLAG_CONTROL != 0 { 0x1000 } else { 0 })
 }

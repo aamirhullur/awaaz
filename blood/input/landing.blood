@@ -185,7 +185,7 @@ pub fn site_in(pid: i32) -> Option<str> needs { awaaz.appkit.Objc, Ax, Urls } {
     .None
 }
 
-pub extern service Urls {
+pub shareable extern service Urls {
     @objc("host") priv fn host(url: awaaz.appkit.Obj) -> Option<awaaz.appkit.Obj>
 }
 

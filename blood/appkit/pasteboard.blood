@@ -1,7 +1,7 @@
 /// `NSPasteboard.general`: the change count, its text, and every item and type of it.
 namespace awaaz.appkit
 
-pub extern service PasteboardSys {
+pub shareable extern service PasteboardSys {
     @objc_class("NSPasteboard") priv fn ns_pasteboard() -> Class
     @objc_class("NSPasteboardItem") priv fn ns_pasteboard_item() -> Class
     @objc("generalPasteboard") priv fn general(c: Class) -> Obj

@@ -19,7 +19,7 @@ priv const VALUE_SIZE: u32 = 2
 priv const VALUE_RECT: u32 = 3
 priv const VALUE_RANGE: u32 = 4
 
-pub extern service Ax {
+pub shareable extern service Ax {
     /// Autoreleases what a Copy or Create function handed over; none for NULL.
     priv fn adopt(raw: u64) -> Option<awaaz.appkit.Obj> = "objc_autorelease"
     /// Keeps an object a callback borrowed until the pool ends; none for NULL.

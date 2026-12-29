@@ -1,0 +1,64 @@
+namespace awaaz.hotkey
+
+/// The `CGEventType` numbers the reader tells apart.
+pub const EVENT_KEY_DOWN: u32 = 10
+pub const EVENT_FLAGS_CHANGED: u32 = 12
+pub const EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE
+pub const EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF
+
+pub const ESCAPE_KEY_CODE: i64 = 53
+
+// ADR 0004 D83
+/// The push-to-talk key as the tap's thread sees it: raw key events in, edges out.
+@derive(Eq, Show)
+pub struct KeyEdgeReader {
+    /// The key being watched.
+    pub hotkey: awaaz.core.Hotkey
+    /// Whether the key is down right now.
+    pub is_held: bool = false
+    /// How many presses and releases it has made.
+    pub sent: u64 = 0
+    // ADR 0004 D42
+    priv watched: bool = false
+    // ADR 0004 D43
+    priv read: u64 = 0
+}
+
+pub fn KeyEdgeReader.new(hotkey: awaaz.core.Hotkey) -> KeyEdgeReader { KeyEdgeReader { hotkey: hotkey.clone() } }
+
+// ADR 0004 D82
+/// Whether keystrokes count, which is when the take needs the monitor to see them.
+pub fn KeyEdgeReader.watches_keys(r: KeyEdgeReader) -> bool { r.is_held || r.watched || r.read < r.sent }
+
+/// The app watches keystrokes or not, as of the first `read` presses and releases.
+pub fn KeyEdgeReader.watch(mut r: KeyEdgeReader, watched: bool, read: u64) {
+    r.watched = watched
+    r.read = read
+}
+
+/// The edge an event makes that arrived at `at`, in seconds on the uptime clock, and was seen at `seen_ns`, or `.None`.
+pub fn KeyEdgeReader.edge(mut r: KeyEdgeReader, key_code: i64, flags: u64, event_type: u32, at: f64, seen_ns: u64) -> Option<KeyEdge> {
+    if event_type == EVENT_FLAGS_CHANGED {
+        // ADR 0004 D44
+        let .ModifierKeys(keys) = r.hotkey else { return .None }
+        let .Some(key) = modifier_key_from_code(key_code) else { return .None }
+        if !keys.contains(key) { return .None }
+        let all_down = modifier_keys_down(flags).is_superset(keys)
+        return r.toggle(all_down, at, seen_ns)
+    }
+    if event_type != EVENT_KEY_DOWN || !r.watches_keys() { return .None }
+    if key_code == ESCAPE_KEY_CODE { return .Some(.Escape) }
+    if r.is_held && r.hotkey is .ModifierKeys(_) { .Some(.OtherKey) } else { .None }
+}
+
+/// The key combo's system hotkey went down or up, or `.None` when that changes nothing; never for modifier keys alone.
+pub fn KeyEdgeReader.combo_key(mut r: KeyEdgeReader, is_down: bool, at: f64, seen_ns: u64) -> Option<KeyEdge> {
+    if r.hotkey is .KeyCombo { .. } { r.toggle(is_down, at, seen_ns) } else { .None }
+}
+
+priv fn KeyEdgeReader.toggle(mut r: KeyEdgeReader, is_down: bool, at: f64, seen_ns: u64) -> Option<KeyEdge> {
+    if is_down == r.is_held { return .None }
+    r.is_held = is_down
+    r.sent += 1
+    .Some(if is_down { KeyEdge.Down { at, seen_ns } } else { KeyEdge.Up { at, seen_ns } })
+}

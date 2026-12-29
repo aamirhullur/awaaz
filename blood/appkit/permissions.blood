@@ -18,7 +18,7 @@ pub fn CalendarPermission.from_event_kit(status: i64) -> CalendarPermission {
     match status { 0 => .Undecided, 3 => .Granted, 4 => .AddOnly, _ => .Denied }
 }
 
-pub extern service PermissionSys {
+pub shareable extern service PermissionSys {
     @objc_class("AVCaptureDevice") priv fn av_capture_device() -> Class
     @objc_class("EKEventStore") priv fn ek_event_store() -> Class
     @objc("authorizationStatusForMediaType:") priv fn capture_status(c: Class, kind: Obj) -> i64

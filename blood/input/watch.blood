@@ -10,7 +10,7 @@ pub const EVENT_FOCUS_CHANGED: u32 = 103
 pub const EVENT_FIELD_APP_ACTIVATED: u32 = 104
 pub const EVENT_FIELD_APP_DEACTIVATED: u32 = 105
 
-pub extern service Observers {
+pub shareable extern service Observers {
     @c_symbol("awaaz_input_observed") priv fn callback() -> std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>
     priv fn create(pid: i32, f: std.ffi.CFn<fn(u64, u64, u64, u64) -> ()>, mut out: u64) -> i32 = "AXObserverCreate"
     priv fn add(observer: awaaz.appkit.Obj, o: awaaz.appkit.Obj, name: awaaz.appkit.Obj, refcon: u64) -> i32 = "AXObserverAddNotification"
@@ -40,8 +40,16 @@ pub fn on_observed(_observer: u64, raw: u64, _name: u64, context: u64) {
     }
 }
 
-/// `kCFRunLoopCommonModes`.
-priv const COMMON_MODES: str = "kCFRunLoopCommonModes"
+/// The modes AppKit makes common. `CFRunLoopAddSource` knows `kCFRunLoopCommonModes` by its address alone, so a source is added to each by name instead.
+priv const MAIN_MODES: [str; 3] = ["kCFRunLoopDefaultMode", "NSEventTrackingRunLoopMode", "NSModalPanelRunLoopMode"]
+
+priv fn join_main_loop(observer: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, Observers } {
+    for mode in MAIN_MODES { Observers.add_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(mode)) }
+}
+
+priv fn leave_main_loop(observer: awaaz.appkit.Obj) needs { awaaz.appkit.Objc, Observers } {
+    for mode in MAIN_MODES { Observers.remove_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(mode)) }
+}
 
 /// The notifications to ask for, and the event each becomes.
 priv const ELEMENT_NOTIFICATIONS: [(str, u32); 3] = [
@@ -121,7 +129,7 @@ pub fn FieldWatch.observe(mut w: FieldWatch, field: Element) -> bool needs { awa
     let .Some(observer) = Ax.adopt(raw) else { return false }
     let _ = add_all(APP_NOTIFICATIONS, app, observer, fd)
     let added = add_all(ELEMENT_NOTIFICATIONS, field.ref, observer, fd)
-    Observers.add_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(COMMON_MODES))
+    join_main_loop(observer)
     let elements = Vec.new<Held>()
     elements.push(Held { field: field.share(), holds: 1 })
     w.observed.push(Observed {
@@ -159,7 +167,7 @@ pub fn FieldWatch.unobserve(mut w: FieldWatch, field: Element) needs { awaaz.app
     let .Ok(entry) = try w.observed.remove(i) else { return }
     let Observed { observer, app, .. } = entry
     remove_all(APP_NOTIFICATIONS, app, observer)
-    Observers.remove_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(COMMON_MODES))
+    leave_main_loop(observer)
     awaaz.appkit.Objc.release(observer)
     awaaz.appkit.Objc.release(app)
 }
@@ -226,7 +234,7 @@ pub fn ElementChanges.start(of: Element, posting: [str], kind: u32, pipe: awaaz.
         }
     }
     if added.is_empty() { return .None }
-    Observers.add_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(COMMON_MODES))
+    join_main_loop(observer)
     .Some(ElementChanges { observer: awaaz.appkit.Objc.retain(observer), element: of.share(), added })
 }
 
@@ -242,7 +250,7 @@ pub fn ElementChanges.stop(move c: ElementChanges) needs { awaaz.appkit.Objc, Ax
     let pool = awaaz.appkit.Objc.pool_push()
     defer awaaz.appkit.Objc.pool_pop(pool)
     let ElementChanges { observer, element: watched, added } = c
-    Observers.remove_source(Observers.main_loop(), Observers.source(observer), awaaz.appkit.ns(COMMON_MODES))
+    leave_main_loop(observer)
     for name in added { let _ = Observers.remove(observer, watched.ref, awaaz.appkit.ns(name)) }
     awaaz.appkit.Objc.release(observer)
     Element.release(move watched)

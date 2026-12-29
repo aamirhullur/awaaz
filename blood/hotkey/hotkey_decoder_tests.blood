@@ -1,0 +1,482 @@
+namespace awaaz.hotkey
+
+@derive(Copy)
+priv enum Input {
+    Press(f64)
+    Release(f64)
+    Escape
+    Key
+    // ADR 0004 D52
+    Unlock
+    // ADR 0004 D53
+    Forget
+}
+
+priv fn down(at: f64) -> KeyEdge { .Down { at, seen_ns: 0 } }
+priv fn up(at: f64) -> KeyEdge { .Up { at, seen_ns: 0 } }
+
+priv fn run_inputs(inputs: [Input], toggles: bool) -> (Vec<HotkeyEvent>, HotkeyDecoder) {
+    let decoder = HotkeyDecoder.new(toggles)
+    let events: Vec<HotkeyEvent> = []
+    for input in inputs {
+        let event: Option<HotkeyEvent> = match input {
+            .Press(time) => decoder.decode(down(time))
+            .Release(time) => decoder.decode(up(time))
+            .Escape => decoder.decode(.Escape)
+            .Key => decoder.decode(.OtherKey)
+            .Unlock => {
+                decoder.unlock()
+                .None
+            }
+            .Forget => decoder.forget_press()
+        }
+        if event is .Some(e) { events.push(e) }
+    }
+    (events, decoder)
+}
+
+priv struct Gesture { name: str, inputs: Vec<Input>, expected: Vec<HotkeyEvent>, ends_locked: bool }
+
+test "the lock gesture, as a table of presses and what they report" {
+    let gestures: Vec<Gesture> = [
+        Gesture {
+            name: "plain hold"
+            inputs: [.Press(0.0), .Release(2.0)]
+            expected: [.Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "single tap"
+            inputs: [.Press(0.0), .Release(0.1)]
+            expected: [.Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "double tap locks, the locking release is swallowed"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4)]
+            expected: [.Down, .Up, .Lock]
+            ends_locked: true
+        },
+        Gesture {
+            name: "a long second press still locks at its down"
+            inputs: [.Press(0.0), .Release(0.2), .Press(0.5), .Release(4.0)]
+            expected: [.Down, .Up, .Lock]
+            ends_locked: true
+        },
+        Gesture {
+            name: "triple press locks then stops"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Press(0.6), .Release(0.7)]
+            expected: [.Down, .Up, .Lock, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "lock then Escape cancels and ends the lock"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Escape]
+            expected: [.Down, .Up, .Lock, .Escape]
+            ends_locked: false
+        },
+        Gesture {
+            name: "lock then a press stops, its release swallowed, the next press is a take"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Press(60.0), .Release(60.1), .Press(65.0), .Release(67.0)]
+            expected: [.Down, .Up, .Lock, .Up, .Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "a press after the window is a new take"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.6), .Release(2.0)]
+            expected: [.Down, .Up, .Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "a hold longer than a tap never locks"
+            inputs: [.Press(0.0), .Release(0.35), .Press(0.4), .Release(2.0)]
+            expected: [.Down, .Up, .Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "the press that stops a lock is no tap for a new lock"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Press(10.0), .Release(10.05), .Press(10.2), .Release(12.0)]
+            expected: [.Down, .Up, .Lock, .Up, .Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "Escape counts while held and never between takes"
+            inputs: [.Escape, .Press(1.0), .Escape, .Release(2.0), .Escape]
+            expected: [.Down, .Escape, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "a quick press cancelled with Escape is no tap, so the next press holds"
+            inputs: [.Press(0.0), .Escape, .Release(0.2), .Press(0.4), .Release(2.0)]
+            expected: [.Down, .Escape, .Up, .Down, .Up]
+            ends_locked: false
+        },
+        Gesture {
+            name: "other keys while locked never count"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Key]
+            expected: [.Down, .Up, .Lock]
+            ends_locked: true
+        },
+        Gesture {
+            name: "another key while held abandons the take, and its release is swallowed"
+            inputs: [.Press(0.0), .Key, .Release(0.1), .Press(0.3), .Release(1.0)]
+            expected: [.Down, .Abandon, .Down, .Up]
+            ends_locked: false
+        },
+    ]
+    assert gestures.len() == 14
+    for g in gestures {
+        let (events, decoder) = run_inputs(g.inputs, false)
+        std.test.assert_eq(g.name, "$events", "${g.expected}")
+        assert decoder.is_locked() == g.ends_locked
+    }
+}
+
+priv struct Trace { name: str, toggles: bool = false, inputs: Vec<Input>, expected: Vec<HotkeyEvent>, ends_held: bool, ends_locked: bool }
+
+test "every way through the gesture, as a table" {
+    let traces: Vec<Trace> = [
+        Trace {
+            name: "a release right at the tap limit is a tap"
+            inputs: [.Press(0.0), .Release(0.3), .Press(0.7)]
+            expected: [.Down, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "a press right at the lock window locks"
+            inputs: [.Press(0.25), .Release(0.5), .Press(0.9)]
+            expected: [.Down, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "a press just past the lock window is a take"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.5000001)]
+            expected: [.Down, .Up, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape between takes leaves the tap able to lock"
+            inputs: [.Press(0.0), .Release(0.1), .Escape, .Press(0.3)]
+            expected: [.Down, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "a key typed between takes leaves the tap able to lock"
+            inputs: [.Press(0.0), .Release(0.1), .Key, .Press(0.3)]
+            expected: [.Down, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "a tap after a hold is a tap of its own"
+            inputs: [.Press(0.0), .Release(2.0), .Press(3.0), .Release(3.05), .Press(3.3)]
+            expected: [.Down, .Up, .Down, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "a press is held until its release"
+            inputs: [.Press(0.0)]
+            expected: [.Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "a release ends the hold"
+            inputs: [.Press(0.0), .Release(5.0)]
+            expected: [.Down, .Up]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape during the locking press cancels and swallows its release"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Escape, .Release(0.4), .Press(0.5)]
+            expected: [.Down, .Up, .Lock, .Escape, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape during the press that stops a lock still counts, its release swallowed"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Press(5.0), .Escape, .Release(5.2), .Press(5.3)]
+            expected: [.Down, .Up, .Lock, .Up, .Escape, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape during the locking press leaves the key held"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Escape]
+            expected: [.Down, .Up, .Lock, .Escape]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape during the press that stops a lock leaves the key held"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Press(5.0), .Escape]
+            expected: [.Down, .Up, .Lock, .Up, .Escape]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "a press right after Escape ended a lock is a take"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Escape, .Press(1.1)]
+            expected: [.Down, .Up, .Lock, .Escape, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "unlock while locked makes the next press a take"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Unlock, .Press(0.5)]
+            expected: [.Down, .Up, .Lock, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "unlock during the locking press still swallows its release"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Unlock, .Release(0.4), .Press(0.5)]
+            expected: [.Down, .Up, .Lock, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "unlock during the locking press leaves it abandonable"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Unlock, .Key, .Release(0.4)]
+            expected: [.Down, .Up, .Lock, .Abandon]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "unlock with nothing locked leaves the tap able to lock"
+            inputs: [.Press(0.0), .Release(0.1), .Unlock, .Press(0.3)]
+            expected: [.Down, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "Escape twice while held reports both and the release still ends the take"
+            inputs: [.Press(0.0), .Escape, .Escape, .Release(1.0)]
+            expected: [.Down, .Escape, .Escape, .Up]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "a long hold cancelled with Escape is no tap"
+            inputs: [.Press(0.0), .Escape, .Release(1.1), .Press(1.2)]
+            expected: [.Down, .Escape, .Up, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape is watched while held after Escape"
+            inputs: [.Press(0.0), .Escape]
+            expected: [.Down, .Escape]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "Escape after an abandon while still held still counts"
+            inputs: [.Press(0.0), .Key, .Escape, .Release(0.2)]
+            expected: [.Down, .Abandon, .Escape]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "a key during the locking press abandons and ends the lock"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Key, .Release(0.4), .Press(0.5)]
+            expected: [.Down, .Up, .Lock, .Abandon, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "a key during the press that stops a lock does not abandon"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Press(5.0), .Key, .Release(5.2)]
+            expected: [.Down, .Up, .Lock, .Up]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "a key after Escape while held does not abandon"
+            inputs: [.Press(0.0), .Escape, .Key, .Release(0.3)]
+            expected: [.Down, .Escape, .Up]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "a key while up is nothing"
+            inputs: [.Key]
+            expected: []
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "toggling, a tap starts a locked take and the next tap stops it"
+            toggles: true
+            inputs: [.Press(0.0), .Release(0.1), .Press(1.0), .Release(1.1)]
+            expected: [.Lock, .Up]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "toggling, Escape during the starting press swallows its release"
+            toggles: true
+            inputs: [.Press(0.0), .Escape, .Release(0.1), .Press(0.2)]
+            expected: [.Lock, .Escape, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "toggling, unlock makes the next press lock again"
+            toggles: true
+            inputs: [.Press(0.0), .Release(0.1), .Unlock, .Press(1.0)]
+            expected: [.Lock, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "toggling, a press right after a stop locks again"
+            toggles: true
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.2), .Release(0.25), .Press(0.3)]
+            expected: [.Lock, .Up, .Lock]
+            ends_held: true
+            ends_locked: true
+        },
+        Trace {
+            name: "toggling, a key during the starting press abandons"
+            toggles: true
+            inputs: [.Press(0.0), .Key, .Release(0.1)]
+            expected: [.Lock, .Abandon]
+            ends_held: false
+            ends_locked: false
+        },
+        Trace {
+            name: "a press the tap forgot ends its take, and is no tap for a lock"
+            inputs: [.Press(0.0), .Forget, .Release(0.1), .Press(0.2)]
+            expected: [.Down, .Up, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "a locking press the tap forgot keeps its lock for the next press to stop"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Forget, .Press(5.0)]
+            expected: [.Down, .Up, .Lock, .Up]
+            ends_held: true
+            ends_locked: false
+        },
+        Trace {
+            name: "a lock outlives a tap that stopped with the key up"
+            inputs: [.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4), .Forget]
+            expected: [.Down, .Up, .Lock]
+            ends_held: false
+            ends_locked: true
+        },
+        Trace {
+            name: "a spent press the tap forgot leaves the next press a take"
+            inputs: [.Press(0.0), .Key, .Forget, .Press(1.0)]
+            expected: [.Down, .Abandon, .Down]
+            ends_held: true
+            ends_locked: false
+        },
+    ]
+    assert traces.len() == 34
+    for t in traces {
+        let (events, decoder) = run_inputs(t.inputs, t.toggles)
+        std.test.assert_eq(t.name, "$events", "${t.expected}")
+        assert decoder.is_held() == t.ends_held
+        assert decoder.is_locked() == t.ends_locked
+        assert decoder.watches_escape() == (t.ends_held || t.ends_locked)
+    }
+}
+
+test "unlock lets the next press start a take" {
+    let (_, decoder) = run_inputs([.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4)], false)
+    assert decoder.is_locked()
+    decoder.unlock()
+    assert !decoder.is_locked()
+    assert !decoder.watches_escape()
+    assert decoder.decode(down(600.0)) == .Some(HotkeyEvent.Down)
+    decoder.unlock()
+    assert decoder.is_held()
+}
+
+test "toggles locks on every starting press" {
+    let decoder = HotkeyDecoder.new(true)
+    assert decoder.decode(down(0.0)) == .Some(HotkeyEvent.Lock)
+    assert decoder.decode(up(0.1)) is .None
+    assert decoder.is_locked()
+    assert decoder.decode(down(5.0)) == .Some(HotkeyEvent.Up)
+    assert decoder.decode(up(5.1)) is .None
+    assert !decoder.is_locked()
+    assert decoder.decode(down(10.0)) == .Some(HotkeyEvent.Lock)
+    assert decoder.decode(up(12.0)) is .None
+    assert decoder.decode(.Escape) == .Some(HotkeyEvent.Escape)
+    assert decoder.decode(down(20.0)) == .Some(HotkeyEvent.Lock)
+}
+
+test "switching toggles keeps a locked take locked" {
+    let (_, decoder) = run_inputs([.Press(0.0), .Release(0.1), .Press(0.3), .Release(0.4)], false)
+    assert decoder.is_locked()
+    decoder.toggles = true
+    assert decoder.is_locked()
+    assert decoder.watches_escape()
+    assert decoder.decode(down(5.0)) == .Some(HotkeyEvent.Up)
+    decoder.toggles = false
+    assert decoder.decode(up(5.1)) is .None
+    assert decoder.decode(down(10.0)) == .Some(HotkeyEvent.Down)
+}
+
+test "a press while held and a release while up change nothing" {
+    let decoder = HotkeyDecoder.new(false)
+    assert decoder.decode(up(0.0)) is .None
+    assert decoder.decode(down(1.0)) == .Some(HotkeyEvent.Down)
+    assert decoder.decode(down(2.0)) is .None
+    assert decoder.is_held()
+}
+
+test "another key while the modifiers are held abandons the take" {
+    let command = HotkeyDecoder.new(false)
+    assert command.decode(down(0.0)) == .Some(HotkeyEvent.Down)
+    assert command.decode(.OtherKey) == .Some(HotkeyEvent.Abandon)
+    assert command.decode(.OtherKey) is .None
+    assert command.decode(up(0.2)) is .None
+    assert !command.is_held() && !command.is_locked() && !command.watches_escape()
+}
+
+test "another key abandons a tap to toggle lock too" {
+    let fn_key = HotkeyDecoder.new(true)
+    assert fn_key.decode(down(0.0)) == .Some(HotkeyEvent.Lock)
+    assert fn_key.decode(.OtherKey) == .Some(HotkeyEvent.Abandon)
+    assert fn_key.decode(up(0.2)) is .None
+    assert !fn_key.is_locked()
+    assert fn_key.decode(down(1.0)) == .Some(HotkeyEvent.Lock)
+}
+
+test "keys typed during a locked take or after a stop do not abandon" {
+    let fn_key = HotkeyDecoder.new(true)
+    let _ = fn_key.decode(down(0.0))
+    let _ = fn_key.decode(up(0.1))
+    assert fn_key.decode(.OtherKey) is .None
+    assert fn_key.decode(down(2.0)) == .Some(HotkeyEvent.Up)
+    assert fn_key.decode(.OtherKey) is .None
+}
+
+priv fn combo_step(mut reader: KeyEdgeReader, mut decoder: HotkeyDecoder, is_down: bool, at: f64) -> Option<HotkeyEvent> {
+    let .Some(edge) = reader.combo_key(is_down, at, 0) else { return .None }
+    decoder.decode(edge)
+}
+
+// ADR 0004 D54
+test "a key combo locks with a double tap and Escape cancels" {
+    let reader = KeyEdgeReader.new(.KeyCombo { key_code: 49, key: "Space", modifiers: awaaz.core.Hotkey.ModifierSet.of([.Option]) })
+    let combo = HotkeyDecoder.new(false)
+    assert combo_step(mut reader, mut combo, true, 0.0) == .Some(HotkeyEvent.Down)
+    assert combo_step(mut reader, mut combo, false, 0.1) == .Some(HotkeyEvent.Up)
+    assert combo_step(mut reader, mut combo, true, 0.3) == .Some(HotkeyEvent.Lock)
+    assert combo_step(mut reader, mut combo, false, 0.4) is .None
+    reader.watch(combo.watches_escape(), reader.sent)
+    assert reader.edge(53, 0, EVENT_KEY_DOWN, 3.0, 0) == .Some(KeyEdge.Escape)
+    assert combo.decode(.Escape) == .Some(HotkeyEvent.Escape)
+    assert !combo.is_locked()
+}

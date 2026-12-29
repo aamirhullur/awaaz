@@ -1,0 +1,97 @@
+/// What `HotkeyMonitor` decides about the events its taps see. The taps, their thread and run loop are the Mac layer's: it calls these under its lock.
+namespace awaaz.hotkey
+
+// ADR 0004 D36
+/// The long-lived tap sees modifier changes only.
+pub const HOTKEY_MASK: u64 = 1u64 << 12
+/// The key tap, up only while keystrokes count, sees key downs only.
+pub const KEY_MASK: u64 = 1u64 << 10
+
+// ADR 0013 D398
+/// One event a tap delivered, as plain values.
+@derive(Copy, Eq, Show)
+pub struct TapEvent {
+    pub event_type: u32
+    pub key_code: i64 = 0
+    pub flags: u64 = 0
+    pub is_autorepeat: bool = false
+    pub user_data: i64 = 0
+    pub timestamp: u64 = 0
+}
+
+/// `mach_timebase_info`: a host tick is `numer / denom` nanoseconds.
+@derive(Copy, Eq, Show)
+pub struct Timebase { pub numer: u64, pub denom: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum KeyTime.Unit { Nanoseconds, HostTicks }
+
+// ADR 0004 D87
+/// When a key went down, in seconds on the uptime clock, and the unit its event was stamped in.
+@derive(Copy, Eq, Show)
+pub struct KeyTime { pub seconds: f64, pub unit: KeyTime.Unit }
+
+priv const KEY_TIME_WINDOW_NS: u64 = 10_000_000_000
+
+// ADR 0004 D87
+/// The time an event stamped `timestamp` has at `now_ns` on the uptime clock: read as nanoseconds or as host ticks, whichever is within the last 10 seconds, the earlier when both are.
+pub fn uptime_of(timestamp: u64, now_ns: u64, timebase: Timebase) -> Option<KeyTime> {
+    let best: Option<(u64, KeyTime.Unit)> = .None
+    if is_recent(timestamp, now_ns) { best = .Some((timestamp, KeyTime.Unit.Nanoseconds)) }
+    if (try timestamp.checked_mul(timebase.numer)).ok() is .Some(ticks) {
+        let ns = ticks / timebase.denom
+        let earlier = if best is .Some(b) { ns < b.0 } else { true }
+        if earlier && is_recent(ns, now_ns) { best = .Some((ns, KeyTime.Unit.HostTicks)) }
+    }
+    match best {
+        .Some(b) => .Some(KeyTime { seconds: b.0.to_f64() / 1000000000.0, unit: b.1 })
+        .None => .None
+    }
+}
+
+priv fn is_recent(ns: u64, now_ns: u64) -> bool { ns <= now_ns && now_ns - ns <= KEY_TIME_WINDOW_NS }
+
+/// What the tap's owner does with an event.
+@derive(Copy, Eq, Show)
+pub enum TapAnswer {
+    /// Nothing the take hears.
+    Nothing
+    /// Hand this edge to the take, then bring the key tap up or down as `needs_key_tap` says.
+    Edge(KeyEdge)
+    /// The system disabled a tap: turn both on again.
+    EnableTaps
+}
+
+/// Reads one event at `now_ns` on the uptime clock, seen at `seen_ns` on the monotonic one, counting the person's own key downs into `keys`.
+pub fn KeyEdgeReader.handle(mut r: KeyEdgeReader, keys: awaaz.core.PersonKeys, event: TapEvent, now_ns: u64, seen_ns: u64, timebase: Timebase) -> TapAnswer {
+    if event.event_type == EVENT_TAP_DISABLED_BY_TIMEOUT || event.event_type == EVENT_TAP_DISABLED_BY_USER_INPUT {
+        return .EnableTaps
+    }
+    if event.event_type == EVENT_KEY_DOWN {
+        // ADR 0004 D87
+        let time: Option<f64> = match uptime_of(event.timestamp, now_ns, timebase) { .Some(t) => .Some(t.seconds), .None => .None }
+        if !keys.key_down(event.user_data, time) || event.is_autorepeat { return .Nothing }
+    }
+    // ADR 0004 D39
+    match r.edge(event.key_code, event.flags, event.event_type, now_ns.to_f64() / 1000000000.0, seen_ns) {
+        .Some(edge) => .Edge(edge)
+        .None => .Nothing
+    }
+}
+
+// ADR 0004 D87
+/// Whether the key tap must be up: the take or a paste needs to see key downs.
+pub fn KeyEdgeReader.needs_key_tap(r: KeyEdgeReader, keys: awaaz.core.PersonKeys) -> bool { r.watches_keys() || keys.is_watched() }
+
+// ADR 0013 D313
+/// What the take pipeline needs from the push-to-talk key: what it physically did, and when keystrokes are watched.
+pub service HotkeyWatching {
+    /// True while edges are being delivered.
+    fn is_active() -> bool;
+    /// Starts delivering the key's edges into `out` until `stop`. One consumer at a time.
+    fn start(move out: std.sync.Sink<KeyEdge>);
+    /// Ends delivery and closes the sink. Safe to call more than once.
+    fn stop();
+    /// Watches keystrokes for Escape while watched, as of the first `read` edges, or while the key is held or one is unread.
+    fn watch_keys(watched: bool, read: u64);
+}

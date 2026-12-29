@@ -1,7 +1,7 @@
 /// `UserDefaults`, and the settings of other domains that Awaaz reads. Any thread.
 namespace awaaz.appkit
 
-pub extern service DefaultsSys {
+pub shareable extern service DefaultsSys {
     @objc_class("NSUserDefaults") priv fn ns_user_defaults() -> Class
     @objc("standardUserDefaults") priv fn standard(c: Class) -> Obj
     @objc("initWithSuiteName:") priv fn suite(o: Obj, name: Obj) -> Option<Obj>

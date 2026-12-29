@@ -41,7 +41,7 @@ pub const EVENT_CALENDAR_CHANGED: u32 = 13
 /// The first kind that belongs to `awaaz.input`.
 pub const EVENT_INPUT_FIRST: u32 = 100
 
-pub extern service PipeSys {
+pub shareable extern service PipeSys {
     priv fn pipe(@ptr mut fds: [i32]) -> i32 = "pipe"
     priv fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 = "fcntl"
     priv fn write(fd: i32, e: Event, len: u64) -> i64 = "write"

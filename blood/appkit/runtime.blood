@@ -45,7 +45,7 @@ pub fn Obj.at(raw: u64) -> Option<Obj> needs { std.Unsafe } {
     if raw == 0 { .None } else { .Some(Obj { raw }) }
 }
 
-pub extern service Objc {
+pub shareable extern service Objc {
     fn pool_push() -> u64 = "objc_autoreleasePoolPush"
     fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
     fn retain(o: Obj) -> Obj = "objc_retain"

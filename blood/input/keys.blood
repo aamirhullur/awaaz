@@ -1,7 +1,7 @@
 /// Posting key strokes, and which key types a letter in the person's layout.
 namespace awaaz.input
 
-pub extern service Keys {
+pub shareable extern service Keys {
     priv fn source(state: i32) -> u64 = "CGEventSourceCreate"
     priv fn set_user_data(source: awaaz.appkit.Obj, data: i64) = "CGEventSourceSetUserData"
     priv fn key_event(source: awaaz.appkit.Obj, code: u16, down: bool) -> u64 = "CGEventCreateKeyboardEvent"
