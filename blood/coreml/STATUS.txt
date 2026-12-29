@@ -1,0 +1,6 @@
+awaaz.coreml: MLModel, MLMultiArray and MLModelConfiguration through the Objective-C runtime, and LiveModels, the live
+layer of awaaz.parakeet.Models. It covers MLModelConfigurationUtils, UnifiedFeatureProviders and the CoreML calls of
+WholeUnifiedEngine, LiveUnifiedEngine and UnifiedRnntDecoder.
+
+It has not been run, only compiled for macos-arm64 to LLVM IR on Linux. The transposition is tested on Linux.
+Inputs are reused MLMultiArrays written in place. Outputs are read where CoreML puts them: output backings are not used.

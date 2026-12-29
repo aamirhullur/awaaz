@@ -1,0 +1,2 @@
+awaaz.transcribe: `transcribe <model folder> <file.wav> [runs]`, a program Swift does not have. It prints one JSON line.
+It has not been run: it compiles for macos-arm64 to LLVM IR on Linux. The JSON is tested there.

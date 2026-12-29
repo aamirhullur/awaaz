@@ -1,0 +1,2 @@
+awaaz.capture_check: `capture_check <out.m4a> [seconds]`, a program Swift does not have, for a person at a Mac: it lists
+the inputs, records the default microphone and mutes other audio for a second. It has not been run.
