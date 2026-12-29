@@ -1,0 +1,147 @@
+diff --git a/Sources/Awaaz/App/AppState.swift b/Sources/Awaaz/App/AppState.swift
+index e392263..939508e 100644
+--- a/Sources/Awaaz/App/AppState.swift
++++ b/Sources/Awaaz/App/AppState.swift
+@@ -138,6 +138,7 @@ final class AppState {
+             for await state in await unified.readinessUpdates() {
+                 guard let self else { return }
+                 englishModel = state
++                if state == .ready { MeasureLine.say("model") }
+             }
+         }
+     }
+diff --git a/Sources/Awaaz/E2E/E2EMode.swift b/Sources/Awaaz/E2E/E2EMode.swift
+index bac7a79..86ecc80 100644
+--- a/Sources/Awaaz/E2E/E2EMode.swift
++++ b/Sources/Awaaz/E2E/E2EMode.swift
+@@ -151,7 +151,6 @@ nonisolated enum E2EMode {
+                 if meetNames { settings.otherAppsMay.insert(.meetNames) }
+                 settings.save(to: .standard)
+             }
+-            seedsFixture = true
+         }
+         Logger.app.notice("E2E run in \(root.path(percentEncoded: false), privacy: .public)")
+     }
+diff --git a/Sources/Awaaz/E2E/MeasureLine.swift b/Sources/Awaaz/E2E/MeasureLine.swift
+new file mode 100644
+index 0000000..298c2c7
+--- /dev/null
++++ b/Sources/Awaaz/E2E/MeasureLine.swift
+@@ -0,0 +1,8 @@
++import Foundation
++
++/// Only in the copy blood/scripts/ci-apps.sh builds: says on standard output what the Blood app's own script says.
++nonisolated enum MeasureLine {
++    static func say(_ step: String) {
++        try? FileHandle.standardOutput.write(contentsOf: Data("{\"step\":\"\(step)\"}\n".utf8))
++    }
++}
+diff --git a/Sources/Awaaz/E2E/PostedHotkey.swift b/Sources/Awaaz/E2E/PostedHotkey.swift
+index e82ec71..a2ea9d8 100644
+--- a/Sources/Awaaz/E2E/PostedHotkey.swift
++++ b/Sources/Awaaz/E2E/PostedHotkey.swift
+@@ -111,6 +111,7 @@ nonisolated final class PostedHotkey: NSObject, HotkeyWatching {
+             return
+         }
+         post(keys)
++        for stroke in keys.strokes { MeasureLine.say(stroke.key.rawValue) }
+     }
+ 
+     private var keys: Set<Hotkey.ModifierKey> {
+diff --git a/Sources/Awaaz/E2E/TakeCoordinator+E2E.swift b/Sources/Awaaz/E2E/TakeCoordinator+E2E.swift
+index 393e5c4..ed4af8c 100644
+--- a/Sources/Awaaz/E2E/TakeCoordinator+E2E.swift
++++ b/Sources/Awaaz/E2E/TakeCoordinator+E2E.swift
+@@ -1,3 +1,4 @@
++import AwaazAudio
+ import AwaazContext
+ import AwaazCore
+ import AwaazInsert
+@@ -16,8 +17,7 @@ extension TakeCoordinator.Parts {
+         let clipboard: any PasteboardWriting =
+             carries ? PrivateClipboard() : GeneralPasteboardWriter()
+         hotkey = { hotkey, _ in PostedHotkey(hotkey: hotkey, listens: true) }
+-        capture = ToneCapture()
+-        recognizer = FixedRecognizer(words: heard)
++        capture = MicrophoneCapture.hearing(fileNamedIn: root.appending(path: "say.txt"))
+         focus = outside
+         accessibility = outside
+         pasteboard = outside
+diff --git a/Sources/AwaazAudio/MeasureWav.swift b/Sources/AwaazAudio/MeasureWav.swift
+new file mode 100644
+index 0000000..7f368e4
+--- /dev/null
++++ b/Sources/AwaazAudio/MeasureWav.swift
+@@ -0,0 +1,72 @@
++import AVFoundation
++import Foundation
++import Synchronization
++
++/// Only in the copy blood/scripts/ci-apps.sh builds: a WAV file in place of the microphone, heard as fast as a person would say it, past the same capture code. The Blood app's is desk/wav_input.blood.
++extension MicrophoneCapture {
++    public static func hearing(fileNamedIn note: URL) -> MicrophoneCapture {
++        MicrophoneCapture(
++            open: { _ in WavSource(note: note) }, bridge: { _ in nil },
++            authorization: { .authorized }, tail: { MicrophoneCapture.tail(for: $0) })
++    }
++}
++
++final class WavSource: CaptureSource {
++    private static let frames = 160
++
++    private let note: URL
++    private let running = Mutex(false)
++
++    init(note: URL) {
++        self.note = note
++    }
++
++    func start(
++        into sink: @escaping @Sendable (CapturedBuffer) -> Void,
++        ended: @escaping @Sendable (DeviceInput.Ending) -> Void
++    ) throws(CaptureError) {
++        let samples = Self.samples(namedIn: note)
++        running.withLock { $0 = true }
++        let thread = Thread { [self] in play(samples, into: sink) }
++        thread.qualityOfService = .userInteractive
++        thread.start()
++    }
++
++    func stop() {
++        running.withLock { $0 = false }
++    }
++
++    private static func samples(namedIn note: URL) -> [Float] {
++        guard let path = try? String(contentsOf: note, encoding: .utf8),
++            let file = try? AVAudioFile(forReading: URL(filePath: path)),
++            let buffer = AVAudioPCMBuffer(
++                pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
++            (try? file.read(into: buffer)) != nil, let channel = buffer.floatChannelData?[0]
++        else { return [] }
++        return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
++    }
++
++    private func play(_ samples: [Float], into sink: (CapturedBuffer) -> Void) {
++        let opened = mach_absolute_time()
++        var sent = 0
++        while true {
++            let from = opened + AVAudioTime.hostTime(forSeconds: Double(sent) / 100)
++            mach_wait_until(opened + AVAudioTime.hostTime(forSeconds: Double(sent + 1) / 100))
++            guard running.withLock({ $0 }),
++                let buffer = AVAudioPCMBuffer(
++                    pcmFormat: CaptureStream.format, frameCapacity: AVAudioFrameCount(Self.frames)),
++                let channel = buffer.floatChannelData?[0]
++            else { return }
++            buffer.frameLength = AVAudioFrameCount(Self.frames)
++            for frame in 0..<Self.frames {
++                let at = sent * Self.frames + frame
++                channel[frame] = at < samples.count ? samples[at] : 0
++            }
++            sink(
++                CapturedBuffer(
++                    buffer: buffer, time: AVAudioTime(hostTime: from),
++                    level: AudioLevel(measuring: buffer)))
++            sent += 1
++        }
++    }
++}
