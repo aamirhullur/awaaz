@@ -1,0 +1,125 @@
+// ADR 0007 D123
+namespace awaaz.store
+
+const CLONED_TAKES: u64 = 300
+
+fn numbered_text(value: u64) -> str {
+    let out = "$value "
+    for _ in 0..200u64 { out.push("plim the vorrel ") }
+    out
+}
+
+fn rewrite_all(s: TakeStore, value: u64) needs { StoreHost } fails { TakeStoreError } {
+    let text = numbered_text(value)
+    let _ = s.queue.write<i64> { mut tx => try { tx.run("UPDATE takes SET finalText = ?", [.Text(text)])? } }?
+}
+
+/// The number each take's text begins with, one of each, from a store found whole.
+fn held_by(s: TakeStore) -> Vec<str> needs { StoreHost } fails { TakeStoreError } {
+    let texts = s.queue.read<awaaz.db.Rows> { mut tx => try {
+        assert tx.text("PRAGMA integrity_check", [])? == Option.Some("ok")
+        assert tx.fetch("PRAGMA cipher_integrity_check", [])?.len() == 0
+        tx.fetch("SELECT finalText FROM takes", [])?
+    } }?
+    assert texts.len() == CLONED_TAKES
+    let out: Vec<str> = []
+    for row in 0..texts.len() {
+        let text = texts.text(row, 0)
+        let number = text[0..std.bytes.find_byte(text, 0, text.len(), 32)].clone()
+        if !out.contains(number) { out.push(number) }
+    }
+    out
+}
+
+fn shared_store() -> Desk needs { Hands } fails { TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let desk = Desk.new()?
+    errdefer desk.release()
+    for i in 0..CLONED_TAKES {
+        desk.store.save(TakeRecord { id: std.Uuid.v4()?, started_at_ms: 978_307_200_000 + i.to_i64() * 1000, duration_ms: 1, raw_text: "a", final_text: numbered_text(0), mode: .Dictate }, .None)?
+    }
+    desk
+}
+
+test "a clone after a writer crashed holds what was committed" {
+    provide { Machine, Kin } {
+        let desk = shared_store()?
+        defer desk.release()
+        let folder = desk.path("store")
+        let committed = std.sys.Fs.read(database_of(folder))?
+        let end = in_child(.None, { =>
+            let done = try {
+                let store = TakeStore.open_with(folder, desk.key, false)?
+                defer store.release()
+                store.queue.write<()> { mut tx => try {
+                    tx.script("PRAGMA cache_size = 20")?
+                    let _ = tx.run("UPDATE takes SET finalText = ?", [.Text(numbered_text(1))])?
+                    end_now()
+                } }?
+            }
+            done is .Ok(_)
+        })?
+        assert end is .Killed
+        // The crash left its journal, and pages of its write.
+        assert std.sys.Fs.stat("${database_of(folder)}-journal")?.len > 512
+        assert std.sys.Fs.read(database_of(folder))? != committed
+        let moment = desk.store.moment(desk.key)?
+        defer moment.release()
+        assert held_by(moment)? == ["0"]
+        assert held_by(desk.store)? == ["0"]
+    }
+}
+
+fn write_until_told(folder: str, key: DataKey, stop: str) -> bool needs { Hands } {
+    let done = try {
+        let store = TakeStore.open_with(folder, key, false)?
+        defer store.release()
+        let value: u64 = 0
+        while !is_there(stop) && value < 100_000 {
+            value += 1
+            let pages: u64 = if value % 2 == 0 { 20 } else { 2000 }
+            let wrote: Result<(), TakeStoreError> = try {
+                store.queue.read<()> { mut tx => try { tx.script("PRAGMA cache_size = $pages")? } }?
+                rewrite_all(store, value)?
+            }
+            let _ = unless_busy(wrote)?
+        }
+    }
+    done is .Ok(_)
+}
+
+test "clones while another process writes hold whole commits" {
+    provide { Machine, Kin } {
+        let desk = shared_store()?
+        defer desk.release()
+        let folder = desk.path("store")
+        let stop = desk.path("stop")
+        let pid = Kin.fork()
+        if pid == 0 {
+            let _ = Kin.quit(if write_until_told(folder, desk.key, stop) { FINISHED } else { FAILED })
+        }
+        let seen: Vec<str> = []
+        let (clones, refused_clones) = (0u64, 0u64)
+        while (clones < 20 || seen.len() < 5) && refused_clones < 1_000_000 {
+            match try desk.store.moment(desk.key) {
+                .Ok(moment) => {
+                    let held = try held_by(moment)
+                    moment.release()
+                    let held = held?
+                    // One commit, not parts of two.
+                    assert held.len() == 1
+                    if held[0] != "0" { clones += 1 }
+                    if !seen.contains(held[0]) { seen.push(held[0].clone()) }
+                }
+                .Err(e) => {
+                    assert e.is_busy()
+                    refused_clones += 1
+                }
+            }
+        }
+        std.sys.Fs.write(stop, [])?
+        assert ended(pid)? is .Finished
+        assert clones >= 20
+        assert seen.len() >= 5
+        assert names_in(desk.path("store/tmp"))?.len() == 0
+    }
+}
