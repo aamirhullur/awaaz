@@ -91,8 +91,10 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 
 | Permission | Why |
 |---|---|
-| Microphone | to hear you during a take, and only then |
+| Microphone | to hear you during a take, and while you record a meeting. If you turn on "Keep the microphone ready after a take", it also stays open for 5 minutes after each take |
 | Accessibility | to paste into the field you were typing in and see where the cursor is |
+| System audio | to mute other apps while you dictate, and to hear the other side of a call while you record a meeting |
+| Calendar | to name a call after its event. Asked for only if you use it, and Awaaz never changes your calendar |
 
 ## Privacy
 

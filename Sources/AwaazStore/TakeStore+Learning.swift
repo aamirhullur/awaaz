@@ -281,12 +281,16 @@ extension TakeStore {
     /// The pending fixes made to the takes `ids`, oldest first.
     public func pendingFixes(takes ids: [UUID]) throws -> [PendingFix] {
         guard !ids.isEmpty else { return [] }
+        // ADR 0007 D123
+        let list = try TakeRow.json(ids.map(\.uuidString))
         return try queue.read { db in
-            let marks = Array(repeating: "?", count: ids.count).joined(separator: ", ")
             return try Row.fetchAll(
                 db,
-                sql: "SELECT * FROM pending_fixes WHERE takeID IN (\(marks)) ORDER BY at, id",
-                arguments: StatementArguments(ids.map(\.uuidString))
+                sql: """
+                    SELECT * FROM pending_fixes
+                    WHERE takeID IN (SELECT value FROM json_each(?)) ORDER BY at, id
+                    """,
+                arguments: [list]
             ).map(Self.pendingFix)
         }
     }
@@ -350,12 +354,16 @@ extension TakeStore {
     /// What the fixes to the takes `ids` did, oldest first, skipping outcomes of a kind this build does not know.
     public func fixOutcomes(takes ids: [UUID]) throws -> [FixOutcome] {
         guard !ids.isEmpty else { return [] }
+        // ADR 0007 D123
+        let list = try TakeRow.json(ids.map(\.uuidString))
         return try queue.read { db in
-            let marks = Array(repeating: "?", count: ids.count).joined(separator: ", ")
             let rows = try Row.fetchAll(
                 db,
-                sql: "SELECT * FROM fix_outcomes WHERE takeID IN (\(marks)) ORDER BY at, id",
-                arguments: StatementArguments(ids.map(\.uuidString)))
+                sql: """
+                    SELECT * FROM fix_outcomes
+                    WHERE takeID IN (SELECT value FROM json_each(?)) ORDER BY at, id
+                    """,
+                arguments: [list])
             return rows.compactMap { row in
                 let start: Int? = row["rangeStart"]
                 let end: Int? = row["rangeEnd"]
@@ -450,17 +458,24 @@ extension TakeStore {
         }
     }
 
-    /// Every stored take's transcript as heard, newest first; with `since`, only the takes that started then or later.
-    public func heardTranscripts(since date: Date? = nil) throws -> [HeardTranscript] {
-        try queue.read { db in
+    // ADR 0009 D203
+    /// The stored takes' transcripts as heard that hold every one of `pieces`, in either case of their ASCII letters, newest first; with none, every transcript. With `since`, only the takes that started then or later.
+    public func heardTranscripts(
+        holding pieces: [String], since date: Date? = nil
+    ) throws -> [HeardTranscript] {
+        let holds = pieces.map { _ in " AND rawText LIKE ? ESCAPE '\\'" }.joined()
+        var arguments: StatementArguments = [
+            date?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude
+        ]
+        arguments += StatementArguments(pieces.map(Self.likePattern))
+        return try queue.read { db in
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT id, startedAt, rawText FROM takes WHERE startedAt >= ?
+                    SELECT id, startedAt, rawText FROM takes WHERE startedAt >= ?\(holds)
                     ORDER BY startedAt DESC
                     """,
-                arguments: [date?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude]
-            )
+                arguments: arguments)
             return rows.compactMap { row in
                 UUID(uuidString: row["id"]).map {
                     HeardTranscript(

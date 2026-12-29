@@ -281,7 +281,7 @@ public final class OfflineDiarizerManager {
 
         let initialClusters: [Int]
         if trainingEmbeddings.count >= 2 {
-            initialClusters = AHCClustering().cluster(
+            initialClusters = try AHCClustering().cluster(
                 embeddingFeatures: trainingEmbeddings,
                 threshold: config.clusteringThreshold
             )

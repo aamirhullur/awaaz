@@ -590,16 +590,24 @@ final class AppState {
                 await meetings.open(opened.store)
                 callWatcher.startsAllowed()
                 // ADR 0017 D12
-                transcripts.store = opened.store
+                await transcripts.take(opened.store)
                 pruner.store = opened.store
                 pruner.prune()
                 E2EMode.noteStoredTakes(in: opened.store)
+                reloadHistory(after: opened.housekeeping)
                 return opened.store
             } catch {
                 storeError = "History is unavailable: \(error)"
                 Logger.app.error("store failed to open: \(error)")
                 return nil
             }
+        }
+    }
+
+    // ADR 0007 D122
+    private func reloadHistory(after housekeeping: Task<Int, Never>?) {
+        Task { [history] in
+            if let removed = await housekeeping?.value, removed > 0 { history.reload() }
         }
     }
 

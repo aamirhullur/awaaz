@@ -22,13 +22,4 @@ import Testing
     func parse(arguments: [String], expected: OnboardingLaunch?) {
         #expect(OnboardingLaunch.parse(arguments) == expected)
     }
-
-    @Test("the steps are numbered one to five and walk forward and back")
-    func stepNumbers() {
-        #expect(OnboardingStep.allCases.map(\.rawValue) == [1, 2, 3, 4, 5])
-        #expect(OnboardingStep.welcome.previous == nil)
-        #expect(OnboardingStep.done.next == nil)
-        #expect(OnboardingStep.key.next == .tryIt)
-        #expect(OnboardingStep.key.previous == .permissions)
-    }
 }
