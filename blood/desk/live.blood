@@ -56,11 +56,11 @@ const HOTKEY_ID: i32 = 1
 /// What the live `Outside` keeps between calls, for the life of the program.
 pub linear struct MacSide {
     priv pipe: awaaz.appkit.EventPipe
-    priv keys: std.sync.Shared<awaaz.core.PersonKeys>
+    keys: std.sync.Shared<awaaz.core.PersonKeys>
     priv watch: std.sync.Mutex<Option<KeyWatch>>
     priv combos: std.sync.Mutex<Option<awaaz.input.Combos>>
     priv muter: Option<awaaz.capture.OtherAudioMuter>
-    priv fields: awaaz.live.Fields
+    fields: std.sync.Shared<awaaz.live.Fields>
     /// The app that was in front before Awaaz.
     priv previous: std.sync.Mutex<Option<i32>>
     priv own_pid: i32
@@ -69,14 +69,14 @@ pub linear struct MacSide {
 }
 
 bundle MacCalls = {
-    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.appkit.PermissionSys, awaaz.appkit.PanelSys, std.Unsafe
+    awaaz.appkit.Objc, awaaz.appkit.AnnounceSys, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.appkit.PermissionSys, awaaz.appkit.PanelSys, std.Unsafe
     awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Tap, awaaz.input.Carbon
     awaaz.capture.CoreAudio, awaaz.capture.Objc, objc.BlockRuntime, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.Log
 }
 
-/// On the main thread, once the application is there.
-pub fn MacSide.new(pipe: awaaz.appkit.EventPipe, own_pid: i32) -> MacSide needs { MacCalls } fails { awaaz.appkit.NoPipe } {
-    let fields = awaaz.live.Fields.new(pipe, awaaz.input.may_hide_focus())?
+/// On the main thread, once the application is there. The watched fields tell their changes to `field_pipe`.
+pub fn MacSide.new(pipe: awaaz.appkit.EventPipe, field_pipe: awaaz.appkit.EventPipe, own_pid: i32) -> MacSide needs { MacCalls } fails { awaaz.appkit.NoPipe } {
+    let fields = std.sync.Shared.new(awaaz.live.Fields.new(field_pipe, awaaz.input.may_hide_focus())?)
     let muter: Option<awaaz.capture.OtherAudioMuter> = match move awaaz.capture.OtherAudioMuter.start() {
         .Ok(started) => .Some(move started)
         .Err(why) => {
@@ -98,7 +98,7 @@ pub fn MacSide.close(move s: MacSide) needs { MacCalls } {
     end_watch(std.sync.Mutex.into_inner(move watch))
     if move std.sync.Mutex.into_inner(move combos) is .Some(c) { awaaz.input.Combos.close(move c) }
     if move muter is .Some(m) { awaaz.capture.OtherAudioMuter.close(move m) }
-    awaaz.live.Fields.close(move fields)
+    release_fields(move fields)
     let _ = std.sync.Mutex.into_inner(move previous)
     std.sync.Shared.release(move keys)
 }
@@ -154,6 +154,8 @@ priv fn MacSide.listen(s: MacSide, hotkey: awaaz.core.Hotkey) -> bool needs { Ke
 @derive(Copy)
 priv enum KeyNote {
     Watch { watched: bool, read: u64 }
+    /// A paste's watch began or ended.
+    Sync
     Combo { is_down: bool, at: f64, seen_ns: u64 }
 }
 
@@ -161,6 +163,7 @@ priv fn MacSide.tell_key(s: MacSide, note: KeyNote) needs { MacCalls } {
     let .Some(held) = move s.watch.with({ mut w => std.mem.replace(mut w, Option<KeyWatch>.None) }) else { return }
     match note {
         .Watch { watched, read } => held.monitor.watch_keys(watched, read)
+        .Sync => held.monitor.paste_watch_changed()
         .Combo { is_down, at, seen_ns } => held.monitor.combo_key(is_down, at, seen_ns)
     }
     end_watch(move s.watch.with({ mut w => std.mem.replace(mut w, .Some(move held)) }))
@@ -226,17 +229,16 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
             awaaz.input.EVENT_COMBO_DOWN => s.tell_key(.Combo { is_down: true, at: event.at, seen_ns: event.seen_ns })
             awaaz.input.EVENT_COMBO_UP => s.tell_key(.Combo { is_down: false, at: event.at, seen_ns: event.seen_ns })
             awaaz.appkit.EVENT_APP_ACTIVATED => if event.tag != s.own_pid { s.previous.with({ mut p => p = .Some(event.tag) }) }
-            // Read so that its element is let go; the learning from fixes will want it.
-            _ => { let _ = s.fields.event(event) }
+            EVENT_PASTE_WATCH => s.tell_key(.Sync)
+            _ => {}
         }
         awaaz.live.CarryHeard.of(event, awaaz.input.KEY_V)
     }
-    fn own_window_is_key(is_key: bool) { s.fields.set_own_key_window(is_key) }
+    fn own_window_is_key(is_key: bool) { s.fields.with({ f => f.set_own_key_window(is_key) }) }
+    fn announce(text: str) { awaaz.appkit.announce(text) }
+    fn voice_over_runs() -> bool { awaaz.appkit.display_needs().voice_over }
     fn stored(count: u64) { if root is .Some(folder) { let _ = try std.sys.Fs.write(std.path.join(folder, "stored-takes.txt"), std.bytes.of_str("$count")) } }
 }
-
-/// The fields the live insert and context layers read.
-pub fn MacSide.fields(s: MacSide) -> view awaaz.live.Fields { s.fields }
 
 // The microphone.
 

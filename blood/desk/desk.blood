@@ -7,19 +7,22 @@ pub linear struct Hands {
     pub ear: Ear
     pub meeting: MeetingHands
     pub keeper: Keeper
+    pub aids: Aids
 }
 
-pub fn Hands.new(move hearing: awaaz.hear.Hearing, move ear: Ear, move meeting: MeetingHands, move keeper: Keeper) -> Hands { Hands { hearing, ear, meeting, keeper } }
+pub fn Hands.new(move hearing: awaaz.hear.Hearing, move ear: Ear, move meeting: MeetingHands, move keeper: Keeper, move aids: Aids) -> Hands { Hands { hearing, ear, meeting, keeper, aids } }
 
-pub fn Hands.close(h: Hands) {
+pub fn Hands.close(h: Hands) needs { awaaz.appkit.PipeSys } {
+    h.aids.close()
     h.ear.close()
     h.hearing.close()
     h.meeting.close()
     h.keeper.close()
 }
 
-pub fn Hands.release(move h: Hands) needs { awaaz.db.Db } {
-    let Hands { hearing, ear, meeting, keeper } = move h
+pub fn Hands.release(move h: Hands) needs { awaaz.db.Db, awaaz.appkit.PipeSys } {
+    let Hands { hearing, ear, meeting, keeper, aids } = move h
+    aids.release()
     meeting.release()
     ear.release()
     keeper.release()
@@ -90,6 +93,8 @@ pub struct Desk {
     /// The takes stored since the start.
     pub stored: u64 = 0
     pub meeting: MeetingHost = MeetingHost {}
+    pub learning: DeskLearning = DeskLearning {}
+    cuts: Vec<PendingCut> = []
     paster: awaaz.insert.Paster = awaaz.insert.Paster.new(awaaz.insert.RESTORE_DELAY_NS)
     jobs: Vec<Job> = []
     last_job: u64 = 0
@@ -114,7 +119,7 @@ pub struct Desk {
 /// All the loop's work uses, over the Mac or over a pretend one.
 pub bundle DeskHost = {
     awaaz.app.OpenHost, Outside, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
-    awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading
+    awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading, awaaz.appkit.PipeSys, awaaz.words.SpellChecking
 }
 
 pub fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.div_floor(1_000_000) }
@@ -186,12 +191,13 @@ pub fn Desk.hear_back(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let _ = hands.keeper.drain(mut kept)
     let is_quiet = captured.is_empty() && heard.is_empty() && kept.is_empty()
     let seen = d.meeting_seen()
-    if !d.meeting_told(hands) && is_quiet { return false }
+    let is_helped = d.hear_aids(hands)
+    if !d.meeting_told(hands) && is_quiet && !is_helped { return false }
     for one in move kept { d.keeper_told(hands, move one) }
     for one in move captured { d.ear_told(hands, move one) }
     for one in move heard { d.engine_told(hands, move one) }
     d.settle(hands)
-    !is_quiet || d.meeting_seen() != seen
+    !is_quiet || is_helped || d.meeting_seen() != seen
 }
 
 fn Desk.keeper_told(mut d: Desk, hands: Hands, move told: KeepAnswer) needs { DeskHost } {
@@ -208,6 +214,7 @@ fn Desk.keeper_told(mut d: Desk, hands: Hands, move told: KeepAnswer) needs { De
         }
         .Saved { take, result } => d.carry_out(hands, d.takes.saved(take, result, now))
         .KeptHouse(removed) => d.app.housekeeping_done(removed)
+        .Fired(spoken) => d.rules_fired(hands, spoken)
         .ExportedAll(result) => {
             d.app.history.exported_all(result)
             if result is .Ok(path) { Outside.show_in_finder(path) }
@@ -305,7 +312,7 @@ pub fn Desk.next_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
     let restore: Option<i64> = if d.paster.next_restore() is .Some(at_ns) { .Some(wall_ms() + awaaz.desk.ms_until(at_ns, std.sys.Clock.now())) } else { .None }
     let look: Option<i64> = if d.waiting.is_empty() && d.undoing is .None { .None } else { .Some(d.looked_ms + LOOK_MS) }
     let minute: Option<i64> = if d.window_open && d.app.stored.page == .Today { .Some(d.summary_ends_ms) } else { .None }
-    for one in [d.app.next_due(), d.app.history.next_ms(), d.takes.next_due(), d.takes.preview.next_ms(), restore, look, d.copied_ends_ms, d.player_ms, minute, d.meeting_due()] {
+    for one in [d.app.next_due(), d.app.history.next_ms(), d.takes.next_due(), d.takes.preview.next_ms(), restore, look, d.copied_ends_ms, d.player_ms, minute, d.meeting_due(), d.learning_due()] {
         if one is .Some(at) && at < (due ?? std.i64.MAX) { due = .Some(at) }
     }
     due
@@ -321,7 +328,7 @@ pub fn Desk.tick(mut d: Desk, hands: Hands) needs { DeskHost } {
     d.carry_out(hands, d.look_at_undo(now))
     for one in std.mem.take(mut d.slow) { d.do_slow(hands, one) }
     if d.takes.next_due() is .Some(at) && at <= now { d.carry_out(hands, d.takes.tick(now)) }
-    if d.takes.preview.next_ms() is .Some(at) && at <= now { d.takes.preview.tick(now) }
+    if d.takes.preview.next_ms() is .Some(at) && at <= now { d.tick_preview(now) }
     if d.app.next_due() is .Some(at) && at <= now { d.app.tick(now) }
     if d.app.history.next_ms() is .Some(at) && at <= now { d.app.history.tick(now) }
     if d.copied_ends_ms is .Some(at) && at <= now {
@@ -332,6 +339,7 @@ pub fn Desk.tick(mut d: Desk, hands: Hands) needs { DeskHost } {
     }
     if d.player_ms is .Some(at) && at <= now { d.follow_player() }
     d.meeting_tick(now)
+    d.learning_tick(hands, now)
     d.settle(hands)
 }
 
@@ -350,12 +358,11 @@ fn Desk.do_slow(mut d: Desk, hands: Hands, work: Slow) needs { DeskHost } {
 /// Carries out everything the app's state and the takes ask for, until both are quiet.
 pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
     d.follow_activity()
-    // Spoken announcements wait for VoiceOver's call in awaaz.appkit.
-    let _ = d.takes.preview.take_events()
     while d.settle_meeting(hands) || !d.app.wants.is_empty() {
         for want in std.mem.take(mut d.app.wants) { d.do_app(hands, want) }
         d.follow_activity()
     }
+    d.follow_preview(hands)
     if d.window_open && d.opened_page != .Some(d.app.stored.page) {
         d.opened_page = .Some(d.app.stored.page)
         d.page_opened(hands)

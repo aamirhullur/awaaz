@@ -21,6 +21,7 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             let gives_way = Outside.gives_way(!(d.app.meetings.phase is .Idle))
             let context = if gives_way { awaaz.core.TakeContext { started_at_ms: now } } else { the_context() }
             let muted: Option<awaaz.audio.OutputRoute> = if mute is .Some(which) { Outside.mute(which) } else { .None }
+            d.takes.cutter_is_installed = d.cut_model() is .Some(_)
             d.takes.press_read(take, awaaz.take.PressRead { context, gives_way, raw_shortcut_held: Outside.raw_shortcut_held(), muted }, now)
         }
         .ReadPressLater { take } => d.takes.context_read(take, the_context(), now)
@@ -166,7 +167,10 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             let result = try d.paster.paste(text, context)
             d.takes.dropped(attempt, move result, now)
         }
-        .UndoLearned { ticket } => d.takes.learned_undone(ticket, false, now)
+        .UndoLearned { ticket } => {
+            let is_the_notices = d.undo_learned(hands, now)
+            d.takes.learned_undone(ticket, is_the_notices, now)
+        }
         .Undo { ticket, receipt } => match awaaz.insert.begin_undo(receipt) {
             .Over(outcome) => d.takes.undone(ticket, outcome, now)
             .Selected(undo) => {
@@ -203,9 +207,13 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.app.hotkey_active = Outside.start_key(d.takes.settings.hotkey)
             if d.app.hotkey_active { d.takes.hotkey_started(now) } else { [] }
         }
-        .CutWords { take, text, .. } => d.takes.words_cut(take, text, now)
+        .CutWords { take, text, due_ms } => {
+            d.cut_words(hands, take, text, due_ms, now)
+            []
+        }
         .TakeWillStart => {
             d.meeting.panel.is_open = false
+            d.learning_yields(hands)
             []
         }
         .DictationBegan { at_ms } => {
@@ -216,8 +224,24 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.with_recorder({ mut r, now => r.dictation_ended(at_ms, now) })
             []
         }
-        // The learning from fixes and the other apps' requests are not joined yet.
-        .PrepareCutter | .CancelRemote { .. } | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
+        .PrepareCutter => {
+            d.prepare_cutter(hands)
+            []
+        }
+        .WatchPaste { take, receipt, shaped, locale, from_fallback, from_writing_mode } => {
+            d.watch_paste(hands, receipt, PastedTake { id: take, shaped, locale, from_fallback, from_writing_mode })
+            []
+        }
+        .LearningMayShow => {
+            if !d.learning.notices.is_empty() { d.learning.wants_to_show = true }
+            []
+        }
+        .RecordFirings { shaped } => {
+            d.record_firings(hands, shaped)
+            []
+        }
+        // The other apps' requests are not joined yet.
+        .CancelRemote { .. } => []
     }
 }
 

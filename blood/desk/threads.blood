@@ -16,7 +16,7 @@ pub fn Crew.join(move c: Crew) {
 
 pub linear struct FixedJob {
     seat: awaaz.hear.HearSeat
-    heard: str
+    heard: std.sync.Shared<std.sync.Mutex<str>>
     wake_fd: i32
 }
 
@@ -27,8 +27,9 @@ pub linear struct WavJob {
 }
 
 fn FixedJob.release(move j: FixedJob) {
-    let FixedJob { seat, .. } = move j
+    let FixedJob { seat, heard, .. } = move j
     seat.release()
+    std.sync.Shared.release_mutex(move heard)
 }
 
 fn WavJob.release(move j: WavJob) {
@@ -40,7 +41,7 @@ fn WavJob.release(move j: WavJob) {
 fn hear_fixed(move j: FixedJob) needs { std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
     let board = j.seat.board()
     let running = std.sync.Shared.new_atomic<bool>(false)
-    provide { std.Log.Null, awaaz.hear.BoardStop(board), FixedHearing(j.heard.clone(), running), awaaz.hear.WavFile, PipeWaking(j.wake_fd, EVENT_HEARD) } { awaaz.hear.run_hearing(j.seat) }
+    provide { std.Log.Null, awaaz.hear.BoardStop(board), FixedHearing(j.heard, running), awaaz.hear.WavFile, PipeWaking(j.wake_fd, EVENT_HEARD) } { awaaz.hear.run_hearing(j.seat) }
     std.sync.Shared.release_atomic(move running)
     std.sync.Shared.release_mutex(move board)
     j.release()
@@ -64,7 +65,12 @@ fn spawned<A: ?Discard + std.Portable>(move result: std.Result<std.sys.Thread<()
 }
 
 pub fn start_fixed_engine(move seat: awaaz.hear.HearSeat, heard: str, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
-    spawned(std.sys.Thread.spawn(FixedJob { seat, heard: heard.clone(), wake_fd }, { move j => hear_fixed(move j) }), { move j => j.release() })
+    start_scripted_engine(move seat, std.sync.Shared.new_mutex(heard.clone()), wake_fd)
+}
+
+/// One whose words the caller may change between the takes.
+pub fn start_scripted_engine(move seat: awaaz.hear.HearSeat, move heard: std.sync.Shared<std.sync.Mutex<str>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(FixedJob { seat, heard, wake_fd }, { move j => hear_fixed(move j) }), { move j => j.release() })
 }
 
 pub fn start_wav_ear(move seat: EarSeat, move wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Clock, awaaz.appkit.PipeSys } {

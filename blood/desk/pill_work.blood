@@ -11,7 +11,7 @@ pub struct Around {
 /// Brings the pill to now. Call it once in each turn, before the windows are declared; the answer is whether clicks go through its window.
 pub fn Desk.step_pill(mut d: Desk, around: Around, now_ms: i64) -> bool needs { awaaz.screens.TextWidth } {
     d.pointer = around.pointer
-    d.takes.preview.tick(now_ms)
+    d.tick_preview(now_ms)
     if !d.panel.is_visible && !d.takes.preview.is_shown && d.pill.is_hidden() { return false }
     d.panel.step(d.pill, mut d.takes.preview, around.screen, now_ms)
     d.pill.follow(mut d.takes.preview, now_ms)
@@ -28,8 +28,7 @@ fn Desk.pill_did(mut d: Desk, hands: Hands, told: awaaz.screens.PillMsg) needs {
     let now = wall_ms()
     match told {
         .CarryDone => d.carry_out(hands, d.takes.carry_escape(now))
-        // Only the notes of what was learned have a button, and nothing learns yet.
-        .NoticeAction => {}
+        .NoticeAction => d.notice_tapped(hands, now)
         .Drag { kind } => match kind {
             .Start => d.panel.grab(d.pointer)
             .Move => d.panel.drag(d.takes.preview, d.pointer)

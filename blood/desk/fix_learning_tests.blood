@@ -1,0 +1,957 @@
+/// Swift's `TakeCoordinatorLearningTests` over the desk: real takes, the real store and a pretend Mac. The tests hold the watcher's end and say how each watch ended; the last case has the real watcher.
+namespace awaaz.desk
+
+const ETME: str = "log into Etme and check the claim"
+const AETME: str = "log into Aetme and check the claim"
+const POSTGRES: (str, str) = ("the post grass server is down again today", "the Postgres server is down again today")
+const KUBECTL: (str, str) = ("the cubectl config is wrong again today", "the kubectl config is wrong again today")
+
+/// What the watcher was told, and what the case hears and speaks through.
+struct Watches {
+    watched: Vec<(awaaz.core.Receipt, std.Uuid)> = []
+    will_starts: u64 = 0
+    stops: u64 = 0
+}
+
+/// How a watch ended; `ago_s` is when its paste was.
+struct Ended {
+    is_emptied: bool = true
+    index: Option<u64> = .None
+    message: Option<std.Uuid> = .None
+    ago_s: i64 = 0
+    ended_after: f64 = 1.0
+}
+
+enum Case {
+    Learned
+    FirstFixKeptQuietly
+    Misfire
+    CommonWord
+    WordUndoneTwice(str, str, str, str)
+    PhraseUndoneTwice
+    ChangeUndoneInTwoPhrases
+    SameWordTwice
+    WordBesideMisfire
+    WordForADigit
+    TurnedOff
+    StartedOff
+    WaitsThroughNextTake
+    ShowsWhenIdle
+    ShowsWhenTakeEnds
+    ShowsAfterBackgroundTake
+    ShowsAfterWindowHides
+    PhaseAfterIdle
+    TakeOverNotice
+    TwoWordsOneNotice
+    FreshFromTheSend
+    UndoKeyIsTheNotices
+    PutBackAfterFocusMoved
+    SecondUndoWhileGoingBack
+    StalePutBack
+    NewerPaste
+    PutsBackReplacedRule
+    OneTimeLinesOnce
+    AfterNoticesGoQuiet
+    KeptOnItsTake
+    EverydayWordKept
+    RuleRemovedForReverts
+    TwiceInOneEdit
+    Firing(str, str, bool)
+    OutOfReach
+    Provenance
+    SpokenAndShown
+}
+
+/// The desk under test and the ends the case holds.
+fn Rig.speak(r: Rig, mut d: Desk, heard: str) needs { DeskHost } {
+    r.press(mut d, heard)
+    d.key(r.hands, .Up)
+    let stored = d.stored + 1
+    assert run_until(mut d, r.hands, { d => d.stored == stored && !d.takes.has_take_in_flight() })
+    r.idle(mut d)
+}
+
+/// Holds the key until the words were heard.
+fn Rig.press(r: Rig, mut d: Desk, heard: str) needs { DeskHost } {
+    std.sync.Shared.with_mutex(r.heard, { mut h => h = heard.clone() })
+    d.key(r.hands, .Down)
+    assert run_until(mut d, r.hands, { d => !d.takes.preview.text.is_empty() })
+    assert run_until(mut d, r.hands, { d => d.takes.preview.levels.count > 0 })
+    std.sys.Clock.sleep(std.time.millis(250))
+}
+
+fn Rig.set_phase(r: Rig, mut d: Desk, phase: awaaz.models.PreviewPhase) needs { DeskHost } {
+    d.takes.preview.set_phase(phase.clone(), wall_ms())
+    d.settle(r.hands)
+}
+
+fn Rig.idle(r: Rig, mut d: Desk) needs { DeskHost } { r.set_phase(mut d, .Idle) }
+
+fn Rig.run_for(r: Rig, mut d: Desk, ms: i64) needs { DeskHost } {
+    let ends = wall_ms() + ms
+    let _ = run_until(mut d, r.hands, { _d => wall_ms() >= ends })
+}
+
+fn Rig.undo(r: Rig, mut d: Desk) needs { DeskHost } {
+    d.carry_out(r.hands, d.takes.undo_last_take(wall_ms()))
+    d.settle(r.hands)
+    assert run_until(mut d, r.hands, { d => d.learning.putting_back is .None && d.undoing is .None })
+}
+
+fn Rig.set_field(r: Rig, text: str) { std.sync.Shared.with_mutex(r.mac, { mut m => m.field = text.clone() }) }
+
+/// Reads what the watcher was told since the last call.
+fn Watches.follow(mut w: Watches, seat: FixWatchSeat) {
+    while move seat.asks.try_recv() is .Ok(ask) {
+        match move ask {
+            .Tell(.Watch { receipt, take, .. }) => w.watched.push((receipt, take))
+            .Tell(.TakeWillStart) => w.will_starts += 1
+            .Tell(_) => {}
+            .Stop => w.stops += 1
+        }
+    }
+}
+
+fn Watches.last(w: Watches) -> std.Uuid { w.watched[w.watched.len() - 1].1 }
+
+/// Ends a watch: the text became `final_text` by the person's own keys.
+fn Rig.fixed(r: Rig, w: Watches, seat: FixWatchSeat, final_text: str, how: Ended) needs { DeskHost } {
+    let (receipt, take) = w.watched[how.index ?? w.watched.len() - 1].clone()
+    let .Ok(fresh) = try std.Uuid.v7() else { return }
+    let end: u64 = awaaz.core.utf16_len(final_text)
+    let range: Option<awaaz.core.Range> = if how.is_emptied { .None } else { .Some(awaaz.core.Range { lo: 0, hi: end }) }
+    assert seat.results.send(awaaz.insert.FieldWatchResult {
+        take, message: how.message ?? fresh, bundle_id: .Some("com.apple.Notes"), app_name: .Some("Notes"), pasted: receipt.text.clone(), final_text: final_text.clone(), is_all_user: true
+        ending: if how.is_emptied { .FieldEmptied } else { .TimedOut }, pasted_at_ms: wall_ms() - how.ago_s * 1000, last_edit_after: .Some(0.5), ended_after: how.ended_after, range, pid: receipt.pid
+    }).is_ok()
+}
+
+/// Until every ended watch was weighed.
+fn Rig.weighed(r: Rig, mut d: Desk, take: std.Uuid) needs { DeskHost } {
+    assert run_until(mut d, r.hands, { d => d.learning.takes.find_index({ one => one.id == take }) is .None && d.learning.to_weigh.is_empty() })
+}
+
+fn notice_of(d: Desk) -> Option<awaaz.models.PreviewNotice> { if d.takes.preview.phase is .Notice(n) { .Some(n.clone()) } else { .None } }
+fn caption_of(d: Desk) -> str { if d.takes.preview.phase is .Notice(n) { n.caption.clone() } else { "" } }
+fn action_of(d: Desk) -> str { if d.takes.preview.phase is .Notice(n) { n.action.clone() ?? "" } else { "" } }
+
+/// The notice that comes, whose changes are written "old>new".
+fn Rig.notice(r: Rig, mut d: Desk) -> awaaz.models.PreviewNotice needs { DeskHost } {
+    assert run_until(mut d, r.hands, { d => d.takes.preview.phase is .Notice(_) })
+    notice_of(d) ?? awaaz.models.PreviewNotice.removed()
+}
+fn changes_of(n: awaaz.models.PreviewNotice) -> str { std.text.join(["${c.old}>${c.new}" for c in n.changes], ", ") }
+
+fn Rig.records(r: Rig, mut d: Desk) -> Vec<awaaz.store.ReplacementRecord> needs { DeskHost } {
+    let found: Vec<awaaz.store.ReplacementRecord> = []
+    d.with_store(r.hands) { s, mut _d => found = (try s.replacement_records()).ok() ?? [] }
+    found
+}
+/// Written "spoken>written".
+fn Rig.rules(r: Rig, mut d: Desk) -> str needs { DeskHost } { std.text.join(["${one.replacement.spoken}>${one.replacement.written}" for one in r.records(mut d)], ", ") }
+fn Rig.never(r: Rig, mut d: Desk) -> str needs { DeskHost } {
+    let found: Vec<str> = []
+    d.with_store(r.hands) { s, mut _d => for one in (try s.never_learn_pairs()).ok() ?? [] { found.push("${one.heard}>${one.written}") } }
+    std.text.join(found, ", ")
+}
+fn Rig.outcomes(r: Rig, mut d: Desk, take: std.Uuid) -> Vec<awaaz.store.FixOutcome> needs { DeskHost } {
+    let found: Vec<awaaz.store.FixOutcome> = []
+    d.with_store(r.hands) { s, mut _d => found = (try s.fix_outcomes([take])).ok() ?? [] }
+    found
+}
+fn Rig.first_word(r: Rig, mut d: Desk) -> str needs { DeskHost } {
+    let said = ""
+    d.with_store(r.hands) { s, mut _d =>
+        for one in (try s.word_records()).ok() ?? [] {
+            let take = if one.take_id is .Some(id) { "$id" } else { "no take" }
+            if said.is_empty() { said = "${one.word}, learned: ${one.origin == .Some(.Learned)}, heard as ${one.heard.clone() ?? ""}, on $take" }
+        }
+    }
+    said
+}
+fn Rig.pending(r: Rig, mut d: Desk) -> Vec<awaaz.core.PendingFix> needs { DeskHost } {
+    let found: Vec<awaaz.core.PendingFix> = []
+    d.with_store(r.hands) { s, mut _d => found = (try s.pending_fixes(.None)).ok() ?? [] }
+    found
+}
+
+fn Rig.learn_rule(r: Rig, mut d: Desk, spoken: str, written: str, app: Option<str>) needs { DeskHost } {
+    d.with_store(r.hands) { s, mut _d =>
+        assert (try s.learn_replacement(awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }, awaaz.store.FixPlace { app_name: app.clone() }, wall_ms())).is_ok()
+    }
+    d.reload_dictionary(r.hands)
+}
+
+// ADR 0009 D131
+fn Rig.made_before(r: Rig, mut d: Desk, heard: str, written: str, times: u64) needs { DeskHost } {
+    d.with_store(r.hands) { s, mut _d =>
+        for _ in 0..times {
+            let .Ok(take_id) = try std.Uuid.v7() else { continue }
+            assert (try s.record_pending_fix(awaaz.core.PendingFix { heard: heard.clone(), written: written.clone(), take_id, at_ms: wall_ms() })).is_ok()
+        }
+    }
+}
+
+fn dictionary_of(d: Desk) -> Vec<str> { d.app.vocabulary.vocabulary.words.clone() }
+
+fn run_case(case: Case) needs { Machine, awaaz.store.KeychainItems, awaaz.store.Enclave } fails { std.sys.IoError, awaaz.appkit.NoPipe } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let root = dir.path()
+    let speech = std.path.join(root, "speech.wav")
+    assert (try std.sys.Fs.write(speech, tone_wav(0.4))).is_ok()
+    let rig = Rig.new(root)?
+    std.sync.Shared.with_mutex(rig.mac, { mut m => m.front = .Some(awaaz.take.FrontApp { pid: 1, bundle_id: .Some("com.apple.Notes"), name: .Some("Notes") }) })
+    if move rig.hands.aids.watch.take_seat() is .Some(seat) {
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let stored = awaaz.app.Stored.load(.Dev)
+            stored.main.learn_from_fixes = !(case is .StartedOff)
+            let d = Desk.new(move stored, a_start(root))
+            d.launch(rig.hands, [])
+            assert say_file(rig.wav, speech)
+            assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            let w = Watches {}
+            play_case(case, rig, mut d, mut w, seat)
+            d.release()
+        }
+        seat.release()
+    }
+    rig.release()
+}
+
+fn play_case(case: Case, r: Rig, mut d: Desk, mut w: Watches, seat: FixWatchSeat) needs { DeskHost } {
+    match case {
+        .Learned => {
+            r.speak(mut d, ETME)
+            assert r.field() == "$ETME "
+            w.follow(seat)
+            assert w.watched.len() == 1
+            r.fixed(w, seat, AETME, Ended {})
+            let notice = r.notice(mut d)
+            let records = r.records(mut d)
+            assert r.rules(mut d) == "etme>Aetme"
+            assert records[0].origin == .Learned
+            assert records[0].app_name == .Some("Notes")
+            assert d.app.vocabulary.vocabulary.learned == ["etme"]
+            assert changes_of(notice) == "Etme>Aetme"
+            assert notice.caption == "Added to your dictionary"
+            assert notice.shows_keys
+            assert notice.shows_first_time_lines
+            assert notice.announcement == "Aetme added to your dictionary. Undo with Control Option Z."
+            // Today lists it as learned on its own.
+            d.settle(r.hands)
+            assert d.summary.learned.len() == 1
+            assert !drawn(d).contains("When you fix")
+            assert drawn(d).contains("Aetme")
+        }
+        .FirstFixKeptQuietly => {
+            r.speak(mut d, "open the claude md file in the repo")
+            w.follow(seat)
+            r.fixed(w, seat, "open the Claude MD file in the repo", Ended {})
+            r.weighed(mut d, w.last())
+            let pending = r.pending(mut d)
+            assert pending.len() == 1
+            assert pending[0].heard == "claude md"
+            assert pending[0].written == "Claude MD"
+            assert pending[0].app_name == .Some("Notes")
+            r.run_for(mut d, 300)
+            assert r.records(mut d).is_empty()
+            assert notice_of(d) is .None
+        }
+        .Misfire => {
+            r.learn_rule(mut d, "etme", "Aetme", .Some("Slack"))
+            r.speak(mut d, ETME)
+            assert r.field() == "$AETME "
+            w.follow(seat)
+            r.fixed(w, seat, ETME, Ended {})
+            let notice = r.notice(mut d)
+            assert r.records(mut d)[0].times_reverted == 1
+            assert notice.question == .Some("Your dictionary wrote Aetme. Remove that rule?")
+            assert notice.caption.starts_with("etme to Aetme, learned in Slack, ")
+            assert notice.action == .Some("Remove")
+            assert !notice.shows_keys
+            assert !d.undo_learned(r.hands, wall_ms())
+            d.pill_did(r.hands, .NoticeAction)
+            assert r.records(mut d).is_empty()
+            assert r.never(mut d).starts_with("etme>") && !r.never(mut d).contains(",")
+            assert caption_of(d) == "Removed from your dictionary"
+        }
+        .CommonWord => {
+            r.speak(mut d, POSTGRES.0)
+            w.follow(seat)
+            r.fixed(w, seat, POSTGRES.1, Ended {})
+            let notice = r.notice(mut d)
+            assert dictionary_of(d) == ["Postgres"]
+            assert r.records(mut d).is_empty()
+            assert changes_of(notice) == "post grass>Postgres"
+            assert notice.caption == "Added to your dictionary"
+            r.undo(mut d)
+            assert dictionary_of(d).is_empty()
+            assert caption_of(d) == "Removed from your dictionary"
+        }
+        .WordUndoneTwice(heard, written, pair_heard, pair_written) => {
+            let undone: Vec<str> = []
+            for _ in 0..2 {
+                r.speak(mut d, heard)
+                w.follow(seat)
+                r.fixed(w, seat, written, Ended {})
+                assert r.notice(mut d).caption == "Added to your dictionary"
+                r.undo(mut d)
+                assert dictionary_of(d).is_empty()
+                undone.push(caption_of(d))
+                r.idle(mut d)
+            }
+            assert undone == ["Removed from your dictionary", "Removed. Undone twice, so it will not be learned again."]
+            assert r.never(mut d) == "$pair_heard>$pair_written"
+            r.speak(mut d, heard)
+            w.follow(seat)
+            r.fixed(w, seat, written, Ended {})
+            r.weighed(mut d, w.last())
+            r.run_for(mut d, 50)
+            assert dictionary_of(d).is_empty()
+            assert notice_of(d) is .None
+            assert r.outcomes(mut d, w.last()).is_empty()
+        }
+        .PhraseUndoneTwice => {
+            for _ in 0..2 {
+                r.made_before(mut d, "squash march", "squash merge", 20)
+                r.speak(mut d, "you can squash march now")
+                w.follow(seat)
+                r.fixed(w, seat, "you can squash merge now", Ended {})
+                let _ = r.notice(mut d)
+                assert r.records(mut d).len() == 1
+                r.undo(mut d)
+                assert r.records(mut d).is_empty()
+                r.idle(mut d)
+            }
+            assert r.never(mut d) == "squash march>squash merge"
+            for (heard, written, said, fix) in [("squash march", "squash merge", "you can squash march now", "you can squash merge now"), ("please march", "please merge", "please march it now", "please merge it now")] {
+                r.made_before(mut d, heard, written, 20)
+                r.speak(mut d, said)
+                w.follow(seat)
+                r.fixed(w, seat, fix, Ended {})
+                r.weighed(mut d, w.last())
+                r.run_for(mut d, 50)
+                assert r.records(mut d).is_empty()
+                assert notice_of(d) is .None
+            }
+        }
+        // ADR 0009 D132
+        .ChangeUndoneInTwoPhrases => {
+            let undone: Vec<str> = []
+            for (heard, written, said, fix) in [("squash march", "squash merge", "you can squash march now", "you can squash merge now"), ("please march", "please merge", "please march it now", "please merge it now")] {
+                r.made_before(mut d, heard, written, 20)
+                r.speak(mut d, said)
+                w.follow(seat)
+                r.fixed(w, seat, fix, Ended {})
+                let _ = r.notice(mut d)
+                assert r.records(mut d).len() == 1
+                r.undo(mut d)
+                assert r.records(mut d).is_empty()
+                undone.push(caption_of(d))
+                r.idle(mut d)
+            }
+            assert undone == ["Removed from your dictionary", "Removed. Undone twice, so it will not be learned again."]
+            assert r.never(mut d) == "please march>please merge"
+            r.made_before(mut d, "go march", "go merge", 20)
+            r.speak(mut d, "go march it now")
+            w.follow(seat)
+            r.fixed(w, seat, "go merge it now", Ended {})
+            r.weighed(mut d, w.last())
+            r.run_for(mut d, 50)
+            assert r.records(mut d).is_empty()
+            assert notice_of(d) is .None
+        }
+        .SameWordTwice => {
+            r.speak(mut d, "the post grass server and the post grass client are down")
+            w.follow(seat)
+            r.fixed(w, seat, "the Postgres server and the Postgres client are down", Ended {})
+            let notice = r.notice(mut d)
+            assert dictionary_of(d) == ["Postgres"]
+            assert changes_of(notice) == "post grass>Postgres"
+            assert notice.caption == "Added to your dictionary"
+            r.undo(mut d)
+            assert dictionary_of(d).is_empty()
+            assert r.never(mut d) == ""
+        }
+        .WordBesideMisfire => {
+            r.learn_rule(mut d, "etme", "Aetme", .Some("Slack"))
+            r.speak(mut d, "log into etme and check the post grass server")
+            assert r.field() == "log into Aetme and check the post grass server "
+            w.follow(seat)
+            r.fixed(w, seat, "log into etme and check the Postgres server", Ended {})
+            let asks = r.notice(mut d)
+            assert r.records(mut d)[0].times_reverted == 1
+            assert asks.question == .Some("Your dictionary wrote Aetme. Remove that rule?")
+            assert asks.action == .Some("Remove")
+            assert dictionary_of(d) == ["Postgres"]
+            // ADR 0009 D135
+            assert run_until(mut d, r.hands, { d => caption_of(d) == "Added to your dictionary" })
+            assert changes_of(r.notice(mut d)) == "post grass>Postgres"
+            assert action_of(d) == "Undo"
+        }
+        .WordForADigit => {
+            r.speak(mut d, "we moved off of 5 trox last quarter for the sync")
+            w.follow(seat)
+            r.fixed(w, seat, "we moved off of 5TROX last quarter for the sync", Ended {})
+            r.weighed(mut d, w.last())
+            let outcomes = r.outcomes(mut d, w.last())
+            assert outcomes.len() == 1
+            assert outcomes[0].kind == .AddedDigitWord
+            assert outcomes[0].spoken == .Some("5 trox")
+            assert outcomes[0].written == .Some("5TROX")
+            assert r.first_word(mut d) == "5TROX, learned: true, heard as 5 trox, on ${w.last()}"
+        }
+        .TurnedOff => {
+            r.speak(mut d, ETME)
+            for is_on in [false, true] {
+                d.app.stored.main.learn_from_fixes = is_on
+                d.app.wants.push(.TakesFollowSettings)
+                d.settle(r.hands)
+                r.speak(mut d, ETME)
+                w.follow(seat)
+                assert w.stops == 1
+                assert w.watched.len() == if is_on { 2 } else { 1 }
+            }
+        }
+        .StartedOff => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            assert w.watched.is_empty()
+            assert w.will_starts == 0
+        }
+        // ADR 0009 D138
+        .WaitsThroughNextTake => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            let before = w.will_starts
+            r.press(mut d, ETME)
+            w.follow(seat)
+            assert w.will_starts == before + 1
+            r.fixed(w, seat, AETME, Ended {})
+            r.weighed(mut d, w.last())
+            assert r.records(mut d).len() == 1
+            r.run_for(mut d, 300)
+            assert notice_of(d) is .None
+            d.key(r.hands, .Up)
+            assert run_until(mut d, r.hands, { d => d.stored == 2 })
+            let notice = r.notice(mut d)
+            assert changes_of(notice) == "Etme>Aetme"
+            // ADR 0009 D139
+            assert !notice.shows_keys
+        }
+        .ShowsWhenIdle | .PhaseAfterIdle => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.set_phase(mut d, .Finalizing)
+            r.fixed(w, seat, AETME, Ended {})
+            r.weighed(mut d, w.last())
+            r.run_for(mut d, 300)
+            assert r.records(mut d).len() == 1
+            assert notice_of(d) is .None
+            if case is .PhaseAfterIdle {
+                d.takes.preview.set_phase(.Idle, wall_ms())
+                r.set_phase(mut d, .Armed)
+                r.run_for(mut d, 50)
+                assert d.takes.preview.phase is .Armed
+            }
+            r.idle(mut d)
+            let _ = r.notice(mut d)
+        }
+        .ShowsWhenTakeEnds | .ShowsAfterBackgroundTake => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.press(mut d, ETME)
+            r.fixed(w, seat, AETME, Ended {})
+            r.weighed(mut d, w.last())
+            r.run_for(mut d, 300)
+            assert r.records(mut d).len() == 1
+            assert notice_of(d) is .None
+            if case is .ShowsAfterBackgroundTake {
+                d.key(r.hands, .Up)
+                d.key(r.hands, .Down)
+            }
+            d.key(r.hands, .Escape)
+            if case is .ShowsAfterBackgroundTake {
+                assert d.takes.preview.phase is .Idle
+                assert d.takes.has_take_in_flight()
+                assert run_until(mut d, r.hands, { d => d.stored == 2 })
+            }
+            assert changes_of(r.notice(mut d)) == "Etme>Aetme"
+        }
+        // ADR 0011 D389
+        .ShowsAfterWindowHides => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.set_phase(mut d, .Finalizing)
+            d.takes.preview.is_presented = true
+            r.fixed(w, seat, AETME, Ended {})
+            r.weighed(mut d, w.last())
+            r.idle(mut d)
+            r.run_for(mut d, 100)
+            assert r.records(mut d).len() == 1
+            assert notice_of(d) is .None
+            d.takes.preview.is_presented = false
+            let _ = r.notice(mut d)
+        }
+        // ADR 0009 D140
+        .TakeOverNotice => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended {})
+            let _ = r.notice(mut d)
+            r.press(mut d, ETME)
+            assert notice_of(d) is .None
+            r.run_for(mut d, 300)
+            assert notice_of(d) is .None
+            d.key(r.hands, .Up)
+            assert run_until(mut d, r.hands, { d => d.stored == 2 })
+            let again = r.notice(mut d)
+            assert changes_of(again) == "Etme>Aetme"
+            assert again.shows_first_time_lines
+            assert !again.shows_keys
+            assert r.rules(mut d) == "etme>Aetme"
+        }
+        .TwoWordsOneNotice => {
+            r.speak(mut d, ETME)
+            r.speak(mut d, KUBECTL.0)
+            w.follow(seat)
+            assert w.watched.len() == 2
+            let message = (try std.Uuid.v7()).ok()
+            r.fixed(w, seat, AETME, Ended { index: .Some(0), message })
+            r.fixed(w, seat, KUBECTL.1, Ended { index: .Some(1), message })
+            let notice = r.notice(mut d)
+            assert r.records(mut d).len() == 2
+            assert changes_of(notice) == "Etme>Aetme, cubectl>kubectl"
+            assert notice.caption == "2 words added to your dictionary"
+            assert notice.shows_keys
+            r.run_for(mut d, 300)
+            assert notice_of(d) == .Some(notice)
+            r.undo(mut d)
+            assert r.records(mut d).is_empty()
+            assert caption_of(d) == "Removed from your dictionary"
+            assert d.takes.can_undo()
+        }
+        .FreshFromTheSend => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended { ago_s: 30, ended_after: 29.0 })
+            let _ = r.notice(mut d)
+            r.idle(mut d)
+            r.speak(mut d, KUBECTL.0)
+            w.follow(seat)
+            r.fixed(w, seat, KUBECTL.1, Ended { ago_s: 30 })
+            r.weighed(mut d, w.last())
+            r.run_for(mut d, 300)
+            assert r.records(mut d).len() == 2
+            assert notice_of(d) is .None
+        }
+        .UndoKeyIsTheNotices | .PutBackAfterFocusMoved | .SecondUndoWhileGoingBack | .StalePutBack => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.set_field(AETME)
+            r.fixed(w, seat, AETME, Ended { is_emptied: false })
+            assert r.notice(mut d).shows_keys
+            r.undo(mut d)
+            assert r.records(mut d).is_empty()
+            assert d.takes.can_undo()
+            assert caption_of(d) == "Removed from your dictionary"
+            assert action_of(d) == "Put back \"Etme\""
+            if case is .StalePutBack {
+                std.sync.Shared.with_mutex(r.mac, { mut m => m.shows_selection_after = 1_000_000 })
+                d.carry_out(r.hands, d.takes.undo_last_take(wall_ms()))
+                assert d.learning.putting_back is .Some(_)
+                d.key(r.hands, .Down)
+                assert run_until(mut d, r.hands, { d => d.learning.putting_back is .None })
+                assert d.takes.preview.phase is .Listening
+                d.key(r.hands, .Escape)
+                return
+            }
+            std.sync.Shared.with_mutex(r.mac, { mut m =>
+                m.leaves_after_deletion = case is .PutBackAfterFocusMoved
+                m.shows_selection_after = if case is .SecondUndoWhileGoingBack { 3 } else { 0 }
+            })
+            if case is .SecondUndoWhileGoingBack {
+                d.carry_out(r.hands, d.takes.undo_last_take(wall_ms()))
+                assert d.learning.putting_back is .Some(_)
+            }
+            r.undo(mut d)
+            if case is .PutBackAfterFocusMoved {
+                assert r.field() == "log into  and check the claim"
+                assert text_of(std.sync.Shared.with_mutex(r.mac, { mut m => m.clipboard.clone() })) == "Etme"
+                assert d.takes.preview.phase is .ClipboardFallback
+                return
+            }
+            // The pretend field takes a paste at its end.
+            assert r.field() == "log into  and check the claimEtme"
+            assert d.takes.preview.phase is .Undone
+            assert d.takes.can_undo()
+        }
+        // ADR 0009 D144
+        .NewerPaste => {
+            r.speak(mut d, ETME)
+            r.set_field("")
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended { index: .Some(0) })
+            assert !r.notice(mut d).shows_keys
+            r.undo(mut d)
+            assert r.records(mut d).len() == 1
+            assert !d.takes.can_undo()
+        }
+        // ADR 0009 D145
+        .PutsBackReplacedRule => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.learn_rule(mut d, "etme", "Aitme", .None)
+            r.made_before(mut d, "etme", "Aetme", 1)
+            r.fixed(w, seat, AETME, Ended {})
+            let _ = r.notice(mut d)
+            assert r.rules(mut d) == "etme>Aetme"
+            r.undo(mut d)
+            assert r.rules(mut d) == "etme>Aitme"
+            assert caption_of(d) == "Removed. Etme is written as Aitme again."
+        }
+        .OneTimeLinesOnce => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended {})
+            assert r.notice(mut d).shows_first_time_lines
+            r.idle(mut d)
+            r.speak(mut d, KUBECTL.0)
+            w.follow(seat)
+            r.fixed(w, seat, KUBECTL.1, Ended {})
+            let next = r.notice(mut d)
+            assert changes_of(next) == "cubectl>kubectl"
+            assert !next.shows_first_time_lines
+        }
+        // ADR 0009 D147
+        .AfterNoticesGoQuiet => {
+            let fixes = [
+                ("this is thick enough for now", "this is theek enough for now", "theek"), ("ping Atlas about the release plan", "ping Athlas about the release plan", "Athlas")
+                ("tell a carrot the build is ready now", "tell Acare the build is ready now", "Acare"), (POSTGRES.0, POSTGRES.1, "Postgres")
+            ]
+            for i in 0..fixes.len() {
+                let (said, fix, word) = fixes[i]
+                r.speak(mut d, said)
+                w.follow(seat)
+                r.fixed(w, seat, fix, Ended {})
+                r.weighed(mut d, w.last())
+                assert dictionary_of(d).contains(word)
+                if i < awaaz.fixes.NOTICES_BEFORE_QUIET {
+                    assert r.notice(mut d).changes[0].new == word
+                    r.idle(mut d)
+                } else {
+                    r.run_for(mut d, 300)
+                    assert notice_of(d) is .None
+                }
+            }
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended {})
+            assert changes_of(r.notice(mut d)) == "Etme>Aetme"
+            assert r.records(mut d).len() == 1
+        }
+        // ADR 0009 D148
+        .KeptOnItsTake => {
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended {})
+            let _ = r.notice(mut d)
+            let learned = r.outcomes(mut d, w.last())
+            assert learned.len() == 1
+            assert learned[0].noticed
+            assert learned[0].kind == .Learned
+            assert learned[0].pasted == "Etme"
+            assert learned[0].typed == "Aetme"
+            assert learned[0].spoken == .Some("etme")
+            assert learned[0].written == .Some("Aetme")
+            assert learned[0].range == .Some(awaaz.core.Range { lo: 9, hi: 13 })
+            r.idle(mut d)
+            r.speak(mut d, KUBECTL.0)
+            w.follow(seat)
+            r.fixed(w, seat, KUBECTL.1, Ended { ago_s: 30 })
+            r.weighed(mut d, w.last())
+            r.run_for(mut d, 300)
+            assert r.records(mut d).len() == 2
+            assert notice_of(d) is .None
+            let quiet = r.outcomes(mut d, w.last())
+            assert quiet.len() == 1
+            assert quiet[0].kind == .Learned
+            assert !quiet[0].noticed
+        }
+        // ADR 0009 D149
+        .EverydayWordKept => {
+            r.speak(mut d, POSTGRES.0)
+            w.follow(seat)
+            r.fixed(w, seat, POSTGRES.1, Ended {})
+            let _ = r.notice(mut d)
+            let word = r.outcomes(mut d, w.last())
+            assert word.len() == 1
+            assert word[0].kind == .AddedWord
+            assert word[0].spoken == .Some("post grass")
+            assert word[0].written == .Some("Postgres")
+            assert word[0].range == .Some(awaaz.core.Range { lo: 4, hi: 14 })
+            assert word[0].noticed
+            r.speak(mut d, "clear the cash before you deploy")
+            w.follow(seat)
+            r.fixed(w, seat, "clear the cache before you deploy", Ended {})
+            r.weighed(mut d, w.last())
+            let both = r.outcomes(mut d, w.last())
+            assert both.len() == 1
+            assert both[0].kind == .EverydayWords
+            assert both[0].typed == "cache"
+        }
+        // ADR 0009 D150
+        .RuleRemovedForReverts => {
+            r.learn_rule(mut d, "etme", "Aetme", .Some("Slack"))
+            d.with_store(r.hands) { s, mut _d => assert (try s.record_revert("etme", wall_ms())).is_ok() }
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, ETME, Ended {})
+            r.weighed(mut d, w.last())
+            assert r.records(mut d).is_empty()
+            let removed = r.outcomes(mut d, w.last())
+            assert removed.len() == 1
+            assert removed[0].kind == .RuleRemoved
+            assert removed[0].spoken == .Some("etme")
+            assert removed[0].written == .Some("Aetme")
+            assert removed[0].reverts == 2
+            assert removed[0].pasted == "Aetme"
+        }
+        // ADR 0009 D151
+        .TwiceInOneEdit => {
+            let heard = "log into Etme and then ask Etme about the claim"
+            r.learn_rule(mut d, "etme", "Aetme", .Some("Slack"))
+            r.speak(mut d, heard)
+            assert r.field() == "log into Aetme and then ask Aetme about the claim "
+            w.follow(seat)
+            r.fixed(w, seat, heard, Ended {})
+            let notice = r.notice(mut d)
+            assert r.rules(mut d) == "etme>Aetme"
+            assert r.records(mut d)[0].times_reverted == 1
+            assert r.outcomes(mut d, w.last()).is_empty()
+            assert notice.question == .Some("Your dictionary wrote Aetme. Remove that rule?")
+        }
+        // ADR 0009 D152
+        .Firing(heard, pasted, is_learned) => {
+            if is_learned { r.learn_rule(mut d, "zersell", "Zercel", .Some("Slack")) } else {
+                d.with_store(r.hands) { s, mut _d => assert (try s.set_replacement(awaaz.core.Replacement { spoken: "zersell", written: "Zercel" }, wall_ms())).is_ok() }
+                d.reload_dictionary(r.hands)
+            }
+            r.speak(mut d, heard)
+            assert r.field() == pasted
+            let fired = false
+            for _ in 0..100 {
+                r.run_for(mut d, 10)
+                if r.records(mut d)[0].fired_count == 1 {
+                    fired = true
+                    break
+                }
+            }
+            assert fired
+        }
+        .OutOfReach => {
+            d.with_store(r.hands) { s, mut _d => assert (try s.add_word("Arvia", wall_ms())).is_ok() }
+            r.learn_rule(mut d, "rva", "recommended vitamin amount", .Some("Notes"))
+            d.with_store(r.hands) { s, mut _d => assert (try s.record_revert("rva", wall_ms())).is_ok() }
+            d.reload_dictionary(r.hands)
+            r.speak(mut d, "the RVA for iron")
+            assert r.field() == "the RECOMMENDED VITAMIN AMOUNT for iron "
+        }
+        // ADR 0008 D95
+        .Provenance => {
+            let heard = "so the tide field thing new line Done um ok"
+            d.with_store(r.hands) { s, mut _d =>
+                assert (try s.add_word("Tidefield", wall_ms())).is_ok()
+                assert (try s.set_replacement(awaaz.core.Replacement { spoken: "thing", written: "THING" }, wall_ms())).is_ok()
+                assert (try s.set_replacement(awaaz.core.Replacement { spoken: "um", written: "" }, wall_ms())).is_ok()
+                assert (try s.set_snippet(awaaz.core.Snippet { trigger: "ok", text: "okay then" })).is_ok()
+            }
+            d.reload_dictionary(r.hands)
+            r.speak(mut d, heard)
+            let words = d.app.vocabulary.vocabulary.clone()
+            let matcher = awaaz.words.DictionaryMatcher.with_replacements(words.words.clone(), words.replacements.clone(), [], awaaz.words.ScreenWords.new())
+            let expected = awaaz.writing.Shaper.new(words.replacements, words.snippets).shape(matcher.correct(heard), .Dictate)
+            assert r.field() == "$expected "
+            assert expected.contains("Tidefield")
+            assert expected.contains("THING")
+            let fired = false
+            for _ in 0..100 {
+                r.run_for(mut d, 10)
+                for one in r.records(mut d) { if one.replacement.spoken == "thing" && one.fired_count == 1 { fired = true } }
+                if fired { break }
+            }
+            assert fired
+        }
+        // ADR 0011 D253
+        .SpokenAndShown => {
+            std.sync.Shared.with_mutex(r.mac, { mut m => m.voice_over = true })
+            r.speak(mut d, ETME)
+            w.follow(seat)
+            r.fixed(w, seat, AETME, Ended {})
+            let notice = r.notice(mut d)
+            d.settle(r.hands)
+            assert notice.hold_ms == awaaz.models.PreviewNotice.VOICE_OVER_HOLD
+            assert std.sync.Shared.with_mutex(r.mac, { mut m => m.said.contains(notice.announcement) })
+        }
+    }
+}
+
+test "aFixedWordIsLearnedAndAnnounced" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.Learned)? }
+}
+
+test "aFirstFixThatIsNotEnoughIsKeptQuietly" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.FirstFixKeptQuietly)? }
+}
+
+test "correctingARuleIsAMisfire" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.Misfire)? }
+}
+
+test "aFixOfACommonWordAddsTheWrittenWord" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.CommonWord)? }
+}
+
+test "aWordUndoneTwiceIsNeverLearned" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        run_case(.WordUndoneTwice(POSTGRES.0.clone(), POSTGRES.1.clone(), "post grass", "postgres"))?
+        run_case(.WordUndoneTwice("please switch the model over to gpt for oh for this run", "please switch the model over to gpt4o for this run", "gpt for oh", "gpt4o"))?
+    }
+}
+
+test "aPhraseUndoneTwiceIsNeverLearned" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.PhraseUndoneTwice)? }
+}
+
+test "aChangeUndoneOnceInEachOfTwoPhrasesIsNeverLearned" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.ChangeUndoneInTwoPhrases)? }
+}
+
+test "theSameWordFixedTwiceInOneEditIsAddedOnce" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.SameWordTwice)? }
+}
+
+test "aWordAddedBesideAMisfireStillAsksAboutTheRule" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.WordBesideMisfire)? }
+}
+
+test "aWordAddedForADigitIsTracedToItsFix" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.WordForADigit)? }
+}
+
+test "turningLearningOffStopsTheWatcher" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.TurnedOff)? }
+}
+
+test "learningIsOffForATakeStartedWithItOff" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.StartedOff)? }
+}
+
+test "theNoticeWaitsThroughTheNextTakeAndShowsAfter" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.WaitsThroughNextTake)? }
+}
+
+test "aWaitingNoticeShowsWhenThePillGoesIdle" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.ShowsWhenIdle)? }
+}
+
+test "aWaitingNoticeShowsWhenTheTakeEnds" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.ShowsWhenTakeEnds)? }
+}
+
+test "aWaitingNoticeShowsWhenABackgroundTakeFinishes" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.ShowsAfterBackgroundTake)? }
+}
+
+test "theNoticeShowsAfterThePillsWindowHides" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.ShowsAfterWindowHides)? }
+}
+
+test "aPhaseSetRightAfterIdleLeavesTheNoticeWaiting" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.PhaseAfterIdle)? }
+}
+
+test "aTakeStartedOverTheNoticeShowsItAgainAfter" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.TakeOverNotice)? }
+}
+
+test "twoWordsFromOneMessageMakeOneNotice" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.TwoWordsOneNotice)? }
+}
+
+test "theNoticeIsFreshFromTheSend" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.FreshFromTheSend)? }
+}
+
+test "theUndoKeyIsTheNoticesWhileItsPasteIsTheNewest" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.UndoKeyIsTheNotices)? }
+}
+
+test "aPutBackLeavesTheWordOnTheClipboardWhenTheFocusMovesAfterTheDeletion" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.PutBackAfterFocusMoved)? }
+}
+
+test "aSecondUndoWhileTheWordGoesBackLeavesTheTakeAlone" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.SecondUndoWhileGoingBack)? }
+}
+
+test "aStalePutBackLeavesANewerTakesPillAlone" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.StalePutBack)? }
+}
+
+test "theUndoKeyStaysUndoLastTakeWhenANewerPasteExists" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.NewerPaste)? }
+}
+
+test "undoPutsBackTheLearnedRuleItReplaced" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.PutsBackReplacedRule)? }
+}
+
+test "theOneTimeLinesShowOnce" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.OneTimeLinesOnce)? }
+}
+
+test "aLearnedRuleIsAnnouncedAfterNoticesGoQuiet" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.AfterNoticesGoQuiet)? }
+}
+
+test "whatAFixLearnedIsKeptOnItsTake" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.KeptOnItsTake)? }
+}
+
+test "anEverydayWordIsKeptOnItsTake" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.EverydayWordKept)? }
+}
+
+test "aRuleRemovedForRevertsIsKeptOnTheTake" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.RuleRemovedForReverts)? }
+}
+
+test "aRuleChangedBackTwiceInOneEditCountsOneRevert" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.TwiceInOneEdit)? }
+}
+
+test "aLearnedRuleTheMatcherWroteForCountsAFiring" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.Firing("deploy it to zersell today", "deploy it to Zercel today ", true))? }
+}
+
+test "aRuleTheMatcherWroteForOffItsHeardWordsCountsAFiring" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        run_case(.Firing("deploy it to zersell's site", "deploy it to Zercel's site ", false))?
+        run_case(.Firing("deploy it to zersel today", "deploy it to Zercel today ", false))?
+    }
+}
+
+test "VoiceOver is told what was learned, and the notice holds longer for it" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.SpokenAndShown)? }
+}
+
+test "aLearnedRuleOutOfReachStillHoldsItsLetters" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.OutOfReach)? }
+}
+
+test "provenanceLeavesThePastedTextAlone" {
+    provide { Machine, NoKeychain, NoEnclave } { run_case(.Provenance)? }
+}

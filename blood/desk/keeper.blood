@@ -9,6 +9,8 @@ pub enum KeepRequest {
     Receipt { take: std.Uuid, receipt: awaaz.core.Receipt, landing: Option<awaaz.core.Landing> }
     /// What a meeting reads and writes, answered by `MeetingKept`.
     Meeting { ticket: u64, job: awaaz.record.StoreJob }
+    /// The dictionary's rules that wrote into a take.
+    Firings { spoken: Vec<str>, at_ms: i64 }
     KeepHouse
     ExportAll { key: awaaz.store.DataKey, folder: str }
     /// The audio that a deletion of everything left behind.
@@ -21,6 +23,7 @@ pub enum KeepAnswer {
     NotOpened(awaaz.store.TakeStoreError)
     Saved { take: std.Uuid, result: Result<(), str> }
     KeptHouse(u64)
+    Fired(Vec<str>)
     ExportedAll(Result<str, awaaz.store.TakeStoreError>)
     MeetingKept { ticket: u64, answer: awaaz.record.StoreAnswer }
     AudioRemoved(Result<(), awaaz.store.TakeStoreError>)
@@ -147,6 +150,7 @@ fn done(s: awaaz.store.TakeStore, request: KeepRequest) -> Option<KeepAnswer> ne
             .None
         }
         .Meeting { ticket, job } => .Some(.MeetingKept { ticket, answer: job.run(s) })
+        .Firings { spoken, at_ms } => if (try s.record_firings(spoken, at_ms)) is .Ok(_) { .Some(.Fired(spoken.clone())) } else { .None }
         .KeepHouse => .Some(.KeptHouse(s.keep_house({ _ => })))
         .ExportAll { key, folder } => .Some(.ExportedAll(try s.export_all(key, folder)))
         .RemoveAudio => .Some(.AudioRemoved(try s.remove_deleted_audio({ => })))

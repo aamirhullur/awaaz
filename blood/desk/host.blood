@@ -212,9 +212,10 @@ fn Desk.follow_fields(mut d: Desk, mut runner: ui.app.Runner<WinId, Msg>, draws:
 
 /// One event from the pipe; true when the desk may look different after it.
 fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { DeskHost } {
+    d.learning_heard(hands, e)
     match e.kind {
         // Their channels are read once in each turn.
-        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT => return false
+        EVENT_HEARD | EVENT_CAPTURED | EVENT_KEPT | EVENT_WATCHED | EVENT_CUT => return false
         awaaz.appkit.EVENT_MENU_OPENS => d.app.menu_opened(Outside.option_held(), wall_ms())
         awaaz.appkit.EVENT_PLAYER_ENDED => d.player_ended(e)
         EVENT_KEY_EDGES => if edge_of(e) is .Some(edge) { d.key_edge(hands, edge) }
