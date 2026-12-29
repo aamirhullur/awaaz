@@ -1206,12 +1206,12 @@ extension MicrophoneLossTests {
         let (first, silent) = (ScriptedSource(), ScriptedSource())
         let clock = TestClock()
         defer { clock.stop() }
-        let time = HostTime(seconds: 10.2 + silence)
+        let time = Mutex(host(10.2 + silence))
         let capture = MicrophoneCapture(
             open: { $0 == Self.desk ? first : silent }, bridge: { _ in nil },
             authorization: { .authorized },
             next: { _, left in left.contains(Self.travel.uid) ? nil : Self.travel },
-            tail: { _ in .fixed(.seconds(20)) }, clock: clock, hostTime: { time.now })
+            tail: { _ in .fixed(.seconds(20)) }, clock: clock, hostTime: { time.withLock { $0 } })
         let moves = Moves()
         let stream = try await start(capture, on: Self.desk, moves: moves)
         first.deliver(try block(1))
@@ -1224,7 +1224,7 @@ extension MicrophoneLossTests {
             return await capture.stop()
         }
         try #require(await waits(capture, for: .milliseconds(5), on: clock))
-        time.pass(5)
+        time.withLock { $0 += host(5) }
         await clock.advance(by: .seconds(3))
         try #require(await eventually { !moves.endings.isEmpty })
         #expect(await clock.run { stopped.value == 1 })

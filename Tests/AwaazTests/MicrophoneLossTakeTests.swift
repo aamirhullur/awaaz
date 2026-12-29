@@ -11,6 +11,21 @@ import Testing
 @testable import Awaaz
 @testable import AwaazAudio
 
+// ADR 0013 D100
+nonisolated final class HostTime: Sendable {
+    private let ticks: Mutex<UInt64>
+
+    init(seconds: Double) {
+        ticks = Mutex(AVAudioTime.hostTime(forSeconds: seconds))
+    }
+
+    var now: UInt64 { ticks.withLock { $0 } }
+
+    func pass(_ seconds: Double) {
+        ticks.withLock { $0 += AVAudioTime.hostTime(forSeconds: seconds) }
+    }
+}
+
 // ADR 0003 D70
 nonisolated final class PluggedMicrophone: CaptureSource {
     private nonisolated struct State {
