@@ -1,0 +1,146 @@
+/// The pill's window: how large it is, where it stands, and how it comes, goes, flies to the text and is dragged. Points on the screen have `y`
+/// up, as AppKit has them. Nothing here calls the system: the app gives the window `origin` and `is_visible`, and `Pill.follow` the model.
+namespace awaaz.screens
+
+/// Room around the card for its shadow.
+pub const INSET: f32 = awaaz.look.Panel.SHADOW_RADIUS * 2.0 + awaaz.look.Panel.SHADOW_OFFSET
+pub const MAX_CARD_HEIGHT: f32 = awaaz.look.Panel.TEXT_TOP + BLOCK_MAX + awaaz.look.Panel.CAPTION_ROW_HEIGHT
+
+pub fn window_size(card_width: f64) -> ui.Size { ui.Size { w: card_width.to_f32() + 2.0 * INSET, h: MAX_CARD_HEIGHT + 2.0 * INSET } }
+
+/// A screen's name and what the Dock and the menu bar leave of it.
+@derive(Eq, Show)
+pub struct PillScreen { pub name: str, pub visible: awaaz.core.Rect }
+
+priv struct Flight { begins_ms: i64, from: awaaz.core.Point, dx: f64, dy: f64 }
+
+priv struct Held { pointer: awaaz.core.Point, origin: awaaz.core.Point }
+
+// ADR 0011 D255
+pub struct PillPanel {
+    placement: awaaz.models.PreviewPlacement = awaaz.models.PreviewPlacement {}
+    /// The window's bottom left corner.
+    origin: awaaz.core.Point = awaaz.core.Point { x: 0.0, y: 0.0 }
+    is_visible: bool = false
+    priv screen: Option<PillScreen> = .None
+    priv was_shown: bool = false
+    priv flight: Option<Flight> = .None
+    priv held: Option<Held> = .None
+}
+
+pub fn PillPanel.new() -> PillPanel { PillPanel {} }
+
+/// Takes in the model and the clock; call it before `Pill.follow`, after every change and every frame. `screen` is the one the pointer is on.
+pub fn PillPanel.step(mut w: PillPanel, p: Pill, mut m: awaaz.models.PreviewModel, screen: PillScreen, now_ms: i64) {
+    if m.is_shown != w.was_shown {
+        w.was_shown = m.is_shown
+        if m.is_shown { w.present(mut m, screen) } else { w.dismiss(p, mut m, now_ms) }
+    }
+    if w.flight is .Some(flight) {
+        let elapsed = (now_ms - flight.begins_ms).to_f64() / 1000.0
+        let frame = awaaz.models.DispatchFrame.at(elapsed)
+        w.origin = awaaz.core.Point { x: flight.from.x + flight.dx * frame.progress, y: flight.from.y + flight.dy * frame.progress }
+        m.dispatch = frame
+        if elapsed >= awaaz.models.DispatchFrame.DURATION {
+            w.is_visible = false
+            w.land(mut m)
+        }
+    } else if !m.is_shown && !m.is_presented && p.is_hidden() { w.is_visible = false }
+}
+
+/// Whether the card flies now: the window moves on every frame.
+pub fn PillPanel.flies(w: PillPanel) -> bool { w.flight.is_some() }
+
+priv fn PillPanel.present(mut w: PillPanel, mut m: awaaz.models.PreviewModel, screen: PillScreen) {
+    // ADR 0011 D268
+    if w.flight.is_some() { w.land(mut m) }
+    w.held = .None
+    m.card_width = awaaz.models.Panel.CARD_WIDTH.min((screen.visible.width - awaaz.look.Panel.SCREEN_MARGIN.to_f64()).floor())
+    w.screen = .Some(screen.clone())
+    w.place_home(m.card_width)
+    w.is_visible = true
+    m.is_presented = true
+}
+
+priv fn PillPanel.dismiss(mut w: PillPanel, p: Pill, mut m: awaaz.models.PreviewModel, now_ms: i64) {
+    m.set_pointer_on_card(false, now_ms)
+    if m.leaves_by_dispatch && !m.reduces_motion && m.dispatch_target is .Some(target) {
+        let center = w.card_center(p)
+        w.flight = .Some(Flight { begins_ms: now_ms, from: w.origin, dx: target.x - center.x, dy: target.y - center.y })
+        return
+    }
+    m.dispatch_finished()
+    m.is_presented = false
+}
+
+priv fn PillPanel.land(mut w: PillPanel, mut m: awaaz.models.PreviewModel) {
+    w.flight = .None
+    m.dispatch_finished()
+    m.is_presented = false
+    w.place_home(m.card_width)
+}
+
+priv fn PillPanel.place_home(mut w: PillPanel, card_width: f64) {
+    let .Some(screen) = w.screen else { return }
+    let at = w.placement.origin(card_width, MAX_CARD_HEIGHT.to_f64(), screen.name, screen.visible)
+    w.origin = awaaz.core.Point { x: at.x - INSET.to_f64(), y: at.y - INSET.to_f64() }
+}
+
+/// The card on the screen.
+pub fn PillPanel.card(w: PillPanel, p: Pill, m: awaaz.models.PreviewModel) -> awaaz.core.Rect {
+    let size = p.size()
+    let width = size.w.to_f64()
+    awaaz.core.Rect { x: w.origin.x + (window_size(m.card_width).w.to_f64() - width) / 2.0, y: w.origin.y + INSET.to_f64(), width, height: size.h.to_f64() }
+}
+
+priv fn PillPanel.card_center(w: PillPanel, p: Pill) -> awaaz.core.Point {
+    let height = if p.size().h > 0.0 { p.size().h } else { awaaz.look.Panel.PILL_HEIGHT }
+    let width = window_size(p.card_width()).w.to_f64()
+    awaaz.core.Point { x: w.origin.x + width / 2.0, y: w.origin.y + (INSET + height / 2.0).to_f64() }
+}
+
+/// Notes where the pointer is: a notice waits under it, and a carried text steps aside for it. The answer is whether clicks go through the window.
+// ADR 0011 D271
+pub fn PillPanel.point(w: PillPanel, p: Pill, mut m: awaaz.models.PreviewModel, pointer: awaaz.core.Point, now_ms: i64) -> bool {
+    let card = w.card(p, m)
+    m.set_pointer_on_card(w.is_visible && card.contains(pointer), now_ms)
+    if !m.phase.is_carrying() || !w.is_visible || w.flight.is_some() {
+        m.stands_aside = false
+        return false
+    }
+    let slop = awaaz.look.Panel.CARRY_DONE_SLOP.to_f64()
+    let done = match m.carry_done_frame {
+        .Some(at) => {
+            let top = w.origin.y + window_size(m.card_width).h.to_f64()
+            awaaz.core.Rect { x: w.origin.x + at.x, y: top - at.y - at.height, width: at.width, height: at.height }.inset_by(-slop, -slop)
+        }
+        .None => awaaz.core.Rect { x: std.f64.INFINITY, y: std.f64.INFINITY, width: 0.0, height: 0.0 }
+    }
+    m.stands_aside = awaaz.models.PreviewModel.should_stand_aside(pointer, card, done)
+    m.stands_aside
+}
+
+// ADR 0011 D256
+pub fn PillPanel.grab(mut w: PillPanel, pointer: awaaz.core.Point) { if w.flight.is_none() { w.held = .Some(Held { pointer, origin: w.origin }) } }
+
+/// Moves the window with the pointer, no further than the screen's margin, and keeps the place for the next take.
+// ADR 0011 D265
+pub fn PillPanel.drag(mut w: PillPanel, m: awaaz.models.PreviewModel, pointer: awaaz.core.Point) {
+    if w.flight.is_some() { return }
+    let .Some(held) = w.held else { return }
+    let .Some(screen) = w.screen else { return }
+    let size = window_size(m.card_width)
+    let by = awaaz.look.Panel.EDGE_MARGIN.to_f64() - INSET.to_f64()
+    let room = screen.visible.inset_by(by, by)
+    let x = held.origin.x + pointer.x - held.pointer.x
+    let y = held.origin.y + pointer.y - held.pointer.y
+    w.origin = awaaz.core.Point {
+        x: x.max(room.min_x()).min((room.max_x() - size.w.to_f64()).max(room.min_x()))
+        y: y.max(room.min_y()).min((room.max_y() - size.h.to_f64()).max(room.min_y()))
+    }
+    let inset = INSET.to_f64()
+    let card = awaaz.core.Rect { x: w.origin.x, y: w.origin.y, width: size.w.to_f64(), height: size.h.to_f64() }.inset_by(inset, inset)
+    w.placement.remember(card, screen.name, screen.visible)
+}
+
+pub fn PillPanel.drop(mut w: PillPanel) { w.held = .None }

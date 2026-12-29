@@ -1,0 +1,244 @@
+/// Pictures of the pill for `snap`: one still for each Swift picture, more of them for what Swift has no picture of, and films, which are frames of a
+/// take one under another. The window is drawn on black and on white, which gives its transparency back, and is then laid over the page's color as
+/// the Mac's window server lays it over the desktop.
+namespace awaaz.screens
+
+const PILL_TEXT: str = "Can awaaz paste into the box when I forget to click it"
+/// The Swift pictures' own margin around the card.
+const PICTURE_MARGIN: f32 = 24.0
+/// Long before, so that every word rests.
+const LONG_AGO: i64 = Sample.NOW_MS - 60_000
+
+/// Whether `name` is a picture of the pill.
+fn is_pill_picture(name: str) -> bool { name.starts_with("pill-") || name.starts_with("film-") || name.starts_with("miniPill-") }
+
+fn talking(volatile: str) -> awaaz.models.PreviewModel {
+    let m = awaaz.models.PreviewModel.new()
+    m.auto_hides = false
+    m.device_name = "MacBook Pro Microphone"
+    m.set_phase(.Listening, LONG_AGO)
+    m.set_transcript(PILL_TEXT, volatile, LONG_AGO)
+    m.show_levels(awaaz.models.demo_levels())
+    m
+}
+
+fn long_talk(sentences: u64) -> str {
+    let out = ""
+    for i in 0..sentences {
+        if i > 0 { out.push(" ") }
+        out.push(if i % 3 == 0 { "Please move the garden meeting to Friday and tell Marlow that our draft needs another careful review before lunch." }
+            else if i % 3 == 1 { "We could use the well-known kettle near the window." } else { "The first of them costs 3,400, which is (maybe) more than we have." })
+    }
+    out
+}
+
+fn posed(name: str) -> Option<awaaz.models.PreviewModel> {
+    let m = talking("")
+    let alone = awaaz.models.PreviewModel.new()
+    alone.auto_hides = false
+    match name {
+        "pill-carrying" => m.set_phase(.Carrying, LONG_AGO)
+        "pill-carryMissed" => m.set_phase(.CarryMissed, LONG_AGO)
+        "pill-carryingAside" => {
+            m.set_phase(.Carrying, LONG_AGO)
+            m.stands_aside = true
+        }
+        "pill-pointed" => m.set_phase(.Landed(.Pointed), LONG_AGO)
+        "pill-remembered" => m.set_phase(.Landed(.Remembered("Tern Pad")), LONG_AGO)
+        "pill-dropped" => m.set_phase(.Landed(.Dropped("Messages")), LONG_AGO)
+        "pill-leftOnClipboard" => m.set_phase(.LeftOnClipboard, LONG_AGO)
+        "pill-listening" => m = talking(" and")
+        "pill-long" => m.set_transcript(long_talk(9), "and more words", LONG_AGO)
+        "pill-locked" => {
+            m.is_locked = true
+            m.lock_hint = "Press Right Option to stop"
+        }
+        "pill-writing" => m.set_phase(.Writing, LONG_AGO)
+        "pill-error" => m.set_phase(.Error(awaaz.models.PreviewPhase.PASSWORD_FIELD_CAPTION.clone()), LONG_AGO)
+        "pill-armed" => {
+            alone.set_phase(.Armed, LONG_AGO)
+            alone.show_levels([0.3, 0.75, 0.2, 0.9, 0.35, 0.6, 0.4, 0.5])
+            return .Some(move alone)
+        }
+        "pill-copied" => {
+            alone.set_phase(.Copied, LONG_AGO)
+            return .Some(move alone)
+        }
+        "pill-learned" => {
+            alone.set_phase(.Notice(awaaz.models.PreviewNotice.added([awaaz.models.PreviewNotice.Change { old: "a etme", new: "Aetme" }], true, true)), LONG_AGO)
+            return .Some(move alone)
+        }
+        "pill-removed" => {
+            alone.set_phase(.Notice(awaaz.models.PreviewNotice.removed_putting_back("a etme")), LONG_AGO)
+            return .Some(move alone)
+        }
+        "pill-misfire" => {
+            alone.set_phase(.Notice(awaaz.models.PreviewNotice.misfire("Aetme", "a etme to Aetme")), LONG_AGO)
+            return .Some(move alone)
+        }
+        _ => { return .None }
+    }
+    .Some(move m)
+}
+
+/// One change of a film, and the moments after it that are drawn.
+priv struct Beat { at_ms: i64, does: str, films: Vec<i64> }
+
+fn beats(name: str) -> Vec<Beat> {
+    match name {
+        "film-take" => [
+            Beat { at_ms: 0, does: "press", films: [150, 200, 260, 400] }
+            Beat { at_ms: 480, does: "words", films: [480, 540, 600, 680, 800] }
+            Beat { at_ms: 1000, does: "more", films: [1020, 1080, 1160, 1300] }
+            Beat { at_ms: 1500, does: "release", films: [1530, 1600, 1800] }
+            Beat { at_ms: 2000, does: "write", films: [2060, 2160, 2300, 2500] }
+            Beat { at_ms: 2800, does: "inserted", films: [2840, 2900, 3000] }
+            Beat { at_ms: 3150, does: "fly", films: [3180, 3230, 3270, 3310, 3360] }
+        ]
+        "film-close" => [
+            Beat { at_ms: 0, does: "press", films: [] }
+            Beat { at_ms: 200, does: "words", films: [900] }
+            Beat { at_ms: 1000, does: "carry", films: [1030, 1080, 1120, 1200, 1400] }
+            Beat { at_ms: 1500, does: "aside", films: [1560, 1700] }
+            Beat { at_ms: 1800, does: "hide", films: [1830, 1870, 1920, 2000] }
+        ]
+        _ => []
+    }
+}
+
+fn play(mut m: awaaz.models.PreviewModel, does: str, now: i64) {
+    match does {
+        "press" => {
+            m.auto_hides = false
+            m.device_name = "MacBook Pro Microphone"
+            m.set_phase(.Armed, now)
+        }
+        "words" => {
+            m.set_phase(.Listening, now)
+            m.set_transcript("Can we do", "Thursday instead", now)
+        }
+        "more" => m.set_transcript("Can we do Thursday instead? I have the doctor on Wednesday", "afternoon and would rather not rush", now)
+        "release" => m.set_phase(.Finalizing, now)
+        "write" => {
+            m.set_phase(.Writing, now)
+            m.write("Can we do Thursday instead? I have a doctor's visit on Wednesday afternoon and would rather not rush.", true, now)
+        }
+        "inserted" => m.set_phase(.Inserted, now)
+        "fly" => {
+            m.leaves_by_dispatch = true
+            m.dispatch_target = .Some(awaaz.core.Point { x: 720.0, y: 80.0 })
+            m.set_phase(.Idle, now)
+        }
+        "carry" => m.set_phase(.Carrying, now)
+        "aside" => m.stands_aside = true
+        "hide" => m.set_phase(.Idle, now)
+        _ => {}
+    }
+}
+
+const FILM_STEP_MS: i64 = 10
+
+fn snap_pill(name: str, dark: bool, width: u64, height: u64, out: str) -> Option<str> needs { std.sys.Fs, ui.WindowHost } {
+    let look = awaaz.look.Look { dark }
+    let (w, h) = (width.to_f32(), height.to_f32())
+    let window = ui.Window.open(w, h, "snap", look.theme(), ui.SurfaceMode.Headless { scale: .Scale1x })
+    awaaz.look.register_faces(mut window)
+    let scene = ui.Scene.open<SnapMsg>(256, w, h)
+    let sheet: Vec<u8> = []
+    if name == "miniPill-recording" || name == "miniPill-ready" || name == "miniPill-paused" {
+        shoot(mut scene, mut window, look, mut sheet) { mut v => mini_picture(name, look, mut v) }
+    } else if posed(name) is .Some(posed) {
+        let m = move posed
+        let p = Pill.new()
+        m.is_presented = true
+        // Swift's pictures hold the countdown at its start.
+        m.carry_started_at_ms = .Some(Sample.NOW_MS)
+        provide { WindowText(window.host_handle()) } { p.follow(mut m, Sample.NOW_MS) }
+        shoot(mut scene, mut window, look, mut sheet) { mut v => v.scope("p", |move _: PillMsg| -> SnapMsg { .Ignored }) { mut v => pill_view_in(look, mut v, p, m, PICTURE_MARGIN) } }
+    } else {
+        let story = beats(name)
+        if story.is_empty() { return .Some("no picture is called $name") }
+        let m = awaaz.models.PreviewModel.new()
+        let p = Pill.new()
+        let panel = PillPanel.new()
+        let screen = PillScreen { name: "one", visible: awaaz.core.Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 } }
+        let now: i64 = 0
+        for beat in story {
+            while now < beat.at_ms {
+                now += FILM_STEP_MS
+                step_film(mut p, mut m, mut panel, screen, now, window.host_handle())
+            }
+            play(mut m, beat.does, Sample.NOW_MS + now)
+            step_film(mut p, mut m, mut panel, screen, now, window.host_handle())
+            for at in beat.films {
+                while now < at {
+                    now += FILM_STEP_MS
+                    step_film(mut p, mut m, mut panel, screen, now, window.host_handle())
+                }
+                shoot(mut scene, mut window, look, mut sheet) { mut v => v.scope("p", |move _: PillMsg| -> SnapMsg { .Ignored }) { mut v => pill_view_in(look, mut v, p, m, PICTURE_MARGIN) } }
+            }
+        }
+    }
+    let rows = sheet.len() / (width * 4)
+    let png: Option<Vec<u8>> = try image.png_encode(image.Image { w: width.to_u32(), h: rows.to_u32(), pixels: sheet })
+    let .Some(png) = png else { return .Some("cannot encode the picture") }
+    if (try std.sys.Fs.write(out, png)) is .Err(e) { return .Some("cannot write $out: $e") }
+    .None
+}
+
+fn step_film(mut p: Pill, mut m: awaaz.models.PreviewModel, mut panel: PillPanel, screen: PillScreen, at: i64, window: u64) needs { ui.WindowHost } {
+    let now = Sample.NOW_MS + at
+    if at % 80 == 0 { m.push_levels([awaaz.models.demo_level((at / 80).to_f64())], now) }
+    m.tick(now)
+    panel.step(p, mut m, screen, now)
+    provide { WindowText(window) } { p.follow(mut m, now) }
+}
+
+fn mini_picture(name: str, look: awaaz.look.Look, mut v: ui.View<SnapMsg>) {
+    let status: awaaz.models.MiniPillStatus = match name {
+        "miniPill-ready" => .Ready
+        "miniPill-paused" => .Paused
+        _ => .Recording("Meet call")
+    }
+    v.col("around", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.scope("m", |move _: FrameMsg| -> SnapMsg { .Ignored }) { mut v => mini_pill(look, mut v, Sidebar { status: status.clone() }) }
+    }
+}
+
+/// Draws on black and on white, and adds what a window without a background shows over the page's color to `sheet`.
+fn shoot(mut scene: ui.Scene<SnapMsg>, mut window: ui.Window, look: awaaz.look.Look, mut sheet: Vec<u8>, draw: |mut ui.View<SnapMsg>| -> ()) needs { ui.WindowHost } {
+    let size = window.pixel_size()
+    let bytes = size.w.to_u64() * size.h.to_u64() * 4
+    let on_black: Vec<u8> = Vec.filled(bytes, 0)
+    let on_white: Vec<u8> = Vec.filled(bytes, 0)
+    for side in 0..2 {
+        let under = ui.Color.from_rgb(if side == 0 { 0x000000 } else { 0xFFFFFF }, 1.0)
+        for _ in 0..FRAMES {
+            scene.invalidate()
+            let kind = scene.step_host_with((), mut window) { _, mut v =>
+                let paper = v.style(ui.Style { bg: .Some(under) })
+                v.col("paper", ui.Box { h: .Fill, style: paper }) { mut v => draw(mut v) }
+            }
+            let _ = window.present_offscreen(mut scene, kind, scene.wants_frame())
+        }
+        if side == 0 { let _ = window.read_pixels(mut on_black) } else { let _ = window.read_pixels(mut on_white) }
+    }
+    let page = look.background()
+    let below = [ui.linear_to_srgb_u8(page.b).to_f32(), ui.linear_to_srgb_u8(page.g).to_f32(), ui.linear_to_srgb_u8(page.r).to_f32()]
+    let i: u64 = 0
+    while i < bytes {
+        let mixed: [f32; 3] = [0.0; 3]
+        for k in 0..3 {
+            let through = linear(on_white[i + k]) - linear(on_black[i + k])
+            mixed[k] = on_black[i + k].to_f32() + std.num.clamp(through, 0.0, 1.0) * below[k]
+        }
+        for k in 0..3 { sheet.push(std.num.clamp(mixed[2 - k].round(), 0.0, 255.0).to_u8()) }
+        sheet.push(255)
+        i += 4
+    }
+}
+
+fn linear(c: u8) -> f32 {
+    let s = c.to_f32() / 255.0
+    if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).pow(2.4) }
+}
