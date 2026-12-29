@@ -1,0 +1,209 @@
+namespace awaaz.screens
+
+/// A rectangle as AppKit has it on the screen: y grows upward.
+@derive(Copy, Eq, Show)
+pub struct CardRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+pub fn CardRect.right(r: CardRect) -> f64 { r.x + r.w }
+pub fn CardRect.top(r: CardRect) -> f64 { r.y + r.h }
+pub fn CardRect.mid_x(r: CardRect) -> f64 { r.x + r.w / 2.0 }
+
+// ADR 0011 D386
+/// The menu bar item's button and its window.
+@derive(Copy, Eq, Show)
+pub struct ItemSpot { pub button: CardRect, pub window: CardRect }
+
+/// Where the button is once the item has shrunk; `right_edge` is the window's before it did, if it has not moved yet.
+pub fn ItemSpot.settled(s: ItemSpot, right_edge: Option<f64>) -> CardRect {
+    let r = s.button
+    if right_edge is .Some(edge) { r.x += edge - s.window.right() }
+    r
+}
+
+/// What a card hangs from: the item, `.None` while the menu bar hides it, and its screen.
+@derive(Copy, Eq, Show)
+pub struct CardSpot { pub item: Option<CardRect>, pub visible: CardRect, pub display: u32 = 0 }
+
+// ADR 0011 D380
+/// Where a card of this size rests: centered under the item and inside the screen, or at the screen's top right.
+pub fn CardSpot.rest(s: CardSpot, w: f64, h: f64) -> CardRect {
+    let margin: f64 = awaaz.look.Meeting.SCREEN_MARGIN.to_f64()
+    let center = if s.item is .Some(item) { item.mid_x() } else { s.visible.right() - margin - w / 2.0 }
+    let least = s.visible.x + margin
+    let most = s.visible.right() - w - margin
+    let x = if center - w / 2.0 < least { least } else { center - w / 2.0 }
+    let top = if s.item is .Some(item) && item.y < s.visible.top() { item.y } else { s.visible.top() }
+    CardRect { x: (if x > most { most } else { x }).round(), y: (top - awaaz.look.Meeting.HANG_GAP.to_f64() - h).round(), w, h }
+}
+
+// ADR 0011 D385
+/// How long a card stays; the pointer on it stops the time.
+@derive(Eq, Show)
+pub struct CardHold {
+    priv left_ms: Option<i64> = .None
+    priv since_ms: Option<i64> = .None
+    is_pointer_on: bool = false
+}
+
+pub fn CardHold.start(mut h: CardHold, lasts_ms: i64, now_ms: i64) {
+    h.left_ms = .Some(lasts_ms)
+    h.since_ms = if h.is_pointer_on { .None } else { .Some(now_ms) }
+}
+
+pub fn CardHold.cancel(mut h: CardHold) {
+    h.left_ms = .None
+    h.since_ms = .None
+}
+
+pub fn CardHold.pointer(mut h: CardHold, is_on: bool, now_ms: i64) {
+    if is_on == h.is_pointer_on { return }
+    h.is_pointer_on = is_on
+    let .Some(left) = h.left_ms else { return }
+    if !is_on {
+        h.since_ms = .Some(now_ms)
+        return
+    }
+    if h.since_ms is .Some(since) {
+        let rest = left - (now_ms - since)
+        h.left_ms = .Some(if rest > 0 { rest } else { 0 })
+    }
+    h.since_ms = .None
+}
+
+pub fn CardHold.is_holding(h: CardHold) -> bool { h.left_ms is .Some(_) }
+pub fn CardHold.next_due(h: CardHold) -> Option<i64> { if h.left_ms is .Some(left) && h.since_ms is .Some(since) { .Some(since + left) } else { .None } }
+
+/// True once, when the time is over.
+pub fn CardHold.ends(mut h: CardHold, now_ms: i64) -> bool {
+    if (h.next_due() ?? std.i64.MAX) > now_ms { return false }
+    h.cancel()
+    true
+}
+
+/// What a card shows.
+@derive(Eq, Show)
+pub enum CardContent {
+    Ask { ask: CallAsk, call: awaaz.meetings.CallWatch.Call }
+    // ADR 0017 D56
+    Keeping { title: str, call: awaaz.meetings.CallWatch.Call }
+    Saved(awaaz.models.SavedMeeting)
+}
+
+/// What the window layer does next, in order. A card's window is known by its number.
+@derive(Eq, Show)
+pub enum CardStep {
+    /// Open a window with this content and drop it to where `spot.rest` puts its size.
+    Hang { id: u64, content: CardContent, spot: CardSpot }
+    Move { id: u64, spot: CardSpot }
+    /// Take it up and away, then say `lifted`.
+    Lift { id: u64 }
+    /// Close it at once.
+    Vanish { id: u64 }
+    /// Light the menu bar item, or not.
+    Highlight { on: bool }
+    /// Watch where the item goes, or stop.
+    Watch { on: bool }
+}
+
+// ADR 0011 D385
+/// One card at a time, hung from the menu bar item.
+pub struct DropCard {
+    pub steps: Vec<CardStep> = []
+    /// Where the item is, kept up to date by the host before it asks for a card; `.None` when there is nowhere to hang one.
+    pub spot: Option<CardSpot> = .None
+    hold: CardHold = CardHold {}
+    priv up: Option<UpCard> = .None
+    priv leaving: Option<u64> = .None
+    priv is_lit: bool = false
+    /// The open menu has the item's highlight.
+    menu_tracks: bool = false
+    priv count: u64 = 0
+}
+
+priv struct UpCard { id: u64, content: CardContent, display: u32 }
+
+pub fn DropCard.is_shown(c: DropCard) -> bool { c.up is .Some(_) }
+pub fn DropCard.content(c: DropCard) -> Option<CardContent> { if c.up is .Some(up) { .Some(up.content.clone()) } else { .None } }
+
+/// Shows a card in place of the one that is up, which it returns. Nothing shows without a `spot`.
+fn DropCard.show(mut c: DropCard, move content: CardContent, lasts_ms: i64, now_ms: i64) -> Option<CardContent> {
+    c.drop_leaving()
+    let gone = c.take_up()
+    if gone is .Some((id, _)) { c.steps.push(.Vanish { id }) }
+    let old: Option<CardContent> = if gone is .Some((_, content)) { .Some(content.clone()) } else { .None }
+    let .Some(spot) = c.spot else {
+        c.light(false)
+        if old is .Some(_) { c.steps.push(.Watch { on: false }) }
+        return old
+    }
+    c.count += 1
+    c.up = .Some(UpCard { id: c.count, content: content.clone(), display: spot.display })
+    c.hold.pointer(false, now_ms)
+    c.hold.start(lasts_ms, now_ms)
+    c.steps.push(.Hang { id: c.count, content, spot })
+    c.light(spot.item is .Some(_))
+    c.steps.push(.Watch { on: true })
+    old
+}
+
+/// The item moved. A card does not follow it to another screen: that one is returned.
+fn DropCard.follow(mut c: DropCard, has_pointer: bool, now_ms: i64) -> Option<CardContent> {
+    let .Some(spot) = c.spot else { return .None }
+    let at: Option<(u64, u32)> = if c.up is .Some(up) { .Some((up.id, up.display)) } else { .None }
+    let .Some((id, display)) = at else { return .None }
+    if display != spot.display { return c.dismiss() }
+    c.steps.push(.Move { id, spot })
+    c.hold.pointer(has_pointer, now_ms)
+    c.light(spot.item is .Some(_))
+    .None
+}
+
+/// Lifts the card, and returns what it showed.
+fn DropCard.dismiss(mut c: DropCard) -> Option<CardContent> {
+    let gone = c.take_up()
+    let .Some((id, content)) = move gone else { return .None }
+    c.leaving = .Some(id)
+    c.light(false)
+    c.steps.push(.Watch { on: false })
+    c.steps.push(.Lift { id })
+    .Some(content)
+}
+
+/// Closes the card and one that is leaving, at once.
+fn DropCard.vanish(mut c: DropCard) -> Option<CardContent> {
+    c.drop_leaving()
+    let gone = c.take_up()
+    c.light(false)
+    let .Some((id, content)) = move gone else { return .None }
+    c.steps.push(.Vanish { id })
+    c.steps.push(.Watch { on: false })
+    .Some(content)
+}
+
+/// A lift ended.
+pub fn DropCard.lifted(mut c: DropCard, id: u64) { if c.leaving == .Some(id) { c.leaving = .None } }
+
+/// The pointer came onto a card or left it.
+pub fn DropCard.pointer(mut c: DropCard, id: u64, is_on: bool, now_ms: i64) {
+    let is_up = if c.up is .Some(up) { up.id == id } else { false }
+    if is_up { c.hold.pointer(is_on, now_ms) }
+}
+
+priv fn DropCard.take_up(mut c: DropCard) -> Option<(u64, CardContent)> {
+    let taken = std.mem.take(mut c.up)
+    let .Some(UpCard { id, content, .. }) = move taken else { return .None }
+    c.hold.cancel()
+    .Some((id, content))
+}
+
+priv fn DropCard.drop_leaving(mut c: DropCard) {
+    if c.leaving is .Some(id) { c.steps.push(.Vanish { id }) }
+    c.leaving = .None
+}
+
+// ADR 0011 D386
+priv fn DropCard.light(mut c: DropCard, on: bool) {
+    if on == c.is_lit { return }
+    c.is_lit = on
+    if !c.menu_tracks { c.steps.push(.Highlight { on }) }
+}

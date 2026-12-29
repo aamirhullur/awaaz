@@ -4,6 +4,7 @@ namespace awaaz.screens
 pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool needs { awaaz.store.StoreHost } {
     match name {
         "controls" => {}
+        name if name.starts_with("meeting-") => { return has_meeting_picture(name) }
         "takes" => screen_takes(mut w)
         "takes-didNotLand" => screen_takes_did_not_land(mut w, store)
         "takes-selected" => screen_takes_selected(mut w)
@@ -25,6 +26,7 @@ fn page_body(w: World, mut v: ui.View<SnapMsg>) {
 pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
     match name {
         "controls" => draw_controls(w, mut v)
+        name if name.starts_with("meeting-") => draw_meeting_picture(name, w, mut v)
         _ => main_window(w.look, mut v, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
     }
 }

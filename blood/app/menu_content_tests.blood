@@ -148,7 +148,7 @@ test "each flavor has its own switches, checked while they are on" {
         s.stored.pastes = true
         s.stored.pill_in_screenshots = true
         let all = shown(menu_of(s))
-        assert std.text.join(all[8..all.len()].to_owned(), ", ") == lines
+        assert std.text.join(all[8..all.len()].to_vec(), ", ") == lines
     }
     let s = open_app()
     s.flavor = .Unbundled

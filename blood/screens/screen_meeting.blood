@@ -1,0 +1,141 @@
+/// The menu bar item, the panel under it and the cards, with what tests/AwaazUITests/MeetingLiveSnapshots.swift puts in them.
+namespace awaaz.screens
+
+const MEETING_PICTURES: [str; 34] = [
+    "meeting-ask-event", "meeting-ask-huddle", "meeting-ask-long", "meeting-ask-longEvent", "meeting-ask-meet", "meeting-ask-parley", "meeting-ask-plain"
+    "meeting-item-dev", "meeting-item-ended", "meeting-item-long", "meeting-item-open", "meeting-item-open-paused", "meeting-item-paused", "meeting-item-recording", "meeting-item-starting"
+    "meeting-keeping-event", "meeting-keeping-huddle", "meeting-keeping-long", "meeting-keeping-longEvent", "meeting-panel-dev-keys", "meeting-panel-empty", "meeting-panel-full"
+    "meeting-panel-long-line", "meeting-panel-many", "meeting-panel-names", "meeting-panel-names-crowded", "meeting-panel-names-one-long", "meeting-panel-paused", "meeting-panel-recording"
+    "meeting-panel-scrolled-up", "meeting-panel-titled", "meeting-panel-titled-long", "meeting-saved-marks", "meeting-tag"
+]
+const MORE_PICTURES: [str; 3] = ["meeting-panel-unheard", "meeting-saved-plain", "meeting-statuses"]
+
+fn has_meeting_picture(name: str) -> bool {
+    for one in MEETING_PICTURES { if one == name { return true } }
+    for one in MORE_PICTURES { if one == name { return true } }
+    false
+}
+
+fn draw_meeting_picture(name: str, w: World, mut v: ui.View<SnapMsg>) {
+    let ground = v.style(ui.Style { bg: .Some(w.look.background()) })
+    let is_bar = name.starts_with("meeting-item-") || name == "meeting-statuses"
+    v.col("ground", ui.Box { pad: ui.Insets.all(if is_bar { 0.0 } else { 12.0 }), style: ground, ..ui.Box.fixed(w.width, w.height) }) { mut v =>
+        if is_bar {
+            draw_bar(name, w, mut v)
+        } else if name.starts_with("meeting-panel-") {
+            v.scope("panel", |move _: PanelMsg| -> SnapMsg { .Ignored }) { mut v => meeting_panel(w.look, mut v, sample_panel(name["meeting-panel-".len()..name.len()])) }
+        } else {
+            v.scope("card", |move _: CardMsg| -> SnapMsg { .Ignored }) { mut v => draw_card(name, w, mut v) }
+        }
+    }
+}
+
+const LONG_EVENT: str = "Quarterly planning review for the Riverbend Conference Bridge rollout across the northern and coastal regions"
+
+priv fn named(event: str) -> CallAsk { CallAsk { call: "Parley call", rule_name: "Parley", event: .Some(event.clone()) } }
+
+priv fn draw_card(name: str, w: World, mut v: ui.View<CardMsg>) {
+    let parley = CallAsk { call: "Parley call", rule_name: "Parley" }
+    match name {
+        "meeting-ask-parley" => ask_card(w.look, mut v, parley, "")
+        "meeting-ask-meet" => ask_card(w.look, mut v, CallAsk { call: "Google Meet call", rule_name: "Google Meet" }, "")
+        "meeting-ask-huddle" => ask_card(w.look, mut v, CallAsk { call: "Slack huddle", rule_name: "Slack" }, DRAWN_ICON)
+        "meeting-ask-event" => ask_card(w.look, mut v, named("Design review"), "")
+        "meeting-ask-long" => ask_card(w.look, mut v, CallAsk { call: "Riverbend Conference Bridge Enterprise call", rule_name: "Riverbend Conference Bridge Enterprise" }, "")
+        "meeting-ask-longEvent" => ask_card(w.look, mut v, named(LONG_EVENT), DRAWN_ICON)
+        "meeting-ask-plain" => ask_card(w.look, mut v, CallAsk { call: "Ember call", rule_name: "Ember", takes_always: false }, "")
+        "meeting-keeping-huddle" => keeping_card(w.look, mut v, keeping_title("Slack huddle", .None), DRAWN_ICON)
+        "meeting-keeping-event" => keeping_card(w.look, mut v, keeping_title("Parley call", .Some("Design review")), DRAWN_ICON)
+        "meeting-keeping-long" => keeping_card(w.look, mut v, keeping_title("Riverbend Conference Bridge Enterprise call", .None), "")
+        "meeting-keeping-longEvent" => keeping_card(w.look, mut v, keeping_title("Parley call", .Some(LONG_EVENT)), DRAWN_ICON)
+        "meeting-tag" => mark_tag(w.look, mut v, 31)
+        _ => saved_card(w.look, mut v, awaaz.models.SavedMeeting { id: std.Uuid { hi: 1, lo: 1 }, duration: 2760.0, marks: if name == "meeting-saved-marks" { 3 } else { 0 } })
+    }
+}
+
+priv fn heard(track: awaaz.meetings.Track, start: f64, text: str) -> awaaz.meetings.HeardLine {
+    awaaz.meetings.HeardLine { track, start, end: start + 2.0, words: [], text: text.clone(), level: 0.3 }
+}
+
+priv const SAID: [str; 6] = [
+    "Offline mode ships for every plan on Monday.", "Then the email leads with it, and the pricing page says it twice."
+    "Support gets the new help page first, before the release notes go out.", "Good.", "Shortcuts get one line at the end, after the screenshots."
+    "Can you send the draft before lunch so legal can read it?"
+]
+
+priv const LONG_LINE: str = "So the plan is that offline mode ships for every plan on Monday, the email leads with it and says it twice, support gets the new help page first, the release notes go out on Tuesday morning, and shortcuts get one line at the very end, after the screenshots, so nobody reads them before they have seen the rest."
+
+priv fn sample_excerpt(name: str) -> awaaz.models.MeetingExcerpt {
+    let e = awaaz.models.MeetingExcerpt.new()
+    match name {
+        "empty" => {}
+        "full" | "unheard" => e.add([
+            heard(.Call, 4.0, "Offline mode ships for every plan on Monday, with sync after."), heard(.You, 8.0, SAID[1])
+            heard(.Call, 12.0, SAID[2]), heard(.You, 16.0, "Good, I will tell support today and send them the draft.")
+        ], [])
+        "many" | "scrolled-up" => for i in 0u64..40 { e.add([heard(if i % 2 == 0 { .Call } else { .You }, i.to_f64() * 3.0, "${i + 1}. ${SAID[i % 6]}")], []) }
+        "long-line" => e.add([heard(.You, 2.0, "Can you say the whole plan once more?"), heard(.Call, 5.0, LONG_LINE)], [])
+        "names-crowded" | "names-one-long" => {
+            e.add([
+                heard(.Call, 2.0, "Can everyone hear me now?"), heard(.Call, 6.0, "Yes, loud and clear."), heard(.Call, 10.0, "Same here, though the room is echoing a little.")
+                heard(.You, 14.0, "Let us start with the launch."), heard(.Call, 18.0, "Hello?")
+            ], [])
+            let people = crowd()
+            let _ = e.name(turns([(people[0].clone(), 2.0), (people[1].clone(), 6.0), (people[2].clone(), 10.0)]))
+        }
+        _ => {
+            e.add([heard(.Call, 4.0, SAID[0]), heard(.You, 8.0, SAID[1])], [])
+            e.add_dictation(12.0)
+            e.add([heard(.Call, 16.0, "Agreed. Shortcuts get one line at the end.")], [])
+            e.mark(9.0)
+            if name == "names" {
+                e.add([heard(.Call, 20.0, "And the release notes go out on Tuesday.")], [])
+                let _ = e.name(turns([("Tamsin Rook", 4.0), ("Odile Fenwick", 16.0)]))
+            }
+        }
+    }
+    e
+}
+
+priv fn turns(of: [(str, f64)]) -> awaaz.meetings.MeetMarks {
+    awaaz.meetings.MeetMarks.new([awaaz.meetings.MeetMarks.Mark { name: name.clone(), start, end: start + 2.0 } for (name, start) in of])
+}
+
+priv fn crowd() -> Vec<str> {
+    let out: Vec<str> = ["Maximiliana Oyelaran-Featherstonehaugh", "Odile Fenwick", "Odile Marsh", "Zo\u{EB} \u{C5}ngstr\u{F6}m"]
+    for first in ["Ash", "Bea", "Cole", "Dara", "Eli", "Fen", "Gus", "Hale"] {
+        for last in ["Abbot", "Birch", "Crane", "Dunmore", "Ellery", "Frost", "Gale"] { out.push("${first} ${last}") }
+    }
+    out
+}
+
+priv fn sample_panel(name: str) -> MeetingPanel {
+    let p = MeetingPanel { app_name: .Some("Parley"), minute: 31, excerpt: sample_excerpt(name) }
+    match name {
+        "paused" => p.is_paused = true
+        "dev-keys" => p.mark_keys = mark_keys(true)
+        "empty" => p.minute = 0
+        "titled" => p.title = .Some("Kestrel weekly sync")
+        "titled-long" => p.title = .Some("Planning the spring release with design, support and partners")
+        "unheard" => {
+            p.minute = 2
+            p.call_unheard = true
+        }
+        "names" => {
+            p.app_name = .Some("Google Meet")
+            p.minute = 12
+            p.people = ["Mira Castellanos", "Odile Fenwick", "Tamsin Rook"]
+        }
+        "names-crowded" | "names-one-long" => {
+            p.app_name = .Some("Google Meet")
+            p.minute = 3
+            p.people = if name == "names-crowded" { crowd() } else { [crowd()[0].clone()] }
+        }
+        "scrolled-up" => {
+            p.list.resized(1360.0, p.lines_visible().to_f64(), 0)
+            p.list.wheeled(0.0, -300.0, true, 0)
+        }
+        _ => {}
+    }
+    p
+}

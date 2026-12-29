@@ -1,0 +1,68 @@
+/// Text that has to fit, which the engine does not shorten by itself.
+namespace awaaz.screens
+
+/// `text` as it is where it fits `room`, else cut at the end, or in the middle, with an ellipsis.
+fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, room: f32, in_middle: bool) -> str {
+    let font = t.font(0.0)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    let ends: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < text.len() {
+        at = std.text.next_grapheme_bytes(text, at)
+        ends.push(at)
+    }
+    let count = ends.len() - 1
+    // The engine measures so many texts a frame: none longer than this has room in a panel.
+    let kept = if count > LONGEST_CUT { LONGEST_CUT } else { count }
+    while kept > 0 {
+        kept -= 1
+        let head = if in_middle { (kept + 1) / 2 } else { kept }
+        let tail = if in_middle { kept - head } else { 0 }
+        let cut = "${text[0..ends[head]].trim()}\u{2026}${text[ends[count - tail]..text.len()].trim()}"
+        if v.measure_text(cut, font) <= room { return cut }
+    }
+    "\u{2026}"
+}
+
+const LONGEST_CUT: u64 = 60
+
+/// How many lines `text` takes in `room`, broken at its spaces as the engine breaks it.
+fn line_count<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, room: f32) -> u64 {
+    let font = t.font(0.0)
+    let space = v.measure_text("a a", font) - v.measure_text("aa", font)
+    let lines: u64 = 1
+    let used: f32 = 0.0
+    for word in text.split(" ") {
+        let width = v.measure_text(word, font)
+        if used > 0.0 && used + space + width > room {
+            lines += 1
+            used = width
+        } else { used += (if used > 0.0 { space } else { 0.0 }) + width }
+    }
+    lines
+}
+
+/// The surface of the panel, its cards and its tag: a floating window's fill and its two edges.
+// ADR 0011 D381
+fn meeting_surface<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str, width: ui.Sizing, radius: f32, pad: ui.Insets, body: |mut ui.View<Msg>| -> ()) {
+    let on = l.background()
+    let edge = awaaz.look.Panel.EDGE_WIDTH
+    let outer = v.style(ui.Style { bg: .Some(on), border_w: edge, border: .Some(l.panel_outer_edge(false, on)), radius, squircle: true })
+    let inner = v.style(ui.Style { border_w: edge, border: .Some(l.panel_inner_edge(false, on)), radius: radius - edge, squircle: true })
+    let inside = ui.Insets { left: pad.left - edge, top: pad.top - edge, right: pad.right - edge, bottom: pad.bottom - edge }
+    v.col(key, ui.Box { w: width, pad: ui.Insets.all(edge), style: outer }) { mut v =>
+        v.col("inner", ui.Box { w: if width is .Hug { .Hug } else { .Fill }, pad: inside, style: inner }) { mut v => body(mut v) }
+    }
+}
+
+/// A half point line, which the engine would drop: a whole one in half its color.
+fn thin_line<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, key: str) {
+    let on = l.background()
+    v.row(key, ui.Box { h: .Fixed(0.5) }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(wash_half(l.hairline(on), on)) })
+        v.rect("line", ui.Box { h: .Fixed(1.0), style })
+    }
+    v.decorative()
+}
+
+fn wash_half(ink: ui.Color, on: ui.Color) -> ui.Color { awaaz.look.wash(ink, 0.5, on) }

@@ -1,0 +1,208 @@
+namespace awaaz.screens
+
+// ADR 0011 D387
+/// The words of the card that asks whether to keep a call.
+@derive(Eq, Show)
+pub struct CallAsk {
+    /// "Zoom call".
+    pub call: str
+    pub rule_name: str
+    // ADR 0017 D54
+    pub event: Option<str> = .None
+    // ADR 0017 D35
+    pub takes_always: bool = true
+}
+
+pub const CallAsk.PROMISE: str = "Text only, no audio."
+pub const CallAsk.NOT_NOW: str = "Not now"
+pub const CallAsk.STOP_HINT: str = "Stops this recording, and asks before the next one"
+
+pub fn CallAsk.of(call: awaaz.meetings.CallWatch.Call, event: Option<str>, takes_always: bool) -> CallAsk {
+    let (name, rule_name) = if call.service is .Some(service) { (service.in_sentence(), service.title()) } else { ("${call.app_name} call", call.app_name.clone()) }
+    CallAsk { call: name, rule_name, event: event.clone(), takes_always }
+}
+
+pub fn CallAsk.title(a: CallAsk) -> str { if a.event is .Some(event) { "Keep ${event} as text?" } else { "Keep this ${a.call} as text?" } }
+// ADR 0017 D56
+pub fn CallAsk.detail(a: CallAsk) -> str { if a.takes_always { "${CallAsk.PROMISE} Later ${a.call}s are kept too." } else { CallAsk.PROMISE.clone() } }
+pub fn CallAsk.keep_hint(a: CallAsk) -> str { if a.takes_always { "Keeps this call as text, and every later ${a.rule_name} call on its own" } else { "Keeps this call as text" } }
+
+// ADR 0017 D56
+pub fn keeping_title(call: str, event: Option<str>) -> str { if event is .Some(name) { "Keeping ${name} as text" } else { "Keeping ${call} as text" } }
+
+// ADR 0017 D56
+/// The apps whose icon stands for the call, the first that is here: never the browser's for a service that has an app.
+pub fn icon_apps(call: awaaz.meetings.CallWatch.Call) -> Vec<str> {
+    if call.service is .Some(service) && awaaz.meetings.CallApps.service_of_app(call.bundle_id) != .Some(service) { return awaaz.meetings.CallApps.apps(service) }
+    [call.bundle_id.clone()]
+}
+
+@derive(Copy, Eq, Show)
+pub enum CallAnswer { Keep, NotNow }
+
+/// What a press on a card says.
+@derive(Eq, Show)
+pub enum CardMsg { Keep, NotNow, Stop, Open }
+
+/// What the cards ask of the app, in order.
+@derive(Eq, Show)
+pub enum CardWish {
+    /// `AppState.keep_call` or `AppState.refuse_call`.
+    Answer { call: awaaz.meetings.CallWatch.Call, answer: CallAnswer }
+    /// `AppState.stop_keeping`.
+    StopKeeping(awaaz.meetings.CallWatch.Call)
+    OpenMeeting(std.Uuid)
+    /// Read aloud by VoiceOver.
+    Announce(str)
+}
+
+/// The cards under the menu bar item: an ask about a call, the notice that one is kept, and a saved meeting.
+///
+/// The host runs `card.steps` and `wishes` after every call, answers first, and then calls `follow_watcher`:
+/// an ask that waited for another card or the menu to go shows there.
+pub struct MenuCards {
+    pub card: DropCard = DropCard {}
+    pub wishes: Vec<CardWish> = []
+    priv shown: Option<awaaz.meetings.CallWatch.Call> = .None
+    priv waiting: Option<awaaz.meetings.CallWatch.Call> = .None
+    /// Answered here, and still what the watcher asks until the host passes the answer on.
+    priv answered: Option<awaaz.meetings.CallWatch.Call> = .None
+    priv menu_is_open: bool = false
+}
+
+/// Shows, takes back or holds the ask the watcher has.
+pub fn MenuCards.follow_watcher(mut c: MenuCards, watcher: awaaz.models.CallWatcher, now_ms: i64) {
+    if watcher.asking != c.waiting { c.waiting = .None }
+    if watcher.asking != c.answered { c.answered = .None }
+    let .Some(call) = watcher.asking else {
+        if c.shown is .Some(_) {
+            c.shown = .None
+            c.dismiss()
+        }
+        return
+    }
+    if c.shown == .Some(call.clone()) || c.answered == .Some(call.clone()) { return }
+    // ADR 0011 D387
+    if c.menu_is_open || (c.shown is .None && c.card.is_shown()) {
+        c.waiting = .Some(call.clone())
+        return
+    }
+    if c.waiting is .Some(_) && !watcher.may_ask() { return }
+    c.waiting = .None
+    let ask = CallAsk.of(call, watcher.asking_event, watcher.takes_always(call))
+    let title = ask.title()
+    // The ask before this one was taken back, so its card goes without an answer.
+    c.shown = .None
+    c.put(.Ask { ask, call: call.clone() }, awaaz.look.Meeting.ASK_HOLD_MS, now_ms)
+    if !c.card.is_shown() {
+        c.answer(call, .NotNow)
+        return
+    }
+    c.shown = .Some(call.clone())
+    c.wishes.push(.Announce("${title} Awaaz asks from the menu bar."))
+}
+
+// ADR 0017 D56
+/// The watcher recorded a call by its rule: `CallWatcher.Want.Kept`.
+pub fn MenuCards.kept(mut c: MenuCards, call: awaaz.meetings.CallWatch.Call, event: Option<str>, now_ms: i64) {
+    if c.shown is .Some(_) { return }
+    let title = keeping_title(CallAsk.of(call, .None, true).call, event)
+    c.put(.Keeping { title: title.clone(), call: call.clone() }, awaaz.look.Meeting.NOTICE_HOLD_MS, now_ms)
+    if c.card.is_shown() { c.wishes.push(.Announce("${title}. ${CallAsk.PROMISE}")) }
+}
+
+/// Takes the notice away, as when the panel opens or the recording ends.
+pub fn MenuCards.end_notice(mut c: MenuCards) { if c.card.content() is .Some(.Keeping { .. }) { c.dismiss() } }
+
+/// A meeting is saved.
+pub fn MenuCards.saved(mut c: MenuCards, saved: awaaz.models.SavedMeeting, phase: awaaz.models.MeetingPhase, now_ms: i64) {
+    if !(phase is .Idle) { return }
+    c.put(.Saved(saved.clone()), awaaz.look.Meeting.SAVED_HOLD_MS, now_ms)
+    c.wishes.push(.Announce(saved.announcement()))
+}
+
+// ADR 0017 D56
+/// A saved card does not stay into the next recording.
+pub fn MenuCards.meeting_moved(mut c: MenuCards, phase: awaaz.models.MeetingPhase) { if !(phase is .Idle) && c.card.content() is .Some(.Saved(_)) { c.dismiss() } }
+
+/// The menu opened: every card goes, and an ask, shown or waiting, is not now.
+pub fn MenuCards.menu_opened(mut c: MenuCards) {
+    c.menu_is_open = true
+    c.card.menu_tracks = true
+    let waiting = std.mem.take(mut c.waiting)
+    if waiting is .Some(call) { c.answer(call, .NotNow) }
+    c.dismiss()
+}
+
+// ADR 0011 D387
+/// The menu closed. The host does what was chosen in it before it calls `follow_watcher`, so that no ask shows as a chosen recording starts.
+pub fn MenuCards.menu_closed(mut c: MenuCards) {
+    c.menu_is_open = false
+    c.card.menu_tracks = false
+}
+
+pub fn MenuCards.pressed(mut c: MenuCards, msg: CardMsg) {
+    let .Some(content) = c.card.content() else { return }
+    match content {
+        .Ask { call, .. } => {
+            if c.shown != .Some(call.clone()) { return }
+            match msg {
+                .Keep => c.finish(call, .Keep)
+                .NotNow => c.finish(call, .NotNow)
+                _ => ()
+            }
+        }
+        .Keeping { call, .. } => if msg == .Stop {
+            c.dismiss()
+            c.wishes.push(.StopKeeping(call.clone()))
+        }
+        .Saved(saved) => if msg == .Open {
+            c.dismiss()
+            c.wishes.push(.OpenMeeting(saved.id))
+        }
+    }
+}
+
+/// The item moved; `card.spot` has where it is now.
+pub fn MenuCards.item_moved(mut c: MenuCards, has_pointer: bool, now_ms: i64) {
+    let gone = c.card.follow(has_pointer, now_ms)
+    c.went(gone)
+}
+
+pub fn MenuCards.next_due(c: MenuCards) -> Option<i64> { c.card.hold.next_due() }
+pub fn MenuCards.tick(mut c: MenuCards, now_ms: i64) { if c.card.hold.ends(now_ms) { c.dismiss() } }
+
+/// Takes every card away at once.
+pub fn MenuCards.vanish(mut c: MenuCards) {
+    let gone = c.card.vanish()
+    c.went(gone)
+}
+
+priv fn MenuCards.put(mut c: MenuCards, move content: CardContent, lasts_ms: i64, now_ms: i64) {
+    let gone = c.card.show(move content, lasts_ms, now_ms)
+    c.went(gone)
+}
+
+priv fn MenuCards.dismiss(mut c: MenuCards) {
+    let gone = c.card.dismiss()
+    c.went(gone)
+}
+
+/// An ask that goes without an answer is not now.
+priv fn MenuCards.went(mut c: MenuCards, gone: Option<CardContent>) {
+    if gone is .Some(.Ask { call, .. }) && c.shown == .Some(call.clone()) {
+        c.shown = .None
+        c.answer(call, .NotNow)
+    }
+}
+
+priv fn MenuCards.finish(mut c: MenuCards, call: awaaz.meetings.CallWatch.Call, answer: CallAnswer) {
+    c.shown = .None
+    c.answer(call, answer)
+    c.dismiss()
+}
+
+priv fn MenuCards.answer(mut c: MenuCards, call: awaaz.meetings.CallWatch.Call, answer: CallAnswer) {
+    c.answered = .Some(call.clone())
+    c.wishes.push(.Answer { call: call.clone(), answer })
+}

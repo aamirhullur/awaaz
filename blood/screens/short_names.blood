@@ -1,0 +1,57 @@
+namespace awaaz.screens
+
+// ADR 0011 D397
+/// The shortest name for each person on a call that no other shares: "Odile", "Odile F.", or the whole name.
+@derive(Eq)
+pub struct ShortNames { priv short: Map<str, str> = Map.new() }
+
+pub fn ShortNames.of(names: [str]) -> ShortNames {
+    let all: Vec<str> = []
+    for name in names { if !all.contains(name) { all.push(name.clone()) } }
+    let out = ShortNames {}
+    for name in all {
+        let first = first_word(name)
+        let sharing: Vec<str> = []
+        for other in all { if first_word(other) == first { sharing.push(other.clone()) } }
+        if sharing.len() == 1 {
+            out.short.insert(name.clone(), first)
+            continue
+        }
+        let initial = initialed(name)
+        let alike: u64 = 0
+        for other in sharing { if initialed(other) == initial { alike += 1 } }
+        out.short.insert(name.clone(), if alike > 1 { name.clone() } else { initial })
+    }
+    out
+}
+
+pub fn ShortNames.at(n: ShortNames, name: str) -> str { n.short.get(name) ?? name.clone() }
+
+priv fn first_word(name: str) -> str {
+    let words = words_of(name)
+    if words.is_empty() { name.clone() } else { words[0].clone() }
+}
+
+priv fn initialed(name: str) -> str {
+    let words = words_of(name)
+    if words.len() < 2 { return name.clone() }
+    let last: str = words[words.len() - 1].clone()
+    let end = std.text.next_grapheme_bytes(last, 0)
+    "${words[0]} ${last[0..end]}."
+}
+
+priv fn words_of(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let bytes: [u8] = name
+    let (at, lo) = (0u64, 0u64)
+    while at < bytes.len() {
+        let next = std.text.next_grapheme_bytes(bytes, at)
+        if awaaz.core.is_blank(name[at..next]) {
+            if at > lo { out.push(name[lo..at].clone()) }
+            lo = next
+        }
+        at = next
+    }
+    if at > lo { out.push(name[lo..at].clone()) }
+    out
+}

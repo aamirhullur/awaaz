@@ -1,0 +1,209 @@
+namespace awaaz.screens
+
+// ADR 0011 D384
+/// Whether the meeting panel's list follows the newest line, decided from who moved it.
+@derive(Eq, Show)
+pub struct LinesFollow {
+    is_following: bool = true
+    /// An assistive tool is on, whose moves carry no mark.
+    pub assisted: bool = false
+    priv asked: LinesFollow.Scroll = .Stay
+    priv from: Option<f64> = .None
+    priv scrolling: bool = false
+    priv reading: bool = false
+    priv live: bool = false
+    priv toward: Option<LinesFollow.Toward> = .None
+    priv bottomed: bool = false
+    priv was_following: bool = true
+    priv start: f64 = 0.0
+}
+
+pub const LinesFollow.SLACK: f64 = 6.0
+pub const LinesFollow.LEAST: f64 = 1.0
+pub const LinesFollow.JITTER: f64 = 2.0
+
+/// Where the list is, in points from its top.
+@derive(Copy, Eq, Show)
+pub struct LinesFollow.Place { pub offset: f64 = 0.0, pub content: f64 = 0.0, pub visible: f64 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub enum LinesFollow.Mover { Person, List, Nobody }
+
+@derive(Copy, Eq, Show)
+pub enum LinesFollow.Marker { Live, Phase, Scroller }
+
+/// What the list does next.
+@derive(Copy, Eq, Show)
+pub enum LinesFollow.Scroll { Stay, Hold, Bottom, End }
+
+@derive(Copy, Eq, Show)
+pub enum LinesFollow.Toward { Top, Bottom }
+
+@derive(Copy, Eq, Show)
+pub enum LinesFollow.Mark {
+    LiveStarted
+    LiveEnded
+    WheelBegan
+    Wheel(LinesFollow.Toward)
+    Scroller(LinesFollow.Toward)
+}
+
+pub fn LinesFollow.Place.is_at_bottom(p: LinesFollow.Place) -> bool { p.offset + p.visible >= p.content - LinesFollow.SLACK }
+pub fn LinesFollow.Place.bottom(p: LinesFollow.Place) -> f64 { if p.content > p.visible { p.content - p.visible } else { 0.0 } }
+fn LinesFollow.Place.is_flush(p: LinesFollow.Place) -> bool { p.bottom() - p.offset < LinesFollow.LEAST }
+fn LinesFollow.Place.grew(p: LinesFollow.Place, old: LinesFollow.Place) -> bool { (p.content != old.content || p.visible != old.visible) && p.offset >= old.offset }
+
+pub fn LinesFollow.shows_latest(f: LinesFollow, at: LinesFollow.Place) -> bool { !f.is_following && !at.is_at_bottom() }
+
+// ADR 0011 D384
+pub fn LinesFollow.heard(mut f: LinesFollow, mark: LinesFollow.Mark, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    match mark {
+        .LiveStarted => f.marked(.Live, at)
+        .LiveEnded => f.live_ended(at)
+        .WheelBegan => {
+            f.began()
+            .Stay
+        }
+        .Wheel(way) => {
+            f.went(way)
+            f.wheeled(way, at)
+        }
+        .Scroller(way) => {
+            f.went(way)
+            f.marked(.Scroller, at)
+        }
+    }
+}
+
+priv fn LinesFollow.wheeled(mut f: LinesFollow, way: LinesFollow.Toward, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    if way != .Top || !f.is_following || f.reading || at.offset < LinesFollow.LEAST { return .Stay }
+    f.forget_scroll()
+    f.is_following = false
+    .Hold
+}
+
+fn LinesFollow.began(mut f: LinesFollow) { if !f.reading { f.toward = .None } }
+
+fn LinesFollow.went(mut f: LinesFollow, way: LinesFollow.Toward) {
+    f.toward = .Some(way)
+    if way == .Top { f.bottomed = false }
+}
+
+fn LinesFollow.marked(mut f: LinesFollow, marker: LinesFollow.Marker, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    f.forget_scroll()
+    if marker == .Scroller {
+        if f.reading {
+            f.read(at)
+        } else {
+            f.is_following = f.toward == .Some(.Bottom) && at.is_at_bottom()
+            f.toward = .None
+        }
+        return .Hold
+    }
+    if !f.reading {
+        f.reading = true
+        f.was_following = f.is_following
+        f.start = at.offset
+        f.bottomed = false
+        f.read(at)
+    }
+    f.live = f.live || marker == .Live
+    f.is_following = false
+    .Stay
+}
+
+fn LinesFollow.live_ended(mut f: LinesFollow, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    if !f.live { return .Stay }
+    f.read(at)
+    f.ended(at)
+}
+
+/// The list went from one place to another, or was measured again.
+pub fn LinesFollow.moved(mut f: LinesFollow, old: LinesFollow.Place, new: LinesFollow.Place, mover: LinesFollow.Mover) -> LinesFollow.Scroll {
+    if mover == .Person && !f.reading { let _ = f.marked(.Phase, old) }
+    if f.reading {
+        f.read(new)
+        return .Stay
+    }
+    if f.assisted && mover != .List && f.is_following && new.offset < old.offset && f.from != .Some(new.offset) && !new.is_at_bottom() {
+        f.forget_scroll()
+        f.is_following = false
+        return .Hold
+    }
+    if mover == .List {
+        if f.from != .Some(new.offset) { f.from = .None }
+        if f.scrolling {
+            if new.offset > old.offset && !new.is_at_bottom() { return .Stay }
+            f.scrolling = false
+        }
+        if !f.is_following { return .Stay }
+    }
+    if f.from is .Some(from) && new.offset == from && old.offset != from { return .Stay }
+    if f.asked == .End {
+        if new.is_at_bottom() {
+            f.asked = .Stay
+            return .Stay
+        }
+        let stopped = new.offset == old.offset && f.from != .Some(new.offset)
+        return if new.grew(old) && stopped { .End } else { .Stay }
+    }
+    if !f.is_following {
+        let held = !f.scrolling && new.offset != old.offset && !new.is_at_bottom() && !new.grew(old)
+        return if held { .Hold } else { .Stay }
+    }
+    if new.grew(old) || !new.is_at_bottom() || (new.offset < old.offset && !new.is_flush()) { return f.catch_up(new) }
+    f.asked = .Stay
+    .Stay
+}
+
+/// The list came to rest.
+pub fn LinesFollow.settled(mut f: LinesFollow, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    if f.live { return .Stay }
+    if f.reading {
+        f.read(at)
+        return f.ended(at)
+    }
+    f.forget_scroll()
+    if f.is_following { f.catch_up(at) } else { .Hold }
+}
+
+/// The person asked for the newest line.
+pub fn LinesFollow.jump(mut f: LinesFollow, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    f.toward = .None
+    f.bottomed = false
+    f.reading = false
+    f.live = false
+    f.is_following = true
+    f.from = .Some(at.offset)
+    f.asked = if at.is_flush() { .Stay } else { .End }
+    f.scrolling = f.asked == .End
+    f.asked
+}
+
+priv fn LinesFollow.forget_scroll(mut f: LinesFollow) {
+    f.asked = .Stay
+    f.from = .None
+    f.scrolling = false
+}
+
+priv fn LinesFollow.read(mut f: LinesFollow, at: LinesFollow.Place) { if f.toward == .Some(.Bottom) && at.is_at_bottom() { f.bottomed = true } }
+
+priv fn LinesFollow.ended(mut f: LinesFollow, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    f.reading = false
+    f.live = false
+    f.is_following = if f.toward is .Some(toward) {
+        toward == .Bottom && (f.bottomed || at.is_at_bottom())
+    } else {
+        f.was_following && (at.is_at_bottom() || f.start - at.offset < LinesFollow.JITTER)
+    }
+    f.toward = .None
+    if f.is_following { f.catch_up(at) } else { .Hold }
+}
+
+priv fn LinesFollow.catch_up(mut f: LinesFollow, at: LinesFollow.Place) -> LinesFollow.Scroll {
+    if !f.is_following || at.is_flush() { return .Stay }
+    f.asked = .Bottom
+    f.from = .Some(at.offset)
+    f.scrolling = true
+    .Bottom
+}

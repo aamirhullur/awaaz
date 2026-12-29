@@ -1,0 +1,153 @@
+/// The panel's list of the last lines, placed by `LinesList` and faded where it goes on.
+namespace awaaz.screens
+
+/// A row's text beside its speaker's name.
+priv fn text_room(is_flagged: bool) -> f32 {
+    let room = awaaz.look.Meeting.WIDTH - 2.0 * awaaz.look.Meeting.PADDING - awaaz.look.Meeting.SPEAKER_WIDTH
+    if is_flagged { room - awaaz.look.Meeting.FLAG_GAP - FLAG_WIDTH } else { room }
+}
+
+const FLAG_WIDTH: f32 = 14.0
+/// The dictation line is the text and two points above and below.
+const DIVIDER_HEIGHT: f32 = 18.0
+
+priv fn row_height<Msg>(mut v: ui.View<Msg>, row: awaaz.models.ExcerptRow, is_flagged: bool) -> f32 {
+    match row.content {
+        .Dictation => DIVIDER_HEIGHT
+        .Line { text, .. } => {
+            let t = awaaz.look.Meeting.LINE
+            let lines = line_count(mut v, text, t, text_room(is_flagged)).to_f32()
+            lines * t.line() + (lines - 1.0) * awaaz.look.Meeting.LINE_SPACING
+        }
+    }
+}
+
+/// How tall the rows are together: the `content` that `LinesList.resized` takes, with `MeetingPanel.lines_visible`.
+pub fn lines_height<Msg>(mut v: ui.View<Msg>, excerpt: awaaz.models.MeetingExcerpt) -> f32 {
+    let flagged = excerpt.flagged()
+    let height = awaaz.look.Meeting.SECTION_GAP + awaaz.look.Meeting.ROW_GAP
+    for i in 0..excerpt.rows.len() {
+        if i > 0 { height += awaaz.look.Meeting.ROW_GAP }
+        height += row_height(mut v, excerpt.rows[i], flagged.contains(excerpt.rows[i].id))
+    }
+    height
+}
+
+// ADR 0011 D397
+/// Who said a line, as the row shows it and as VoiceOver says it.
+pub fn row_speaker(row: awaaz.models.ExcerptRow, track: awaaz.meetings.Track, names: ShortNames) -> (str, str) {
+    if track == .You { return ("You", "You") }
+    // ADR 0017 D55
+    if row.name() is .Some(name) { return (names.at(name), name.clone()) }
+    // ADR 0011 D400
+    if row.voice is .Some(voice) && voice.speaker is .Some(number) { return ("Speaker ${number}", "Speaker ${number}") }
+    ("Them", "Them")
+}
+
+// ADR 0011 D384
+fn panel_lines(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, p: MeetingPanel, names: ShortNames) {
+    let visible = p.lines_visible()
+    let width = awaaz.look.Meeting.WIDTH - 2.0 * awaaz.look.Meeting.PADDING
+    let content = lines_height(mut v, p.excerpt)
+    let bottom = std.num.max(content - visible, 0.0)
+    // Until the host has measured the rows, the list stands at its newest line, where it opens.
+    let offset = if p.list.is_measured { p.list.place.offset.to_f32() } else { bottom }
+    let shows_latest = p.list.shows_latest()
+    v.stack("lines", ui.Box { h: .Fixed(visible) }) { mut v =>
+        if p.excerpt.rows.is_empty() {
+            v.row("empty", ui.Box { h: .Fixed(visible), align: .Center, justify: .Center }) { mut v => l.text(mut v, "text", "Lines show here as they are heard.", awaaz.look.Meeting.LINE, l.text_tertiary()) }
+        } else {
+            let flagged = p.excerpt.flagged()
+            let count = p.excerpt.rows.len()
+            let clip = v.style(ui.Style { clip_children: true })
+            let at = ui.ListAt { first: 0, end: count, anchor: 0, top: -offset, sticky: .None, count }
+            v.list("rows", ui.Box { h: .Fixed(visible), style: clip }, at) { mut v =>
+                for i in 0..count {
+                    // The engine puts the lines' spacing above the first line too.
+                    let above = (if i == 0 { awaaz.look.Meeting.SECTION_GAP } else { awaaz.look.Meeting.ROW_GAP }) - (if p.excerpt.rows[i].content is .Dictation { 0.0 } else { awaaz.look.Meeting.LINE_SPACING })
+                    v.col_ix(p.excerpt.rows[i].id, ui.Box { pad: ui.Insets { top: above } }) { mut v => panel_row(l, mut v, p.excerpt.rows[i], flagged.contains(p.excerpt.rows[i].id), p.is_paused, names) }
+                }
+            }
+            v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+                if e.kind is .Wheel { dx, dy, precise } { .Send(.Wheel { dx, dy, precise }) } else { .Pass }
+            }
+            let depth = std.num.min(offset, awaaz.look.Meeting.EDGE_FADE) / awaaz.look.Meeting.EDGE_FADE
+            v.canvas_static("edges", ui.Size { w: width, h: visible }) { mut c => paint_edges(mut c, l.background(), width, visible, depth, shows_latest) }
+            v.decorative()
+        }
+        if shows_latest { latest_button(l, mut v, visible) }
+    }
+}
+
+/// How much of the lines shows `at` of the way into the fade.
+fn fade_ramp(at: f32) -> f32 {
+    let stops: [(f32, f32); 5] = [(0.0, 0.0), (0.25, 0.16), (0.5, 0.5), (0.75, 0.84), (1.0, 1.0)]
+    for i in 1..stops.len() {
+        let (from, low) = stops[i - 1]
+        let (to, high) = stops[i]
+        if at <= to { return low + (high - low) * (at - from) / (to - from) }
+    }
+    1.0
+}
+
+/// The surface over the lines' ends, as the engine has no mask: `depth` says how far the top is faded.
+priv fn paint_edges(mut c: ui.canvas.Ctx, surface: ui.Color, width: f32, height: f32, depth: f32, shows_latest: bool) {
+    let steps = awaaz.look.Meeting.EDGE_FADE.to_u64()
+    for i in 0..steps {
+        let hidden = 1.0 - fade_ramp((i.to_f32() + 0.5) / awaaz.look.Meeting.EDGE_FADE)
+        let y = i.to_f32() + 0.5
+        if depth > 0.0 { c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(width, y), ui.canvas.StrokeStyle { width: 1.0, ink: surface.with_alpha(hidden * depth) }) }
+        if shows_latest { c.line(ui.canvas.Pt.new(0.0, height - y), ui.canvas.Pt.new(width, height - y), ui.canvas.StrokeStyle { width: 1.0, ink: surface.with_alpha(hidden) }) }
+    }
+    if !shows_latest { return }
+    let reach = awaaz.look.Meeting.LATEST_SIZE / 2.0
+    let center = ui.canvas.Pt.new(width / 2.0, height - awaaz.look.Meeting.LATEST_INSET - reach)
+    awaaz.look.disc(mut c, center, reach, surface)
+    for i in 0..awaaz.look.Meeting.LATEST_CLEAR.to_u64() {
+        let out = i.to_f32() + 0.5
+        c.arc(center, reach + out, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 1.0, ink: surface.with_alpha(1.0 - out / awaaz.look.Meeting.LATEST_CLEAR) })
+    }
+}
+
+priv fn latest_button(l: awaaz.look.Look, mut v: ui.View<PanelMsg>, visible: f32) {
+    let side = awaaz.look.Meeting.LATEST_SIZE
+    v.col("latestPlace", ui.Box { h: .Fixed(visible), align: .Center, pad: ui.Insets { top: visible - side - awaaz.look.Meeting.LATEST_INSET } }) { mut v =>
+        let fill = l.floating()
+        let style = v.style(ui.Style {
+            bg: .Some(fill), corners: .Circle, border_w: 1.0, border: .Some(wash_half(l.floating_edge(fill), fill))
+            shadow_blur: awaaz.look.Meeting.LATEST_SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: 1.0, shadow_alpha: awaaz.look.Meeting.LATEST_SHADOW_OPACITY
+        })
+        v.row("latest", ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v =>
+            l.symbol(mut v, "symbol", awaaz.look.Symbol.MEETING_LATEST, awaaz.look.Meeting.LATEST_GLYPH, l.text_primary())
+        }
+        v.describe_label("Jump to Latest")
+        v.on_click(.Latest)
+    }
+}
+
+// ADR 0011 D378
+fn panel_row<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, row: awaaz.models.ExcerptRow, is_flagged: bool, is_paused: bool, names: ShortNames) {
+    let .Line { track, text } = row.content else {
+        v.row("dictation", ui.Box { h: .Fixed(DIVIDER_HEIGHT), align: .Center, gap: awaaz.look.Meeting.FLAG_GAP + 2.0 }) { mut v =>
+            v.col("left", ui.Box {}) { mut v => thin_line(l, mut v, "line") }
+            l.text(mut v, "text", "Your dictation, not kept", awaaz.look.Meeting.DIVIDER, l.text_tertiary())
+            v.col("right", ui.Box {}) { mut v => thin_line(l, mut v, "line") }
+        }
+        return
+    }
+    let (shown, spoken) = row_speaker(row, track, names)
+    let is_named = !(row.name() is .None) || (row.voice is .Some(voice) && voice.speaker is .Some(_))
+    let ink = if track == .You { l.listening() } else if is_named { l.text_secondary() } else { l.text_tertiary() }
+    let t = awaaz.look.Meeting.SPEAKER
+    v.row("line", ui.Box {}) { mut v =>
+        v.row("speaker", ui.Box { w: .Fixed(awaaz.look.Meeting.SPEAKER_WIDTH), pad: ui.Insets { top: awaaz.look.Meeting.LINE_SPACING + 1.0 } }) { mut v =>
+            let name = fitted(mut v, shown, t, awaaz.look.Meeting.SPEAKER_WIDTH - awaaz.look.Meeting.SPEAKER_GAP, shown.contains(" "))
+            l.text(mut v, "text", name, t, ink)
+        }
+        l.paragraph(mut v, "text", text, awaaz.look.Meeting.LINE, awaaz.look.Meeting.LINE_SPACING, awaaz.look.Meeting.LINE_SPACING, 0.0, if is_paused { l.text_secondary() } else { l.text_primary() })
+        if is_flagged {
+            v.row("flag", ui.Box { w: .Hug, pad: ui.Insets { left: awaaz.look.Meeting.FLAG_GAP, top: awaaz.look.Meeting.LINE_SPACING } }) { mut v => l.symbol(mut v, "symbol", awaaz.look.Symbol.MEETING_MARK, t, l.accent()) }
+        }
+    }
+    v.describe_label("${spoken}: ${text}${if is_flagged { ", marked" } else { "" }}")
+}

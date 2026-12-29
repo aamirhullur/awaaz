@@ -1,0 +1,153 @@
+namespace awaaz.screens
+
+// ADR 0011 D384
+/// The panel's list: where it is scrolled to, and the follow rule and the flight that move it.
+///
+/// The view gives it the wheel (`wheeled`), the heights it measured (`resized`) and each frame (`frame`),
+/// and draws the rows `place.offset` up.
+@derive(Eq, Show)
+pub struct LinesList {
+    pub place: LinesFollow.Place = LinesFollow.Place {}
+    pub follow: LinesFollow = LinesFollow {}
+    pub landing: LinesLanding = LinesLanding {}
+    moves: LinesMoves = LinesMoves {}
+    /// What the follow rule was told last.
+    told: LinesFollow.Place = LinesFollow.Place {}
+    is_measured: bool = false
+    priv way: Option<LinesFollow.Toward> = .None
+    priv leaning: Option<LinesFollow.Toward> = .None
+    priv travel: f64 = 0.0
+    priv rests_at_ms: Option<i64> = .None
+}
+
+/// A wheel has no end of its own, so the list is at rest once this long passed without a step.
+const WHEEL_REST_MS: i64 = 150
+
+pub fn LinesList.shows_latest(l: LinesList) -> bool { l.follow.shows_latest(l.place) }
+/// Whether `frame` has something to do.
+pub fn LinesList.moves_now(l: LinesList) -> bool { l.landing.is_flying() || l.rests_at_ms is .Some(_) }
+
+pub fn LinesList.set_reduce_motion(mut l: LinesList, on: bool) {
+    if on && !l.landing.reduce_motion { l.landing.hurry() }
+    l.landing.reduce_motion = on
+}
+
+/// The rows' height and the height of the box they are in.
+pub fn LinesList.resized(mut l: LinesList, content: f64, visible: f64, now_ms: i64) {
+    if l.is_measured && content == l.place.content && visible == l.place.visible { return }
+    l.place.content = content
+    l.place.visible = visible
+    if !l.is_measured {
+        l.is_measured = true
+        l.landing.follow(l.follow.is_following, l.place.bottom())
+        if l.follow.is_following { l.place.offset = l.place.bottom() }
+        l.told = l.place
+        return
+    }
+    l.moves.resize_noted()
+    l.landing.resized(l.place.offset, l.place.bottom(), now_ms)
+    l.mark_flight()
+    if !l.landing.is_flying() { l.put(l.place.offset) }
+    l.report(.Nobody, now_ms)
+}
+
+/// One step of the wheel or the trackpad, `dy` positive toward the newest line.
+pub fn LinesList.wheeled(mut l: LinesList, dx: f64, dy: f64, precise: bool, now_ms: i64) {
+    let way = l.way_of(dx, dy, precise)
+    if way is .Some(toward) {
+        let asks = l.follow.heard(.Wheel(toward), l.place)
+        l.apply(asks, now_ms)
+    }
+    if dy.abs() <= dx.abs() { return }
+    let old = l.place.offset
+    l.put(old + dy)
+    if l.place.offset == old { return }
+    l.landing.hold()
+    l.report(.Person, now_ms)
+    l.rests_at_ms = .Some(now_ms + WHEEL_REST_MS)
+}
+
+/// Which way a step goes, once it is no longer the jitter of resting fingers.
+fn LinesList.way_of(mut l: LinesList, dx: f64, dy: f64, precise: bool) -> Option<LinesFollow.Toward> {
+    if dy.abs() <= dx.abs() { return .None }
+    let step: LinesFollow.Toward = if dy < 0.0 { .Top } else { .Bottom }
+    if l.way != .Some(step) {
+        if l.leaning != .Some(step) {
+            l.leaning = .Some(step)
+            l.travel = 0.0
+        }
+        l.travel += dy.abs()
+        if precise && l.travel < LinesFollow.JITTER { return .None }
+        l.way = .Some(step)
+    }
+    l.leaning = .None
+    l.travel = 0.0
+    .Some(step)
+}
+
+/// An assistive tool or a key moved the list.
+pub fn LinesList.moved_to(mut l: LinesList, offset: f64, now_ms: i64) {
+    let old = l.place.offset
+    l.put(offset)
+    if l.place.offset == old { return }
+    l.moves.move_noted()
+    l.report(.Nobody, now_ms)
+}
+
+/// Latest was pressed.
+pub fn LinesList.jump(mut l: LinesList, now_ms: i64) {
+    l.rests_at_ms = .None
+    let asks = l.follow.jump(l.place)
+    l.apply(asks, now_ms)
+}
+
+/// Moves the list to where it is at `now_ms`.
+pub fn LinesList.frame(mut l: LinesList, now_ms: i64) {
+    if l.rests_at_ms is .Some(at) && now_ms >= at {
+        l.rests_at_ms = .None
+        l.way = .None
+        l.leaning = .None
+        l.travel = 0.0
+        let asks = l.follow.settled(l.place)
+        l.apply(asks, now_ms)
+    }
+    l.moves.frame()
+    if l.landing.frame(l.place.offset, now_ms) is .Some(offset) {
+        l.place.offset = offset
+        if !l.landing.is_flying() { l.landing.resized(l.place.offset, l.place.bottom(), now_ms) }
+        l.mark_flight()
+        l.report(.List, now_ms)
+    }
+}
+
+/// The panel was hidden: its flight ends at the newest line.
+pub fn LinesList.hidden(mut l: LinesList, now_ms: i64) { if l.landing.is_flying() { l.frame(now_ms + JUMP_MS) } }
+
+priv fn LinesList.put(mut l: LinesList, offset: f64) {
+    let bottom = l.place.bottom()
+    l.place.offset = if offset > bottom { bottom } else if offset < 0.0 { 0.0 } else { offset }
+}
+
+priv fn LinesList.mark_flight(mut l: LinesList) { if l.landing.is_flying() { l.moves.open() } }
+
+priv fn LinesList.report(mut l: LinesList, mover: LinesFollow.Mover, now_ms: i64) {
+    let noted = l.moves.report(l.landing.is_flying())
+    let by = if mover == .Person { mover } else { noted ?? mover }
+    let old = l.told
+    l.told = l.place
+    let asks = l.follow.moved(old, l.place, by)
+    l.apply(asks, now_ms)
+}
+
+fn LinesList.apply(mut l: LinesList, asks: LinesFollow.Scroll, now_ms: i64) {
+    match asks {
+        .Stay => l.landing.follow(l.follow.is_following, l.place.bottom())
+        .Hold => {
+            l.landing.hold()
+            l.landing.follow(l.follow.is_following, l.place.bottom())
+        }
+        .Bottom => l.landing.land(.CatchUp, l.place.offset, l.place.bottom(), now_ms)
+        .End => l.landing.land(.Jump, l.place.offset, l.place.bottom(), now_ms)
+    }
+    l.mark_flight()
+}
