@@ -1,34 +1,40 @@
-/// The menu bar item's menu: a short stand-in. The whole menu replaces `menu_entries` and `Desk.menu_did`.
+/// The menu bar item's menu, which is awaaz.app's `MenuContent`, and what its choices do here.
 namespace awaaz.desk
 
-pub const MENU_PAUSE: i32 = 1
-pub const MENU_TAKES: i32 = 2
-pub const MENU_SETTINGS: i32 = 3
-pub const MENU_QUIT: i32 = 4
+const AUDIO_SETTINGS_URL: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
 
-pub fn menu_entries(d: Desk) -> Vec<awaaz.appkit.MenuEntry> {
-    let line = if d.app.error_message() is .Some(why) { why.clone() } else if d.app.is_paused { "Paused" } else { "Hold ${d.app.stored.main.hotkey.name()} to talk" }
-    [
-        .Line(line),
-        .Action(awaaz.appkit.MenuAction { id: MENU_PAUSE, title: if d.app.is_paused { "Resume Listening" } else { "Pause Listening" } }),
-        .Separator,
-        .Action(awaaz.appkit.MenuAction { id: MENU_TAKES, title: "Takes..." }),
-        .Action(awaaz.appkit.MenuAction { id: MENU_SETTINGS, title: "Settings...", key: "," }),
-        .Separator,
-        .Action(awaaz.appkit.MenuAction { id: MENU_QUIT, title: "Quit ${d.app.flavor.main_title()}", key: "q" }),
-    ]
+/// The menu as it is now. `width` measures a line in the menu's font.
+pub fn Desk.menu(d: Desk, width: (str) -> f64) -> awaaz.app.MenuContent {
+    awaaz.app.MenuContent.of(d.app, awaaz.app.MenuFacts { can_undo: d.takes.can_undo(), ..awaaz.app.MenuFacts.initial(d.app.flavor) }, width)
 }
 
-fn Desk.menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {
-    match id {
-        MENU_PAUSE => d.set_paused(hands, !d.app.is_paused)
-        MENU_TAKES => d.open_page(hands, .Takes)
-        MENU_SETTINGS => d.open_page(hands, .Settings)
-        MENU_QUIT => d.quits = true
-        _ => {}
+pub fn Desk.menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {
+    if id >= PAGE_MENU { return d.page_menu_did(hands, id) }
+    if id < 1 || id.to_u64() > d.menu_choices.len() { return }
+    d.menu_chose(hands, d.menu_choices[id.to_u64() - 1].clone())
+}
+
+fn Desk.menu_chose(mut d: Desk, hands: Hands, choice: awaaz.app.MenuChoice) needs { DeskHost } {
+    let now = wall_ms()
+    let previews = choice is .NextPreview
+    // The state steps through the pill's phases on a preview of its own; the pill shows the takes'.
+    if previews { std.mem.swap(mut d.app.preview, mut d.takes.preview) }
+    let wish = d.app.menu_chose(choice, now)
+    if previews { std.mem.swap(mut d.app.preview, mut d.takes.preview) }
+    match wish {
+        .None => {}
+        .Some(left) => match left {
+            .CopyLastTake => {
+                let text: Option<str> = if d.app.history.rows.is_empty() { .None } else { .Some(d.app.history.rows[0].final_text.clone()) }
+                d.carry_out(hands, d.takes.copy_last_take(text, now))
+            }
+            .UndoLastTake => d.carry_out(hands, d.takes.undo_last_take(now))
+            .FocusText { take } => d.takes_did(hands, .FixAWord(take))
+            .OpenAudioSettings => Outside.open_url(AUDIO_SETTINGS_URL)
+            .OpenMicrophoneSettings => Outside.open_url(awaaz.appkit.MICROPHONE_SETTINGS_URL)
+        }
     }
+    d.settle(hands)
 }
 
-pub fn status_icon(s: awaaz.app.AppStatus) -> awaaz.appkit.StatusIcon {
-    match s { .Idle => .Idle, .Listening => .Listening, .Writing => .Writing, .Paused => .Paused, .Attention => .Attention, .Error => .Error }
-}
+pub fn status_icon(s: awaaz.app.AppStatus) -> awaaz.appkit.StatusIcon { s.icon() }

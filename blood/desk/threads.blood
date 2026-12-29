@@ -79,3 +79,27 @@ pub fn say_file(wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, path: str) 
     std.sync.Shared.with_mutex(wav, { mut w => w.say(awaaz.audio.WavAudio { sample_rate: audio.sample_rate, samples: audio.samples.clone() }) })
     true
 }
+
+/// Where nothing plays any more: the loop stopped the player before it ended.
+pub layer NoPlayers: awaaz.audio.Players {
+    fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } { fail awaaz.audio.PlayerError { reason: "no player" } }
+    fn current_time(player: u64) -> f64 { 0.0 }
+    fn set_current_time(player: u64, seconds: f64) {}
+    fn duration(player: u64) -> f64 { 0.0 }
+    fn is_playing(player: u64) -> bool { false }
+    fn play(player: u64) {}
+    fn pause(player: u64) {}
+    fn stop(player: u64) {}
+    fn release(player: u64) {}
+}
+
+/// A machine without a keychain or an enclave, for a run whose key is in its folder.
+pub layer NoKeychain: awaaz.store.KeychainItems {
+    fn copy_data(item: awaaz.store.KeychainItem) -> awaaz.store.KeychainRead { awaaz.store.KeychainRead { status: -34018 } }
+    fn add(item: awaaz.store.KeychainItem) -> i32 { -34018 }
+}
+pub layer NoEnclave: awaaz.store.Enclave {
+    fn is_available() -> bool { false }
+    fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
+    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
+}

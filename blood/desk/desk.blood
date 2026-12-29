@@ -5,16 +5,21 @@ namespace awaaz.desk
 pub linear struct Hands {
     pub hearing: awaaz.hear.Hearing
     pub ear: Ear
+    pub keeper: Keeper
 }
+
+pub fn Hands.new(move hearing: awaaz.hear.Hearing, move ear: Ear, move keeper: Keeper) -> Hands { Hands { hearing, ear, keeper } }
 
 pub fn Hands.close(h: Hands) {
     h.ear.close()
     h.hearing.close()
+    h.keeper.close()
 }
 
-pub fn Hands.release(move h: Hands) {
-    let Hands { hearing, ear } = move h
+pub fn Hands.release(move h: Hands) needs { awaaz.db.Db } {
+    let Hands { hearing, ear, keeper } = move h
     ear.release()
+    keeper.release()
     hearing.release()
 }
 
@@ -27,10 +32,7 @@ struct Job { id: u64, take: std.Uuid }
 struct Waiting { take: std.Uuid, pid: i32, until_ms: i64, is_return: bool, front_since_ms: Option<i64> = .None }
 
 /// Work that may hold the loop for a moment, done after the next frame.
-enum Slow {
-    ReadScreen(std.Uuid)
-    KeepHouse
-}
+enum Slow { ReadScreen(std.Uuid) }
 
 /// How often a field that was asked to take the focus is read.
 const LOOK_MS: i64 = 20
@@ -43,7 +45,29 @@ pub struct Desk {
     pub takes: awaaz.take.TakeCoordinator
     pub page: awaaz.screens.TakesPage = awaaz.screens.TakesPage {}
     pub icons: awaaz.screens.AppIcons
-    pub store: Option<awaaz.store.TakeStore> = .None
+    pub today: awaaz.screens.TodayPage = awaaz.screens.TodayPage {}
+    pub dictionary: awaaz.screens.DictionaryPage = awaaz.screens.DictionaryPage {}
+    pub settings: awaaz.screens.SettingsPage = awaaz.screens.SettingsPage {}
+    pub privacy: awaaz.screens.PrivacyPage
+    pub meetings: awaaz.screens.MeetingsPage = awaaz.screens.MeetingsPage {}
+    pub welcome_page: awaaz.screens.OnboardingPage = awaaz.screens.OnboardingPage {}
+    pub welcome: awaaz.models.OnboardingModel
+    /// The day as Today shows it.
+    pub summary: awaaz.models.TodaySummary
+    /// The menu a page asked for, until the person has chosen.
+    pub page_menu: Option<PageMenu> = .None
+    menu_is_up: bool = false
+    /// The field the loop should put the caret in.
+    pub field_wish: Option<FieldWish> = .None
+    pub pill: awaaz.screens.Pill = awaaz.screens.Pill.new()
+    pub panel: awaaz.screens.PillPanel = awaaz.screens.PillPanel.new()
+    pointer: awaaz.core.Point = awaaz.core.Point { x: 0.0, y: 0.0 }
+    /// What the ids of the menu bar item's menu stand for, as it was last shown.
+    pub menu_choices: Vec<awaaz.app.MenuChoice> = []
+    /// The time the windows are drawn for.
+    pub drawn_ms: i64 = 0
+    /// The store, which the keeper's thread shares.
+    pub store: Option<std.sync.Shared<awaaz.store.TakeStore>> = .None
     pub key: Option<awaaz.store.DataKey> = .None
     pub place: awaaz.app.StorePlace
     /// The folder of the English models.
@@ -54,7 +78,6 @@ pub struct Desk {
     pub look: awaaz.look.Look
     /// The main window's.
     pub width: f32 = MAIN_WIDTH
-    pub pill_at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
     /// The takes stored since the start.
     pub stored: u64 = 0
     paster: awaaz.insert.Paster = awaaz.insert.Paster.new(awaaz.insert.RESTORE_DELAY_NS)
@@ -65,11 +88,18 @@ pub struct Desk {
     /// What `FindBox` found, for the focus asked next.
     found: Option<awaaz.insert.LandingField> = .None
     clicks: awaaz.insert.ClickTracker = awaaz.insert.ClickTracker.new()
+    playback: awaaz.audio.AudioPlayback
+    undo: Vec<Undoable> = []
+    today_is_stale: bool = true
+    summary_ends_ms: i64 = 0
+    copied_ends_ms: Option<i64> = .None
+    player_ms: Option<i64> = .None
+    opened_page: Option<awaaz.app.Page> = .None
 }
 
 /// All the loop's work uses, over the Mac or over a pretend one.
 pub bundle DeskHost = {
-    awaaz.app.OpenHost, Outside, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    awaaz.app.OpenHost, Outside, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
     awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading
 }
 
@@ -91,7 +121,17 @@ pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk ne
     takes.pastes = stored.pastes
     takes.set_tap_toggles(stored.main.taps_to_toggle)
     let DeskStart { app, place, icons, is_dark } = move start
-    Desk { app: awaaz.app.AppState.new(move stored, app, now), takes, icons, place, models, look: awaaz.look.Look { dark: is_dark } }
+    let hotkey = stored.main.hotkey.clone()
+    let placement = stored.preview_placement.clone()
+    let state = awaaz.app.AppState.new(move stored, app, now)
+    let summary = awaaz.screens.today_summary(state.history, state.vocabulary, now)
+    let store_path = place.directory.clone()
+    let d = Desk {
+        app: state, takes, icons, place, models, look: awaaz.look.Look { dark: is_dark }, privacy: awaaz.screens.PrivacyPage { store_path }
+        welcome: awaaz.models.OnboardingModel.new(hotkey), summary, playback: awaaz.audio.AudioPlayback.new()
+    }
+    d.panel.placement = placement
+    move d
 }
 
 /// Starts what `AppState.launch` asks for. The windows and the menu bar item are there already.
@@ -101,9 +141,10 @@ pub fn Desk.launch(mut d: Desk, hands: Hands, arguments: [str]) needs { DeskHost
     d.settle(hands)
 }
 
-pub fn Desk.release(move d: Desk) needs { awaaz.db.Db } {
-    let Desk { store, .. } = move d
-    if move store is .Some(s) { s.release() }
+pub fn Desk.release(move d: Desk) needs { awaaz.db.Db, awaaz.audio.Players } {
+    let Desk { store, playback, .. } = move d
+    playback.close()
+    if move store is .Some(s) { release_store(move s) }
 }
 
 // What happened.
@@ -128,11 +169,44 @@ pub fn Desk.hear_back(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let heard: Vec<awaaz.hear.HearAnswer> = []
     let _ = hands.ear.drain(mut captured)
     let _ = hands.hearing.drain(mut heard)
-    if captured.is_empty() && heard.is_empty() { return false }
+    let kept: Vec<KeepAnswer> = []
+    let _ = hands.keeper.drain(mut kept)
+    if captured.is_empty() && heard.is_empty() && kept.is_empty() { return false }
+    for one in move kept { d.keeper_told(hands, move one) }
     for one in move captured { d.ear_told(hands, move one) }
     for one in move heard { d.engine_told(hands, move one) }
     d.settle(hands)
     true
+}
+
+fn Desk.keeper_told(mut d: Desk, hands: Hands, move told: KeepAnswer) needs { DeskHost } {
+    let now = wall_ms()
+    match move told {
+        .Opened { custody, key } => {
+            let .Some(fresh) = move hands.keeper.take_store() else { return }
+            d.keep_store(move fresh)
+            d.key = .Some(key)
+            if !(custody is .Ephemeral) { awaaz.core.Defaults.set_json(awaaz.app.SettingsKey.LEGACY_RECORDINGS_SWEPT, "true") }
+            d.app.store_opened(custody)
+        }
+        .NotOpened(why) => {
+            std.Log.error("the store did not open: $why")
+            d.app.store_failed(why)
+        }
+        .Saved { take, result } => d.carry_out(hands, d.takes.saved(take, result, now))
+        .KeptHouse(removed) => d.app.housekeeping_done(removed)
+        .ExportedAll(result) => {
+            d.app.history.exported_all(result)
+            if result is .Ok(path) { Outside.show_in_finder(path) }
+        }
+        .AudioRemoved(result) => d.beside_store({ s, mut d => d.app.history.audio_removed(s, result, now) })
+    }
+}
+
+fn Desk.export_all(mut d: Desk, hands: Hands) needs { DeskHost } {
+    let .Some(key) = d.key else { return }
+    let .Some(folder) = Outside.choose_folder(awaaz.appkit.EXPORT_ALL_MESSAGE) else { return }
+    if d.app.history.export_all() { let _ = hands.keeper.send(.ExportAll { key, folder }) }
 }
 
 fn Desk.ear_told(mut d: Desk, hands: Hands, move told: EarAnswer) needs { DeskHost } {
@@ -216,7 +290,8 @@ pub fn Desk.next_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
     let due: Option<i64> = .None
     let restore: Option<i64> = if d.paster.next_restore() is .Some(at_ns) { .Some(wall_ms() + awaaz.desk.ms_until(at_ns, std.sys.Clock.now())) } else { .None }
     let look: Option<i64> = if d.waiting.is_empty() { .None } else { .Some(wall_ms() + LOOK_MS) }
-    for one in [d.app.next_due(), d.app.history.next_ms(), d.takes.next_due(), d.takes.preview.next_ms(), restore, look] {
+    let minute: Option<i64> = if d.window_open && d.app.stored.page == .Today { .Some(d.summary_ends_ms) } else { .None }
+    for one in [d.app.next_due(), d.app.history.next_ms(), d.takes.next_due(), d.takes.preview.next_ms(), restore, look, d.copied_ends_ms, d.player_ms, minute] {
         if one is .Some(at) && at < (due ?? std.i64.MAX) { due = .Some(at) }
     }
     due
@@ -233,6 +308,13 @@ pub fn Desk.tick(mut d: Desk, hands: Hands) needs { DeskHost } {
     if d.takes.preview.next_ms() is .Some(at) && at <= now { d.takes.preview.tick(now) }
     if d.app.next_due() is .Some(at) && at <= now { d.app.tick(now) }
     if d.app.history.next_ms() is .Some(at) && at <= now { d.app.history.tick(now) }
+    if d.copied_ends_ms is .Some(at) && at <= now {
+        d.copied_ends_ms = .None
+        d.page.copied = .None
+        d.today.copied = .None
+        d.meetings.copied = false
+    }
+    if d.player_ms is .Some(at) && at <= now { d.follow_player() }
     d.settle(hands)
 }
 
@@ -242,7 +324,6 @@ fn Desk.do_slow(mut d: Desk, hands: Hands, work: Slow) needs { DeskHost } {
             let text = if awaaz.context.AccessibilityReading.frontmost_app() is .Some(front) { awaaz.context.AccessibilityReading.window_text(front.pid) } else { "" }
             d.carry_out(hands, d.takes.screen_read(take, awaaz.words.ScreenWords.from_text(text), wall_ms()))
         }
-        .KeepHouse => d.with_store({ s, mut d => d.app.housekeeping_done(s.keep_house({ _ => })) })
     }
 }
 
@@ -257,7 +338,18 @@ pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
         for want in std.mem.take(mut d.app.wants) { d.do_app(hands, want) }
         d.follow_activity()
     }
+    if d.window_open && d.opened_page != .Some(d.app.stored.page) {
+        d.opened_page = .Some(d.app.stored.page)
+        d.page_opened()
+    }
+    if !d.window_open { d.opened_page = .None }
+    d.follow_welcome()
+    d.follow_today()
+    d.player_ms = if d.playback.is_playing { .Some(wall_ms() + PLAYER_MS) } else { .None }
 }
+
+/// How often the page reads where the audio is.
+const PLAYER_MS: i64 = 100
 
 fn Desk.follow_activity(mut d: Desk) {
     let is: awaaz.app.Activity = match d.takes.activity {
@@ -299,16 +391,43 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
             let _ = hands.hearing.send(.Set { setting: .RollingPass { uses: rolls } })
             let _ = hands.hearing.send(.UseModels { directory: path.clone() })
         }
-        .OpenStore => d.open_store()
-        .KeepHouse => d.slow.push(.KeepHouse)
-        .ReloadTakes => d.with_store({ s, mut d => reload_takes(s, mut d.app.history, now) })
+        .OpenStore => {
+            let legacy_swept = (awaaz.core.Defaults.json(awaaz.app.SettingsKey.LEGACY_RECORDINGS_SWEPT) ?? "") is "true" | "1"
+            if !hands.keeper.send(.Open { place: d.place.clone(), legacy_swept }) { d.app.store_failed(.Closed) }
+        }
+        .KeepHouse => { let _ = hands.keeper.send(.KeepHouse) }
+        .ReloadTakes => {
+            d.with_store({ s, mut d => reload_takes(s, mut d.app.history, now) })
+            d.today_is_stale = true
+        }
+        .ReloadMeetings => d.beside_store({ s, mut d => d.app.transcripts.refresh(s, now) })
+        .MeetingsUseStore => {
+            d.with_store { s, mut _d => if (try s.interrupt_unfinished_meetings()) is .Err(why) { std.Log.error("unfinished meetings were not ended: $why") } }
+            d.app.meetings_opened(now)
+        }
+        .Prune => {
+            let in_flight = !(d.app.activity is .Idle | .Error(_))
+            let pruned: Option<awaaz.take.TakePruner.Pruned> = .None
+            d.with_store { s, mut d => pruned = .Some(d.app.pruner.prune(s, in_flight, now)) }
+            if pruned is .Some(done) { d.app.pruned(done, now) }
+        }
+        .DeleteHistory => {
+            let .Some(key) = d.key else { return }
+            d.playback.stop()
+            d.undo.clear()
+            d.beside_store({ s, mut d => d.app.history.delete_all(s, key, now) })
+            d.today_is_stale = true
+            if d.app.history.is_deleting_all { let _ = hands.keeper.send(.RemoveAudio) }
+        }
+        .PlacePill => {
+            d.panel.placement = d.app.stored.preview_placement.clone()
+        }
+        // The windows are declared from the setting in every turn.
+        .AllowPillCapture { .. } => {}
         .ReloadDictionary => d.reload_dictionary()
         .ReadPermissions => d.app.permissions_read(Outside.permissions())
         .OpenMainWindow => d.window_open = true
-        .ShowPermissions => {
-            d.onboarding_open = true
-            Outside.ask_permissions()
-        }
+        .ShowPermissions => d.show_welcome(hands)
         .Terminate => d.quits = true
         _ => std.Log.info("not carried out yet: $want")
     }
@@ -319,19 +438,8 @@ fn Desk.start_key(mut d: Desk, hands: Hands) needs { DeskHost } {
     if d.app.hotkey_active { d.carry_out(hands, d.takes.hotkey_started(wall_ms())) }
 }
 
-fn Desk.open_store(mut d: Desk) needs { DeskHost } {
-    match move try d.place.open(true) {
-        .Ok(opened) => {
-            let awaaz.app.Opened { store, custody, key } = move opened
-            if move std.mem.replace(mut d.store, .Some(move store)) is .Some(old) { old.release() }
-            d.key = .Some(key)
-            d.app.store_opened(custody)
-        }
-        .Err(why) => {
-            std.Log.error("the store did not open: $why")
-            d.app.store_failed(why)
-        }
-    }
+fn Desk.keep_store(mut d: Desk, move s: std.sync.Shared<awaaz.store.TakeStore>) needs { awaaz.db.Db } {
+    if move std.mem.replace(mut d.store, .Some(move s)) is .Some(old) { release_store(move old) }
 }
 
 fn Desk.reload_dictionary(mut d: Desk) needs { DeskHost } {
@@ -343,8 +451,8 @@ fn Desk.reload_dictionary(mut d: Desk) needs { DeskHost } {
 /// Lends the open store beside the rest of the desk.
 fn Desk.with_store(mut d: Desk, work: |awaaz.store.TakeStore, mut Desk| -> ()) needs { awaaz.db.Db } {
     if move std.mem.replace(mut d.store, .None) is .Some(s) {
-        work(s, mut d)
-        if move std.mem.replace(mut d.store, .Some(move s)) is .Some(old) { old.release() }
+        s.with({ open => work(open, mut d) })
+        d.keep_store(move s)
     }
 }
 
@@ -374,42 +482,4 @@ pub fn Desk.show_page(mut d: Desk, hands: Hands, page: awaaz.app.Page) needs { D
 pub fn Desk.set_paused(mut d: Desk, hands: Hands, is_paused: bool) needs { DeskHost } {
     d.app.set_paused(is_paused)
     d.settle(hands)
-}
-
-/// What the person did on the Takes page.
-pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMsg) needs { DeskHost } {
-    let now = wall_ms()
-    let wish = d.on_the_page(move msg, now)
-    match wish {
-        .None => {}
-        .CopyText(text) => { let _ = try awaaz.insert.copy_as_text(text) }
-        .PasteAgain(id) => {
-            let found: Result<Option<awaaz.take.StoredText>, str> = .Ok(.None)
-            d.with_store { s, mut _d =>
-                match try s.take(id) {
-                    .Ok(take) => if take is .Some(t) { found = .Ok(.Some(awaaz.take.StoredText { text: t.final_text.clone(), mode: t.mode })) }
-                    .Err(why) => { found = .Err("$why") }
-                }
-            }
-            d.carry_out(hands, d.takes.paste_again(id, move found, now))
-        }
-        // The page's agent plugs these in: a save panel, the player and Undo.
-        _ => std.Log.info("a wish of the Takes page is not carried out yet")
-    }
-    d.settle(hands)
-}
-
-fn Desk.on_the_page(mut d: Desk, move msg: awaaz.screens.TakesMsg, now_ms: i64) -> awaaz.screens.TakesWish needs { DeskHost } {
-    match move std.mem.replace(mut d.store, .None) {
-        .Some(s) => {
-            let wish = page_did(s, mut d.page, mut d.app.history, move msg, now_ms)
-            if move std.mem.replace(mut d.store, .Some(move s)) is .Some(old) { old.release() }
-            wish
-        }
-        .None => awaaz.screens.takes_update(mut d.page, mut d.app.history, .None, move msg, now_ms)
-    }
-}
-
-fn page_did(store: awaaz.store.TakeStore, mut page: awaaz.screens.TakesPage, mut history: awaaz.models.HistoryModel, move msg: awaaz.screens.TakesMsg, now_ms: i64) -> awaaz.screens.TakesWish needs { DeskHost } {
-    awaaz.screens.takes_update(mut page, mut history, .Some(store), move msg, now_ms)
 }

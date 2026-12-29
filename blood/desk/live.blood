@@ -69,7 +69,7 @@ pub linear struct MacSide {
 }
 
 bundle MacCalls = {
-    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.appkit.PermissionSys
+    awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.appkit.PermissionSys, awaaz.appkit.PanelSys, std.Unsafe
     awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Tap, awaaz.input.Carbon
     awaaz.capture.CoreAudio, awaaz.capture.Objc, objc.BlockRuntime, std.sys.Threads, std.sys.Clock, std.sys.Fs, std.Log
 }
@@ -205,6 +205,22 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
     fn ask_permissions() {
         if awaaz.appkit.microphone_permission() is .NotDetermined { awaaz.appkit.ask_microphone(s.pipe) }
         if !(awaaz.appkit.accessibility_permission() is .Granted) { let _ = awaaz.appkit.ask_accessibility() }
+    }
+    fn ask_microphone() { awaaz.appkit.ask_microphone(s.pipe) }
+    fn ask_accessibility() { let _ = awaaz.appkit.ask_accessibility() }
+    fn open_url(url: str) { let _ = awaaz.appkit.open_url(url) }
+    fn show_in_finder(path: str) { awaaz.appkit.reveal_in_finder(path) }
+    fn starts_at_login() -> bool { awaaz.appkit.launches_at_login() }
+    fn start_at_login(on: bool) -> Option<str> { if (try awaaz.appkit.set_launch_at_login(on)) is .Err(why) { .Some(why.message.clone()) } else { .None } }
+    fn show_in_dock(on: bool) { let _ = awaaz.appkit.set_activation_policy(if on { .Regular } else { .Accessory }) }
+    fn choose_folder(message: str) -> Option<str> { awaaz.appkit.choose_folder(message, .None) }
+    fn microphones() -> Vec<awaaz.audio.AudioDevice> { awaaz.capture.input_devices() }
+    fn option_held() -> bool { awaaz.appkit.option_held() }
+    fn app_name(bundle_id: str) -> Option<str> {
+        let path = awaaz.appkit.app_path(bundle_id)?
+        let file = std.path.file_name(path) ?? return .None
+        let end = if file.ends_with(".app") { file.len() - 4 } else { file.len() }
+        .Some(file[0..end].clone())
     }
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> {
         match event.kind {

@@ -1,0 +1,151 @@
+/// The desk's windows without a host, and a person who clicks and types in them: each event goes through ui's own reading of it, as one of the host's does.
+namespace awaaz.desk
+
+priv layer EvenWidth: awaaz.screens.TextWidth { fn width(text: view str, t: awaaz.look.Type) -> f32 { text.len().to_f32() * t.size * 0.5 } }
+
+struct Stage {
+    main: ui.Scene<Msg>
+    welcome: ui.Scene<Msg>
+    pointer: Aim = Aim { x: 0.0, y: 0.0 }
+    /// The menu bar item's menu, chosen from by title.
+    said: Vec<str> = []
+}
+
+fn Stage.new() -> Stage {
+    Stage { main: ui.Scene.open<Msg>(4096, MAIN_WIDTH, 640.0), welcome: ui.Scene.open<Msg>(1024, awaaz.look.Window.ONBOARDING_SIZE.w, awaaz.look.Window.ONBOARDING_SIZE.h) }
+}
+
+fn Stage.draw(mut s: Stage, mut d: Desk) needs { std.sys.Clock } {
+    let now = wall_ms()
+    d.drawn_ms = now
+    let _ = provide { EvenWidth } { d.step_pill(Around { screen: awaaz.screens.PillScreen { name: "pretend", visible: PRETEND_SCREEN }, pointer: awaaz.core.Point { x: 0.0, y: 0.0 } }, now) }
+    // Twice, so that a frame has been presented with what the first one laid out.
+    for _ in 0..2 {
+        let shell = ui.FakeShell {}
+        if d.window_open {
+            s.main.invalidate()
+            let _ = s.main.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(.Main, d, mut v) }
+        }
+        if d.onboarding_open {
+            s.welcome.invalidate()
+            let _ = s.welcome.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(.Onboarding, d, mut v) }
+        }
+    }
+}
+
+fn feed(mut scene: ui.Scene<Msg>, d: Desk, window: WinId, mut pointer: Aim, strokes: [Stroke]) -> Vec<Msg> {
+    let told: Vec<Msg> = []
+    for one in strokes {
+        if one.kind == ui.engine.EV_MOVE { pointer = Aim { x: one.a.to_f32() / 16.0, y: one.b.to_f32() / 16.0 } }
+        let event = ui.engine.HostEvent { kind: one.kind, mods: one.mods, a: one.a, b: one.b, t_ns: 0 }
+        let .Some(input) = event.input(pointer.x, pointer.y) else { continue }
+        scene.input_with(mut told, input, { (_t, mut v) -> () => draw_window(window, d, mut v) }, { (mut t, move m, move c) -> ui.Cmds<Msg> =>
+            t.push(move m)
+            move c
+        })
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(window, d, mut v) }
+    }
+    told
+}
+
+/// Does what the loop does for a step.
+fn Stage.answer(mut s: Stage, mut d: Desk, hands: Hands, ask: LoopAsk) -> (bool, str) needs { DeskHost } {
+    match ask {
+        .Screenshot { .. } => (true, "asked")
+        .Menu(title) => {
+            let content = d.menu({ line => line.len().to_f64() * 7.0 })
+            d.menu_choices = content.choices.clone()
+            for entry in content.entries {
+                if entry is .Action(action) && action.title == title {
+                    d.did(hands, .MenuChosen(action.id))
+                    return (true, "")
+                }
+            }
+            (false, "no such line")
+        }
+        _ => {
+            s.draw(mut d)
+            let window = front_window(d)
+            let strokes = if window == .Onboarding { strokes_of(s.welcome, ask) } else { strokes_of(s.main, ask) }
+            match move strokes {
+                .Ok(events) => {
+                    let told = if window == .Onboarding { feed(mut s.welcome, d, window, mut s.pointer, events) } else { feed(mut s.main, d, window, mut s.pointer, events) }
+                    for m in told { d.did(hands, m.clone()) }
+                    // The loop puts the caret where a page asked for it.
+                    if d.field_wish is .Some(wish) {
+                        s.draw(mut d)
+                        d.field_wish = .None
+                        if field_of(s.main, wish) is .Some(id) {
+                            let focus = Stroke { kind: ui.engine.EV_A11Y_ACTION, mods: 2, a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32() }
+                            for m in feed(mut s.main, d, .Main, mut s.pointer, [focus]) { d.did(hands, m.clone()) }
+                        }
+                    }
+                    (true, "")
+                }
+                .Err(why) => (false, why)
+            }
+        }
+    }
+}
+
+/// Plays a script as the loop does.
+fn play(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>) needs { DeskHost } {
+    let ends = std.sys.Clock.now() + 60_000_000_000
+    let stage = Stage.new()
+    while !s.is_over() && std.sys.Clock.now() < ends {
+        let _ = d.hear_back(hands)
+        if d.next_due() is .Some(at) && at <= wall_ms() { d.tick(hands) }
+        if s.turn(mut d, hands, wav, d.window_open) is .Some(ask) {
+            let (ok, value) = stage.answer(mut d, hands, ask)
+            if ok || !is_patient(ask) { s.answered(ok, value) }
+        }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+/// The steps that failed, with why.
+fn failures(s: Script) -> Vec<str> {
+    let failed: Vec<str> = []
+    for line in s.lines { if !line.ok { failed.push("${line.step}: ${line.value}") } }
+    failed
+}
+
+test "a person clicks through every page, adds a word, changes a setting and dictates" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        std.sys.Fs.write(speech, tone_wav(0.4))?
+        let steps = read_steps("""
+            say $speech
+            wait-for idle
+            open today
+            see Dictionary
+            click Takes
+            see No takes yet
+            click Meetings
+            see No meetings yet
+            click Privacy
+            see Nothing you say leaves this Mac
+            click Settings
+            see Launch at login
+            click Dictionary
+            see 0 words
+            """)?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let stored = awaaz.app.Stored.load(.Dev)
+            stored.onboarding_completed = true
+            let d = Desk.new(move stored, a_start(root))
+            d.launch(rig.hands, [])
+            assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s).is_empty()
+            d.release()
+        }
+        rig.release()
+    }
+}

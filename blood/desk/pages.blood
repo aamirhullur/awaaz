@@ -10,7 +10,20 @@ pub enum Msg {
     /// A time in `Desk.next_due` has come, or a script's step is due.
     Due
     Frame(awaaz.screens.FrameMsg)
+    Today(awaaz.screens.TodayMsg)
     Takes(awaaz.screens.TakesMsg)
+    /// Chosen in the menu of the Takes page.
+    TakesFilter(awaaz.models.HistoryFilter)
+    Meetings(awaaz.screens.MeetingsMsg)
+    Dictionary(awaaz.screens.DictionaryMsg)
+    Privacy(awaaz.screens.PrivacyMsg)
+    Settings(awaaz.screens.SettingsMsg)
+    Onboarding(awaaz.screens.OnboardingMsg)
+    Pill(awaaz.screens.PillMsg)
+    /// Cmd-Z in the main window.
+    Undo
+    /// Cmd-W.
+    CloseWindow
     MenuChosen(i32)
     MainClosed
     MainChanged(f32)
@@ -28,10 +41,51 @@ pub fn stored_page(p: awaaz.screens.Page) -> awaaz.app.Page {
 
 /// The page the main window shows, `width` wide.
 fn draw_page(d: Desk, mut v: ui.View<Msg>, width: f32) {
+    let now = d.drawn_ms
     match d.app.stored.page {
+        .Today => v.scope("today", |move m: awaaz.screens.TodayMsg| -> Msg { .Today(move m) }) { mut v => awaaz.screens.today_page(d.look, mut v, d.today, d.app.history, d.summary, d.icons, width) }
         .Takes => v.scope("takes", |move m: awaaz.screens.TakesMsg| -> Msg { .Takes(move m) }) { mut v => awaaz.screens.takes_page(d.look, mut v, d.page, d.app.history, d.icons, width) }
-        // Not written yet: Today, Meetings, Dictionary, Privacy, Settings.
-        _ => d.look.page_header(mut v, "header", shown_page(d.app.stored.page).title(), "") { mut v => v.space() }
+        .Meetings => v.scope("meetings", |move m: awaaz.screens.MeetingsMsg| -> Msg { .Meetings(move m) }) { mut v =>
+            awaaz.screens.meetings_page(d.look, mut v, d.meetings, d.app.transcripts, d.meeting_start(now), d.icons, width, now)
+        }
+        .Dictionary => v.scope("dictionary", |move m: awaaz.screens.DictionaryMsg| -> Msg { .Dictionary(move m) }) { mut v =>
+            awaaz.screens.dictionary_page(d.look, mut v, d.dictionary, d.app.vocabulary, d.app.history.calendar, now, width)
+        }
+        .Privacy => v.scope("privacy", |move m: awaaz.screens.PrivacyMsg| -> Msg { .Privacy(move m) }) { mut v => awaaz.screens.privacy_page(d.look, mut v, d.privacy, d.app) }
+        .Settings => v.scope("settings", |move m: awaaz.screens.SettingsMsg| -> Msg { .Settings(move m) }) { mut v => awaaz.screens.settings_page(d.look, mut v, d.settings, d.app, d.icons, now, width) }
+    }
+}
+
+/// Whether a sheet stands above the main window.
+pub fn Desk.has_sheet(d: Desk) -> bool {
+    match d.app.stored.page {
+        .Takes => d.page.deleting is .Some(_)
+        .Dictionary => awaaz.screens.has_sheet(d.dictionary)
+        .Privacy => d.privacy.is_deleting
+        .Settings => d.app.keep_takes_question is .Some(_)
+        _ => false
+    }
+}
+
+const DIM: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.22 }
+const SHEET_TOP: f32 = 48.0
+
+/// The open sheet over the dimmed window, whose clicks it keeps.
+fn draw_sheet(d: Desk, mut v: ui.View<Msg>) {
+    if !d.has_sheet() { return }
+    let shade = v.style(ui.Style { bg: .Some(DIM), overlay: true, blocks_input: true })
+    v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: SHEET_TOP }, style: shade }) { mut v =>
+        match d.app.stored.page {
+            .Takes => if d.page.deleting is .Some(ids) {
+                v.scope("takes", |move m: awaaz.screens.TakesMsg| -> Msg { .Takes(move m) }) { mut v => awaaz.screens.delete_sheet(d.look, mut v, ids.len()) }
+            }
+            .Dictionary => v.scope("dictionary", |move m: awaaz.screens.DictionaryMsg| -> Msg { .Dictionary(move m) }) { mut v => awaaz.screens.dictionary_sheet(d.look, mut v, d.dictionary, d.app.vocabulary) }
+            .Privacy => v.scope("privacy", |move m: awaaz.screens.PrivacyMsg| -> Msg { .Privacy(move m) }) { mut v => awaaz.screens.delete_all_sheet(d.look, mut v) }
+            .Settings => if d.app.keep_takes_question is .Some(question) {
+                v.scope("settings", |move m: awaaz.screens.SettingsMsg| -> Msg { .Settings(move m) }) { mut v => awaaz.screens.keep_takes_sheet(d.look, mut v, question) }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -46,46 +100,30 @@ fn draw_side(d: Desk, mut v: ui.View<Msg>) {
             page: shown_page(d.app.stored.page), missed_today: d.app.history.missed_today_count(), status: d.mini_status()
             key_name: d.app.stored.main.hotkey.name(), taps_to_toggle: d.app.stored.main.taps_to_toggle
             tag: d.app.flavor.tag() ?? ""
+            points: if d.takes.preview.phase is .Listening | .Writing { d.takes.preview.levels.points(d.drawn_ms, !d.takes.preview.reduces_motion) } else { [] }
+            caret_on: awaaz.screens.is_caret_on(if d.app.activity is .Writing { .Draining } else { .Live }, d.takes.preview.reduces_motion, d.drawn_ms)
         })
     }
 }
 
+/// Draws a window as the desk was when `Desk.drawn_ms` was set.
 pub fn draw_window(id: WinId, d: Desk, mut v: ui.View<Msg>) {
     match id {
-        .Main => awaaz.screens.main_window(d.look, mut v, { mut v => draw_side(d, mut v) }) { mut v => draw_page(d, mut v, awaaz.screens.page_width(d.width)) }
-        .Pill => draw_pill(d, mut v)
-        .Onboarding => draw_onboarding(d, mut v)
+        .Main => {
+            if !d.has_sheet() { v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo) }
+            v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow)
+            v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                awaaz.screens.main_window(d.look, mut v, { mut v => draw_side(d, mut v) }) { mut v => draw_page(d, mut v, awaaz.screens.page_width(d.width)) }
+                draw_sheet(d, mut v)
+            }
+        }
+        .Pill => v.scope("pill", |move m: awaaz.screens.PillMsg| -> Msg { .Pill(m) }) { mut v => awaaz.screens.pill_view(d.look, mut v, d.pill, d.takes.preview) }
+        .Onboarding => v.scope("onboarding", |move m: awaaz.screens.OnboardingMsg| -> Msg { .Onboarding(move m) }) { mut v => awaaz.screens.onboarding_page(d.look, mut v, d.welcome_page, d.welcome) }
     }
 }
 
-/// The welcome window: a stand-in until its screens are written.
-fn draw_onboarding(d: Desk, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(d.look.background()), pad: ui.Insets.all(24.0) })
-    v.col("welcome", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
-        v.label("awaaz needs the microphone and Accessibility.")
-        v.label("System Settings, Privacy & Security: allow both, then start awaaz again.")
-    }
-}
-
-/// The pill: a stand-in that says the phase and the words so far.
-fn draw_pill(d: Desk, mut v: ui.View<Msg>) {
-    let words: Vec<str> = []
-    for w in d.takes.preview.text.words { words.push(w.text.clone()) }
-    let text = std.text.join(words, "")
-    let line = if text.is_empty() { d.takes.preview.caption() } else { text }
-    let face = v.style(ui.Style { bg: .Some(ui.Color.srgb(20, 20, 24, 1.0)), radius: 22.0, pad: ui.Insets.all(12.0) })
-    v.col("pill", ui.Box { h: .Fill, align: .Center, justify: .Center, style: face }) { mut v => v.label(line) }
-}
-
-pub const PILL: ui.Size = ui.Size { w: 360.0, h: 44.0 }
-/// How far the pill sits above the bottom of the screen's visible part.
-const PILL_RISE: f64 = 24.0
-
-/// Both sides measure from the bottom left of the first screen, y up.
-pub fn pill_origin(visible: awaaz.appkit.Rect) -> ui.app.Point {
-    let x = visible.origin.x + (visible.size.width - PILL.w.to_f64()) / 2.0
-    ui.app.Point { x: x.floor().to_f32(), y: (visible.origin.y + PILL_RISE).floor().to_f32() }
-}
+/// The name AppKit knows the pill's window by.
+pub const PILL_WINDOW: str = "awaaz pill"
 
 /// Every window, declared for the life of the app: the hidden main window keeps the pipe watched while nothing is on screen.
 pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) {
@@ -95,10 +133,12 @@ pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) 
     })
     sh.on_close(.MainClosed)
     sh.on_change({ info => Msg.MainChanged(info.w) })
-    sh.window_with(.Onboarding, "Welcome to awaaz", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 520.0, h: 420.0 }, close: .Ask, visible: d.onboarding_open }, theme })
+    sh.window_with(.Onboarding, "Welcome to awaaz", ui.app.WindowSpec { kind: .Standard { initial_size: awaaz.look.Window.ONBOARDING_SIZE, close: .Ask, visible: d.onboarding_open }, theme })
     sh.on_close(.OnboardingClosed)
-    sh.window_with(.Pill, "awaaz pill", ui.app.WindowSpec {
-        kind: .OverlayHud { size: PILL, origin: .Some(d.pill_at), visible: !(d.takes.preview.phase is .Idle), ignores_mouse: true }, screen_share_private: !d.app.stored.pill_in_screenshots
+    let at = d.panel.origin
+    sh.window_with(.Pill, PILL_WINDOW, ui.app.WindowSpec {
+        kind: .OverlayHud { size: awaaz.screens.window_size(d.takes.preview.card_width), origin: .Some(ui.app.Point { x: at.x.to_f32(), y: at.y.to_f32() }), visible: d.panel.is_visible, ignores_mouse: false }
+        theme, screen_share_private: !d.app.stored.pill_in_screenshots
     })
     sh.on_quit(.QuitAsked)
     sh.fd(wake_fd, .Woke)
@@ -123,11 +163,29 @@ pub fn Desk.did(mut d: Desk, hands: Hands, move msg: Msg) needs { DeskHost } {
                 .None => {}
             }
         }
+        .Today(told) => d.today_did(hands, move told)
         .Takes(told) => d.takes_did(hands, move told)
+        .TakesFilter(filter) => d.app.history.set_filter(move filter)
+        .Meetings(told) => d.meetings_did(hands, move told)
+        .Dictionary(told) => d.dictionary_did(hands, move told)
+        .Privacy(told) => d.privacy_did(hands, told)
+        .Settings(told) => d.settings_did(hands, move told)
+        .Onboarding(told) => d.onboarding_did(hands, move told)
+        .Pill(told) => d.pill_did(hands, told)
+        .Undo => d.undo_last(hands)
+        .CloseWindow => d.close_window()
         .MenuChosen(id) => d.menu_did(hands, id)
-        .MainClosed => d.window_open = false
+        .MainClosed => d.close_window()
         .MainChanged(width) => if width > 0.0 { d.width = width }
         .OnboardingClosed => d.onboarding_open = false
         .QuitAsked => d.quits = true
     }
+}
+
+fn Desk.close_window(mut d: Desk) needs { DeskHost } {
+    d.window_open = false
+    d.playback.stop()
+    // Swift's Undo lasts as long as the window.
+    d.undo.clear()
+    d.page_menu = .None
 }

@@ -6,16 +6,6 @@ bundle Machine = {
     std.sys.Threads.Live, awaaz.appkit.PipeSys, std.Log.Null, awaaz.insert.OwnWrites.None
 }
 
-layer NoKeychain: awaaz.store.KeychainItems {
-    fn copy_data(item: awaaz.store.KeychainItem) -> awaaz.store.KeychainRead { awaaz.store.KeychainRead { status: -34018 } }
-    fn add(item: awaaz.store.KeychainItem) -> i32 { -34018 }
-}
-layer NoEnclave: awaaz.store.Enclave {
-    fn is_available() -> bool { false }
-    fn create_key() -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
-    fn secret_with_itself(sealed_form: [u8]) -> Vec<u8> fails { awaaz.store.EnclaveError } { fail awaaz.store.EnclaveError { reason: "no enclave" } }
-}
-
 /// 16-bit mono at 16 kHz: a tone a person's voice is as loud as.
 fn tone_wav(seconds: f64) -> Vec<u8> {
     let frames = (seconds * 16_000.0).to_u64()
@@ -83,17 +73,19 @@ linear struct Rig {
     crew: Crew
 }
 
-fn Rig.new(root: str) -> Rig needs { Machine } fails { awaaz.appkit.NoPipe } {
+fn Rig.new(root: str) -> Rig needs { Machine, awaaz.store.KeychainItems, awaaz.store.Enclave } fails { awaaz.appkit.NoPipe } {
     let pipe = awaaz.appkit.EventPipe.open()?
     let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
     let wav = std.sync.Shared.new_mutex(WavMicrophone.new())
     let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
     load_seat.release()
     let (ear, ear_seat) = Ear.new(hearing.feed())
+    let (keeper, keep_seat) = Keeper.new(pipe.write_fd)
     let crew = Crew.new()
+    crew.add(start_keeper(move keep_seat))
     crew.add(start_fixed_engine(move hear_seat, "hello from the desk", pipe.write_fd))
     crew.add(start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
-    Rig { pipe, mac, wav, hands: Hands { hearing, ear }, crew }
+    Rig { pipe, mac, wav, hands: Hands { hearing, ear, keeper }, crew }
 }
 
 fn Rig.release(move r: Rig) needs { Machine } {
@@ -120,7 +112,7 @@ test "a key held while a file is heard pastes the words and the Takes page has t
             let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
             d.launch(rig.hands, [])
             assert say_file(rig.wav, speech)
-            assert d.app.store is .Open { .. }
+            assert run_until(mut d, rig.hands, { d => d.app.store is .Open { .. } })
             assert d.app.hotkey_active
 
             d.key(rig.hands, .Down)
@@ -137,25 +129,14 @@ test "a key held while a file is heard pastes the words and the Takes page has t
             assert d.app.history.count() == 1
             assert d.app.history.at(0).final_text == "hello from the desk"
 
-            // The Takes page draws it.
-            assert !drawn(d).contains("hello from the desk")
+            // Today draws it, and the Takes page does.
+            assert drawn(d).contains("hello from the desk")
             d.open_page(rig.hands, .Takes)
             assert d.window_open
             assert drawn(d).contains("hello from the desk")
             d.release()
         }
         rig.release()
-    }
-}
-
-/// Plays a script as the loop does; the steps only the loop can do are answered yes.
-fn play(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>) needs { DeskHost } {
-    let ends = std.sys.Clock.now() + 20_000_000_000
-    while !s.is_over() && std.sys.Clock.now() < ends {
-        let _ = d.hear_back(hands)
-        if d.next_due() is .Some(at) && at <= wall_ms() { d.tick(hands) }
-        if s.turn(mut d, hands, wav, d.window_open) is .Some(_) { s.answered(true, "asked") }
-        std.sys.Clock.sleep(std.time.millis(1))
     }
 }
 
@@ -181,11 +162,16 @@ test "a script plays two takes and searches them" {
             wait-for idle
             open takes
             wait-for window
+            see 2 takes
+            click Search everything you said
             type nothing like it
+            unseen hello from the desk
             screenshot /tmp/takes.png
+            key cmd+a
             type desk
+            see hello from the desk
             page today
-            menu 2
+            menu Takes...
             close
             wait-for stored 3 within 20
             quit
@@ -203,10 +189,8 @@ test "a script plays two takes and searches them" {
                 if at <= wall_ms() { d.tick(rig.hands) }
                 std.sys.Clock.sleep(std.time.millis(20))
             } else { assert (d.next_due() ?? std.i64.MAX) > wall_ms() + 1000 }
-            let failed: Vec<str> = []
-            for line in s.lines { if !line.ok { failed.push("${line.step}: ${line.value}") } }
-            assert failed == ["wait-for stored 3 within 20: still idle, 2 stored"]
-            assert s.lines.len() == 21
+            assert failures(s) == ["wait-for stored 3 within 20: still idle, 2 stored"]
+            assert s.lines.len() == 26
             assert d.quits
             assert d.app.history.count() == 2
             assert rig.field() == "hello from the desk hello from the desk "

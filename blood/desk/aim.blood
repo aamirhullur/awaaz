@@ -1,0 +1,139 @@
+/// Finding a control by its name in what a window shows, for a script that plays the person. The click itself goes the window's own way.
+namespace awaaz.desk
+
+@derive(Copy, Eq, Show)
+pub struct Aim { pub x: f32, pub y: f32 }
+
+@derive(Eq, Show)
+pub enum NoAim {
+    /// Nothing has the name; `near` are the names there are.
+    Unknown { near: str }
+    /// It is there, and a click where it is would reach something else, or nothing.
+    OutOfReach
+}
+
+/// What VoiceOver calls the control, without its role; letters outside ASCII are question marks.
+fn name_of(scene: view ui.Scene<Msg>, id: ui.Id) -> str {
+    let .Some(told) = scene.a11y.node(id) else { return "" }
+    let said = scene.a11y.speak(id)
+    said[0..told.label_len.to_u64()].clone()
+}
+
+/// The words a node draws.
+fn words_of(scene: view ui.Scene<Msg>, at: u64) -> str {
+    let from = scene.slab.v.decl.text_at[at].to_u64()
+    let end = from + scene.slab.v.decl.text_len[at].to_u64()
+    if end > scene.slab.v.decl.bytes.len() { return "" }
+    std.text.from_utf8_lossy(scene.slab.v.decl.bytes[from..end])
+}
+
+/// The middle of the part of a node that can be seen.
+fn middle(scene: view ui.Scene<Msg>, id: ui.Id) -> Option<Aim> {
+    let r = scene.rect_of(id)?
+    let size = scene.vp()
+    let left = r.x.max(0.0)
+    let top = r.y.max(0.0)
+    let right = (r.x + r.w).min(size.w)
+    let bottom = (r.y + r.h).min(size.h)
+    if right <= left || bottom <= top { return .None }
+    .Some(Aim { x: (left + right) / 2.0, y: (top + bottom) / 2.0 })
+}
+
+/// Where the `nth` control called `name` is, counted from 1 as the window draws them. A control goes by its accessibility name, else by the words in it.
+pub fn aim_at(scene: view ui.Scene<Msg>, name: str, nth: u64) -> Result<Aim, NoAim> {
+    let found: Vec<ui.Id> = []
+    let near: Vec<str> = []
+    for id in scene.slab.v.decl.id {
+        if scene.control(id) is .None { continue }
+        let label = name_of(scene, id)
+        if label == name { found.push(id) }
+        if !label.is_empty() && !near.contains(label) { near.push(label) }
+    }
+    if found.len() < nth {
+        for i in 0..scene.slab.v.decl.id.len() {
+            let id = scene.slab.v.decl.id[i]
+            if words_of(scene, i) != name { continue }
+            if middle(scene, id) is .Some(at) && scene.pick(.Control, at.x, at.y) is .Some(_) { found.push(id) }
+        }
+    }
+    if found.len() < nth { return .Err(.Unknown { near: std.text.join(near, " | ") }) }
+    let at = middle(scene, found[nth - 1]) ?? return .Err(.OutOfReach)
+    let hit = scene.pick(.Control, at.x, at.y) ?? return .Err(.OutOfReach)
+    if scene.control(found[nth - 1]) is .Some(own) && own.target.owner != hit.target.owner && !is_inside(scene, found[nth - 1], ui.Id { bits: hit.target.owner.key }) { return .Err(.OutOfReach) }
+    .Ok(at)
+}
+
+/// Whether what is hit stands inside the control, as a button in a row does.
+fn is_inside(scene: view ui.Scene<Msg>, id: ui.Id, hit: ui.Id) -> bool {
+    let .Some(outer) = scene.rect_of(id) else { return false }
+    let .Some(inner) = scene.rect_of(hit) else { return false }
+    inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h
+}
+
+/// Whether the window draws these words somewhere.
+pub fn shows(scene: view ui.Scene<Msg>, words: str) -> bool {
+    for i in 0..scene.slab.v.decl.id.len() { if words_of(scene, i).contains(words) { return true } }
+    false
+}
+
+/// The text field a page asked to have the caret in.
+pub fn field_of(scene: view ui.Scene<Msg>, wish: FieldWish) -> Option<ui.Id> {
+    let last: Option<ui.Id> = .None
+    for id in scene.slab.v.decl.id {
+        if scene.field_route(id) is .None { continue }
+        if wish == .First { return .Some(id) }
+        if last is .None { last = .Some(id) }
+    }
+    last
+}
+
+/// The window a script's hands are in.
+pub fn front_window(d: Desk) -> WinId { if d.onboarding_open { .Onboarding } else if d.window_open { .Main } else { .Pill } }
+
+/// One event as the window's host reports it: `ui.Window.post_event` takes it.
+@derive(Copy, Eq, Show)
+pub struct Stroke { pub kind: u32, pub mods: u32 = 0, pub a: i32 = 0, pub b: i32 = 0 }
+
+/// The host counts the pointer in sixteenths of a point.
+fn at_pointer(kind: u32, mods: u32, at: Aim) -> Stroke { Stroke { kind, mods, a: (at.x * 16.0).to_i32(), b: (at.y * 16.0).to_i32() } }
+
+/// What the person's hands do for a step, in the window whose scene this is.
+pub fn strokes_of(scene: view ui.Scene<Msg>, ask: LoopAsk) -> Result<Vec<Stroke>, str> {
+    match ask {
+        .Click { name, nth, is_right } => {
+            let at = match aim_at(scene, name, nth) {
+                .Ok(at) => at
+                .Err(why) => match why {
+                    .Unknown { near } => return .Err("nothing is called that; there is $near")
+                    .OutOfReach => return .Err("it cannot be reached: scroll to it, or something is over it")
+                }
+            }
+            let button: u32 = if is_right { 1u32 << ui.engine.BUTTON_SHIFT } else { 0 }
+            .Ok([at_pointer(ui.engine.EV_MOVE, 0, at), at_pointer(ui.engine.EV_DOWN, button, at), at_pointer(ui.engine.EV_UP, button, at)])
+        }
+        .Key { code, mods } => .Ok([Stroke { kind: ui.engine.EV_KEY, mods, a: code.to_i32() }])
+        .Type(text) => {
+            if scene.focused().is_none() { return .Err("no field has the caret") }
+            let out: Vec<Stroke> = []
+            for c in text.chars() { out.push(Stroke { kind: ui.engine.EV_TEXT, b: c.to_i32() }) }
+            .Ok(out)
+        }
+        .Scroll(by) => {
+            let size = scene.vp()
+            // The host tells how far the content went, which is up when the person scrolls down.
+            .Ok([at_pointer(ui.engine.EV_MOVE, 0, Aim { x: size.w * 0.6, y: size.h * 0.6 }), Stroke { kind: ui.engine.EV_SCROLL, b: (-by * 16.0).to_i32() }])
+        }
+        .See { text, is_there, .. } => if shows(scene, text) == is_there { .Ok([]) } else { .Err(if is_there { "it is not there" } else { "it is still there" }) }
+        .Screenshot { .. } | .Menu(_) => .Err("not in a window")
+    }
+}
+
+/// Tells the page that shows a search field, or the welcome window, whether it has the caret.
+fn Desk.field_has_caret(mut d: Desk, window: WinId, is_there: bool) {
+    let page = d.app.stored.page
+    let main = window == .Main && is_there
+    d.page.search_focused = main && page == .Takes
+    d.dictionary.search_focused = main && page == .Dictionary
+    d.meetings.search_focused = main && page == .Meetings
+    d.welcome_page.field_focused = window == .Onboarding && is_there
+}

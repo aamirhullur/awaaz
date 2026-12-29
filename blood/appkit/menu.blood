@@ -84,6 +84,8 @@ pub extern service MenuSys {
     @objc("addItem:") priv fn add_item(menu: Obj, item: Obj)
     @objc("numberOfItems") priv fn number_of_items(menu: Obj) -> i64
     @objc("performActionForItemAtIndex:") priv fn perform_item(menu: Obj, i: i64)
+    @objc("popUpMenuPositioningItem:atLocation:inView:") priv fn pop_up(menu: Obj, item: Option<Obj>, move at: Point, view: Option<Obj>) -> bool
+    @objc("menuFontOfSize:") priv fn menu_font(c: Class, size: f64) -> Obj
     @objc("cancelTracking") priv fn cancel_tracking(menu: Obj)
     @objc("separatorItem") priv fn separator(c: Class) -> Obj
     @objc("sectionHeaderWithTitle:") priv fn section_header(c: Class, title: Obj) -> Obj
@@ -377,6 +379,24 @@ pub fn StatusItem.close(move s: StatusItem) needs { Objc, MenuSys } {
     Objc.release(item)
     if menu is .Some(m) { Objc.release(m) }
     for icon in icons { Objc.release(icon) }
+}
+
+/// Shows a menu whose top left corner is at `at` on the screen, and returns when it closes. A choice comes as from the item's own menu.
+pub fn pop_up_menu(target: EventTarget, entries: [MenuEntry], at: Point) needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let menu = build_menu(target.object(), entries)
+    let _ = MenuSys.pop_up(menu, .None, move Point { x: at.x, y: at.y }, .None)
+    Objc.release(menu)
+}
+
+/// How wide a line is in the menu's font, in points.
+pub fn menu_line_width(text: str) -> f64 needs { Objc, MenuSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let attributes = ns_dictionary()
+    Objc.put(attributes, MenuSys.menu_font(MenuSys.ns_font(), 0.0), ns("NSFont"))
+    MenuSys.text_size(ns(text), attributes).width
 }
 
 /// The caller owns the menu.

@@ -3,10 +3,16 @@
 ///     press | release | escape          the push-to-talk key, past its decoder
 ///     say <file.wav>                    what the microphone hears in the next takes
 ///     open [page] | page <page> | close the main window
-///     type <text>                       the Takes page's search
-///     menu <id>                         a line of the menu bar item's menu, chosen through AppKit
+///     click <name> [#2]                 a click where the control of that name is, by its accessibility name or the words it shows; #2 is the second of that name
+///     right-click <name> [#2]
+///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
+///     type <text>                       into the field that has the caret
+///     scroll <points>                   under the middle of the page, down when positive
+///     see <text> | unseen <text>        whether the front window shows it, waiting 3 s for it
+///     menu <title>                      a line of the menu bar item's menu, chosen through AppKit
+///     choose <title>                    a line of the menu a page just opened
 ///     pause | resume
-///     screenshot <file.png> [pill]
+///     screenshot <file.png> [pill|welcome]
 ///     wait <ms>
 ///     wait-for idle|listening|writing|error|model|window|stored <n>|text <words> [within <ms>]
 ///     quit
@@ -37,8 +43,13 @@ pub enum StepAct {
     Open(Option<awaaz.app.Page>)
     Page(awaaz.app.Page)
     Close
+    Click { name: str, nth: u64, is_right: bool }
+    Key { code: u32, mods: u32 }
     Type(str)
-    Menu(i32)
+    Scroll(f32)
+    See { text: str, is_there: bool }
+    Menu(str)
+    Choose(str)
     Pause
     Resume
     Screenshot { path: str, window: WinId }
@@ -81,13 +92,30 @@ fn act_of(line: str) -> Option<StepAct> {
         "page" => .Some(.Page(awaaz.app.Page.from_raw(rest)?))
         "close" => .Some(.Close)
         "type" => .Some(.Type(rest))
-        "menu" => .Some(.Menu((try std.num.parse_i64(rest)).ok()?.to_i32()))
+        "click" | "right-click" => {
+            let name = rest.clone()
+            let nth: u64 = 1
+            if (try rest.split_once(" #")) is .Ok(found) {
+                name = found.before.clone()
+                nth = (try std.num.parse_u64(found.after)).ok()?
+            }
+            if name.is_empty() || nth == 0 { return .None }
+            .Some(.Click { name, nth, is_right: word == "right-click" })
+        }
+        "key" => {
+            let (code, mods) = key_of(rest)?
+            .Some(.Key { code, mods })
+        }
+        "scroll" => .Some(.Scroll((try std.num.parse_i64(rest)).ok()?.to_f32()))
+        "see" | "unseen" => if rest.is_empty() { .None } else { .Some(.See { text: rest, is_there: word == "see" }) }
+        "menu" => if rest.is_empty() { .None } else { .Some(.Menu(rest)) }
+        "choose" => if rest.is_empty() { .None } else { .Some(.Choose(rest)) }
         "pause" => .Some(.Pause)
         "resume" => .Some(.Resume)
         "screenshot" => {
             let (path, window) = cut(rest)
             if path.is_empty() { return .None }
-            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, _ => return .None } })
+            .Some(.Screenshot { path, window: match window { "" | "main" => .Main, "pill" => .Pill, "welcome" => .Onboarding, _ => return .None } })
         }
         "wait" => .Some(.Wait((try std.num.parse_i64(rest)).ok()?))
         "wait-for" => {
@@ -102,6 +130,37 @@ fn act_of(line: str) -> Option<StepAct> {
         "quit" => .Some(.Quit)
         _ => .None
     }
+}
+
+/// A key of the keyboard as the window's host numbers it, and its modifiers.
+fn key_of(text: str) -> Option<(u32, u32)> {
+    let parts: Vec<str> = []
+    for part in text.split("+") { parts.push(part.clone()) }
+    let name = (try parts.pop()).ok()?
+    let mods: u32 = 0
+    for part in parts {
+        mods |= match part { "cmd" => 1, "shift" => 2, "opt" => 4, "ctrl" => 8, _ => return .None }
+    }
+    let code: u32 = match name {
+        "return" => 13
+        "escape" => 27
+        "tab" => 9
+        "space" => 32
+        "delete" => 127
+        "up" => 0xF700
+        "down" => 0xF701
+        "left" => 0xF702
+        "right" => 0xF703
+        "home" => 0xF729
+        "end" => 0xF72B
+        "pageup" => 0xF72C
+        "pagedown" => 0xF72D
+        _ => {
+            if name.len() != 1 { return .None }
+            name.byte(0).to_u32()
+        }
+    }
+    .Some((code, mods))
 }
 
 fn awaited(line: str) -> Option<Awaited> {
@@ -145,7 +204,18 @@ pub struct Script {
 
 /// What only the loop can do for a step; it answers with `Script.answered`.
 @derive(Eq, Show)
-pub enum LoopAsk { Screenshot { path: str, window: WinId }, Menu(i32) }
+pub enum LoopAsk {
+    Screenshot { path: str, window: WinId }
+    Menu(str)
+    Click { name: str, nth: u64, is_right: bool }
+    Key { code: u32, mods: u32 }
+    Type(str)
+    Scroll(f32)
+    /// Asked in every turn until it is as wanted or `gives_up`.
+    See { text: str, is_there: bool, gives_up: bool }
+}
+
+const SEE_WITHIN_MS: i64 = 3000
 
 pub fn Script.new(move steps: Vec<Step>, born_ns: u64) -> Script { Script { steps, born_ns } }
 pub fn Script.left(s: Script) -> u64 { s.steps.len() - s.at }
@@ -212,10 +282,25 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         }
         .Page(page) => d.show_page(hands, page)
         .Close => d.window_open = false
-        .Type(text) => d.takes_did(hands, .Query(text))
+        .Type(text) => return .Some(.Type(text))
+        .Click { name, nth, is_right } => return .Some(.Click { name, nth, is_right })
+        .Key { code, mods } => return .Some(.Key { code, mods })
+        .Scroll(by) => return .Some(.Scroll(by))
+        .See { text, is_there } => return .Some(.See { text, is_there, gives_up: waited_ms >= SEE_WITHIN_MS })
+        .Choose(title) => {
+            let id: Option<i32> = .None
+            if d.page_menu is .Some(menu) {
+                for entry in menu.entries { if entry is .Action(action) && action.enabled && action.title == title { id = .Some(action.id) } }
+            }
+            let .Some(found) = id else {
+                if waited_ms >= SEE_WITHIN_MS { s.answered(false, "no such line in a page's menu") }
+                return .None
+            }
+            d.did(hands, .MenuChosen(found))
+        }
         .Pause => d.set_paused(hands, true)
         .Resume => d.set_paused(hands, false)
-        .Menu(id) => return .Some(.Menu(id))
+        .Menu(title) => return .Some(.Menu(title))
         .Screenshot { path, window } => return .Some(.Screenshot { path, window })
         .Wait(ms) => if waited_ms < ms { return .None }
         .WaitFor { what, within_ms } => if !d.has(what, main_drawn) {

@@ -59,7 +59,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, std.Unsafe, Own, ui.WindowHost
         awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
-        awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
+        awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
         awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
         awaaz.store.mac.SecuritySys, awaaz.defaults.mac.PreferencesSys, awaaz.db.cipher.Sqlite, awaaz.store.FileCalls, objc.BlockSys
     } {
@@ -71,7 +71,7 @@ pub fn main() -> u8 {
 bundle Mac = {
     std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Threads, std.os.Libc, std.Unsafe, Own, ui.WindowHost, objc.BlockRuntime, std.Log
     awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.appkit.TargetSys, awaaz.appkit.MenuSys, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.appkit.PermissionSys
-    awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
+    awaaz.appkit.FrontSys, awaaz.appkit.WindowSys, awaaz.appkit.PillWindowSys, awaaz.appkit.PanelSys, awaaz.appkit.PlayerSys, awaaz.input.Ax, awaaz.input.Observers, awaaz.input.Urls, awaaz.input.Keys, awaaz.input.Carbon, awaaz.input.Tap
     awaaz.input.CarrySys, awaaz.input.CarryEvent, awaaz.capture.CoreAudio, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.capture.AudioFiles, awaaz.coreml.CoreMl
     awaaz.defaults.mac.PreferencesSys, awaaz.store.StoreHost, awaaz.store.KeychainItems, awaaz.store.Enclave, awaaz.insert.OwnWrites
 }
@@ -188,8 +188,10 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
     let shelf = std.sync.Shared.new_mutex(Shelf {})
     let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
     let (ear, ear_seat) = Ear.new(hearing.feed())
-    let hands = Hands { hearing, ear }
+    let (keeper, keep_seat) = Keeper.new(pipe.write_fd)
+    let hands = Hands { hearing, ear, keeper }
     let crew = Crew.new()
+    crew.add(start_keeper(move keep_seat))
     if is_fixed {
         load_seat.release()
         crew.add(start_fixed_engine(move hear_seat, run.heard, pipe.write_fd))
@@ -205,7 +207,7 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
     hands.close()
     crew.join()
     hands.release()
-    d.release()
+    provide { NoPlayers } { d.release() }
     std.sync.Shared.release_mutex(move wav)
     std.sync.Shared.with_mutex(shelf, { mut s => s.release() })
     std.sync.Shared.release_mutex(move shelf)
@@ -217,14 +219,22 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
 priv fn drive(mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, awaaz.core.Defaults } {
     let runner = ui.app.Runner.open<WinId, Msg>()
     defer runner.close()
+    if !open_loop(mut runner, d, pipe) { return false }
+    let _ = awaaz.appkit.set_activation_policy(if run.root is .None && d.app.stored.shows_in_dock { .Regular } else { .Accessory })
+    let bar = Bar.open(pipe, run.root is .None)
+    let is_on = provide { LiveSurface(bar) } { drive_over(mut runner, mut d, hands, pipe, wav, mut script, run, args) }
+    bar.close()
+    is_on
+}
+
+priv fn drive_over(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, Surface, awaaz.core.Defaults } {
     if run.root is .Some(root) && !run.reads_focus {
         let mac = std.sync.Shared.new_mutex(PretendMac.new(root))
         provide { Pretend(mac), PretendReading(mac) } {
-            let is_on = open_loop(mut runner, d, pipe)
-            if is_on { run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec() }, || -> bool { true }) }
-            std.sync.Shared.release_mutex(move mac)
-            return is_on
+            run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec() }, || -> bool { true })
         }
+        std.sync.Shared.release_mutex(move mac)
+        return true
     }
     let .Ok(side) = move try MacSide.new(pipe, Own.getpid()) else { return false }
     let .Ok(watch) = move try awaaz.live.FocusWatch.new() else {
@@ -233,17 +243,17 @@ priv fn drive(mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.
     }
     let reader = awaaz.live.FocusReader.new()
     let ears = awaaz.live.CarryEars.new(pipe)
-    let is_on = false
+    let shelf = PlayerShelf.new()
     provide {
-        awaaz.live.LiveFields(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
+        LivePlayers(shelf, pipe), awaaz.live.LiveFields(side.fields), awaaz.live.LiveFocus(side.fields, reader), awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents, awaaz.live.LiveLanding(side.fields, watch)
         awaaz.live.LiveAccessibility(side.fields), awaaz.live.LivePasteboardReading, awaaz.live.LiveCarryEvents(ears), LiveOutside(side, run.root, run.plays_key, ears)
     } {
-        is_on = open_loop(mut runner, d, pipe)
-        if is_on { run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() }) }
+        run_loop(mut runner, mut d, hands, pipe, wav, mut script, LoopStart { arguments: args.to_vec(), activates: run.root is .None }, || -> bool { side.follow_key() })
     }
+    shelf.close()
     awaaz.live.CarryEars.close(move ears)
     awaaz.live.FocusReader.close(move reader)
     awaaz.live.FocusWatch.close(move watch)
     side.close()
-    is_on
+    true
 }

@@ -1,10 +1,10 @@
-"""Builds `snap`, which draws the app's screens into PNGs, on Linux.
+"""Builds `snap`, which draws the app's screens into PNGs, or another program that opens windows, on Linux.
 
-usage: BLOOD_CC=<wgpu-clang> python3 -I snap_build.py <work folder> <Blood checkout>
+usage: BLOOD_CC=<wgpu-clang> python3 -I snap_build.py <work folder> <Blood checkout> [deskshot]
 
 Blood lets a package from its own library include nothing outside itself, so `ui` cannot see wgpu's headers in a home folder. A member of the
 workspace may, which is how Blood builds its own ui examples. This copies this workspace and the library's packages it uses into one workspace
-in the work folder, and builds there. The program is <work folder>/snap; nothing outside that folder changes.
+in the work folder, and builds there. The program is <work folder>/snap, or of the name given; nothing outside that folder changes.
 """
 
 import os
@@ -58,15 +58,16 @@ def refresh(source: Path, target: Path, skip: set[Path]) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
         return 64
     work, checkout = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    program = sys.argv[3] if len(sys.argv) == 4 else "snap"
     workspace = work / "workspace"
     members = []
     library = folders_by_name(checkout / "pkg")
     ours = folders_by_name(HERE)
-    wanted = needed(["awaaz.snap"], library | ours)
+    wanted = needed([f"awaaz.{program}"], library | ours)
     for name in sorted(wanted & library.keys()):
         folder = library[name]
         inner = {p for p in library.values() if p != folder and folder in p.parents}
@@ -81,7 +82,7 @@ def main() -> int:
     text = f'Workspace {{\n    toolchain: "0.0.26"\n    members: [{listed}]\n}}\n'
     if not (workspace / "workspace.blood").exists() or (workspace / "workspace.blood").read_text() != text:
         (workspace / "workspace.blood").write_text(text)
-    return subprocess.run([shutil.which("blood") or "blood", "build", "snap/", "-o", str(work / "snap")], cwd=workspace).returncode
+    return subprocess.run([shutil.which("blood") or "blood", "build", f"{program}/", "-o", str(work / program)], cwd=workspace).returncode
 
 
 if __name__ == "__main__":

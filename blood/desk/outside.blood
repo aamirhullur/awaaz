@@ -26,6 +26,22 @@ pub service Outside {
     fn permissions() -> awaaz.models.Permissions
     /// Has macOS ask the person for what is missing.
     fn ask_permissions()
+    /// Has macOS ask for one of them, or opens its pane.
+    fn ask_microphone()
+    fn ask_accessibility()
+    fn open_url(url: str)
+    fn show_in_finder(path: str)
+    fn starts_at_login() -> bool
+    /// Why macOS refused it, if it did.
+    fn start_at_login(on: bool) -> Option<str>
+    fn show_in_dock(on: bool)
+    /// The folder the person picks for an export, `.None` when they cancel. It waits for them.
+    fn choose_folder(message: str) -> Option<str>
+    /// The microphones that are connected.
+    fn microphones() -> Vec<awaaz.audio.AudioDevice>
+    fn option_held() -> bool
+    /// The name of an app on this Mac.
+    fn app_name(bundle_id: str) -> Option<str>
     /// What the pipe said that the loop does not know: a key combo, an app that came to the front, a watched field, or the carry's.
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard>
     /// Said once in each turn of the loop.
@@ -42,9 +58,18 @@ pub struct PretendMac {
     pub clipboard: awaaz.insert.PasteboardContents = awaaz.insert.PasteboardContents {}
     pub changes: i64 = 1
     pub has_field: bool = true
+    /// What was asked of the system, such as "open x-apple...".
+    pub asked: Vec<str> = []
+    pub starts_at_login: bool = false
+    /// The folder an export goes to; `.None` cancels it.
+    pub export_folder: Option<str> = .None
+    pub permissions: awaaz.models.Permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted }
+    playing: bool = false
 }
 
-pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone() } }
+pub fn PretendMac.new(root: str) -> PretendMac { PretendMac { root: root.clone(), export_folder: .Some(std.path.join(root, "exports")) } }
+
+priv fn noted(m: std.sync.Shared<std.sync.Mutex<PretendMac>>, what: str) { std.sync.Shared.with_mutex(m, { mut p => p.asked.push(what.clone()) }) }
 
 priv const PRETEND_PID: i32 = 1
 priv const PLAIN_TEXT: str = "public.utf8-plain-text"
@@ -65,7 +90,7 @@ priv fn log_landing(root: str, text: str) needs { std.sys.Fs, std.Log } {
 }
 
 pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
-    Outside, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    Outside, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
     needs { std.sys.Fs, std.Log }
 {
     fn front() -> Option<awaaz.take.FrontApp> { .None }
@@ -82,8 +107,32 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     fn watch_keys(watched: bool, read: u64) {}
     fn start_carry() {}
     fn stop_carry() {}
-    fn permissions() -> awaaz.models.Permissions { awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted } }
-    fn ask_permissions() {}
+    fn permissions() -> awaaz.models.Permissions { std.sync.Shared.with_mutex(m, { mut p => p.permissions.clone() }) }
+    fn ask_permissions() { noted(m, "ask permissions") }
+    fn ask_microphone() { std.sync.Shared.with_mutex(m, { mut p => p.permissions.microphone = .Granted }) }
+    fn ask_accessibility() { std.sync.Shared.with_mutex(m, { mut p => p.permissions.accessibility = .Granted }) }
+    fn open_url(url: str) { noted(m, "open $url") }
+    fn show_in_finder(path: str) { noted(m, "show $path") }
+    fn starts_at_login() -> bool { std.sync.Shared.with_mutex(m, { mut p => p.starts_at_login }) }
+    fn start_at_login(on: bool) -> Option<str> {
+        std.sync.Shared.with_mutex(m, { mut p => p.starts_at_login = on })
+        .None
+    }
+    fn show_in_dock(on: bool) { noted(m, "dock $on") }
+    fn choose_folder(message: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => p.export_folder.clone() }) }
+    fn microphones() -> Vec<awaaz.audio.AudioDevice> { [] }
+    fn option_held() -> bool { false }
+    fn app_name(bundle_id: str) -> Option<str> { .None }
+
+    fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } { 1 }
+    fn current_time(player: u64) -> f64 { 0.0 }
+    fn set_current_time(player: u64, seconds: f64) {}
+    fn duration(player: u64) -> f64 { 1.0 }
+    fn is_playing(player: u64) -> bool { std.sync.Shared.with_mutex(m, { mut p => p.playing }) }
+    fn play(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = true }) }
+    fn pause(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = false }) }
+    fn stop(player: u64) { std.sync.Shared.with_mutex(m, { mut p => p.playing = false }) }
+    fn release(player: u64) {}
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> { .None }
     fn own_window_is_key(is_key: bool) {}
     fn stored(count: u64) {
@@ -140,3 +189,17 @@ pub layer PretendReading(m: std.sync.Shared<std.sync.Mutex<PretendMac>>): awaaz.
     fn change_count() -> i64 { std.sync.Shared.with_mutex(m, { mut p => p.changes }) }
     fn string() -> Option<str> { .Some(text_of(std.sync.Shared.with_mutex(m, { mut p => p.clipboard.clone() }))) }
 }
+
+/// The apps the Settings page names.
+layer AppsHere: awaaz.models.InstalledApps needs { Outside } {
+    fn name(bundle_id: str) -> Option<str> { Outside.app_name(bundle_id) }
+    fn is_browser(bundle_id: str) -> bool {
+        for one in BROWSERS { if one == bundle_id { return true } }
+        false
+    }
+}
+
+/// Swift asks the system which apps open web pages; until this one does, the common browsers.
+const BROWSERS: [str; 8] = [
+    "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "company.thebrowser.Browser", "com.microsoft.edgemac", "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"
+]

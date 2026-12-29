@@ -122,20 +122,21 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             []
         }
         .Save { record, recording } => {
-            let result: Result<(), str> = .Err("the store is not open")
-            d.with_store { s, mut _d => result = match try s.save_file(record, recording) { .Ok(_) => .Ok(()), .Err(why) => .Err("$why") } }
-            d.takes.saved(record.id, result, now)
+            if hands.keeper.send(.Save { record: record.clone(), recording }) { return [] }
+            d.takes.saved(record.id, .Err("the store is not open"), now)
         }
         .UpdateReceipt { take, receipt, landing } => {
-            d.with_store { s, mut _d => if (try s.update_receipt(take, receipt, landing)) is .Err(why) { std.Log.error("the receipt of take $take was not saved: $why") } }
+            let _ = hands.keeper.send(.Receipt { take, receipt, landing })
             []
         }
         .ReloadHistory => {
             d.with_store({ s, mut d => reload_takes(s, mut d.app.history, now) })
+            d.today_is_stale = true
             []
         }
         .ReloadHistoryAfter { take } => {
             d.with_store({ s, mut d => reload_after(s, mut d.app.history, take, now) })
+            d.today_is_stale = true
             []
         }
         .Stored { take } => {

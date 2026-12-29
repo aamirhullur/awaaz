@@ -1,0 +1,78 @@
+/// The desk itself, its loop, its windows and its threads, over a pretend Mac and a screen that is a picture.
+///
+///     deskshot <empty folder> <steps file> [light|dark] [new]
+///
+/// The steps are desk/steps.blood's. With `new` the welcome window has not been seen. Leaves with 0, or 3 when a step failed.
+namespace awaaz.deskshot
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.sys.Random.Live, std.sys.Threads.Live, std.os.Libc, ui.WindowHost, awaaz.appkit.PipeSys
+        awaaz.db.cipher.Sqlite, awaaz.store.FileCalls
+    } {
+        provide { awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.desk.NoKeychain, awaaz.desk.NoEnclave, std.Log.Null, awaaz.insert.OwnWrites.None } {
+            provide { awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } { shoot(std.os.args()) }
+        }
+    }
+}
+
+bundle Shot = {
+    awaaz.desk.KeepHost, std.sys.Env, std.sys.Stdio, std.sys.Threads, ui.WindowHost, std.Log, awaaz.core.Defaults, awaaz.insert.OwnWrites
+}
+
+fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str("$why\n"))
+    64
+}
+
+fn shoot(args: [str]) -> u8 needs { Shot } {
+    if args.len < 2 { return refuse("usage: deskshot <empty folder> <steps file> [light|dark] [new]") }
+    let root: str = args[0].clone()
+    let text: Option<str> = try std.sys.Fs.read_text(args[1])
+    let .Some(text) = text else { return refuse("no steps in ${args[1]}") }
+    let steps = match try awaaz.desk.read_steps(text) {
+        .Ok(steps) => steps
+        .Err(bad) => return refuse("no such step: ${bad.line}")
+    }
+    let is_dark = false
+    let is_new = false
+    for one in args {
+        if one == "dark" { is_dark = true }
+        if one == "new" { is_new = true }
+    }
+    let stored = awaaz.app.Stored.load(.Dev)
+    stored.onboarding_completed = !is_new
+    let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return 2 }
+    let d = awaaz.desk.Desk.new(move stored, awaaz.desk.DeskStart {
+        app: awaaz.app.AppStart { flavor: .Dev, bundle_id: awaaz.app.E2E_BUNDLE_ID, is_e2e: true, calendar: awaaz.models.Calendar.utc() }
+        place: awaaz.app.StorePlace.new(.Dev, root, root, .Some(root.clone()), false)
+        icons: awaaz.screens.AppIcons.drawn(), is_dark
+    })
+    let mac = std.sync.Shared.new_mutex(awaaz.desk.PretendMac.new(root))
+    let wav = std.sync.Shared.new_mutex(awaaz.desk.WavMicrophone.new())
+    let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
+    load_seat.release()
+    let (ear, ear_seat) = awaaz.desk.Ear.new(hearing.feed())
+    let (keeper, keep_seat) = awaaz.desk.Keeper.new(pipe.write_fd)
+    let hands = awaaz.desk.Hands.new(move hearing, move ear, move keeper)
+    let crew = awaaz.desk.Crew.new()
+    crew.add(awaaz.desk.start_keeper(move keep_seat))
+    crew.add(awaaz.desk.start_fixed_engine(move hear_seat, "Move the review to Friday and tell the design team.", pipe.write_fd))
+    crew.add(awaaz.desk.start_wav_ear(move ear_seat, wav.share(), pipe.write_fd))
+    let script = awaaz.desk.Script.new(steps.clone(), std.sys.Clock.now())
+    let is_on = false
+    provide { awaaz.desk.Pretend(mac), awaaz.desk.PretendReading(mac), awaaz.desk.PretendSurface(pipe.write_fd) } {
+        let runner = ui.app.Runner.open_headless<awaaz.desk.WinId, awaaz.desk.Msg>()
+        is_on = awaaz.desk.open_loop(mut runner, d, pipe)
+        if is_on { awaaz.desk.run_loop(mut runner, mut d, hands, pipe, wav, mut script, awaaz.desk.LoopStart { arguments: [] }, || -> bool { true }) }
+        runner.close()
+        hands.close()
+        crew.join()
+        hands.release()
+        d.release()
+    }
+    std.sync.Shared.release_mutex(move wav)
+    std.sync.Shared.release_mutex(move mac)
+    pipe.close()
+    if !is_on { 2 } else if script.failed > 0 { 3 } else { 0 }
+}
