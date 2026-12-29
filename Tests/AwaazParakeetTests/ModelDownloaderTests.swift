@@ -201,6 +201,54 @@ private final class Kept: Sendable {
         #expect(FakeServer.requests(to: source).count == 1)
     }
 
+    // ADR 0002 D196
+    @Test func aPartLeftByAQuitStillFailsAtOnceWithoutANetwork() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try bytes.prefix(1000).write(to: folder.appending(path: archive.partName))
+        let source = FakeServer.serve { _, _ in .failing(.notConnectedToInternet) }
+        #expect(await states(of: downloader(archive, from: source)).last == .failed(.offline))
+        #expect(FakeServer.requests(to: source).count == 1)
+    }
+
+    // ADR 0002 D196
+    @Test(arguments: [URLError.Code.networkConnectionLost, .notConnectedToInternet])
+    func aShortLossOfTheNetworkIsRiddenOut(drop: URLError.Code) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let pace = FakeServer.Pace()
+        let source = FakeServer.serve { request, index in
+            switch index {
+            case 0:
+                FakeServer.Reply(
+                    body: Data(bytes.prefix(bytes.count / 2)), failure: drop, pace: pace)
+            case 1...ResumeBudget.resumes - 1: .failing(.notConnectedToInternet)
+            default: .serving(bytes, to: request)
+            }
+        }
+        let loading = downloader(archive, from: source)
+        let pacing = await pacing(loading, with: pace)
+        let seen = await states(of: loading)
+        pacing.cancel()
+        #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
+        #expect(FakeServer.requests(to: source).count == ResumeBudget.resumes + 1)
+    }
+
+    // ADR 0002 D196
+    @Test func aNetworkGoneForGoodAfterADropFailsAsOffline() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let source = FakeServer.serve { _, index in
+            index == 0
+                ? FakeServer.Reply(
+                    body: Data(bytes.prefix(bytes.count / 2)), failure: .networkConnectionLost)
+                : .failing(.notConnectedToInternet)
+        }
+        #expect(await states(of: downloader(archive, from: source)).last == .failed(.offline))
+        #expect(FakeServer.requests(to: source).count == ResumeBudget.resumes + 1)
+    }
+
     // ADR 0014 D37
     @Test func aBodyLongerThanThePinIsCutOff() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
