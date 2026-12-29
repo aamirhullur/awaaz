@@ -8,7 +8,7 @@ pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool ne
         "takes-didNotLand" => screen_takes_did_not_land(mut w, store)
         "takes-selected" => screen_takes_selected(mut w)
         "takes-severalSelected" => screen_takes_several_selected(mut w)
-        _ => { return false }
+        _ => { return screen_settings(name, mut w, store) }
     }
     true
 }
@@ -17,6 +17,8 @@ pub fn prepare(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool ne
 fn page_body(w: World, mut v: ui.View<SnapMsg>) {
     match w.page {
         .Takes => v.scope("takes", |move _: TakesMsg| -> SnapMsg { .Ignored }) { mut v => takes_page(w.look, mut v, w.takes, w.history, w.icons, page_width(w.width)) }
+        .Privacy => v.scope("privacy", |move _: PrivacyMsg| -> SnapMsg { .Ignored }) { mut v => privacy_page(w.look, mut v, w.privacy, w.app) }
+        .Settings => v.scope("settings", |move _: SettingsMsg| -> SnapMsg { .Ignored }) { mut v => settings_page(w.look, mut v, w.settings, w.app, w.icons, w.now_ms, page_width(w.width)) }
         _ => {}
     }
 }
@@ -25,6 +27,7 @@ fn page_body(w: World, mut v: ui.View<SnapMsg>) {
 pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
     match name {
         "controls" => draw_controls(w, mut v)
+        "otherApps-empty" | "otherApps-requests" => draw_other_apps(w, mut v)
         _ => main_window(w.look, mut v, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
     }
 }

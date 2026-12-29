@@ -1,0 +1,175 @@
+/// The pictures of Settings and Privacy, as SettingsSnapshotTests and its neighbors set them up.
+namespace awaaz.screens
+
+/// The apps on the Mac the Swift pictures were made on.
+layer SampleApps: awaaz.models.InstalledApps {
+    fn name(bundle_id: str) -> Option<str> {
+        match bundle_id { "com.apple.FaceTime" => .Some("FaceTime"), "com.apple.Safari" => .Some("Safari"), _ => .None }
+    }
+    fn is_browser(bundle_id: str) -> bool { awaaz.core.Browsers.contains(bundle_id) }
+}
+
+pub fn Sample.microphones() -> Vec<awaaz.audio.AudioDevice> {
+    [
+        awaaz.audio.AudioDevice { id: 1, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", is_default: true, transport: .BuiltIn }
+        awaaz.audio.AudioDevice { id: 2, uid: "airpods-uid", name: "AirPods Pro", is_default: false, transport: .Bluetooth }
+    ]
+}
+
+/// The app as UIWorld has it.
+fn sample_app() -> awaaz.app.AppState {
+    let stored = awaaz.app.Stored { main: awaaz.core.Settings { locale: .Some(awaaz.core.Locale.new("en_US")) }, onboarding_completed: true }
+    let s = awaaz.app.AppState.new(move stored, awaaz.app.AppStart { flavor: .Prod, is_offscreen: true, calendar: awaaz.models.Calendar.utc() }, Sample.NOW_MS)
+    s.permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Installed), globe_key: .Some(.DoNothing) }
+    s.store = .Open { custody: .Enclave }
+    s
+}
+
+fn sample_settings_page() -> SettingsPage {
+    SettingsPage {
+        microphones: Sample.microphones()
+        languages: [
+            Language { identifier: "en_US", name: "English (United States)" }, Language { identifier: "en_GB", name: "English (United Kingdom)" }
+            Language { identifier: "fr_FR", name: "French (France)" }, Language { identifier: "de_DE", name: "German (Germany)" }, Language { identifier: "hi_IN", name: "Hindi (India)" }
+        ]
+        shortcuts: Shortcuts { undo_last_take: .Some("\u{2303}\u{2325}Z"), copy_last_take: .Some("\u{2303}\u{2325}C") }
+        english_size: "480 MB"
+    }
+}
+
+/// Sets up a picture of Settings, Privacy or Other apps, or says that `name` is none.
+fn screen_settings(name: str, mut w: World, store: awaaz.store.TakeStore) -> bool needs { awaaz.store.StoreHost } {
+    if name == "privacy" {
+        w.page = .Privacy
+        w.app.history.reload(.Some(store), Sample.NOW_MS)
+        return true
+    }
+    if name.starts_with("otherApps-") {
+        if name == "otherApps-requests" {
+            w.app.stored.main.other_apps_may.insert(.HearFiles)
+            let start: i64 = 1_761_307_200_000
+            w.app.recent_requests.note(.Some("zsh"), .HearFile, false, start)
+            w.app.recent_requests.note(.Some("Notewell"), .HearFile, false, start + 240_000)
+            w.app.recent_requests.note(.Some("node"), .ListMeetings, true, start + 600_000)
+            w.app.recent_requests.note(.None, .ReadMeeting, true, start + 660_000)
+        }
+        return name == "otherApps-requests" || name == "otherApps-empty"
+    }
+    if !name.starts_with("settings-") { return false }
+    w.page = .Settings
+    let what = name["settings-".len()..name.len()]
+    let is_known = settings_state(mut w, what)
+    provide { SampleApps } { w.settings.look_up(w.app.stored.main) }
+    is_known
+}
+
+fn settings_state(mut w: World, what: str) -> bool {
+    for tab in awaaz.models.SettingsTab.ALL {
+        let raw = tab.title().lower()
+        if what == raw || what.starts_with("$raw-") { w.app.stored.settings_tab = tab }
+    }
+    match what {
+        "general" | "keys" | "microphone" | "models" | "dictionary" | "meetings" | "history" => {}
+        "general-menuBarHeld" => w.app.stored.shows_in_dock = false
+        "general-dockHeld" => w.app.stored.shows_in_menu_bar = false
+        "meetings-callRules" => {
+            for (key, rule) in [("com.apple.FaceTime", awaaz.core.CallRule.Always), ("meet", .Never), ("com.example.gone", .Ask)] { w.app.stored.main.call_rules.insert(key.clone(), rule) }
+        }
+        "microphone-neverMute" => {
+            for (bundle_id, name) in [("com.apple.FaceTime", "FaceTime"), ("com.apple.Safari", "Safari"), ("com.example.removed", "Old Call App")] {
+                w.app.stored.main.never_mute.push(awaaz.core.Settings.MuteException { bundle_id: bundle_id.clone(), name: name.clone() })
+            }
+        }
+        "models-downloading" => w.app.english.phase = .Downloading { fraction: 0.42 }
+        "models-failed" => w.app.english.phase = .Failed { reason: "No connection. Try again when you are online." }
+        "models-ready" => w.app.english.phase = .Ready
+        _ => {
+            w.app.stored.settings_tab = .Meetings
+            return what.starts_with("calendar-") && calendar_stage(mut w.app, what["calendar-".len()..what.len()])
+        }
+    }
+    true
+}
+
+fn listed_calendar(id: str, name: str, color: u32) -> awaaz.models.CalendarAccount.Listed { awaaz.models.CalendarAccount.Listed { id: id.clone(), name: name.clone(), color } }
+
+fn calendar_event(title: str, minutes: i64, calendar_id: str, people: [str]) -> awaaz.meetings.CalendarEvent {
+    let start_ms = Sample.NOW_MS + minutes * 60_000
+    let attendees: Vec<awaaz.meetings.CalendarEvent.Attendee> = [awaaz.meetings.CalendarEvent.Attendee.new(.Some("Rowan Fairley"), .None, awaaz.meetings.CalendarEvent.Part { is_you: true })]
+    for name in people { attendees.push(awaaz.meetings.CalendarEvent.Attendee.new(.Some(name.clone()), .None, awaaz.meetings.CalendarEvent.Part {})) }
+    awaaz.meetings.CalendarEvent {
+        title: title.clone(), start_ms, end_ms: start_ms + 1_800_000, origin: awaaz.meetings.CalendarEvent.Origin.OWN, attendees
+        calendar_id: .Some(calendar_id.clone()), services: awaaz.meetings.CalendarEvent.services_in(.None, .Some("https://meet.google.com/abc-defg-hij"), .None)
+    }
+}
+
+fn calendar_week() -> Vec<awaaz.meetings.CalendarEvent> {
+    let events: Vec<awaaz.meetings.CalendarEvent> = [
+        calendar_event("Roadmap review", 25, "work", ["Nora Lindqvist", "Tom Okafor", "Lena Brandt"])
+        calendar_event("Design critique", 1290, "design", ["Nora Lindqvist", "Sam Reyes"])
+        calendar_event("Kitchen plans", 5310, "home", ["Nadia Frost"])
+    ]
+    for minutes in [930i64, 1020, 2370, 2460, 3810] { events.push(calendar_event("Standup", minutes, "work", ["Tom Okafor"])) }
+    for minutes in [2730i64, 4170] { events.push(calendar_event("Design critique", minutes, "design", ["Tom Okafor"])) }
+    events
+}
+
+/// CalendarStage.swift.
+fn calendar_stage(mut s: awaaz.app.AppState, stage: str) -> bool {
+    let google = awaaz.models.CalendarAccount { id: "google", name: "Google", kind: .Other, calendars: [listed_calendar("work", "Work", 0x3F6BA8), listed_calendar("design", "Design team", 0x7D5BA6)] }
+    let icloud = awaaz.models.CalendarAccount { id: "icloud", name: "iCloud", kind: .ICloud, calendars: [listed_calendar("home", "Home", 0x2C8A5B)] }
+    let accounts: Vec<awaaz.models.CalendarAccount> = [move google, icloud.clone()]
+    let events = calendar_week()
+    let off: Vec<str> = []
+    s.calendar_access = .Granted
+    match stage {
+        "neverAsked" => {
+            s.calendar_access = .Undecided
+            return true
+        }
+        "refused" => {
+            s.calendar_access = .Denied
+            return true
+        }
+        "addOnly" => {
+            s.calendar_access = .AddOnly
+            return true
+        }
+        "allowed" => {}
+        "everyOff" => off = ["work", "design", "home"]
+        "onlyInOff" => {
+            off = ["work"]
+            events.retain({ event => event.calendar_id == .Some("work") })
+        }
+        "noEvents" => events.clear()
+        "overlapping" => events = [calendar_event("Roadmap review", 90, "work", ["Tom Okafor"]), calendar_event("Design critique", 90, "design", ["Tom Okafor"])]
+        "onlyICloud" | "adding" | "waiting" => accounts = [move icloud]
+        "crowded" => {
+            off = ["work2"]
+            let calendars: Vec<awaaz.models.CalendarAccount.Listed> = [
+                listed_calendar("work", "Work", 0x3F6BA8), listed_calendar("work2", "Work", 0xC97B2A), listed_calendar("cafe", "Caf\u{E9} Zo\u{EB} \u{C5}ngstr\u{F6}m", 0x9A5B3C)
+                listed_calendar("quarter", "Quarterly planning with the whole design, research and support team", 0x7D5BA6)
+            ]
+            for i in 1..=9 { calendars.push(listed_calendar("room$i", "Project room $i", 0x2C8A8A)) }
+            accounts = [awaaz.models.CalendarAccount { id: "crowd", name: "nora.lindqvist.and.everyone.at.home@mailbox.example", kind: .Other, calendars }, move icloud]
+            let everyone = ["Maximiliana Featherstonehaugh-Lindqvist", "Bartholomew Okonkwo-Castellanos", "Tom Okafor", "Lena Brandt", "Sam Reyes", "Nadia Frost", "Wren Halloway"]
+            events = [
+                calendar_event("Roadmap review for the spring release with every team that ships in it", 90, "quarter", everyone), calendar_event("Kitchen plans", 5310, "home", ["Tom Okafor"])
+            ]
+        }
+        _ => { return false }
+    }
+    for id in off { s.stored.main.calendars_off.insert(id.clone()) }
+    s.calendars.take(awaaz.models.CalendarReading { now_ms: Sample.NOW_MS, found: .Some(awaaz.models.CalendarReading.Found { accounts, events }) })
+    if stage == "adding" || stage == "waiting" { s.calendars.add_account() }
+    if stage == "waiting" { let _ = s.calendars.open_accounts() }
+    true
+}
+
+/// OtherAppsSnapshotTests shows the two cards alone.
+fn draw_other_apps(w: World, mut v: ui.View<SnapMsg>) {
+    let paper = v.style(ui.Style { bg: .Some(w.look.background()) })
+    v.col("otherApps", ui.Box { h: .Fill, gap: awaaz.look.SettingsPane.CARD_GAP, pad: ui.Insets.all(20.0), style: paper }) { mut v =>
+        v.scope("cards", |move _: SettingsMsg| -> SnapMsg { .Ignored }) { mut v => other_apps_cards(w.look, mut v, w.app) }
+    }
+}

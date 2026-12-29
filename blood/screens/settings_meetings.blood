@@ -1,0 +1,259 @@
+/// The Meetings tab: the calendar's card, and what happens when a call starts.
+namespace awaaz.screens
+
+// ADR 0011 D388
+fn meetings_pane(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState, icons: AppIcons, now_ms: i64, width: f32) {
+    l.card_rows(mut v, "calendar", "", "") { mut v =>
+        match s.calendar_access {
+            .Undecided => calendar_ask(l, mut v, width)
+            .AddOnly => calendar_refused(l, mut v, awaaz.models.CalendarCard.ADD_ONLY)
+            .Denied => calendar_refused(l, mut v, awaaz.models.CalendarCard.REFUSAL)
+            .Granted => calendar_rows(l, mut v, page, s, now_ms, width)
+        }
+    }
+    let rules = s.stored.main.call_rules.clone()
+    l.card_rows(mut v, "calls", "", "") { mut v =>
+        let detail = if rules.is_empty() {
+            "When a call starts, Awaaz asks whether to keep it as text. Choose Always there, or add an app\u{A0}here."
+        } else { "Ask shows the card when a call starts. Always keeps the call without asking. Never stays quiet." }
+        l.setting_row(mut v, "head", "Calls", detail) { mut v => menu_button(l, mut v, "add", MenuButton { title: "Add App", name: "Add App" }, .CallAppMenu) }
+        for i in 0..page.apps.calls.len() {
+            l.card_divider(mut v, "line$i")
+            call_row(l, mut v, page.apps.calls[i], rules, icons)
+        }
+    }
+}
+
+fn call_row(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, row: awaaz.models.CallRuleRow, rules: Map<str, awaaz.core.CallRule>, icons: AppIcons) {
+    let bundle_id = match row.kind { .App(id) => id.clone(), .Service(_) => "" }
+    let app = ListedApp { key: row.key.clone(), bundle_id, name: row.name.clone(), note: row.note.clone(), is_installed: row.note is .None }
+    let options = row.options()
+    let rule = row.shown(rules.get_cloned_str(row.key) ?? .Ask)
+    app_row(l, mut v, "call.${row.key}", icons, app) { mut v =>
+        let titles = options.map { one => call_rule_title(one) }
+        let chosen: u64 = 0
+        while options[chosen] != rule { chosen += 1 }
+        l.segmented(mut v, "rule", "Calls in ${row.name}", titles, chosen) { i => SettingsMsg.SetCallRule { key: row.key.clone(), rule: options[i] } }
+    }
+}
+
+pub fn call_rule_title(rule: awaaz.core.CallRule) -> str { match rule { .Ask => "Ask", .Always => "Always", .Never => "Never" } }
+
+fn calendar_refused(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, why: str) {
+    spec_row(l, mut v, "refused", RowSpec { title: "Calendar", detail: why.clone(), ink: .Some(l.text_secondary()) }) { mut v =>
+        l.button(mut v, "privacy", "Open System Settings", awaaz.look.ButtonSpec {}, .OpenCalendarPrivacy)
+    }
+}
+
+fn calendar_note(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, key: str, text: str, top: f32) {
+    v.row(key, ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, top, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.CalendarCard.NOTE_BOTTOM } }) { mut v =>
+        wrapped(mut v, "text", text, awaaz.look.Card.NOTE, l.text_tertiary())
+    }
+}
+
+/// The part of the card that is sunk in, `min_h` high at least.
+fn calendar_inset(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, key: str, side: f32, min_h: f32, body: |mut ui.View<SettingsMsg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(l.inset()), radius: awaaz.look.CalendarCard.NEXT_RADIUS, squircle: true })
+    v.row(key, ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Spacing.MD } }) { mut v =>
+        v.row("inset", ui.Box { min_h, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, side), style }) { mut v => body(mut v) }
+    }
+}
+
+// ADR 0017 D67
+fn calendar_ask(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, width: f32) {
+    spec_row(l, mut v, "ask", RowSpec { title: "Calendar", detail: awaaz.models.CalendarCard.READS, ink: .Some(l.text_secondary()) }) { mut v =>
+        l.button(mut v, "use", "Use My Calendar", awaaz.look.ButtonSpec { kind: .Primary }, .UseCalendar)
+    }
+    let arrow = awaaz.look.CalendarCard.ARROW_COLUMN
+    let before = std.num.max(width - 4.0 * awaaz.look.Card.ROW_PADDING - arrow, 0.0) / (1.0 + awaaz.look.CalendarCard.AFTER_SHARE)
+    calendar_inset(l, mut v, "example", awaaz.look.Spacing.MD, 0.0) { mut v =>
+        v.row("both", ui.Box { align: .Center }) { mut v =>
+            v.row("before", ui.Box { w: .Fixed(before) }) { mut v => example_half(l, mut v, "Now", "Zoom call", "Speaker 2", awaaz.look.Font.SETTINGS_BODY, l.text_secondary()) }
+            v.row("arrow", ui.Box { w: .Fixed(arrow) }) { mut v => l.symbol(mut v, "symbol", awaaz.look.Symbol.BECOMES, awaaz.look.Font.SETTINGS_BODY, l.text_tertiary()) }
+            v.row("after", ui.Box {}) { mut v => example_half(l, mut v, "With your calendar", "Roadmap review", "Nora", awaaz.look.Font.SETTINGS_SECTION, l.text_primary()) }
+        }
+    }
+    calendar_note(l, mut v, "foot", awaaz.models.CalendarCard.FOOT, 0.0)
+}
+
+fn example_half(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, label: str, first: str, second: str, t: awaaz.look.Type, ink: ui.Color) {
+    v.col("half", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
+        l.text(mut v, "label", label, awaaz.look.CalendarCard.SMALL, l.text_secondary())
+        v.col("lines", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+            l.text(mut v, "first", first, t, ink)
+            l.text(mut v, "second", second, awaaz.look.Font.SETTINGS_BODY, ink)
+        }
+    }
+}
+
+fn calendar_rows(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, page: SettingsPage, s: awaaz.app.AppState, now_ms: i64, width: f32) {
+    let off = s.stored.main.calendars_off.clone()
+    let m = s.calendars
+    plain_row(l, mut v, "reads", RowSpec { title: "Calendar", detail: awaaz.models.CalendarCard.READS, ink: .Some(l.text_secondary()) })
+    if m.week(now_ms, off) is .Some(week) && !m.accounts.is_empty() {
+        calendar_next(l, mut v, week.next, now_ms, m.accounts, s.history.calendar, width)
+        l.card_divider(mut v, "line")
+        calendar_list(l, mut v, page.calendar_query, m, week, off, width)
+        calendar_note(l, mut v, "leftOut", awaaz.models.CalendarCard.LEFT_OUT, awaaz.look.Spacing.XS)
+    }
+    if m.has_read() {
+        l.card_divider(mut v, "line2")
+        if m.adding is .None {
+            let kinds: Vec<awaaz.models.CalendarAccount.Kind> = m.accounts.map { one => one.kind }
+            let offer = awaaz.models.CalendarOffer.of(kinds)
+            spec_row(l, mut v, "offer", RowSpec { title: offer.title, detail: offer.detail, ink: .Some(l.text_secondary()) }) { mut v =>
+                l.button(mut v, "add", "Add Account...", awaaz.look.ButtonSpec {}, .AddAccount)
+            }
+        } else { calendar_steps(l, mut v, m.is_waiting()) }
+    }
+}
+
+// ADR 0017 D61
+fn calendar_next(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, next: awaaz.models.NextCall, now_ms: i64, accounts: [awaaz.models.CalendarAccount], calendar: awaaz.models.Calendar, width: f32) {
+    let inner = width - 4.0 * awaaz.look.Card.ROW_PADDING - awaaz.look.Journal.TIME_COLUMN_WIDTH
+    calendar_inset(l, mut v, "next", awaaz.look.CalendarCard.NEXT_VERTICAL_PADDING, awaaz.look.CalendarCard.NEXT_MIN_HEIGHT) { mut v =>
+        if next is .Next(meeting) { next_meeting(l, mut v, meeting, now_ms, accounts, calendar, inner) } else if next.words() is .Some(words) {
+            v.col("time", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH) }) { mut v => next_time(l, mut v, "--:--", l.text_tertiary()) }
+            v.col("words", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
+                l.text(mut v, "title", words.title, awaaz.look.CalendarCard.TITLE, l.text_primary())
+                wrapped(mut v, "note", words.note, awaaz.look.Card.NOTE, l.text_secondary())
+            }
+        }
+    }
+}
+
+fn next_time(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, text: str, ink: ui.Color) {
+    v.row("line", ui.Box { min_h: awaaz.look.CalendarCard.NEXT_LINE, align: .Center }) { mut v => l.text(mut v, "text", text, awaaz.look.Font.MONO, ink) }
+}
+
+fn next_meeting(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, meeting: awaaz.models.NextCall.Meeting, now_ms: i64, accounts: [awaaz.models.CalendarAccount], calendar: awaaz.models.Calendar, inner: f32) {
+    v.col("time", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH) }) { mut v =>
+        next_time(l, mut v, calendar.time(meeting.start_ms), l.text_primary())
+        l.text(mut v, "soon", awaaz.models.NextCall.how_soon(meeting.start_ms, now_ms, calendar), awaaz.look.CalendarCard.SMALL, l.text_secondary())
+    }
+    let source: Option<awaaz.models.CalendarAccount.Listed> = .None
+    if meeting.calendar_id is .Some(id) {
+        for account in accounts {
+            for one in account.calendars { if source is .None && one.id == id { source = .Some(one.clone()) } }
+        }
+    }
+    let note = awaaz.look.Card.NOTE
+    let name = match source { .Some(one) => fitted(mut v, one.name, note, awaaz.look.CalendarCard.SOURCE_WIDTH), .None => "" }
+    let beside = if source is .Some(_) { v.measure_text(name, note.font(0.0)).ceil() + awaaz.look.CalendarCard.SQUARE + awaaz.look.CalendarCard.SOURCE_GAP + awaaz.look.Spacing.MD } else { 0.0 }
+    v.col("words", ui.Box { gap: awaaz.look.Spacing.XS }) { mut v =>
+        v.col("what", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+            let title = fitted(mut v, meeting.title ?? "No title", awaaz.look.CalendarCard.TITLE, inner - beside)
+            l.text(mut v, "title", title, awaaz.look.CalendarCard.TITLE, l.text_primary())
+            if awaaz.models.NextCall.with(meeting.people, meeting.unnamed) is .Some(people) { wrapped(mut v, "people", people, awaaz.look.Font.SETTINGS_BODY, l.text_primary()) }
+        }
+        wrapped(mut v, "note", awaaz.models.NextCall.promise(meeting.title is .Some(_), meeting.invited, meeting.people.len()), note, l.text_secondary())
+    }
+    if source is .Some(one) {
+        v.row("source", ui.Box { w: .Hug, min_h: awaaz.look.CalendarCard.NEXT_LINE, align: .Center, gap: awaaz.look.CalendarCard.SOURCE_GAP, pad: ui.Insets { left: awaaz.look.Spacing.MD } }) { mut v =>
+            calendar_square(mut v, ui.Color.from_rgb(one.color, 1.0))
+            l.text(mut v, "name", name, note, l.text_secondary())
+        }
+        v.describe_label(one.name)
+    }
+}
+
+fn calendar_square(mut v: ui.View<SettingsMsg>, color: ui.Color) {
+    let side = awaaz.look.CalendarCard.SQUARE
+    let style = v.style(ui.Style { bg: .Some(color), radius: awaaz.look.CalendarCard.SQUARE_RADIUS, squircle: true })
+    v.rect("square", ui.Box { style, ..ui.Box.fixed(side, side) })
+    v.decorative()
+}
+
+// ADR 0017 D60
+fn calendar_list(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, query: str, m: awaaz.models.CalendarModel, week: awaaz.models.CalendarModel.Week, off: Set<str>, width: f32) {
+    let total = awaaz.models.CalendarAccount.total(m.accounts)
+    if total > awaaz.models.CalendarList.SEARCHED_ROWS {
+        v.row("search", ui.Box { pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Card.ROW_VERTICAL_PADDING) }) { mut v =>
+            l.field(mut v, "field", "Search calendars", query, width - 2.0 * awaaz.look.Card.ROW_PADDING, awaaz.look.FieldLook { symbol: awaaz.look.Symbol.SEARCH }, l.card()) { move text => SettingsMsg.SearchCalendars(move text) }
+        }
+    }
+    let shown = awaaz.models.CalendarList.matching(query, m.accounts)
+    // ADR 0017 D62
+    if total > awaaz.models.CalendarList.SHOWN_ROWS {
+        v.scroll("calendars", ui.Box { h: .Fixed(awaaz.look.CalendarCard.SHOWN_HEIGHT) }) { mut v => calendar_accounts(l, mut v, shown, m.arrived, week, off, width) }
+    } else {
+        v.col("calendars", ui.Box {}) { mut v => calendar_accounts(l, mut v, shown, m.arrived, week, off, width) }
+    }
+}
+
+fn calendar_accounts(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, shown: [awaaz.models.CalendarAccount], arrived: Vec<str>, week: awaaz.models.CalendarModel.Week, off: Set<str>, width: f32) {
+    if shown.is_empty() {
+        v.row("none", ui.Box { h: .Fixed(awaaz.look.CalendarCard.ROW_HEIGHT), align: .Center, justify: .Center }) { mut v =>
+            l.text(mut v, "text", "No calendar matches", awaaz.look.Font.SETTINGS_BODY, l.text_tertiary())
+        }
+    }
+    for account in shown {
+        // ADR 0017 D64
+        let is_new = arrived.contains(account.id)
+        let ground = if is_new { l.arrival(l.card()) } else { l.card() }
+        let style = v.style(ui.Style { bg: if is_new { .Some(ground) } else { .None } })
+        v.col("account.${account.id}", ui.Box { style }) { mut v =>
+            v.row("name", ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, top: awaaz.look.CalendarCard.ACCOUNT_TOP, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
+                let name = fitted(mut v, account.name, awaaz.look.CalendarCard.ACCOUNT, width - 2.0 * awaaz.look.Card.ROW_PADDING, true)
+                l.text(mut v, "text", name, awaaz.look.CalendarCard.ACCOUNT, l.text_tertiary())
+            }
+            for one in account.calendars { calendar_switch(l, mut v, one, account.name, week.count(one.id), !off.contains(one.id), ground, width) }
+        }
+    }
+}
+
+fn calendar_switch(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, one: awaaz.models.CalendarAccount.Listed, account: str, count: u64, is_on: bool, ground: ui.Color, width: f32) {
+    let words = awaaz.models.NextCall.count(count)
+    let note = awaaz.look.Type { digits: true, ..awaaz.look.Card.NOTE }
+    let gap = awaaz.look.CalendarCard.SQUARE_GAP
+    v.row(one.id, ui.Box { h: .Fixed(awaaz.look.CalendarCard.ROW_HEIGHT), align: .Center, gap, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, 0.0) }) { mut v =>
+        let color = ui.Color.from_rgb(one.color, 1.0)
+        calendar_square(mut v, if is_on { color } else { awaaz.look.wash(color, awaaz.look.CalendarCard.OFF_SQUARE, ground) })
+        let room = width - 2.0 * awaaz.look.Card.ROW_PADDING - awaaz.look.CalendarCard.SQUARE - 3.0 * gap - v.measure_text(words, note.font(0.0)) - awaaz.look.SWITCH.w
+        let name = fitted(mut v, one.name, awaaz.look.Font.SETTINGS_BODY, room)
+        l.text(mut v, "name", name, awaaz.look.Font.SETTINGS_BODY, if is_on { l.text_primary() } else { awaaz.look.wash(l.text_primary(), awaaz.look.CalendarCard.OFF_NAME, ground) })
+        v.spacer("space", .Fill, .Fixed(1.0))
+        l.text(mut v, "count", words, note, l.text_tertiary())
+        l.toggle(mut v, "switch", "${one.name}, $account", is_on, true, .TurnCalendar { id: one.id.clone(), on: !is_on })
+    }
+}
+
+// ADR 0017 D64
+fn calendar_steps(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, waits: bool) {
+    v.col("steps", ui.Box { pad: ui.Insets { left: awaaz.look.Card.ROW_PADDING, right: awaaz.look.Card.ROW_PADDING, bottom: awaaz.look.Spacing.MD } }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: awaaz.look.Spacing.MD, pad: ui.Insets { top: awaaz.look.Card.ROW_VERTICAL_PADDING, bottom: awaaz.look.Spacing.XS } }) { mut v =>
+            l.text(mut v, "title", "Add an account in two steps", awaaz.look.Card.ROW_TITLE, l.text_primary())
+            v.spacer("space", .Fill, .Fixed(1.0))
+            l.button(mut v, "cancel", "Cancel", awaaz.look.ButtonSpec { small: true }, .StopAdding)
+        }
+        v.row("one", step_box()) { mut v =>
+            step_words(l, mut v, "1", "Sign in to it in System Settings", true, "Click Add Account and type your email, or choose from the list, where Microsoft 365 is called Exchange. If your account is already there, click it and turn on Calendars.")
+            l.button(mut v, "accounts", "Open Internet Accounts", awaaz.look.ButtonSpec { kind: if waits { .Secondary } else { .Primary } }, .OpenInternetAccounts)
+        }
+        v.row("two", step_box()) { mut v =>
+            step_words(l, mut v, "2", "Come back here", waits, if waits { "Waiting for the new account. It shows here by itself." } else { "The new calendars show here by themselves." })
+            if waits { waiting_wave(l, mut v) }
+        }
+    }
+}
+
+fn step_box() -> ui.Box { ui.Box { align: .Center, gap: awaaz.look.CalendarCard.STEP_GAP, pad: ui.Insets.xy(0.0, awaaz.look.CalendarCard.STEP_PADDING) } }
+
+fn step_words(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>, number: str, title: str, is_next: bool, detail: str) {
+    let side = awaaz.look.CalendarCard.STEP_NUMBER
+    let disc = v.style(ui.Style { bg: .Some(l.well_deep()), corners: .Circle })
+    v.row("number", ui.Box { align: .Center, justify: .Center, style: disc, ..ui.Box.fixed(side, side) }) { mut v => l.text(mut v, "text", number, awaaz.look.CalendarCard.ACCOUNT, l.text_primary()) }
+    v.col("words", ui.Box { gap: awaaz.look.Spacing.XXS }) { mut v =>
+        l.text(mut v, "title", title, if is_next { awaaz.look.Card.ROW_TITLE } else { awaaz.look.Font.SETTINGS_BODY }, if is_next { l.text_primary() } else { l.text_secondary() })
+        wrapped(mut v, "detail", detail, awaaz.look.Card.ROW_DETAIL, l.text_secondary())
+    }
+}
+
+/// The wave at rest, every bar at its full height.
+fn waiting_wave(l: awaaz.look.Look, mut v: ui.View<SettingsMsg>) {
+    let bar = v.style(ui.Style { bg: .Some(l.listening()), radius: awaaz.look.WaitingWave.BAR_WIDTH / 2.0 })
+    v.row("wave", ui.Box { w: .Hug, gap: awaaz.look.WaitingWave.GAP }) { mut v =>
+        for i in 0..awaaz.models.WaitingWave.BARS { v.row_ix(i, ui.Box { style: bar, ..ui.Box.fixed(awaaz.look.WaitingWave.BAR_WIDTH, awaaz.look.WaitingWave.HEIGHT) }) { _ => } }
+    }
+    v.describe_label("Waiting")
+}

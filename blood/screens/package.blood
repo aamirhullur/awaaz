@@ -2,11 +2,15 @@
 Package {
     name: "awaaz.screens"
     entry: "awaaz.screens.main"
-    caps: [.Clock, .Env, .Fs, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
     test_caps: [.Env, .Stdio]
     ffi: Ffi {}
     deps: [
         Dep { name: "awaaz.look", allow_ffi: true }
+        Dep { name: "awaaz.app", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.appkit", allow_ffi: true }
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.meetings" }
         Dep { name: "awaaz.core" }
         Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
