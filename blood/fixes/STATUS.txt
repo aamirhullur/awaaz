@@ -1,5 +1,5 @@
 awaaz.fixes: learning from the person's fixes, without the views. No macOS-only code, so nothing
-here needs a macOS build and none was made. Tests: 90 cases, all pass (blood test fixes/).
+here needs a macOS build and none was made. Tests: 92 cases, all pass (blood test fixes/).
 
 Swift file                              State
 AwaazWriting/FixAlignment.swift         ported

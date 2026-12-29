@@ -86,3 +86,17 @@ test "aSelectionInUnitsIsTheSameWordsInBytes" {
     // Half of a surrogate pair.
     assert selected(text, 7, 2) is .None
 }
+
+test "a zero width space around the written words goes, as Foundation's white space" {
+    let fix = fix_a_word("tech tips", 0, "\u{200B} tech debt\u{200B}")
+    std.test.assert_eq("written", fix.replacement().get()?.written, "tech debt")
+    fix.written = "\u{200B}"
+    assert !fix.can_always()
+}
+
+test "the same letters composed otherwise are not a change" {
+    let text = "ask caf\u{E9}"
+    let fix = FixAWord.from_selection(text, awaaz.core.Range { lo: 4, hi: text.len() }).get()?
+    fix.written = "cafe\u{301}"
+    assert !fix.can_always()
+}

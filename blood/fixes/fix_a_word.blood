@@ -61,7 +61,7 @@ pub fn FixAWord.heard(f: FixAWord) -> str { f.text[f.range.lo..f.range.hi].clone
 // ADR 0009 D2
 pub fn FixAWord.can_always(f: FixAWord) -> bool {
     let written = trimmed_spaces(f.written)
-    !written.is_empty() && !has_newline(written) && written != f.text[f.range.lo..f.range.hi]
+    !written.is_empty() && !has_newline(written) && nfc_of(written) != nfc_of(f.text[f.range.lo..f.range.hi])
 }
 
 pub fn FixAWord.replacement(f: FixAWord) -> Option<awaaz.core.Replacement> {
@@ -83,20 +83,29 @@ pub fn FixAWord.fixed_range(f: FixAWord) -> Option<awaaz.core.Range> {
     .Some(awaaz.core.Range { lo: f.range.lo, hi: f.range.lo + trimmed_spaces(f.written).len() })
 }
 
+// Foundation's white space has U+200B too.
+priv fn is_trimmed_space(c: u32) -> bool { c == 0x200B || awaaz.unicode.is_space(c) && !awaaz.unicode.is_newline(c) }
+
 /// `trimmingCharacters(in: .whitespaces)`, which leaves line breaks.
 priv fn trimmed_spaces(s: view str) -> view str {
     let lo: u64 = 0
     while lo < s.len() {
         let c = s.decode_char(lo)
-        if !awaaz.unicode.is_space(c.c) || awaaz.unicode.is_newline(c.c) { break }
+        if !is_trimmed_space(c.c) { break }
         lo += c.len
     }
     let hi = s.len()
     while hi > lo {
         let at = s.char_start_before(hi)
         let c = s.decode_char(at)
-        if !awaaz.unicode.is_space(c.c) || awaaz.unicode.is_newline(c.c) { break }
+        if !is_trimmed_space(c.c) { break }
         hi = at
     }
     s[lo..hi]
+}
+
+priv fn nfc_of(s: view str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    awaaz.unicode.push_nfc(mut out, s)
+    awaaz.unicode.text_of(out)
 }
