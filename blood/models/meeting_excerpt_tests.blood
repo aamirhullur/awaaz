@@ -260,3 +260,87 @@ test "the calendar's name is on call rows until Meet or a voiceprint gives one" 
     let after: Vec<str> = [row.name() ?? "-" for row in e.rows]
     assert after == ["Tam Hale", "-", "-"]
 }
+
+/// Each voice heard from its start for 40 seconds.
+fn voices_heard(voices: [(Vec<f32>, f64)]) -> awaaz.speakers.LiveVoices {
+    let live = awaaz.speakers.LiveVoices.new()
+    for one in voices {
+        for step in 0u64..20 {
+            let weights: Vec<f32> = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+            let window = awaaz.speakers.SegmentationOutput {
+                log_probs: [], speaker_weights: weights, num_chunks: 1, num_frames: 4, num_speakers: 3
+                chunk_offsets: [one.1 + step.to_f64() * 2.0], frame_duration: 0.5
+            }
+            let voice = awaaz.speakers.TimedEmbedding {
+                chunk_index: 0, speaker_index: 0, start_frame: 0, end_frame: 4, frame_weights: [], start_time: 0.0, end_time: 0.0
+                embedding256: one.0.clone(), rho128: []
+            }
+            live.take(awaaz.speakers.WindowAnalysis.of_segmentation(window, [voice]))
+        }
+    }
+    live
+}
+fn two_voices() -> awaaz.speakers.LiveVoices { voices_heard([([1.0f32, 0.0, 0.0], 0.0), ([0.0f32, 1.0, 0.0], 100.0)]) }
+fn MeetingExcerpt.hears(mut e: MeetingExcerpt, start: f64) {
+    e.add([awaaz.meetings.HeardLine { track: .Call, start, end: start + 1.0, words: [], text: "hello", level: 0.2f32, phrase: .None }], [])
+}
+fn two_lines() -> MeetingExcerpt {
+    let e = MeetingExcerpt.new()
+    e.hears(10.0)
+    e.hears(110.0)
+    e
+}
+fn second_voice(name: str) -> KnownVoices { KnownVoices.new([awaaz.store.Voiceprint { name: name.clone(), embedding: [0.0f32, 1.0, 0.0], speech: 60.0 }]) }
+fn row_names(e: MeetingExcerpt) -> Vec<str> { [row.name() ?? "-" for row in e.rows] }
+
+// ADR 0016 D26
+test "a voiceprint names the lines of the voice it matches" {
+    let e = two_lines()
+    assert e.label(two_voices(), second_voice("Cy Lindqvist"))
+    assert row_names(e) == ["-", "Cy Lindqvist"]
+}
+
+// ADR 0016 D26
+test "Meet then a voiceprint then the calendar name" {
+    let e = two_lines()
+    let _ = e.label(two_voices(), second_voice("Cy Lindqvist"))
+    assert e.invite(.Some("Tamsin Hale"))
+    // The voiceprint names its own voice, the calendar only the voice nothing named.
+    assert row_names(e) == ["Tamsin Hale", "Cy Lindqvist"]
+    e.rows[1].settled = .Some("Odile Brun")
+    assert e.rows[1].name() == .Some("Odile Brun")
+}
+
+// ADR 0016 D26
+test "a voiceprint of the invitee keeps the calendar from naming another voice" {
+    let e = two_lines()
+    assert e.invite(.Some("Tamsin Hale"))
+    assert row_names(e) == ["Tamsin Hale", "Tamsin Hale"]
+    let _ = e.label(two_voices(), second_voice("Tamsin Hale"))
+    assert row_names(e) == ["-", "Tamsin Hale"]
+}
+
+// ADR 0017 D55
+test "once Meet names a line the calendar names no other" {
+    let e = two_lines()
+    assert e.invite(.Some("Tamsin Hale"))
+    assert e.name(marks_of([a_mark("Tam Hale", 10.0, 11.0)]))
+    assert row_names(e) == ["Tam Hale", "-"]
+    e.hears(200.0)
+    assert row_names(e) == ["Tam Hale", "-", "-"]
+}
+
+// ADR 0017 D55
+test "Meet's roster leaves the calendar name only for one other person" {
+    let invited: Option<str> = .Some("Tamsin Hale")
+    let meet = awaaz.meetings.MeetSignals.new()
+    assert invited_name(invited, .None) == .Some("Tamsin Hale")
+    assert invited_name(invited, .Some(meet)) == .Some("Tamsin Hale")
+    meet.list(["You", "Tam Hale"], .None)
+    assert invited_name(invited, .Some(meet)) == .Some("Tamsin Hale")
+    meet.list(["You", "Tam Hale", "Ines Okafor"], .None)
+    assert invited_name(invited, .Some(meet)) is .None
+    meet.list(["You", "Tam Hale"], .None)
+    // Anyone the call ever listed counts.
+    assert invited_name(invited, .Some(meet)) is .None
+}
