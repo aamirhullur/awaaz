@@ -1,0 +1,882 @@
+namespace awaaz.parakeet
+
+// TrackTakeTests.swift
+
+priv struct SaidWord {
+    text: str
+    start: f64
+    end: f64
+}
+
+priv struct SaidPhrase {
+    start: f64
+    end: f64
+    words: Vec<SaidWord>
+}
+
+const SAID_GAPS: [f64; 10] = [0.1, 0.12, 0.35, 0.1, 0.18, 0.5, 0.11, 0.25, 0.1, 0.4]
+
+priv fn said_name(index: u64) -> str {
+    let out = "w"
+    let rest = index
+    loop {
+        out.push_byte((97 + rest % 26).to_u8())
+        rest /= 26
+        if rest == 0 { return out }
+    }
+}
+
+priv fn said(from: f64, to: f64, first: u64, has_period: bool) -> SaidPhrase {
+    let words: Vec<SaidWord> = []
+    let at = from + 0.2
+    let index = first
+    while at + 0.3 <= to - 0.2 {
+        words.push(SaidWord { text: said_name(index), start: at, end: at + 0.3 })
+        at += 0.3 + SAID_GAPS[index % 10]
+        index += 1
+    }
+    let end = to
+    let n = words.len()
+    if n > 0 {
+        if has_period { words[n - 1].text.push(".") }
+        end = words[n - 1].end + 0.2
+    }
+    SaidPhrase { start: from, end, words }
+}
+
+/// The words' letters alone, in lowercase.
+priv fn keys_of(words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words { out.push(w.lower().replace(".", "")) }
+    out
+}
+
+priv fn texts_of(phrases: [SaidPhrase]) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in phrases { for w in p.words { out.push(w.text.clone()) } }
+    out
+}
+
+/// A call whose phrases the pause detector opens and ends a little late, heard by an engine that places words a little late.
+priv struct TestCall {
+    take: TrackTake = TrackTake { }
+    said: Vec<SaidPhrase>
+    lags: Vec<f64> = [0.04]
+    context: f64 = 0.0
+    at: f64 = 0.0
+    hears: bool = true
+    runs: Vec<TrackWindow> = []
+    segments: Vec<(TrackSegment, f64)> = []
+    pending: Vec<(f64, bool, f64)> = []
+}
+
+priv fn call_of(phrases: Vec<SaidPhrase>) -> TestCall {
+    let call = TestCall { said: phrases.clone() }
+    for p in phrases {
+        call.pending.push((p.start + 0.3, true, p.start))
+        call.pending.push((p.end + 0.4, false, p.end))
+    }
+    call
+}
+
+priv fn TestCall.engine_hears(mut c: TestCall, window: TrackWindow) -> awaaz.speech.HeardPiece {
+    let lag = c.lags[c.runs.len() % c.lags.len()]
+    let length = window.samples.len().to_f64() / 16_000.0
+    let words: Vec<awaaz.core.HeardWord> = []
+    for p in c.said {
+        for w in p.words {
+            if w.start < window.start() || w.end > window.end() { continue }
+            let text = if w.start - window.start() >= c.context { w.text.clone() } else { "${w.text}?" }
+            words.push(awaaz.core.HeardWord {
+                text, start: std.f64.min(w.start + lag - window.start(), length),
+                end: std.f64.min(w.end + lag - window.start(), length), confidence: 0.9, alternatives: [],
+            })
+        }
+    }
+    c.runs.push(window.clone())
+    awaaz.speech.HeardPiece { words }
+}
+
+priv fn TestCall.play(mut c: TestCall, end: f64, step: f64) {
+    while c.at < end - 1e-9 {
+        let next = std.f64.min(end, c.at + step)
+        c.take.add(hush(next - c.at), c.at)
+        c.at = next
+        while !c.pending.is_empty() && c.pending[0].0 <= c.at {
+            let (_, opens, time) = c.pending[0]
+            c.pending = c.pending[1..].to_vec()
+            if opens { let _ = c.take.open(time) } else { c.take.end_phrase(time) }
+        }
+        if c.hears { c.hear_all() }
+    }
+}
+
+priv fn TestCall.hear_all(mut c: TestCall) {
+    let given: u64 = 0
+    loop {
+        let window = c.take.next() ?? return
+        given += 1
+        assert given <= 200
+        let piece = c.engine_hears(window)
+        match move c.take.heard(piece, window) {
+            .Some(segment) => { c.segments.push((segment, c.at)) }
+            .None => {}
+        }
+    }
+}
+
+priv fn TestCall.words(c: TestCall) -> Vec<str> {
+    let out: Vec<str> = []
+    for made in c.segments { for w in made.0.words { out.push(w.text.clone()) } }
+    out
+}
+
+priv fn hush(seconds: f64) -> Vec<f32> { Vec.filled(awaaz.audio.rounded(seconds * 16_000.0).to_u64(), 0.0f32) }
+
+priv fn heard_at(words: Vec<(str, f64, f64)>, offset: f64) -> awaaz.speech.HeardPiece {
+    let out: Vec<awaaz.core.HeardWord> = []
+    for w in words {
+        out.push(awaaz.core.HeardWord { text: w.0.clone(), start: w.1 - offset, end: w.2 - offset, confidence: 0.9, alternatives: [] })
+    }
+    awaaz.speech.HeardPiece { words: out }
+}
+
+priv fn heard_in(words: Vec<(str, f64, f64)>, window: TrackWindow) -> awaaz.speech.HeardPiece { heard_at(words, window.start()) }
+
+/// What of `words` the window holds whole.
+priv fn inside(words: Vec<(str, f64, f64)>, window: TrackWindow) -> awaaz.speech.HeardPiece {
+    let out: Vec<(str, f64, f64)> = []
+    for w in words { if w.1 >= window.start() && w.2 <= window.end() { out.push((w.0.clone(), w.1, w.2)) } }
+    heard_in(out, window)
+}
+
+priv fn made_texts(made: Option<TrackSegment>) -> Vec<str> {
+    let out: Vec<str> = []
+    if made is .Some(segment) { for w in segment.words { out.push(w.text.clone()) } }
+    out
+}
+
+priv fn no_words() -> awaaz.speech.HeardPiece { awaaz.speech.HeardPiece { } }
+
+const ONE_SAMPLE: f64 = 1.0 / 16_000.0
+
+// ADR 0002 D185
+test "a phrase's end makes every word final in one window" {
+    let p = said(3.0, 6.0, 0, true)
+    let call = call_of([p.clone()])
+    call.play(8.0, 1.0)
+    assert call.runs.len() == 1
+    let window = call.runs[0]
+    assert window.kind == .Last
+    assert (window.end() - p.end).abs() < 0.001
+    assert window.start() <= p.start - 2.0
+    assert call.segments.len() == 1
+    let segment = call.segments[0].0
+    assert call.words() == texts_of([p.clone()])
+    assert (segment.start - p.start).abs() < 0.001 && (segment.end - p.end).abs() < 0.001
+    for w in segment.words { assert w.start >= segment.start && w.end <= segment.end }
+    assert call.take.is_empty() && call.take.unsettled().is_none()
+}
+
+// ADR 0002 D188
+test "the next phrase is heard with the one before and keeps only its own words" {
+    let first = said(1.0, 4.0, 0, true)
+    let second = said(5.0, 8.0, 20, true)
+    let call = call_of([first.clone(), second.clone()])
+    call.play(10.0, 1.0)
+    let window = call.runs[call.runs.len() - 1]
+    assert window.start() < first.end
+    assert (window.start() - (second.start - 2.0)).abs() < 0.001
+    assert call.segments.len() == 2
+    assert call.segments[0].0.words.len() == first.words.len()
+    assert call.segments[1].0.words.len() == second.words.len()
+    assert keys_of(call.words()) == keys_of(texts_of([first.clone(), second.clone()]))
+    assert call.segments[1].0.start >= first.end
+}
+
+test "a long phrase turns final in steps, losing and doubling no word" {
+    for seconds in [13.0f64, 25.0, 40.0, 75.0] {
+        let p = said(2.0, 2.0 + seconds, 0, true)
+        let call = call_of([p.clone()])
+        call.play(p.end + 3.0, 1.0)
+        assert call.words() == texts_of([p.clone()])
+        let rolling: u64 = 0
+        for run in call.runs {
+            if run.kind == .Rolling { rolling += 1 }
+            assert run.samples.len() <= 239_360
+        }
+        assert rolling >= (seconds / 15.0).to_u64()
+        let n = call.segments.len()
+        assert n >= (seconds / 15.0).to_u64() + 1
+        for i in 1..n { assert (call.segments[i - 1].0.end - call.segments[i].0.start).abs() < 0.001 }
+        for i in 0..n - 1 {
+            let words = call.segments[i].0.words
+            assert words[words.len() - 1].end <= call.segments[i].1 - 2.0 + 0.05
+        }
+    }
+}
+
+test "words whose emission moves between windows are kept once" {
+    let first = said(1.0, 50.0, 0, true)
+    let more = said(51.0, 55.0, 200, true)
+    let call = call_of([first.clone(), more.clone()])
+    call.lags = [0.04, 0.12, 0.0, 0.1]
+    call.play(58.0, 1.0)
+    assert keys_of(call.words()) == keys_of(texts_of([first.clone(), more.clone()]))
+}
+
+// ADR 0002 D186
+test "an engine that fell behind hears a long phrase in several windows after it ends" {
+    let first = said(1.0, 41.0, 0, true)
+    let after = said(43.0, 45.0, 100, true)
+    let call = call_of([first.clone(), after.clone()])
+    call.hears = false
+    call.play(47.0, 1.0)
+    assert call.runs.is_empty()
+    call.hear_all()
+    assert keys_of(call.words()) == keys_of(texts_of([first.clone(), after.clone()]))
+    let parts: u64 = 0
+    for run in call.runs {
+        if run.kind == .Part { parts += 1 }
+        if run.kind != .Rolling { assert run.samples.len().to_i64() <= END_WINDOW }
+    }
+    assert parts >= 2
+}
+
+// ADR 0002 D187
+test "a skip ends the phrase there, and the next is heard with no context before it" {
+    let cut = said(1.0, 9.0, 0, false)
+    let next = said(12.5, 15.0, 50, true)
+    let call = call_of([cut.clone(), next.clone()])
+    call.play(6.0, 1.0)
+    call.take.cut(5.0)
+    call.hear_all()
+    let kept: Vec<str> = []
+    for w in cut.words { if w.end <= 5.0 { kept.push(w.text.clone()) } }
+    assert keys_of(call.words()) == kept
+    call.at = 12.0
+    call.play(17.0, 1.0)
+    for w in next.words { kept.push(w.text.clone()) }
+    assert keys_of(call.words()) == keys_of(kept)
+    assert call.runs[call.runs.len() - 1].start() >= 12.0
+}
+
+test "a skip that reaches back past a phrase's start forgets it" {
+    let call = call_of([said(4.0, 7.0, 0, true)])
+    call.play(6.0, 1.0)
+    call.take.cut(3.5)
+    call.at = 9.0
+    call.play(12.0, 1.0)
+    assert call.segments.is_empty()
+    assert call.runs.is_empty()
+    assert call.take.is_empty()
+}
+
+// ADR 0002 D187
+test "a mark arriving within the pause never finds committed words after it" {
+    let call = call_of([said(1.0, 60.0, 0, true)])
+    call.play(63.0, 0.2)
+    assert call.segments.len() >= 4
+    for made in call.segments { for w in made.0.words { assert w.start < made.1 - 0.6 } }
+}
+
+test "the unsettled time moves with each commit" {
+    let p = said(2.0, 40.0, 0, true)
+    let call = call_of([p.clone()])
+    call.play(3.0, 1.0)
+    assert call.take.unsettled() == .Some(p.start)
+    call.play(20.0, 1.0)
+    assert call.take.unsettled() == .Some(call.segments[call.segments.len() - 1].0.end)
+    call.play(43.0, 1.0)
+    assert call.take.unsettled() == .None
+}
+
+test "a short gap is heard as silence and a long one breaks the chain" {
+    let take = TrackTake.new()
+    let tenth: Vec<f32> = Vec.filled(48_000, 0.1f32)
+    let fifth: Vec<f32> = Vec.filled(48_000, 0.2f32)
+    let third: Vec<f32> = Vec.filled(32_000, 0.3f32)
+    take.add(tenth, 0.0)
+    take.add(fifth, 3.05)
+    let _ = take.open(1.0)
+    take.end_phrase(5.0)
+    let window = take.next().get()?
+    assert window.start() == 0.0
+    assert window.samples.len() == 80_000
+    assert window.samples[50_000] == 0.2 && window.samples[48_400] == 0.0
+    let _ = take.heard(no_words(), window)
+    take.add(third, 7.0)
+    let _ = take.open(7.2)
+    take.end_phrase(8.5)
+    let after = take.next().get()?
+    assert after.start() == 7.0
+    for x in after.samples { assert x == 0.3 }
+}
+
+test "a phrase with no words still turns final as a stretch" {
+    let take = TrackTake.new()
+    take.add(hush(4.0), 0.0)
+    let _ = take.open(1.0)
+    take.end_phrase(3.0)
+    let window = take.next().get()?
+    let segment = take.heard(no_words(), window).get()?
+    assert segment.words.is_empty()
+    assert segment.start == 1.0 && segment.end == 3.0
+    assert take.is_empty()
+}
+
+test "between phrases it holds one window of audio" {
+    let take = TrackTake.new()
+    for second in 0..120u64 { take.add(hush(1.0), second.to_f64()) }
+    assert take.seconds() <= 14.96 + 1.0
+    assert take.next().is_none()
+}
+
+test "a failed end loses only its phrase" {
+    let lost = said(1.0, 4.0, 0, true)
+    let kept = said(5.0, 8.0, 30, true)
+    let call = call_of([lost.clone(), kept.clone()])
+    call.hears = false
+    call.play(10.0, 1.0)
+    let failed = call.take.next().get()?
+    assert (call.take.drop_window(failed) - (lost.end - lost.start)).abs() < 0.001
+    call.hear_all()
+    assert keys_of(call.words()) == keys_of(texts_of([kept.clone()]))
+}
+
+// ADR 0017 D2
+test "a take over its limit drops its oldest phrases until it fits" {
+    let first = said(1.0, 4.0, 0, true)
+    let second = said(30.0, 33.0, 30, true)
+    let third = said(60.0, 63.0, 60, true)
+    let call = call_of([first.clone(), second.clone(), third.clone()])
+    call.hears = false
+    call.play(66.0, 1.0)
+    let lost = call.take.hold(20.0)
+    assert call.take.seconds() <= 20.0
+    assert (lost - ((first.end - first.start) + (second.end - second.start))).abs() < 0.001
+    call.hear_all()
+    assert keys_of(call.words()) == keys_of(texts_of([third.clone()]))
+}
+
+// ADR 0017 D2
+test "an open phrase over the limit keeps its newest window" {
+    let call = call_of([said(1.0, 60.0, 0, true)])
+    call.hears = false
+    call.play(40.0, 1.0)
+    assert call.take.hold(5.0) > 20.0
+    assert call.take.seconds() < 14.96 + 2.0 + 0.1
+    assert call.take.hold(5.0) == 0.0
+}
+
+// ADR 0002 D185
+test "a long phrase the engine hears nothing in moves on as audio arrives" {
+    let take = TrackTake.new()
+    take.add(hush(17.0), 0.0)
+    let _ = take.open(0.0)
+    let given: u64 = 0
+    for second in 16..90u64 {
+        if second > 16 { take.add(hush(1.0), second.to_f64()) }
+        let step: u64 = 0
+        while step < 50 {
+            let window = take.next() ?? break
+            step += 1
+            given += 1
+            let _ = take.heard(no_words(), window)
+        }
+        assert step < 50
+    }
+    assert given < 60
+    assert (take.unsettled() ?? 0.0) >= 90.0 - 14.96 - 12.0
+    assert take.seconds() < 2.0 * 14.96
+}
+
+// ADR 0002 D185
+test "a long phrase with no gap between its words moves on, losing and doubling no word" {
+    let words: Vec<SaidWord> = []
+    let at: f64 = 1.2
+    while at + 0.3 <= 59.8 {
+        words.push(SaidWord { text: said_name(words.len()), start: at, end: at + 0.3 })
+        at += 0.3
+    }
+    let p = SaidPhrase { start: 1.0, end: 60.0, words }
+    let call = call_of([p.clone()])
+    call.play(64.0, 0.5)
+    assert keys_of(call.words()) == keys_of(texts_of([p.clone()]))
+    assert call.runs.len() < 60
+    for run in call.runs { assert run.samples.len() <= 239_360 }
+}
+
+// ADR 0002 D187
+test "what the engine heard from audio a skip then cut is never kept" {
+    let take = TrackTake.new()
+    take.add(hush(9.0), 0.0)
+    let _ = take.open(5.0)
+    take.end_phrase(8.0)
+    let given = take.next().get()?
+    assert given.end() > 7.9
+    take.cut(7.9)
+    assert take.heard(heard_in([("Keep", 5.5, 5.8), ("this", 6.0, 6.3), ("dictated", 7.88, 7.96)], given), given).is_none()
+    assert take.drop_window(given) == 0.0
+    let again = take.next().get()?
+    assert again.end() <= 7.9 + ONE_SAMPLE
+    assert made_texts(take.heard(heard_in([("Keep", 5.5, 5.8), ("this", 6.0, 6.3)], again), again)) == ["Keep", "this"]
+    assert take.is_empty()
+}
+
+test "a skip after the window's end leaves what the engine heard" {
+    let take = TrackTake.new()
+    take.add(hush(4.0), 0.0)
+    let _ = take.open(1.0)
+    take.end_phrase(3.0)
+    let given = take.next().get()?
+    take.add(hush(2.0), 4.0)
+    take.cut(5.0)
+    assert made_texts(take.heard(heard_in([("Fine", 1.5, 1.8)], given), given)) == ["Fine"]
+}
+
+// ADR 0002 D188
+test "a repeated word just after a rolling commit is kept" {
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let rolling = take.next().get()?
+    assert rolling.kind == .Rolling
+    assert made_texts(take.heard(heard_in(
+        [("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 10.0), ("go", 10.3, 10.5), ("now", 10.7, 11.0)], rolling), rolling))
+        == ["Get", "ready", "go"]
+    take.add(hush(1.0), 12.0)
+    take.end_phrase(12.9)
+    let last = take.next().get()?
+    assert last.kind == .Last
+    assert made_texts(take.heard(heard_in(
+        [("got", 9.0, 9.3), ("red", 9.35, 9.7), ("go", 10.3, 10.5), ("now", 10.7, 11.0), ("then.", 11.2, 11.5)], last), last))
+        == ["go", "now", "then."]
+}
+
+// ADR 0002 D188
+test "a kept word the next window hears as two pieces at one start is not kept again" {
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let rolling = take.next().get()?
+    assert made_texts(take.heard(heard_in(
+        [("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("go", 9.8, 9.82), ("now", 10.1, 10.4)], rolling), rolling)) == ["Get", "ready", "go"]
+    take.add(hush(1.0), 12.0)
+    take.end_phrase(12.9)
+    let last = take.next().get()?
+    assert made_texts(take.heard(heard_in(
+        [("Get", 9.0, 9.3), ("ready", 9.35, 9.7), ("g", 9.88, 9.9), ("o", 9.88, 9.95), ("now", 10.1, 10.4)], last), last)) == ["now"]
+}
+
+// ADR 0003 D196
+test "audio that resumes exactly the longest fill later is heard as silence" {
+    let take = TrackTake.new()
+    take.add(hush(3.0), 0.0)
+    take.add(hush(1.0), 3.1)
+    assert take.seconds() == 4.1
+    let broken = TrackTake.new()
+    broken.add(hush(3.0), 0.0)
+    broken.add(hush(1.0), 3.1 + 2.0 / 16_000.0)
+    assert broken.seconds() == 4.0
+}
+
+// ADR 0002 D185
+test "a short phrase is heard with the two seconds before it" {
+    let take = TrackTake.new()
+    for second in 0..21u64 { take.add(hush(1.0), second.to_f64()) }
+    let _ = take.open(20.0)
+    take.end_phrase(20.5)
+    let window = take.next().get()?
+    assert window.kind == .Last
+    assert (window.start() - 18.0).abs() < ONE_SAMPLE
+    assert (window.end() - 20.5).abs() < ONE_SAMPLE
+}
+
+// ADR 0002 D185
+test "a word that crosses a part's margin is heard whole by the next window" {
+    let words: Vec<(str, f64, f64)> = [("Hold", 0.5, 0.8), ("on", 12.8, 13.12)]
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let rolling = take.next().get()?
+    assert rolling.kind == .Rolling
+    let kept = made_texts(take.heard(heard_in([("Hold", 0.5, 0.8)], rolling), rolling))
+    assert kept.is_empty()
+    take.add(hush(3.1), 12.0)
+    let part = take.next().get()?
+    assert part.kind == .Part && part.end() < 15.0
+    for w in made_texts(take.heard(heard_in(words, part), part)) { kept.push(w.clone()) }
+    take.end_phrase(13.32)
+    for _ in 0..10u64 {
+        let window = take.next() ?? break
+        for w in made_texts(take.heard(inside(words, window), window)) { kept.push(w.clone()) }
+    }
+    assert kept == ["Hold", "on"]
+}
+
+// ADR 0002 D188
+test "a word emitted in the last window's padding is not kept again by the next phrase" {
+    let take = TrackTake.new()
+    take.add(hush(2.2), 0.0)
+    let _ = take.open(0.8)
+    take.end_phrase(2.2)
+    let first = take.next().get()?
+    assert first.kind == .Last && first.end() == 2.2
+    assert made_texts(take.heard(heard_in([("Yes", 1.0, 1.4), ("sir", 2.2, 2.2)], first), first)) == ["Yes", "sir"]
+    take.add(hush(1.4), 2.2)
+    let _ = take.open(2.4)
+    take.end_phrase(3.4)
+    let second = take.next().get()?
+    assert second.start() <= 1.8
+    assert made_texts(take.heard(heard_in([("Yes", 1.0, 1.4), ("sir", 2.48, 2.5), ("now", 2.6, 3.2)], second), second)) == ["now"]
+}
+
+// ADR 0002 D188
+test "a word said three times across a rolling commit is kept by its place, not its text" {
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let rolling = take.next().get()?
+    assert rolling.kind == .Rolling
+    assert made_texts(take.heard(heard_in(
+        [("ready", 9.0, 9.35), ("go", 9.4, 9.6), ("go", 9.64, 9.8), ("go", 10.1, 10.3), ("now", 10.5, 10.8)], rolling), rolling))
+        == ["ready", "go", "go"]
+    take.add(hush(1.0), 12.0)
+    take.end_phrase(11.1)
+    let last = take.next().get()?
+    assert last.kind == .Last
+    assert made_texts(take.heard(heard_in([("go", 9.7, 9.86), ("go", 10.0, 10.2), ("now", 10.5, 10.8)], last), last)) == ["go", "now"]
+}
+
+// ADR 0002 D185
+test "a word ending exactly at the margin is committed" {
+    let take = TrackTake.new()
+    let first = 16_708.0 / 16_000.0
+    take.add(hush(14.96), first)
+    let _ = take.open(first)
+    let window = take.next().get()?
+    assert window.kind == .Part
+    assert window.samples.len() == 239_360
+    assert made_texts(take.heard(heard_at([("one", 12.46, 12.96), ("two", 13.3, 13.6)], 0.0), window)) == ["one"]
+}
+
+// ADR 0002 D187
+test "a cut exactly at a window's end leaves what the engine heard" {
+    let take = TrackTake.new()
+    take.add(hush(15.0), ONE_SAMPLE)
+    let _ = take.open(ONE_SAMPLE)
+    let window = take.next().get()?
+    assert window.samples.len() == 239_360
+    take.cut(239_361.0 / 16_000.0)
+    assert !made_texts(take.heard(heard_at([("Still", 1.0, 1.4), ("here", 2.0, 2.4)], 0.0), window)).is_empty()
+}
+
+// ADR 0002 D188
+test "a word right after a gap is kept whichever arrives first" {
+    for is_heard_before in [true, false] {
+        let take = TrackTake.new()
+        take.add(hush(2.0), 0.0)
+        let _ = take.open(0.5)
+        take.end_phrase(2.0)
+        let first = take.next().get()?
+        if is_heard_before { let _ = take.heard(heard_in([("Hi", 1.0, 1.5)], first), first) }
+        take.add(hush(1.0), 2.15)
+        if !is_heard_before { let _ = take.heard(heard_in([("Hi", 1.0, 1.5)], first), first) }
+        let _ = take.open(2.15)
+        take.end_phrase(3.15)
+        let second = take.next().get()?
+        assert (second.start() - 2.15).abs() < ONE_SAMPLE
+        assert made_texts(take.heard(heard_in([("there", 2.2, 2.6)], second), second)) == ["there"]
+    }
+}
+
+// ADR 0002 D188
+test "a soft word at a phrase's end its last window missed is kept once by the next" {
+    let take = TrackTake.new()
+    take.add(hush(3.4), 0.0)
+    let _ = take.open(1.0)
+    take.end_phrase(3.0)
+    let first = take.next().get()?
+    assert first.kind == .Last && first.end() == 3.0
+    assert made_texts(take.heard(heard_in([("Yes", 1.2, 1.6), ("sure", 2.2, 2.6)], first), first)) == ["Yes", "sure"]
+    take.add(hush(2.0), 3.4)
+    let _ = take.open(3.2)
+    take.end_phrase(4.6)
+    let second = take.next().get()?
+    assert made_texts(take.heard(heard_in(
+        [("Yes", 1.2, 1.6), ("sure", 2.28, 2.6), ("too", 2.9, 3.1), ("then", 3.4, 3.8)], second), second)) == ["too", "then"]
+}
+
+// ADR 0002 D188
+test "a soft word just before a phrase's first voice is kept" {
+    let take = TrackTake.new()
+    take.add(hush(6.0), 0.0)
+    let _ = take.open(1.0)
+    take.end_phrase(3.0)
+    let first = take.next().get()?
+    let _ = take.heard(heard_in([("Yes", 1.2, 1.6), ("sure", 2.2, 2.6)], first), first)
+    let _ = take.open(3.8)
+    take.end_phrase(5.2)
+    let second = take.next().get()?
+    assert made_texts(take.heard(heard_in([("sure", 2.2, 2.6), ("so", 3.7, 3.9), ("then", 4.0, 4.5)], second), second)) == ["so", "then"]
+}
+
+// ADR 0002 D188
+test "a rolling commit needs a gap twice the jitter" {
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let rolling = take.next().get()?
+    assert take.heard(heard_in([("Hold", 8.0, 8.4), ("the", 8.6, 8.8), ("line", 8.9, 9.3)], rolling), rolling).is_none()
+    take.add(hush(2.0), 12.0)
+    let again = take.next().get()?
+    assert made_texts(take.heard(heard_in([("Hold", 8.0, 8.4), ("the", 8.64, 8.8), ("line", 8.9, 9.3)], again), again)) == ["Hold"]
+}
+
+// ADR 0002 D188
+test "two words placed at one start are never split by a part's commit" {
+    let words: Vec<(str, f64, f64)> = [("a", 12.5, 12.6), ("lot", 12.5, 12.9), ("more.", 13.0, 13.4)]
+    let take = TrackTake.new()
+    let _ = take.open(0.0)
+    take.add(hush(17.0), 0.0)
+    take.end_phrase(16.0)
+    let kept: Vec<str> = []
+    let given: u64 = 0
+    while given < 10 {
+        let window = take.next() ?? break
+        given += 1
+        for w in made_texts(take.heard(inside(words, window), window)) { kept.push(w.clone()) }
+    }
+    assert given == 2
+    assert kept == ["a", "lot", "more."]
+}
+
+// ADR 0002 D185
+test "a part's first word that runs past its margin is kept" {
+    let words: Vec<(str, f64, f64)> = [("Mmm", 0.0, 13.0), ("right.", 13.2, 13.6)]
+    let take = TrackTake.new()
+    let _ = take.open(0.0)
+    take.add(hush(17.0), 0.0)
+    take.end_phrase(16.0)
+    let kept: Vec<str> = []
+    for _ in 0..10u64 {
+        let window = take.next() ?? break
+        for w in made_texts(take.heard(inside(words, window), window)) { kept.push(w.clone()) }
+    }
+    assert kept == ["Mmm", "right."]
+}
+
+// ADR 0002 D185
+test "a phrase ended ahead of its audio waits for the audio" {
+    let take = TrackTake.new()
+    take.add(hush(2.0), 0.0)
+    let _ = take.open(0.5)
+    take.end_phrase(2.6)
+    assert take.next().is_none()
+    assert !take.is_due()
+    take.add(hush(1.0), 2.0)
+    let window = take.next().get()?
+    assert window.kind == .Last && (window.end() - 2.6).abs() < ONE_SAMPLE
+    assert made_texts(take.heard(heard_in([("Wait", 0.6, 1.0), ("here", 2.1, 2.5)], window), window)) == ["Wait", "here"]
+}
+
+// ADR 0002 D185
+test "a track that ended hears its last phrase with the audio it has" {
+    let take = TrackTake.new()
+    take.add(hush(2.0), 0.0)
+    let _ = take.open(0.5)
+    take.end_phrase(2.6)
+    take.finish()
+    let window = take.next().get()?
+    assert window.kind == .Last && window.end() == 2.0
+    let open = TrackTake.new()
+    open.add(hush(2.0), 0.0)
+    let _ = open.open(0.5)
+    open.finish()
+    assert open.next().get()?.end() == 2.0
+}
+
+// ADR 0002 D185
+test "a word just after a commit is heard with the two seconds before it" {
+    let p = said(3.0, 40.0, 0, true)
+    let call = call_of([p.clone()])
+    call.context = 1.5
+    call.play(43.0, 1.0)
+    let rolling: u64 = 0
+    for run in call.runs { if run.kind == .Rolling { rolling += 1 } }
+    assert rolling >= 2
+    assert call.words() == texts_of([p.clone()])
+}
+
+// ADR 0002 D185
+test "a sentence end early in a long turn gives way to a wider gap later" {
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let rolling = take.next().get()?
+    let words: Vec<(str, f64, f64)> = [("Sure.", 0.6, 1.0)]
+    for step in 0..20u64 {
+        let start = 1.3 + 0.4 * step.to_f64()
+        words.push(("go", start, start + 0.3))
+    }
+    words.push(("then", 9.8, 10.1))
+    words.push(("we", 10.2, 10.5))
+    let made = take.heard(heard_in(words, rolling), rolling).get()?
+    assert made.words.len() == 21
+    assert (made.end - 9.5).abs() < 0.01
+}
+
+// ADR 0002 D185
+test "a long turn's line ends in its later half rather than at a wider gap early" {
+    let take = TrackTake.new()
+    take.add(hush(14.0), 0.0)
+    let _ = take.open(2.0)
+    let rolling = take.next().get()?
+    assert rolling.kind == .Rolling
+    let words: Vec<(str, f64, f64)> = [("so", 2.2, 2.5), ("we", 2.6, 2.9), ("shipped", 3.0, 3.5)]
+    for step in 0..12u64 {
+        let start = 4.2 + 0.4 * step.to_f64()
+        words.push(("go", start, start + 0.35))
+    }
+    let more: Vec<(str, f64, f64)> = [("and", 9.3, 9.6), ("then", 10.0, 10.3), ("we", 10.35, 10.6), ("wait", 10.65, 11.0)]
+    for w in more { words.push((w.0.clone(), w.1, w.2)) }
+    let made = made_texts(take.heard(heard_in(words, rolling), rolling))
+    assert made.len() == 16
+    assert made[2] == "shipped" && made[14] == "go" && made[15] == "and"
+}
+
+// ADR 0002 D185
+test "a gapless turn from the call's start moves on at 14 seconds as one with context does" {
+    let take = TrackTake.new()
+    take.add(hush(12.0), 0.0)
+    let _ = take.open(0.0)
+    let words: Vec<(str, f64, f64)> = []
+    for i in 0..70u64 { words.push((said_name(i), 0.2 * i.to_f64(), 0.2 * i.to_f64() + 0.2)) }
+    let rolling = take.next().get()?
+    assert rolling.kind == .Rolling
+    assert take.heard(inside(words, rolling), rolling).is_none()
+    take.add(hush(2.0), 12.0)
+    let retry = take.next().get()?
+    assert retry.kind == .Part
+    assert made_texts(take.heard(inside(words, retry), retry))[0] == words[0].0
+}
+
+// ADR 0002 D185
+test "a sentence end before a closing quote or bracket ends the line" {
+    let marks: Vec<str> = ["today.\"", "today.)", "today?]", "today!'"]
+    for mark in marks {
+        let take = TrackTake.new()
+        take.add(hush(12.0), 0.0)
+        let _ = take.open(0.0)
+        let rolling = take.next().get()?
+        let made = made_texts(take.heard(heard_in([
+            ("We", 6.0, 6.3), ("ship", 6.4, 6.7), (mark.clone(), 6.8, 7.2), ("Then", 7.5, 7.8), ("we", 7.9, 8.1), ("wait", 8.7, 9.0),
+            ("for", 9.1, 9.3), ("it", 10.6, 10.8),
+        ], rolling), rolling))
+        assert made == ["We", "ship", mark.clone()]
+    }
+}
+
+// ADR 0002 D156
+test "a phrase after a quoted sentence end starts with a capital" {
+    let take = TrackTake.new()
+    take.add(hush(6.0), 0.0)
+    let _ = take.open(0.5)
+    take.end_phrase(2.0)
+    let _ = take.open(3.0)
+    take.end_phrase(5.0)
+    let first = take.next().get()?
+    let _ = take.heard(heard_in([("ship", 0.7, 1.0), ("today.\"", 1.1, 1.6)], first), first)
+    let second = take.next().get()?
+    assert made_texts(take.heard(heard_in([("then", 3.2, 3.5), ("wait", 3.6, 4.0)], second), second))[0] == "Then"
+}
+
+// ADR 0002 D185
+test "a track that ends before any audio closes its open phrase" {
+    let take = TrackTake.new()
+    let _ = take.open(1.0)
+    take.finish()
+    let window = take.next().get()?
+    assert window.kind == .Last && window.samples.is_empty()
+    assert take.heard(no_words(), window).is_none()
+    assert take.is_empty()
+}
+
+// ADR 0002 D185
+test "a long phrase ended past audio that stopped turns final with the audio it has" {
+    let words: Vec<(str, f64, f64)> = [("Hold", 18.0, 18.4), ("on.", 18.5, 19.0)]
+    let take = TrackTake.new()
+    let _ = take.open(0.0)
+    take.add(hush(20.0), 0.0)
+    take.end_phrase(60.0)
+    take.finish()
+    let kinds: Vec<WindowKind> = []
+    let end: f64 = 0.0
+    while kinds.len() < 10 {
+        let window = take.next() ?? break
+        kinds.push(window.kind)
+        if take.heard(inside(words, window), window) is .Some(made) {
+            end = made.end
+            for w in made.words { assert w.end <= made.end }
+        }
+    }
+    assert kinds == [WindowKind.Part, WindowKind.Last]
+    assert take.is_empty()
+    assert (end - 20.0).abs() < ONE_SAMPLE
+}
+
+// ADR 0002 D188
+test "two close words a part commits between are kept once when the next window moves them" {
+    for shift in [-0.06f64, 0.06] {
+        let take = TrackTake.new()
+        let _ = take.open(0.0)
+        take.add(hush(16.0), 0.0)
+        let part = take.next().get()?
+        assert part.kind == .Part
+        let words: Vec<(str, f64, f64)> = [("go", 12.90, 12.95), ("now", 13.00, 13.30), ("then", 14.0, 14.4)]
+        let kept = made_texts(take.heard(inside(words, part), part))
+        take.add(hush(9.5), 16.0)
+        let rolling = take.next().get()?
+        assert rolling.kind == .Rolling
+        let moved: Vec<(str, f64, f64)> = []
+        for w in words { moved.push((w.0.clone(), w.1 + shift, w.2 + shift)) }
+        moved.push(("we", 18.0, 18.3))
+        moved.push(("wait.", 19.0, 19.4))
+        moved.push(("and", 21.0, 21.3))
+        for w in made_texts(take.heard(inside(moved, rolling), rolling)) { kept.push(w.clone()) }
+        assert kept == ["go", "now", "then", "we", "wait."]
+    }
+}
+
+priv fn keep_all(mut take: TrackTake, words: Vec<(str, f64, f64)>) -> Vec<str> {
+    let kept: Vec<str> = []
+    while kept.len() < 10 {
+        let window = take.next() ?? break
+        for w in made_texts(take.heard(inside(words, window), window)) { kept.push(w.clone()) }
+    }
+    kept
+}
+
+// ADR 0002 D188
+test "a soft word right after a phrase's last word is kept by the next phrase" {
+    let take = TrackTake.new()
+    take.add(hush(3.0), 0.0)
+    let _ = take.open(0.5)
+    take.end_phrase(1.5)
+    let _ = take.open(1.9)
+    take.end_phrase(2.6)
+    assert keep_all(mut take, [("Wait", 0.7, 1.0), ("go", 1.1, 1.3), ("now", 1.35, 1.75), ("then", 2.1, 2.4)]) == ["Wait", "go", "now", "then"]
+}
+
+// ADR 0002 D188
+/// Swift marks the lost "now" as a known issue; the port loses it too.
+test "a soft word more than a pause before the next phrase is lost" {
+    let take = TrackTake.new()
+    take.add(hush(3.5), 0.0)
+    let _ = take.open(0.5)
+    take.end_phrase(1.5)
+    let _ = take.open(2.2)
+    take.end_phrase(2.9)
+    assert keep_all(mut take, [("Wait", 0.7, 1.0), ("go", 1.1, 1.3), ("now", 1.35, 1.75), ("then", 2.4, 2.7)]) == ["Wait", "go", "then"]
+}

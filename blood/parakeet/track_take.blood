@@ -1,0 +1,682 @@
+namespace awaaz.parakeet
+
+// ADR 0002 D185
+/// The take rules for one track of a meeting, heard as one long dictation take that never releases: a phrase's end stands in for the release, every word is kept once by where the engine placed it, and a long phrase commits up to a gap between words every 12 s, as the rolling pass does.
+pub struct TrackTake {
+    priv runs: Vec<TrackRun> = []
+    priv is_broken: bool = true
+    priv phrases: Vec<OpenPhrase> = []
+    priv committed: i64 = 0
+    priv last_text: str = ""
+    priv made: u64 = 0
+    priv cuts_made: u64 = 0
+    priv recent_cuts: Vec<i64> = []
+    priv seam: Option<TrackSeam> = .None
+}
+
+pub const TRACK_SAMPLE_RATE: f64 = 16_000.0
+/// The quarter-second or so of silence the engine hears after a whole take.
+pub const WHOLE_TAKE_SILENCE: f64 = 0.3
+
+const TRACK_WINDOW: i64 = 239_360
+// ADR 0002 D186
+const PADDING: i64 = 4_800
+const END_WINDOW: i64 = TRACK_WINDOW - PADDING
+// ADR 0002 D185
+const LOOKBACK: i64 = 32_000
+const MARGIN: i64 = 32_000
+const CUT_AFTER: i64 = 192_000
+const CUT_RETRY: i64 = 32_000
+// ADR 0002 D188
+const TRACK_JITTER: i64 = 1_920
+const COMMIT_GAP: i64 = 2 * TRACK_JITTER
+const TRACK_REACH: i64 = 9_600
+const ANCHORS: i64 = 3
+// ADR 0003 D196
+const LONGEST_FILL: i64 = 1_600
+// ADR 0002 D187
+const CUTS_KEPT: u64 = 16
+const NEVER: i64 = 0x7FFFFFFFFFFFFFFF
+
+/// What hearing a window decides.
+@derive(Copy, Eq, Show)
+pub enum WindowKind {
+    /// A commit up to a gap between words while the phrase goes on.
+    Rolling
+    /// A part of a phrase too long for one window, committed up to a gap or, with none, up to the margin.
+    Part
+    /// The last of an ended phrase: every word after the commit turns final.
+    Last
+}
+
+/// A stretch of the track for the engine to hear, at most one encoder run long.
+@derive(Eq)
+pub struct TrackWindow {
+    /// The number of the phrase it hears.
+    pub phrase: u64
+    pub kind: WindowKind
+    /// The track's samples from `start` on.
+    pub samples: Vec<f32>
+    priv first: i64
+    priv held: i64
+    priv cuts: u64
+}
+
+/// Seconds from the meeting's start to its first sample.
+pub fn TrackWindow.start(w: TrackWindow) -> f64 { time_of(w.first) }
+/// Seconds from the meeting's start to its end.
+pub fn TrackWindow.end(w: TrackWindow) -> f64 { time_of(w.end_sample()) }
+priv fn TrackWindow.end_sample(w: TrackWindow) -> i64 { w.first + w.samples.len().to_i64() }
+
+/// A word made final, its times in seconds from the meeting's start.
+@derive(Eq, Show)
+pub struct TrackWord {
+    pub text: str
+    pub start: f64
+    pub end: f64
+}
+
+/// A stretch of one phrase that turned final together and its words, kept as one line when it has any.
+@derive(Eq, Show)
+pub struct TrackSegment {
+    pub phrase: u64
+    /// Seconds from the meeting's start: where the phrase or its last commit left off.
+    pub start: f64
+    pub end: f64
+    pub words: Vec<TrackWord>
+}
+
+/// The words with a space between each.
+pub fn TrackSegment.text(s: TrackSegment) -> str {
+    let out = ""
+    for i in 0..s.words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(s.words[i].text)
+    }
+    out
+}
+
+priv struct TrackRun {
+    start: i64
+    samples: Vec<f32>
+}
+
+priv fn TrackRun.end(r: TrackRun) -> i64 { r.start + r.samples.len().to_i64() }
+
+@derive(Copy)
+priv struct OpenPhrase {
+    id: u64
+    start: i64
+    end: Option<i64> = .None
+    done: i64
+    tried_at: Option<i64> = .None
+}
+
+priv struct PlacedWord {
+    text: str
+    start: i64
+    end: i64
+}
+
+/// Where one window's words were cut from the next one's: the words on both sides of it, `kept` of them before it.
+priv struct TrackSeam {
+    at: i64
+    anchors: Vec<(i64, i64)>
+    kept: i64
+    end: i64
+}
+
+@derive(Copy)
+priv struct TrackPlan {
+    phrase: OpenPhrase
+    kind: WindowKind
+    run: Option<u64>
+    first: i64
+    last: i64
+    held: i64
+}
+
+priv fn sample_at(seconds: f64) -> i64 { awaaz.audio.rounded(seconds * TRACK_SAMPLE_RATE).to_i64() }
+priv fn time_of(sample: i64) -> f64 { sample.to_f64() / TRACK_SAMPLE_RATE }
+priv fn least(a: i64, b: i64) -> i64 { if b < a { b } else { a } }
+priv fn most(a: i64, b: i64) -> i64 { if b > a { b } else { a } }
+
+pub fn TrackTake.new() -> TrackTake { TrackTake { } }
+
+/// Seconds of audio held.
+pub fn TrackTake.seconds(t: TrackTake) -> f64 {
+    let count: i64 = 0
+    for run in t.runs { count += run.samples.len().to_i64() }
+    time_of(count)
+}
+
+/// Whether no phrase is open or waits to be heard.
+pub fn TrackTake.is_empty(t: TrackTake) -> bool { t.phrases.is_empty() }
+
+/// The earliest time not final yet: where the oldest unfinished phrase's words not yet committed start; none when every phrase is final.
+pub fn TrackTake.unsettled(t: TrackTake) -> Option<f64> {
+    if t.phrases.is_empty() { .None } else { .Some(time_of(t.phrases[0].done)) }
+}
+
+/// Seconds of phrase audio not final yet, the open phrase's included.
+pub fn TrackTake.unheard(t: TrackTake) -> f64 {
+    let newest = t.newest() ?? return 0.0
+    let total: i64 = 0
+    for phrase in t.phrases { total += most(0, (phrase.end ?? newest) - t.not_final(phrase)) }
+    time_of(total)
+}
+
+/// Whether a window is due to be heard, as `next` would give one.
+pub fn TrackTake.is_due(t: TrackTake) -> bool { t.plan().is_some() }
+
+/// The numbers of the phrases not final yet, oldest first.
+pub fn TrackTake.phrase_numbers(t: TrackTake) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for phrase in t.phrases { out.push(phrase.id) }
+    out
+}
+
+/// Where the newest run ends.
+priv fn TrackTake.newest(t: TrackTake) -> Option<i64> {
+    let n = t.runs.len()
+    if n == 0 { .None } else { .Some(t.runs[n - 1].end()) }
+}
+
+/// Adds the track's samples from `start` seconds on: a gap up to a tenth of a second is heard as silence, a longer one starts the next phrase with no context before it, and samples before the last ones added are dropped.
+pub fn TrackTake.add(mut t: TrackTake, samples: [f32], start: f64) {
+    let first = sample_at(start)
+    let from: u64 = 0
+    if !t.is_broken && !t.runs.is_empty() {
+        let last = t.runs.len() - 1
+        let end = t.runs[last].end()
+        if first < end {
+            from = std.num.min(samples.len(), (end - first).to_u64())
+            first += from.to_i64()
+        }
+        if from == samples.len() { return }
+        if first - end <= LONGEST_FILL {
+            awaaz.audio.append_zeros(mut t.runs[last].samples, (first - end).to_u64())
+            awaaz.audio.append_slice(mut t.runs[last].samples, samples[from..])
+            t.trim()
+            return
+        }
+    }
+    if samples.is_empty() { return }
+    if t.newest() is .Some(end) { t.close(end) }
+    t.runs.push(TrackRun { start: first, samples: samples[from..].to_vec() })
+    // ADR 0002 D188
+    t.committed = least(t.committed, first)
+    t.is_broken = false
+    t.trim()
+}
+
+/// Opens a phrase whose audio starts at `start` seconds and returns its number, unique in the take.
+pub fn TrackTake.open(mut t: TrackTake, start: f64) -> u64 {
+    let first = sample_at(start)
+    t.close(first)
+    t.made += 1
+    t.phrases.push(OpenPhrase { id: t.made, start: first, done: first })
+    t.made
+}
+
+/// Ends the open phrase at `end` seconds, after its last voice.
+pub fn TrackTake.end_phrase(mut t: TrackTake, end: f64) { t.close(sample_at(end)) }
+
+// ADR 0002 D185
+/// Ends the track: the open phrase ends at the last sample added, or at its start when none was, and an ended phrase whose end is past it is heard with the audio there is.
+pub fn TrackTake.finish(mut t: TrackTake) {
+    t.close(t.newest() ?? 0)
+    t.is_broken = true
+}
+
+// ADR 0002 D187
+/// Drops the audio from `time` seconds on, as a skip does when it reaches back: a phrase that started there is forgotten, one open across it ends there, and the next phrase is heard with no context before it.
+pub fn TrackTake.cut(mut t: TrackTake, time: f64) {
+    let at = sample_at(time)
+    t.cuts_made += 1
+    if t.recent_cuts.len() == CUTS_KEPT { t.recent_cuts = t.recent_cuts[1..].to_vec() }
+    t.recent_cuts.push(at)
+    let kept = t.runs.len()
+    while kept > 0 && t.runs[kept - 1].start >= at { kept -= 1 }
+    t.runs.truncate(kept)
+    if kept > 0 && t.runs[kept - 1].end() > at {
+        let length = (at - t.runs[kept - 1].start).to_u64()
+        t.runs[kept - 1].samples.truncate(length)
+    }
+    t.is_broken = true
+    let phrases: Vec<OpenPhrase> = []
+    for phrase in t.phrases {
+        if phrase.start >= at { continue }
+        let p = phrase
+        if (p.end ?? NEVER) > at { p.end = .Some(at) }
+        phrases.push(p)
+    }
+    t.phrases = phrases
+    t.trim()
+}
+
+// ADR 0002 D185
+/// The next window to hear: the oldest phrase's end once it ended, else a rolling commit once 12 s of it are not final; none when none is due.
+pub fn TrackTake.next(t: TrackTake) -> Option<TrackWindow> {
+    let plan = t.plan() ?? return .None
+    let samples: Vec<f32> = []
+    let first = plan.first
+    if plan.run is .Some(at) {
+        let run_start = t.runs[at].start
+        let count = t.runs[at].samples.len().to_i64()
+        let from = least(most(plan.first - run_start, 0), count)
+        let to = least(most(plan.last - run_start, from), count)
+        samples = t.runs[at].samples[from.to_u64()..to.to_u64()].to_vec()
+        first = run_start + from
+    }
+    .Some(TrackWindow { phrase: plan.phrase.id, kind: plan.kind, samples, first, held: plan.held, cuts: t.cuts_made })
+}
+
+priv fn TrackTake.plan(t: TrackTake) -> Option<TrackPlan> {
+    if t.phrases.is_empty() { return .None }
+    let phrase = t.phrases[0]
+    let at: u64 = match t.audio_of(phrase) {
+        .Some(found) => found
+        .None => {
+            if phrase.end.is_none() { return .None }
+            return .Some(TrackPlan { phrase, kind: .Last, run: .None, first: phrase.start, last: phrase.start, held: phrase.start })
+        }
+    }
+    let run_end = t.runs[at].end()
+    let first = t.start_of(phrase, at)
+    if phrase.end is .Some(end) {
+        let last = least(end, first + END_WINDOW)
+        let is_closed = t.is_closed(at)
+        if last > run_end && !is_closed { return .None }
+        let is_last = last >= end || (is_closed && last >= run_end)
+        let kind = if is_last { WindowKind.Last } else { WindowKind.Part }
+        return .Some(TrackPlan { phrase, kind, run: .Some(at), first, last, held: t.newest() ?? last })
+    }
+    let not_final = run_end - t.not_final(phrase)
+    if not_final < CUT_AFTER { return .None }
+    if phrase.tried_at is .Some(tried) && run_end - tried < CUT_RETRY { return .None }
+    let last = least(run_end, first + TRACK_WINDOW)
+    let is_part = last < run_end || not_final >= CUT_AFTER + CUT_RETRY
+    let kind = if is_part { WindowKind.Part } else { WindowKind.Rolling }
+    .Some(TrackPlan { phrase, kind, run: .Some(at), first, last, held: run_end })
+}
+
+/// Takes what the engine heard in `window`, as `next` gave it, and returns the stretch of the phrase that turned final with its words, which can be none; none when nothing turned final.
+pub fn TrackTake.heard(mut t: TrackTake, heard: awaaz.speech.HeardPiece, window: TrackWindow) -> Option<TrackSegment> {
+    if t.is_stale(window) || t.phrases.is_empty() || t.phrases[0].id != window.phrase { return .None }
+    let phrase = t.phrases[0]
+    // ADR 0002 D188
+    let from = t.kept_from(phrase)
+    let placed: Vec<PlacedWord> = []
+    for word in heard.words {
+        let text = word.text.trim()
+        if text.is_empty() { continue }
+        let start = window.first + sample_at(word.start)
+        placed.push(PlacedWord { text, start, end: most(window.first + sample_at(word.end), start) })
+    }
+    let skipped = t.first_new(placed, from, window.first).to_u64()
+    let words: [PlacedWord] = placed[skipped..]
+    let count = words.len().to_i64()
+    let window_end = window.end_sample()
+    let limit = window_end - MARGIN
+    let ready: i64 = 0
+    while ready < count && words[ready.to_u64()].end <= limit { ready += 1 }
+    let middle = (t.not_final(phrase) + window_end) / 2
+    let kept: i64 = 0
+    let reached: i64 = 0
+    match window.kind {
+        .Rolling => {
+            t.phrases[0].tried_at = .Some(window.held)
+            kept = gap_to_commit(words, ready, middle, false, NEVER) ?? return .None
+            reached = between(words, kept)
+        }
+        .Part => {
+            let is_split = false
+            if gap_to_commit(words, ready, middle, true, window.first) is .Some(gap) {
+                kept = gap
+            } else if ready == count {
+                kept = ready
+            } else if spread_gap(words, ready, window.first) is .Some(gap) {
+                kept = gap
+            } else {
+                kept = unsplit(words, ready)
+            }
+            if kept == 0 && count > 0 && words[0].start < from + TRACK_JITTER {
+                kept = 1
+                while kept < count && words[kept.to_u64()].start <= words[(kept - 1).to_u64()].start { kept += 1 }
+            }
+            if kept == count {
+                reached = if count == 0 { limit } else { most(limit, words[(count - 1).to_u64()].start + TRACK_JITTER + 1) }
+            } else if kept > 0 {
+                reached = between(words, kept)
+            } else {
+                reached = most(least(limit, words[0].start - TRACK_JITTER), from + 1)
+            }
+        }
+        .Last => {
+            kept = count
+            reached = from
+            if count > 0 {
+                let last = words[(count - 1).to_u64()].end
+                let through = t.through(phrase)
+                reached = if last < window_end { least(last + TRACK_JITTER, through) } else { through }
+            }
+        }
+    }
+    let to = most(if window.kind == .Last { window_end } else { reached }, phrase.done)
+    let segment = t.segment(words[..kept.to_u64()], phrase, to)
+    t.committed = most(t.committed, reached)
+    let anchors: Vec<(i64, i64)> = []
+    for i in most(kept - ANCHORS, 0)..least(kept + ANCHORS, count) {
+        anchors.push((words[i.to_u64()].start, words[i.to_u64()].end))
+    }
+    t.seam = .Some(TrackSeam { at: t.committed, anchors, kept: least(kept, ANCHORS), end: window_end })
+    if window.kind == .Last { t.forget_first() } else { t.phrases[0].done = to }
+    t.trim()
+    segment
+}
+
+/// Gives up on `window` when the engine failed it, and returns the seconds of the phrase lost: a rolling commit is tried again later, an ended phrase's words not yet final are lost.
+pub fn TrackTake.drop_window(mut t: TrackTake, window: TrackWindow) -> f64 {
+    if t.is_stale(window) || t.phrases.is_empty() || t.phrases[0].id != window.phrase { return 0.0 }
+    let phrase = t.phrases[0]
+    if window.kind != .Rolling && phrase.end is .Some(end) { return t.forget(phrase, end) }
+    t.phrases[0].tried_at = .Some(window.held)
+    0.0
+}
+
+// ADR 0017 D2
+/// Drops the oldest unfinished phrases unheard, or the open phrase's audio older than one window, until the take holds at most `seconds` of audio or nothing more can go; returns the seconds of speech lost.
+pub fn TrackTake.hold(mut t: TrackTake, seconds: f64) -> f64 {
+    let lost: f64 = 0.0
+    loop {
+        let held = t.seconds()
+        if held <= seconds { return lost }
+        let dropped = t.drop_oldest() ?? return lost
+        if t.seconds() >= held { return lost }
+        lost += dropped
+    }
+}
+
+priv fn TrackTake.drop_oldest(mut t: TrackTake) -> Option<f64> {
+    if t.phrases.is_empty() { return .None }
+    let phrase = t.phrases[0]
+    if phrase.end is .Some(end) { return .Some(t.forget(phrase, end)) }
+    let newest = t.newest() ?? return .None
+    let from = t.not_final(phrase)
+    let kept = newest - TRACK_WINDOW
+    if kept <= from { return .None }
+    t.phrases[0].done = kept
+    t.committed = most(t.committed, kept)
+    t.trim()
+    .Some(time_of(kept - from))
+}
+
+priv fn TrackTake.close(mut t: TrackTake, end: i64) {
+    let n = t.phrases.len()
+    if n == 0 || t.phrases[n - 1].end.is_some() { return }
+    t.phrases[n - 1].end = .Some(most(end, t.phrases[n - 1].start))
+}
+
+priv fn first_starting(placed: [PlacedWord], at: i64) -> i64 {
+    for i in 0..placed.len() { if placed[i].start >= at { return i.to_i64() } }
+    placed.len().to_i64()
+}
+
+// ADR 0002 D188
+/// The first of `placed` the take has not kept: by where the seam's words land in this window, and by the commit alone where they do not.
+priv fn TrackTake.first_new(t: TrackTake, placed: [PlacedWord], from: i64, heard_from: i64) -> i64 {
+    let by_place = first_starting(placed, from)
+    match t.seam {
+        .None => by_place
+        .Some(seam) => {
+            if seam.at != from || heard_from >= seam.end { return by_place }
+            let pairs = align(seam, placed)
+            let paired: i64 = -1
+            for (old, new) in pairs {
+                if old >= seam.kept { break }
+                paired = new + 1
+                while paired < placed.len().to_i64() && placed[paired.to_u64()].start == placed[new.to_u64()].start { paired += 1 }
+            }
+            if paired < 0 { paired = if pairs.is_empty() { by_place } else { least(pairs[0].1, by_place) } }
+            let low = first_starting(placed, from - TRACK_JITTER + 1)
+            let high = first_starting(placed, from + TRACK_JITTER)
+            least(most(paired, low), high)
+        }
+    }
+}
+
+/// How well two runs of words line up: the more pairs the better, then the less they are apart.
+@derive(Copy, Eq)
+priv struct AlignScore {
+    count: i64 = 0
+    off: i64 = 0
+}
+
+priv fn AlignScore.is_better(a: AlignScore, b: AlignScore) -> bool { a.count > b.count || (a.count == b.count && a.off < b.off) }
+
+priv fn pair_score(best: AlignScore, seam_end: i64, old: i64, new: i64) -> Option<AlignScore> {
+    let reach = if old >= seam_end { PADDING + TRACK_JITTER } else { TRACK_JITTER }
+    if new - old >= reach || old - new >= TRACK_JITTER { return .None }
+    .Some(AlignScore { count: best.count + 1, off: best.off + (new - old).abs() })
+}
+
+// ADR 0002 D188
+priv fn align(seam: TrackSeam, placed: [PlacedWord]) -> Vec<(i64, i64)> {
+    let olds = seam.anchors.len()
+    let news = placed.len()
+    let width = news + 1
+    let best: Vec<AlignScore> = Vec.filled(width * (olds + 1), AlignScore { })
+    for i in 0..olds {
+        let old = olds - 1 - i
+        for j in 0..news {
+            let new = news - 1 - j
+            let below = best[(old + 1) * width + new]
+            let beside = best[old * width + new + 1]
+            let top = if beside.is_better(below) { beside } else { below }
+            if pair_score(best[(old + 1) * width + new + 1], seam.end, seam.anchors[old].0, placed[new].start) is .Some(paired) {
+                if paired.is_better(top) { top = paired }
+            }
+            best[old * width + new] = top
+        }
+    }
+    let pairs: Vec<(i64, i64)> = []
+    let old: u64 = 0
+    let new: u64 = 0
+    while old < olds && new < news {
+        let here = best[old * width + new]
+        if pair_score(best[(old + 1) * width + new + 1], seam.end, seam.anchors[old].0, placed[new].start) == .Some(here) {
+            pairs.push((old.to_i64(), new.to_i64()))
+            old += 1
+            new += 1
+        } else if best[(old + 1) * width + new] == here {
+            old += 1
+        } else {
+            new += 1
+        }
+    }
+    pairs
+}
+
+priv fn TrackTake.forget_first(mut t: TrackTake) { t.phrases = t.phrases[1..].to_vec() }
+
+priv fn TrackTake.forget(mut t: TrackTake, phrase: OpenPhrase, end: i64) -> f64 {
+    t.forget_first()
+    let lost = end - t.not_final(phrase)
+    t.committed = most(t.committed, t.through(phrase))
+    t.trim()
+    time_of(most(lost, 0))
+}
+
+// ADR 0002 D188
+priv fn TrackTake.kept_from(t: TrackTake, phrase: OpenPhrase) -> i64 {
+    let run_start: i64 = match t.audio_of(phrase) { .Some(at) => t.runs[at].start, .None => phrase.start }
+    most(most(t.committed, phrase.start - TRACK_REACH), run_start)
+}
+
+priv fn TrackTake.not_final(t: TrackTake, phrase: OpenPhrase) -> i64 { most(t.committed, phrase.start) }
+
+/// The last run that starts at or before the phrase.
+priv fn TrackTake.own_run(t: TrackTake, phrase: OpenPhrase) -> Option<u64> {
+    let at = t.runs.len()
+    while at > 0 {
+        at -= 1
+        if t.runs[at].start <= phrase.start { return .Some(at) }
+    }
+    .None
+}
+
+// ADR 0002 D188
+priv fn TrackTake.through(t: TrackTake, phrase: OpenPhrase) -> i64 {
+    let end = phrase.end ?? phrase.start
+    let own = t.own_run(phrase) ?? 0
+    let next = if own + 1 < t.runs.len() { t.runs[own + 1].start } else { NEVER }
+    least(end + PADDING, next)
+}
+
+priv fn TrackTake.audio_of(t: TrackTake, phrase: OpenPhrase) -> Option<u64> {
+    if t.runs.is_empty() { return .None }
+    .Some(t.own_run(phrase) ?? 0)
+}
+
+// ADR 0002 D185
+priv fn TrackTake.start_of(t: TrackTake, phrase: OpenPhrase, run: u64) -> i64 {
+    least(most(t.runs[run].start, t.not_final(phrase) - LOOKBACK), t.runs[run].end())
+}
+
+priv fn TrackTake.is_closed(t: TrackTake, run: u64) -> bool { t.is_broken || run + 1 != t.runs.len() }
+
+/// Whether a window from `first` that commits at `gap` lets the next one start later than it did.
+priv fn moves_on(words: [PlacedWord], gap: i64, first: i64) -> bool { first == NEVER || between(words, gap) - LOOKBACK > first }
+
+/// The silence before word `gap`.
+priv fn width_of(words: [PlacedWord], gap: i64) -> i64 { words[gap.to_u64()].start - words[(gap - 1).to_u64()].end }
+
+// ADR 0002 D185
+/// The word to commit before: the last sentence end past `middle`, else the latest gap or the widest one, past `middle` when there is one there. `first` is where the window starts when the gap must move the next one on, else `NEVER`.
+priv fn gap_to_commit(words: [PlacedWord], ready: i64, middle: i64, is_latest: bool, first: i64) -> Option<i64> {
+    let ended: Option<i64> = .None
+    let latest: Option<i64> = .None
+    let widest: Option<i64> = .None
+    let widest_late: Option<i64> = .None
+    for gap in 1..most(least(ready + 1, words.len().to_i64()), 1) {
+        let width = width_of(words, gap)
+        if width < COMMIT_GAP || !moves_on(words, gap, first) { continue }
+        latest = .Some(gap)
+        if widest is .Some(w) && width <= width_of(words, w) { } else { widest = .Some(gap) }
+        if words[(gap - 1).to_u64()].end < middle { continue }
+        if ends_sentence(words[(gap - 1).to_u64()].text) { ended = .Some(gap) }
+        if widest_late is .Some(w) && width <= width_of(words, w) { } else { widest_late = .Some(gap) }
+    }
+    if ended.is_some() { return ended }
+    if is_latest { return latest }
+    if widest_late.is_some() { widest_late } else { widest }
+}
+
+// ADR 0002 D185
+priv fn ends_sentence(text: str) -> bool {
+    let at = text.len()
+    while at > 0 {
+        at -= 1
+        let b = text.byte(at)
+        if b == '"' || b == '\'' || b == ')' || b == ']' || b == '}' { continue }
+        return b == '.' || b == '?' || b == '!'
+    }
+    false
+}
+
+priv fn spread_gap(words: [PlacedWord], ready: i64, first: i64) -> Option<i64> {
+    let wide: Option<i64> = .None
+    let widest: Option<i64> = .None
+    let most_spread: i64 = 0
+    for gap in 1..most(least(ready + 1, words.len().to_i64()), 1) {
+        let spread = words[gap.to_u64()].start - words[(gap - 1).to_u64()].start
+        if spread <= 0 || !moves_on(words, gap, first) { continue }
+        if spread > COMMIT_GAP { wide = .Some(gap) }
+        if spread >= most_spread {
+            most_spread = spread
+            widest = .Some(gap)
+        }
+    }
+    if wide.is_some() { wide } else { widest }
+}
+
+/// `count`, less the words that would part two placed at one start.
+priv fn unsplit(words: [PlacedWord], count: i64) -> i64 {
+    let kept = count
+    while kept > 0 && kept < words.len().to_i64() && words[kept.to_u64()].start <= words[(kept - 1).to_u64()].start { kept -= 1 }
+    kept
+}
+
+// ADR 0002 D188
+/// Where a commit before word `gap` falls between it and the one before.
+priv fn between(words: [PlacedWord], gap: i64) -> i64 {
+    let kept_start = words[(gap - 1).to_u64()].start
+    let kept_end = words[(gap - 1).to_u64()].end
+    let next = words[gap.to_u64()].start
+    let low = kept_start + TRACK_JITTER + 1
+    let high = next - TRACK_JITTER
+    if low > high { return most(kept_start + 1, (kept_start + next + 1) / 2) }
+    least(most((kept_end + next + 1) / 2, low), high)
+}
+
+// ADR 0002 D187
+/// Whether a skip cut audio the window holds since `next` gave it.
+priv fn TrackTake.is_stale(t: TrackTake, window: TrackWindow) -> bool {
+    let since = t.cuts_made - window.cuts
+    if since == 0 { return false }
+    if since > t.recent_cuts.len() { return true }
+    for cut in t.recent_cuts[t.recent_cuts.len() - since..] { if cut < window.end_sample() { return true } }
+    false
+}
+
+// ADR 0002 D156
+priv fn TrackTake.segment(mut t: TrackTake, words: [PlacedWord], phrase: OpenPhrase, end: i64) -> Option<TrackSegment> {
+    let start = phrase.done
+    if words.is_empty() && end <= start { return .None }
+    let made: Vec<TrackWord> = []
+    for word in words {
+        let from = least(most(word.start, start), end)
+        let text = word.text.clone()
+        if made.is_empty() && ends_sentence(t.last_text) { text = capitalized(text) }
+        made.push(TrackWord { text, start: time_of(from), end: time_of(least(most(word.end, from), end)) })
+    }
+    if !words.is_empty() { t.last_text = words[words.len() - 1].text.clone() }
+    .Some(TrackSegment { phrase: phrase.id, start: time_of(start), end: time_of(most(end, start)), words: made })
+}
+
+/// `text` with its first letter a capital.
+priv fn capitalized(text: str) -> str {
+    if text.is_empty() { return "" }
+    let first = text.decode_char(0)
+    let c = std.text.Char(first.c)
+    let upper = std.text.upper_char(c)
+    if upper == c { return text.clone() }
+    let out = ""
+    out.push_char(upper)
+    out.push(text[first.len..])
+    out
+}
+
+priv fn TrackTake.trim(mut t: TrackTake) {
+    let newest = t.newest() ?? return
+    let keep = newest - TRACK_WINDOW
+    if !t.phrases.is_empty() {
+        if t.audio_of(t.phrases[0]) is .Some(at) { keep = t.start_of(t.phrases[0], at) }
+    }
+    let gone: u64 = 0
+    while gone < t.runs.len() && t.runs[gone].end() < keep { gone += 1 }
+    if gone > 0 {
+        let kept: Vec<TrackRun> = []
+        let at: u64 = 0
+        for run in move std.mem.take(mut t.runs) {
+            if at >= gone { kept.push(run) }
+            at += 1
+        }
+        t.runs = kept
+    }
+    if t.runs.is_empty() || keep - t.runs[0].start < 16_000 { return }
+    let dropped = keep - t.runs[0].start
+    t.runs[0].samples = t.runs[0].samples[dropped.to_u64()..].to_vec()
+    t.runs[0].start = keep
+}
