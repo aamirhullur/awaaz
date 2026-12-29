@@ -1,0 +1,84 @@
+/// What the Swift pictures show: the takes and words of Sources/Awaaz/E2E/E2EFixture.swift, seen at half past six on October 6, 2026.
+namespace awaaz.screens
+
+pub struct Sample {}
+
+const DAY: i64 = 86_400_000
+
+/// Midnight of the day the pictures are of.
+pub const Sample.MIDNIGHT_MS: i64 = 1_791_244_800_000
+pub const Sample.NOW_MS: i64 = Sample.MIDNIGHT_MS + 1110 * 60_000
+/// The take of today that did not land, and the one with audio.
+pub const Sample.MISSED_TODAY: u64 = 4
+pub const Sample.WITH_AUDIO: u64 = 6
+
+pub struct SampleApp {
+    pub name: str
+    pub bundle_id: str
+}
+
+pub fn Sample.notes() -> SampleApp { SampleApp { name: "Notes", bundle_id: "com.apple.Notes" } }
+pub fn Sample.mail() -> SampleApp { SampleApp { name: "Mail", bundle_id: "com.apple.mail" } }
+pub fn Sample.text_edit() -> SampleApp { SampleApp { name: "TextEdit", bundle_id: "com.apple.TextEdit" } }
+pub fn Sample.messages() -> SampleApp { SampleApp { name: "Messages", bundle_id: "com.apple.MobileSMS" } }
+
+/// `day` counts from the pictures' day; yesterday is -1.
+pub fn Sample.at(day: i64, hour: i64, minute: i64) -> i64 { Sample.MIDNIGHT_MS + day * DAY + (hour * 60 + minute) * 60_000 }
+
+pub fn Sample.take_id(number: u64) -> std.Uuid {
+    let id: Option<std.Uuid> = try std.Uuid.parse("E2E00000-0000-4000-8000-00000000000$number")
+    id ?? std.Uuid.nil()
+}
+
+fn levels_of(seconds: i64, seed: i64) -> Vec<u8> {
+    let levels: Vec<u8> = []
+    for i in 0..seconds * 1000 / 80 { levels.push(((i * 37 + seed * 53) % 170 + 40).to_u8()) }
+    levels
+}
+
+fn take(number: u64, started_at_ms: i64, seconds: i64, app: SampleApp, landed: bool, text: str) -> awaaz.store.TakeRecord {
+    awaaz.store.TakeRecord {
+        id: Sample.take_id(number), started_at_ms, duration_ms: seconds * 1000, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate
+        app_bundle_id: .Some(app.bundle_id.clone()), app_name: .Some(app.name.clone())
+        receipt: if landed {
+            .Some(awaaz.core.Receipt { app_name: .Some(app.name.clone()), bundle_id: .Some(app.bundle_id.clone()), text: text.clone(), inserted_at_ms: started_at_ms + seconds * 1000 })
+        } else { .None }
+        levels: levels_of(seconds, number.to_i64()), microphone: .Some("MacBook Pro Microphone"), microphone_transport: .Some("builtIn")
+    }
+}
+
+pub fn Sample.takes() -> Vec<awaaz.store.TakeRecord> {
+    let first = take(1, Sample.at(0, 9, 12), 12, Sample.notes(), true, "Remember to water the ferns before the weekend.")
+    first.raw_text = "remember to water the ferns before the weekend"
+    [
+        first
+        take(2, Sample.at(0, 10, 47), 20, Sample.mail(), true, "Thanks for the notes, I will send the draft over by Friday afternoon.")
+        take(3, Sample.at(0, 13, 5), 9, Sample.notes(), true, "Buy oat milk, coffee beans and a new notebook.")
+        take(4, Sample.at(0, 15, 30), 6, Sample.text_edit(), false, "Paste this sentence back where it belongs.")
+        take(5, Sample.at(0, 16, 2), 4, Sample.messages(), true, "On my way, see you soon.")
+        take(6, Sample.at(0, 17, 45), 15, Sample.mail(), true, "Could we move the review to Thursday morning instead?")
+        take(7, Sample.at(-1, 11, 0), 10, Sample.notes(), true, "The quarterly numbers look better than last time.")
+        take(8, Sample.at(-1, 14, 20), 7, Sample.messages(), false, "Running ten minutes late, start without me.")
+        take(9, Sample.at(-3, 10, 15), 11, Sample.text_edit(), true, "Draft the release notes for the next build.")
+    ]
+}
+
+/// Puts all of it into an empty store.
+pub fn Sample.fill(store: awaaz.store.TakeStore) needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    for record in Sample.takes() {
+        let audio: Option<Vec<u8>> = if record.id == Sample.take_id(Sample.WITH_AUDIO) { .Some([1, 2, 3, 4]) } else { .None }
+        store.save(record, audio)?
+    }
+    store.add_word("Parakeet", Sample.at(-6, 9, 0))?
+    let _ = store.learn_word("SwiftUI", .Some("swift you eye"), place_in(Sample.notes()), Sample.at(-1, 16, 5))?
+    store.set_replacement(awaaz.core.Replacement { spoken: "awaz", written: "awaaz" }, Sample.at(-6, 9, 0))?
+    for (spoken, written, app, at_ms) in [
+        ("get hub", "GitHub", Sample.notes(), Sample.at(-3, 10, 20)), ("tide field", "Tidefield", Sample.mail(), Sample.at(0, 11, 0))
+        ("flicker pro", "Flickr Pro", Sample.notes(), Sample.at(0, 13, 10))
+    ] { let _ = store.learn_replacement(awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }, place_in(app), at_ms)? }
+    store.set_snippet(awaaz.core.Snippet { trigger: "my address", text: "12 Lantern Row, Brookfield" })?
+    store.set_snippet(awaaz.core.Snippet { trigger: "sign off", text: "Best, Sam" })?
+    store.add_never_learn(awaaz.core.NeverLearnPair { heard: "their", written: "there" })?
+}
+
+fn place_in(app: SampleApp) -> awaaz.store.FixPlace { awaaz.store.FixPlace { app_bundle_id: .Some(app.bundle_id.clone()), app_name: .Some(app.name.clone()) } }

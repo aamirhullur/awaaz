@@ -1,0 +1,19 @@
+/// `awaaz.screens`: the main window and its pages, and `snap`, which draws any of them into a PNG. STATUS.txt of awaaz.look says how to add one.
+Package {
+    name: "awaaz.screens"
+    entry: "awaaz.screens.main"
+    caps: [.Clock, .Env, .Fs, .Random, .Scheduler, .Stdio]
+    test_caps: [.Env, .Stdio]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "awaaz.look", allow_ffi: true }
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.models", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.store", caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "awaaz.db" }
+        Dep { name: "awaaz.db.plain", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

@@ -54,6 +54,15 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
+      name: "image"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:6761a7d96cb23baeb6328b6fc69d577be5712f369ebddf77a76d3f1429a50621"
+      path: "pkg/image"
+    }
+    LockedDep {
       name: "log"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -67,6 +76,7 @@ Lock {
       name: "motion"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
       commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
       hash: "blake3:ae0fdf7f5fab0cb421a4cd6b2d77927ac693fe5537f883c328c778bf04c022db"
       path: "pkg/motion"
@@ -179,6 +189,7 @@ Lock {
       name: "ui.tokens"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
       commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
       hash: "blake3:639667957deda428cb8f0944907858b626546482ad79fdde497d5796e2c96299"
       path: "pkg/ui/tokens"

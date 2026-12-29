@@ -1,0 +1,263 @@
+/// The shared controls of Sources/Awaaz/Components.
+namespace awaaz.look
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind { Primary, Secondary, Destructive, DestructiveProminent }
+
+pub struct ButtonSpec {
+    pub kind: ButtonKind = .Secondary
+    pub small: bool = false
+    pub enabled: bool = true
+    /// Before the title.
+    pub symbol: str = ""
+    /// After the title: a menu's arrow.
+    pub chevron: bool = false
+}
+
+/// SwiftUI's small image scale.
+pub const SMALL_SYMBOL: f32 = 0.8
+
+fn rounded(radius: f32) -> ui.Style { ui.Style { radius, squircle: true } }
+
+// ADR 0011 D97
+pub fn Look.button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, spec: ButtonSpec, move msg: Msg) {
+    let fill = match spec.kind { .Primary => l.system_accent(), .DestructiveProminent => l.danger(), .Secondary | .Destructive => l.control() }
+    let ink = match spec.kind {
+        .Primary => ui.Color.from_rgb(0xFFFFFF, 1.0)
+        .DestructiveProminent => l.on_accent()
+        .Secondary => l.text_primary()
+        .Destructive => l.danger()
+    }
+    let edged = spec.kind == .Secondary || spec.kind == .Destructive
+    let font = if spec.small { Control.SMALL_FONT } else { Control.FONT }
+    let side = if spec.small { Control.SMALL_PADDING } else { Control.PADDING }
+    let style = v.style(ui.Style {
+        bg: .Some(fill)
+        pressed_bg: if edged { .Some(l.well_deep()) } else { .None }
+        border_w: if edged { Panel.EDGE_WIDTH } else { 0.0 }
+        border: if edged { .Some(l.hairline(fill)) } else { .None }
+        opacity: if spec.enabled { 1.0 } else { Control.DISABLED_OPACITY }
+        ..rounded(Control.RADIUS)
+    })
+    let box = ui.Box {
+        w: .Hug, h: .Fixed(if spec.small { Control.SMALL_HEIGHT } else { Control.HEIGHT }), align: .Center
+        gap: if spec.chevron { Spacing.SM } else { Control.SYMBOL_GAP }, pad: ui.Insets.xy(side, 0.0), style
+    }
+    v.row(key, box) { mut v =>
+        if !spec.symbol.is_empty() { l.symbol(mut v, "symbol", spec.symbol, Type { size: font.size * SMALL_SYMBOL, weight: font.weight }, ink) }
+        l.text(mut v, "title", title, font, ink)
+        if spec.chevron { l.symbol(mut v, "chevron", Symbol.FILTER_CHEVRON, Journal.CHEVRON, l.text_tertiary()) }
+    }
+    v.describe_label(title)
+    if spec.enabled { v.on_click(move msg) }
+}
+
+// ADR 0011 D99
+/// A picture that is a button, `side` square. `on` is what it stands on.
+pub fn Look.icon_button<Msg>(l: Look, mut v: ui.View<Msg>, key: str, name: str, symbol: str, t: Type, side: f32, enabled: bool, on: ui.Color, move msg: Msg) {
+    let style = v.style(ui.Style {
+        hover_bg: if enabled { .Some(l.hover(on)) } else { .None }
+        pressed_bg: if enabled { .Some(l.selection(on)) } else { .None }
+        opacity: if enabled { 1.0 } else { Control.DISABLED_OPACITY }
+        ..rounded(Control.RADIUS)
+    })
+    v.row(key, ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v => l.symbol(mut v, "symbol", symbol, t, l.text_secondary()) }
+    v.describe_label(name)
+    if enabled { v.on_click(move msg) }
+}
+
+/// A card: an optional heading, `body`'s rows one under another, and an optional note.
+pub fn Look.card_rows<Msg>(l: Look, mut v: ui.View<Msg>, key: str, heading: str, note: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: Window.CARD_HEADING_GAP }) { mut v =>
+        if !heading.is_empty() {
+            v.row("heading", ui.Box { pad: ui.Insets { left: Spacing.XXS } }) { mut v => l.text(mut v, "text", heading, Card.HEADING, l.text_secondary()) }
+        }
+        let style = v.style(l.card_surface())
+        v.col("rows", ui.Box { style }) { mut v => body(mut v) }
+        if !note.is_empty() {
+            v.col("note", ui.Box { pad: ui.Insets { left: Spacing.XXS, top: Spacing.XXS, right: Spacing.XXS } }) { mut v =>
+                let ink = v.style(ui.Style { font: Card.NOTE.font(0.0), color: .Some(l.text_tertiary()) })
+                v.text_box("text", note, .Fill, .Hug, ink)
+            }
+        }
+    }
+}
+
+pub fn Look.card_surface(l: Look) -> ui.Style {
+    ui.Style { bg: .Some(l.card()), border_w: Panel.EDGE_WIDTH, border: .Some(l.hairline(l.card())), clip_children: true, ..rounded(Card.RADIUS) }
+}
+
+/// Between two rows of a card. It takes the half point Swift gives it, and draws a whole one in half its color: the engine drops a half.
+pub fn Look.card_divider<Msg>(l: Look, mut v: ui.View<Msg>, key: str) {
+    v.row(key, ui.Box { h: .Fixed(Panel.EDGE_WIDTH / 2.0), pad: ui.Insets { left: Card.ROW_PADDING } }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(wash(l.separator(), 0.5, l.card())) })
+        v.rect("line", ui.Box { h: .Fixed(Panel.EDGE_WIDTH), style })
+    }
+    v.decorative()
+}
+
+// ADR 0011 D104
+/// A setting: its title, an optional detail, and `trailing` at the right end.
+pub fn Look.setting_row<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, detail: str, trailing: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets.xy(Card.ROW_PADDING, Card.ROW_VERTICAL_PADDING)
+    v.row(key, ui.Box { gap: Spacing.MD, align: .Center, min_h: Card.ROW_MIN_HEIGHT, pad }) { mut v =>
+        v.col("words", ui.Box { gap: Spacing.XXS }) { mut v =>
+            l.text(mut v, "title", title, Card.ROW_TITLE, l.text_primary())
+            if !detail.is_empty() {
+                let ink = v.style(ui.Style { font: Card.ROW_DETAIL.font(0.0), color: .Some(l.text_tertiary()) })
+                v.text_box("detail", detail, .Fill, .Hug, ink)
+            }
+        }
+        v.row("trailing", ui.Box { w: .Hug, align: .Center, gap: Spacing.SM }) { mut v => trailing(mut v) }
+    }
+}
+
+/// AppKit's small switch.
+const SWITCH: ui.Size = ui.Size { w: 44.0, h: 20.0 }
+const KNOB: ui.Size = ui.Size { w: 26.0, h: 16.0 }
+const KNOB_INSET: f32 = 2.0
+
+pub fn Look.toggle<Msg>(l: Look, mut v: ui.View<Msg>, key: str, name: str, is_on: bool, enabled: bool, move msg: Msg) {
+    let off = wash(l.pick(0x000000, 0xFFFFFF), if l.dark { 0.17 } else { 0.10 }, l.card())
+    let style = v.style(ui.Style { bg: .Some(if is_on { l.system_accent() } else { off }), corners: .Capsule, opacity: if enabled { 1.0 } else { Control.DISABLED_OPACITY } })
+    let knob = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), corners: .Capsule, shadow_blur: 2.0, shadow_dy: 0.5, shadow_alpha: 0.12 })
+    let justify: ui.Justify = if is_on { .End } else { .Start }
+    v.row(key, ui.Box { align: .Center, justify, pad: ui.Insets.xy(KNOB_INSET, KNOB_INSET), style, ..ui.Box.fixed(SWITCH.w, SWITCH.h) }) { mut v =>
+        v.rect("knob", ui.Box { style: knob, ..ui.Box.fixed(KNOB.w, KNOB.h) })
+    }
+    v.describe_switch(is_on)
+    v.describe_label(name)
+    if enabled { v.on_click(move msg) }
+}
+
+const FIELD_SYMBOL: f32 = 15.0
+
+pub struct FieldLook {
+    pub invalid: bool = false
+    /// Draws the ring of a field that has the focus.
+    pub focused: bool = false
+    /// Before the text.
+    pub symbol: str = ""
+}
+
+/// A text field `w` wide with the hint `hint` while it is empty. `on` is what it stands on.
+pub fn Look.field<Msg>(l: Look, mut v: ui.View<Msg>, key: str, hint: str, value: str, width: f32, look: FieldLook, on: ui.Color, send: |move str| -> Msg) {
+    let ring = Field.FOCUS_RING
+    let edge = if look.invalid { l.danger() } else { l.hairline(l.control()) }
+    let face = v.style(ui.Style { bg: .Some(l.control()), border_w: Panel.EDGE_WIDTH, border: .Some(edge), ..rounded(Field.RADIUS) })
+    v.stack(key, ui.Box { align: .Center, justify: .Center, ..ui.Box.fixed(width, Field.HEIGHT) }) { mut v =>
+        if look.focused {
+            // A child larger than its box keeps the box's corner, so the ring is strokes that leave the canvas.
+            let ink = wash(l.system_accent(), Field.FOCUS_RING_OPACITY, on)
+            v.canvas_static("ring", ui.Size { w: width, h: Field.HEIGHT }) { mut c =>
+                frame(mut c, ui.canvas.Pt.new(-ring / 2.0, -ring / 2.0), width + ring, Field.HEIGHT + ring, Field.RADIUS + ring / 2.0, ui.canvas.StrokeStyle { width: ring, ink })
+            }
+        }
+        v.row("face", ui.Box { h: .Fixed(Field.HEIGHT), align: .Center, gap: Spacing.SM, pad: ui.Insets.xy(Field.PADDING, 0.0), style: face }) { mut v =>
+            if !look.symbol.is_empty() { l.symbol_in(mut v, "symbol", look.symbol, Font.SETTINGS_BODY, FIELD_SYMBOL, l.text_tertiary()) }
+            let bare = v.style(ui.Style { bg: .Some(l.control()), font: Font.SETTINGS_BODY.font(0.0), color: .Some(l.text_primary()), pad: ui.Insets.xy(0.0, 0.0) })
+            v.field("input", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(Font.SETTINGS_BODY.line()), style: bare }, send)
+        }
+    }
+}
+
+/// A field with its name above it.
+pub fn Look.labeled<Msg>(l: Look, mut v: ui.View<Msg>, key: str, label: str, field: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { gap: Spacing.XS + Spacing.XXS }) { mut v =>
+        l.text(mut v, "label", label, Field.LABEL, l.text_secondary())
+        v.col("field", ui.Box {}) { mut v => field(mut v) }
+    }
+}
+
+// ADR 0011 D105
+/// One choice of several, side by side. `send` gets the place of the one clicked.
+pub fn Look.segmented<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, options: [str], selected: u64, send: |u64| -> Msg) {
+    let well = v.style(ui.Style { bg: .Some(l.well_deep()), ..rounded(Segmented.RADIUS) })
+    let picked = v.style(ui.Style {
+        bg: .Some(l.control()), border_w: Panel.EDGE_WIDTH / 2.0, border: .Some(l.hairline(l.control()))
+        shadow_blur: Segmented.SHADOW_RADIUS * SHADOW_BLUR, shadow_dy: Segmented.SHADOW_OFFSET, shadow_alpha: Segmented.SHADOW_OPACITY
+        ..rounded(Segmented.SEGMENT_RADIUS)
+    })
+    v.row(key, ui.Box { w: .Hug, gap: Segmented.INSET, pad: ui.Insets.all(Segmented.INSET), style: well }) { mut v =>
+        for i in 0..options.len {
+            let is_on = i == selected
+            let box = ui.Box { w: .Hug, h: .Fixed(Segmented.HEIGHT), align: .Center, pad: ui.Insets.xy(Segmented.PADDING, 0.0), style: if is_on { picked } else { ui.StyleId.none() } }
+            v.row_ix(i, box) { mut v =>
+                l.text(mut v, "text", options[i], Segmented.FONT.weighing(if is_on { .Medium } else { .Regular }), if is_on { l.text_primary() } else { l.text_secondary() })
+            }
+            v.describe_radio(is_on)
+            v.on_click(send(i))
+        }
+    }
+    v.describe_label(title)
+}
+
+pub struct SheetAction {
+    pub title: str
+    pub kind: ButtonKind = .Primary
+    pub enabled: bool = true
+}
+
+// ADR 0011 D106
+/// A sheet's own picture: the title, an optional message, `body`, then Cancel and the action. Whoever shows it dims what is behind.
+pub fn Look.sheet<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, message: str, width: f32, action: SheetAction, move cancel: Msg, move confirm: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let style = v.style(ui.Style { bg: .Some(l.background()) })
+    v.col(key, ui.Box { w: .Fixed(width), gap: Sheet.GAP, pad: ui.Insets.all(Sheet.PADDING), style }) { mut v =>
+        v.col("words", ui.Box { gap: Spacing.XS + Spacing.XXS }) { mut v =>
+            l.tracked(mut v, "title", title, Sheet.TITLE, Sheet.TITLE_TRACKING, l.text_primary())
+            if !message.is_empty() {
+                let ink = v.style(ui.Style { font: Sheet.MESSAGE.font(0.0), color: .Some(l.text_secondary()) })
+                v.text_box("message", message, .Fill, .Hug, ink)
+            }
+        }
+        body(mut v)
+        v.row("buttons", ui.Box { gap: Sheet.BUTTON_GAP, justify: .End }) { mut v =>
+            l.button(mut v, "cancel", "Cancel", ButtonSpec {}, move cancel)
+            l.button(mut v, "confirm", action.title, ButtonSpec { kind: action.kind, enabled: action.enabled }, move confirm)
+        }
+    }
+}
+
+pub fn Look.empty_state<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, message: str, symbol: str) {
+    v.col(key, ui.Box { align: .Center, pad: ui.Insets.xy(0.0, EmptyState.PADDING) }) { mut v =>
+        v.col("words", ui.Box { w: .Hug, max_w: EmptyState.MAX_WIDTH, gap: Spacing.SM, align: .Center }) { mut v =>
+            l.symbol(mut v, "symbol", symbol, Type { size: EmptyState.SYMBOL_SIZE, weight: .Light }, l.text_tertiary())
+            l.text(mut v, "title", title, Card.ROW_TITLE, l.text_secondary())
+            if !message.is_empty() {
+                let ink = v.style(ui.Style { font: ui.Font { align: .Center, ..Card.ROW_DETAIL.font(0.0) }, color: .Some(l.text_tertiary()) })
+                v.text_box("message", message, .Hug, .Hug, ink)
+            }
+        }
+    }
+}
+
+// ADR 0011 D398
+/// A page's title and subtitle, with `actions` at the right, on the lowest line. It has the page's margins and no divider.
+pub fn Look.page_header<Msg>(l: Look, mut v: ui.View<Msg>, key: str, title: str, subtitle: str, actions: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: Window.PAGE_MARGIN, top: PageHeader.TOP, right: Window.PAGE_MARGIN, bottom: PageHeader.BOTTOM }
+    v.row(key, ui.Box { gap: Spacing.LG, align: .End, pad }) { mut v =>
+        v.col("words", ui.Box { gap: PageHeader.SUBTITLE_GAP }) { mut v =>
+            l.tracked(mut v, "title", title, PageHeader.TITLE, PageHeader.TITLE_TRACKING, l.text_primary())
+            if !subtitle.is_empty() { l.text(mut v, "subtitle", subtitle, Type { digits: true, ..PageHeader.SUBTITLE }, l.text_secondary()) }
+        }
+        v.row("actions", ui.Box { w: .Hug, gap: PageHeader.ACTIONS_GAP, align: .Center }) { mut v => actions(mut v) }
+    }
+}
+
+/// AppKit's `Divider`, across.
+pub fn Look.divider_line<Msg>(l: Look, mut v: ui.View<Msg>, key: str, on: ui.Color) {
+    let style = v.style(ui.Style { bg: .Some(l.divider(on)) })
+    v.rect(key, ui.Box { h: .Fixed(Panel.EDGE_WIDTH), style })
+}
+
+/// An app's icon from `path`, a PNG, at 16 points; a plain square where there is none.
+pub fn Look.app_icon<Msg>(l: Look, mut v: ui.View<Msg>, key: str, path: str) {
+    let side = Window.APP_ICON_SIZE
+    if path.is_empty() {
+        let style = v.style(ui.Style { bg: .Some(l.separator()), ..rounded(Radius.XS) })
+        v.rect(key, ui.Box { style, ..ui.Box.fixed(side, side) })
+    } else {
+        v.icon(key, path, ui.Size { w: side, h: side }, ui.IconSpec { kind: .File })
+    }
+    v.decorative()
+}

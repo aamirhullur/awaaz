@@ -1,0 +1,157 @@
+/// The main window: the sidebar, and the page beside it.
+namespace awaaz.screens
+
+// ADR 0010 D75
+@derive(Copy, Eq, Show)
+pub enum Page { Today, Takes, Meetings, Dictionary, Privacy, Settings }
+
+// ADR 0006 D48
+pub const Page.TOP: [Page; 4] = [.Today, .Takes, .Meetings, .Dictionary]
+pub const Page.BOTTOM: [Page; 2] = [.Privacy, .Settings]
+
+pub fn Page.title(p: Page) -> str {
+    match p {
+        .Today => "Today"
+        .Takes => "Takes"
+        .Meetings => "Meetings"
+        .Dictionary => "Dictionary"
+        .Privacy => "Privacy"
+        .Settings => "Settings"
+    }
+}
+
+/// The name it is saved under.
+pub fn Page.key(p: Page) -> str {
+    match p {
+        .Today => "today"
+        .Takes => "takes"
+        .Meetings => "meetings"
+        .Dictionary => "dictionary"
+        .Privacy => "privacy"
+        .Settings => "settings"
+    }
+}
+
+/// The page saved as `key`; Today for a first launch or a name no longer used.
+pub fn Page.of_key(key: str) -> Page {
+    for p in Page.TOP { if p.key() == key { return p } }
+    for p in Page.BOTTOM { if p.key() == key { return p } }
+    .Today
+}
+
+pub fn Page.symbol(p: Page) -> str {
+    match p {
+        .Today => awaaz.look.Symbol.TODAY
+        .Takes => awaaz.look.Symbol.HISTORY
+        .Meetings => awaaz.look.Symbol.MEETINGS
+        .Dictionary => awaaz.look.Symbol.SETTINGS_VOCABULARY
+        .Privacy => awaaz.look.Symbol.PRIVACY
+        .Settings => awaaz.look.Symbol.SETTINGS_GENERAL
+    }
+}
+
+/// How many takes missed today, beside Today.
+pub fn Page.badge(p: Page, missed_today: i64) -> Option<i64> { if p == .Today && missed_today > 0 { .Some(missed_today) } else { .None } }
+
+/// What the sidebar shows besides the pages.
+pub struct Sidebar {
+    pub page: Page = .Today
+    pub missed_today: i64 = 0
+    pub status: awaaz.models.MiniPillStatus = .Ready
+    pub key_name: str = "Fn"
+    pub taps_to_toggle: bool = false
+    /// What is heard now; read only while listening or writing.
+    pub levels: Vec<f64> = []
+    /// False in the half of a blink that hides the caret.
+    pub caret_on: bool = true
+    /// The development app's tag beside the word.
+    pub tag: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum FrameMsg { Show(Page), Pill(awaaz.models.MiniPillStatus.Click) }
+
+/// AppKit's list stops a point short of its right edge.
+pub const LIST_END: f32 = 1.0
+
+/// The whole window: `side` draws `sidebar`, in a scope of its messages, and `draw` the page over `Look.page`.
+pub fn main_window<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, side: |mut ui.View<Msg>| -> (), draw: |mut ui.View<Msg>| -> ()) {
+    let root = v.style(ui.Style { bg: .Some(l.background()) })
+    v.row("window", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed(awaaz.look.Sidebar.WIDTH), h: .Fill }) { mut v => side(mut v) }
+        let line = v.style(ui.Style { bg: .Some(l.divider(l.background())) })
+        v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
+        let page = v.style(ui.Style { bg: .Some(l.page()), clip_children: true })
+        v.col("page", ui.Box { h: .Fill, style: page }) { mut v => draw(mut v) }
+    }
+}
+
+/// How wide the page beside the sidebar is.
+pub fn page_width(window: f32) -> f32 { window - awaaz.look.Sidebar.WIDTH - 1.0 }
+
+// ADR 0011 D324
+pub fn sidebar(l: awaaz.look.Look, mut v: ui.View<FrameMsg>, side: Sidebar) {
+    v.row("mark", ui.Box { pad: ui.Insets { left: awaaz.look.Sidebar.PADDING.left + awaaz.look.Sidebar.WORDMARK_PADDING.left, bottom: awaaz.look.Sidebar.WORDMARK_PADDING.bottom } }) { mut v =>
+        l.wordmark(mut v, "wordmark", side.tag)
+    }
+    for p in Page.TOP { row(l, mut v, side, p) }
+    v.spacer("space", .Fill, .Fill)
+    for p in Page.BOTTOM { row(l, mut v, side, p) }
+    let ring = awaaz.look.MiniPill.RING_WIDTH
+    let pad = ui.Insets { left: awaaz.look.Sidebar.PADDING.left, top: awaaz.look.MiniPill.TOP - ring, right: awaaz.look.Sidebar.PADDING.right, bottom: awaaz.look.Sidebar.PADDING.bottom - ring }
+    v.row("foot", ui.Box { pad }) { mut v => mini_pill(l, mut v, side) }
+}
+
+fn row(l: awaaz.look.Look, mut v: ui.View<FrameMsg>, side: Sidebar, p: Page) {
+    let is_selected = p == side.page
+    let badge = p.badge(side.missed_today)
+    let on = l.background()
+    let style = v.style(ui.Style {
+        bg: if is_selected { .Some(l.selection(on)) } else { .None }
+        hover_bg: .Some(if is_selected { l.selection(on) } else { l.hover(on) })
+        radius: awaaz.look.Sidebar.ROW_RADIUS
+    })
+    let left = awaaz.look.Sidebar.PADDING.left
+    v.row(p.key(), ui.Box { pad: ui.Insets { left, right: awaaz.look.Sidebar.PADDING.right + LIST_END, bottom: awaaz.look.Sidebar.ROW_GAP } }) { mut v =>
+        v.row("row", ui.Box { h: .Fixed(awaaz.look.Sidebar.ROW_HEIGHT), align: .Center, gap: awaaz.look.Sidebar.ROW_SYMBOL_GAP, pad: ui.Insets.xy(awaaz.look.Sidebar.ROW_PADDING, 0.0), style }) { mut v =>
+            l.symbol_in(mut v, "symbol", p.symbol(), awaaz.look.Sidebar.ROW_SYMBOL, awaaz.look.Sidebar.ROW_SYMBOL_WIDTH, l.text_secondary())
+            l.text(mut v, "title", p.title(), awaaz.look.Sidebar.ROW_TITLE.weighing(if is_selected { .Medium } else { .Regular }), l.text_primary())
+            v.spacer("space", .Fill, .Fixed(1.0))
+            if badge is .Some(count) { l.text(mut v, "badge", "$count", awaaz.look.Sidebar.BADGE, l.missed()) }
+        }
+        // ADR 0011 D360
+        v.describe_label(match badge { .Some(count) => if count == 1 { "${p.title()}, 1 take did not land" } else { "${p.title()}, $count takes did not land" }, .None => p.title() })
+        v.on_click(.Show(p))
+    }
+}
+
+fn mini_pill(l: awaaz.look.Look, mut v: ui.View<FrameMsg>, side: Sidebar) {
+    let status = side.status
+    let click = status.click()
+    let ring = v.style(ui.Style {
+        bg: .Some(l.well()), corners: .Capsule
+        shadow_blur: awaaz.look.MiniPill.SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.MiniPill.SHADOW_OFFSET, shadow_alpha: awaaz.look.MiniPill.SHADOW_OPACITY
+    })
+    let face = v.style(ui.Style {
+        bg: .Some(l.surface_elevated()), corners: .Capsule, border_w: awaaz.look.MiniPill.EDGE_WIDTH, border: .Some(l.separator())
+    })
+    v.row("pill", ui.Box { pad: ui.Insets.all(awaaz.look.MiniPill.RING_WIDTH), style: ring }) { mut v =>
+        v.row("face", ui.Box { gap: awaaz.look.MiniPill.GAP, align: .Center, pad: awaaz.look.MiniPill.PADDING, style: face }) { mut v =>
+            let style = status.trace_style()
+            let line = if style == .Live { l.listening() } else { l.text_tertiary() }
+            let caret = if style == .Draining { l.writing() } else { l.text_primary() }
+            let width = awaaz.look.MiniPill.TRACE_WIDTH
+            match status {
+                .Listening | .Writing => l.trace(mut v, "trace", side.levels, width, line, if side.caret_on { caret } else { l.surface_elevated() })
+                .Ready | .Recording(_) => l.trace(mut v, "trace", awaaz.look.MiniPill.READY_LEVELS, width, line, caret)
+                .Paused | .NeedsPermissions => l.trace(mut v, "trace", [awaaz.look.SILENCE; 24], width, line, caret)
+            }
+            v.col("words", ui.Box {}) { mut v =>
+                l.text(mut v, "title", status.title(), awaaz.look.MiniPill.TITLE, l.text_primary())
+                l.text(mut v, "hint", status.hint(side.key_name, side.taps_to_toggle), awaaz.look.MiniPill.HINT, l.text_tertiary())
+            }
+        }
+    }
+    v.describe_label("awaaz, ${status.title()}")
+    if click != .None { v.on_click(.Pill(click)) }
+}

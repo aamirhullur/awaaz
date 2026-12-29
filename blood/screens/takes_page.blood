@@ -1,0 +1,332 @@
+/// The Takes page: the takes by day, the search and the filter, and the open take.
+namespace awaaz.screens
+
+/// What the page itself remembers; the takes are the `HistoryModel`'s.
+pub struct TakesPage {
+    /// The take whose text was copied a moment ago.
+    pub copied: Option<std.Uuid> = .None
+    pub playback: Playback = Playback {}
+    /// Asks before deleting several.
+    pub deleting: Option<Vec<std.Uuid>> = .None
+    pub search_focused: bool = false
+    /// Under "No takes yet": how to make one, which depends on the key.
+    pub empty_words: str = ""
+}
+
+/// The take that plays, or played last.
+@derive(Copy, Eq, Show)
+pub struct Playback {
+    pub take: Option<std.Uuid> = .None
+    pub is_playing: bool = false
+    pub elapsed_s: f64 = 0.0
+    pub duration_s: f64 = 0.0
+}
+
+/// What the person did.
+@derive(Eq, Show)
+pub enum TakesMsg {
+    ShowDay(i64)
+    ShowNearestDay
+    FilterMenu
+    Query(str)
+    Select(std.Uuid)
+    /// A click with Command held.
+    AddToSelection(std.Uuid)
+    ClearSelection
+    Copy(std.Uuid)
+    CopySelection
+    ExportSelection
+    Play(std.Uuid)
+    PasteAgain(std.Uuid)
+    FixAWord(std.Uuid)
+    Delete(std.Uuid)
+    DeleteSelection
+    DeleteAsked
+    DeleteCancelled
+}
+
+/// What the app has to do for the page: what it cannot do itself.
+pub enum TakesWish {
+    None
+    OpenFilterMenu
+    CopyText(str)
+    Export(Vec<std.Uuid>)
+    Play(std.Uuid)
+    StopPlaying
+    PasteAgain(std.Uuid)
+    /// Puts them where Undo finds them.
+    Deleted(Vec<awaaz.models.RemovedTake>)
+}
+
+/// The page over `m`, `width` wide.
+pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, width: f32) {
+    if !m.has_takes() {
+        l.page_header(mut v, "header", Page.Takes.title(), "") { mut v => v.space() }
+        takes_empty(l, mut v, page.empty_words)
+        return
+    }
+    if m.selection.len() > 0 { v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection) }
+    takes_header(l, mut v, page, m, width)
+    v.stack("journal", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("takes.list", ui.Box { h: .Fill, pad: ui.Insets { left: LIST_INSET, right: LIST_INSET + LIST_END, bottom: awaaz.look.Spacing.SM } }) { mut v => journal(l, mut v, page, m, icons, width) }
+        if m.selection.len() > 1 {
+            v.col("bar", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: awaaz.look.Journal.SELECTION_BAR_BOTTOM } }) { mut v => selection_bar(l, mut v, m.selection.len()) }
+        }
+    }
+    if m.error is .Some(error) {
+        v.row("error", ui.Box { justify: .Center, pad: ui.Insets.all(awaaz.look.Spacing.SM) }) { mut v => l.text(mut v, "text", error, awaaz.look.Font.HISTORY_META, l.danger()) }
+    }
+}
+
+/// From the page's edge to a row's.
+const LIST_INSET: f32 = awaaz.look.Window.PAGE_MARGIN - awaaz.look.Journal.ROW_PADDING
+
+fn takes_empty(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, words: str) {
+    v.col("empty", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS, pad: ui.Insets.all(awaaz.look.Spacing.XXXL) }) { mut v =>
+        l.symbol(mut v, "mark", awaaz.look.Symbol.SPEECH_ASSETS, awaaz.look.Type { size: 20.0 }, l.text_tertiary())
+        l.text(mut v, "title", "No takes yet", awaaz.look.Font.EMPTY_TITLE, l.text_primary())
+        if !words.is_empty() { l.text(mut v, "words", words, awaaz.look.Font.SETTINGS_BODY, l.text_secondary()) }
+    }
+}
+
+fn empty_day(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel) {
+    v.row("none", ui.Box { min_h: awaaz.look.Window.HISTORY_ROW_HEIGHT - awaaz.look.Spacing.SM, align: .Center, gap: awaaz.look.Spacing.SM }) { mut v =>
+        l.text(mut v, "text", "No takes on this day", awaaz.look.Font.HISTORY_ROW, l.text_secondary())
+        v.spacer("space", .Fill, .Fixed(1.0))
+        if m.nearest_day_with_takes() is .Some(nearest) {
+            let is_earlier = nearest < m.shown_day_ms
+            let symbol = if is_earlier { awaaz.look.Symbol.PREVIOUS_DAY } else { awaaz.look.Symbol.NEXT_DAY }
+            l.icon_button(mut v, "nearest", if is_earlier { "Earlier takes" } else { "Later takes" }, symbol, awaaz.look.Font.HISTORY_ROW, awaaz.look.Control.ICON_SIZE, true, l.page(), .ShowNearestDay)
+        }
+    }
+}
+
+fn journal(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, width: f32) {
+    let index: u64 = 0
+    for s in 0..m.sections.len() {
+        let section = m.sections[s]
+        if s > 0 {
+            v.row_ix(index, ui.Box { align: .End, gap: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS, pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Spacing.MD, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
+                l.text(mut v, "day", section.title, awaaz.look.Journal.DAY_HEADING, l.text_primary())
+                l.text(mut v, "count", if section.rows.len() == 1 { "1 take" } else { "${section.rows.len()} takes" }, awaaz.look.Journal.META, l.text_tertiary())
+            }
+            index += 1
+        }
+        if section.rows.is_empty() {
+            v.row_ix(index, ui.Box { pad: ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, 0.0) }) { mut v => empty_day(l, mut v, m) }
+            index += 1
+        }
+        for e in 0..section.entries.len() {
+            match section.entries[e] {
+                .Take(place) => {
+                    let above = e > 0 && is_selected(m, section.entries[e - 1])
+                    let below = e + 1 < section.entries.len() && is_selected(m, section.entries[e + 1])
+                    v.col_ix(index, ui.Box {}) { mut v => take_row(l, mut v, page, m, icons, place, above, below, width) }
+                }
+                .Quiet(gap) => {
+                    v.col_ix(index, ui.Box {}) { mut v => quiet_row(l, mut v, gap.label, width) }
+                }
+            }
+            index += 1
+        }
+    }
+}
+
+fn is_selected(m: awaaz.models.HistoryModel, entry: awaaz.models.HistoryEntry) -> bool {
+    match entry { .Take(place) => m.selection.contains(m.at(place).id), .Quiet(_) => false }
+}
+
+const TEXT_LEFT: f32 = awaaz.look.Journal.ROW_PADDING + awaaz.look.Journal.TIME_COLUMN_WIDTH + awaaz.look.Journal.COLUMN_GAP
+
+fn quiet_row(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, label: str, width: f32) {
+    let used = v.measure_text(label, awaaz.look.Journal.QUIET.font(0.0)) + awaaz.look.Spacing.MD
+    let line = width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING - used
+    v.row("quiet", ui.Box { h: .Fixed(awaaz.look.Journal.QUIET_HEIGHT), align: .Center, gap: awaaz.look.Spacing.MD, pad: ui.Insets { left: TEXT_LEFT, right: awaaz.look.Journal.ROW_PADDING } }) { mut v =>
+        l.text(mut v, "label", label, awaaz.look.Journal.QUIET, l.text_tertiary())
+        l.dashes(mut v, "line", std.num.max(line, 0.0), l.hairline(l.page()))
+    }
+}
+
+fn take_row(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, place: u64, above: bool, below: bool, width: f32) {
+    let row = m.at(place)
+    let picked = m.selection.contains(row.id)
+    let is_open = picked && m.selection.len() == 1
+    let several = picked && !is_open
+    let radius = awaaz.look.Journal.ROW_RADIUS
+    let top = if several && above { 0.0 } else { radius }
+    let bottom = if several && below { 0.0 } else { radius }
+    let ground = if picked { l.picked(l.page()) } else { l.page() }
+    let style = v.style(ui.Style {
+        bg: if picked { .Some(ground) } else { .None }
+        hover_bg: .Some(if picked { ground } else { l.hover(l.page()) })
+        radii: .Some(ui.CornerRadii { tl: top, tr: top, br: bottom, bl: bottom }), squircle: true
+    })
+    let edge = if is_open { awaaz.look.Spacing.XS } else { 0.0 }
+    v.stack("take", ui.Box { pad: ui.Insets.xy(0.0, edge) }) { mut v =>
+        v.row("row", ui.Box { gap: awaaz.look.Journal.COLUMN_GAP, pad: ui.Insets.xy(awaaz.look.Journal.ROW_PADDING, 0.0), style }) { mut v =>
+            v.col("when", ui.Box { w: .Fixed(awaaz.look.Journal.TIME_COLUMN_WIDTH), gap: awaaz.look.Spacing.XS + awaaz.look.Spacing.XXS, pad: ui.Insets { top: awaaz.look.Journal.ROW_VERTICAL_PADDING + awaaz.look.Spacing.XS, bottom: awaaz.look.Journal.ROW_VERTICAL_PADDING } }) { mut v =>
+                l.text(mut v, "time", m.calendar.time(row.started_at_ms), awaaz.look.Journal.TIME, l.text_tertiary())
+                l.fingerprint(mut v, "levels", row.levels, awaaz.look.Window.FINGERPRINT_SIZE, if row.is_short() { l.text_tertiary() } else { l.listening() }, if row.is_short() { awaaz.look.Window.QUIET_FINGERPRINT_OPACITY } else { 1.0 })
+            }
+            v.col("said", ui.Box { gap: if is_open { awaaz.look.Journal.PART_GAP } else { 0.0 }, pad: ui.Insets { right: awaaz.look.Journal.ACTIONS_GUTTER, bottom: awaaz.look.Journal.ROW_VERTICAL_PADDING } }) { mut v =>
+                if is_open { open_take(l, mut v, page, m, icons, place, width) } else { summary(l, mut v, m, icons, place) }
+            }
+        }
+        if !picked { v.on_click(.Select(row.id)) }
+        if !picked && v.hover_within(v.last_id()) {
+            v.row("hover", ui.Box { justify: .End, pad: ui.Insets { top: awaaz.look.Today.ACTIONS_INSET.top, right: awaaz.look.Today.ACTIONS_INSET.right } }) { mut v => hover_actions(l, mut v, page, row) }
+        }
+    }
+}
+
+fn hover_actions(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, row: awaaz.models.HistoryRow) {
+    let face = l.surface_elevated()
+    let style = v.style(ui.Style { bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH / 2.0, border: .Some(l.hairline(face)), radius: awaaz.look.Today.ACTIONS_RADIUS, squircle: true })
+    let glyph = awaaz.look.Font.SETTINGS_BODY
+    let side = awaaz.look.Today.ACTION_SIZE
+    v.row("actions", ui.Box { w: .Hug, gap: awaaz.look.Spacing.XXS, pad: ui.Insets.all(awaaz.look.Spacing.XXS), style }) { mut v =>
+        let copied = page.copied == .Some(row.id)
+        l.icon_button(mut v, "copy", if copied { "Copied" } else { "Copy" }, if copied { awaaz.look.Symbol.COPIED } else { awaaz.look.Symbol.COPY }, glyph, side, true, face, .Copy(row.id))
+        if row.has_audio {
+            let playing = page.playback.is_playing && page.playback.take == .Some(row.id)
+            l.icon_button(mut v, "play", if playing { "Pause" } else { "Play" }, if playing { awaaz.look.Symbol.PAUSE } else { awaaz.look.Symbol.PLAY }, glyph, side, true, face, .Play(row.id))
+        }
+        l.icon_button(mut v, "fix", "Fix a word", awaaz.look.Symbol.FIX_AWORD, glyph, side, true, face, .FixAWord(row.id))
+    }
+}
+
+fn summary(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel, icons: AppIcons, place: u64) {
+    let row = m.at(place)
+    l.paragraph(mut v, "text", row.final_text, awaaz.look.Font.TAKE_TEXT, awaaz.look.Journal.TEXT_LINE_SPACING, awaaz.look.Journal.ROW_VERTICAL_PADDING + awaaz.look.Journal.TEXT_INSET, awaaz.look.Journal.TEXT_INSET + awaaz.look.Spacing.XS, l.text_primary())
+    meta_line(l, mut v, m, icons, row, false)
+    note(l, mut v, m, row)
+}
+
+fn note(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel, row: awaaz.models.HistoryRow) {
+    if m.paste_again_note is .Some(note) && note.take == row.id {
+        v.row("note", ui.Box { pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v => l.text(mut v, "text", note.caption, awaaz.look.Journal.META, l.text_secondary()) }
+    }
+}
+
+fn meta_line(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, m: awaaz.models.HistoryModel, icons: AppIcons, row: awaaz.models.HistoryRow, is_open: bool) {
+    let ink = l.text_tertiary()
+    let t = awaaz.look.Journal.META
+    v.row("meta", ui.Box { align: .Center, gap: awaaz.look.Spacing.SM - awaaz.look.Spacing.XXS }) { mut v =>
+        app_icon(l, mut v, "icon", icons, row.app_bundle_id)
+        l.text(mut v, "app", row.app_label(), t, ink)
+        l.text(mut v, "length", row.duration_label(), t, ink)
+        if row.mode.badge() is .Some(badge) { l.text(mut v, "mode", badge, t, ink) }
+        if row.microphone_symbol() is .Some(symbol) {
+            l.symbol(mut v, "microphone", match symbol { .Headset => awaaz.look.Symbol.TAKE_HEADSET, .Microphone => awaaz.look.Symbol.TAKE_MICROPHONE }, t, ink)
+        }
+        if m.taught_a_word(row.id) { l.text(mut v, "learned", "learned a word", t, ink) }
+        if row.did_not_land {
+            v.row("missed", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: awaaz.look.Spacing.XXS } }) { mut v =>
+                v.row("marker", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.XS }) { mut v =>
+                    l.symbol(mut v, "symbol", awaaz.look.Symbol.NOT_LANDED, t, l.missed())
+                    l.text(mut v, "text", "Did not land", t, l.missed())
+                }
+                if !is_open { l.button(mut v, "paste", "Paste again", awaaz.look.ButtonSpec { small: true, enabled: m.pasting_again is .None }, .PasteAgain(row.id)) }
+            }
+        }
+    }
+}
+
+// ADR 0011 D128
+fn open_take(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, icons: AppIcons, place: u64, width: f32) {
+    let row = m.at(place)
+    v.col("words", ui.Box { pad: ui.Insets { top: awaaz.look.Journal.ROW_VERTICAL_PADDING } }) { mut v =>
+        let t = awaaz.look.Font.TAKE_TEXT
+        let style = v.style(ui.Style { font: t.font(awaaz.look.Leading.TAKE_TEXT - t.line()), color: .Some(l.text_primary()) })
+        v.text_box("text", row.final_text, .Fill, .Hug, style)
+        v.spacer("gap", .Fill, .Fixed(awaaz.look.Spacing.XS))
+        meta_line(l, mut v, m, icons, row, true)
+        note(l, mut v, m, row)
+        if row.landing is .Some(landing) {
+            v.row("landing", ui.Box { align: .Center, gap: awaaz.look.Control.SYMBOL_GAP, pad: ui.Insets { top: awaaz.look.Spacing.XS } }) { mut v =>
+                l.symbol(mut v, "symbol", awaaz.look.Symbol.LANDED, awaaz.look.Font.HISTORY_META, l.text_tertiary())
+                l.tracked(mut v, "text", landing.takes_line(), awaaz.look.Font.HISTORY_META, awaaz.look.Tracking.HISTORY_META, l.text_tertiary())
+            }
+        }
+    }
+    let inner = width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING - awaaz.look.Journal.ACTIONS_GUTTER
+    audio_bar(l, mut v, page.playback, row, inner)
+    actions(l, mut v, page, m, row, inner)
+}
+
+fn clock(seconds: f64) -> str {
+    let whole = std.num.max(seconds, 0.0).floor().to_i64()
+    let rest = whole % 60
+    "${whole / 60}:${if rest < 10 { "0" } else { "" }}$rest"
+}
+
+fn audio_bar(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, playback: Playback, row: awaaz.models.HistoryRow, inner: f32) {
+    let is_loaded = playback.take == .Some(row.id)
+    let playing = is_loaded && playback.is_playing
+    let total = if is_loaded { playback.duration_s } else { row.duration_ms.to_f64() / 1000.0 }
+    let elapsed = if is_loaded { playback.elapsed_s } else { 0.0 }
+    let words = "${clock(elapsed)} / ${clock(total)}"
+    let t = awaaz.look.Type { size: awaaz.look.Window.AUDIO_TIME_SIZE, mono: true }
+    let size = awaaz.look.Journal.PLAY_SIZE
+    let line = std.num.max((inner - size - 2.0 * awaaz.look.Spacing.MD - v.measure_text(words, t.font(0.0))).floor(), 2.0)
+    let shown: f32 = if row.has_audio { 1.0 } else { awaaz.look.Control.DISABLED_OPACITY }
+    let face = v.style(ui.Style { bg: .Some(l.control()), corners: .Circle, border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.hairline(l.control())), opacity: shown })
+    v.row("audio", ui.Box { align: .Center, gap: awaaz.look.Spacing.MD }) { mut v =>
+        v.row("play", ui.Box { align: .Center, justify: .Center, style: face, ..ui.Box.fixed(size, size) }) { mut v =>
+            l.symbol(mut v, "symbol", if playing { awaaz.look.Symbol.PAUSE } else { awaaz.look.Symbol.PLAY }, awaaz.look.Type { size: awaaz.look.Journal.PLAY_GLYPH }, l.text_primary())
+        }
+        v.describe_label(if playing { "Pause" } else { "Play" })
+        if row.has_audio { v.on_click(.Play(row.id)) }
+        v.stack("wave", ui.Box.fixed(line, awaaz.look.Journal.WAVEFORM_HEIGHT)) { mut v =>
+            l.fingerprint(mut v, "levels", row.levels, ui.Size { w: line, h: awaaz.look.Journal.WAVEFORM_HEIGHT }, l.listening(), shown)
+            if is_loaded && total > 0.0 {
+                let head = awaaz.look.Journal.PLAYHEAD_WIDTH
+                let bar = v.style(ui.Style { bg: .Some(l.text_primary()), radius: head / 2.0 })
+                let x = std.num.min(std.num.max(elapsed / total, 0.0), 1.0).to_f32() * (line - head)
+                v.row("head", ui.Box { w: .Hug, pad: ui.Insets { left: x } }) { mut v => v.rect("bar", ui.Box { style: bar, ..ui.Box.fixed(head, awaaz.look.Journal.WAVEFORM_HEIGHT) }) }
+            }
+        }
+        l.text(mut v, "clock", words, t, l.text_tertiary())
+    }
+}
+
+fn shown_if(yes: bool, name: str) -> str { if yes { name.clone() } else { "" } }
+
+fn actions(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.HistoryModel, row: awaaz.models.HistoryRow, inner: f32) {
+    let copied = page.copied == .Some(row.id)
+    let copy = if copied { "Copied" } else { "Copy" }
+    let font = awaaz.look.Control.FONT.font(0.0)
+    let words = v.measure_text("Paste again", font) + v.measure_text(copy, font) + v.measure_text("Fix a word", font) + v.measure_text("Delete", font)
+    let symbols = 3.0 * (awaaz.look.symbol_box(awaaz.look.Control.FONT.size * awaaz.look.SMALL_SYMBOL) + awaaz.look.Control.SYMBOL_GAP)
+    // ADR 0011 D129
+    let roomy = words + 8.0 * awaaz.look.Control.PADDING + symbols + 4.0 * awaaz.look.Spacing.SM <= inner
+    v.row("actions", ui.Box { gap: awaaz.look.Spacing.SM }) { mut v =>
+        l.button(mut v, "paste", "Paste again", awaaz.look.ButtonSpec { kind: if row.did_not_land { .Primary } else { .Secondary }, enabled: m.pasting_again is .None, symbol: shown_if(roomy, awaaz.look.Symbol.PASTE_AGAIN) }, .PasteAgain(row.id))
+        l.button(mut v, "copy", copy, awaaz.look.ButtonSpec { symbol: shown_if(roomy, if copied { awaaz.look.Symbol.COPIED } else { awaaz.look.Symbol.COPY }) }, .Copy(row.id))
+        l.button(mut v, "fix", "Fix a word", awaaz.look.ButtonSpec { symbol: shown_if(roomy, awaaz.look.Symbol.FIX_AWORD) }, .FixAWord(row.id))
+        v.spacer("space", .Fill, .Fixed(1.0))
+        l.button(mut v, "delete", "Delete", awaaz.look.ButtonSpec { kind: .Destructive }, .Delete(row.id))
+    }
+}
+
+fn selection_bar(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, count: u64) {
+    let face = l.floating()
+    let style = v.style(ui.Style {
+        bg: .Some(face), border_w: awaaz.look.Panel.EDGE_WIDTH, border: .Some(l.floating_edge(face)), radius: awaaz.look.Journal.SELECTION_BAR_RADIUS, squircle: true
+        shadow_blur: awaaz.look.Journal.SELECTION_BAR_SHADOW_RADIUS * awaaz.look.SHADOW_BLUR, shadow_dy: awaaz.look.Journal.CARD_SHADOW_OFFSET * 3.0, shadow_alpha: awaaz.look.Journal.SELECTION_BAR_SHADOW_OPACITY
+    })
+    let up = awaaz.look.Spacing.SM - awaaz.look.Panel.EDGE_WIDTH
+    v.row("selection", ui.Box { w: .Hug, align: .Center, gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: awaaz.look.Spacing.LG, top: up, right: awaaz.look.Spacing.SM, bottom: up }, style }) { mut v =>
+        v.row("count", ui.Box { w: .Hug, pad: ui.Insets { right: awaaz.look.Spacing.SM } }) { mut v =>
+            l.text(mut v, "text", "$count selected", awaaz.look.Type { digits: true, ..awaaz.look.Control.FONT }, l.text_primary())
+        }
+        l.button(mut v, "copy", "Copy", awaaz.look.ButtonSpec { symbol: awaaz.look.Symbol.COPY }, .CopySelection)
+        l.button(mut v, "export", "Export...", awaaz.look.ButtonSpec {}, .ExportSelection)
+        l.button(mut v, "delete", "Delete...", awaaz.look.ButtonSpec { kind: .Destructive }, .DeleteSelection)
+    }
+}
+
+/// The question before several takes go.
+pub fn delete_sheet(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, count: u64) {
+    l.sheet(mut v, "takes.delete.sheet", "Delete $count takes?", "Their text and audio are removed. Undo puts them back until the window closes.", awaaz.look.Sheet.WIDTH, awaaz.look.SheetAction { title: "Delete", kind: .DestructiveProminent }, .DeleteCancelled, .DeleteAsked) { _ => }
+}
