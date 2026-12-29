@@ -1,0 +1,381 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/Shared/AudioMelSpectrogram.swift, by way of Awaaz's copy.
+// Eight frames are transformed at once, one per SIMD lane, so no step shuffles lanes.
+namespace awaaz.parakeet
+
+@derive(Copy, Eq, Show)
+pub enum PaddingMode {
+    Center
+    PrePadded
+}
+
+@derive(Copy, Eq, Show)
+pub enum LogFloorMode {
+    Additive
+    Clamped
+}
+
+pub const DEFAULT_PREEMPH: f32 = 0.97
+/// 2^-24.
+pub const DEFAULT_LOG_FLOOR: f32 = 0.000000059604644775390625
+
+priv const LANES: u64 = 8
+priv const FFT_SIZE: u64 = 512
+priv const HALF: u64 = 256
+priv const BINS: u64 = 257
+
+/// One mel band's nonzero weights: `weights[at..at + count]` over the bins from `first`.
+@derive(Copy)
+priv struct Band {
+    first: u64
+    count: u64
+    at: u64
+}
+
+/// Mel spectrogram matching NeMo's AudioToMelSpectrogramPreprocessor.
+///
+/// Config (matches nvidia/parakeet_realtime_eou_120m-v1):
+/// - sample_rate: 16000
+/// - window_size: 0.025 (400 samples)
+/// - window_stride: 0.01 (160 samples / hop)
+/// - n_fft: 512
+/// - features: 128 mel bins
+/// - window: hann (symmetric)
+/// - preemph: 0.97 (high-pass preemphasis filter)
+/// - center: True with pad_mode='constant' (zero padding)
+/// - normalize: "NA" (no normalization)
+/// - dither: 0.0 (disabled for determinism)
+pub struct AudioMelSpectrogram {
+    priv options: MelOptions
+    priv window: Vec<f32>
+    priv bands: Vec<Band>
+    priv weights: Vec<f32>
+    priv twiddle_re: Vec<f32>
+    priv twiddle_im: Vec<f32>
+    priv order: Vec<u16>
+}
+
+pub struct MelOptions {
+    pub sample_rate: u64 = 16_000
+    pub n_mels: u64 = 128
+    pub hop_length: u64 = 160
+    pub win_length: u64 = 400
+    pub preemph: f32 = DEFAULT_PREEMPH
+    pub pad_to: u64 = 0
+    pub log_floor: f32 = DEFAULT_LOG_FLOOR
+    pub log_floor_mode: LogFloorMode = .Additive
+    pub window_periodic: bool = false
+}
+
+pub struct FlatMel {
+    pub mel: Vec<f32>
+    pub mel_length: u64
+    pub num_frames: u64
+}
+
+/// The transform size is fixed at 512, the only one the models use.
+pub fn AudioMelSpectrogram.new(move options: MelOptions) -> AudioMelSpectrogram
+    requires options.win_length <= FFT_SIZE
+{
+    let window = hann_window(options.win_length, options.window_periodic)
+    let (bands, weights) = mel_filterbank(options.n_mels, options.sample_rate)
+    let twiddle_re = Vec.with_capacity<f32>(FFT_SIZE)
+    let twiddle_im = Vec.with_capacity<f32>(FFT_SIZE)
+    for k in 0..FFT_SIZE {
+        let turn = 2.0 * std.f64.PI * k.to_f64() / FFT_SIZE.to_f64()
+        twiddle_re.push(std.f64.cos(turn).to_f32())
+        twiddle_im.push((-std.f64.sin(turn)).to_f32())
+    }
+    let order = Vec.with_capacity<u16>(HALF)
+    for k in 0..HALF {
+        order.push((((k & 3) << 6) | ((k & 12) << 2) | ((k >> 2) & 12) | (k >> 6)).to_u16())
+    }
+    AudioMelSpectrogram { options, window, bands, weights, twiddle_re, twiddle_im, order }
+}
+
+/// The number of frames `count` samples make.
+pub fn AudioMelSpectrogram.frame_count(m: AudioMelSpectrogram, count: u64, padding: PaddingMode) -> u64 {
+    match padding {
+        // Frame count matches NeMo's center-padded mel: audio is zero-padded by n_fft/2 on each
+        // side before windowing.
+        .Center => 1 + (count + FFT_SIZE - m.options.win_length) / m.options.hop_length
+        .PrePadded => if count < FFT_SIZE { 0 } else { (count - FFT_SIZE) / m.options.hop_length + 1 }
+    }
+}
+
+/// Compute mel spectrogram and return as a flat [T * n_mels] buffer.
+pub fn AudioMelSpectrogram.compute_flat_transposed(
+    m: AudioMelSpectrogram, audio: [f32], last_audio_sample: f32, padding: PaddingMode,
+    expected_frame_count: Option<u64>
+) -> FlatMel {
+    let n_mels = m.options.n_mels
+    let frames = expected_frame_count ?? m.frame_count(audio.len(), padding)
+    if frames == 0 || audio.len() == 0 {
+        return FlatMel { mel: Vec.filled(n_mels, 0.0f32), mel_length: 0, num_frames: 1 }
+    }
+    let pad_to = std.num.max(1u64, m.options.pad_to)
+    let padded = (frames + pad_to - 1) / pad_to * pad_to
+    let rows = Vec.filled(n_mels * frames, 0.0f32)
+    m.compute_rows(audio, last_audio_sample, padding, frames, frames, mut rows)
+    let mel = Vec.filled(n_mels * padded, 0.0f32)
+    for band in 0..n_mels {
+        for t in 0..frames { mel[t * n_mels + band] = rows[band * frames + t] }
+    }
+    FlatMel { mel, mel_length: frames, num_frames: padded }
+}
+
+/// Writes the log-mel of the first `frames` frames into `out`, one row of `stride` values per mel
+/// band: the encoder's own layout, so nothing is transposed on the way to it. The rest of each
+/// row is left as it was.
+pub fn AudioMelSpectrogram.compute_rows(
+    m: AudioMelSpectrogram, audio: [f32], last_audio_sample: f32, padding: PaddingMode, frames: u64,
+    stride: u64, mut out: [f32]
+) requires frames <= stride && m.options.n_mels * stride <= out.len() {
+    let zero = std.simd.f32x8.splat(0.0)
+    let re: [simd<f32, 8>; 256] = [zero; 256]
+    let im: [simd<f32, 8>; 256] = [zero; 256]
+    let power: [f32; 2056] = [0.0; 2056]
+    let samples: [f32; 520] = [0.0; 520]
+    let pad = if padding == .Center { FFT_SIZE / 2 } else { 0 }
+    let t: u64 = 0
+    while t < frames {
+        m.load_frames(audio, last_audio_sample, pad, t, mut samples, mut re, mut im)
+        fft256(mut re, mut im, m.twiddle_re, m.twiddle_im)
+        m.power_spectrum(re, im, mut power)
+        m.log_mel(power, t, std.num.min(LANES, frames - t), stride, mut out)
+        t += LANES
+    }
+}
+
+/// Windows frames `t..t + 8` into lanes, even samples as the real part and odd as the imaginary.
+@inline
+priv fn AudioMelSpectrogram.load_frames(
+    m: AudioMelSpectrogram, audio: [f32], before: f32, pad: u64, t: u64, mut samples: [f32; 520],
+    mut re: [simd<f32, 8>; 256], mut im: [simd<f32, 8>; 256]
+) {
+    let win = m.options.win_length
+    let offset = (FFT_SIZE - win) / 2
+    let hop = m.options.hop_length
+    let scatter: [f32; 4096] = [0.0; 4096]
+    for lane in 0..LANES {
+        let start = (t + lane) * hop + offset
+        windowed(audio, before, m.options.preemph, start.to_i64() - pad.to_i64(), m.window, mut samples)
+        for i in 0..win { scatter[(((i + offset) << 3) | lane) & 4095] = samples[i] }
+    }
+    for i in 0..HALF {
+        re[i] = std.simd.f32x8.load_slice(scatter, i * 16)
+        im[i] = std.simd.f32x8.load_slice(scatter, i * 16 + 8)
+    }
+}
+
+/// `out[i] = window[i] * (audio[from + i] - preemph * audio[from + i - 1])`, zero past either end.
+priv fn windowed(audio: [f32], before: f32, preemph: f32, from: i64, window: [f32], mut out: [f32; 520]) {
+    let n = window.len()
+    for i in 0..n {
+        let at = from + i.to_i64()
+        out[i] = if at < 0 || at >= audio.len().to_i64() {
+            0.0
+        } else {
+            let k = at.to_u64()
+            let previous = if k == 0 { before } else { audio[k - 1] }
+            window[i] * (audio[k] - preemph * previous)
+        }
+    }
+}
+
+/// Decimation in frequency, radix 4, in place: input in order, output in base-4 digit order.
+priv fn fft256(mut re: [simd<f32, 8>; 256], mut im: [simd<f32, 8>; 256], wr: [f32], wi: [f32]) {
+    let quarter: u64 = 64
+    let step: u64 = 2
+    while quarter >= 1 {
+        for j in 0..quarter {
+            let w1r = std.simd.f32x8.splat(wr[j * step])
+            let w1i = std.simd.f32x8.splat(wi[j * step])
+            let w2r = std.simd.f32x8.splat(wr[2 * j * step])
+            let w2i = std.simd.f32x8.splat(wi[2 * j * step])
+            let w3r = std.simd.f32x8.splat(wr[3 * j * step])
+            let w3i = std.simd.f32x8.splat(wi[3 * j * step])
+            let at = j
+            while at < 256 {
+                let b = at + quarter
+                let c = b + quarter
+                let d = c + quarter
+                let sr = re[at] + re[c]
+                let si = im[at] + im[c]
+                let dr = re[at] - re[c]
+                let di = im[at] - im[c]
+                let tr = re[b] + re[d]
+                let ti = im[b] + im[d]
+                let ur = re[b] - re[d]
+                let ui = im[b] - im[d]
+                re[at] = sr + tr
+                im[at] = si + ti
+                let br = dr + ui
+                let bi = di - ur
+                re[b] = br * w1r - bi * w1i
+                im[b] = br * w1i + bi * w1r
+                let cr = sr - tr
+                let ci = si - ti
+                re[c] = cr * w2r - ci * w2i
+                im[c] = cr * w2i + ci * w2r
+                let er = dr - ui
+                let ei = di + ur
+                re[d] = er * w3r - ei * w3i
+                im[d] = er * w3i + ei * w3r
+                at += 4 * quarter
+            }
+        }
+        quarter = quarter / 4
+        step = step * 4
+    }
+}
+
+/// Splits the half-length transform into the 257 bins of the real one and squares them.
+priv fn AudioMelSpectrogram.power_spectrum(
+    m: AudioMelSpectrogram, re: [simd<f32, 8>; 256], im: [simd<f32, 8>; 256], mut power: [f32; 2056]
+) {
+    let half = std.simd.f32x8.splat(0.5)
+    for k in 1..129u64 {
+        let p = m.order[k].to_u64()
+        let q = m.order[256 - k].to_u64()
+        let er = (re[p] + re[q]) * half
+        let ei = (im[p] - im[q]) * half
+        let or_ = (im[p] + im[q]) * half
+        let oi = (re[q] - re[p]) * half
+        let wr = m.twiddle_re[k]
+        let wi = m.twiddle_im[k]
+        let tr = or_ * wr - oi * wi
+        let ti = or_ * wi + oi * wr
+        let ar = er + tr
+        let ai = ei + ti
+        let br = er - tr
+        let bi = ei - ti
+        std.simd.f32x8.store_slice(ar * ar + ai * ai, mut power, k * 8)
+        std.simd.f32x8.store_slice(br * br + bi * bi, mut power, (256 - k) * 8)
+    }
+    let first = re[0] + im[0]
+    let last = re[0] - im[0]
+    std.simd.f32x8.store_slice(first * first, mut power, 0)
+    std.simd.f32x8.store_slice(last * last, mut power, 2048)
+}
+
+priv fn AudioMelSpectrogram.log_mel(
+    m: AudioMelSpectrogram, power: [f32; 2056], t: u64, count: u64, stride: u64, mut out: [f32]
+) {
+    let floor = m.options.log_floor
+    let clamps = m.options.log_floor_mode == .Clamped
+    let weights: [f32] = m.weights
+    for band in 0..m.bands.len() {
+        let b = m.bands[band]
+        let sum = std.simd.f32x8.splat(0.0)
+        for i in 0..b.count {
+            let x = std.simd.f32x8.load_slice(power, (b.first + i) * 8)
+            sum = std.simd.f32x8.fma(x, std.simd.f32x8.splat(weights[b.at + i]), sum)
+        }
+        let guarded = if clamps {
+            std.simd.f32x8.max(sum, std.simd.f32x8.splat(floor))
+        } else {
+            sum + floor
+        }
+        let logs = log8(guarded)
+        let at = band * stride + t
+        if count == LANES {
+            std.simd.f32x8.store_slice(logs, mut out, at)
+        } else {
+            let lanes = std.simd.f32x8.to_array(logs)
+            for i in 0..count { out[at + i] = lanes[i] }
+        }
+    }
+}
+
+/// Natural logarithm of eight positive finite values, within 1 ulp of the correctly rounded one.
+@inline(always)
+@overflow(wrap)
+pub fn log8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let bytes: [u8; 32] = [0; 32]
+    std.simd.f32x8.store(x, mut bytes, 0)
+    let bits = std.simd.u32x8.load(bytes, 0)
+    // The mantissa in [sqrt(1/2), sqrt(2)), the exponent to match.
+    let shifted = bits - std.simd.u32x8.splat(0x3f3504f3u32)
+    let mantissa = (shifted & std.simd.u32x8.splat(0x007fffffu32)) + std.simd.u32x8.splat(0x3f3504f3u32)
+    std.simd.u32x8.store(shifted, mut bytes, 0)
+    let exponent = std.simd.i32x8.to_f32(std.simd.i32x8.load(bytes, 0) >> std.simd.i32x8.splat(23))
+    std.simd.u32x8.store(mantissa, mut bytes, 0)
+    let f = std.simd.f32x8.load(bytes, 0) - 1.0
+    let z = f * f
+    let p = std.simd.f32x8.splat(0.070376836292)
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(-0.1151461031))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(0.116769987))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(-0.12420140846))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(0.14249322787))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(-0.16668057665))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(0.20000714765))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(-0.24999993993))
+    p = std.simd.f32x8.fma(p, f, std.simd.f32x8.splat(0.33333331174))
+    let y = p * f * z
+    y = std.simd.f32x8.fma(exponent, std.simd.f32x8.splat(-0.000212194440), y)
+    y = std.simd.f32x8.fma(z, std.simd.f32x8.splat(-0.5), y)
+    std.simd.f32x8.fma(exponent, std.simd.f32x8.splat(0.693359375), f + y)
+}
+
+priv fn hann_window(length: u64, periodic: bool) -> Vec<f32> {
+    // Symmetric Hann window: divide by (length - 1) for symmetric, by length for periodic.
+    let divisor = if periodic { length.to_f32() } else { (length - 1).to_f32() }
+    let window = Vec.with_capacity<f32>(length)
+    for i in 0..length {
+        let phase = 2.0 * std.f32.PI * i.to_f32() / divisor
+        window.push(0.5 * (1.0 - std.f32.cos(phase)))
+    }
+    window
+}
+
+priv const F_SP: f32 = 200.0 / 3.0
+priv const MIN_LOG_HZ: f32 = 1000.0
+
+/// Slaney's scale, librosa's default: linear below 1000 Hz, logarithmic above.
+priv fn hz_to_mel(hz: f32) -> f32 {
+    let log_step = (std.f64.ln(6.4) / 27.0).to_f32()
+    if hz < MIN_LOG_HZ { hz / F_SP } else { MIN_LOG_HZ / F_SP + std.f32.ln(hz / MIN_LOG_HZ) / log_step }
+}
+
+priv fn mel_to_hz(mel: f32) -> f32 {
+    let log_step = (std.f64.ln(6.4) / 27.0).to_f32()
+    let min_log_mel = MIN_LOG_HZ / F_SP
+    if mel < min_log_mel { F_SP * mel } else { MIN_LOG_HZ * std.f32.exp(log_step * (mel - min_log_mel)) }
+}
+
+/// The triangular filters with Slaney normalization, their zeros left out.
+priv fn mel_filterbank(n_mels: u64, sample_rate: u64) -> (Vec<Band>, Vec<f32>) {
+    let mel_min = hz_to_mel(0.0)
+    let mel_max = hz_to_mel(sample_rate.to_f32() / 2.0)
+    let points = Vec.with_capacity<f32>(n_mels + 2)
+    for i in 0..n_mels + 2 {
+        points.push(mel_to_hz(mel_min + i.to_f32() * (mel_max - mel_min) / (n_mels + 1).to_f32()))
+    }
+    let bands = Vec.with_capacity<Band>(n_mels)
+    let weights: Vec<f32> = []
+    for band in 0..n_mels {
+        let left = points[band]
+        let center = points[band + 1]
+        let right = points[band + 2]
+        let norm = 2.0 / (right - left)
+        let at = weights.len()
+        let first: u64 = 0
+        for bin in 0..BINS {
+            let freq = bin.to_f32() * sample_rate.to_f32() / FFT_SIZE.to_f32()
+            let weight = if freq >= left && freq < center {
+                norm * (freq - left) / (center - left)
+            } else if freq >= center && freq <= right {
+                norm * (right - freq) / (right - center)
+            } else {
+                0.0
+            }
+            if weight > 0.0 {
+                if weights.len() == at { first = bin }
+                weights.push(weight)
+            }
+        }
+        bands.push(Band { first, count: weights.len() - at, at })
+    }
+    (bands, weights)
+}

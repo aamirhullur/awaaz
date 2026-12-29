@@ -1,0 +1,125 @@
+namespace awaaz.parakeet
+
+/// Tones, a glide and noise, so every band holds something.
+priv fn speechlike(count: u64) -> Vec<f32> {
+    let seed: u32 = 7
+    let out = Vec.with_capacity<f32>(count)
+    for i in 0..count {
+        seed = seed.wrapping_mul(1_664_525u32).wrapping_add(1_013_904_223u32)
+        let noise = seed.to_f64() / 4_294_967_295.0 * 2.0 - 1.0
+        let t = i.to_f64() / 16_000.0
+        let tone = 0.2 * std.f64.sin(2.0 * std.f64.PI * 220.0 * t)
+            + 0.1 * std.f64.sin(2.0 * std.f64.PI * (300.0 + 400.0 * t) * t)
+        out.push((tone + 0.01 * noise).to_f32())
+    }
+    out
+}
+
+/// The Swift code written plainly: dense filters over a direct DFT, in f64.
+priv fn reference_mel(m: AudioMelSpectrogram, audio: [f32], t: u64) -> Vec<f64> {
+    let frame = Vec.filled(512, 0.0f64)
+    for i in 0..400u64 {
+        let at = (t * 160 + 56 + i).to_i64() - 256
+        if at >= 0 && at < audio.len().to_i64() {
+            let k = at.to_u64()
+            let previous = if k == 0 { 0.0 } else { audio[k - 1].to_f64() }
+            frame[56 + i] = m.window[i].to_f64() * (audio[k].to_f64() - 0.97 * previous)
+        }
+    }
+    let mel = Vec.with_capacity<f64>(128)
+    let power = Vec.with_capacity<f64>(257)
+    for bin in 0..257u64 {
+        let re = 0.0f64
+        let im = 0.0f64
+        for i in 56..456u64 {
+            let turn = 2.0 * std.f64.PI * ((bin * i) % 512).to_f64() / 512.0
+            re += frame[i] * std.f64.cos(turn)
+            im -= frame[i] * std.f64.sin(turn)
+        }
+        power.push(re * re + im * im)
+    }
+    for band in m.bands {
+        let sum = 0.0f64
+        for i in 0..band.count { sum += m.weights[band.at + i].to_f64() * power[band.first + i] }
+        mel.push(std.f64.ln(sum + DEFAULT_LOG_FLOOR.to_f64()))
+    }
+    mel
+}
+
+test "mel matches a direct f64 transform on every frame of a short clip" {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let audio = speechlike(3_000)
+    let got = m.compute_flat_transposed(audio, 0.0, .Center, .None)
+    assert got.num_frames == 1 + (3_000 + 512 - 400) / 160
+    assert got.mel_length == got.num_frames
+    let worst = 0.0f64
+    for t in 0..got.num_frames {
+        let want = reference_mel(m, audio, t)
+        for band in 0..128u64 {
+            worst = std.f64.max(worst, (want[band] - got.mel[t * 128 + band].to_f64()).abs())
+        }
+    }
+    assert worst < 0.0005
+}
+
+test "prepadded audio takes no centered pad" {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let audio = speechlike(2_000)
+    let padded = Vec.filled(256, 0.0f32)
+    padded.append_copy(audio)
+    padded.append_copy(Vec.filled(256, 0.0f32))
+    let centered = m.compute_flat_transposed(audio, 0.0, .Center, .Some(12))
+    let own = m.compute_flat_transposed(padded, 0.0, .PrePadded, .None)
+    assert own.num_frames == 13
+    for i in 0..centered.mel.len() { assert (centered.mel[i] - own.mel[i]).abs() < 0.0001 }
+}
+
+test "no audio makes one frame of padding" {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let got = m.compute_flat_transposed([], 0.0, .Center, .None)
+    assert got.mel == Vec.filled(128, 0.0f32)
+    assert got.mel_length == 0 && got.num_frames == 1
+}
+
+test "the last sample before the clip seeds the preemphasis" {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let audio = speechlike(4_000)
+    let cut: [f32] = audio.view_of()[160..]
+    let whole = m.compute_flat_transposed(audio, 0.0, .PrePadded, .None)
+    let tail = m.compute_flat_transposed(cut, audio[159], .PrePadded, .None)
+    for i in 0..tail.mel.len() { assert (tail.mel[i] - whole.mel[i + 128]).abs() < 0.0001 }
+}
+
+test "frames pad up to a multiple and the clamped floor clamps" {
+    let m = AudioMelSpectrogram.new(MelOptions { pad_to: 16, log_floor_mode: .Clamped })
+    let got = m.compute_flat_transposed(Vec.filled(1_600, 0.0f32), 0.0, .Center, .None)
+    assert got.mel_length == 11 && got.num_frames == 16
+    assert (got.mel[0] - std.f32.ln(DEFAULT_LOG_FLOOR)).abs() < 0.00001
+    assert got.mel[11 * 128] == 0.0
+}
+
+test "log8 stays within an ulp or so of ln over the range a mel can take" {
+    let x: f32 = 0.00000005
+    let worst = 0.0f64
+    while x < 100_000.0 {
+        let got = std.simd.f32x8.lane(log8(std.simd.f32x8.splat(x)), 3).to_f64()
+        let want = std.f64.ln(x.to_f64())
+        worst = std.f64.max(worst, (got - want).abs() / std.f64.max(want.abs(), 0.01))
+        x = x * 1.0037
+    }
+    assert worst < 0.00000025
+}
+
+/// The headline: one minute of audio to log-mel rows.
+pub fn bench_mel_60s(mut b: std.perf.Bencher) -> u64 {
+    let m = AudioMelSpectrogram.new(MelOptions {})
+    let audio = speechlike(960_000)
+    let frames = m.frame_count(audio.len(), .Center)
+    let rows = Vec.filled(frames * 128, 0.0f32)
+    let sum: u64 = 0
+    while b.step() {
+        m.compute_rows(audio, 0.0, .Center, frames, frames, mut rows)
+        sum = sum.wrapping_add(rows[frames + 7].abs().to_u64())
+    }
+    sum
+}
