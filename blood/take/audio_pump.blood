@@ -1,0 +1,30 @@
+namespace awaaz.take
+
+// ADR 0001 D1
+/// What a take does with each buffer it captures. The caller feeds the recognizer and writes the recording.
+pub struct AudioPump {
+    pub samples: TakeSamples
+    // ADR 0001 D2
+    pressed_at_ns: u64
+    bucketer: awaaz.audio.LevelBucketer
+    heard_audio: bool = false
+    // ADR 0002 D142
+    /// Whether the recognizer took the take and it was not cancelled: only then is it fed.
+    pub feeds: bool
+}
+
+pub fn AudioPump.new(take_id: std.Uuid, pressed_at_ns: u64, feeds: bool) -> AudioPump {
+    AudioPump { samples: TakeSamples.new(take_id), pressed_at_ns, bucketer: awaaz.audio.LevelBucketer.new(LevelHistory.BUCKET_SECONDS), feeds }
+}
+
+/// Keeps the buffer's samples, appends the levels it completed to `levels`, and says whether the recognizer gets it.
+pub fn AudioPump.receive(mut p: AudioPump, captured: awaaz.audio.CapturedBuffer, mut levels: Vec<f32>) -> bool needs { std.sys.Clock, std.Log } {
+    // ADR 0003 D5
+    if !p.heard_audio && captured.level.peak > 0.0 {
+        p.heard_audio = true
+        std.Log.info("take ${p.samples.take_id} first audio ${(std.sys.Clock.now() - p.pressed_at_ns) / MS} ms after the press")
+    }
+    p.samples.append(captured.buffer)
+    p.bucketer.add(captured.buffer, mut levels)
+    p.feeds
+}

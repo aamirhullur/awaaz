@@ -1,0 +1,52 @@
+namespace awaaz.insert
+
+priv fn a_focus() -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot { pid: 42, role: "AXTextArea", is_editable: true, is_secure: false, caret: .Some(3) }
+}
+priv fn read_only_focus() -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot { pid: 42, role: "AXStaticText", is_editable: false, is_secure: false, caret: .None }
+}
+priv fn secure_focus() -> awaaz.core.FocusSnapshot {
+    awaaz.core.FocusSnapshot { pid: 42, role: "AXTextField", is_editable: true, is_secure: true, caret: .Some(0) }
+}
+
+test "pastes into whatever editable element has focus at release" {
+    assert InsertionDecision.at(.Some(a_focus())) == .Paste
+    assert InsertionDecision.at(.Some(awaaz.core.FocusSnapshot { pid: 99, caret: .Some(0), ..a_focus() })) == .Paste
+    assert InsertionDecision.at(.Some(awaaz.core.FocusSnapshot { role: "AXTextField", caret: .Some(0), ..a_focus() })) == .Paste
+}
+
+test "refuses when nothing is focused" {
+    assert InsertionDecision.at(.None) == .ClipboardOnly { reason: "No element has keyboard focus." }
+}
+
+test "refuses read-only elements" {
+    let .ClipboardOnly { reason } = InsertionDecision.at(.Some(read_only_focus())) else {
+        assert false
+        return
+    }
+    assert reason.contains("AXStaticText")
+    assert reason.contains("does not accept typed text")
+}
+
+test "refuses secure fields without a copy" {
+    assert InsertionDecision.at(.Some(secure_focus())) == .Refuse { reason: "The focused field is a password field." }
+}
+
+test "a secure field that claims no text is still refused, not copied" {
+    let now = awaaz.core.FocusSnapshot { is_editable: false, ..secure_focus() }
+    assert InsertionDecision.at(.Some(now)) == .Refuse { reason: "The focused field is a password field." }
+}
+
+test "every refusal has a readable reason" {
+    let cases: Vec<Option<awaaz.core.FocusSnapshot>> = [.None, .Some(read_only_focus()), .Some(secure_focus())]
+    for now in cases {
+        let reason = match InsertionDecision.at(now) {
+            .ClipboardOnly { reason } => reason
+            .Refuse { reason } => reason
+            .Paste => ""
+        }
+        assert reason.len() > 10
+        assert reason.ends_with(".")
+    }
+}

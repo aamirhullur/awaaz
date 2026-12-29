@@ -1,0 +1,191 @@
+namespace awaaz.writing
+
+const BLORP: str = "send the blorp report to Quessa by 4"
+
+fn blorp_request() -> WriteRequest { WriteRequest { shaped: BLORP, context: test_context() } }
+
+fn kept(text: str, fallback: WriterFallback) -> GuardedWrite {
+    GuardedWrite { text: text.clone(), fallback: .Some(fallback.clone()) }
+}
+
+/// The standard guards with a budget a test can wait for: real time takes the Swift test clock's place.
+fn quick_limits() -> WriterLimits {
+    let limits = STANDARD_LIMITS
+    limits.base_budget_ns = 20 * NS_PER_MS
+    limits.budget_per_byte_ns = 0
+    limits
+}
+
+fn written_by(guard: GuardedWriter, request: WriteRequest) -> GuardedWrite needs { Writer, std.tasks.Tasks } {
+    let result = GuardedWrite { text: "", fallback: .None }
+    guard.write(request) { write => result = write.clone() }
+    result
+}
+
+fn guarded(request: WriteRequest) -> GuardedWrite needs { Writer, std.tasks.Tasks } {
+    written_by(GuardedWriter.new(quick_limits()), request)
+}
+
+fn wait_until_busy(guard: GuardedWriter) needs { std.tasks.Tasks } {
+    while !guard.is_busy() { let _ = try std.tasks.sleep(std.time.millis(1)) }
+}
+
+/// Whether the next write that lands within ten seconds is `expected`.
+fn lands(landed: std.sync.Channel<GuardedWrite>, expected: GuardedWrite) -> bool {
+    match landed.recv_timeout(10_000 * NS_PER_MS) {
+        .Ok(write) => write == expected
+        .Err(_) => false
+    }
+}
+
+test "GuardedWriterTests: a write that passes every rule is typed" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Write("Send the blorp report to Quessa by 4.")) } {
+        assert guarded(blorp_request()) == GuardedWrite { text: "Send the blorp report to Quessa by 4.", fallback: .None }
+    }
+}
+
+test "GuardedWriterTests: a writer that hangs past its budget types the shaped text" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Hang) } {
+        assert guarded(blorp_request()) == kept(BLORP, .TimedOut { budget_ns: 20 * NS_PER_MS })
+    }
+}
+
+test "GuardedWriterTests: a writer that throws types the shaped text" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Failure("model fell over")) } {
+        assert guarded(blorp_request()) == kept(BLORP, .Failed("model fell over"))
+    }
+}
+
+test "GuardedWriterTests: an over-long write types the shaped text" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.OverLong) } {
+        assert guarded(blorp_request()) == kept(BLORP, .Rejected(.Length))
+    }
+}
+
+test "GuardedWriterTests: a refusal types the shaped text" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.CannotApply("not a dictation")) } {
+        assert guarded(blorp_request()) == kept(BLORP, .CannotApply("not a dictation"))
+    }
+}
+
+test "GuardedWriterTests: an answer is never typed" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Answer("Quessa is out today.")) } {
+        assert guarded(blorp_request()) == kept(BLORP, .Answered("Quessa is out today."))
+    }
+}
+
+test "GuardedWriterTests: a failed rewrite leaves the selection as it was, never types the instruction" {
+    let selection = "the grommet plan ships Thursday"
+    let context = test_context()
+    context.selection = .Some(selection.clone())
+    let request = WriteRequest {
+        shaped: "make this sound firmer", mode: .Rewrite { selection: selection.clone() }, context
+    }
+    provide { std.tasks.PoolTasks, ScriptedWriter(.CannotApply("no")) } {
+        assert guarded(request) == kept(selection, .CannotApply("no"))
+    }
+}
+
+test "GuardedWriterTests: a writer's own cancellation error is a failure, not a cancelled take" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Failure("CancellationError()")) } {
+        assert guarded(blorp_request()) == kept(BLORP, .Failed("CancellationError()"))
+    }
+}
+
+test "GuardedWriterTests: input over the size cap skips the writer" {
+    let long = repeated("vell ", 1100)
+    let request = WriteRequest { shaped: long.clone(), context: test_context() }
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Hang) } {
+        assert guarded(request) == kept(long, .TooLong { bytes: long.len() })
+    }
+}
+
+test "GuardedWriterTests: cancelling the take types the shaped text at once" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Hang) } {
+        let guard = GuardedWriter.new(STANDARD_LIMITS)
+        let request = blorp_request()
+        let landed = std.sync.Channel.new<GuardedWrite>(1)
+        scope {
+            let take = fork { guard.write(request) { write => let _ = landed.try_send(write.clone()) } }
+            wait_until_busy(guard)
+            std.tasks.Task.cancel(move take)
+        }
+        assert lands(landed, kept(BLORP, .Cancelled))
+        std.sync.Channel.release(move landed)
+    }
+}
+
+test "GuardedWriterTests: a write while an earlier one still runs falls back at once" {
+    provide { std.tasks.PoolTasks, ScriptedWriter(.Hang) } {
+        let guard = GuardedWriter.new(STANDARD_LIMITS)
+        let request = blorp_request()
+        scope {
+            let take = fork { let _ = written_by(guard, request) }
+            wait_until_busy(guard)
+            assert written_by(guard, request) == kept(BLORP, .Busy)
+            std.tasks.Task.cancel(move take)
+        }
+    }
+}
+
+/// What a stubborn writer was asked, and whether it may answer yet.
+shareable service StubbornDesk {
+    fn release();
+    fn is_released() -> bool;
+    fn count() -> u64;
+    fn call();
+}
+
+layer StubbornState(move released: std.sync.Atomic<bool>, move calls: std.sync.Atomic<u64>): StubbornDesk {
+    fn release() { released.store(true, .Release) }
+    fn is_released() -> bool { released.load(.Acquire) }
+    fn count() -> u64 { calls.load(.Acquire) }
+    fn call() { let _ = calls.fetch_add(1, .AcqRel) }
+}
+
+/// Writes the shaped text back once it is released, and does not stop when it is told to.
+layer Stubborn: Writer needs { StubbornDesk } {
+    fn write(request: WriteRequest) -> WriterAnswer {
+        StubbornDesk.call()
+        while !StubbornDesk.is_released() {}
+        .Write(request.shaped.clone())
+    }
+}
+
+test "GuardedWriterTests: a take after a timeout is busy until the timed-out writer returns, then runs" {
+    provide { std.tasks.PoolTasks, StubbornState(std.sync.Atomic.new(false), std.sync.Atomic.new<u64>(0)), Stubborn } {
+        let guard = GuardedWriter.new(quick_limits())
+        let request = blorp_request()
+        let landed = std.sync.Channel.new<GuardedWrite>(1)
+        scope {
+            let first = fork { guard.write(request) { write => let _ = landed.try_send(write.clone()) } }
+            assert lands(landed, kept(BLORP, .TimedOut { budget_ns: 20 * NS_PER_MS }))
+            assert written_by(guard, request) == kept(BLORP, .Busy)
+            StubbornDesk.release()
+            std.tasks.Task.join_ok(move first)
+        }
+        assert written_by(guard, request) == GuardedWrite { text: BLORP, fallback: .None }
+        std.sync.Channel.release(move landed)
+    }
+}
+
+test "GuardedWriterTests: a take cancelled before it reaches the guard never starts the writer" {
+    provide { std.tasks.PoolTasks, StubbornState(std.sync.Atomic.new(true), std.sync.Atomic.new<u64>(0)), Stubborn } {
+        let guard = GuardedWriter.new(quick_limits())
+        let request = blorp_request()
+        scope {
+            std.tasks.scope_token().cancel()
+            assert written_by(guard, request) == kept(BLORP, .Cancelled)
+        }
+        assert StubbornDesk.count() == 0
+        assert written_by(guard, request) == GuardedWrite { text: BLORP, fallback: .None }
+        assert StubbornDesk.count() == 1
+    }
+}
+
+test "GuardedWriterTests: the budget grows with the input and stops at its cap" {
+    assert STANDARD_LIMITS.budget_ns(0) == 4000 * NS_PER_MS
+    assert STANDARD_LIMITS.budget_ns(500) == 6000 * NS_PER_MS
+    assert STANDARD_LIMITS.budget_ns(1250) == 9000 * NS_PER_MS
+    assert STANDARD_LIMITS.budget_ns(5000) == 9000 * NS_PER_MS
+}

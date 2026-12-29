@@ -1,0 +1,17 @@
+namespace awaaz.audio
+
+/// Host time is counted in ticks of 24 MHz, the clock of the Macs the app runs on. The capture
+/// layer converts what the HAL stamps, so nothing here asks the system for its rate.
+pub const HOST_TICKS_PER_SECOND: f64 = 24_000_000.0
+
+/// `AVAudioTime.hostTime(forSeconds:)`.
+@inline
+pub fn host_time(seconds: f64) -> u64 { (seconds * HOST_TICKS_PER_SECOND + 0.5).to_u64() }
+
+/// `AVAudioTime.seconds(forHostTime:)`.
+@inline
+pub fn host_seconds(ticks: u64) -> f64 { ticks.to_f64() / HOST_TICKS_PER_SECOND }
+
+/// Half away from zero, as Swift's `rounded()`.
+@inline
+pub fn rounded(x: f64) -> f64 { if x < 0.0 { -std.f64.floor(0.5 - x) } else { std.f64.floor(x + 0.5) } }

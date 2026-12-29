@@ -1,0 +1,22 @@
+namespace awaaz.words
+
+test "aNumberReadsTheSameWhateverWasReadBefore" {
+    assert NumberSpeller.spoken("orchard") == "orchard"
+    assert NumberSpeller.spoken("5trox") == "fivetrox"
+    assert NumberSpeller.spoken("1250") == "onethousandtwohundredfifty"
+    assert NumberSpeller.spoken("9223372036854775808") == "9223372036854775808"
+}
+
+test "the rest of its inputs" {
+    assert NumberSpeller.spoken("q7") == "qseven"
+    assert NumberSpeller.spoken("007") == "seven"
+    assert NumberSpeller.spoken("0") == "zero"
+    assert NumberSpeller.spoken("2nd") == "twond"
+    assert NumberSpeller.spoken("3x4y5") == "threexfouryfive"
+    assert NumberSpeller.spoken("9223372036854775807") == ""
+    assert NumberSpeller.spoken("\u{665}") == "\u{665}"
+    assert NumberSpeller.spoken("caf\u{E9}12") == "caf\u{E9}twelve"
+    assert NumberSpeller.spoken("") == ""
+    assert NumberSpeller.spoken("1000021") == "onemilliontwentyone"
+    assert NumberSpeller.spoken("999999999999999999").ends_with("ninehundredninetynine")
+}

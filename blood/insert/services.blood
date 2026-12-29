@@ -1,0 +1,124 @@
+/// What the insert logic asks of the system. The Mac layer answers over Accessibility, CGEvent and NSPasteboard; tests answer with fakes. Every range here is in UTF-16 units, as Accessibility counts.
+namespace awaaz.insert
+
+// ADR 0005 D253
+/// One Accessibility element, named by the layer that read it: the same element always gets the same `id` for as long as the layer keeps it, so `==` is CFEqual. The layer keeps an element it handed out through `WatchedFields.focused` until the last `unobserve` of it, and one from `FieldEditing.focused_field` until the next call.
+@derive(Copy, Eq, Hash, Show)
+pub struct FieldRef { pub pid: i32, pub id: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum FieldReadError {
+    // ADR 0005 D146
+    Invalid
+    // ADR 0005 D147
+    Failed
+}
+
+// ADR 0005 D148
+/// The reads a watch makes of one field, and the notifications it asks for. All calls come from the watcher's task.
+pub service WatchedFields {
+    // ADR 0005 D255
+    /// The element with keyboard focus in the app in front.
+    fn focused() -> Option<FieldRef>;
+    fn frontmost_pid() -> Option<i32>;
+    // ADR 0005 D154
+    /// Asks for the field's notifications and its app's; false when some could not be asked for. Holds are counted: each call needs one `unobserve`.
+    fn observe(f: FieldRef) -> bool;
+    fn unobserve(f: FieldRef);
+    fn character_count(f: FieldRef) -> u64 fails { FieldReadError };
+    fn string_in(f: FieldRef, range: awaaz.core.Range) -> str fails { FieldReadError };
+    fn value(f: FieldRef) -> str fails { FieldReadError };
+    // ADR 0005 D149
+    fn selection(f: FieldRef) -> Option<awaaz.core.Range>;
+    // ADR 0005 D150
+    fn is_secure(f: FieldRef) -> bool;
+    // ADR 0005 D151
+    fn is_composing(f: FieldRef) -> bool;
+    fn is_focused(f: FieldRef) -> bool;
+    // ADR 0005 D152
+    fn class_names(f: FieldRef) -> Vec<str>;
+}
+
+// ADR 0005 D155
+/// The person's keys and clicks, on the uptime clock in seconds.
+pub service InputClock {
+    // ADR 0005 D156
+    fn now() -> f64;
+    // ADR 0005 D157
+    fn last_input() -> f64;
+    // ADR 0005 D158
+    fn key_down_count() -> u32;
+    fn watch_keys(watched: bool);
+}
+
+/// The reads and writes an undo makes on the focused text field.
+pub service FieldEditing {
+    /// The bundle identifier of the frontmost app.
+    fn frontmost_bundle_id() -> Option<str>;
+    // ADR 0005 D254
+    /// The element with keyboard focus, or `.None` when nothing is focused. `pid` is the app the caller expects it in, for a layer that asks other apps off the main thread.
+    fn focused_field(pid: Option<i32>) -> Option<EditableField>;
+    /// Selects `range` in the field; false when it refused.
+    fn select(range: awaaz.core.Range, f: FieldRef) -> bool;
+    // ADR 0005 D253
+    /// Starts hearing the field's selection changes; false when it cannot be watched. `unwatch_selection` always follows.
+    fn watch_selection(f: FieldRef) -> bool;
+    fn selected_range(f: FieldRef) -> Option<awaaz.core.Range>;
+    /// Waits for a change heard since the last call or the watch's start, at most `timeout_ns`; false when none came.
+    fn wait_selection_change(f: FieldRef, timeout_ns: u64) -> bool;
+    fn unwatch_selection(f: FieldRef);
+    /// Replaces the selection of the field through its selected text attribute; false when the write failed.
+    fn replace_selection(text: str, f: FieldRef) -> bool;
+}
+
+/// Posts synthesized key strokes to the session; the real one goes through CGEvent.
+pub service KeyEvents {
+    /// Presses and releases the stroke, on the main thread where the key layout is read.
+    fn post(stroke: KeyStroke) fails { PasteFailure };
+}
+
+/// The general pasteboard as the paster needs it: read everything, replace everything, and tell whether someone else wrote.
+pub service Pasteboard {
+    /// The pasteboard's change count, which moves on every write.
+    fn change_count() -> i64;
+    /// A copy of every item and type currently on the pasteboard.
+    fn contents() -> PasteboardContents;
+    /// Clears the pasteboard and writes the contents; returns the new change count.
+    fn write(contents: PasteboardContents) -> i64 fails { PasteFailure };
+}
+
+// ADR 0005 D242
+/// Told just before Awaaz itself writes into a field.
+pub service OwnWrites {
+    /// Awaaz is about to write into the focused element of process `pid`; `.None` when the process is not known.
+    fn awaaz_will_write(pid: Option<i32>);
+}
+
+/// An `OwnWrites` with nobody to tell.
+pub layer OwnWrites.None: OwnWrites {
+    fn awaaz_will_write(_pid: Option<i32>) {}
+}
+
+/// Reports the element that has keyboard focus; the real reader asks the Accessibility API.
+pub service FocusReading {
+    // ADR 0005 D46
+    /// The focused element right now, or `.None` when nothing text-like is focused. Only a caller that uses `insertion_point` passes `locating_caret`: finding the caret on screen can hold a browser for seconds in a long text. Without it `caret_frame` is `.None`.
+    fn snapshot(locating_caret: bool) -> Option<awaaz.core.FocusSnapshot>;
+    /// The characters around the focused element's caret right now, or `.None` when it cannot say.
+    fn surroundings() -> Option<CaretSurroundings>;
+    // ADR 0005 D258
+    /// The web class names on the focused element and its nearest ancestors, empty for a native one; `.None` when it cannot say.
+    fn class_names() -> Option<Vec<str>>;
+}
+
+// ADR 0005 D118
+/// The current keyboard layout.
+pub service KeyLayout {
+    // ADR 0005 D120
+    /// What the key types with `modifiers` held, one of the `KEY_LAYOUT_*` values; `.None` for nothing, or with no layout.
+    fn character(key_code: u16, modifiers: u32) -> Option<str>;
+}
+
+/// Carbon's `cmdKey`.
+pub const KEY_LAYOUT_COMMAND: u32 = 256
+pub const KEY_LAYOUT_PLAIN: u32 = 0

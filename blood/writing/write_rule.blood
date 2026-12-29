@@ -1,0 +1,197 @@
+namespace awaaz.writing
+
+const NS_PER_MS: u64 = 1_000_000
+
+/// Every threshold the guards use, in one value so they can be re-tuned together.
+// ADR 0008 D134
+@derive(Copy, Eq, Show)
+pub struct WriterLimits {
+    /// Text the writer works on that is longer than this, in UTF-8 bytes, skips the writer.
+    pub max_input_bytes: u64
+    /// The time budget for an empty input.
+    pub base_budget_ns: u64
+    /// The time budget added for each UTF-8 byte of input.
+    pub budget_per_byte_ns: u64
+    /// The longest time budget, whatever the input's length.
+    pub max_budget_ns: u64
+    /// A write longer than this many times the input's characters, plus `length_slack`, is rejected.
+    pub length_ratio: f64
+    /// Characters a write may add beyond `length_ratio`, so short takes can gain punctuation.
+    pub length_slack: u64
+}
+
+/// Claude Desktop's Quick Write cleanup guards.
+pub const STANDARD_LIMITS: WriterLimits = WriterLimits {
+    max_input_bytes: 5120, base_budget_ns: 4000 * NS_PER_MS, budget_per_byte_ns: 4 * NS_PER_MS,
+    max_budget_ns: 9000 * NS_PER_MS, length_ratio: 1.25, length_slack: 10,
+}
+
+/// How long the writer gets for an input of `bytes` UTF-8 bytes.
+pub fn WriterLimits.budget_ns(l: WriterLimits, bytes: u64) -> u64 {
+    std.num.min(l.base_budget_ns + l.budget_per_byte_ns * bytes, l.max_budget_ns)
+}
+
+/// Phrases a person opens with before what they came to say, their words parted by spaces.
+// ADR 0008 D136
+priv const LEAD_INS: [str; 17] = [
+    "um", "uh", "er", "erm", "hmm", "like", "so", "well", "okay", "ok", "alright", "all right",
+    "basically", "actually", "sorry", "you know", "i mean",
+]
+
+priv const CHAT_OPENERS: [str; 14] = [
+    "here is", "here's", "here are", "of course", "yes", "yeah", "no", "sure", "okay", "ok",
+    "certainly", "absolutely", "alright", "all right",
+]
+
+/// A text as the rules read it.
+// ADR 0008 D136
+pub struct Spoken {
+    pub text: str
+    pub numbers: Vec<str>
+    pub numbers_with_markers: Vec<str>
+    pub all_words: Vec<str>
+    pub negations: u64
+}
+
+pub fn Spoken.new(text: str) -> Spoken {
+    let body = without_markers(text)
+    let all_words = awaaz.words.ProtectedTokens.words(body)
+    let negations: u64 = 0
+    for word in all_words { if awaaz.words.ProtectedTokens.is_negation(word) { negations += 1 } }
+    Spoken {
+        text: text.clone(), numbers: digit_runs(body), numbers_with_markers: digit_runs(text), all_words,
+        negations
+    }
+}
+
+/// The bytes a decimal digit takes at `at`, 0 when there is none.
+priv fn digit_len(b: [u8], at: u64) -> u64 {
+    if at >= b.len() { return 0 }
+    if b[at] < 128 { return if std.text.is_ascii_digit(b[at]) { 1 } else { 0 } }
+    let s = awaaz.unicode.scalar_at(b, at)
+    if awaaz.unicode.is_digit(s.c) && awaaz.unicode.is_number_category(s.c) { s.len } else { 0 }
+}
+
+/// `text` without the number that marks an item at the start of a line.
+priv fn without_markers(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let at: u64 = 0
+    while at < b.len() {
+        let end = at
+        while end < b.len() && (b[end] == ' ' || b[end] == '\t') { end += 1 }
+        let digits = end
+        while digit_len(b, end) > 0 { end += digit_len(b, end) }
+        if end > digits && end + 1 < b.len() && (b[end] == '.' || b[end] == ')')
+            && (b[end + 1] == ' ' || b[end + 1] == '\t') {
+            at = end + 2
+        }
+        let from = at
+        while at < b.len() {
+            let c = b[at]
+            at += 1
+            if c == 10 || c == 13 { break }
+        }
+        out.push_bytes(b[from..at])
+    }
+    awaaz.unicode.text_of(out)
+}
+
+/// The runs of digits in `text`, in order.
+priv fn digit_runs(text: str) -> Vec<str> {
+    let b: [u8] = text
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let from = at
+        while digit_len(b, at) > 0 { at += digit_len(b, at) }
+        if at > from { out.push(text[from..at].clone()) } else { at += 1 }
+    }
+    out
+}
+
+/// Whether the words from `at` on begin with `phrase`, and how many words that takes; 0 when not.
+priv fn starts_with_phrase(words: Vec<str>, at: u64, phrase: str) -> u64 {
+    let b: [u8] = phrase
+    let from: u64 = 0
+    let count: u64 = 0
+    while from < b.len() {
+        let hi = from
+        while hi < b.len() && b[hi] != ' ' { hi += 1 }
+        if at + count >= words.len() || words[at + count] != phrase[from..hi] { return 0 }
+        count += 1
+        from = hi + 1
+    }
+    count
+}
+
+/// The checks a write must pass before it replaces the shaped text, first failing one wins.
+// ADR 0008 D136
+@derive(Copy, Eq, Show)
+pub enum WriteRule {
+    /// The write is blank while the input is not.
+    Empty
+    /// The write is longer than the length cap.
+    Length
+    /// In a rewrite, a run of digits was added, dropped or changed.
+    Numbers
+    /// In a rewrite, the number of negations changed.
+    Negations
+    /// In a rewrite, the write opens like a chat reply ("Sure, ...") and the input did not.
+    ChatOpener
+    /// In a cleanup, a kept word was not said in that order, or a dropped word may not be dropped.
+    SaidWords
+}
+
+/// The rule's name in the log.
+pub fn WriteRule.raw_value(r: WriteRule) -> str {
+    match r {
+        .Empty => "empty"
+        .Length => "length"
+        .Numbers => "numbers"
+        .Negations => "negations"
+        .ChatOpener => "chatOpener"
+        .SaidWords => "saidWords"
+    }
+}
+
+/// The first rule `output` breaks as a write of `input`.
+pub fn WriteRule.broken(
+    output: str, input: str, mode: awaaz.core.TakeMode, limits: WriterLimits,
+) -> Option<WriteRule> {
+    if awaaz.core.is_blank(awaaz.core.trimmed(output)) && !awaaz.core.is_blank(awaaz.core.trimmed(input)) {
+        return .Some(.Empty)
+    }
+    let longest = std.text.grapheme_count(input).to_f64() * limits.length_ratio + limits.length_slack.to_f64()
+    if std.text.grapheme_count(output).to_f64() > longest { return .Some(.Length) }
+    if mode is .Dictate {
+        return if awaaz.words.SaidWords.keeps(output, input) { .None } else { .Some(.SaidWords) }
+    }
+    let written = Spoken.new(output)
+    let said = Spoken.new(input)
+    written.numbers.sort()
+    written.numbers_with_markers.sort()
+    said.numbers.sort()
+    if written.numbers != said.numbers && written.numbers_with_markers != said.numbers { return .Some(.Numbers) }
+    if written.negations != said.negations { return .Some(.Negations) }
+    for opener in CHAT_OPENERS {
+        if starts_with_phrase(written.all_words, 0, opener) == 0 { continue }
+        return if opens_with(said.all_words, opener) { .None } else { .Some(.ChatOpener) }
+    }
+    .None
+}
+
+/// Whether the words open with `opener`, after any lead-ins.
+priv fn opens_with(words: Vec<str>, opener: str) -> bool {
+    let start: u64 = 0
+    while starts_with_phrase(words, start, opener) == 0 {
+        let length: u64 = 0
+        for lead_in in LEAD_INS {
+            length = starts_with_phrase(words, start, lead_in)
+            if length > 0 { break }
+        }
+        if length == 0 { return false }
+        start += length
+    }
+    true
+}

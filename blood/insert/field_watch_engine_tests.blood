@@ -1,0 +1,816 @@
+namespace awaaz.insert
+
+test "reads the paste back on the value change" {
+    provide { FakeDesk(desk_with("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("Hello there.")
+        assert w.engine.pending_count() == 0
+        assert w.engine.watch_count() == 1
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.take == w.take
+        assert result.bundle_id == .Some("com.tinyspeck.slackmacgap")
+        assert result.app_name == .Some("Slack")
+        assert result.pasted == "Hello there."
+        assert result.final_text == "Hello there."
+        assert result.is_all_user
+        assert !result.is_edited()
+        assert result.ending == .NextTake
+        assert result.pasted_at_ms == 100_000
+        assert result.pid == .Some(42)
+        assert DeskControl.read().holds == 0
+    }
+}
+
+test "waits half a second for an app that sends nothing" {
+    provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("Hello there.")
+        assert w.engine.pending_count() == 1
+        w.wait(0.25)
+        assert w.engine.pending_count() == 1
+        w.wait(0.25)
+        assert w.engine.pending_count() == 0
+        assert w.engine.watch_count() == 1
+    }
+}
+
+test "a change before the paste shows is retried at the deadline" {
+    provide { FakeDesk(desk_with("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        let receipt = slack_receipt("Hello there.", 4)
+        let take = w.take
+        w.engine.begin(receipt, take, InputClock.now())
+        // ADR 0005 D173
+        w.event(.ValueChanged(FIELD))
+        assert w.engine.pending_count() == 1
+        put_in(awaaz.core.Range { lo: 4, hi: 4 }, "Hello there.")
+        w.wait(0.5)
+        assert w.engine.watch_count() == 1
+    }
+}
+
+test "text that is not where it should be is never watched" {
+    provide { FakeDesk(desk_with("Hello there. Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        let receipt = slack_receipt("Hello there.", 17)
+        let take = w.take
+        w.engine.begin(receipt, take, InputClock.now())
+        w.wait(0.5)
+        assert w.engine.watch_count() == 0
+        assert w.engine.pending_count() == 0
+        assert DeskControl.read().holds == 0
+    }
+}
+
+test "terminals are never watched" {
+    for bundle_id in ["com.apple.Terminal", "com.mitchellh.ghostty", "dev.warp.Warp-Stable"] {
+        provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+            let w = WatchHarness.new()
+            let receipt = slack_receipt("ls -la", 0)
+            receipt.bundle_id = .Some(bundle_id.clone())
+            let take = w.take
+            w.paste_as(receipt, 0, take)
+            assert w.engine.pending_count() == 0
+            assert DeskControl.read().holds == 0
+        }
+    }
+}
+
+test "terminals and code editors inside Electron apps are never watched" {
+    for classes in code_classes() {
+        provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+            let w = WatchHarness.new()
+            change({ mut d => d.fields[0].class_names = classes.clone() })
+            let receipt = slack_receipt("git status", 0)
+            receipt.bundle_id = .Some("com.example.ternpad")
+            let take = w.take
+            w.paste_as(receipt, 0, take)
+            assert w.engine.pending_count() == 0
+            assert w.engine.watch_count() == 0
+        }
+    }
+}
+
+test "a secure field is never watched" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        change({ mut d => d.fields[0].is_secure = true })
+        w.paste("hunter2")
+        assert w.engine.pending_count() == 0
+        assert w.engine.watch_count() == 0
+    }
+}
+
+test "another apps element is never watched" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        let receipt = slack_receipt("hello", 0)
+        receipt.pid = .Some(7)
+        put_in(awaaz.core.Range { lo: 0, hi: 0 }, "hello")
+        let take = w.take
+        w.engine.begin(receipt, take, InputClock.now())
+        assert w.engine.pending_count() == 0
+    }
+}
+
+test "nothing focused is nothing watched" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        change({ mut d => d.focused = .None })
+        w.paste("hello")
+        assert w.engine.pending_count() == 0
+    }
+}
+
+test "a field over the cap is never watched" {
+    provide { FakeDesk(desk_with("x".repeat(20000))), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello")
+        w.wait(0.5)
+        assert w.engine.watch_count() == 0
+    }
+}
+
+test "a chat field that clears on enter keeps the fixed text" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("ask Atlas about the Etme plan")
+        let etme = where_is("Etme")
+        w.user_replaces(etme, "A")
+        w.user_types("etme", etme.lo + 1)
+        w.wait(0.5)
+        press()
+        put_in(awaaz.core.Range { lo: 0, hi: field_len() }, "")
+        w.notify()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.ending == .FieldEmptied
+        assert result.pasted == "ask Atlas about the Etme plan"
+        assert result.final_text == "ask Atlas about the Aetme plan"
+        assert result.range is .None
+        assert result.is_all_user
+        assert result.is_edited()
+        assert w.engine.watch_count() == 0
+    }
+}
+
+// ADR 0005 D174
+test "a composer left with a line break counts as emptied" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("this should work with Avas")
+        let avas = where_is("Avas")
+        w.user_replaces(avas, "awaaz")
+        w.wait(0.5)
+        press()
+        put_in(awaaz.core.Range { lo: 0, hi: field_len() }, "")
+        put_in(awaaz.core.Range { lo: 0, hi: 0 }, "\n")
+        w.notify()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.ending == .FieldEmptied
+        assert result.final_text == "this should work with awaaz"
+        assert result.is_edited()
+    }
+}
+
+test "keys the watch never saw make an emptied fields text stale" {
+    provide { FakeDesk(silent_desk("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("ask about Etme")
+        w.wait(0.5)
+        let etme = where_is("Etme")
+        for _ in 0..3 {
+            press()
+        }
+        put_in(etme, "Aetme")
+        press()
+        put_in(awaaz.core.Range { lo: 0, hi: field_len() }, "")
+        w.wait(0.25)
+        assert w.results.is_empty()
+        assert w.engine.watch_count() == 0
+    }
+}
+
+test "a slack mention converted without input is other software" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("ask @rita about it")
+        w.wait(2.0)
+        w.app_replaces(where_is("@rita"), "\u{FFFC}")
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "ask \u{FFFC} about it"
+        assert !result.is_all_user
+    }
+}
+
+test "autocorrect with no recent input is other software" {
+    for notifies in [true, false] {
+        provide { FakeDesk(Desk { notifies, ..desk_with("") }), std.sys.Random.Live, std.Log.Null } {
+            let w = WatchHarness.new()
+            w.paste("meet at the cafe")
+            w.wait(3.0)
+            // ADR 0005 D175
+            w.app_replaces(where_is("cafe"), "caf\u{E9}")
+            w.wait(0.25)
+            w.take_starts_elsewhere()
+            assert !w.results.is_empty()
+            let result = w.results[0].clone()
+            assert result.final_text == "meet at the caf\u{E9}"
+            assert !result.is_all_user
+        }
+    }
+}
+
+test "a key held from before the paste makes no later change the persons" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        // ADR 0005 D176
+        press()
+        pass(0.1)
+        w.paste("Hello :smile:")
+        pass(0.3)
+        w.app_replaces(where_is(":smile:"), "\u{FFFC}")
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert !result.is_all_user
+    }
+}
+
+test "a key held through the paste is the persons whenever it repeats" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        press()
+        w.paste("ask about Etmeee")
+        for _ in 0..2 {
+            pass(0.03)
+            press()
+            let end = field_len()
+            put_in(awaaz.core.Range { lo: end - 1, hi: end }, "")
+            w.notify()
+        }
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "ask about Etme"
+        assert result.is_all_user
+    }
+}
+
+test "an edit straddling the edge ends the watch without a result" {
+    provide { FakeDesk(desk_with("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("Hello there.")
+        w.user_deletes(1, 9)
+        assert w.engine.watch_count() == 0
+        w.take_starts_elsewhere()
+        assert w.results.is_empty()
+        assert DeskControl.read().holds == 0
+    }
+}
+
+test "typing after and before the paste is outside it" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.user_types(" and more", 11)
+        w.user_types("Oh, ", 0)
+        assert field_text() == "Oh, hello there and more"
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "hello there"
+        assert !result.is_edited()
+        assert result.is_all_user
+    }
+}
+
+test "the last word deleted and typed again is inside" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("talk to Etme")
+        for offset in [11u64, 10, 9, 8] {
+            w.user_deletes(offset, offset + 1)
+        }
+        w.user_types("Aetme", 8)
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "talk to Aetme"
+        assert result.is_all_user
+    }
+}
+
+test "an edit far before the region shifts it" {
+    provide { FakeDesk(desk_with("${"x".repeat(200)} ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello world")
+        w.user_types("abc", 0)
+        w.user_replaces(where_is("world"), "World")
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "hello World"
+        assert result.range == .Some(where_is("hello World"))
+        assert DeskControl.read().fields[0].count_reads > 0
+    }
+}
+
+test "an undo in the target app ends the watch" {
+    provide { FakeDesk(desk_with("Note: ")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("Etme")
+        w.user_replaces(where_is("Etme"), "")
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "an undo that puts back a replaced selection ends the watch" {
+    provide { FakeDesk(desk_with("Note: old")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        let receipt = slack_receipt("Etme", 6)
+        put_in(awaaz.core.Range { lo: 6, hi: 9 }, "Etme")
+        let take = w.take
+        w.engine.begin(receipt, take, InputClock.now())
+        w.notify()
+        assert w.engine.watch_count() == 1
+        w.user_replaces(awaaz.core.Range { lo: 6, hi: 10 }, "old")
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "the next takes hotkey in the same element leaves the watch going" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("First part.")
+        w.user_replaces(where_is("First"), "Fist")
+        w.engine.take_will_start()
+        w.collect()
+        assert w.results.is_empty()
+        assert w.engine.watch_count() == 1
+        w.paste_next(" Second part.", new_take())
+        assert w.engine.watch_count() == 2
+        w.send()
+        assert w.finals() == ["Fist part.", " Second part."]
+        assert [r.is_edited() for r in w.results] == [true, false]
+    }
+}
+
+// ADR 0009 D103
+test "three takes in one field report together when sent" {
+    for notifies in [true, false] {
+        provide { FakeDesk(Desk { notifies, ..desk_with("") }), std.sys.Random.Live, std.Log.Null } {
+            let w = WatchHarness.new()
+            let takes: Vec<std.Uuid> = [w.take, new_take(), new_take()]
+            w.paste_next("ask Atlas about the Etme plan.", takes[0])
+            w.wait(5.0)
+            w.engine.take_will_start()
+            w.collect()
+            w.paste_next(" Then book the room.", takes[1])
+            w.wait(5.0)
+            w.engine.take_will_start()
+            w.collect()
+            w.paste_next(" And send the notes.", takes[2])
+            w.wait(2.0)
+            assert w.engine.watch_count() == 3
+            let etme = where_is("Etme")
+            w.user_replaces(etme, "A")
+            w.user_types("etme", etme.lo + 1)
+            w.wait(3.0)
+            assert w.results.is_empty()
+            w.send()
+            w.wait(0.25)
+            assert [r.take for r in w.results] == takes
+            assert w.finals() == ["ask Atlas about the Aetme plan.", " Then book the room.", " And send the notes."]
+            assert [r.is_edited() for r in w.results] == [true, false, false]
+            assert w.results.all({ r => r.ending == .FieldEmptied && r.is_all_user })
+            assert w.results.all({ r => r.message == w.results[0].message })
+            assert w.engine.watch_count() == 0
+            assert DeskControl.read().holds == 0
+        }
+    }
+}
+
+test "a paste inside an earlier region ends that watch without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("First part.")
+        w.wait(3.0)
+        w.engine.take_will_start()
+        w.collect()
+        let second = new_take()
+        w.paste_as(slack_receipt("middle ", 6), 6, second)
+        assert field_text() == "First middle part."
+        assert w.engine.watch_count() == 1
+        w.send()
+        assert [r.take for r in w.results] == [second]
+        assert w.results[0].final_text == "middle "
+    }
+}
+
+test "a paste against a region whose last word was retyped is outside it" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("talk to Etme")
+        for offset in [11u64, 10, 9, 8] {
+            w.user_deletes(offset, offset + 1)
+        }
+        w.user_types("Aetme", 8)
+        w.wait(3.0)
+        w.engine.take_will_start()
+        w.collect()
+        w.paste_next(" today", new_take())
+        w.send()
+        assert w.finals() == ["talk to Aetme", " today"]
+    }
+}
+
+test "the same words pasted again are read back where they landed" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("Sounds good.")
+        w.engine.take_will_start()
+        w.collect()
+        w.paste_next(" Sounds good.", new_take())
+        assert w.engine.watch_count() == 2
+        w.wait(2.0)
+        w.user_replaces(where_is("good"), "great")
+        w.send()
+        assert w.finals() == ["Sounds great.", " Sounds good."]
+    }
+}
+
+test "an own write beside the region moves it" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("First part.")
+        pass(2.0)
+        w.engine.own_write(.Some(42), InputClock.now())
+        put_in(awaaz.core.Range { lo: 0, hi: 0 }, "Intro. ")
+        w.notify()
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "First part."
+        assert !result.is_edited()
+    }
+}
+
+test "an own write inside the region ends it without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("First part.")
+        pass(2.0)
+        w.engine.own_write(.Some(42), InputClock.now())
+        put_in(where_is("part"), "bit")
+        w.notify()
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "an own write for another app leaves the watch alone" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("First part.")
+        pass(2.0)
+        w.engine.own_write(.Some(99), InputClock.now())
+        w.user_replaces(where_is("part"), "bit")
+        w.take_starts_elsewhere()
+        assert w.results[0].final_text == "First bit."
+    }
+}
+
+// ADR 0013 D441
+test "a write between the length and the window reads keeps the watch" {
+    for own_write in [true, false] {
+        provide { FakeDesk(silent_desk("Hi. ")), std.sys.Random.Live, std.Log.Null } {
+            let w = WatchHarness.new()
+            w.paste("Hello there.")
+            w.wait(READ_BACK_WAIT)
+            assert w.engine.watch_count() == 1
+            if own_write {
+                w.engine.own_write(.Some(42), InputClock.now())
+            }
+            change({ mut d => d.fields[0].write_after_count = .Some((awaaz.core.Range { lo: 0, hi: 0 }, "Oh. ")) })
+            w.wait(0.25)
+            assert w.engine.watch_count() == 1
+            w.wait(0.25)
+            put_in(awaaz.core.Range { lo: 0, hi: field_len() }, "")
+            w.wait(0.25)
+            assert !w.results.is_empty()
+            let result = w.results[0].clone()
+            assert result.final_text == "Hello there."
+            assert result.ending == .FieldEmptied
+        }
+    }
+}
+
+test "switching apps suspends and coming back resumes" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("see you at Etme")
+        w.event(.AppDeactivated { pid: 42 })
+        change({ mut d => d.frontmost = .Some(99) })
+        w.wait(20.0)
+        assert w.engine.watch_count() == 1
+        change({ mut d => d.frontmost = .Some(42) })
+        w.event(.AppActivated { pid: 42 })
+        w.user_replaces(where_is("Etme"), "Aetme")
+        w.wait(15.25)
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.ending == .TimedOut
+        assert result.final_text == "see you at Aetme"
+        assert result.is_all_user
+    }
+}
+
+test "coming back to another element stays suspended" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("see you at Etme")
+        change({ mut d => d.frontmost = .Some(99) })
+        w.wait(0.25)
+        change({ mut d => d.fields[0].is_focused = false })
+        change({ mut d => d.frontmost = .Some(42) })
+        w.event(.AppActivated { pid: 42 })
+        w.wait(30.0)
+        assert w.engine.watch_count() == 1
+        assert w.results.is_empty()
+    }
+}
+
+test "a change made while away is other software" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("see you at Etme")
+        change({ mut d => d.frontmost = .Some(99) })
+        w.wait(0.25)
+        put_in(where_is("Etme"), "Aetme")
+        w.wait(5.0)
+        change({ mut d => d.frontmost = .Some(42) })
+        change({ mut d => d.last_click = d.now })
+        w.event(.AppActivated { pid: 42 })
+        w.take_starts_elsewhere()
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.final_text == "see you at Aetme"
+        assert !result.is_all_user
+    }
+}
+
+test "a suspended watch ends at the limit with its last text" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("see you at Etme")
+        change({ mut d => d.frontmost = .Some(99) })
+        w.wait(299.75)
+        assert w.engine.watch_count() == 1
+        w.wait(0.5)
+        assert w.results[0].ending == .TimedOut
+    }
+}
+
+test "idle time out after fifteen seconds" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.wait(14.75)
+        assert w.results.is_empty()
+        w.wait(0.5)
+        assert w.results[0].ending == .TimedOut
+        assert w.results[0].ended_after >= 15.0
+    }
+}
+
+test "the limit ends an elements watches together" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.wait(10.0)
+        w.engine.take_will_start()
+        w.collect()
+        let second = new_take()
+        w.paste_next(" and more", second)
+        for _ in 0..28 {
+            w.wait(10.0)
+            let at = field_len()
+            w.user_types(".", at)
+        }
+        assert w.results.is_empty()
+        w.wait(10.0)
+        assert [r.take for r in w.results] == [w.take, second]
+        assert w.results.all({ r => r.ending == .TimedOut })
+        let last = w.results[w.results.len() - 1].clone()
+        assert last.ended_after < 291.0
+        assert w.engine.watch_count() == 0
+    }
+}
+
+test "an elements watches time out together" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.wait(10.0)
+        w.engine.take_will_start()
+        w.collect()
+        w.paste_next(" and more", new_take())
+        w.wait(14.75)
+        assert w.results.is_empty()
+        w.wait(0.5)
+        assert w.results.len() == 2
+        assert w.results.all({ r => r.ending == .TimedOut })
+    }
+}
+
+test "a region still changing at the limit ends without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        for _ in 0..300 {
+            w.wait(1.0)
+            w.user_replaces(awaaz.core.Range { lo: 0, hi: 1 }, "H")
+            w.user_replaces(awaaz.core.Range { lo: 0, hi: 1 }, "h")
+        }
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "a time out waits for two quiet seconds" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        change({ mut d => d.fields[0].is_focused = false })
+        w.wait(14.0)
+        // ADR 0005 D177
+        w.user_replaces(awaaz.core.Range { lo: 0, hi: 1 }, "H")
+        w.wait(1.5)
+        assert w.results.is_empty()
+        w.wait(1.0)
+        assert w.results[0].final_text == "Hello there"
+    }
+}
+
+test "a destroyed element ends with its last text" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.user_replaces(awaaz.core.Range { lo: 0, hi: 1 }, "H")
+        w.event(.Destroyed(FIELD))
+        assert !w.results.is_empty()
+        let result = w.results[0].clone()
+        assert result.ending == .ElementDestroyed
+        assert result.final_text == "Hello there"
+    }
+}
+
+test "an invalid element ends without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        change({ mut d => d.fields[0].is_invalid = true })
+        w.wait(0.25)
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "reads that keep failing end without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        change({ mut d => d.fields[0].is_failing = true })
+        w.wait(1.75)
+        assert w.engine.watch_count() == 1
+        w.wait(0.25)
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "a field turned secure ends without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        change({ mut d => d.fields[0].is_secure = true })
+        w.wait(0.25)
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "a field grown over the cap ends without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.app_replaces(awaaz.core.Range { lo: 11, hi: 11 }, "x".repeat(20000))
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+    }
+}
+
+test "a poll with an unmoved length skips the window when the app notifies" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        let before = DeskControl.read().fields[0].ranged_reads
+        w.wait(2.0)
+        assert DeskControl.read().fields[0].ranged_reads == before
+    }
+}
+
+test "the location is where the paste went" {
+    let text = "${"a".repeat(30)}Hellob b b"
+    provide { FakeDesk(desk_with(text)) } {
+        let receipt = awaaz.core.Receipt { anchor_caret: .Some(35), ..slack_receipt("Hello", 0) }
+        let .Some(location) = PasteLocation.read_back(receipt, FIELD) else {
+            assert false
+            return
+        }
+        assert location.range == awaaz.core.Range { lo: 30, hi: 35 }
+        assert location.text() == "Hello"
+        assert std.utf16.utf16_to_utf8_lossy(location.units) == text
+    }
+}
+
+test "the caret now stands in for a missing anchor" {
+    provide { FakeDesk(desk_with("Hi there")) } {
+        let receipt = awaaz.core.Receipt { anchor_caret: .None, ..slack_receipt("there", 0) }
+        assert PasteLocation.read_back(receipt, FIELD) is .Some(location) && location.range == awaaz.core.Range { lo: 3, hi: 8 }
+    }
+}
+
+test "the caret places a typed letter the text cannot" {
+    provide { FakeDesk(desk_with("x ")), std.sys.Random.Live, std.Log.Null } {
+        let after = WatchHarness.new()
+        after.paste("free")
+        after.user_types("e", 6)
+        after.take_starts_elsewhere()
+        assert after.finals() == ["free"]
+        assert !after.results[0].is_edited()
+    }
+    provide { FakeDesk(desk_with("x ")), std.sys.Random.Live, std.Log.Null } {
+        let inside = WatchHarness.new()
+        inside.paste("free")
+        inside.user_types("e", 5)
+        inside.take_starts_elsewhere()
+        assert inside.finals() == ["freee"]
+    }
+}
+
+test "text being composed is never judged" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        change({ mut d => d.fields[0].is_composing = true })
+        w.wait(20.0)
+        assert w.engine.watch_count() == 1
+        change({ mut d => d.fields[0].is_composing = false })
+        w.wait(0.25)
+        assert w.results[0].ending == .TimedOut
+    }
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        change({ mut d => d.fields[0].is_composing = true })
+        w.take_starts_elsewhere()
+        assert w.results.is_empty()
+    }
+}
+
+test "quit, sleep and lock end without a result" {
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.engine.app_terminated(42)
+        w.collect()
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+        assert DeskControl.read().holds == 0
+    }
+    provide { FakeDesk(desk_with("")), std.sys.Random.Live, std.Log.Null } {
+        let w = WatchHarness.new()
+        w.paste("hello there")
+        w.engine.end_all(.SystemAsleep)
+        w.collect()
+        assert w.engine.watch_count() == 0
+        assert w.results.is_empty()
+        assert DeskControl.read().holds == 0
+    }
+}
+
+priv fn code_classes() -> Vec<Vec<str>> {
+    [
+        ["xterm-helper-textarea"], ["inputarea", "monaco-mouse-cursor-text"], ["native-edit-context"]
+        ["cm-content"], ["CodeMirror", "cm-s-default"]
+    ]
+}

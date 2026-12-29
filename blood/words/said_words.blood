@@ -1,0 +1,449 @@
+namespace awaaz.words
+
+/// One word of a take as it was said, and how the marks round it part it from the next.
+@derive(Eq, Show)
+pub struct Said {
+    pub word: str
+    /// Whether the word breaks off with a dash.
+    pub fragment: bool
+    pub ends_sentence: bool
+    /// Whether a mark follows the word.
+    pub set_off: bool
+    /// Whether a hyphen joins the word to the next.
+    pub joined: bool
+}
+
+@derive(Copy)
+priv struct Correction {
+    /// How many words go: the run and the cue after it.
+    length: u64
+    /// Where the run ends.
+    end: u64
+}
+
+priv struct Phrase { a: str, b: str }
+
+/// The words cut from a take without asking: `SpokenCleanup.fillers` and two more.
+// ADR 0008 D142
+priv const FILLER_LIST: str = "um uh er erm ah uhm umm uhh hmm mm"
+priv const NUMBER_LIST: str = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion half quarter dozen couple noon midnight first firstly second secondly third thirdly fourth fourthly fifth fifthly sixth seventh eighth ninth tenth"
+priv const ANSWER_LIST: str = "yes yeah yep yup nope okay ok sure maybe perhaps probably fine right done thanks"
+priv const CUE_WORD_LIST: str = "no sorry actually wait rather"
+priv const FILLER_TABLE: [u32; 32] = build_said_table(FILLER_LIST)
+priv const ANSWER_TABLE: [u32; 32] = build_said_table(ANSWER_LIST)
+priv const CUE_WORD_TABLE: [u32; 32] = build_said_table(CUE_WORD_LIST)
+priv const NUMBER_TABLE: [u32; 128] = build_number_table()
+
+priv fn build_said_table(list: str) -> [u32; 32] {
+    let out: [u32; 32] = [0; 32]
+    fill_word_table(mut out, list)
+    out
+}
+
+priv fn build_number_table() -> [u32; 128] {
+    let out: [u32; 128] = [0; 128]
+    fill_word_table(mut out, NUMBER_LIST)
+    out
+}
+
+priv const CUES: [Phrase; 9] = [
+    Phrase { a: "no", b: "" }, Phrase { a: "sorry", b: "" }, Phrase { a: "i", b: "mean" },
+    Phrase { a: "actually", b: "" }, Phrase { a: "wait", b: "" }, Phrase { a: "rather", b: "" },
+    Phrase { a: "or", b: "rather" }, Phrase { a: "scratch", b: "that" }, Phrase { a: "i", b: "meant" },
+]
+priv const OPENERS: [Phrase; 6] = [
+    Phrase { a: "so", b: "" }, Phrase { a: "well", b: "" }, Phrase { a: "okay", b: "" },
+    Phrase { a: "ok", b: "" }, Phrase { a: "alright", b: "" }, Phrase { a: "all", b: "right" },
+]
+priv const ASIDES: [Phrase; 2] = [Phrase { a: "you", b: "know" }, Phrase { a: "i", b: "mean" }]
+
+/// How a list's first ten items are counted: the number, then the ordinals.
+priv const COUNTED: [[str; 3]; 10] = [
+    ["one", "first", "firstly"], ["two", "second", "secondly"], ["three", "third", "thirdly"],
+    ["four", "fourth", "fourthly"], ["five", "fifth", "fifthly"], ["six", "sixth", ""],
+    ["seven", "seventh", ""], ["eight", "eighth", ""], ["nine", "ninth", ""], ["ten", "tenth", ""],
+]
+
+priv const LONGEST_RUN: u64 = 10
+
+priv const IS_FILLER: u8 = 1
+priv const IS_NUMBER: u8 = 2
+priv const IS_NEGATION: u8 = 4
+priv const IS_CUE: u8 = 8
+priv const IS_ANSWER: u8 = 16
+
+/// A write and the take it was made from, as words, to tell whether the write only dropped words
+/// that may be dropped.
+// ADR 0008 D136
+pub struct SaidWords {
+    priv said: Vec<Said>
+    /// The said words as numbers: equal words have equal numbers, across both texts.
+    priv words: Vec<u32>
+    priv kept: Vec<u32>
+    /// What each numbered word is, as `IS_` bits.
+    priv kinds: Vec<u8>
+    priv names: Map<str, u32>
+    /// The kept word each numbered line starts at, and the line's number.
+    priv line_markers: Vec<(u64, u64)>
+}
+
+priv fn kinds_of(word: str) -> u8 {
+    let out: u8 = 0
+    if in_word_table(FILLER_TABLE, FILLER_LIST, word) { out |= IS_FILLER }
+    if SaidWords.is_number(word) { out |= IS_NUMBER }
+    if ProtectedTokens.is_negation(word) { out |= IS_NEGATION }
+    if in_word_table(CUE_WORD_TABLE, CUE_WORD_LIST, word) { out |= IS_CUE }
+    if in_word_table(ANSWER_TABLE, ANSWER_LIST, word) { out |= IS_ANSWER }
+    out
+}
+
+/// Whether `word` says a number: a digit, a number word or an ordinal.
+pub fn SaidWords.is_number(word: str) -> bool {
+    if in_word_table(NUMBER_TABLE, NUMBER_LIST, word) { return true }
+    let at: u64 = 0
+    while at < word.len() {
+        let g = glyph_at(word, at)
+        if is_number(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+/// Whether `word`, lowercase, is a sound that fills a pause.
+pub fn SaidWords.is_filler(word: [u8]) -> bool { in_word_table(FILLER_TABLE, FILLER_LIST, word) }
+
+/// Appends the words of `raw`, a stretch of text without white space.
+pub fn Said.push_all(mut out: Vec<Said>, raw: str) {
+    let text = lowercased(raw)
+    if text.contains("\u{2019}") { text = text.replace("\u{2019}", "'") }
+    let first = text.len()
+    let last: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let g = glyph_at(text, at)
+        if is_letter_or_number(g.c) {
+            if first == text.len() { first = at }
+            last = g.end
+        }
+        at = g.end
+    }
+    if last == 0 { return }
+    let tail: view str = text[last..]
+    let ends = false
+    let set_off = false
+    let marks: [u8] = tail
+    for c in marks {
+        if c == '.' || c == '?' || c == '!' { ends = true }
+        if c == '.' || c == '?' || c == '!' || c == ',' || c == ';' || c == ':' { set_off = true }
+    }
+    let b: [u8] = text
+    let lo = first
+    while lo < last {
+        while lo < last && b[lo] == '-' { lo += 1 }
+        let hi = lo
+        while hi < last && b[hi] != '-' { hi += 1 }
+        let is_last = hi == last
+        let piece: view str = text[lo..hi]
+        out.push(Said {
+            word: piece.to_owned()
+            fragment: is_last && tail.starts_with("-")
+            ends_sentence: is_last && ends
+            set_off: is_last && set_off
+            joined: !is_last
+        })
+        lo = hi
+    }
+}
+
+priv fn number_of(mut names: Map<str, u32>, mut kinds: Vec<u8>, word: str) -> u32 {
+    if names.get_view_str(word) is .Some(id) { return id }
+    let id = kinds.len().to_u32()
+    kinds.push(kinds_of(word))
+    names.insert(word.clone(), id)
+    id
+}
+
+/// The number of a list marker such as `3.` or `3)`.
+@overflow(wrap)
+priv fn marker(raw: str) -> Option<u64> {
+    let b: [u8] = raw
+    if b.len() < 2 || (b[b.len() - 1] != '.' && b[b.len() - 1] != ')') { return .None }
+    let out: u64 = 0
+    for c in b[0..b.len() - 1] {
+        if (c - 48) > 9 { return .None }
+        let digit = (c - 48).to_u64()
+        if out > (9_223_372_036_854_775_807 - digit) / 10 { return .None }
+        out = out * 10 + digit
+    }
+    .Some(out)
+}
+
+priv fn split_lines(text: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let g = glyph_at(text, at)
+        if is_newline(g.c) {
+            if from < at {
+                let line: view str = text[from..at]
+                out.push(line)
+            }
+            from = g.end
+        }
+        at = g.end
+    }
+    if from < at {
+        let line: view str = text[from..at]
+        out.push(line)
+    }
+    out
+}
+
+pub fn SaidWords.new(write: str, input: str) -> SaidWords {
+    let said: Vec<Said> = []
+    for raw in awaaz.core.words(input) { Said.push_all(mut said, raw) }
+    let names: Map<str, u32> = Map.new()
+    let kinds: Vec<u8> = []
+    let words: Vec<u32> = []
+    for s in said { words.push(number_of(mut names, mut kinds, s.word)) }
+
+    let lines = split_lines(write)
+    let marked: u64 = 0
+    let numbered = true
+    for line in lines {
+        let raws = awaaz.core.words(line)
+        if raws.len() == 0 { continue }
+        if marker(raws[0]) is .Some(n) {
+            marked += 1
+            if n != marked { numbered = false }
+        }
+    }
+    numbered = numbered && marked > 0
+    let kept: Vec<u32> = []
+    let line_markers: Vec<(u64, u64)> = []
+    let line_words: Vec<Said> = []
+    for line in lines {
+        line_words.clear()
+        let number: Option<u64> = .None
+        let first = true
+        for raw in awaaz.core.words(line) {
+            if first && numbered { number = marker(raw) }
+            if !(first && number is .Some) { Said.push_all(mut line_words, raw) }
+            first = false
+        }
+        if number is .Some(n) && line_words.len() > 0 { line_markers.push((kept.len(), n)) }
+        for s in line_words { kept.push(number_of(mut names, mut kinds, s.word)) }
+    }
+    SaidWords { said, words, kept, kinds, names, line_markers }
+}
+
+/// Whether every word of `write` was said in that order in `input`, and every word it leaves out
+/// may be left out.
+pub fn SaidWords.keeps(write: str, input: str) -> bool {
+    SaidWords.new(write, input).aligns()
+}
+
+priv fn SaidWords.word_is(s: SaidWords, at: u64, kind: u8) -> bool { (s.kinds[s.words[at]] & kind) != 0 }
+
+/// How many words the phrase takes at `at`, 0 when it is not said there.
+priv fn SaidWords.phrase(s: SaidWords, p: Phrase, at: u64) -> u64 {
+    if at >= s.said.len() || s.said[at].word != p.a { return 0 }
+    if p.b.is_empty() { return 1 }
+    if at + 1 < s.said.len() && s.said[at + 1].word == p.b { 2 } else { 0 }
+}
+
+priv fn SaidWords.leading_openers(s: SaidWords) -> u64 {
+    let end: u64 = 0
+    while end < s.words.len() {
+        if s.word_is(end, IS_FILLER) {
+            end += 1
+            continue
+        }
+        let size: u64 = 0
+        let is_so = false
+        for p in OPENERS {
+            size = s.phrase(p, end)
+            if size > 0 {
+                is_so = p.a == "so"
+                break
+            }
+        }
+        if size == 0 { break }
+        let last = s.said[end + size - 1]
+        if last.joined || !(is_so || last.set_off) { break }
+        end += size
+    }
+    end
+}
+
+/// Whether the `length` words at `index` are said again right after, by a slip.
+priv fn SaidWords.repeats(s: SaidWords, index: u64, length: u64) -> bool {
+    if index + 2 * length > s.words.len() { return false }
+    let all_numbers = true
+    for i in index..index + length {
+        if s.words[i] != s.words[i + length] { return false }
+        if s.said[i].set_off || s.said[i].joined || s.word_is(i, IS_NEGATION) { return false }
+        if !s.word_is(i, IS_NUMBER) { all_numbers = false }
+    }
+    !all_numbers
+}
+
+/// How many words may be left out at `index` with nothing in their place, as a set of bits.
+priv fn SaidWords.free_deletions(s: SaidWords, index: u64, lead: u64) -> u64 {
+    let lengths: u64 = 0
+    if s.word_is(index, IS_FILLER) || s.said[index].fragment { lengths |= 2 }
+    for length in 1..=LONGEST_RUN {
+        if s.repeats(index, length) { lengths |= 1 << length }
+    }
+    if index < lead {
+        for p in OPENERS {
+            let size = s.phrase(p, index)
+            if size > 0 && index + size <= lead { lengths |= 1 << size }
+        }
+    }
+    for p in ASIDES {
+        let size = s.phrase(p, index)
+        if size == 0 { continue }
+        let end = index + size
+        if (index == 0 || s.said[index - 1].set_off) && (end == s.said.len() || s.said[end - 1].set_off) {
+            lengths |= 1 << size
+        }
+    }
+    lengths
+}
+
+priv fn SaidWords.corrections(s: SaidWords, index: u64, mut out: Vec<Correction>) {
+    out.clear()
+    let n = s.said.len()
+    let says_something = false
+    for end in index..std.num.min(index + LONGEST_RUN, n) {
+        if s.word_is(end, IS_NEGATION) || s.said[end].ends_sentence { break }
+        says_something = says_something || !s.word_is(end, IS_FILLER)
+        if !says_something || !s.said[end].set_off { continue }
+        for cue in CUES {
+            let size = s.phrase(cue, end + 1)
+            if size == 0 || (cue.a == "no" && !s.said[end + 1].set_off) { continue }
+            let after = end + 1 + size
+            out.push(Correction { length: after - index, end: end + 1 })
+            while after < n && s.word_is(after, IS_FILLER) {
+                after += 1
+                out.push(Correction { length: after - index, end: end + 1 })
+            }
+        }
+    }
+}
+
+/// Whether what is kept from `start` on says again, corrected, what the words `lo..hi` said.
+priv fn SaidWords.repairs(s: SaidWords, lo: u64, hi: u64, start: u64) -> bool {
+    let content: Vec<u32> = []
+    for i in lo..hi {
+        if !s.word_is(i, IS_FILLER) { content.push(s.words[i]) }
+    }
+    while content.len() > 1 && (s.kinds[content[content.len() - 1]] & IS_CUE) != 0 {
+        content.truncate(content.len() - 1)
+    }
+    if content.len() == 1 && (s.kinds[content[0]] & IS_ANSWER) != 0 { return false }
+    let repair: [u32] = s.kept.view_of()[start..std.num.min(start + content.len() + 1, s.kept.len())]
+    if content.len() > 1 && !restates(content, repair) { return false }
+    for id in content {
+        if (s.kinds[id] & IS_NUMBER) != 0 {
+            for other in repair {
+                if (s.kinds[other] & IS_NUMBER) != 0 { return true }
+            }
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `repair` opens with `run` but for one word changed, added or dropped.
+priv fn restates(run: [u32], repair: [u32]) -> bool {
+    let row: Vec<u64> = [i for i in 0..repair.len() + 1]
+    for i in 0..run.len() {
+        let diagonal = row[0]
+        row[0] = i + 1
+        for j in 0..repair.len() {
+            let swap = diagonal + (if run[i] == repair[j] { 0 } else { 1 })
+            diagonal = row[j + 1]
+            row[j + 1] = std.num.min(std.num.min(row[j + 1] + 1, row[j] + 1), swap)
+        }
+    }
+    let same_start = repair.len() > 0 && run[0] == repair[0]
+    for length in 0..row.len() {
+        if row[length] <= 1 && (length >= run.len() || same_start) { return true }
+    }
+    false
+}
+
+priv fn is_count(word: str, number: u64) -> bool {
+    word == "$number" || (number >= 1 && number <= 10 && word == COUNTED[number - 1][0])
+}
+
+/// How many words count the list's item `number` at `index`, as a set of bits.
+priv fn SaidWords.list_cues(s: SaidWords, index: u64, number: u64) -> u64 {
+    let lengths: u64 = 0
+    let word = s.said[index].word
+    let ordinal = number >= 1 && number <= 10 && (word == COUNTED[number - 1][1] || word == COUNTED[number - 1][2])
+    if ordinal || (s.said[index].set_off && is_count(word, number)) { lengths |= 2 }
+    if word == "number" && index + 1 < s.said.len() && is_count(s.said[index + 1].word, number) { lengths |= 4 }
+    lengths
+}
+
+/// Whether the said words, less those that may go, are the kept words. Row `i` of the table is the
+/// set of kept words from which the said words from `i` on line up, one bit each.
+@overflow(wrap)
+pub fn SaidWords.aligns(s: SaidWords) -> bool {
+    let n = s.said.len()
+    let m = s.kept.len()
+    let width = m / 64 + 1
+    let lead = s.leading_openers()
+    let places: Vec<u64> = Vec.filled(s.kinds.len() * width, 0)
+    for j in 0..m {
+        places[s.kept[j].to_u64() * width + j / 64] |= 1 << (j % 64)
+    }
+    let ok: Vec<u64> = Vec.filled((n + 1) * width, 0)
+    let next: Vec<u64> = Vec.filled((n + 1) * width, 0)
+    ok[n * width + m / 64] = 1 << (m % 64)
+    let repaired: Vec<Correction> = []
+    let i = n
+    while i > 0 {
+        i -= 1
+        let row = i * width
+        let place = s.words[i].to_u64() * width
+        for w in 0..width {
+            let bits = ok[row + width + w] >> 1
+            if w + 1 < width { bits |= ok[row + width + w + 1] << 63 }
+            bits &= places[place + w]
+            next[row + w] = bits
+            ok[row + w] = bits
+        }
+        let free = s.free_deletions(i, lead)
+        while free != 0 {
+            let from = (i + free.trailing_zeros()) * width
+            free &= free - 1
+            for w in 0..width { ok[row + w] |= ok[from + w] }
+        }
+        s.corrections(i, mut repaired)
+        for c in repaired {
+            let from = (i + c.length) * width
+            for w in 0..width {
+                let bits = next[from + w] & ~ok[row + w]
+                while bits != 0 {
+                    let bit = bits.trailing_zeros()
+                    bits &= bits - 1
+                    if s.repairs(i, c.end, w * 64 + bit) { ok[row + w] |= 1 << bit }
+                }
+            }
+        }
+        for (at, number) in s.line_markers {
+            let cues = s.list_cues(i, number)
+            while cues != 0 {
+                let from = (i + cues.trailing_zeros()) * width
+                cues &= cues - 1
+                ok[row + at / 64] |= next[from + at / 64] & (1 << (at % 64))
+            }
+        }
+    }
+    (ok[0] & 1) != 0
+}

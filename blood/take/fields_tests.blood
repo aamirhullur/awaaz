@@ -1,0 +1,155 @@
+namespace awaaz.take
+
+const EDITOR: str = "com.microsoft.VSCode"
+const TERNPAD: str = "com.example.ternpad"
+
+test "a field of many lines keeps a list" {
+    let cases: Vec<(str, Vec<str>, str)> = [
+        ("AXTextArea", [], TERNPAD), ("AXTextArea", ["composer"], TERNPAD), ("AXWebArea", ["page"], TERNPAD)
+        ("AXTextArea", ["monaco-editor"], EDITOR)
+    ]
+    for (role, names, app) in cases { assert LineBreaks.stay(.Some(role.clone()), .Some(names), .Some(app.clone())) }
+}
+
+test "one line, a terminal or a field nobody can tell does not" {
+    let cases: Vec<(Option<str>, Option<Vec<str>>, Option<str>)> = [
+        (.Some("AXTextField"), .Some([]), .Some(TERNPAD)), (.Some("AXComboBox"), .Some([]), .Some(TERNPAD)), (.None, .Some([]), .Some(TERNPAD))
+        (.Some("AXTextArea"), .None, .Some(TERNPAD)), (.Some("AXTextArea"), .Some([]), .None), (.Some("AXTextArea"), .Some([]), .Some(""))
+        (.Some("AXTextArea"), .Some([]), .Some("com.apple.Terminal")), (.Some("AXTextArea"), .Some(["xterm-helper-textarea"]), .Some(EDITOR))
+        (.Some("AXTextArea"), .Some(["composer", "xterm"]), .Some(TERNPAD)), (.Some("AXTextArea"), .Some([]), .Some(EDITOR))
+        (.Some("AXTextArea"), .Some([]), .Some("com.jetbrains.pycharm"))
+    ]
+    for (role, names, app) in cases {
+        let kept = if names is .Some(list) { LineBreaks.stay(role.clone(), .Some(list), app.clone()) } else { LineBreaks.stay(role.clone(), .None, app.clone()) }
+        assert !kept
+    }
+}
+
+test "a site name drops its www and app" {
+    assert BoxesModel.site_name("app.slack.com") == "slack.com"
+    assert BoxesModel.site_name("www.notion.so") == "notion.so"
+    assert BoxesModel.site_name("chatgpt.com") == "chatgpt.com"
+}
+
+test "a site's key keeps its browser" {
+    let key = BoxesModel.key("company.thebrowser.Browser", "app.slack.com")
+    assert BoxesModel.bundle_id_of_key(key) == "company.thebrowser.Browser"
+}
+
+test "a terminal never learns even under a key" {
+    assert BoxesModel.never_learns("com.apple.Terminal")
+    assert BoxesModel.never_learns("com.microsoft.VSCode")
+    assert !BoxesModel.never_learns("company.thebrowser.Browser#app.slack.com")
+}
+
+priv struct Front { front: bool = false, refuses: bool = false, notes: Vec<i32> = [], activated: Vec<i32> = [], asked: u64 = 0 }
+
+/// Another app comes to the front as soon as it is asked for, one note at a time; with no note left, the wait runs out.
+priv layer FakeFront(move start: Front): AppActivation needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let state: std.sync.Mutex<Front> = std.sync.Mutex.new(move start)
+
+    fn is_front(_: i32) -> bool { state.with { mut s => s.front } }
+    fn is_running(_: i32) -> bool { true }
+    fn activate(pid: i32) -> bool {
+        state.with { mut s =>
+            s.asked += 1
+            s.activated.push(pid)
+            !s.refuses
+        }
+    }
+    fn next_activated(timeout_ns: u64) -> Option<i32> {
+        let next: Option<i32> = state.with { mut s => (try s.notes.pop()).ok() }
+        if next is .None { std.sys.Clock.Test.advance(std.time.Duration { ns: timeout_ns.to_i64() }) }
+        next
+    }
+}
+
+test "an activation right after the ask, or while waiting, brings the app back without waiting" {
+    provide { std.sys.Clock.Test } {
+        let orders: Vec<Vec<i32>> = [[42], [42, 7]]
+        for notes in orders {
+            provide { FakeFront(Front { notes: notes.clone() }) } {
+                let start = std.sys.Clock.now()
+                assert bring_to_front(42, FOCUS_BUDGET_NS)
+                assert std.sys.Clock.now() == start
+            }
+        }
+    }
+}
+
+test "another app becoming active does not count" {
+    provide { std.sys.Clock.Test } {
+        provide { FakeFront(Front { notes: [7] }) } {
+            let start = std.sys.Clock.now()
+            assert !bring_to_front(42, FOCUS_BUDGET_NS)
+            assert std.sys.Clock.now() == start + FOCUS_BUDGET_NS
+        }
+    }
+}
+
+test "a refused activation fails at once" {
+    provide { std.sys.Clock.Test } {
+        provide { FakeFront(Front { refuses: true, notes: [42] }) } {
+            let start = std.sys.Clock.now()
+            assert !bring_to_front(42, FOCUS_BUDGET_NS)
+            assert std.sys.Clock.now() == start
+        }
+    }
+}
+
+test "an app already in front once asked needs no note" {
+    provide { std.sys.Clock.Test } {
+        provide { FakeFront(Front { front: true }) } {
+            let start = std.sys.Clock.now()
+            assert bring_to_front(42, FOCUS_BUDGET_NS)
+            assert std.sys.Clock.now() == start
+        }
+    }
+}
+
+test "the app before Awaaz is never Awaaz" {
+    let focus = PreviousAppFocus.new(9, .Some(9))
+    assert focus.previous is .None
+    focus.activated(42)
+    focus.activated(9)
+    assert focus.previous == Option.Some(42i32)
+}
+
+/// Tenths of a second of a 440 Hz tone at 48 kHz.
+fn tone(seconds: f64) -> Vec<awaaz.audio.PcmBuffer> {
+    let out: Vec<awaaz.audio.PcmBuffer> = []
+    let at: u64 = 0
+    while at.to_f64() < seconds * 48000.0 {
+        let samples: Vec<f32> = Vec.with_capacity(4800)
+        for i in at..at + 4800 { samples.push((0.25 * std.f64.sin(std.f64.TAU * 440.0 * i.to_f64() / 48000.0)).to_f32()) }
+        out.push(awaaz.audio.PcmBuffer.mono(move samples, 48000.0))
+        at += 4800
+    }
+    out
+}
+
+test "a take keeps its samples at 16 kHz" {
+    provide { std.Log.Null } {
+        for (seconds, expected) in [(2.0f64, 32000i64), (1.0, 16000)] {
+            let samples = TakeSamples.new(std.Uuid.nil())
+            for buffer in tone(seconds) { samples.append(buffer) }
+            let heard = samples.finish()
+            assert (heard.len().to_i64() - expected).abs() < 100
+            let loud = false
+            for x in heard { if x.abs() > 0.2 { loud = true } }
+            assert loud
+        }
+    }
+}
+
+test "a buffer that cannot be converted drops the take's samples" {
+    provide { std.Log.Null } {
+        let samples = TakeSamples.new(std.Uuid.nil())
+        for buffer in tone(1.0) { samples.append(buffer) }
+        let broken = TakeSamples.new(std.Uuid.nil())
+        broken.append(awaaz.audio.PcmBuffer.new(awaaz.audio.AudioFormat { sample_rate: 0.0 }, 10))
+        for buffer in tone(1.0) { broken.append(buffer) }
+        assert broken.finish().is_empty()
+        assert !samples.finish().is_empty()
+    }
+}

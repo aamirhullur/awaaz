@@ -1,0 +1,178 @@
+/// Who has the recognizer, and who waits for it. One task owns the line; times are nanoseconds on `std.sys.Clock.now()`.
+namespace awaaz.take
+
+// ADR 0001 D66
+@derive(Copy, Eq, Show)
+pub enum RecognizerLine.Holder { Nobody, Takes, Remote }
+
+// ADR 0001 D74
+/// An engine still busy after its take or request ended, and when it counts as stuck.
+priv struct PutAway { id: std.Uuid, user: str, due_ns: u64, stuck: bool = false }
+
+// ADR 0001 D77
+@derive(Copy)
+priv struct RemoteTurn { id: std.Uuid, due_ns: Option<u64> = .None }
+
+// ADR 0001 D13
+/// A place in line. A take or a request begins once `RecognizerLine.free` says so, and calls `done` when it is through.
+@derive(Copy, Eq, Show)
+pub struct Turn { number: u64, previous: Option<u64> }
+
+// ADR 0001 D76
+@derive(Copy, Eq, Show)
+pub enum RecognizerLine.Free { Waits, Yes, Stuck }
+
+/// Whether a meeting's piece may be heard now.
+// ADR 0001 D71
+@derive(Copy, Eq, Show)
+pub enum RecognizerLine.PieceGate { Yes, Waits, Busy, Preparing, Stuck }
+
+@derive(Copy, Eq, Show)
+pub enum RecognizerLine.Refusal { Stuck, Busy }
+
+// ADR 0001 D80
+pub struct RecognizerLine {
+    release_deadline_ns: u64
+    // ADR 0001 D66
+    pub takes_hold: bool = false
+    remote: Option<RemoteTurn> = .None
+    put_aways: Vec<PutAway> = []
+    // ADR 0001 D28
+    open_turns: Vec<u64> = []
+    last_turn: Option<u64> = .None
+    // ADR 0001 D75
+    meetings_ending: u64 = 0
+    remotes_putting_away: Vec<std.Uuid> = []
+}
+
+pub fn RecognizerLine.new(release_deadline_ns: u64) -> RecognizerLine { RecognizerLine { release_deadline_ns } }
+
+pub fn RecognizerLine.holder(l: RecognizerLine) -> RecognizerLine.Holder {
+    if l.takes_hold { .Takes } else if l.remote is .Some { .Remote } else { .Nobody }
+}
+
+pub fn RecognizerLine.is_stuck(l: RecognizerLine) -> bool {
+    for p in l.put_aways { if p.stuck { return true } }
+    false
+}
+
+// ADR 0001 D28
+pub fn RecognizerLine.join(mut l: RecognizerLine) -> Turn {
+    let number = match l.last_turn { .Some(last) => last + 1, .None => 0 }
+    let turn = Turn { number, previous: l.last_turn }
+    l.last_turn = .Some(number)
+    l.open_turns.push(number)
+    turn
+}
+
+pub fn RecognizerLine.done(mut l: RecognizerLine, turn: Turn) { l.open_turns.retain({ open => open != turn.number }) }
+
+// ADR 0001 D76
+/// Whether the turn before this one is over. A stuck recognizer answers at once.
+pub fn RecognizerLine.free(l: RecognizerLine, turn: Turn) -> RecognizerLine.Free {
+    if l.is_stuck() { return .Stuck }
+    if turn.previous is .Some(before) && l.open_turns.contains(before) { .Waits } else { .Yes }
+}
+
+// ADR 0001 D75
+pub fn RecognizerLine.accepts_remote_request(l: RecognizerLine) -> bool {
+    l.holder() == .Nobody && l.meetings_ending == 0 && l.remotes_putting_away.is_empty()
+}
+
+// ADR 0001 D75
+/// Gives a remote request a place in line.
+pub fn RecognizerLine.begin_remote(mut l: RecognizerLine, id: std.Uuid) -> Turn fails { RecognizerLine.Refusal } {
+    // ADR 0001 D76
+    if l.is_stuck() { fail .Stuck }
+    if !l.accepts_remote_request() { fail .Busy }
+    l.remote = .Some(RemoteTurn { id })
+    l.join()
+}
+
+// ADR 0001 D77
+/// The request's file was opened and holds `audio_ns` of sound: from here it has that long and the release deadline to end.
+pub fn RecognizerLine.remote_opened(mut l: RecognizerLine, id: std.Uuid, audio_ns: u64, now_ns: u64) {
+    if l.remote is .Some(r) && r.id == id { l.remote = .Some(RemoteTurn { id, due_ns: .Some(now_ns + audio_ns + l.release_deadline_ns) }) }
+}
+
+/// The request's work is over, answered or cancelled. Its turn ends with it.
+pub fn RecognizerLine.remote_ended(mut l: RecognizerLine, id: std.Uuid, turn: Turn) needs { std.Log } {
+    l.done(turn)
+    if l.remote is .Some(r) && r.id == id { l.remote = .None }
+    if l.remotes_putting_away.contains(id) {
+        l.remotes_putting_away.retain({ other => other != id })
+        l.put_away(id)
+    }
+}
+
+// ADR 0001 D67
+// ADR 0001 D75
+// ADR 0001 D77
+/// Takes the recognizer from the running remote request, for a take or a meeting's end, and says whose it was: cancel that request and answer it.
+pub fn RecognizerLine.hand_over_remote(mut l: RecognizerLine, now_ns: u64) -> Option<std.Uuid> {
+    let .Some(request) = l.remote else { return .None }
+    let id = request.id
+    l.remote = .None
+    l.remotes_putting_away.push(id)
+    l.putting_away(id, "remote request", now_ns)
+    .Some(id)
+}
+
+// ADR 0001 D75
+/// A meeting is ending: no request may start until `meeting_ended`. The request it cancels, if one runs, is given back.
+pub fn RecognizerLine.meeting_ending(mut l: RecognizerLine, now_ns: u64) -> Option<std.Uuid> needs { std.Log } {
+    l.meetings_ending += 1
+    let request = l.hand_over_remote(now_ns)
+    if request is .Some(id) { std.Log.info("a meeting's end cancels remote request $id") }
+    request
+}
+
+pub fn RecognizerLine.meeting_ended(mut l: RecognizerLine) { if l.meetings_ending > 0 { l.meetings_ending -= 1 } }
+
+// ADR 0001 D71
+// ADR 0001 D72
+/// Ask again after every change until it no longer says `.Waits`.
+pub fn RecognizerLine.piece_gate(l: RecognizerLine, hears_pieces: bool) -> RecognizerLine.PieceGate {
+    if l.holder() != .Nobody { return .Busy }
+    if !hears_pieces { return .Preparing }
+    if l.is_stuck() { return .Stuck }
+    if l.put_aways.is_empty() { .Yes } else { .Waits }
+}
+
+// ADR 0001 D74
+/// `id` ended and its engine is not free yet.
+pub fn RecognizerLine.putting_away(mut l: RecognizerLine, id: std.Uuid, user: str, now_ns: u64) {
+    l.put_aways.retain({ p => p.id != id })
+    l.put_aways.push(PutAway { id, user: user.clone(), due_ns: now_ns + l.release_deadline_ns })
+}
+
+/// The engine `id` used is free.
+pub fn RecognizerLine.put_away(mut l: RecognizerLine, id: std.Uuid) needs { std.Log } {
+    for p in l.put_aways { if p.id == id && p.stuck { std.Log.info("${p.user} $id was put away after all") } }
+    l.put_aways.retain({ p => p.id != id })
+}
+
+/// When `tick` next has something to do.
+pub fn RecognizerLine.next_due(l: RecognizerLine) -> Option<u64> {
+    let due: Option<u64> = if l.remote is .Some(r) { r.due_ns } else { .None }
+    for p in l.put_aways { if !p.stuck && (due is .None || p.due_ns < (due ?? 0)) { due = .Some(p.due_ns) } }
+    due
+}
+
+// ADR 0001 D74
+// ADR 0001 D77
+/// Finds what passed its deadline: an engine never put away is stuck, and a request still running is taken off the line and given back, for its caller to cancel and answer that the recognizer is stuck.
+pub fn RecognizerLine.tick(mut l: RecognizerLine, now_ns: u64) -> Option<std.Uuid> needs { std.Log } {
+    let seconds = l.release_deadline_ns / 1_000_000_000
+    for i in 0..l.put_aways.len() {
+        if !l.put_aways[i].stuck && l.put_aways[i].due_ns <= now_ns {
+            l.put_aways[i].stuck = true
+            std.Log.error("${l.put_aways[i].user} ${l.put_aways[i].id} was not put away $seconds s after it ended: the recognizer is stuck, and meeting pieces stop waiting for it")
+        }
+    }
+    if l.remote is .Some(r) && r.due_ns is .Some(due) && due <= now_ns {
+        std.Log.error("remote request ${r.id} did not end $seconds s past its audio, cancelling it")
+        return l.hand_over_remote(now_ns)
+    }
+    .None
+}

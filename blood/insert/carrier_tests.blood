@@ -1,0 +1,158 @@
+namespace awaaz.insert
+
+/// Counts the starts and stops of a carry's events.
+priv service CarryLog { fn listening() -> bool; }
+
+priv layer FakeCarryEvents: CarryEvents, CarryLog {
+    let on: std.sync.Mutex<bool> = std.sync.Mutex.new(false)
+    fn start() { on.with { mut o => { o = true } } }
+    fn stop() { on.with { mut o => { o = false } } }
+    fn listening() -> bool { on.with { o => o } }
+}
+
+const SETTLE: u64 = 100
+const CARRY_FOR: u64 = 10_000
+const HERE: awaaz.core.Point = awaaz.core.Point { x: 10.0, y: 20.0 }
+const THERE: awaaz.core.Point = awaaz.core.Point { x: 50.0, y: 60.0 }
+
+/// The attempt due at `at`, which must be there.
+priv fn attempt_at(mut c: Carrier, at: u64) -> CarryAttempt needs { CarryEvents } {
+    assert c.poll(at - 1) == .Wait
+    match c.poll(at) {
+        .Attempt(a) => a
+        _ => {
+            assert false
+            CarryAttempt { point: HERE, generation: 0, click: 0 }
+        }
+    }
+}
+
+test "the waits settle, then again, then twice and four times" {
+    assert carry_retries(5) == [5u64, 5, 10, 20]
+}
+
+test "a click that lands ends the carry quietly" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        c.start(SETTLE, 0)
+        assert c.is_carrying()
+        assert CarryLog.listening()
+        c.click(HERE, 1000)
+        let a = attempt_at(mut c, 1100)
+        assert a.point == HERE
+        assert c.is_current(a)
+        assert c.attempted(a, true, 1150) == .Wait
+        assert !c.is_carrying()
+        assert !CarryLog.listening()
+        assert c.next_due() is .None
+    }
+}
+
+test "a click that puts no focus in a field is looked at four times, then missed, and the clock starts again" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        c.start(SETTLE, 0)
+        c.click(HERE, 1000)
+        let first = attempt_at(mut c, 1100)
+        assert c.attempted(first, false, 1100) == .Wait
+        let second = attempt_at(mut c, 1200)
+        assert c.attempted(second, false, 1200) == .Wait
+        let third = attempt_at(mut c, 1400)
+        assert c.attempted(third, false, 1400) == .Wait
+        let fourth = attempt_at(mut c, 1800)
+        assert c.attempted(fourth, false, 1800) == .Missed
+        assert c.is_carrying()
+        assert !c.is_checking()
+        assert c.next_due() == .Some(1800 + CARRY_FOR)
+    }
+}
+
+test "a later click takes over from the one being checked" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        c.start(SETTLE, 0)
+        c.click(HERE, 1000)
+        let first = attempt_at(mut c, 1100)
+        c.click(THERE, 1120)
+        assert !c.is_current(first)
+        assert c.attempted(first, false, 1130) == .Wait
+        let next = attempt_at(mut c, 1230)
+        assert next.point == THERE
+        assert c.is_current(next)
+        c.click(HERE, 1240)
+        c.click(THERE, 1250)
+        assert c.attempted(next, true, 1260) == .Wait
+        assert !c.is_carrying()
+    }
+}
+
+test "a click during a wait starts the waits over" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        c.start(SETTLE, 0)
+        c.click(HERE, 1000)
+        c.click(THERE, 1050)
+        assert c.poll(1100) == .Wait
+        assert attempt_at(mut c, 1200).point == THERE
+    }
+}
+
+test "Escape, Command V and the time limit end it" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        assert c.escape() == .Wait
+        c.start(SETTLE, 0)
+        assert c.escape() == .Ended(.Escape)
+        c.start(SETTLE, 0)
+        assert c.pasted_by_hand() == .Ended(.PastedByHand)
+        c.start(SETTLE, 5)
+        assert c.poll(CARRY_FOR + 4) == .Wait
+        assert c.poll(CARRY_FOR + 5) == .Ended(.TimedOut)
+        assert !c.is_carrying()
+        assert !CarryLog.listening()
+    }
+}
+
+test "a pause outlasts the limit, and clicks still drop" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        assert !c.resume(0)
+        c.start(SETTLE, 0)
+        c.pause()
+        assert c.next_due() is .None
+        c.click(HERE, 50_000)
+        for due in [50_100u64, 50_200, 50_400] {
+            let a = attempt_at(mut c, due)
+            assert c.attempted(a, false, due) == .Wait
+        }
+        let last = attempt_at(mut c, 50_800)
+        assert c.attempted(last, false, 50_800) == .Missed
+        assert c.next_due() is .None
+        assert c.resume(60_000)
+        assert !c.resume(60_000)
+        assert c.next_due() == .Some(60_000 + CARRY_FOR)
+    }
+}
+
+test "an attempt of an earlier carry changes nothing" {
+    provide { FakeCarryEvents } {
+        let c = Carrier.new(CARRY_FOR)
+        c.start(SETTLE, 0)
+        c.click(HERE, 0)
+        let old = attempt_at(mut c, 100)
+        c.start(SETTLE, 200)
+        assert !c.is_current(old)
+        assert c.attempted(old, true, 210) == .Wait
+        assert c.is_carrying()
+    }
+}
+
+test "a button that comes up where it went down is a click, further off a drag" {
+    let t = ClickTracker {}
+    assert t.up(HERE) is .None
+    t.down(HERE)
+    assert t.up(awaaz.core.Point { x: 14.0, y: 20.0 }) == .Some(awaaz.core.Point { x: 14.0, y: 20.0 })
+    assert t.up(HERE) is .None
+    t.down(HERE)
+    assert t.up(awaaz.core.Point { x: 13.0, y: 23.0 }) is .None
+}

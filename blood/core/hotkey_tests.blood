@@ -1,0 +1,52 @@
+namespace awaaz.core
+
+priv fn modifier_keys(keys: [Hotkey.ModifierKey]) -> Hotkey { .ModifierKeys(Hotkey.ModifierKeySet.of(keys)) }
+priv fn combo(key_code: i64, key: str, modifiers: [Hotkey.Modifier]) -> Hotkey {
+    .KeyCombo { key_code, key: key.clone(), modifiers: Hotkey.ModifierSet.of(modifiers) }
+}
+
+test "names read as the keys are printed, in the order macOS prints them" {
+    assert Hotkey.fn_globe().name() == "Fn"
+    assert Hotkey.right_option().name() == "Right Option"
+    assert modifier_keys([.RightCommand, .Fn, .LeftControl]).name() == "Fn+Left Control+Right Command"
+    assert combo(2, "D", [.Command, .Shift, .Option]).name() == "Option+Shift+Command+D"
+    assert combo(96, "F5", []).name() == "F5"
+}
+
+test "log names are short and stable" {
+    assert Hotkey.right_option().log_name() == "rightOption"
+    assert combo(2, "D", [.Command, .Shift]).log_name() == "shift+command+key2"
+}
+
+test "only a hotkey with Fn in it needs the Globe key out of the way" {
+    assert Hotkey.fn_globe().uses_fn()
+    assert modifier_keys([.Fn, .LeftShift]).uses_fn()
+    assert !Hotkey.right_option().uses_fn()
+    assert !combo(2, "D", [.Command]).uses_fn()
+}
+
+test "every hotkey round-trips through the stored settings" {
+    let hotkeys: Vec<Hotkey> = [
+        Hotkey.fn_globe(), Hotkey.right_option(), modifier_keys([.LeftControl, .LeftOption]),
+        combo(49, "Space", [.Control, .Option]),
+    ]
+    for hotkey in hotkeys {
+        let settings = Settings { hotkey: hotkey.clone() }
+        assert std.json.decode<Settings>(std.json.encode(settings))?.hotkey == hotkey
+    }
+}
+
+test "the two names older builds stored still decode" {
+    let cases: Vec<(str, Hotkey)> = [("fnGlobe", Hotkey.fn_globe()), ("rightOption", Hotkey.right_option())]
+    for (stored, hotkey) in cases {
+        let settings = std.json.decode<Settings>("{\"hotkey\":\"$stored\",\"saveAudio\":false}")?
+        assert settings.hotkey == hotkey
+        assert !settings.save_audio
+    }
+}
+
+test "a hotkey this build cannot read falls back to Fn and keeps every other setting" {
+    let settings = std.json.decode<Settings>("{\"hotkey\":{\"modifierKeys\":[\"hyper\"]},\"saveAudio\":false}")?
+    assert settings.hotkey == Hotkey.fn_globe()
+    assert !settings.save_audio
+}

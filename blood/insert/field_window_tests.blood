@@ -1,0 +1,46 @@
+namespace awaaz.insert
+
+priv const BEFORE: str = "aaaaaaaaaa"
+priv const AFTER: str = "zzzzzzzzzzzzzzzzzzz"
+
+priv fn change_from(w: FieldWindow, field: str) -> WindowChange {
+    let units = std.utf16.utf8_to_utf16(field)
+    let span = w.span(units.len())
+    w.change(units.len(), units[span.lo..span.hi], span.lo)
+}
+
+priv fn window_change(field: str) -> WindowChange {
+    change_from(FieldWindow { start: 10, units: std.utf16.utf8_to_utf16("hello world"), field_count: 40 }, field)
+}
+
+test "an untouched window is unchanged" {
+    assert window_change("${BEFORE}hello world$AFTER") == .Unchanged
+    assert window_change("${BEFORE}hello world${AFTER}more") == .Unchanged
+}
+
+test "an edit before shifts it" {
+    assert window_change("bb${BEFORE}hello world$AFTER") == .Shifted { by: 2 }
+    assert window_change("aaahello world$AFTER") == .Shifted { by: -7 }
+}
+
+test "an edit inside is placed" {
+    assert window_change("${BEFORE}hello brave world$AFTER") == .Edit { first: 15, last: 16, removed: 0, inserted: 6 }
+    assert window_change("${BEFORE}jello world$AFTER") == .Edit { first: 10, last: 10, removed: 1, inserted: 1 }
+}
+
+test "repeated letters leave the location open" {
+    assert window_change("${BEFORE}helllo world$AFTER") == .Edit { first: 12, last: 14, removed: 0, inserted: 1 }
+}
+
+test "two edits become one covering both" {
+    assert window_change("b${BEFORE}hello worlds$AFTER") == .Edit { first: 10, last: 10, removed: 11, inserted: 13 }
+}
+
+test "a deletion longer than the window is unresolved" {
+    assert window_change("aaaaa$AFTER") == .Unresolved
+}
+
+test "a window at the field's end sees appended text" {
+    let at_end = FieldWindow { start: 0, units: std.utf16.utf8_to_utf16("free"), field_count: 4 }
+    assert change_from(at_end, "freee") == .Edit { first: 2, last: 4, removed: 0, inserted: 1 }
+}

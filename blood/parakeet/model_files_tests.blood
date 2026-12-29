@@ -1,0 +1,25 @@
+namespace awaaz.parakeet
+
+test "a compiled model's functions are read from its metadata" {
+    let metadata = "[{\"shortDescription\":\"x\",\"functions\":[{\"name\":\"main\",\"inputSchema\":[1,{\"a\":2}]},{\"name\":\"streaming_70_7_7\"}]}]"
+    assert functions_of(metadata) == ["main", "streaming_70_7_7"]
+    assert functions_of("[{\"shortDescription\":\"x\"}]").is_empty()
+    assert functions_of("[]").is_empty()
+    assert functions_of("not json").is_empty()
+}
+
+test "a tier is its own file or a function of the offline encoder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m/parakeet_unified_encoder_int8.mlmodelc")?
+        assert EncoderFile.streaming("/m", "70_7_7") == .None
+        std.sys.Fs.write("/m/parakeet_unified_encoder_int8.mlmodelc/metadata.json", std.bytes.of_str("[{\"functions\":[{\"name\":\"streaming_70_7_7\"}]}]"))?
+        assert EncoderFile.streaming("/m", "70_7_7") == .Some(EncoderFile {
+            path: "/m/parakeet_unified_encoder_int8.mlmodelc", function: .Some("streaming_70_7_7"),
+        })
+        assert EncoderFile.streaming("/m", "70_2_2") == .None
+        std.sys.Fs.make_dir_all("/m/parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc")?
+        assert EncoderFile.streaming("/m", "70_7_7") == .Some(EncoderFile {
+            path: "/m/parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc", function: .None,
+        })
+    }
+}

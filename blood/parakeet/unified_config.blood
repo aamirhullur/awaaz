@@ -1,0 +1,140 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference): UnifiedConfig.swift,
+// ASRConstants.swift, ASRError.swift and ModelNames.swift, by way of Awaaz's copies.
+namespace awaaz.parakeet
+
+pub const SAMPLE_RATE: f64 = 16_000.0
+
+/// SentencePiece word-boundary marker (U+2581 LOWER ONE EIGHTH BLOCK).
+/// Prefixes tokens that begin a new word in BPE/Unigram tokenization.
+pub const WORD_BOUNDARY: str = "\u{2581}"
+
+/// Encoder weight precision for Parakeet Unified 0.6B.
+///
+/// int8 (per-channel linear symmetric) is the default: identical LibriSpeech
+/// test-clean WER to fp16 (offline 1.83% vs 1.82%, streaming 2.14% vs 2.15%),
+/// identical ANE latency on M-series, and half the download/disk (~565 MB vs
+/// ~1.1 GB per encoder).
+@derive(Copy, Eq, Show)
+pub enum UnifiedEncoderPrecision {
+    Int8
+    Fp16
+}
+
+/// Shared configuration for the Parakeet Unified 0.6B backend, used by both the
+/// streaming (`LiveUnifiedEngine`) and offline-batch (`WholeUnifiedEngine`) engines.
+///
+/// The `left_frames`/`chunk_frames`/`right_frames` fields describe the streaming
+/// chunked-attention window (the model re-runs its stateless encoder over a
+/// `[left | chunk | right]` window whose attention mask was baked in at CoreML
+/// conversion time); the offline batch path ignores them and uses its own fixed
+/// 15 s window. The remaining fields (sample rate, frame size, decoder/joint
+/// shapes) are common to both. Context sizes are in 80 ms encoder frames
+/// (1280 samples @ 16 kHz).
+@derive(Copy, Eq, Show)
+pub struct UnifiedConfig {
+    /// Left context in encoder frames (history visible to each streaming chunk).
+    pub left_frames: u64 = 70
+    /// Chunk size in encoder frames (new audio decoded per streaming step).
+    pub chunk_frames: u64 = 13
+    /// Right context in encoder frames (streaming look-ahead; adds latency).
+    pub right_frames: u64 = 13
+    pub sample_rate: u64 = 16_000
+    /// Samples per encoder frame (80 ms @ 16 kHz).
+    pub frame_samples: u64 = 1_280
+    pub mel_features: u64 = 128
+    pub encoder_dim: u64 = 1_024
+    pub decoder_layers: u64 = 2
+    pub decoder_hidden: u64 = 640
+    pub blank_idx: i32 = 1_024
+    pub max_symbols_per_frame: u64 = 10
+}
+
+/// Total streaming encoder window in samples (left + chunk + right).
+pub fn UnifiedConfig.window_samples(c: UnifiedConfig) -> u64 {
+    (c.left_frames + c.chunk_frames + c.right_frames) * c.frame_samples
+}
+pub fn UnifiedConfig.chunk_samples(c: UnifiedConfig) -> u64 { c.chunk_frames * c.frame_samples }
+pub fn UnifiedConfig.right_samples(c: UnifiedConfig) -> u64 { c.right_frames * c.frame_samples }
+/// Theoretical streaming latency in milliseconds (chunk + right context).
+pub fn UnifiedConfig.latency_ms(c: UnifiedConfig) -> u64 {
+    (c.chunk_frames + c.right_frames) * c.frame_samples * 1000 / c.sample_rate
+}
+/// Suffix used in streaming encoder file names (e.g. "70_13_13").
+pub fn UnifiedConfig.context_suffix(c: UnifiedConfig) -> str { "${c.left_frames}_${c.chunk_frames}_${c.right_frames}" }
+/// The length of one encoder frame, 0.08 s.
+pub fn UnifiedConfig.seconds_per_frame(c: UnifiedConfig) -> f64 { c.frame_samples.to_f64() / c.sample_rate.to_f64() }
+
+// ADR 0002 D165
+/// How far behind the voice Unified commits words.
+@derive(Copy, Eq, Show)
+pub enum UnifiedLatency {
+    Seconds2
+    Seconds1
+    Millis640
+    Millis320
+}
+
+// ADR 0002 D164
+/// The default latency.
+pub const UnifiedLatency.STANDARD: UnifiedLatency = .Seconds1
+
+pub fn UnifiedLatency.config(l: UnifiedLatency) -> UnifiedConfig {
+    let (left_frames, chunk_frames, right_frames): (u64, u64, u64) = match l {
+        .Seconds2 => (70, 13, 13)
+        .Seconds1 => (70, 7, 7)
+        .Millis640 => (70, 7, 1)
+        .Millis320 => (70, 2, 2)
+    }
+    UnifiedConfig { left_frames, chunk_frames, right_frames }
+}
+
+/// The name its settings and encoder files carry, Swift's raw value.
+pub fn UnifiedLatency.name(l: UnifiedLatency) -> str { l.config().context_suffix() }
+
+pub fn UnifiedLatency.from_name(name: str) -> Option<UnifiedLatency> {
+    let all: [UnifiedLatency; 4] = [.Seconds2, .Seconds1, .Millis640, .Millis320]
+    for l in all { if l.name() == name { return .Some(l) } }
+    .None
+}
+
+/// Mel features are computed natively, so the CoreML preprocessor bundle is neither downloaded nor loaded.
+pub const DECODER_FILE: str = "parakeet_unified_decoder.mlmodelc"
+pub const JOINT_DECISION_FILE: str = "parakeet_unified_joint_decision_single_step.mlmodelc"
+pub const VOCAB_FILE: str = "vocab.json"
+
+/// Streaming encoder bundle name. The `[left, chunk, right]` attention
+/// context is baked into the encoder at conversion time and encoded in
+/// the filename suffix (e.g. `70_13_13`), so each latency tier is a
+/// distinct file.
+pub fn streaming_encoder_file(precision: UnifiedEncoderPrecision, context_suffix: str) -> str {
+    match precision {
+        .Int8 => "parakeet_unified_encoder_streaming_${context_suffix}_int8.mlmodelc"
+        .Fp16 => "parakeet_unified_encoder_streaming_${context_suffix}.mlmodelc"
+    }
+}
+
+pub fn offline_encoder_file(precision: UnifiedEncoderPrecision) -> str {
+    match precision {
+        .Int8 => "parakeet_unified_encoder_int8.mlmodelc"
+        .Fp16 => "parakeet_unified_encoder.mlmodelc"
+    }
+}
+
+@derive(Eq, Show)
+pub enum AsrError {
+    NotInitialized
+    /// A model's file could not be loaded.
+    ModelLoadFailed { file: str, reason: str }
+    ProcessingFailed { reason: str }
+    /// The take was abandoned under the work: its stream was reset.
+    Cancelled
+}
+
+pub fn AsrError.description(e: AsrError) -> str {
+    match e {
+        .NotInitialized => "the speech models are not loaded"
+        .ModelLoadFailed { file, reason } => "Failed to load Parakeet CoreML models: $file: $reason"
+        .ProcessingFailed { reason } => "ASR processing failed: $reason"
+        .Cancelled => "the take was cancelled"
+    }
+}

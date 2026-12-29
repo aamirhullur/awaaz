@@ -29,7 +29,7 @@ pub fn HeardWord.aligned(heard: [HeardWord], text: str) -> Option<Vec<HeardWord>
     let next: u64 = 0
     let out: Vec<HeardWord> = Vec.with_capacity(heard.len())
     for word in heard {
-        let count = words(word.text).len()
+        let count = word_count(word.text)
         if count == 0 || next + count > parts.len() { return .None }
         let written: view str = text[parts[next].lo..parts[next + count - 1].hi]
         if !same_letters(written, word.text) { return .None }
@@ -51,13 +51,13 @@ priv fn part_ranges(text: view str) -> Vec<Range> {
     let from: u64 = 0
     let at: u64 = 0
     while at < text.len() {
-        let c = text.decode_char(at)
-        if std.text.is_whitespace(std.text.Char(c.c)) {
-            if c.c != 32 || from == at { return [] }
+        let (space, len) = space_at(text, at)
+        if space {
+            if text.byte(at) != 32 || from == at { return [] }
             out.push(Range { lo: from, hi: at })
             from = at + 1
         }
-        at += c.len
+        at += len
     }
     if from == at { return [] }
     out.push(Range { lo: from, hi: at })
@@ -67,6 +67,7 @@ priv fn part_ranges(text: view str) -> Vec<Range> {
 /// Whether the texts have the same letters and digits, in any case.
 priv fn same_letters(one: view str, other: view str) -> bool {
     if one == other { return true }
+    if one.is_ascii() && other.is_ascii() { return same_ascii_letters(one, other) }
     let i: u64 = 0
     let j: u64 = 0
     while true {
@@ -81,6 +82,23 @@ priv fn same_letters(one: view str, other: view str) -> bool {
     }
     i == one.len() && j == other.len()
 }
+
+priv fn same_ascii_letters(one: [u8], other: [u8]) -> bool {
+    let i: u64 = 0
+    let j: u64 = 0
+    while true {
+        while i < one.len() && !is_ascii_letter_or_digit(one[i]) { i += 1 }
+        while j < other.len() && !is_ascii_letter_or_digit(other[j]) { j += 1 }
+        if i == one.len() || j == other.len() { break }
+        // A letter and its capital differ in this bit alone; a digit already has it.
+        if one[i] | 0x20 != other[j] | 0x20 { return false }
+        i += 1
+        j += 1
+    }
+    i == one.len() && j == other.len()
+}
+
+priv fn is_ascii_letter_or_digit(c: u8) -> bool { (c >= 48 && c <= 57) || (c | 0x20 >= 97 && c | 0x20 <= 122) }
 
 priv fn starts_letter(s: view str, at: u64) -> bool {
     std.text.is_alphanumeric(std.text.Char(s.decode_char(at).c))

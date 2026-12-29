@@ -1,0 +1,156 @@
+namespace awaaz.hotkey
+
+const SEEN: u64 = 77
+
+// ADR 0004 D55
+const RIGHT_OPTION_DOWN: u64 = 0x8_0040
+const LEFT_COMMAND_DOWN: u64 = 0x10_0008
+const LEFT_SHIFT_DOWN: u64 = 0x2_0002
+
+priv fn went_down(at: f64) -> Option<KeyEdge> { .Some(KeyEdge.Down { at, seen_ns: SEEN }) }
+priv fn came_up(at: f64) -> Option<KeyEdge> { .Some(KeyEdge.Up { at, seen_ns: SEEN }) }
+
+priv fn changed(mut r: KeyEdgeReader, code: i64, flags: u64, at: f64) -> Option<KeyEdge> { r.edge(code, flags, EVENT_FLAGS_CHANGED, at, SEEN) }
+priv fn typed(mut r: KeyEdgeReader, code: i64, flags: u64, at: f64) -> Option<KeyEdge> { r.edge(code, flags, EVENT_KEY_DOWN, at, SEEN) }
+
+priv fn fn_reader() -> KeyEdgeReader { KeyEdgeReader.new(awaaz.core.Hotkey.fn_globe()) }
+priv fn option_reader() -> KeyEdgeReader { KeyEdgeReader.new(awaaz.core.Hotkey.right_option()) }
+
+test "press is ignored while already held and release while up" {
+    let r = fn_reader()
+    assert changed(mut r, 63, 0, 0.0) is .None
+    assert changed(mut r, 63, FLAG_FN, 1.0) == went_down(1.0)
+    assert changed(mut r, 63, FLAG_FN, 2.0) is .None
+    assert r.is_held
+}
+
+test "right option press and release" {
+    let r = option_reader()
+    assert changed(mut r, 61, RIGHT_OPTION_DOWN, 0.0) == went_down(0.0)
+    assert changed(mut r, 61, 0, 1.0) == came_up(1.0)
+}
+
+test "other modifier flags do not matter" {
+    let r = fn_reader()
+    assert changed(mut r, 63, FLAG_FN | FLAG_SHIFT | FLAG_COMMAND, 0.0) == went_down(0.0)
+    assert changed(mut r, 63, FLAG_SHIFT | FLAG_COMMAND, 1.0) == came_up(1.0)
+}
+
+test "the fn reader ignores other modifier keys" {
+    let codes: Vec<i64> = [58, 61, 54, 55, 56, 59]
+    for code in codes {
+        let r = fn_reader()
+        assert changed(mut r, code, FLAG_FN | FLAG_OPTION | FLAG_COMMAND | FLAG_SHIFT, 0.0) is .None
+        assert changed(mut r, code, 0, 1.0) is .None
+        assert !r.is_held
+    }
+}
+
+test "the right option reader ignores left option and fn" {
+    let r = option_reader()
+    assert changed(mut r, 58, FLAG_OPTION, 0.0) is .None
+    assert changed(mut r, 63, FLAG_FN, 1.0) is .None
+}
+
+test "right option ignores left option even with the same generic flag" {
+    let r = option_reader()
+    let left_down = FLAG_OPTION | 0x20
+    assert changed(mut r, 58, left_down, 0.0) is .None
+    assert changed(mut r, 61, left_down | 0x40, 1.0) == went_down(1.0)
+    assert changed(mut r, 61, left_down, 2.0) == came_up(2.0)
+}
+
+test "a chord presses when its last key goes down and releases when the first comes up" {
+    let r = KeyEdgeReader.new(.ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of([.LeftCommand, .LeftShift])))
+    assert changed(mut r, 55, LEFT_COMMAND_DOWN, 0.0) is .None
+    assert changed(mut r, 56, LEFT_COMMAND_DOWN | LEFT_SHIFT_DOWN, 0.1) == went_down(0.1)
+    assert changed(mut r, 55, LEFT_SHIFT_DOWN, 2.0) == came_up(2.0)
+    assert changed(mut r, 56, 0, 2.1) is .None
+}
+
+test "key ups make no edge" {
+    let r = fn_reader()
+    let _ = changed(mut r, 63, FLAG_FN, 0.0)
+    assert r.edge(53, 0, 11, 1.0, SEEN) is .None
+    assert r.edge(9, FLAG_COMMAND, 11, 1.0, SEEN) is .None
+    assert r.is_held
+}
+
+test "unrelated event types make no edge" {
+    // Key up, left mouse down, mouse moved, scroll wheel and the two that say a tap was disabled.
+    let types: Vec<u32> = [11, 1, 5, 22, EVENT_TAP_DISABLED_BY_TIMEOUT, EVENT_TAP_DISABLED_BY_USER_INPUT]
+    for event_type in types {
+        let r = fn_reader()
+        assert r.edge(63, FLAG_FN, event_type, 0.0, SEEN) is .None
+        assert r.edge(53, 0, event_type, 1.0, SEEN) is .None
+        assert r == fn_reader()
+    }
+}
+
+// ADR 0004 D56
+test "keystrokes count only while held or watched" {
+    let r = KeyEdgeReader.new(.ModifierKeys(awaaz.core.Hotkey.ModifierKeySet.of([.LeftCommand])))
+    assert !r.watches_keys()
+    assert typed(mut r, 53, LEFT_COMMAND_DOWN, 0.0) is .None
+    assert typed(mut r, 8, LEFT_COMMAND_DOWN, 0.0) is .None
+    let _ = changed(mut r, 55, LEFT_COMMAND_DOWN, 0.0)
+    assert r.watches_keys()
+    assert typed(mut r, 53, LEFT_COMMAND_DOWN, 0.0) == .Some(KeyEdge.Escape)
+    assert typed(mut r, 8, LEFT_COMMAND_DOWN, 0.0) == .Some(KeyEdge.OtherKey)
+    let _ = changed(mut r, 55, 0, 1.0)
+    r.watch(true, 2)
+    assert r.watches_keys()
+    assert typed(mut r, 53, LEFT_COMMAND_DOWN, 0.0) == .Some(KeyEdge.Escape)
+    assert typed(mut r, 8, LEFT_COMMAND_DOWN, 0.0) is .None
+    r.watch(false, 1)
+    assert r.watches_keys()
+    assert typed(mut r, 53, LEFT_COMMAND_DOWN, 0.0) == .Some(KeyEdge.Escape)
+    r.watch(false, 2)
+    assert !r.watches_keys()
+    assert typed(mut r, 53, LEFT_COMMAND_DOWN, 0.0) is .None
+}
+
+test "a key combo takes its press and release from the system hotkey" {
+    let r = KeyEdgeReader.new(.KeyCombo { key_code: 2, key: "D", modifiers: awaaz.core.Hotkey.ModifierSet.of([.Command, .Shift]) })
+    assert changed(mut r, 55, LEFT_COMMAND_DOWN, 0.0) is .None
+    assert r.combo_key(true, 0.0, SEEN) == went_down(0.0)
+    assert r.combo_key(true, 0.1, SEEN) is .None
+    assert typed(mut r, 4, 0, 0.5) is .None
+    assert typed(mut r, 53, 0, 0.6) == .Some(KeyEdge.Escape)
+    assert r.combo_key(false, 2.0, SEEN) == came_up(2.0)
+    let other = fn_reader()
+    assert other.combo_key(true, 0.0, SEEN) is .None
+}
+
+test "modifier keys carry their key codes and side bits" {
+    assert key_code(.Fn) == 63
+    assert flag(.Fn) == FLAG_FN
+    assert key_code(.RightOption) == 61
+    assert modifier_keys_down(RIGHT_OPTION_DOWN) == awaaz.core.Hotkey.ModifierKeySet.of([.RightOption])
+    assert modifier_keys_down(FLAG_OPTION).is_empty()
+    for k in awaaz.core.Hotkey.ALL_MODIFIER_KEYS { assert modifier_key_from_code(key_code(k)) == .Some(k) }
+}
+
+// ADR 0004 D57
+test "keystrokes count until the app has read every press and release" {
+    let r = option_reader()
+    for i in 0..4 {
+        let _ = changed(mut r, 61, if i % 2 == 0 { flag(.RightOption) } else { 0 }, i.to_f64() * 0.1)
+    }
+    assert r.sent == 4
+    assert r.watches_keys()
+    assert typed(mut r, 53, 0, 1.0) == .Some(KeyEdge.Escape)
+    r.watch(false, 3)
+    assert r.watches_keys()
+    r.watch(false, 4)
+    assert !r.watches_keys()
+    assert typed(mut r, 53, 0, 2.0) is .None
+    r.watch(true, 4)
+    assert r.watches_keys()
+}
+
+test "a combo registers its key and flags with the system" {
+    assert shortcut(.KeyCombo { key_code: 2, key: "D", modifiers: awaaz.core.Hotkey.ModifierSet.of([.Command, .Shift]) }) == .Some(Shortcut { key_code: 2, flags: FLAG_COMMAND | FLAG_SHIFT })
+    assert shortcut(awaaz.core.Hotkey.fn_globe()) is .None
+    assert modifiers_held(FLAG_FN | FLAG_SHIFT) == awaaz.core.Hotkey.ModifierSet.of([.Shift])
+}

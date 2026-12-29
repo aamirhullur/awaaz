@@ -1,0 +1,122 @@
+namespace awaaz.take
+
+const DEADLINE: u64 = 30_000 * MS
+
+fn an_id(n: u64) -> std.Uuid { std.Uuid.v7_from(n, 0, 0) }
+
+test "a take waits for the one before it, and only for that one" {
+    let line = RecognizerLine.new(DEADLINE)
+    let first = line.join()
+    let second = line.join()
+    let third = line.join()
+    assert line.free(first) == .Yes
+    assert line.free(second) == .Waits
+    line.done(first)
+    assert line.free(second) == .Yes
+    assert line.free(third) == .Waits
+    line.done(second)
+    assert line.free(third) == .Yes
+}
+
+test "an engine never put away is found stuck, and a put-away after all frees the line" {
+    provide { std.Log.Null } {
+        let line = RecognizerLine.new(DEADLINE)
+        let first = line.join()
+        line.putting_away(an_id(1), "take", 5)
+        let second = line.join()
+        assert line.next_due() == Option.Some(DEADLINE + 5)
+        assert line.tick(DEADLINE + 4) is .None
+        assert !line.is_stuck()
+        assert line.free(second) == .Waits
+        assert line.piece_gate(true) == .Waits
+        assert line.tick(DEADLINE + 5) is .None
+        assert line.is_stuck()
+        assert line.free(second) == .Stuck
+        assert line.piece_gate(true) == .Stuck
+        assert line.next_due() is .None
+        assert (try line.begin_remote(an_id(2))) is .Err(.Stuck)
+        line.put_away(an_id(1))
+        line.done(first)
+        assert !line.is_stuck()
+        assert line.free(second) == .Yes
+        assert line.piece_gate(true) == .Yes
+    }
+}
+
+test "a request cancelled in line keeps its place behind a put-away" {
+    provide { std.Log.Null } {
+        let line = RecognizerLine.new(DEADLINE)
+        let take = line.join()
+        line.putting_away(an_id(1), "take", 0)
+        let request = line.begin_remote(an_id(2))?
+        assert line.holder() == .Remote
+        assert line.free(request) == .Waits
+        line.takes_hold = true
+        assert line.hand_over_remote(1) == Option.Some(an_id(2))
+        assert line.holder() == .Takes
+        let next = line.join()
+        assert line.free(request) == .Waits
+        assert line.free(next) == .Waits
+        line.put_away(an_id(1))
+        line.done(take)
+        assert line.free(request) == .Yes
+        assert line.free(next) == .Waits
+        line.remote_ended(an_id(2), request)
+        assert line.free(next) == .Yes
+        assert line.next_due() is .None
+    }
+}
+
+test "a request waits its turn out while takes, other requests, a hand-over or a meeting's end hold the line" {
+    provide { std.Log.Null } {
+        let line = RecognizerLine.new(DEADLINE)
+        let first = line.begin_remote(an_id(1))?
+        assert (try line.begin_remote(an_id(2))) is .Err(.Busy)
+        assert line.piece_gate(true) == .Busy
+        assert line.meeting_ending(1) == Option.Some(an_id(1))
+        assert line.holder() == .Nobody
+        assert (try line.begin_remote(an_id(3))) is .Err(.Busy)
+        line.remote_ended(an_id(1), first)
+        assert (try line.begin_remote(an_id(3))) is .Err(.Busy)
+        line.meeting_ended()
+        assert line.accepts_remote_request()
+        line.takes_hold = true
+        assert (try line.begin_remote(an_id(3))) is .Err(.Busy)
+    }
+}
+
+test "a request that outlives its audio by the deadline is given back" {
+    provide { std.Log.Null } {
+        let line = RecognizerLine.new(DEADLINE)
+        let turn = line.begin_remote(an_id(1))?
+        assert line.next_due() is .None
+        line.remote_opened(an_id(1), 1000 * MS, 0)
+        assert line.next_due() == Option.Some(DEADLINE + 1000 * MS)
+        assert line.tick(DEADLINE) is .None
+        assert line.tick(DEADLINE + 1000 * MS) == Option.Some(an_id(1))
+        assert line.holder() == .Nobody
+        assert !line.accepts_remote_request()
+        line.remote_ended(an_id(1), turn)
+        assert line.accepts_remote_request()
+    }
+}
+
+test "pieces wait for the models" { assert RecognizerLine.new(DEADLINE).piece_gate(false) == .Preparing }
+
+test "a take without a recording still keeps its samples" {
+    provide { std.sys.Clock.Test, std.Log.Null } {
+        for (feeds, seconds, expected, buffers) in [(true, 2.0f64, 32000i64, 20u64), (false, 1.0, 16000, 0)] {
+            let pump = AudioPump.new(an_id(1), 0, feeds)
+            let levels: Vec<f32> = []
+            let fed: u64 = 0
+            for buffer in tone(seconds) { if pump.receive(awaaz.audio.CapturedBuffer.new(buffer.clone(), .None), mut levels) { fed += 1 } }
+            assert fed == buffers
+            assert levels.len() == (seconds / 0.08).to_u64()
+            let heard = pump.samples.finish()
+            assert (heard.len().to_i64() - expected).abs() < 100
+            let loud = false
+            for x in heard { if x.abs() > 0.2 { loud = true } }
+            assert loud
+        }
+    }
+}

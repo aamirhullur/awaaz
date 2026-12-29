@@ -1,0 +1,312 @@
+namespace awaaz.writing
+
+priv const MEASURED_CUTS: [[str; 2]; 44] = [
+    ["Stop now. Stop now.",
+     "Stop now. Stop now."],
+    ["no parking no parking",
+     "no parking no parking"],
+    ["do not do not",
+     "do not do not"],
+    ["one one five",
+     "one one five"],
+    ["very good very good",
+     "very good very good"],
+    ["Go to the ER",
+     "Go to the ER"],
+    ["Uh, the plan is set.",
+     "The plan is set."],
+    ["Ah, I see.",
+     "I see."],
+    ["we went um to the store",
+     "we went to the store"],
+    ["It was fine. Uh, then we left.",
+     "It was fine. Then we left."],
+    ["we left uh.",
+     "we left."],
+    ["buy UH before close",
+     "buy UH before close"],
+    ["the ER doctor said um wait",
+     "the ER doctor said wait"],
+    ["ask Er about it",
+     "ask Er about it"],
+    ["no no no",
+     "no no no"],
+    ["I said that that is fine",
+     "I said that that is fine"],
+    ["she had had enough",
+     "she had had enough"],
+    ["it was very very good",
+     "it was very very good"],
+    ["bye bye",
+     "bye bye"],
+    ["really good really good",
+     "really good really good"],
+    ["I I think so",
+     "I think so"],
+    ["the the cat",
+     "the cat"],
+    ["we we went home",
+     "we went home"],
+    ["The the cat sat.",
+     "The cat sat."],
+    ["I think I think we should go",
+     "I think we should go"],
+    ["the uh the plan",
+     "the plan"],
+    ["the the the plan",
+     "the plan"],
+    ["go to the um to the store",
+     "go to the store"],
+    ["Um, the the ER is busy.",
+     "The ER is busy."],
+    ["I, I think so",
+     "I think so"],
+    ["five five five one two",
+     "five five five one two"],
+    ["room one one",
+     "room one one"],
+    ["call 555 555 1234",
+     "call 555 555 1234"],
+    ["oh oh seven",
+     "oh oh seven"],
+    ["a thousand thousand times",
+     "a thousand thousand times"],
+    ["Velda Velda Quorn",
+     "Velda Velda Quorn"],
+    ["I met Velda Velda Quorn",
+     "I met Velda Velda Quorn"],
+    ["ask Sam Sam",
+     "ask Sam Sam"],
+    ["the UH UH shares",
+     "the UH UH shares"],
+    ["the ER ER wing",
+     "the ER ER wing"],
+    ["It was good. Good.",
+     "It was good. Good."],
+    ["I said go. go now",
+     "I said go. go now"],
+    ["we never never left",
+     "we never never left"],
+    ["I don't don't know",
+     "I don't don't know"],
+]
+
+priv const REVIEWED_CUTS: [[str; 2]; 25] = [
+    ["Um, iPhone sales are up",
+     "iPhone sales are up"],
+    ["Um, eBay is down",
+     "eBay is down"],
+    ["Um, 5 people came",
+     "5 people came"],
+    ["That is the plan, um.",
+     "That is the plan."],
+    ["the plan, uh. Next one",
+     "the plan. Next one"],
+    ["Um, plan, um.",
+     "Plan."],
+    ["Give her her keys",
+     "Give her her keys"],
+    ["they do do that",
+     "they do do that"],
+    ["now now, calm down",
+     "now now, calm down"],
+    ["please please come",
+     "please please come"],
+    ["blah blah blah",
+     "blah blah blah"],
+    ["hip hip hooray",
+     "hip hip hooray"],
+    ["She said \"yes,\" um.",
+     "She said \"yes.\""],
+    ["It was cold, cold, cold all week",
+     "It was cold, cold, cold all week"],
+    ["it was cold cold cold all week",
+     "it was cold cold cold all week"],
+    ["a big, big house",
+     "a big, big house"],
+    ["we walked and walked and walked home",
+     "we walked and walked and walked home"],
+    ["page after page after page of it",
+     "page after page after page of it"],
+    ["thank you, thank you for coming",
+     "thank you, thank you for coming"],
+    ["we won, we won, tell her",
+     "we won, we won, tell her"],
+    ["What it is is a paperweight",
+     "What it is is a paperweight"],
+    ["the plan is is good",
+     "the plan is good"],
+    ["I'm, I'm on my way",
+     "I'm on my way"],
+    ["we went went home",
+     "we went home"],
+    ["I think, I think we should go",
+     "I think we should go"],
+]
+
+fn plain_shaper() -> Shaper { Shaper.new([], []) }
+
+fn taken(heard: str, mode: awaaz.core.TakeMode, locale: str) -> awaaz.core.ShapedText {
+    plain_shaper().shaped_with_provenance(heard, mode, locale, .None)
+}
+
+fn dictated(heard: str) -> awaaz.core.ShapedText { taken(heard, .Dictate, "en_US") }
+
+test "SpokenCleanupTests: dictate mode gives the output the measured rules give" {
+    for c in MEASURED_CUTS { assert dictated(c[0]).text == c[1] }
+}
+
+test "SpokenCleanupTests: dictate mode keeps what a review found it cut" {
+    for c in REVIEWED_CUTS { assert dictated(c[0]).text == c[1] }
+}
+
+test "SpokenCleanupTests: a take in another language keeps every word" {
+    let cases: [[str; 2]; 6] = [
+        ["de_DE",
+         "dass er kommt"],
+        ["de_DE",
+         "Er hat gesagt, die, die kommen"],
+        ["da_DK",
+         "Det er godt"],
+        ["nl_NL",
+         "er is niets"],
+        ["pt_BR",
+         "um carro"],
+        ["fr_FR",
+         "nous nous sommes vus"],
+    ]
+    for c in cases {
+        let shaped = taken(c[1], .Dictate, c[0])
+        assert shaped.text == c[1]
+        assert shaped.removed.is_empty()
+    }
+}
+
+test "SpokenCleanupTests: a take in any English is cleaned" {
+    for locale in ["en_US", "en_GB", "en_IN", "en"] {
+        assert taken("um I I think so", .Dictate, locale).text == "I think so"
+    }
+}
+
+test "SpokenCleanupTests: raw mode, a rewrite and a meeting line keep every word" {
+    let cases = [
+        "um the the plan",
+        "Uh, I I think so.",
+        "we left uh.",
+    ]
+    for heard in cases {
+        let raw = taken(heard, .Raw, "en_US")
+        assert raw.text == heard && raw.removed.is_empty()
+        let rewrite = taken(heard, .Rewrite { selection: "the old text" }, "en_US")
+        assert rewrite.text == heard && rewrite.removed.is_empty()
+        let line = plain_shaper().shaped_line(heard, .None)
+        assert line.text == heard && line.removed.is_empty()
+    }
+}
+
+fn words_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let low = text.lower()
+    let b: [u8] = low
+    let from: u64 = 0
+    for at in 0..b.len() + 1 {
+        if at < b.len() && (std.text.is_ascii_alnum(b[at]) || b[at] == '\'') { continue }
+        if at > from { out.push(low[from..at].clone()) }
+        from = at + 1
+    }
+    out
+}
+
+fn only_removes(cases: [[str; 2]]) {
+    for c in cases {
+        let heard = words_in(c[0])
+        let at: u64 = 0
+        for word in words_in(dictated(c[0]).text) {
+            while at < heard.len() && heard[at] != word { at += 1 }
+            assert at < heard.len()
+            at += 1
+        }
+    }
+}
+
+test "SpokenCleanupTests: dictate mode only removes heard words and keeps the rest in order" {
+    only_removes(MEASURED_CUTS)
+    only_removes(REVIEWED_CUTS)
+}
+
+fn span_of(lo: u64, hi: u64, origin: awaaz.core.ShapedSpan.Origin, from: u64, to: u64) -> awaaz.core.ShapedSpan {
+    awaaz.core.ShapedSpan { range: range_of(lo, hi), origin: origin.clone(), heard_range: range_of(from, to) }
+}
+
+fn range_of(lo: u64, hi: u64) -> awaaz.core.Range { awaaz.core.Range { lo, hi } }
+
+fn removed_text(shaped: awaaz.core.ShapedText) -> Vec<str> {
+    let out: Vec<str> = []
+    for range in shaped.removed { out.push(shaped.heard_text(range).to_owned()) }
+    out
+}
+
+fn is_all_heard(shaped: awaaz.core.ShapedText) -> bool {
+    for span in shaped.spans { if !(span.origin is .Heard) { return false } }
+    true
+}
+
+fn maps_to(shaped: awaaz.core.ShapedText, lo: u64, hi: u64, from: u64, to: u64) -> bool {
+    shaped.heard_range(range_of(lo, hi)) is .Some(found) && found == range_of(from, to)
+}
+
+test "SpokenCleanupTests: eachRemovedWordIsRecorded" {
+    let shaped = dictated("Uh, the the plan is set.")
+    assert shaped.text == "The plan is set."
+    assert shaped.removed == [range_of(0, 3), range_of(4, 7)]
+    assert removed_text(shaped) == ["Uh,", "the"]
+    assert shaped.spans == [span_of(0, 3, .Cleanup, 8, 11), span_of(3, 16, .Heard, 11, 24)]
+}
+
+test "SpokenCleanupTests: theWordThatTookTheCapitalMapsOntoTheHeardWord" {
+    let shaped = dictated("Uh, the plan is set.")
+    assert shaped.text == "The plan is set."
+    assert maps_to(shaped, 0, 3, 4, 7)
+    assert maps_to(shaped, 1, 3, 5, 7)
+    assert maps_to(shaped, 0, 8, 4, 12)
+}
+
+test "SpokenCleanupTests: aWordThatCannotTakeACapitalStaysHeard" {
+    for heard in ["Um, 5 people came", "Um, iPhone sales are up"] { assert is_all_heard(dictated(heard)) }
+}
+
+test "SpokenCleanupTests: aPauseMarkThatGaveWayIsRecorded" {
+    let shaped = dictated("That is the plan, um.")
+    assert shaped.text == "That is the plan."
+    assert removed_text(shaped) == [",", "um."]
+}
+
+test "SpokenCleanupTests: aMovedEndMarkIsStillHeard" {
+    let shaped = dictated("we left uh.")
+    assert shaped.text == "we left."
+    assert shaped.removed == [range_of(8, 11)]
+    assert is_all_heard(shaped)
+    assert maps_to(shaped, 7, 8, 10, 11)
+}
+
+test "SpokenCleanupTests: removalsOutliveTheLaterPasses" {
+    let shaper = Shaper.new([awaaz.core.Replacement { spoken: "plan", written: "roadmap" }], [])
+    let matcher = awaaz.words.DictionaryMatcher.new(["Quorvel"])
+    let shaped = shaper.shaped_with_provenance("the the plan new line um Done", .Dictate, "en_US", .Some(matcher))
+    assert shaped.text == "the roadmap\nDone"
+    assert removed_text(shaped) == ["the", "um"]
+}
+
+test "SpokenCleanupTests: aLineBreakBeforeARemovedWordStays" {
+    assert dictated("That is done.\nUm, next one").text == "That is done.\nNext one"
+}
+
+test "SpokenCleanupTests: a spoken command said twice is never taken for a stutter" {
+    let cases = [
+        "first point new line new line second point",
+        "one newline newline two",
+        "intro new paragraph new paragraph body",
+        "keep this scratch that scratch that",
+    ]
+    for heard in cases { assert dictated(heard).text == plain_shaper().shape(heard, .Raw) }
+}

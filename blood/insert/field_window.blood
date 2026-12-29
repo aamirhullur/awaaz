@@ -1,0 +1,89 @@
+namespace awaaz.insert
+
+// ADR 0005 D106
+/// The part of a field's text around a watched region, as last read.
+@derive(Eq, Show)
+pub struct FieldWindow {
+    pub start: u64
+    pub units: Vec<u16>
+    // ADR 0005 D109
+    pub field_count: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum WindowChange {
+    Unchanged
+    Shifted { by: i64 }
+    // ADR 0005 D107
+    /// An edit at one of the locations `first` to `last`, both included.
+    Edit { first: u64, last: u64, removed: u64, inserted: u64 }
+    // ADR 0005 D108
+    Unresolved
+}
+
+@inline
+pub fn FieldWindow.end(w: FieldWindow) -> u64 { w.start + w.units.len() }
+
+// ADR 0005 D110
+/// What to read of a field that now has `count` units to tell what changed.
+pub fn FieldWindow.span(w: FieldWindow, count: u64) -> awaaz.core.Range {
+    let delta = count.to_i64() - w.field_count.to_i64()
+    let start = w.start.to_i64()
+    let end = w.end().to_i64()
+    let lo = std.num.max(0, std.num.min(start, start + delta))
+    let hi = std.num.min(count.to_i64(), std.num.max(end, end + delta))
+    awaaz.core.Range { lo: lo.to_u64(), hi: std.num.max(lo, hi).to_u64() }
+}
+
+/// What changed in a field that now has `count` units, `read` of them from `at`.
+pub fn FieldWindow.change(w: FieldWindow, count: u64, read: [u16], at: u64) -> WindowChange {
+    let delta = count.to_i64() - w.field_count.to_i64()
+    let start = w.start.to_i64()
+    let end = w.end().to_i64()
+    let in_place = covers(read, at, start, end) && between(read, at, start, end) == w.units[..]
+    if delta == 0 {
+        if in_place { return .Unchanged }
+    } else {
+        // ADR 0005 D111
+        let after = in_place && w.end() < w.field_count
+        let before = w.start > 0 && covers(read, at, start + delta, end + delta)
+            && between(read, at, start + delta, end + delta) == w.units[..]
+        if after && before { return .Unresolved }
+        if after { return .Unchanged }
+        if before { return .Shifted { by: delta } }
+    }
+    if !covers(read, at, start, end + delta) { return .Unresolved }
+    let old: [u16] = w.units[..]
+    let new: [u16] = between(read, at, start, end + delta)
+    let limit = std.num.min(old.len(), new.len())
+    let prefix = common_prefix(old, new, limit)
+    let suffix = common_suffix(old, new, limit - prefix)
+    let suffix_first = common_suffix(old, new, limit)
+    let prefix_after = common_prefix(old, new, limit - suffix_first)
+    let first = if prefix_after + suffix_first == prefix + suffix { w.start + prefix_after } else { w.start + prefix }
+    .Edit {
+        first
+        last: w.start + prefix
+        removed: old.len() - prefix - suffix
+        inserted: new.len() - prefix - suffix
+    }
+}
+
+priv fn covers(read: [u16], at: u64, lo: i64, hi: i64) -> bool {
+    lo >= at.to_i64() && hi <= (at + read.len()).to_i64() && lo <= hi
+}
+
+@inline
+priv fn between(read: [u16], at: u64, lo: i64, hi: i64) -> [u16] from { read } { read[lo.to_u64() - at..hi.to_u64() - at] }
+
+priv fn common_prefix(a: [u16], b: [u16], limit: u64) -> u64 {
+    let count: u64 = 0
+    while count < limit && a[count] == b[count] { count += 1 }
+    count
+}
+
+priv fn common_suffix(a: [u16], b: [u16], limit: u64) -> u64 {
+    let count: u64 = 0
+    while count < limit && a[a.len() - 1 - count] == b[b.len() - 1 - count] { count += 1 }
+    count
+}

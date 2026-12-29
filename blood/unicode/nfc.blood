@@ -1,0 +1,98 @@
+namespace awaaz.unicode
+
+const HANGUL: u32 = 0xAC00
+const HANGUL_L: u32 = 0x1100
+const HANGUL_V: u32 = 0x1161
+const HANGUL_T: u32 = 0x11A7
+
+@inline
+priv fn ccc(c: u32) -> u32 { if c < 0x300 { 0 } else { run_value(CCC_RUNS, c) } }
+
+/// The first row of `rows` at or after `key`.
+priv fn lower_row(rows: [u64], key: u64) -> u64 {
+    let low: u64 = 0
+    let high = rows.len()
+    while low < high {
+        let middle = (low + high) >> 1
+        if rows[middle] < key { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+priv fn push_split(mut out: Vec<u32>, c: u32) {
+    if c < 0xC0 { out.push(c); return }
+    if c >= HANGUL && c < HANGUL + 11172 {
+        let s = c - HANGUL
+        out.push(HANGUL_L + s / 588)
+        out.push(HANGUL_V + (s % 588) / 28)
+        if s % 28 != 0 { out.push(HANGUL_T + s % 28) }
+        return
+    }
+    let at = lower_row(SPLITS, c.to_u64() << 42)
+    if at < SPLITS.len() && (SPLITS[at] >> 42) == c.to_u64() {
+        push_split(mut out, ((SPLITS[at] >> 21) & 0x1FFFFF).to_u32())
+        let second = (SPLITS[at] & 0x1FFFFF).to_u32()
+        if second != 0 { push_split(mut out, second) }
+    } else {
+        out.push(c)
+    }
+}
+
+/// The character `a` and `b` compose to, 0 for none.
+priv fn joined_scalar(a: u32, b: u32) -> u32 {
+    if a >= HANGUL_L && a < HANGUL_L + 19 && b >= HANGUL_V && b < HANGUL_V + 21 {
+        return HANGUL + ((a - HANGUL_L) * 21 + (b - HANGUL_V)) * 28
+    }
+    if a >= HANGUL && a < HANGUL + 11172 && (a - HANGUL) % 28 == 0 && b > HANGUL_T
+        && b < HANGUL_T + 28 {
+        return a + (b - HANGUL_T)
+    }
+    let key = (a.to_u64() << 42) | (b.to_u64() << 21)
+    let at = lower_row(JOINS, key)
+    if at < JOINS.len() && (JOINS[at] >> 21) == (key >> 21) {
+        (JOINS[at] & 0x1FFFFF).to_u32()
+    } else {
+        0
+    }
+}
+
+/// Appends `b` in normalization form C.
+pub fn push_nfc(mut out: std.bytes.Bytes, b: [u8]) {
+    let is_plain = true
+    // Below U+0300 every character is its own form C and joins nothing before it.
+    for byte in b { if byte >= 0xCC { is_plain = false; break } }
+    if is_plain { out.push_bytes(b); return }
+
+    let split: Vec<u32> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let s = scalar_at(b, at)
+        push_split(mut split, s.c)
+        at += s.len
+    }
+    for i in 1..split.len() {
+        let c = split[i]
+        let class = ccc(c)
+        if class == 0 { continue }
+        let to = i
+        while to > 0 && ccc(split[to - 1]) > class {
+            split[to] = split[to - 1]
+            to -= 1
+        }
+        split[to] = c
+    }
+    let kept: Vec<u32> = []
+    let starter: Option<u64> = .None
+    let last: u32 = 0
+    for c in split {
+        let class = ccc(c)
+        if starter is .Some(place) && (place + 1 == kept.len() || (last != 0 && last < class)) {
+            let whole = joined_scalar(kept[place], c)
+            if whole != 0 { kept[place] = whole; continue }
+        }
+        if class == 0 { starter = .Some(kept.len()) }
+        last = class
+        kept.push(c)
+    }
+    for c in kept { push_scalar(mut out, c) }
+}

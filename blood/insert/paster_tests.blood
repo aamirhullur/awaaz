@@ -1,0 +1,249 @@
+namespace awaaz.insert
+
+priv fn bytes_of(s: str) -> Vec<u8> {
+    let b: [u8] = s
+    b.to_vec()
+}
+
+priv fn item(types: Vec<(str, str)>) -> PasteboardItem {
+    PasteboardItem { types: [PasteboardData { kind: t.0.clone(), data: bytes_of(t.1) } for t in types] }
+}
+
+priv fn what_was_copied() -> PasteboardContents {
+    PasteboardContents { items: [item([(STRING_TYPE, "before"), ("public.rtf", "\u{1}\u{2}\u{3}")]), item([("public.png", "\t\t")])] }
+}
+
+priv fn a_secret() -> PasteboardContents { PasteboardContents { items: [item([(STRING_TYPE, "hunter2"), (CONCEALED_TYPE, "")])] } }
+
+priv fn a_context(has_focus: bool) -> awaaz.core.TakeContext {
+    awaaz.core.TakeContext {
+        app_bundle_id: .Some("com.apple.Notes")
+        app_name: .Some("Notes")
+        window_title: .Some("Ideas")
+        focus: if has_focus { .Some(awaaz.core.FocusSnapshot { pid: 42, role: "AXTextArea", is_editable: true, is_secure: false, caret: .Some(10) }) } else { .None }
+        started_at_ms: 0
+    }
+}
+
+priv const PASTE_DELAY: u64 = 20_000_000
+
+priv fn pasteboard_with(contents: PasteboardContents) -> Desk { Desk { fields: [], contents: contents.clone() } }
+
+/// Lets the delay pass and does what is due.
+priv fn wait_out(mut p: Paster) needs { Pasteboard, std.sys.Clock, std.sys.Clock.TestControl, std.Log } {
+    std.sys.Clock.Test.advance(std.time.Duration { ns: PASTE_DELAY.to_i64() })
+    p.restore_due(std.sys.Clock.now())
+}
+
+test "snapshots, writes text, then posts Command V" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("hello world", a_context(true))?
+        assert DeskControl.read().log == [.Snapshot, .Write(PasteboardContents.text("hello world")), .OwnWrite(.Some(42)), .Post(KeyStroke.command_v())]
+    }
+}
+
+test "the text item carries string, transient and concealed types" {
+    let contents = PasteboardContents.text("hi")
+    assert contents.items.len() == 1
+    assert contents.items[0] == item([(STRING_TYPE, "hi"), (TRANSIENT_TYPE, ""), (CONCEALED_TYPE, "")])
+    assert contents.items[0].types.len() == 3
+}
+
+test "the receipt records text, app and anchor" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 7_000_000 })
+        let p = Paster.new(PASTE_DELAY)
+        let receipt = p.paste("hello", a_context(true))?
+        assert receipt == awaaz.core.Receipt {
+            app_name: .Some("Notes")
+            bundle_id: .Some("com.apple.Notes")
+            text: "hello"
+            inserted_at_ms: 7
+            anchor_caret: .Some(15)
+            pid: .Some(42)
+        }
+    }
+}
+
+test "the anchor counts UTF-16 units and needs a caret" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        assert p.paste("a\u{1F600}", a_context(true))?.anchor_caret == .Some(13)
+        assert p.paste("x", a_context(false))?.anchor_caret is .None
+    }
+}
+
+test "restores the previous contents in full after the delay" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("hello", a_context(true))?
+        assert DeskControl.read().contents == PasteboardContents.text("hello")
+        assert p.next_restore() == .Some(PASTE_DELAY)
+        p.restore_due(PASTE_DELAY - 1)
+        assert DeskControl.read().contents == PasteboardContents.text("hello")
+        wait_out(mut p)
+        let log = DeskControl.read().log
+        assert DeskControl.read().contents == what_was_copied()
+        assert log.len() == 5
+        assert log[4] == .Write(what_was_copied())
+        assert p.next_restore() is .None
+    }
+}
+
+test "a concealed previous item is not restored and the pasteboard is cleared" {
+    provide { FakeDesk(pasteboard_with(a_secret())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("hello", a_context(true))?
+        wait_out(mut p)
+        let log = DeskControl.read().log
+        assert DeskControl.read().contents.items.is_empty()
+        assert log.len() == 5
+        assert log[4] == .Write(PasteboardContents {})
+    }
+}
+
+test "restorable keeps every item and type when nothing is concealed" {
+    let mixed = PasteboardContents { items: [item([(STRING_TYPE, "a"), (TRANSIENT_TYPE, ""), ("public.html", "<b>a</b>")]), item([("public.png", "\t\t")])] }
+    assert mixed.clone().restorable() == mixed
+    let image = PasteboardContents { items: [item([("public.png", "\u{1}")])] }
+    assert image.clone().restorable() == image
+}
+
+test "restorable is empty when any item is concealed" {
+    let mixed = PasteboardContents { items: [item([(STRING_TYPE, "a")]), item([(CONCEALED_TYPE, ""), ("public.png", "\u{1}")])] }
+    assert mixed.restorable().items.is_empty()
+    assert (PasteboardContents {}).restorable().items.is_empty()
+    assert PasteboardContents.text("a").restorable().items.is_empty()
+    assert PasteboardContents.copied_take("a").restorable() == PasteboardContents.copied_take("a")
+}
+
+test "leaves the pasteboard alone when someone else wrote meanwhile" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("hello", a_context(true))?
+        change({ mut d =>
+            d.contents = PasteboardContents.text("theirs")
+            d.change_count += 1
+        })
+        wait_out(mut p)
+        let after = DeskControl.read()
+        assert after.change_count_reads == 1
+        assert after.contents == PasteboardContents.text("theirs")
+        assert after.log.len() == 4
+    }
+}
+
+test "a failed key stroke fails and leaves the text on the pasteboard" {
+    provide { FakeDesk(Desk { keys_fail: true, ..pasteboard_with(what_was_copied()) }), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        assert (try p.paste("hello", a_context(false))) == .Err(PasteFailure.KeyEventUnavailable(KeyStroke.command_v()))
+        assert p.next_restore() is .None
+        let after = DeskControl.read()
+        assert after.contents == PasteboardContents.text("hello")
+        assert after.log == [.Snapshot, .Write(PasteboardContents.text("hello")), .OwnWrite(.None)]
+    }
+}
+
+test "a rejected pasteboard write fails before any key stroke" {
+    provide { FakeDesk(Desk { rejects_writes: true, ..pasteboard_with(what_was_copied()) }), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        assert (try p.paste("hello", a_context(true))) == .Err(PasteFailure.PasteboardRejected { item_count: 1 })
+        assert DeskControl.read().log == [.Snapshot]
+    }
+}
+
+test "a rejected write leaves the previous contents on the pasteboard" {
+    provide { FakeDesk(Desk { rejects_next_write: true, ..pasteboard_with(what_was_copied()) }), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        assert (try p.paste("hello", a_context(true))) == .Err(PasteFailure.PasteboardRejected { item_count: 1 })
+        assert DeskControl.read().contents == what_was_copied()
+        assert DeskControl.read().log == [.Snapshot, .Write(what_was_copied())]
+    }
+}
+
+test "copy leaves marked text without a key stroke or a restore" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.Log.Null } {
+        copy_take("hello")?
+        let after = DeskControl.read()
+        assert after.log == [.Snapshot, .Write(PasteboardContents.copied_take("hello"))]
+        assert after.contents == PasteboardContents.copied_take("hello")
+        let only = after.contents.items[0].clone()
+        assert only.has(CONCEALED_TYPE)
+        assert only.has(TRANSIENT_TYPE)
+        assert only.has(TAKE_TYPE)
+    }
+}
+
+test "a rejected copy leaves the previous contents on the pasteboard" {
+    provide { FakeDesk(Desk { rejects_next_write: true, ..pasteboard_with(what_was_copied()) }), std.Log.Null } {
+        assert (try copy_take("hello")) == .Err(PasteFailure.PasteboardRejected { item_count: 1 })
+        assert DeskControl.read().contents == what_was_copied()
+        assert DeskControl.read().log == [.Snapshot, .Write(what_was_copied())]
+    }
+}
+
+test "copying as text writes one unmarked item" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.Log.Null } {
+        copy_as_text("hello")?
+        assert DeskControl.read().contents == PasteboardContents { items: [item([(STRING_TYPE, "hello")])] }
+    }
+}
+
+// ADR 0005 D247
+test "what the person copied comes back after two takes in a row" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("one", a_context(false))?
+        let _ = p.paste("two", a_context(false))?
+        assert DeskControl.read().contents == PasteboardContents.text("two")
+        wait_out(mut p)
+        assert DeskControl.read().contents == what_was_copied()
+    }
+}
+
+test "what the person copied comes back after five takes in a row" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        for number in 1..6 { let _ = p.paste("take $number", a_context(false))? }
+        wait_out(mut p)
+        assert DeskControl.read().contents == what_was_copied()
+        assert p.next_restore() is .None
+    }
+}
+
+test "a copy made between two takes is the one that comes back" {
+    let newer = PasteboardContents { items: [item([(STRING_TYPE, "newer")])] }
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("one", a_context(false))?
+        change({ mut d =>
+            d.contents = newer.clone()
+            d.change_count += 1
+        })
+        let _ = p.paste("two", a_context(false))?
+        wait_out(mut p)
+        assert DeskControl.read().contents == newer
+    }
+}
+
+test "a secret copied before two takes still never comes back" {
+    provide { FakeDesk(pasteboard_with(a_secret())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("one", a_context(false))?
+        let _ = p.paste("two", a_context(false))?
+        wait_out(mut p)
+        assert DeskControl.read().contents.items.is_empty()
+    }
+}
+
+test "a refused second paste puts back what the person copied" {
+    provide { FakeDesk(pasteboard_with(what_was_copied())), std.sys.Clock.Test, std.Log.Null } {
+        let p = Paster.new(PASTE_DELAY)
+        let _ = p.paste("one", a_context(false))?
+        change({ mut d => d.rejects_next_write = true })
+        assert (try p.paste("two", a_context(false))) == .Err(PasteFailure.PasteboardRejected { item_count: 1 })
+        wait_out(mut p)
+        assert DeskControl.read().contents == what_was_copied()
+    }
+}

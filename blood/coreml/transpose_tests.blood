@@ -1,0 +1,16 @@
+namespace awaaz.coreml
+
+test "a padded array transposes by its strides" {
+    let from: Vec<f32> = [0.0, 1.0, 2.0, 9.0, 3.0, 4.0, 5.0, 9.0]
+    let out: Vec<f32> = [7.0]
+    transpose(from, 2, 3, 4, 1, mut out)
+    assert out == [0.0, 3.0, 1.0, 4.0, 2.0, 5.0]
+}
+
+test "an array longer than a block transposes whole" {
+    let from: Vec<f32> = []
+    for i in 0..(35 * 21u64) { from.push(i.to_f32()) }
+    let out: Vec<f32> = []
+    transpose(from, 35, 21, 21, 1, mut out)
+    for r in 0..35u64 { for c in 0..21u64 { assert out[c * 35 + r] == from[r * 21 + c] } }
+}

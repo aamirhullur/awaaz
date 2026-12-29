@@ -1,0 +1,54 @@
+namespace awaaz.audio
+
+// ADR 0003 D167
+/// Cuts a stream of buffers into fixed-length buckets and reports the RMS of channel 0 in each.
+pub struct LevelBucketer {
+    /// The length of one bucket in seconds.
+    pub duration: f64 = 0.08
+    priv sample_rate: f64 = 0.0
+    priv frames_per_bucket: u64 = 0
+    priv frames: u64 = 0
+    priv sum_of_squares: f32 = 0.0
+}
+
+/// A bucketer for buckets of `duration` seconds; Swift's default is 80 ms.
+pub fn LevelBucketer.new(duration: f64) -> LevelBucketer requires duration > 0.0 {
+    LevelBucketer { duration }
+}
+
+// ADR 0003 D166
+/// Adds one buffer and appends the RMS of every bucket it completed to `completed`, oldest first.
+pub fn LevelBucketer.add(mut b: LevelBucketer, buffer: PcmBuffer, mut completed: Vec<f32>) {
+    let rate = buffer.format.sample_rate
+    if !(rate > 0.0) { return }
+    if rate != b.sample_rate {
+        b.sample_rate = rate
+        b.frames_per_bucket = std.num.max(1u64, rounded(rate * b.duration).to_u64())
+    }
+    let count = buffer.frame_length
+    let samples = buffer.channel_data()
+    let is_float = buffer.format.common_format == .Float32
+    let step = buffer.stride()
+    let at: u64 = 0
+    while at < count {
+        // A bucket begun at another rate can already hold more frames than one now has: it never fills.
+        let room = if b.frames < b.frames_per_bucket { b.frames_per_bucket - b.frames } else { count }
+        let taken = std.num.min(count - at, room)
+        if is_float && step == 1 {
+            let (_, power) = peak_and_power(samples[at..at + taken])
+            b.sum_of_squares += power
+        } else if is_float {
+            for i in at..at + taken {
+                let sample = samples[i * step]
+                b.sum_of_squares += sample * sample
+            }
+        }
+        b.frames += taken
+        at += taken
+        if b.frames == b.frames_per_bucket {
+            completed.push((b.sum_of_squares / b.frames.to_f32()).sqrt())
+            b.frames = 0
+            b.sum_of_squares = 0.0
+        }
+    }
+}

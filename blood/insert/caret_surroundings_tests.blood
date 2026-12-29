@@ -1,0 +1,37 @@
+namespace awaaz.insert
+
+priv fn read_around(text: str, caret: Option<u64>, is_failing: bool) -> (Option<CaretSurroundings>, u64) {
+    let field = a_field(text)
+    field.caret = caret
+    field.is_failing = is_failing
+    provide { FakeDesk(Desk { fields: [field] }) } {
+        let read = CaretSurroundings.read(FieldRef { pid: 42, id: 0 })
+        (read, DeskControl.read().fields[0].ranged_reads)
+    }
+}
+
+priv fn around(text: str, caret: u64) -> Option<CaretSurroundings> { read_around(text, .Some(caret), false).0 }
+
+test "the characters on each side of the caret" {
+    assert around("Hello world", 5) == on_each_side(.Some("o"), .Some(" "))
+}
+
+test "nothing before the start of the field and nothing after its end" {
+    assert around("Hello", 0) == on_each_side(.None, .Some("H"))
+    assert around("Hello", 5) == on_each_side(.Some("o"), .None)
+    let (empty, reads) = read_around("", .Some(0), false)
+    assert empty == on_each_side(.None, .None)
+    assert reads == 0
+}
+
+test "a character outside the basic plane is read whole" {
+    let text = "a\u{1F600}b\u{1F600}c"
+    assert around(text, 4) == on_each_side(.Some("b"), .Some("\u{1F600}"))
+    assert around(text, 3) == on_each_side(.Some("\u{1F600}"), .Some("b"))
+}
+
+test "none when the field reports no caret, one past its text, or cannot be read" {
+    assert read_around("Hello", .None, false).0 is .None
+    assert around("Hello", 9) is .None
+    assert read_around("Hello", .Some(2), true).0 is .None
+}

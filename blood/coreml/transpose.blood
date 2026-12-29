@@ -1,0 +1,31 @@
+namespace awaaz.coreml
+
+const BLOCK: u64 = 16
+
+/// `rows` by `columns` values at `from`, `row_stride` and `column_stride` apart, into `out` as
+/// `columns` runs of `rows`. Block by block, so that a block's rows and columns stay in the cache.
+pub fn transpose(from: [f32], rows: u64, columns: u64, row_stride: u64, column_stride: u64, mut out: Vec<f32>) {
+    let size = rows * columns
+    if out.len() != size { out = Vec.filled(size, 0.0f32) }
+    let r0: u64 = 0
+    while r0 < rows {
+        let r1 = std.num.min(r0 + BLOCK, rows)
+        let c0: u64 = 0
+        while c0 < columns {
+            let c1 = std.num.min(c0 + BLOCK, columns)
+            for r in r0..r1 {
+                let base = r * row_stride
+                for c in c0..c1 { out[c * rows + r] = from[base + c * column_stride] }
+            }
+            c0 = c1
+        }
+        r0 = r1
+    }
+}
+
+pub fn bench_transpose_encoder(mut b: std.perf.Bencher) -> u64 {
+    let from = Vec.filled(1024 * 187, 0.5f32)
+    let out: Vec<f32> = []
+    while b.step() { transpose(from, 1024, 187, 187, 1, mut out) }
+    out.len()
+}

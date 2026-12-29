@@ -1,0 +1,5 @@
+Package {
+    name: "awaaz.words"
+    caps: []
+    deps: [Dep { name: "awaaz.core" }]
+}

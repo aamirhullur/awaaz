@@ -1,0 +1,32 @@
+namespace awaaz.take
+
+/// The motion SwiftUI's `Spring(response:dampingRatio:)` gives a value that starts at 0, for a damping ratio below 1.
+@derive(Copy)
+pub struct Spring {
+    /// How fast the swing dies out, a second.
+    decay: f64
+    /// How fast it swings, radians a second.
+    swing: f64
+}
+
+pub fn Spring.new(response: f64, damping_ratio: f64) -> Spring requires response > 0.0 requires damping_ratio >= 0.0 && damping_ratio < 1.0 {
+    let omega = std.f64.TAU / response
+    Spring { decay: damping_ratio * omega, swing: omega * (1.0 - damping_ratio * damping_ratio).sqrt() }
+}
+
+/// Where the value is after `time` seconds on its way to `target`.
+pub fn Spring.value(s: Spring, target: f64, initial_velocity: f64, time: f64) -> f64 {
+    let across = (initial_velocity - s.decay * target) / s.swing
+    let angle = s.swing * time
+    target + std.f64.exp(-s.decay * time) * (across * std.f64.sin(angle) - target * std.f64.cos(angle))
+}
+
+/// How fast the value moves after `time` seconds.
+pub fn Spring.velocity(s: Spring, target: f64, initial_velocity: f64, time: f64) -> f64 {
+    let across = (initial_velocity - s.decay * target) / s.swing
+    let angle = s.swing * time
+    let (sine, cosine) = (std.f64.sin(angle), std.f64.cos(angle))
+    std.f64.exp(-s.decay * time) * (
+        s.decay * (target * cosine - across * sine) + s.swing * (target * sine + across * cosine)
+    )
+}

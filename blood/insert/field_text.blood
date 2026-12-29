@@ -1,0 +1,189 @@
+/// Field text compared the way a paste read-back needs it.
+// ADR 0005 D224
+namespace awaaz.insert
+
+// ADR 0005 D223
+priv const ANCHOR_SLACK: i64 = 2
+
+// ADR 0005 D220
+priv const OBJECT_REPLACEMENT: u32 = 0xFFFC
+
+// ADR 0005 D222
+/// The text with stand-ins folded to plain characters; the object replacement character stays as it is.
+pub fn normalized(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.decode_char(at).c
+        let next = std.text.next_grapheme(text, at)
+        if is_newline(c) {
+            out.push(text[at..next])
+        } else if is_white(c) {
+            out.push_byte(' ')
+        } else {
+            let (plain, count) = folded(c, next - at)
+            if count == 0 { out.push(text[at..next]) }
+            for _ in 0..count { out.push_byte(plain & 127) }
+        }
+        at = next
+    }
+    out
+}
+
+// ADR 0005 D70
+/// One character that is not white space: itself when it is one byte or folds to one, else its bytes in the text.
+@derive(Copy)
+priv struct Mark { plain: u8, from: u32, to: u32, lo: u32, hi: u32 }
+
+// ADR 0005 D219
+/// The marks of `text` from byte `from` on, with nothing but ASCII before it.
+priv fn marks_of(text: str, from: u64) -> Vec<Mark> {
+    let out: Vec<Mark> = Vec.with_capacity(text.len() - from)
+    let bytes: [u8] = text
+    let at = from
+    let units = from.to_u32()
+    while at < bytes.len() {
+        let b = bytes[at]
+        // Two ASCII bytes in a row are two characters, except CR LF, which is white space either way.
+        if b < 0x80 && (at + 1 == bytes.len() || bytes[at + 1] < 0x80) {
+            if b > 32 || b != 32 && (b < 9 || b > 13) {
+                let i = at.to_u32()
+                out.push(Mark { plain: b, from: i, to: i + 1, lo: units, hi: units + 1 })
+            }
+            at += 1
+            units += 1
+            continue
+        }
+        let next = std.text.next_grapheme(text, at)
+        let wide = awaaz.core.utf16_len(text[at..next]).to_u32()
+        let c = text.decode_char(at).c
+        if !is_white(c) {
+            let (plain, count) = folded(c, next - at)
+            let mark = Mark { plain, from: at.to_u32(), to: next.to_u32(), lo: units, hi: units + wide }
+            for _ in 0..std.num.max(count, 1) { out.push(mark) }
+        }
+        at = next
+        units += wide
+    }
+    out
+}
+
+/// The plain character a grapheme of `len` bytes that starts with `c` stands for and how many of it, or a count of 0 for one that is itself.
+priv fn folded(c: u32, len: u64) -> (u8, u64) {
+    if len == 1 { return (c.to_u8(), 1) }
+    // Every stand-in is one scalar of three bytes.
+    if len != 3 { return (0, 0) }
+    match c {
+        0x2010 | 0x2011 | 0x2012 | 0x2013 | 0x2014 | 0x2015 | 0x2212 => ('-', 1)
+        0x2018 | 0x2019 | 0x201A | 0x201B | 0x2032 => ('\'', 1)
+        0x201C | 0x201D | 0x201E | 0x201F | 0x2033 => ('"', 1)
+        0x2026 => ('.', 3)
+        _ => (0, 0)
+    }
+}
+
+// ADR 0005 D221
+/// The UTF-16 range of `pasted` in `value` whose end lies within two units of one of `anchors`, ignoring whitespace after folding.
+pub fn locate(pasted: str, value: str, anchors: [i64]) -> Option<awaaz.core.Range> {
+    locate_in(pasted, value, std.utf16.utf8_to_utf16(value), anchors)
+}
+
+/// `locate` for a caller that has the units of `value`.
+priv fn locate_in(pasted: str, value: str, units: [u16], anchors: [i64]) -> Option<awaaz.core.Range> {
+    if anchors.is_empty() { return .None }
+    let wanted = marks_of(pasted, 0)
+    if wanted.is_empty() { return .None }
+    let leading = edge_white(pasted, true)
+    let trailing = edge_white(pasted, false)
+    let field = marks_of(value, first_needed(value, wanted.len(), trailing, anchors))
+    if field.len() < wanted.len() { return .None }
+    let best: Option<(awaaz.core.Range, i64)> = .None
+    let tied = false
+    let last = wanted.len() - 1
+    for start in 0..field.len() - last {
+        let bare = field[start + last].hi.to_i64()
+        // The white space after it can move the end by `trailing` at most, so most places need no look at the text.
+        if !could_reach(bare, trailing, anchors) { continue }
+        let end = extend_white(bare.to_u64(), trailing, units, true)
+        let distance = std.i64.MAX
+        for a in anchors { distance = std.num.min(distance, (end.to_i64() - a).abs()) }
+        if distance > ANCHOR_SLACK || !all_match(field[start..start + wanted.len()], value, wanted, pasted) { continue }
+        let range = awaaz.core.Range { lo: extend_white(field[start].lo.to_u64(), leading, units, false), hi: end }
+        let closer = if best is .Some(b) {
+            if distance == b.1 && range != b.0 { tied = true }
+            distance < b.1
+        } else { true }
+        if closer {
+            best = .Some((range, distance))
+            tied = false
+        }
+    }
+    if tied { return .None }
+    match best { .Some(b) => .Some(b.0), .None => .None }
+}
+
+/// A byte of `value` that every place near an anchor starts at or after, past text no place needs. The text up to it is ASCII, so it is a UTF-16 offset too.
+priv fn first_needed(value: str, marks: u64, trailing: u64, anchors: [i64]) -> u64 {
+    let nearest = std.i64.MAX
+    for a in anchors { nearest = std.num.min(nearest, a) }
+    let end = nearest - ANCHOR_SLACK - trailing.to_i64()
+    if end <= 0 { return 0 }
+    let bytes: [u8] = value
+    let at = std.bytes.find_non_ascii(bytes, 0, std.num.min(end.to_u64(), bytes.len()))
+    let left = marks + 1
+    while at > 0 && left > 0 {
+        at -= 1
+        if bytes[at] > 32 { left -= 1 }
+    }
+    at
+}
+
+priv fn could_reach(end: i64, trailing: u64, anchors: [i64]) -> bool {
+    for a in anchors {
+        if end - ANCHOR_SLACK <= a && a <= end + trailing.to_i64() + ANCHOR_SLACK { return true }
+    }
+    false
+}
+
+priv fn all_match(field: [Mark], value: str, wanted: [Mark], pasted: str) -> bool {
+    let read: [u8] = value
+    let sent: [u8] = pasted
+    for i in 0..wanted.len() {
+        let f = field[i]
+        let w = wanted[i]
+        let same = if f.plain != 0 || w.plain != 0 { f.plain == w.plain }
+            else { read[f.from.to_u64()..f.to.to_u64()] == sent[w.from.to_u64()..w.to.to_u64()] }
+        if !same && !is_replacement(f, value) { return false }
+    }
+    true
+}
+
+priv fn is_replacement(m: Mark, value: str) -> bool {
+    m.plain == 0 && m.to - m.from == 3 && value.decode_char(m.from.to_u64()).c == OBJECT_REPLACEMENT
+}
+
+/// The UTF-16 length of the white space `s` starts or ends with.
+priv fn edge_white(s: str, at_start: bool) -> u64 {
+    let units: u64 = 0
+    let lo: u64 = 0
+    let hi = s.len()
+    while lo < hi {
+        let from = if at_start { lo } else { std.text.prev_grapheme(s, hi) }
+        if !is_white(s.decode_char(from).c) { break }
+        let to = if at_start { std.text.next_grapheme(s, lo) } else { hi }
+        units += awaaz.core.utf16_len(s[from..to])
+        if at_start { lo = to } else { hi = from }
+    }
+    units
+}
+
+priv fn extend_white(from: u64, by: u64, units: [u16], forward: bool) -> u64 {
+    let at = from
+    for _ in 0..by {
+        if if forward { at >= units.len() } else { at == 0 } { break }
+        let unit = units[if forward { at } else { at - 1 }]
+        if !is_white(unit.to_u32()) { break }
+        if forward { at += 1 } else { at -= 1 }
+    }
+    at
+}

@@ -1,0 +1,76 @@
+namespace awaaz.writing
+
+priv const PLAIN_TAKE: str = "I talked to the team about the budget this morning and we agreed that the first draft goes out on Monday, not Tuesday, so please check the numbers before then and tell me if anything looks wrong."
+priv const LIST_TAKE: str = "Here is what I need from you before the audit. Number one, the signed lease. Number two, bank statements for the last six months. Number three, a copy of your insurance. And finally, number four, the key to the storage unit."
+priv const MESSY_TAKE: str = "Um, so the the see vix pane is slow, uh, and post grass is down. New paragraph. Send it to my email. Actually to Sam, scratch that. I think I think we should wait, um. New line. Dont forget the tide field docs."
+priv const NUMBERS_TAKE: str = "The first draft was three pages and the second one is ten, so give me one day, maybe two, and call 555 555 1234 before five thirty if room one or room two is still free at 2.30 on March 3rd."
+
+priv fn bench_rules() -> (Vec<str>, Vec<awaaz.core.Replacement>, Vec<awaaz.core.Snippet>) {
+    let replacements: Vec<awaaz.core.Replacement> = []
+    for rule in ["see vix|cvix", "post grass|Postgres", "tide field|Tidefield", "dont|don't", "e-mail|email", "get hub|GitHub"] {
+        let parts = rule.split("|")
+        replacements.push(awaaz.core.Replacement { spoken: parts[0].clone(), written: parts[1].clone() })
+    }
+    let snippets: Vec<awaaz.core.Snippet> = [awaaz.core.Snippet { trigger: "my email", text: "name@example.com" }]
+    (["Aetme", "Quorvel", "Claude Code", "FLAYT.md", "Q7 Desk", "Arvia", "Kestrelbase", "Ollivane"], replacements, snippets)
+}
+
+priv fn bench_shaper(with_words: bool) -> TakeShaper {
+    let (words, replacements, snippets) = bench_rules()
+    if with_words { return TakeShaper.new(words, replacements, snippets, "en_US") }
+    TakeShaper { shaper: Shaper.new(replacements, snippets), dictionary: .None }
+}
+
+@inline
+priv fn bench_take(mut b: std.perf.Bencher, text: str, with_words: bool) -> u64 {
+    let shaper = bench_shaper(with_words)
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(shaper.shape(text, .Dictate, "en_US").text.len()) }
+    acc
+}
+
+/// Transcript to shaped text with nothing to change, without a dictionary.
+pub fn bench_take_plain(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, PLAIN_TAKE, false) }
+pub fn bench_take_plain_dictionary(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, PLAIN_TAKE, true) }
+pub fn bench_take_list(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, LIST_TAKE, false) }
+pub fn bench_take_list_dictionary(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, LIST_TAKE, true) }
+pub fn bench_take_messy(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, MESSY_TAKE, false) }
+pub fn bench_take_messy_dictionary(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, MESSY_TAKE, true) }
+/// Numbers everywhere and no list, which the reader has to find out.
+pub fn bench_take_numbers(mut b: std.perf.Bencher) -> u64 { bench_take(mut b, NUMBERS_TAKE, false) }
+
+/// Ten minutes of speech in one take.
+pub fn bench_take_long_dictionary(mut b: std.perf.Bencher) -> u64 {
+    let text = ""
+    for _ in 0..10 { text.push(PLAIN_TAKE); text.push(" "); text.push(MESSY_TAKE); text.push(" "); text.push(NUMBERS_TAKE); text.push(" ") }
+    bench_take(mut b, text, true)
+}
+
+/// The rules and the dictionary built for a take.
+pub fn bench_build_rules(mut b: std.perf.Bencher) -> u64 {
+    let (words, replacements, snippets) = bench_rules()
+    let acc: u64 = 0
+    while b.step() {
+        let shaper = TakeShaper.new(words, replacements, snippets, "en_US")
+        acc = acc.wrapping_add(shaper.shaper.rules.len())
+    }
+    acc
+}
+
+pub fn bench_scan_atoms(mut b: std.perf.Bencher) -> u64 {
+    let atoms: Vec<Atom> = []
+    let acc: u64 = 0
+    while b.step() {
+        Atom.scan(PLAIN_TAKE, mut atoms)
+        acc = acc.wrapping_add(atoms.len())
+    }
+    acc
+}
+
+pub fn bench_said_words(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        if awaaz.words.SaidWords.keeps(PLAIN_TAKE, PLAIN_TAKE) { acc = acc.wrapping_add(1) }
+    }
+    acc
+}

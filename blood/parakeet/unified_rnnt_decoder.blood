@@ -1,0 +1,106 @@
+// Port of FluidAudio 0.17.5 (Apache License 2.0, Copyright FluidInference),
+// Sources/FluidAudio/ASR/Parakeet/Unified/UnifiedRnntDecoder.swift, by way of Awaaz's copy.
+namespace awaaz.parakeet
+
+@derive(Eq, Show)
+pub struct Emission {
+    /// Emitted (non-blank) token id.
+    pub token: i64
+    /// Encoder frame the token was emitted at, offset by the caller's
+    /// global frame base.
+    pub frame: u64
+    /// Softmax probability of the emitted token.
+    pub prob: f32
+    // ADR 0002 D193
+    /// The tokens the joint ranked next at this step, with their probabilities.
+    pub alternatives: Vec<RunnerUp> = []
+}
+
+@derive(Copy, Eq, Show)
+pub struct RunnerUp {
+    pub token: i64
+    pub prob: f32
+}
+
+// ADR 0002 D193
+pub const ALTERNATIVES_KEPT: u64 = 3
+pub const ALTERNATIVES_READ: u64 = 8
+pub const ALTERNATIVE_FLOOR: f32 = 0.01
+
+/// A decode's state between passes: the RNNT prediction network before `last_token` is consumed.
+/// Each stream owns its own, so a peek decodes on a clone and leaves no trace.
+pub struct RnntState {
+    pub last_token: i32
+    pub h: Vec<f32>
+    pub c: Vec<f32>
+}
+
+pub fn RnntState.new(config: UnifiedConfig) -> RnntState {
+    let size = config.decoder_layers * config.decoder_hidden
+    RnntState { last_token: config.blank_idx, h: Vec.filled(size, 0.0f32), c: Vec.filled(size, 0.0f32) }
+}
+
+pub fn RnntState.reset(mut s: RnntState, config: UnifiedConfig) {
+    s.last_token = config.blank_idx
+    std.buf.fill(mut s.h.items, 0.0)
+    std.buf.fill(mut s.c.items, 0.0)
+}
+
+/// Greedy RNNT decode loop for Parakeet Unified 0.6B: the buffers it reuses from step to step.
+/// Argmax, probability, and blank handling come from the joint-decision model itself.
+pub struct UnifiedRnntDecoder {
+    priv config: UnifiedConfig
+    /// The prediction network's output for the last token, and the state after it.
+    priv output: Vec<f32>
+    priv next_h: Vec<f32>
+    priv next_c: Vec<f32>
+}
+
+pub fn UnifiedRnntDecoder.new(config: UnifiedConfig) -> UnifiedRnntDecoder {
+    let size = config.decoder_layers * config.decoder_hidden
+    UnifiedRnntDecoder {
+        config, output: Vec.filled(config.decoder_hidden, 0.0f32), next_h: Vec.filled(size, 0.0f32),
+        next_c: Vec.filled(size, 0.0f32),
+    }
+}
+
+/// Greedy RNNT over frames `from..to` of `encoded`, `encoder_dim` values each, appending what it
+/// emits to `emissions`, at `frame_offset` plus the frame. After a failure `state` is partway
+/// through, and only a reset makes it good again.
+pub fn UnifiedRnntDecoder.decode(
+    mut d: UnifiedRnntDecoder, mut state: RnntState, encoded: [f32], from: u64, to: u64, frame_offset: u64,
+    mut emissions: Vec<Emission>
+) needs { Models } fails { AsrError } {
+    let dim = d.config.encoder_dim
+    Models.predict(state.last_token, state.h, state.c, mut d.output, mut d.next_h, mut d.next_c)?
+    for t in from..to {
+        let step = encoded[t * dim..(t + 1) * dim]
+        for _ in 0..d.config.max_symbols_per_frame {
+            let joint = Models.decide(step, d.output)?
+            if joint.token == d.config.blank_idx { break }
+            emissions.push(Emission {
+                token: joint.token.to_i64(), frame: frame_offset + t, prob: joint.prob,
+                alternatives: runners_up(joint.ids[0..joint.ranked], joint.logits[0..joint.ranked], joint.token, joint.prob, d.config.blank_idx),
+            })
+            state.last_token = joint.token
+            std.mem.swap(mut state.h, mut d.next_h)
+            std.mem.swap(mut state.c, mut d.next_c)
+            Models.predict(state.last_token, state.h, state.c, mut d.output, mut d.next_h, mut d.next_c)?
+        }
+    }
+}
+
+// ADR 0002 D193
+/// The runners-up from the joint's own top-k, which it computes on every step.
+pub fn runners_up(ids: [i32], logits: [f32], emitted: i32, prob: f32, blank: i32) -> Vec<RunnerUp> {
+    let kept: Vec<RunnerUp> = []
+    if ids.len() < 2 { return kept }
+    let top = (ids.find_index { id => id == emitted }) ?? return kept
+    for i in 0..std.num.min(ids.len(), logits.len()) {
+        if ids[i] == emitted || ids[i] == blank { continue }
+        let score = prob * std.f32.exp(logits[i] - logits[top])
+        if score < ALTERNATIVE_FLOOR { break }
+        kept.push(RunnerUp { token: ids[i].to_i64(), prob: score })
+    }
+    kept
+}

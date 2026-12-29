@@ -1,0 +1,226 @@
+/// The levels the pill's trace draws. Times are `f64` seconds on one clock of the caller's: a frame falls between milliseconds.
+namespace awaaz.take
+
+// ADR 0011 D290
+@derive(Eq, Show)
+pub struct LevelHistory {
+    pub buckets: Vec<f64> = []
+    pub count: u64 = 0
+    pub released_at: Option<f64> = .None
+    lag: f64 = 0.0
+    lag_since: f64 = LONG_AGO
+    spring_from: f64 = LevelHistory.SILENCE
+    spring_velocity: f64 = 0.0
+    spring_since: f64 = LONG_AGO
+}
+
+// ADR 0011 D291
+@derive(Copy, Eq, Show)
+pub struct LevelHistory.Point {
+    pub distance: f64
+    pub height: f64
+}
+
+// ADR 0011 D442
+/// The trace's way from now until it rests: one frame of `length` points for every moment.
+@derive(Eq, Show)
+pub struct LevelHistory.Glide {
+    pub moments: Vec<f64>
+    /// Every frame's points, one frame after the other.
+    pub points: Vec<LevelHistory.Point>
+    pub length: u64
+}
+
+const LONG_AGO: f64 = -1.0e12
+
+pub const LevelHistory.SILENCE: f64 = TRACE_MIN_POINT_HEIGHT / TRACE_HEIGHT
+// ADR 0011 D292
+pub const LevelHistory.BUCKET_SECONDS: f64 = 0.08
+pub const LevelHistory.CAPACITY: u64 = TRACE_BUCKETS
+
+const SPRING_SECONDS: f64 = 0.25
+const SPRING_STEP: f64 = 1.0 / 240.0
+const PASS_SECONDS: f64 = 0.0001
+
+pub fn LevelHistory.new() -> LevelHistory { LevelHistory {} }
+
+pub fn LevelHistory.settled(heights: [f64]) -> LevelHistory {
+    let h = LevelHistory { count: heights.len() }
+    awaaz.audio.append_slice(mut h.buckets, newest_of(heights))
+    if heights.len() > 0 { h.spring_from = heights[heights.len() - 1] }
+    h
+}
+
+fn newest_of(heights: [f64]) -> [f64] from { heights } {
+    if heights.len() > LevelHistory.CAPACITY { heights[heights.len() - LevelHistory.CAPACITY..] } else { heights }
+}
+
+// ADR 0011 D293
+pub fn LevelHistory.push(mut h: LevelHistory, heights: [f64], now: f64) {
+    if heights.is_empty() || h.released_at.is_some() { return }
+    let shown = h.newest_height(now, true)
+    h.spring_velocity = h.newest_velocity(now)
+    h.spring_from = shown
+    h.spring_since = now
+    h.lag = h.current_lag(now) + heights.len().to_f64()
+    h.lag_since = now
+    let kept = newest_of(heights)
+    let held = h.buckets.len()
+    if held + kept.len() > LevelHistory.CAPACITY {
+        let left = LevelHistory.CAPACITY - kept.len()
+        for i in 0..left { h.buckets[i] = h.buckets[held - left + i] }
+        h.buckets.truncate(left)
+    }
+    awaaz.audio.append_slice(mut h.buckets, kept)
+    h.count += heights.len()
+}
+
+pub fn LevelHistory.release(mut h: LevelHistory, now: f64) {
+    if h.released_at.is_some() { return }
+    h.lag = h.current_lag(now)
+    h.lag_since = now
+    h.released_at = .Some(now)
+}
+
+pub fn LevelHistory.reset(mut h: LevelHistory) {
+    h.buckets.clear()
+    h.count = 0
+    h.released_at = .None
+    h.lag = 0.0
+    h.lag_since = LONG_AGO
+    h.spring_from = LevelHistory.SILENCE
+    h.spring_velocity = 0.0
+    h.spring_since = LONG_AGO
+}
+
+pub fn LevelHistory.points(h: LevelHistory, now: f64, springs: bool) -> Vec<LevelHistory.Point> {
+    let out: Vec<LevelHistory.Point> = Vec.with_capacity(LevelHistory.CAPACITY + 1)
+    h.points_into(now, springs, mut out)
+    out
+}
+
+/// [[LevelHistory.points]] added to a buffer the caller keeps from frame to frame.
+pub fn LevelHistory.points_into(h: LevelHistory, now: f64, springs: bool, mut out: Vec<LevelHistory.Point>) {
+    let position = h.scroll_position(now)
+    // ADR 0011 D294
+    let newest = h.newest_index(position)
+    let index = oldest_of(newest)
+    // ADR 0011 D295
+    while index <= newest {
+        let distance = position - (index + 1).to_f64()
+        if distance > -1.0 { out.push(LevelHistory.Point { distance, height: h.height(index, now, springs) }) }
+        index += 1
+    }
+}
+
+// ADR 0011 D442
+pub fn LevelHistory.glide(h: LevelHistory, now: f64, springs: bool) -> LevelHistory.Glide {
+    let start = h.scroll_position(now)
+    let end = (if h.released_at.is_none() { h.count } else { h.count + LevelHistory.CAPACITY + 1 }).to_f64()
+    let scroll = std.f64.max(0.0, end - start) * LevelHistory.BUCKET_SECONDS
+    let spring = SPRING_SECONDS - (now - h.spring_since)
+    let settled = if springs && !h.buckets.is_empty() { std.f64.max(0.0, spring) } else { 0.0 }
+    let moments: Vec<f64> = [0.0, settled, scroll]
+    let step: u64 = 0
+    while step.to_f64() * SPRING_STEP < settled {
+        moments.push(step.to_f64() * SPRING_STEP)
+        step += 1
+    }
+    let first_pass = std.f64.ceil(start)
+    let pass: u64 = 0
+    while first_pass + pass.to_f64() <= end {
+        let at = (first_pass + pass.to_f64() - start) * LevelHistory.BUCKET_SECONDS
+        for moment in [at - PASS_SECONDS, at + PASS_SECONDS] { if moment > 0.0 && moment < scroll { moments.push(moment) } }
+        pass += 1
+    }
+    moments.sort()
+    moments.dedup()
+
+    let raw: Vec<LevelHistory.Point> = Vec.with_capacity(moments.len() * (LevelHistory.CAPACITY + 1))
+    let ends: Vec<u64> = Vec.with_capacity(moments.len())
+    let oldest: Vec<i64> = Vec.with_capacity(moments.len())
+    for moment in moments {
+        h.points_into(now + moment, springs, mut raw)
+        ends.push(raw.len())
+        oldest.push(oldest_of(h.newest_index(h.scroll_position(now + moment))))
+    }
+    let first = oldest[0]
+    for at in oldest { first = std.num.min(first, at) }
+    let length: u64 = 1
+    let from: u64 = 0
+    for i in 0..ends.len() {
+        length = std.num.max(length, (oldest[i] - first).to_u64() + ends[i] - from)
+        from = ends[i]
+    }
+    let points: Vec<LevelHistory.Point> = Vec.with_capacity(moments.len() * length)
+    from = 0
+    for i in 0..ends.len() {
+        let hidden = LevelHistory.Point { distance: -3.0, height: LevelHistory.SILENCE }
+        let frame = raw[from..ends[i]]
+        let before = (oldest[i] - first).to_u64()
+        let head = if frame.is_empty() { hidden } else { frame[0] }
+        let tail = if frame.is_empty() { hidden } else { frame[frame.len() - 1] }
+        for _ in 0..before { points.push(head) }
+        awaaz.audio.append_slice(mut points, frame)
+        for _ in before + frame.len()..length { points.push(tail) }
+        from = ends[i]
+    }
+    LevelHistory.Glide { moments, points, length }
+}
+
+pub fn LevelHistory.Glide.duration(g: LevelHistory.Glide) -> f64 { if g.moments.is_empty() { 0.0 } else { g.moments[g.moments.len() - 1] } }
+
+pub fn LevelHistory.Glide.frame(g: LevelHistory.Glide, i: u64) -> [LevelHistory.Point] from { g } { g.points[i * g.length..(i + 1) * g.length] }
+
+// ADR 0011 D442
+pub fn LevelHistory.continues(h: LevelHistory, earlier: LevelHistory) -> bool {
+    h.count >= earlier.count && (earlier.released_at.is_none() || earlier.released_at == h.released_at)
+}
+
+pub fn LevelHistory.pill_slot_width(h: LevelHistory) -> f64 {
+    std.f64.clamp((h.count + 1).to_f64(), TRACE_SLOT_MIN_WIDTH, TRACE_SLOT_MAX_WIDTH)
+}
+
+pub fn LevelHistory.stored_level(height: f64) -> u8 { (std.f64.clamp(height, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+pub fn LevelHistory.level_percent(h: LevelHistory) -> i64 {
+    let newest = if h.buckets.is_empty() { LevelHistory.SILENCE } else { h.buckets[h.buckets.len() - 1] }
+    awaaz.audio.rounded((newest - LevelHistory.SILENCE) / (1.0 - LevelHistory.SILENCE) * 100.0).to_i64()
+}
+
+fn oldest_of(newest: i64) -> i64 { std.num.max(-1i64, newest - LevelHistory.CAPACITY.to_i64()) }
+
+fn LevelHistory.newest_index(h: LevelHistory, position: f64) -> i64 {
+    if h.released_at.is_none() { h.count.to_i64() - 1 } else { std.f64.ceil(position).to_i64() }
+}
+
+fn LevelHistory.scroll_position(h: LevelHistory, now: f64) -> f64 {
+    let arrived = h.count.to_f64() - h.current_lag(h.released_at ?? now)
+    if h.released_at is .Some(released) { arrived + std.f64.max(0.0, now - released) / LevelHistory.BUCKET_SECONDS } else { arrived }
+}
+
+fn LevelHistory.current_lag(h: LevelHistory, now: f64) -> f64 {
+    std.f64.max(0.0, h.lag - std.f64.max(0.0, now - h.lag_since) / LevelHistory.BUCKET_SECONDS)
+}
+
+fn LevelHistory.height(h: LevelHistory, index: i64, now: f64, springs: bool) -> f64 {
+    let count = h.count.to_i64()
+    if index < 0 || index >= count { return LevelHistory.SILENCE }
+    if index == count - 1 { return h.newest_height(now, springs) }
+    let stored = index - (count - h.buckets.len().to_i64())
+    if stored >= 0 { h.buckets[stored.to_u64()] } else { LevelHistory.SILENCE }
+}
+
+fn LevelHistory.newest_height(h: LevelHistory, now: f64, springs: bool) -> f64 {
+    if h.buckets.is_empty() { return LevelHistory.SILENCE }
+    let target = h.buckets[h.buckets.len() - 1]
+    if !springs { return target }
+    let elapsed = std.f64.max(0.0, now - h.spring_since)
+    h.spring_from + trace_level().value(target - h.spring_from, h.spring_velocity, elapsed)
+}
+
+fn LevelHistory.newest_velocity(h: LevelHistory, now: f64) -> f64 {
+    if h.buckets.is_empty() { return 0.0 }
+    let target = h.buckets[h.buckets.len() - 1]
+    trace_level().velocity(target - h.spring_from, h.spring_velocity, std.f64.max(0.0, now - h.spring_since))
+}

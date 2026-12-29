@@ -1,0 +1,656 @@
+namespace awaaz.words
+
+/// A place to write a dictionary word: over the words `first..=last` of the take.
+priv struct Match {
+    term: u64
+    first: u64
+    last: u64
+    replacement: str
+    distance: f64
+    takes_dot: bool = false
+}
+
+/// The words `first..=last` of the take read as one. What tells a match apart is kept as the run
+/// grows; the rest is worked out only for a run that finds something.
+@derive(Copy)
+priv struct Run {
+    first: u64
+    last: u64
+    /// How many letters and numbers it has.
+    count: u64
+    /// The kinds every word has, and the kinds any word has.
+    all: u8
+    any: u8
+}
+
+@inline
+priv fn Run.words(r: Run) -> u64 { r.last - r.first + 1 }
+
+@inline
+priv fn Run.is_all_common(r: Run) -> bool { (r.all & IS_COMMON) != 0 }
+
+@inline
+priv fn Run.spells_letters(r: Run) -> bool {
+    (r.all & IS_CAPITALS) != 0 && r.count >= FEWEST_SPELLED && r.count <= MOST_SPELLED
+        && (r.first == r.last || r.count == r.words())
+}
+
+/// The run's text without a possessive at its end.
+@inline
+priv fn heard_range(take: HeardTake, r: Run) -> awaaz.core.Range {
+    let last = take.words[r.last]
+    let ending: u32 = if (last.kind & IS_POSSESSIVE) != 0 { 2 } else { 0 }
+    awaaz.core.Range { lo: take.words[r.first].lo.to_u64(), hi: (last.hi - ending).to_u64() }
+}
+
+/// The run's text without a possessive, and the possessive.
+priv fn finish(mut m: Match, text: str, take: HeardTake) {
+    let last = take.words[m.last]
+    if (last.kind & IS_POSSESSIVE) != 0 { m.replacement.push(text[last.hi - 2..last.hi]) }
+}
+
+// ADR 0008 D33
+priv fn starts_sentence(text: str, start: u64) -> bool {
+    let at = start
+    while at > 0 {
+        let before = glyph_before(text, at)
+        let g = glyph_at(text, before)
+        if is_newline(g.c) { return true }
+        if !is_whitespace(g.c) { return g.single && (g.c == 46 || g.c == 33 || g.c == 63) }
+        at = before
+    }
+    true
+}
+
+// ADR 0008 D158
+priv fn is_small_words(take: HeardTake, text: str, r: Run) -> bool {
+    if r.first == r.last || r.spells_letters() { return false }
+    for i in r.first..=r.last {
+        let word = take.words[i]
+        let part: view str = text[word.lo..word.hi - (if (word.kind & IS_POSSESSIVE) != 0 { 2 } else { 0 })]
+        if !SmallWords.contains(lowercased(part)) { return false }
+    }
+    true
+}
+
+/// The text between word `i` and the next one.
+@inline
+priv fn separator_after(text: str, take: HeardTake, i: u64) -> view str from { text } {
+    text[take.words[i].hi..take.words[i + 1].lo]
+}
+
+// ADR 0008 D131
+priv fn is_name_gap(gap: [u8]) -> bool {
+    if gap.len() == 0 { return false }
+    for c in gap {
+        if c != ' ' && c != '\t' { return false }
+    }
+    true
+}
+
+priv fn is_before_name(text: str, take: HeardTake, last: u64) -> bool {
+    last + 1 < take.words.len() && is_name_gap(separator_after(text, take, last))
+        && is_uppercase(glyph_at(text, take.words[last + 1].lo.to_u64()).c)
+}
+
+// ADR 0008 D130
+priv fn stands_alone(text: str, take: HeardTake, first: u64, last: u64) -> bool {
+    if first > 0 && !leaves_alone(text, take, first - 1, separator_after(text, take, first - 1)) { return false }
+    last + 1 >= take.words.len() || leaves_alone(text, take, last + 1, separator_after(text, take, last))
+}
+
+priv fn leaves_alone(text: str, take: HeardTake, neighbor: u64, separator: view str) -> bool {
+    let word = take.words[neighbor]
+    if (word.kind & IS_CAPITALS) != 0 && word.count == 1 && joins(separator) { return false }
+    if has_whitespace(separator) { return true }
+    if (word.kind & HAS_NUMBER) != 0 { return false }
+    !(separator.contains("-") && is_lowercase(glyph_at(text, word.lo.to_u64()).c))
+}
+
+// ADR 0008 D46
+priv fn follows_name(text: str, take: HeardTake, index: u64) -> bool {
+    if index == 0 { return false }
+    let gap = separator_after(text, take, index - 1)
+    let at: u64 = 0
+    while at < gap.len() {
+        let g = glyph_at(gap, at)
+        if !is_whitespace(g.c) { return false }
+        at = g.end
+    }
+    let word = take.words[index - 1]
+    let b: [u8] = text
+    let previous: [u8] = b[word.lo..word.hi]
+    let n = previous.len()
+    if n >= 2 && ((previous[n - 2] == 39 && (previous[n - 1] | 32) == 's') || (previous[n - 2] == 's' && previous[n - 1] == 39)) {
+        return true
+    }
+    if !is_uppercase(glyph_at(text, word.lo.to_u64()).c) || (n == 1 && previous[0] == 'I') || index < 2 { return false }
+    let before: [u8] = separator_after(text, take, index - 2)
+    let was_return = false
+    for c in before {
+        if c == '.' || c == '!' || c == '?' || (c == '\n' && !was_return) { return false }
+        was_return = c == '\r'
+    }
+    true
+}
+
+// ADR 0008 D125
+priv fn letters_said(
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, source: view str, mut found: Vec<Match>
+) {
+    if !r.spells_letters() { return }
+    let letters = letters_in(take, r.first, r.last)
+    if CommonWords.contains(letters) || in_word_table(ACRONYM_TABLE, ACRONYM_LIST, letters) { return }
+    let said = DictionaryMatcher.reading(letters)
+    let posts = index_at(m.by_form, said)
+    if posts.len() == 0 || m.held_letters.contains(std.bytes.to_str(letters) ?? "") { return }
+    for post in posts {
+        let i = post.to_u64()
+        let term = m.terms[i]
+        if i >= m.dictionary_count || term.word_count != 1 || term.is_common || term.forms[0] != said { continue }
+        let head: view str = source[0..glyph_at(source, 0).end]
+        found.push(Match {
+            term: i, first: r.first, last: r.last
+            replacement: term_replacing(term, head, starts_sentence(text, take.words[r.first].lo.to_u64())), distance: 0.0
+        })
+    }
+}
+
+/// Matches of terms spelled with the run's letters.
+// ADR 0008 D36
+priv fn spelled_matches(
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, letters: [u8], spoken: [u8], mut found: Vec<Match>
+) {
+    let exact = index_at(m.by_form, letters)
+    let said: [u32] = exact[0..0]
+    if (r.any & HAS_NUMBER) != 0 && !spoken.eq(letters) { said = index_at(m.by_form, spoken) }
+    if exact.len() == 0 && said.len() == 0 { return }
+    if is_small_words(take, text, r) { return }
+    let range = heard_range(take, r)
+    let source: view str = text[range.lo..range.hi]
+    let starts = starts_sentence(text, range.lo)
+    for k in 0..exact.len() + said.len() {
+        let i: u64 = 0
+        if k < exact.len() { i = exact[k].to_u64() } else {
+            i = said[k - exact.len()].to_u64()
+            if holds(exact, i.to_u32()) { continue }
+        }
+        let term = m.terms[i]
+        let replacement = term_replacing(term, source, starts)
+        if source == replacement { continue }
+        // ADR 0008 D37
+        if term.word_count == 1 && (term.is_common || (r.first == r.last && r.is_all_common())) { continue }
+        // ADR 0008 D38
+        let form: [u8] = term.forms[0]
+        if r.is_all_common() && !letters.eq(form) { continue }
+        if i >= m.dictionary_count {
+            // ADR 0008 D39
+            if r.first == r.last { continue }
+            // ADR 0008 D157
+            if !m.screen_standing.contains(term.forms[0]) && !has_inner_capital(term.text)
+                && EverydayWords.make_up(source) { continue }
+        }
+        found.push(Match { term: i, first: r.first, last: r.last, replacement, distance: 0.0 })
+    }
+}
+
+priv fn holds(posts: [u32], post: u32) -> bool {
+    for p in posts {
+        if p == post { return true }
+    }
+    false
+}
+
+priv fn has_inner_capital(word: str) -> bool {
+    let at = if word.is_empty() { 0 } else { glyph_at(word, 0).end }
+    while at < word.len() {
+        let g = glyph_at(word, at)
+        if is_uppercase(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+/// Matches of forms in `posts` within `most_edits` letters and `most_distance` of the run.
+priv fn near_matches(
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, letters: [u8], posts: [u32]
+    most_words: u64, most_edits: u64, most_distance: f64, mut found: Vec<Match>
+) {
+    if posts.len() == 0 || is_small_words(take, text, r) { return }
+    let joined = std.bytes.to_str(letters) ?? ""
+    for post in posts {
+        let form = m.forms[post]
+        let term = m.terms[form.term]
+        // ADR 0008 D40
+        if r.words() > term.word_count + most_words { continue }
+        if ((r.any & HAS_NUMBER) != 0 || form.has_number) && numbers_of(joined) != numbers_of(form.text) { continue }
+        let edits = edit_distance(joined, form.text)
+        let distance = edits.to_f64() / std.num.max(r.count, form.count).to_f64()
+        if edits == 0 || edits > most_edits || distance > most_distance { continue }
+        let range = heard_range(take, r)
+        found.push(Match {
+            term: form.term, first: r.first, last: r.last
+            replacement: term_replacing(term, text[range.lo..range.hi], starts_sentence(text, range.lo)), distance
+        })
+    }
+}
+
+// ADR 0008 D41
+priv fn screen_matches(
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, letters: [u8], sound: [u8], mut found: Vec<Match>
+) {
+    let range = heard_range(take, r)
+    let source: view str = text[range.lo..range.hi]
+    // ADR 0008 D42
+    if (r.any & HAS_NUMBER) != 0 || source.contains("'") { return }
+    let key = std.bytes.to_str(sound) ?? ""
+    let folded = PhoneticKey.accent_folded(key)
+    let loose = loose_sound(key)
+    let joined = std.bytes.to_str(letters) ?? ""
+    let from = found.len()
+    for turn in 0..3 {
+        let name: view str = if turn == 0 { key } else if turn == 1 { folded } else { loose }
+        if (turn == 1 && folded == key) || (turn == 2 && (loose == key || loose == folded)) { continue }
+        for post in sound_at(m.screen_by_sound, hash_of_key(name), name) {
+            screen_match(m, text, take, r, source, joined, key, folded, m.forms[post], from, mut found)
+        }
+    }
+}
+
+priv fn screen_match(
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, source: view str, joined: str, sound: str, folded: str
+    form: Form, from: u64, mut found: Vec<Match>
+) {
+    let term = m.terms[form.term]
+    let from_dictionary = form.term < m.dictionary_count
+    let starts = starts_sentence(text, take.words[r.first].lo.to_u64())
+    let heard_as_name = is_uppercase(first_scalar(source)) && !starts
+    // ADR 0008 D156
+    if !from_dictionary && !heard_as_name && m.screen_everyday.contains(form.text) { return }
+    // ADR 0008 D44
+    if form.syllables != syllables(joined) { return }
+    // ADR 0008 D43
+    let is_name = is_uppercase(first_scalar(term.text)) && !has_uncased_tail(term.text)
+    let same_sound = form.sound == sound || form.folded == folded
+    let form_first = first_scalar(form.text)
+    let heard_first = first_scalar(joined)
+    if form.text == joined {
+        if !is_name || r.is_all_common() { return }
+    } else {
+        let same_start = form_first == heard_first
+            || (form_first < 128 && is_vowel(form_first.to_u8()) && heard_first < 128 && is_vowel(heard_first.to_u8()))
+        if form.text.starts_with(joined) || joined.starts_with(form.text) || !same_start { return }
+        if r.is_all_common() {
+            // ADR 0008 D45
+            if !same_sound || !(from_dictionary || (is_name && form_first == heard_first))
+                || follows_name(text, take, r.first) { return }
+            // ADR 0008 D157
+            if !from_dictionary && !m.screen_standing.contains(form.text) && EverydayWords.contains(joined) { return }
+        } else {
+            let heard_seen = m.screen_seen.get_cloned(joined) ?? 0
+            let form_seen = m.screen_seen.get_cloned(form.text) ?? 0
+            if heard_seen * 2 >= form_seen { return }
+        }
+    }
+    let edits = edit_distance(joined, form.text)
+    let distance = edits.to_f64() / std.num.max(r.count, form.count).to_f64()
+    if edits > ACCENT_MISS_EDITS || distance > ACCENT_MISS_DISTANCE { return }
+    let replacement = term_replacing(term, source, starts)
+    if source == replacement { return }
+    for i in from..found.len() {
+        if found[i].term == form.term { return }
+    }
+    found.push(Match { term: form.term, first: r.first, last: r.last, replacement, distance: 1.0 + distance })
+}
+
+/// Whether a letter after the first is not lowercase.
+priv fn has_uncased_tail(word: str) -> bool {
+    let at = if word.is_empty() { 0 } else { glyph_at(word, 0).end }
+    while at < word.len() {
+        let g = glyph_at(word, at)
+        if is_letter(g.c) && !is_lowercase(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+priv fn is_all_letters(s: [u8]) -> bool {
+    for c in s {
+        if c >= 128 || !is_letter(c.to_u32()) { return false }
+    }
+    true
+}
+
+// ADR 0008 D34
+priv fn sounds_like(heard: str, part: str) -> bool {
+    character_count(heard) >= 3 && !has_other_than_letters(heard) && !has_other_than_letters(part)
+        && first_scalar(heard) == first_scalar(part) && PhoneticKey.of(heard) == PhoneticKey.of(part)
+        && syllables(heard) == syllables(part)
+}
+
+priv fn has_other_than_letters(s: str) -> bool {
+    if is_all_letters(s) { return false }
+    let at: u64 = 0
+    while at < s.len() {
+        let g = glyph_at(s, at)
+        if !is_letter(g.c) { return true }
+        at = g.end
+    }
+    false
+}
+
+/// Matches of the dictionary's file names over the run `first..=last`, which marks hold together.
+priv fn glued_matches(m: DictionaryMatcher, text: str, take: HeardTake, r: Run, mut found: Vec<Match>) {
+    for i in m.glued_terms {
+        let term = m.terms[i]
+        if term.parts.len() != r.words() { continue }
+        let fits = true
+        let same: u64 = 0
+        for k in 0..term.parts.len() {
+            if k > 0 && separator_after(text, take, r.first + k - 1) != term.separators[k - 1] {
+                fits = false
+                break
+            }
+            let part: [u8] = term.parts[k]
+            let letters = letters_in(take, r.first + k, r.first + k)
+            if letters.eq(part) {
+                same += 1
+            } else if !sounds_like(std.bytes.to_str(letters) ?? "", term.parts[k]) {
+                fits = false
+                break
+            }
+        }
+        if !fits || same == 0 || same == term.parts.len() { continue }
+        let range = heard_range(take, r)
+        let source: view str = text[range.lo..range.hi]
+        let replacement = term_replacing(term, source, starts_sentence(text, range.lo))
+        if source == replacement { continue }
+        let heard = std.bytes.to_str(letters_in(take, r.first, r.last)) ?? ""
+        let longer = std.num.max(r.count, character_count(term.forms[0]))
+        let distance = edit_distance(heard, term.forms[0]).to_f64() / longer.to_f64()
+        found.push(Match { term: i, first: r.first, last: r.last, replacement, distance })
+    }
+}
+
+/// Letters said by name and written with a dot after each.
+priv fn dotted_letters(m: DictionaryMatcher, text: str, take: HeardTake, r: Run, mut found: Vec<Match>) {
+    if !r.spells_letters() { return }
+    for i in r.first..r.last {
+        if separator_after(text, take, i) != "." { return }
+    }
+    if !stands_alone(text, take, r.first, r.last) { return }
+    let has_next = r.last + 1 < take.words.len()
+    let end = take.words[r.last].hi.to_u64()
+    let separator: view str = if has_next { separator_after(text, take, r.last) } else { text[end..] }
+    let next_is_capital = has_next && is_uppercase(glyph_at(text, take.words[r.last + 1].lo.to_u64()).c)
+    let opens_with_dot = separator.starts_with(".")
+    let gap: [u8] = separator
+    if opens_with_dot { gap = gap[1..] }
+    if next_is_capital && is_name_gap(gap) { return }
+    let takes_dot = opens_with_dot && !(gap.len() > 0 && gap[0] == '.')
+        && !dot_ends_sentence(separator, has_next, next_is_capital)
+    let from = found.len()
+    letters_said(m, text, take, r, text[take.words[r.first].lo..end], mut found)
+    for i in from..found.len() { found[i].takes_dot = takes_dot }
+}
+
+// ADR 0008 D127
+priv fn dot_ends_sentence(separator: view str, has_next: bool, next_is_capital: bool) -> bool {
+    let at: u64 = 1
+    let closing = true
+    let has_line_break = false
+    while at < separator.len() {
+        let g = glyph_at(separator, at)
+        at = g.end
+        if closing && g.single && is_closer(g.c) { continue }
+        closing = false
+        if !is_whitespace(g.c) { return false }
+        has_line_break = has_line_break || is_newline(g.c)
+    }
+    !has_next || has_line_break || next_is_capital
+}
+
+priv fn is_closer(c: u32) -> bool {
+    c == 34 || c == 39 || c == 41 || c == 93 || c == 125 || c == 0x201D || c == 0x2019
+}
+
+@inline
+priv fn grown(r: Run, word: HeardWord) -> Run {
+    Run { first: r.first, last: r.last + 1, count: r.count + word.count.to_u64(), all: r.all & word.kind, any: r.any | word.kind }
+}
+
+@inline
+priv fn run_of(word: HeardWord, at: u64) -> Run {
+    Run { first: at, last: at, count: word.count.to_u64(), all: word.kind, any: word.kind }
+}
+
+/// Every place in the take a dictionary word may go.
+@overflow(wrap)
+priv fn all_matches(m: DictionaryMatcher, text: str, take: HeardTake) -> Vec<Match> {
+    let found: Vec<Match> = []
+    let words = take.words.view_of()
+    let n = words.len()
+    let key = std.bytes.Bytes.with_capacity(64)
+    let spoken = std.bytes.Bytes.with_capacity(64)
+    let has_screen = !sounds_nothing(m.screen_by_sound)
+    for first in 0..n {
+        // ADR 0008 D30
+        if first > 0 && (words[first - 1].link & GLUES_NEXT) != 0 { continue }
+        let r = run_of(words[first], first)
+        let may_spell = may_start(m.by_form, take.letters, words[first].letters_lo.to_u64())
+        while true {
+            let last = r.last
+            if r.words() > LONGEST_MATCH && !r.spells_letters() { break }
+            // ADR 0008 D31
+            if (words[last].link & GLUES_NEXT) == 0 && !((r.any & IS_COVERED) != 0 && cuts(take, first, last)) {
+                let from = found.len()
+                if r.spells_letters() && stands_alone(text, take, first, last) && !is_before_name(text, take, last) {
+                    let range = heard_range(take, r)
+                    letters_said(m, text, take, r, text[range.lo..range.hi], mut found)
+                }
+                if r.words() <= LONGEST_MATCH && (r.all & IS_NUMBER_WORD) == 0 {
+                    run_matches(m, text, take, r, may_spell, has_screen, mut key, mut spoken, mut found)
+                }
+                for i in from..found.len() { finish(mut found[i], text, take) }
+            }
+            if last + 1 >= n || last + 1 >= first + MOST_SPELLED { break }
+            if (words[last].link & JOINS_NEXT) == 0 || (words[last].kind & IS_POSSESSIVE) != 0 { break }
+            r = grown(r, words[last + 1])
+        }
+    }
+    let first: u64 = 0
+    while first < n {
+        let r = run_of(words[first], first)
+        while (words[r.last].link & GLUES_NEXT) != 0 { r = grown(r, words[r.last + 1]) }
+        // ADR 0008 D32
+        let step = r.last - first
+        if step > 0 && !(step < LONGEST_MATCH && ((words[first].written >> step.to_u8()) & 1) != 0) {
+            let from = found.len()
+            glued_matches(m, text, take, r, mut found)
+            for i in from..found.len() { finish(mut found[i], text, take) }
+            dotted_letters(m, text, take, r, mut found)
+        }
+        first = r.last + 1
+    }
+    found
+}
+
+/// The matches of one run of up to three words.
+@inline
+priv fn run_matches(
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, may_spell: bool, has_screen: bool
+    mut key: std.bytes.Bytes, mut spoken: std.bytes.Bytes, mut found: Vec<Match>
+) {
+    let letters = letters_in(take, r.first, r.last)
+    if may_spell || (r.any & HAS_NUMBER) != 0 {
+        spoken.clear()
+        if (r.any & HAS_NUMBER) != 0 { NumberSpeller.push_spoken(mut spoken, letters) }
+        spelled_matches(m, text, take, r, letters, spoken, mut found)
+    }
+    if (r.any & IS_NUMBER_WORD) != 0 || r.count < NEAR_MISS_LETTERS { return }
+    let near = !r.is_all_common() && (m.near_counts[r.last - r.first] >> std.num.min(r.count, 63)) & 1 != 0
+    let on_screen = has_screen && r.first == r.last
+    if !near && !on_screen { return }
+    let s = SoundHash { hash: 0, has_soft: true }
+    let is_plain = (r.any & (HAS_NUMBER | IS_WIDE)) == 0
+    if is_plain {
+        s = hash_of_sound(letters)
+        let may = near && may_sound(m.by_sound, s.hash)
+        if r.first == r.last {
+            may = may || s.has_soft || (near && may_sound(m.by_folded_sound, s.hash))
+                || (on_screen && may_sound(m.screen_by_sound, s.hash))
+        }
+        if !may { return }
+    }
+    key.clear()
+    if is_plain {
+        PhoneticKey.push(mut key, letters)
+    } else {
+        key.push_str(PhoneticKey.of(std.bytes.to_str(letters) ?? ""))
+        s.hash = hash_of_key(key)
+    }
+    if near {
+        let posts = sound_at(m.by_sound, s.hash, key)
+        near_matches(m, text, take, r, letters, posts, 1, NEAR_MISS_EDITS, NEAR_MISS_DISTANCE, mut found)
+        if r.first != r.last { return }
+    }
+    if on_screen { screen_matches(m, text, take, r, letters, key, mut found) }
+    if !near { return }
+    if s.has_soft {
+        fold_key(mut key)
+        s.hash = hash_of_key(key)
+    }
+    let posts = sound_at(m.by_folded_sound, s.hash, key)
+    near_matches(m, text, take, r, letters, posts, 1, ACCENT_MISS_EDITS, ACCENT_MISS_DISTANCE, mut found)
+}
+
+priv fn fold_key(mut key: std.bytes.Bytes) {
+    let n = key.len()
+    let b = key.slice_mut(0, n)
+    for i in 0..n {
+        if b[i] == 'W' { b[i] = 'F' }
+    }
+}
+
+/// The matches to write, left to right: the tightest place for each term, the nearest spelling
+/// first, no word written over twice.
+// ADR 0008 D49
+priv fn chosen(move found: Vec<Match>, words: u64) -> Vec<Match> {
+    if found.len() <= 1 { return found }
+    let ends: Map<u64, u64> = Map.new()
+    for m in found {
+        let spot = (m.term << 32) | m.first
+        let last = std.num.min(ends.get_cloned(spot) ?? m.last, m.last)
+        ends.insert(spot, last)
+    }
+    let ranked: Vec<Match> = Vec.with_capacity(found.len())
+    for m in move found {
+        let tighter = false
+        for first in m.first..=m.last {
+            if ends.get_cloned((m.term << 32) | first) is .Some(last) {
+                if last <= m.last && (first > m.first || last < m.last) {
+                    tighter = true
+                    break
+                }
+            }
+        }
+        if !tighter { ranked.push(move m) }
+    }
+    ranked.sort_by { a, b =>
+        if a.distance != b.distance { return if a.distance < b.distance { .Less } else { .Greater } }
+        let size = a.last - a.first
+        let other = b.last - b.first
+        if size != other { return other.cmp(size) }
+        a.first.cmp(b.first)
+    }
+    let taken: Vec<bool> = Vec.filled(words, false)
+    let out: Vec<Match> = []
+    for m in move ranked {
+        let free = true
+        for i in m.first..=m.last { free = free && !taken[i] }
+        if !free { continue }
+        for i in m.first..=m.last { taken[i] = true }
+        out.push(move m)
+    }
+    out.sort_by { a, b => a.first.cmp(b.first) }
+    out
+}
+
+/// `text` with every run the dictionary corrects replaced, left to right.
+pub fn DictionaryMatcher.correct(m: DictionaryMatcher, text: str) -> str {
+    if m.terms.is_empty() || text.is_empty() { return text.clone() }
+    let take = take_from(text, m)
+    let found = all_matches(m, text, take)
+    if found.is_empty() { return text.clone() }
+    let out = std.text.with_capacity(text.len() + 64)
+    let at: u64 = 0
+    for x in chosen(move found, take.words.len()) {
+        out.push(text[at..take.words[x.first].lo])
+        out.push(x.replacement)
+        at = take.words[x.last].hi.to_u64() + (if x.takes_dot { 1 } else { 0 })
+    }
+    out.push(text[at..])
+    out
+}
+
+/// [[DictionaryMatcher.correct]] as a pass over shaped text: each dictionary word it writes is one
+/// span over the words it replaced.
+pub fn DictionaryMatcher.correct_shaped(m: DictionaryMatcher, shaped: awaaz.core.ShapedText) -> awaaz.core.ShapedText {
+    let text = shaped.text
+    if m.terms.is_empty() || text.is_empty() { return shaped.clone() }
+    let take = take_from(text, m)
+    let found = all_matches(m, text, take)
+    let pieces: Vec<ShapedPiece> = []
+    let at: u64 = 0
+    for x in chosen(move found, take.words.len()) {
+        let lo = take.words[x.first].lo.to_u64()
+        let hi = take.words[x.last].hi.to_u64() + (if x.takes_dot { 1 } else { 0 })
+        if lo > at { pieces.push(.Copied(awaaz.core.Range { lo: at, hi: lo })) }
+        at = hi
+        let term = m.terms[x.term].text.clone()
+        pieces.push(.Written { text: x.replacement.clone(), over: awaaz.core.Range { lo, hi }, origin: .Matcher(term) })
+    }
+    if at < text.len() { pieces.push(.Copied(awaaz.core.Range { lo: at, hi: text.len() })) }
+    passed(shaped, pieces, [])
+}
+
+/// [[DictionaryMatcher.correct]], except that a word taken from the screen is put back as heard
+/// wherever `keeps` holds for the heard word and the screen word.
+// ADR 0017 D25
+pub fn DictionaryMatcher.correct_keeping(m: DictionaryMatcher, text: str, keeps: (str, str) -> bool) -> str {
+    if m.screen_terms.is_empty() { return m.correct(text) }
+    let corrected = m.correct_shaped(awaaz.core.ShapedText.from_heard(text.clone()))
+    let out = std.text.with_capacity(corrected.text.len())
+    for span in corrected.spans {
+        if span.origin is .Matcher(term) && m.screen_terms.contains(term) {
+            let heard = corrected.heard_text(span.heard_range).to_owned()
+            if keeps(heard, term) {
+                out.push(heard)
+                continue
+            }
+        }
+        out.push(corrected.text_in(span.range))
+    }
+    out
+}
+
+/// Creates a matcher for a dictionary's `words` and the written side of its `replacements`;
+/// capitals spelling the letters of a replacement's spoken side or of anything in `holding` stay as
+/// heard.
+// ADR 0008 D111
+pub fn DictionaryMatcher.with_replacements(
+    words: Vec<str>, replacements: Vec<awaaz.core.Replacement>, holding: Vec<str>, screen: ScreenWords
+) -> DictionaryMatcher {
+    let seen: Set<str> = Set.new()
+    let all: Vec<str> = []
+    let spoken: Vec<str> = []
+    for word in words {
+        if seen.insert(word.clone()) { all.push(word.clone()) }
+    }
+    for r in replacements {
+        if seen.insert(r.written.clone()) { all.push(r.written.clone()) }
+        spoken.push(r.spoken.clone())
+    }
+    for side in holding { spoken.push(side.clone()) }
+    matcher_from(all, spoken, screen)
+}

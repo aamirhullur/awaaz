@@ -1,0 +1,172 @@
+namespace awaaz.insert
+
+const PASTED: awaaz.core.Range = awaaz.core.Range { lo: 4, hi: 16 }
+
+priv fn editor_with(settable: bool, value: str, web: bool) -> Desk {
+    Desk {
+        fields: []
+        editable: .Some(EditableField {
+            is_editable: true
+            is_secure: false
+            is_selected_text_settable: settable
+            value: .Some(value.clone())
+            is_web_content: web
+            element: .Some(FOCUSED_FIELD)
+        })
+    }
+}
+
+priv fn an_editor() -> Desk { editor_with(true, "Hi. Hello there. More", false) }
+
+priv struct Undone { outcome: UndoOutcome, field: Option<FieldRef>, desk: Desk }
+
+/// Undoes the usual receipt on `desk`.
+priv fn undo_on(desk: Desk, pid: Option<i32>) -> Undone {
+    provide { FakeDesk(desk.clone()), std.sys.Clock.Test, std.Log.Null } {
+        let (outcome, field) = undo_naming_field(.Some(awaaz.core.Receipt { pid, ..a_receipt() }))
+        let after = DeskControl.read()
+        assert after.selection_watches == 0
+        Undone { outcome, field, desk: after }
+    }
+}
+
+priv fn refusal(reason: str) -> UndoOutcome { .Refused { reason: reason.clone() } }
+
+/// What was done, without the announcement each undo that gets as far as selecting makes.
+priv fn acts(d: Desk) -> Vec<PasteAction> { [a.clone() for a in d.log if !(a is .OwnWrite(_))] }
+
+test "nothing to undo without a receipt" {
+    provide { FakeDesk(an_editor()), std.sys.Clock.Test, std.Log.Null } {
+        assert undo_paste(.None) == .NothingToUndo
+        assert DeskControl.read().log.is_empty()
+    }
+}
+
+test "selects exactly the pasted range, then clears the selection" {
+    let u = undo_on(an_editor(), .None)
+    assert u.outcome == .Undone
+    assert u.field == .Some(FOCUSED_FIELD)
+    assert acts(u.desk) == [.Select(PASTED), .ReplaceSelection("")]
+}
+
+test "falls back to one Delete key when the selected text is not settable" {
+    let u = undo_on(editor_with(false, "Hi. Hello there. More", false), .None)
+    assert u.outcome == .Undone
+    assert acts(u.desk) == [.Select(PASTED), .Post(KeyStroke.delete())]
+    assert KeyStroke.delete() == KeyStroke { key_code: 51, flags: 0 }
+}
+
+priv struct Deletion { settable: bool, web: bool, by: PasteAction }
+
+priv fn deletions() -> Vec<Deletion> {
+    [
+        Deletion { settable: true, web: false, by: .ReplaceSelection("") }
+        Deletion { settable: true, web: true, by: .Post(KeyStroke.delete()) }
+        Deletion { settable: false, web: false, by: .Post(KeyStroke.delete()) }
+    ]
+}
+
+/// An editor that shows a selection only once `on_wait` lets it land.
+priv fn a_slow_editor(d: Deletion, on_wait: Vec<Meanwhile>) -> Desk {
+    Desk { selects_at_once: false, on_wait: on_wait.clone(), ..editor_with(d.settable, "Hi. Hello there. More", d.web) }
+}
+
+test "deletes only once the field shows the selection" {
+    for d in deletions() {
+        let u = undo_on(a_slow_editor(d, [.Land]), .None)
+        assert u.outcome == .Undone
+        assert acts(u.desk) == [.Select(PASTED), d.by.clone()]
+        assert u.desk.waits == [SELECTION_DEADLINE_NS]
+    }
+}
+
+test "a selection the field never shows is refused at the deadline" {
+    for d in deletions() {
+        let u = undo_on(a_slow_editor(d, []), .None)
+        assert u.outcome == refusal("The field did not show the pasted text selected.")
+        assert acts(u.desk) == [.Select(PASTED)]
+        assert u.desk.waits == [SELECTION_DEADLINE_NS]
+    }
+}
+
+test "a focus move during the wait touches nothing" {
+    for d in deletions() {
+        let u = undo_on(a_slow_editor(d, [.FocusMoves, .Land]), .None)
+        assert u.outcome == refusal("The field changed before the deletion.")
+        assert acts(u.desk) == [.Select(PASTED)]
+    }
+}
+
+test "text changed during the wait touches nothing" {
+    let u = undo_on(Desk { selects_at_once: false, on_wait: [.TextChanges, .Land], ..an_editor() }, .None)
+    assert u.outcome == refusal("The field changed before the deletion.")
+    assert acts(u.desk) == [.Select(PASTED)]
+}
+
+test "a field without an element is refused" {
+    let field = an_editable(.Some("Hi. Hello there. More"))
+    let u = undo_on(Desk { fields: [], editable: .Some(field) }, .None)
+    assert u.outcome == refusal("The field changed before the deletion.")
+    assert u.desk.log.is_empty()
+}
+
+test "an own write is announced before the selection" {
+    let u = undo_on(an_editor(), .Some(9))
+    assert u.outcome == .Undone
+    assert u.desk.log == [.OwnWrite(.Some(9)), .Select(PASTED), .ReplaceSelection("")]
+}
+
+test "a refused undo announces no write" {
+    let u = undo_on(editor_with(true, "Hi. Hello, there. More", false), .None)
+    assert u.desk.log.is_empty()
+}
+
+test "another app in front touches nothing" {
+    let u = undo_on(Desk { bundle_id: .Some("com.apple.mail"), ..an_editor() }, .None)
+    assert u.outcome == refusal("The app the text went to is not in front.")
+    assert u.desk.log.is_empty()
+}
+
+test "a refused selection deletes nothing" {
+    let u = undo_on(Desk { selects: false, ..an_editor() }, .None)
+    assert u.outcome == refusal("The field would not select the pasted text.")
+    assert acts(u.desk).is_empty()
+}
+
+test "a refused write is not retried with Delete" {
+    let u = undo_on(Desk { replaces: false, ..an_editor() }, .None)
+    assert u.outcome == refusal("The field refused the deletion.")
+    assert acts(u.desk) == [.Select(PASTED)]
+}
+
+test "a Delete key that cannot be sent fails" {
+    let u = undo_on(Desk { keys_fail: true, ..editor_with(false, "Hi. Hello there. More", false) }, .None)
+    assert u.outcome == refusal("The Delete key could not be sent.")
+    assert acts(u.desk) == [.Select(PASTED)]
+}
+
+test "the deletion goes to the field it checked though the focus moves right after" {
+    let u = undo_on(Desk { after_read: .Some((2, .FocusMoves)), ..an_editor() }, .Some(9))
+    assert u.outcome == .Undone
+    assert u.desk.replaced_in == [FOCUSED_FIELD]
+}
+
+test "awaaz coming forward after the last check posts no Delete" {
+    let u = undo_on(Desk { after_read: .Some((2, .AwaazComesForward)), ..editor_with(true, "Hi. Hello there. More", true) }, .Some(9))
+    assert u.outcome == refusal("The field changed before the deletion.")
+    assert acts(u.desk) == [.Select(PASTED)]
+}
+
+test "awaaz coming forward while the selection is pending is refused without a read of its field" {
+    let u = undo_on(Desk { on_select: .Some(.AwaazTakesFocus), ..an_editor() }, .Some(9))
+    assert u.outcome == refusal("The field changed before the deletion.")
+    assert acts(u.desk) == [.Select(PASTED)]
+    assert u.desk.reads == 1
+}
+
+// ADR 0005 D255
+test "an undo reads the focus only first and at its last check" {
+    let u = undo_on(an_editor(), .Some(9))
+    assert u.outcome == .Undone
+    assert u.desk.reads == 2
+}

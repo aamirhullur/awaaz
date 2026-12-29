@@ -1,0 +1,33 @@
+namespace awaaz.insert
+
+// ADR 0005 D135
+/// Where a paste landed, as its field reads right after.
+@derive(Eq, Show)
+pub struct PasteLocation {
+    // ADR 0005 D137
+    pub range: awaaz.core.Range
+    // ADR 0005 D138
+    /// The field's whole text.
+    pub units: Vec<u16>
+}
+
+// ADR 0005 D139
+/// Finds the paste `receipt` records in the field, or `.None` when it is not where it should be.
+pub fn PasteLocation.read_back(receipt: awaaz.core.Receipt, f: FieldRef) -> Option<PasteLocation> needs { WatchedFields } {
+    if WatchedFields.is_secure(f) { return .None }
+    // ADR 0005 D140
+    if (try WatchedFields.character_count(f)).ok() is .Some(count) && count > LENGTH_CAP { return .None }
+    let .Some(value) = (try WatchedFields.value(f)).ok() else { return .None }
+    // A unit takes at most three bytes, so a longer value is over the cap whatever it holds.
+    if value.len() > LENGTH_CAP * 3 { return .None }
+    let units = std.utf16.utf8_to_utf16(value)
+    if units.len() > LENGTH_CAP { return .None }
+    let anchors: Vec<i64> = []
+    if receipt.anchor_caret is .Some(caret) { anchors.push(caret) }
+    if WatchedFields.selection(f) is .Some(s) { anchors.push(s.lo.to_i64()) }
+    let .Some(range) = locate_in(receipt.text, value, units, anchors) else { return .None }
+    .Some(PasteLocation { range, units })
+}
+
+/// The text that was found, which may differ from the paste in the white space and stand-ins an app put in.
+pub fn PasteLocation.text(l: PasteLocation) -> str { std.utf16.utf16_to_utf8_lossy(l.units[l.range.lo..l.range.hi]) }

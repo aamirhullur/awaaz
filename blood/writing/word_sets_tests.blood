@@ -1,0 +1,18 @@
+namespace awaaz.writing
+
+priv fn listed(word: str) -> WordSet {
+    let key = WordKey.of(word)
+    sets_of(key.k0, key.k1)
+}
+
+test "a word knows its lists" {
+    assert listed("congratulations").meets(BARE) && listed("congratulations").meets(SPOKEN)
+    assert !listed("congratulation").meets(BARE)
+    assert listed("need").meets(ACTING) && !listed("need").meets(GOING_ON)
+    assert listed("will").meets(GOING_ON) && listed("will").meets(FINITE)
+    assert listed("things").meets(VAGUE) && listed("points").meets(VAGUE) && !listed("items").meets(VAGUE)
+    assert listed("for").meets(JOINS) && !listed("you").meets(JOINS) && listed("number").meets(JOINS)
+    assert listed("on").meets(ENDS_PLAIN_WORDS) && !listed("this").meets(ENDS_PLAIN_WORDS)
+    assert listed("zebra") == NO_SETS
+    assert place_of("one two three", short("three")) == 3 && place_of("one two", short("ten")) == 0
+}

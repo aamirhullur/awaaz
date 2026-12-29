@@ -1,0 +1,256 @@
+namespace awaaz.writing
+
+fn replacing(spoken: str, written: str) -> awaaz.core.Replacement {
+    awaaz.core.Replacement { spoken: spoken.clone(), written: written.clone() }
+}
+
+fn snippet(trigger: str, text: str) -> awaaz.core.Snippet {
+    awaaz.core.Snippet { trigger: trigger.clone(), text: text.clone() }
+}
+
+fn test_shaper() -> Shaper {
+    Shaper.new([
+        replacing("see vix", "cvix"),
+        replacing("ah waz", "Awaaz"),
+        replacing("tide field", "Tidefield"),
+        replacing("kelvin", "kelvin"),
+        replacing("zovek", "Zovek"),
+        replacing("new york", "New York"),
+        replacing("new york times", "NYT"),
+        replacing("field", "Field"),
+        replacing("dont", "don't"),
+        replacing("t", "X"),
+        replacing("um", ""),
+        replacing("eleven thirty", "11:30"),
+        replacing("foo", "foo bar"),
+        replacing("bar", "baz"),
+        replacing("e-mail", "email"),
+        replacing("MV", "Emvee"),
+        replacing("aton", "aevon"),
+    ], [
+        snippet("my email", "name@example.com"),
+        snippet("my address", "1 Main St\nSpringfield"),
+        snippet("sign off", "Best,\nSam"),
+    ])
+}
+
+test "ShaperTests: replacements and snippets apply whole-word, case-insensitively, longest first" {
+    let shaper = test_shaper()
+    let cases: [[str; 2]; 37] = [
+        ["ping zovek about the see vix pane and the ah waz build, also check tide field on kelvin before the demo, it's at eleven thirty",
+         "ping Zovek about the cvix pane and the Awaaz build, also check Tidefield on kelvin before the demo, it's at 11:30"],
+        ["Kelvin is up",
+         "Kelvin is up"],
+        ["KELVIN IS UP",
+         "KELVIN IS UP"],
+        ["See vix is open",
+         "Cvix is open"],
+        ["SEE VIX is open",
+         "CVIX is open"],
+        ["TIDE FIELD is down",
+         "Tidefield is down"],
+        ["ZOVEK called",
+         "Zovek called"],
+        ["kelvins and tkelvin and kelvin2 stay",
+         "kelvins and tkelvin and kelvin2 stay"],
+        ["open see  vix now",
+         "open cvix now"],
+        ["see, vix",
+         "see, vix"],
+        ["check kelvin, then (see vix).",
+         "check kelvin, then (cvix)."],
+        ["kelvin?",
+         "kelvin?"],
+        ["read the new york times today",
+         "read the NYT today"],
+        ["fly to new york",
+         "fly to New York"],
+        ["tide field up",
+         "Tidefield up"],
+        ["send it to my email please",
+         "send it to name@example.com please"],
+        ["My Email is below",
+         "name@example.com is below"],
+        ["ship to my address.",
+         "ship to 1 Main St\nSpringfield."],
+        ["foo",
+         "foo bar"],
+        ["i dont know",
+         "i don't know"],
+        ["don't touch it",
+         "don't touch it"],
+        ["'t' and t",
+         "'X' and X"],
+        ["um so kelvin",
+         "so kelvin"],
+        ["so um kelvin",
+         "so kelvin"],
+        ["so um.",
+         "so."],
+        ["um",
+         ""],
+        ["Um, so",
+         ", so"],
+        ["Eleven thirty sharp",
+         "11:30 sharp"],
+        ["send an e-mail and an e - mail",
+         "send an email and an email"],
+        ["  kelvin\n",
+         "  kelvin\n"],
+        ["use MV's layout notes",
+         "use Emvee's layout notes"],
+        ["use mv's notes and MV",
+         "use Emvee's notes and Emvee"],
+        ["ATON'S build and Aton's",
+         "AEVON'S build and Aevon's"],
+        ["um's and zovek'll stay",
+         "um's and zovek'll stay"],
+        ["kelvin's",
+         "kelvin's"],
+        ["",
+         ""],
+        ["nothing to do here",
+         "nothing to do here"],
+    ]
+    for c in cases { assert shaper.expand(c[0]) == c[1] }
+}
+
+test "ShaperTests: a replacement beats a snippet with the same trigger" {
+    let shaper = Shaper.new([replacing("ping", "PING")], [snippet("ping", "expanded")])
+    assert shaper.expand("ping") == "PING"
+}
+
+test "ShaperTests: a longer snippet beats a shorter replacement" {
+    let shaper = Shaper.new([replacing("ping", "PING")], [snippet("ping me", "expanded")])
+    assert shaper.expand("ping me later") == "expanded later"
+    assert shaper.expand("ping later") == "PING later"
+}
+
+test "ShaperTests: triggers without any word are ignored" {
+    let shaper = Shaper.new([replacing(" ... ", "x")], [snippet("", "y")])
+    assert shaper.expand("keep ... this") == "keep ... this"
+}
+
+test "ShaperTests: commands apply in every mode, replacements and snippets only outside raw" {
+    let shaper = test_shaper()
+    let transcript = "ping zovek about see vix. New paragraph. My email, scratch that. Done."
+    assert shaper.shape(transcript, .Raw) == "ping zovek about see vix.\n\nDone."
+    assert shaper.shape(transcript, .Dictate) == "ping Zovek about cvix.\n\nDone."
+    assert shaper.shape(transcript, .Rewrite { selection: "old text" }) == "ping Zovek about cvix.\n\nDone."
+}
+
+test "ShaperTests: commands run before replacements, so a replacement never forms a command" {
+    let shaper = Shaper.new([replacing("scrap", "scratch that")], [])
+    assert shaper.shape("Keep this. Scrap", .Dictate) == "Keep this. Scratch that"
+    assert shaper.shape("Keep this. Scrap", .Raw) == "Keep this. Scrap"
+}
+
+test "ShaperTests: a replacement cannot undo a scratched sentence" {
+    assert test_shaper().shape("kelvin is down, scratch that. Zovek", .Dictate) == "Zovek"
+}
+
+test "ShaperTests: a meeting line applies replacements and the dictionary, and never a snippet" {
+    let line = test_shaper().shaped_line(
+        "ask zovek about see vix, then send my email to fetan", .Some(awaaz.words.DictionaryMatcher.new(["Fetan"])))
+    assert line.text == "ask Zovek about cvix, then send my email to Fetan"
+    assert line.heard == "ask zovek about see vix, then send my email to fetan"
+    let origins: Vec<awaaz.core.ShapedSpan.Origin> = []
+    for span in line.spans { if !(span.origin is .Heard) { origins.push(span.origin.clone()) } }
+    assert origins.len() == 3
+    assert origins[0] == .Replacement(replacing("zovek", "Zovek"))
+    assert origins[1] == .Replacement(replacing("see vix", "cvix"))
+    assert origins[2] == .Matcher { term: "Fetan" }
+}
+
+test "ShaperTests: a meeting line turns a name heard as letters into the dictionary word" {
+    let line = test_shaper().shaped_line(
+        "RVA said the build is green", .Some(awaaz.words.DictionaryMatcher.new(["Arvia"])))
+    assert line.text == "Arvia said the build is green"
+    let found = false
+    for span in line.spans { if span.origin is .Matcher(term) && term == "Arvia" { found = true } }
+    assert found
+}
+
+test "ShaperTests: letters a snippet's trigger uses go to the snippet, not to a name they spell" {
+    let cases: [[str; 2]; 3] = [
+        ["open RVA now",
+         "open Regional Vendor Audit now"],
+        ["open R V A now",
+         "open R V A now"],
+        ["open R.V.A. now",
+         "open R.V.A. now"],
+    ]
+    for c in cases {
+        let used = snippet("RVA", "Regional Vendor Audit")
+        let matcher = awaaz.words.DictionaryMatcher.with_replacements(
+            ["Arvia"], [], [used.trigger.clone()], awaaz.words.ScreenWords.new())
+        assert matcher.correct(c[0]) == c[0]
+        let shaper = Shaper.new([], [used])
+        assert shaper.shaped_with_provenance(c[0], .Dictate, "en_US", .Some(matcher)).text == c[1]
+    }
+}
+
+test "ShaperTests: letters a replacement listens for go to the replacement, not to a name they spell" {
+    let cases: [[str; 2]; 3] = [
+        ["the RVA for iron",
+         "the RECOMMENDED VITAMIN AMOUNT for iron"],
+        ["the R V A for iron",
+         "the R V A for iron"],
+        ["the R.V.A. for iron",
+         "the R.V.A. for iron"],
+    ]
+    for c in cases {
+        let used = replacing("RVA", "recommended vitamin amount")
+        let matcher = awaaz.words.DictionaryMatcher.with_replacements(
+            ["Arvia"], [used.clone()], [], awaaz.words.ScreenWords.new())
+        assert matcher.correct(c[0]) == c[0]
+        let shaper = Shaper.new([used], [])
+        let dictionary: Option<awaaz.words.DictionaryMatcher> = .Some(matcher)
+        assert shaper.shaped_with_provenance(c[0], .Dictate, "en_US", dictionary).text == c[1]
+        assert shaper.shaped_line(c[0], dictionary).text == c[1]
+    }
+}
+
+// The Swift test decomposes; form C gives ASCII from the same scalars.
+// ADR 0009 D203
+test "ShaperTests: onlyTheKelvinSignReadsAsAnASCIILetter" {
+    let alike: Vec<u32> = []
+    for c in 0x80..0x110000 {
+        if c >= 0xD800 && c < 0xE000 { continue }
+        let one = std.bytes.Bytes.new()
+        awaaz.unicode.push_scalar(mut one, c.to_u32())
+        let low = std.bytes.Bytes.new()
+        awaaz.unicode.push_lower(mut low, one)
+        let read = std.bytes.Bytes.new()
+        awaaz.unicode.push_nfc(mut read, low)
+        let all_ascii = true
+        let any_letter = false
+        let any_digit = false
+        for b in read.view_of() {
+            if b >= 128 { all_ascii = false }
+            if std.text.is_ascii_alpha(b) { any_letter = true }
+            if std.text.is_ascii_digit(b) || b == '\'' { any_digit = true }
+        }
+        if (any_letter && all_ascii) || any_digit { alike.push(c.to_u32()) }
+    }
+    assert alike == [0x212A]
+}
+
+test "ShaperTests: a rule looks only for what a text it changes must hold" {
+    assert Shaper.pieces_heard_by("etme") == ["etme"]
+    assert Shaper.pieces_heard_by("Claud  Coad") == ["claud", "coad"]
+    assert Shaper.pieces_heard_by("kubectl") == ["ubectl"]
+    assert Shaper.pieces_heard_by("back up") == ["bac", "up"]
+    assert Shaper.pieces_heard_by("don't") == ["don't"]
+    assert Shaper.pieces_heard_by("node.js") == ["node", "js"]
+    assert Shaper.pieces_heard_by("the caf\u{e9}") == ["the"]
+    assert Shaper.pieces_heard_by("cafe\u{301}").is_empty()
+    assert Shaper.pieces_heard_by("k").is_empty()
+    assert Shaper.pieces_heard_by("...").is_empty()
+    assert Shaper.pieces_heard_by("").is_empty()
+}
+
+test "ShaperTests: a longer snippet never takes a meeting line from a replacement" {
+    let shaper = Shaper.new([replacing("ping", "PING")], [snippet("ping me", "expanded")])
+    assert shaper.shaped_line("ping me later", .None).text == "PING me later"
+}

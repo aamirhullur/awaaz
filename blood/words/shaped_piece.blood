@@ -1,0 +1,166 @@
+namespace awaaz.words
+
+// ShapedPiece.swift: the matcher here and the shaper in `awaaz.writing` both build their text from
+// pieces, so the pieces live in the package below both.
+
+/// A part of a pass's output: a range of its input copied, or words written over a range of it.
+// ADR 0008 D122
+@derive(Eq, Show)
+pub enum ShapedPiece {
+    Copied(awaaz.core.Range)
+    Written { text: str, over: awaaz.core.Range, origin: awaaz.core.ShapedSpan.Origin }
+}
+
+/// A pass's output as it is built, left to right.
+// ADR 0008 D75
+pub struct ShapedPieces {
+    pub text: str = ""
+    pub pieces: Vec<ShapedPiece> = []
+}
+
+/// Copies `part`, which starts at byte `at` of the input.
+pub fn ShapedPieces.copy_part(mut p: ShapedPieces, part: str, at: u64) {
+    if part.is_empty() { return }
+    p.text.push(part)
+    let end = at + part.len()
+    let count = p.pieces.len()
+    if count > 0 && p.pieces[count - 1] is .Copied(last) && last.hi == at {
+        p.pieces[count - 1] = .Copied(awaaz.core.Range { lo: last.lo, hi: end })
+        return
+    }
+    p.pieces.push(.Copied(awaaz.core.Range { lo: at, hi: end }))
+}
+
+/// Writes `written` over `range` of the input.
+pub fn ShapedPieces.write(mut p: ShapedPieces, written: str, range: awaaz.core.Range, move origin: awaaz.core.ShapedSpan.Origin) {
+    if written.is_empty() { return }
+    p.text.push(written)
+    p.pieces.push(.Written { text: written.clone(), over: range, origin })
+}
+
+/// Takes back the last character.
+pub fn ShapedPieces.remove_last(mut p: ShapedPieces) {
+    if p.text.is_empty() || p.pieces.is_empty() { return }
+    let from = std.text.prev_grapheme(p.text, p.text.len())
+    let size = p.text.len() - from
+    let kept: view str = p.text[0..from]
+    p.text = kept.to_owned()
+    let last = p.pieces.try_pop()
+    match move last {
+        .Some(.Copied(range)) => {
+            if range.len() > size { p.pieces.push(.Copied(awaaz.core.Range { lo: range.lo, hi: range.hi - size })) }
+        }
+        .Some(.Written { text, over, origin }) => {
+            if !text.is_empty() {
+                let rest: view str = text[0..std.text.prev_grapheme(text, text.len())]
+                if !rest.is_empty() { p.pieces.push(.Written { text: rest.to_owned(), over, origin }) }
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Where the first span that reaches past byte `at` is among spans that cover a text in order.
+priv fn first_span_past(spans: Vec<awaaz.core.ShapedSpan>, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = spans.len()
+    while lo < hi {
+        let middle = (lo + hi) / 2
+        if spans[middle].range.hi <= at { lo = middle + 1 } else { hi = middle }
+    }
+    lo
+}
+
+priv fn push_span(mut spans: Vec<awaaz.core.ShapedSpan>, move span: awaaz.core.ShapedSpan) {
+    let count = spans.len()
+    // ADR 0008 D77
+    if count > 0 && span.origin is .Heard && spans[count - 1].origin is .Heard {
+        let last = spans[count - 1].range
+        let heard = spans[count - 1].heard_range
+        if last.hi == span.range.lo && heard.hi == span.heard_range.lo {
+            spans[count - 1].range.hi = span.range.hi
+            spans[count - 1].heard_range.hi = span.heard_range.hi
+            return
+        }
+    }
+    spans.push(move span)
+}
+
+/// The transcript part that `part` of `span` came from.
+// ADR 0008 D79
+pub fn span_heard_range(span: awaaz.core.ShapedSpan, part: awaaz.core.Range) -> awaaz.core.Range {
+    if !span.origin.keeps_heard_places() { return span.heard_range }
+    awaaz.core.Range {
+        lo: span.heard_range.lo + (part.lo - span.range.lo)
+        hi: span.heard_range.lo + (part.hi - span.range.lo)
+    }
+}
+
+/// The transcript part under `range` of the text, whatever wrote it; empty at 0 when there is none.
+// ADR 0008 D78
+priv fn heard_range_under(text: awaaz.core.ShapedText, range: awaaz.core.Range) -> awaaz.core.Range {
+    let out = awaaz.core.Range { lo: 0, hi: 0 }
+    let found = false
+    let i = first_span_past(text.spans, range.lo)
+    while i < text.spans.len() && text.spans[i].range.lo < range.hi {
+        let span: view awaaz.core.ShapedSpan = text.spans[i]
+        i += 1
+        if range.is_empty() || span.heard_range.is_empty() || !span.range.overlaps(range) { continue }
+        let heard = span_heard_range(span, clamped(range, span.range))
+        if !found {
+            out = heard
+            found = true
+        } else {
+            out = awaaz.core.Range { lo: std.num.min(out.lo, heard.lo), hi: std.num.max(out.hi, heard.hi) }
+        }
+    }
+    out
+}
+
+@inline
+priv fn clamped(range: awaaz.core.Range, limits: awaaz.core.Range) -> awaaz.core.Range {
+    awaaz.core.Range { lo: std.num.max(range.lo, limits.lo), hi: std.num.min(range.hi, limits.hi) }
+}
+
+/// The shaped text a pass made of `text`: its pieces, and the ranges of `text` it took out.
+// ADR 0008 D76
+pub fn passed(text: awaaz.core.ShapedText, pieces: Vec<ShapedPiece>, cut: Vec<awaaz.core.Range>) -> awaaz.core.ShapedText {
+    let spans: Vec<awaaz.core.ShapedSpan> = Vec.with_capacity(text.spans.len() + pieces.len())
+    let out = std.text.with_capacity(text.text.len() + 16)
+    for piece in pieces {
+        let offset = out.len()
+        match piece {
+            .Copied(range) => {
+                out.push(text.text_in(range))
+                let i = first_span_past(text.spans, range.lo)
+                while i < text.spans.len() && text.spans[i].range.lo < range.hi {
+                    let span: view awaaz.core.ShapedSpan = text.spans[i]
+                    i += 1
+                    if !span.range.overlaps(range) { continue }
+                    let part = clamped(range, span.range)
+                    let lo = offset + part.lo - range.lo
+                    push_span(mut spans, awaaz.core.ShapedSpan {
+                        range: awaaz.core.Range { lo, hi: lo + part.len() }
+                        origin: span.origin.clone()
+                        heard_range: span_heard_range(span, part)
+                    })
+                }
+            }
+            .Written { text: written, over, origin } => {
+                out.push(written)
+                push_span(mut spans, awaaz.core.ShapedSpan {
+                    range: awaaz.core.Range { lo: offset, hi: offset + written.len() }
+                    origin: origin.clone()
+                    heard_range: heard_range_under(text, over)
+                })
+            }
+        }
+    }
+    let removed = text.removed.clone()
+    // ADR 0008 D146
+    for range in cut {
+        let heard = heard_range_under(text, range)
+        if !heard.is_empty() { removed.push(heard) }
+    }
+    awaaz.core.ShapedText { heard: text.heard.clone(), text: out, spans, removed }
+}

@@ -1,0 +1,225 @@
+namespace awaaz.audio
+
+const SINE_RMS: f32 = 0.35355338
+
+priv fn near(a: f32, b: f32, tolerance: f32) -> bool { (a - b).abs() < tolerance }
+
+fn sine(sample_rate: f64, frames: u64, amplitudes: [f32], interleaved: bool) -> PcmBuffer {
+    let channels = amplitudes.len()
+    let format = AudioFormat { sample_rate, channel_count: channels, is_interleaved: interleaved }
+    let buffer = PcmBuffer.new(format, frames)
+    for channel in 0..channels {
+        for frame in 0..frames {
+            let angle = 2.0 * std.f64.PI * 440.0 * frame.to_f64() / sample_rate
+            let at = if interleaved { frame * channels + channel } else { channel * frames + frame }
+            buffer.floats[at] = amplitudes[channel] * std.f64.sin(angle).to_f32()
+        }
+    }
+    buffer
+}
+
+fn mono_sine(sample_rate: f64, frames: u64, amplitude: f32) -> PcmBuffer {
+    sine(sample_rate, frames, [amplitude], false)
+}
+
+priv fn int16_rms(buffer: PcmBuffer) -> f32 {
+    let sum: f64 = 0.0
+    for sample in buffer.ints {
+        let x = sample.to_f64() / 32768.0
+        sum += x * x
+    }
+    (sum / buffer.frame_length.to_f64()).sqrt().to_f32()
+}
+
+// AudioLevelTests.swift
+
+test "a sine measures peak and RMS" {
+    let level = AudioLevel.measuring(mono_sine(48000.0, 4800, 0.5))
+    assert near(level.peak, 0.5, 0.001)
+    assert near(level.rms, SINE_RMS, 0.005)
+}
+
+test "only channel zero counts in a level" {
+    for interleaved in [false, true] {
+        let level = AudioLevel.measuring(sine(48000.0, 4800, [0.1, 0.9], interleaved))
+        assert near(level.peak, 0.1, 0.001)
+        assert level.rms < 0.1
+    }
+}
+
+test "silence sits on the floor" {
+    let level = AudioLevel.measuring(mono_sine(48000.0, 480, 0.0))
+    assert level == AudioLevel.SILENCE
+    assert level.decibels() == AudioLevel.SILENCE_DECIBELS
+    assert level.normalized(-60.0) == 0.0
+}
+
+test "decibels follow twenty log ten" {
+    let cases: Vec<(f32, f32)> = [(1.0, 0.0), (0.1, -20.0), (0.5, -6.02), (0.001, -60.0)]
+    for (amplitude, expected) in cases { assert near(to_decibels(amplitude), expected, 0.05) }
+}
+
+test "normalized spans the meter" {
+    assert AudioLevel { peak: 1.0, rms: 1.0 }.normalized(-60.0) == 1.0
+    assert AudioLevel { peak: 0.001, rms: 0.001 }.normalized(-60.0) == 0.0
+    assert near(AudioLevel { peak: 0.0316, rms: 0.0316 }.normalized(-60.0), 0.5, 0.01)
+    assert AudioLevel { peak: 1.0, rms: 1.0 }.normalized(-6.0) == 1.0
+    assert AudioLevel { peak: 0.5, rms: 0.5 }.normalized(-6.0) == 0.0
+    assert near(AudioLevel { peak: 0.708, rms: 0.708 }.normalized(-6.0), 0.5, 0.01)
+}
+
+// LevelBucketerTests.swift
+
+test "a 100 ms buffer completes one bucket and carries the rest" {
+    let bucketer = LevelBucketer.new(0.08)
+    let buffer = mono_sine(48000.0, 4800, 0.5)
+    let first: Vec<f32> = []
+    bucketer.add(buffer, mut first)
+    assert first.len() == 1
+    assert near(first[0], SINE_RMS, 0.01)
+    let rest: Vec<f32> = []
+    for _ in 0..3u64 { bucketer.add(buffer, mut rest) }
+    assert rest.len() == 4
+}
+
+test "buckets follow the sample rate" {
+    let bucketer = LevelBucketer.new(0.08)
+    let buckets: Vec<f32> = []
+    bucketer.add(mono_sine(16000.0, 3200, 0.5), mut buckets)
+    assert buckets.len() == 2
+}
+
+test "silence is zero" {
+    let bucketer = LevelBucketer.new(0.08)
+    let buckets: Vec<f32> = []
+    bucketer.add(mono_sine(48000.0, 7680, 0.0), mut buckets)
+    assert buckets == [0.0, 0.0]
+}
+
+test "only channel zero counts in a bucket" {
+    for interleaved in [false, true] {
+        let bucketer = LevelBucketer.new(0.08)
+        let buckets: Vec<f32> = []
+        bucketer.add(sine(48000.0, 3840, [0.1, 0.9], interleaved), mut buckets)
+        assert buckets.len() == 1
+        assert near(buckets[0], 0.1 * 0.70710677, 0.005)
+    }
+}
+
+test "a loud bucket after a quiet one reports both in order" {
+    let bucketer = LevelBucketer.new(0.08)
+    let buckets: Vec<f32> = []
+    bucketer.add(mono_sine(48000.0, 3840, 0.01), mut buckets)
+    bucketer.add(mono_sine(48000.0, 3840, 0.8), mut buckets)
+    assert buckets.len() == 2
+    assert buckets[0] < 0.01
+    assert buckets[1] > 0.5
+}
+
+// FormatConverterTests.swift
+
+priv fn converter(source: AudioFormat, common_format: CommonFormat) -> FormatConverter fails { ConversionError } {
+    FormatConverter.new(source, common_format)?
+}
+
+test "stereo 48k becomes mono 16k float" {
+    let source = sine(48000.0, 48000, [0.5, 0.5], false)
+    let c = converter(source.format, .Float32)?
+    let output = c.convert(source)?
+    assert output.format == AudioFormat { sample_rate: 16000.0 }
+    assert output.frame_length > 14000 && output.frame_length <= 16032
+    assert near(AudioLevel.measuring(output).rms, SINE_RMS, 0.03)
+    let tail = c.flush()
+    assert output.frame_length + tail.frame_length == 16000
+}
+
+test "the Int16 variant keeps the level" {
+    let source = sine(48000.0, 48000, [0.5, 0.5], false)
+    let c = converter(source.format, .Int16)?
+    let output = c.convert(source)?
+    assert output.format.common_format == .Int16
+    assert output.format.sample_rate == 16000.0
+    assert output.frame_length > 14000 && output.frame_length <= 16032
+    assert near(int16_rms(output), SINE_RMS, 0.03)
+}
+
+test "state carries across buffers" {
+    let chunk = mono_sine(48000.0, 4800, 0.5)
+    let c = converter(chunk.format, .Float32)?
+    let total: u64 = 0
+    for _ in 0..10u64 {
+        let output = c.convert(chunk)?
+        assert output.frame_length > 1000 && output.frame_length < 2000
+        total += output.frame_length
+    }
+    assert total > 15000 && total <= 16000
+    total += c.flush().frame_length
+    assert total == 16000
+}
+
+test "flush resets for a new stream" {
+    let chunk = mono_sine(48000.0, 4800, 0.5)
+    let c = converter(chunk.format, .Float32)?
+    let first = c.convert(chunk)?
+    let _ = c.flush()
+    let again = c.convert(chunk)?
+    assert again.frame_length > 1000
+    assert near(AudioLevel.measuring(again).rms, SINE_RMS, 0.03)
+    assert again.floats == first.floats
+}
+
+test "other sample formats are rejected" {
+    let source = mono_sine(48000.0, 480, 0.5)
+    match try converter(source.format, .Int32) {
+        .Ok(_) => assert false
+        .Err(e) => assert e == .UnsupportedSampleFormat { format: .Int32 }
+    }
+}
+
+// The filter itself, which AVAudioConverter was trusted with in Swift.
+
+test "a tone in the passband comes out as it was at every rate" {
+    for rate in [8000.0f64, 16000.0, 22050.0, 24000.0, 32000.0, 44100.0, 48000.0, 96000.0] {
+        let source = mono_sine(rate, rate.to_u64(), 0.5)
+        let c = converter(source.format, .Float32)?
+        let output = c.convert(source)?
+        let tail = c.flush()
+        append_slice(mut output.floats, tail.floats)
+        assert output.floats.len() == 16000
+        for i in 100..15900u64 {
+            let expected = 0.5 * std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / 16000.0)
+            assert (output.floats[i].to_f64() - expected).abs() < 0.0001
+        }
+    }
+}
+
+test "a tone over the new Nyquist rate is gone" {
+    let source = PcmBuffer.mono(Vec.filled(48000, 0.0f32), 48000.0)
+    for i in 0..48000u64 {
+        source.floats[i] = 0.5 * std.f64.sin(2.0 * std.f64.PI * 9000.0 * i.to_f64() / 48000.0).to_f32()
+    }
+    let c = converter(source.format, .Float32)?
+    let output = c.convert(source)?
+    assert AudioLevel.measuring_samples(output.floats[100..15900], 1).decibels() < -80.0
+}
+
+test "how the input is cut into buffers changes no sample" {
+    for rate in [44100.0f64, 48000.0] {
+        let source = mono_sine(rate, 20000, 0.5)
+        let whole = converter(source.format, .Float32)?
+        let expected = whole.convert(source)?
+        append_slice(mut expected.floats, whole.flush().floats)
+        let c = converter(source.format, .Float32)?
+        let got: Vec<f32> = []
+        let at: u64 = 0
+        let size: u64 = 1
+        while at < 20000 {
+            let count = std.num.min(size, 20000 - at)
+            c.convert_samples(source.floats[at..at + count], mut got)
+            at += count
+            size = size * 7 % 1009
+        }
+        append_slice(mut got, c.flush().floats)
+        assert got == expected.floats
+    }
+}
