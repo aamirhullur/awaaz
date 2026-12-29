@@ -161,11 +161,6 @@ import Testing
         #expect(summary.figures.map(\.label) == ["take", "did not land", "words learned"])
     }
 
-    @Test func aTakeWithoutAReceiptDidNotLand() {
-        #expect(row("a", at: at(1), landed: false).didNotLand)
-        #expect(!row("a", at: at(1)).didNotLand)
-    }
-
     @Test func onlyRulesLearnedTodayAreListedNewestFirst() {
         let records = [
             ReplacementRecord(

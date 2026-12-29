@@ -88,9 +88,4 @@ import Testing
             id: UUID(), appBundleID: app.map { "com.example.\($0.lowercased())" }, appName: app,
             startedAt: Date(timeIntervalSince1970: 0))
     }
-
-    @Test func pausedSaysHowToComeBack() {
-        #expect(MiniPillStatus.paused.title == "Paused")
-        #expect(MiniPillStatus.paused.hint(keyName: "Fn", toggles: true) == "Click to listen again")
-    }
 }

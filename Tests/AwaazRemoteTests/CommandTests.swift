@@ -316,6 +316,7 @@ extension SocketTests {
             )
         }
 
+        // ADR 0013 D457
         @Test func aLiveLineStaysOnOneRow() {
             #expect(LiveLine.fitting("Hello there", columns: 80) == "Hello there")
             #expect(LiveLine.fitting("one\ntwo\u{1B}[2J", columns: 80) == "one two [2J")

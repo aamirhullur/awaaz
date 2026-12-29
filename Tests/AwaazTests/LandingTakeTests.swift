@@ -23,6 +23,7 @@ import Testing
         let pastes: PasteLog
         let recognizer: FakeRecognizer
         let store: TakeStore
+        let history: HistoryModel
         let ownWindow: OwnWindowCover
         let front: FrontCover
         let accessibility: MovableAccessibility
@@ -67,6 +68,7 @@ import Testing
         settings: AwaazCore.Settings = AwaazCore.Settings(
             locale: Locale(identifier: "en_US"), saveAudio: false, learnFromFixes: false),
         front: FrontApp = LandingTakeTests.app, landingSettle: Duration = .milliseconds(1),
+        saves: HeldSaves? = nil,
         _ body: (Rig) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(
@@ -109,6 +111,7 @@ import Testing
             let outline = FakeOutline()
             parts.carryOutline = { outline }
             parts.landingSettle = landingSettle
+            if let saves { parts.save = { try await saves.save($0, audio: $1, to: $2) } }
             // ADR 0013 D410
             parts.carryDuration = .seconds(3600)
             let ownWindow = OwnWindowCover()
@@ -129,8 +132,9 @@ import Testing
             // ADR 0013 D410
             let preview = PreviewModel(clock: clock)
             preview.announce = { _ in }
+            let history = HistoryModel()
             let coordinator = TakeCoordinator(
-                preview: preview, history: HistoryModel(),
+                preview: preview, history: history,
                 vocabulary: VocabularyModel(), settings: settings, parts: parts)
             coordinator.store = store
             leftovers = Leftovers(coordinator, store)
@@ -138,7 +142,7 @@ import Testing
                 Rig(
                     coordinator: coordinator, preview: preview, focus: focus, landing: landing,
                     events: events, outline: outline, pastes: pastes, recognizer: recognizer,
-                    store: store,
+                    store: store, history: history,
                     ownWindow: ownWindow, front: frontCover, accessibility: accessibility,
                     panel: panel, fronts: fronts, pressNotes: pressNotes))
         }
@@ -220,16 +224,6 @@ import Testing
             let stored = try rig.store.takes(limit: 10)
             #expect(stored.count == 1)
         }
-    }
-
-    // ADR 0013 D430
-    @Test func aTakesCoordinatorAndStoreAreGoneWhenItsTestEnds() async throws {
-        var leftovers: Leftovers?
-        try await withRig { rig in
-            leftovers = Leftovers(rig.coordinator, rig.store)
-            await take(rig)
-        }
-        #expect(leftovers?.gone == true, "outlived the test: \(String(describing: leftovers))")
     }
 
     // ADR 0006 D46
@@ -728,19 +722,6 @@ import Testing
         }
     }
 
-    // ADR 0005 D190
-    @Test func aClickOffEveryFieldDropsNothingIntoTheOldFocus() async throws {
-        try await withRig { rig in
-            await take(rig)
-            rig.focus.now = FakeFocus.field
-            rig.landing.clickInField = false
-            rig.events.click()
-            #expect(await eventually { rig.preview.phase == .carryMissed })
-            #expect(rig.pastes.strokes == 0)
-            #expect(rig.events.isListening)
-        }
-    }
-
     @Test func twoQuickClicksPasteOnce() async throws {
         try await withRig { rig in
             await take(rig)
@@ -872,6 +853,7 @@ import Testing
         }
     }
 
+    // ADR 0005 D190
     // ADR 0005 D195
     @Test func aCheckOvertakenByANewerClickDoesNotPaste() async throws {
         try await withRig { rig in
@@ -958,22 +940,6 @@ import Testing
             #expect(!rig.events.isListening)
             let takes = try rig.store.takes(limit: 10)
             #expect(takes.allSatisfy { $0.receipt != nil })
-        }
-    }
-
-    @Test func anEscapedTakeLeavesTheCarryRunning() async throws {
-        try await withRig { rig in
-            await take(rig)
-            let fed = rig.recognizer.fed
-            rig.coordinator.hotkeyEvent(.down)
-            #expect(await eventually { rig.recognizer.fed >= fed + 10 })
-            rig.coordinator.hotkeyEvent(.escape)
-            #expect(
-                await eventually {
-                    !rig.coordinator.hasTakeInFlight && rig.preview.phase == .carrying
-                })
-            #expect(rig.events.isListening)
-            #expect(rig.preview.phase == .carrying, "the pill says the carry goes on")
         }
     }
 

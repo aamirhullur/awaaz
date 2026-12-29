@@ -46,8 +46,10 @@ struct Answer {
         var shown = ""
         for scalar in json.unicodeScalars {
             if Printable.hides(scalar) {
-                let hex = String(scalar.value, radix: 16, uppercase: true)
-                shown += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+                for unit in String(scalar).utf16 {
+                    let hex = String(unit, radix: 16, uppercase: true)
+                    shown += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+                }
             } else {
                 shown.unicodeScalars.append(scalar)
             }

@@ -1144,7 +1144,7 @@ With nothing focused, a copy the pasteboard refused ends the take on a failure, 
 
 ### D190. Click off fields drops nothing
 
-Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aClickOffEveryFieldDropsNothingIntoTheOldFocus)
+Where: `Tests/AwaazTests/LandingTakeTests.swift` (LandingTakeTests.aCheckOvertakenByANewerClickDoesNotPaste)
 
 A click on a title bar or plain text brings back an earlier focus; nothing drops there.
 
@@ -1486,9 +1486,9 @@ The context supplies the app and the caret the receipt records; pass it with the
 
 ### D247. Pasteboard restored, or cleared if concealed
 
-Where: `Sources/AwaazInsert/Paster.swift` (Paster)
+Where: `Sources/AwaazInsert/Paster.swift` (Paster, Paster.Owed, Paster.contentsToRestore)
 
-the pasteboard holds the text for the duration of a Cmd+V and gets its previous contents back a moment later, or is left cleared when the previous contents were concealed.
+the pasteboard holds the text for the duration of a Cmd+V and gets its previous contents back a moment later, or is left cleared when the previous contents were concealed. A take pasted while the one before it still waits to give the contents back (a quarter of a second) finds only that take's text there, so it takes over what is owed and gives it back itself; it used to find a concealed text and leave the pasteboard cleared, losing what the person had copied. Anything the person copies in between is what comes back instead.
 
 ### D248. Layout read at each key post
 

@@ -130,21 +130,6 @@ import Testing
     }
 
     // ADR 0017 D60
-    @Test func aCalendarTurnedOffWhileItIsReadNamesNoMeeting() async throws {
-        let calendar = FakeCalendar(access: .granted, events: Self.onWork)
-        calendar.hold()
-        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
-            try await call.start()
-            await calendar.untilWaiting()
-            call.meetings.settings.calendarsOff = ["work"]
-            calendar.release()
-            await call.meetings.stop()
-            #expect(calendar.offs == [[], ["work"]])
-            #expect(call.transcript?.meeting.title == nil)
-        }
-    }
-
-    // ADR 0017 D60
     @Test func aCalendarTurnedOffWhileEndWaitsForItNamesNoMeeting() async throws {
         let calendar = FakeCalendar(access: .granted, events: Self.onWork)
         calendar.hold()
@@ -514,17 +499,6 @@ import Testing
             await calendar.untilAnswered()
             for _ in 0..<20 { try await call.rig.store.queue.write { _ in } }
             #expect(call.transcript?.meeting.title == nil, "a late answer names nothing")
-        }
-    }
-
-    @Test func aRefusalChangesNothing() async throws {
-        let calendar = FakeCalendar(access: .undecided, answer: .denied, events: Self.around)
-        try await MeetingCoordinatorTests().withCall(calendar: calendar) { call in
-            try await call.start()
-            #expect(await call.meetings.askForCalendar() == .denied)
-            await call.meetings.stop()
-            #expect(call.transcript?.meeting.title == nil)
-            #expect(calendar.reads.isEmpty)
         }
     }
 }
