@@ -1,0 +1,368 @@
+/// What the Settings page lists, and its words.
+namespace awaaz.models
+
+@derive(Copy, Eq, Hash, Show)
+pub enum SettingsTab { General, Keys, Microphone, Models, Dictionary, Meetings, History }
+
+pub const SettingsTab.ALL: [SettingsTab; 7] = [.General, .Keys, .Microphone, .Models, .Dictionary, .Meetings, .History]
+
+pub fn SettingsTab.title(t: SettingsTab) -> str {
+    match t {
+        .General => "General"
+        .Keys => "Keys"
+        .Microphone => "Microphone"
+        .Models => "Models"
+        .Dictionary => "Dictionary"
+        .Meetings => "Meetings"
+        .History => "History"
+    }
+}
+
+/// What is known of the apps on this Mac.
+pub service InstalledApps {
+    fn name(bundle_id: str) -> Option<str>
+    fn is_browser(bundle_id: str) -> bool
+}
+
+// ADR 0017 D41
+/// One call app or service with a rule of its own.
+@derive(Eq, Show)
+pub struct CallRuleRow {
+    pub key: str
+    pub kind: CallRuleRow.Kind
+    pub name: str
+    pub note: Option<str>
+    // ADR 0017 D35
+    pub offers_always: bool
+}
+
+@derive(Eq, Show)
+pub enum CallRuleRow.Kind {
+    App(str)
+    Service(awaaz.meetings.CallApps.Service)
+}
+
+pub struct CallRuleRow.Additions {
+    pub apps: Vec<CallRuleRow>
+    pub services: Vec<CallRuleRow>
+}
+
+pub fn CallRuleRow.new(key: str) -> CallRuleRow needs { InstalledApps } {
+    if awaaz.meetings.CallApps.Service.from_raw(key) is .Some(service) {
+        return CallRuleRow { key: key.clone(), kind: .Service(service), name: service.title(), note: .Some("In any browser"), offers_always: true }
+    }
+    let installed = InstalledApps.name(key)
+    let note: Option<str> = if installed is .None { .Some("Not on this Mac") } else { .None }
+    let name = match installed {
+        .Some(name) => name
+        .None => match awaaz.meetings.CallApps.service_of_app(key) { .Some(service) => service.title(), .None => key.clone() }
+    }
+    CallRuleRow { key: key.clone(), kind: .App(key.clone()), name, note, offers_always: !InstalledApps.is_browser(key) }
+}
+
+pub fn CallRuleRow.options(r: CallRuleRow) -> Vec<awaaz.core.CallRule> { if r.offers_always { [.Ask, .Always, .Never] } else { [.Ask, .Never] } }
+
+// ADR 0017 D35
+/// The rule the row shows: a browser's saved "always" as "ask".
+pub fn CallRuleRow.shown(r: CallRuleRow, rule: awaaz.core.CallRule) -> awaaz.core.CallRule {
+    if rule == .Always && !r.offers_always { .Ask } else { rule }
+}
+
+pub fn CallRuleRow.rows(rules: Map<str, awaaz.core.CallRule>) -> Vec<CallRuleRow> needs { InstalledApps } {
+    let rows: Vec<CallRuleRow> = []
+    for key in rules.keys_view() { rows.push(CallRuleRow.new(key)) }
+    sort_rows(mut rows)
+    rows
+}
+
+/// The installed call apps and the services that have no rule yet.
+pub fn CallRuleRow.additions(rules: Map<str, awaaz.core.CallRule>) -> CallRuleRow.Additions needs { InstalledApps } {
+    let apps: Vec<CallRuleRow> = []
+    let services: Vec<CallRuleRow> = []
+    for service in CALL_SERVICES {
+        for app in awaaz.meetings.CallApps.apps(service) {
+            if !rules.contains(app) && InstalledApps.name(app) is .Some(_) { apps.push(CallRuleRow.new(app)) }
+        }
+        let key = service.raw_value()
+        if !rules.contains(key) { services.push(CallRuleRow.new(key)) }
+    }
+    sort_rows(mut apps)
+    sort_rows(mut services)
+    CallRuleRow.Additions { apps, services }
+}
+
+const CALL_SERVICES: [awaaz.meetings.CallApps.Service; 6] = [.Meet, .SlackHuddle, .Teams, .Zoom, .Facetime, .Webex]
+
+priv fn sort_rows(mut rows: Vec<CallRuleRow>) {
+    rows.sort_by { a, b =>
+        let order = awaaz.meetings.standard_compare(a.name, b.name)
+        if order == .Equal { a.key.cmp(b.key) } else { order }
+    }
+}
+
+/// The microphones in the order the person ranked them, those not connected included.
+pub struct MicrophoneList {
+    pub devices: Vec<awaaz.audio.AudioDevice>
+    pub priority: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct MicrophoneList.Entry {
+    pub uid: str
+    pub name: str
+    pub transport: Option<awaaz.audio.Transport>
+    pub is_ranked: bool
+}
+
+pub fn MicrophoneList.Entry.is_connected(e: MicrophoneList.Entry) -> bool { e.transport is .Some(_) }
+
+pub fn MicrophoneList.entries(l: MicrophoneList) -> Vec<MicrophoneList.Entry> {
+    let entries: Vec<MicrophoneList.Entry> = Vec.with_capacity(l.priority.len() + l.devices.len())
+    for uid in l.priority {
+        let entry = MicrophoneList.Entry { uid: uid.clone(), name: uid.clone(), transport: .None, is_ranked: true }
+        for device in l.devices {
+            if device.uid != uid { continue }
+            entry.name = device.name.clone()
+            entry.transport = .Some(device.transport)
+            break
+        }
+        entries.push(entry)
+    }
+    for device in l.devices {
+        if l.priority.contains(device.uid) { continue }
+        entries.push(MicrophoneList.Entry { uid: device.uid.clone(), name: device.name.clone(), transport: .Some(device.transport), is_ranked: false })
+    }
+    entries
+}
+
+/// The microphone a take would use now, as if the lid were open.
+pub fn MicrophoneList.current(l: MicrophoneList) -> Option<awaaz.audio.AudioDevice> { pick_device(l.priority, l.devices, false) }
+
+// ADR 0003 D160
+/// The first device whose uid or name `priority` has, else the default input, else the first; the Mac's own microphone instead of a Bluetooth one nobody chose, unless its lid is closed.
+pub fn pick_device(priority: [str], devices: [awaaz.audio.AudioDevice], lid_closed: bool) -> Option<awaaz.audio.AudioDevice> {
+    for key in priority {
+        for device in devices { if device.uid == key || device.name == key { return .Some(device.clone()) } }
+    }
+    let fallback: u64 = 0
+    while fallback < devices.len() && !devices[fallback].is_default { fallback += 1 }
+    if fallback == devices.len() { fallback = 0 }
+    if devices.len() == 0 { return .None }
+    if devices[fallback].transport == .Bluetooth && !lid_closed {
+        for device in devices { if device.transport == .BuiltIn { return .Some(device.clone()) } }
+    }
+    .Some(devices[fallback].clone())
+}
+
+/// The order a first ranking starts from: the default input, then the rest.
+pub fn MicrophoneList.seeded_priority(l: MicrophoneList) -> Vec<str> {
+    let order: Vec<str> = Vec.with_capacity(l.devices.len())
+    for device in l.devices { if device.is_default { order.push(device.uid.clone()) } }
+    for device in l.devices { if !device.is_default { order.push(device.uid.clone()) } }
+    order
+}
+
+pub fn MicrophoneList.ordered_uids(l: MicrophoneList) -> Vec<str> { l.entries().map { e => e.uid.clone() } }
+
+pub fn MicrophoneList.Entry.subtitle(e: MicrophoneList.Entry, in_use: bool) -> str {
+    let .Some(transport) = e.transport else { return "Not connected." }
+    let kind = match transport {
+        .Continuity => return if in_use { "Continuity, in use. Skipped when it refuses to start." } else { "Continuity. Skipped when it refuses to start." }
+        .BuiltIn => "Built-in"
+        .Usb => "USB"
+        .Bluetooth => "Bluetooth"
+        .Virtual => "Virtual"
+        .Other => "External"
+    }
+    if in_use { "$kind, in use." } else { "$kind." }
+}
+
+/// The line under an app the person keeps playing while they dictate.
+pub fn never_mute_note(installed: bool, is_browser: bool) -> Option<str> {
+    if !installed { return .Some("Not on this Mac") }
+    // ADR 0003 D3
+    if is_browser { .Some("Every tab keeps playing, videos too") } else { .None }
+}
+
+pub fn never_mute_detail(is_empty: bool) -> str {
+    if is_empty {
+        "Add an app here to keep it playing while you dictate, such as a music player."
+    } else {
+        "These keep playing while you dictate. On speakers they can be heard in the take."
+    }
+}
+
+/// A remembered text box as its row reads: its name and how often a take went into it.
+pub fn describe_box(box: awaaz.core.BoxMemory.Box) -> str {
+    let name = match (box.print.placeholder, box.print.label) {
+        (.Some(placeholder), _) => placeholder
+        (.None, .Some(label)) => label
+        (.None, .None) => "Text box"
+    }
+    if box.pastes == 1 { "$name, 1 paste" } else { "$name, ${box.pastes} pastes" }
+}
+
+/// The bundle id of the app a remembered box's key names; a site in a browser has its host after it.
+pub fn box_bundle_id(key: str) -> view str {
+    let end: u64 = 0
+    let bytes: [u8] = key
+    while end < bytes.len() && bytes[end] != '#' { end += 1 }
+    key[0..end]
+}
+
+pub const OTHER_APPS_SHOWN: [awaaz.core.Access; 2] = [.HearFiles, .ReadTakes]
+
+pub fn other_apps_detail(access: awaaz.core.Access) -> str {
+    match access {
+        .HearFiles => "Apps can send an audio file and get its text, with your dictionary applied."
+        .ReadTakes => "Apps can list your meetings and read every word of them."
+        .ChangeDictionary | .ControlRecording | .MeetNames => ""
+    }
+}
+
+/// What a program asked for.
+@derive(Copy, Eq, Show)
+pub enum AskedFor { HearFile, ListMeetings, ReadMeeting, MeetCall }
+
+pub fn AskedFor.access(a: AskedFor) -> awaaz.core.Access {
+    match a {
+        .HearFile => .HearFiles
+        .ListMeetings | .ReadMeeting => .ReadTakes
+        .MeetCall => .MeetNames
+    }
+}
+
+pub fn AskedFor.summary(a: AskedFor) -> str {
+    match a {
+        .HearFile => "Hear a file"
+        .ListMeetings => "List meetings"
+        .ReadMeeting => "Read a meeting"
+        .MeetCall => "Names from a Meet call"
+    }
+}
+
+// ADR 0010 D105
+/// Who asked lately and for what, the newest first; kept only until the app quits.
+@derive(Eq, Show)
+pub struct RecentRequests {
+    pub entries: Vec<RecentRequests.Entry> = []
+    priv count: u64 = 0
+}
+
+@derive(Eq, Show)
+pub struct RecentRequests.Entry {
+    pub id: u64
+    pub caller: Option<str>
+    pub what: AskedFor
+    pub at_ms: i64
+    pub refused: bool
+}
+
+pub const RecentRequests.LIMIT: u64 = 20
+
+pub fn RecentRequests.note(mut r: RecentRequests, caller: Option<str>, what: AskedFor, refused: bool, at_ms: i64) {
+    r.count += 1
+    r.entries.insert(0, RecentRequests.Entry { id: r.count, caller: caller.clone(), what, at_ms, refused }) ?? {}
+    r.entries.truncate(RecentRequests.LIMIT)
+}
+
+pub fn RecentRequests.Entry.caller_name(e: RecentRequests.Entry) -> str { e.caller.clone() ?? "A program" }
+
+pub fn RecentRequests.Entry.spoken(e: RecentRequests.Entry, calendar: Calendar) -> str {
+    let refused = if e.refused { ", refused because ${e.what.access().name()} was off" } else { "" }
+    "${e.caller_name()}: ${e.what.summary()}$refused, at ${calendar.time(e.at_ms)}"
+}
+
+/// A calendar account and the calendars in it that can name a call.
+@derive(Eq, Show)
+pub struct CalendarAccount {
+    pub id: str
+    pub name: str
+    pub kind: CalendarAccount.Kind
+    pub calendars: Vec<CalendarAccount.Listed>
+}
+
+@derive(Copy, Eq, Hash, Show, Ord)
+pub enum CalendarAccount.Kind { Other, ICloud, OnMyMac }
+
+@derive(Eq, Show)
+pub struct CalendarAccount.Listed {
+    pub id: str
+    pub name: str
+    /// Its color as `0xRRGGBB`.
+    pub color: u32
+}
+
+/// Orders the accounts by kind, then by name.
+pub fn CalendarAccount.sort(mut accounts: Vec<CalendarAccount>) {
+    accounts.sort_by { a, b => if a.kind != b.kind { a.kind.cmp(b.kind) } else { awaaz.meetings.standard_compare(a.name, b.name) } }
+}
+
+pub fn CalendarAccount.total(accounts: [CalendarAccount]) -> u64 {
+    let total: u64 = 0
+    for account in accounts { total += account.calendars.len() }
+    total
+}
+
+/// How many calendars the list shows before it scrolls, and before it has a search field.
+pub const CalendarList.SHOWN_ROWS: u64 = 8
+pub const CalendarList.SEARCHED_ROWS: u64 = 12
+
+/// The accounts and calendars the search leaves in the list.
+pub fn CalendarList.matching(query: str, accounts: [CalendarAccount]) -> Vec<CalendarAccount> {
+    let needle = Needle.loose(awaaz.core.trimmed(query).to_owned())
+    let searches = CalendarAccount.total(accounts) > CalendarList.SEARCHED_ROWS && !needle.is_empty()
+    let shown: Vec<CalendarAccount> = []
+    for account in accounts {
+        if !searches || needle.is_in(account.name) {
+            shown.push(account.clone())
+            continue
+        }
+        let found: Vec<CalendarAccount.Listed> = []
+        for one in account.calendars { if needle.is_in(one.name) { found.push(one.clone()) } }
+        if !found.is_empty() {
+            shown.push(CalendarAccount { id: account.id.clone(), name: account.name.clone(), kind: account.kind, calendars: found })
+        }
+    }
+    shown
+}
+
+/// What VoiceOver says of accounts that just appeared.
+pub fn CalendarList.arrival(accounts: [CalendarAccount]) -> str {
+    let names: Vec<str> = []
+    for account in accounts { names.push(account.name.clone()) }
+    let count = CalendarAccount.total(accounts)
+    "${listed(names)} added, ${if count == 1 { "1 calendar" } else { "$count calendars" }}"
+}
+
+/// "A", "A and B" or "A, B, and C".
+pub fn listed(names: [str]) -> str {
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 {
+            if names.len() > 2 { out.push(",") }
+            out.push(if i + 1 == names.len() { " and " } else { " " })
+        }
+        out.push(names[i])
+    }
+    out
+}
+
+pub struct CalendarOffer { pub title: str, pub detail: str }
+
+// ADR 0017 D66
+/// The list's last row, which asks about another account only when none but Apple's own is there.
+pub fn CalendarOffer.of(accounts: [CalendarAccount.Kind]) -> CalendarOffer {
+    let works = "Google, Microsoft 365 and most others work, even if you use them in a browser or in Outlook."
+    let other = accounts.is_empty()
+    let only_icloud = true
+    for kind in accounts {
+        if kind == .Other { other = true }
+        if kind != .ICloud { only_icloud = false }
+    }
+    if other {
+        return CalendarOffer { title: "Missing a calendar?", detail: "Add its account to this Mac and it shows here. $works" }
+    }
+    let listed = if only_icloud { "Only iCloud is listed so far. " } else { "" }
+    CalendarOffer { title: "Are your meetings in another account?", detail: "${listed}Add that account to this Mac and it shows here. $works" }
+}

@@ -1,5 +1,11 @@
 Package {
     name: "awaaz.models"
-    caps: []
-    deps: [Dep { name: "awaaz.core" }, Dep { name: "awaaz.meetings" }]
+    caps: [.Fs]
+    deps: [
+        Dep { name: "awaaz.core" }
+        Dep { name: "awaaz.audio" }
+        Dep { name: "awaaz.insert" }
+        Dep { name: "awaaz.meetings" }
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
 }

@@ -1,0 +1,202 @@
+namespace awaaz.models
+
+layer InstalledApps.Shelf: InstalledApps {
+    fn name(bundle_id: str) -> Option<str> {
+        match bundle_id {
+            "com.apple.FaceTime" => .Some("FaceTime")
+            "com.cisco.webexmeetingsapp" => .Some("Webex Meetings")
+            "us.zoom.xos" => .Some("Zoom Workplace")
+            "com.microsoft.teams" => .Some("teams")
+            _ => .None
+        }
+    }
+    fn is_browser(bundle_id: str) -> bool { awaaz.core.Browsers.contains(bundle_id) }
+}
+
+layer InstalledApps.WithEmber: InstalledApps {
+    fn name(bundle_id: str) -> Option<str> {
+        match bundle_id {
+            "com.example.ember" => .Some("Ember")
+            "us.zoom.xos" => .Some("Zoom Workplace")
+            _ => .None
+        }
+    }
+    fn is_browser(bundle_id: str) -> bool { bundle_id == "com.example.ember" }
+}
+
+layer InstalledApps.WithChrome: InstalledApps {
+    fn name(bundle_id: str) -> Option<str> { .Some("Google Chrome") }
+    fn is_browser(bundle_id: str) -> bool { awaaz.core.Browsers.contains(bundle_id) }
+}
+
+priv fn rule_map(rules: [(str, awaaz.core.CallRule)]) -> Map<str, awaaz.core.CallRule> {
+    let map: Map<str, awaaz.core.CallRule> = Map.new()
+    for rule in rules { map.insert(rule.0.clone(), rule.1) }
+    map
+}
+
+// ADR 0017 D41
+test "each rule is a row named for its app or service in name order" {
+    provide { InstalledApps.Shelf } {
+        let rows = CallRuleRow.rows(rule_map([("com.cisco.webexmeetingsapp", .Always), ("meet", .Never), ("com.apple.FaceTime", .Ask)]))
+        assert rows.map({ r => r.name.clone() }) == ["FaceTime", "Google Meet", "Webex Meetings"]
+        let notes: Vec<Option<str>> = [.None, .Some("In any browser"), .None]
+        assert rows.map({ r => r.note.clone() }) == notes
+        assert rows[0].kind == .App("com.apple.FaceTime")
+        assert rows[1].kind == .Service(.Meet)
+        assert rows[2].kind == .App("com.cisco.webexmeetingsapp")
+    }
+}
+
+test "an app not on this Mac is named from its service else its bundle" {
+    provide { InstalledApps.Shelf } {
+        let rows = CallRuleRow.rows(rule_map([("com.microsoft.teams2", .Always), ("com.example.gone", .Never)]))
+        assert rows.map({ r => r.name.clone() }) == ["com.example.gone", "Teams"]
+        for row in rows { assert row.note == .Some("Not on this Mac") }
+    }
+}
+
+// ADR 0017 D35
+test "a browser's own row offers no always and shows a saved always as ask" {
+    provide { InstalledApps.WithEmber } {
+        let rows = CallRuleRow.rows(rule_map([("com.example.ember", .Always), ("meet", .Always), ("us.zoom.xos", .Always)]))
+        for row in rows {
+            if row.key == "com.example.ember" {
+                assert row.options() == [.Ask, .Never]
+                assert row.shown(.Always) == .Ask
+                assert row.shown(.Never) == .Never
+            } else {
+                assert row.options() == [.Ask, .Always, .Never]
+                assert row.shown(.Always) == .Always
+            }
+        }
+        assert rows.len() == 3
+    }
+    provide { InstalledApps.WithChrome } { assert CallRuleRow.new("com.google.Chrome").options() == [.Ask, .Never] }
+}
+
+test "add offers installed call apps and services with no rule yet" {
+    provide { InstalledApps.Shelf } {
+        let additions = CallRuleRow.additions(rule_map([("com.apple.FaceTime", .Always), ("meet", .Never)]))
+        assert additions.apps.map({ r => r.name.clone() }) == ["teams", "Webex Meetings", "Zoom Workplace"]
+        assert additions.services.map({ r => r.name.clone() }) == ["FaceTime", "Slack", "Teams", "Webex", "Zoom"]
+    }
+}
+
+priv fn built_in() -> awaaz.audio.AudioDevice { .{ id: 1, uid: "builtin", name: "MacBook Air Microphone", is_default: true, transport: .BuiltIn } }
+
+priv fn iphone() -> awaaz.audio.AudioDevice { .{ id: 2, uid: "iphone", name: "iPhone Microphone", is_default: false, transport: .Continuity } }
+
+test "ranked devices come first then the rest" {
+    let list = MicrophoneList { devices: [built_in(), iphone()], priority: ["iphone", "gone"] }
+    assert list.ordered_uids() == ["iphone", "gone", "builtin"]
+    assert list.entries().map({ e => e.is_connected() }) == [true, false, true]
+    assert list.current() == .Some(iphone())
+}
+
+test "seeding puts the default first" {
+    let list = MicrophoneList { devices: [iphone(), built_in()], priority: [] }
+    assert list.seeded_priority() == ["builtin", "iphone"]
+    assert list.current() == .Some(built_in())
+}
+
+test "subtitles name the kind" {
+    let entries = (MicrophoneList { devices: [built_in(), iphone()], priority: ["missing"] }).entries()
+    assert entries.map({ e => e.uid.clone() }) == ["missing", "builtin", "iphone"]
+    assert entries[1].subtitle(true) == "Built-in, in use."
+    assert entries[1].subtitle(false) == "Built-in."
+    assert entries[2].subtitle(false) == "Continuity. Skipped when it refuses to start."
+    assert entries[0].subtitle(false) == "Not connected."
+}
+
+priv fn crowd_account(id: str, name: str, kind: CalendarAccount.Kind, calendars: [str]) -> CalendarAccount {
+    let listed: Vec<CalendarAccount.Listed> = []
+    for one in calendars { listed.push(CalendarAccount.Listed { id: one.clone(), name: one.clone(), color: 0 }) }
+    CalendarAccount { id: id.clone(), name: name.clone(), kind, calendars: listed }
+}
+
+// ADR 0017 D62
+test "the list is searched by calendar and by account" {
+    let accounts: Vec<CalendarAccount> = [
+        crowd_account("google", "Fernwood", .Other, ["Work", "Design team", "Team"]), crowd_account("icloud", "iCloud", .ICloud, ["Home"]),
+    ]
+    assert CalendarList.matching("choir", accounts) == accounts
+    accounts.push(crowd_account("crowd", "Crowd", .Other, ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12"]))
+    assert CalendarAccount.total(CalendarList.matching("  ", accounts)) == 16
+    let found = CalendarList.matching("design team", accounts)
+    assert found.len() == 1 && found[0].calendars.map({ c => c.name.clone() }) == ["Design team"]
+    let home = CalendarList.matching("icloud", accounts)
+    assert home.len() == 1 && home[0].calendars.map({ c => c.name.clone() }) == ["Home"]
+    assert CalendarList.matching("choir", accounts).is_empty()
+}
+
+test "accounts that appear are said with how many calendars they bring" {
+    let google = crowd_account("google", "Fernwood", .Other, ["Work", "Team"])
+    let home = crowd_account("icloud", "iCloud", .ICloud, ["Home"])
+    assert CalendarList.arrival([home.clone()]) == "iCloud added, 1 calendar"
+    assert CalendarList.arrival([google, home]) == "Fernwood and iCloud added, 3 calendars"
+}
+
+// ADR 0017 D66
+test "the last row asks about another account only when none is there" {
+    let asks = "Are your meetings in another account?"
+    assert CalendarOffer.of([.ICloud]).title == asks
+    assert CalendarOffer.of([.ICloud]).detail.contains("Only iCloud")
+    assert CalendarOffer.of([.ICloud, .OnMyMac]).title == asks
+    assert !CalendarOffer.of([.ICloud, .OnMyMac]).detail.contains("iCloud")
+    assert CalendarOffer.of([.OnMyMac]).title == asks
+    assert CalendarOffer.of([.Other, .ICloud]).title == "Missing a calendar?"
+    assert CalendarOffer.of([]).title == "Missing a calendar?"
+    let kinds: Vec<Vec<CalendarAccount.Kind>> = [[], [.ICloud], [.OnMyMac], [.Other]]
+    for some in kinds { assert CalendarOffer.of(some).detail.contains("Google, Microsoft 365") }
+}
+
+test "recent requests say who asked and for what, the newest first" {
+    let recent = RecentRequests {}
+    recent.note(.Some("scribe"), .ListMeetings, false, 0)
+    recent.note(.Some("scribe"), .ReadMeeting, false, 1)
+    recent.note(.None, .HearFile, true, 2)
+    assert recent.entries.map({ e => e.what.access() }) == [.HearFiles, .ReadTakes, .ReadTakes]
+    assert recent.entries.map({ e => e.what.summary() }) == ["Hear a file", "Read a meeting", "List meetings"]
+    assert recent.entries[0].spoken(Calendar.utc()) == "A program: Hear a file, refused because Hear audio files was off, at 12:00\u{202F}AM"
+    for i in 0i64..30 { recent.note(.None, .MeetCall, false, i) }
+    assert recent.entries.len() == RecentRequests.LIMIT
+}
+
+test "a search reads past case and accents" {
+    assert Needle.loose("CAFE").is_in("the Caf\u{E9} door")
+    assert Needle.loose("cafe\u{301}").is_in("cafe")
+    assert !Needle.caseless("cafe").is_in("caf\u{E9}")
+    assert Needle.caseless("CAF\u{C9}").is_in("a caf\u{E9}")
+    assert !Needle.loose("").is_in("anything")
+    assert !Needle.loose("longer than it").is_in("short")
+}
+
+test "days and weeks follow the wall clock" {
+    let c = Calendar.utc()
+    let noon: i64 = 1791288000000
+    assert c.long_day(noon) == "Tuesday, October 6"
+    assert c.short_day(noon, true) == "Tue, Oct 6, 2026"
+    assert c.time(noon) == "12:00\u{202F}PM"
+    assert c.hour_label(c.at_hour(noon, 0)) == "12\u{202F}AM"
+    assert c.day(noon) == TimeSpan { lo_ms: noon - 12 * HOUR_MS, hi_ms: noon + 12 * HOUR_MS }
+    assert c.long_day(c.week(noon).lo_ms) == "Sunday, October 4"
+    c.week_starts = .Mon
+    assert c.long_day(c.week(noon).lo_ms) == "Monday, October 5"
+    c.style = .British
+    assert c.time(noon - 3 * HOUR_MS) == "09:00"
+    assert grouped(1_234_567) == "1,234,567" && grouped(-1500) == "-1,500" && grouped(999) == "999"
+}
+
+test "a day a clock changes on is an hour longer or shorter" {
+    provide { std.sys.SystemFs } {
+        let .Ok(zone) = (try time.load_system("Europe/London")) else { assert false; return }
+        let c = Calendar { zone }
+        // 25 October 2026, when the clocks go back, and 28 March 2027, when they go forward.
+        let autumn = c.day(1792929600000)
+        assert autumn.hi_ms - autumn.lo_ms == 25 * HOUR_MS
+        let spring = c.day(1806235200000)
+        assert spring.hi_ms - spring.lo_ms == 23 * HOUR_MS
+        assert c.time(c.add_days(autumn.lo_ms + 10 * HOUR_MS, 1)) == "9:00\u{202F}AM"
+    }
+}

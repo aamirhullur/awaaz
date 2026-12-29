@@ -1,0 +1,155 @@
+namespace awaaz.models
+
+// ADR 0017 D61
+/// What the calendar card says of the next call.
+@derive(Eq, Show)
+pub enum NextCall {
+    EveryCalendarOff
+    OnlyInCalendarsOff
+    NothingAhead
+    Overlapping { across_calendars: bool }
+    Next(NextCall.Meeting)
+}
+
+@derive(Eq, Show)
+pub struct NextCall.Meeting {
+    pub title: Option<str>
+    pub start_ms: i64
+    pub people: Vec<str>
+    pub unnamed: u64
+    pub invited: Option<str>
+    pub calendar_id: Option<str>
+}
+
+pub fn NextCall.Meeting.new(event: awaaz.meetings.CalendarEvent) -> NextCall.Meeting {
+    let others = awaaz.meetings.MeetingEventContext.others(event)
+    NextCall.Meeting {
+        title: awaaz.meetings.MeetingEventContext.from_event(event, .None, false).title
+        start_ms: event.start_ms
+        people: others.names
+        unnamed: others.unnamed
+        invited: awaaz.meetings.MeetingEventContext.invited_in(event)
+        calendar_id: event.calendar_id.clone()
+    }
+}
+
+pub const NextCall.SHOWN_PEOPLE: u64 = 4
+
+// ADR 0017 D61
+/// The first meeting ahead whose call would get its name, or why there is none.
+pub fn NextCall.first(now_ms: i64, end_ms: i64, events: [awaaz.meetings.CalendarEvent]) -> Option<NextCall> {
+    let clear = awaaz.meetings.EventMatch.meetings(now_ms, end_ms, events)
+    let ahead = awaaz.meetings.EventMatch.ahead(now_ms, end_ms, events)
+    ahead.sort_by { a, b => a.start_ms.cmp(b.start_ms) }
+    let until = if clear.is_empty() { end_ms } else { clear[0].start_ms }
+    let unclear: Option<u64> = .None
+    for i in 0..ahead.len() {
+        if ahead[i].start_ms < until && !is_named(ahead[i], now_ms, events, .None) {
+            unclear = .Some(i)
+            break
+        }
+    }
+    if unclear is .None && !clear.is_empty() { return .Some(.Next(NextCall.Meeting.new(clear[0]))) }
+    if ahead.is_empty() { return .None }
+    let at = unclear ?? 0
+    let across = false
+    let tried: Vec<Option<str>> = []
+    for other in ahead {
+        if tried.contains(other.calendar_id) { continue }
+        tried.push(other.calendar_id.clone())
+        if is_named(ahead[at], now_ms, events, .Some(other.calendar_id.clone())) {
+            across = true
+            break
+        }
+    }
+    .Some(.Overlapping { across_calendars: across })
+}
+
+// ADR 0017 D61
+/// Whether a recording at the event's start would be matched to some event, among those of the calendar `on` when one is given.
+priv fn is_named(event: awaaz.meetings.CalendarEvent, now_ms: i64, events: [awaaz.meetings.CalendarEvent], on: Option<Option<str>>) -> bool {
+    let among: Vec<awaaz.meetings.CalendarEvent> = []
+    for one in events {
+        if one.start_ms >= event.end_ms { continue }
+        if on is .Some(calendar) && one.calendar_id != calendar { continue }
+        among.push(one.clone())
+    }
+    awaaz.meetings.EventMatch.event(std.num.max(now_ms, event.start_ms), .None, false, among, awaaz.meetings.EventMatch.LEAD) is .Some(_)
+}
+
+pub struct NextCall.Words { pub title: str, pub note: str }
+
+// ADR 0017 D61
+/// What the card says when it shows no meeting.
+pub fn NextCall.words(n: NextCall) -> Option<NextCall.Words> {
+    match n {
+        .Next(_) => .None
+        .EveryCalendarOff => .Some(.{ title: "Every calendar is off", note: "Turn one on below and its next meeting shows here." })
+        .OnlyInCalendarsOff => .Some(.{
+            title: "No calls in the calendars that are on"
+            note: "A calendar that is off has meetings in the next 7 days. Turn it on below and its next meeting shows here."
+        })
+        .NothingAhead => .Some(.{
+            title: "No calls in the next 7 days"
+            note: "The calendars below are connected. Your next meeting with other people shows here."
+        })
+        .Overlapping { across_calendars } => {
+            let help = if across_calendars { " Turning off a calendar you do not need can help." } else { "" }
+            .Some(.{
+                title: "Your next meetings overlap"
+                note: "With two at one time, Awaaz may not know which one your call is, and then gives it no title.$help"
+            })
+        }
+    }
+}
+
+// ADR 0017 D61
+pub fn NextCall.how_soon(start_ms: i64, now_ms: i64, calendar: Calendar) -> str {
+    let wait = start_ms - now_ms
+    if wait <= 0 { return "now" }
+    let minutes = (wait + MINUTE_MS - 1) / MINUTE_MS
+    if minutes < 120 { return "in $minutes min" }
+    let days = calendar.day_number(start_ms) - calendar.day_number(now_ms)
+    if days < 1 { return "in ${(wait + HOUR_MS / 2) / HOUR_MS} hr" }
+    if days == 1 { return "tomorrow" }
+    if days < 7 { return std.time.weekday_long(std.time.weekday(calendar.date(start_ms))) }
+    "in $days days"
+}
+
+// ADR 0017 D61
+pub fn NextCall.with(people: [str], unnamed: u64) -> Option<str> {
+    let shown: Vec<str> = []
+    for i in 0..std.num.min(people.len(), NextCall.SHOWN_PEOPLE) { shown.push(people[i].clone()) }
+    let more = people.len() - shown.len() + unnamed
+    if shown.is_empty() {
+        if more == 0 { return .None }
+        return .Some(if more == 1 { "With 1 guest" } else { "With $more guests" })
+    }
+    if more > 0 { shown.push("$more more") }
+    .Some("With ${listed(shown)}")
+}
+
+// ADR 0017 D61
+/// What Awaaz can do for the call with what its event says.
+pub fn NextCall.promise(titled: bool, invited: Option<str>, people: u64) -> str {
+    match (titled, invited) {
+        (true, .Some(name)) => "If you keep this call, Awaaz gives it this title and $name's name."
+        (false, .Some(name)) => "If you keep this call, Awaaz names $name in it."
+        (true, .None) => if people > 0 {
+            "If you keep this call, Awaaz gives it this title, and can suggest who is who after it."
+        } else {
+            "If you keep this call, Awaaz gives it this title."
+        }
+        (false, .None) => if people > 0 {
+            "If you keep this call, Awaaz can suggest who is who after it."
+        } else {
+            "This meeting has no title and names no one yet."
+        }
+    }
+}
+
+// ADR 0017 D61
+pub fn NextCall.count(meetings: u64) -> str {
+    let count = if meetings == 0 { "No meetings" } else if meetings == 1 { "1 meeting" } else { "$meetings meetings" }
+    "$count, next 7 days"
+}

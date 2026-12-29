@@ -1,0 +1,159 @@
+/// Days, weeks and the texts of dates, in the person's time zone.
+namespace awaaz.models
+
+/// The order and marks a date is written with.
+@derive(Copy, Eq, Show)
+pub enum DateStyle {
+    /// "Tuesday, October 6", "9:41 AM".
+    American
+    /// "Tuesday 6 October", "09:41".
+    British
+}
+
+/// A span of time, its end left out.
+@derive(Copy, Eq, Show)
+pub struct TimeSpan {
+    pub lo_ms: i64
+    pub hi_ms: i64
+}
+
+pub fn TimeSpan.contains(s: TimeSpan, ms: i64) -> bool { s.lo_ms <= ms && ms < s.hi_ms }
+
+priv fn floor_mod(a: i64, b: i64) -> i64 { ((a % b) + b) % b }
+
+/// The Gregorian calendar the pages count days and weeks with.
+pub struct Calendar {
+    pub zone: time.TimeZone
+    pub style: DateStyle = .American
+    pub week_starts: std.time.Weekday = .Sun
+}
+
+pub const DAY_MS: i64 = 86_400_000
+pub const HOUR_MS: i64 = 3_600_000
+pub const MINUTE_MS: i64 = 60_000
+
+pub fn Calendar.utc() -> Calendar { Calendar { zone: time.TimeZone.utc() } }
+
+priv fn Calendar.offset_ms(c: Calendar, ms: i64) -> i64 {
+    c.zone.offset_at(std.i64.div_floor(ms, 1000)).offset_secs.to_i64() * 1000
+}
+
+/// Milliseconds since 1970 on the wall clock.
+priv fn Calendar.wall_ms(c: Calendar, ms: i64) -> i64 { ms + c.offset_ms(ms) }
+
+/// The time a wall clock shows `wall`: the first of two, or the end of the gap a clock change skipped it in.
+priv fn Calendar.from_wall(c: Calendar, wall: i64) -> i64 {
+    match c.zone.resolve_local(std.i64.div_floor(wall, 1000)) {
+        .Unique(zone) => wall - zone.offset_secs.to_i64() * 1000
+        .Ambiguous { earlier, .. } => wall - earlier.offset_secs.to_i64() * 1000
+        .Gap { before, after, .. } => {
+            let late = wall - before.offset_secs.to_i64() * 1000
+            let gap = (after.offset_secs - before.offset_secs).to_i64() * 1000
+            if floor_mod(wall, DAY_MS) == 0 { late - floor_mod(late + after.offset_secs.to_i64() * 1000, gap) } else { late }
+        }
+    }
+}
+
+/// The day number on the wall clock, 1970-01-01 being day 0.
+pub fn Calendar.day_number(c: Calendar, ms: i64) -> i64 { std.i64.div_floor(c.wall_ms(ms), DAY_MS) }
+
+pub fn Calendar.start_of(c: Calendar, day_number: i64) -> i64 { c.from_wall(day_number * DAY_MS) }
+
+pub fn Calendar.start_of_day(c: Calendar, ms: i64) -> i64 { c.start_of(c.day_number(ms)) }
+
+pub fn Calendar.same_day(c: Calendar, one: i64, other: i64) -> bool { c.day_number(one) == c.day_number(other) }
+
+/// `ms` moved by whole days, at the same time on the wall clock.
+pub fn Calendar.add_days(c: Calendar, ms: i64, days: i64) -> i64 { c.from_wall(c.wall_ms(ms) + days * DAY_MS) }
+
+pub fn Calendar.day(c: Calendar, ms: i64) -> TimeSpan {
+    let number = c.day_number(ms)
+    TimeSpan { lo_ms: c.start_of(number), hi_ms: c.start_of(number + 1) }
+}
+
+pub fn Calendar.week(c: Calendar, ms: i64) -> TimeSpan {
+    let number = c.day_number(ms)
+    let since = floor_mod(weekday_number(std.time.weekday(std.time.civil_from_days(number))) - weekday_number(c.week_starts), 7)
+    TimeSpan { lo_ms: c.start_of(number - since), hi_ms: c.start_of(number - since + 7) }
+}
+
+priv fn weekday_number(day: std.time.Weekday) -> i64 {
+    match day { .Mon => 0, .Tue => 1, .Wed => 2, .Thu => 3, .Fri => 4, .Sat => 5, .Sun => 6 }
+}
+
+pub fn Calendar.hour_span(c: Calendar, ms: i64) -> TimeSpan {
+    let lo = ms - floor_mod(c.wall_ms(ms), HOUR_MS)
+    TimeSpan { lo_ms: lo, hi_ms: lo + HOUR_MS }
+}
+
+/// The hour of the day, 0 to 23.
+pub fn Calendar.hour(c: Calendar, ms: i64) -> u64 { (floor_mod(c.wall_ms(ms), DAY_MS) / HOUR_MS).to_u64() }
+
+/// The time `hour` o'clock comes round on the day of `ms`.
+pub fn Calendar.at_hour(c: Calendar, ms: i64, hour: u64) -> i64 { c.from_wall(c.day_number(ms) * DAY_MS + hour.to_i64() * HOUR_MS) }
+
+pub fn Calendar.date(c: Calendar, ms: i64) -> std.time.Date { std.time.civil_from_days(c.day_number(ms)) }
+
+/// "Tuesday, October 6".
+pub fn Calendar.long_day(c: Calendar, ms: i64) -> str {
+    let date = c.date(ms)
+    let weekday = std.time.weekday_long(std.time.weekday(date))
+    let month = std.time.month_long(date.month)
+    match c.style {
+        .American => "${weekday}, ${month} ${date.day.to_i64()}"
+        .British => "${weekday} ${date.day.to_i64()} ${month}"
+    }
+}
+
+/// "Fri, Oct 2", with the year when `with_year`.
+pub fn Calendar.short_day(c: Calendar, ms: i64, with_year: bool) -> str {
+    let date = c.date(ms)
+    let weekday = std.time.weekday_short(std.time.weekday(date))
+    let month = std.time.month_short(date.month)
+    match (c.style, with_year) {
+        (.American, false) => "${weekday}, ${month} ${date.day.to_i64()}"
+        (.American, true) => "${weekday}, ${month} ${date.day.to_i64()}, ${date.year}"
+        (.British, false) => "${weekday} ${date.day.to_i64()} ${month}"
+        (.British, true) => "${weekday}, ${date.day.to_i64()} ${month} ${date.year}"
+    }
+}
+
+/// "9:41 AM", with the narrow space macOS writes before AM and PM.
+pub fn Calendar.time(c: Calendar, ms: i64) -> str {
+    let wall = floor_mod(c.wall_ms(ms), DAY_MS)
+    let hour = wall / HOUR_MS
+    let minute = two_digits(wall % HOUR_MS / MINUTE_MS)
+    match c.style {
+        .American => "${twelve(hour)}:${minute}\u{202F}${half(hour)}"
+        .British => "${two_digits(hour)}:${minute}"
+    }
+}
+
+/// "9 AM".
+pub fn Calendar.hour_label(c: Calendar, ms: i64) -> str {
+    let hour = c.hour(ms).to_i64()
+    match c.style {
+        .American => "${twelve(hour)}\u{202F}${half(hour)}"
+        .British => two_digits(hour)
+    }
+}
+
+priv fn twelve(hour: i64) -> i64 { if hour % 12 == 0 { 12 } else { hour % 12 } }
+
+priv fn half(hour: i64) -> str { if hour < 12 { "AM" } else { "PM" } }
+
+pub fn two_digits(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// The number with commas between its thousands.
+pub fn grouped(n: i64) -> str {
+    if n > -1000 && n < 1000 { return "${n}" }
+    let digits = "${n.unsigned_abs()}"
+    let out = std.text.with_capacity(digits.len() + digits.len() / 3 + 1)
+    if n < 0 { out.push("-") }
+    let bytes: [u8] = digits
+    for i in 0..bytes.len() {
+        if i > 0 && (bytes.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}

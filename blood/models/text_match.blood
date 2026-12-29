@@ -1,0 +1,83 @@
+/// Searching a list's text the way macOS' own search fields do.
+namespace awaaz.models
+
+/// A search ready to be looked for in many texts.
+pub struct Needle {
+    priv folded: Vec<u8>
+    priv skips_marks: bool
+}
+
+/// Looks for `query` without regard to case or accents, as `localizedStandardContains` does.
+pub fn Needle.loose(query: str) -> Needle { Needle.new(query, true) }
+
+/// Looks for `query` without regard to case, as `localizedCaseInsensitiveContains` does.
+pub fn Needle.caseless(query: str) -> Needle { Needle.new(query, false) }
+
+priv fn Needle.new(query: str, skips_marks: bool) -> Needle {
+    let folded: Vec<u8> = []
+    fold_into(mut folded, query, skips_marks)
+    Needle { folded, skips_marks }
+}
+
+pub fn Needle.is_empty(n: Needle) -> bool { n.folded.is_empty() }
+
+/// Whether `text` holds the search; an empty one is in no text.
+pub fn Needle.is_in(n: Needle, text: str) -> bool {
+    let wanted: [u8] = n.folded
+    if wanted.is_empty() { return false }
+    let bytes: [u8] = text
+    if !std.text.is_ascii(text) {
+        let folded: Vec<u8> = Vec.with_capacity(bytes.len())
+        fold_into(mut folded, text, n.skips_marks)
+        return has_lowered(folded, wanted)
+    }
+    has_lowered(bytes, wanted)
+}
+
+/// Whether `bytes` has `wanted` in it, the ASCII capitals of `bytes` read as small letters.
+pub fn has_lowered(bytes: [u8], wanted: [u8]) -> bool {
+    if wanted.len() > bytes.len() { return false }
+    let first = wanted[0]
+    for at in 0..bytes.len() - wanted.len() + 1 {
+        if std.text.ascii_lower(bytes[at]) != first { continue }
+        let matched: u64 = 1
+        while matched < wanted.len() && std.text.ascii_lower(bytes[at + matched]) == wanted[matched] { matched += 1 }
+        if matched == wanted.len() { return true }
+    }
+    false
+}
+
+priv fn fold_into(mut out: Vec<u8>, text: str, skips_marks: bool) {
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes[at] < 0x80 {
+            out.push(std.text.ascii_lower(bytes[at]))
+            at += 1
+            continue
+        }
+        let c = awaaz.meetings.scalar(bytes, at)
+        at += std.text.scalar_len(bytes[at])
+        if skips_marks && c >= 0x300 && c <= 0x36F { continue }
+        let lower = std.text.lower_char(std.text.Char(c))
+        push_scalar(mut out, if skips_marks { awaaz.meetings.base_letter(lower) } else { lower })
+    }
+}
+
+priv fn push_scalar(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+    } else if c < 0x800 {
+        out.push((0xC0 | (c >> 6)).to_u8())
+        out.push((0x80 | (c & 0x3F)).to_u8())
+    } else if c < 0x10000 {
+        out.push((0xE0 | (c >> 12)).to_u8())
+        out.push((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        out.push((0xF0 | (c >> 18)).to_u8())
+        out.push((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        out.push((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push((0x80 | (c & 0x3F)).to_u8())
+    }
+}
