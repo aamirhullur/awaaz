@@ -302,19 +302,19 @@ priv fn EnglishJob.release(move j: EnglishJob) {
     std.sync.Shared.release_mutex(move shelf)
 }
 
-priv fn hear_english(move j: EnglishJob) needs { awaaz.coreml.CoreMl, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
+priv fn hear_english(move j: EnglishJob) needs { awaaz.capture.AudioFiles, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.coreml.CoreMl, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
     let board = j.seat.board()
     let whole = awaaz.hear.new_whole_slot()
     provide {
         std.Log.Null, awaaz.hear.BoardStop(board), ShelfModels(j.shelf), awaaz.hear.WholeHearing(whole), awaaz.hear.NoApple, awaaz.hear.EnglishHearing(whole), awaaz.hear.RoutedRecognizer
-        awaaz.hear.WavFile, PipeWaking(j.wake_fd, EVENT_HEARD)
+        CoreAudioFile, PipeWaking(j.wake_fd, EVENT_HEARD)
     } { awaaz.hear.run_hearing(j.seat) }
     std.sync.Shared.release_mutex(move whole)
     std.sync.Shared.release_mutex(move board)
     j.release()
 }
 
-pub fn start_english_engine(move seat: awaaz.hear.HearSeat, move shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { awaaz.coreml.CoreMl, std.sys.Threads, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
+pub fn start_english_engine(move seat: awaaz.hear.HearSeat, move shelf: std.sync.Shared<std.sync.Mutex<Shelf>>, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { awaaz.capture.AudioFiles, awaaz.capture.Memory, awaaz.capture.Objc, awaaz.coreml.CoreMl, std.sys.Threads, std.sys.Clock, std.sys.Fs, awaaz.appkit.PipeSys } {
     spawned(std.sys.Thread.spawn(EnglishJob { seat, shelf, wake_fd }, { move j => hear_english(move j) }), { move j => j.release() })
 }
 

@@ -23,7 +23,7 @@ STATE
       <work>/deskshot <empty folder> <steps file> light|dark [new]
   deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
   takes awaaz.desk.main for an entry and refuses its layers.
-  macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
+  macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, live_sound.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
   THEY HAVE NEVER BEEN LINKED OR RUN.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
@@ -130,12 +130,10 @@ DIFFERENT FROM THE SWIFT APP
   - The cut model is looked for beside the folder of the English models at each press.
 
 LEFT OUT
-  - Of the shortcut recorder: the alert with Use Anyway, the beep, and the check against the main menu.
-    A shortcut macOS uses is refused under the field instead. An end-to-end run registers none.
+  - Of the shortcut recorder: a click beside the field that hits no control leaves it waiting, where the
+    package ends it at each mouse up outside. A key held down does not beep again. An end-to-end run
+    registers no shortcut and shows no alert.
   - Apple's speech model: no row, and InstallSpeech does nothing. Crash reports and updates.
-  - Other apps' audio is read by awaaz.hear.WavFile, so WAV only; Swift hears all that Core Audio opens.
-  - scripts/bundle.sh does not put the `awaaz` command in the app. A command built by itself takes
-    `--socket "$HOME/Library/Application Support/Awaaz-Blood/remote.sock"`.
   - Of the learning: a watch does not end when only the screen sleeps, the screen locks or another
     person's session comes forward; it ends when the Mac sleeps. A run with the pretend Mac watches
     nothing. Swift's log lines are shorter here.
@@ -160,10 +158,16 @@ LEFT OUT
   - The flags --e2e-now, --e2e-export and --e2e-carry.
 
 TO CHECK ON A MAC
+  - The shortcut alert: that its sheet comes over the Settings window, that Return and Use Anyway answer it,
+    and that the field waits again after it; that the main menu's items are read.
+  - Contents/Helpers/awaaz of the bundle: bundle.sh runs it once and wants "not running" (3). On Linux the
+    same file in the same folders finds the socket's path by the Info.plist above it.
   - Recording: that the keys come to the local monitor and not to the window, and that the tap rests.
   - The download: /usr/bin/aa, the redirect to GitHub's store, and the load after it. Quitting waits for
     the piece of the answer under way (up to a minute on a dead connection), and for a hash or unpacking.
-  - A file from another app is opened again as /dev/fd/<n>, which on macOS shares the asker's position.
+  - A file from another app: CoreAudioFile (live_sound.blood) reads it as /dev/fd/<n>, which on macOS shares
+    the asker's position, so it goes back to the start first, as Swift does. Try m4a, mp3, AIFF and a
+    stereo file. A run without --e2e-models hears a WAV file only.
   - The watcher's reads of another app from its thread, and that the notifications, asked for from that
     thread, reach its pipe; that Aids' pipe wakes it.
   - That VoiceOver says the announcements: AppKit's string constants are looked up with dlsym.

@@ -14,10 +14,13 @@ pub shareable extern service AudioFiles {
     priv fn create(url: Obj, kind: u32, format: StreamDescription, layout: u64, flags: u32, mut file: u64) -> i32 = "ExtAudioFileCreateWithURL"
     // Properties are passed as 32-bit words: a symbol keeps one signature.
     priv fn set(file: u64, property: u32, bytes: u32, @ptr value: [u32]) -> i32 = "ExtAudioFileSetProperty"
-    priv fn get(file: u64, property: u32, mut bytes: u32, mut value: u64) -> i32 = "ExtAudioFileGetProperty"
+    priv fn get(file: u64, property: u32, mut bytes: u32, @ptr mut value: [u32]) -> i32 = "ExtAudioFileGetProperty"
     priv fn set_converter(converter: u64, property: u32, bytes: u32, @ptr value: [u32]) -> i32 = "AudioConverterSetProperty"
     priv fn set_audio_file(file: u64, property: u32, bytes: u32, @ptr value: [u32]) -> i32 = "AudioFileSetProperty"
     priv fn write(file: u64, frames: u32, buffers: OneBuffer) -> i32 = "ExtAudioFileWrite"
+    priv fn open(url: Obj, mut file: u64) -> i32 = "ExtAudioFileOpenURL"
+    priv fn read(file: u64, mut frames: u32, mut buffers: OneBuffer) -> i32 = "ExtAudioFileRead"
+    priv fn seek(fd: i32, to: i64, from: i32) -> i64 = "lseek"
     priv fn dispose(file: u64) -> i32 = "ExtAudioFileDispose"
     priv fn copy_samples(@ptr from: [i16], to: u64, bytes: u64) = "bcopy"
 }
@@ -69,6 +72,9 @@ pub layer LiveTakeFile: awaaz.audio.TakeFile needs { AudioFiles, Memory, Objc } 
     fn close(file: u64) { let _ = AudioFiles.dispose(file) }
 }
 
+/// A 64-bit property from the two words it was read as.
+priv fn wide(words: [u32]) -> u64 { words[0].to_u64() | (words[1].to_u64() << 32) }
+
 /// Why the encoder refused its settings.
 priv fn configure_encoder(file: u64, rate: f64) -> Option<str> needs { AudioFiles } {
     let client = rate.to_bits()
@@ -76,9 +82,10 @@ priv fn configure_encoder(file: u64, rate: f64) -> Option<str> needs { AudioFile
     let words = [(client & 0xFFFF_FFFF).to_u32(), (client >> 32).to_u32(), LINEAR_PCM, INTEGER_PACKED, 2, 1, 2, 1, 16, 0]
     let status = AudioFiles.set(file, CLIENT_FORMAT, 40, words)
     if status != 0 { return .Some("client format failed: $status") }
-    let encoder: u64 = 0
+    let word = [0u32, 0u32]
     let bytes: u32 = 8
-    status = AudioFiles.get(file, ENCODER, mut bytes, mut encoder)
+    status = AudioFiles.get(file, ENCODER, mut bytes, mut word)
+    let encoder = wide(word)
     if status != 0 { return .Some("encoder failed: $status") }
     if encoder == 0 { return .Some("no encoder") }
     status = AudioFiles.set_converter(encoder, ENCODE_BIT_RATE, 4, [awaaz.audio.RECORDER_BIT_RATE])
@@ -86,9 +93,9 @@ priv fn configure_encoder(file: u64, rate: f64) -> Option<str> needs { AudioFile
     // ADR 0003 D119
     status = AudioFiles.set(file, ENCODER_CONFIG, 8, [0u32, 0u32])
     if status != 0 { return .Some("encoder config failed: $status") }
-    let audio_file: u64 = 0
     bytes = 8
-    status = AudioFiles.get(file, AUDIO_FILE, mut bytes, mut audio_file)
+    status = AudioFiles.get(file, AUDIO_FILE, mut bytes, mut word)
+    let audio_file = wide(word)
     if status != 0 { return .Some("audio file failed: $status") }
     if audio_file == 0 { return .Some("no audio file") }
     let reserved = awaaz.audio.RECORDER_RESERVED_SECONDS.to_bits()

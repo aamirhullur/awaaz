@@ -2,7 +2,7 @@ awaaz.hear: the thread that owns the speech engine, and the layers that join the
 
 Ported:
 Sources/Awaaz/Take/LiveEngine.swift     routed_recognizer.blood (which engine hears a language), english_hearing.blood (the engine as SpeechRecognizing, PieceHearing and WholeTakeHearing), loading.blood (loads, tried again as the engine's rules say)
-Sources/Awaaz/Take/FileFeed.swift       file_feed.blood. Files are read through the service AudioFileReading; its only layer reads WAV.
+Sources/Awaaz/Take/FileFeed.swift       file_feed.blood. Files are read through the service AudioFileReading; WavFile here, and awaaz.desk.CoreAudioFile on the Mac.
 Added: hearing.blood, the requests, the answers and the body of the thread.
 
 Two threads. One hears: live windows, whole-take windows, files and pieces take turns on it. The other loads models, so a take pressed during a load is refused at once.
@@ -15,7 +15,6 @@ Differences from Swift
 
 Not done
 - No layer loads the CoreML models: EngineLoading has only fakes. Nothing here has heard speech, and nothing has run on a Mac.
-- No layer reads m4a, mp3 or any other file than WAV.
 - No layer calls Apple's recognizer: NoApple refuses every language but English.
 - No layer of awaaz.speech.Waking posts to the app's loop.
 - Nothing starts these threads or the download's in the app.
