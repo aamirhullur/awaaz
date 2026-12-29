@@ -138,6 +138,7 @@ public final class MicrophoneCapture: AudioCapturing {
     private let bridgeDevice: @Sendable (AudioDevice) -> AudioDevice?
     private let authorization: @Sendable () -> AVAuthorizationStatus
     private let next: Chooser
+    private let systemDefault: @Sendable () -> AudioDevice?
     private let tail: @Sendable (AudioDevice) -> ReleaseTail
     private let stopLimit: DispatchTimeInterval
     // ADR 0013 D100
@@ -149,13 +150,16 @@ public final class MicrophoneCapture: AudioCapturing {
             open: { device throws(CaptureError) in try DeviceInput(device: device.id) },
             bridge: AudioDevices.bridge(for:),
             authorization: { AVCaptureDevice.authorizationStatus(for: .audio) },
-            next: AudioDevices.next(priority:without:), tail: Self.tail(for:))
+            next: AudioDevices.next(priority:without:),
+            systemDefault: { AudioDevices.inputs().first(where: \.isDefault) },
+            tail: Self.tail(for:))
     }
 
     init(
         open: @escaping Opener, bridge: @escaping @Sendable (AudioDevice) -> AudioDevice?,
         authorization: @escaping @Sendable () -> AVAuthorizationStatus,
         next: @escaping Chooser = { _, _ in nil },
+        systemDefault: @escaping @Sendable () -> AudioDevice? = { nil },
         tail: @escaping @Sendable (AudioDevice) -> ReleaseTail = { _ in .fixed(.zero) },
         stopLimit: DispatchTimeInterval = MicrophoneCapture.stopLimit,
         clock: any Clock<Duration> = ContinuousClock(),
@@ -165,6 +169,7 @@ public final class MicrophoneCapture: AudioCapturing {
         bridgeDevice = bridge
         self.authorization = authorization
         self.next = next
+        self.systemDefault = systemDefault
         self.tail = tail
         self.stopLimit = stopLimit
         self.clock = clock
@@ -262,7 +267,7 @@ public final class MicrophoneCapture: AudioCapturing {
         guard status == .authorized else {
             throw CaptureError.microphoneNotAuthorized(status)
         }
-        guard let device = device ?? AudioDevices.inputs().first(where: \.isDefault) else {
+        guard let device = device ?? systemDefault() else {
             throw CaptureError.engineFailed("no input device")
         }
         let isIdle = state.withLock { state -> Bool in
