@@ -120,3 +120,29 @@ test "the text settles when its last word stops changing" {
     let last = text.words[text.words.len() - 1].appear_start_ms ?? 0
     assert end == last + WordMotion.SETTLE_IN.duration_ms
 }
+
+test "a partial result read from where the last one ended shows as one read whole" {
+    let pieces: [str; 9] = ["Hel", "lo", " there", ",", " we", " ", "'ll go", "\u{0301}", "  on\n"]
+    let kept = PreviewText {}
+    let whole = PreviewText {}
+    let committed = ""
+    let seed: u64 = 7
+    for round in 0i64..400 {
+        seed = (seed * 48_271) % 2_147_483_647
+        if seed % 31 == 0 { committed = "" }
+        if seed % 3 != 0 { committed.push(pieces[seed / 7 % 9]) }
+        let volatile = pieces[seed / 11 % 9]
+        if seed % 53 == 0 {
+            kept.firm_all(round * 10, WordMotion.FIRM)
+            whole.firm_all(round * 10, WordMotion.FIRM)
+        }
+        if seed % 97 == 0 {
+            kept.write("Hello there", true, round * 10, WordMotion.SETTLE_OUT, WordMotion.SETTLE_IN)
+            whole.write("Hello there", true, round * 10, WordMotion.SETTLE_OUT, WordMotion.SETTLE_IN)
+        }
+        whole.heard = ""
+        kept.show(committed, volatile, round * 10, WordMotion.FIRM, WordMotion.ARRIVE)
+        whole.show(committed, volatile, round * 10, WordMotion.FIRM, WordMotion.ARRIVE)
+        assert kept.words == whole.words
+    }
+}

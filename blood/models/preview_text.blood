@@ -10,7 +10,13 @@ pub struct PreviewText {
     leaving_ends_ms: i64 = NEVER
     priv base: Option<Vec<PreviewText.Word>> = .None
     priv is_settling: bool = false
+    /// The text last committed, and its last word: a partial result that begins with the same text is read again only from there.
+    priv heard: str = ""
+    priv resume: Resume = Resume {}
 }
+
+@derive(Copy, Eq, Show)
+priv struct Resume { word: u64 = 0, at: u64 = 0 }
 
 // ADR 0011 D277
 /// One word with the whitespace before it.
@@ -104,18 +110,29 @@ pub fn PreviewText.reset(mut t: PreviewText) { t = PreviewText {} }
 pub fn PreviewText.show(
     mut t: PreviewText, committed: str, volatile: str, now_ms: i64, firm: WordMotion, arrive: WordMotion
 ) {
-    let line = std.text.with_capacity(committed.len() + volatile.len() + 1)
-    line.push(committed)
+    let resume = t.resume
+    if t.heard.is_empty() || !committed.starts_with(t.heard) || resume.word >= t.words.len() {
+        resume = Resume {}
+        t.heard = committed.clone()
+    } else if committed.len() > t.heard.len() {
+        t.heard.push(committed[t.heard.len()..])
+    }
+    // Every place below counts from `resume.at`.
+    let begins = resume.at
+    let committed_len = committed.len() - begins
+    let line = std.text.with_capacity(committed_len + volatile.len() + 1)
+    line.push(committed[begins..])
     if !committed.is_empty() && !volatile.is_empty() && !ends_in_space(committed) && bare_at(volatile) == 0 {
         line.push(" ")
     }
     line.push(volatile)
-    let index: u64 = 0
+    let index = resume.word
     let firming: i64 = 0
     let arriving: i64 = 0
-    let at = bare_at(line)
+    let at = if resume.word > 0 { 0 } else { bare_at(line) }
     while next_word(line, at) is .Some(found) {
-        let is_volatile = found.1 >= committed.len()
+        let is_volatile = found.1 >= committed_len
+        if !is_volatile { resume = Resume { word: index, at: begins + found.0 } }
         at = found.2
         if index == t.words.len() {
             t.words.push(PreviewText.Word {
@@ -139,6 +156,7 @@ pub fn PreviewText.show(
         index += 1
     }
     t.words.truncate(index)
+    t.resume = resume
 }
 
 priv fn ends_in_space(text: str) -> bool {
@@ -168,12 +186,12 @@ pub fn PreviewText.firm_all(mut t: PreviewText, now_ms: i64, firm: WordMotion) {
 pub fn PreviewText.write(
     mut t: PreviewText, text: str, is_final: bool, now_ms: i64, out: WordMotion, arrival: WordMotion
 ) {
-    if t.base is .None { t.base = .Some(t.words.clone()) }
     let target = PreviewText.tokenize(text)
     if !t.is_settling {
-        let base = t.base.clone() ?? []
-        let .Some(diverges) = PreviewText.divergence(target, base, is_final) else { return }
+        if t.base is .None { t.base = .Some(t.words.clone()) }
+        let .Some(diverges) = settling_from(t, target, is_final) else { return }
         t.is_settling = true
+        let base = std.mem.take(mut t.base) ?? []
         let departing = (base.len() - diverges).to_i64()
         for i in diverges..base.len() {
             base[i].leave_start_ms = .Some(now_ms + (i - diverges).to_i64() * out.stagger_ms)
@@ -182,6 +200,7 @@ pub fn PreviewText.write(
         t.leaving = move base
         t.leaving_ends_ms = if departing > 0 { now_ms + (departing - 1) * out.stagger_ms + out.duration_ms } else { now_ms }
     }
+    t.resume = Resume {}
     let previous = NEVER
     if !t.words.is_empty() { previous = t.words[t.words.len() - 1].appear_start_ms ?? NEVER }
     for index in 0..target.len() {
@@ -194,6 +213,10 @@ pub fn PreviewText.write(
         previous = start
     }
     t.words.truncate(target.len())
+}
+
+priv fn settling_from(t: PreviewText, target: [view str], is_final: bool) -> Option<u64> {
+    if t.base is .Some(base) { PreviewText.divergence(target, base, is_final) } else { .None }
 }
 
 // ADR 0011 D443
