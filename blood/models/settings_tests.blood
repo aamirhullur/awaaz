@@ -190,8 +190,7 @@ test "days and weeks follow the wall clock" {
 
 test "a day a clock changes on is an hour longer or shorter" {
     provide { std.sys.SystemFs } {
-        let .Ok(zone) = (try time.load_system("Europe/London")) else { assert false; return }
-        let c = Calendar { zone }
+        let c = Calendar { zone: time.load_system("Europe/London")? }
         // 25 October 2026, when the clocks go back, and 28 March 2027, when they go forward.
         let autumn = c.day(1792929600000)
         assert autumn.hi_ms - autumn.lo_ms == 25 * HOUR_MS

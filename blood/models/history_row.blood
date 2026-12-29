@@ -1,0 +1,315 @@
+/// The takes the Takes page lists, by day.
+namespace awaaz.models
+
+@derive(Copy, Eq, Show)
+pub enum HistoryMode { Dictate, Raw, Rewrite }
+
+pub fn HistoryMode.badge(m: HistoryMode) -> Option<str> {
+    match m { .Dictate => .None, .Raw => .Some("Raw"), .Rewrite => .Some("Rewrite") }
+}
+
+/// One take as a row shows it.
+@derive(Eq)
+pub struct HistoryRow {
+    pub id: std.Uuid
+    pub started_at_ms: i64
+    pub duration_ms: i64
+    pub final_text: str
+    pub raw_text: str
+    pub app_name: Option<str>
+    pub app_bundle_id: Option<str>
+    pub window_title: Option<str>
+    pub mode: HistoryMode
+    pub has_audio: bool
+    // ADR 0007 D16
+    pub levels: Vec<u8>
+    pub word_count: i64
+    // ADR 0007 D17
+    pub microphone: Option<str>
+    pub microphone_transport: Option<awaaz.audio.Transport>
+    // ADR 0003 D1
+    pub bridged_ms: Option<i64>
+    pub dictionary_changes: Vec<awaaz.core.DictionaryChange>
+    pub did_not_land: bool
+    pub landing: Option<awaaz.core.Landing>
+}
+
+pub const HistoryRow.SHORT_TAKE_MS: i64 = 5000
+
+const TRANSPORTS: [awaaz.audio.Transport; 6] = [.BuiltIn, .Usb, .Bluetooth, .Continuity, .Virtual, .Other]
+
+priv fn transport_named(name: str) -> Option<awaaz.audio.Transport> {
+    for one in TRANSPORTS { if one.name() == name { return .Some(one) } }
+    .None
+}
+
+pub fn HistoryRow.new(move record: awaaz.store.TakeRecord) -> HistoryRow {
+    let awaaz.store.TakeRecord {
+        id, started_at_ms, duration_ms, raw_text, final_text, mode, app_bundle_id, app_name, window_title, audio_path, receipt, levels,
+        microphone, microphone_transport, bridged_ms, dictionary_changes, landing, ..
+    } = move record
+    let word_count = awaaz.store.TakeStats.word_count(final_text)
+    let transport: Option<awaaz.audio.Transport> = match microphone_transport { .Some(name) => transport_named(name), .None => .None }
+    HistoryRow {
+        id
+        started_at_ms
+        duration_ms
+        did_not_land: receipt is .None && word_count > 0
+        final_text
+        raw_text
+        app_name
+        app_bundle_id
+        window_title
+        mode: match mode { .Dictate => .Dictate, .Raw => .Raw, .Rewrite(_) => .Rewrite }
+        has_audio: audio_path is .Some(_)
+        levels
+        word_count
+        microphone
+        microphone_transport: transport
+        bridged_ms
+        dictionary_changes
+        landing
+    }
+}
+
+pub fn HistoryRow.duration_label(r: HistoryRow) -> str { "${(r.duration_ms + 500) / 1000} s" }
+
+pub fn HistoryRow.app_label(r: HistoryRow) -> view str from { r } { if r.app_name is .Some(name) { name } else { "Unknown" } }
+
+pub fn HistoryRow.is_short(r: HistoryRow) -> bool { r.duration_ms < HistoryRow.SHORT_TAKE_MS }
+
+/// The microphone, how it was connected when it was not the Mac's own, and the start of the take the Mac's microphone carried.
+pub fn HistoryRow.microphone_label(r: HistoryRow) -> Option<str> {
+    let .Some(microphone) = r.microphone else { return .None }
+    let label = microphone.clone()
+    if r.microphone_transport is .Some(transport) {
+        // ADR 0011 D152
+        let kind = match transport {
+            .BuiltIn => ""
+            .Usb => ", USB"
+            .Bluetooth => ", Bluetooth"
+            .Continuity => ", Continuity"
+            .Virtual => ", Virtual"
+            .Other => ", External"
+        }
+        label.push(kind)
+    }
+    let tenths = ((r.bridged_ms ?? 0) + 50) / 100
+    if tenths > 0 { label.push(" (first ${tenths / 10}.${tenths % 10} s on the Mac mic)") }
+    .Some(label)
+}
+
+/// Which picture marks a take not heard on the Mac's own microphone.
+@derive(Copy, Eq, Show)
+pub enum MicrophoneSymbol { Headset, Microphone }
+
+pub fn HistoryRow.microphone_symbol(r: HistoryRow) -> Option<MicrophoneSymbol> {
+    match r.microphone_transport {
+        .None | .Some(.BuiltIn) => .None
+        .Some(.Bluetooth) => .Some(.Headset)
+        .Some(.Usb | .Continuity | .Virtual | .Other) => .Some(.Microphone)
+    }
+}
+
+/// Which takes a day lists.
+@derive(Eq, Hash, Show)
+pub enum HistoryFilter {
+    All
+    App(str)
+    Missed
+}
+
+pub fn HistoryFilter.admits(f: HistoryFilter, row: HistoryRow) -> bool {
+    match f {
+        .All => true
+        .App(label) => row.app_label() == label
+        .Missed => row.did_not_land
+    }
+}
+
+/// One choice of the filter menu.
+@derive(Eq, Show)
+pub struct HistoryChip {
+    pub filter: HistoryFilter
+    pub count: u64
+}
+
+pub fn HistoryChip.accessibility_key(c: HistoryChip) -> str {
+    match c.filter { .All => "all", .App(label) => "app.$label", .Missed => "missed" }
+}
+
+pub fn HistoryChip.title(c: HistoryChip) -> str {
+    match c.filter { .All => "All", .App(label) => label.clone(), .Missed => "Did not land" }
+}
+
+pub fn HistoryChip.menu_title(c: HistoryChip) -> str { if c.filter is .All { "All apps" } else { "${c.title()} (${c.count})" } }
+
+/// What a day's takes add up to.
+@derive(Copy, Eq, Show)
+pub struct HistoryDayStats {
+    pub takes: i64 = 0
+    pub words: i64 = 0
+    pub speaking_ms: i64 = 0
+}
+
+pub fn HistoryDayStats.add(mut s: HistoryDayStats, row: HistoryRow) {
+    s.takes += 1
+    s.words += row.word_count
+    s.speaking_ms += row.duration_ms
+}
+
+pub fn HistoryDayStats.meta_line(s: HistoryDayStats) -> str {
+    let takes = if s.takes == 1 { "1 take" } else { "${grouped(s.takes)} takes" }
+    let words = if s.words == 1 { "1 word" } else { "${grouped(s.words)} words" }
+    "$takes, $words, ${s.speaking_label()} of speaking"
+}
+
+pub fn HistoryDayStats.speaking_label(s: HistoryDayStats) -> str {
+    let seconds = (s.speaking_ms + 500) / 1000
+    if seconds < 60 { return "$seconds s" }
+    let rest = seconds % 60
+    if rest == 0 { "${seconds / 60} min" } else { "${seconds / 60} min $rest s" }
+}
+
+// ADR 0011 D126
+/// Which way the shown day moved.
+@derive(Copy, Eq, Show)
+pub enum HistoryDayDirection { Previous, Next }
+
+pub fn HistoryDayDirection.of(old_ms: i64, new_ms: i64) -> Option<HistoryDayDirection> {
+    if new_ms == old_ms { .None } else if new_ms < old_ms { .Some(.Previous) } else { .Some(.Next) }
+}
+
+/// An hour or more between two takes of a day in which nothing was said.
+@derive(Eq, Show)
+pub struct HistoryQuietGap {
+    /// The take after it.
+    pub id: std.Uuid
+    pub label: str
+}
+
+pub const HistoryQuietGap.MINIMUM_MINUTES: i64 = 60
+
+/// The gap from `earlier`'s end to `later`'s start, when they are in one day and it is long enough.
+pub fn HistoryQuietGap.of(earlier: HistoryRow, later: HistoryRow, calendar: Calendar) -> Option<HistoryQuietGap> {
+    let minutes = std.i64.div_floor(later.started_at_ms - earlier.started_at_ms - earlier.duration_ms, MINUTE_MS)
+    if minutes < HistoryQuietGap.MINIMUM_MINUTES || !calendar.same_day(earlier.started_at_ms, later.started_at_ms) { return .None }
+    let rest = minutes % 60
+    .Some(HistoryQuietGap { id: later.id, label: if rest == 0 { "${minutes / 60} h quiet" } else { "${minutes / 60} h $rest m quiet" } })
+}
+
+/// One line of a day: a take, by its place in the model's list, or the quiet before it.
+@derive(Eq, Show)
+pub enum HistoryEntry {
+    Take(u64)
+    Quiet(HistoryQuietGap)
+}
+
+/// A day of the list, with its takes by their places in the model's list.
+@derive(Eq, Show)
+pub struct HistorySection {
+    // ADR 0011 D153
+    pub day_ms: i64
+    pub title: str
+    pub rows: Vec<u64>
+    pub entries: Vec<HistoryEntry>
+}
+
+pub fn HistorySection.title_of(day_ms: i64, today_ms: i64, calendar: Calendar) -> str {
+    let back = calendar.day_number(today_ms) - calendar.day_number(day_ms)
+    if back == 0 { "Today" } else if back == 1 { "Yesterday" } else { calendar.long_day(day_ms) }
+}
+
+/// Which take the page's header follows: the top one in view, unless the header itself moved the list.
+pub struct DayTracker {
+    priv visible: Set<std.Uuid>
+    priv header_leads: bool
+}
+
+pub fn DayTracker.new() -> DayTracker { DayTracker { visible: Set.new(), header_leads: false } }
+
+pub fn DayTracker.header_scrolled(mut t: DayTracker) { t.header_leads = true }
+
+pub fn DayTracker.list_scrolled(mut t: DayTracker, rows: [HistoryRow]) -> Option<std.Uuid> {
+    if !t.header_leads { return .None }
+    t.header_leads = false
+    t.top(rows)
+}
+
+pub fn DayTracker.row(mut t: DayTracker, id: std.Uuid, is_visible: bool, rows: [HistoryRow]) -> Option<std.Uuid> {
+    if is_visible { t.visible.insert(id) } else { t.visible.remove(id) }
+    t.top(rows)
+}
+
+priv fn DayTracker.top(t: DayTracker, rows: [HistoryRow]) -> Option<std.Uuid> {
+    if t.header_leads { return .None }
+    for row in rows { if t.visible.contains(row.id) { return .Some(row.id) } }
+    .None
+}
+
+// ADR 0011 D123
+/// The days two fingers moved over a day's header show, once for each swipe.
+pub struct DaySwipe {
+    priv travel: f64 = 0.0
+    priv has_moved: bool = false
+}
+
+pub const DaySwipe.THRESHOLD: f64 = 40.0
+
+// ADR 0011 D125
+pub fn DaySwipe.step(travel: f64) -> Option<i64> {
+    if travel.abs() <= DaySwipe.THRESHOLD { .None } else if travel < 0.0 { .Some(1) } else { .Some(-1) }
+}
+
+pub fn DaySwipe.began(mut s: DaySwipe) { s = DaySwipe {} }
+
+/// A movement of the fingers, and the day it shows; one more up and down than across is the list's.
+pub fn DaySwipe.moved(mut s: DaySwipe, dx: f64, dy: f64) -> Option<i64> {
+    if dx.abs() <= dy.abs() { return .None }
+    s.travel += dx
+    if s.has_moved { return .None }
+    let step = DaySwipe.step(s.travel)
+    if step is .Some(_) { s.has_moved = true }
+    step
+}
+
+/// A question before something that cannot be undone.
+@derive(Eq, Show)
+pub struct Confirmation {
+    pub title: str
+    pub message: str
+    pub confirm_title: str
+}
+
+pub fn retention_title(r: awaaz.core.TakeRetention) -> str {
+    match r {
+        .Forever => "Forever"
+        .ThirtyDays => "30 days"
+        .SevenDays => "7 days"
+        .OneDay => "24 hours"
+        .DontKeep => "Don't keep"
+    }
+}
+
+priv fn retention_age(r: awaaz.core.TakeRetention) -> Option<str> { if r is .Forever | .DontKeep { .None } else { .Some(retention_title(r)) } }
+
+pub fn retention_summary(r: awaaz.core.TakeRetention) -> str {
+    match r {
+        .Forever => "Takes and their audio stay until you delete them."
+        .ThirtyDays | .SevenDays | .OneDay => "Takes older than ${retention_title(r)} are deleted with their audio."
+        .DontKeep => "Each take is deleted once the next one lands, and the last one at quit."
+    }
+}
+
+/// What is asked before a shorter time to keep takes deletes `count` of them.
+pub fn keep_takes_question(retention: awaaz.core.TakeRetention, count: u64) -> Confirmation {
+    let takes = if count == 1 { "1 take" } else { "$count takes" }
+    let age = retention_age(retention)
+    let title = if age is .Some(age) { "Delete $takes older than $age?" } else { "Delete $takes?" }
+    let later = if age is .Some(age) { "later takes go once they are $age old" } else { "from now on each take goes once the next one lands" }
+    Confirmation {
+        title
+        message: "Their text and audio are removed, and $later. Your dictionary stays. This cannot be undone."
+        confirm_title: "Delete"
+    }
+}

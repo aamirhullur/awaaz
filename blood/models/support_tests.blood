@@ -1,0 +1,107 @@
+namespace awaaz.models
+
+/// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live }
+
+/// What a test may do with a store and the folder it is in.
+bundle Hands = { awaaz.store.StoreHost, std.sys.Env }
+
+/// A store in a new folder of its own, `store` inside `dir`.
+linear struct Desk { dir: std.r#test.TempDir, store: awaaz.store.TakeStore, key: awaaz.store.DataKey }
+
+fn Desk.new() -> Desk needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let key = awaaz.store.DataKey.random()?
+    let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), key, true)?
+    Desk { dir, store, key }
+}
+
+fn Desk.release(move d: Desk) needs { Hands } {
+    let Desk { dir, store, .. } = move d
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+fn Desk.path(d: Desk, name: str) -> str { std.path.join(d.dir.path(), name) }
+
+fn Desk.audio_file(d: Desk, id: std.Uuid) -> str { std.path.join(d.path("store"), awaaz.store.audio_path(id)) }
+
+fn Desk.script(d: Desk, sql: str) needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    d.store.queue.write<()> { mut tx => try { tx.script(sql)? } }?
+}
+
+fn Desk.table(d: Desk, sql: str) -> Vec<str> needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    let rows = d.store.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch(sql, [])? } }?
+    let out: Vec<str> = []
+    for row in 0..rows.len() { out.push(rows.text(row, 0)) }
+    out
+}
+
+/// 6 October 2026 in the afternoon, the tests' now, and the midnights around it.
+const AFTERNOON: i64 = MIDNIGHT + 14 * HOUR_MS
+const MIDNIGHT: i64 = 1_791_244_800_000
+/// 23:00 the day before.
+const LATE_YESTERDAY: i64 = MIDNIGHT - HOUR_MS
+
+/// A take whose heard and written text are both `text`.
+fn said(started_at_ms: i64, text: str) -> awaaz.store.TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    awaaz.store.TakeRecord { id: std.Uuid.v4()?, started_at_ms, duration_ms: 2000, raw_text: text.clone(), final_text: text.clone(), mode: .Dictate }
+}
+
+fn said_in(app: str, started_at_ms: i64, text: str) -> awaaz.store.TakeRecord needs { std.sys.Random } fails { std.os.Errno } {
+    let take = said(started_at_ms, text)?
+    take.app_name = .Some(app.clone())
+    take
+}
+
+/// Saves `count` takes a minute apart, the newest at `newest_ms`.
+fn Desk.save_takes(d: Desk, count: i64, newest_ms: i64) needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    for index in 0i64..count { d.store.save(said(newest_ms - index * MINUTE_MS, "take $index")?, .None)? }
+}
+
+/// The page over the desk's store, just opened.
+fn Desk.page(d: Desk, now_ms: i64) -> HistoryModel needs { awaaz.store.StoreHost } {
+    let history = HistoryModel.new(Calendar.utc(), now_ms)
+    history.reload(.Some(d.store), now_ms)
+    history
+}
+
+fn Desk.set_query(d: Desk, mut history: HistoryModel, query: str) needs { awaaz.store.StoreHost } { history.set_query(.Some(d.store), query, AFTERNOON) }
+fn Desk.finish_search(d: Desk, mut history: HistoryModel) needs { awaaz.store.StoreHost } { history.finish_search(.Some(d.store), AFTERNOON) }
+
+/// Types a search and waits for its answer.
+fn Desk.search(d: Desk, mut history: HistoryModel, query: str) needs { awaaz.store.StoreHost } {
+    d.set_query(mut history, query)
+    d.finish_search(mut history)
+}
+
+/// Deletes all history with its audio.
+fn Desk.delete_all(d: Desk, mut history: HistoryModel) needs { awaaz.store.StoreHost } {
+    history.delete_all(.Some(d.store), d.key, AFTERNOON)
+    history.audio_removed(.Some(d.store), try d.store.remove_deleted_audio(|| ()), AFTERNOON)
+}
+
+fn row_ids(rows: [HistoryRow]) -> Vec<std.Uuid> { rows[0..].to_vec().map { row => row.id } }
+fn HistoryModel.filtered_ids(m: HistoryModel) -> Vec<std.Uuid> { m.filtered.map { place => m.at(place).id } }
+fn HistoryModel.selected_id(m: HistoryModel) -> Option<std.Uuid> { if m.selected() is .Some(place) { .Some(m.at(place).id) } else { .None } }
+
+fn set_of(ids: [std.Uuid]) -> Set<std.Uuid> {
+    let out: Set<std.Uuid> = Set.new()
+    for id in ids { out.insert(id) }
+    out
+}
+
+fn same_set(a: Set<std.Uuid>, b: Set<std.Uuid>) -> bool {
+    for id in a.items_view() { if !b.contains(id) { return false } }
+    a.len() == b.len()
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Puts a folder with something in it where a file is wanted, which stops both a write and a removal, as a folder without the write permission does for anyone but root.
+fn obstruct(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = try std.sys.Fs.remove(path)
+    std.sys.Fs.create_dir(path)?
+    std.sys.Fs.write(std.path.join(path, "held"), [1])?
+}

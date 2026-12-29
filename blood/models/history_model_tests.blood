@@ -1,0 +1,695 @@
+namespace awaaz.models
+
+const LIMIT: u64 = HistoryModel.LIMIT
+const DAY_COUNT: i64 = 200
+
+fn starts(text: Option<str>, prefix: str) -> bool { if text is .Some(text) { text.starts_with(prefix) } else { false } }
+
+test "a new day reads the stats of the new day" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let late_night = MIDNIGHT + DAY_MS - MINUTE_MS
+        desk.save_takes(1, late_night - MINUTE_MS)?
+        let history = desk.page(late_night)
+        assert (history.today_stats is .Some(stats) && stats.takes == 1)
+        let morning = late_night + 2 * MINUTE_MS
+        history.day_changed(.Some(desk.store), morning)
+        assert (history.today_stats is .Some(stats) && stats.covers(morning) && stats.takes == 0)
+        assert history.missed_today_count() == 0
+    }
+}
+
+test "a new day keeps the takes listed and the selection" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let late_night = MIDNIGHT + DAY_MS - MINUTE_MS
+        desk.save_takes(DAY_COUNT + 50, late_night - MINUTE_MS)?
+        let history = desk.page(late_night)
+        let listed = row_ids(history.rows)
+        assert listed.len() == LIMIT + 50
+        let oldest = listed[listed.len() - 1]
+        history.select(oldest, false)
+        assert history.sections[0].title == "Today"
+        let morning = late_night + 2 * MINUTE_MS
+        history.day_changed(.Some(desk.store), morning)
+        assert history.selected_id() == .Some(oldest)
+        assert row_ids(history.rows) == listed
+        assert (history.today_stats is .Some(stats) && stats.covers(morning) && stats.takes == 0)
+        assert history.missed_today_count() == 0
+        assert history.sections[0].title == "Yesterday"
+        assert history.shown_day_title().starts_with("Yesterday")
+        assert history.can_show_next_day()
+    }
+}
+
+test "a reload after a missed midnight names the new day" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let late_night = MIDNIGHT + DAY_MS - MINUTE_MS
+        desk.save_takes(3, late_night - MINUTE_MS)?
+        let history = desk.page(late_night)
+        assert history.sections[0].title == "Today"
+        history.reload(.Some(desk.store), late_night + 2 * MINUTE_MS)
+        assert history.sections[0].title == "Yesterday"
+        assert history.can_show_next_day()
+    }
+}
+
+test "a long day is listed whole" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let noon = MIDNIGHT + 12 * HOUR_MS
+        desk.save_takes(DAY_COUNT + 50, noon)?
+        desk.save_takes(3, noon - DAY_MS)?
+        let history = desk.page(AFTERNOON)
+        assert history.rows.len() == LIMIT + 50
+        assert history.has_older
+    }
+}
+
+test "the end of the list reads older takes and a reload keeps them" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(DAY_COUNT + 30, LATE_YESTERDAY)?
+        let history = desk.page(AFTERNOON)
+        assert history.rows.len() == LIMIT
+        assert history.has_older
+        history.load_older(.Some(desk.store), AFTERNOON)
+        assert history.rows.len() == LIMIT + 30
+        assert !history.has_older
+        history.reload(.Some(desk.store), AFTERNOON)
+        assert history.rows.len() == LIMIT + 30
+    }
+}
+
+test "the header reaches a day older than the list" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(DAY_COUNT, LATE_YESTERDAY)?
+        desk.save_takes(2, MIDNIGHT - 3 * DAY_MS)?
+        let history = desk.page(AFTERNOON)
+        assert history.rows.len() == LIMIT
+        history.show(.Some(desk.store), MIDNIGHT - 3 * DAY_MS - MINUTE_MS, AFTERNOON)
+        assert history.rows.len() == LIMIT + 2
+    }
+}
+
+test "a search reaches takes older than the list" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(DAY_COUNT + 30, LATE_YESTERDAY)?
+        let old = said_in("Notes", LATE_YESTERDAY - 90 * DAY_MS, "the Marrakesh trip")?
+        old.final_text = "The Marrakesh trip, 100% booked."
+        desk.store.save(old, .None)?
+        let history = desk.page(AFTERNOON)
+        assert history.rows.len() == LIMIT
+        desk.search(mut history, "marrakesh")
+        assert history.filtered_ids() == [old.id]
+        history.select(old.id, false)
+        assert history.selected_id() == .Some(old.id)
+        history.reload(.Some(desk.store), AFTERNOON)
+        assert history.selected_id() == .Some(old.id)
+
+        desk.search(mut history, "100%")
+        assert history.filtered_ids() == [old.id]
+        desk.search(mut history, "1%d")
+        assert history.filtered.is_empty()
+
+        desk.set_query(mut history, "")
+        assert history.found.is_empty()
+        assert history.selected() is .None
+        assert history.calendar.same_day(history.shown_day_ms, LATE_YESTERDAY)
+    }
+}
+
+test "a search reads its older matches a page at a time" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(2 * DAY_COUNT + 30, LATE_YESTERDAY)?
+        let history = desk.page(AFTERNOON)
+        desk.search(mut history, "take")
+        assert history.filtered.len() == 2 * LIMIT
+        assert history.found_has_older
+        history.load_older(.Some(desk.store), AFTERNOON)
+        assert history.filtered.len() == 2 * LIMIT
+        desk.finish_search(mut history)
+        assert history.filtered.len() == 2 * LIMIT + 30
+        assert !history.found_has_older
+        assert history.rows.len() == LIMIT
+    }
+}
+
+fn Desk.save_trips(d: Desk) -> Vec<std.Uuid> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    d.save_takes(DAY_COUNT + 30, LATE_YESTERDAY)?
+    let ids: Vec<std.Uuid> = []
+    let back: i64 = 90
+    for text in ["Marrakesh in May", "Lisbon in May", "Marrakesh and Lisbon"] {
+        let trip = said_in("Notes", LATE_YESTERDAY - back * DAY_MS, text)?
+        ids.push(trip.id)
+        d.store.save(trip, .None)?
+        back += 1
+    }
+    ids
+}
+
+// ADR 0011 D144
+test "the page keeps the last answer until the next one or a slow search" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let trips = desk.save_trips()?
+        let history = desk.page(AFTERNOON)
+        let sections = history.sections.clone()
+        desk.set_query(mut history, "take 19")
+        history.load_older(.Some(desk.store), AFTERNOON)
+        assert history.sections == sections
+        assert history.rows.len() == LIMIT
+        assert !history.is_searching()
+        assert history.next_ms() == .Some(AFTERNOON + Timing.SEARCH_IS_SLOW)
+        history.tick(AFTERNOON + Timing.SEARCH_IS_SLOW - 1)
+        assert !history.search_is_slow
+        history.tick(AFTERNOON + Timing.SEARCH_IS_SLOW)
+        assert history.search_is_slow
+        assert history.is_searching()
+        assert history.filtered.len() == 11
+        desk.set_query(mut history, "marrakesh")
+        assert history.filtered.len() == 11
+        assert !history.search_is_slow
+        history.set_filter(.App("Notes"))
+        assert history.filtered.is_empty()
+        desk.finish_search(mut history)
+        assert history.filtered_ids() == [trips[0], trips[2]]
+        assert !history.search_is_slow
+        assert history.error is .None
+    }
+}
+
+fn Desk.run(d: Desk, search: Option<HistorySearch>) -> Option<HistorySearch.Found> needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    let .Some(search) = search else { return .None }
+    search.run(d.store, || true)?
+}
+
+fn ticket(search: Option<HistorySearch>) -> u64 { if search is .Some(search) { search.ticket } else { 0 } }
+
+/// Answers `history` with what `search` finds, however late that is.
+fn Desk.answer(d: Desk, mut history: HistoryModel, search: Option<HistorySearch>) needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } {
+    if d.run(search)? is .Some(found) { history.searched(.Some(d.store), ticket(search), .Ok(found), AFTERNOON) }
+}
+
+// ADR 0011 D144
+test "a search typed over never shows its answer" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let trips = desk.save_trips()?
+        let history = desk.page(AFTERNOON)
+        desk.set_query(mut history, "marrakesh")
+        let first = history.search.clone()
+        assert first is .Some(_)
+        desk.set_query(mut history, "lisbon")
+        let second = history.search.clone()
+        assert second is .Some(_)
+        desk.set_query(mut history, "")
+        assert history.search is .None
+        desk.answer(mut history, first)?
+        desk.answer(mut history, second)?
+        assert history.found.is_empty()
+        assert !history.search_is_slow
+
+        desk.set_query(mut history, "marrakesh")
+        let third = history.search.clone()
+        assert third is .Some(_)
+        desk.set_query(mut history, "lisbon")
+        desk.answer(mut history, third)?
+        assert !history.found.any({ row => row.id == trips[0] })
+        desk.finish_search(mut history)
+        assert row_ids(history.found) == [trips[1], trips[2]]
+        desk.set_query(mut history, "marrakesh")
+        assert row_ids(history.found) == [trips[1], trips[2]]
+        desk.finish_search(mut history)
+        assert row_ids(history.found) == [trips[0], trips[2]]
+    }
+}
+
+// ADR 0011 D144
+test "a longer word narrows a complete answer without the store" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let trips = desk.save_trips()?
+        let history = desk.page(AFTERNOON)
+        desk.search(mut history, "marrakesh")
+        desk.set_query(mut history, "MARRAKESH and")
+        assert history.search is .None
+        assert row_ids(history.found) == [trips[2]]
+        desk.set_query(mut history, "marrakesh and x")
+        assert history.found.is_empty()
+        desk.set_query(mut history, "marrakesh")
+        assert history.search is .None
+        assert row_ids(history.found) == [trips[0], trips[2]]
+
+        desk.store.update_text(trips[1], "Marrakesh and Rabat")?
+        history.reload(.Some(desk.store), AFTERNOON)
+        desk.search(mut history, "marrakesh and")
+        assert row_ids(history.found) == [trips[1], trips[2]]
+    }
+}
+
+// ADR 0011 D144
+test "a page of matches is not taken for all of them" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(3 * DAY_COUNT, LATE_YESTERDAY)?
+        let history = desk.page(AFTERNOON)
+        desk.search(mut history, "take")
+        assert history.found_has_older
+        desk.set_query(mut history, "take 59")
+        assert history.search is .Some(_)
+        desk.finish_search(mut history)
+        assert history.found.len() == 10
+    }
+}
+
+// ADR 0011 D144
+test "the end reached during a search still reads the next page" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let listed = said_in("Notes", LATE_YESTERDAY, "take")?
+        let old = said_in("Notes", LATE_YESTERDAY - 1000 * MINUTE_MS, "take")?
+        desk.store.save(listed, .None)?
+        desk.store.save(old, .None)?
+        for index in 1i64..=(2 * DAY_COUNT + 10) { desk.store.save(said_in("Mail", LATE_YESTERDAY - index * MINUTE_MS, "take")?, .None)? }
+        let history = desk.page(AFTERNOON)
+        history.set_filter(.App("Notes"))
+        desk.set_query(mut history, "take")
+        history.tick(AFTERNOON + Timing.SEARCH_IS_SLOW)
+        assert history.search_is_slow
+        assert history.filtered_ids() == [listed.id]
+        history.load_older(.Some(desk.store), AFTERNOON)
+        desk.finish_search(mut history)
+        assert history.filtered_ids() == [listed.id, old.id]
+    }
+}
+
+// ADR 0011 D144
+test "a change to a found take shows at once" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let trips = desk.save_trips()?
+        let history = desk.page(AFTERNOON)
+        desk.search(mut history, "marrakesh")
+        history.select(trips[0], false)
+        history.set_final_text(.Some(desk.store), trips[0], "Marrakesh in June", AFTERNOON)
+        assert history.found.map { row => row.final_text.clone() } == ["Marrakesh in June", "Marrakesh and Lisbon"]
+        assert history.selected_id() == .Some(trips[0])
+
+        let removed = history.delete(.Some(desk.store), [trips[0]], AFTERNOON)
+        assert history.filtered_ids() == [trips[2]]
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.filtered_ids() == [trips[0], trips[2]]
+        assert history.selected_id() == .Some(trips[0])
+        desk.finish_search(mut history)
+        assert history.filtered_ids() == [trips[0], trips[2]]
+        assert history.selected_id() == .Some(trips[0])
+
+        history.delete_all(.Some(desk.store), desk.key, AFTERNOON)
+        assert history.search is .None
+        assert history.filtered.is_empty()
+    }
+}
+
+// ADR 0011 D144
+test "a take saved during a search loses no match" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(DAY_COUNT + 30, LATE_YESTERDAY)?
+        let history = desk.page(AFTERNOON)
+        desk.search(mut history, "take")
+        assert history.filtered.len() == LIMIT + 30
+        desk.save_takes(1, LATE_YESTERDAY + MINUTE_MS)?
+        history.reload(.Some(desk.store), AFTERNOON)
+        assert history.filtered.len() == LIMIT + 31
+        desk.finish_search(mut history)
+        assert history.filtered.len() == LIMIT + 31
+        assert set_of(history.filtered_ids()).len() == LIMIT + 31
+    }
+}
+
+test "a failed fix stays reported" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let history = desk.page(AFTERNOON)
+        history.set_final_text(.Some(desk.store), std.Uuid.v4()?, "tech debt", AFTERNOON)
+        assert starts(history.error, "The fix could not be saved")
+    }
+}
+
+test "a saved fix is read back" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "tech tips")?
+        desk.store.save(take, .None)?
+        let history = desk.page(AFTERNOON)
+        history.set_final_text(.Some(desk.store), take.id, "tech debt", AFTERNOON)
+        assert history.error is .None
+        assert history.rows[0].final_text == "tech debt"
+    }
+}
+
+test "undoing a delete selects the restored take" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "see you at four")?
+        take.final_text = "See you at four."
+        desk.store.save(take, .None)?
+        let history = desk.page(AFTERNOON)
+        history.select(take.id, false)
+        let removed = history.delete(.Some(desk.store), [take.id], AFTERNOON)
+        assert removed.len() == 1
+        assert removed[0].take.record.id == take.id
+        assert history.selection.is_empty()
+        assert history.rows.is_empty()
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+        assert same_set(history.selection, set_of([take.id]))
+        assert history.selected_id() == .Some(take.id)
+        assert row_ids(history.rows) == [take.id]
+        assert history.filtered_ids() == [take.id]
+    }
+}
+
+// ADR 0007 D118
+test "undoing a delete restores the take's words" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let words: Vec<awaaz.core.HeardWord> = [
+            awaaz.core.HeardWord { text: "plim", start: 0.2, end: 0.5, confidence: 0.41, alternatives: [] }
+            awaaz.core.HeardWord { text: "vorrel", start: 0.6, end: 1.1, confidence: 0.98, alternatives: [awaaz.core.HeardWord.Alternative { text: "vorrels", score: 0.02 }] }
+        ]
+        let take = said(AFTERNOON, "plim vorrel")?
+        take.words = .Some(words.clone())
+        desk.store.save(take, .None)?
+        let history = desk.page(AFTERNOON)
+        let removed = history.delete(.Some(desk.store), [take.id], AFTERNOON)
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+        assert (desk.store.take(take.id)? is .Some(kept) && kept.words == .Some(words))
+    }
+}
+
+const LONG_AGO: i64 = 978_307_200_000 + 800_000_000_000
+
+fn pending(id: std.Uuid, heard: str, written: str, at_ms: i64) -> awaaz.core.PendingFix { awaaz.core.PendingFix { heard: heard.clone(), written: written.clone(), take_id: id, at_ms } }
+
+// ADR 0009 D122
+test "undoing a delete restores what the take's fixes did" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "log into etme")?
+        desk.store.save(take, .None)?
+        let outcome = awaaz.store.FixOutcome {
+            take_id: take.id, kind: .Learned, pasted: "Etme", typed: "Aetme", spoken: .Some("etme"), written: .Some("Aetme")
+            range: .Some(awaaz.core.Range { lo: 9, hi: 13 }), noticed: true, at_ms: LONG_AGO
+        }
+        desk.store.record_fix_outcome(outcome)?
+        let history = desk.page(AFTERNOON)
+        let removed = history.delete(.Some(desk.store), [take.id], AFTERNOON)
+        assert desk.store.fix_outcomes([take.id])?.is_empty()
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+        assert desk.store.fix_outcomes([take.id])? == [outcome]
+    }
+}
+
+test "deleting a take drops its pending fixes until an undo" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "log into etme")?
+        desk.store.save(take, .None)?
+        let fix = pending(take.id, "etme", "Aetme", LONG_AGO)
+        desk.store.record_pending_fix(fix)?
+        let history = desk.page(AFTERNOON)
+        let removed = history.delete(.Some(desk.store), [take.id], AFTERNOON)
+        assert history.error is .None
+        assert desk.store.pending_fixes(.None)?.is_empty()
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+        assert desk.store.pending_fixes(.None)? == [fix]
+    }
+}
+
+// ADR 0009 D123
+test "undoing a delete leaves out only pending fixes a later rule spent" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "log into etme with post grass")?
+        desk.store.save(take, .None)?
+        desk.store.learn_replacement(awaaz.core.Replacement { spoken: "avas", written: "Awaaz" }, awaaz.store.FixPlace {}, LONG_AGO)?
+        let respelled = pending(take.id, "avas", "Avaz", LONG_AGO + 1000)
+        let spent = pending(take.id, "etme", "Aetme", LONG_AGO + 2000)
+        let refused = pending(take.id, "post grass", "Postgres", LONG_AGO + 3000)
+        let open = pending(take.id, "jira", "Jira", LONG_AGO + 4000)
+        for fix in [respelled.clone(), spent.clone(), refused.clone(), open.clone()] { desk.store.record_pending_fix(fix)? }
+        let history = desk.page(AFTERNOON)
+        let removed = history.delete(.Some(desk.store), [take.id], AFTERNOON)
+        desk.store.learn_replacement(awaaz.core.Replacement { spoken: "etme", written: "Aetme" }, awaaz.store.FixPlace {}, AFTERNOON)?
+        desk.store.add_never_learn(awaaz.core.NeverLearnPair { heard: "post grass", written: "Postgres" })?
+        history.restore(.Some(desk.store), move removed, AFTERNOON)
+        assert history.error is .None
+        assert desk.store.pending_fixes(.None)? == [respelled, refused, open]
+    }
+}
+
+test "retained pending fixes keep privacy actions available" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "take")?
+        desk.store.save(take, .None)?
+        let retained = pending(take.id, "etme", "Aetme", AFTERNOON)
+        desk.store.record_pending_fix(retained)?
+        assert desk.store.delete_takes(AFTERNOON + 1000, .None)? == 1
+        assert desk.store.pending_fixes(.None)? == [retained]
+        let history = desk.page(AFTERNOON)
+        assert !history.has_takes()
+        assert history.has_stored_history
+        desk.delete_all(mut history)
+        assert history.error is .None
+        assert desk.store.pending_fixes(.None)?.is_empty()
+        assert !history.has_stored_history
+    }
+}
+
+fn Desk.save_meeting(d: Desk) -> std.Uuid needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError, std.os.Errno } {
+    let meeting = awaaz.store.MeetingRecord { id: std.Uuid.v4()?, started_at_ms: AFTERNOON, title: .Some("Standup"), locale: "en-US" }
+    let speaker = awaaz.store.MeetingSpeakerRecord { id: std.Uuid.v4()?, label: 1, name: .Some("Priya"), name_source: .Some(.Meet) }
+    d.store.create_meeting(meeting, [speaker.clone()])?
+    d.store.append_line(meeting.id, awaaz.store.NewLine { track: .Call, speaker_id: .Some(speaker.id), start: 0.0, end: 2.0, heard: "ship it friday", text: "Ship it Friday." })?
+    d.store.add_meeting_names([awaaz.store.MeetingName { name: "Priya", source: .Meet }], meeting.id)?
+    d.store.add_speaking_marks([awaaz.store.SpeakingMark { name: "Priya", start: 0.0, end: 2.0 }], meeting.id)?
+    d.store.add_bookmark(1.0, meeting.id)?
+    meeting.id
+}
+
+fn has_meeting(d: Desk, id: std.Uuid) -> bool needs { awaaz.store.StoreHost } fails { awaaz.store.TakeStoreError } { d.store.meeting(id, false)? is .Some(_) }
+
+test "delete all deletes every meeting too" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.save_takes(2, AFTERNOON)?
+        let meeting = desk.save_meeting()?
+        let history = desk.page(AFTERNOON)
+        desk.delete_all(mut history)
+        assert history.error is .None
+        assert desk.store.takes(10, .None)?.is_empty()
+        assert desk.store.meetings(10, .None, .None)?.is_empty()
+        assert !has_meeting(desk, meeting)?
+        assert desk.store.meeting_names(meeting)?.is_empty()
+        assert desk.store.speaking_marks(meeting)?.is_empty()
+        assert desk.store.bookmarks(meeting)?.is_empty()
+    }
+}
+
+test "delete all can remove an unreadable take and the meetings" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "take")?
+        desk.store.save(take, .Some([1, 2, 3]))?
+        let sealed = desk.audio_file(take.id)
+        assert is_there(sealed)
+        let unrelated = desk.path("store/keep.txt")
+        std.sys.Fs.write(unrelated, [4, 5, 6])?
+        let meeting = desk.save_meeting()?
+        let history = desk.page(AFTERNOON)
+        desk.script("UPDATE takes SET mode = 'invalid JSON', audioPath = 'keep.txt'")?
+        assert (try desk.store.takes(10, .None)) is .Err(_)
+        desk.delete_all(mut history)
+        assert history.error is .None
+        assert !has_meeting(desk, meeting)?
+        assert !is_there(sealed)
+        assert std.sys.Fs.read(unrelated)? == [4, 5, 6]
+        assert desk.store.takes(10, .None)?.is_empty()
+    }
+}
+
+test "an unreadable take alone keeps privacy actions available" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let history = desk.page(AFTERNOON)
+        assert !history.has_stored_history
+        desk.save_takes(1, AFTERNOON)?
+        desk.script("UPDATE takes SET mode = 'invalid JSON'")?
+        history.reload(.Some(desk.store), AFTERNOON)
+        assert starts(history.error, "History could not be read")
+        assert !history.has_takes()
+        assert history.has_stored_history
+        desk.delete_all(mut history)
+        assert history.error is .None
+        assert !history.has_stored_history
+        assert desk.store.takes(10, .None)?.is_empty()
+    }
+}
+
+test "orphaned audio alone keeps delete all available until it is removed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "take")?
+        desk.store.save(take, .Some([1, 2, 3]))?
+        let sealed = desk.audio_file(take.id)
+        desk.script("DELETE FROM takes")?
+        obstruct(sealed)?
+        let history = desk.page(AFTERNOON)
+        assert !history.has_takes()
+        assert history.has_stored_history
+        desk.delete_all(mut history)
+        assert starts(history.error, "Not all history could be deleted")
+        assert history.has_stored_history
+        assert is_there(sealed)
+
+        std.sys.Fs.remove(std.path.join(sealed, "held"))?
+        std.sys.Fs.remove_tree(sealed)?
+        std.sys.Fs.write(sealed, [1])?
+        desk.delete_all(mut history)
+        assert history.error is .None
+        assert !history.has_stored_history
+        assert !is_there(sealed)
+    }
+}
+
+test "delete all still removes meetings and fixes when audio cannot go" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "take")?
+        desk.store.save(take, .Some([1, 2, 3]))?
+        let meeting = desk.save_meeting()?
+        desk.store.record_pending_fix(pending(std.Uuid.v4()?, "etme", "Aetme", AFTERNOON))?
+        desk.script("DELETE FROM takes")?
+        obstruct(desk.audio_file(take.id))?
+        let history = desk.page(AFTERNOON)
+        desk.delete_all(mut history)
+        assert starts(history.error, "Not all history could be deleted")
+        assert !has_meeting(desk, meeting)?
+        assert desk.store.pending_fixes(.None)?.is_empty()
+    }
+}
+
+test "a take stored while the audio goes is kept and nothing else starts" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let old = said(AFTERNOON, "old")?
+        desk.store.save(old, .Some([1]))?
+        let history = desk.page(AFTERNOON)
+        history.set_selection(set_of([old.id]))
+        history.delete_all(.Some(desk.store), desk.key, AFTERNOON)
+        assert history.is_deleting_all
+        assert !history.has_takes()
+        assert history.selection.is_empty()
+        assert desk.store.take(old.id)? is .None
+        let new = said(AFTERNOON, "new")?
+        desk.store.save(new, .Some([2]))?
+        history.reload(.Some(desk.store), AFTERNOON)
+        assert row_ids(history.rows) == [new.id]
+        history.delete_all(.Some(desk.store), desk.key, AFTERNOON)
+        assert row_ids(history.rows) == [new.id]
+        assert !history.export_all()
+        history.audio_removed(.Some(desk.store), try desk.store.remove_deleted_audio(|| ()), AFTERNOON)
+        assert !history.is_deleting_all
+        assert history.error is .None
+        assert history.has_stored_history
+        assert row_ids(history.rows) == [new.id]
+        assert desk.store.audio(new.id)? == [2]
+        assert !is_there(desk.audio_file(old.id))
+    }
+}
+
+test "a delete all that cannot commit keeps everything and says so" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = said(AFTERNOON, "kept")?
+        desk.store.save(take, .Some([1]))?
+        desk.save_meeting()?
+        let history = desk.page(AFTERNOON)
+        desk.script("CREATE TRIGGER refuse BEFORE DELETE ON takes BEGIN SELECT RAISE(ABORT, 'no'); END")?
+        desk.delete_all(mut history)
+        assert starts(history.error, "Not all history could be deleted")
+        assert !history.is_deleting_all
+        assert row_ids(history.rows) == [take.id]
+        assert history.has_stored_history
+        assert desk.store.audio(take.id)? == [1]
+        assert desk.store.meetings(5, .None, .None)?.len() == 1
+    }
+}
+
+test "export all writes the meetings beside the takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let folder = desk.path("export")
+        std.sys.Fs.create_dir(folder)?
+        desk.save_takes(1, AFTERNOON)?
+        let meeting = desk.save_meeting()?
+        let history = desk.page(AFTERNOON)
+        assert history.export_all()
+        assert history.is_exporting_all
+        assert !history.export_all()
+        history.exported_all(try desk.store.export_all(desk.key, folder))
+        assert !history.is_exporting_all
+        assert history.error is .None
+        let made = std.sys.Fs.list(folder)?
+        assert made.len() == 1
+        let target = std.path.join(folder, made[0].name)
+        let files: Vec<str> = []
+        for item in std.sys.Fs.list(target)? { files.push(item.name.clone()) }
+        files.sort()
+        assert files == ["dictionary.json", "fixes.json", "meetings.json", "takes.json"]
+        let text = std.text.from_utf8(std.sys.Fs.read(std.path.join(target, "meetings.json"))?)?
+        assert text.contains(awaaz.core.uuid_text(meeting))
+        assert text.contains("Ship it Friday.")
+    }
+}
