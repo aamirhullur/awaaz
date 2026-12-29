@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "bench", "mac"]
+    members: ["core", "bench", "mac", "words"]
 }
