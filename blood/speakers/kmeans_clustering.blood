@@ -1,0 +1,127 @@
+/// K-Means clustering for forcing a specific number of speakers.
+namespace awaaz.speakers
+
+pub struct KMeansResult {
+    pub clusters: Vec<u64>
+    pub centroids: Matrix
+}
+
+/// Seeded random number generator for reproducible clustering. Uses LCG (Linear Congruential
+/// Generator) algorithm.
+pub struct SeededRNG { state: u64 }
+
+impl SwiftGenerator for SeededRNG {
+    @overflow(wrap)
+    fn next(mut g: SeededRNG) -> u64 {
+        g.state = g.state * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407
+        g.state
+    }
+}
+
+/// Clusters embeddings into exactly `num_clusters` groups.
+pub fn KMeansClustering.cluster(embeddings: Matrix, num_clusters: u64, max_iterations: u64 = 300, seed: u64 = 0) -> KMeansResult {
+    cluster_rows(embeddings, unit_or_same_rows(embeddings), num_clusters, max_iterations, seed)
+}
+
+/// Runs K-Means `n_init` times with deterministic seeds (base_seed, base_seed+1, ...) and returns
+/// the lowest-inertia result (sklearn-style `n_init`). Single random-seed init is both
+/// non-deterministic and fragile: it collapses small or borderline speakers run to run. Best-of-N
+/// with fixed seeds makes the re-clustering both reproducible and robust.
+pub fn KMeansClustering.cluster_n_init(embeddings: Matrix, num_clusters: u64, max_iterations: u64 = 300, n_init: u64 = 10, base_seed: u64 = 0) -> KMeansResult {
+    let normalized = unit_or_same_rows(embeddings)
+    let best = cluster_rows(embeddings, normalized, num_clusters, max_iterations, base_seed)
+    if embeddings.rows <= num_clusters || n_init <= 1 { return best }
+    let least = inertia(normalized, best)
+    for i in 1..n_init {
+        let next = cluster_rows(embeddings, normalized, num_clusters, max_iterations, base_seed.wrapping_add(i))
+        let spread = inertia(normalized, next)
+        // A first run whose inertia is not finite loses to any later one, as upstream's
+        // `inertia < greatestFiniteMagnitude` has it.
+        if spread < least || (!(least < std.f64.MAX) && spread < std.f64.MAX) {
+            least = spread
+            best = next
+        }
+    }
+    best
+}
+
+priv fn inertia(normalized: Matrix, result: KMeansResult) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..result.clusters.len() {
+        let c = result.clusters[i]
+        if c < result.centroids.rows { sum += squared_distance(normalized.row(i), result.centroids.row(c)) }
+    }
+    sum
+}
+
+priv fn cluster_rows(embeddings: Matrix, normalized: Matrix, num_clusters: u64, max_iterations: u64, seed: u64) -> KMeansResult {
+    let count = embeddings.rows
+    if count == 0 { return KMeansResult { clusters: [], centroids: Matrix {} } }
+    let k = std.num.min(num_clusters, count)
+    if embeddings.width == 0 || k == 0 { return KMeansResult { clusters: Vec.filled(count, 0u64), centroids: Matrix {} } }
+    if count <= k { return KMeansResult { clusters: Vec.from_fn(count, { i => i }), centroids: embeddings.clone() } }
+
+    let rng = SeededRNG { state: seed }
+    let indices: Vec<u64> = Vec.from_fn(count, { i => i })
+    shuffle(mut indices, mut rng)
+    let centroids = normalized.take_rows(indices.view_of()[0..k])
+    let clusters: Vec<u64> = Vec.filled(count, 0u64)
+    for _ in 0..max_iterations {
+        let changed = false
+        for i in 0..count {
+            let nearest = nearest_centroid(normalized.row(i), centroids)
+            if nearest != clusters[i] {
+                clusters[i] = nearest
+                changed = true
+            }
+        }
+        if !changed { break }
+        move_centroids(normalized, clusters, mut centroids, mut rng)
+    }
+    KMeansResult { clusters, centroids }
+}
+
+priv fn nearest_centroid(row: [f64], centroids: Matrix) -> u64 {
+    let best: u64 = 0
+    let least = std.f64.MAX
+    for c in 0..centroids.rows {
+        let distance = squared_distance(row, centroids.row(c))
+        if distance < least {
+            least = distance
+            best = c
+        }
+    }
+    best
+}
+
+priv fn move_centroids(rows: Matrix, clusters: [u64], mut centroids: Matrix, mut rng: SeededRNG) {
+    let d = rows.width
+    let counts: Vec<u64> = Vec.filled(centroids.rows, 0u64)
+    for i in 0..centroids.values.len() { centroids.values[i] = 0.0 }
+    for i in 0..clusters.len() {
+        let c = clusters[i]
+        counts[c] = counts[c] + 1
+        add_scaled_f64(mut centroids.values[c * d..(c + 1) * d], 1.0, rows.row(i))
+    }
+    for c in 0..centroids.rows {
+        // Empty cluster: reinitialize from random data point (sklearn approach)
+        let from = if counts[c] == 0 { random_below(mut rng, rows.rows) } else { 0 }
+        let scale = if counts[c] == 0 { 1.0 } else { 1.0 / counts[c].to_f64() }
+        for k in 0..d {
+            let sum = if counts[c] == 0 { rows.values[from * d + k] } else { centroids.values[c * d + k] }
+            centroids.values[c * d + k] = sum * scale
+        }
+    }
+}
+
+priv fn unit_or_same_rows(m: Matrix) -> Matrix {
+    let out = m.clone()
+    for r in 0..m.rows {
+        let row = m.row(r)
+        let norm = dot_f64(row, row).sqrt()
+        if !(norm > 1e-10) { continue }
+        let scale = 1.0 / norm
+        for k in 0..m.width { out.values[r * m.width + k] = row[k] * scale }
+    }
+    out
+}

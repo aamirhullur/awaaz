@@ -171,6 +171,76 @@ priv fn add_scaled_f64(mut y: [f64], by: f64, x: [f64]) requires y.len() == x.le
     }
 }
 
+/// The squared length of `a - b`.
+priv fn squared_distance(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() {
+    let n = a.len()
+    let s0 = std.simd.f64x4.splat(0.0)
+    let s1 = s0
+    let i: u64 = 0
+    while i + 8 <= n {
+        let x = std.simd.f64x4.load_slice(a, i) - std.simd.f64x4.load_slice(b, i)
+        let y = std.simd.f64x4.load_slice(a, i + 4) - std.simd.f64x4.load_slice(b, i + 4)
+        s0 = x.fma(x, s0)
+        s1 = y.fma(y, s1)
+        i += 8
+    }
+    let sum = (s0 + s1).reduce_add()
+    while i < n {
+        let x = a[i] - b[i]
+        sum += x * x
+        i += 1
+    }
+    sum
+}
+
+pub fn VDSPOperations.sum(xs: [f32]) -> f32 {
+    let s0 = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i + 8 <= xs.len() {
+        s0 = s0 + std.simd.f32x8.load_slice(xs, i)
+        i += 8
+    }
+    let sum = s0.reduce_add()
+    while i < xs.len() {
+        sum += xs[i]
+        i += 1
+    }
+    sum
+}
+
+pub fn VDSPOperations.l2_normalize(xs: [f32]) -> Vec<f32> {
+    let scale = 1.0 / std.f32.max(VDSPOperations.dot_product(xs, xs).sqrt(), 1e-12)
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for x in xs { out.push(x * scale) }
+    out
+}
+
+/// `-infinity` for no values.
+pub fn VDSPOperations.log_sum_exp(xs: [f32]) -> f32 {
+    let most = -std.f32.INFINITY
+    for x in xs { if x > most { most = x } }
+    if xs.len() == 0 { return most }
+    let sum: f32 = 0.0
+    for x in xs { sum += (x - most).exp() }
+    sum.ln() + most
+}
+
+pub fn VDSPOperations.softmax(xs: [f32]) -> Vec<f32> {
+    let most = -std.f32.INFINITY
+    for x in xs { if x > most { most = x } }
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    let sum: f32 = 0.0
+    for x in xs {
+        let e = (x - most).exp()
+        out.push(e)
+        sum += e
+    }
+    if !(sum > 0.0) { return Vec.filled(xs.len(), 1.0 / xs.len().to_f32()) }
+    let scale = 1.0 / sum
+    for i in 0..out.len() { out[i] = out[i] * scale }
+    out
+}
+
 test "dot" {
     let a: Vec<f32> = Vec.with_capacity(75)
     for i in 0u64..75 { a.push(i.to_f32()) }

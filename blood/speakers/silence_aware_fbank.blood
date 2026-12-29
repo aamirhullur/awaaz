@@ -1,0 +1,49 @@
+/// Re-centers FBANK features on the frames that hold signal (#981).
+///
+/// The bundled `FBank.mlmodelc` ends with `features = mel - reduce_mean(mel, frames)`. A frame of
+/// exact digital silence sits at the log floor, so in a window that is mostly silence (a muted call
+/// track, end-of-file padding) that mean is dominated by the floor and every speech frame is shifted
+/// by it: the window's embedding loses the voice. Because the model only subtracts a per-band
+/// constant, subtracting the mean of its output over the non-silent frames gives exactly the
+/// features of a model whose mean excluded the silent frames. Windows without a silent frame are
+/// left untouched.
+namespace awaaz.speakers
+
+/// FBANK frame geometry: 25 ms frames every 10 ms at 16 kHz.
+pub const FBANK_FRAME_LENGTH: u64 = 400
+pub const FBANK_FRAME_SHIFT: u64 = 160
+
+/// Marks each frame whose samples are all exactly zero.
+pub fn SilenceAwareFbank.silent_frames(audio: [f32], frame_count: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.with_capacity(frame_count)
+    // The last sample before `scanned` that is not zero, one past it, so each sample is read once.
+    let heard: u64 = 0
+    let scanned: u64 = 0
+    for frame in 0..frame_count {
+        let start = std.num.min(frame * FBANK_FRAME_SHIFT, audio.len())
+        let end = std.num.min(start + FBANK_FRAME_LENGTH, audio.len())
+        while scanned < end {
+            if audio[scanned] != 0.0 { heard = scanned + 1 }
+            scanned += 1
+        }
+        out.push(heard <= start)
+    }
+    out
+}
+
+/// Subtracts from each band its mean over the non-silent frames. Returns false, leaving `features`
+/// (a row of frames a band) untouched, when no frame or every frame is silent.
+pub fn SilenceAwareFbank.recenter(mut features: [f32], silent: [bool]) -> bool {
+    let frames = silent.len()
+    let voiced: u64 = 0
+    for s in silent { if !s { voiced += 1 } }
+    if voiced == 0 || voiced == frames { return false }
+    for band in 0..features.len() / frames {
+        let base = band * frames
+        let sum: f32 = 0.0
+        for frame in 0..frames { if !silent[frame] { sum += features[base + frame] } }
+        let mean = sum / voiced.to_f32()
+        for frame in 0..frames { features[base + frame] = features[base + frame] - mean }
+    }
+    true
+}

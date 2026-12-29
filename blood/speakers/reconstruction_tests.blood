@@ -1,0 +1,164 @@
+/// ADR 0016 D33
+namespace awaaz.speakers
+
+struct MadeCall {
+    voices: u64 = 5,
+    windows: u64 = 14,
+    soft: bool = false,
+    lost: f64 = 0.1,
+    shared: bool = false,
+    scattered: bool = false,
+    assigned: u64 = 14,
+    weighted: u64 = 14,
+    exclusive: bool = false,
+    reembeds: bool = false,
+    fails_to_embed: bool = false,
+}
+
+struct MadeSegmentation { segmentation: SegmentationOutput, clusters: Vec<i64> }
+
+fn made(call: MadeCall, mut random: SeededRandom) -> MadeSegmentation {
+    let offsets: Vec<f64> = []
+    let weights: Vec<f32> = []
+    let clusters: Vec<i64> = []
+    for window in 0..call.windows {
+        offsets.push(if call.scattered { random_in(mut random, -1.0, 20.0) } else { window.to_f64() * 1.7 })
+        let talking: [bool; 3] = [false, false, false]
+        for _ in 0u64..120 {
+            for s in 0u64..3 { if random_below(mut random, 15) == 0 { talking[s] = !talking[s] } }
+            for s in 0u64..3 {
+                let w: f32 = if !talking[s] { 0.0 } else if call.soft { random_f32(mut random) } else { 1.0 }
+                if window < call.weighted { weights.push(w) }
+            }
+        }
+        let given = if call.voices > 0 { random_below(mut random, call.voices) } else { 0 }
+        for s in 0u64..3 {
+            let cluster: i64 = -2
+            if call.voices > 0 && random_up_to(mut random, 0.0, 1.0) >= call.lost {
+                cluster = (if call.shared { given } else { (given + s) % call.voices }).to_i64()
+            }
+            if window < call.assigned { clusters.push(cluster) }
+        }
+    }
+    MadeSegmentation {
+        segmentation: SegmentationOutput { speaker_weights: weights, num_chunks: call.windows, num_frames: 120, num_speakers: 3, chunk_offsets: offsets, frame_duration: 10.0 / 589.0 },
+        clusters
+    }
+}
+
+fn the_segments_are_upstreams(call: MadeCall) {
+    let spoken: u64 = 0
+    for seed in 1u64..5 {
+        let random = SeededRandom { state: seed }
+        let input = made(call, mut random)
+        let flat_centroids = Matrix.zeros(call.voices, 4)
+        let nested_centroids: Vec<Vec<f64>> = []
+        for voice in 0..call.voices {
+            let row: Vec<f64> = []
+            for k in 0u64..4 {
+                let x = (if k == voice % 4 { 1 } else { voice }).to_f64() / 80.0
+                row.push(x)
+                flat_centroids.values[voice * 4 + k] = x
+            }
+            nested_centroids.push(move row)
+        }
+        let config = OfflineDiarizerConfig {}
+        config.embedding.min_segment_duration_seconds = 0.02
+        config.post_processing.exclusive_segments = call.exclusive
+        config.zero_vote_reembed = ZeroVoteReembed { enabled: call.reembeds, min_duration_seconds: 0.05 }
+        let heard: Vec<f64> = []
+        let flat = OfflineReconstruction.build_segments(input.segmentation, input.clusters, flat_centroids, config, { start: f64, end: f64 =>
+            heard.push(start)
+            heard.push(end)
+            if call.fails_to_embed { .None } else { .Some([start.to_f32(), 1.0, end.to_f32(), 0.5]) }
+        })
+        let nested_heard: Vec<f64> = []
+        let nested = nested_segments(input.segmentation, input.clusters, nested_centroids, config, { start: f64, end: f64 =>
+            nested_heard.push(start)
+            nested_heard.push(end)
+            if call.fails_to_embed { .None } else { .Some([start.to_f32(), 1.0, end.to_f32(), 0.5]) }
+        })
+        assert flat.len() == nested.len()
+        for i in 0..flat.len() {
+            assert speaker_id(flat[i].speaker) == nested[i].id
+            assert flat[i].start_time_seconds.to_bits() == nested[i].start.to_bits()
+            assert flat[i].end_time_seconds.to_bits() == nested[i].end.to_bits()
+            assert flat[i].quality_score.to_bits() == nested[i].quality.to_bits()
+            for k in 0..nested[i].embedding.len() {
+                assert flat_centroids.row(flat[i].speaker)[k].to_f32().to_bits() == nested[i].embedding[k].to_bits()
+            }
+        }
+        assert same_bits(heard, nested_heard)
+        assert (heard.len() == 0) == !call.reembeds
+        spoken += flat.len()
+    }
+    assert (spoken > 0) == (call.windows > 0)
+}
+
+test "the segments are upstream's: weights of 0 and 1" {
+    the_segments_are_upstreams(MadeCall {})
+}
+
+test "the segments are upstream's: weights between 0 and 1" {
+    the_segments_are_upstreams(MadeCall { soft: true })
+}
+
+test "the segments are upstream's: one voice" {
+    the_segments_are_upstreams(MadeCall { voices: 1 })
+}
+
+test "the segments are upstream's: no voice at all" {
+    the_segments_are_upstreams(MadeCall { voices: 0 })
+}
+
+test "the segments are upstream's: 80 voices" {
+    the_segments_are_upstreams(MadeCall { voices: 80 })
+}
+
+test "the segments are upstream's: 80 voices, weights between 0 and 1" {
+    the_segments_are_upstreams(MadeCall { voices: 80, soft: true })
+}
+
+test "the segments are upstream's: most speakers given no voice" {
+    the_segments_are_upstreams(MadeCall { lost: 0.7 })
+}
+
+test "the segments are upstream's: every speaker given no voice" {
+    the_segments_are_upstreams(MadeCall { lost: 1.0 })
+}
+
+test "the segments are upstream's: two speakers given one voice" {
+    the_segments_are_upstreams(MadeCall { soft: true, shared: true })
+}
+
+test "the segments are upstream's: windows out of order" {
+    the_segments_are_upstreams(MadeCall { scattered: true })
+}
+
+test "the segments are upstream's: windows with no voices given" {
+    the_segments_are_upstreams(MadeCall { assigned: 9 })
+}
+
+test "the segments are upstream's: windows with no weights" {
+    the_segments_are_upstreams(MadeCall { weighted: 9 })
+}
+
+test "the segments are upstream's: one window" {
+    the_segments_are_upstreams(MadeCall { windows: 1 })
+}
+
+test "the segments are upstream's: no window" {
+    the_segments_are_upstreams(MadeCall { windows: 0 })
+}
+
+test "the segments are upstream's: overlaps cut" {
+    the_segments_are_upstreams(MadeCall { exclusive: true })
+}
+
+test "the segments are upstream's: voteless speech heard again" {
+    the_segments_are_upstreams(MadeCall { lost: 0.6, reembeds: true })
+}
+
+test "the segments are upstream's: voteless speech not heard again" {
+    the_segments_are_upstreams(MadeCall { lost: 0.6, reembeds: true, fails_to_embed: true })
+}

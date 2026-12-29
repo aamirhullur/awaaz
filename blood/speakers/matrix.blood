@@ -1,0 +1,30 @@
+/// Rows of one length in one buffer, where the Swift app nests arrays.
+namespace awaaz.speakers
+
+pub struct Matrix {
+    pub values: Vec<f64> = [],
+    pub rows: u64 = 0,
+    pub width: u64 = 0,
+}
+
+pub fn Matrix.zeros(rows: u64, width: u64) -> Matrix {
+    Matrix { values: Vec.filled(rows * width, 0.0), rows, width }
+}
+
+@inline(always)
+pub fn Matrix.row(m: Matrix, at: u64) -> [f64] from { m } {
+    m.values.view_of()[at * m.width..(at + 1) * m.width]
+}
+
+pub fn Matrix.push(mut m: Matrix, row: [f64]) requires m.rows == 0 || row.len() == m.width {
+    m.width = row.len()
+    for x in row { m.values.push(x) }
+    m.rows += 1
+}
+
+/// The rows `picked` names, in its order.
+pub fn Matrix.take_rows(m: Matrix, picked: [u64]) -> Matrix {
+    let out = Matrix { values: Vec.with_capacity(picked.len() * m.width), rows: 0, width: m.width }
+    for at in picked { out.push(m.row(at)) }
+    out
+}

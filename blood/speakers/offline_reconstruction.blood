@@ -1,0 +1,259 @@
+/// The windows' local speakers and their clusters, put back on one timeline.
+namespace awaaz.speakers
+
+priv struct Accumulator { start: f64, end: f64, score_sum: f64, frame_count: u64, open: bool }
+
+/// Who spoke when, in order of start. `hard_clusters` holds `num_speakers` clusters a window, -2 for
+/// a slot with none, and may end before the last window.
+///
+/// `embed_span` extracts an embedding over an exact audio span `(start_seconds, end_seconds)`, none
+/// on failure. Only the zero-vote re-embed post-pass (`config.zero_vote_reembed.enabled`) asks it;
+/// where it gives none, zero-vote frames keep the tie-break behavior.
+pub fn OfflineReconstruction.build_segments(segmentation: SegmentationOutput, hard_clusters: [i64], centroids: Matrix, config: OfflineDiarizerConfig, embed_span: (f64, f64) -> Option<Vec<f32>>) -> Vec<TimedSpeakerSegment> {
+    let frame_duration = segmentation.frame_duration
+    if segmentation.num_chunks == 0 || segmentation.num_frames == 0 || !(frame_duration > 0.0) { return [] }
+    let clusters = std.num.max(centroids.rows, 1)
+    let votes = vote(segmentation, hard_clusters, clusters, config)
+    let counts = speaker_counts(votes, std.num.min(clusters, segmentation.num_speakers))
+    let reembedded: Vec<u64> = []
+    if config.zero_vote_reembed.enabled && centroids.rows > 0 {
+        for _ in 0..counts.len() { reembedded.push(std.u64.MAX) }
+        for run in ZeroVoteReembedder.detect_runs(counts, votes.sums, frame_duration, config.zero_vote_reembed.min_duration_seconds) {
+            let heard = embed_span(run.start.to_f64() * frame_duration, run.end.to_f64() * frame_duration)
+            if heard is .Some(embedding) {
+                let wide: Vec<f64> = Vec.with_capacity(embedding.len())
+                for x in embedding { wide.push(x.to_f64()) }
+                if ZeroVoteReembedder.assignment(wide, centroids) is .Some(found) {
+                    for frame in run.start..run.end { reembedded[frame] = found.cluster }
+                }
+            }
+        }
+    }
+    let raw = segments_of(votes, counts, reembedded, frame_duration)
+    let gap = std.f64.max(config.post_processing.min_gap_duration_seconds, config.segmentation.min_duration_off)
+    sanitize(merge_segments(raw, gap), config)
+}
+
+priv struct Votes {
+    /// A row of clusters a frame. ADR 0016 D33
+    sums: Matrix
+    counts: Vec<i32>
+    expected_sums: Vec<f64>
+    expected_weights: Vec<f64>
+}
+
+priv fn chunk_start_time(segmentation: SegmentationOutput, chunk: u64, config: OfflineDiarizerConfig) -> f64 {
+    if chunk < segmentation.chunk_offsets.len() { segmentation.chunk_offsets[chunk] }
+    else { chunk.to_f64() * config.segmentation.window_duration_seconds }
+}
+
+priv fn vote(segmentation: SegmentationOutput, hard_clusters: [i64], clusters: u64, config: OfflineDiarizerConfig) -> Votes {
+    let frame_duration = segmentation.frame_duration
+    let speakers = segmentation.num_speakers
+    let max_time: f64 = 0.0
+    for chunk in 0..segmentation.num_chunks {
+        let end = chunk_start_time(segmentation, chunk, config) + segmentation.num_frames.to_f64() * frame_duration
+        if end > max_time { max_time = end }
+    }
+    let total = std.num.max(1, (max_time / frame_duration).ceil().to_u64())
+    let out = Votes {
+        sums: Matrix.zeros(total, clusters), counts: Vec.filled(total * clusters, 0i32),
+        expected_sums: Vec.filled(total, 0.0), expected_weights: Vec.filled(total, 0.0)
+    }
+    let active: Vec<f64> = Vec.filled(clusters, 0.0)
+    let voices: Vec<(u64, u64)> = Vec.with_capacity(speakers)
+    for chunk in 0..segmentation.num_chunks {
+        let weights = segmentation.window_weights(chunk)
+        if weights.len() == 0 { continue }
+        let offset = chunk_start_time(segmentation, chunk, config)
+        voices.clear()
+        if (chunk + 1) * speakers <= hard_clusters.len() {
+            for s in 0..speakers {
+                let cluster = hard_clusters[chunk * speakers + s]
+                if cluster >= 0 && cluster < clusters.to_i64() { voices.push((s, cluster.to_u64())) }
+            }
+        }
+        for frame in 0..segmentation.num_frames {
+            let row = weights[frame * speakers..(frame + 1) * speakers]
+            let at = ((offset + frame.to_f64() * frame_duration) / frame_duration).round().to_i64()
+            let global = std.num.max(0, std.num.min(at, total.to_i64() - 1)).to_u64()
+            let expected: f64 = 0.0
+            for w in row { expected += w.to_f64() }
+            out.expected_sums[global] = out.expected_sums[global] + expected
+            out.expected_weights[global] = out.expected_weights[global] + 1.0
+            if expected == 0.0 { continue }
+            // Two local speakers given one cluster vote once, with the greater weight.
+            for (s, cluster) in voices {
+                let value = row[s].to_f64()
+                if value > active[cluster] { active[cluster] = value }
+            }
+            for (_, cluster) in voices {
+                let value = active[cluster]
+                if value > 0.0 {
+                    let cell = global * clusters + cluster
+                    out.sums.values[cell] = out.sums.values[cell] + value
+                    out.counts[cell] = out.counts[cell] + 1
+                    active[cluster] = 0.0
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn speaker_counts(votes: Votes, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(votes.expected_sums.len())
+    for frame in 0..votes.expected_sums.len() {
+        let weight = votes.expected_weights[frame]
+        if !(weight > 0.0) {
+            out.push(0)
+            continue
+        }
+        let mean = (votes.expected_sums[frame] / weight).round_ties_even()
+        out.push(if mean <= 0.0 { 0 } else { std.num.min(mean.to_u64(), most) })
+    }
+    out
+}
+
+priv fn segments_of(votes: Votes, counts: [u64], reembedded: [u64], frame_duration: f64) -> Vec<TimedSpeakerSegment> {
+    let clusters = votes.sums.width
+    let out: Vec<TimedSpeakerSegment> = []
+    let is_active: Vec<bool> = Vec.filled(clusters, false)
+    let segments: Vec<Accumulator> = Vec.filled(clusters, Accumulator { start: 0.0, end: 0.0, score_sum: 0.0, frame_count: 0, open: false })
+    let open: u64 = 0
+    for frame in 0..counts.len() {
+        if counts[frame] == 0 && open == 0 { continue }
+        let start = frame.to_f64() * frame_duration
+        let sums = votes.sums.row(frame)
+        for c in 0..clusters { is_active[c] = false }
+        if reembedded.len() > 0 && reembedded[frame] != std.u64.MAX {
+            is_active[reembedded[frame]] = true
+        } else {
+            // Take as many clusters as the frame has speakers, as pyannote does, even when a second
+            // one has no votes (its local speaker had too little clean speech for an embedding). In
+            // a real overlap a guess never scores worse than leaving the speaker out: wrong turns a
+            // miss into confusion, right removes it. Requiring votes raised DER on the AMI test set
+            // from 20.3% to 21.2% (#1049). Picks the most voted, the first on a tie.
+            for _ in 0..counts[frame] {
+                let most: u64 = std.u64.MAX
+                for c in 0..clusters {
+                    if !is_active[c] && (most == std.u64.MAX || sums[c] > sums[most]) { most = c }
+                }
+                is_active[most] = true
+            }
+        }
+        for c in 0..clusters {
+            if !is_active[c] {
+                if segments[c].open {
+                    append_segment(c, segments[c], start, mut out)
+                    segments[c].open = false
+                    open -= 1
+                }
+                continue
+            }
+            let voted = votes.counts[frame * clusters + c]
+            let score = if voted > 0 { sums[c] / voted.to_f64() } else { 0.0 }
+            if segments[c].open {
+                segments[c].end = start + frame_duration
+                segments[c].score_sum += score
+                segments[c].frame_count += 1
+            } else {
+                segments[c] = Accumulator { start, end: start + frame_duration, score_sum: score, frame_count: 1, open: true }
+                open += 1
+            }
+        }
+    }
+    for c in 0..clusters { if segments[c].open { append_segment(c, segments[c], segments[c].end, mut out) } }
+    out
+}
+
+priv fn append_segment(cluster: u64, a: Accumulator, end: f64, mut out: Vec<TimedSpeakerSegment>) {
+    if !(end > a.start) { return }
+    let score = a.score_sum / a.frame_count.to_f64()
+    out.push(TimedSpeakerSegment {
+        speaker: cluster, start_time_seconds: a.start.to_f32(), end_time_seconds: end.to_f32(),
+        quality_score: std.f64.min(std.f64.max(score, 0.0), 1.0).to_f32()
+    })
+}
+
+/// Start order; ties go by end, then speaker, to keep the output deterministic.
+priv fn order_segments(a: TimedSpeakerSegment, b: TimedSpeakerSegment) -> Ordering {
+    if a.start_time_seconds != b.start_time_seconds { return if a.start_time_seconds < b.start_time_seconds { .Less } else { .Greater } }
+    if a.end_time_seconds != b.end_time_seconds { return if a.end_time_seconds < b.end_time_seconds { .Less } else { .Greater } }
+    if a.speaker == b.speaker { return .Equal }
+    if id_before(a.speaker, b.speaker) { .Less } else { .Greater }
+}
+
+priv fn merge_segments(move segments: Vec<TimedSpeakerSegment>, gap_threshold: f64) -> Vec<TimedSpeakerSegment> {
+    segments.sort_by({ a, b => order_segments(a, b) })
+    let out: Vec<TimedSpeakerSegment> = []
+    for s in segments {
+        if out.len() > 0 {
+            let last = out[out.len() - 1]
+            if s.speaker == last.speaker && s.start_time_seconds.to_f64() - last.end_time_seconds.to_f64() <= gap_threshold {
+                out[out.len() - 1] = TimedSpeakerSegment {
+                    speaker: last.speaker, start_time_seconds: last.start_time_seconds,
+                    end_time_seconds: std.f32.max(last.end_time_seconds, s.end_time_seconds),
+                    quality_score: blended_quality(last, s)
+                }
+                continue
+            }
+        }
+        out.push(s)
+    }
+    out
+}
+
+priv fn blended_quality(a: TimedSpeakerSegment, b: TimedSpeakerSegment) -> f32 {
+    let x = a.duration_seconds().to_f64()
+    let y = b.duration_seconds().to_f64()
+    if !(x + y > 0.0) { return std.f32.min(std.f32.max((a.quality_score + b.quality_score) / 2.0, 0.0), 1.0) }
+    let weighted = a.quality_score.to_f64() * x + b.quality_score.to_f64() * y
+    std.f64.min(std.f64.max(weighted / (x + y), 0.0), 1.0).to_f32()
+}
+
+priv fn sanitize(move segments: Vec<TimedSpeakerSegment>, config: OfflineDiarizerConfig) -> Vec<TimedSpeakerSegment> {
+    segments.sort_by({ a, b => order_segments(a, b) })
+    let least = std.f32.max(config.embedding.min_segment_duration_seconds.to_f32(), config.segmentation.min_duration_on.to_f32())
+    let out: Vec<TimedSpeakerSegment> = Vec.with_capacity(segments.len())
+    for s in segments { if s.duration_seconds() >= least { out.push(s) } }
+    if config.post_processing.exclusive_segments { exclude_overlaps(out, config) } else { out }
+}
+
+priv fn exclude_overlaps(segments: [TimedSpeakerSegment], config: OfflineDiarizerConfig) -> Vec<TimedSpeakerSegment> {
+    let out: Vec<TimedSpeakerSegment> = []
+    for s in segments {
+        let start = s.start_time_seconds
+        if out.len() > 0 { start = std.f32.max(start, out[out.len() - 1].end_time_seconds) }
+        let duration = s.end_time_seconds - start
+        if start >= s.end_time_seconds || duration < config.embedding.min_segment_duration_seconds.to_f32() { continue }
+        let whole = s.duration_seconds()
+        let scale = if whole > 0.0 { duration / whole } else { 1.0 }
+        out.push(TimedSpeakerSegment {
+            speaker: s.speaker, start_time_seconds: start, end_time_seconds: s.end_time_seconds,
+            quality_score: std.f32.max(0.0, std.f32.min(1.0, s.quality_score * scale))
+        })
+    }
+    out
+}
+
+/// Speaker by speaker, the mean of its segments' embeddings, summed as upstream sums them; empty for
+/// a speaker with no segment.
+pub fn OfflineReconstruction.build_speaker_database(segments: [TimedSpeakerSegment], centroids: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+    let counts: Vec<u64> = Vec.filled(centroids.len(), 0u64)
+    for s in segments { if s.speaker < counts.len() { counts[s.speaker] = counts[s.speaker] + 1 } }
+    let out: Vec<Vec<f32>> = []
+    for c in 0..centroids.len() {
+        let mean: Vec<f32> = []
+        if counts[c] > 0 {
+            let scale = 1.0 / counts[c].to_f32()
+            for x in centroids[c] {
+                let sum = x
+                for _ in 1..counts[c] { sum += x }
+                mean.push(sum * scale)
+            }
+        }
+        out.push(mean)
+    }
+    out
+}

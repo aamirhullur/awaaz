@@ -1,0 +1,46 @@
+/// Resamples soft VAD weights with the half-pixel offset mapping of `scipy.ndimage.zoom`, to match
+/// the reference implementation when interpolating segmentation masks.
+namespace awaaz.speakers
+
+/// Pre-computed interpolation metadata that allows repeated resampling with minimal per-call
+/// overhead.
+pub struct InterpolationCoefficients {
+    priv left: Vec<u64>
+    priv right: Vec<u64>
+    priv left_weights: Vec<f32>
+    priv right_weights: Vec<f32>
+    priv input_length: u64
+}
+
+pub fn InterpolationCoefficients.of_lengths(input_length: u64, output_length: u64) -> InterpolationCoefficients requires input_length > 0 && output_length > 0 {
+    let c = InterpolationCoefficients { left: [], right: [], left_weights: [], right_weights: [], input_length }
+    let scale = output_length.to_f32() / input_length.to_f32()
+    for i in 0..output_length {
+        // Half-pixel offset mapping to match scipy.ndimage.zoom(order=1)
+        let position = (i.to_f32() + 0.5) / scale - 0.5
+        let clamped = std.f32.min(std.f32.max(position, 0.0), (input_length - 1).to_f32())
+        let left = clamped.floor().to_u64()
+        c.left.push(left)
+        c.right.push(std.num.min(left + 1, input_length - 1))
+        let weight = clamped - left.to_f32()
+        c.left_weights.push(1.0 - weight)
+        c.right_weights.push(weight)
+    }
+    c
+}
+
+pub fn InterpolationCoefficients.interpolate(c: InterpolationCoefficients, input: [f32], mut out: Vec<f32>) requires input.len() >= c.input_length {
+    out.clear()
+    for i in 0..c.left.len() {
+        out.push(input[c.left[i]] * c.left_weights[i] + input[c.right[i]] * c.right_weights[i])
+    }
+}
+
+/// Resample a 1-dimensional array to the requested length.
+pub fn WeightInterpolation.resample(input: [f32], output_length: u64) -> Vec<f32> {
+    if input.len() == 0 || output_length == 0 { return [] }
+    if input.len() == output_length { return input.to_vec() }
+    let out: Vec<f32> = Vec.with_capacity(output_length)
+    InterpolationCoefficients.of_lengths(input.len(), output_length).interpolate(input, mut out)
+    out
+}

@@ -1,0 +1,101 @@
+/// Hungarian (O(n^3) min-cost assignment on a square cost matrix).
+namespace awaaz.speakers
+
+/// Kuhn-Munkres with potentials. `cost` is row-major `n x n`, non-negative integers. Returns
+/// `assign[row] = col`.
+pub fn HungarianAssignment.solve(cost: [i64], n: u64) -> Vec<i64> requires cost.len() == n * n {
+    if n == 0 { return [] }
+    // Jonker-Volgenant style, 1-based: row and column 0 are the algorithm's own.
+    let inf: i64 = std.i64.MAX / 4
+    let u: Vec<i64> = Vec.filled(n + 1, 0i64)
+    let v: Vec<i64> = Vec.filled(n + 1, 0i64)
+    let p: Vec<u64> = Vec.filled(n + 1, 0u64)
+    let way: Vec<u64> = Vec.filled(n + 1, 0u64)
+    let least: Vec<i64> = Vec.filled(n + 1, inf)
+    let used: Vec<bool> = Vec.filled(n + 1, false)
+    for i in 1..n + 1 {
+        p[0] = i
+        for j in 0..n + 1 {
+            least[j] = inf
+            used[j] = false
+        }
+        let j0: u64 = 0
+        loop {
+            used[j0] = true
+            let i0 = p[j0]
+            let delta = inf
+            let j1: u64 = 0
+            for j in 1..n + 1 {
+                if used[j] { continue }
+                let current = cost[(i0 - 1) * n + (j - 1)] - u[i0] - v[j]
+                if current < least[j] {
+                    least[j] = current
+                    way[j] = j0
+                }
+                if least[j] < delta {
+                    delta = least[j]
+                    j1 = j
+                }
+            }
+            for j in 0..n + 1 {
+                if used[j] {
+                    u[p[j]] = u[p[j]] + delta
+                    v[j] = v[j] - delta
+                } else {
+                    least[j] = least[j] - delta
+                }
+            }
+            j0 = j1
+            if p[j0] == 0 { break }
+        }
+        loop {
+            let j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+            if j0 == 0 { break }
+        }
+    }
+    let assign: Vec<i64> = Vec.filled(n, -1i64)
+    for j in 1..n + 1 {
+        if p[j] != 0 { assign[p[j] - 1] = j.to_i64() - 1 }
+    }
+    assign
+}
+
+/// Max-total-score assignment on a rectangular score matrix (`scores.row(row)[col]`, higher is
+/// better). Returns `assign[row] = col`, or `-1` for rows left unassigned when there are more rows
+/// than columns. Non-finite scores are treated as worse than any finite score.
+pub fn HungarianAssignment.max_score_assignment(scores: Matrix) -> Vec<i64> {
+    let rows = scores.rows
+    let cols = scores.width
+    if rows == 0 { return [] }
+    if cols == 0 { return Vec.filled(rows, -1i64) }
+    let most = -std.f64.INFINITY
+    let least = std.f64.INFINITY
+    for s in scores.values {
+        if s.is_finite() {
+            most = std.f64.max(most, s)
+            least = std.f64.min(least, s)
+        }
+    }
+    if most < least {
+        most = 0.0
+        least = 0.0
+    }
+    // Pad to square; dummy cells share a constant cost so they cannot influence which real pairs
+    // the solver prefers. Maximise score => minimise (most - score), scaled to integers for the
+    // solver.
+    let n = std.num.max(rows, cols)
+    let cost: Vec<i64> = Vec.filled(n * n, 0i64)
+    for r in 0..rows {
+        for c in 0..cols {
+            let s = scores.values[r * cols + c]
+            let score = if s.is_finite() { s } else { least - 1.0 }
+            cost[r * n + c] = ((most - score) * 1e6).round().to_i64()
+        }
+    }
+    let assign = HungarianAssignment.solve(cost, n)
+    assign.truncate(rows)
+    for r in 0..rows { if assign[r] >= cols.to_i64() { assign[r] = -1 } }
+    assign
+}

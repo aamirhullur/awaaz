@@ -1,0 +1,203 @@
+namespace awaaz.speakers
+
+/// Segmentation parameters. Threshold fields are ignored by powerset models like community-1 but
+/// remain for compatibility with non-powerset pipelines.
+@derive(Copy)
+pub struct Segmentation {
+    pub window_duration_seconds: f64 = 10.0,
+    pub sample_rate: i64 = 16_000,
+    pub min_duration_on: f64 = 0.0,
+    pub min_duration_off: f64 = 0.0,
+    /// This with 1.0 min speech duration gives us ~1.4% worse DER but 2x the speed.
+    pub step_ratio: f64 = 0.2,
+    pub speech_onset_threshold: f32 = 0.5,
+    pub speech_offset_threshold: f32 = 0.5,
+    /// Windows per segmentation model call (1...32). Peak memory grows with it: a 10 s window adds
+    /// about 13 MB, so 32 peaks near 400 MB while 8 stays near 100 MB. Smaller batches don't change
+    /// the output, and 8 runs at about the same speed per window as 32.
+    pub batch_size: i64 = 32,
+}
+
+/// Strategy for skipping redundant embedding extractions in the offline pipeline.
+///
+/// With overlapping segmentation windows (e.g., step ratio 0.15 = 85% overlap), consecutive
+/// windows produce nearly identical speaker masks for stable speech regions. Skipping the
+/// embedding model call for these redundant windows saves significant compute (the embedding model
+/// is the pipeline bottleneck at ~6.5ms per call on ANE).
+@derive(Copy)
+pub enum EmbeddingSkipStrategy {
+    /// No skipping: extract every embedding (default).
+    None,
+    /// Skip if the speaker mask has cosine similarity >= threshold compared to the mask that
+    /// produced the currently cached embedding for this speaker. Prevents drift by always
+    /// comparing against the mask that generated the cached embedding, not a rolling previous mask.
+    ///
+    /// Recommended threshold: 0.95 (<=1pp DER cost across VoxConverse/SCOTUS/Earnings-21).
+    MaskSimilarity { threshold: f32 },
+}
+
+@derive(Copy)
+pub struct Embedding {
+    pub batch_size: i64 = 32,
+    pub exclude_overlap: bool = true,
+    pub min_segment_duration_seconds: f64 = 1.0,
+    pub skip_strategy: EmbeddingSkipStrategy = EmbeddingSkipStrategy.None,
+}
+
+@derive(Copy)
+pub struct Clustering {
+    /// Euclidean distance threshold for unit-normalized embeddings, in [0, 2].
+    ///
+    /// Applied directly as the AHC dendrogram cut distance (pyannote parity): embeddings closer
+    /// than this merge into one cluster, so larger values merge more aggressively and yield fewer
+    /// speakers.
+    pub threshold: f64 = 0.6,
+    /// VBx warm-start parameters (Fa controls precision, Fb controls recall). ADR 0016 D31
+    pub warm_start_fa: f64 = 0.15,
+    pub warm_start_fb: f64 = 0.8,
+    /// Minimum number of speakers. Ignored if `num_speakers` is set.
+    ///
+    /// Only binds when the auto-detected count falls below it; it cannot change a partition whose
+    /// count already satisfies the bound.
+    pub min_speakers: Option<i64> = .None,
+    /// Maximum number of speakers. Ignored if `num_speakers` is set.
+    pub max_speakers: Option<i64> = .None,
+    /// Exact number of speakers. Overrides `min_speakers` and `max_speakers` when set.
+    ///
+    /// Treated as a target, not a guarantee: when it differs from the auto-detected count,
+    /// embeddings are re-clustered with K-Means to this count, but downstream assignment may leave
+    /// some clusters unused.
+    pub num_speakers: Option<i64> = .None,
+    /// When true (pyannote parity), local speakers sharing a segmentation chunk are assigned to
+    /// distinct clusters instead of each snapping to its nearest centroid independently.
+    /// Automatically disabled when the speaker count is forced via re-clustering.
+    pub constrained_assignment: bool = true,
+}
+
+/// Default values from pyannote.community-1.
+@derive(Copy)
+pub struct VBx {
+    pub max_iterations: i64 = 20,
+    pub convergence_tolerance: f64 = 1e-4,
+}
+
+@derive(Copy)
+pub struct PostProcessing {
+    pub min_gap_duration_seconds: f64 = 0.1,
+    /// When true, output segments are made non-overlapping by trimming later segments so that only
+    /// one speaker is active at any given time: a segment that starts while an earlier one is still
+    /// active starts when that one ends, and is dropped if nothing, or less than
+    /// `Embedding.min_segment_duration_seconds`, is left. Use it when every instant needs a single
+    /// speaker, for example to attribute ASR words.
+    ///
+    /// Defaults to false, which keeps overlapping speech like pyannote community-1's main
+    /// `speaker_diarization` output. Trimming drops the second speaker of every overlap, which
+    /// counts as missed speech when overlap is scored (#1049).
+    pub exclusive_segments: bool = false,
+}
+
+/// Optional post-pass that re-embeds aggregated timeline spans whose per-cluster vote sums are all
+/// zero and assigns them to the closest speaker centroid.
+///
+/// A frame ends up with zero votes when the active local speaker slot received no embedding in any
+/// covering window (assignment -2 everywhere). Reconstruction would otherwise tie-break such frames
+/// arbitrarily to cluster 0, silently absorbing whole speaker turns into the surrounding speaker's
+/// segment. Since zero votes means there is no incumbent evidence at all, the re-embedded span is
+/// assigned to the best centroid regardless of margin.
+@derive(Copy)
+pub struct ZeroVoteReembed {
+    pub enabled: bool = false,
+    /// Minimum duration (seconds) of a contiguous zero-vote run eligible for re-embed. Shorter runs
+    /// keep the existing tie-break behavior.
+    pub min_duration_seconds: f64 = 0.4,
+}
+
+/// Configuration values tuned to pyannote's community-1 pipeline.
+@derive(Copy)
+pub struct OfflineDiarizerConfig {
+    pub segmentation: Segmentation = Segmentation {},
+    pub embedding: Embedding = Embedding {},
+    pub clustering: Clustering = Clustering {},
+    pub vbx: VBx = VBx {},
+    pub post_processing: PostProcessing = PostProcessing {},
+    pub zero_vote_reembed: ZeroVoteReembed = ZeroVoteReembed {},
+    /// When true, fill `DiarizationResult.chunk_embeddings` with per-chunk speaker embeddings and
+    /// cluster assignments. Off by default to avoid the extra memory (about 1-2 MB per hour).
+    pub expose_chunk_embeddings: bool = false,
+}
+
+/// Number of samples processed per segmentation window.
+pub fn OfflineDiarizerConfig.samples_per_window(c: OfflineDiarizerConfig) -> u64 {
+    (c.segmentation.sample_rate.to_f64() * c.segmentation.window_duration_seconds).to_u64()
+}
+
+pub fn OfflineDiarizerConfig.samples_per_step(c: OfflineDiarizerConfig) -> u64 {
+    std.num.max(1, (c.samples_per_window().to_f64() * c.segmentation.step_ratio).to_u64())
+}
+
+/// Fails if a value falls outside its expected range.
+pub fn OfflineDiarizerConfig.validate(c: OfflineDiarizerConfig) fails { OfflineDiarizationError } {
+    let s = c.segmentation
+    let k = c.clustering
+    if !(k.threshold > 0.0 && k.threshold <= 2.0) {
+        fail .InvalidConfiguration { message: "clustering.threshold must be within (0, 2], got ${k.threshold}" }
+    }
+    if !(k.warm_start_fa > 0.0 && k.warm_start_fb > 0.0) {
+        fail .InvalidConfiguration { message: "clustering warm-start Fa/Fb must be positive (Fa=${k.warm_start_fa}, Fb=${k.warm_start_fb})" }
+    }
+    if !(s.window_duration_seconds > 0.0) {
+        fail .InvalidConfiguration { message: "segmentation.windowDurationSeconds must be positive, got ${s.window_duration_seconds}" }
+    }
+    if s.sample_rate <= 0 { fail .InvalidConfiguration { message: "sampleRate must be positive" } }
+    if !(s.step_ratio > 0.0 && s.step_ratio <= 1.0) {
+        fail .InvalidConfiguration { message: "segmentation.stepRatio must be within (0, 1], got ${s.step_ratio}" }
+    }
+    if s.batch_size < 1 || s.batch_size > 32 {
+        fail .InvalidBatchSize { message: "segmentation.batchSize must be within 1...32 (the segmentation model's batch range), got ${s.batch_size}" }
+    }
+    if c.embedding.batch_size <= 0 { fail .InvalidBatchSize { message: "embeddingBatchSize must be > 0" } }
+    if c.embedding.batch_size > 32 {
+        fail .InvalidBatchSize { message: "embeddingBatchSize must be <= 32 to fit PLDA batch limits" }
+    }
+    if c.vbx.max_iterations <= 0 {
+        fail .InvalidConfiguration { message: "maxVBxIterations must be > 0, got ${c.vbx.max_iterations}" }
+    }
+    if !(c.vbx.convergence_tolerance > 0.0) {
+        fail .InvalidConfiguration { message: "convergenceTolerance must be positive" }
+    }
+    if !(c.embedding.min_segment_duration_seconds >= 0.0) {
+        fail .InvalidConfiguration { message: "embedding.minSegmentDuration must be >= 0" }
+    }
+    if !(c.post_processing.min_gap_duration_seconds >= 0.0) {
+        fail .InvalidConfiguration { message: "minGapDuration must be >= 0" }
+    }
+    if !(c.zero_vote_reembed.min_duration_seconds >= 0.0) {
+        fail .InvalidConfiguration { message: "zeroVoteReembed.minDurationSeconds must be >= 0, got ${c.zero_vote_reembed.min_duration_seconds}" }
+    }
+    if !(s.min_duration_on >= 0.0) { fail .InvalidConfiguration { message: "segmentation.minDurationOn must be >= 0" } }
+    if !(s.min_duration_off >= 0.0) { fail .InvalidConfiguration { message: "segmentation.minDurationOff must be >= 0" } }
+    if !(s.speech_onset_threshold >= 0.0 && s.speech_onset_threshold <= 1.0) {
+        fail .InvalidConfiguration { message: "speechOnsetThreshold must be within [0, 1], got ${s.speech_onset_threshold}" }
+    }
+    if !(s.speech_offset_threshold >= 0.0 && s.speech_offset_threshold <= s.speech_onset_threshold) {
+        fail .InvalidConfiguration { message: "speechOffsetThreshold must be within [0, speechOnsetThreshold], got ${s.speech_offset_threshold}" }
+    }
+}
+
+/// A copy with a range of speaker counts; clears `num_speakers`, which would win over it.
+pub fn OfflineDiarizerConfig.with_speakers(c: OfflineDiarizerConfig, min: Option<i64>, max: Option<i64>) -> OfflineDiarizerConfig {
+    let copy = c
+    copy.clustering.min_speakers = min
+    copy.clustering.max_speakers = max
+    copy.clustering.num_speakers = .None
+    copy
+}
+
+/// A copy with an exact speaker count; clears `min_speakers` and `max_speakers`.
+pub fn OfflineDiarizerConfig.with_exact_speakers(c: OfflineDiarizerConfig, count: i64) -> OfflineDiarizerConfig {
+    let copy = c
+    copy.clustering.num_speakers = .Some(count)
+    copy.clustering.min_speakers = .None
+    copy.clustering.max_speakers = .None
+    copy
+}
