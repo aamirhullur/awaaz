@@ -30,6 +30,9 @@ Package {
         Dep { name: "awaaz.app", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.hear", caps: [.Clock, .Fs, .Net, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.remote", caps: [.Clock, .Fs, .Net, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.record", caps: [.Clock, .Fs, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "awaaz.speakers", caps: [.Fs, .Scheduler] }
+        Dep { name: "awaaz.speakers.mac", caps: [.Fs, .Scheduler], allow_ffi: true }
         Dep { name: "awaaz.look", allow_ffi: true }
         Dep { name: "awaaz.screens", caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "awaaz.appkit", caps: [.Clock, .Env, .Fs, .Process, .Stdio], allow_ffi: true }

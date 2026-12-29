@@ -1,0 +1,6 @@
+/// The panel under the menu bar item while a meeting is recorded.
+namespace awaaz.desk
+
+pub struct PanelState {
+    pub is_open: bool = false
+}

@@ -5,15 +5,18 @@ namespace awaaz.desk
 pub linear struct Hands {
     pub hearing: awaaz.hear.Hearing
     pub ear: Ear
+    pub meeting: MeetingHands
 }
 
 pub fn Hands.close(h: Hands) {
     h.ear.close()
     h.hearing.close()
+    h.meeting.close()
 }
 
 pub fn Hands.release(move h: Hands) {
-    let Hands { hearing, ear } = move h
+    let Hands { hearing, ear, meeting } = move h
+    meeting.release()
     ear.release()
     hearing.release()
 }
@@ -30,6 +33,8 @@ struct Waiting { take: std.Uuid, pid: i32, until_ms: i64, is_return: bool, front
 enum Slow {
     ReadScreen(std.Uuid)
     KeepHouse
+    /// The window of a call, for the names on it.
+    ReadCall(u64, Option<str>)
 }
 
 /// How often a field that was asked to take the focus is read.
@@ -57,6 +62,7 @@ pub struct Desk {
     pub pill_at: ui.app.Point = ui.app.Point { x: 0.0, y: 0.0 }
     /// The takes stored since the start.
     pub stored: u64 = 0
+    pub meeting: MeetingHost = MeetingHost {}
     paster: awaaz.insert.Paster = awaaz.insert.Paster.new(awaaz.insert.RESTORE_DELAY_NS)
     jobs: Vec<Job> = []
     last_job: u64 = 0
@@ -69,7 +75,7 @@ pub struct Desk {
 
 /// All the loop's work uses, over the Mac or over a pretend one.
 pub bundle DeskHost = {
-    awaaz.app.OpenHost, Outside, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
+    awaaz.app.OpenHost, Outside, MeetingSide, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.OwnWrites, awaaz.insert.FocusReading, awaaz.insert.LandingFinding
     awaaz.context.AccessibilityReading, awaaz.context.PasteboardReading
 }
 
@@ -128,7 +134,8 @@ pub fn Desk.hear_back(mut d: Desk, hands: Hands) -> bool needs { DeskHost } {
     let heard: Vec<awaaz.hear.HearAnswer> = []
     let _ = hands.ear.drain(mut captured)
     let _ = hands.hearing.drain(mut heard)
-    if captured.is_empty() && heard.is_empty() { return false }
+    let is_meeting = d.meeting_told(hands)
+    if captured.is_empty() && heard.is_empty() && !is_meeting { return false }
     for one in move captured { d.ear_told(hands, move one) }
     for one in move heard { d.engine_told(hands, move one) }
     d.settle(hands)
@@ -178,7 +185,7 @@ fn Desk.engine_told(mut d: Desk, hands: Hands, move told: awaaz.hear.HearAnswer)
             d.jobs.retain({ one => one.id != job })
             d.carry_out(hands, d.takes.engine_freed(take, now))
         }
-        _ => {}
+        other => d.piece_told(move other)
     }
 }
 
@@ -216,7 +223,7 @@ pub fn Desk.next_due(d: Desk) -> Option<i64> needs { std.sys.Clock } {
     let due: Option<i64> = .None
     let restore: Option<i64> = if d.paster.next_restore() is .Some(at_ns) { .Some(wall_ms() + awaaz.desk.ms_until(at_ns, std.sys.Clock.now())) } else { .None }
     let look: Option<i64> = if d.waiting.is_empty() { .None } else { .Some(wall_ms() + LOOK_MS) }
-    for one in [d.app.next_due(), d.app.history.next_ms(), d.takes.next_due(), d.takes.preview.next_ms(), restore, look] {
+    for one in [d.app.next_due(), d.app.history.next_ms(), d.takes.next_due(), d.takes.preview.next_ms(), restore, look, d.meeting_due()] {
         if one is .Some(at) && at < (due ?? std.i64.MAX) { due = .Some(at) }
     }
     due
@@ -233,6 +240,7 @@ pub fn Desk.tick(mut d: Desk, hands: Hands) needs { DeskHost } {
     if d.takes.preview.next_ms() is .Some(at) && at <= now { d.takes.preview.tick(now) }
     if d.app.next_due() is .Some(at) && at <= now { d.app.tick(now) }
     if d.app.history.next_ms() is .Some(at) && at <= now { d.app.history.tick(now) }
+    d.meeting_tick(now)
     d.settle(hands)
 }
 
@@ -243,6 +251,7 @@ fn Desk.do_slow(mut d: Desk, hands: Hands, work: Slow) needs { DeskHost } {
             d.carry_out(hands, d.takes.screen_read(take, awaaz.words.ScreenWords.from_text(text), wall_ms()))
         }
         .KeepHouse => d.with_store({ s, mut d => d.app.housekeeping_done(s.keep_house({ _ => })) })
+        .ReadCall(ticket, app) => d.read_call(ticket, app)
     }
 }
 
@@ -253,7 +262,7 @@ pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
     d.follow_activity()
     // Spoken announcements wait for VoiceOver's call in awaaz.appkit.
     let _ = d.takes.preview.take_events()
-    while !d.app.wants.is_empty() {
+    while d.settle_meeting(hands) || !d.app.wants.is_empty() {
         for want in std.mem.take(mut d.app.wants) { d.do_app(hands, want) }
         d.follow_activity()
     }
@@ -310,7 +319,7 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
             Outside.ask_permissions()
         }
         .Terminate => d.quits = true
-        _ => std.Log.info("not carried out yet: $want")
+        _ => if !d.do_meeting(want) { std.Log.info("not carried out yet: $want") }
     }
 }
 

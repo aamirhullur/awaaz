@@ -55,7 +55,7 @@ fn turn(mut runner: ui.app.Runner<WinId, Msg>, mut inbox: Inbox, d: Desk, pipe: 
 /// Runs until the desk quits. `follow_key` starts listening for a key that `Outside.start_key` was asked for; false when it could not. `script` plays the person when it has steps, and its lines are printed as they come.
 pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, start: LoopStart, follow_key: || -> bool) needs { LoopHost } {
     let target = awaaz.appkit.EventTarget.new(pipe)
-    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, screens: true })
+    awaaz.appkit.watch_system(target, awaaz.appkit.SystemWatch { activated: true, launched: true, terminated: true, screens: true })
     let item = awaaz.appkit.StatusItem.open(target)
     let shown = Shown { icon: status_icon(d.app.status()), menu: menu_key(d) }
     item.show(shown.icon, "", "awaaz")
@@ -130,6 +130,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         shown = move now_shown
         if changed { runner.invalidate_all() }
     }
+    d.end_meeting_at_quit(hands)
     std.sync.Shared.release_atomic(move main_draws)
     awaaz.appkit.unwatch_system(target)
     awaaz.appkit.StatusItem.close(move item)
@@ -142,8 +143,13 @@ fn Desk.told(mut d: Desk, hands: Hands, e: awaaz.appkit.Event) -> bool needs { D
         EVENT_HEARD | EVENT_CAPTURED => return false
         EVENT_KEY_EDGES => if edge_of(e) is .Some(edge) { d.key_edge(hands, edge) }
         awaaz.appkit.EVENT_MENU => d.did(hands, .MenuChosen(e.tag))
-        awaaz.appkit.EVENT_MICROPHONE_ANSWERED => d.permissions_changed(hands)
+        awaaz.appkit.EVENT_MICROPHONE_ANSWERED => {
+            d.microphone_answered(hands, e.tag == 1)
+            d.permissions_changed(hands)
+        }
+        awaaz.appkit.EVENT_APP_LAUNCHED | awaaz.appkit.EVENT_APP_TERMINATED => d.app_moved(hands, e.kind, e.tag)
         _ => {
+            if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED { d.app_moved(hands, e.kind, e.tag) }
             // The grants change in System Settings, which is another app.
             if e.kind == awaaz.appkit.EVENT_APP_ACTIVATED && d.app.permissions_missing { d.permissions_changed(hands) }
             if Outside.heard(e) is .Some(heard) { d.carried(hands, heard) } else { return false }

@@ -1,0 +1,134 @@
+/// A whole meeting over a pretend Mac: two WAV files as its tracks, an engine that tells words by their loudness, scripted voices, the threads as the app starts them, and the real encrypted store.
+namespace awaaz.desk
+
+/// Two voices of the call that take turns, piece by piece.
+layer TwoVoices(): awaaz.speakers.VoiceSorting {
+    let heard: std.sync.Mutex<Vec<awaaz.speakers.SpeakerSpan>> = no_spans()
+
+    fn add(samples: [f32], start: f64) fails { awaaz.speakers.OfflineDiarizationError } {
+        if samples.is_empty() { return }
+        heard.with({ mut h => h.push(awaaz.speakers.SpeakerSpan { start, end: start + samples.len().to_f64() / 16_000.0, speaker: h.len() % 2 }) })
+    }
+    fn finish() -> awaaz.speakers.SpeakerSorting fails { awaaz.speakers.OfflineDiarizationError } {
+        let spans = heard.with({ mut h => std.mem.take(mut h) })
+        let speech: Vec<f64> = [0.0, 0.0]
+        for s in spans { speech[s.speaker] = speech[s.speaker] + s.end - s.start }
+        awaaz.speakers.SpeakerSorting { spans, speech, centroids: [[1.0, 0.0], [0.0, 1.0]] }
+    }
+    fn voices_so_far() -> Option<awaaz.speakers.LiveVoices> { .None }
+}
+
+fn no_spans() -> std.sync.Mutex<Vec<awaaz.speakers.SpeakerSpan>> { std.sync.Mutex.new(Vec.new<awaaz.speakers.SpeakerSpan>()) }
+
+fn sort_two(move j: VoicesJob) needs { awaaz.appkit.PipeSys } {
+    provide { PipeWaking(j.wake_fd, EVENT_CAPTURED), TwoVoices } { while j.seat.next_call() { while j.seat.serve_call() {} } }
+    j.release()
+}
+
+fn start_two_voices(move seat: VoicesSeat, wake_fd: i32) -> Option<std.sys.Thread<()>> needs { std.sys.Threads, awaaz.appkit.PipeSys } {
+    spawned(std.sys.Thread.spawn(VoicesJob { seat, wake_fd }, { move j => sort_two(move j) }), { move j => j.release() })
+}
+
+const LEVEL: f64 = 327.68
+
+/// What went wrong in a script that ran.
+fn failures(s: Script) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in s.lines { if !line.ok { out.push("${line.step}: ${line.value}") } }
+    out
+}
+
+fn texts(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    if d.app.transcripts.conversation is .Some(open) { for line in open.transcript.lines { out.push(line.text.clone()) } }
+    out
+}
+
+test "a meeting with a dictation in the middle is stored, sorted and on the Meetings page" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let speech = std.path.join(root, "speech.wav")
+        let call = std.path.join(root, "call.wav")
+        let you = std.path.join(root, "you.wav")
+        std.sys.Fs.write(speech, tone_wav(0.6))?
+        std.sys.Fs.write(call, tones_wav([(0.3, 0.0), (1.2, 30.0 * LEVEL), (1.6, 0.0), (1.2, 40.0 * LEVEL)]))?
+        // The dictation is said in the middle, where the microphone of the meeting hears it as well.
+        std.sys.Fs.write(you, tones_wav([(1.8, 0.0), (0.9, 20.0 * LEVEL), (2.0, 0.0), (1.0, 50.0 * LEVEL), (1.8, 0.0), (0.9, 10.0 * LEVEL)]))?
+        let steps = read_steps("""
+            say $speech
+            meeting hear call $call
+            meeting hear you $you
+            meeting start
+            wait-for recording
+            wait 4300
+            press
+            wait 1600
+            release
+            wait-for stored 1
+            wait-for lines 4
+            meeting stop
+            wait-for sorted
+            """)?
+        let rig = Rig.with_voices(root, start_two_voices)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            assert s.is_over()
+
+            assert rig.field() == "hello from the desk "
+            assert d.app.transcripts.rows.len() == 1
+            let id = d.app.transcripts.rows[0].id
+            d.with_store({ s, mut d => open_meeting(s, mut d.app.transcripts, id) })
+            assert texts(d) == ["welcome to the call", "yes I hear you", "great let us begin", "after the take"]
+            let .Some(open) = d.app.transcripts.conversation else { assert false }
+            assert open.transcript.meeting.state == .Ready
+            assert open.transcript.meeting.app_name == .Some("Parley")
+            assert open.transcript.speakers.len() == 2
+            assert d.app.meetings.phase is .Idle
+            // Nothing is left that would wake the loop.
+            assert d.meeting_due() is .None
+            d.release()
+        }
+        rig.release()
+    }
+}
+
+fn open_meeting(store: awaaz.store.TakeStore, mut page: awaaz.models.MeetingsModel, id: std.Uuid) needs { DeskHost } { page.open(.Some(store), id, wall_ms()) }
+
+test "quitting in a meeting keeps the last words, which no dictation covers here" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let you = std.path.join(root, "you.wav")
+        std.sys.Fs.write(you, tones_wav([(0.3, 0.0), (1.5, 50.0 * LEVEL)]))?
+        let steps = read_steps("meeting hear you $you\nmeeting start\nwait-for recording\nwait 1700")?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            let s = Script.new(steps.clone(), std.sys.Clock.now())
+            play(mut s, mut d, rig.hands, rig.wav)
+            assert failures(s) == []
+            // The words are still being said, so none is stored.
+            assert d.app.meetings.lines_stored == 0
+
+            d.end_meeting_at_quit(rig.hands)
+            assert d.app.meetings.phase is .Idle
+            d.with_store({ s, mut d => reload_meetings(s, mut d.app.transcripts, wall_ms()) })
+            assert d.app.transcripts.rows.len() == 1
+            let id = d.app.transcripts.rows[0].id
+            d.with_store({ s, mut d => open_meeting(s, mut d.app.transcripts, id) })
+            assert texts(d) == ["this is dictation"]
+            let .Some(open) = d.app.transcripts.conversation else { assert false }
+            assert open.transcript.meeting.state == .Interrupted
+            d.release()
+        }
+        rig.release()
+    }
+}

@@ -198,8 +198,20 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             if d.app.hotkey_active { d.takes.hotkey_started(now) } else { [] }
         }
         .CutWords { take, text, .. } => d.takes.words_cut(take, text, now)
-        // The learning from fixes, the meetings and the other apps' requests are not joined yet.
-        .TakeWillStart | .DictationBegan { .. } | .DictationEnded { .. } | .PrepareCutter | .CancelRemote { .. } | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
+        .TakeWillStart => {
+            d.meeting.panel.is_open = false
+            []
+        }
+        .DictationBegan { at_ms } => {
+            d.with_recorder({ mut r, now => r.dictation_began(at_ms, now) })
+            []
+        }
+        .DictationEnded { at_ms } => {
+            d.with_recorder({ mut r, now => r.dictation_ended(at_ms, now) })
+            []
+        }
+        // The learning from fixes and the other apps' requests are not joined yet.
+        .PrepareCutter | .CancelRemote { .. } | .WatchPaste { .. } | .LearningMayShow | .RecordFirings { .. } => []
     }
 }
 
