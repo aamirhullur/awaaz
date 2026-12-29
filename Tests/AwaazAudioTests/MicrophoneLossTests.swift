@@ -43,14 +43,16 @@ final class LeavingSource: CaptureSource {
         private let changes = Mutex<[CaptureChange]>([])
 
         var all: [AudioDevice] {
-            changes.withLock { changes in
-                changes.compactMap { if case .moved(let device) = $0 { device } else { nil } }
+            changes.withLock { $0 }.compactMap { change -> AudioDevice? in
+                guard case .moved(let device) = change else { return nil }
+                return device
             }
         }
 
         var endings: [CaptureChange] {
-            changes.withLock { changes in
-                changes.filter { if case .ended = $0 { true } else { false } }
+            changes.withLock { $0 }.filter { change -> Bool in
+                guard case .ended = change else { return false }
+                return true
             }
         }
 
