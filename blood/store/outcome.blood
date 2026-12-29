@@ -1,0 +1,108 @@
+namespace awaaz.store
+
+/// What a fix did.
+@derive(Copy, Eq, Show)
+pub enum FixOutcome.Kind {
+    /// A rule was learned, `spoken` written as `written`.
+    Learned
+    /// The heard words, `spoken`, are everyday English, so no rule: `written` was added as a dictionary word.
+    AddedWord
+    /// A side has a digit, so no rule: `written` was added as a dictionary word for the heard words, `spoken`.
+    AddedDigitWord
+    /// Both sides are everyday English, so nothing was learned.
+    EverydayWords
+    /// The learned rule `spoken` to `written` was changed back `reverts` times, and removed.
+    RuleRemoved
+}
+
+pub fn FixOutcome.Kind.raw_value(k: FixOutcome.Kind) -> str {
+    match k {
+        .Learned => "learned"
+        .AddedWord => "addedWord"
+        .AddedDigitWord => "addedDigitWord"
+        .EverydayWords => "everydayWords"
+        .RuleRemoved => "ruleRemoved"
+    }
+}
+
+pub fn FixOutcome.Kind.from_raw(raw: str) -> Option<FixOutcome.Kind> {
+    match raw {
+        "learned" => .Some(.Learned)
+        "addedWord" => .Some(.AddedWord)
+        "addedDigitWord" => .Some(.AddedDigitWord)
+        "everydayWords" => .Some(.EverydayWords)
+        "ruleRemoved" => .Some(.RuleRemoved)
+        _ => .None
+    }
+}
+
+/// What a fix to a take's paste did, kept for the line under the take's text on the Takes page.
+@derive(Eq, Show)
+pub struct FixOutcome {
+    /// The take whose paste was fixed.
+    pub take_id: std.Uuid
+    pub kind: FixOutcome.Kind
+    /// The words as pasted, which the line refers to, and what the person wrote over them.
+    pub pasted: str
+    pub typed: str
+    /// The rule's sides, or the heard words and the word added; `.None` when the kind has none.
+    pub spoken: Option<str> = .None
+    pub written: Option<str> = .None
+    /// Where the pasted words sit in the take's shaped text, in UTF-16 code units, as stored; `.None` when not known.
+    pub range: Option<awaaz.core.Range> = .None
+    /// How many times a removed rule had been changed back.
+    pub reverts: i64 = 0
+    /// Whether the notice said so, which a learned rule's line then does not.
+    pub noticed: bool = false
+    /// When the fix was weighed.
+    pub at_ms: i64
+}
+
+pub fn write_outcome(mut w: JsonWriter, o: FixOutcome) {
+    w.open(123)
+    w.key("at")
+    w.date(o.at_ms)
+    w.key("kind")
+    w.text(o.kind.raw_value())
+    w.key("noticed")
+    w.bool(o.noticed)
+    w.key("pasted")
+    w.text(o.pasted)
+    if o.range is .Some(range) {
+        w.key("range")
+        w.range(range)
+    }
+    w.key("reverts")
+    w.int(o.reverts)
+    w.opt_text("spoken", o.spoken)
+    w.key("takeID")
+    w.uuid(o.take_id)
+    w.key("typed")
+    w.text(o.typed)
+    w.opt_text("written", o.written)
+    w.close(125)
+}
+
+pub fn FixOutcome.from_json(c: std.json.Cursor) -> FixOutcome fails { std.json.Bad } {
+    let kind = c.field("kind")?
+    let known = match FixOutcome.Kind.from_raw(kind.as_str()?) {
+        .Some(known) => known
+        .None => fail std.json.Bad { at: kind.offset(), expected: "a kind of fix", found: .Str }
+    }
+    let range: Option<awaaz.core.Range> = match c.opt_field("range")? {
+        .Some(field) => .Some(field.decode<awaaz.core.Range>()?)
+        .None => .None
+    }
+    FixOutcome {
+        take_id: uuid_of(c.field("takeID")?)?
+        kind: known
+        pasted: c.field("pasted")?.as_str()?
+        typed: c.field("typed")?.as_str()?
+        spoken: c.opt_str("spoken")?
+        written: c.opt_str("written")?
+        range
+        reverts: c.field("reverts")?.as_i64()?
+        noticed: c.field("noticed")?.as_bool()?
+        at_ms: date_of(c.field("at")?)?
+    }
+}

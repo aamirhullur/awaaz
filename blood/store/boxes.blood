@@ -1,0 +1,55 @@
+namespace awaaz.store
+
+/// Every remembered box, keyed by app or by browser and site.
+pub fn TakeStore.box_memory(s: TakeStore) -> awaaz.core.BoxMemory needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try { tx.fetch("SELECT key, json FROM landing_boxes", [])? } }?
+    let out = awaaz.core.BoxMemory.new()
+    for row in 0..rows.len() {
+        let key = rows.text(row, 0)
+        try { read_boxes(std.json.Cursor.new(rows.data(row, 1)), key, mut out)? } catch { e => fail .CorruptRow { id: key, reason: e.format() } }
+    }
+    out
+}
+
+priv fn read_boxes(c: std.json.Cursor, key: str, mut memory: awaaz.core.BoxMemory) fails { std.json.Bad } {
+    let boxes: Vec<awaaz.core.BoxMemory.Box> = c.field("boxes")?.decode()?
+    let _ = memory.boxes.insert(key.clone(), boxes)
+    if c.opt_str("name")? is .Some(name) { let _ = memory.names.insert(key.clone(), name.clone()) }
+}
+
+/// Keeps `key`'s boxes as `memory` has them, or removes them when it has none.
+pub fn TakeStore.save_boxes(s: TakeStore, key: str, memory: awaaz.core.BoxMemory) needs { awaaz.db.Db } fails { TakeStoreError } {
+    if !memory.boxes.contains(key) { return s.forget_boxes(key)? }
+    s.queue.write<()> { mut tx => try { write_boxes(mut tx, key, memory)? } }?
+}
+
+// ADR 0007 D116
+/// Takes in the boxes an earlier build kept in preferences, the first time it is asked only.
+pub fn TakeStore.import_legacy_boxes(s: TakeStore, legacy: Option<awaaz.core.BoxMemory>) needs { awaaz.db.Db } fails { TakeStoreError } {
+    s.queue.write<()> { mut tx => try {
+        if tx.int("SELECT EXISTS (SELECT 1 FROM imports WHERE name = 'landing_boxes')", [])? == 0 {
+            if legacy is .Some(memory) { for key in memory.boxes.keys() { write_boxes(mut tx, key, memory)? } }
+            tx.run("INSERT INTO imports (name) VALUES ('landing_boxes')", [])?
+        }
+        ()
+    } }?
+}
+
+priv fn write_boxes(mut tx: Tx, key: str, memory: awaaz.core.BoxMemory) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let .Ok(boxes) = try memory.boxes.get(key) else { return }
+    let w = JsonWriter.compact()
+    w.open(123)
+    w.key("boxes")
+    w.out.push_str(std.json.encode(boxes))
+    if (try memory.names.get(key)) is .Ok(name) {
+        w.key("name")
+        w.text(name)
+    }
+    w.close(125)
+    let _ = tx.run("INSERT INTO landing_boxes (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json", [.Text(key), .Text(w.finish())])?
+}
+
+/// Removes `key`'s boxes; an unknown key is not an error.
+pub fn TakeStore.forget_boxes(s: TakeStore, key: str) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let _ = s.queue.write<i64> { mut tx => try { tx.run("DELETE FROM landing_boxes WHERE key = ?", [.Text(key)])? } }?
+}

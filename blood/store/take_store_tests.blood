@@ -1,0 +1,465 @@
+namespace awaaz.store
+
+fn modes() -> Vec<awaaz.core.TakeMode> { [awaaz.core.TakeMode.Dictate, awaaz.core.TakeMode.Raw, awaaz.core.TakeMode.Rewrite { selection: "make this shorter" }] }
+
+const CLOSED: TakeStoreError = TakeStoreError.Closed
+
+// ADR 0012 D73
+test "every access after close fails with closed instead of reaching the database" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let kept = new_take(START)?
+        desk.store.save(kept, .Some([1, 2, 3]))?
+        desk.store.close()?
+        desk.store.close()?
+        let late = new_take(START)?
+        assert refusal(try desk.store.takes(1, .None)) == Option.Some(CLOSED)
+        assert refusal(try desk.store.take(kept.id)) == Option.Some(CLOSED)
+        assert refusal(try desk.store.has_history()) == Option.Some(CLOSED)
+        assert refusal(try desk.store.save(late, .Some([4]))) == Option.Some(CLOSED)
+        assert refusal(try desk.store.delete_takes(FAR_FUTURE, .None)) == Option.Some(CLOSED)
+        assert refusal(try desk.store.sweep_unclaimed_audio([], .None, true, { _ => () })) == Option.Some(CLOSED)
+        assert refusal(try desk.number("SELECT 1")) == Option.Some(CLOSED)
+        assert refusal(try desk.script("SELECT 1")) == Option.Some(CLOSED)
+        assert !is_there(desk.audio_file(late.id))
+        let reopened = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer reopened.release()
+        assert ids_of(reopened.takes(10, .None)?) == [kept.id]
+    }
+}
+
+test "an empty directory is migrated" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let root = desk.path("nested/store")
+        let store = TakeStore.open_with(root, desk.key, true)?
+        defer store.release()
+        let tables = desk.words("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'grdb_%' ORDER BY name")?
+        assert tables == ["app_profiles", "fix_outcomes", "imports", "landing_boxes", "learn_health", "learn_undos", "meeting_bookmarks", "meeting_lines", "meeting_marks", "meeting_names", "meeting_speakers", "meetings", "never_learn", "pending_fixes", "replacements", "snippets", "takes", "vocabulary_words"]
+        let files = names_in(root)?
+        assert files.contains("awaaz.sqlite")
+        assert files.contains("takes")
+        assert store.takes(10, .None)?.len() == 0
+        assert store.vocabulary()? == Vocabulary {}
+    }
+}
+
+test "the store's folders are made owner only" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let root = desk.path("nested/store")
+        let store = TakeStore.open_with(root, desk.key, true)?
+        defer store.release()
+        assert mode_bits(root)? == 0o700
+        assert mode_bits(std.path.join(root, "takes"))? == 0o700
+    }
+}
+
+test "a record without audio is saved and fetched" {
+    provide { Machine } {
+        for mode in modes() {
+            let desk = Desk.new()?
+            defer desk.release()
+            let take = new_take(START)?
+            take.mode = mode.clone()
+            take.receipt = .Some(awaaz.core.Receipt { app_name: .Some("Notes"), bundle_id: .Some("com.apple.Notes"), text: "Hello, world.", inserted_at_ms: START + 2125, anchor_caret: .Some(13) })
+            desk.store.save_file(take, .None)?
+            assert desk.store.takes(10, .None)? == [take.clone()]
+            assert desk.store.take(take.id)? == Option.Some(take)
+            assert desk.store.take(std.Uuid.v4()?)? is .None
+        }
+    }
+}
+
+test "audio is sealed on save and opened on read" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let plain = random_bytes(3000)?
+        let file = desk.path("take.m4a")
+        std.sys.Fs.write(file, plain)?
+        let take = new_take(START)?
+        desk.store.save_file(take, .Some(file))?
+        let saved = desk.store.take(take.id)?.get()?
+        assert saved.audio_path == Option.Some("takes/${awaaz.core.uuid_text(take.id)}.m4a.enc")
+        let sealed = std.sys.Fs.read(desk.audio_file(take.id))?
+        assert sealed.len() == plain.len() + SealedFile.NONCE_LENGTH + SealedFile.TAG_LENGTH
+        assert std.bytes.find(sealed, 0, sealed.len(), plain[0..64]) == sealed.len()
+        assert desk.store.audio(take.id)? == plain
+    }
+}
+
+test "sealed audio is owner only the moment it is saved" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        desk.store.save(take, .Some(random_bytes(300)?))?
+        assert mode_bits(desk.audio_file(take.id))? == FolderLock.FILE_MODE
+    }
+}
+
+test "a seal that cannot be written saves no row" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        obstruct(desk.audio_file(take.id))?
+        assert !(refusal(try desk.store.save(take, .Some(random_bytes(300)?))) is .None)
+        assert desk.store.take(take.id)? is .None
+    }
+}
+
+test "a save that fails after its seal is written leaves no file" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.script("CREATE TABLE refused_parents (id TEXT PRIMARY KEY); CREATE TABLE refused_takes (takeID TEXT REFERENCES refused_parents(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER refuse_at_commit AFTER INSERT ON takes BEGIN INSERT INTO refused_takes VALUES (NEW.id); END;")?
+        let take = new_take(START)?
+        assert !(refusal(try desk.store.save(take, .Some(random_bytes(300)?))) is .None)
+        assert desk.store.take(take.id)? is .None
+        assert !is_there(desk.audio_file(take.id))
+    }
+}
+
+test "a take whose audio would not delete saves again with its audio" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        let audio = random_bytes(300)?
+        desk.store.save(take, .Some(audio.clone()))?
+        obstruct(desk.audio_file(take.id))?
+        assert !(refusal(try desk.store.delete(take.id)) is .None)
+        assert desk.store.take(take.id)? is .None
+        std.sys.Fs.remove_tree(desk.audio_file(take.id))?
+        // What a removal that fails leaves behind: the old seal.
+        std.sys.Fs.write(desk.audio_file(take.id), [9, 9])?
+        desk.store.save(take, .Some(audio.clone()))?
+        assert desk.store.audio(take.id)? == audio
+        assert mode_bits(desk.audio_file(take.id))? == FolderLock.FILE_MODE
+    }
+}
+
+test "audio from memory is sealed without a plaintext file" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let plain = random_bytes(3000)?
+        let take = new_take(START)?
+        desk.store.save(take, .Some(plain.clone()))?
+        assert desk.store.take(take.id)?.get()?.audio_path == Option.Some(audio_path(take.id))
+        assert desk.store.audio(take.id)? == plain
+        let sealed = std.sys.Fs.read(desk.audio_file(take.id))?
+        assert std.bytes.find(sealed, 0, sealed.len(), plain[0..64]) == sealed.len()
+        for name in names_in(desk.dir.path())? { assert !name.ends_with(".m4a") }
+        for name in names_in(desk.path("store"))? { assert !name.ends_with(".m4a") }
+        for name in names_in(desk.path("store/takes"))? { assert !name.ends_with(".m4a") }
+    }
+}
+
+test "saving no audio keeps no audio" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        desk.store.save(take, .None)?
+        assert desk.store.take(take.id)?.get()?.audio_path is .None
+        assert refusal(try desk.store.audio(take.id)) == Option.Some(TakeStoreError.NoAudio { id: take.id })
+    }
+}
+
+test "delete removes the row and the audio" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let file = desk.path("take.m4a")
+        std.sys.Fs.write(file, random_bytes(100)?)?
+        let take = new_take(START)?
+        desk.store.save_file(take, .Some(file))?
+        assert is_there(desk.audio_file(take.id))
+        desk.store.delete(take.id)?
+        assert desk.store.takes(10, .None)?.len() == 0
+        assert !is_there(desk.audio_file(take.id))
+        assert refusal(try desk.store.audio(take.id)) == Option.Some(TakeStoreError.NotFound { id: take.id })
+    }
+}
+
+test "levels are saved and fetched" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        for i in 0..400 { take.levels.push((i % 256).to_u8()) }
+        let silent = new_take(START + 100_000)?
+        desk.store.save(take, .None)?
+        desk.store.save(silent, .None)?
+        assert desk.store.take(take.id)?.get()?.levels == take.levels
+        assert desk.store.take(silent.id)?.get()?.levels.len() == 0
+        assert desk.store.takes(10, .None)? == [silent, take]
+    }
+}
+
+test "a version one database is migrated and keeps its takes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = std.Uuid.v4()?
+        let folder = desk.path("old")
+        old_store(folder, desk.key, "v1", "INSERT INTO takes (id, startedAt, durationMs, mode, rawText, finalText, createdAt) VALUES ('${awaaz.core.uuid_text(id)}', 780000000, 1500, '{\"kind\":\"dictate\"}', 'um hi', 'Hi.', 780000001)")?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let migrated = store.take(id)?.get()?
+        assert migrated.final_text == "Hi."
+        assert migrated.levels.len() == 0
+        let updated = new_take(START)?
+        updated.levels = [1, 2, 3]
+        store.save(updated, .None)?
+        assert store.take(updated.id)?.get()?.levels == [1, 2, 3]
+    }
+}
+
+test "a version two database is migrated and reads no live text" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = std.Uuid.v4()?
+        let folder = desk.path("old")
+        old_store(folder, desk.key, "v2", "INSERT INTO takes (id, startedAt, durationMs, mode, rawText, finalText, createdAt, levels) VALUES ('${awaaz.core.uuid_text(id)}', 780000000, 1500, '{\"kind\":\"dictate\"}', 'um hi', 'Hi.', 780000001, X'010203')")?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let migrated = store.take(id)?.get()?
+        assert migrated.raw_text == "um hi"
+        assert migrated.live_text is .None
+        assert migrated.levels == [1, 2, 3]
+    }
+}
+
+test "a version five database is migrated and reads no microphone" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = std.Uuid.v4()?
+        let folder = desk.path("old")
+        old_store(folder, desk.key, "v5", "INSERT INTO takes (id, startedAt, durationMs, mode, rawText, finalText, createdAt, liveText) VALUES ('${awaaz.core.uuid_text(id)}', 780000000, 1500, '{\"kind\":\"dictate\"}', 'um hi', 'Hi.', 780000001, 'Um, hi.')")?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let migrated = store.take(id)?.get()?
+        assert migrated.live_text == Option.Some("Um, hi.")
+        assert migrated.microphone is .None
+        assert migrated.microphone_transport is .None
+        assert migrated.bridged_ms is .None
+    }
+}
+
+test "a version six database is migrated and reads no dictionary changes" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = std.Uuid.v4()?
+        let folder = desk.path("old")
+        old_store(folder, desk.key, "v6", "INSERT INTO takes (id, startedAt, durationMs, mode, rawText, finalText, createdAt, microphone) VALUES ('${awaaz.core.uuid_text(id)}', 780000000, 1500, '{\"kind\":\"dictate\"}', 'um hi', 'Hi.', 780000001, 'AirPods Pro')")?
+        let store = TakeStore.open_with(folder, desk.key, true)?
+        defer store.release()
+        let migrated = store.take(id)?.get()?
+        assert migrated.microphone == Option.Some("AirPods Pro")
+        assert migrated.dictionary_changes.len() == 0
+        assert store.fix_outcomes([id])?.len() == 0
+    }
+}
+
+test "the dictionary changes are saved and fetched" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let changed = new_take(START)?
+        changed.raw_text = "log into etme and post grass"
+        changed.final_text = "log into Aetme and Postgres"
+        changed.dictionary_changes = [
+            awaaz.core.DictionaryChange { heard: "etme", written: "Aetme", range: awaaz.core.Range { lo: 9, hi: 14 }, origin: .Replacement(awaaz.core.Replacement { spoken: "etme", written: "Aetme" }) }
+            awaaz.core.DictionaryChange { heard: "post grass", written: "Postgres", range: awaaz.core.Range { lo: 19, hi: 27 }, origin: .Matcher { term: "Postgres" } }
+        ]
+        desk.store.save(changed, .None)?
+        assert desk.store.take(changed.id)? == Option.Some(changed)
+        let untouched = new_take(START + 100_000)?
+        desk.store.save(untouched, .None)?
+        assert desk.number("SELECT COUNT(*) FROM takes WHERE id = '${awaaz.core.uuid_text(untouched.id)}' AND dictionaryChanges IS NULL")? == 1
+    }
+}
+
+test "the microphone is saved and fetched" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let bridged = new_take(START)?
+        bridged.microphone = .Some("AirPods Pro")
+        bridged.microphone_transport = .Some("bluetooth")
+        bridged.bridged_ms = .Some(700)
+        let built_in = new_take(START + 100_000)?
+        built_in.microphone = .Some("MacBook Pro Microphone")
+        built_in.microphone_transport = .Some("builtIn")
+        desk.store.save(bridged, .None)?
+        desk.store.save(built_in, .None)?
+        assert desk.store.take(bridged.id)? == Option.Some(bridged.clone())
+        assert desk.store.take(built_in.id)?.get()?.bridged_ms is .None
+        assert desk.store.takes(10, .None)? == [built_in, bridged]
+    }
+}
+
+test "the live text is saved and fetched" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let passed = new_take(START)?
+        passed.raw_text = "um so the tidefield thing"
+        passed.live_text = .Some("Um, so the tide field thing.")
+        let live = new_take(START + 100_000)?
+        desk.store.save(passed, .None)?
+        desk.store.save(live, .None)?
+        assert desk.store.take(passed.id)? == Option.Some(passed.clone())
+        assert desk.store.take(live.id)?.get()?.live_text is .None
+        assert desk.store.takes(10, .None)? == [live, passed]
+    }
+}
+
+test "a later paste is recorded as the receipt" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        desk.store.save(take, .None)?
+        let receipt = awaaz.core.Receipt { app_name: .Some("Mail"), bundle_id: .Some("com.apple.mail"), text: "Hello, world. ", inserted_at_ms: START + 50_500, anchor_caret: .Some(14), pid: .Some(42) }
+        desk.store.update_receipt(take.id, receipt, .None)?
+        take.receipt = .Some(receipt.clone())
+        assert desk.store.take(take.id)? == Option.Some(take)
+        let unknown = std.Uuid.v4()?
+        assert refusal(try desk.store.update_receipt(unknown, receipt, .None)) == Option.Some(TakeStoreError.NotFound { id: unknown })
+    }
+}
+
+test "a take's landing round trips and a drop records it" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let pointed = new_take(START)?
+        pointed.landing = .Some(.Pointed)
+        desk.store.save(pointed, .None)?
+        assert desk.store.take(pointed.id)?.get()?.landing == Option.Some(awaaz.core.Landing.Pointed)
+        let carried = new_take(START)?
+        desk.store.save(carried, .None)?
+        assert desk.store.take(carried.id)?.get()?.landing is .None
+        desk.store.update_receipt(carried.id, awaaz.core.Receipt { app_name: .Some("Messages"), text: "x", inserted_at_ms: START }, .Some(.Dropped { app: "Messages" }))?
+        assert desk.store.take(carried.id)?.get()?.landing == Option.Some(awaaz.core.Landing.Dropped { app: "Messages" })
+    }
+}
+
+test "an update changes only the final text" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let audio = random_bytes(300)?
+        let take = new_take(START)?
+        take.levels = [4, 5, 6]
+        desk.store.save(take, .Some(audio.clone()))?
+        let saved = desk.store.take(take.id)?.get()?
+        desk.store.update_text(take.id, "Hello, tech debt.")?
+        let updated = desk.store.take(take.id)?.get()?
+        saved.final_text = "Hello, tech debt."
+        assert updated == saved
+        assert desk.store.audio(take.id)? == audio
+    }
+}
+
+test "updating an unknown id fails" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let id = std.Uuid.v4()?
+        assert refusal(try desk.store.update_text(id, "Nothing here.")) == Option.Some(TakeStoreError.NotFound { id })
+    }
+}
+
+test "deleting an unknown id is not an error" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.delete(std.Uuid.v4()?)?
+    }
+}
+
+test "takes are listed newest first and paged before a date" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let takes: Vec<TakeRecord> = []
+        for i in 1..=5i64 { takes.push(new_take(START + i * 1000)?) }
+        for i in [3u64, 0, 4, 2, 1] { desk.store.save(takes[i], .None)? }
+        assert desk.store.takes(2, .None)? == [takes[4].clone(), takes[3].clone()]
+        assert desk.store.takes(10, .None)? == [takes[4].clone(), takes[3].clone(), takes[2].clone(), takes[1].clone(), takes[0].clone()]
+        assert desk.store.takes(2, .Some(takes[3].started_at_ms))? == [takes[2].clone(), takes[1].clone()]
+        assert desk.store.takes(10, .Some(takes[0].started_at_ms))?.len() == 0
+    }
+}
+
+test "a duplicate id leaves the existing take and its audio intact" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let first = random_bytes(200)?
+        std.sys.Fs.write(desk.path("first.m4a"), first.clone())?
+        std.sys.Fs.write(desk.path("second.m4a"), random_bytes(200)?)?
+        let take = new_take(START)?
+        desk.store.save_file(take, .Some(desk.path("first.m4a")))?
+        let again = take.clone()
+        again.final_text = "Something else."
+        assert refusal(try desk.store.save_file(again, .Some(desk.path("second.m4a")))) is .Some(.Database { .. })
+        let fetched = desk.store.take(take.id)?.get()?
+        assert fetched == desk.store.takes(1, .None)?[0]
+        assert fetched.final_text == take.final_text
+        assert desk.store.audio(take.id)? == first
+        assert names_in(desk.path("store/takes"))?.len() == 1
+    }
+}
+
+test "a missing audio file saves nothing" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        assert refusal(try desk.store.save_file(new_take(START)?, .Some(desk.path("missing.m4a")))) is .Some(.File { .. })
+        assert desk.store.takes(10, .None)?.len() == 0
+    }
+}
+
+test "reopening with the same key sees the data" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        let take = new_take(START)?
+        desk.store.save(take, .None)?
+        desk.store.add_word("razah", START)?
+        desk.store.close()?
+        let reopened = TakeStore.open_with(desk.path("store"), desk.key, true)?
+        defer reopened.release()
+        assert reopened.takes(10, .None)? == [take]
+        assert reopened.vocabulary()?.words == ["razah"]
+    }
+}
+
+test "reopening with another key fails" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.save(new_take(START)?, .None)?
+        desk.store.close()?
+        match try TakeStore.open_with(desk.path("store"), DataKey.random()?, true) {
+            .Ok(other) => {
+                other.release()
+                assert false
+            }
+            .Err(e) => assert e == TakeStoreError.UnreadableDatabase { path: desk.path("store/awaaz.sqlite") }
+        }
+    }
+}

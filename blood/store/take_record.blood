@@ -1,0 +1,364 @@
+namespace awaaz.store
+
+// ADR 0007 D90
+/// One saved take: what was said, what was inserted, where it went, which microphone heard it, and where its audio is.
+@derive(Eq)
+pub struct TakeRecord {
+    pub id: std.Uuid
+    /// When the hotkey went down.
+    pub started_at_ms: i64
+    /// Length of the recording in milliseconds.
+    pub duration_ms: i64
+    /// The transcript as heard, before shaping.
+    pub raw_text: str
+    // ADR 0007 D89
+    /// The live transcript when another pass replaced it; `.None` when the two agree.
+    pub live_text: Option<str> = .None
+    /// The text that was inserted, or left on the clipboard.
+    pub final_text: str
+    pub mode: awaaz.core.TakeMode
+    pub app_bundle_id: Option<str> = .None
+    pub app_name: Option<str> = .None
+    pub window_title: Option<str> = .None
+    /// The sealed audio's path relative to the store, `takes/<id>.m4a.enc`; `.None` without audio. `save` fills it when audio is given.
+    pub audio_path: Option<str> = .None
+    pub receipt: Option<awaaz.core.Receipt> = .None
+    // ADR 0007 D88
+    /// The level trace: one byte per 80 ms of audio; empty for takes saved before levels were kept.
+    pub levels: Vec<u8> = []
+    /// The microphone the take was heard on, by the name System Settings shows; `.None` for takes saved before the microphone was kept.
+    pub microphone: Option<str> = .None
+    /// How that microphone was connected: `builtIn`, `usb`, `bluetooth`, `continuity`, `virtual` or `other`, as the audio package names them.
+    pub microphone_transport: Option<str> = .None
+    // ADR 0003 D182
+    /// The milliseconds at the start of a Bluetooth take that the Mac's own microphone carried; `.None` when no bridge ran.
+    pub bridged_ms: Option<i64> = .None
+    /// What the dictionary changed as the take was shaped, with where each sits; empty when nothing changed or for older takes.
+    pub dictionary_changes: Vec<awaaz.core.DictionaryChange> = []
+    /// How the take found its field when nothing had focus at release; `.None` for a focused paste, a take that never landed, or an older take.
+    pub landing: Option<awaaz.core.Landing> = .None
+    // ADR 0002 D192
+    /// The words of `raw_text` with when each was heard and how sure the engine was; `.None` when the engine kept none, or for an older take.
+    pub words: Option<Vec<awaaz.core.HeardWord>> = .None
+}
+
+pub fn write_mode(mut w: JsonWriter, mode: awaaz.core.TakeMode) {
+    w.open(123)
+    w.key("kind")
+    match mode {
+        .Dictate => w.text("dictate")
+        .Raw => w.text("raw")
+        .Rewrite(selection) => {
+            w.text("rewrite")
+            w.key("selection")
+            w.text(selection)
+        }
+    }
+    w.close(125)
+}
+
+// ADR 0007 D54
+pub fn mode_of(c: std.json.Cursor) -> awaaz.core.TakeMode fails { std.json.Bad } {
+    let kind = c.field("kind")?
+    let selection = c.opt_str("selection")?
+    match kind.as_str()? {
+        "dictate" => .Dictate
+        "raw" => .Raw
+        "rewrite" => .Rewrite(selection ?? "")
+        _ => fail std.json.Bad { at: kind.offset(), expected: "a take mode", found: .Str }
+    }
+}
+
+pub fn write_receipt(mut w: JsonWriter, r: awaaz.core.Receipt) {
+    w.open(123)
+    w.opt_int("anchorCaret", r.anchor_caret)
+    w.opt_text("appName", r.app_name)
+    w.opt_text("bundleID", r.bundle_id)
+    w.key("insertedAt")
+    w.date(r.inserted_at_ms)
+    if r.pid is .Some(pid) {
+        w.key("pid")
+        w.int(pid.to_i64())
+    }
+    w.key("text")
+    w.text(r.text)
+    w.close(125)
+}
+
+pub fn receipt_of(c: std.json.Cursor) -> awaaz.core.Receipt fails { std.json.Bad } {
+    let pid = c.opt_i64("pid")?
+    awaaz.core.Receipt {
+        app_name: c.opt_str("appName")?
+        bundle_id: c.opt_str("bundleID")?
+        text: c.field("text")?.as_str()?
+        inserted_at_ms: date_of(c.field("insertedAt")?)?
+        anchor_caret: c.opt_i64("anchorCaret")?
+        pid: if pid is .Some(n) { Option.Some(n.to_i32()) } else { Option.None }
+    }
+}
+
+pub fn write_landing(mut w: JsonWriter, landing: awaaz.core.Landing) {
+    w.open(123)
+    match landing {
+        .Pointed => {
+            w.key("pointed")
+            w.open(123)
+        }
+        .Remembered(app) => {
+            w.key("remembered")
+            w.open(123)
+            w.key("app")
+            w.text(app)
+        }
+        .Dropped(app) => {
+            w.key("dropped")
+            w.open(123)
+            w.key("app")
+            w.text(app)
+        }
+    }
+    w.close(125)
+    w.close(125)
+}
+
+priv fn write_pair(mut w: JsonWriter, case: str, one: str, a: str, other: str, b: str) {
+    w.key(case)
+    w.open(123)
+    w.key("_0")
+    w.open(123)
+    w.key(one)
+    w.text(a)
+    w.key(other)
+    w.text(b)
+    w.close(125)
+    w.close(125)
+}
+
+priv fn write_bare(mut w: JsonWriter, case: str) {
+    w.key(case)
+    w.open(123)
+    w.close(125)
+}
+
+pub fn write_changes(mut w: JsonWriter, changes: [awaaz.core.DictionaryChange]) {
+    w.open(91)
+    for change in changes {
+        w.item()
+        w.open(123)
+        w.key("heard")
+        w.text(change.heard)
+        w.key("origin")
+        w.open(123)
+        match change.origin {
+            .Heard => write_bare(mut w, "heard")
+            .Command => write_bare(mut w, "command")
+            .Cleanup => write_bare(mut w, "cleanup")
+            .Matcher(term) => {
+                w.key("matcher")
+                w.open(123)
+                w.key("term")
+                w.text(term)
+                w.close(125)
+            }
+            .Replacement(r) => write_pair(mut w, "replacement", "spoken", r.spoken, "written", r.written)
+            .Snippet(s) => write_pair(mut w, "snippet", "text", s.text, "trigger", s.trigger)
+        }
+        w.close(125)
+        w.key("range")
+        w.range(change.range)
+        w.key("written")
+        w.text(change.written)
+        w.close(125)
+    }
+    w.close(93)
+}
+
+pub fn write_heard_words(mut w: JsonWriter, words: [awaaz.core.HeardWord]) {
+    w.open(91)
+    for word in words {
+        w.item()
+        w.open(123)
+        w.key("alternatives")
+        w.open(91)
+        for other in word.alternatives {
+            w.item()
+            w.open(123)
+            w.key("score")
+            w.single(other.score)
+            w.key("text")
+            w.text(other.text)
+            w.close(125)
+        }
+        w.close(93)
+        w.key("confidence")
+        w.single(word.confidence)
+        w.key("end")
+        w.real(word.end)
+        w.key("start")
+        w.real(word.start)
+        w.key("text")
+        w.text(word.text)
+        w.close(125)
+    }
+    w.close(93)
+}
+
+/// Writes the take as `JSONEncoder` writes Swift's `TakeRecord`, its keys sorted.
+pub fn write_take(mut w: JsonWriter, t: TakeRecord) {
+    w.open(123)
+    w.opt_text("appBundleID", t.app_bundle_id)
+    w.opt_text("appName", t.app_name)
+    w.opt_text("audioPath", t.audio_path)
+    w.opt_int("bridgedMs", t.bridged_ms)
+    if t.dictionary_changes.len() > 0 {
+        w.key("dictionaryChanges")
+        write_changes(mut w, t.dictionary_changes)
+    }
+    w.key("durationMs")
+    w.int(t.duration_ms)
+    w.key("finalText")
+    w.text(t.final_text)
+    w.key("id")
+    w.uuid(t.id)
+    if t.landing is .Some(landing) {
+        w.key("landing")
+        write_landing(mut w, landing)
+    }
+    if t.levels.len() > 0 {
+        w.key("levels")
+        w.out.push_byte(34)
+        w.out.push_str(std.enc.base64_str(t.levels, .Standard))
+        w.out.push_byte(34)
+    }
+    w.opt_text("liveText", t.live_text)
+    w.opt_text("microphone", t.microphone)
+    w.opt_text("microphoneTransport", t.microphone_transport)
+    w.key("mode")
+    write_mode(mut w, t.mode)
+    w.key("rawText")
+    w.text(t.raw_text)
+    if t.receipt is .Some(receipt) {
+        w.key("receipt")
+        write_receipt(mut w, receipt)
+    }
+    w.key("startedAt")
+    w.date(t.started_at_ms)
+    w.opt_text("windowTitle", t.window_title)
+    if t.words is .Some(words) {
+        w.key("words")
+        write_heard_words(mut w, words)
+    }
+    w.close(125)
+}
+
+/// `t` as Swift's default `JSONEncoder` gives it.
+pub fn TakeRecord.to_json(t: TakeRecord) -> str {
+    let w = JsonWriter.compact()
+    write_take(mut w, t)
+    w.finish()
+}
+
+/// A take from either JSON shape; what a later build added is ignored, and a landing or words it cannot read are left out.
+pub fn TakeRecord.from_json(c: std.json.Cursor) -> TakeRecord fails { std.json.Bad } {
+    let receipt: Option<awaaz.core.Receipt> = match c.opt_field("receipt")? {
+        .Some(field) => .Some(receipt_of(field)?)
+        .None => .None
+    }
+    let changes: Vec<awaaz.core.DictionaryChange> = match c.opt_field("dictionaryChanges")? {
+        .Some(field) => field.decode<Vec<awaaz.core.DictionaryChange>>()?
+        .None => []
+    }
+    let landing: Option<awaaz.core.Landing> = match c.opt_field("landing")? {
+        .Some(field) => (try field.decode<awaaz.core.Landing>()).ok()
+        .None => .None
+    }
+    let words: Option<Vec<awaaz.core.HeardWord>> = match c.opt_field("words")? {
+        .Some(field) => (try field.decode<Vec<awaaz.core.HeardWord>>()).ok()
+        .None => .None
+    }
+    let levels: Vec<u8> = match c.opt_str("levels")? {
+        .Some(text) => try { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)? } catch { _ => fail std.json.Bad { at: c.offset(), expected: "base64", found: .Str } }
+        .None => []
+    }
+    TakeRecord {
+        id: uuid_of(c.field("id")?)?
+        started_at_ms: date_of(c.field("startedAt")?)?
+        duration_ms: c.field("durationMs")?.as_i64()?
+        raw_text: c.field("rawText")?.as_str()?
+        live_text: c.opt_str("liveText")?
+        final_text: c.field("finalText")?.as_str()?
+        mode: mode_of(c.field("mode")?)?
+        app_bundle_id: c.opt_str("appBundleID")?
+        app_name: c.opt_str("appName")?
+        window_title: c.opt_str("windowTitle")?
+        audio_path: c.opt_str("audioPath")?
+        receipt
+        levels
+        microphone: c.opt_str("microphone")?
+        microphone_transport: c.opt_str("microphoneTransport")?
+        bridged_ms: c.opt_i64("bridgedMs")?
+        dictionary_changes: changes
+        landing
+        words
+    }
+}
+
+// ADR 0007 D118
+/// The words as the column keeps them, one flat array: text, start, end, confidence and how many alternatives, then each one's text and score, every number in thousandths.
+pub fn stored_heard_words(words: [awaaz.core.HeardWord]) -> std.bytes.Bytes fails { TakeStoreError } {
+    let w = JsonWriter.compact()
+    w.open(91)
+    for word in words {
+        w.item()
+        w.text(word.text)
+        w.item()
+        w.int(whole_thousandths(word.start)?)
+        w.item()
+        w.int(whole_thousandths(word.end)?)
+        w.item()
+        w.int(whole_thousandths(word.confidence.to_f64())?)
+        w.item()
+        w.int(word.alternatives.len().to_i64())
+        for other in word.alternatives {
+            w.item()
+            w.text(other.text)
+            w.item()
+            w.int(whole_thousandths(other.score.to_f64())?)
+        }
+    }
+    w.close(93)
+    let JsonWriter { out, .. } = move w
+    out
+}
+
+priv fn share(thousandths: i64) -> f32 { thousandths.to_f32() / 1000.0 }
+
+priv fn next_text(mut p: std.json.Pull) -> str fails { std.json.Bad } {
+    let _ = p.next_elem_kind()?
+    p.read_str()?
+}
+
+pub fn next_int(mut p: std.json.Pull) -> i64 fails { std.json.Bad } {
+    let _ = p.next_elem_kind()?
+    p.read_i64()?
+}
+
+pub fn heard_words_of(data: [u8]) -> Vec<awaaz.core.HeardWord> fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    p.enter_array()?
+    let out: Vec<awaaz.core.HeardWord> = []
+    while p.next_elem_kind()? is .Some(_) {
+        let text = p.read_str()?
+        let start = next_int(mut p)?
+        let end = next_int(mut p)?
+        let confidence = next_int(mut p)?
+        let count = next_int(mut p)?
+        let alternatives: Vec<awaaz.core.HeardWord.Alternative> = []
+        for _ in 0..std.num.max(count, 0) {
+            let written = next_text(mut p)?
+            alternatives.push(awaaz.core.HeardWord.Alternative { text: written, score: share(next_int(mut p)?) })
+        }
+        out.push(awaaz.core.HeardWord { text, start: start.to_f64() / 1000.0, end: end.to_f64() / 1000.0, confidence: share(confidence), alternatives })
+    }
+    out
+}

@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "bench", "mac", "store-db", "store-cipher", "store-plain"]
+    members: ["core", "bench", "mac", "store-db", "store-cipher", "store-plain", "store"]
 }

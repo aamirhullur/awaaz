@@ -1,0 +1,65 @@
+namespace awaaz.store
+
+/// The number of bytes a DataKey occupies on disk or in the keychain.
+pub const DataKey.BYTE_COUNT: u64 = 32
+
+/// The single 256-bit secret every other key in the store is derived from.
+@derive(Copy, Eq)
+pub struct DataKey { pub bytes: [u8; 32] }
+
+/// A fresh key from the system's cryptographic random source.
+pub fn DataKey.random() -> DataKey needs { std.sys.Random } fails { std.os.Errno } {
+    let fresh = std.sys.Random.bytes(32)?
+    let bytes: [u8; 32] = [0; 32]
+    for i in 0..32 { bytes[i] = fresh[i] }
+    DataKey { bytes }
+}
+
+pub fn DataKey.from_data(data: [u8]) -> DataKey fails { KeyCustodyError } {
+    if data.len() != DataKey.BYTE_COUNT { fail .CorruptKey { byte_count: data.len() } }
+    let bytes: [u8; 32] = [0; 32]
+    for i in 0..32 { bytes[i] = data[i] }
+    DataKey { bytes }
+}
+
+// ADR 0007 D39
+pub fn DataKey.database_key(k: DataKey) -> [u8; 32] { k.derived("awaaz-database") }
+
+pub fn DataKey.file_key(k: DataKey) -> [u8; 32] { k.derived("awaaz-takes") }
+
+priv fn DataKey.derived(k: DataKey, info: str) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    let prk = std.crypto.hkdf_sha256_extract([], k.bytes)
+    // Only a length over 255 blocks fails, and this asks for one.
+    try { std.crypto.hkdf_sha256_expand_into(prk, info, mut out)? } catch { _ => {} }
+    out
+}
+
+/// Where the DataKey lives between launches; each layer is one storage backend.
+pub shareable service KeyCustody {
+    /// Returns the stored DataKey, creating and storing a fresh one on first use.
+    fn load_or_create() -> DataKey fails { KeyCustodyError };
+}
+
+/// Holds a DataKey for the life of the process; for tests and previews.
+pub layer KeyCustody.InMemory(move key: DataKey): KeyCustody {
+    fn load_or_create() -> DataKey { key }
+}
+
+/// Why a KeyCustody could not produce a DataKey.
+@derive(Eq, Show)
+pub enum KeyCustodyError {
+    // ADR 0007 D85
+    /// The data-protection keychain refused the app, for lack of the entitlement or a keychain; the app falls back to the Secure Enclave's custody.
+    KeychainUnavailable { status: i32 }
+    /// Any other keychain failure, with the status SecItem returned.
+    Keychain { status: i32 }
+    /// This machine has no Secure Enclave.
+    EnclaveUnavailable
+    /// The Secure Enclave rejected a key operation.
+    Enclave { reason: str }
+    /// The stored key material was not 32 bytes long.
+    CorruptKey { byte_count: u64 }
+    /// A file backing the custody could not be read, opened or written.
+    File { path: str, reason: str }
+}

@@ -1,0 +1,74 @@
+namespace awaaz.store
+
+/// What one named person sounds like, learned from the meetings that named their voice.
+@derive(Eq, Show)
+pub struct Voiceprint {
+    pub name: str
+    /// The mean of their voices' unit embeddings, weighted by speech.
+    pub embedding: Vec<f32>
+    /// Seconds of their speech it was learned from.
+    pub speech: f64
+}
+
+// ADR 0007 D114
+/// The least speech a voiceprint is learned from, in seconds; a shorter one is too noisy to name anyone by.
+pub const VOICEPRINT_SPEECH: f64 = 30.0
+
+priv struct Learned { sum: Vec<f64> = [], speech: f64 = 0.0 }
+
+priv fn Learned.add(mut l: Learned, unit: [f64], speech: f64) {
+    if l.sum.len() == 0 { for _ in unit { l.sum.push(0.0) } }
+    if l.sum.len() != unit.len() { return }
+    for i in 0..unit.len() { l.sum[i] += unit[i] * speech }
+    l.speech += speech
+}
+
+priv fn Learned.voiceprint(l: Learned, name: str) -> Option<Voiceprint> {
+    if !(l.speech >= VOICEPRINT_SPEECH) { return .None }
+    let .Some(unit) = unit_of(l.sum) else { return .None }
+    let embedding: Vec<f32> = Vec.with_capacity(unit.len())
+    for value in unit { embedding.push(value.to_f32()) }
+    .Some(Voiceprint { name: name.clone(), embedding, speech: l.speech })
+}
+
+pub fn unit_of(vector: [f64]) -> Option<Vec<f64>> {
+    let square = 0.0
+    for value in vector { square += value * value }
+    let length = square.sqrt()
+    if !length.is_finite() || !(length > 0.0) { return .None }
+    let out: Vec<f64> = Vec.with_capacity(vector.len())
+    for value in vector { out.push(value / length) }
+    .Some(out)
+}
+
+// ADR 0007 D114
+/// One voiceprint per name, sorted by name: the stored voices the person gave that name, once they hold `VOICEPRINT_SPEECH`, and until then those and the voices Meet gave it; a name with under `VOICEPRINT_SPEECH` of speech has none.
+pub fn TakeStore.voiceprints(s: TakeStore) -> Vec<Voiceprint> needs { awaaz.db.Db } fails { TakeStoreError } {
+    let rows = s.queue.read<awaaz.db.Rows> { mut tx => try {
+        tx.fetch("SELECT name, nameSource, voice, speechSeconds FROM meeting_speakers WHERE voice IS NOT NULL AND name IS NOT NULL AND nameSource IN ('meet', 'person') ORDER BY name, id", [])?
+    } }?
+    let out: Vec<Voiceprint> = []
+    let row: u64 = 0
+    while row < rows.len() {
+        let name = rows.text(row, 0)
+        let given = Learned {}
+        let all = Learned {}
+        while row < rows.len() && rows.text(row, 0) == name {
+            let speech = rows.real(row, 3)
+            if speech > 0.0 && voice_of(rows.data(row, 2)) is .Some(voice) && unit_of(widened(voice)) is .Some(unit) {
+                all.add(unit, speech)
+                if rows.text(row, 1) == "person" { given.add(unit, speech) }
+            }
+            row += 1
+        }
+        let best = if given.speech >= VOICEPRINT_SPEECH { given.voiceprint(name) } else { all.voiceprint(name) }
+        if best is .Some(print) { out.push(print.clone()) }
+    }
+    out
+}
+
+priv fn widened(voice: [f32]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(voice.len())
+    for value in voice { out.push(value.to_f64()) }
+    out
+}

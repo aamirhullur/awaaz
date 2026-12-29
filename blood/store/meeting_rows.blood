@@ -1,0 +1,262 @@
+namespace awaaz.store
+
+// ADR 0007 D102
+pub const MEETING: str = "id, startedAt, endedAt, title, appBundleID, appName, state, locale, ending"
+
+pub fn insert_meeting(mut tx: Tx, m: MeetingRecord) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let id = awaaz.core.uuid_text(m.id)
+    let state = m.state.raw_value()
+    let ending: Option<str> = if m.ending is .Some(why) { .Some(why.raw_value()) } else { .None }
+    let _ = tx.run("INSERT INTO meetings ($MEETING) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        .Text(id)
+        .Real(reference_s(m.started_at_ms))
+        awaaz.db.Param.of_opt_real(opt_reference_s(m.ended_at_ms))
+        awaaz.db.Param.of_opt_text(m.title)
+        awaaz.db.Param.of_opt_text(m.app_bundle_id)
+        awaaz.db.Param.of_opt_text(m.app_name)
+        .Text(state)
+        .Text(m.locale)
+        awaaz.db.Param.of_opt_text(ending)
+    ])?
+}
+
+pub fn meeting_at(rows: awaaz.db.Rows, row: u64) -> MeetingRecord fails { TakeStoreError } {
+    let id = rows.text(row, 0)
+    let uuid = match parse_uuid(id) {
+        .Some(uuid) => uuid
+        .None => fail .CorruptRow { id, reason: "id is not a UUID" }
+    }
+    let name = rows.text(row, 6)
+    let state = match MeetingRecord.State.from_raw(name) {
+        .Some(state) => state
+        .None => fail .CorruptRow { id, reason: "unknown meeting state $name" }
+    }
+    MeetingRecord {
+        id: uuid
+        started_at_ms: unix_ms(rows.real(row, 1))
+        ended_at_ms: if rows.is_null(row, 2) { .None } else { .Some(unix_ms(rows.real(row, 2))) }
+        title: rows.opt_text(row, 3)
+        app_bundle_id: rows.opt_text(row, 4)
+        app_name: rows.opt_text(row, 5)
+        state
+        locale: rows.text(row, 7)
+        ending: if rows.is_null(row, 8) { .None } else { MeetingRecord.Ending.from_raw(rows.text(row, 8)) }
+    }
+}
+
+pub fn meetings_of(rows: awaaz.db.Rows) -> Vec<MeetingRecord> fails { TakeStoreError } {
+    let out: Vec<MeetingRecord> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() { out.push(meeting_at(rows, row)?) }
+    out
+}
+
+pub const VOICELESS: str = "id, meetingID, label, name, nameSource, voiceprintID, clueName, clueKind, clueLine, clueWords"
+/// `VOICELESS` with the voice and its speech after it.
+pub const SPEAKER: str = "id, meetingID, label, name, nameSource, voiceprintID, clueName, clueKind, clueLine, clueWords, voice, speechSeconds"
+
+/// A speaker as its row has it, to tell one that changed from one that did not.
+@derive(Eq)
+pub struct MeetingSpeakerRow {
+    pub id: str
+    pub meeting_id: str
+    pub label: i64
+    pub name: Option<str>
+    pub name_source: Option<str>
+    pub voiceprint_id: Option<str>
+    // ADR 0007 D114
+    pub voice: Option<Vec<u8>>
+    pub speech_seconds: Option<f64>
+    // ADR 0007 D120
+    pub clue_name: Option<str>
+    pub clue_kind: Option<str>
+    pub clue_line: Option<i64>
+    pub clue_words: Option<str>
+}
+
+pub fn MeetingSpeakerRow.of(s: MeetingSpeakerRecord, meeting: std.Uuid) -> MeetingSpeakerRow {
+    let out = MeetingSpeakerRow {
+        id: awaaz.core.uuid_text(s.id)
+        meeting_id: awaaz.core.uuid_text(meeting)
+        label: s.label
+        name: s.name.clone()
+        name_source: .None
+        voiceprint_id: opt_uuid_text(s.voiceprint_id)
+        voice: .None
+        speech_seconds: .None
+        clue_name: .None
+        clue_kind: .None
+        clue_line: .None
+        clue_words: .None
+    }
+    if s.name is .Some(_) {
+        if s.name_source is .Some(source) { out.name_source = .Some(source.raw_value()) }
+    } else if s.clue is .Some(clue) {
+        out.clue_name = .Some(clue.name.clone())
+        out.clue_kind = .Some(clue.kind.raw_value())
+        out.clue_line = .Some(clue.line)
+        out.clue_words = .Some(clue.words.clone())
+    }
+    if s.voice is .Some(voice) {
+        out.voice = .Some(voice_data(voice))
+        out.speech_seconds = s.speech
+    }
+    out
+}
+
+// ADR 0007 D114
+/// The voice as its column keeps it, little-endian floats.
+pub fn voice_data(voice: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(voice.len() * 4)
+    for value in voice {
+        let bits = value.to_bits()
+        for shift in 0..4 { out.push(((bits >> (shift * 8).to_u32()) & 255).to_u8()) }
+    }
+    out
+}
+
+pub fn voice_of(data: [u8]) -> Option<Vec<f32>> {
+    if data.len() == 0 || data.len() % 4 != 0 { return .None }
+    let out: Vec<f32> = Vec.with_capacity(data.len() / 4)
+    for i in 0..data.len() / 4 {
+        let bits: u32 = 0
+        for at in 0..4 { bits |= data[i * 4 + at].to_u32() << (at * 8).to_u32() }
+        out.push(std.f32.from_bits(bits))
+    }
+    .Some(out)
+}
+
+pub fn MeetingSpeakerRow.insert(r: MeetingSpeakerRow, mut tx: Tx) needs { awaaz.db.Db } fails { TakeStoreError } {
+    let voice: awaaz.db.Param = if r.voice is .Some(data) { .Blob(data) } else { .Null }
+    let _ = tx.run("INSERT INTO meeting_speakers ($SPEAKER) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+        .Text(r.id)
+        .Text(r.meeting_id)
+        .Int(r.label)
+        awaaz.db.Param.of_opt_text(r.name)
+        awaaz.db.Param.of_opt_text(r.name_source)
+        awaaz.db.Param.of_opt_text(r.voiceprint_id)
+        awaaz.db.Param.of_opt_text(r.clue_name)
+        awaaz.db.Param.of_opt_text(r.clue_kind)
+        awaaz.db.Param.of_opt_int(r.clue_line)
+        awaaz.db.Param.of_opt_text(r.clue_words)
+        voice
+        awaaz.db.Param.of_opt_real(r.speech_seconds)
+    ])?
+}
+
+/// The row of a query for `SPEAKER`, or for `VOICELESS` with `voices` false.
+pub fn speaker_row_at(rows: awaaz.db.Rows, row: u64, voices: bool) -> MeetingSpeakerRow {
+    MeetingSpeakerRow {
+        id: rows.text(row, 0)
+        meeting_id: rows.text(row, 1)
+        label: rows.int(row, 2)
+        name: rows.opt_text(row, 3)
+        name_source: rows.opt_text(row, 4)
+        voiceprint_id: rows.opt_text(row, 5)
+        clue_name: rows.opt_text(row, 6)
+        clue_kind: rows.opt_text(row, 7)
+        clue_line: rows.opt_int(row, 8)
+        clue_words: rows.opt_text(row, 9)
+        voice: if voices && !rows.is_null(row, 10) { .Some(rows.data(row, 10).to_vec()) } else { .None }
+        speech_seconds: if voices { rows.opt_real(row, 11) } else { .None }
+    }
+}
+
+pub fn MeetingSpeakerRow.record(r: MeetingSpeakerRow) -> MeetingSpeakerRecord fails { TakeStoreError } {
+    let id = match parse_uuid(r.id) {
+        .Some(id) => id
+        .None => fail .CorruptRow { id: r.id.clone(), reason: "id is not a UUID" }
+    }
+    let out = MeetingSpeakerRecord { id, label: r.label, name: r.name.clone() }
+    if r.name is .Some(_) {
+        // ADR 0007 D117
+        if r.name_source is .Some(source) { out.name_source = MeetingSpeakerRecord.NameSource.from_raw(source) }
+    } else {
+        out.clue = r.clue()
+    }
+    if r.voiceprint_id is .Some(print) { out.voiceprint_id = parse_uuid(print) }
+    if r.voice is .Some(data) {
+        out.voice = voice_of(data)
+        out.speech = r.speech_seconds
+    }
+    out
+}
+
+// ADR 0007 D120
+priv fn MeetingSpeakerRow.clue(r: MeetingSpeakerRow) -> Option<SpeakerClue> {
+    let .Some(name) = r.clue_name else { return .None }
+    let .Some(line) = r.clue_line else { return .None }
+    let .Some(words) = r.clue_words else { return .None }
+    let .Some(raw) = r.clue_kind else { return .None }
+    match SpeakerClue.Kind.from_raw(raw) {
+        .Some(kind) => .Some(SpeakerClue { name: name.clone(), kind, line, words: words.clone() })
+        .None => .None
+    }
+}
+
+// ADR 0007 D121
+pub const WORDLESS: str = "id, meetingID, track, speakerID, startSeconds, endSeconds, heard, text, edited"
+/// `WORDLESS` with the words after it.
+pub const LINE: str = "id, meetingID, track, speakerID, startSeconds, endSeconds, heard, text, edited, words"
+
+/// The line of a query for `LINE`, or for `WORDLESS` with `words` false.
+pub fn line_at(rows: awaaz.db.Rows, row: u64, words: bool) -> MeetingLineRecord fails { TakeStoreError } {
+    let id = rows.int(row, 0)
+    let name = rows.text(row, 2)
+    let track = match MeetingLineRecord.Track.from_raw(name) {
+        .Some(track) => track
+        .None => fail .CorruptRow { id: "$id", reason: "unknown track $name" }
+    }
+    let heard: Vec<MeetingWord> = []
+    if words && !rows.is_null(row, 9) {
+        heard = try { stored_words_of(rows.data(row, 9))? } catch { e => fail .CorruptRow { id: "$id", reason: e.format() } }
+    }
+    MeetingLineRecord {
+        id
+        track
+        speaker_id: if rows.is_null(row, 3) { .None } else { parse_uuid(rows.text(row, 3)) }
+        start: rows.real(row, 4)
+        end: rows.real(row, 5)
+        heard: rows.text(row, 6)
+        text: rows.text(row, 7)
+        words: heard
+        edited: rows.bool(row, 8)
+    }
+}
+
+pub fn lines_of(rows: awaaz.db.Rows, words: bool) -> Vec<MeetingLineRecord> fails { TakeStoreError } {
+    let out: Vec<MeetingLineRecord> = Vec.with_capacity(rows.len())
+    for row in 0..rows.len() { out.push(line_at(rows, row, words)?) }
+    out
+}
+
+// ADR 0007 D103
+/// The words as their column keeps them, one flat array of text, start and end, the times in thousandths of a second; `.None` for no words.
+pub fn stored_words(words: [MeetingWord]) -> Option<std.bytes.Bytes> fails { TakeStoreError } {
+    if words.len() == 0 { return .None }
+    let w = JsonWriter.compact()
+    w.open(91)
+    for word in words {
+        w.item()
+        w.text(word.text)
+        w.item()
+        w.int(whole_thousandths(word.start)?)
+        w.item()
+        w.int(whole_thousandths(word.end)?)
+    }
+    w.close(93)
+    let JsonWriter { out, .. } = move w
+    .Some(out)
+}
+
+pub fn stored_words_of(data: [u8]) -> Vec<MeetingWord> fails { std.json.Bad } {
+    let p = std.json.Pull.new(data)
+    p.enter_array()?
+    let out: Vec<MeetingWord> = []
+    while p.next_elem_kind()? is .Some(_) {
+        let text = p.read_str()?
+        let start = next_int(mut p)?
+        let end = next_int(mut p)?
+        out.push(MeetingWord { text, start: start.to_f64() / 1000.0, end: end.to_f64() / 1000.0 })
+    }
+    out
+}
