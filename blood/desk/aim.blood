@@ -39,7 +39,7 @@ fn middle(scene: view ui.Scene<Msg>, id: ui.Id) -> Option<Aim> {
     .Some(Aim { x: (left + right) / 2.0, y: (top + bottom) / 2.0 })
 }
 
-/// Where the `nth` control called `name` is, counted from 1 as the window draws them. A control goes by its accessibility name, else by the words in it.
+/// Where the `nth` control called `name` is, counted from 1 as the window draws them. A control goes by its accessibility name, else by the words in it, else by a part of its name.
 pub fn aim_at(scene: view ui.Scene<Msg>, name: str, nth: u64) -> Result<Aim, NoAim> {
     let found: Vec<ui.Id> = []
     let near: Vec<str> = []
@@ -52,9 +52,13 @@ pub fn aim_at(scene: view ui.Scene<Msg>, name: str, nth: u64) -> Result<Aim, NoA
     if found.len() < nth {
         for i in 0..scene.slab.v.decl.id.len() {
             let id = scene.slab.v.decl.id[i]
-            if words_of(scene, i) != name { continue }
+            if words_of(scene, i) != name && name_of(scene, id) != name { continue }
             if middle(scene, id) is .Some(at) && scene.pick(.Control, at.x, at.y) is .Some(_) { found.push(id) }
         }
+    }
+    // A row's name holds its time and its app, which a script cannot know.
+    if found.is_empty() {
+        for id in scene.slab.v.decl.id { if scene.control(id) is .Some(_) && name_of(scene, id).contains(name) { found.push(id) } }
     }
     if found.len() < nth { return .Err(.Unknown { near: std.text.join(near, " | ") }) }
     let at = middle(scene, found[nth - 1]) ?? return .Err(.OutOfReach)

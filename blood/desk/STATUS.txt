@@ -1,10 +1,18 @@
 awaaz.desk: the app itself, on one ui.app.Runner loop
 
 STATE
-  Linux: checked, and tested with `blood test desk/` (3 tests): a whole take over the real encrypted
+  Linux: checked, and tested with `blood test desk/` (4 tests): a whole take over the real encrypted
   store, a WAV file as the microphone, a fixed engine and a pretend Mac, on the app's own threads; a
-  script of steps that plays two takes; the script's reading.
-  macOS: main.blood, host.blood, live.blood and models.blood build to macos-arm64 IR.
+  script that plays two takes; a person who clicks through every page, adds a word, turns two settings
+  and finds them stored, dictates, sees the take on Today and Takes, deletes it and takes it back.
+  Linux, the loop itself: awaaz.deskshot runs run_loop, the threads and the windows over
+  Runner.open_headless, and a step photographs a window. Every page, two sheets, six settings tabs, the
+  pill and the first three welcome steps were looked at, most in one of light and dark.
+      BLOOD_CC=<wgpu-clang> python3 -I scripts/snap_build.py <work> <Blood checkout> deskshot
+      <work>/deskshot <empty folder> <steps file> light|dark [new]
+  deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
+  takes awaaz.desk.main for an entry and refuses its layers.
+  macOS: main.blood, live.blood, live_surface.blood and models.blood build to macos-arm64 IR.
   THEY HAVE NEVER BEEN LINKED OR RUN.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
@@ -31,23 +39,28 @@ TO RUN ON GITHUB'S MAC (scripts/ci-setup.sh first, which makes the SQLCipher lib
   `wait-for model` never comes true without --e2e-models.
 
 FILES
-  desk.blood       Desk: the app's state, what the threads tell it, its times, the person's acts
+  desk.blood       Desk: the app's state, what the threads tell it, its times, the app's effects
   take_work.blood  what the take coordinator asks for, done
-  pages.blood      windows and pages; a page is one line in draw_page and one Msg answered in Desk.did
-  menu.blood       menu_entries and Desk.menu_did, a stand-in; draw_pill and draw_onboarding in
-                   pages.blood are stand-ins too
-  ear.blood        the microphone's thread            threads.blood  the threads without a Mac
-  outside.blood    the service for the rest of the Mac, and the pretend Mac
-  live.blood       the same over macOS, and its threads
+  page_work.blood  what each page's update answers with, done: save, copy, paste again, undo, play,
+                   export, the menus a page asks for, the welcome window
+  pages.blood      windows, pages, sheets, and Desk.did with every Msg
+  menu.blood       the menu bar item's menu        pill_work.blood  the pill's place and its drag
+  keeper.blood     the store's thread: opening, saving, receipts, housekeeping, export of everything
+  ear.blood        the microphone's thread          threads.blood  the threads without a Mac
+  outside.blood    the service for the rest of the Mac, and the pretend Mac; live.blood is macOS's
+  surface.blood    the menu bar, pop-up menus and the pill's panel; live_surface.blood is macOS's
   models.blood     loading and warming the CoreML models, and lending them to the hearing thread
   host.blood       the loop          steps.blood  the script          main.blood  the flags
+  aim.blood        finds a control by its name, for the script's clicks
 
 RULES LEARNED
   - An `extern service` is provided in main only, so a thread gets it through its spawn, and only a
     `shareable` one. A layer whose calls start a thread may need nothing that is not shareable:
     LiveOutside.start_key only notes the key, and the loop calls MacSide.follow_key.
-  - The desk holds the store, which is linear, so it is not the Runner's state. Messages wait in an
-    inbox and change the desk after the turn; the next turn draws it.
+  - The desk is the Runner's state and changes at each message, not after the turn: two letters typed
+    in one turn were one letter when it waited. So it holds nothing linear, and the open store is in
+    the Keeper: Desk.with_store and Desk.beside_store borrow it.
+  - Scene.field_route knows only the field that has the caret. Fields are found by their role.
 
 DIFFERENT FROM THE SWIFT APP
   - Its folder is Application Support/Awaaz-Blood and its bundle identifier com.razah.awaaz.blood, so
@@ -55,15 +68,16 @@ DIFFERENT FROM THE SWIFT APP
   - `--e2e` works in every build of it; Swift takes it in the end-to-end bundle only.
 
 LEFT OUT
-  - Undo answers that it was refused. Learning from fixes, RecordFirings and spoken announcements do
-    nothing. CutWords gives the text back uncut.
-  - Meetings, other apps' requests, the download of the models, crash reports, updates, and thereby
-    the pruning of old takes, which waits for the meetings.
-  - Pages other than Takes, and on it the filter menu, export, play, delete with undo.
-  - The shortcuts for undo, copy and raw words; app icons in the Takes page; the pill where the
-    person dragged it; the Dock icon setting.
-  - The store opens, the screen is read, takes are saved and old files are cleaned on the loop's own
-    thread. Swift does these on others.
+  - Undo Last Take, in the menu and beside a take, answers that it was refused. Learning from fixes,
+    RecordFirings and spoken announcements do nothing. CutWords gives the text back uncut.
+  - Recording a new push-to-talk key ("cannot record a new key yet") and the global shortcuts.
+  - Recording a meeting and the calendar: the Meetings page reads what is saved, and its Record button
+    does nothing. Other apps' requests, the downloads of models, crash reports and updates.
+  - The language list has English only, and the speech rows spin: nobody asks for the speech model's state.
+  - The menu for Never mute offers only the app in front. The browsers for call rules are a fixed list.
+  - The button of the pill's notice; scrolling to a take from Today; app icons on the Mac.
+  - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.
+  - The screen is read, and pages read the store, on the loop's own thread.
   - The flags --e2e-now, --e2e-export and --e2e-carry.
 
 TO CHECK ON A MAC
@@ -72,3 +86,6 @@ TO CHECK ON A MAC
   - Whether an ad-hoc signed app may use the Secure Enclave. When it may not, the store does not open
     and no take is kept. An end-to-end run keeps its key in its folder and does not ask.
   - Whether two sets of the decoder and joint (one with each encoder) cost memory worth saving.
+  - The menu bar item, pop-up menus (they hold the loop while open), the pill's panel and its clicks
+    through, playing audio, the folder chooser, the login item and the Dock setting: IR only.
+  - Where the pill was dragged is kept under "display <id>"; Swift keeps it under the display's name.

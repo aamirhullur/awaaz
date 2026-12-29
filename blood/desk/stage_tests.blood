@@ -1,4 +1,4 @@
-/// The desk's windows without a host, and a person who clicks and types in them: each event goes through ui's own reading of it, as one of the host's does.
+/// The desk's windows without a host, and a person who clicks and types in them: each event goes through ui's own reading of it, as one of the host's does. That reading drops which button it was, so a right click is a left one here; deskshot has the whole path.
 namespace awaaz.desk
 
 priv layer EvenWidth: awaaz.screens.TextWidth { fn width(text: view str, t: awaaz.look.Type) -> f32 { text.len().to_f32() * t.size * 0.5 } }
@@ -152,6 +152,20 @@ test "a person clicks through every page, adds a word, changes a setting and dic
             key cmd+a
             type desk
             see hello from the desk
+            click hello from the desk
+            click Delete
+            unseen hello from the desk
+            key cmd+z
+            see hello from the desk
+            click Dictionary
+            click All kinds
+            choose Words (1)
+            see Tidefield
+            click Tidefield
+            click Remove
+            see 0 words
+            menu Settings...
+            see Shortcuts
             """)?
         let rig = Rig.new(root)?
         provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {

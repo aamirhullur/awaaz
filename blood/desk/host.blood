@@ -222,7 +222,9 @@ fn answer_ask(mut runner: ui.app.Runner<WinId, Msg>, d: Desk, ask: LoopAsk) -> (
                     return (action.enabled, title.clone())
                 }
             }
-            (false, "no such line")
+            let titles: Vec<str> = []
+            for entry in entries { if entry is .Action(action) { titles.push(action.title.clone()) } }
+            (false, "no such line; there is ${std.text.join(titles, " | ")}")
         }
         _ => {
             let window = front_window(d)

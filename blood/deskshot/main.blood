@@ -2,7 +2,7 @@
 ///
 ///     deskshot <empty folder> <steps file> [light|dark] [new]
 ///
-/// The steps are desk/steps.blood's. With `new` the welcome window has not been seen. Leaves with 0, or 3 when a step failed.
+/// The steps are desk/steps.blood's. With `new` it is a first launch: no grant yet, and the welcome window. Leaves with 0, or 3 when a step failed.
 namespace awaaz.deskshot
 
 pub fn main() -> u8 {
@@ -44,11 +44,12 @@ fn shoot(args: [str]) -> u8 needs { Shot } {
     stored.onboarding_completed = !is_new
     let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return 2 }
     let d = awaaz.desk.Desk.new(move stored, awaaz.desk.DeskStart {
-        app: awaaz.app.AppStart { flavor: .Dev, bundle_id: awaaz.app.E2E_BUNDLE_ID, is_e2e: true, calendar: awaaz.models.Calendar.utc() }
+        app: awaaz.app.AppStart { flavor: .Dev, bundle_id: awaaz.app.E2E_BUNDLE_ID, is_e2e: !is_new, calendar: awaaz.models.Calendar.utc() }
         place: awaaz.app.StorePlace.new(.Dev, root, root, .Some(root.clone()), false)
         icons: awaaz.screens.AppIcons.drawn(), is_dark
     })
     let mac = std.sync.Shared.new_mutex(awaaz.desk.PretendMac.new(root))
+    if is_new { std.sync.Shared.with_mutex(mac, { mut p => p.permissions = awaaz.models.Permissions { microphone: .NotDetermined, accessibility: .Denied } }) }
     let wav = std.sync.Shared.new_mutex(awaaz.desk.WavMicrophone.new())
     let (hearing, hear_seat, load_seat) = awaaz.hear.Hearing.new()
     load_seat.release()
