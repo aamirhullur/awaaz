@@ -1,0 +1,41 @@
+/// Tests/AwaazTests/MeetingCoordinatorTests.swift
+namespace awaaz.record
+
+fn near(a: f64, b: f64, by: f64) -> bool { (a - b).abs() < by }
+
+test "a whole call becomes ordered lines in the store" {
+    provide { Machine } {
+        let c = Call.new()?
+        c.rules = awaaz.take.TextRules.new(awaaz.store.Vocabulary { replacements: [awaaz.core.Replacement { spoken: "awaz", written: "Awaaz" }] }, Set.new())
+        c.them.pause(0.5)
+        c.them.say(2.0, 0.3)
+        c.them.pause(2.5)
+        c.them.say(2.0, 0.4)
+        c.them.pause(3.0)
+        c.you.pause(3.0)
+        c.you.say(1.5, 0.2)
+        c.you.pause(5.5)
+        c.start()
+        assert c.state() == .Recording
+        assert c.running == [true, true]
+        c.play(10.0)
+        assert c.lines().len() == 3
+        c.stop()
+        let lines = c.lines()
+        assert c.heard() == ["welcome to awaz", "yes I hear you", "great let us begin"]
+        assert [line.track for line in lines] == [awaaz.store.MeetingLineRecord.Track.Call, .You, .Call]
+        assert lines[0].text == "welcome to Awaaz"
+        assert lines[0].start <= lines[1].start && lines[1].start <= lines[2].start
+        assert near(lines[0].start, 0.3, 0.1)
+        for line in lines { assert line.words.len() == line.heard.split(" ").len() }
+        assert c.state() == .Ready
+        assert c.transcript().meeting.ended_at_ms is .Some(_)
+        assert c.r.session.lines_stored == 3
+        assert c.engine.pieces_heard == 3
+        assert c.stops == [1, 1]
+        assert c.has_no_audio()
+        assert c.ended == [c.meeting]
+        assert c.saved.len() == 1 && c.saved[0].id == c.meeting
+        c.close()
+    }
+}

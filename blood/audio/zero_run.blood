@@ -14,6 +14,8 @@ pub enum ZeroChange {
     Sounding
 }
 
+pub fn ZeroRun.new() -> ZeroRun { ZeroRun { } }
+
 // ADR 0003 D213
 pub const ZeroRun.WINDOW: f64 = 3.0
 

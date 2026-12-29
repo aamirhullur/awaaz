@@ -1,0 +1,602 @@
+/// A call with scripted tracks, a scripted recognizer and scripted voices, over a real encrypted store.
+namespace awaaz.record
+
+/// SQLCipher, as the app has it, and the machine's own files, clock and random numbers.
+bundle Machine = { awaaz.db.cipher.Sqlite, awaaz.db.cipher.Live, awaaz.store.Files.Live, awaaz.store.FileCalls, std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null }
+bundle Hands = { awaaz.store.StoreHost, std.sys.Env, std.Log }
+
+const CALL_APP: str = "com.example.call"
+/// The host clock's seconds and the wall clock's milliseconds when a call's rig is made.
+const HOST_ORIGIN: f64 = 1000.0
+const WALL_ORIGIN: i64 = 1_791_244_800_000
+
+/// What a person on one track says: a tone, whose loudness tells the recognizer which words it is.
+struct Voice { buffers: Vec<Timed> = [], at: f64 = 0.0, sample: u64 = 0, next: u64 = 0 }
+struct Timed { at: f64, samples: Vec<f32> }
+
+fn Voice.add(mut v: Voice, seconds: f64, loudness: f64) {
+    let frames = awaaz.audio.rounded(seconds * 16_000.0).to_u64()
+    let written: u64 = 0
+    while written < frames {
+        let count = std.num.min(320u64, frames - written)
+        let samples: Vec<f32> = Vec.with_capacity(count)
+        for i in 0..count { samples.push(if loudness == 0.0 { 0.0f32 } else { (loudness * std.f64.sin(2.0 * std.f64.PI * 220.0 * (v.sample + i).to_f64() / 16_000.0)).to_f32() }) }
+        v.buffers.push(Timed { at: v.at, samples })
+        v.sample += count
+        written += count
+        v.at += count.to_f64() / 16_000.0
+    }
+}
+fn Voice.say(mut v: Voice, seconds: f64, loudness: f64) { v.add(seconds, loudness) }
+fn Voice.pause(mut v: Voice, seconds: f64) { v.add(seconds, 0.0) }
+
+fn captured(at: f64, samples: [f32]) -> awaaz.audio.CapturedBuffer {
+    let level = awaaz.audio.AudioLevel.measuring_samples(samples, 1)
+    awaaz.audio.CapturedBuffer { buffer: awaaz.audio.PcmBuffer.mono(samples.to_vec(), 16_000.0), time: awaaz.audio.AudioTime { host_time: .Some(awaaz.audio.host_time(HOST_ORIGIN + at)) }, level }
+}
+
+fn loudness_of(samples: [f32]) -> i64 {
+    let peak: f32 = 0.0
+    for x in samples { if x.abs() > peak { peak = x.abs() } }
+    awaaz.audio.rounded(peak.to_f64() * 100.0).to_i64()
+}
+
+const SAID: [(i64, str); 5] = [(30, "welcome to awaz"), (20, "yes I hear you"), (40, "great let us begin"), (50, "this is dictation"), (25, "after the take")]
+
+fn said_at(script: [(i64, str)], loudness: i64) -> str {
+    // The echo of the call's words, heard quietly on the person's own microphone.
+    if loudness == 6 { return "welcome to awaz" }
+    for (level, text) in script { if level == loudness { return text.clone() } }
+    ""
+}
+
+/// The words of each voiced stretch of a piece, spread evenly over it.
+fn hears(samples: [f32], script: [(i64, str)]) -> awaaz.speech.HeardPiece {
+    let stretches: Vec<(u64, u64)> = []
+    let start: Option<u64> = .None
+    let last: u64 = 0
+    for i in 0..samples.len() {
+        if samples[i].abs() <= 0.001 { continue }
+        if start is .Some(begun) {
+            if i - last > 4_800 {
+                stretches.push((begun, last + 1))
+                start = .Some(i)
+            }
+        } else {
+            start = .Some(i)
+        }
+        last = i
+    }
+    if start is .Some(begun) { stretches.push((begun, last + 1)) }
+    let words: Vec<awaaz.core.HeardWord> = []
+    for (lo, hi) in stretches {
+        let loudness = loudness_of(samples[lo..hi])
+        let text = if script.is_empty() { "w$loudness" } else { said_at(script, loudness) }
+        if text.is_empty() { continue }
+        let parts = text.split(" ")
+        let from = lo.to_f64() / 16_000.0
+        let step = (hi - lo).to_f64() / 16_000.0 / parts.len().to_f64()
+        for i in 0..parts.len() { words.push(awaaz.core.HeardWord { text: parts[i].clone(), start: from + i.to_f64() * step, end: from + (i + 1).to_f64() * step, confidence: 0.9, alternatives: [] }) }
+    }
+    awaaz.speech.HeardPiece { words }
+}
+
+/// The recognizer and who else uses it.
+struct Engine {
+    script: Vec<(i64, str)> = []
+    /// `.None` while it loads.
+    loaded: Option<bool> = .Some(true)
+    broken: bool = false
+    /// A take or a request has it.
+    is_held: bool = false
+    is_stuck: bool = false
+    /// Whether pieces stay in it until `release_pieces`.
+    holds: bool = false
+    inside: Option<Piece> = .None
+    awaits_load: bool = false
+    awaits_free: bool = false
+    refusals: u64 = 0
+    calls: u64 = 0
+    pieces_heard: u64 = 0
+    order: Vec<str> = []
+}
+struct Piece { ticket: u64, samples: Vec<f32> }
+
+/// A speaker pass that says what it is told to.
+struct FakeVoices {
+    exists: bool = false
+    /// Each piece's speaker, in the order they come; `.None` for one no voice covers.
+    speakers: Vec<Option<u64>> = []
+    centroids: Vec<Vec<f32>> = []
+    speech: Vec<f64> = []
+    fails_after: Option<u64> = .None
+    finish_fails: bool = false
+    tells: bool = false
+    holds_start: bool = false
+    holds_adds: bool = false
+    holds_finish: bool = false
+    held: Option<VoicesStep> = .None
+    added: Vec<(f64, f64)> = []
+    offers: Vec<(f64, f64)> = []
+    silences: Vec<f64> = []
+    heard: Vec<(f64, f64, Option<u64>)> = []
+    log: Vec<str> = []
+    starts: u64 = 0
+    finishes: u64 = 0
+    cancellations: u64 = 0
+    is_cancelled: bool = false
+}
+
+fn some_voices(speakers: [i64]) -> FakeVoices { FakeVoices { exists: true, speakers: [if n < 0 { Option.None } else { Option.Some(n.to_u64()) } for n in speakers] } }
+
+fn FakeVoices.is_holding(v: FakeVoices, step: VoicesStep) -> bool {
+    match step {
+        .Start => v.holds_start
+        .Add { samples, .. } => v.holds_adds && !samples.is_empty()
+        .Finish => v.holds_finish
+    }
+}
+
+fn FakeVoices.is_finishing(v: FakeVoices) -> bool { v.held is .Some(.Finish) }
+fn FakeVoices.is_adding(v: FakeVoices) -> bool { v.held is .Some(.Add { .. }) }
+
+fn FakeVoices.run(mut v: FakeVoices, step: VoicesStep) -> VoicesAnswer {
+    match step {
+        .Start => {
+            v.is_cancelled = false
+            if !v.exists { return .NoModels }
+            v.starts += 1
+            .Ready
+        }
+        .Add { samples, start } => {
+            let end = start + samples.len().to_f64() / 16_000.0
+            v.offers.push((start, end))
+            if samples.is_empty() {
+                v.silences.push(start)
+                v.heard.push((start, start, .None))
+                return .Added { voices: v.so_far() }
+            }
+            if v.is_cancelled {
+                v.log.push("cancelled")
+                return .Cancelled
+            }
+            if v.fails_after == .Some(v.added.len()) {
+                v.log.push("failed")
+                return .Failed { reason: "scripted" }
+            }
+            let speaker = v.speakers.get_cloned(v.added.len()) ?? .None
+            v.added.push((start, end))
+            v.heard.push((start, end, speaker))
+            v.log.push("added")
+            .Added { voices: v.so_far() }
+        }
+        .Finish => {
+            v.finishes += 1
+            if v.finish_fails { return .Failed { reason: "scripted" } }
+            let spans: Vec<awaaz.speakers.SpeakerSpan> = []
+            let voices: u64 = 0
+            for i in 0..v.added.len() {
+                if (v.speakers.get_cloned(i) ?? .None) is .Some(speaker) {
+                    spans.push(awaaz.speakers.SpeakerSpan { start: v.added[i].0, end: v.added[i].1, speaker })
+                    voices = std.num.max(voices, speaker + 1)
+                }
+            }
+            let speech: Vec<f64> = Vec.filled(voices, 0.0)
+            for span in spans { speech[span.speaker] = speech[span.speaker] + span.end - span.start }
+            if !v.speech.is_empty() { speech = v.speech.clone() }
+            .Sorted { sorting: awaaz.speakers.SpeakerSorting { spans, speech, centroids: [v.centroids.get_cloned(i) ?? [] for i in 0..voices] } }
+        }
+    }
+}
+
+fn FakeVoices.so_far(v: FakeVoices) -> Option<awaaz.speakers.LiveVoices> {
+    if !v.tells { return .None }
+    let live = awaaz.speakers.LiveVoices.new()
+    for (start, end, speaker) in v.heard { live.take(window_through(end, start, speaker)) }
+    .Some(live)
+}
+
+fn window_through(end: f64, start: f64, speaker: Option<u64>) -> awaaz.speakers.WindowAnalysis {
+    let offset = end - 10.0
+    let weights: Vec<f32> = []
+    for frame in 0u64..20 {
+        let time = offset + frame.to_f64() * 0.5
+        for local in 0u64..3 { weights.push(if local == 0 && speaker is .Some(_) && time + 0.5 > start && time < end { 1.0f32 } else { 0.0f32 }) }
+    }
+    let embeddings: Vec<awaaz.speakers.TimedEmbedding> = []
+    if speaker is .Some(who) {
+        embeddings.push(awaaz.speakers.TimedEmbedding { chunk_index: 0, speaker_index: 0, start_frame: 0, end_frame: 20, frame_weights: [], start_time: 0.0, end_time: 0.0, embedding256: [if i == who { 1.0f32 } else { 0.0f32 } for i in 0u64..3], rho128: [] })
+    }
+    awaaz.speakers.WindowAnalysis.of_segmentation(awaaz.speakers.SegmentationOutput { speaker_weights: weights, num_chunks: 1, num_frames: 20, num_speakers: 3, chunk_offsets: [offset], frame_duration: 0.5 }, move embeddings)
+}
+
+struct FakeCalendar {
+    is_granted: bool = false
+    events: Vec<awaaz.meetings.CalendarEvent> = []
+    holds: bool = false
+    held: Vec<u64> = []
+    offs: Vec<Set<str>> = []
+    reads: Vec<(i64, i64)> = []
+}
+
+struct Call {
+    dir: std.r#test.TempDir
+    store: awaaz.store.TakeStore
+    r: MeetingRecorder = MeetingRecorder.new()
+    rules: awaaz.take.TextRules
+    them: Voice = Voice {}
+    you: Voice = Voice {}
+    engine: Engine = Engine {}
+    voices: FakeVoices = FakeVoices {}
+    calendar: FakeCalendar = FakeCalendar {}
+    on_speakers: bool = false
+    is_browser: bool = false
+    allows_system_audio: Option<bool> = .Some(true)
+    allows_microphone: bool = false
+    microphone_asks: u64 = 0
+    /// How the person's track fails, and how many more times.
+    you_fails: Option<awaaz.audio.CaptureError> = .None
+    you_failures: u64 = 0
+    running: Vec<bool> = [false, false]
+    starts: Vec<u64> = [0, 0]
+    stops: Vec<u64> = [0, 0]
+    /// Whether the call's track is slow to stop.
+    holds_stops: bool = false
+    tapped: Vec<Option<str>> = []
+    watchers: u64 = 0
+    /// Store jobs wait here while `holds_store` is set.
+    holds_store: bool = false
+    jobs: Vec<HeldJob> = []
+    window: Option<str> = .None
+    window_reads: u64 = 0
+    holds_window: bool = false
+    windows: Vec<u64> = []
+    begins: u64 = 0
+    ended: Vec<std.Uuid> = []
+    saved: Vec<awaaz.models.SavedMeeting> = []
+    now_ms: i64 = WALL_ORIGIN
+    host: f64 = 0.0
+    played: f64 = 0.0
+    /// Whether the wall clock goes with the audio, as it does outside a test.
+    keeps_time: bool = false
+    meeting: std.Uuid = std.Uuid.nil()
+}
+struct HeldJob { ticket: u64, job: StoreJob }
+
+fn Call.new() -> Call needs { Hands } fails { awaaz.store.TakeStoreError, std.sys.IoError, std.os.Errno, std.Malformed } {
+    let dir = std.r#test.TempDir.new()?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    let store = awaaz.store.TakeStore.open_with(std.path.join(dir.path(), "store"), awaaz.store.DataKey.random()?, true)?
+    let c = Call { dir, store, rules: awaaz.take.TextRules.new(awaaz.store.Vocabulary {}, Set.new()), engine: Engine { script: [(level, text.clone()) for (level, text) in SAID] } }
+    let _ = c.r.open(c.store)
+    c
+}
+
+/// Ends the call if it still runs, and checks that nothing is left of it.
+fn Call.close(move c: Call) needs { Hands } {
+    if c.r.session.recording() is .Some(_) { c.stop() }
+    assert c.r.session.phase is .Idle
+    assert !c.running[0] && !c.running[1]
+    assert c.watchers == 0
+    assert !c.r.is_live()
+    assert c.r.next_due() is .None
+    let Call { dir, store, .. } = move c
+    store.release()
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+fn Call.now(c: Call) -> Moment { Moment { ms: c.now_ms, host: awaaz.audio.host_time(HOST_ORIGIN + c.host) } }
+
+/// Does everything the recorder asks for, until it asks for nothing.
+fn Call.settle(mut c: Call) needs { Hands } {
+    while !c.r.effects.is_empty() {
+        for effect in move std.mem.take(mut c.r.effects) { c.act(move effect) }
+    }
+}
+
+fn Call.act(mut c: Call, move effect: RecordEffect) needs { Hands } {
+    let now = c.now()
+    match move effect {
+        .CheckBrowser { .. } => c.r.browser_checked(c.is_browser, now)
+        .StartTrack { track, app } => {
+            let place = place_of(track)
+            if track == .Call { c.tapped.push(app) }
+            if track == .You && c.you_failures > 0 {
+                if c.you_fails is .Some(error) {
+                    c.you_failures -= 1
+                    c.r.track_failed(.You, error)
+                    return
+                }
+            }
+            c.running[place] = true
+            c.starts[place] = c.starts[place] + 1
+            c.r.track_started(track)
+        }
+        .StopTrack { track } => {
+            if !c.running[place_of(track)] || c.holds_stops && track == .Call { return }
+            c.end_track(track)
+        }
+        .AskMicrophone => {
+            c.microphone_asks += 1
+            c.r.microphone_answered(c.allows_microphone, now)
+        }
+        .WatchApp { .. } => { c.watchers += 1 }
+        .EndWatch => { c.watchers = 0 }
+        .Hear { ticket, samples } => {
+            if c.engine.holds { c.engine.inside = .Some(Piece { ticket, samples }) } else { c.hear(Piece { ticket, samples }) }
+        }
+        .WaitForEngine => { if c.engine.loaded is .Some(loaded) { c.r.pieces_ready(loaded, now) } else { c.engine.awaits_load = true } }
+        .CallEnding => ()
+        .CallHeard => ()
+        .ReadCalendar { ticket, from_ms, to_ms } => {
+            if !c.calendar.is_granted {
+                c.r.calendar_read(ticket, [], now)
+                return
+            }
+            c.calendar.reads.push((from_ms, to_ms))
+            c.calendar.offs.push(c.r.session.calendars_off.clone())
+            if c.calendar.holds { c.calendar.held.push(ticket) } else { c.r.calendar_read(ticket, c.calendar.events, now) }
+        }
+        .ReadWindow { ticket, .. } => {
+            if c.window is .None {
+                let _ = c.r.window_read(ticket, awaaz.words.ScreenWords.new(), now)
+                return
+            }
+            c.window_reads += 1
+            c.windows.push(ticket)
+            if !c.holds_window { c.release_window() }
+        }
+        .CheckGrant { ticket } => c.r.grant_checked(ticket, c.allows_system_audio)
+        .DropGrantCheck => ()
+        .TakeBegins => { c.begins += 1 }
+        .Voices { step } => {
+            if c.voices.is_holding(step) { c.voices.held = .Some(step) } else { c.step_voices(step) }
+        }
+        .CancelVoices => {
+            c.voices.is_cancelled = true
+            c.voices.cancellations += 1
+        }
+        .Store { ticket, job } => {
+            if c.holds_store { c.jobs.push(HeldJob { ticket, job }) } else { c.do_job(ticket, job) }
+        }
+        .Ended { meeting } => c.ended.push(meeting)
+        .Saved { meeting } => c.saved.push(meeting)
+    }
+}
+
+fn Call.do_job(mut c: Call, ticket: u64, job: StoreJob) needs { Hands } {
+    let answer = job.run(c.store)
+    c.r.stored(ticket, move answer, c.now())
+}
+
+fn Call.release_store(mut c: Call) needs { Hands } {
+    c.holds_store = false
+    for one in move std.mem.take(mut c.jobs) { c.do_job(one.ticket, one.job) }
+    c.settle()
+}
+
+fn Call.release_window(mut c: Call) needs { Hands } {
+    for ticket in move std.mem.take(mut c.windows) { let _ = c.r.window_read(ticket, awaaz.words.ScreenWords.from_text(c.window ?? ""), c.now()) }
+}
+
+fn Call.release_calendar(mut c: Call) needs { Hands } {
+    c.calendar.holds = false
+    for ticket in move std.mem.take(mut c.calendar.held) { c.r.calendar_read(ticket, c.calendar.events, c.now()) }
+    c.settle()
+}
+
+fn Call.end_track(mut c: Call, track: awaaz.meetings.Track) needs { Hands } {
+    c.running[place_of(track)] = false
+    c.stops[place_of(track)] = c.stops[place_of(track)] + 1
+    c.r.track_ended(track, c.now())
+}
+
+fn Call.hear(mut c: Call, piece: Piece) needs { Hands } {
+    let outcome = if c.engine.is_held {
+        c.engine.awaits_free = true
+        HearOutcome.Busy
+    } else if c.engine.is_stuck {
+        HearOutcome.Stuck
+    } else if c.engine.loaded != .Some(true) {
+        c.engine.refusals += 1
+        HearOutcome.Preparing
+    } else if c.engine.broken {
+        c.engine.calls += 1
+        HearOutcome.Failed { reason: "broken" }
+    } else {
+        c.engine.pieces_heard += 1
+        let heard = hears(piece.samples, c.engine.script)
+        c.engine.order.push(heard.text())
+        HearOutcome.Heard { piece: heard }
+    }
+    c.r.heard(piece.ticket, outcome, LineRules { rules: c.rules, on_speakers: c.on_speakers }, c.now())
+}
+
+fn Call.release_pieces(mut c: Call) needs { Hands } {
+    c.engine.holds = false
+    if std.mem.take(mut c.engine.inside) is .Some(piece) { c.hear(piece) }
+    c.settle()
+}
+
+/// The engine loads, or fails to.
+fn Call.load(mut c: Call, loaded: bool) needs { Hands } {
+    c.engine.loaded = .Some(loaded)
+    if c.engine.awaits_load {
+        c.engine.awaits_load = false
+        c.r.pieces_ready(loaded, c.now())
+    }
+    c.settle()
+}
+
+fn Call.step_voices(mut c: Call, step: VoicesStep) needs { Hands } {
+    let answer = c.voices.run(step)
+    c.r.voices_answered(move answer, c.now())
+}
+
+/// Lets go of the step the voices hold, and holds none after it.
+fn Call.release_voices(mut c: Call) needs { Hands } {
+    c.voices.holds_start = false
+    c.voices.holds_adds = false
+    c.voices.holds_finish = false
+    if std.mem.take(mut c.voices.held) is .Some(step) { c.step_voices(step) }
+    c.settle()
+}
+
+fn Call.start_from(mut c: Call, source: awaaz.models.MeetingSource) -> bool needs { Hands } {
+    let began = c.r.start(source, c.now())
+    c.settle()
+    if began { if c.r.session.recording() is .Some(recording) { c.meeting = recording.id } }
+    began && c.r.session.is_recording()
+}
+fn found() -> awaaz.models.MeetingSource { .Found { app: CALL_APP, name: "Call" } }
+fn Call.start(mut c: Call) needs { Hands } { assert c.start_from(found()) }
+
+fn Call.stop(mut c: Call) needs { Hands } {
+    c.r.stop(c.now())
+    c.settle()
+}
+
+/// Both tracks play up to `seconds`, buffer by buffer.
+fn Call.play(mut c: Call, seconds: f64) needs { Hands } {
+    loop {
+        let them = c.them.due(c.played, seconds)
+        let you = c.you.due(c.played, seconds)
+        if them is .None && you is .None { break }
+        let is_call = (them ?? std.f64.INFINITY) <= (you ?? std.f64.INFINITY)
+        let track = if is_call { awaaz.meetings.Track.Call } else { awaaz.meetings.Track.You }
+        let (at, made) = if is_call { c.them.take() } else { c.you.take() }
+        let end = at + made.buffer.seconds()
+        if c.keeps_time { c.advance(((end - c.host) * 1000.0).to_i64()) }
+        c.host = end
+        if c.running[place_of(track)] { c.r.audio(track, move made, c.now()) }
+        c.settle()
+    }
+    c.host = seconds
+    c.played = seconds
+}
+
+fn Voice.due(mut v: Voice, from: f64, to: f64) -> Option<f64> {
+    while v.next < v.buffers.len() && v.buffers[v.next].at < from - 0.000001 { v.next += 1 }
+    if v.next < v.buffers.len() && v.buffers[v.next].at < to - 0.000001 { .Some(v.buffers[v.next].at) } else { .None }
+}
+fn Voice.take(mut v: Voice) -> (f64, awaaz.audio.CapturedBuffer) {
+    let at = v.next
+    v.next += 1
+    (v.buffers[at].at, captured(v.buffers[at].at, v.buffers[at].samples))
+}
+
+/// The wall clock moves, and every timer due on the way fires at its time.
+fn Call.advance(mut c: Call, ms: i64) needs { Hands } {
+    let end = c.now_ms + ms
+    while c.r.next_due() is .Some(due) && due <= end {
+        c.now_ms = std.num.max(c.now_ms, due)
+        c.r.tick(c.now())
+        c.settle()
+    }
+    c.now_ms = end
+}
+
+/// The app that calls uses the microphone, plays, or neither.
+fn Call.post(mut c: Call, is_recording: bool, is_playing: bool) needs { Hands } {
+    c.r.call_app(is_recording, is_playing, c.now())
+    c.settle()
+}
+
+/// A dictation takes the recognizer.
+fn Call.press(mut c: Call) needs { Hands } {
+    c.engine.is_held = true
+    c.r.dictation_began(c.now_ms, c.now())
+    c.settle()
+}
+fn Call.release(mut c: Call) needs { Hands } {
+    c.r.dictation_ended(c.now_ms, c.now())
+    c.free_recognizer()
+}
+fn Call.free_recognizer(mut c: Call) needs { Hands } {
+    c.engine.is_held = false
+    c.engine.awaits_free = false
+    c.r.recognizer_free(c.now())
+    c.settle()
+}
+
+fn Call.transcript_of(c: Call, id: std.Uuid) -> awaaz.store.MeetingTranscript needs { Hands } {
+    let read = try c.store.meeting(id, true)
+    if read is .Ok(.Some(found)) { return found.clone() }
+    assert false
+    awaaz.store.MeetingTranscript { meeting: awaaz.store.MeetingRecord { id, started_at_ms: 0, locale: "" }, speakers: [], lines: [] }
+}
+fn Call.transcript(c: Call) -> awaaz.store.MeetingTranscript needs { Hands } { c.transcript_of(c.meeting) }
+fn Call.lines(c: Call) -> Vec<awaaz.store.MeetingLineRecord> needs { Hands } { c.transcript().lines }
+fn Call.heard(c: Call) -> Vec<str> needs { Hands } { [line.heard.clone() for line in c.lines()] }
+fn Call.texts(c: Call) -> Vec<str> needs { Hands } { [line.text.clone() for line in c.lines()] }
+fn Call.state(c: Call) -> awaaz.store.MeetingRecord.State needs { Hands } { c.transcript().meeting.state }
+fn Call.is_recording(c: Call) -> bool { c.r.session.is_recording() }
+
+fn Call.script(c: Call, sql: str) needs { Hands } fails { awaaz.store.TakeStoreError } { c.store.queue.write<()> { mut tx => try { tx.script(sql)? } }? }
+
+/// Who says each line, as the meeting's page reads it.
+fn Call.speakers(c: Call) -> Vec<str> needs { Hands } {
+    let page = awaaz.models.MeetingConversation.new(c.transcript(), Set.new())
+    let out: Vec<str> = []
+    for turn in page.turns { for _ in turn.lo..turn.hi { out.push(turn.speaker.clone()) } }
+    out
+}
+
+fn Call.speaker_names(c: Call) -> Vec<Option<str>> needs { Hands } { [one.name.clone() for one in c.transcript().speakers] }
+fn Call.sources(c: Call) -> Vec<Option<awaaz.store.MeetingSpeakerRecord.NameSource>> needs { Hands } { [one.name_source for one in c.transcript().speakers] }
+fn Call.labels(c: Call) -> Vec<i64> needs { Hands } { [one.label for one in c.transcript().speakers] }
+
+/// Each line's speaker's label, 0 without one.
+fn Call.line_labels(c: Call) -> Vec<i64> needs { Hands } {
+    let t = c.transcript()
+    let out: Vec<i64> = []
+    for line in t.lines {
+        let label: i64 = 0
+        for one in t.speakers { if line.speaker_id == .Some(one.id) { label = one.label } }
+        out.push(label)
+    }
+    out
+}
+
+/// How the panel names each of the call's rows: Them until a voice or a name is known.
+fn Call.shown(c: Call) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in c.r.session.excerpt.rows {
+        if !row.is_call() { continue }
+        if row.name() is .Some(name) { out.push(name.clone()) } else if row.voice is .Some(voice) { out.push("Speaker ${voice.speaker}") } else { out.push("Them") }
+    }
+    out
+}
+fn Call.holds_all(c: Call) -> bool {
+    for row in c.r.session.excerpt.rows { if row.is_call() { if row.voice is .Some(voice) { if !voice.holds { return false } } else { return false } } }
+    true
+}
+
+/// Three lines of the call and one of the person, 14.5 seconds from where the tracks are.
+fn Call.say_three_lines(mut c: Call) {
+    c.them.pause(0.5)
+    c.them.say(2.0, 0.3)
+    c.them.pause(2.5)
+    c.them.say(2.0, 0.4)
+    c.them.pause(2.5)
+    c.them.say(2.0, 0.25)
+    c.them.pause(3.0)
+    c.you.pause(3.0)
+    c.you.say(1.5, 0.2)
+    c.you.pause(10.0)
+}
+
+/// The names of the store's files, those in its folder of takes among them.
+fn Call.files(c: Call) -> Vec<str> needs { Hands } {
+    let names: Vec<str> = []
+    for folder in ["store", "store/takes"] {
+        let listed = try std.sys.Fs.list(std.path.join(c.dir.path(), folder))
+        if listed is .Ok(entries) { for entry in entries { if entry.name != "takes" { names.push(entry.name.clone()) } } }
+    }
+    names
+}
+fn Call.has_no_audio(c: Call) -> bool needs { Hands } {
+    let names = c.files()
+    for name in names { if !name.starts_with("awaaz.sqlite") { return false } }
+    !names.is_empty()
+}

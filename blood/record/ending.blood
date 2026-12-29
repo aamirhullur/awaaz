@@ -1,0 +1,247 @@
+/// The end of a call: by Stop, by the call itself, or by Quit.
+namespace awaaz.record
+
+// ADR 0017 D13
+fn MeetingRecorder.begin_stop(mut r: MeetingRecorder, ending: Option<awaaz.store.MeetingRecord.Ending>, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live || r.live.is_ending { return }
+    r.live.is_ending = true
+    r.live.ending = ending
+    r.live.naming_due = now.ms + NAMING_WAIT_MS
+    r.effects.push(.EndWatch)
+    // ADR 0001 D75
+    r.effects.push(.CallEnding)
+    r.stop_tracks()
+    r.wake(now)
+}
+
+fn MeetingRecorder.all_heard(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    r.live.pump = .Done
+    r.effects.push(.CallHeard)
+    r.try_close(now)
+}
+
+/// Lets go of the call once its words, its title and its speakers are stored, or the title took too long.
+fn MeetingRecorder.try_close(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live || !(r.live.pump is .Done) || !(r.session.phase is .Stopping(_)) { return }
+    if r.live.naming is .Some(_) && now.ms < r.live.naming_due { return }
+    r.live.naming = .None
+    // ADR 0016 D28
+    if r.live.is_keeping || r.live.keeps_next { return }
+    let .Some(recording) = r.session.recording() else { return }
+    let context = r.session.closed()
+    let has_worker = r.live.has_worker
+    let is_browser = r.live.is_browser
+    let ending = r.live.ending
+    r.is_live = false
+    r.live = LiveCall {}
+    let closing = Closing { recording: recording.clone(), ending, ended_at_ms: now.ms, has_worker }
+    let invited: Option<str> = .None
+    if context is .Some(c) {
+        invited = c.invited.clone()
+        closing.invites = .Some(c.invites.clone())
+    }
+    let kept: Option<StoreJob> = .None
+    // ADR 0017 D44
+    let call: Option<view awaaz.meetings.MeetSignals> = if is_browser { r.meet.record(recording.started_at_ms, now.ms) } else { .None }
+    // ADR 0017 D55
+    closing.invited = awaaz.models.invited_name(invited, call)
+    if call is .Some(signals) {
+        std.Log.info("meeting ${recording.id} has a Meet record with ${signals.everyone().len()} names and ${signals.turns.len()} speaking marks")
+        let marks = awaaz.meetings.MeetMarks.from_signals(signals, recording.started_at_ms, now.ms)
+        kept = .Some(.KeepMeet { meeting: recording.id, meet: signals.to_owned(), marks: marks.clone() })
+        closing.marks = .Some(move marks)
+    } else {
+        std.Log.info("meeting ${recording.id} has no Meet record")
+    }
+    r.closing = .Some(move closing)
+    if move kept is .Some(job) { r.ask(move job, .MeetKept) } else { r.end_meeting(now) }
+}
+
+// ADR 0016 D16
+/// Writes the end: ready at once, or sorting when the voices or a name can say who spoke.
+fn MeetingRecorder.end_meeting(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    let .Some(c) = std.mem.take(mut r.closing) else { return }
+    r.last_unsorted = .None
+    let can_finish = false
+    if !c.has_worker {
+        r.unsorted(c.recording.id, .Busy)
+    } else {
+        can_finish = r.worker.can_finish()
+        if !can_finish { r.unsorted(c.recording.id, r.worker.unsorted ?? .Failed) }
+    }
+    c.has_worker = can_finish
+    c.ended_at_ms = now.ms
+    c.due_ms = now.ms + FINISH_BUDGET_MS
+    let sources = awaaz.models.NameSources { marks: c.marks.clone(), invited: c.invited.clone() }
+    let sorts = can_finish || (if c.invites is .Some(list) { awaaz.models.can_name(sources, .Some(list)) } else { awaaz.models.can_name(sources, .None) })
+    if sorts {
+        r.ask(.End { meeting: c.recording.id, at_ms: now.ms, state: .Sorting, ending: c.ending }, .Sorting)
+    } else {
+        r.ask(.End { meeting: c.recording.id, at_ms: now.ms, state: .Ready, ending: c.ending }, .Ready)
+    }
+    r.closing = .Some(move c)
+}
+
+// ADR 0016 D29
+fn MeetingRecorder.unsorted(mut r: MeetingRecorder, meeting: std.Uuid, why: Unsorted) needs { std.Log } {
+    r.last_unsorted = .Some(why)
+    std.Log.error("meeting $meeting call lines not sorted into speakers: ${why.reason()}")
+}
+
+fn MeetingRecorder.cancel_worker(mut r: MeetingRecorder) needs { std.Log } {
+    r.worker.cancel()
+    r.settle_worker()
+}
+
+fn MeetingRecorder.end_failed(mut r: MeetingRecorder, reason: str) needs { std.Log } {
+    if r.closing is .Some(c) { std.Log.error("meeting ${c.recording.id} end not stored: $reason") }
+    r.cancel_worker()
+}
+
+fn MeetingRecorder.sorting_stored(mut r: MeetingRecorder, failure: Option<str>, now: Moment) needs { std.sys.Random, std.Log } {
+    let .Some(c) = std.mem.take(mut r.closing) else { return }
+    if failure is .Some(reason) {
+        std.Log.error("meeting ${c.recording.id} sorting not stored: $reason")
+        if c.has_worker { r.cancel_worker() }
+        r.ask(.EndUnsorted { meeting: c.recording.id, at_ms: c.ended_at_ms }, .EndedUnsorted)
+        r.closing = .Some(move c)
+        return
+    }
+    r.session.sorting()
+    let has_worker = c.has_worker
+    c.awaits_voices = has_worker
+    let is_late = now.ms >= c.due_ms
+    r.closing = .Some(move c)
+    if !has_worker {
+        r.complete(.None)
+        return
+    }
+    if !is_late {
+        r.worker.close()
+        r.settle_worker()
+    }
+    r.resolve_sorting(now)
+}
+
+// ADR 0016 D16
+/// Goes on once the voices are sorted, cannot be, or are out of time.
+fn MeetingRecorder.resolve_sorting(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    let id = std.Uuid.nil()
+    let is_late = false
+    if r.closing is .Some(c) {
+        if !c.awaits_voices { return }
+        id = c.recording.id
+        is_late = now.ms >= c.due_ms
+    } else {
+        return
+    }
+    if !is_late && r.worker.is_running() { return }
+    if is_late {
+        // ADR 0016 D29
+        r.worker.set_unsorted(.Deadline)
+        r.worker.cancel()
+    } else if r.worker.sorting is .None {
+        r.worker.set_unsorted(.Failed)
+    }
+    let sorting = std.mem.take(mut r.worker.sorting)
+    let why = r.worker.unsorted ?? .Failed
+    r.settle_worker()
+    if sorting is .None { r.unsorted(id, why) }
+    r.complete(move sorting)
+}
+
+fn MeetingRecorder.complete(mut r: MeetingRecorder, move sorting: Option<awaaz.speakers.SpeakerSorting>) {
+    let .Some(c) = std.mem.take(mut r.closing) else { return }
+    c.awaits_voices = false
+    r.ask(.CompleteSorting { meeting: c.recording.id, sorting, marks: c.marks.clone(), invited: c.invited.clone(), invites: c.invites.clone() }, .Sorted)
+    r.closing = .Some(move c)
+}
+
+fn MeetingRecorder.read_saved(mut r: MeetingRecorder) {
+    let id = if r.closing is .Some(c) { c.recording.id } else { return }
+    r.ask(.ReadSaved { meeting: id }, .Saved)
+}
+
+fn MeetingRecorder.finish_call(mut r: MeetingRecorder, saved: Option<awaaz.models.SavedMeeting>) needs { std.Log } {
+    let .Some(c) = std.mem.take(mut r.closing) else { return }
+    if !r.session.ended(c.recording.id) { return }
+    std.Log.info("meeting ${c.recording.id} ended")
+    r.effects.push(.Ended { meeting: c.recording.id })
+    if saved is .Some(meeting) { r.effects.push(.Saved { meeting: meeting.clone() }) }
+}
+
+/// When `tick` is next due.
+pub fn MeetingRecorder.next_due(r: MeetingRecorder) -> Option<i64> {
+    if r.closing is .Some(c) { return if c.awaits_voices { .Some(c.due_ms) } else { .None } }
+    if !r.is_live { return .None }
+    if !r.live.is_ending { return r.session.next_due() }
+    if r.live.pump is .Done && r.live.naming is .Some(_) && r.session.phase is .Stopping(_) { return .Some(r.live.naming_due) }
+    .None
+}
+
+/// Does what is due by `now`.
+pub fn MeetingRecorder.tick(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if r.is_live && !r.live.is_ending {
+        r.session.tick(now.ms)
+        r.settle_wants(now)
+    }
+    r.try_close(now)
+    r.resolve_sorting(now)
+}
+
+// ADR 0017 D14
+/// How long Quit waits for the call's last words.
+pub const QUIT_DRAIN_MS: i64 = 2000
+
+// ADR 0017 D14
+/// The app quits: the tracks end and their last words are heard. True when there is a call to wait for, until `is_drained` or `QUIT_DRAIN_MS` later; then comes `end_at_quit`.
+pub fn MeetingRecorder.drain_at_quit(mut r: MeetingRecorder, now: Moment) -> bool needs { std.sys.Random, std.Log } {
+    if !r.is_live { return false }
+    if r.live.is_ending { return true }
+    r.live.is_ending = true
+    r.live.is_quitting = true
+    r.effects.push(.EndWatch)
+    r.effects.push(.DropGrantCheck)
+    // ADR 0001 D75
+    r.effects.push(.CallEnding)
+    r.stop_tracks()
+    r.wake(now)
+    true
+}
+
+/// Whether nothing of the call is left to hear or to store.
+pub fn MeetingRecorder.is_drained(r: MeetingRecorder) -> bool { !r.is_live || r.live.pump is .Done }
+
+// ADR 0017 D14
+/// Ends the call now, with what was heard, on the caller's thread. The app has run every `Store` effect given before; answers that come later change nothing.
+pub fn MeetingRecorder.end_at_quit(mut r: MeetingRecorder, store: Option<view awaaz.store.TakeStore>, now: Moment) needs { awaaz.db.Db, std.sys.Random, std.Log } {
+    r.cancel_worker()
+    r.starting = .None
+    r.closing = .None
+    r.waits.clear()
+    if !r.is_live {
+        if r.session.recording() is .Some(_) { r.session.phase = .Idle }
+        return
+    }
+    let id = r.live.id
+    let held = r.live.merger.finish()
+    let left = r.unheard()
+    let kept = std.mem.take(mut r.live.kept)
+    r.is_live = false
+    r.live = LiveCall {}
+    r.session.end_at_quit()
+    r.session.wants.clear()
+    r.effects.push(.EndWatch)
+    r.stop_tracks()
+    let .Some(open) = store else { return }
+    // ADR 0016 D28
+    if kept is .Some(speakers) {
+        let written = try open.keep_live_speakers(id, speakers.reading, speakers.speakers, speakers.lines)
+        if written is .Err(e) { std.Log.error("meeting $id live speakers not stored at quit: $e") }
+    }
+    let ended: Result<(), awaaz.store.TakeStoreError> = try {
+        let _ = append_lines(open, id, held)?
+        open.end_meeting(id, now.ms, .Interrupted, .None)?
+    }
+    if ended is .Err(e) { std.Log.error("meeting $id not ended at quit: $e") } else { std.Log.info("meeting $id ended at quit, $left s unheard") }
+}

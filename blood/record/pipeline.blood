@@ -1,0 +1,373 @@
+/// The way from a track's audio to a stored line.
+namespace awaaz.record
+
+/// The next buffer of a track, in the order captured.
+pub fn MeetingRecorder.audio(mut r: MeetingRecorder, track: awaaz.meetings.Track, move captured: awaaz.audio.CapturedBuffer, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live {
+        if r.starting is .Some(_) { r.early.push(.Buffer { track, captured }) }
+        return
+    }
+    let place = place_of(track)
+    if r.live.tracks[place].is_over { return }
+    let cut = r.live.tracks[place].follower.audio(captured)
+    if cut is .Some(made) { r.received(made, place, now) }
+    r.settle_wants(now)
+}
+
+/// No buffer of the track follows, because it was stopped or broke.
+pub fn MeetingRecorder.track_ended(mut r: MeetingRecorder, track: awaaz.meetings.Track, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live {
+        if r.starting is .Some(_) { r.early.push(.Ended { track }) }
+        return
+    }
+    let place = place_of(track)
+    if r.live.tracks[place].is_over { return }
+    let last = r.live.tracks[place].follower.finish()
+    r.received(last, place, now)
+    r.live.tracks[place].is_over = true
+    r.live.tracks_open -= 1
+    // ADR 0002 D185
+    r.live.tracks[place].take.finish()
+    if place == CALL { r.live.call_settled = std.f64.INFINITY }
+    let was_ending = r.live.is_ending
+    if !was_ending { std.Log.error("meeting ${r.live.id} $track track ended early") }
+    if !was_ending && r.live.tracks_open == 0 { r.stop(now) }
+    r.wake(now)
+}
+
+fn TrackState.forget_levels(mut t: TrackState) {
+    if t.levels.is_empty() { return }
+    let held = t.take.phrase_numbers()
+    t.levels.retain({ number, _ => held.contains(number) })
+}
+
+fn TrackState.follow(mut t: TrackState, event: awaaz.audio.PhraseEvent, anchor: u64) {
+    match event {
+        .Audio { start, samples } => t.take.add(samples, seconds_since(anchor, start))
+        .Opened { at } => { t.open = .Some(t.take.open(seconds_since(anchor, at))) }
+        .Ended { at, level } => {
+            t.take.end_phrase(seconds_since(anchor, at))
+            if t.open is .Some(open) { t.levels.insert(open, level) }
+            t.open = .None
+        }
+        .Cut { at } => {
+            t.take.cut(seconds_since(anchor, at))
+            t.open = .None
+        }
+    }
+}
+
+fn MeetingRecorder.received(mut r: MeetingRecorder, cut: TrackCut, place: u64, now: Moment) needs { std.sys.Random, std.Log } {
+    if place == CALL {
+        r.live.call_settled = cut.settled
+        if cut.hearing is .Some(change) { r.session.heard(change, now.ms) }
+    }
+    // ADR 0017 D10
+    // ADR 0017 D53
+    if cut.spoke { r.session.spoke(track_at(place), now.ms) }
+    for event in cut.events { r.live.tracks[place].follow(event, r.live.anchor) }
+    if r.live.tracks[place].open is .Some(open) && cut.level is .Some(level) { r.live.tracks[place].levels.insert(open, level) }
+    // ADR 0017 D2
+    let dropped = r.live.tracks[place].take.hold(HELD_LIMIT)
+    r.live.tracks[place].forget_levels()
+    if dropped > 0.0 { std.Log.error("meeting audio over $HELD_LIMIT s, dropped $dropped s unheard") }
+    r.wake(now)
+}
+
+fn MeetingRecorder.wake(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live { return }
+    r.live.is_woken = true
+    if r.live.pump is .Idle { r.run(false, now) }
+}
+
+// ADR 0017 D16
+/// Hears what is due, one phrase at a time, until something must be waited for. With `from_top` the settled lines go to the store first.
+fn MeetingRecorder.run(mut r: MeetingRecorder, from_top: bool, now: Moment) needs { std.sys.Random, std.Log } {
+    let at_top = from_top
+    let is_waiting = r.live.pump is .Idle
+    while r.is_live {
+        if is_waiting {
+            r.live.pump = .Idle
+            if !r.live.is_woken { return }
+            r.live.is_woken = false
+            r.live.engine_waits = false
+            is_waiting = false
+            at_top = true
+        }
+        if at_top {
+            let settled = r.settled_lines()
+            if !settled.is_empty() {
+                r.live.pump = .Settling
+                r.store_lines(move settled)
+                return
+            }
+        }
+        r.offer_silence()
+        if !r.live.engine_waits {
+            if r.next_window() is .Some(due) {
+                let (place, window) = move due
+                if window.samples.is_empty() && window.kind == .Last {
+                    let _ = r.took(place, window, awaaz.speech.HeardPiece {}, .None)
+                    at_top = true
+                    continue
+                }
+                let ticket = r.ticket()
+                r.effects.push(.Hear { ticket, samples: window.samples.clone() })
+                r.live.pump = .Hearing { ticket, place, window }
+                return
+            }
+        }
+        if r.live.is_ending && r.live.tracks_open == 0 {
+            r.log_unheard()
+            let last = r.live.merger.finish()
+            if last.is_empty() {
+                r.all_heard(now)
+            } else {
+                r.live.pump = .Last
+                r.store_lines(move last)
+            }
+            return
+        }
+        is_waiting = true
+    }
+}
+
+// ADR 0017 D1
+/// The next phrase to hear, of the track that is unsettled since longest.
+fn MeetingRecorder.next_window(r: MeetingRecorder) -> Option<(u64, awaaz.parakeet.TrackWindow)> {
+    let first: Option<u64> = .None
+    let since = std.f64.INFINITY
+    for place in 0..r.live.tracks.len() {
+        let take = r.live.tracks[place].take
+        if !take.is_due() { continue }
+        let unsettled = take.unsettled() ?? std.f64.INFINITY
+        if first is .None || unsettled < since {
+            first = .Some(place)
+            since = unsettled
+        }
+    }
+    let .Some(place) = first else { return .None }
+    let .Some(window) = r.live.tracks[place].take.next() else { return .None }
+    .Some((place, window))
+}
+
+fn MeetingRecorder.settled_lines(mut r: MeetingRecorder) -> Vec<awaaz.meetings.HeardLine> {
+    let unsettled = r.live.tracks[CALL].take.unsettled() ?? std.f64.INFINITY
+    r.live.merger.call_heard(std.f64.min(unsettled, r.live.call_settled))
+}
+
+fn MeetingRecorder.store_lines(mut r: MeetingRecorder, move lines: Vec<awaaz.meetings.HeardLine>) { r.ask(.Append { meeting: r.live.id, lines: lines.clone() }, .Lines { lines }) }
+
+/// The recognizer is done with the piece `ticket`. `rules` make the line's text.
+pub fn MeetingRecorder.heard(mut r: MeetingRecorder, ticket: u64, outcome: HearOutcome, rules: LineRules, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live { return }
+    let is_mine = if r.live.pump is .Hearing { ticket: asked, .. } { asked == ticket } else { false }
+    if !is_mine { return }
+    let .Hearing { place, window, .. } = std.mem.replace(mut r.live.pump, .Storing { piece: .None }) else { return }
+    match outcome {
+        .Heard { piece } => {
+            let made = r.took(place, window, piece, .Some(rules))
+            if !made.lines.is_empty() {
+                r.live.pump = .Storing { piece: made.piece }
+                r.store_lines(move made.lines)
+                return
+            }
+            r.offer_piece(move made.piece)
+        }
+        // ADR 0017 D3
+        .Busy => {
+            r.live.pump = .Recognizer
+            return
+        }
+        .Preparing => {
+            r.live.pump = .Engine
+            r.effects.push(.WaitForEngine)
+            return
+        }
+        // ADR 0001 D74
+        .Stuck => { r.live.engine_waits = true }
+        .Failed { reason } => {
+            let lost = r.live.tracks[place].take.drop_window(window)
+            r.live.tracks[place].forget_levels()
+            std.Log.error("meeting ${r.live.id} phrase not heard, $lost s lost: $reason")
+        }
+    }
+    r.run(true, now)
+}
+
+/// Nobody holds the recognizer; told at each such change.
+pub fn MeetingRecorder.recognizer_free(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live || !(r.live.pump is .Recognizer) { return }
+    r.live.pump = .Settling
+    r.run(true, now)
+}
+
+/// The engine loaded, or there is none to load.
+pub fn MeetingRecorder.pieces_ready(mut r: MeetingRecorder, is_ready: bool, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live || !(r.live.pump is .Engine) { return }
+    r.live.engine_waits = !is_ready
+    r.live.pump = .Settling
+    r.run(true, now)
+}
+
+/// A heard phrase: the lines to store now, and its audio for the voices.
+priv struct Made { lines: Vec<awaaz.meetings.HeardLine> = [], piece: Option<awaaz.meetings.PieceQueue.Piece> = .None }
+
+fn MeetingRecorder.took(mut r: MeetingRecorder, place: u64, window: awaaz.parakeet.TrackWindow, heard: awaaz.speech.HeardPiece, rules: Option<LineRules>) -> Made needs { std.Log } {
+    let .Some(segment) = r.live.tracks[place].take.heard(heard, window) else { return Made {} }
+    let level = r.live.tracks[place].levels.lookup(segment.phrase) ?? 0.0
+    let lines: Vec<awaaz.meetings.HeardLine> = if rules is .Some(with) { r.lines_of(segment, place, level, with) } else { [] }
+    r.live.tracks[place].forget_levels()
+    // ADR 0016 D14
+    Made { lines, piece: if place == CALL { .Some(voice_of(segment, window, level)) } else { .None } }
+}
+
+fn MeetingRecorder.lines_of(mut r: MeetingRecorder, segment: awaaz.parakeet.TrackSegment, place: u64, level: f32, with: LineRules) -> Vec<awaaz.meetings.HeardLine> needs { std.Log } {
+    if segment.words.is_empty() { return [] }
+    let dictionary = with.rules.line_dictionary(r.live.locale, r.session.screen(), std.mem.take(mut r.live.dictionary))
+    let text = with.rules.line(segment.text(), dictionary, r.live.id)
+    r.live.dictionary = .Some(move dictionary)
+    if text.trim().is_empty() { return [] }
+    let line = awaaz.meetings.HeardLine {
+        track: track_at(place), start: segment.start, end: segment.end
+        words: [awaaz.meetings.HeardLine.Word { text: word.text.clone(), start: word.start, end: word.end } for word in segment.words]
+        text, level, phrase: .Some(segment.phrase)
+    }
+    r.live.merger.add(move line, place == YOU && with.on_speakers)
+}
+
+/// The samples of `segment` alone, out of the window it was heard in.
+pub fn voice_of(segment: awaaz.parakeet.TrackSegment, window: awaaz.parakeet.TrackWindow, level: f32) -> awaaz.meetings.PieceQueue.Piece {
+    let rate = awaaz.parakeet.TRACK_SAMPLE_RATE
+    let first = std.num.max(awaaz.audio.rounded((segment.start - window.start()) * rate).to_i64(), 0i64)
+    let last = std.num.min(awaaz.audio.rounded((segment.end - window.start()) * rate).to_i64(), window.samples.len().to_i64())
+    let samples: Vec<f32> = if first < last { window.samples.view_of()[first.to_u64()..last.to_u64()].to_vec() } else { [] }
+    let duration = samples.len().to_f64() / rate
+    awaaz.meetings.PieceQueue.Piece { track: .Call, start: segment.start, samples, duration, level }
+}
+
+fn MeetingRecorder.offer_piece(mut r: MeetingRecorder, move piece: Option<awaaz.meetings.PieceQueue.Piece>) needs { std.Log } {
+    let .Some(one) = move piece else { return }
+    let end = one.end()
+    r.offer(move one)
+    r.live.offered_through = std.f64.max(r.live.offered_through, end)
+}
+
+fn MeetingRecorder.offer(mut r: MeetingRecorder, move piece: awaaz.meetings.PieceQueue.Piece) needs { std.Log } {
+    if !r.live.has_worker { return }
+    r.worker.offer(move piece)
+    r.settle_worker()
+}
+
+// ADR 0016 D25
+/// Tells the voices up to where the call is known to be quiet, so that the windows over its last words run.
+fn MeetingRecorder.offer_silence(mut r: MeetingRecorder) needs { std.Log } {
+    if !r.live.has_worker { return }
+    let through = std.f64.min(r.live.tracks[CALL].take.unsettled() ?? std.f64.INFINITY, r.live.call_settled)
+    if !through.is_finite() || through < r.live.offered_through + SILENCE_STEP { return }
+    r.offer(awaaz.meetings.PieceQueue.Piece { track: .Call, start: through, samples: [], duration: 0.0, level: 0.0 })
+    r.live.offered_through = through
+}
+
+/// The voices' task did its step.
+pub fn MeetingRecorder.voices_answered(mut r: MeetingRecorder, move answer: VoicesAnswer, now: Moment) needs { std.sys.Random, std.Log } {
+    let news = r.worker.answered(move answer)
+    r.settle_worker()
+    if news is .Some(_) && r.is_live && r.live.has_worker && !r.live.is_ending {
+        r.live.voices = move news
+        r.label_lines()
+    }
+    r.resolve_sorting(now)
+}
+
+// ADR 0017 D13
+fn MeetingRecorder.log_unheard(r: MeetingRecorder) needs { std.Log } {
+    let left = r.unheard()
+    if left > 0.0 { std.Log.error("meeting ${r.live.id} ended with $left s unheard; no engine can hear them") }
+}
+
+/// Answers a `Store` effect.
+pub fn MeetingRecorder.stored(mut r: MeetingRecorder, ticket: u64, move answer: StoreAnswer, now: Moment) needs { std.sys.Random, std.Log } {
+    let .Some(wait) = r.waits.remove(ticket) else { return }
+    let failure: Option<str> = if answer is .Failed { reason } { .Some(reason.clone()) } else { .None }
+    match move wait {
+        .Created => {
+            if failure is .Some(reason) {
+                r.stop_tracks()
+                if std.mem.take(mut r.starting) is .Some(s) { r.fail_start("the meeting was not stored: $reason", .Store, s.source) }
+            } else {
+                r.created(now)
+            }
+        }
+        .Lines { lines } => {
+            if failure is .Some(reason) {
+                std.Log.error("meeting ${r.live.id} lines not stored: $reason")
+            } else if answer is .Lines { ids } {
+                let meet: Option<view awaaz.meetings.MeetSignals> = if r.live.is_browser { r.meet.record(r.live.started_at_ms, now.ms) } else { .None }
+                r.session.stored(lines, ids, meet, now.ms)
+                r.keep_shown()
+                r.label_lines()
+            }
+            r.wrote_lines(now)
+        }
+        .Mark { offset, minute } => {
+            if failure is .Some(reason) { std.Log.error("meeting ${r.live.id} mark not stored: $reason") } else { r.session.marked(offset, minute, now.ms) }
+        }
+        .Title { naming, meeting, title } => {
+            if failure is .Some(reason) { std.Log.error("meeting $meeting title not stored: $reason") }
+            if answer is .Titled { taken } {
+                if taken { r.session.titled(meeting, title) } else { std.Log.info("meeting $meeting keeps its own title") }
+            }
+            if r.is_live && r.live.naming == .Some(naming) { r.live.naming = .None }
+            r.try_close(now)
+        }
+        .Kept => {
+            if failure is .Some(reason) { std.Log.error("meeting ${r.live.id} live speakers not stored: $reason") } else { r.speakers_kept += 1 }
+            r.live.is_keeping = false
+            r.keep_next()
+            r.try_close(now)
+        }
+        .Prints { meeting } => {
+            if answer is .Voiceprints { prints } {
+                if r.is_live && r.live.id == meeting {
+                    r.live.prints = prints.clone()
+                    r.label_lines()
+                }
+            }
+        }
+        .MeetKept => {
+            if failure is .Some(reason) { std.Log.error("Meet names not stored: $reason") }
+            r.end_meeting(now)
+        }
+        .Ready => {
+            if failure is .Some(reason) { r.end_failed(reason) }
+            r.read_saved()
+        }
+        .Sorting => r.sorting_stored(failure, now)
+        .EndedUnsorted => {
+            if failure is .Some(reason) { r.end_failed(reason) }
+            r.read_saved()
+        }
+        .Sorted => {
+            if failure is .Some(reason) { std.Log.error("meeting ready not stored: $reason") }
+            r.read_saved()
+        }
+        .Saved => {
+            if failure is .Some(reason) { std.Log.error("meeting not read back: $reason") }
+            if answer is .Saved { meeting } { r.finish_call(meeting) } else { r.finish_call(.None) }
+        }
+    }
+}
+
+fn MeetingRecorder.wrote_lines(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live { return }
+    match std.mem.replace(mut r.live.pump, .Settling) {
+        .Settling => r.run(false, now)
+        .Storing { piece } => {
+            r.offer_piece(move piece)
+            r.run(true, now)
+        }
+        .Last => r.all_heard(now)
+        other => { r.live.pump = other }
+    }
+}

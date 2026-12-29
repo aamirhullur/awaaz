@@ -1,0 +1,591 @@
+namespace awaaz.record
+
+/// What the app does next for the call. It does them in order and tells the recorder what came of each.
+pub enum RecordEffect {
+    // ADR 0017 D25
+    /// Is the call's app a browser? `browser_checked` answers.
+    CheckBrowser { app: str }
+    /// Begin to record a track, the call's from `app` or, without one, from every app; `track_started` or `track_failed` answers, then its buffers go to `audio`.
+    StartTrack { track: awaaz.meetings.Track, app: Option<str> }
+    /// End a track, if it runs; `track_ended` tells that no buffer follows.
+    StopTrack { track: awaaz.meetings.Track }
+    // ADR 0017 D52
+    /// `microphone_answered` answers.
+    AskMicrophone
+    // ADR 0017 D10
+    /// Tell `call_app` of every change in who uses the microphone, until `EndWatch`.
+    WatchApp { app: str }
+    EndWatch
+    // ADR 0017 D16
+    /// Have the recognizer hear these samples; `heard` answers. The app waits while the line's gate says so.
+    Hear { ticket: u64, samples: Vec<f32> }
+    /// `pieces_ready` answers once the engine loaded or failed to.
+    WaitForEngine
+    // ADR 0001 D75
+    /// The recognizer's line learns that a call is ending, and that its last words are heard.
+    CallEnding
+    CallHeard
+    // ADR 0017 D26
+    /// Read the calendar's events between two times; `calendar_read` answers.
+    ReadCalendar { ticket: u64, from_ms: i64, to_ms: i64 }
+    /// These three carry on `MeetingSession`'s.
+    ReadWindow { ticket: u64, app: Option<str> }
+    CheckGrant { ticket: u64 }
+    DropGrantCheck
+    // ADR 0017 D23
+    /// A dictation begins: the panel gives the keys back.
+    TakeBegins
+    /// The next step of the voices' task, a new one at `Start`; `voices_answered` answers.
+    Voices { step: VoicesStep }
+    /// Cancel the voices' task; its step still answers.
+    CancelVoices
+    /// `stored` answers.
+    Store { ticket: u64, job: StoreJob }
+    Ended { meeting: std.Uuid }
+    // ADR 0011 D386
+    Saved { meeting: awaaz.models.SavedMeeting }
+}
+
+/// What the recognizer made of a piece.
+pub enum HearOutcome {
+    Heard { piece: awaaz.speech.HeardPiece }
+    // ADR 0017 D3
+    /// A take or a request has the recognizer; `recognizer_free` tells when nobody does.
+    Busy
+    /// The engine is not loaded.
+    Preparing
+    // ADR 0001 D74
+    Stuck
+    Failed { reason: str }
+}
+
+/// What a line's text is made with, read when the line is.
+pub struct LineRules { pub rules: view awaaz.take.TextRules, pub on_speakers: bool }
+
+// ADR 0017 D9
+/// Records calls: the state between the two tracks, the recognizer, the voices, the calendar and the store. One task owns it, tells it what happened, and does what waits in `effects`.
+pub struct MeetingRecorder {
+    pub session: awaaz.models.MeetingSession = awaaz.models.MeetingSession.new()
+    // ADR 0017 D37
+    pub meet: awaaz.models.MeetCalls = awaaz.models.MeetCalls.new()
+    pub effects: Vec<RecordEffect> = []
+    /// The locale new calls are heard in.
+    pub locale: str = "en_US"
+    // ADR 0016 D28
+    /// How often the panel's speakers were stored.
+    pub speakers_kept: u64 = 0
+    /// Why the voices did not sort the call that ended last.
+    pub last_unsorted: Option<Unsorted> = .None
+    /// The speaker pass that began last, which can still run after its call.
+    pub worker: SpeakerWorker = SpeakerWorker.none()
+    // ADR 0017 D12
+    pub has_store: bool = false
+    /// Dictations under way, in a call or not.
+    priv dictations: i64 = 0
+    priv starting: Option<Starting> = .None
+    /// What the tracks gave before the call was stored.
+    priv early: Vec<EarlyAudio> = []
+    priv is_live: bool = false
+    priv live: LiveCall = LiveCall {}
+    priv closing: Option<Closing> = .None
+    priv waits: Map<u64, StoreWait> = Map.new()
+    priv tickets: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum StartStep { Browser, CallTrack, YouTrack, Microphone, Creating }
+
+priv struct Starting {
+    source: awaaz.models.MeetingSource
+    /// Whether a microphone never asked for may still be asked for.
+    asks: bool
+    step: StartStep
+    is_browser: bool = false
+    at: Moment = Moment { ms: 0, host: 0 }
+    id: std.Uuid = std.Uuid.nil()
+}
+
+priv enum EarlyAudio {
+    Buffer { track: awaaz.meetings.Track, captured: awaaz.audio.CapturedBuffer }
+    Ended { track: awaaz.meetings.Track }
+}
+
+// ADR 0002 D185
+/// One track and its phrases that wait to be heard.
+struct TrackState {
+    follower: TrackFollower
+    take: awaaz.parakeet.TrackTake = awaaz.parakeet.TrackTake.new()
+    open: Option<u64> = .None
+    levels: Map<u64, f32> = Map.new()
+    is_over: bool = false
+}
+
+priv const CALL: u64 = 0
+priv const YOU: u64 = 1
+fn place_of(track: awaaz.meetings.Track) -> u64 { if track == .Call { CALL } else { YOU } }
+fn track_at(place: u64) -> awaaz.meetings.Track { if place == CALL { .Call } else { .You } }
+
+/// What the hearing of the phrases waits for.
+priv enum Pump {
+    /// A wake.
+    Idle
+    /// The settled lines' write.
+    Settling
+    Hearing { ticket: u64, place: u64, window: awaaz.parakeet.TrackWindow }
+    /// The heard line's write, before its piece goes to the voices.
+    Storing { piece: Option<awaaz.meetings.PieceQueue.Piece> }
+    Recognizer
+    Engine
+    /// The last lines' write.
+    Last
+    Done
+}
+
+priv struct LiveCall {
+    id: std.Uuid = std.Uuid.nil()
+    started_at_ms: i64 = 0
+    anchor: u64 = 0
+    locale: str = ""
+    call_app: Option<str> = .None
+    is_browser: bool = false
+    tracks: Vec<TrackState> = []
+    merger: awaaz.meetings.LineMerger = awaaz.meetings.LineMerger.new()
+    dictionary: Option<awaaz.take.LineDictionary> = .None
+    /// Whether this call's voices are heard; not while the last call's still are.
+    has_worker: bool = false
+    // ADR 0016 D25
+    voices: Option<awaaz.speakers.LiveVoices> = .None
+    // ADR 0016 D26
+    prints: awaaz.models.KnownVoices = awaaz.models.KnownVoices {}
+    offered_through: f64 = 0.0
+    call_settled: f64 = LONG_AGO
+    // ADR 0016 D28
+    shown: awaaz.models.ShownSpeakers = awaaz.models.ShownSpeakers {}
+    shown_ids: Map<awaaz.models.ShownSpeaker, std.Uuid> = Map.new()
+    kept: Option<awaaz.models.KeptSpeakers> = .None
+    reading: i64 = 0
+    is_keeping: bool = false
+    /// Whether `kept` is newer than the write under way.
+    keeps_next: bool = false
+    tracks_open: u64 = 2
+    is_ending: bool = false
+    /// Whether the app quits, so that nothing follows the last words.
+    is_quitting: bool = false
+    ending: Option<awaaz.store.MeetingRecord.Ending> = .None
+    pump: Pump = .Idle
+    is_woken: bool = false
+    engine_waits: bool = false
+    /// The calendar read whose title is still to come.
+    naming: Option<u64> = .None
+    naming_due: i64 = 0
+}
+
+/// A call whose lines are all stored, on its way to ready.
+priv struct Closing {
+    recording: awaaz.models.MeetingRecording
+    ending: Option<awaaz.store.MeetingRecord.Ending>
+    ended_at_ms: i64
+    marks: Option<awaaz.meetings.MeetMarks> = .None
+    // ADR 0017 D55
+    invited: Option<str> = .None
+    // ADR 0017 D72
+    invites: Option<awaaz.meetings.InviteList> = .None
+    has_worker: bool
+    /// When the voices must be sorted by.
+    due_ms: i64 = 0
+    awaits_voices: bool = false
+}
+
+/// What a store job's answer is for.
+priv enum StoreWait {
+    Created
+    Lines { lines: Vec<awaaz.meetings.HeardLine> }
+    Mark { offset: f64, minute: i64 }
+    Title { naming: u64, meeting: std.Uuid, title: str }
+    Kept
+    Prints { meeting: std.Uuid }
+    MeetKept
+    Ready
+    Sorting
+    EndedUnsorted
+    Sorted
+    Saved
+}
+
+// ADR 0017 D2
+/// The most audio of one track, in seconds, that waits to be heard.
+pub const HELD_LIMIT: f64 = 300.0
+// ADR 0016 D25
+pub const SILENCE_STEP: f64 = 0.5
+// ADR 0017 D26
+/// How long an ending call waits for its calendar title.
+pub const NAMING_WAIT_MS: i64 = 3000
+
+pub fn MeetingRecorder.new() -> MeetingRecorder { MeetingRecorder {} }
+
+// ADR 0007 D107
+/// Takes the store, first marking the meetings the app stopped in as interrupted; false when they could not be.
+pub fn MeetingRecorder.open(mut r: MeetingRecorder, store: awaaz.store.TakeStore) -> bool needs { awaaz.db.Db, std.Log } {
+    r.has_store = true
+    let marked = try store.interrupt_unfinished_meetings()
+    match marked {
+        .Ok(count) => {
+            if count > 0 { std.Log.info("$count meetings the app stopped in are interrupted") }
+            true
+        }
+        .Err(e) => {
+            std.Log.error("unfinished meetings not marked interrupted: $e")
+            false
+        }
+    }
+}
+
+pub fn MeetingRecorder.is_live(r: MeetingRecorder) -> bool { r.is_live }
+/// The call's app, whose windows a take is not read from.
+pub fn MeetingRecorder.call_app_id(r: MeetingRecorder) -> Option<str> { if r.is_live { r.live.call_app.clone() } else { .None } }
+pub fn MeetingRecorder.has_running_worker(r: MeetingRecorder) -> bool { r.worker.is_running() }
+
+/// Seconds of speech not heard yet.
+pub fn MeetingRecorder.unheard(r: MeetingRecorder) -> f64 {
+    let total: f64 = 0.0
+    if r.is_live { for t in r.live.tracks { total += t.take.unheard() } }
+    total
+}
+pub fn MeetingRecorder.levels_held(r: MeetingRecorder) -> u64 {
+    let total: u64 = 0
+    if r.is_live { for t in r.live.tracks { total += t.levels.len() } }
+    total
+}
+pub fn MeetingRecorder.has_window_due(r: MeetingRecorder) -> bool {
+    if r.is_live { for t in r.live.tracks { if t.take.is_due() { return true } } }
+    false
+}
+
+/// What the Meetings page follows.
+pub fn MeetingRecorder.progress(r: MeetingRecorder) -> awaaz.models.MeetingProgress { r.session.progress(r.speakers_kept) }
+
+fn MeetingRecorder.ticket(mut r: MeetingRecorder) -> u64 {
+    r.tickets += 1
+    r.tickets
+}
+
+fn MeetingRecorder.ask(mut r: MeetingRecorder, move job: StoreJob, move wait: StoreWait) {
+    let ticket = r.ticket()
+    r.waits.insert(ticket, wait)
+    r.effects.push(.Store { ticket, job })
+}
+
+// ADR 0017 D50
+/// Begins a call; false when one is under way or there is no store.
+pub fn MeetingRecorder.start(mut r: MeetingRecorder, source: awaaz.models.MeetingSource, now: Moment) -> bool {
+    if !r.has_store { return false }
+    r.begin(source, true, now)
+}
+
+priv fn MeetingRecorder.begin(mut r: MeetingRecorder, source: awaaz.models.MeetingSource, asks: bool, now: Moment) -> bool {
+    if !r.session.starting(source) { return false }
+    r.starting = .Some(Starting { source: source.clone(), asks, step: .Browser })
+    // ADR 0017 D25
+    if source.app() is .Some(app) { r.effects.push(.CheckBrowser { app: app.clone() }) } else { r.browser_checked(false, now) }
+    true
+}
+
+pub fn MeetingRecorder.browser_checked(mut r: MeetingRecorder, is_browser: bool, now: Moment) {
+    let .Some(s) = std.mem.take(mut r.starting) else { return }
+    if s.step == .Browser {
+        s.is_browser = is_browser
+        s.at = now
+        s.step = .CallTrack
+        r.effects.push(.StartTrack { track: .Call, app: s.source.app() })
+    }
+    r.starting = .Some(move s)
+}
+
+pub fn MeetingRecorder.track_started(mut r: MeetingRecorder, track: awaaz.meetings.Track) needs { std.sys.Random, std.Log } {
+    let .Some(s) = std.mem.take(mut r.starting) else { return }
+    if s.step == .CallTrack && track == .Call {
+        s.step = .YouTrack
+        r.effects.push(.StartTrack { track: .You, app: .None })
+    } else if s.step == .YouTrack && track == .You {
+        let made = try std.Uuid.v4()
+        let .Ok(id) = made else {
+            r.stop_tracks()
+            r.fail_start("no id for the meeting", .Store, s.source)
+            return
+        }
+        s.id = id
+        s.step = .Creating
+        let meeting = awaaz.store.MeetingRecord { id, started_at_ms: s.at.ms, app_bundle_id: s.source.app(), app_name: s.source.name(), locale: r.locale.clone() }
+        r.ask(.Create { meeting }, .Created)
+    }
+    r.starting = .Some(move s)
+}
+
+fn MeetingRecorder.stop_tracks(mut r: MeetingRecorder) {
+    r.effects.push(.StopTrack { track: .Call })
+    r.effects.push(.StopTrack { track: .You })
+}
+
+/// A track did not start.
+pub fn MeetingRecorder.track_failed(mut r: MeetingRecorder, track: awaaz.meetings.Track, error: awaaz.audio.CaptureError) needs { std.Log } {
+    let .Some(s) = std.mem.take(mut r.starting) else { return }
+    let expected = s.step == .CallTrack && track == .Call || s.step == .YouTrack && track == .You
+    if !expected {
+        r.starting = .Some(move s)
+        return
+    }
+    if track == .You { r.effects.push(.StopTrack { track: .Call }) }
+    // ADR 0017 D52
+    if error is .MicrophoneNotAuthorized { status } {
+        if status == .NotDetermined && s.asks {
+            std.Log.info("meeting not started yet: asking for the microphone")
+            s.step = .Microphone
+            r.early.clear()
+            r.effects.push(.AskMicrophone)
+            r.starting = .Some(move s)
+            return
+        }
+        r.fail_start("the tracks did not start: ${error.description()}", .Microphone, s.source)
+        return
+    }
+    r.fail_start("the tracks did not start: ${error.description()}", .Tracks, s.source)
+}
+
+// ADR 0017 D52
+/// The person answered macOS about the microphone.
+pub fn MeetingRecorder.microphone_answered(mut r: MeetingRecorder, allowed: bool, now: Moment) needs { std.Log } {
+    let .Some(s) = std.mem.take(mut r.starting) else { return }
+    if s.step != .Microphone {
+        r.starting = .Some(move s)
+        return
+    }
+    if !allowed {
+        r.fail_start("the microphone was refused when asked", .Microphone, s.source)
+        return
+    }
+    r.session.phase = .Idle
+    let _ = r.begin(s.source, false, now)
+}
+
+fn MeetingRecorder.fail_start(mut r: MeetingRecorder, reason: str, failure: awaaz.models.StartFailure, source: awaaz.models.MeetingSource) needs { std.Log } {
+    std.Log.error("meeting not started: $reason")
+    r.starting = .None
+    r.early.clear()
+    r.session.start_failed(failure, source)
+}
+
+/// The meeting is in the store: the call records.
+fn MeetingRecorder.created(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    let .Some(s) = std.mem.take(mut r.starting) else { return }
+    let Starting { source, is_browser, at, id, .. } = move s
+    let anchor = at.host
+    let recording = awaaz.models.MeetingRecording { id, app_bundle_id: source.app(), app_name: source.name(), started_at_ms: at.ms }
+    r.live = LiveCall {
+        id, started_at_ms: at.ms, anchor, locale: r.locale.clone(), call_app: source.app(), is_browser
+        tracks: [TrackState { follower: TrackFollower.new(.Call, anchor) }, TrackState { follower: TrackFollower.new(.You, anchor) }]
+    }
+    r.is_live = true
+    if source.app() is .Some(app) { r.effects.push(.WatchApp { app: app.clone() }) }
+    if !r.has_running_worker() {
+        r.worker = SpeakerWorker.new()
+        r.live.has_worker = true
+        r.ask(.ReadVoiceprints, .Prints { meeting: id })
+        r.settle_worker()
+    }
+    r.session.began(.{
+        recording: recording.clone(), was_found: source is .Found { .. }, is_browser, dictations: r.dictations
+        uses_dictionary: awaaz.words.DictionaryMatcher.applies(r.locale)
+    }, now.ms)
+    // ADR 0017 D51
+    r.settle_wants(Moment { ms: now.ms, host: anchor })
+    r.match_again()
+    std.Log.info("meeting $id recording")
+    r.name_lines(now)
+    for one in move std.mem.take(mut r.early) {
+        match move one {
+            .Buffer { track, captured } => r.audio(track, captured, now)
+            .Ended { track } => r.track_ended(track, now)
+        }
+    }
+}
+
+/// Carries out what the session asks for.
+fn MeetingRecorder.settle_wants(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    for want in move std.mem.take(mut r.session.wants) {
+        match move want {
+            .Stop { ending } => r.begin_stop(ending, now)
+            .CheckGrant { ticket } => { if !r.live.is_ending { r.effects.push(.CheckGrant { ticket }) } }
+            .DropGrantCheck => r.effects.push(.DropGrantCheck)
+            .ReadWindow { ticket } => r.effects.push(.ReadWindow { ticket, app: r.live.call_app.clone() })
+            .Skip { track, at_ms } => {
+                if r.is_live {
+                    let cut = r.live.tracks[place_of(track)].follower.skip(now.host_at(at_ms))
+                    if cut is .Some(made) { r.received(made, place_of(track), now) }
+                }
+            }
+            .Keep { track, at_ms } => { if r.is_live { r.live.tracks[place_of(track)].follower.keep(now.host_at(at_ms)) } }
+        }
+    }
+}
+
+fn MeetingRecorder.settle_worker(mut r: MeetingRecorder) {
+    for step in move std.mem.take(mut r.worker.steps) { r.effects.push(.Voices { step }) }
+    if r.worker.wants_cancel {
+        r.worker.wants_cancel = false
+        r.effects.push(.CancelVoices)
+    }
+}
+
+// ADR 0017 D19
+pub fn MeetingRecorder.pause(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    r.session.pause(now.ms)
+    r.settle_wants(now)
+}
+
+// ADR 0017 D19
+pub fn MeetingRecorder.resume(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    r.session.resume(now.ms)
+    r.settle_wants(now)
+}
+
+// ADR 0017 D13
+/// The person ends the call. `Ended` comes once it is saved.
+pub fn MeetingRecorder.stop(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    r.session.stop(.None)
+    r.settle_wants(now)
+}
+
+// ADR 0017 D21
+pub fn MeetingRecorder.mark(mut r: MeetingRecorder, now: Moment) {
+    if !r.is_live || !r.session.can_mark() { return }
+    let offset = seconds_since(r.live.anchor, now.host)
+    let minute = r.session.minute
+    r.ask(.Bookmark { meeting: r.live.id, offset: std.f64.max(offset, 0.0) }, .Mark { offset, minute })
+}
+
+// ADR 0017 D15
+/// A dictation's key went down, told in a call or not.
+pub fn MeetingRecorder.dictation_began(mut r: MeetingRecorder, pressed_ms: i64, now: Moment) needs { std.sys.Random, std.Log } {
+    r.dictations += 1
+    if !r.is_live { return }
+    // ADR 0017 D23
+    r.effects.push(.TakeBegins)
+    r.session.dictation_began(pressed_ms)
+    r.settle_wants(now)
+}
+
+pub fn MeetingRecorder.dictation_ended(mut r: MeetingRecorder, stopped_ms: i64, now: Moment) needs { std.sys.Random, std.Log } {
+    if r.dictations > 0 { r.dictations -= 1 }
+    r.session.dictation_ended(stopped_ms)
+    r.settle_wants(now)
+}
+
+// ADR 0017 D10
+pub fn MeetingRecorder.call_app(mut r: MeetingRecorder, is_recording: bool, is_playing: bool, now: Moment) { r.session.call_app(is_recording, is_playing, now.ms) }
+
+pub fn MeetingRecorder.grant_checked(mut r: MeetingRecorder, ticket: u64, allowed: Option<bool>) { r.session.grant_checked(ticket, allowed) }
+
+// ADR 0017 D25
+pub fn MeetingRecorder.window_read(mut r: MeetingRecorder, ticket: u64, move words: awaaz.words.ScreenWords, now: Moment) -> bool needs { std.sys.Random, std.Log } {
+    let used = r.session.window_read(ticket, move words)
+    r.settle_wants(now)
+    used
+}
+
+// ADR 0017 D37
+/// The browser extension said something of a Meet call.
+pub fn MeetingRecorder.meet_said(mut r: MeetingRecorder, signal: awaaz.models.MeetSignal, call: i64, now: Moment) needs { std.sys.Random, std.Log } {
+    r.meet.receive(signal, call, now.ms)
+    r.name_lines(now)
+}
+
+// ADR 0017 D45
+fn MeetingRecorder.name_lines(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live || !r.live.is_browser { return }
+    if r.session.meet_changed(r.meet.record(r.live.started_at_ms, now.ms), now.ms) { r.keep_shown() }
+}
+
+// ADR 0016 D25
+fn MeetingRecorder.label_lines(mut r: MeetingRecorder) needs { std.sys.Random, std.Log } {
+    if r.live.voices is .Some(voices) {
+        if r.session.excerpt.label(voices, r.live.prints) { r.keep_shown() }
+    }
+}
+
+// ADR 0016 D28
+/// Stores the speakers the panel shows, the newest only when a write is under way.
+fn MeetingRecorder.keep_shown(mut r: MeetingRecorder) needs { std.sys.Random, std.Log } {
+    if !r.is_live { return }
+    let shown = r.session.excerpt.shown()
+    if shown == r.live.shown { return }
+    let made = try shown.kept(mut r.live.shown_ids, r.live.reading + 1)
+    let .Ok(kept) = made else {
+        std.Log.error("meeting ${r.live.id} live speakers have no ids")
+        return
+    }
+    r.live.reading = kept.reading
+    r.live.shown = move shown
+    r.live.kept = .Some(move kept)
+    r.live.keeps_next = true
+    r.keep_next()
+}
+
+fn MeetingRecorder.keep_next(mut r: MeetingRecorder) {
+    if r.live.is_keeping || !r.live.keeps_next { return }
+    let .Some(kept) = r.live.kept.clone() else { return }
+    r.live.is_keeping = true
+    r.live.keeps_next = false
+    r.ask(.KeepSpeakers { meeting: r.live.id, kept }, .Kept)
+}
+
+// ADR 0017 D60
+/// The person turned calendars on or off.
+pub fn MeetingRecorder.set_calendars_off(mut r: MeetingRecorder, move off: Set<str>, now: Moment) needs { std.sys.Random, std.Log } {
+    if r.session.calendars_off == off { return }
+    r.session.calendars_off = move off
+    if !r.is_live { return }
+    r.use_event(now)
+    r.match_again()
+}
+
+fn MeetingRecorder.use_event(mut r: MeetingRecorder, now: Moment) needs { std.sys.Random, std.Log } {
+    if r.live.is_browser { r.session.use_event(r.meet.record(r.live.started_at_ms, now.ms)) } else { r.session.use_event(.None) }
+    r.keep_shown()
+}
+
+// ADR 0017 D30
+// ADR 0017 D60
+/// Reads the calendar for a call that has no event yet.
+pub fn MeetingRecorder.match_again(mut r: MeetingRecorder) {
+    if !r.is_live || !r.session.wants_event() { return }
+    let ticket = r.ticket()
+    r.live.naming = .Some(ticket)
+    r.effects.push(.ReadCalendar { ticket, from_ms: r.live.started_at_ms, to_ms: r.live.started_at_ms + ((awaaz.meetings.EventMatch.LEAD + 60.0) * 1000.0).to_i64() })
+}
+
+// ADR 0017 D26
+/// The calendar's events, none without access.
+pub fn MeetingRecorder.calendar_read(mut r: MeetingRecorder, ticket: u64, events: [awaaz.meetings.CalendarEvent], now: Moment) needs { std.sys.Random, std.Log } {
+    if !r.is_live || r.live.naming != .Some(ticket) { return }
+    let on: Vec<awaaz.meetings.CalendarEvent> = []
+    for event in events { if !event.is_off(r.session.calendars_off) { on.push(event.clone()) } }
+    let app: Option<view str> = if r.live.call_app is .Some(id) { .Some(id) } else { .None }
+    // ADR 0017 D50
+    // ADR 0017 D60
+    if awaaz.meetings.EventMatch.event(r.live.started_at_ms, app, r.live.is_browser, on, awaaz.meetings.EventMatch.LEAD) is .Some(event) {
+        let context = awaaz.meetings.MeetingEventContext.from_event(event, app, r.live.is_browser)
+        // ADR 0017 D31
+        std.Log.info("meeting ${r.live.id} is a calendar event with ${context.people.len()} people and ${context.companies.len()} companies")
+        // ADR 0017 D28
+        let title = if r.live.is_browser { r.session.matched(move context, event.calendar_id, r.meet.record(r.live.started_at_ms, now.ms)) } else { r.session.matched(move context, event.calendar_id, .None) }
+        r.keep_shown()
+        if title is .Some(text) {
+            r.ask(.Title { meeting: r.live.id, title: text.clone() }, .Title { naming: ticket, meeting: r.live.id, title: text.clone() })
+            return
+        }
+    } else {
+        std.Log.info("meeting ${r.live.id} is no calendar event")
+    }
+    r.live.naming = .None
+    r.try_close(now)
+}
