@@ -42,6 +42,9 @@ final class HistoryModel {
     private(set) var outcomes: [HistoryRow.ID: [FixOutcome]] = [:]
     private(set) var error: String?
     private(set) var isExportingAll = false
+    // ADR 0007 D108
+    private(set) var isDeletingAll = false
+    @ObservationIgnored private(set) var audioRemoval: Task<Void, Never>?
     private(set) var hasStoredHistory = false
     var store: TakeStore? {
         didSet { reload() }
@@ -400,20 +403,10 @@ final class HistoryModel {
     }
 
     func deleteAll() {
-        guard let store, !isExportingAll else { return }
+        guard let store, !isExportingAll, !isDeletingAll else { return }
         // ADR 0007 D108
-        let steps: [() throws -> Void] = [
-            { try store.deleteAllTakes() },
-            // ADR 0007 D14
-            { try store.clearPendingFixes() },
-            { _ = try store.deleteAllMeetings() },
-        ]
-        var failure: (any Error)?
-        for step in steps {
-            do { try step() } catch { failure = failure ?? error }
-        }
         do {
-            if let failure { throw failure }
+            try store.deleteHistory()
             hasStoredHistory = false
             depth = nil
             hasOlder = false
@@ -426,6 +419,23 @@ final class HistoryModel {
         } catch {
             reload()
             fail("Not all history could be deleted", error)
+        }
+        removeAudio(from: store)
+    }
+
+    // ADR 0007 D108
+    private func removeAudio(from store: TakeStore) {
+        isDeletingAll = true
+        audioRemoval = Task {
+            do {
+                try await store.onQueue { store in try store.removeDeletedAudio() }
+                hasStoredHistory = try store.hasHistory()
+            } catch {
+                reload()
+                fail("Not all history could be deleted", error)
+            }
+            isDeletingAll = false
+            audioRemoval = nil
         }
     }
 
@@ -490,7 +500,7 @@ final class HistoryModel {
         to folder: URL,
         using export: @escaping @Sendable (TakeStore, URL) throws -> URL = HistoryModel.writeArchive
     ) async {
-        guard let store, !isExportingAll else { return }
+        guard let store, !isExportingAll, !isDeletingAll else { return }
         isExportingAll = true
         defer { isExportingAll = false }
         do {

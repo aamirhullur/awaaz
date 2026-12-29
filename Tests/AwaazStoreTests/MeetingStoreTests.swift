@@ -141,7 +141,7 @@ import Testing
             #expect(try reopened.bookmarks(of: single.id).isEmpty)
             #expect(try reopened.deleteMeetings(startedBefore: Self.day.addingTimeInterval(1)) == 1)
             #expect(try reopened.bookmarks(of: old.id).isEmpty)
-            #expect(try reopened.deleteAllMeetings() == 1)
+            try reopened.deleteHistory()
             #expect(try count("meeting_bookmarks", in: reopened) == 0)
         }
     }
@@ -1034,33 +1034,6 @@ import Testing
         }
     }
 
-    @Test func deleteAllMeetingsEmptiesEveryMeetingTableAndKeepsTheTakes() throws {
-        try withStore { store in
-            let take = TakeRecord(
-                startedAt: Self.day, durationMs: 1, rawText: "a", finalText: "A", mode: .dictate)
-            try store.save(take, audio: nil)
-            for state in [MeetingRecord.State.recording, .ready, .interrupted] {
-                let meeting = Self.meeting(state: state)
-                let speaker = MeetingSpeakerRecord(label: 1)
-                try store.createMeeting(meeting, speakers: [speaker])
-                try store.appendLine(
-                    to: meeting.id, track: .call, speakerID: speaker.id, start: 0, end: 1,
-                    heard: "a", text: "A")
-                try store.addMeetingNames(
-                    [MeetingName(name: "Priya", source: .meet)], to: meeting.id)
-                try store.addSpeakingMarks(
-                    [SpeakingMark(name: "Priya", start: 0, end: 1)], to: meeting.id)
-                try store.addBookmark(at: 0.5, to: meeting.id)
-            }
-            #expect(try store.deleteAllMeetings() == 3)
-            for table in Self.meetingTables {
-                #expect(try count(table, in: store) == 0, "\(table)")
-            }
-            #expect(try store.takes(limit: 10) == [take])
-            #expect(try store.deleteAllMeetings() == 0)
-        }
-    }
-
     @Test func pruningRemovesOlderMeetingsButNotOnesStillRecordingOrSorting() throws {
         try withStore { store in
             let cutoff = Self.day.addingTimeInterval(86_400)
@@ -1269,8 +1242,42 @@ import Testing
             try store.queue.write { try $0.execute(sql: "UPDATE meeting_lines SET text = 'Last'") }
             try expectTheListIsRead(in: store, "a write after the one rolled back")
             #expect(try store.meetings(limit: 1).first?.firstLine == "Last")
-            try store.deleteAllMeetings()
+            try store.deleteHistory()
+            #expect(store.listed.withLock { $0.summaries.isEmpty }, "text of a deleted meeting")
             #expect(try store.meetings(limit: 10).isEmpty)
+            let next = Self.meeting(state: .ready)
+            try store.createMeeting(next)
+            let line = try store.appendLine(
+                to: next.id, track: .call, start: 0, end: 1, heard: "a", text: "A")
+            try expectTheListIsRead(in: store, "a meeting after Delete All")
+            try store.updateLine(id: line, text: "B")
+            try expectTheListIsRead(in: store, "a write after Delete All")
+            #expect(try store.meetings(limit: 1).first?.firstLine == "B")
+        }
+    }
+
+    // ADR 0007 D121
+    @Test func aListReadDuringDeleteAllKeepsNoTextOfADeletedMeeting() throws {
+        for round in 0..<40 {
+            try withStore { store in
+                for _ in 0..<20 {
+                    let meeting = Self.meeting(state: .ready)
+                    try store.createMeeting(meeting)
+                    try store.appendLine(
+                        to: meeting.id, track: .call, start: 0, end: 1, heard: "a", text: "A")
+                }
+                #expect(try store.meetings(limit: 50).count == 20)
+                DispatchQueue.concurrentPerform(iterations: 4) { index in
+                    #expect(throws: Never.self) {
+                        if index == 0 {
+                            try store.deleteHistory()
+                        } else {
+                            for _ in 0..<30 { _ = try store.meetings(limit: 50) }
+                        }
+                    }
+                }
+                #expect(store.listed.withLock { $0.summaries.isEmpty }, "round \(round)")
+            }
         }
     }
 

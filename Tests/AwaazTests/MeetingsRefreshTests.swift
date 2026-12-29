@@ -152,7 +152,7 @@ import Testing
             expectWhatAFreshPageReads(model, in: store, "retention")
             #expect(model.rows.map(\.id) == [live])
 
-            try store.deleteAllMeetings()
+            try store.deleteHistory()
             await model.refresh()
             #expect(model.openID == nil, "the open meeting was deleted")
             expectWhatAFreshPageReads(model, in: store, "Delete All")
@@ -253,7 +253,7 @@ import Testing
             case .delete: grouped { model.deleteOpen(undo: undo) }
             case .open: model.open(live)
             case .close: model.close()
-            case .deleteAll: try store.deleteAllMeetings()
+            case .deleteAll: try store.deleteHistory()
             }
             await refreshing.value
             #expect(await write.failure() == nil)

@@ -571,17 +571,6 @@ extension TakeStore {
         Log.store.info("Deleted meeting \(id.uuidString, privacy: .public)")
     }
 
-    /// Removes every meeting with everything stored for it, and returns how many it removed.
-    @discardableResult
-    public func deleteAllMeetings() throws -> Int {
-        let removed = try queue.write { db -> Int in
-            try db.execute(sql: "DELETE FROM meetings")
-            return db.changesCount
-        }
-        Log.store.info("Deleted all \(removed) meetings")
-        return removed
-    }
-
     // ADR 0007 D106
     /// Removes every meeting that started before `date` and is no longer recording or sorting, with everything stored for it, and returns how many it removed.
     @discardableResult

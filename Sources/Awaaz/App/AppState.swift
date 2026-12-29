@@ -517,6 +517,7 @@ final class AppState {
     func deleteEverything() {
         guard !deleteWaitsForTheCall else { return }
         history.deleteAll()
+        transcripts.reload()
     }
 
     // ADR 0012 D73
@@ -527,6 +528,8 @@ final class AppState {
         await meetings.drainAtQuit()?.value
         // ADR 0007 D108
         await ExportPanel.archive?.value
+        // ADR 0007 D108
+        await history.audioRemoval?.value
         meetings.endAtQuit()
         pruner.pruneAtQuit()
         let opening = opening

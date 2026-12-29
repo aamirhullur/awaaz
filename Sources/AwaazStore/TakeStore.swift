@@ -20,13 +20,27 @@ public final class TakeStore: Sendable {
     // ADR 0007 D122
     let openedAt = Date.now
     private let fileKey: SymmetricKey
+    // ADR 0007 D108
+    let savedMeanwhile = Mutex<Set<String>?>(nil)
     // ADR 0016 D28
     let liveReadings = Mutex<[UUID: Int]>([:])
     // ADR 0007 D121
     let listed = Mutex(ListedMeetings())
 
     /// Opens or creates the store in `directory` with the key `custody` provides and migrates the schema to the current version; `startHousekeeping()` then checks the files in it. `sweepsAudio` false, for a store opened beside the app, leaves unclaimed audio to the app's store.
-    public init(directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true) throws {
+    public convenience init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool = true
+    ) throws {
+        try self.init(
+            directory: directory, custody: custody, sweepsAudio: sweepsAudio,
+            cutting: { truncate($0, $1) })
+    }
+
+    // ADR 0007 D108
+    init(
+        directory: URL, custody: some KeyCustody, sweepsAudio: Bool,
+        cutting: (_ file: String, _ size: off_t) -> Int32
+    ) throws {
         self.directory = directory
         self.sweepsAudio = sweepsAudio
         let key = try custody.loadOrCreate()
@@ -46,6 +60,7 @@ public final class TakeStore: Sendable {
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw TakeStoreError.unreadableDatabase(path: path)
         }
+        cutDeletedPages(cutting)
         // ADR 0007 D65
         FolderLock.applyToTop(of: directory)
         Log.store.info("Opened the store at \(path)")
@@ -110,6 +125,8 @@ public final class TakeStore: Sendable {
                     try entry.row.insert(db)
                     if let sealed = entry.sealed {
                         begun.append(sealed.url)
+                        // ADR 0007 D108
+                        savedMeanwhile.withLock { _ = $0?.insert(sealed.url.lastPathComponent) }
                         try removeIfPresent(sealed.url)
                         try Self.writeOwnerOnly(sealed.data, to: sealed.url)
                     }
@@ -339,18 +356,6 @@ public final class TakeStore: Sendable {
         }
         Log.store.info("Deleted \(ids.count) takes")
         return failure
-    }
-
-    // ADR 0007 D108
-    /// Removes all takes with their fix outcomes, pending fixes and sealed audio.
-    public func deleteAllTakes() throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM fix_outcomes WHERE takeID IN (SELECT id FROM takes)")
-            try db.execute(sql: "DELETE FROM pending_fixes WHERE takeID IN (SELECT id FROM takes)")
-            try db.execute(sql: "DELETE FROM takes")
-        }
-        let listed = try sealedAudioFiles()
-        if let failure = try sweepUnclaimedAudio(among: listed).failure { throw failure }
     }
 
     /// The decrypted audio of one take, an m4a.

@@ -47,6 +47,15 @@ final class StoreQueue: Sendable {
         try await Blocking.run(on: .global(qos: .userInitiated)) { try self.write(updates) }
     }
 
+    // ADR 0007 D108
+    func replace(with kept: (Database) throws -> DatabaseQueue) throws {
+        try open {
+            try database.writeWithoutTransaction { db in
+                try kept(db).read { try $0.backup(to: db) }
+            }
+        }
+    }
+
     func inTransaction(
         _ kind: Database.TransactionKind? = nil,
         _ updates: (Database) throws -> Database.TransactionCompletion

@@ -80,7 +80,8 @@ import Testing
                 try store.delete(id: oldest.id)
                 audio[oldest.id] = nil
             case .deleteAll:
-                try store.deleteAllTakes()
+                try store.deleteHistory()
+                try store.removeDeletedAudio()
                 audio = [:]
             case .retention:
                 #expect(

@@ -319,22 +319,6 @@ extension TakeStore {
         }
     }
 
-    /// Drops every pending fix, as Delete All does: each holds words from a take.
-    public func clearPendingFixes() throws {
-        try queue.write { db in
-            try db.execute(sql: "DELETE FROM pending_fixes")
-        }
-    }
-
-    /// Drops the pending fixes of the heard words, in any case.
-    public func clearPendingFixes(heard: String) throws {
-        try queue.write { db in
-            try db.execute(
-                sql: "DELETE FROM pending_fixes WHERE heard = ?",
-                arguments: [Replacement.key(heard)])
-        }
-    }
-
     /// Keeps what a fix to a take's paste did, for the line under the take's text.
     public func recordFixOutcome(_ outcome: FixOutcome) throws {
         try queue.write { db in try Self.insert(outcome, db) }
