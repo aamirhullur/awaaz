@@ -951,7 +951,21 @@ verify.py now deals AwaazTests into three filters by suite, as it already dealt 
 
 The tests check also runs three bundles at once on the 3-core runner, where it ran two. Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with six cores or more runs half as many bundles as it has cores, as before.
 
-### D144. The screenshot suite is split by how long its tests took
+### D144. The kinds of mistake that reached main are lint rules, replayed on their own bugs
+
+Where: `script/past-bugs.py` (RULES, problems, replay, self_test_no_workflow_runs), `script/lint-repo.py` (check_past_bugs, past_bug_cases), `script/verify.py` (verdict_self_test, hang_self_test), `.github/workflows/lint.yml` (Past bugs replay), `.github/workflows/e2e.yml` (E2E script self-test)
+
+On 2026-12-28 every fix on main was read, 298 bugs in all, to ask which of them some check in the repo would stop today. 45 had none. Most of those were one line of a shape a scan can see: a read of the wall clock beside the app's own clock, a store call for each item of a list, a question shown by a Bool. Each such shape is now a rule in `past-bugs.py`, and the lint runs them all.
+
+A rule states the kind of mistake, not the place it was made, and names the commits that fixed it. `--replay` runs each rule on the files those commits changed: it must find something in the code before the fix and less after it. So a rule that never caught its own bug, or stops catching it after an edit, fails Lint. `soft-wait` is the exception: the fix it comes from changed no test, so it is only held to finding the mistake before.
+
+Where a hit is right, the rule lists the file, how many hits it holds and why, as the registries of D125 do. A new hit in a listed file fails, and so does a count that has gone down. Two of the reasons say "an open gap": a listener macOS refuses is still only logged in `AudioDevices.swift` and `CallTap.swift`.
+
+Three things a scan of the app cannot see are checked by running them. `verify.py --self-test` now gives `verify` a stand-in for the build and the bundle, so a run whose tests failed, hung or never ran must fail and must drop an earlier pass, and it runs a bundle that never ends, which must be stopped with the process it started. `e2e-selftest.sh` (ADR 0013 D336) had guarded three past bugs with no workflow running it, so the E2E workflow runs it before it builds, and a rule fails on any self-test in `script/` that no workflow runs.
+
+What this gives up: a scan reads one file at a time and knows no types, so it finds the spellings it was written for. The same mistake in a new spelling, or spread over two functions, passes, and one `await` in a detached task's body clears it whatever else the body does. Three rules (`fixed-delay`, `wall-clock` and `commit-per-item`) list more right uses than their bugs had wrong ones; they stay because each new use is worth a sentence of why. A rule was left out when most of what it found on main was right and no such list would settle it, such as a clock advanced with nobody yet waiting on it.
+
+### D145. The screenshot suite is split by how long its tests took
 
 Where: `script/verify.py` (ONE_AT_A_TIME, report_of, times_in, remember, last_times, shards, self_test)
 
