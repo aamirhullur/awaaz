@@ -29,8 +29,11 @@ priv fn word_hash(b: [u8]) -> u64 {
 
 /// Fills an open addressing table with a list of words parted by white space. A slot is nine bits
 /// of the word's hash, its length and its offset in the list, 0 when empty.
+priv fn fill_word_table(mut out: [u32], list: str) { fill_table_of_longer(mut out, list, 0) }
+
+/// [[fill_word_table]] with the words of more than `shortest` bytes.
 @overflow(wrap)
-priv fn fill_word_table(mut out: [u32], list: str) {
+priv fn fill_table_of_longer(mut out: [u32], list: str, shortest: u64) {
     let b: [u8] = list
     let mask = out.len() - 1
     let at: u64 = 0
@@ -38,7 +41,7 @@ priv fn fill_word_table(mut out: [u32], list: str) {
         while at < b.len() && b[at] <= 32 { at += 1 }
         let start = at
         while at < b.len() && b[at] > 32 { at += 1 }
-        if at > start {
+        if at > start + shortest {
             let h = word_hash(b[start..at])
             let slot = h & mask
             while out[slot] != 0 { slot = (slot + 1) & mask }
@@ -47,9 +50,62 @@ priv fn fill_word_table(mut out: [u32], list: str) {
     }
 }
 
-priv fn build_common_table() -> [u32; 65536] {
-    let out: [u32; 65536] = [0; 65536]
-    fill_word_table(mut out, COMMON_LIST)
+/// A word of at most eight bytes as a number, its first byte lowest.
+@inline
+@overflow(wrap)
+priv fn packed_word(b: [u8]) -> u64 {
+    let n = b.len()
+    if n >= 8 { return std.bytes.load_u64_le(b, 0) }
+    if n >= 4 {
+        return std.bytes.load_u32_le(b, 0).to_u64()
+            | (std.bytes.load_u32_le(b, n - 4).to_u64() << ((n - 4) * 8))
+    }
+    let word: u64 = 0
+    for i in 0..n { word |= b[i].to_u64() << (i * 8) }
+    word
+}
+
+@inline
+@overflow(wrap)
+priv fn short_slot(word: u64) -> u64 { ((word ^ (word >> 31)) * HASH_A) >> 49 }
+
+/// The common words of at most eight bytes, seven in ten of them, each packed whole in its slot: one
+/// look tells, without the list.
+@overflow(wrap)
+priv fn build_short_table() -> [u64; 32768] {
+    let out: [u64; 32768] = [0; 32768]
+    let b: [u8] = COMMON_LIST
+    let at: u64 = 0
+    while at < b.len() {
+        while at < b.len() && b[at] <= 32 { at += 1 }
+        let start = at
+        while at < b.len() && b[at] > 32 { at += 1 }
+        if at == start || at - start > 8 { continue }
+        let word = packed_word(b[start..at])
+        let slot = short_slot(word)
+        while out[slot] != 0 { slot = (slot + 1) & 32767 }
+        out[slot] = word
+    }
+    out
+}
+
+/// Whether the common words hold `word`, packed.
+@inline
+@overflow(wrap)
+priv fn in_short_table(word: u64) -> bool {
+    let slot = short_slot(word)
+    while true {
+        let entry = SHORT_TABLE[slot]
+        if entry == word { return word != 0 }
+        if entry == 0 { return false }
+        slot = (slot + 1) & 32767
+    }
+    false
+}
+
+priv fn build_common_table() -> [u32; 16384] {
+    let out: [u32; 16384] = [0; 16384]
+    fill_table_of_longer(mut out, COMMON_LIST, 8)
     out
 }
 
@@ -81,7 +137,8 @@ priv fn in_word_table(table: [u32], list: [u8], word: [u8]) -> bool {
     false
 }
 
-priv const COMMON_TABLE: [u32; 65536] = build_common_table()
+priv const SHORT_TABLE: [u64; 32768] = build_short_table()
+priv const COMMON_TABLE: [u32; 16384] = build_common_table()
 priv const EVERYDAY_TABLE: [u32; 16384] = build_everyday_table()
 
 /// The white space parted words of a list as an owned vector.

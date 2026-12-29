@@ -12,11 +12,11 @@ pub struct DictionaryMatcher {
     // ADR 0008 D24
     priv by_form: SliceIndex
     /// Forms by what they sound like, then with an accent's merged sounds as one.
-    priv by_sound: SliceIndex
+    priv by_sound: SoundIndex
     // ADR 0008 D25
-    priv by_folded_sound: SliceIndex
+    priv by_folded_sound: SoundIndex
     // ADR 0008 D23
-    priv screen_by_sound: SliceIndex
+    priv screen_by_sound: SoundIndex
     priv screen_seen: Map<str, u32>
     // ADR 0008 D156
     priv screen_everyday: Set<str>
@@ -27,6 +27,9 @@ pub struct DictionaryMatcher {
     pub screen_terms: Set<str>
     // ADR 0008 D26
     priv written: SliceIndex
+    /// By how many words a run has more than one: a bit for each count of letters that some form a
+    /// near miss may write is within reach of, the last for every count from 63 up.
+    priv near_counts: [u64; 3]
     // ADR 0008 D27
     priv glued_terms: Vec<u64>
     // ADR 0008 D132
@@ -201,6 +204,16 @@ priv fn matcher_from(words: Vec<str>, spoken: Vec<str>, screen: ScreenWords) -> 
             hold_letters(mut held, term.parts)
         }
     }
+    let near_counts: [u64; 3] = [0; 3]
+    for form in forms {
+        let term = terms[form.term]
+        if form.term >= dictionary_count || term.is_common || form.count < NEAR_MISS_LETTERS { continue }
+        for count in form.count - ACCENT_MISS_EDITS..=form.count + ACCENT_MISS_EDITS {
+            for extra in 0..std.num.min(term.word_count + 1, LONGEST_MATCH) {
+                near_counts[extra] |= 1u64 << std.num.min(count, 63)
+            }
+        }
+    }
     for i in on_screen {
         let id = first_form[i]
         if terms[i].word_count != 1 || forms[id].count < NEAR_MISS_LETTERS { continue }
@@ -223,14 +236,15 @@ priv fn matcher_from(words: Vec<str>, spoken: Vec<str>, screen: ScreenWords) -> 
         dictionary_count
         forms
         by_form: index_from(by_form)
-        by_sound: index_from(by_sound)
-        by_folded_sound: index_from(by_folded)
-        screen_by_sound: index_from(screen_sounds)
+        by_sound: sound_index_from(by_sound)
+        by_folded_sound: sound_index_from(by_folded)
+        screen_by_sound: sound_index_from(screen_sounds)
         screen_seen: screen.seen.clone()
         screen_everyday: everyday
         screen_standing: screen.standing.clone()
         screen_terms
         written: index_from(written)
+        near_counts
         glued_terms
         held_letters: held
     }

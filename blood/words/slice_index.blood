@@ -6,11 +6,45 @@ priv struct IndexKey { lo: u32, hi: u32, first: u32, count: u32 }
 /// Postings by text key, laid flat so that a miss, which nearly every run of a take is, costs one
 /// hash and one load. Built once, then only read.
 priv struct SliceIndex {
+    /// A bit for the [[gist]] of each key, small enough to stay in the nearest cache.
+    gists: [u64; 256]
     /// 32 bits of the key's hash over one more than its place in `keys`; 0 when empty.
+    /// A bit for the first three bytes of each key: one look for every run that starts at a word.
+    heads: [u64; 64]
+    /// Whether a key is shorter than that.
+    has_short: bool
     slots: Vec<u64>
     keys: Vec<IndexKey>
     text: std.bytes.Bytes
     posts: Vec<u32>
+}
+
+/// Fourteen bits of a key's first four bytes and its length: what a run that finds nothing, which
+/// nearly every run does, is told apart by before its hash is worked out.
+@inline
+@overflow(wrap)
+priv fn gist(b: [u8]) -> u32 {
+    let n = b.len()
+    let head: u32 = 0
+    if n >= 4 {
+        head = std.bytes.load_u32_le(b, 0)
+    } else {
+        for c in b { head = (head << 8) | c.to_u32() }
+    }
+    ((head ^ (n.to_u32() * 0x9E3779B1)) * 0x85EBCA77) >> 18
+}
+
+@inline
+@overflow(wrap)
+priv fn head_of(b: [u8], at: u64) -> u32 { ((std.bytes.load_u32_le(b, at) & 0xFFFFFF) * 0x9E3779B1) >> 20 }
+
+/// Whether a key may start as `b` does from `at` on.
+@inline
+@overflow(wrap)
+priv fn may_start(x: SliceIndex, b: [u8], at: u64) -> bool {
+    if x.has_short || at + 4 > b.len() { return true }
+    let h = head_of(b, at)
+    (x.heads[h >> 6] >> (h & 63)) & 1 != 0
 }
 
 /// The postings of `map`, in the order they were pushed under each key.
@@ -22,6 +56,9 @@ priv fn index_from(map: Map<str, Vec<u32>>) -> SliceIndex {
     let keys: Vec<IndexKey> = Vec.with_capacity(map.len())
     let text = std.bytes.Bytes.with_capacity(map.len() * 8)
     let posts: Vec<u32> = []
+    let gists: [u64; 256] = [0; 256]
+    let heads: [u64; 64] = [0; 64]
+    let has_short = false
     let names = map.keys_view()
     let values = map.values_view()
     for i in 0..names.len() {
@@ -30,18 +67,28 @@ priv fn index_from(map: Map<str, Vec<u32>>) -> SliceIndex {
         let first = posts.len().to_u32()
         for p in values[i] { posts.push(p) }
         keys.push(IndexKey { lo, hi: text.len().to_u32(), first, count: posts.len().to_u32() - first })
+        let g = gist(names[i])
+        gists[g >> 6] |= 1u64 << (g & 63)
+        if names[i].len() < 3 { has_short = true } else {
+            let padded = names[i].clone()
+            padded.push(" ")
+            let head = head_of(padded, 0)
+            heads[head >> 6] |= 1u64 << (head & 63)
+        }
         let h = word_hash(names[i])
         let slot = h & (size - 1)
         while slots[slot] != 0 { slot = (slot + 1) & (size - 1) }
         slots[slot] = (h & 0xFFFF_FFFF_0000_0000) | (i + 1)
     }
-    SliceIndex { slots, keys, text, posts }
+    SliceIndex { gists, heads, has_short, slots, keys, text, posts }
 }
 
 /// The postings under `key`, empty when it has none.
 @inline
 @overflow(wrap)
 priv fn index_at(x: SliceIndex, key: [u8]) -> [u32] from { x } {
+    let g = gist(key)
+    if (x.gists[g >> 6] >> (g & 63)) & 1 == 0 { return x.posts.view_of()[0..0] }
     let h = word_hash(key)
     let mask = x.slots.len() - 1
     let slot = h & mask
@@ -63,4 +110,52 @@ priv fn index_at(x: SliceIndex, key: [u8]) -> [u32] from { x } {
 priv fn index_contains(x: SliceIndex, key: [u8]) -> bool { index_at(x, key).len() > 0 }
 
 @inline
-priv fn index_is_empty(x: SliceIndex) -> bool { x.keys.len() == 0 }
+priv fn sounds_nothing(x: SoundIndex) -> bool { x.keys.len() == 0 }
+
+/// Postings by the sound of a key, found by a [[SoundHash]].
+priv struct SoundIndex {
+    gists: [u64; 256]
+    slots: Vec<u64>
+    keys: Vec<IndexKey>
+    text: std.bytes.Bytes
+    posts: Vec<u32>
+}
+
+@overflow(wrap)
+priv fn sound_index_from(map: Map<str, Vec<u32>>) -> SoundIndex {
+    let plain = index_from(map)
+    let gists: [u64; 256] = [0; 256]
+    let size = plain.slots.len()
+    let slots: Vec<u64> = Vec.filled(size, 0)
+    for i in 0..plain.keys.len() {
+        let k = plain.keys[i]
+        let h = hash_of_key(plain.text.view_of()[k.lo..k.hi])
+        gists[h >> 56] |= 1u64 << ((h >> 50) & 63)
+        let slot = (h >> 32) & (size - 1)
+        while slots[slot] != 0 { slot = (slot + 1) & (size - 1) }
+        slots[slot] = (h & 0xFFFF_FFFF_0000_0000) | (i + 1)
+    }
+    SoundIndex { gists, slots, keys: plain.keys, text: plain.text, posts: plain.posts }
+}
+
+@inline
+priv fn may_sound(x: SoundIndex, hash: u64) -> bool { (x.gists[hash >> 56] >> ((hash >> 50) & 63)) & 1 != 0 }
+
+/// The postings under `key`, whose hash is `hash`.
+@overflow(wrap)
+priv fn sound_at(x: SoundIndex, hash: u64, key: [u8]) -> [u32] from { x } {
+    let mask = x.slots.len() - 1
+    let slot = (hash >> 32) & mask
+    while true {
+        let entry = x.slots[slot]
+        if entry == 0 { break }
+        if ((entry ^ hash) >> 32) == 0 {
+            let k = x.keys[(entry & 0xFFFF_FFFF) - 1]
+            if x.text.view_of()[k.lo..k.hi].eq(key) {
+                return x.posts.view_of()[k.first..k.first + k.count]
+            }
+        }
+        slot = (slot + 1) & mask
+    }
+    x.posts.view_of()[0..0]
+}

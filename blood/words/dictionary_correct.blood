@@ -251,7 +251,7 @@ priv fn screen_matches(
     for turn in 0..3 {
         let name: view str = if turn == 0 { key } else if turn == 1 { folded } else { loose }
         if (turn == 1 && folded == key) || (turn == 2 && (loose == key || loose == folded)) { continue }
-        for post in index_at(m.screen_by_sound, name) {
+        for post in sound_at(m.screen_by_sound, hash_of_key(name), name) {
             screen_match(m, text, take, r, source, joined, key, folded, m.forms[post], from, mut found)
         }
     }
@@ -432,23 +432,24 @@ priv fn all_matches(m: DictionaryMatcher, text: str, take: HeardTake) -> Vec<Mat
     let n = words.len()
     let key = std.bytes.Bytes.with_capacity(64)
     let spoken = std.bytes.Bytes.with_capacity(64)
-    let has_screen = !index_is_empty(m.screen_by_sound)
+    let has_screen = !sounds_nothing(m.screen_by_sound)
     for first in 0..n {
         // ADR 0008 D30
         if first > 0 && (words[first - 1].link & GLUES_NEXT) != 0 { continue }
         let r = run_of(words[first], first)
+        let may_spell = may_start(m.by_form, take.letters, words[first].letters_lo.to_u64())
         while true {
             let last = r.last
             if r.words() > LONGEST_MATCH && !r.spells_letters() { break }
             // ADR 0008 D31
-            if (words[last].link & GLUES_NEXT) == 0 && !(take.any_written && cuts(take, first, last)) {
+            if (words[last].link & GLUES_NEXT) == 0 && !((r.any & IS_COVERED) != 0 && cuts(take, first, last)) {
                 let from = found.len()
                 if r.spells_letters() && stands_alone(text, take, first, last) && !is_before_name(text, take, last) {
                     let range = heard_range(take, r)
                     letters_said(m, text, take, r, text[range.lo..range.hi], mut found)
                 }
                 if r.words() <= LONGEST_MATCH && (r.all & IS_NUMBER_WORD) == 0 {
-                    run_matches(m, text, take, r, has_screen, mut key, mut spoken, mut found)
+                    run_matches(m, text, take, r, may_spell, has_screen, mut key, mut spoken, mut found)
                 }
                 for i in from..found.len() { finish(mut found[i], text, take) }
             }
@@ -477,35 +478,50 @@ priv fn all_matches(m: DictionaryMatcher, text: str, take: HeardTake) -> Vec<Mat
 /// The matches of one run of up to three words.
 @inline
 priv fn run_matches(
-    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, has_screen: bool
+    m: DictionaryMatcher, text: str, take: HeardTake, r: Run, may_spell: bool, has_screen: bool
     mut key: std.bytes.Bytes, mut spoken: std.bytes.Bytes, mut found: Vec<Match>
 ) {
     let letters = letters_in(take, r.first, r.last)
-    spoken.clear()
-    if (r.any & HAS_NUMBER) != 0 { NumberSpeller.push_spoken(mut spoken, letters) }
-    spelled_matches(m, text, take, r, letters, spoken, mut found)
-    let near = !r.is_all_common() && (r.any & IS_NUMBER_WORD) == 0 && r.count >= NEAR_MISS_LETTERS
-    let on_screen = has_screen && r.first == r.last && (r.any & IS_NUMBER_WORD) == 0 && r.count >= NEAR_MISS_LETTERS
+    if may_spell || (r.any & HAS_NUMBER) != 0 {
+        spoken.clear()
+        if (r.any & HAS_NUMBER) != 0 { NumberSpeller.push_spoken(mut spoken, letters) }
+        spelled_matches(m, text, take, r, letters, spoken, mut found)
+    }
+    if (r.any & IS_NUMBER_WORD) != 0 || r.count < NEAR_MISS_LETTERS { return }
+    let near = !r.is_all_common() && (m.near_counts[r.last - r.first] >> std.num.min(r.count, 63)) & 1 != 0
+    let on_screen = has_screen && r.first == r.last
     if !near && !on_screen { return }
+    let s = SoundHash { hash: 0, has_soft: true }
+    let is_plain = (r.any & (HAS_NUMBER | IS_WIDE)) == 0
+    if is_plain {
+        s = hash_of_sound(letters)
+        let may = near && may_sound(m.by_sound, s.hash)
+        if r.first == r.last {
+            may = may || s.has_soft || (near && may_sound(m.by_folded_sound, s.hash))
+                || (on_screen && may_sound(m.screen_by_sound, s.hash))
+        }
+        if !may { return }
+    }
     key.clear()
-    push_key(mut key, letters)
+    if is_plain {
+        PhoneticKey.push(mut key, letters)
+    } else {
+        key.push_str(PhoneticKey.of(std.bytes.to_str(letters) ?? ""))
+        s.hash = hash_of_key(key)
+    }
     if near {
-        near_matches(m, text, take, r, letters, index_at(m.by_sound, key), 1, NEAR_MISS_EDITS, NEAR_MISS_DISTANCE, mut found)
+        let posts = sound_at(m.by_sound, s.hash, key)
+        near_matches(m, text, take, r, letters, posts, 1, NEAR_MISS_EDITS, NEAR_MISS_DISTANCE, mut found)
         if r.first != r.last { return }
     }
     if on_screen { screen_matches(m, text, take, r, letters, key, mut found) }
     if !near { return }
-    fold_key(mut key)
-    near_matches(m, text, take, r, letters, index_at(m.by_folded_sound, key), 1, ACCENT_MISS_EDITS, ACCENT_MISS_DISTANCE, mut found)
-}
-
-/// Appends the key of a run's letters, which may hold more than ASCII letters.
-priv fn push_key(mut key: std.bytes.Bytes, letters: [u8]) {
-    if is_all_letters(letters) {
-        PhoneticKey.push(mut key, letters)
-    } else {
-        key.push_str(PhoneticKey.of(std.bytes.to_str(letters) ?? ""))
+    if s.has_soft {
+        fold_key(mut key)
+        s.hash = hash_of_key(key)
     }
+    let posts = sound_at(m.by_folded_sound, s.hash, key)
+    near_matches(m, text, take, r, letters, posts, 1, ACCENT_MISS_EDITS, ACCENT_MISS_DISTANCE, mut found)
 }
 
 priv fn fold_key(mut key: std.bytes.Bytes) {
@@ -515,9 +531,6 @@ priv fn fold_key(mut key: std.bytes.Bytes) {
         if b[i] == 'W' { b[i] = 'F' }
     }
 }
-
-@derive(Copy)
-priv struct Spot { term: u32, first: u32 }
 
 /// The matches to write, left to right: the tightest place for each term, the nearest spelling
 /// first, no word written over twice.

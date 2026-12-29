@@ -6,8 +6,10 @@ priv const IS_POSSESSIVE: u8 = 4
 priv const IS_CAPITALS: u8 = 8
 /// The word has a number character somewhere.
 priv const HAS_NUMBER: u8 = 16
-/// The word is ASCII letters and digits only.
-priv const IS_PLAIN: u8 = 32
+/// A dictionary word stands written over the word.
+priv const IS_COVERED: u8 = 32
+/// The word has a character outside ASCII.
+priv const IS_WIDE: u8 = 64
 /// What lies after the word joins it to the next, or glues it there.
 priv const JOINS_NEXT: u8 = 1
 priv const GLUES_NEXT: u8 = 2
@@ -32,7 +34,6 @@ priv struct HeardWord {
 priv struct HeardTake {
     words: Vec<HeardWord>
     letters: std.bytes.Bytes
-    any_written: bool
 }
 
 /// Appends the word at `lo..hi` of `text`.
@@ -60,7 +61,7 @@ priv fn HeardTake.push_word(mut take: HeardTake, text: str, lo: u64, hi: u64) {
         return
     }
     let size = hi - lo
-    let kind: u8 = IS_PLAIN
+    let kind: u8 = 0
     let common = CommonWords.contains(take.letters.view_of()[from..])
     if quotes > 0 {
         let low = take.letters.view_of()
@@ -107,7 +108,7 @@ priv fn drop_quotes(mut letters: std.bytes.Bytes, from: u64) {
 priv fn push_wide_word(mut take: HeardTake, text: str, lo: u64, hi: u64) {
     let word: view str = text[lo..hi]
     let whole = lowercased(word)
-    let kind: u8 = 0
+    let kind: u8 = IS_WIDE
     let lowered: view str = whole
     if whole.ends_with("'s") && character_count(word) > 3 && !CommonWords.contains(whole) {
         kind |= IS_POSSESSIVE
@@ -134,16 +135,56 @@ priv fn push_wide_word(mut take: HeardTake, text: str, lo: u64, hi: u64) {
     })
 }
 
+priv const EACH: u64 = 0x0101010101010101
+
+/// Appends the word at `at` when it is up to seven ASCII letters and nothing else, as four in five
+/// are, eight bytes at a time; its end, or `at` when it is another kind of word.
+@inline
+@overflow(wrap)
+priv fn HeardTake.push_short_word(mut take: HeardTake, b: [u8], at: u64) -> u64 {
+    if at + 8 > b.len() { return at }
+    let x = std.bytes.load_u64_le(b, at)
+    let low = x | (EACH * 32)
+    let seven = low & (EACH * 127)
+    let is_letter = (seven + EACH * 31) & ~(seven + EACH * 5) & ~x & (EACH * 128)
+    let others = is_letter ^ (EACH * 128)
+    if others == 0 { return at }
+    let bits = std.u64.trailing_zeros(others) & 56
+    let size = bits >> 3
+    if size == 0 || BYTE_CLASS[b[at + size]] != CLASS_OTHER { return at }
+    let inside = (1u64 << bits) - 1
+    let word = low & inside
+    let has_lowercase = x & (EACH * 32) & inside
+    let kind: u8 = if has_lowercase == 0 { IS_CAPITALS } else { 0 }
+    if in_short_table(word) { kind |= IS_COMMON }
+    let from = take.letters.len()
+    take.letters.push_u64_le(word)
+    take.letters.truncate(from + size)
+    take.words.push(HeardWord {
+        lo: at.to_u32(), hi: (at + size).to_u32(), letters_lo: from.to_u32(), letters_hi: (from + size).to_u32()
+        count: size.to_u32(), kind, link: 0, written: 0
+    })
+    at + size
+}
+
 priv fn take_from(text: str, m: DictionaryMatcher) -> HeardTake {
     let b: [u8] = text
     let n = b.len()
     let take = HeardTake {
-        words: Vec.with_capacity(n / 5 + 4), letters: std.bytes.Bytes.with_capacity(n + 16), any_written: false
+        words: Vec.with_capacity(n / 5 + 4), letters: std.bytes.Bytes.with_capacity(n + 16)
     }
     let at = word_start(text, b, 0)
     while at < n {
-        let end = word_end(text, b, at)
-        take.push_word(text, at, end)
+        let end = take.push_short_word(b, at)
+        if end == at {
+            end = word_end(text, b, at)
+            take.push_word(text, at, end)
+        }
+        if end + 1 < n && b[end] == ' ' && BYTE_CLASS[b[end + 1]] == CLASS_WORD {
+            take.words[take.words.len() - 1].link = JOINS_NEXT
+            at = end + 1
+            continue
+        }
         at = word_start(text, b, end)
         if at < n {
             let last = take.words.len() - 1
@@ -157,13 +198,14 @@ priv fn take_from(text: str, m: DictionaryMatcher) -> HeardTake {
     let count = take.words.len()
     for first in 0..count {
         let lo = take.words[first].lo
+        if !may_start(m.written, b, lo.to_u64()) { continue }
         let bits: u8 = 0
         for step in 0..std.num.min(LONGEST_MATCH, count - first) {
             if index_contains(m.written, b[lo..take.words[first + step].hi]) { bits |= 1 << step.to_u8() }
         }
         if bits != 0 {
             take.words[first].written = bits
-            take.any_written = true
+            for i in first..first + 64 - std.u64.leading_zeros(bits.to_u64()) { take.words[i].kind |= IS_COVERED }
         }
     }
     take
