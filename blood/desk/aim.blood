@@ -72,19 +72,35 @@ fn is_inside(scene: view ui.Scene<Msg>, id: ui.Id, hit: ui.Id) -> bool {
 
 /// Whether the window draws these words somewhere.
 pub fn shows(scene: view ui.Scene<Msg>, words: str) -> bool {
-    for i in 0..scene.slab.v.decl.id.len() { if words_of(scene, i).contains(words) { return true } }
-    false
+    // A spaced line draws each letter in a node of its own.
+    let letters = ""
+    for i in 0..scene.slab.v.decl.id.len() {
+        let here = words_of(scene, i)
+        if here.contains(words) { return true }
+        if here.is_empty() { continue }
+        if std.text.decode_char(here, 0).len == here.len { letters = "$letters$here" } else { letters = "$letters\n" }
+    }
+    letters.contains(words)
 }
 
 /// The text field a page asked to have the caret in.
 pub fn field_of(scene: view ui.Scene<Msg>, wish: FieldWish) -> Option<ui.Id> {
-    let last: Option<ui.Id> = .None
+    let found: Option<ui.Id> = .None
+    let best: f32 = 0.0
+    // The nodes are in no order of theirs that a person sees.
     for id in scene.slab.v.decl.id {
-        if scene.field_route(id) is .None { continue }
-        if wish == .First { return .Some(id) }
-        if last is .None { last = .Some(id) }
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if !(node.role is .TextField) { continue }
+        let at = middle(scene, id) ?? continue
+        let hit = scene.pick(.Control, at.x, at.y) ?? continue
+        let own = scene.control(id) ?? continue
+        if hit.target.owner != own.target.owner { continue }
+        if found is .None || (if wish == .Lowest { at.y > best } else { at.y < best }) {
+            found = .Some(id)
+            best = at.y
+        }
     }
-    last
+    found
 }
 
 /// The window a script's hands are in.
@@ -100,7 +116,7 @@ fn at_pointer(kind: u32, mods: u32, at: Aim) -> Stroke { Stroke { kind, mods, a:
 /// What the person's hands do for a step, in the window whose scene this is.
 pub fn strokes_of(scene: view ui.Scene<Msg>, ask: LoopAsk) -> Result<Vec<Stroke>, str> {
     match ask {
-        .Click { name, nth, is_right } => {
+        .Click { name, nth, is_right, .. } => {
             let at = match aim_at(scene, name, nth) {
                 .Ok(at) => at
                 .Err(why) => match why {
@@ -112,8 +128,8 @@ pub fn strokes_of(scene: view ui.Scene<Msg>, ask: LoopAsk) -> Result<Vec<Stroke>
             .Ok([at_pointer(ui.engine.EV_MOVE, 0, at), at_pointer(ui.engine.EV_DOWN, button, at), at_pointer(ui.engine.EV_UP, button, at)])
         }
         .Key { code, mods } => .Ok([Stroke { kind: ui.engine.EV_KEY, mods, a: code.to_i32() }])
-        .Type(text) => {
-            if scene.focused().is_none() { return .Err("no field has the caret") }
+        .Type { text, .. } => {
+            if scene.field_route(scene.focused()) is .None { return .Err("no field has the caret") }
             let out: Vec<Stroke> = []
             for c in text.chars() { out.push(Stroke { kind: ui.engine.EV_TEXT, b: c.to_i32() }) }
             .Ok(out)
@@ -132,6 +148,7 @@ pub fn strokes_of(scene: view ui.Scene<Msg>, ask: LoopAsk) -> Result<Vec<Stroke>
 fn Desk.field_has_caret(mut d: Desk, window: WinId, is_there: bool) {
     let page = d.app.stored.page
     let main = window == .Main && is_there
+    let main = main && !d.has_sheet()
     d.page.search_focused = main && page == .Takes
     d.dictionary.search_focused = main && page == .Dictionary
     d.meetings.search_focused = main && page == .Meetings

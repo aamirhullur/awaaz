@@ -118,7 +118,7 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.takes.box_learned(memory, print, now)
         }
         .SaveBoxes { key } => {
-            d.with_store { s, mut d => d.takes.boxes.save(s, key) }
+            d.with_store(hands) { s, mut d => d.takes.boxes.save(s, key) }
             []
         }
         .Save { record, recording } => {
@@ -130,12 +130,12 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             []
         }
         .ReloadHistory => {
-            d.with_store({ s, mut d => reload_takes(s, mut d.app.history, now) })
+            d.with_store(hands, { s, mut d => reload_takes(s, mut d.app.history, now) })
             d.today_is_stale = true
             []
         }
         .ReloadHistoryAfter { take } => {
-            d.with_store({ s, mut d => reload_after(s, mut d.app.history, take, now) })
+            d.with_store(hands, { s, mut d => reload_after(s, mut d.app.history, take, now) })
             d.today_is_stale = true
             []
         }
@@ -187,7 +187,7 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             d.takes.copied_again(take, is_copied, now)
         }
         .PasteAgainEnded { outcome, .. } => {
-            d.with_store({ s, mut d => pasted_again(s, mut d.app.history, outcome, now) })
+            d.with_store(hands, { s, mut d => pasted_again(s, mut d.app.history, outcome, now) })
             []
         }
         .WatchKeys { watched, read } => {

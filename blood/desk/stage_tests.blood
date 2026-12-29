@@ -7,8 +7,6 @@ struct Stage {
     main: ui.Scene<Msg>
     welcome: ui.Scene<Msg>
     pointer: Aim = Aim { x: 0.0, y: 0.0 }
-    /// The menu bar item's menu, chosen from by title.
-    said: Vec<str> = []
 }
 
 fn Stage.new() -> Stage {
@@ -33,20 +31,21 @@ fn Stage.draw(mut s: Stage, mut d: Desk) needs { std.sys.Clock } {
     }
 }
 
-fn feed(mut scene: ui.Scene<Msg>, d: Desk, window: WinId, mut pointer: Aim, strokes: [Stroke]) -> Vec<Msg> {
-    let told: Vec<Msg> = []
+fn feed(mut scene: ui.Scene<Msg>, mut d: Desk, hands: Hands, window: WinId, mut pointer: Aim, strokes: [Stroke]) needs { DeskHost } {
     for one in strokes {
         if one.kind == ui.engine.EV_MOVE { pointer = Aim { x: one.a.to_f32() / 16.0, y: one.b.to_f32() / 16.0 } }
         let event = ui.engine.HostEvent { kind: one.kind, mods: one.mods, a: one.a, b: one.b, t_ns: 0 }
         let .Some(input) = event.input(pointer.x, pointer.y) else { continue }
+        let told: Vec<Msg> = []
         scene.input_with(mut told, input, { (_t, mut v) -> () => draw_window(window, d, mut v) }, { (mut t, move m, move c) -> ui.Cmds<Msg> =>
             t.push(move m)
             move c
         })
+        for m in told { d.did(hands, m.clone()) }
+        scene.invalidate()
         let shell = ui.FakeShell {}
         let _ = scene.step_with(0u8, mut shell, ui.OutlineText {}) { _, mut v => draw_window(window, d, mut v) }
     }
-    told
 }
 
 /// Does what the loop does for a step.
@@ -70,15 +69,13 @@ fn Stage.answer(mut s: Stage, mut d: Desk, hands: Hands, ask: LoopAsk) -> (bool,
             let strokes = if window == .Onboarding { strokes_of(s.welcome, ask) } else { strokes_of(s.main, ask) }
             match move strokes {
                 .Ok(events) => {
-                    let told = if window == .Onboarding { feed(mut s.welcome, d, window, mut s.pointer, events) } else { feed(mut s.main, d, window, mut s.pointer, events) }
-                    for m in told { d.did(hands, m.clone()) }
+                    if window == .Onboarding { feed(mut s.welcome, mut d, hands, window, mut s.pointer, events) } else { feed(mut s.main, mut d, hands, window, mut s.pointer, events) }
                     // The loop puts the caret where a page asked for it.
                     if d.field_wish is .Some(wish) {
                         s.draw(mut d)
                         d.field_wish = .None
                         if field_of(s.main, wish) is .Some(id) {
-                            let focus = Stroke { kind: ui.engine.EV_A11Y_ACTION, mods: 2, a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32() }
-                            for m in feed(mut s.main, d, .Main, mut s.pointer, [focus]) { d.did(hands, m.clone()) }
+                            feed(mut s.main, mut d, hands, .Main, mut s.pointer, [Stroke { kind: ui.engine.EV_A11Y_ACTION, mods: 2, a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32() }])
                         }
                     }
                     (true, "")
@@ -131,8 +128,30 @@ test "a person clicks through every page, adds a word, changes a setting and dic
             see Nothing you say leaves this Mac
             click Settings
             see Launch at login
+            click Launch at login
+            click Keys
+            click Tap to start and stop
             click Dictionary
             see 0 words
+            click Add a word
+            type Tidefield
+            key return
+            see 1 word
+            see Tidefield
+            press
+            wait-for listening
+            release
+            wait-for stored 1
+            click Today
+            see hello from the desk
+            click Takes
+            see hello from the desk
+            click Search everything you said
+            type zebra
+            unseen hello from the desk
+            key cmd+a
+            type desk
+            see hello from the desk
             """)?
         let rig = Rig.new(root)?
         provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
@@ -144,6 +163,9 @@ test "a person clicks through every page, adds a word, changes a setting and dic
             let s = Script.new(steps.clone(), std.sys.Clock.now())
             play(mut s, mut d, rig.hands, rig.wav)
             assert failures(s).is_empty()
+            let again = awaaz.app.Stored.load(.Dev)
+            assert again.main.launch_at_login
+            assert !again.main.taps_to_toggle
             d.release()
         }
         rig.release()

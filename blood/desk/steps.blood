@@ -3,7 +3,7 @@
 ///     press | release | escape          the push-to-talk key, past its decoder
 ///     say <file.wav>                    what the microphone hears in the next takes
 ///     open [page] | page <page> | close the main window
-///     click <name> [#2]                 a click where the control of that name is, by its accessibility name or the words it shows; #2 is the second of that name
+///     click <name> [#2]                 a click where the control of that name is, by its accessibility name or the words it shows, waiting 3 s for it; #2 is the second of that name
 ///     right-click <name> [#2]
 ///     key [cmd+][shift+][opt+][ctrl+]<a letter|return|escape|tab|space|delete|up|down|left|right|home|end|pageup|pagedown>
 ///     type <text>                       into the field that has the caret
@@ -207,11 +207,11 @@ pub struct Script {
 pub enum LoopAsk {
     Screenshot { path: str, window: WinId }
     Menu(str)
-    Click { name: str, nth: u64, is_right: bool }
+    /// This, `Type` and `See` are asked in every turn until they can be done or `gives_up`.
+    Click { name: str, nth: u64, is_right: bool, gives_up: bool }
     Key { code: u32, mods: u32 }
-    Type(str)
+    Type { text: str, gives_up: bool }
     Scroll(f32)
-    /// Asked in every turn until it is as wanted or `gives_up`.
     See { text: str, is_there: bool, gives_up: bool }
 }
 
@@ -267,6 +267,7 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
     s.began_ns = .Some(began)
     let waited_ms = ((now - began) / 1_000_000).to_i64()
     let act = s.steps[s.at].act.clone()
+    let gives_up = waited_ms >= SEE_WITHIN_MS
     match act {
         .Press => d.key(hands, .Down)
         .Release => d.key(hands, .Up)
@@ -282,18 +283,18 @@ pub fn Script.turn(mut s: Script, mut d: Desk, hands: Hands, wav: std.sync.Share
         }
         .Page(page) => d.show_page(hands, page)
         .Close => d.window_open = false
-        .Type(text) => return .Some(.Type(text))
-        .Click { name, nth, is_right } => return .Some(.Click { name, nth, is_right })
+        .Type(text) => return .Some(.Type { text, gives_up })
+        .Click { name, nth, is_right } => return .Some(.Click { name, nth, is_right, gives_up })
         .Key { code, mods } => return .Some(.Key { code, mods })
         .Scroll(by) => return .Some(.Scroll(by))
-        .See { text, is_there } => return .Some(.See { text, is_there, gives_up: waited_ms >= SEE_WITHIN_MS })
+        .See { text, is_there } => return .Some(.See { text, is_there, gives_up })
         .Choose(title) => {
             let id: Option<i32> = .None
             if d.page_menu is .Some(menu) {
                 for entry in menu.entries { if entry is .Action(action) && action.enabled && action.title == title { id = .Some(action.id) } }
             }
             let .Some(found) = id else {
-                if waited_ms >= SEE_WITHIN_MS { s.answered(false, "no such line in a page's menu") }
+                if waited_ms >= SEE_WITHIN_MS { s.answered(false, if d.page_menu is .Some(menu) { "no such line; there is ${std.text.join(menu.titles(), " | ")}" } else { "no page opened a menu" }) }
                 return .None
             }
             d.did(hands, .MenuChosen(found))

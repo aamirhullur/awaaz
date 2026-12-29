@@ -20,7 +20,7 @@ pub service Players {
 
 // ADR 0007 D13
 /// The one take that plays or is paused. `close` it to let its player go.
-pub linear struct AudioPlayback {
+pub struct AudioPlayback {
     pub take_id: Option<std.Uuid>
     pub is_playing: bool
     pub duration: f64

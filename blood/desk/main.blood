@@ -219,7 +219,7 @@ priv fn start(run: Run, args: [str], born: u64) -> u8 needs { Mac, awaaz.core.De
 priv fn drive(mut d: Desk, hands: Hands, pipe: awaaz.appkit.EventPipe, wav: std.sync.Shared<std.sync.Mutex<WavMicrophone>>, mut script: Script, run: Run, args: [str]) -> bool needs { Mac, awaaz.core.Defaults } {
     let runner = ui.app.Runner.open<WinId, Msg>()
     defer runner.close()
-    if !open_loop(mut runner, d, pipe) { return false }
+    if !open_loop(mut runner, mut d, pipe) { return false }
     let _ = awaaz.appkit.set_activation_policy(if run.root is .None && d.app.stored.shows_in_dock { .Regular } else { .Accessory })
     let bar = Bar.open(pipe, run.root is .None)
     let is_on = provide { LiveSurface(bar) } { drive_over(mut runner, mut d, hands, pipe, wav, mut script, run, args) }

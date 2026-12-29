@@ -59,6 +59,10 @@ pub struct Desk {
     menu_is_up: bool = false
     /// The field the loop should put the caret in.
     pub field_wish: Option<FieldWish> = .None
+    /// How often the main window had been drawn when the loop saw the wish.
+    pub wished_at: Option<u64> = .None
+    /// Whether a window's message came since the loop last looked.
+    pub was_told: bool = false
     pub pill: awaaz.screens.Pill = awaaz.screens.Pill.new()
     pub panel: awaaz.screens.PillPanel = awaaz.screens.PillPanel.new()
     pointer: awaaz.core.Point = awaaz.core.Point { x: 0.0, y: 0.0 }
@@ -66,8 +70,6 @@ pub struct Desk {
     pub menu_choices: Vec<awaaz.app.MenuChoice> = []
     /// The time the windows are drawn for.
     pub drawn_ms: i64 = 0
-    /// The store, which the keeper's thread shares.
-    pub store: Option<std.sync.Shared<awaaz.store.TakeStore>> = .None
     pub key: Option<awaaz.store.DataKey> = .None
     pub place: awaaz.app.StorePlace
     /// The folder of the English models.
@@ -141,10 +143,9 @@ pub fn Desk.launch(mut d: Desk, hands: Hands, arguments: [str]) needs { DeskHost
     d.settle(hands)
 }
 
-pub fn Desk.release(move d: Desk) needs { awaaz.db.Db, awaaz.audio.Players } {
-    let Desk { store, playback, .. } = move d
+pub fn Desk.release(move d: Desk) needs { awaaz.audio.Players } {
+    let Desk { playback, .. } = move d
     playback.close()
-    if move store is .Some(s) { release_store(move s) }
 }
 
 // What happened.
@@ -183,8 +184,6 @@ fn Desk.keeper_told(mut d: Desk, hands: Hands, move told: KeepAnswer) needs { De
     let now = wall_ms()
     match move told {
         .Opened { custody, key } => {
-            let .Some(fresh) = move hands.keeper.take_store() else { return }
-            d.keep_store(move fresh)
             d.key = .Some(key)
             if !(custody is .Ephemeral) { awaaz.core.Defaults.set_json(awaaz.app.SettingsKey.LEGACY_RECORDINGS_SWEPT, "true") }
             d.app.store_opened(custody)
@@ -199,7 +198,7 @@ fn Desk.keeper_told(mut d: Desk, hands: Hands, move told: KeepAnswer) needs { De
             d.app.history.exported_all(result)
             if result is .Ok(path) { Outside.show_in_finder(path) }
         }
-        .AudioRemoved(result) => d.beside_store({ s, mut d => d.app.history.audio_removed(s, result, now) })
+        .AudioRemoved(result) => d.beside_store(hands, { s, mut d => d.app.history.audio_removed(s, result, now) })
     }
 }
 
@@ -340,7 +339,7 @@ pub fn Desk.settle(mut d: Desk, hands: Hands) needs { DeskHost } {
     }
     if d.window_open && d.opened_page != .Some(d.app.stored.page) {
         d.opened_page = .Some(d.app.stored.page)
-        d.page_opened()
+        d.page_opened(hands)
     }
     if !d.window_open { d.opened_page = .None }
     d.follow_welcome()
@@ -376,7 +375,7 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
         .StartMicrophoneReadiness => d.carry_out(hands, d.takes.microphones_changed(now))
         .StartMutingOtherAudio => if d.app.stored.main.mutes_other_audio { Outside.prepare_muting() }
         .TakesUseStore => {
-            d.with_store { s, mut d =>
+            d.with_store(hands) { s, mut d =>
                 d.takes.boxes.attach(s)
                 d.takes.store_is_open = true
             }
@@ -397,25 +396,25 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
         }
         .KeepHouse => { let _ = hands.keeper.send(.KeepHouse) }
         .ReloadTakes => {
-            d.with_store({ s, mut d => reload_takes(s, mut d.app.history, now) })
+            d.with_store(hands, { s, mut d => reload_takes(s, mut d.app.history, now) })
             d.today_is_stale = true
         }
-        .ReloadMeetings => d.beside_store({ s, mut d => d.app.transcripts.refresh(s, now) })
+        .ReloadMeetings => d.beside_store(hands, { s, mut d => d.app.transcripts.refresh(s, now) })
         .MeetingsUseStore => {
-            d.with_store { s, mut _d => if (try s.interrupt_unfinished_meetings()) is .Err(why) { std.Log.error("unfinished meetings were not ended: $why") } }
+            d.with_store(hands) { s, mut _d => if (try s.interrupt_unfinished_meetings()) is .Err(why) { std.Log.error("unfinished meetings were not ended: $why") } }
             d.app.meetings_opened(now)
         }
         .Prune => {
             let in_flight = !(d.app.activity is .Idle | .Error(_))
             let pruned: Option<awaaz.take.TakePruner.Pruned> = .None
-            d.with_store { s, mut d => pruned = .Some(d.app.pruner.prune(s, in_flight, now)) }
+            d.with_store(hands) { s, mut d => pruned = .Some(d.app.pruner.prune(s, in_flight, now)) }
             if pruned is .Some(done) { d.app.pruned(done, now) }
         }
         .DeleteHistory => {
             let .Some(key) = d.key else { return }
             d.playback.stop()
             d.undo.clear()
-            d.beside_store({ s, mut d => d.app.history.delete_all(s, key, now) })
+            d.beside_store(hands, { s, mut d => d.app.history.delete_all(s, key, now) })
             d.today_is_stale = true
             if d.app.history.is_deleting_all { let _ = hands.keeper.send(.RemoveAudio) }
         }
@@ -424,7 +423,7 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
         }
         // The windows are declared from the setting in every turn.
         .AllowPillCapture { .. } => {}
-        .ReloadDictionary => d.reload_dictionary()
+        .ReloadDictionary => d.reload_dictionary(hands)
         .ReadPermissions => d.app.permissions_read(Outside.permissions())
         .OpenMainWindow => d.window_open = true
         .ShowPermissions => d.show_welcome(hands)
@@ -438,23 +437,14 @@ fn Desk.start_key(mut d: Desk, hands: Hands) needs { DeskHost } {
     if d.app.hotkey_active { d.carry_out(hands, d.takes.hotkey_started(wall_ms())) }
 }
 
-fn Desk.keep_store(mut d: Desk, move s: std.sync.Shared<awaaz.store.TakeStore>) needs { awaaz.db.Db } {
-    if move std.mem.replace(mut d.store, .Some(move s)) is .Some(old) { release_store(move old) }
-}
-
-fn Desk.reload_dictionary(mut d: Desk) needs { DeskHost } {
-    d.with_store { s, mut d =>
+fn Desk.reload_dictionary(mut d: Desk, hands: Hands) needs { DeskHost } {
+    d.with_store(hands) { s, mut d =>
         if read_words(s, mut d.app.vocabulary) is .Some(found) { d.takes.rules = found } else { std.Log.error("the dictionary was not read") }
     }
 }
 
 /// Lends the open store beside the rest of the desk.
-fn Desk.with_store(mut d: Desk, work: |awaaz.store.TakeStore, mut Desk| -> ()) needs { awaaz.db.Db } {
-    if move std.mem.replace(mut d.store, .None) is .Some(s) {
-        s.with({ open => work(open, mut d) })
-        d.keep_store(move s)
-    }
-}
+fn Desk.with_store(mut d: Desk, hands: Hands, work: |awaaz.store.TakeStore, mut Desk| -> ()) needs { awaaz.db.Db } { hands.keeper.lend({ s => if s is .Some(open) { work(open, mut d) } }) }
 
 fn reload_takes(store: awaaz.store.TakeStore, mut history: awaaz.models.HistoryModel, now_ms: i64) needs { DeskHost } {
     history.reload(.Some(store), now_ms)

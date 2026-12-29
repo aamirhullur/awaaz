@@ -69,13 +69,16 @@ pub fn Desk.has_sheet(d: Desk) -> bool {
 
 const DIM: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.22 }
 const SHEET_TOP: f32 = 48.0
+const SHEET_RADIUS: f32 = 10.0
+const SHEET_SHADOW: f32 = 24.0
 
 /// The open sheet over the dimmed window, whose clicks it keeps.
 fn draw_sheet(d: Desk, mut v: ui.View<Msg>) {
     if !d.has_sheet() { return }
     let shade = v.style(ui.Style { bg: .Some(DIM), overlay: true, blocks_input: true })
     v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: SHEET_TOP }, style: shade }) { mut v =>
-        match d.app.stored.page {
+        let edge = v.style(ui.Style { bg: .Some(d.look.background()), border_w: 1.0, border: .Some(d.look.separator()), radius: SHEET_RADIUS, squircle: true, shadow_blur: SHEET_SHADOW, clip_children: true })
+        v.col("edge", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(1.0), style: edge }) { mut v => match d.app.stored.page {
             .Takes => if d.page.deleting is .Some(ids) {
                 v.scope("takes", |move m: awaaz.screens.TakesMsg| -> Msg { .Takes(move m) }) { mut v => awaaz.screens.delete_sheet(d.look, mut v, ids.len()) }
             }
@@ -85,7 +88,7 @@ fn draw_sheet(d: Desk, mut v: ui.View<Msg>) {
                 v.scope("settings", |move m: awaaz.screens.SettingsMsg| -> Msg { .Settings(move m) }) { mut v => awaaz.screens.keep_takes_sheet(d.look, mut v, question) }
             }
             _ => {}
-        }
+        } }
     }
 }
 

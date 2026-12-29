@@ -14,7 +14,7 @@ pub enum KeepRequest {
 }
 
 pub enum KeepAnswer {
-    /// `Keeper.take_store` has it.
+    /// `Keeper.lend` has it from now on.
     Opened { custody: awaaz.app.Custody, key: awaaz.store.DataKey }
     NotOpened(awaaz.store.TakeStoreError)
     Saved { take: std.Uuid, result: Result<(), str> }
@@ -27,7 +27,7 @@ pub enum KeepAnswer {
 pub linear struct Keeper {
     requests: std.sync.Sink<KeepRequest>
     answers: std.sync.Channel<KeepAnswer>
-    /// The open store on its way from the thread to the loop.
+    /// The open store. It is here and not in the desk because the desk is the runner's state, which may hold nothing linear.
     slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>
 }
 
@@ -50,7 +50,26 @@ pub fn Keeper.new(wake_fd: i32) -> (Keeper, KeepSeat) {
 
 pub fn Keeper.send(k: Keeper, move request: KeepRequest) -> bool { k.requests.send(move request).is_ok() }
 pub fn Keeper.drain(k: Keeper, mut out: Vec<KeepAnswer>) -> u64 { k.answers.drain(mut out) }
-pub fn Keeper.take_store(k: Keeper) -> Option<std.sync.Shared<awaaz.store.TakeStore>> { std.sync.Shared.with_mutex(k.slot, { mut held => std.mem.replace(mut held, Option<std.sync.Shared<awaaz.store.TakeStore>>.None) }) }
+
+/// Lends the open store to `work`, or nothing when none is open. The lock is not held meanwhile, so that what `work` calls may borrow it again: it finds none then.
+fn Keeper.lend(k: Keeper, work: |Option<view awaaz.store.TakeStore>| -> ()) needs { awaaz.db.Db } {
+    let taken = std.sync.Shared.with_mutex(k.slot, { mut held => std.mem.replace(mut held, Option<std.sync.Shared<awaaz.store.TakeStore>>.None) })
+    let .Some(s) = move taken else {
+        work(.None)
+        return
+    }
+    s.with({ open => work(.Some(open)) })
+    put_store(k.slot, move s, false)
+}
+
+/// Leaves the store for the loop. Another that came while the loop had this one stays, unless `is_newer`.
+fn put_store(slot: std.sync.Shared<std.sync.Mutex<Option<std.sync.Shared<awaaz.store.TakeStore>>>>, move s: std.sync.Shared<awaaz.store.TakeStore>, is_newer: bool) needs { awaaz.db.Db } {
+    let left = std.sync.Shared.with_mutex(slot, { mut held =>
+        if held is .Some(_) && !is_newer { Option<std.sync.Shared<awaaz.store.TakeStore>>.Some(move s) } else { std.mem.replace(mut held, .Some(move s)) }
+    })
+    if move left is .Some(old) { release_store(move old) }
+}
+
 /// Ends the thread once it has done what it was asked.
 pub fn Keeper.close(k: Keeper) { k.requests.close() }
 
@@ -90,7 +109,7 @@ fn keep(move seat: KeepSeat) needs { KeepHost } {
                         let awaaz.app.Opened { store: fresh, custody, key } = move opened
                         let ours = std.sync.Shared.new(move fresh)
                         let theirs = ours.share()
-                        if move std.sync.Shared.with_mutex(seat.slot, { mut held => std.mem.replace(mut held, .Some(move theirs)) }) is .Some(old) { release_store(move old) }
+                        put_store(seat.slot, move theirs, true)
                         if move std.mem.replace(mut store, .Some(move ours)) is .Some(old) { release_store(move old) }
                         answer = .Some(.Opened { custody, key })
                     }

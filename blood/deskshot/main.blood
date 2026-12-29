@@ -63,7 +63,7 @@ fn shoot(args: [str]) -> u8 needs { Shot } {
     let is_on = false
     provide { awaaz.desk.Pretend(mac), awaaz.desk.PretendReading(mac), awaaz.desk.PretendSurface(pipe.write_fd) } {
         let runner = ui.app.Runner.open_headless<awaaz.desk.WinId, awaaz.desk.Msg>()
-        is_on = awaaz.desk.open_loop(mut runner, d, pipe)
+        is_on = awaaz.desk.open_loop(mut runner, mut d, pipe)
         if is_on { awaaz.desk.run_loop(mut runner, mut d, hands, pipe, wav, mut script, awaaz.desk.LoopStart { arguments: [] }, || -> bool { true }) }
         runner.close()
         hands.close()

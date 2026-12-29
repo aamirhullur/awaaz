@@ -8,9 +8,9 @@ enum Undoable {
     Names(awaaz.models.SpeakerNames)
 }
 
-/// The field a page asked to have the caret in: the first of the window, or the first of the sheet above it.
+/// The field a page asked to have the caret in: the highest or the lowest one that nothing covers, so a sheet's own while one is open.
 @derive(Copy, Eq, Show)
-pub enum FieldWish { First, Sheet }
+pub enum FieldWish { First, Lowest }
 
 /// A menu a page asked for. The id of an entry is its place in `choices` plus `PAGE_MENU`.
 pub struct PageMenu {
@@ -21,6 +21,11 @@ pub struct PageMenu {
 /// Above every id of the menu bar item's menu, whose choices come through the same pipe.
 pub const PAGE_MENU: i32 = 10_000
 
+fn PageMenu.titles(m: PageMenu) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in m.entries { if entry is .Action(action) { out.push(action.title.clone()) } }
+    out
+}
 fn PageMenu.add(mut m: PageMenu, title: str, checked: bool, move does: Msg) { m.add_when(title, checked, true, move does) }
 
 fn PageMenu.add_when(mut m: PageMenu, title: str, checked: bool, enabled: bool, move does: Msg) {
@@ -38,21 +43,16 @@ fn Desk.page_menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {
 }
 
 /// Lends the open store, or none, beside the rest of the desk.
-fn Desk.beside_store(mut d: Desk, work: |Option<view awaaz.store.TakeStore>, mut Desk| -> ()) needs { awaaz.db.Db } {
-    if move std.mem.replace(mut d.store, .None) is .Some(s) {
-        s.with({ open => work(.Some(open), mut d) })
-        d.keep_store(move s)
-    } else { work(.None, mut d) }
-}
+fn Desk.beside_store(mut d: Desk, hands: Hands, work: |Option<view awaaz.store.TakeStore>, mut Desk| -> ()) needs { awaaz.db.Db } { hands.keeper.lend({ s => work(s, mut d) }) }
 
 fn Desk.copy_text(d: Desk, text: str) needs { DeskHost } { if (try awaaz.insert.copy_as_text(text)) is .Err(why) { std.Log.error("the text was not copied: $why") } }
 
 /// What a page needs read when it comes up.
-fn Desk.page_opened(mut d: Desk) needs { DeskHost } {
+fn Desk.page_opened(mut d: Desk, hands: Hands) needs { DeskHost } {
     let now = wall_ms()
     match d.app.stored.page {
         .Settings => d.settings_opened()
-        .Meetings => d.beside_store({ s, mut d => d.app.transcripts.refresh(s, now) })
+        .Meetings => d.beside_store(hands, { s, mut d => d.app.transcripts.refresh(s, now) })
         _ => {}
     }
 }
@@ -73,7 +73,7 @@ pub fn Desk.today_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TodayMs
     let now = wall_ms()
     let learned = msg is .UndoLearned(_)
     let wish: awaaz.screens.TodayWish = .None
-    d.beside_store({ s, mut d => wish = awaaz.screens.today_update(mut d.today, mut d.app.history, mut d.app.vocabulary, s, msg.clone(), now) })
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.today_update(mut d.today, mut d.app.history, mut d.app.vocabulary, s, msg.clone(), now) })
     match wish {
         .None => {}
         // The list scrolls itself to the picked row once ui can be asked to; see STATUS.txt.
@@ -85,14 +85,14 @@ pub fn Desk.today_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TodayMs
         }
         .PasteAgain(id) => d.paste_again(hands, id)
     }
-    if learned { d.reload_dictionary() }
+    if learned { d.reload_dictionary(hands) }
     d.today_is_stale = true
     d.settle(hands)
 }
 
 fn Desk.paste_again(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } {
     let found: Result<Option<awaaz.take.StoredText>, str> = .Ok(.None)
-    d.with_store { s, mut _d =>
+    d.with_store(hands) { s, mut _d =>
         match try s.take(id) {
             .Ok(take) => if take is .Some(t) { found = .Ok(.Some(awaaz.take.StoredText { text: t.final_text.clone(), mode: t.mode })) }
             .Err(why) => { found = .Err("$why") }
@@ -104,7 +104,7 @@ fn Desk.paste_again(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } 
 pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMsg) needs { DeskHost } {
     let now = wall_ms()
     let wish: awaaz.screens.TakesWish = .None
-    d.beside_store({ s, mut d => wish = awaaz.screens.takes_update(mut d.page, mut d.app.history, s, msg.clone(), now) })
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.takes_update(mut d.page, mut d.app.history, s, msg.clone(), now) })
     match move wish {
         .None => {}
         .OpenFilterMenu => {
@@ -117,11 +117,11 @@ pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMs
             d.copied_ends_ms = .Some(now + awaaz.look.Timing.COPIED_HOLD_MS)
         }
         .PasteAgain(id) => d.paste_again(hands, id)
-        .Export(ids) => d.export_takes(ids)
-        .Play(id) => d.play(id)
+        .Export(ids) => d.export_takes(hands, ids)
+        .Play(id) => d.play(hands, id)
         .StopPlaying => d.playback.stop()
         // The rule waits for the learning from fixes; the text is saved.
-        .Fixed(_) => d.reload_dictionary()
+        .Fixed(_) => d.reload_dictionary(hands)
         .Deleted(removed) => {
             d.playback.stop()
             if !removed.is_empty() { d.undo.push(.Takes(move removed)) }
@@ -131,10 +131,10 @@ pub fn Desk.takes_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TakesMs
     d.settle(hands)
 }
 
-fn Desk.play(mut d: Desk, id: std.Uuid) needs { DeskHost } {
+fn Desk.play(mut d: Desk, hands: Hands, id: std.Uuid) needs { DeskHost } {
     let audio: Option<Vec<u8>> = .None
     if d.playback.take_id != .Some(id) {
-        d.with_store { s, mut _d =>
+        d.with_store(hands) { s, mut _d =>
             match try s.audio(id) {
                 .Ok(found) => audio = .Some(found.clone())
                 .Err(why) => std.Log.error("the audio of take $id was not read: $why")
@@ -159,11 +159,11 @@ fn Desk.player_ended(mut d: Desk, e: awaaz.appkit.Event) needs { awaaz.audio.Pla
     d.follow_player()
 }
 
-fn Desk.export_takes(mut d: Desk, ids: [std.Uuid]) needs { DeskHost } {
+fn Desk.export_takes(mut d: Desk, hands: Hands, ids: [std.Uuid]) needs { DeskHost } {
     if ids.is_empty() { return }
     let .Some(folder) = Outside.choose_folder(awaaz.appkit.EXPORT_TAKES_MESSAGE) else { return }
     let now = wall_ms()
-    d.with_store { s, mut d =>
+    d.with_store(hands) { s, mut d =>
         let result = try s.export(ids, folder, awaaz.store.ExportParts {}, now)
         d.app.history.exported(result)
         if result is .Ok(path) { Outside.show_in_finder(path) }
@@ -176,9 +176,9 @@ pub fn Desk.undo_last(mut d: Desk, hands: Hands) needs { DeskHost } {
     let last: Option<Undoable> = try d.undo.pop()
     let .Some(last) = move last else { return }
     match move last {
-        .Takes(removed) => d.beside_store({ s, mut d => d.app.history.restore(s, removed.clone(), now) })
-        .Meeting(stored) => d.beside_store({ s, mut d => d.app.transcripts.restore(s, stored, now) })
-        .Names(names) => d.beside_store({ s, mut d => { let _ = d.app.transcripts.put(s, names, now) } })
+        .Takes(removed) => d.beside_store(hands, { s, mut d => d.app.history.restore(s, removed.clone(), now) })
+        .Meeting(stored) => d.beside_store(hands, { s, mut d => d.app.transcripts.restore(s, stored, now) })
+        .Names(names) => d.beside_store(hands, { s, mut d => { let _ = d.app.transcripts.put(s, names, now) } })
     }
     d.today_is_stale = true
     d.settle(hands)
@@ -189,7 +189,7 @@ pub fn Desk.dictionary_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Di
     // The words themselves change by these only.
     let edits = msg is .SheetDone || msg is .Remove(_) || msg is .RemoveSelected || msg is .UndoLatest || msg is .RemoveLearnedAsked
     let wish: awaaz.screens.DictionaryWish = .None
-    d.beside_store({ s, mut d => wish = awaaz.screens.dictionary_update(mut d.dictionary, mut d.app.vocabulary, s, msg.clone(), now) })
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.dictionary_update(mut d.dictionary, mut d.app.vocabulary, s, msg.clone(), now) })
     match wish {
         .None => {}
         .OpenFilterMenu => d.page_menu = .Some(dictionary_filters(d.app.vocabulary))
@@ -207,10 +207,10 @@ pub fn Desk.dictionary_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Di
         }
         .SaveSort(sort) => d.app.set_dictionary_sort(sort)
         .FocusSearch => d.field_wish = .Some(.First)
-        .FocusHeard => d.field_wish = .Some(.Sheet)
+        .FocusHeard => d.field_wish = .Some(.First)
         .LearningChanged => {}
     }
-    if edits || wish is .LearningChanged { d.reload_dictionary() }
+    if edits || wish is .LearningChanged { d.reload_dictionary(hands) }
     d.today_is_stale = true
     d.settle(hands)
 }
@@ -242,7 +242,7 @@ fn Desk.look_up_apps(mut d: Desk) needs { DeskHost } { provide { AppsHere } { d.
 pub fn Desk.settings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.SettingsMsg) needs { DeskHost } {
     let now = wall_ms()
     let wish: awaaz.screens.SettingsWish = .None
-    d.beside_store({ s, mut d => wish = awaaz.screens.settings_update(mut d.settings, mut d.app, s, msg.clone(), now) })
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.settings_update(mut d.settings, mut d.app, s, msg.clone(), now) })
     match wish {
         .None => {}
         .SetLaunchAtLogin(on) => {
@@ -252,7 +252,7 @@ pub fn Desk.settings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Sett
         .FollowPresence => Outside.show_in_dock(d.app.stored.shows_in_dock)
         .ForgetBox(key) => {
             d.takes.boxes.forget(key)
-            d.with_store { s, mut d => d.takes.boxes.save(s, key) }
+            d.with_store(hands) { s, mut d => d.takes.boxes.save(s, key) }
             d.settings.boxes = d.takes.boxes.memory.trusted_apps()
         }
         .OpenKeyboardSettings => Outside.open_url(awaaz.appkit.GLOBE_KEY_SETTINGS_URL)
@@ -316,10 +316,10 @@ fn Desk.meeting_start(d: Desk, now: i64) -> awaaz.models.MeetingStartControl {
 pub fn Desk.meetings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.MeetingsMsg) needs { DeskHost } {
     let now = wall_ms()
     let wish: awaaz.screens.MeetingsWish = .None
-    d.beside_store({ s, mut d => wish = awaaz.screens.meetings_update(mut d.meetings, mut d.app.transcripts, s, msg.clone(), now) })
+    d.beside_store(hands, { s, mut d => wish = awaaz.screens.meetings_update(mut d.meetings, mut d.app.transcripts, s, msg.clone(), now) })
     match move wish {
         .None => {}
-        .Refresh => d.beside_store({ s, mut d => d.app.transcripts.refresh(s, now) })
+        .Refresh => d.beside_store(hands, { s, mut d => d.app.transcripts.refresh(s, now) })
         .Start(press) => match press {
             .Record(app) => d.app.record(app)
             .RecordByHand(start) => d.app.record_by_hand(start)
@@ -333,7 +333,7 @@ pub fn Desk.meetings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Meet
         }
         .Deleted(stored) => d.undo.push(.Meeting(move stored))
         .Renamed { was, .. } => d.undo.push(.Names(move was))
-        .FocusName => d.field_wish = .Some(.Sheet)
+        .FocusName => d.field_wish = .Some(.Lowest)
     }
     d.settle(hands)
 }
