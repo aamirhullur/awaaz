@@ -41,12 +41,19 @@ pub const EVENT_CALENDAR_CHANGED: u32 = 13
 /// The first kind that belongs to `awaaz.input`.
 pub const EVENT_INPUT_FIRST: u32 = 100
 
+/// C's `struct pollfd`.
+@repr(C) @derive(Copy)
+priv struct PollFd { fd: i32, events: i16, revents: i16 }
+
+priv const POLLIN: i16 = 1
+
 pub shareable extern service PipeSys {
     priv fn pipe(@ptr mut fds: [i32]) -> i32 = "pipe"
     priv fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 = "fcntl"
     priv fn write(fd: i32, e: Event, len: u64) -> i64 = "write"
     priv fn read(fd: i32, @ptr mut out: [Event], len: u64) -> i64 = "read"
     priv fn close(fd: i32) -> i32 = "close"
+    priv fn poll(mut fd: PollFd, count: u64, timeout_ms: i32) -> i32 = "poll"
     @target(os: "macos") priv fn uptime(clock: i32) -> u64 = "clock_gettime_nsec_np"
 }
 
@@ -99,6 +106,12 @@ pub fn EventPipe.drain(p: EventPipe, mut out: Vec<Event>) -> u64 needs { PipeSys
 /// Writes one event. A full pipe (2,048 events nobody drained) drops it, and this is false.
 pub fn post_event(write_fd: i32, e: Event) -> bool needs { PipeSys } {
     PipeSys.write(write_fd, e, EVENT_BYTES) == EVENT_BYTES.to_i64()
+}
+
+/// Waits for an event, at most `timeout_ms`; true when one is there. For a worker that owns its pipe.
+pub fn EventPipe.wait(p: EventPipe, timeout_ms: u32) -> bool needs { PipeSys } {
+    let one = PollFd { fd: p.read_fd, events: POLLIN, revents: 0 }
+    PipeSys.poll(mut one, 1, timeout_ms.to_i32()) > 0
 }
 
 /// Close it only once nothing that writes to it is left.

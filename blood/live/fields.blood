@@ -1,0 +1,160 @@
+/// The elements handed out as `FieldRef`s, and the notifications asked for them. `WatchedFields`
+/// and `FieldEditing` share one table, so an element found by either has one id.
+///
+/// The table's lock is never held while another app is asked something: a request shares the
+/// element first, and an app that does not answer holds only its own caller.
+namespace awaaz.live
+
+priv struct Row { id: u64, element: awaaz.input.Element, holds: u64, is_editing: bool }
+
+priv struct Table { rows: Vec<Row>, next_id: u64 }
+
+/// Elements found but never observed that are kept, the oldest let go first. The watcher observes
+/// what it finds at once, so only an element it turned down is ever let go.
+priv const UNHELD_ROWS: u64 = 16
+
+pub struct Fields {
+    priv table: std.sync.Mutex<Table>
+    priv watch: std.sync.Mutex<awaaz.input.FieldWatch>
+    /// Where an undo hears one field's selection changes.
+    priv selection_pipe: awaaz.appkit.EventPipe
+    priv selection: std.sync.Mutex<Option<awaaz.input.ElementChanges>>
+    /// Whether the system can hide which app has focus: `awaaz.input.may_hide_focus()`, asked once
+    /// on the main thread.
+    priv may_hide_focus: bool
+    /// Whether a window of Awaaz's own is key. The main loop says so with `set_own_key_window`.
+    priv own_key_window: std.sync.Atomic<bool>
+}
+
+/// `field_pipe` gets the watched fields' notifications, which `Fields.event` reads.
+pub fn Fields.new(field_pipe: awaaz.appkit.EventPipe, may_hide_focus: bool) -> Fields needs { awaaz.appkit.PipeSys } fails { awaaz.appkit.NoPipe } {
+    let selection_pipe = awaaz.appkit.EventPipe.open()?
+    Fields {
+        table: std.sync.Mutex.new(Table { rows: Vec.new<Row>(), next_id: 1 }),
+        watch: std.sync.Mutex.new(awaaz.input.FieldWatch.new(field_pipe)),
+        selection_pipe,
+        selection: std.sync.Mutex.new(Option<awaaz.input.ElementChanges>.None),
+        may_hide_focus, own_key_window: std.sync.Atomic.new(false),
+    }
+}
+
+pub fn Fields.set_own_key_window(f: Fields, is_key: bool) { f.own_key_window.store(is_key, .Release) }
+
+/// The app to ask for focus: the one the system names, or the one in front where it names none.
+pub fn Fields.focused_pid(f: Fields) -> Option<i32> needs { awaaz.appkit.Objc, awaaz.appkit.FrontSys, awaaz.input.Ax } {
+    let named = awaaz.input.look_up_focused_pid()
+    if named is .Some(_) { return named }
+    let .Some(front) = awaaz.appkit.front_pid() else { return .None }
+    awaaz.input.focused_for_request(front, .None, f.may_hide_focus, f.own_key_window.load(.Acquire))
+}
+
+/// Names the element, taking it over; the same element keeps the id it has.
+fn Fields.name(f: Fields, move element: awaaz.input.Element, is_editing: bool) -> Option<awaaz.insert.FieldRef> needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    let .Some(pid) = element.pid else {
+        awaaz.input.Element.release(move element)
+        return .None
+    }
+    let id = f.table.with({ mut t => t.name(move element, is_editing) })
+    .Some(awaaz.insert.FieldRef { pid, id })
+}
+
+priv fn Table.name(mut t: Table, move element: awaaz.input.Element, is_editing: bool) -> u64 needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    if is_editing { t.end_editing() }
+    let known: Option<u64> = .None
+    for i in 0..t.rows.len() { if t.rows[i].element.is_same(element) { known = .Some(i) } }
+    if known is .Some(i) {
+        awaaz.input.Element.release(move element)
+        if is_editing { t.rows[i].is_editing = true }
+        return t.rows[i].id
+    }
+    let id = t.next_id
+    t.next_id += 1
+    t.rows.push(Row { id, element, holds: 0, is_editing })
+    t.trim()
+    id
+}
+
+/// `FieldEditing` keeps an element until its next call.
+priv fn Table.end_editing(mut t: Table) needs { awaaz.appkit.Objc } {
+    let i: u64 = 0
+    while i < t.rows.len() {
+        let was_editing = t.rows[i].is_editing
+        t.rows[i].is_editing = false
+        if was_editing && t.rows[i].holds == 0 { t.drop_row(i) } else { i += 1 }
+    }
+}
+
+priv fn Table.trim(mut t: Table) needs { awaaz.appkit.Objc } {
+    let unheld: u64 = 0
+    for r in t.rows { if r.holds == 0 && !r.is_editing { unheld += 1 } }
+    if unheld <= UNHELD_ROWS { return }
+    if t.rows.find_index({ r => r.holds == 0 && !r.is_editing }) is .Some(i) { t.drop_row(i) }
+}
+
+priv fn Table.drop_row(mut t: Table, i: u64) needs { awaaz.appkit.Objc } {
+    let .Ok(gone) = try t.rows.remove(i) else { return }
+    awaaz.input.Element.release(move gone.element)
+}
+
+/// The element a ref names, shared: release it. None once the table let it go.
+fn Fields.element(f: Fields, r: awaaz.insert.FieldRef) -> Option<awaaz.input.Element> needs { awaaz.appkit.Objc } {
+    f.table.with({ t =>
+        if t.rows.find_index({ row => row.id == r.id }) is .Some(i) { .Some(t.rows[i].element.share()) } else { Option<awaaz.input.Element>.None }
+    })
+}
+
+fn Fields.observe(f: Fields, r: awaaz.insert.FieldRef) -> bool needs { awaaz.appkit.Objc, awaaz.input.Ax, awaaz.input.Observers } {
+    let .Some(e) = f.element(r) else { return false }
+    f.table.with({ mut t => if t.rows.find_index({ row => row.id == r.id }) is .Some(i) { t.rows[i].holds += 1 } })
+    let heard = f.watch.with({ mut w => w.observe(e) })
+    awaaz.input.Element.release(move e)
+    heard
+}
+
+fn Fields.unobserve(f: Fields, r: awaaz.insert.FieldRef) needs { awaaz.appkit.Objc, awaaz.input.Ax, awaaz.input.Observers } {
+    let .Some(e) = f.element(r) else { return }
+    f.watch.with({ mut w => w.unobserve(e) })
+    awaaz.input.Element.release(move e)
+    f.table.with({ mut t =>
+        let .Some(i) = t.rows.find_index({ row => row.id == r.id }) else { return }
+        t.rows[i].holds = t.rows[i].holds.saturating_sub(1)
+        if t.rows[i].holds == 0 && !t.rows[i].is_editing { t.drop_row(i) }
+    })
+}
+
+/// What a drained event says about a watched field or its app, for `FieldWatcher`; none for an
+/// event of another kind.
+pub fn Fields.event(f: Fields, e: awaaz.appkit.Event) -> Option<awaaz.insert.FieldEvent> needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    let .Some(told) = f.watch.with({ w => w.event(e) }) else { return .None }
+    match move told {
+        .ValueChanged(o) => if f.name(move o, false) is .Some(r) { .Some(.ValueChanged(r)) } else { .None }
+        .SelectionChanged(o) => if f.name(move o, false) is .Some(r) { .Some(.SelectionChanged(r)) } else { .None }
+        .Destroyed(o) => if f.name(move o, false) is .Some(r) { .Some(.Destroyed(r)) } else { .None }
+        .FocusChanged(pid) => .Some(.FocusChanged { pid })
+        .AppActivated(pid) => .Some(.AppActivated { pid })
+        .AppDeactivated(pid) => .Some(.AppDeactivated { pid })
+    }
+}
+
+fn units(r: awaaz.core.Range) -> awaaz.input.Units { awaaz.input.Units { lo: r.lo.to_i64(), hi: r.hi.to_i64() } }
+
+fn range_of(u: Option<awaaz.input.Units>) -> Option<awaaz.core.Range> {
+    let .Some(r) = u else { return .None }
+    if r.lo < 0 || r.hi < r.lo { return .None }
+    .Some(awaaz.core.Range { lo: r.lo.to_u64(), hi: r.hi.to_u64() })
+}
+
+fn read_error(e: awaaz.input.FieldReadError) -> awaaz.insert.FieldReadError {
+    match e { .Invalid => .Invalid, .Failed => .Failed }
+}
+
+/// Lets go of every element. End the watches first, with `FieldWatcher.stop`.
+pub fn Fields.close(move f: Fields) needs { awaaz.appkit.Objc, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers } {
+    f.end_selection()
+    let Fields { table, watch, selection_pipe, selection, .. } = f
+    let Table { rows, .. } = std.sync.Mutex.into_inner(move table)
+    for r in move rows { awaaz.input.Element.release(move r.element) }
+    let _ = std.sync.Mutex.into_inner(move watch)
+    let _ = std.sync.Mutex.into_inner(move selection)
+    selection_pipe.close()
+}

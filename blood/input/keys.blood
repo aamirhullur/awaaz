@@ -153,16 +153,6 @@ priv fn layout_of(source: Option<awaaz.appkit.Obj>) -> Option<KeyLayout> needs {
 /// The key that pastes, for the stroke and for telling the person's own paste.
 pub fn paste_key(layout: Option<KeyLayout>) -> u16 needs { Keys } { stroke_key(KEY_V, .Some("v"), layout) }
 
-@derive(Copy, Eq, Show)
-pub enum CarryKey { Escape, Paste }
-
-/// What a key down means to a carried take; `flags` are AppKit's or the event's.
-pub fn carry_key(code: u16, flags: u64, paste_code: u16) -> Option<CarryKey> {
-    if code == KEY_ESCAPE { return .Some(.Escape) }
-    let held = flags & (FLAG_COMMAND | FLAG_OPTION | FLAG_CONTROL | FLAG_SHIFT)
-    if code == paste_code && held == FLAG_COMMAND { .Some(.Paste) } else { .None }
-}
-
 /// Seconds since the person last pressed a mouse button (`SystemInputClock`); its other half is
 /// `PersonKeys.last_down`.
 pub fn seconds_since_click() -> f64 needs { Keys } {

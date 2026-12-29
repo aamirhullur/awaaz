@@ -6,6 +6,8 @@ Package {
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "awaaz.core" }
         Dep { name: "awaaz.hotkey" }
+        Dep { name: "awaaz.insert" }
+        Dep { name: "awaaz.live", allow_ffi: true }
         Dep { name: "awaaz.appkit", allow_ffi: true }
         Dep { name: "awaaz.input", allow_ffi: true }
     ]

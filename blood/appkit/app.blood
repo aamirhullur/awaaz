@@ -197,6 +197,30 @@ pub fn front_app() -> Option<RunningApp> needs { Objc, AppSys } {
     if AppSys.frontmost(workspace()) is .Some(o) { .Some(running(o)) } else { .None }
 }
 
+/// The front app for any thread: NSWorkspace answers this one off the main thread too.
+pub shareable extern service FrontSys {
+    @objc_class("NSWorkspace") priv fn ns_workspace() -> Class
+    @objc("sharedWorkspace") priv fn shared(c: Class) -> Obj
+    @objc("frontmostApplication") priv fn frontmost(w: Obj) -> Option<Obj>
+    @objc("processIdentifier") priv fn pid(o: Obj) -> i32
+    @objc("bundleIdentifier") priv fn bundle_id(o: Obj) -> Option<Obj>
+}
+
+pub fn front_pid() -> Option<i32> needs { Objc, FrontSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = FrontSys.frontmost(FrontSys.shared(FrontSys.ns_workspace())) else { return .None }
+    let pid = FrontSys.pid(o)
+    if pid > 0 { .Some(pid) } else { .None }
+}
+
+pub fn front_bundle_id() -> Option<str> needs { Objc, FrontSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(o) = FrontSys.frontmost(FrontSys.shared(FrontSys.ns_workspace())) else { return .None }
+    text_or_none(FrontSys.bundle_id(o))
+}
+
 pub fn app_with_pid(pid: i32) -> Option<RunningApp> needs { Objc, AppSys } {
     let pool = Objc.pool_push()
     defer Objc.pool_pop(pool)
