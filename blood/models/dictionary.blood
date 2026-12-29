@@ -1,0 +1,283 @@
+/// The Dictionary page's rows, and the edits a row turns into.
+namespace awaaz.models
+
+/// Where a row came from and how much it did.
+@derive(Eq, Show)
+pub struct DictionaryRow.History {
+    pub origin: awaaz.store.ReplacementOrigin
+    // ADR 0007 D18
+    pub created_at_ms: Option<i64> = .None
+    pub app_name: Option<str> = .None
+    pub fired_count: Option<i64> = .None
+}
+
+/// What is heard and what is written for it, the two alike for a word.
+@derive(Eq, Show)
+pub struct DictionaryRow {
+    pub heard: str
+    pub written: str
+    // ADR 0007 D19
+    pub history: Option<DictionaryRow.History> = .None
+}
+
+pub fn DictionaryRow.new(heard: str, written: str) -> DictionaryRow { DictionaryRow { heard: heard.clone(), written: written.clone() } }
+
+pub fn DictionaryRow.is_word(r: DictionaryRow) -> bool { r.heard == r.written }
+
+pub fn DictionaryRow.is_learned(r: DictionaryRow) -> bool { if r.history is .Some(history) { history.origin == .Learned } else { false } }
+
+pub fn DictionaryRow.id(r: DictionaryRow) -> str { if r.is_word() { "word:${r.heard}" } else { "replacement:${r.heard}" } }
+
+priv fn DictionaryRow.same_sides(r: DictionaryRow, other: Option<DictionaryRow>) -> bool { if other is .Some(other) { r.heard == other.heard && r.written == other.written } else { false } }
+
+priv fn DictionaryRow.same_id(r: DictionaryRow, other: DictionaryRow) -> bool { r.heard == other.heard && r.is_word() == other.is_word() }
+
+fn DictionaryRow.fired_count(r: DictionaryRow) -> Option<i64> { if r.history is .Some(history) { history.fired_count } else { .None } }
+
+fn DictionaryRow.created_at_ms(r: DictionaryRow) -> Option<i64> { if r.history is .Some(history) { history.created_at_ms } else { .None } }
+
+/// How many takes the row changed: "Changed 2 takes".
+pub fn DictionaryRow.fired(r: DictionaryRow) -> Option<str> {
+    let .Some(count) = r.fired_count() else { return .None }
+    .Some(if count == 1 { "Changed 1 take" } else { "Changed ${grouped(count)} takes" })
+}
+
+/// Who added the row and when: "Learned in Slack, today 9:41 AM".
+pub fn DictionaryRow.source(r: DictionaryRow, now_ms: i64, calendar: Calendar) -> Option<str> {
+    let .Some(history) = r.history else { return .None }
+    let how = match history.origin {
+        .Typed => "Added by you"
+        .Learned => if history.app_name is .Some(app) && !app.is_empty() { "Learned in $app" } else { "Learned" }
+    }
+    .Some(if history.created_at_ms is .Some(at) { "$how, ${moment(at, now_ms, calendar)}" } else { how })
+}
+
+/// Why a pair is never learned: "Undone twice, Fri 2 Oct".
+pub fn why(pair: awaaz.core.NeverLearnPair, now_ms: i64, calendar: Calendar) -> str {
+    let reason = match pair.reason { .Removed => "Removed", .UndoneTwice => "Undone twice" }
+    if pair.at_ms is .Some(at) { "$reason, ${moment(at, now_ms, calendar)}" } else { reason }
+}
+
+/// What the health line's counts are since; `.None` before learning did anything.
+pub fn health_lead(health: awaaz.store.LearnHealth, now_ms: i64, calendar: Calendar) -> Option<str> {
+    let .Some(since) = health.since_ms else { return .None }
+    .Some("Since learning came on, ${day_text(since, now_ms, calendar)}:")
+}
+
+priv fn moment(ms: i64, now_ms: i64, calendar: Calendar) -> str {
+    if recent_day(ms, now_ms, calendar) is .Some(day) { "$day ${calendar.time(ms)}" } else { day_text(ms, now_ms, calendar) }
+}
+
+priv fn day_text(ms: i64, now_ms: i64, calendar: Calendar) -> str {
+    recent_day(ms, now_ms, calendar) ?? calendar.short_day(ms, calendar.date(ms).year != calendar.date(now_ms).year)
+}
+
+priv fn recent_day(ms: i64, now_ms: i64, calendar: Calendar) -> Option<str> {
+    let back = calendar.day_number(now_ms) - calendar.day_number(ms)
+    if back == 0 { .Some("today") } else if back == 1 { .Some("yesterday") } else { .None }
+}
+
+/// Another row already has the heard side.
+@derive(Eq, Show)
+pub struct DictionaryTaken { heard: str }
+
+pub fn DictionaryTaken.message(t: DictionaryTaken) -> str { "\"${t.heard}\" is already in the dictionary." }
+
+/// One change to the store's dictionary.
+@derive(Eq, Show)
+pub enum DictionaryEdit {
+    AddWord(str)
+    RemoveWord(str)
+    // ADR 0009 D58
+    RemoveLearnedWord(str)
+    // ADR 0009 D59
+    SetReplacement { spoken: str, written: str }
+    RemoveReplacement(str)
+    RemoveLearned(str)
+    SetSnippet { trigger: str, text: str }
+    RemoveSnippet(str)
+}
+
+// ADR 0008 D7
+/// The words and the replacements in one list, A to Z.
+pub fn replacement_rows(vocabulary: awaaz.store.Vocabulary, records: [awaaz.store.ReplacementRecord], words: [awaaz.store.WordRecord]) -> Vec<DictionaryRow> {
+    let record_at: Map<str, u64> = Map.new()
+    for i in 0..records.len() {
+        let spoken = records[i].replacement.spoken
+        if !record_at.contains(spoken) { record_at.insert(spoken.clone(), i) }
+    }
+    let word_at: Map<str, u64> = Map.new()
+    for i in 0..words.len() { if words[i].origin is .Some(_) && !word_at.contains(words[i].word) { word_at.insert(words[i].word.clone(), i) } }
+    let rows: Vec<DictionaryRow> = Vec.with_capacity(vocabulary.replacements.len() + vocabulary.words.len())
+    let seen_words: Set<str> = Set.new()
+    let seen_rules: Set<str> = Set.new()
+    for rule in vocabulary.replacements {
+        let is_new = if rule.spoken == rule.written { seen_words.insert(rule.spoken.clone()) } else { seen_rules.insert(rule.spoken.clone()) }
+        if !is_new { continue }
+        let history: Option<DictionaryRow.History> = .None
+        if (try record_at.get(rule.spoken)) is .Ok(at) {
+            let record = records[at]
+            history = .Some(DictionaryRow.History { origin: record.origin, created_at_ms: record.created_at_ms, app_name: record.app_name.clone(), fired_count: .Some(record.fired_count) })
+        }
+        rows.push(DictionaryRow { heard: rule.spoken.clone(), written: rule.written.clone(), history })
+    }
+    for word in vocabulary.words {
+        if !seen_words.insert(word.clone()) { continue }
+        let history: Option<DictionaryRow.History> = .None
+        if (try word_at.get(word)) is .Ok(at) && words[at].origin is .Some(origin) {
+            history = .Some(DictionaryRow.History { origin, created_at_ms: words[at].created_at_ms, app_name: words[at].app_name.clone() })
+        }
+        rows.push(DictionaryRow { heard: word.clone(), written: word.clone(), history })
+    }
+    rows.sort_by { a, b => awaaz.meetings.standard_compare(a.heard, b.heard) }
+    rows
+}
+
+/// The pairs never learned, A to Z.
+pub fn never_learn_rows(vocabulary: awaaz.store.Vocabulary) -> Vec<awaaz.core.NeverLearnPair> {
+    let pairs = vocabulary.never_learn.clone()
+    pairs.sort_by { a, b => if a.heard != b.heard { awaaz.meetings.standard_compare(a.heard, b.heard) } else { awaaz.meetings.standard_compare(a.written, b.written) } }
+    pairs
+}
+
+/// The snippets, by what is said.
+pub fn snippet_rows(vocabulary: awaaz.store.Vocabulary) -> Vec<DictionaryRow> {
+    let rows: Vec<DictionaryRow> = vocabulary.snippets.map { one => DictionaryRow.new(one.trigger, one.text) }
+    rows.sort_by { a, b => awaaz.meetings.standard_compare(a.heard, b.heard) }
+    rows
+}
+
+// ADR 0008 D8
+/// What turns the row `old` into `edited`: added when `old` is `.None`, removed when `edited` is.
+pub fn replacement_edits(old: Option<DictionaryRow>, edited: Option<DictionaryRow>, rows: [DictionaryRow]) -> Vec<DictionaryEdit> fails { DictionaryTaken } {
+    let .Some(edited) = edited else { return if old is .Some(old) { removal(old, old.is_learned()) } else { [] } }
+    let heard = awaaz.core.trimmed(edited.heard)
+    if heard.is_empty() { return [] }
+    let written = awaaz.core.trimmed(edited.written)
+    let new = DictionaryRow { heard: heard.to_owned(), written: if written.is_empty() { heard.to_owned() } else { written.to_owned() } }
+    if new.same_sides(old) { return [] }
+    refuse_taken(new.heard, old, rows)?
+    let addition: DictionaryEdit = if new.is_word() { .AddWord(new.heard.clone()) } else { .SetReplacement { spoken: new.heard.clone(), written: new.written.clone() } }
+    let edits: Vec<DictionaryEdit> = []
+    if old is .Some(old) && (old.is_word() || new.is_word() || old.heard != new.heard) { edits = removal(old, false) }
+    edits.push(addition)
+    edits
+}
+
+/// What turns the snippet `old` into `edited`, as `replacement_edits` does.
+pub fn snippet_edits(old: Option<DictionaryRow>, edited: Option<DictionaryRow>, rows: [DictionaryRow]) -> Vec<DictionaryEdit> fails { DictionaryTaken } {
+    let .Some(edited) = edited else { return if old is .Some(old) { [DictionaryEdit.RemoveSnippet(old.heard.clone())] } else { [] } }
+    let heard = awaaz.core.trimmed(edited.heard)
+    let written = awaaz.core.trimmed(edited.written)
+    if heard.is_empty() || written.is_empty() { return [] }
+    let new = DictionaryRow { heard: heard.to_owned(), written: written.to_owned() }
+    if new.same_sides(old) { return [] }
+    refuse_taken(new.heard, old, rows)?
+    let edits: Vec<DictionaryEdit> = []
+    if old is .Some(old) && old.heard != new.heard { edits.push(.RemoveSnippet(old.heard.clone())) }
+    edits.push(.SetSnippet { trigger: new.heard.clone(), text: new.written.clone() })
+    edits
+}
+
+priv fn refuse_taken(heard: str, old: Option<DictionaryRow>, rows: [DictionaryRow]) fails { DictionaryTaken } {
+    if old is .Some(old) && old.heard == heard { return }
+    for row in rows {
+        if row.heard != heard { continue }
+        let is_own = if old is .Some(old) { row.same_id(old) } else { false }
+        if !is_own { fail DictionaryTaken { heard: heard.clone() } }
+    }
+}
+
+// ADR 0008 D9
+priv fn removal(row: DictionaryRow, never_learn: bool) -> Vec<DictionaryEdit> {
+    let edits: Vec<DictionaryEdit> = []
+    if row.is_word() { edits.push(if never_learn { DictionaryEdit.RemoveLearnedWord(row.heard.clone()) } else { DictionaryEdit.RemoveWord(row.heard.clone()) }) }
+    edits.push(if never_learn { DictionaryEdit.RemoveLearned(row.heard.clone()) } else { DictionaryEdit.RemoveReplacement(row.heard.clone()) })
+    edits
+}
+
+@derive(Copy, Eq, Show)
+pub enum DictionaryDraft.Kind { Replacement, Snippet }
+
+/// Why a draft cannot be saved.
+@derive(Eq, Show)
+pub enum DictionaryDraft.Problem {
+    Incomplete
+    Unchanged
+    Taken(str)
+}
+
+pub fn DictionaryDraft.Problem.message(p: DictionaryDraft.Problem) -> Option<str> {
+    match p { .Incomplete | .Unchanged => .None, .Taken(heard) => .Some(DictionaryTaken { heard: heard.clone() }.message()) }
+}
+
+// ADR 0008 D5
+/// The sheet that adds or edits a row, as it is being filled in.
+@derive(Eq, Show)
+pub struct DictionaryDraft {
+    pub kind: DictionaryDraft.Kind
+    pub original: Option<DictionaryRow>
+    pub heard: str
+    pub written: str
+}
+
+pub fn DictionaryDraft.new(kind: DictionaryDraft.Kind) -> DictionaryDraft { DictionaryDraft { kind, original: .None, heard: "", written: "" } }
+
+pub fn DictionaryDraft.editing(kind: DictionaryDraft.Kind, row: DictionaryRow) -> DictionaryDraft {
+    DictionaryDraft { kind, heard: if kind == .Replacement && row.is_word() { "" } else { row.heard.clone() }, written: row.written.clone(), original: .Some(row.clone()) }
+}
+
+/// The row the draft would make: a side left empty is the other one, but in a snippet.
+pub fn DictionaryDraft.row(d: DictionaryDraft) -> DictionaryRow {
+    let heard = awaaz.core.trimmed(d.heard)
+    let written = awaaz.core.trimmed(d.written)
+    if d.kind == .Snippet { return DictionaryRow { heard: heard.to_owned(), written: written.to_owned() } }
+    DictionaryRow { heard: if heard.is_empty() { written.to_owned() } else { heard.to_owned() }, written: if written.is_empty() { heard.to_owned() } else { written.to_owned() } }
+}
+
+/// The heard side, `.None` for any spelling, and the written one; `.None` before anything is written.
+pub fn DictionaryDraft.preview(d: DictionaryDraft) -> Option<(Option<str>, str)> {
+    let row = d.row()
+    if row.written.is_empty() { return .None }
+    let hides_heard = if d.kind == .Replacement { row.is_word() } else { row.heard.is_empty() }
+    let heard: Option<str> = if hides_heard { .None } else { .Some(row.heard.clone()) }
+    .Some((heard, row.written.clone()))
+}
+
+pub fn DictionaryDraft.edits(d: DictionaryDraft, rows: [DictionaryRow]) -> Vec<DictionaryEdit> fails { DictionaryDraft.Problem } {
+    let row = d.row()
+    if row.heard.is_empty() || row.written.is_empty() { fail DictionaryDraft.Problem.Incomplete }
+    let made = try { match d.kind {
+        .Replacement => replacement_edits(d.original, .Some(row), rows)?
+        .Snippet => snippet_edits(d.original, .Some(row), rows)?
+    } }
+    match move made {
+        .Ok(edits) => {
+            if edits.is_empty() { fail DictionaryDraft.Problem.Unchanged }
+            edits
+        }
+        .Err(e) => fail DictionaryDraft.Problem.Taken(e.heard.clone())
+    }
+}
+
+/// The words of the sheet a draft is filled in on.
+pub struct DictionarySheet { pub title: str, pub message: str, pub confirm: str, pub heard_title: str, pub written_title: str, pub heard_prompt: str, pub written_prompt: str, pub preview_hint: str, pub key: str }
+
+pub fn DictionaryDraft.sheet(d: DictionaryDraft) -> DictionarySheet {
+    let is_new = d.original is .None
+    let verb = if is_new { "Add a" } else { "Edit" }
+    match d.kind {
+        .Replacement => DictionarySheet {
+            title: "$verb word", confirm: if is_new { "Add" } else { "Save" }
+            message: "Leave Heard empty for a word awaaz should simply know, like a name or a product."
+            heard_title: "Heard", written_title: "Written as", heard_prompt: "Any spelling", written_prompt: "Flickr"
+            preview_hint: "The word will show here.", key: if is_new { "dictionary.addWord" } else { "dictionary.editWord" }
+        }
+        .Snippet => DictionarySheet {
+            title: "$verb snippet", confirm: if is_new { "Add" } else { "Save" }
+            message: "Say the words and awaaz types the text in their place."
+            heard_title: "Say", written_title: "Expands to", heard_prompt: "my email", written_prompt: "name@example.com"
+            preview_hint: "What you say and what lands will show here.", key: if is_new { "dictionary.addSnippet" } else { "dictionary.editSnippet" }
+        }
+    }
+}

@@ -94,6 +94,14 @@ pub fn Calendar.at_hour(c: Calendar, ms: i64, hour: u64) -> i64 { c.from_wall(c.
 
 pub fn Calendar.date(c: Calendar, ms: i64) -> std.time.Date { std.time.civil_from_days(c.day_number(ms)) }
 
+/// The whole months from `from_ms` to `to_ms`, which is not before it.
+pub fn Calendar.months_between(c: Calendar, from_ms: i64, to_ms: i64) -> i64 {
+    let (from, to) = (c.date(from_ms), c.date(to_ms))
+    let months = (to.year.to_i64() - from.year.to_i64()) * 12 + to.month.to_i64() - from.month.to_i64()
+    let is_short = to.day.to_i64() < from.day.to_i64() || to.day.to_i64() == from.day.to_i64() && floor_mod(c.wall_ms(to_ms), DAY_MS) < floor_mod(c.wall_ms(from_ms), DAY_MS)
+    if is_short { months - 1 } else { months }
+}
+
 /// "Tuesday, October 6".
 pub fn Calendar.long_day(c: Calendar, ms: i64) -> str {
     let date = c.date(ms)

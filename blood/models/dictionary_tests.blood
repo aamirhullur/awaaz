@@ -1,0 +1,317 @@
+namespace awaaz.models
+
+// ADR 0013 D225
+const LATE_MORNING: i64 = 1_791_106_860_000
+
+fn d_row(heard: str, written: str) -> DictionaryRow { DictionaryRow.new(heard, written) }
+
+fn from_history(heard: str, written: str, origin: awaaz.store.ReplacementOrigin, created_at_ms: Option<i64>, app: Option<str>, fired: i64) -> DictionaryRow {
+    let row = d_row(heard, written)
+    row.history = .Some(DictionaryRow.History { origin, created_at_ms, app_name: app.clone(), fired_count: .Some(fired) })
+    row
+}
+
+fn british() -> Calendar { Calendar { zone: time.TimeZone.utc(), style: .British } }
+
+fn heard_sides(rows: [DictionaryRow]) -> Vec<str> { rows[0..].to_vec().map { row => row.heard.clone() } }
+
+fn heard_at(rows: [DictionaryRow], places: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    for place in places { out.push(rows[place].heard.clone()) }
+    out
+}
+
+fn sample_vocabulary() -> awaaz.store.Vocabulary {
+    awaaz.store.Vocabulary {
+        words: ["GRDB", "awaaz"], replacements: [a_rule("tech tips", "tech debt"), a_rule("a carrot", "Acare")]
+        snippets: [awaaz.core.Snippet { trigger: "my email", text: "name@example.com" }, awaaz.core.Snippet { trigger: "meeting link", text: "https://meet.example/name" }]
+    }
+}
+
+test "words join the replacements with matching sides" {
+    let rows = replacement_rows(sample_vocabulary(), [], [])
+    assert rows == [d_row("a carrot", "Acare"), d_row("awaaz", "awaaz"), d_row("GRDB", "GRDB"), d_row("tech tips", "tech debt")]
+    assert [row.is_word() for row in rows] == [false, true, true, false]
+}
+
+test "an identity replacement shows once beside the same word" {
+    let stored = awaaz.store.Vocabulary { words: ["tech tips"], replacements: [a_rule("tech tips", "tech tips"), a_rule("gonna", "gonna")] }
+    assert replacement_rows(stored, [], []) == [d_row("gonna", "gonna"), d_row("tech tips", "tech tips")]
+}
+
+test "a word and a replacement with the same heard side keep apart IDs" { assert d_row("grdb", "grdb").id() != d_row("grdb", "GRDB").id() }
+
+test "snippets are sorted by what is said" { assert heard_sides(snippet_rows(sample_vocabulary())) == ["meeting link", "my email"] }
+
+fn set_edit(spoken: str, written: str) -> DictionaryEdit { DictionaryEdit.SetReplacement { spoken: spoken.clone(), written: written.clone() } }
+fn say_edit(trigger: str, text: str) -> DictionaryEdit { DictionaryEdit.SetSnippet { trigger: trigger.clone(), text: text.clone() } }
+
+struct EditCase { old: Option<DictionaryRow>, new: Option<DictionaryRow>, expected: Vec<DictionaryEdit> }
+
+fn alone(old: Option<DictionaryRow>) -> Vec<DictionaryRow> { if old is .Some(row) { [row.clone()] } else { [] } }
+
+test "saving a Replacements row" {
+    let tips = d_row("tech tips", "tech debt")
+    let grdb = d_row("grdb", "grdb")
+    let cases: Vec<EditCase> = [
+        // ADR 0009 D113
+        EditCase { old: .None, new: .Some(d_row("Claude", "Claude")), expected: [.AddWord("Claude")] }
+        EditCase { old: .None, new: .Some(d_row(" Claude ", "")), expected: [.AddWord("Claude")] }
+        EditCase { old: .None, new: .Some(d_row("gee are dee bee", "GRDB")), expected: [set_edit("gee are dee bee", "GRDB")] }
+        EditCase { old: .None, new: .Some(d_row("  ", "x")), expected: [] }
+        EditCase { old: .Some(tips.clone()), new: .Some(d_row("tech tips", "tech-debt")), expected: [set_edit("tech tips", "tech-debt")] }
+        EditCase { old: .Some(tips.clone()), new: .Some(d_row("tech dips", "tech debt")), expected: [.RemoveReplacement("tech tips"), set_edit("tech dips", "tech debt")] }
+        // ADR 0009 D114
+        EditCase { old: .Some(tips.clone()), new: .Some(d_row("tech tips", "tech tips")), expected: [.RemoveReplacement("tech tips"), .AddWord("tech tips")] }
+        EditCase { old: .Some(grdb.clone()), new: .Some(d_row("grdb", "GRDB")), expected: [.RemoveWord("grdb"), .RemoveReplacement("grdb"), set_edit("grdb", "GRDB")] }
+        EditCase { old: .Some(grdb.clone()), new: .Some(d_row("GRDB", "GRDB")), expected: [.RemoveWord("grdb"), .RemoveReplacement("grdb"), .AddWord("GRDB")] }
+        EditCase { old: .Some(grdb.clone()), new: .Some(d_row("grdb", " grdb ")), expected: [] }
+        EditCase { old: .Some(tips.clone()), new: .Some(d_row("", "tech debt")), expected: [] }
+        // ADR 0009 D115
+        EditCase { old: .Some(grdb.clone()), new: .None, expected: [.RemoveWord("grdb"), .RemoveReplacement("grdb")] }
+        EditCase { old: .Some(tips.clone()), new: .None, expected: [.RemoveReplacement("tech tips")] }
+    ]
+    for one in cases { assert replacement_edits(one.old, one.new, alone(one.old))? == one.expected }
+}
+
+fn taken(heard: str) -> Result<Vec<DictionaryEdit>, DictionaryTaken> { .Err(DictionaryTaken { heard: heard.clone() }) }
+
+test "a heard side another row has is refused" {
+    let rows = replacement_rows(awaaz.store.Vocabulary { words: ["GRDB"], replacements: [a_rule("gonna", "going to"), a_rule("tech tips", "tech debt")] }, [], [])
+    assert (try replacement_edits(.Some(d_row("tech tips", "tech debt")), .Some(d_row(" gonna ", "tech debt")), rows)) == taken("gonna")
+    assert (try replacement_edits(.None, .Some(d_row("GRDB", "grdb")), rows)) == taken("GRDB")
+    assert DictionaryTaken { heard: "gonna" }.message() == "\"gonna\" is already in the dictionary."
+}
+
+// ADR 0009 D116
+test "keeping the heard side is never refused" {
+    let replacement = d_row("grdb", "GRDB")
+    assert replacement_edits(.Some(replacement.clone()), .Some(d_row("grdb", "GRDB!")), [d_row("grdb", "grdb"), replacement.clone()])? == [set_edit("grdb", "GRDB!")]
+}
+
+test "saving a Snippets row" {
+    let mail = d_row("my email", "a@b.c")
+    let cases: Vec<EditCase> = [
+        EditCase { old: .None, new: .Some(mail.clone()), expected: [say_edit("my email", "a@b.c")] }
+        EditCase { old: .None, new: .Some(d_row("my email", "")), expected: [] }
+        EditCase { old: .None, new: .Some(d_row("", "a@b.c")), expected: [] }
+        EditCase { old: .Some(mail.clone()), new: .Some(d_row("my email", "d@e.f")), expected: [say_edit("my email", "d@e.f")] }
+        EditCase { old: .Some(mail.clone()), new: .Some(d_row("work email", "a@b.c")), expected: [.RemoveSnippet("my email"), say_edit("work email", "a@b.c")] }
+        EditCase { old: .Some(mail.clone()), new: .Some(mail.clone()), expected: [] }
+        EditCase { old: .Some(mail.clone()), new: .None, expected: [.RemoveSnippet("my email")] }
+    ]
+    for one in cases { assert snippet_edits(one.old, one.new, alone(one.old))? == one.expected }
+}
+
+test "what another snippet has to be said is refused" {
+    let rows = snippet_rows(sample_vocabulary())
+    let link = "https://meet.example/name"
+    assert (try snippet_edits(.Some(d_row("meeting link", link)), .Some(d_row("my email", link)), rows)) == taken("my email")
+    assert (try snippet_edits(.None, .Some(d_row("my email", "x@y.z")), rows)) == taken("my email")
+}
+
+fn slack_row() -> DictionaryRow { from_history("Etme", "Aetme", .Learned, .Some(LATE_MORNING), .Some("Slack"), 6) }
+fn tips_row() -> DictionaryRow { from_history("tech tips", "tech debt", .Typed, .Some(LATE_MORNING), .None, 2) }
+
+fn fired_record(spoken: str, written: str, origin: awaaz.store.ReplacementOrigin, at: Option<i64>, app: Option<str>, fired: i64) -> awaaz.store.ReplacementRecord {
+    let record = rule_record(spoken, written, origin, at, app)
+    record.fired_count = fired
+    record
+}
+
+test "learned and typed rows carry their history" {
+    let rows = replacement_rows(
+        awaaz.store.Vocabulary { words: ["GRDB"], replacements: [a_rule("Etme", "Aetme"), a_rule("a carrot", "Acare"), a_rule("tech tips", "tech debt")], learned: ["Etme"] }
+        [
+            fired_record("Etme", "Aetme", .Learned, .Some(LATE_MORNING), .Some("Slack"), 6), fired_record("a carrot", "Acare", .Typed, .None, .None, 31)
+            fired_record("tech tips", "tech debt", .Typed, .Some(LATE_MORNING), .None, 2)
+        ]
+        []
+    )
+    assert heard_sides(rows) == ["a carrot", "Etme", "GRDB", "tech tips"]
+    assert [row.is_learned() for row in rows] == [false, true, false, false]
+    assert [row.fired() ?? "" for row in rows] == ["Changed 31 takes", "Changed 6 takes", "", "Changed 2 takes"]
+    assert rows[1] == slack_row()
+    assert rows[3] == tips_row()
+    assert rows[2].history == .None
+}
+
+fn source_of(origin: awaaz.store.ReplacementOrigin, at: Option<i64>, app: Option<str>) -> str {
+    from_history("Etme", "Aetme", origin, at, app, 0).source(LATE_MORNING, british()) ?? ""
+}
+
+test "source says who added a row and when" {
+    let yesterday = LATE_MORNING - DAY_MS - HOUR_MS
+    assert slack_row().source(LATE_MORNING, british()) == .Some("Learned in Slack, today 09:41")
+    assert source_of(.Learned, .Some(yesterday), .None) == "Learned, yesterday 08:41"
+    assert source_of(.Learned, .Some(yesterday), .Some("")) == "Learned, yesterday 08:41"
+    assert tips_row().source(LATE_MORNING, british()) == .Some("Added by you, today 09:41")
+    assert source_of(.Typed, .Some(LATE_MORNING - 2 * DAY_MS), .None) == "Added by you, Fri 2 Oct"
+    assert source_of(.Typed, .Some(LATE_MORNING - 365 * DAY_MS), .None) == "Added by you, Sat, 4 Oct 2025"
+    assert source_of(.Typed, .None, .None) == "Added by you"
+    assert source_of(.Learned, .None, .Some("Slack")) == "Learned in Slack"
+    assert d_row("GRDB", "GRDB").source(LATE_MORNING, british()) == .None
+}
+
+// ADR 0009 D117
+test "a word a fix added says so and lists as learned" {
+    let rows = replacement_rows(awaaz.store.Vocabulary { words: ["5TROX", "abaz", "aevon"] }, [], [
+        awaaz.store.WordRecord { word: "5TROX", origin: .Some(.Learned), heard: .Some("5 trox"), created_at_ms: .Some(LATE_MORNING), app_name: .Some("Tern Pad") }
+        awaaz.store.WordRecord { word: "abaz" }
+        awaaz.store.WordRecord { word: "aevon", origin: .Some(.Typed), created_at_ms: .Some(LATE_MORNING) }
+    ])
+    assert heard_sides(rows) == ["5TROX", "abaz", "aevon"]
+    assert (rows[0].source(LATE_MORNING, british()) is .Some(source) && source.starts_with("Learned in Tern Pad, today "))
+    assert rows[1].source(LATE_MORNING, british()) == .None
+    assert (rows[2].source(LATE_MORNING, british()) is .Some(source) && source.starts_with("Added by you, today "))
+    assert [DictionaryTab.Learned.includes(row) for row in rows] == [true, false, false]
+    for row in rows { assert row.fired() == .None }
+    // ADR 0009 D118
+    assert replacement_edits(.Some(rows[0].clone()), .None, rows)? == [DictionaryEdit.RemoveLearnedWord("5TROX"), DictionaryEdit.RemoveLearned("5TROX")]
+    assert replacement_edits(.Some(rows[2].clone()), .None, rows)? == [DictionaryEdit.RemoveWord("aevon"), DictionaryEdit.RemoveReplacement("aevon")]
+}
+
+test "fired counts one take in the singular" { assert from_history("Etme", "Aetme", .Learned, .None, .None, 1).fired() == .Some("Changed 1 take") }
+
+test "Learned shows only the learned rows" {
+    let rows = [slack_row(), tips_row(), d_row("GRDB", "GRDB")]
+    assert [DictionaryTab.All.includes(row) for row in rows] == [true, true, true]
+    assert [DictionaryTab.Learned.includes(row) for row in rows] == [true, false, false]
+    assert [DictionaryTab.Snippets.includes(row) for row in rows] == [false, false, false]
+    assert [DictionaryTab.NeverLearn.includes(row) for row in rows] == [false, false, false]
+    assert [tab.title() for tab in DictionaryTab.EVERY] == ["All", "Learned", "Snippets", "Never learn"]
+}
+
+test "each tab counts what the search matches" {
+    let pairs = [awaaz.core.NeverLearnPair.new("four", "for", .UndoneTwice, .None), awaaz.core.NeverLearnPair.new("Etme", "Etma", .Removed, .None)]
+    let expected: [(str, [u64; 4]); 3] = [("", [3, 1, 2, 2]), ("etme", [1, 1, 0, 1]), ("name", [0, 0, 2, 0])]
+    for (query, counts) in expected {
+        assert DictionaryListing.make([slack_row(), tips_row(), d_row("GRDB", "GRDB")], snippet_rows(sample_vocabulary()), pairs, DictionaryView { query: query.clone() }).counts == counts
+    }
+}
+
+test "removing a learned row puts its pair on never learn" {
+    let rows = [slack_row(), tips_row()]
+    assert replacement_edits(.Some(slack_row()), .None, rows)? == [DictionaryEdit.RemoveLearned("Etme")]
+    assert replacement_edits(.Some(tips_row()), .None, rows)? == [DictionaryEdit.RemoveReplacement("tech tips")]
+}
+
+test "editing a learned row makes it typed" {
+    let rows = [slack_row(), tips_row()]
+    // ADR 0009 D119
+    assert replacement_edits(.Some(slack_row()), .Some(d_row("Etme", "Aetme Inc")), rows)? == [set_edit("Etme", "Aetme Inc")]
+    assert replacement_edits(.Some(slack_row()), .Some(d_row("Etma", "Aetme")), rows)? == [DictionaryEdit.RemoveReplacement("Etme"), set_edit("Etma", "Aetme")]
+    // ADR 0009 D120
+    assert replacement_edits(.Some(slack_row()), .Some(d_row("Etme", " Aetme ")), rows)?.is_empty()
+}
+
+fn row_heard(m: VocabularyModel, heard: str) -> Option<DictionaryRow> {
+    for row in m.replacement_rows { if row.heard == heard { return .Some(row.clone()) } }
+    .None
+}
+
+test "a removed learned row lands on never learn and an edited one turns typed" {
+    provide { Machine } {
+        let desk = Desk.new()?
+        defer desk.release()
+        desk.store.learn_replacement(a_rule("etme", "Aetme"), awaaz.store.FixPlace { app_name: .Some("Slack") }, LATE_MORNING)?
+        desk.store.learn_replacement(a_rule("post grass", "Postgres"), awaaz.store.FixPlace {}, LATE_MORNING)?
+        desk.store.learn_replacement(a_rule("cube cuddle", "kubectl"), awaaz.store.FixPlace {}, LATE_MORNING)?
+        desk.store.set_replacement(a_rule("sequel", "SQL"), LATE_MORNING)?
+        let model = VocabularyModel {}
+        model.reload(.Some(desk.store))
+
+        model.apply(.Some(desk.store), replacement_edits(row_heard(model, "etme"), .None, model.replacement_rows)?, LATE_MORNING)
+        assert [pair.heard.clone() for pair in model.vocabulary.never_learn] == ["etme"]
+        assert model.health.removed == 1
+        assert why(model.vocabulary.never_learn[0], LATE_MORNING, british()).starts_with("Removed, today")
+
+        model.apply(.Some(desk.store), replacement_edits(row_heard(model, "post grass"), .Some(d_row("post grass", "PostgreSQL")), model.replacement_rows)?, LATE_MORNING)
+        assert (row_heard(model, "post grass") is .Some(row) && row.written == "PostgreSQL" && !row.is_learned())
+
+        // ADR 0009 D121
+        model.remove_all_learned(.Some(desk.store))
+        assert heard_sides(model.replacement_rows) == ["post grass", "sequel"]
+        assert [pair.heard.clone() for pair in model.vocabulary.never_learn] == ["etme"]
+
+        let pair = model.never_learn[0].clone()
+        model.remove_never_learn(.Some(desk.store), pair)
+        assert model.vocabulary.never_learn.is_empty()
+        assert model.error == .None
+    }
+}
+
+test "never learn reads why a pair is there" {
+    let pairs = never_learn_rows(awaaz.store.Vocabulary { never_learn: [
+        awaaz.core.NeverLearnPair.new("Etme", "Aetme", .Removed, .None), awaaz.core.NeverLearnPair.new("Dhruv", "Druv", .UndoneTwice, .Some(LATE_MORNING - 2 * DAY_MS))
+    ] })
+    assert [pair.heard.clone() for pair in pairs] == ["dhruv", "etme"]
+    assert [why(pair, LATE_MORNING, british()) for pair in pairs] == ["Undone twice, Fri 2 Oct", "Removed"]
+}
+
+test "the health line reads its counts in order" {
+    let health = awaaz.store.LearnHealth { learned: 6, undone: 2, removed: 1, put_back: 1, fired: 17, reverted: 1, since_ms: .Some(LATE_MORNING - 3 * DAY_MS) }
+    assert ["${one.0} ${one.1}" for one in other_counts(health)] == ["2 undone", "1 removed", "17 fired", "1 reverted"]
+    assert health_lead(health, LATE_MORNING, british()) == .Some("Since learning came on, Thu 1 Oct:")
+    assert health_lead(awaaz.store.LearnHealth {}, LATE_MORNING, british()) == .None
+}
+
+fn draft_rows() -> Vec<DictionaryRow> { [d_row("a carrot", "Acare"), d_row("awaaz", "awaaz")] }
+
+fn drafted(kind: DictionaryDraft.Kind, heard: str, written: str) -> DictionaryDraft { DictionaryDraft { kind, original: .None, heard: heard.clone(), written: written.clone() } }
+
+fn problem(p: DictionaryDraft.Problem) -> Result<Vec<DictionaryEdit>, DictionaryDraft.Problem> { .Err(p.clone()) }
+
+test "an empty draft is incomplete and previews nothing" {
+    let draft = DictionaryDraft.new(.Replacement)
+    assert (try draft.edits(draft_rows())) == problem(.Incomplete)
+    assert draft.preview() == .None
+    assert DictionaryDraft.Problem.Incomplete.message() == .None
+}
+
+test "written alone is a word in any spelling" {
+    let draft = drafted(.Replacement, "", "  Parakeet ")
+    assert draft.edits(draft_rows())? == [DictionaryEdit.AddWord("Parakeet")]
+    assert draft.preview() == .Some((Option.None, "Parakeet"))
+}
+
+test "heard alone is the same word" { assert drafted(.Replacement, "GRDB", "").edits(draft_rows())? == [DictionaryEdit.AddWord("GRDB")] }
+
+test "both sides make a replacement with a struck heard preview" {
+    let draft = drafted(.Replacement, "flicker", "Flickr")
+    assert draft.edits(draft_rows())? == [set_edit("flicker", "Flickr")]
+    assert draft.preview() == .Some((Option.Some("flicker"), "Flickr"))
+}
+
+test "a heard side another row has is refused with its line" {
+    assert (try drafted(.Replacement, "a carrot", "Acarey").edits(draft_rows())) == problem(.Taken("a carrot"))
+    assert DictionaryDraft.Problem.Taken("a carrot").message() == .Some("\"a carrot\" is already in the dictionary.")
+}
+
+test "editing a word starts with any spelling and unchanged cannot save" {
+    let draft = DictionaryDraft.editing(.Replacement, d_row("awaaz", "awaaz"))
+    assert draft.heard.is_empty()
+    assert draft.written == "awaaz"
+    assert (try draft.edits(draft_rows())) == problem(.Unchanged)
+}
+
+test "editing a replacement in place keeps its heard side" {
+    let draft = DictionaryDraft.editing(.Replacement, d_row("a carrot", "Acare"))
+    draft.written = "Acare H"
+    assert draft.edits(draft_rows())? == [set_edit("a carrot", "Acare H")]
+}
+
+test "a snippet needs both sides" {
+    let draft = drafted(.Snippet, "my email", "")
+    assert (try draft.edits([])) == problem(.Incomplete)
+    draft.written = "name@example.com"
+    assert draft.edits([])? == [say_edit("my email", "name@example.com")]
+    assert draft.preview() == .Some((Option.Some("my email"), "name@example.com"))
+}
+
+test "renaming a snippet removes the old trigger" {
+    let snippet = d_row("my email", "name@example.com")
+    let draft = DictionaryDraft.editing(.Snippet, snippet)
+    draft.heard = "email"
+    assert draft.edits([snippet])? == [DictionaryEdit.RemoveSnippet("my email"), say_edit("email", "name@example.com")]
+}

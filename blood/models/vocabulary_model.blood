@@ -1,0 +1,142 @@
+namespace awaaz.models
+
+/// The Dictionary page: its rows as the store holds them, and what of them it lists.
+pub struct VocabularyModel {
+    pub vocabulary: awaaz.store.Vocabulary = awaaz.store.Vocabulary {}
+    pub records: Vec<awaaz.store.ReplacementRecord> = []
+    pub word_records: Vec<awaaz.store.WordRecord> = []
+    pub health: awaaz.store.LearnHealth = awaaz.store.LearnHealth {}
+    pub error: Option<str> = .None
+    pub shown: DictionaryView = DictionaryView {}
+    // ADR 0011 D213
+    pub replacement_rows: Vec<DictionaryRow> = []
+    pub snippet_rows: Vec<DictionaryRow> = []
+    pub never_learn: Vec<awaaz.core.NeverLearnPair> = []
+    pub listing: DictionaryListing = DictionaryListing {}
+    pub learn_summary: DictionaryLearnSummary = .HowTo
+    pub learned_count: u64 = 0
+}
+
+pub fn VocabularyModel.reload(mut m: VocabularyModel, store: Option<view awaaz.store.TakeStore>) needs { awaaz.db.Db } {
+    let .Some(open) = store else {
+        m.vocabulary = awaaz.store.Vocabulary {}
+        m.records = []
+        m.word_records = []
+        m.health = awaaz.store.LearnHealth {}
+        m.derive_rows()
+        return
+    }
+    m.took(try { m.read(open)? })
+}
+
+pub fn VocabularyModel.word_count(m: VocabularyModel) -> u64 { m.replacement_rows.len() }
+
+/// "1 word", "1,204 words".
+pub fn VocabularyModel.subtitle(m: VocabularyModel) -> str { if m.word_count() == 1 { "1 word" } else { "${grouped(m.word_count().to_i64())} words" } }
+
+pub fn VocabularyModel.is_searching(m: VocabularyModel) -> bool { !awaaz.core.is_blank(m.shown.query) }
+
+pub fn VocabularyModel.set_tab(mut m: VocabularyModel, tab: DictionaryTab) {
+    m.shown.tab = tab
+    m.derive_listing()
+}
+
+pub fn VocabularyModel.set_query(mut m: VocabularyModel, query: str) {
+    m.shown.query = query.clone()
+    m.derive_listing()
+}
+
+pub fn VocabularyModel.set_filter(mut m: VocabularyModel, filter: DictionaryFilter) {
+    m.shown.filter = filter
+    m.derive_listing()
+}
+
+pub fn VocabularyModel.set_sort(mut m: VocabularyModel, sort: DictionarySort) {
+    m.shown.sort = sort
+    m.derive_listing()
+}
+
+/// Makes the edits in the store and lists what is then there; without a store, nothing.
+pub fn VocabularyModel.apply(mut m: VocabularyModel, store: Option<view awaaz.store.TakeStore>, edits: [DictionaryEdit], now_ms: i64) needs { awaaz.db.Db } {
+    let .Some(open) = store else { return }
+    for edit in edits {
+        m.took(try {
+            make_edit(open, edit, now_ms)?
+            m.read(open)?
+        })
+    }
+}
+
+priv fn make_edit(store: awaaz.store.TakeStore, edit: DictionaryEdit, now_ms: i64) needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    match edit {
+        .AddWord(word) => {
+            let word = awaaz.core.trimmed(word)
+            if !word.is_empty() { store.add_word(word.to_owned(), now_ms)? }
+        }
+        .RemoveWord(word) => store.remove_word(word)?
+        .RemoveLearnedWord(word) => store.remove_learned_word(word, now_ms)?
+        .SetReplacement { spoken, written } => {
+            let (spoken, written) = (awaaz.core.trimmed(spoken), awaaz.core.trimmed(written))
+            if !spoken.is_empty() && !written.is_empty() { store.set_replacement(awaaz.core.Replacement { spoken: spoken.to_owned(), written: written.to_owned() }, now_ms)? }
+        }
+        .RemoveReplacement(spoken) => store.remove_replacement(spoken)?
+        .RemoveLearned(spoken) => store.remove_replacement_on_page(spoken, true, now_ms)?
+        .SetSnippet { trigger, text } => {
+            let (trigger, text) = (awaaz.core.trimmed(trigger), awaaz.core.trimmed(text))
+            if !trigger.is_empty() && !text.is_empty() { store.set_snippet(awaaz.core.Snippet { trigger: trigger.to_owned(), text: text.to_owned() })? }
+        }
+        .RemoveSnippet(trigger) => store.remove_snippet(trigger)?
+    }
+}
+
+// ADR 0009 D62
+/// Takes back a word a fix added.
+pub fn VocabularyModel.undo_added_word(mut m: VocabularyModel, store: Option<view awaaz.store.TakeStore>, word: str, heard: str, now_ms: i64) needs { awaaz.db.Db } {
+    let .Some(open) = store else { return }
+    m.took(try {
+        open.undo_added_word(word, heard, now_ms)?
+        m.read(open)?
+    })
+}
+
+/// Lets a pair be learned again.
+pub fn VocabularyModel.remove_never_learn(mut m: VocabularyModel, store: Option<view awaaz.store.TakeStore>, pair: awaaz.core.NeverLearnPair) needs { awaaz.db.Db } {
+    let .Some(open) = store else { return }
+    m.took(try {
+        open.remove_never_learn(pair.heard, pair.written)?
+        m.read(open)?
+    })
+}
+
+// ADR 0009 D63
+pub fn VocabularyModel.remove_all_learned(mut m: VocabularyModel, store: Option<view awaaz.store.TakeStore>) needs { awaaz.db.Db } {
+    let .Some(open) = store else { return }
+    m.took(try {
+        open.remove_learned_replacements()?
+        m.read(open)?
+    })
+}
+
+priv fn VocabularyModel.took(mut m: VocabularyModel, result: Result<(), awaaz.store.TakeStoreError>) {
+    m.error = match result { .Ok(_) => .None, .Err(e) => .Some("Vocabulary could not be saved: $e") }
+}
+
+priv fn VocabularyModel.read(mut m: VocabularyModel, store: awaaz.store.TakeStore) needs { awaaz.db.Db } fails { awaaz.store.TakeStoreError } {
+    m.vocabulary = store.vocabulary()?
+    m.records = store.replacement_records()?
+    m.word_records = store.word_records()?
+    m.health = store.learn_health()?
+    m.derive_rows()
+}
+
+priv fn VocabularyModel.derive_rows(mut m: VocabularyModel) {
+    m.replacement_rows = replacement_rows(m.vocabulary, m.records, m.word_records)
+    m.never_learn = never_learn_rows(m.vocabulary)
+    m.snippet_rows = snippet_rows(m.vocabulary)
+    m.learn_summary = DictionaryLearnSummary.make(m.health, m.records, m.replacement_rows, m.never_learn.len())
+    m.learned_count = 0
+    for row in m.replacement_rows { if row.is_learned() { m.learned_count += 1 } }
+    m.derive_listing()
+}
+
+priv fn VocabularyModel.derive_listing(mut m: VocabularyModel) { m.listing = DictionaryListing.make(m.replacement_rows, m.snippet_rows, m.never_learn, m.shown) }
