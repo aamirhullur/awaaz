@@ -29,8 +29,10 @@ Usage: script/verify.py [tests] [thread] [address] [--jobs N] [--force] [--dry-r
 
 import argparse
 import concurrent.futures
+import contextlib
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -866,6 +868,81 @@ def self_test():
     ]:
         if tests_ran(text) != wanted:
             problems.append(f"self-test: {label}: counted as {'run' if not wanted else 'not run'}")
+    return problems + verdict_self_test() + hang_self_test()
+
+
+# ADR 0014 D144
+def verdict_self_test():
+    """`verify` with a stand-in for the build and the bundle, for each way a bundle can end: only a
+    run that passed may count, and any other must drop the pass an earlier run left behind."""
+    ran = "\u2714 Test run with 3 tests in 1 suite passed after 0.1 seconds.\n"
+    missed = "\u2718 Test run with 3 tests in 1 suite failed after 0.1 seconds with 1 issue.\n"
+    problems = []
+    real = {name: globals()[name] for name in ("Bundles", "CACHE", "ROOT", "key", "bounded")}
+    for label, check, status, log, wanted in [
+        ("a pass", "tests", 0, ran, True),
+        ("failed tests", "tests", 1, missed, False),
+        ("failed tests under a sanitizer with no report", "thread", 1, missed, False),
+        ("a sanitizer report in a run that passed", "thread", 0, ran + MARKERS["thread"], False),
+        ("a hang", "tests", None, "", False),
+        ("no test ran", "tests", 0, "", False),
+    ]:
+        class StandIn:
+            def __init__(self, scratch, flags):
+                pass
+
+            def run(self, name, filters, path, limit, extra=None):
+                Path(path).write_text(log)
+                return status, 0.1, 0
+
+        class Built:
+            TIMED_OUT, LEFT_RUNNING = real["bounded"].TIMED_OUT, real["bounded"].LEFT_RUNNING
+            limit = staticmethod(real["bounded"].limit)
+
+            @staticmethod
+            def run(command, seconds, **options):
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as folder:
+            globals().update(Bundles=StandIn, bounded=Built, CACHE=Path(folder, "cache"),
+                             ROOT=Path(folder), key=lambda *_: "digest")
+            args = argparse.Namespace(skip=[], only=[], force=True, dry_run=False, jobs=1)
+            shown = io.StringIO()
+            try:
+                remember(check, "digest", 1)
+                with contextlib.redirect_stdout(shown):
+                    good = verify(check, args, None, {"AwaazCoreTests": {"type": "test"}}, "")
+                kept = passed(check, "digest")
+            finally:
+                globals().update(real)
+        if good != wanted or kept != wanted:
+            problems.append(f"self-test: {label}: verify says {'pass' if good else 'fail'} and "
+                            f"{'keeps' if kept else 'drops'} the earlier pass:\n{shown.getvalue()}")
+    return problems
+
+
+# ADR 0014 D144
+def hang_self_test():
+    """A bundle that never ends is stopped at the limit with the process it started."""
+    bundles = object.__new__(Bundles)
+    bundles.command = lambda name, filters=(): ["/bin/sh", "-c", "sleep 60 & echo $!; wait"]
+    bundles.environment = lambda name: dict(os.environ)
+    real = globals()["stacks"]
+    globals()["stacks"] = lambda pids, path: None
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder, "hang.log")
+            status, seconds, _ = bundles.run("AwaazCoreTests", [], log, 1)
+            child = int(log.read_text())
+    finally:
+        globals()["stacks"] = real
+    problems = []
+    if status is not None or seconds > 20:
+        problems.append(f"self-test: a hung bundle ended with {status} after {seconds:.0f} s")
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(child)], text=True,
+                           capture_output=True).stdout.strip()
+    if state and not state.startswith("Z"):
+        problems.append("self-test: a hung bundle left the process it started running")
     return problems
 
 
