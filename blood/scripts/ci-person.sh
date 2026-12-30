@@ -88,16 +88,28 @@ person see "Set up" 15
 person click "Set up"
 person see "Two permissions"
 shot permissions
-part "Both permissions are given, as in System Settings"
-allow Microphone
+part "The microphone is allowed when macOS asks"
+person click "Allow"
+sleep 2
+shot microphone-asked
+"$work/person" texts | grep "says" | head -30
+person click "Allow" || person click "OK"
+sleep 2
+shot microphone-allowed
+part "Accessibility: its button, then the switch of System Settings, which needs a password here"
+person click "Allow"
+sleep 3
+shot accessibility-asked
 allow Accessibility
 sudo killall tccd 2> /dev/null
 sleep 2
-# Coming back from System Settings.
-open -a Finder
-sleep 1
-open "$app"
-sleep 3
+# macOS tells a running app of the switch, but not of a grant written like this, so it starts anew.
+pkill -f "MacOS/Awaaz-Blood"
+pkill -x "System Settings"
+sleep 2
+start
+person click "Set up"
+person see "Two permissions"
 shot permissions-given
 person click "Continue"
 if ! person see "Your key" 5; then
