@@ -75,6 +75,11 @@ start
 check "it runs" runs
 shot start
 runs || exit 1
+"$work/person" texts
+[ -n "$("$work/person" texts 2> /dev/null | grep -v "not read")" ] || { echo "the screen cannot be read here" >&2; exit 1; }
+# macOS asks for the sound of other apps first, as it does for the Swift app.
+person click "Allow"
+sleep 1
 person see "Set up" 15
 person click "Set up"
 person see "Two permissions"

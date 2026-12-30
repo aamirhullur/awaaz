@@ -136,7 +136,7 @@ pub fn Desk.follow_item(mut d: Desk, mut shown: Option<awaaz.appkit.MeetingLabel
     if std.mem.take(mut d.meeting.panel.wants_menu) { Surface.click_menu() }
     let label = d.app.look(d.meeting.panel.is_open).meeting
     if label == shown { return }
-    if label is .Some(meeting) { Surface.show_meeting(meeting, "") } else { Surface.show_item(status_icon(d.app.status()), "", "awaaz") }
+    if label is .Some(meeting) { Surface.show_meeting(meeting, "") } else { Surface.show_item(status_icon(d.app.status()), "Blood", "awaaz in Blood") }
     if label.is_some() != shown.is_some() { Surface.attach_menu(label is .None) }
     shown = label
 }

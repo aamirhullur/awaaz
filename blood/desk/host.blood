@@ -197,7 +197,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         let icon = status_icon(d.app.status())
         if icon != shown.icon {
             shown.icon = icon
-            if shown_meeting is .None { Surface.show_item(icon, "", "awaaz") }
+            if shown_meeting is .None { Surface.show_item(icon, "Blood", "awaaz in Blood") }
         }
         if changed { show_menu(mut d, mut shown.menu) }
         // ADR 0011 D386

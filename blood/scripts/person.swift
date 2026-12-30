@@ -1,6 +1,7 @@
 // A person at the Mac: reads the screen by its text, and uses the real pointer and keyboard. Only for GitHub's runners.
 //   person see TEXT [SECONDS] | gone TEXT [SECONDS] | texts | click TEXT [NTH] | right-of TEXT DX | click-at X Y | down KEY | up KEY | tap KEY[+KEY...] | type TEXT | shot FILE
 import AppKit
+import CoreML
 import Vision
 
 struct Found { let text: String; let box: CGRect }
@@ -21,11 +22,18 @@ func picture() -> CGImage? {
 
 /// Where a text is on the screen, in its points from the top left.
 func read(_ wanted: String? = nil) -> [Found] {
-    guard let image = picture() else { return [] }
+    guard let image = picture() else {
+        print("  no picture of the screen")
+        return []
+    }
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
-    try? VNImageRequestHandler(cgImage: image).perform([request])
+    // The virtual Mac's graphics and neural engine refuse the work.
+    for (stage, devices) in (try? request.supportedComputeStageDevices) ?? [:] {
+        for one in devices { if case .cpu = one { request.setComputeDevice(one, for: stage) } }
+    }
+    do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { print("  the screen was not read: \(error)") }
     var out: [Found] = []
     for line in request.results ?? [] {
         guard let best = line.topCandidates(1).first else { continue }
