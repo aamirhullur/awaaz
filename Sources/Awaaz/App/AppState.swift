@@ -787,11 +787,7 @@ final class AppState {
 
     static var isHeadlessLaunch: Bool {
         // ADR 0012 D1
-        [
-            "--replay", "--transcribe", "--transcribe-list", "--listen", "--export-takes",
-            "--export-vocabulary", "--import-vocabulary", "--remove-words", "--read-screen",
-        ]
-        .contains { argument(after: $0) != nil } || CommandLine.arguments.contains("--prewarm")
+        LaunchFlag.startsJob(CommandLine.arguments)
     }
 
     static var historyDayOffsetAtLaunch: Int? {
