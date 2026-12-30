@@ -258,7 +258,10 @@ test "a write the disk refuses fails" {
     provide { Machine } {
         let desk = Desk.new()?
         defer desk.release()
-        let array = JsonArrayFile { path: "/dev/full", file: std.sys.Fs.open_mode_os(std.path.OsPath.from_str("/dev/full"), .Append, 0o600)?, writer: JsonWriter.exporting() }
+        // A file open for reading refuses every write; macOS has no /dev/full.
+        let path = desk.path("read-only")
+        std.sys.write_text(path, "")?
+        let array = JsonArrayFile { path: path.clone(), file: std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Read, 0o600)?, writer: JsonWriter.exporting() }
         defer array.release()
         array.writer.open(91)
         array.writer.item()
