@@ -44,6 +44,10 @@ extension OffscreenUI {
             card("leftOnClipboard") { $0.phase = .leftOnClipboard },
             card("clipboardFallback") { $0.phase = .clipboardFallback },
             card("password field") { $0.phase = .error(PreviewPhase.passwordFieldCaption) },
+            card("microphone gone") { $0.phase = .delivered(.rejected, cutShort: true) },
+            card("microphone gone, nothing heard") {
+                $0.phase = .error(PreviewPhase.cutShortUnheardCaption)
+            },
             pill("armed") { $0.phase = .armed },
             pill("listening") { $0.phase = .listening },
             pill("listening, locked", shows: ["lockBadge"]) {

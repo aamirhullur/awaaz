@@ -14,14 +14,18 @@ final class ScriptedSource: CaptureSource {
         var starts = 0
         var stops = 0
         var entered = 0
+        var heldBack: [CapturedBuffer] = []
     }
 
     private let state = Mutex(State())
     private let gate: DispatchSemaphore?
+    // ADR 0003 D232
+    private let stopGate: DispatchSemaphore?
     private let fails: Bool
 
-    init(holdsStart: Bool = false, fails: Bool = false) {
+    init(holdsStart: Bool = false, holdsStop: Bool = false, fails: Bool = false) {
         gate = holdsStart ? DispatchSemaphore(value: 0) : nil
+        stopGate = holdsStop ? DispatchSemaphore(value: 0) : nil
         self.fails = fails
     }
 
@@ -51,13 +55,26 @@ final class ScriptedSource: CaptureSource {
     }
 
     func stop() {
+        // ADR 0003 D72
+        let (sink, last) = state.withLock { state in
+            defer { state.heldBack = [] }
+            return (state.sink, state.heldBack)
+        }
+        for buffer in last { sink?(buffer) }
+        stopGate?.wait()
         state.withLock {
             $0.sink = nil
             $0.stops += 1
         }
     }
 
+    func holdBack(_ buffer: CapturedBuffer) {
+        state.withLock { $0.heldBack.append(buffer) }
+    }
+
     func releaseStart() { gate?.signal() }
+
+    func releaseStop() { stopGate?.signal() }
 
     func deliver(_ buffer: CapturedBuffer) {
         state.withLock { $0.sink }?(buffer)

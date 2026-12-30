@@ -115,7 +115,8 @@ import Testing
                 }
             }
         let (stream, continuation) = AsyncStream<CapturedBuffer>.makeStream()
-        let output = CaptureStream(into: continuation, bridged: true)
+        let output = CaptureStream(into: continuation)
+        output.move(bridged: true)
         for index in 0..<max(bridge.count, headset.count) {
             if index < bridge.count { output.receive(bridge[index], from: .bridge) }
             if index < headset.count { output.receive(headset[index], from: .microphone) }

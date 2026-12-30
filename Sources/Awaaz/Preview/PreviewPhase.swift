@@ -31,6 +31,7 @@ enum PreviewPhase: Equatable {
     static let carryDuration: Duration = .seconds(10)
     static let notCopiedCaption = "The text could not be copied"
     static let nothingToCopyCaption = "Nothing to copy"
+    static let cutShortUnheardCaption = "The microphone went away. Nothing was heard."
 
     static func afterUndo(_ outcome: UndoOutcome) -> PreviewPhase {
         switch outcome {
@@ -40,8 +41,10 @@ enum PreviewPhase: Equatable {
         }
     }
 
-    static func delivered(_ delivery: Delivery) -> PreviewPhase {
-        switch delivery {
+    static func delivered(_ delivery: Delivery, cutShort: Bool = false) -> PreviewPhase {
+        // ADR 0001 D81
+        if cutShort { return .error(cutShortCaption(delivery)) }
+        return switch delivery {
         case .refused: .error(passwordFieldCaption)
         case .rejected: .error(notCopiedCaption)
         case .clipboard: .clipboardFallback
@@ -50,6 +53,17 @@ enum PreviewPhase: Equatable {
         case .pasted: .inserted
         case .held: .inserted
         }
+    }
+
+    private static func cutShortCaption(_ delivery: Delivery) -> String {
+        let ending =
+            switch delivery {
+            case .refused: "Not inserted in a password field."
+            case .rejected: "Your words could not be copied."
+            case .clipboard, .carried: "Your words are copied."
+            case .landed, .pasted, .held: "Your words are inserted."
+            }
+        return "The microphone went away. \(ending)"
     }
 
     func caption(rawMode: Bool) -> String {
