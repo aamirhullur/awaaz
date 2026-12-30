@@ -48,6 +48,17 @@ public final class CaptureStream: Sendable {
         }
     }
 
+    // ADR 0003 D234
+    private struct Silence {
+        var cause: Interruption
+        let since: UInt64
+
+        func unheard(until end: UInt64) -> Duration {
+            let gap = AVAudioTime.seconds(forHostTime: end - min(end, since))
+            return cause.unheard(in: .seconds(gap))
+        }
+    }
+
     private struct State {
         var handover: BridgeHandover?
         var bridgedBefore: Double = 0
@@ -59,6 +70,9 @@ public final class CaptureStream: Sendable {
         // ADR 0003 D40
         var voiceThrough: UInt64 = 0
         var noise = NoiseFloor()
+        var silence: Silence?
+        // ADR 0003 D235
+        var missed: Duration = .zero
         var isFinished = false
         var outbox: [CapturedBuffer] = []
     }
@@ -99,6 +113,33 @@ public final class CaptureStream: Sendable {
         state.withLock { ($0.sentThrough, $0.voiceThrough) }
     }
 
+    var hasSent: Bool {
+        state.withLock { $0.sentFrames > 0 }
+    }
+
+    // ADR 0003 D234
+    var interruption: Interruption? {
+        state.withLock { $0.silence?.cause }
+    }
+
+    // ADR 0003 D234
+    func breakOff(for cause: Interruption, at now: UInt64) {
+        state.withLock { state in
+            guard state.silence == nil else {
+                if cause == .loss { state.silence?.cause = .loss }
+                return
+            }
+            guard cause == .loss || state.sentFrames > 0 else { return }
+            state.silence = Silence(
+                cause: cause, since: state.sentThrough > 0 ? state.sentThrough : now)
+        }
+    }
+
+    // ADR 0003 D235
+    func missed(by end: UInt64) -> Duration {
+        state.withLock { $0.missed + ($0.silence?.unheard(until: end) ?? .zero) }
+    }
+
     var bridgedSeconds: Double {
         state.withLock { $0.bridgedBefore + ($0.handover?.bridgedSeconds ?? 0) }
     }
@@ -107,6 +148,8 @@ public final class CaptureStream: Sendable {
     func lose(_ source: Source) {
         state.withLock { state in
             guard !state.isFinished, var handover = state.handover else { return }
+            let before = state.sentFrames
+            defer { resume(after: before, in: &state) }
             for (buffer, origin) in handover.lose(source == .bridge ? .bridge : .headset) {
                 send(buffer, from: origin == .bridge ? .bridge : .microphone, in: &state)
             }
@@ -129,6 +172,8 @@ public final class CaptureStream: Sendable {
     func receive(_ captured: CapturedBuffer, from source: Source) {
         let ends = state.withLock { state -> Bool in
             guard !state.isFinished else { return false }
+            let before = state.sentFrames
+            defer { resume(after: before, in: &state) }
             guard var handover = state.handover else {
                 send(captured, from: source, in: &state)
                 return false
@@ -149,6 +194,15 @@ public final class CaptureStream: Sendable {
         if ends {
             DispatchQueue.global(qos: .userInitiated).async(execute: bridgeEnded)
         }
+    }
+
+    // ADR 0003 D235
+    private func resume(after frames: AVAudioFramePosition, in state: inout State) {
+        guard let silence = state.silence, state.sentFrames > frames else { return }
+        let sent = AVAudioTime.hostTime(
+            forSeconds: Double(state.sentFrames - frames) / Self.format.sampleRate)
+        state.missed += silence.unheard(until: state.sentThrough - min(state.sentThrough, sent))
+        state.silence = nil
     }
 
     // ADR 0003 D46
