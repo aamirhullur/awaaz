@@ -92,14 +92,17 @@ part "The microphone is allowed when macOS asks"
 person click "Allow"
 sleep 2
 shot microphone-asked
-"$work/person" texts | grep "says" | head -30
-person click "Allow" || person click "OK"
+# The dialog's own Allow stands beside its Don't Allow; the page behind has buttons of that name too.
+person right-of "t Allow" 174
 sleep 2
 shot microphone-allowed
 part "Accessibility: its button, then the switch of System Settings, which needs a password here"
 person click "Allow"
 sleep 3
 shot accessibility-asked
+person click "Open System Settings"
+sleep 3
+shot accessibility-settings
 allow Accessibility
 sudo killall tccd 2> /dev/null
 sleep 2
