@@ -77,6 +77,25 @@ struct BridgeHandover {
         return held.map { ($0, .headset) }
     }
 
+    // ADR 0003 D228
+    mutating func lose(_ source: Source) -> [(CapturedBuffer, Source)] {
+        switch (phase, source) {
+        case (.live, _):
+            return []
+        case (.waiting(_, let held), .bridge):
+            return goLive(sending: held).send
+        case (.bridging, .bridge):
+            let held = onset.held
+            phase = .live(resumeAt: bridgeEnd)
+            onset = Onset()
+            return live(held)
+        case (_, .headset):
+            phase = .bridging
+            onset = Onset()
+            return []
+        }
+    }
+
     private mutating func bridged(
         _ buffer: CapturedBuffer, start: UInt64
     ) -> (CapturedBuffer, Source) {
@@ -193,7 +212,7 @@ extension BridgeHandover {
 
         // ADR 0003 D35
         private var start: UInt64?
-        private var held: [CapturedBuffer] = []
+        private(set) var held: [CapturedBuffer] = []
         // ADR 0003 D36
         private var zeros = 0
 

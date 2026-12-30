@@ -50,6 +50,28 @@ public struct AudioDevices: Sendable {
         return fallback
     }
 
+    // ADR 0003 D230
+    static func next(priority: [String], without left: Set<String>) -> AudioDevice? {
+        next(priority: priority, without: left, from: inputs(), lidClosed: isLidClosed)
+    }
+
+    static func next(
+        priority: [String], without left: Set<String>, from devices: [AudioDevice], lidClosed: Bool
+    ) -> AudioDevice? {
+        let hearing = devices.filter { device in
+            guard !left.contains(device.uid) else { return false }
+            return switch device.transport {
+            case .builtIn: !lidClosed
+            case .virtual: priority.contains(device.uid) || priority.contains(device.name)
+            default: true
+            }
+        }
+        let builtInFirst =
+            hearing.filter { $0.transport == .builtIn }
+            + hearing.filter { $0.transport != .builtIn }
+        return pick(priority: priority, from: builtInFirst, lidClosed: lidClosed)
+    }
+
     // ADR 0003 D159
     /// The Mac's own microphone to bridge the start of a take on `device`, for a Bluetooth headset only. Nil while the lid is closed.
     public static func bridge(for device: AudioDevice?) -> AudioDevice? {

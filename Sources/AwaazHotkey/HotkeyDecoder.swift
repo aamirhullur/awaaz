@@ -22,6 +22,8 @@ public struct HotkeyDecoder: Sendable, Equatable {
         case lockEnded
         // ADR 0004 D32
         case spent
+        // ADR 0004 D88
+        case ended
     }
 
     private var state = State.idle
@@ -30,7 +32,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
     public var isHeld: Bool {
         switch state {
         case .idle, .tapped, .locked: false
-        case .holding, .escaped, .locking, .lockEnded, .spent: true
+        case .holding, .escaped, .locking, .lockEnded, .spent, .ended: true
         }
     }
 
@@ -61,7 +63,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
 
     /// Whether Escape counts, which is when the take needs the tap to see keystrokes.
     public var watchesEscape: Bool {
-        isHeld || isLocked
+        state != .ended && (isHeld || isLocked)
     }
 
     /// Decodes an edge, or nil when it does not change the take.
@@ -79,6 +81,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
                 case .holding, .escaped: .escaped
                 case .locking, .lockEnded, .spent: .spent
                 case .idle, .tapped, .locked: .idle
+                case .ended: .ended
                 }
             return .escape
         case .otherKey:
@@ -96,6 +99,16 @@ public struct HotkeyDecoder: Sendable, Equatable {
         }
     }
 
+    // ADR 0004 D88
+    /// The take ended by itself, so no key says anything about it any more, the one still held included.
+    public mutating func endTake() {
+        switch state {
+        case .holding, .locking, .lockEnded: state = .ended
+        case .locked: state = .idle
+        case .idle, .tapped, .escaped, .spent, .ended: break
+        }
+    }
+
     // ADR 0004 D73
     /// The tap that saw the key go down stopped, so its release never comes. Returns what the take should hear.
     public mutating func forgetPress() -> HotkeyEvent? {
@@ -106,7 +119,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
         case .locking:
             state = .locked
             return nil
-        case .lockEnded, .spent:
+        case .lockEnded, .spent, .ended:
             state = .idle
             return nil
         case .idle, .tapped, .locked:
@@ -150,7 +163,7 @@ public struct HotkeyDecoder: Sendable, Equatable {
         case .locking:
             state = .locked
             return nil
-        case .lockEnded, .spent:
+        case .lockEnded, .spent, .ended:
             state = .idle
             return nil
         case .holding(let pressedAt) where time - pressedAt <= Self.tapLimit:

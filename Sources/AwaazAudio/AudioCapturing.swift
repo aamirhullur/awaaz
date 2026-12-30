@@ -13,6 +13,12 @@ public protocol AudioCapturing: Sendable {
     func start(
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
     ) async throws -> AsyncStream<CapturedBuffer>
+    // ADR 0003 D225
+    /// `start(device:pressed:preRoll:)` for a take that carries on with the next microphone of `priority` when one goes away or refuses, telling `moved` which.
+    func start(
+        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
+        moved: @escaping @Sendable (AudioDevice) -> Void
+    ) async throws -> AsyncStream<CapturedBuffer>
     /// Keeps `device` open between takes, or closes the one kept open when nil. A no-op while a take runs.
     func keepReady(on device: AudioDevice?) async
     /// Stops capturing and ends the stream. Returns what the take ran on, or nil when nothing was running.
@@ -35,6 +41,13 @@ extension AudioCapturing {
         device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool
     ) async throws -> AsyncStream<CapturedBuffer> {
         try await start(device: device, pressed: pressed)
+    }
+
+    public func start(
+        device: AudioDevice?, pressed: ContinuousClock.Instant, preRoll: Bool, priority: [String],
+        moved: @escaping @Sendable (AudioDevice) -> Void
+    ) async throws -> AsyncStream<CapturedBuffer> {
+        try await start(device: device, pressed: pressed, preRoll: preRoll)
     }
 
     public func keepReady(on device: AudioDevice?) async {}
