@@ -7,6 +7,9 @@ pub extern service AlertSys {
     @objc("setInformativeText:") priv fn set_informative(a: Obj, s: Obj)
     @objc("setAlertStyle:") priv fn set_style(a: Obj, style: u64)
     @objc("addButtonWithTitle:") priv fn add_button(a: Obj, title: Obj) -> Obj
+    @objc("window") priv fn window(a: Obj) -> Obj
+    @objc("setLevel:") priv fn set_level(window: Obj, level: i64)
+    @objc("setTitle:") priv fn set_title(item: Obj, title: Obj)
     @objc("runModal") priv fn run_modal(a: Obj) -> i64
     @objc("beginSheetModalForWindow:completionHandler:") priv fn begin_sheet(a: Obj, window: Obj, done: objc.OnceBlock<fn(i64) -> ()>)
     @objc_block("once") priv fn sheet_block(f: i64 -> ()) -> objc.OnceBlock<fn(i64) -> ()>
@@ -44,6 +47,26 @@ priv fn add_menu_keys(menu: Obj, mut out: Vec<MenuKey>) needs { Objc, AlertSys }
     }
 }
 
+/// Has the app's own menu say the app's name; Blood names it after the first window opened.
+pub fn name_app_menu(name: str) needs { Objc, AppSys, AlertSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let .Some(menu) = AlertSys.main_menu(app()) else { return }
+    let .Some(first) = AlertSys.item_at(menu, 0) else { return }
+    let .Some(inner) = AlertSys.submenu(first) else { return }
+    for i in 0..AlertSys.item_count(inner) {
+        let .Some(item) = AlertSys.item_at(inner, i) else { continue }
+        match text_or_none(AlertSys.key_equivalent(item)) ?? "" {
+            "h" => if (text_or_none(AlertSys.title(item)) ?? "") != "Hide Others" { AlertSys.set_title(item, ns("Hide $name")) }
+            "q" => AlertSys.set_title(item, ns("Quit $name"))
+            _ => {}
+        }
+    }
+}
+
+/// `NSModalPanelWindowLevel`.
+priv const MODAL_PANEL_LEVEL: i64 = 8
+
 /// `NSAlertFirstButtonReturn`; the next button is one more.
 priv const FIRST_BUTTON: i64 = 1000
 
@@ -63,6 +86,10 @@ pub fn alert(title: str, message: Option<str>, buttons: [str]) -> i64 needs { Ob
         AlertSys.begin_sheet(a, window, done)
         objc.once_block_release(move done)
         AlertSys.run_modal_for(shown, window)
-    } else { AlertSys.run_modal(a) }
+    } else {
+        // The app may not be in front yet, and another app's window would hide it.
+        AlertSys.set_level(AlertSys.window(a), MODAL_PANEL_LEVEL)
+        AlertSys.run_modal(a)
+    }
     code - FIRST_BUTTON
 }

@@ -44,16 +44,20 @@ start() { open --stdout "$out/app.out" --stderr "$out/app-$number.err" "$app" "$
 allow() {
   local db="/Library/Application Support/com.apple.TCC/TCC.db"
   if [ "$1" = Microphone ]; then db="$HOME$db"; fi
-  sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,flags) VALUES('kTCCService$1','$id',0,2,4,1,0)" || echo "  not granted: $1"
+  # Who the app is, as its signature says.
+  codesign -d -r- "$app" 2> /dev/null | sed -n 's/^.*designated => //p' > "$work/who"
+  csreq -r "=$(cat "$work/who")" -b "$work/who.bin"
+  sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,csreq,flags,indirect_object_identifier) VALUES('kTCCService$1','$id',0,2,4,1,X'$(xxd -p "$work/who.bin" | tr -d '\n')',0,'UNUSED')" || echo "  not granted: $1"
+  sudo sqlite3 "$db" "SELECT service,client,client_type,auth_value,auth_reason,auth_version,length(csreq),flags FROM access WHERE service='kTCCService$1'"
 }
-# Says a sentence out loud into the Mac's input while the key is held.
+# Says a sentence out loud into the Mac's input between two taps of the key, which is how a new install listens.
 dictate() {
-  "$work/person" down ropt
+  "$work/person" tap ropt
   sleep 1
   [ -z "${2:-}" ] || shot "$2"
   say -v Samantha "$1"
   sleep 0.6
-  "$work/person" up ropt
+  "$work/person" tap ropt
 }
 
 part "The Mac"
@@ -88,8 +92,12 @@ part "Both permissions are given, as in System Settings"
 allow Microphone
 allow Accessibility
 sudo killall tccd 2> /dev/null
-killall tccd 2> /dev/null
-sleep 4
+sleep 2
+# Coming back from System Settings.
+open -a Finder
+sleep 1
+open "$app"
+sleep 3
 shot permissions-given
 person click "Continue"
 if ! person see "Your key" 5; then
@@ -180,7 +188,7 @@ part "Every tab of Settings"
 person click "Settings"
 sleep 1
 "$work/person" texts
-for tab in General Microphone Models Meetings Writing Updates Keys; do
+for tab in General Microphone Models History Keys; do
   if "$work/person" click "$tab"; then sleep 1; shot "settings-$tab"; fi
 done
 part "A shortcut is recorded in Settings"

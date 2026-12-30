@@ -307,6 +307,7 @@ priv fn drive(mut d: Desk, hands: Hands, mut later: Later, pipe: awaaz.appkit.Ev
     let runner = ui.app.Runner.open<WinId, Msg>()
     defer runner.close()
     if !open_loop(mut runner, mut d, pipe) { return false }
+    awaaz.appkit.name_app_menu("Awaaz-Blood")
     if run.root is .None && !may_open_beside() { return true }
     let _ = awaaz.appkit.set_activation_policy(if run.root is .None && d.app.stored.shows_in_dock { .Regular } else { .Accessory })
     let bar = Bar.open(pipe, run.root is .None)

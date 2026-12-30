@@ -14,7 +14,9 @@ func windows() -> [(pid_t, CGRect)] {
         guard let pid = one[kCGWindowOwnerPID as String] as? pid_t, (one[kCGWindowAlpha as String] as? Double ?? 1) > 0,
             let bounds = one[kCGWindowBounds as String] as? NSDictionary, let box = CGRect(dictionaryRepresentation: bounds)
         else { return nil }
-        // The menu bar's own strip and the pill's empty edges cover nothing a person looks for.
+        // The Dock and the window server have clear windows over everything.
+        let owner = one[kCGWindowOwnerName as String] as? String ?? ""
+        if ["Dock", "Window Server", "WindowManager", "Notification Center"].contains(owner) { return nil }
         return (pid, box)
     }
 }
@@ -80,14 +82,28 @@ func seen() -> [Found] {
     _ = run("/usr/sbin/screencapture", ["-x", "-m", base + ".png"])
     // Small letters are read better when they are larger.
     _ = run("/usr/bin/sips", ["-Z", "3840", base + ".png"])
+    // White letters on blue are read only from the negative.
+    if let image = NSImage(contentsOfFile: base + ".png")?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+        let c = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    {
+        let all = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        c.draw(image, in: all)
+        c.setBlendMode(.difference)
+        c.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        c.fill(all)
+        if let negative = c.makeImage() { try? NSBitmapImageRep(cgImage: negative).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: base + "-n.png")) }
+    }
+    defer { try? FileManager.default.removeItem(atPath: base + "-n.png") }
     var lines: [(String, CGRect)] = []
     var last = ""
-    for row in run("/opt/homebrew/bin/tesseract", [base + ".png", "-", "--psm", "11", "tsv"]).split(separator: "\n").dropFirst() {
+    let rows = [base + ".png", base + "-n.png"].flatMap { file in run("/opt/homebrew/bin/tesseract", [file, "-", "--psm", "11", "tsv"]).split(separator: "\n").dropFirst().map { file + "\t" + $0 } }
+    for named in rows {
+        let row = named.split(separator: "\t", maxSplits: 1)[1]
         let cells = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         guard cells.count == 12, !cells[11].trimmingCharacters(in: .whitespaces).isEmpty, let x = Double(cells[6]), let y = Double(cells[7]), let w = Double(cells[8]), let h = Double(cells[9]) else { continue }
         let scale = max(screen.width, screen.height) / 3840
         let box = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
-        let line = cells[2...4].joined(separator: ".")
+        let line = String(named.prefix(base.count + 6)) + cells[2...4].joined(separator: ".")
         if line == last { lines[lines.count - 1] = (lines[lines.count - 1].0 + " " + cells[11], lines[lines.count - 1].1.union(box)) } else { lines.append((cells[11], box)) }
         last = line
     }
