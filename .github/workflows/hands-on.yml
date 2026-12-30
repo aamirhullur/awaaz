@@ -1,0 +1,58 @@
+name: Hands on
+
+# Not for main. Drives the real app on a GitHub Mac, for pull requests 70, 72, 74, 77, 78 and 79.
+on:
+  push:
+    branches: [claude/project-thread-dwsogl]
+    paths:
+      - "script/hands-on/**"
+      - ".github/workflows/hands-on.yml"
+
+concurrency:
+  group: hands-on
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  drive:
+    runs-on: xcode-27
+    timeout-minutes: 110
+    env:
+      AWAAZ_SIGN_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Loopback microphone
+        run: |
+          brew install --cask blackhole-2ch blackhole-16ch || true
+          ls /Library/Audio/Plug-Ins/HAL || true
+          sudo killall coreaudiod || true
+          sleep 5
+      - name: Python
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -q pyobjc-framework-ApplicationServices pyobjc-framework-Quartz pyobjc-framework-Cocoa pyobjc-framework-CoreAudio
+          "$RUNNER_TEMP/py/bin/python" -c "import AppKit, ApplicationServices, CoreAudio, Quartz"
+      # The dev flavor is the real app with no test mode. Its build refuses ad hoc signing, and a runner has no other identity.
+      - name: Build the real app
+        run: |
+          sed -i '' 's/&& \[ "$FLAVOR" != "e2e" \]; then/\&\& [ "$FLAVOR" = "prod" ]; then/' script/build.sh
+          git diff --stat
+          AWAAZ_FLAVOR=dev AWAAZ_BUNDLE_MODELS=0 AWAAZ_DIST_DIR="$RUNNER_TEMP/dist" script/build.sh
+      - name: Drive it
+        timeout-minutes: 75
+        run: |
+          caffeinate -dimsu &
+          "$RUNNER_TEMP/py/bin/python" script/hands-on/drive.py "$RUNNER_TEMP/hands-on" "$RUNNER_TEMP/dist/Awaaz Dev.app"
+      - name: Summary and logs
+        if: ${{ !cancelled() }}
+        run: |
+          cat "$RUNNER_TEMP/hands-on/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          log show --last 100m --info --predicate 'subsystem BEGINSWITH "com.razah.awaaz"' > "$RUNNER_TEMP/hands-on/app.log" || true
+      - name: Artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hands-on
+          path: ${{ runner.temp }}/hands-on
