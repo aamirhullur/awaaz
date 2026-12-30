@@ -62,6 +62,25 @@ pub fn app_path(executable: str) -> Option<str> {
     }
 }
 
+/// An app that plays sound now, and where it is.
+@derive(Eq, Show)
+pub struct PlayingApp { bundle_id: str, path: str }
+
+/// The apps among `processes` that play now, each once, without the process `own_pid`.
+pub fn PlayingApp.among(processes: [AudioProcess], own_pid: i32) -> Vec<PlayingApp> {
+    let out: Vec<PlayingApp> = []
+    for p in processes {
+        if !p.is_playing || p.pid == own_pid { continue }
+        // ADR 0003 D107
+        let is_web = p.bundle_id.starts_with(WEB_KIT)
+        let id = if is_web { SAFARI.clone() } else { p.app.clone() }
+        let path = if is_web { "/Applications/Safari.app" } else { app_path(p.executable) ?? continue }
+        if id.is_empty() || out.any({ one => one.bundle_id == id }) { continue }
+        out.push(PlayingApp { bundle_id: id, path })
+    }
+    out
+}
+
 /// What a press does about other audio.
 @derive(Eq, Show)
 pub enum MuteDecision {

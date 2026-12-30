@@ -35,6 +35,8 @@ fn PageMenu.add_when(mut m: PageMenu, title: str, checked: bool, enabled: bool, 
 
 fn PageMenu.divide(mut m: PageMenu) { if !m.entries.is_empty() { m.entries.push(.Separator) } }
 
+fn PageMenu.head(mut m: PageMenu, title: str) { m.entries.push(.Header(title.clone())) }
+
 /// A choice of the page's menu.
 fn Desk.page_menu_did(mut d: Desk, hands: Hands, id: i32) needs { DeskHost } {
     let at = (id - PAGE_MENU).to_u64()
@@ -271,6 +273,7 @@ pub fn Desk.settings_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.Sett
         .OpenUrl(url) => Outside.open_url(url)
         .ShowMenu(menu) => d.page_menu = .Some(d.settings_menu(menu))
         .StopRecordingKey | .StartRecordingKey | .RecordShortcut(_) | .ClearShortcut(_) => d.keys_did(hands, wish)
+        .ChooseOtherApp => if Outside.choose_app() is .Some((bundle_id, path)) { return d.settings_did(hands, .NeverMute { bundle_id: bundle_id.clone(), name: app_title(path) }) }
         .InstallSpeech => std.Log.info("not carried out yet: $wish")
     }
     d.look_up_apps()
@@ -288,14 +291,21 @@ fn Desk.settings_menu(d: Desk, asked: awaaz.screens.SettingsMenu) -> PageMenu ne
                 menu.add("Forget", false, .Settings(.ForgetMicrophone(uid.clone())))
             }
         }
-        // The apps that play now are not read yet, so the app in front before Awaaz is the one offered.
-        .NeverMute { listed } => if Outside.front() is .Some(front) && front.bundle_id is .Some(id) && !listed.contains(id) {
-            menu.add(front.name.clone() ?? id, false, .Settings(.NeverMute { bundle_id: id.clone(), name: front.name.clone() ?? id }))
+        .NeverMute { listed } => {
+            for app in Outside.playing_apps() {
+                if listed.contains(app.bundle_id) { continue }
+                if menu.entries.is_empty() { menu.head("Playing now") }
+                let name = app_title(app.path)
+                menu.add(name, false, .Settings(.NeverMute { bundle_id: app.bundle_id.clone(), name: name.clone() }))
+            }
+            menu.divide()
+            menu.add("Choose Other App...", false, .Settings(.ChooseOtherApp))
         }
         .CallApps => provide { AppsHere } {
             let more = awaaz.models.CallRuleRow.additions(d.app.stored.main.call_rules)
+            if !more.apps.is_empty() { menu.head("Call apps") }
             for row in more.apps { menu.add(row.name, false, .Settings(.SetCallRule { key: row.key.clone(), rule: .Ask })) }
-            menu.divide()
+            if !more.services.is_empty() { menu.head("In a browser") }
             for row in more.services { menu.add(row.name, false, .Settings(.SetCallRule { key: row.key.clone(), rule: .Ask })) }
         }
         .Languages(languages) => for one in languages { menu.add(one.name, d.app.locale() == one.identifier, .Settings(.ChooseLanguage(one.identifier.clone()))) }

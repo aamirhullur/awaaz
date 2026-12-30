@@ -225,13 +225,12 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
     fn start_at_login(on: bool) -> Option<str> { if (try awaaz.appkit.set_launch_at_login(on)) is .Err(why) { .Some(why.message.clone()) } else { .None } }
     fn show_in_dock(on: bool) { let _ = awaaz.appkit.set_activation_policy(if on { .Regular } else { .Accessory }) }
     fn choose_folder(message: str) -> Option<str> { awaaz.appkit.choose_folder(message, .None) }
+    fn playing_apps() -> Vec<awaaz.audio.PlayingApp> { awaaz.audio.PlayingApp.among(awaaz.capture.audio_processes(), s.own_pid) }
+    fn choose_app() -> Option<(str, str)> { awaaz.appkit.choose_app() }
     fn microphones() -> Vec<awaaz.audio.AudioDevice> { awaaz.capture.input_devices() }
     fn option_held() -> bool { awaaz.appkit.option_held() }
     fn app_name(bundle_id: str) -> Option<str> {
-        let path = awaaz.appkit.app_path(bundle_id)?
-        let file = std.path.file_name(path) ?? return .None
-        let end = if file.ends_with(".app") { file.len() - 4 } else { file.len() }
-        .Some(file[0..end].clone())
+        .Some(app_title(awaaz.appkit.app_path(bundle_id)?))
     }
     fn heard(event: awaaz.appkit.Event) -> Option<awaaz.live.CarryHeard> {
         match event.kind {

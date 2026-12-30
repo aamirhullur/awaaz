@@ -155,7 +155,7 @@ LEFT OUT
     Swift cancels a speaker step under way; here the step ends first and its result is dropped, and
     quitting waits for it.
     Whether an app on the microphone has a place in the Dock is not read: each may hold a call.
-  - The menu for Never mute offers only the app in front. The browsers for call rules are a fixed list.
+  - An app's name in Settings is its file's name, where Swift asks macOS for the name it shows.
   - Scrolling to a take from Today; app icons on the Mac.
   - Undo and copy as system-wide undo steps: cmd+z takes back the last delete only.
   - The screen and a call's window are read, and pages read the store, on the loop's own thread.
@@ -167,6 +167,8 @@ TO CHECK ON A MAC
   - Contents/Helpers/awaaz of the bundle: bundle.sh runs it once and wants "not running" (3). On Linux the
     same file in the same folders finds the socket's path by the Info.plist above it.
   - Recording: that the keys come to the local monitor and not to the window, and that the tap rests.
+  - Settings: that Add App lists the apps that play now, and that Choose Other App... shows /Applications and
+    lets only apps be picked. Core Audio and the frameworks of an app nobody listed are read on the loop.
   - The download: /usr/bin/aa, the redirect to GitHub's store, and the load after it. Quitting waits for
     the piece of the answer under way (up to a minute on a dead connection), and for a hash or unpacking.
   - A file from another app: CoreAudioFile (live_sound.blood) reads it as /dev/fd/<n>, which on macOS shares

@@ -109,3 +109,18 @@ test "a nested helper app resolves to the outermost app" {
     assert app_path(helper) == .Some("/Applications/Google Chrome.app")
     assert app_path("/usr/bin/afplay") == .None
 }
+
+test "the apps playing now are listed once each, WebKit's player as Safari, without Awaaz and what runs from no app" {
+    let music = "/Applications/Ember.app/Contents/MacOS/Ember"
+    let web = "/System/Library/Frameworks/WebKit.framework/com.apple.WebKit.GPU"
+    let all = [
+        AudioProcess { object: 1, pid: 10, bundle_id: "com.example.ember", executable: music, app: "com.example.ember", is_playing: true }
+        AudioProcess { object: 2, pid: 11, bundle_id: "com.example.ember.helper", executable: "/Applications/Ember.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper", app: "com.example.ember", is_playing: true }
+        AudioProcess { object: 3, pid: 12, bundle_id: "com.apple.WebKit.GPU", executable: web.clone(), is_playing: true }
+        AudioProcess { object: 4, pid: 13, bundle_id: "com.apple.WebKit.GPU", executable: web, is_playing: true }
+        AudioProcess { object: 5, pid: 14, bundle_id: "com.example.quiet", executable: "/Applications/Quiet.app/Contents/MacOS/Quiet", app: "com.example.quiet" }
+        AudioProcess { object: 6, pid: 15, bundle_id: "com.example.own", executable: "/Applications/Own.app/Contents/MacOS/Own", app: "com.example.own", is_playing: true }
+        AudioProcess { object: 7, pid: 16, bundle_id: "", executable: "/usr/bin/afplay", is_playing: true }
+    ]
+    assert PlayingApp.among(all, 15) == [PlayingApp { bundle_id: "com.example.ember", path: "/Applications/Ember.app" }, PlayingApp { bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" }]
+}

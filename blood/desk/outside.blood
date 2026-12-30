@@ -35,6 +35,10 @@ pub service Outside {
     fn show_in_dock(on: bool)
     /// The folder the person picks for an export, `.None` when they cancel. It waits for them.
     fn choose_folder(message: str) -> Option<str>
+    /// The apps that play sound now.
+    fn playing_apps() -> Vec<awaaz.audio.PlayingApp>
+    /// The app the person picks, its bundle identifier and path; `.None` when they cancel. It waits for them.
+    fn choose_app() -> Option<(str, str)>
     /// The microphones that are connected.
     fn microphones() -> Vec<awaaz.audio.AudioDevice>
     fn option_held() -> bool
@@ -64,6 +68,10 @@ pub struct PretendMac {
     pub starts_at_login: bool = false
     /// The folder an export goes to; `.None` cancels it.
     pub export_folder: Option<str> = .None
+    pub playing_apps: Vec<awaaz.audio.PlayingApp> = []
+    pub picked_app: Option<(str, str)> = .None
+    /// The apps on this Mac, by bundle identifier.
+    pub installed: Map<str, str> = Map.new()
     pub permissions: awaaz.models.Permissions = awaaz.models.Permissions { microphone: .Granted, accessibility: .Granted, speech: .Some(.Unsupported), has_apple_speech: false }
     /// The app in front, whose field the text goes to; an undo needs its name.
     pub front: Option<awaaz.take.FrontApp> = .None
@@ -124,7 +132,11 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     Outside, KeySide, MeetingSide, awaaz.audio.Players, awaaz.insert.KeyEvents, awaaz.insert.Pasteboard, awaaz.insert.FieldEditing, awaaz.insert.FocusReading, awaaz.insert.LandingFinding, awaaz.words.SpellChecking
     needs { std.sys.Fs, std.sys.Clock, std.Log }
 {
-    fn is_browser(app: str) -> bool { awaaz.core.Browsers.contains(app) }
+    fn is_browser(app: str) -> bool {
+        // The path of an app of the pretend Mac is its name in the end-to-end folder.
+        let known = awaaz.core.Browsers.new()
+        known.contains_at(app, std.sync.Shared.with_mutex(m, { mut p => if p.installed.get_cloned_str(app) is .Some(name) { .Some(std.path.join(p.root, "$name.app")) } else { .None } }))
+    }
     fn callers(apps: Set<str>) -> Vec<awaaz.models.CallApp.User> { [] }
     fn app_of(pid: i32) -> Option<awaaz.models.FrontApp> { .None }
     fn front_app() -> Option<awaaz.models.FrontApp> { .None }
@@ -178,9 +190,11 @@ pub layer Pretend(m: std.sync.Shared<std.sync.Mutex<PretendMac>>):
     }
     fn show_in_dock(on: bool) { noted(m, "dock $on") }
     fn choose_folder(message: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => p.export_folder.clone() }) }
+    fn playing_apps() -> Vec<awaaz.audio.PlayingApp> { std.sync.Shared.with_mutex(m, { mut p => p.playing_apps.clone() }) }
+    fn choose_app() -> Option<(str, str)> { std.sync.Shared.with_mutex(m, { mut p => p.picked_app.clone() }) }
     fn microphones() -> Vec<awaaz.audio.AudioDevice> { [] }
     fn option_held() -> bool { false }
-    fn app_name(bundle_id: str) -> Option<str> { .None }
+    fn app_name(bundle_id: str) -> Option<str> { std.sync.Shared.with_mutex(m, { mut p => p.installed.get_cloned_str(bundle_id) }) }
 
     fn make(audio: [u8]) -> u64 fails { awaaz.audio.PlayerError } { 1 }
     fn current_time(player: u64) -> f64 { 0.0 }
@@ -283,15 +297,13 @@ pub layer PretendReading(m: std.sync.Shared<std.sync.Mutex<PretendMac>>): awaaz.
 }
 
 /// The apps the Settings page names.
-layer AppsHere: awaaz.models.InstalledApps needs { Outside } {
+layer AppsHere: awaaz.models.InstalledApps needs { Outside, MeetingSide } {
     fn name(bundle_id: str) -> Option<str> { Outside.app_name(bundle_id) }
-    fn is_browser(bundle_id: str) -> bool {
-        for one in BROWSERS { if one == bundle_id { return true } }
-        false
-    }
+    fn is_browser(bundle_id: str) -> bool { MeetingSide.is_browser(bundle_id) }
 }
 
-/// Swift asks the system which apps open web pages; until this one does, the common browsers.
-const BROWSERS: [str; 8] = [
-    "com.apple.Safari", "com.google.Chrome", "org.mozilla.firefox", "company.thebrowser.Browser", "com.microsoft.edgemac", "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"
-]
+/// An app's name from its path.
+fn app_title(path: str) -> str {
+    let file = std.path.file_name(path) ?? return path.clone()
+    if file.ends_with(".app") { file[0..file.len() - 4].clone() } else { file.clone() }
+}

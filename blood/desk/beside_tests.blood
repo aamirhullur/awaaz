@@ -334,3 +334,59 @@ test "with Don't keep the last take goes when the app quits" {
         assert counts == [1, 0]
     }
 }
+
+fn settings_lines(mut d: Desk, rig: Rig, move msg: awaaz.screens.SettingsMsg) -> Vec<str> needs { DeskHost } {
+    d.settings_did(rig.hands, msg)
+    let out: Vec<str> = []
+    if std.mem.take(mut d.page_menu) is .Some(menu) {
+        for entry in menu.entries { match entry { .Action(one) => out.push(one.title.clone()), .Header(text) => out.push("# $text"), .Separator => out.push("-"), _ => {} } }
+    }
+    out
+}
+
+test "the menus of Settings offer what plays now, another app, and the call apps, and a Chromium app is a browser" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        // What tells a Chromium browser that is not listed.
+        let helpers = std.path.join(root, "Comet Trail.app/Contents/Frameworks/Trail.framework/Versions/1/Helpers")
+        std.sys.Fs.make_dir_all(helpers)?
+        let loader = std.sys.Fs.open("$helpers/app_mode_loader", .Truncate)?
+        defer std.sys.Fs.close_quiet(move loader)
+        std.sys.set_file_mode(loader, 0o755)?
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            std.sync.Shared.with_mutex(rig.mac, { mut m =>
+                m.playing_apps = [awaaz.audio.PlayingApp { bundle_id: "com.example.ember", path: "/Applications/Ember.app" }, awaaz.audio.PlayingApp { bundle_id: "com.apple.Safari", path: "/Applications/Safari.app" }]
+                m.picked_app = .Some(("com.example.trail", "/Applications/Comet Trail.app"))
+                for (id, name) in [("com.example.trail", "Comet Trail"), ("com.example.ember", "Ember"), ("us.zoom.xos", "zoom.us")] { m.installed.insert(id.clone(), name.clone()) }
+            })
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), a_start(root))
+            d.launch(rig.hands, [])
+            d.settings_did(rig.hands, .ShowTab(.Microphone))
+            d.open_page(rig.hands, .Settings)
+            assert settings_lines(mut d, rig, .NeverMuteMenu) == ["# Playing now", "Ember", "Safari", "-", "Choose Other App..."]
+            d.settings_did(rig.hands, .NeverMute { bundle_id: "com.example.ember", name: "Ember" })
+            assert settings_lines(mut d, rig, .NeverMuteMenu) == ["# Playing now", "Safari", "-", "Choose Other App..."]
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.playing_apps = [] })
+            assert settings_lines(mut d, rig, .NeverMuteMenu) == ["Choose Other App..."]
+
+            d.settings_did(rig.hands, .ChooseOtherApp)
+            assert d.app.stored.main.never_mute.map({ one => one.name.clone() }) == ["Ember", "Comet Trail"]
+            assert d.settings.apps.never_mute[0].note is .None
+            assert d.settings.apps.never_mute[1].note == .Some("Every tab keeps playing, videos too")
+            std.sync.Shared.with_mutex(rig.mac, { mut m => m.picked_app = .None })
+            d.settings_did(rig.hands, .ChooseOtherApp)
+            assert d.app.stored.main.never_mute.len() == 2
+
+            let calls = settings_lines(mut d, rig, .CallAppMenu)
+            assert calls[0..3] == ["# Call apps", "zoom.us", "# In a browser"]
+            // A browser is never kept without asking.
+            d.settings_did(rig.hands, .SetCallRule { key: "com.example.trail", rule: .Ask })
+            assert d.settings.apps.calls[0].options() == [.Ask, .Never]
+            d.release()
+        }
+        rig.release()
+    }
+}

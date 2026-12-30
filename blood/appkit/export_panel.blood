@@ -1,4 +1,4 @@
-/// The open panel that chooses where an export goes. Main thread only.
+/// The open panel that chooses where an export goes, or an app. Main thread only.
 namespace awaaz.appkit
 
 pub extern service PanelSys {
@@ -11,6 +11,11 @@ pub extern service PanelSys {
     @objc("setMessage:") priv fn set_message(p: Obj, s: Obj)
     @objc("runModal") priv fn run_modal(p: Obj) -> i64
     @objc("URL") priv fn url(p: Obj) -> Option<Obj>
+    @objc("setDirectoryURL:") priv fn set_directory(p: Obj, url: Obj)
+    @objc("setAllowsMultipleSelection:") priv fn set_many(p: Obj, v: bool)
+    @objc("setAllowedContentTypes:") priv fn set_types(p: Obj, types: Obj)
+    @objc("typeWithIdentifier:") priv fn type_named(c: Class, id: Obj) -> Option<Obj>
+    @objc("bundleWithURL:") priv fn bundle_at(c: Class, url: Obj) -> Option<Obj>
     @objc("performSelector:withObject:afterDelay:inModes:") priv fn perform_later(o: Obj, s: Sel, with: Option<Obj>, seconds: f64, modes: Obj)
 }
 
@@ -81,4 +86,26 @@ pub fn choose_folder(message: str, gives_up_after: Option<f64>) -> Option<str> n
     if PanelSys.run_modal(panel) != MODAL_OK { return .None }
     let .Some(url) = PanelSys.url(panel) else { return .None }
     text_or_none(AppSys.path(url))
+}
+
+/// An app the person picks: its bundle identifier and its path. None when they cancel.
+pub fn choose_app() -> Option<(str, str)> needs { Objc, AppSys, PanelSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    let panel = PanelSys.open_panel(PanelSys.ns_open_panel())
+    PanelSys.set_directory(panel, Objc.url_path(Objc.ns_url(), ns("/Applications")))
+    // By its name, for AppKit brings its framework along.
+    if Objc.class_named(c"UTType") is .Some(types) && PanelSys.type_named(types, ns("com.apple.application")) is .Some(app_type) {
+        let allowed = ns_array()
+        Objc.add(allowed, app_type)
+        PanelSys.set_types(panel, allowed)
+    }
+    PanelSys.set_many(panel, false)
+    PanelSys.set_directories(panel, false)
+    PanelSys.set_prompt(panel, ns("Add"))
+    activate_app()
+    if PanelSys.run_modal(panel) != MODAL_OK { return .None }
+    let url = PanelSys.url(panel)?
+    let bundle = PanelSys.bundle_at(AppSys.ns_bundle(), url)?
+    .Some((text_or_none(AppSys.bundle_id(bundle))?, text_or_none(AppSys.path(url))?))
 }

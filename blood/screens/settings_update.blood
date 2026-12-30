@@ -20,6 +20,8 @@ pub enum SettingsWish {
     OpenUrl(str)
     ShowMenu(SettingsMenu)
     InstallSpeech
+    /// Has the person pick an app and answers with `NeverMute`.
+    ChooseOtherApp
 }
 
 @derive(Eq, Show)
@@ -114,6 +116,7 @@ pub fn settings_update(mut page: SettingsPage, mut s: awaaz.app.AppState, store:
             if settings.locale != s.stored.main.locale { s.refresh_permissions() }
         }
         .InstallSpeech => wish = .InstallSpeech
+        .ChooseOtherApp => wish = .ChooseOtherApp
         .DownloadEnglish => s.start_english_download()
         .CallAppMenu => wish = .ShowMenu(.CallApps)
         .SetCallRule { key, rule } => settings.call_rules.insert(move key, rule)
