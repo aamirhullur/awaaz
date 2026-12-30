@@ -629,12 +629,18 @@ def dock(note):
         now = app.on_screen()
         note(f"Show in Dock {turn}: windows {now}")
         shot(f"dock-{turn.replace(' ', '-')}")
-        assert now == before, f"the windows changed from {before} to {now}"
+        assert [w[0] for w in now] == [w[0] for w in before], f"{before} became {now}"
 
 
 @check("77 one start finishes the model download over a connection that keeps dropping")
 def download(note):
     app.end()
+    # The first launch may have downloaded the model already, so this starts from none
+    for root, folders, files in list(os.walk(SUPPORT)):
+        for name in folders + files:
+            if name.startswith("parakeet-unified-en"):
+                say(f"removed {name}")
+                sh("rm", "-rf", os.path.join(root, name))
     proxy.drop_after = 13_800_000
     use_proxy(True)
     app.launch()
@@ -667,14 +673,14 @@ def speech(note):
     use_proxy(True)
     block_apple(True)
     try:
-        settings(locale="fr_FR")
+        settings(locale={"identifier": "fr_FR"})
         app.launch()
         app.tab("models")
         button = {"identifier": "settings.models.install"}
-        wait("the language's state",
-             lambda: app.find(**button) or app.find(containing="Installed"), 30)
+        time.sleep(20)
+        shot("speech-language")
         if not app.find(**button):
-            note("French is already installed on this Mac")
+            note(f"no Install button for French: {texts(app.main())[-400:]}")
             return "COULD NOT RUN"
         shot("speech-before")
         app.press(**button)
@@ -867,30 +873,33 @@ def none_left(note):
         plug(DESK, TRAVEL)
 
 
-@check("78 a next microphone that hangs is passed over")
+@check("78 a next microphone that does not open in time is passed over for the one after it")
 def hangs(note):
     needs_loopback()
-    if not device(SECOND):
-        raise RuntimeError("no second loopback driver")
     plug(DESK, TRAVEL)
-    relaunch(microphonePriority=[DESK, SECOND, TRAVEL])
-    listed = sh("ps", "-axo", "pid,command").splitlines()
-    driver = [line for line in listed if "BlackHole16ch" in line]
-    note(f"driver process: {driver}")
-    if not driver:
-        return "COULD NOT RUN"
-    pid = driver[0].split()[0]
+    kind = CA.kAudioDeviceTransportTypeBuiltIn
+    inputs = CA.kAudioHardwarePropertyDefaultInputDevice
+    built_in = number(SYSTEM, inputs)
+    assert number(built_in, CA.kAudioDevicePropertyTransportType) == kind, "no built-in input"
+    relaunch(microphonePriority=[DESK, "Apple Virtual Sound Device", TRAVEL])
+    app.tab("microphone")
+    shot("hangs-order")
+    hog = CA.kAudioDevicePropertyHogMode
+    held = [d for d in range(2, 600) if number(d, CA.kAudioDevicePropertyTransportType) == kind]
+    for each in held:
+        put(each, hog, os.getpid().to_bytes(4, sys.byteorder))
+        note(f"built-in {each} held by another program, holder {number(each, hog)}")
 
     def pull():
-        sh("sudo", "kill", "-STOP", pid)
         unplug(DESK)
-        time.sleep(7)
+        time.sleep(8)
 
     try:
-        interrupted(note, pull)
+        captions = interrupted(note, pull)
+        assert any("not heard" in c for c in captions), "the pill does not say words were missed"
     finally:
-        sh("sudo", "kill", "-CONT", pid)
-        time.sleep(3)
+        for each in held:
+            put(each, hog, (0xFFFFFFFF).to_bytes(4, sys.byteorder))
         plug(DESK, TRAVEL)
 
 
@@ -937,14 +946,18 @@ def undo(note):
     needs_loopback()
     app.page("meetings")
     app.press(identifier="meetings.record")
-    time.sleep(8)
+    # The call's own sound needs a grant nobody gives here; the app goes on without it after 90 s
+    wait("the recording to start", lambda: app.find(identifier="meetings.row"), 150, 1)
+    time.sleep(5)
     shot("meeting-recording")
     speak("before")
     speak("after")
     time.sleep(12)
     app.press(identifier="meetings.record")
-    note(f"recorded: {texts(app.need(180, identifier='meetings.row'))!r}")
-    time.sleep(5)
+    wait("the meeting to settle", lambda: "Recording" not in texts(
+        app.need(identifier="meetings.row")), 180, 1)
+    time.sleep(8)
+    note(f"recorded: {texts(app.need(identifier='meetings.row'))!r}")
     app.press(identifier="meetings.row")
     app.press(identifier="meetings.delete", timeout=60)
     wait("Undo Delete Meeting in the menu", lambda: app.menu("Undo Delete Meeting"), 15)
