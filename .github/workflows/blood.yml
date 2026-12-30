@@ -49,10 +49,28 @@ jobs:
         with:
           path: ~/blood-model
           key: blood-model-823a752d315c
+      # The cache of models.yml, with the same files and checksums.
+      - name: Restore speaker models
+        id: speakers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/awaaz-models
+          key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
+      # Without them the call stays unsorted, and the rest of the app is still tried.
+      - name: Fetch speaker models
+        id: fetch-speakers
+        continue-on-error: true
+        run: AWAAZ_MODELS_DIR="$HOME/awaaz-models" script/fetch-models.sh speakers
+      - name: Save speaker models
+        if: ${{ steps.speakers.outputs.cache-hit != 'true' && steps.fetch-speakers.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/awaaz-models
+          key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
       - name: App
         if: ${{ !cancelled() }}
         timeout-minutes: 15
-        run: blood/scripts/ci-app.sh "$RUNNER_TEMP/out/app" "$(dirname "$(find ~/blood-model -name vocab.json | head -1)")"
+        run: blood/scripts/ci-app.sh "$RUNNER_TEMP/out/app" "$(dirname "$(find ~/blood-model -name vocab.json | head -1)")" "$HOME/awaaz-models/speaker-diarization"
       - name: Pictures
         if: ${{ !cancelled() }}
         run: blood/scripts/ci-print.sh "$RUNNER_TEMP"/out/app/*.png
