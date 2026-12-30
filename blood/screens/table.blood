@@ -62,7 +62,7 @@ pub fn draw_screen(name: str, w: World, mut v: ui.View<SnapMsg>) {
         "renamePopover" | "renamePopoverThem" | "renamePopoverSuggestion" | "renamePopoverReason" | "renameName" | "longName" | "reasons" | "peopleLineAsks" | "peopleLineSuggestions" | "twentyVoices" => v.scope("names", |move _: MeetingsMsg| -> SnapMsg { .Ignored }) { mut v => draw_names(name, w, mut v) }
         "otherApps-empty" | "otherApps-requests" => draw_other_apps(w, mut v)
         name if name.starts_with("meeting-") => draw_meeting_picture(name, w, mut v)
-        _ => main_window(w.look, mut v, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
+        _ => main_window(w.look, mut v, 0.0, { mut v => side(w, mut v) }) { mut v => page_body(w, mut v) }
     }
 }
 

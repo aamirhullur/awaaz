@@ -78,7 +78,7 @@ const SHEET_SHADOW: f32 = 24.0
 fn draw_sheet(d: Desk, mut v: ui.View<Msg>) {
     if !d.has_sheet() { return }
     let shade = v.style(ui.Style { bg: .Some(DIM), overlay: true, blocks_input: true })
-    v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: SHEET_TOP }, style: shade }) { mut v =>
+    v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { top: std.num.max(SHEET_TOP, d.top) }, style: shade }) { mut v =>
         let edge = v.style(ui.Style { bg: .Some(d.look.background()), border_w: 1.0, border: .Some(d.look.separator()), radius: SHEET_RADIUS, squircle: true, shadow_blur: SHEET_SHADOW, clip_children: true })
         v.col("edge", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(1.0), style: edge }) { mut v => match d.app.stored.page {
             .Takes => if d.page.deleting is .Some(ids) {
@@ -118,7 +118,7 @@ pub fn draw_window(id: WinId, d: Desk, mut v: ui.View<Msg>) {
             if !d.has_sheet() { v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo) }
             v.key(ui.KeyIn.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow)
             v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                awaaz.screens.main_window(d.look, mut v, { mut v => draw_side(d, mut v) }) { mut v => draw_page(d, mut v, awaaz.screens.page_width(d.width)) }
+                awaaz.screens.main_window(d.look, mut v, d.top, { mut v => draw_side(d, mut v) }) { mut v => draw_page(d, mut v, awaaz.screens.page_width(d.width)) }
                 draw_sheet(d, mut v)
             }
         }
@@ -164,7 +164,14 @@ pub fn declare_windows(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, wake_fd: i32) 
 
 fn declare_main(d: Desk, mut sh: ui.app.Shell<WinId, Msg>, theme: ui.tokens.Theme) {
     sh.window_with(.Main, d.app.flavor.main_title(), ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.Size { w: MAIN_WIDTH, h: 640.0 }, min: .Some(ui.Size { w: 720.0, h: 480.0 }), close: .Ask, visible: d.window_open }, theme, capacity: 1024
+        kind: .Standard {
+            initial_size: awaaz.look.Window.MAIN_DEFAULT_SIZE
+            // SwiftUI holds the least size for what is below the bar.
+            min: .Some(ui.Size { w: awaaz.look.Window.MAIN_MINIMUM_SIZE.w, h: awaaz.look.Window.MAIN_MINIMUM_SIZE.h + d.top })
+            // ADR 0011 D321
+            toolbar: .Unified {}, close: .Ask, visible: d.window_open
+        }
+        theme, capacity: 1024
     })
     sh.on_close(.MainClosed)
     sh.on_change({ info => Msg.MainChanged(info.w) })

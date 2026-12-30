@@ -114,6 +114,14 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         let now = wall_ms()
         d.drawn_ms = now
         let clicks_pass = provide { awaaz.screens.WindowText(runner.window_handle(.Pill)) } { d.step_pill(Surface.around(), now) }
+        if d.window_open {
+            let top = Surface.main_top(d.app.flavor.main_title()).to_f32()
+            if top != d.top {
+                d.top = top
+                d.page.top = top
+                runner.invalidate(.Main)
+            }
+        }
         d.follow_fields(mut runner, seen.main_draws.with({ n => n.load(.Relaxed) }))
         d.follow_list(hands, mut runner)
         if !follow() { d.app.hotkey_active = false }

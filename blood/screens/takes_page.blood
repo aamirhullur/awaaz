@@ -5,6 +5,8 @@ namespace awaaz.screens
 pub struct TakesPage {
     /// The take whose text was copied a moment ago.
     pub copied: Option<std.Uuid> = .None
+    /// How far under the window's edge the page starts.
+    pub top: f32 = 0.0
     pub playback: Playback = Playback {}
     /// Asks before deleting several.
     pub deleting: Option<Vec<std.Uuid>> = .None
@@ -94,7 +96,7 @@ pub fn takes_page(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, page: TakesPage,
         let open = m.selected_rows()
         if open.len() == 1 {
             let header = takes_header_height(mut v, m, width)
-            fix_overlay(l, mut v, page.fix, m.at(open[0]).final_text, header, width)
+            fix_overlay(l, mut v, page.fix, m.at(open[0]).final_text, page.top, header, width)
         }
     }
 }

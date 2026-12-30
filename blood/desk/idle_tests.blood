@@ -68,7 +68,7 @@ test "a rest without a time ends with the first event and leaves it in the pipe"
             let _ = awaaz.appkit.post_event(fd, awaaz.appkit.Event { kind: EVENT_KEPT, tag: 7, at: 0.0, seen_ns: 0, extra: 0 })
         })
         let began = std.sys.Clock.now()
-        provide { PretendSurface(pipe) } { Surface.rest(.None) }
+        provide { PretendSurface(pipe, 0.0) } { Surface.rest(.None) }
         assert std.sys.Clock.now() - began >= 50_000_000
         let events: Vec<awaaz.appkit.Event> = []
         assert pipe.drain(mut events) == 1 && events[0] == event

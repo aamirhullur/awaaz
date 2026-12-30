@@ -25,6 +25,8 @@ pub service Surface {
     fn pop_up(entries: [awaaz.appkit.MenuEntry]) -> bool
     fn bring_forward()
     fn has_key_window() -> bool
+    /// How much of the main window its title and tool bar cover: less in full screen, which has no tool bar.
+    fn main_top(title: str) -> f64
     fn around() -> Around
     fn put_pill(at: awaaz.core.Point, opacity: f64, clicks_pass: bool)
     /// Another number once the app took an event of the system's since the last call.
@@ -33,11 +35,14 @@ pub service Surface {
     fn rest(most_ms: Option<i64>)
 }
 
+/// macOS's title bar with an empty unified tool bar, for a run without one and until the window is there.
+pub const UNIFIED_BAR: f64 = 52.0
+
 /// The screen of a run without one.
 pub const PRETEND_SCREEN: awaaz.core.Rect = awaaz.core.Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }
 
 /// A menu bar nobody sees; what is chosen goes into the pipe as AppKit's choice does.
-pub layer PretendSurface(pipe: awaaz.appkit.EventPipe): Surface needs { awaaz.appkit.PipeSys } {
+pub layer PretendSurface(pipe: awaaz.appkit.EventPipe, top: f64): Surface needs { awaaz.appkit.PipeSys } {
     let menu: std.sync.Mutex<Vec<awaaz.appkit.MenuEntry>> = std.sync.Mutex.new([])
 
     fn show_item(icon: awaaz.appkit.StatusIcon, title: str, label: str) {}
@@ -56,6 +61,7 @@ pub layer PretendSurface(pipe: awaaz.appkit.EventPipe): Surface needs { awaaz.ap
     fn pop_up(entries: [awaaz.appkit.MenuEntry]) -> bool { false }
     fn bring_forward() {}
     fn has_key_window() -> bool { true }
+    fn main_top(title: str) -> f64 { top }
     fn around() -> Around { Around { screen: awaaz.screens.PillScreen { name: "pretend", visible: PRETEND_SCREEN }, pointer: awaaz.core.Point { x: 0.0, y: 0.0 } } }
     fn put_pill(at: awaaz.core.Point, opacity: f64, clicks_pass: bool) {}
     fn events_taken() -> u64 { 0 }

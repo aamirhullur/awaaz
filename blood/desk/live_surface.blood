@@ -56,6 +56,7 @@ pub layer LiveSurface(b: view Bar): Surface needs { BarCalls } {
     }
     fn bring_forward() { awaaz.appkit.activate_app() }
     fn has_key_window() -> bool { awaaz.appkit.has_key_window() }
+    fn main_top(title: str) -> f64 { awaaz.appkit.covered_top(title) ?? UNIFIED_BAR }
     fn around() -> Around {
         let at = awaaz.appkit.mouse_location()
         let pointer = awaaz.core.Point { x: at.x, y: at.y }

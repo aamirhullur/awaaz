@@ -1,12 +1,12 @@
 /// The bar over selected words and the popover it opens: Sources/Awaaz/FixAWord/FixBarView.swift and FixAWordView.swift.
 namespace awaaz.screens
 
-/// Both lie over the whole page, `width` wide and under a header `header` tall, at what `fix.place` says of the text.
-fn fix_overlay(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, fix: TakeFix, text: str, header: f32, width: f32) {
+/// Both lie over the whole page, `width` wide and under a header `header` tall, the page `page_top` under the window's edge, at what `fix.place` says of the text.
+fn fix_overlay(l: awaaz.look.Look, mut v: ui.View<TakesMsg>, fix: TakeFix, text: str, page_top: f32, header: f32, width: f32) {
     if !fix.shows_bar && fix.popover is .None { return }
     let laid = take_text_laid(mut v, text, fix.place.width.to_f32())
     let words = laid.bounds(fix.lit())
-    let words_on_page = awaaz.fixes.Rect { x: words.x + fix.place.x - PAGE_LEFT, y: words.y + fix.place.y, width: words.width, height: words.height }
+    let words_on_page = awaaz.fixes.Rect { x: words.x + fix.place.x - PAGE_LEFT, y: words.y + fix.place.y - page_top.to_f64(), width: words.width, height: words.height }
     if fix.popover is .Some(open) { fix_popover(l, mut v, open, fix.field_focused, words_on_page, width) } else { fix_bar(l, mut v, words_on_page, header, width) }
 }
 

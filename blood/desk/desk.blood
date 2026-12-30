@@ -94,6 +94,8 @@ pub struct Desk {
     pub look: awaaz.look.Look
     /// The main window's.
     pub width: f32 = MAIN_WIDTH
+    /// What the main window's title and tool bar cover of it.
+    pub top: f32 = 0.0
     /// The takes stored since the start.
     pub stored: u64 = 0
     pub meeting: MeetingHost = MeetingHost {}

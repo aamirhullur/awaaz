@@ -75,14 +75,18 @@ pub enum FrameMsg { Show(Page), Pill(awaaz.models.MiniPillStatus.Click) }
 pub const LIST_END: f32 = 1.0
 
 /// The whole window: `side` draws `sidebar`, in a scope of its messages, and `draw` the page over `Look.page`.
-pub fn main_window<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, side: |mut ui.View<Msg>| -> (), draw: |mut ui.View<Msg>| -> ()) {
+/// `top` is what the window's title and tool bar cover: the grounds and the line run under it, and nothing else does.
+pub fn main_window<Msg>(l: awaaz.look.Look, mut v: ui.View<Msg>, top: f32, side: |mut ui.View<Msg>| -> (), draw: |mut ui.View<Msg>| -> ()) {
     let root = v.style(ui.Style { bg: .Some(l.background()) })
     v.row("window", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.col("side", ui.Box { w: .Fixed(awaaz.look.Sidebar.WIDTH), h: .Fill }) { mut v => side(mut v) }
+        v.col("side", ui.Box { w: .Fixed(awaaz.look.Sidebar.WIDTH), h: .Fill, pad: ui.Insets { top } }) { mut v => side(mut v) }
         let line = v.style(ui.Style { bg: .Some(l.divider(l.background())) })
         v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: line })
-        let page = v.style(ui.Style { bg: .Some(l.page()), clip_children: true })
-        v.col("page", ui.Box { h: .Fill, style: page }) { mut v => draw(mut v) }
+        let ground = v.style(ui.Style { bg: .Some(l.page()) })
+        v.col("ground", ui.Box { h: .Fill, pad: ui.Insets { top }, style: ground }) { mut v =>
+            let page = v.style(ui.Style { clip_children: true })
+            v.col("page", ui.Box { h: .Fill, style: page }) { mut v => draw(mut v) }
+        }
     }
 }
 

@@ -12,6 +12,7 @@ pub extern service WindowSys {
     @objc("isOnActiveSpace") priv fn is_on_active_space(w: Obj) -> bool
     @objc("ignoresMouseEvents") priv fn ignores_mouse(w: Obj) -> bool
     @objc("frame") priv fn frame(w: Obj) -> Rect
+    @objc("contentLayoutRect") priv fn content_layout(w: Obj) -> Rect
     @objc("title") priv fn title(w: Obj) -> Option<Obj>
     @objc("identifier") priv fn identifier(w: Obj) -> Option<Obj>
     @objc("makeKeyAndOrderFront:") priv fn make_key(w: Obj, sender: Option<Obj>)
@@ -106,6 +107,18 @@ pub layer LivePresence: PresenceHost needs { Objc, AppSys, WindowSys } {
             WindowSys.order_front(w)
         }
     }
+}
+
+/// How much of the window of that title its title and tool bar cover, for one whose content runs under them; none while there is no such window.
+pub fn covered_top(title: str) -> Option<f64> needs { Objc, AppSys, WindowSys } {
+    let pool = Objc.pool_push()
+    defer Objc.pool_pop(pool)
+    for w in own_windows() {
+        if !is_real_window(w) || !is_named(w, title) { continue }
+        let clear = WindowSys.content_layout(w)
+        return .Some(std.num.max(WindowSys.frame(w).size.height - clear.origin.y - clear.size.height, 0.0))
+    }
+    .None
 }
 
 // ADR 0006 D46
