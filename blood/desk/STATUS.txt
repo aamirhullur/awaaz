@@ -31,8 +31,13 @@ STATE
   In a work folder `blood test desk/` fails the test of the late cutter: its fixture is found from blood/ only.
   deskshot is not a member of workspace.blood: with a package that depends on it, Blood no longer
   takes awaaz.desk.main for an entry and refuses its layers.
+  The main window's top: `Desk.top` is what its title and tool bar cover, read from the window's contentLayoutRect in
+  each turn (52 with the unified bar until the window is there; deskshot pretends the same 52). AppKit's own bar lies
+  over that strip and drags the window. The first run on a Mac had no tool bar and no inset; this has not run there yet.
   macOS: main.blood, live.blood, live_keys.blood, live_fixes.blood, live_surface.blood, live_sound.blood, live_calendar.blood, meeting_live.blood and models.blood build to macos-arm64 IR.
-  THEY HAVE NEVER BEEN LINKED OR RUN.
+  They were linked and run once on GitHub's Mac (macOS 26.7) by scripts/ci-app.sh: two takes, the pages, a call. The real
+  field, clipboard and shortcuts (--e2e-reads-focus --e2e-real-key), the speaker models and the awaaz command are in that
+  script since then and have not run yet.
       blood build awaaz.desk.main --target macos-arm64 --emit ir -o /tmp/x.ll
   scripts/bundle.sh ran on Linux with stand-ins for blood, plutil and codesign only.
 

@@ -8,7 +8,8 @@ mkdir -p "$1"
 out="$(cd "$1" && pwd)"
 models="$2"
 speakers="${3:-}"
-work="$(mktemp -d)"
+# Short, since a socket's path may have 104 bytes, and past no link.
+work="$(mktemp -d /private/tmp/awaaz.XXXXXX)"
 if [ -n "$speakers" ] && [ -f "$speakers/plda-parameters.json" ]; then
   # bundle.sh takes them from here, as the Swift app's build does.
   mkdir -p "$here/../Resources/Models"
@@ -23,6 +24,7 @@ fi
 app="$work/Awaaz-Blood.app/Contents/MacOS/Awaaz-Blood"
 ls -l "$app" | tee -a "$out/bundle.txt"
 say -v Samantha -o "$work/one.wav" --data-format=LEI16@16000 "Could we move the review to Thursday morning instead?"
+say -v Samantha -o "$work/file.m4a" "The spare key is under the blue flower pot."
 say -v Samantha -o "$work/two.wav" --data-format=LEI16@16000 "Remember to water the ferns before the weekend."
 
 # A call of two voices that take turns, and the person's own words at its start.
@@ -101,6 +103,15 @@ key cmd+f
 type ferns
 wait 700
 screenshot $out/search.png
+call us.zoom.xos
+wait-for card
+wait 900
+screenshot $out/card.png card
+wait 600
+card Not now
+wait-for no-card
+call over
+wait 300
 meeting hear call $work/call.wav
 meeting hear you $work/you.wav
 meeting start
@@ -119,6 +130,24 @@ wait 700
 screenshot $out/meeting.png
 see Speaker 1
 see Speaker 2
+click Settings
+click General
+wait 300
+click Hear audio files
+wait 300
+screenshot $out/other-apps.png
+wait-for file $work/command.done within 90000
+screenshot $out/other-apps-after.png
+quit
+S
+
+cat > "$work/welcome.steps" <<S
+welcome
+wait 1200
+screenshot $out/welcome-1.png welcome
+click Set up
+wait 800
+screenshot $out/welcome-2.png welcome
 quit
 S
 # The shortcut is pressed on the Mac's own keyboard and reaches the app through the system. Its text goes to the Mac's clipboard.
@@ -148,7 +177,7 @@ play() {
   "$app" --e2e "$work/$name" --e2e-steps "$steps" "$@" > "$out/$name.jsonl" 2> "$out/$name.err" &
   local pid=$!
   # What it leaves behind must not hold the job's output open.
-  ( sleep 270; kill -9 "$pid" ) > /dev/null 2>&1 &
+  ( sleep 330; kill -9 "$pid" ) > /dev/null 2>&1 &
   local watchdog=$!
   wait "$pid" || status=$?
   kill "$watchdog" 2> /dev/null || true
@@ -158,9 +187,9 @@ play() {
   if [ "$status" -ne 0 ]; then failed=1; fi
 }
 
-# Waits until a run has said this, 200 seconds at most.
+# Waits until a run has said this, 290 seconds at most.
 after() {
-  for _ in $(seq 1000); do
+  for _ in $(seq 1450); do
     if grep -qF "$2" "$out/$1.jsonl" 2> /dev/null; then return 0; fi
     sleep 0.2
   done
@@ -168,9 +197,35 @@ after() {
 }
 
 ( if after app '"step":"click Dictionary"'; then screencapture -x "$out/screen.png"; fi ) > /dev/null 2>&1 &
+( if after app '"step":"wait-for card"'; then sleep 0.5; screencapture -x "$out/card-screen.png"; fi ) > /dev/null 2>&1 &
+# A file as another program asks for it, through the command inside the app.
+(
+  if after app '"step":"click Hear audio files"'; then
+    socket=""
+    for _ in $(seq 50); do
+      socket="$(find "$work/app" -name remote.sock | head -1)"
+      if [ -n "$socket" ]; then break; fi
+      sleep 0.2
+    done
+    for ask in "status" "transcribe $work/file.m4a"; do
+      status=0
+      # shellcheck disable=SC2086
+      "$work/Awaaz-Blood.app/Contents/Helpers/awaaz" --socket "$socket" $ask || status=$?
+      echo "awaaz ${ask%% *}: exit $status"
+    done
+  fi
+  touch "$work/command.done"
+) > "$out/command.txt" 2>&1 &
 play app "$work/steps" --e2e-models "$models" ${speakers:+--e2e-speaker-models "$speakers"}
+play welcome "$work/welcome.steps"
 play shortcut "$work/shortcut.steps" --e2e-models "$models" --e2e-reads-focus --e2e-real-key
 echo "the Mac's clipboard: $(pbpaste | head -c 300)"
+echo "=== the awaaz command"
+cat "$out/command.txt"
+if ! grep -qi "flower pot" "$out/command.txt"; then
+  echo "the m4a file was not heard"
+  failed=1
+fi
 echo "=== every step that failed"
 grep -H '"ok":false' "$out"/*.jsonl || echo none
 exit "$failed"

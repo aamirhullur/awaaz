@@ -69,7 +69,7 @@ jobs:
           key: speaker-models-${{ hashFiles('script/speakers.manifest') }}
       - name: App
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: blood/scripts/ci-app.sh "$RUNNER_TEMP/out/app" "$(dirname "$(find ~/blood-model -name vocab.json | head -1)")" "$HOME/awaaz-models/speaker-diarization"
       - name: Pictures
         if: ${{ !cancelled() }}

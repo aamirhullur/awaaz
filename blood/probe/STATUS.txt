@@ -1,6 +1,9 @@
 awaaz.probe: a self-test of the macOS layers
 
-STATE: checked and built to macOS arm64 IR. NOT RUN ON macOS YET.
+STATE: run on GitHub's Mac (macOS 26.7): all but combo and window_text passed. Both were changed since and have not run again:
+  combo        Combos now registers with the event dispatcher, as the KeyboardShortcuts package does, and the check plays the
+               modifiers as keys too. Its value tells which way of posting was heard.
+  window_text  wanted TextEdit's nameless text found again by its print, which Swift never does. It is found by the pointer.
 
 RUN (macOS, in a login session)
   blood build awaaz.probe.main -o awaaz-probe
