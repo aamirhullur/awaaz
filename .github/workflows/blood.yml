@@ -105,6 +105,8 @@ jobs:
           retention-days: 90
   # Both sides on one Mac, which has to be the macOS 27 one: the Swift app builds nowhere else.
   compare:
+    # It holds a Mac for most of an hour, so only on a pull request with this label.
+    if: contains(github.event.pull_request.labels.*.name, 'measure')
     # A push waits for the measuring under way: a Mac is hard to get.
     concurrency:
       group: blood-compare-${{ github.ref }}
