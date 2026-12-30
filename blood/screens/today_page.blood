@@ -9,6 +9,7 @@ pub struct TodayPage {
     pub copied: Option<std.Uuid> = .None
     /// Before the first take of the day: how to make one, which depends on the key.
     pub empty_words: str = ""
+    pub rows: RowsWindow = RowsWindow {}
 }
 
 /// What the person did.
@@ -136,10 +137,29 @@ fn today_takes(l: awaaz.look.Look, mut v: ui.View<TodayMsg>, page: TodayPage, m:
         let words = awaaz.look.broken(mut v, page.empty_words, awaaz.look.Font.SETTINGS_BODY, 0.0, width, 8)
         v.col("empty", ui.Box { pad: ui.Insets.xy(hang, 0.0) }) { mut v => awaaz.look.wrapped(mut v, "text", words, .Fill, style) }
     }
-    for i in 0..summary.takes.len() {
+    let tops = page.rows.tops(summary.takes.len(), { i => today_guess(m, summary, i, width) })
+    page.rows.draw(mut v, tops) { mut v, i =>
         let row = m.rows[summary.takes[i]]
-        v.stack_ix(i, ui.Box {}) { mut v => today_take(l, mut v, page, m, row, summary.taught_a_word(row.id), icons, width) }
+        v.stack_at("take", row_key(row.id), ui.Box {}) { mut v => today_take(l, mut v, page, m, row, summary.taught_a_word(row.id), icons, width) }
     }
+}
+
+/// Before a row was drawn: one line of text or two, and the line under it.
+fn today_guess(m: awaaz.models.HistoryModel, summary: awaaz.models.TodaySummary, at: u64, width: f32) -> RowGuess {
+    let row = m.rows[summary.takes[at]]
+    let lines = guessed_lines(row.final_text.len(), width - awaaz.look.Today.TIME_COLUMN_WIDTH - awaaz.look.Window.FINGERPRINT_SIZE.w - 2.0 * awaaz.look.Spacing.MD, 2)
+    RowGuess { key: row_key(row.id), height: 2.0 * awaaz.look.Today.ROW_PADDING + lines * (awaaz.look.Font.HISTORY_ROW.line() + awaaz.look.Today.ROW_LINE_SPACING) + awaaz.look.Spacing.XS + awaaz.look.Window.APP_ICON_SIZE }
+}
+
+/// Looks at the frame that shows, as `takes_list_seen` does for Takes: which takes to draw, and how far to go to the one a click on the trace picked.
+pub fn today_list_seen<Msg>(mut page: TodayPage, m: awaaz.models.HistoryModel, summary: awaaz.models.TodaySummary, scene: view ui.Scene<Msg>) -> ListLook {
+    let .Some(list) = list_in(scene) else { return ListLook {} }
+    let beside = list.child("columns").child("takes").child("rows")
+    let is_beside = scene.rect_of(beside) is .Some(_)
+    let rows = if is_beside { beside } else { list.child("takes").child("rows") }
+    let .Some(box) = scene.rect_of(rows) else { return ListLook {} }
+    let width = box.w - 2.0 * awaaz.look.Today.ROW_PADDING
+    page.rows.look(scene, list, rows, summary.takes.len(), { i => today_guess(m, summary, i, width) }, { i => .Some(rows.child("take").index(row_key(m.rows[summary.takes[i]].id))) })
 }
 
 // ADR 0011 D306

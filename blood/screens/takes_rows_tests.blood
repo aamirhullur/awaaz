@@ -83,3 +83,65 @@ test "Shift takes all from the last take chosen, arrows go one on, and Cmd-A tak
         assert page.deleting is .Some(asked) && asked.len() == ids.len()
     } }
 }
+
+/// The selected takes as they are listed.
+fn chosen(m: awaaz.models.HistoryModel) -> Vec<std.Uuid> {
+    let ids: Vec<std.Uuid> = []
+    for place in m.filtered { if m.selection.contains(m.at(place).id) { ids.push(m.at(place).id) } }
+    ids
+}
+
+test "Shift with an arrow moves one end of the selection, back over it too" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let page = TakesPage {}
+        let m = opened()
+        let ids: Vec<std.Uuid> = [m.at(place).id for place in m.filtered]
+        // With none selected it is an arrow.
+        let _ = sent(mut page, mut m, .ExtendSelection(1))
+        assert chosen(m) == [ids[0]]
+        let _ = sent(mut page, mut m, .Select(ids[2]))
+        let _ = sent(mut page, mut m, .ExtendSelection(1))
+        let _ = sent(mut page, mut m, .ExtendSelection(1))
+        assert chosen(m) == ids[2..5].to_vec()
+        for _ in 0..3 { let _ = sent(mut page, mut m, .ExtendSelection(-1)) }
+        assert chosen(m) == ids[1..3].to_vec()
+        for _ in 0..9 { let _ = sent(mut page, mut m, .ExtendSelection(-1)) }
+        assert chosen(m) == ids[0..3].to_vec()
+        // A click with Shift moves the same end.
+        let _ = sent(mut page, mut m, .SelectTo(ids[4]))
+        let _ = sent(mut page, mut m, .ExtendSelection(-1))
+        assert chosen(m) == ids[2..4].to_vec()
+        // Today selects without the page.
+        m.select(ids[1], true)
+        let _ = sent(mut page, mut m, .ExtendSelection(1))
+        assert chosen(m) == ids[1..3].to_vec()
+        let _ = sent(mut page, mut m, .SelectNext(1))
+        let _ = sent(mut page, mut m, .ExtendSelection(-1))
+        assert chosen(m) == ids[2..4].to_vec()
+    } }
+}
+
+test "arrows reach takes that are not drawn, and the list moves as little as shows them" {
+    provide { std.sys.Host, std.os.Libc, awaaz.store.FileCalls } { provide { awaaz.store.Files.Live, awaaz.db.plain.Live } {
+        let b = TakesBench.new(300)
+        let _ = settled(mut b)
+        let ids: Vec<std.Uuid> = [b.shown.m.at(place).id for place in b.shown.m.filtered]
+        let _ = sent(mut b.shown.page, mut b.shown.m, .Select(ids[0]))
+        for i in 1..120 {
+            let _ = sent(mut b.shown.page, mut b.shown.m, .ExtendSelection(1))
+            b.frame()
+            let _ = settled(mut b)
+            let list = b.scene.rect_of(list_of(b.scene)) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+            assert b.scene.rect_of(list_of(b.scene).child("take").index(row_key(ids[i]))) is .Some(rect) && rect.y >= list.y - 1.0 && rect.y + rect.h <= list.y + list.h + 1.0
+        }
+        assert b.shown.m.selection.len() == 120 && b.shown.page.rows.seen > 3000.0
+        // The first of them are far above, and still selected and copied.
+        assert b.scene.rect_of(list_of(b.scene).child("take").index(row_key(ids[0]))) is .None
+        assert sent(mut b.shown.page, mut b.shown.m, .CopySelection) is .CopyText(text) && text.ends_with(b.shown.m.at(b.shown.m.filtered[0]).final_text)
+        let at = b.shown.page.rows.seen
+        let _ = sent(mut b.shown.page, mut b.shown.m, .ExtendSelection(-1))
+        b.frame()
+        let _ = settled(mut b)
+        assert b.shown.page.rows.seen == at
+    } }
+}

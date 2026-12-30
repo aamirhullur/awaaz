@@ -10,7 +10,21 @@ pub struct MeetingsPage {
     pub calendar_is_undecided: bool = false
     /// The voice that is being named.
     pub renaming: Option<Renaming> = .None
+    pub list: RowsWindow = RowsWindow {}
+    /// The rows of the open meeting, or of what its search found.
+    pub lines: RowsWindow = RowsWindow {}
+    shown: MeetingShown = MeetingShown {}
+    /// How often `shown` changed: each begins where Swift's new view does, not where the last one was scrolled to.
+    visits: u64 = 0
+    is_at_end: bool = false
+    last_line: Option<i64> = .None
+    /// How many meetings there were when older ones were last asked for.
+    asked_at: Option<u64> = .None
 }
+
+/// What is under the header of the open meeting.
+@derive(Copy, Eq)
+struct MeetingShown { open: Option<std.Uuid> = .None, is_read: bool = false, is_searching: bool = false }
 
 @derive(Eq, Show)
 pub struct Renaming {
@@ -79,7 +93,7 @@ pub fn meetings_page(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: Meet
     } else {
         meetings_header(l, mut v, m, start, width)
         if m.has_meetings() {
-            v.scroll("meetings.list", ui.Box { h: .Fill, pad: ui.Insets { left: LIST_INSET, right: LIST_INSET + LIST_END, bottom: awaaz.look.Spacing.SM } }) { mut v => meetings_list(l, mut v, m, icons, width) }
+            v.scroll("meetings.list", ui.Box { h: .Fill, pad: ui.Insets { left: LIST_INSET, right: LIST_INSET + LIST_END, bottom: awaaz.look.Spacing.SM } }) { mut v => meetings_list(l, mut v, page, m, icons, width) }
         } else { meetings_empty(l, mut v) }
     }
     if m.error is .Some(error) {
@@ -116,21 +130,112 @@ fn meetings_empty(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>) {
     }
 }
 
-fn meetings_list(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, icons: AppIcons, width: f32) {
-    let index: u64 = 0
-    for section in m.sections {
-        v.row_ix(index, ui.Box { align: .End, gap: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS, pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Spacing.MD, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
-            l.text(mut v, "day", section.title, awaaz.look.Journal.DAY_HEADING, l.text_primary())
-            let count = section.hi - section.lo
-            l.text(mut v, "count", if count == 1 { "1 meeting" } else { "$count meetings" }, awaaz.look.Journal.META, l.text_tertiary())
-        }
-        v.describe_heading()
-        index += 1
-        for row in m.rows_of(section) {
-            v.col_ix(index, ui.Box {}) { mut v => meeting_row(l, mut v, m, icons, row, width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING) }
-            index += 1
+/// A line of the list.
+@derive(Copy)
+enum MeetingItem { Day(u64), Row(u64) }
+
+fn meeting_items(m: awaaz.models.MeetingsModel) -> Vec<MeetingItem> {
+    let out: Vec<MeetingItem> = Vec.with_capacity(m.rows.len() + m.sections.len())
+    for s in 0..m.sections.len() {
+        out.push(.Day(s))
+        for i in m.sections[s].lo..m.sections[s].hi { out.push(.Row(i)) }
+    }
+    out
+}
+
+fn meeting_guess(m: awaaz.models.MeetingsModel, item: MeetingItem, inner: f32) -> RowGuess {
+    match item {
+        .Day(at) => RowGuess { key: m.sections[at].day_ms.to_u64(), height: heading_height() }
+        .Row(at) => {
+            let row = m.rows[at]
+            let said = if row.title is .Some(_) { awaaz.look.Meetings.ROW_TITLE.line() + awaaz.look.Journal.TEXT_LINE_SPACING + awaaz.look.Meetings.ROW_LINE.line() } else {
+                let lines = guessed_lines(if row.preview is .Some(text) { text.len() } else { 0 }, inner, awaaz.look.Meetings.PREVIEW_LINES.to_u64())
+                lines * (awaaz.look.Font.TAKE_TEXT.line() + awaaz.look.Journal.TEXT_LINE_SPACING) - awaaz.look.Journal.TEXT_LINE_SPACING
+            }
+            RowGuess { key: row_key(row.id), height: said + 2.0 * (awaaz.look.Journal.ROW_VERTICAL_PADDING + awaaz.look.Journal.TEXT_INSET) + awaaz.look.Spacing.XS + awaaz.look.Window.APP_ICON_SIZE }
         }
     }
+}
+
+fn meetings_list(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, icons: AppIcons, width: f32) {
+    let items = meeting_items(m)
+    let inner = width - 2.0 * LIST_INSET - LIST_END - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING
+    let tops = page.list.tops(items.len(), { i => meeting_guess(m, items[i], inner) })
+    page.list.draw(mut v, tops) { mut v, i =>
+        let key = meeting_guess(m, items[i], inner).key
+        match items[i] {
+            .Day(at) => {
+                let section = m.sections[at]
+                v.row_at("row", key, ui.Box { align: .End, gap: awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS, pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING, top: awaaz.look.Spacing.MD, bottom: awaaz.look.Spacing.XXS } }) { mut v =>
+                    l.text(mut v, "day", section.title, awaaz.look.Journal.DAY_HEADING, l.text_primary())
+                    let count = section.hi - section.lo
+                    l.text(mut v, "count", if count == 1 { "1 meeting" } else { "$count meetings" }, awaaz.look.Journal.META, l.text_tertiary())
+                }
+                v.describe_heading()
+            }
+            .Row(at) => v.col_at("row", key, ui.Box {}) { mut v => meeting_row(l, mut v, m, icons, m.rows[at], inner) }
+        }
+    }
+}
+
+/// Notices that another meeting, or its search, is under the header, and begins it at its start, or a recording at its newest line.
+fn MeetingsPage.notice(mut page: MeetingsPage, m: awaaz.models.MeetingsModel) {
+    let now = MeetingShown { open: m.open_id, is_read: m.conversation is .Some(_), is_searching: m.is_searching() }
+    if now == page.shown { return }
+    page.shown = now
+    page.visits += 1
+    page.lines = RowsWindow {}
+    page.is_at_end = false
+    page.last_line = last_line(m)
+    if m.conversation is .Some(open) && open.transcript.meeting.state is .Recording && !now.is_searching { page.lines.go(.End) }
+}
+
+fn last_line(m: awaaz.models.MeetingsModel) -> Option<i64> {
+    let .Some(open) = m.conversation else { return .None }
+    let count = open.transcript.lines.len()
+    if count == 0 { .None } else { .Some(open.transcript.lines[count - 1].id) }
+}
+
+/// Looks at the frame that shows, as `takes_list_seen` does for Takes: which rows to draw, where a found line or a new one takes the meeting, and whether older meetings are wanted.
+pub fn meetings_list_seen<Msg>(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel, scene: view ui.Scene<Msg>) -> ListLook {
+    let visits = page.visits
+    page.notice(m)
+    let .Some(list) = list_in(scene) else { return ListLook {} }
+    let rows = list.child("rows")
+    // The frame is from before the change.
+    if page.visits != visits { return ListLook { is_stale: true } }
+    let width = if scene.rect_of(rows) is .Some(box) { box.w } else { return ListLook {} }
+    if m.open_id is .None {
+        let items = meeting_items(m)
+        let inner = width - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING
+        let look = page.list.look(scene, list, rows, items.len(), { i => meeting_guess(m, items[i], inner) }, { i => .Some(rows.child("row").index(meeting_guess(m, items[i], inner).key)) })
+        look.wants_older = look.wants_older && m.has_older && page.asked_at != .Some(m.rows.len())
+        if look.wants_older { page.asked_at = .Some(m.rows.len()) }
+        return look
+    }
+    let .Some(open) = m.conversation else { return ListLook {} }
+    let inner = width - TEXT_LEFT - awaaz.look.Journal.ROW_PADDING
+    let turns: [awaaz.models.MeetingConversation.Turn] = if m.is_searching() { m.found.view_of() } else { open.turns.view_of() }
+    if !m.is_searching() {
+        if m.scroll_request is .Some(line) {
+            m.scroll_request = .None
+            page.lines.go(.Center(line.to_u64()))
+        // ADR 0011 D371
+        } else if last_line(m) != page.last_line && page.is_at_end && open.transcript.meeting.state is .Recording { page.lines.go(.Last) }
+        page.last_line = last_line(m)
+    }
+    let look = page.lines.look(scene, list, rows, turns.len(), { i => turn_guess(open, turns[i], inner) }, { i => .Some(rows.child("turn").index(turns[i].id.to_u64())) })
+    let to = scene.scroll_of(list) + if look.turn is .Some(turn) { turn.by } else { 0.0 }
+    page.is_at_end = to >= page.lines.most - awaaz.look.Meetings.FOLLOW_SLACK
+    look.wants_older = false
+    look
+}
+
+fn turn_guess(open: awaaz.models.MeetingConversation, turn: awaaz.models.MeetingConversation.Turn, inner: f32) -> RowGuess {
+    let bytes: u64 = 0
+    for line in open.lines(turn) { bytes += line.text.len() + 1 }
+    let lines = guessed_lines(bytes, inner, bytes + 1)
+    RowGuess { key: turn.id.to_u64(), height: 2.0 * awaaz.look.Meetings.TURN_PADDING + awaaz.look.Meetings.SPEAKER.line() + awaaz.look.Spacing.XS + lines * (awaaz.look.Font.TAKE_TEXT.line() + awaaz.look.Journal.TEXT_LINE_SPACING) - awaaz.look.Journal.TEXT_LINE_SPACING }
 }
 
 /// `inner` is how wide its words may be.

@@ -115,7 +115,7 @@ pub fn run_loop(mut runner: ui.app.Runner<WinId, Msg>, mut d: Desk, hands: Hands
         d.drawn_ms = now
         let clicks_pass = provide { awaaz.screens.WindowText(runner.window_handle(.Pill)) } { d.step_pill(Surface.around(), now) }
         d.follow_fields(mut runner, seen.main_draws.with({ n => n.load(.Relaxed) }))
-        d.follow_takes(hands, mut runner)
+        d.follow_list(hands, mut runner)
         if !follow() { d.app.hotkey_active = false }
         if d.window_open && !was_open {
             hidden_draws = seen.main_draws.with({ n => n.load(.Relaxed) })
@@ -282,23 +282,30 @@ fn Desk.follow_fields(mut d: Desk, mut runner: ui.app.Runner<WinId, Msg>, draws:
     runner.restore_slot(ix, move slot)
 }
 
-/// Lets the Takes page see its list as it was last drawn, scrolls it where the page wants it, and reads older takes at its end.
-fn Desk.follow_takes(mut d: Desk, hands: Hands, mut runner: ui.app.Runner<WinId, Msg>) needs { LoopHost } {
-    if !d.window_open || d.app.stored.page != .Takes { return }
+/// Lets the page see its list as it was last drawn, scrolls it where the page wants it, and reads older takes or meetings at its end.
+fn Desk.follow_list(mut d: Desk, hands: Hands, mut runner: ui.app.Runner<WinId, Msg>) needs { LoopHost } {
+    let page = d.app.stored.page
+    if !d.window_open || page == .Privacy || page == .Settings { return }
     let .Some(ix) = runner.find_slot(.Main) else { return }
     let .Some(slot) = runner.take_slot(ix) else { return }
     let slot = slot
-    let look = awaaz.screens.takes_list_seen(mut d.page, mut d.app.history, slot.session.scene)
+    let look = match page {
+        .Today => awaaz.screens.today_list_seen(mut d.today, d.app.history, d.summary, slot.session.scene)
+        .Meetings => awaaz.screens.meetings_list_seen(mut d.meetings, mut d.app.transcripts, slot.session.scene)
+        .Dictionary => awaaz.screens.dictionary_list_seen(mut d.dictionary, d.app.vocabulary, slot.session.scene)
+        _ => awaaz.screens.takes_list_seen(mut d.page, mut d.app.history, slot.session.scene)
+    }
     if look.turn is .Some(turn) {
         let _ = slot.session.scene.eph.scroll_by(turn.list, turn.by, turn.most, runner.now_ns())
         look.is_stale = true
     }
     runner.restore_slot(ix, move slot)
-    if look.wants_older {
+    if look.wants_older && page == .Meetings { d.meetings_did(hands, .LoadOlder) }
+    if look.wants_older && page == .Takes {
         let now = wall_ms()
         d.beside_store(hands, { s, mut d => d.app.history.load_older(s, now) })
     }
-    if look.is_stale || look.wants_older { runner.invalidate(.Main) }
+    if look.is_stale || look.wants_older && (page == .Takes || page == .Meetings) { runner.invalidate(.Main) }
 }
 
 /// One event from the pipe; true when the desk may look different after it.

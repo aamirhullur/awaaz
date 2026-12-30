@@ -1,0 +1,238 @@
+/// The long lists as their frames show them: which rows are drawn, where a list goes, and what of it is kept. The cases about found lines are MeetingsFeatureTests'.
+namespace awaaz.screens
+
+fn b_list(b: ListBench) -> ui.Id { list_in(b.scene) ?? ui.Id.none() }
+
+fn b_at(b: ListBench) -> f32 { b.scene.scroll_of(b_list(b)) }
+
+/// Looks, moves the list and draws as the loop does, until the page asks for nothing.
+fn rest(mut b: ListBench) -> bool {
+    let is_quiet = false
+    for _ in 0..16 {
+        b.frame()
+        let look = b.look()
+        is_quiet = look.turn is .None && !look.is_stale
+    }
+    is_quiet
+}
+
+fn wheel(mut b: ListBench, by: f32) {
+    let most = if b.scene.scroll_range_of(b_list(b)) is .Some(range) { range.most } else { 0.0 }
+    let _ = b.scene.eph.scroll_by(b_list(b), by, most, 0)
+}
+
+fn turn_rect(b: ListBench, line: i64) -> Option<ui.Rect> { b.scene.rect_of(b_list(b).child("rows").child("turn").index(line.to_u64())) }
+
+fn turns_drawn(b: ListBench) -> u64 {
+    let n: u64 = 0
+    if b.shown.transcripts.conversation is .Some(open) { for turn in open.turns { if turn_rect(b, turn.id) is .Some(_) { n += 1 } } }
+    n
+}
+
+/// The page's own height, its header above the list.
+fn list_rect(b: ListBench) -> ui.Rect { b.scene.rect_of(b_list(b)) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+
+fn meeting_bench(lines: u64, state: awaaz.store.MeetingRecord.State) -> ListBench { ListBench.new(ListsShown { transcripts: with_open(long_meeting(lines, state)), ..lists(.Meetings) }) }
+
+/// Follows a line as a click on it does.
+fn reveal(mut b: ListBench, line: i64) {
+    b.shown.transcripts.reveal(line)
+    b.shown.meetings.notice(b.shown.transcripts)
+}
+
+fn search(mut b: ListBench, query: str) {
+    b.shown.transcripts.set_query(query)
+    b.shown.meetings.notice(b.shown.transcripts)
+}
+
+test "a long meeting draws only the paragraphs in view from its first frame on" {
+    let b = meeting_bench(3000, .Ready)
+    b.frame()
+    assert turns_drawn(b) > 5 && turns_drawn(b) < 60
+    assert rest(mut b)
+    assert turns_drawn(b) > 5 && turns_drawn(b) < 60
+    wheel(mut b, 1.0e9)
+    assert rest(mut b)
+    let last = turn_rect(b, 3000)
+    assert last is .Some(rect) && (rect.y + rect.h + awaaz.look.Spacing.LG - list_rect(b).y - list_rect(b).h).abs() < 1.5
+    assert turns_drawn(b) > 5 && turns_drawn(b) < 60
+}
+
+// MeetingsFeatureTests.choosingAFoundLineScrollsALongMeetingToIt, aFoundLineLandsWhereASettledPageScrollsToIt
+test "a found line lands in the middle, where asking again leaves it" {
+    for state in [awaaz.store.MeetingRecord.State.Ready, .Recording] {
+        let b = meeting_bench(600, state)
+        assert rest(mut b)
+        for sixth in 0..6 {
+            search(mut b, "plan")
+            let _ = rest(mut b)
+            assert b_at(b) == 0.0
+            let line = b.shown.transcripts.found[sixth * b.shown.transcripts.found.len() / 6].id
+            reveal(mut b, line)
+            assert rest(mut b)
+            assert b.shown.transcripts.scroll_request is .None && b.shown.transcripts.query.is_empty()
+            let landed = b_at(b)
+            assert sixth == 0 || landed > 0.0
+            let list = list_rect(b)
+            let rect = turn_rect(b, line) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+            assert sixth == 0 || (rect.y + rect.h / 2.0 - list.y - list.h / 2.0).abs() <= 2.0
+            reveal(mut b, line)
+            assert rest(mut b)
+            assert (b_at(b) - landed).abs() <= 2.0
+        }
+    }
+}
+
+/// The meeting grown to so many lines, as a read of the store shows it.
+fn grow(mut b: ListBench, lines: u64) { b.shown.transcripts.conversation = .Some(long_meeting(lines, .Recording)) }
+
+fn is_at_bottom(b: ListBench) -> bool { b_at(b) >= b.shown.meetings.lines.most - awaaz.look.Meetings.FOLLOW_SLACK }
+
+// MeetingsFeatureTests.aLineArrivingAfterAJumpLeavesTheReaderAtTheFoundLine
+test "a recording opens at its newest line and follows it, until a jump leaves it" {
+    let b = meeting_bench(300, .Recording)
+    b.shown.meetings.notice(b.shown.transcripts)
+    assert rest(mut b)
+    let bottom = b_at(b)
+    assert bottom > 0.0 && is_at_bottom(b)
+    grow(mut b, 301)
+    assert rest(mut b)
+    assert b_at(b) > bottom && is_at_bottom(b)
+    search(mut b, "plan")
+    let _ = rest(mut b)
+    reveal(mut b, b.shown.transcripts.found[b.shown.transcripts.found.len() / 2].id)
+    assert rest(mut b)
+    let landed = b_at(b)
+    assert landed > 0.0 && landed < bottom - 1000.0
+    grow(mut b, 302)
+    assert rest(mut b)
+    assert (b_at(b) - landed).abs() <= 2.0
+    search(mut b, "plan")
+    let _ = rest(mut b)
+    search(mut b, "")
+    assert rest(mut b)
+    assert is_at_bottom(b)
+}
+
+// MeetingsFeatureTests.aClearedSearchShowsAFinishedMeetingFromItsStart, leavingRightAfterChoosingALineScrollsNothing
+test "a cleared search shows a finished meeting from its start, and so does another meeting" {
+    let b = meeting_bench(300, .Ready)
+    let _ = rest(mut b)
+    search(mut b, "plan")
+    let _ = rest(mut b)
+    let last = b.shown.transcripts.found[b.shown.transcripts.found.len() - 1].id
+    reveal(mut b, last)
+    assert rest(mut b)
+    assert b_at(b) > 0.0
+    search(mut b, "plan")
+    let _ = rest(mut b)
+    search(mut b, "")
+    assert rest(mut b)
+    assert b_at(b) == 0.0
+    search(mut b, "plan")
+    reveal(mut b, last)
+    b.shown.transcripts.open_id = .Some(Sample.meeting_id(2))
+    b.shown.transcripts.conversation = .Some(long_meeting(40, .Ready))
+    b.shown.meetings.notice(b.shown.transcripts)
+    assert rest(mut b)
+    assert b.shown.transcripts.scroll_request is .None && b_at(b) == 0.0
+}
+
+test "what is read stays where it is while the rows above it turn out taller or shorter" {
+    let b = meeting_bench(600, .Ready)
+    let _ = rest(mut b)
+    reveal(mut b, 400)
+    assert rest(mut b)
+    // Up through rows that were never drawn.
+    for _ in 0..40 {
+        let seen: Option<(i64, f32)> = .None
+        for line in 1i64..401 { if seen is .None && turn_rect(b, line) is .Some(rect) && rect.y > list_rect(b).y { seen = .Some((line, rect.y)) } }
+        wheel(mut b, -200.0)
+        assert rest(mut b)
+        assert seen is .Some((line, y)) && turn_rect(b, line) is .Some(rect) && (rect.y - y - 200.0).abs() < 1.5
+    }
+    assert b_at(b) > 1000.0
+}
+
+test "older meetings are asked for once near the end of the list, and the list stays where it is" {
+    let b = ListBench.new(ListsShown { transcripts: many_meetings(200), ..lists(.Meetings) })
+    b.shown.transcripts.has_older = true
+    let asked: u64 = 0
+    for _ in 0..6 {
+        b.frame()
+        if b.look().wants_older { asked += 1 }
+    }
+    assert asked == 0
+    wheel(mut b, 1.0e9)
+    for _ in 0..12 {
+        b.frame()
+        if b.look().wants_older { asked += 1 }
+    }
+    assert asked == 1
+    let at = b_at(b)
+    let more = many_meetings(400)
+    b.shown.transcripts.rows = more.rows.clone()
+    b.shown.transcripts.sections = more.sections.clone()
+    assert rest(mut b)
+    assert (b_at(b) - at).abs() < 1.0
+    // The last page: nothing older is there.
+    b.shown.transcripts.has_older = false
+    wheel(mut b, 1.0e9)
+    b.frame()
+    assert !b.look().wants_older
+}
+
+fn words_drawn(b: ListBench) -> u64 {
+    let rows = b_list(b).child("sections").child("list").child("card").child("rows")
+    let n: u64 = 0
+    for key in row_keys(b.shown.words) { if b.scene.rect_of(rows.child(key)) is .Some(_) { n += 1 } }
+    n
+}
+
+test "a dictionary of 2,000 words draws those in view, and a search finds the others" {
+    let b = ListBench.new(ListsShown { words: many_words(2000), ..lists(.Dictionary) })
+    b.frame()
+    let first = words_drawn(b)
+    assert first > 10 && first < 80
+    assert rest(mut b)
+    wheel(mut b, 40_000.0)
+    assert rest(mut b)
+    assert b_at(b) == 40_000.0
+    assert words_drawn(b) > 10 && words_drawn(b) < 80
+    // Its result is above where the list is.
+    b.shown.words.set_query("written 77")
+    assert b.shown.words.listing.replacements.len() < 20
+    b.frame()
+    assert words_drawn(b) == b.shown.words.listing.replacements.len()
+}
+
+test "the row with the keys is drawn wherever the list is" {
+    let b = ListBench.new(ListsShown { words: many_words(2000), ..lists(.Dictionary) })
+    let _ = rest(mut b)
+    let row = b_list(b).child("sections").child("list").child("card").child("rows").child(row_keys(b.shown.words)[3]).child("row")
+    assert b.scene.eph.focus_to(row)
+    let height = b.shown.dictionary.rows.most
+    for by in [40_000.0f32, -39_000.0, 60_000.0, -1.0e9] {
+        wheel(mut b, by)
+        assert rest(mut b)
+        assert b.scene.rect_of(row) is .Some(_) && b.scene.focused() == row
+        assert (b.shown.dictionary.rows.most - height).abs() < 1.0
+    }
+}
+
+test "a take picked on the trace of Today comes into view, and one in view moves nothing" {
+    let b = ListBench.new(ListsShown { ..lists(.Today) })
+    assert rest(mut b)
+    let summary = b.shown.summary.clone()
+    let id = b.shown.history.rows[summary.takes[250]].id
+    b.shown.today.rows.go(.Show(row_key(id)))
+    assert rest(mut b)
+    let list = b_list(b)
+    let at = b_at(b)
+    let rows = if b.scene.rect_of(list.child("columns")) is .Some(_) { list.child("columns") } else { list }
+    let rect = b.scene.rect_of(rows.child("takes").child("rows").child("take").index(row_key(id))) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert at > 5000.0 && (rect.y + rect.h - 640.0).abs() < 1.5
+    b.shown.today.rows.go(.Show(row_key(id)))
+    assert rest(mut b)
+    assert b_at(b) == at
+}

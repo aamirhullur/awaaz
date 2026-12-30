@@ -18,7 +18,10 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
         }
         .FocusSearch => .FocusSearch
         .SelectTo(id) => {
-            select_span(mut m, page.anchor ?? id, id)
+            let (anchor, _) = selection_ends(page, m) ?? (id, id)
+            page.anchor = .Some(anchor)
+            page.lead = .Some(id)
+            select_span(mut m, anchor, id)
             stopped(mut page)
         }
         .SelectAll => {
@@ -35,7 +38,23 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
             let next = if at is .Some(i) { std.num.min(std.num.max(i + by, 0), listed - 1) } else if by > 0 { 0 } else { listed - 1 }
             let id = m.at(m.filtered[next.to_u64()]).id
             page.anchor = .Some(id)
+            page.lead = .None
             m.select(id, true)
+            page.rows.is_stepped = true
+            stopped(mut page)
+        }
+        .ExtendSelection(by) => {
+            let .Some((anchor, lead)) = selection_ends(page, m) else { return takes_update(mut page, mut m, store, .SelectNext(by), now_ms) }
+            let next = lead
+            for i in 0..m.filtered.len() {
+                if m.at(m.filtered[i]).id != lead { continue }
+                next = m.at(m.filtered[std.num.min(std.num.max(i.to_i64() + by, 0), m.filtered.len().to_i64() - 1).to_u64()]).id
+            }
+            page.anchor = .Some(anchor)
+            page.lead = .Some(next)
+            select_span(mut m, anchor, next)
+            m.scroll_request = .Some(.Take(next))
+            page.rows.is_stepped = true
             stopped(mut page)
         }
         .DeleteKey => takes_update(mut page, mut m, store, .DeleteSelection, now_ms)
@@ -46,11 +65,13 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
         }
         .Select(id) => {
             page.anchor = .Some(id)
+            page.lead = .None
             m.select(id, false)
             stopped(mut page)
         }
         .AddToSelection(id) => {
             page.anchor = .Some(id)
+            page.lead = .None
             let ids = m.selection.clone()
             if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
             m.set_selection(move ids)
@@ -102,6 +123,23 @@ pub fn takes_update(mut page: TakesPage, mut m: awaaz.models.HistoryModel, store
             .None
         }
     }
+}
+
+/// The take a selection goes on from and the one at its moving end; those of a selection made elsewhere, as from Today, are its first and its last.
+fn selection_ends(page: TakesPage, m: awaaz.models.HistoryModel) -> Option<(std.Uuid, std.Uuid)> {
+    let ends: Option<(std.Uuid, std.Uuid)> = .None
+    let is_anchored = false
+    let is_led = false
+    for place in m.filtered {
+        let id = m.at(place).id
+        if !m.selection.contains(id) { continue }
+        ends = .Some((if ends is .Some((first, _)) { first } else { id }, id))
+        is_anchored = is_anchored || page.anchor == .Some(id)
+        is_led = is_led || page.lead == .Some(id)
+    }
+    if !is_anchored { return ends }
+    let anchor = page.anchor?
+    .Some((anchor, if is_led { page.lead ?? anchor } else { anchor }))
 }
 
 /// Selects every listed take from one to the other.

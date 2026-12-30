@@ -3,6 +3,12 @@ namespace awaaz.screens
 /// Does what `msg` asks of the page and the meetings, and answers with what is left for the app. After any message the app looks at
 /// `MeetingsModel.suggesting`, for voiceprints to read, and at `scroll_request`.
 pub fn meetings_update(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel, store: Option<view awaaz.store.TakeStore>, move msg: MeetingsMsg, now_ms: i64) -> MeetingsWish needs { awaaz.store.StoreHost } {
+    let wish = meetings_did(mut page, mut m, store, move msg, now_ms)
+    page.notice(m)
+    wish
+}
+
+fn meetings_did(mut page: MeetingsPage, mut m: awaaz.models.MeetingsModel, store: Option<view awaaz.store.TakeStore>, move msg: MeetingsMsg, now_ms: i64) -> MeetingsWish needs { awaaz.store.StoreHost } {
     match move msg {
         .Open(id) => {
             turned(mut page)

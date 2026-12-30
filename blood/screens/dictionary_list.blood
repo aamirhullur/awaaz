@@ -49,6 +49,14 @@ pub fn row_keys(m: awaaz.models.VocabularyModel) -> Vec<str> {
     }
 }
 
+fn key_at(m: awaaz.models.VocabularyModel, at: u64) -> str {
+    match m.shown.tab {
+        .All | .Learned => m.replacement_rows[m.listing.replacements[at]].id()
+        .Snippets => m.snippet_rows[m.listing.snippets[at]].id()
+        .NeverLearn => pair_key(m.never_learn[m.listing.never_learn[at]])
+    }
+}
+
 fn pair_key(pair: awaaz.core.NeverLearnPair) -> str { "${pair.heard}.${pair.written}" }
 
 /// One row, as it is drawn.
@@ -99,7 +107,7 @@ const CELL_GAP: f32 = awaaz.look.Spacing.SM + awaaz.look.Spacing.XXS
 // ADR 0011 D204
 fn word_list(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: DictionaryPage, m: awaaz.models.VocabularyModel, calendar: awaaz.models.Calendar, now_ms: i64, width: f32) {
     let words = list_words(m)
-    let rows = match m.shown.tab { .All | .Learned => m.listing.replacements.len(), .Snippets => m.listing.snippets.len(), .NeverLearn => m.listing.never_learn.len() }
+    let rows = row_count(m)
     let columns = Columns.of(width, !words.trailing.is_empty())
     v.col("list", ui.Box { gap: awaaz.look.Window.CARD_HEADING_GAP }) { mut v =>
         v.row("heading", ui.Box { gap: awaaz.look.Spacing.SM, pad: ui.Insets { left: awaaz.look.Spacing.XXS } }) { mut v =>
@@ -110,10 +118,22 @@ fn word_list(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: Dictionary
         v.col("card", ui.Box { style: surface }) { mut v =>
             if rows == 0 { l.empty_state(mut v, "empty", words.empty_title, words.empty_message, awaaz.look.Symbol.EMPTY_LIST) } else {
                 list_head(l, mut v, words, columns)
-                for i in 0..rows {
-                    let row = list_row(m, i, calendar, now_ms)
-                    let is_selected = (if page.selected is .Some(key) { key == row.key } else { false })
-                    v.col(row.key, ui.Box {}) { mut v => list_line(l, mut v, row, is_selected, columns) }
+                let tops = page.rows.tops(rows, { i => word_guess(i) })
+                let (lo, hi) = page.rows.span(tops)
+                let first = if page.held is .Some(held) && held < lo { held } else { lo }
+                let end = if page.held is .Some(held) && held >= hi && held < rows { held + 1 } else { hi }
+                v.col("rows", ui.Box {}) { mut v =>
+                    word_gap(mut v, 0, tops[first])
+                    let i = first
+                    while i < end {
+                        let row = list_row(m, i, calendar, now_ms)
+                        let is_selected = (if page.selected is .Some(key) { key == row.key } else { false })
+                        v.col(row.key, ui.Box {}) { mut v => list_line(l, mut v, row, is_selected, columns) }
+                        let next = if i < lo { lo } else if i + 1 == hi && end > hi { end - 1 } else { i + 1 }
+                        word_gap(mut v, next, tops[next] - tops[i + 1])
+                        i = next
+                    }
+                    word_gap(mut v, rows, tops[rows] - tops[end])
                 }
             }
         }
@@ -125,6 +145,32 @@ fn word_list(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, page: Dictionary
         }
     }
 }
+
+const WORD_HEIGHT: f32 = awaaz.look.Window.DICTIONARY_ROW_HEIGHT + awaaz.look.Panel.EDGE_WIDTH / 2.0
+
+fn word_guess(at: u64) -> RowGuess { RowGuess { key: at, height: WORD_HEIGHT } }
+
+fn word_gap(mut v: ui.View<DictionaryMsg>, before: u64, height: f32) { if height > 0.0 { v.row_at("gap", before, ui.Box { h: .Fixed(height) }) { _ => } } }
+
+/// Looks at the frame that shows, as `takes_list_seen` does for Takes. No key moves the list, as in Swift.
+pub fn dictionary_list_seen<Msg>(mut page: DictionaryPage, m: awaaz.models.VocabularyModel, scene: view ui.Scene<Msg>) -> ListLook {
+    let .Some(list) = list_in(scene) else { return ListLook {} }
+    let rows = list.child("sections").child("list").child("card").child("rows")
+    let count = row_count(m)
+    let focused = scene.focused()
+    let is_held = page.held is .Some(at) && at < count && rows.child(key_at(m, at)).child("row") == focused
+    if focused != page.held_by || page.held is .Some(_) && !is_held {
+        page.held_by = focused
+        page.held = .None
+        if !focused.is_none() {
+            let keys = row_keys(m)
+            for i in 0..keys.len() { if rows.child(keys[i]).child("row") == focused { page.held = .Some(i) } }
+        }
+    }
+    page.rows.look(scene, list, rows, count, { i => word_guess(i) }, { _ => Option<ui.Id>.None })
+}
+
+fn row_count(m: awaaz.models.VocabularyModel) -> u64 { match m.shown.tab { .All | .Learned => m.listing.replacements.len(), .Snippets => m.listing.snippets.len(), .NeverLearn => m.listing.never_learn.len() } }
 
 fn list_head(l: awaaz.look.Look, mut v: ui.View<DictionaryMsg>, words: ListWords, columns: Columns) {
     v.row("head", ui.Box { gap: CELL_GAP, pad: ui.Insets.xy(awaaz.look.Card.ROW_PADDING, awaaz.look.Spacing.SM) }) { mut v =>
