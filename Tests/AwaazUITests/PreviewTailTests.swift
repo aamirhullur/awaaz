@@ -144,7 +144,19 @@ extension OffscreenUI {
             let tail = try pixels(half)
             let changed =
                 whole.bytes == tail.bytes ? 0 : Sheet.difference(whole, tail).changed
-            return (changed, Set(whole.bytes).count > 16)
+            return (changed, hasInk(whole.bytes))
+        }
+
+        // ADR 0011 D427
+        private static func hasInk(_ bytes: [UInt8]) -> Bool {
+            var seen = [Bool](repeating: false, count: 256)
+            var count = 0
+            for byte in bytes where !seen[Int(byte)] {
+                seen[Int(byte)] = true
+                count += 1
+                if count > 16 { return true }
+            }
+            return false
         }
 
         // ADR 0011 D427
