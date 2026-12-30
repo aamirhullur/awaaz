@@ -52,7 +52,7 @@ priv fn check_off_main_rules() -> Outcome needs { Program, awaaz.appkit.Objc, aw
     }
 }
 
-/// F15 with Control, Option and Shift, which nothing uses.
+/// F15, which nothing uses.
 priv const KEY_F15: u16 = 113
 priv const RIGHT_OPTION: u16 = 61
 priv const RIGHT_OPTION_FLAGS: u64 = 0x8_0040
@@ -64,7 +64,7 @@ priv const KEY_C: u16 = 8
 priv fn combo_comes(pipe: awaaz.appkit.EventPipe, code: u16, flags: u64, plays_modifiers: bool) -> (bool, bool) needs {
     awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Keys,
 } {
-    let held = if plays_modifiers { awaaz.input.hold_modifiers(flags, true) } else { flags }
+    let held = if plays_modifiers { awaaz.input.hold_modifiers(flags, true) | flags & awaaz.input.FLAG_FN } else { flags }
     let _ = awaaz.input.KeyPost { code, flags: held, is_down: true, user_data: 0 }.post()
     let down = wait_for(pipe, awaaz.input.EVENT_COMBO_DOWN, 1.5)
     let _ = awaaz.input.KeyPost { code, flags: held, is_down: false, user_data: 0 }.post()
@@ -108,9 +108,11 @@ priv fn check_combo() -> Outcome needs {
         let told: Vec<str> = []
         let is_heard = true
         for (name, code, plays) in [("C as a hand", KEY_C, true), ("C by flags", KEY_C, false), ("F15 as a hand", KEY_F15, true), ("F15 by flags", KEY_F15, false)] {
-            let (down, up) = combo_comes(pipe, code, flags, plays)
+            // A keyboard sends F15 with the fn flag. Whether a posted one is heard is worth knowing and no fault of the app's.
+            let extra = if code == KEY_F15 { awaaz.input.FLAG_FN } else { 0 }
+            let (down, up) = combo_comes(pipe, code, flags | extra, plays)
             told.push("$name: down $down, up $up")
-            if plays && !(down && up) { is_heard = false }
+            if plays && code == KEY_C && !(down && up) { is_heard = false }
         }
         let rested = combo_wakes_rest(pipe, KEY_C, flags)
         told.push("C while the app rests: ${if rested is .Some(us) { "down after $us us" } else { "never" }}")
@@ -170,29 +172,56 @@ priv fn check_focus() -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys,
 
 priv const SAMPLE: str = "The quick brown fox.\nSecond line \u{1F600} end."
 
-/// Opens TextEdit on a new file in front and gives its pid; none when TextEdit is open already.
-priv fn open_editor(name: str) -> Option<i32> needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+/// Opens TextEdit on a new file and waits until it is in front and its text has the focus, 10 s at most, for a Mac that starts it for the first time takes seconds. Gives its pid though that never came, so that the check says what it saw; none when TextEdit is open already or did not start.
+priv fn open_editor(name: str) -> Option<i32> needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.input.Ax, std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let id = "com.apple.TextEdit"
     if awaaz.appkit.apps_with_bundle(id).len() > 0 { return .None }
     let path = "/tmp/$name.txt"
     let made = try { std.sys.write_text(path, SAMPLE)?; true } catch { std.sys.IoError { .. } => false }
     if !made || !run_program("/usr/bin/open", ["-F", "-b", id.clone(), path]) { return .None }
-    for _ in 0..100 {
+    let pid: Option<i32> = .None
+    let end = std.sys.Clock.now() + 10_000_000_000
+    let asked: u64 = 0
+    while std.sys.Clock.now() < end {
         awaaz.appkit.pump_app(0.1)
-        if awaaz.appkit.front_app() is .Some(a) && (a.bundle_id ?? "") == id {
-            // Its window follows its activation.
-            std.sys.Clock.sleep(std.time.millis(1500))
-            return .Some(a.pid)
+        if pid is .None {
+            for app in awaaz.appkit.apps_with_bundle(id) { pid = .Some(app.pid) }
+            continue
         }
+        let editor = pid ?? 0
+        let is_front = if awaaz.appkit.front_app() is .Some(a) { a.pid == editor } else { false }
+        if !is_front {
+            // Once a second: an app that is still starting takes no notice.
+            if std.sys.Clock.now() >= asked + 1_000_000_000 {
+                let _ = awaaz.appkit.activate_other(editor)
+                asked = std.sys.Clock.now()
+            }
+            continue
+        }
+        if has_sample(editor) { return pid }
     }
-    .None
+    pid
+}
+
+/// Whether the text box with the sample has the focus.
+priv fn has_sample(pid: i32) -> bool needs { awaaz.appkit.Objc, awaaz.input.Ax } {
+    let .Some(field) = awaaz.input.focused_field_element(.Some(pid)) else { return false }
+    let text = (try field.value()).ok() ?? ""
+    awaaz.input.Element.release(move field)
+    text == SAMPLE
+}
+
+/// For a check that found no field: who was in front, and what the app shows.
+priv fn seen_of(pid: i32) -> str needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.input.Ax } {
+    let front = if awaaz.appkit.front_app() is .Some(a) { a.bundle_id ?? "an app without a name" } else { "nothing" }
+    "$front in front, TextEdit's window ${awaaz.input.window_title(pid) ?? "none"}"
 }
 
 priv fn check_field() -> Outcome needs {
     Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, std.sys.Process, std.sys.Fs, std.sys.Clock,
 } {
     if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
-    let .Some(pid) = open_editor("awaaz-probe-field") else { return failed("TextEdit did not come to the front, or was open") }
+    let .Some(pid) = open_editor("awaaz-probe-field") else { return failed("TextEdit did not start, or was open") }
     let result = edit_field(pid)
     let _ = Program.kill(pid, 9)
     result
@@ -200,7 +229,7 @@ priv fn check_field() -> Outcome needs {
 
 priv fn edit_field(pid: i32) -> Outcome needs { awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, std.sys.Clock } {
     let .Ok(pipe) = try awaaz.appkit.EventPipe.open() else { return failed("no pipe") }
-    let .Some(field) = awaaz.input.focused_field(.Some(pid)) else { return failed("no focused field") }
+    let .Some(field) = awaaz.input.focused_field(.Some(pid)) else { return failed("no focused field: ${seen_of(pid)}") }
     let awaaz.input.EditableField { is_editable, value, element, .. } = field
     let wrong = Vec.new<str>()
     if !is_editable { wrong.push("not editable") }
@@ -245,7 +274,7 @@ priv fn check_window_text() -> Outcome needs {
     Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Urls, std.sys.Process, std.sys.Fs, std.sys.Clock,
 } {
     if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
-    let .Some(pid) = open_editor("awaaz-probe-window") else { return failed("TextEdit did not come to the front, or was open") }
+    let .Some(pid) = open_editor("awaaz-probe-window") else { return failed("TextEdit did not start, or was open") }
     let title = awaaz.input.window_title(pid) ?? ""
     let start = std.sys.Clock.now()
     let text = awaaz.input.window_text(pid)

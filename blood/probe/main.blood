@@ -22,7 +22,7 @@ priv const CHECKS: [(str, u64); 37] = [
     ("os", 5), ("permissions", 10), ("pipe", 5), ("strings", 5), ("defaults", 10), ("globe_key", 5),
     ("pasteboard", 10), ("general_pasteboard", 5), ("spelling", 30), ("front_app", 5), ("screens", 5),
     ("display_needs", 5), ("urls", 5), ("login_item", 10), ("sound", 10), ("status_item", 20),
-    ("workspace_events", 40), ("key_layouts", 20), ("off_main_rules", 5), ("combo", 15), ("hotkey_tap", 20),
+    ("workspace_events", 40), ("key_layouts", 20), ("off_main_rules", 5), ("combo", 25), ("hotkey_tap", 20),
     ("focus", 10), ("field", 60), ("window_text", 60),
     ("live_field", 60), ("live_paste", 60), ("live_context", 15), ("carry_monitor", 10),
     ("presence", 20), ("front_changes", 10), ("copy", 5), ("playback", 15), ("export_panel", 20),

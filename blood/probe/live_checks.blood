@@ -11,7 +11,7 @@ priv fn live_field() -> Outcome needs { awaaz.insert.FocusReading, awaaz.insert.
     } else { wrong.push("no snapshot") }
     if awaaz.insert.FocusReading.class_names() is .Some(names) && names.len() > 0 { wrong.push("web class names in TextEdit") }
     if awaaz.insert.FieldEditing.frontmost_bundle_id() != .Some("com.apple.TextEdit") { wrong.push("another app is in front") }
-    let .Some(field) = awaaz.insert.FieldEditing.focused_field(.None) else { return failed("no focused field") }
+    let .Some(field) = awaaz.insert.FieldEditing.focused_field(.None) else { return failed("no focused field, ${awaaz.insert.FieldEditing.frontmost_bundle_id() ?? "nothing"} in front") }
     let .Some(r) = field.element else { return failed("the field has no name") }
     if awaaz.insert.WatchedFields.focused() != .Some(r) { wrong.push("the same field has two ids") }
     let word = awaaz.core.Range { lo: 4, hi: 9 }
@@ -46,7 +46,7 @@ pub fn check_live_field() -> Outcome needs {
     Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.FrontSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Observers, std.sys.Process, std.sys.Fs, std.sys.Clock,
 } {
     if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
-    let .Some(pid) = open_editor("awaaz-probe-live") else { return failed("TextEdit did not come to the front, or was open") }
+    let .Some(pid) = open_editor("awaaz-probe-live") else { return failed("TextEdit did not start, or was open") }
     let result = with_live_field(awaaz.input.may_hide_focus())
     let _ = Program.kill(pid, 9)
     result
@@ -57,7 +57,7 @@ pub fn check_live_paste() -> Outcome needs {
     Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PasteboardSys, awaaz.input.Ax, awaaz.input.Keys, std.sys.Process, std.sys.Fs, std.sys.Clock, std.Unsafe,
 } {
     if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
-    let .Some(pid) = open_editor("awaaz-probe-paste") else { return failed("TextEdit did not come to the front, or was open") }
+    let .Some(pid) = open_editor("awaaz-probe-paste") else { return failed("TextEdit did not start, or was open") }
     let result = provide { awaaz.live.LivePasteboard, awaaz.live.LiveKeyEvents } { paste_into(pid) }
     let _ = Program.kill(pid, 9)
     result

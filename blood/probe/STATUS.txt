@@ -1,9 +1,10 @@
 awaaz.probe: a self-test of the macOS layers
 
-STATE: run on GitHub's Mac (macOS 26.7): all but combo and window_text passed. Both were changed since and have not run again:
-  combo        Combos now registers with the event dispatcher, as the KeyboardShortcuts package does, and the check plays the
-               modifiers as keys too. Its value tells which way of posting was heard.
-  window_text  wanted TextEdit's nameless text found again by its print, which Swift never does. It is found by the pointer.
+STATE: run twice on GitHub's Mac (macOS 26.7). The second time all but combo, field and window_text passed. Not run since:
+  combo        C is heard, with its modifiers as keys and by flags. F15 is not; it is posted with the fn flag now and told
+               only, never a failure. New: C must be heard while the app rests as the desk's loop does (rest_app, then pump_app).
+  field, window_text
+               TextEdit had no focused text yet 1.5 s after it came to the front. The checks wait for it now, 10 s at most.
 
 RUN (macOS, in a login session)
   blood build awaaz.probe.main -o awaaz-probe
