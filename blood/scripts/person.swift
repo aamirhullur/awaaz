@@ -1,58 +1,110 @@
 // A person at the Mac: reads the screen by its text, and uses the real pointer and keyboard. Only for GitHub's runners.
 //   person see TEXT [SECONDS] | gone TEXT [SECONDS] | texts | click TEXT [NTH] | right-of TEXT DX | click-at X Y | down KEY | up KEY | tap KEY[+KEY...] | type TEXT | shot FILE
 import AppKit
-import CoreML
-import Vision
+import ApplicationServices
 
 struct Found { let text: String; let box: CGRect }
 
 let screen = CGDisplayBounds(CGMainDisplayID())
 
-func picture() -> CGImage? {
-    let path = NSTemporaryDirectory() + "person-\(getpid()).png"
-    defer { try? FileManager.default.removeItem(atPath: path) }
-    let shot = Process()
-    shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    shot.arguments = ["-x", "-m", path]
-    guard (try? shot.run()) != nil else { return nil }
-    shot.waitUntilExit()
-    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
-    return CGImageSourceCreateImageAtIndex(source, 0, nil)
+/// The windows from the front one back, as (program, place).
+func windows() -> [(pid_t, CGRect)] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { one in
+        guard let pid = one[kCGWindowOwnerPID as String] as? pid_t, (one[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+            let bounds = one[kCGWindowBounds as String] as? NSDictionary, let box = CGRect(dictionaryRepresentation: bounds)
+        else { return nil }
+        // The menu bar's own strip and the pill's empty edges cover nothing a person looks for.
+        return (pid, box)
+    }
 }
 
-/// Where a text is on the screen, in its points from the top left.
-func read(_ wanted: String? = nil) -> [Found] {
-    guard let image = picture() else {
-        print("  no picture of the screen")
-        return []
-    }
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = false
-    // The virtual Mac's graphics and neural engine refuse the work.
-    for (stage, devices) in (try? request.supportedComputeStageDevices) ?? [:] {
-        for one in devices { if case .cpu = one { request.setComputeDevice(one, for: stage) } }
-    }
-    do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch { print("  the screen was not read: \(error)") }
-    var out: [Found] = []
-    for line in request.results ?? [] {
-        guard let best = line.topCandidates(1).first else { continue }
-        var part = best.string.startIndex..<best.string.endIndex
-        if let wanted {
-            guard let range = best.string.range(of: wanted, options: [.caseInsensitive]) else { continue }
-            part = range
+func value(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+    var out: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &out) == .success ? out : nil
+}
+
+func place(_ e: AXUIElement) -> CGRect? {
+    guard let position = value(e, kAXPositionAttribute), let size = value(e, kAXSizeAttribute) else { return nil }
+    var box = CGRect.zero
+    AXValueGetValue(position as! AXValue, .cgPoint, &box.origin)
+    AXValueGetValue(size as! AXValue, .cgSize, &box.size)
+    return box.width > 0 && box.height > 0 ? box : nil
+}
+
+func gather(_ e: AXUIElement, _ depth: Int, _ take: (String, CGRect) -> Void) {
+    if depth > 40 { return }
+    if let box = place(e) {
+        for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+            if let text = value(e, name) as? String, !text.isEmpty { take(text, box) }
         }
-        let box = (try? best.boundingBox(for: part))??.boundingBox ?? line.boundingBox
-        let place = CGRect(
-            x: screen.minX + box.minX * screen.width, y: screen.minY + (1 - box.maxY) * screen.height,
-            width: box.width * screen.width, height: box.height * screen.height)
-        out.append(Found(text: best.string, box: place))
     }
-    // The whole of a line before a part of one, then from the top.
-    return out.sorted {
-        let first = $0.text.count == wanted?.count, second = $1.text.count == wanted?.count
-        return first != second ? first : $0.box.minY < $1.box.minY
+    for child in value(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { gather(child, depth + 1, take) }
+}
+
+/// What the windows, menus and menu bar items say, where no other window is over it.
+func said() -> [Found] {
+    let shown = windows()
+    var out: [Found] = []
+    for pid in Set(shown.map(\.0)) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.5)
+        var roots = value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        for name in ["AXExtrasMenuBar", "AXFocusedWindow"] { if let one = value(app, name) { roots.append(one as! AXUIElement) } }
+        for root in roots {
+            gather(root, 0) { text, box in
+                let middle = CGPoint(x: box.midX, y: box.midY)
+                let front = shown.first { $0.1.contains(middle) }
+                if front == nil || front!.0 == pid || box.minY < 40 { out.append(Found(text: text, box: box)) }
+            }
+        }
     }
+    return out
+}
+
+/// What the picture of the screen says, for programs that tell nothing.
+func seen() -> [Found] {
+    let base = NSTemporaryDirectory() + "person-\(getpid())"
+    defer { try? FileManager.default.removeItem(atPath: base + ".png") }
+    func run(_ path: String, _ arguments: [String]) -> String {
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+    _ = run("/usr/sbin/screencapture", ["-x", "-m", base + ".png"])
+    // Small letters are read better when they are larger.
+    _ = run("/usr/bin/sips", ["-Z", "3840", base + ".png"])
+    var lines: [(String, CGRect)] = []
+    var last = ""
+    for row in run("/opt/homebrew/bin/tesseract", [base + ".png", "-", "--psm", "11", "tsv"]).split(separator: "\n").dropFirst() {
+        let cells = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard cells.count == 12, !cells[11].trimmingCharacters(in: .whitespaces).isEmpty, let x = Double(cells[6]), let y = Double(cells[7]), let w = Double(cells[8]), let h = Double(cells[9]) else { continue }
+        let scale = max(screen.width, screen.height) / 3840
+        let box = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
+        let line = cells[2...4].joined(separator: ".")
+        if line == last { lines[lines.count - 1] = (lines[lines.count - 1].0 + " " + cells[11], lines[lines.count - 1].1.union(box)) } else { lines.append((cells[11], box)) }
+        last = line
+    }
+    return lines.map { Found(text: $0.0, box: $0.1) }
+}
+
+/// Where a text is on the screen, the whole of a thing's text before a part of one, then the smallest thing.
+func read(_ wanted: String) -> [Found] {
+    func matching(_ all: [Found]) -> [Found] {
+        let hits = all.filter { $0.text.range(of: wanted, options: .caseInsensitive) != nil }
+        return hits.sorted {
+            let first = $0.text.count == wanted.count, second = $1.text.count == wanted.count
+            return first != second ? first : $0.box.width * $0.box.height < $1.box.width * $1.box.height
+        }
+    }
+    let told = matching(said())
+    return told.isEmpty ? matching(seen()) : told
 }
 
 let modifiers: [String: (CGKeyCode, UInt64)] = [
@@ -105,7 +157,9 @@ case "gone":
     guard waitFor(arg, max(number, 8), there: false) != nil else { fail("\"\(arg)\" is still on the screen") }
     print("  \"\(arg)\" is gone")
 case "texts":
-    for one in read() { print("  \(Int(one.box.minX)),\(Int(one.box.minY)) \(one.text)") }
+    for (from, all) in [("says", said()), ("picture", seen())] {
+        for one in all { print("  \(from) \(Int(one.box.minX)),\(Int(one.box.minY)) \(one.text.prefix(120))") }
+    }
 case "click", "right-of":
     guard let found = waitFor(arg, 8, there: true) else { fail("\"\(arg)\" is not there to click") }
     let place = words[0] == "click" ? max(Int(number), 1) - 1 : 0

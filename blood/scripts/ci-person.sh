@@ -60,7 +60,7 @@ part "The Mac"
 sw_vers -productVersion
 csrutil status || true
 # The Mac has no microphone: what one program plays into this device, another hears from it.
-brew install --quiet blackhole-2ch switchaudio-osx 2>&1 | tail -3
+brew install --quiet blackhole-2ch switchaudio-osx tesseract 2>&1 | tail -3
 sudo killall coreaudiod
 sleep 4
 SwitchAudioSource -a || true
@@ -76,7 +76,7 @@ check "it runs" runs
 shot start
 runs || exit 1
 "$work/person" texts
-[ -n "$("$work/person" texts 2> /dev/null | grep -v "not read")" ] || { echo "the screen cannot be read here" >&2; exit 1; }
+[ -n "$("$work/person" texts)" ] || { echo "the screen cannot be read here" >&2; exit 1; }
 # macOS asks for the sound of other apps first, as it does for the Swift app.
 person click "Allow"
 sleep 1
