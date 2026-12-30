@@ -98,7 +98,7 @@ final class OnboardingModel {
 
     func historyChanged() {
         guard flow.step == .tryIt else { return }
-        let newest = appState.history.rows.first
+        let newest = appState.history.rows.first { !$0.isCancelled }
         guard
             OnboardingFlow.isNewTake(
                 baseline: takeBaseline, newestID: newest?.id, newestStartedAt: newest?.startedAt,

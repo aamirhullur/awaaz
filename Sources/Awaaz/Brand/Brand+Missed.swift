@@ -7,6 +7,7 @@ extension Brand.Color {
 
 extension Brand.Symbol {
     static let missed = "exclamationmark.circle"
+    static let cancelled = "xmark.circle"
     static let pasteAgain = "doc.on.clipboard"
     static let landed = "cursorarrow.rays"
 }

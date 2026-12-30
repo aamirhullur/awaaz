@@ -236,17 +236,70 @@ import Testing
     }
 
     @Test(
-        "escape cancels from every phase except idle",
-        arguments: Stage.allCases.filter { $0 != .idle })
-    func escapeCancels(stage: Stage) {
+        "escape before any word or after a failure drops the take",
+        arguments: [Stage.armed, .failed])
+    func escapeWithNothingHeardDrops(stage: Stage) {
         var machine = machine(at: stage)
         let effects = machine.handle(.escape)
+        #expect(effects == [.cancelAll, .hidePreview])
+        #expect(machine == TakeMachine(vocabulary: vocabulary))
+    }
+
+    @Test func escapeOverBlankWordsDropsTheTake() {
+        var machine = machine(at: .armed)
+        _ = machine.handle(.transcript(committed: " ", volatile: "\n"))
+        #expect(machine.handle(.escape) == [.cancelAll, .hidePreview])
+        #expect(machine.phase == .idle)
+    }
+
+    // ADR 0001 D83
+    @Test func escapeWhileSpeakingHearsTheTakeOutAndStoresItUnpasted() {
+        var machine = machine(at: .recording)
+        #expect(machine.handle(.escape) == [.stopCapture, .finishRecognition])
+        #expect(machine.isCancelled)
+        #expect(
+            machine.handle(.transcriptFinished("hello there"))
+                == [.shape("hello there", .dictate)])
+        #expect(
+            machine.handle(.shaped("Hello there."))
+                == [.store(text: "Hello there.", raw: "hello there", context, nil)])
+        #expect(machine.isCancelled)
+        #expect(machine.handle(.stored) == [.hidePreview])
+        #expect(machine == TakeMachine(vocabulary: vocabulary))
+    }
+
+    // ADR 0001 D83
+    @Test(arguments: [Stage.finalizing, .shaping, .inserting])
+    func escapeAfterTheReleaseKeepsTheTakeGoingUnpasted(stage: Stage) {
+        var machine = machine(at: stage)
+        let phase = machine.phase
+        #expect(machine.handle(.escape).isEmpty)
+        #expect(machine.isCancelled)
+        #expect(machine.phase == phase)
+    }
+
+    // ADR 0001 D83
+    @Test func escapeOnceTheTakeLandedChangesNothing() {
+        var machine = machine(at: .storing)
+        let before = machine
+        #expect(machine.handle(.escape).isEmpty)
+        #expect(machine == before)
+    }
+
+    @Test(
+        "discard drops the take from every phase except idle",
+        arguments: Stage.allCases.filter { $0 != .idle })
+    func discardDrops(stage: Stage) {
+        var machine = machine(at: stage)
+        let effects = machine.handle(.discard)
         #expect(effects == [.cancelAll, .hidePreview])
         #expect(machine.phase == .idle)
         #expect(machine == TakeMachine(vocabulary: vocabulary))
     }
 
-    @Test("escape and hotkey up while idle are ignored", arguments: [TakeEvent.escape, .hotkeyUp])
+    @Test(
+        "escape, discard and hotkey up while idle are ignored",
+        arguments: [TakeEvent.escape, .discard, .hotkeyUp])
     func idleIgnoresReleaseAndEscape(event: TakeEvent) {
         var machine = TakeMachine(vocabulary: vocabulary)
         #expect(machine.handle(event).isEmpty)

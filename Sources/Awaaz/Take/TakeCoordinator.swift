@@ -765,7 +765,7 @@ final class TakeCoordinator {
             return
         case .replaceTapTake:
             logger.info("the first tap of a lock started a take, cancelling it")
-            handle(.escape)
+            handle(.discard)
         case .start:
             break
         }
@@ -797,7 +797,7 @@ final class TakeCoordinator {
             logger.error(
                 "take \(stuck.id, privacy: .public) did not end after its release, dropping it")
             if stuck.id == currentID {
-                handle(.escape)
+                handle(.discard)
             } else {
                 end(take: stuck.id, cancelling: true)
             }
@@ -931,6 +931,8 @@ final class TakeCoordinator {
                 "take \(id, privacy: .public) read its press once the panel gave way, in \((ContinuousClock.now - started).milliseconds, privacy: .public) ms\(back == nil ? ", the keys not back" : "", privacy: .public)"
             )
             handle(.contextRead(captured, mode), take: id)
+            // ADR 0006 D49
+            if readStopped("screen read") { return }
             // ADR 0006 D7
             if settings.usesScreenWords, session.dictionary != nil,
                 captured.focus?.isSecure != true
@@ -984,6 +986,7 @@ final class TakeCoordinator {
         case .contextRead(_, let mode): "press read as \(name(of: mode))"
         case .hotkeyUp: "key up"
         case .escape: "escape"
+        case .discard: "discard"
         case .transcript: "transcript"
         case .transcriptFinished(let text): "transcript finished, \(text.count) characters"
         case .shaped(let text): "shaped, \(text.count) characters"
@@ -1033,15 +1036,31 @@ final class TakeCoordinator {
             if sessions[id]?.isLocked == true, Self.records(before), !Self.records(after) {
                 endLock()
             }
-            reflect(event)
+            if event == .escape, after != .idle {
+                letGo(take: id)
+            } else {
+                reflect(event)
+            }
         }
         guard !effects.isEmpty else { return }
         Task { await perform(effects, take: id) }
     }
 
+    // ADR 0001 D83
+    private func letGo(take id: UUID) {
+        // ADR 0006 D49
+        sessions[id]?.tasks[.pressRead]?.cancel()
+        sessions[id]?.tasks[.screenRead]?.cancel()
+        currentID = nil
+        preview.phase = .idle
+        activity = .idle
+    }
+
     // ADR 0001 D78
     private var hasTakeOnItsWay: Bool {
-        sessions.values.contains { Self.isOnItsWay($0.machine.phase) }
+        sessions.values.contains {
+            !$0.machine.isCancelled && Self.isOnItsWay($0.machine.phase)
+        }
     }
 
     private static func isOnItsWay(_ phase: TakePhase) -> Bool {
@@ -1066,7 +1085,7 @@ final class TakeCoordinator {
         switch phase {
         case .idle:
             // ADR 0001 D39
-            if event == .escape {
+            if event == .escape || event == .discard {
                 preview.phase = .idle
             } else if case .transcriptFinished = event {
                 preview.phase = .nothingHeard
@@ -1553,7 +1572,7 @@ final class TakeCoordinator {
         guard let turn = sessions[id]?.turns.insert else { return }
         logRelease("ready to insert", take: id)
         await turn.previous?.value
-        guard sessions[id] != nil else { return }
+        if insertIsOver(take: id) { return }
         defer { turn.done.finish() }
         guard pastes else {
             logger.notice("take \(id, privacy: .public) not inserted: pasting is off")
@@ -1567,11 +1586,7 @@ final class TakeCoordinator {
         var now = await AccessibilityRequests.askFocused(front?.pid) {
             focus.snapshot(locatingCaret: true)
         }
-        guard sessions[id] != nil else {
-            logger.notice(
-                "take \(id, privacy: .public) not inserted: it ended while the field was read")
-            return
-        }
+        if insertIsOver(take: id) { return }
         var decision = InsertionPolicy.decide(now: now)
         var landed: Landing?
         // ADR 0005 D27
@@ -1597,11 +1612,7 @@ final class TakeCoordinator {
         if case .paste = decision, let front, frontApp()?.pid != front.pid {
             decision = .clipboardOnly(reason: "The app in front changed while its field was read.")
         }
-        guard let mode = sessions[id]?.mode else {
-            logger.notice(
-                "take \(id, privacy: .public) not inserted: it ended while the field was read")
-            return
-        }
+        guard !insertIsOver(take: id), let mode = sessions[id]?.mode else { return }
         // ADR 0001 D50
         var text = text
         var joined: [UUID] = []
@@ -1688,6 +1699,19 @@ final class TakeCoordinator {
         }
         sessions[id]?.delivery = .clipboard
         handle(.inserted(nil), take: id)
+    }
+
+    // ADR 0001 D83
+    private func insertIsOver(take id: UUID) -> Bool {
+        guard let session = sessions[id] else {
+            logger.notice(
+                "take \(id, privacy: .public) not inserted: it ended while the field was read")
+            return true
+        }
+        guard session.machine.isCancelled else { return false }
+        logger.notice("take \(id, privacy: .public) not inserted: it was cancelled")
+        handle(.inserted(nil), take: id)
+        return true
     }
 
     // ADR 0008 D154
@@ -2048,7 +2072,8 @@ final class TakeCoordinator {
             dictionaryChanges: session.shaped?.dictionaryChanges ?? [],
             landing: session.latePaste?.landing ?? session.delivery.landing,
             // ADR 0002 D192
-            words: keptWords(of: session.recognition, raw: raw, take: id))
+            words: keptWords(of: session.recognition, raw: raw, take: id),
+            cancelled: session.machine.isCancelled)
         guard let store else {
             logger.error("take \(id, privacy: .public) not saved: the history store is not open")
             handle(.failed(.storeFailed("the history store is not open")), take: id)

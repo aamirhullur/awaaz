@@ -70,6 +70,9 @@ struct TodayTakeRow: View {
             if taughtAWord {
                 Text("learned a word")
             }
+            if row.isCancelled {
+                CancelledLabel()
+            }
             if row.didNotLand {
                 Label("Did not land", systemImage: Brand.Symbol.notLanded)
                     .labelStyle(NotLandedLabelStyle())

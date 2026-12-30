@@ -23,6 +23,9 @@ struct HistoryMetaLine: View {
             if model.taughtAWord(row) {
                 Text("learned a word")
             }
+            if row.isCancelled {
+                CancelledLabel()
+            }
             if row.didNotLand {
                 HistoryMissedMarker(row: row, model: model, showsButton: !isOpen)
                     .padding(.leading, Brand.Spacing.xxs)
