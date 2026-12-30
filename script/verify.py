@@ -298,6 +298,8 @@ class Bundles:
         runtimes = sorted(frameworks.glob("libclang_rt.*_osx_dynamic.dylib"))
         if runtimes:
             env["DYLD_INSERT_LIBRARIES"] = ":".join(str(runtime) for runtime in runtimes)
+            # ADR 0013 D397
+            env["XCTestBundleInjectPath"] = env["DYLD_INSERT_LIBRARIES"]
         return env
 
     def run(self, name, filters, log, limit, extra=None):
