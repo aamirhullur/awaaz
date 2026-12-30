@@ -9,7 +9,10 @@ Two threads. One hears: live windows, whole-take windows, files and pieces take 
 
 Differences from Swift
 - A cancel is seen between windows, through the board, not by a task's cancellation.
-- Live and whole-take windows never run at the same time, as Swift's two actors could.
+- Live and whole-take windows never run at the same time, as Swift's two actors could. So a take's answer can wait for the live window
+  that is in the encoder when the key goes up; the ones behind it do not run (CancelBoard.released), as in ADR 0002 D194.
+- The live engine is ready once it is loaded, as in Swift. Its first window then runs on silence on this thread once the whole-take
+  models are there and no request waits; Swift leaves it to the first take (D194), but there the whole-take pass does not wait for it.
 - A piece asked for while a take runs is refused; one asked for while a file runs waits for its turn.
 - Every answer wakes the loop once, after it is in the channel.
 

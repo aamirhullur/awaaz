@@ -2,6 +2,7 @@ namespace awaaz.hear
 
 /// Loads models from a folder, once per call: CoreML in the app, a fake in tests.
 pub service EngineLoading {
+    /// The live engine as soon as it is loaded: a take may start on it before it has run once.
     fn load_live(directory: str, latency: awaaz.parakeet.UnifiedLatency) -> awaaz.parakeet.LiveUnifiedEngine fails { awaaz.parakeet.AsrError }
     // ADR 0002 D98
     /// The whole-take engine, warmed up with a second of silence.

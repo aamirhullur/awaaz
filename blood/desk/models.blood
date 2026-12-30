@@ -1,4 +1,4 @@
-/// The English models through CoreML: loaded and warmed up on the thread that loads, used on the one that hears.
+/// The English models through CoreML: loaded on the thread that loads, used on the one that hears.
 namespace awaaz.desk
 
 /// What the loading thread has ready. The arrays of a set belong to whoever predicts with it: the loading thread until the set is on the shelf, then only the hearing thread.
@@ -43,18 +43,6 @@ pub layer CoreMlLoading(shelf: std.sync.Shared<std.sync.Mutex<Shelf>>): awaaz.he
         let engine = awaaz.parakeet.LiveUnifiedEngine.new(config, vocabulary(directory)?)
         let .Some(file) = awaaz.parakeet.EncoderFile.streaming(directory, config.context_suffix()) else { fail .ModelLoadFailed { file: directory.clone(), reason: "no streaming encoder for ${config.context_suffix()}" } }
         let models = awaaz.coreml.LoadedModels.load(directory, file, engine.mel_frames())?
-        // Its first window runs once, and what it said is forgotten with the engine it was said in.
-        let warmed = provide { awaaz.coreml.LiveModels(models) } {
-            try {
-                let silent = awaaz.parakeet.LiveUnifiedEngine.new(config, vocabulary(directory)?)
-                silent.append_audio(.Take, Vec.filled(config.window_samples(), 0.0f32))
-                let _ = silent.run_now(.Take, .Finish)?
-            }
-        }
-        if warmed is .Err(why) {
-            models.release()
-            fail why.clone()
-        }
         std.sync.Shared.with_mutex(shelf, { mut s => s.put_live(models) })
         engine
     }

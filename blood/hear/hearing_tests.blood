@@ -291,6 +291,69 @@ test "the ported engine hears a take, a piece and a file on its thread" {
     }
 }
 
+priv linear struct HeldLoads {
+    seat: LoadSeat
+    gate: std.sync.Shared<std.sync.Mutex<EngineState>>
+}
+
+priv layer HeldWhole(gate: std.sync.Shared<std.sync.Mutex<EngineState>>): EngineLoading needs { std.sys.Clock } {
+    fn load_live(directory: str, latency: awaaz.parakeet.UnifiedLatency) -> awaaz.parakeet.LiveUnifiedEngine fails { awaaz.parakeet.AsrError } { awaaz.parakeet.LiveUnifiedEngine.new(latency.config(), a_vocabulary()) }
+    fn load_whole(directory: str) -> awaaz.parakeet.WholeUnifiedEngine fails { awaaz.parakeet.AsrError } {
+        wait_open(gate)
+        awaaz.parakeet.WholeUnifiedEngine.new(a_vocabulary())
+    }
+}
+
+priv fn load_held(move job: HeldLoads) needs { std.sys.Clock } {
+    let HeldLoads { seat, gate } = move job
+    provide { std.Log.Null, HeldWhole(gate) } { run_loads(seat, awaaz.parakeet.LoadRetry { waits: [] }) }
+    std.sync.Shared.release_mutex(move gate)
+    seat.release()
+}
+
+test "a take while the whole-take models still load is heard by the live engine" {
+    provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
+        let gate = engine_saying([])
+        defer std.sync.Shared.release_mutex(move gate)
+        let (hearing, seat, load_seat) = Hearing.new()
+        let wakes = std.sync.Shared.new_atomic<u64>(0)
+        let hears = spawned_or(std.sys.Thread.spawn(EnglishJob { seat, wakes: wakes.share() }, { move j => hear_english(move j) }), { move j =>
+            let EnglishJob { seat, wakes } = move j
+            seat.release()
+            std.sync.Shared.release_atomic(move wakes)
+        })
+        let loads = spawned_or(std.sys.Thread.spawn(HeldLoads { seat: load_seat, gate: gate.share() }, { move j => load_held(move j) }), { move j =>
+            let HeldLoads { seat, gate } = move j
+            seat.release()
+            std.sync.Shared.release_mutex(move gate)
+        })
+        let r = Running { hearing, hears, loads, wakes }
+        let _ = r.hearing.send(.UseModels { directory: "/models" })
+        let ready = answers_until(r, { a => a == (HearAnswer.Readiness { state: .Ready }) })
+        wait_entered(gate)
+        for job in 1..3u64 {
+            let _ = r.hearing.send(.Start { job, locale: "en_US", vocabulary: [] })
+            let feed = r.hearing.feed()
+            for _ in 0..6 { let _ = feed.send(job, audio(0.3)) }
+            let _ = feed.released(job)
+            let _ = feed.finish(job)
+            feed.release()
+            let take = answers_until(r, { a => a is .Finished { .. } })
+            // One word for each live window; the whole-take pass would hear one in all.
+            if job == 1 {
+                assert take[take.len() - 1] is .Finished { finished, .. } && finished.text.starts_with("a a")
+                open_gate(gate)
+                let _ = r.hearing.send(.AskPieces { job: 100 })
+                let _ = answers_until(r, { a => a is .PiecesReady { .. } })
+            } else {
+                assert take[take.len() - 1] is .Finished { finished, .. } && finished.text == "a"
+            }
+        }
+        let _ = r.stop()
+        assert ready.len() == 2
+    }
+}
+
 test "a take pressed before the models load is refused at once" {
     provide { std.sys.Threads.Live, std.sys.Clock.Live, std.sys.SystemFs } {
         // Three failures in a row, so the models are not there when the take starts.

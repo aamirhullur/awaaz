@@ -603,3 +603,88 @@ test "a short last word the engine emits in the padding is kept" {
     assert made.words[0].text == "Yes" && made.words[1].text == "sir"
     assert made.words[1].start == 11.0 && made.words[1].end == 11.0
 }
+
+/// Counts the encoder runs.
+priv layer CountedModels(runs: std.sync.Shared<std.sync.Atomic<u64>>): Models {
+    fn encode(input: EncoderInput, mel: [f32], mut out: Vec<f32>) -> u64 fails { AsrError } {
+        std.sync.Shared.with(runs, { n => { let _ = n.fetch_add(1, .Relaxed) } })
+        out.truncate(0)
+        awaaz.audio.append_zeros(mut out, input.valid_frames / 8 * 1_024)
+        input.valid_frames / 8
+    }
+    fn predict(token: i32, h: [f32], c: [f32], mut output: [f32], mut next_h: [f32], mut next_c: [f32]) fails { AsrError } { }
+    fn decide(encoder_step: [f32], decoder_step: [f32]) -> JointDecision fails { AsrError } {
+        JointDecision { token: 1_024, prob: 1.0, ranked: 0, ids: [0i32; 8], logits: [0.0f32; 8] }
+    }
+}
+
+priv fn runs_of(runs: std.sync.Shared<std.sync.Atomic<u64>>) -> u64 { std.sync.Shared.with(runs, { n => n.load(.Relaxed) }) }
+
+test "the live engine is ready before it ran, and its first window runs once, after the whole-take load" {
+    let runs = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move runs)
+    provide { std.sys.Clock.Live, NoWhole, CountedModels(runs) } {
+        let r = UnifiedRecognizer.new(true)
+        r.warm_up()
+        assert r.next_load() == .Some(.Live { latency: .Seconds1 })
+        assert !r.warm_live()
+        r.loaded_live(.Seconds1, .Ok(live_engine_of(WORDS_VOCAB)?))
+        assert r.readiness() == .Ready
+        assert r.next_load() == .Some(.Whole)
+        assert !r.warm_live()
+        r.loaded_whole(true)
+        assert runs_of(runs) == 0
+        assert r.warm_live()
+        assert !r.warm_live()
+        assert runs_of(runs) == 1
+    }
+}
+
+test "a take that came first pays the live engine's first window itself" {
+    let runs = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move runs)
+    provide { std.sys.Clock.Live, NoWhole, CountedModels(runs) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.start("en_US")?
+        assert !r.warm_live()
+        let _ = r.feed(stretch(0.3, 2.2))
+        assert runs_of(runs) == 1
+        r.cancel()
+        assert !r.warm_live()
+        assert runs_of(runs) == 1
+    }
+}
+
+// ADR 0002 D194
+test "no live window runs for audio in line when the key was let go" {
+    let runs = std.sync.Shared.new_atomic<u64>(0)
+    defer std.sync.Shared.release_atomic(move runs)
+    let heard = std.sync.Shared.new_mutex<Windows>(Windows { })
+    defer std.sync.Shared.release_mutex<Windows>(move heard)
+    provide { std.sys.Clock.Live, LoudnessWhole(heard), CountedModels(runs) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.3, 2.2))
+        for _ in 0..20u64 { let _ = r.feed(stretch(0.3, 0.1), true) }
+        r.released()
+        for _ in 0..10u64 { let _ = r.feed(Vec.filled(1_600, 0.0f32)) }
+        assert r.finish()?.text == "alpha"
+        assert r.last_pasted == .Some(.HeadStart)
+        assert runs_of(runs) == 1
+        assert asked_lengths(heard) == [72_000u64]
+    }
+}
+
+// ADR 0002 D194
+test "the live words of the whole take stand when the pass gives none" {
+    let state = std.sync.Shared.new_mutex<ScriptState>(ScriptState { })
+    defer std.sync.Shared.release_mutex<ScriptState>(move state)
+    provide { std.sys.Clock.Live, NoWhole, ScriptedModels(state, window_starts()) } {
+        let r = ready_recognizer(WORDS_VOCAB, true)?
+        r.start("en_US")?
+        let _ = r.feed(stretch(0.3, 2.2))
+        for _ in 0..13u64 { let _ = r.feed(stretch(0.3, 0.1), true) }
+        assert r.finish()?.text == "plim, the vorrel grask"
+        assert r.last_pasted == .Some(.Streaming)
+    }
+}

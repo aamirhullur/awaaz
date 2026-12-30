@@ -64,7 +64,8 @@ fn Desk.do_take(mut d: Desk, hands: Hands, move effect: awaaz.take.TakeCoordinat
             []
         }
         .RecognizerReleased { take } => {
-            if d.job_of(take) is .Some(job) { let _ = hands.hearing.send(.Released { job }) }
+            // Through the ear too: straight to the engine it could overtake audio from before it.
+            if d.job_of(take) is .Some(job) { d.tell_ear(hands, .Released { take, job }) }
             []
         }
         .FinishRecognition { take } => {

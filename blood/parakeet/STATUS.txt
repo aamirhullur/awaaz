@@ -17,7 +17,8 @@ The mel spectrogram transforms eight frames at once, one per SIMD lane. Against 
 largest error is under 0.0005 in log units. Swift has no test of the mel, so there is no reference from Swift to compare.
 
 Shape: UnifiedRecognizer is a value one task owns. It hands out the loads and the whole-take windows, and takes back what
-came of them. The wait budget at finish is read between windows, so a window that runs ends first.
+came of them. After the key is let go it runs no live window while the whole-take pass can give the text; finish runs them when
+the pass gave none. The wait budget at finish is read between windows, so a window that runs ends first.
 ModelHome's record holds nanosecond times, so a record Swift wrote is made again once.
 
 Tests of Tests/AwaazParakeetTests left out:

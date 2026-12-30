@@ -23,14 +23,18 @@ pub service EngineTending {
     /// The next load to run, each given out once.
     fn next_load() -> Option<awaaz.parakeet.LoadWanted>
     fn loaded(move done: Loaded)
-    /// Runs one window that is due of the take's whole-take pass, or says there is none.
+    /// Runs one window that is due of the take's whole-take pass, or the live engine's first between takes, or says there is none.
     fn step() -> bool
     fn readiness() -> awaaz.parakeet.Readiness
     fn apply(setting: HearSetting)
 }
 
-/// Whether the work the thread is in was called off by another thread.
+/// What another thread says of the work the thread is in.
 pub service HearingStop {
+    // ADR 0002 D194
+    /// Whether the key of the take was let go, though audio from before may still be in line.
+    fn is_released() -> bool
+    /// Whether it was called off.
     fn is_stopped() -> bool
 }
 
@@ -65,7 +69,7 @@ priv struct English {
 /// The English engine behind the services the app asks for. One thread calls it; the locks are never waited for.
 pub layer EnglishHearing(whole: std.sync.Shared<std.sync.Mutex<Option<awaaz.parakeet.WholeUnifiedEngine>>>):
     awaaz.speech.SpeechRecognizing, awaaz.speech.PieceHearing, EngineTending
-    needs { awaaz.parakeet.Models, awaaz.parakeet.WholeTakeHearing, std.sys.Clock }
+    needs { awaaz.parakeet.Models, awaaz.parakeet.WholeTakeHearing, HearingStop, std.sys.Clock }
 {
     let english: std.sync.Mutex<English> = std.sync.Mutex.new(English { recognizer: awaaz.parakeet.UnifiedRecognizer.new(true) })
 
@@ -74,7 +78,7 @@ pub layer EnglishHearing(whole: std.sync.Shared<std.sync.Mutex<Option<awaaz.para
         began?
     }
     fn feed(buffer: awaaz.audio.CapturedBuffer) -> Option<awaaz.speech.TranscriptUpdate> {
-        english.with({ mut e => e.recognizer.feed(buffer.buffer.channel_data()) })
+        english.with({ mut e => e.recognizer.feed(buffer.buffer.channel_data(), HearingStop.is_released()) })
     }
     fn released() { english.with({ mut e => e.recognizer.released() }) }
     fn finish() -> awaaz.speech.Finished fails { awaaz.speech.RecognitionError } {
@@ -111,7 +115,7 @@ pub layer EnglishHearing(whole: std.sync.Shared<std.sync.Mutex<Option<awaaz.para
         }
     }
     fn step() -> bool {
-        let work = english.with({ mut e => e.recognizer.next_whole() }) ?? return false
+        let work = english.with({ mut e => e.recognizer.next_whole() }) ?? return english.with({ mut e => e.recognizer.warm_live() })
         let heard = try awaaz.parakeet.WholeTakeHearing.transcribe_with_timings(work.samples)
         english.with({ mut e => e.recognizer.heard_whole(work.id, move heard) })
         true

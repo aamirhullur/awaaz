@@ -151,10 +151,14 @@ priv layer FakeApple(state: std.sync.Shared<std.sync.Mutex<EngineState>>): Apple
     fn cancel() { }
 }
 
-priv layer NeverStopped: HearingStop { fn is_stopped() -> bool { false } }
+priv layer NeverStopped: HearingStop {
+    fn is_released() -> bool { false }
+    fn is_stopped() -> bool { false }
+}
 
 /// Stopped from the call numbered `after` on.
 priv layer StopsAfter(after: u64, asked: std.sync.Shared<std.sync.Atomic<u64>>): HearingStop {
+    fn is_released() -> bool { false }
     fn is_stopped() -> bool { std.sync.Shared.with(asked, { a => a.fetch_add(1, .Relaxed) }) >= after }
 }
 

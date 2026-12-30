@@ -53,10 +53,13 @@ pub enum HearAnswer {
 pub struct CancelBoard {
     priv running: Option<u64> = .None
     priv cancelled: Vec<u64> = []
+    /// The last job whose key was let go, which its audio still in line does not know yet.
+    priv released: Option<u64> = .None
 }
 
 /// `HearingStop` over the board.
 pub layer BoardStop(board: std.sync.Shared<std.sync.Mutex<CancelBoard>>): HearingStop {
+    fn is_released() -> bool { std.sync.Shared.with_mutex(board, { mut b => b.running is .Some(_) && b.released == b.running }) }
     fn is_stopped() -> bool {
         std.sync.Shared.with_mutex(board, { mut b => if b.running is .Some(job) { b.cancelled.contains(job) } else { false } })
     }
@@ -87,7 +90,10 @@ pub linear struct LoadSeat {
 }
 
 /// The end of the thread that captures: it feeds a take without the app's loop.
-pub linear struct HearFeed { requests: std.sync.Sink<HearRequest> }
+pub linear struct HearFeed {
+    requests: std.sync.Sink<HearRequest>
+    board: std.sync.Shared<std.sync.Mutex<CancelBoard>>
+}
 
 pub fn Hearing.new() -> (Hearing, HearSeat, LoadSeat) {
     let requests = std.sync.Channel.unbounded<HearRequest>()
@@ -116,7 +122,7 @@ pub fn Hearing.drain(h: Hearing, mut out: Vec<HearAnswer>) -> u64 { h.answers.dr
 /// The next answer, waiting for one at most `timeout_ns`.
 pub fn Hearing.wait(h: Hearing, timeout_ns: u64) -> Option<HearAnswer> { h.answers.recv_timeout(timeout_ns).ok() }
 
-pub fn Hearing.feed(h: Hearing) -> HearFeed { HearFeed { requests: std.sync.Sink.share(h.requests) } }
+pub fn Hearing.feed(h: Hearing) -> HearFeed { HearFeed { requests: std.sync.Sink.share(h.requests), board: h.board.share() } }
 
 /// Ends both threads: the one that hears after the window it is in, the other after its load.
 pub fn Hearing.close(h: Hearing) {
@@ -134,12 +140,20 @@ pub fn Hearing.release(move h: Hearing) {
 
 pub fn HearFeed.send(f: HearFeed, job: u64, move captured: awaaz.audio.CapturedBuffer) -> bool { f.requests.send(.Feed { job, captured }).is_ok() }
 
+// ADR 0002 D175
+/// The key was let go: the last work on the take begins after all the audio this end sent.
+pub fn HearFeed.released(f: HearFeed, job: u64) -> bool {
+    std.sync.Shared.with_mutex(f.board, { mut b => { b.released = .Some(job) } })
+    f.requests.send(.Released { job }).is_ok()
+}
+
 /// Finishes the take after all the audio this end sent.
 pub fn HearFeed.finish(f: HearFeed, job: u64) -> bool { f.requests.send(.Finish { job }).is_ok() }
 
 pub fn HearFeed.release(move f: HearFeed) {
-    let HearFeed { requests } = move f
+    let HearFeed { requests, board } = move f
     std.sync.Sink.release(move requests)
+    std.sync.Shared.release_mutex(move board)
 }
 
 pub fn HearSeat.release(move s: HearSeat) {

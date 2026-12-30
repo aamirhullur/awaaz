@@ -15,6 +15,8 @@ pub service EarRoom {
 pub enum EarRequest {
     /// `priority` is the person's list of microphones; empty is the system's default. `age_ms` is how long ago the key went down. Answered by `Started` or `Failed`.
     Start { take: std.Uuid, priority: Vec<str>, age_ms: i64, pre_roll: bool, recording: Option<str> }
+    /// The key of the take the engine hears as `job` was let go: its last work begins after what was captured until now.
+    Released { take: std.Uuid, job: u64 }
     /// Answered by `Stopped`, then `Ended`.
     Stop { take: std.Uuid }
     /// The engine was asked to hear the take as `job`: send it what was captured, then what comes.
@@ -151,6 +153,10 @@ priv fn picked(priority: [str]) -> Option<awaaz.audio.AudioDevice> needs { EarRo
 priv fn Owner.handle(mut o: Owner, seat: EarSeat, move request: EarRequest) needs { EarHost } {
     match move request {
         .Start { take, priority, age_ms, pre_roll, recording } => o.start(seat, take, priority, age_ms, pre_roll, recording)
+        .Released { take, job } => {
+            if o.running is .Some(r) && r.take == take { o.catch_up(seat) }
+            let _ = seat.engine.released(job)
+        }
         .Stop { take } => {
             let is_it = o.running is .Some(r) && r.take == take
             if !is_it {
@@ -179,6 +185,19 @@ priv fn Owner.handle(mut o: Owner, seat: EarSeat, move request: EarRequest) need
             let device: Option<awaaz.audio.AudioDevice> = if is_on { awaaz.audio.AudioDevice.pick(priority, EarRoom.devices(), EarRoom.lid_closed()) } else { .None }
             o.capture.keep_ready(device, EarRoom.authorization(), EarRoom.host_now())
         }
+    }
+}
+
+/// Hears what the inputs said and this thread was too late for. Never waits.
+priv fn Owner.catch_up(mut o: Owner, seat: EarSeat) needs { EarHost } {
+    // What comes in meanwhile is for the next turn.
+    let until = EarRoom.host_now()
+    while EarRoom.next(0) is .Some(said) {
+        let is_new = said.event is .Heard { captured } && captured.end() > until
+        let out: Vec<awaaz.audio.CapturedBuffer> = []
+        o.capture.receive(said, EarRoom.host_now(), mut out)
+        o.heard(seat, move out)
+        if is_new { return }
     }
 }
 

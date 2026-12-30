@@ -172,6 +172,8 @@ priv struct Session {
     // ADR 0002 D192
     tokens: Vec<Token> = []
     live_failure: Option<AsrError> = .None
+    /// How many of `samples` the live engine was given: fewer than all once the key was let go.
+    live_samples: u64 = 0
 }
 
 // ADR 0002 D169
@@ -185,6 +187,8 @@ priv struct Session {
 pub struct UnifiedRecognizer {
     // ADR 0002 D54
     priv engine: Option<LiveUnifiedEngine>
+    /// Whether the live engine has run no window since its load: the first pays what loading put off.
+    priv is_live_cold: bool
     priv session: Option<Session>
     priv latency: UnifiedLatency
     priv loaded_latency: Option<UnifiedLatency>
@@ -218,7 +222,7 @@ pub struct UnifiedRecognizer {
 /// A recognizer whose build carries the whole-take pass's encoder when `has_whole_models`.
 pub fn UnifiedRecognizer.new(has_whole_models: bool) -> UnifiedRecognizer {
     UnifiedRecognizer {
-        engine: .None, session: .None, latency: UnifiedLatency.STANDARD, loaded_latency: .None, readiness: .Preparing,
+        engine: .None, is_live_cold: false, session: .None, latency: UnifiedLatency.STANDARD, loaded_latency: .None, readiness: .Preparing,
         wants_live: false, wants_whole: false, whole_begun: false, is_whole_ready: false, uses_whole_take: true,
         uses_rolling_pass: false, shows_tail: false, has_whole_models, in_engine: .None, next_id: 0,
         whole_take_wait: .Some(WHOLE_TAKE_BUDGET_NS), last_word_lags: [], last_pasted: .None,
@@ -255,6 +259,7 @@ pub fn UnifiedRecognizer.loaded_live(mut r: UnifiedRecognizer, latency: UnifiedL
     match move loaded {
         .Ok(engine) => {
             r.engine = .Some(move engine)
+            r.is_live_cold = true
             r.readiness = .Ready
         }
         .Err(error) => {
@@ -268,6 +273,24 @@ pub fn UnifiedRecognizer.loaded_live(mut r: UnifiedRecognizer, latency: UnifiedL
 pub fn UnifiedRecognizer.loaded_whole(mut r: UnifiedRecognizer, is_loaded: bool) {
     r.is_whole_ready = is_loaded
     if !is_loaded { r.whole_begun = false }
+}
+
+/// Runs the live engine's first window on silence, once no load of the whole-take models is in the way and no take runs; false when there is nothing to do. It fails as the whole-take warm-up does, without a word: a take then says why.
+pub fn UnifiedRecognizer.warm_live(mut r: UnifiedRecognizer) -> bool needs { Models } {
+    if !r.is_live_cold || r.session.is_some() || r.whole_begun && !r.is_whole_ready { return false }
+    match move std.mem.replace(mut r.engine, .None) {
+        .Some(found) => {
+            let e = found
+            r.is_live_cold = false
+            // As much as the first window waits for: more would run the encoder again for each chunk.
+            e.append_audio(.Take, Vec.filled(e.config.chunk_samples() + e.config.right_samples(), 0.0f32))
+            let _ = try e.run_now(.Take, .Process)
+            e.reset(.Take)
+            r.engine = .Some(move e)
+            true
+        }
+        .None => false
+    }
 }
 
 /// Turns the whole-take pass on or off from the next take, asking for its models when on.
@@ -326,8 +349,14 @@ pub fn UnifiedRecognizer.start(mut r: UnifiedRecognizer, locale: str) fails { aw
     r.session = .Some(Session { rolling: move rolling })
 }
 
-/// Hears one more buffer of the take, 16 kHz mono, and returns the transcript when it changed.
-pub fn UnifiedRecognizer.feed(mut r: UnifiedRecognizer, samples: [f32]) -> Option<awaaz.speech.TranscriptUpdate>
+// ADR 0002 D194
+/// Whether the live words of the audio fed from now on are for nobody: the whole-take pass gives the text of a take known to hold a voice. `finish` hears them after all when the pass gives none.
+priv fn UnifiedRecognizer.is_past_live(r: UnifiedRecognizer, s: Session, is_released: bool) -> bool {
+    is_released && r.uses_whole_take && r.is_whole_ready && (!s.shown_words.is_empty() || voice_in(s.samples) == .Clear)
+}
+
+/// Hears one more buffer of the take, 16 kHz mono, and returns the transcript when it changed. `is_released` says that the key was let go, though this buffer may be from before.
+pub fn UnifiedRecognizer.feed(mut r: UnifiedRecognizer, samples: [f32], is_released: bool = false) -> Option<awaaz.speech.TranscriptUpdate>
     needs { Models, std.sys.Clock }
 {
     let s = match move std.mem.replace(mut r.session, .None) { .Some(found) => found, .None => return .None }
@@ -339,14 +368,15 @@ pub fn UnifiedRecognizer.feed(mut r: UnifiedRecognizer, samples: [f32]) -> Optio
         s.audio_zero = .Some(now - std.num.min(now, length))
     }
     let update: Option<awaaz.speech.TranscriptUpdate> = .None
-    if s.live_failure.is_none() {
+    if s.live_failure.is_none() && !r.is_past_live(s, is_released || s.pass.is_some()) {
         match move std.mem.replace(mut r.engine, .None) {
             .Some(found) => {
                 let e = found
-                match move try hear_live(mut e, mut s, samples, r.shows_tail) {
+                match move try hear_live(mut e, mut s, r.shows_tail) {
                     .Ok(heard) => { update = move heard }
                     .Err(error) => { s.live_failure = .Some(move error) }
                 }
+                if s.live_samples >= e.config.chunk_samples() + e.config.right_samples() { r.is_live_cold = false }
                 r.engine = .Some(move e)
             }
             .None => ()
@@ -357,10 +387,16 @@ pub fn UnifiedRecognizer.feed(mut r: UnifiedRecognizer, samples: [f32]) -> Optio
     move update
 }
 
-priv fn hear_live(mut e: LiveUnifiedEngine, mut s: Session, samples: [f32], shows_tail: bool) -> Option<awaaz.speech.TranscriptUpdate>
+/// Gives the live engine what it was not given yet.
+priv fn Session.catch_up(mut s: Session, mut e: LiveUnifiedEngine) {
+    e.append_audio(.Take, s.samples[s.live_samples..])
+    s.live_samples = s.samples.len()
+}
+
+priv fn hear_live(mut e: LiveUnifiedEngine, mut s: Session, shows_tail: bool) -> Option<awaaz.speech.TranscriptUpdate>
     needs { Models, std.sys.Clock } fails { AsrError }
 {
-    e.append_audio(.Take, samples)
+    s.catch_up(mut e)
     let _ = e.run_now(.Take, .Process)?
     let timings = e.take_token_timings(.Take)
     let starts: Vec<f64> = []
@@ -628,6 +664,7 @@ pub fn UnifiedRecognizer.finish(mut r: UnifiedRecognizer) -> awaaz.speech.Finish
 priv fn UnifiedRecognizer.finish_live(mut r: UnifiedRecognizer, mut s: Session, live_failure: Option<AsrError>) -> str needs { Models } fails { AsrError } {
     if live_failure is .Some(error) { fail error.clone() }
     let e = match move std.mem.replace(mut r.engine, .None) { .Some(found) => found, .None => fail .NotInitialized }
+    s.catch_up(mut e)
     let silence: Vec<f32> = []
     awaaz.audio.append_zeros(mut silence, (trailing_silence(r.loaded_latency ?? r.latency) * SAMPLE_RATE).to_u64())
     e.append_audio(.Take, silence)
