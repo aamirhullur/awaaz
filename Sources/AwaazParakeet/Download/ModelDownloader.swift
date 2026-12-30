@@ -23,7 +23,7 @@ public actor ModelDownloader {
     public enum Failure: Error, Equatable, Sendable {
         /// The Mac is offline.
         case offline
-        /// The connection dropped, more times than are tried again.
+        /// The connection kept dropping, and the last tries added next to nothing.
         case interrupted
         /// The archive did not match its pinned SHA-256, twice.
         case damaged
@@ -33,7 +33,8 @@ public actor ModelDownloader {
         case disk(String)
     }
 
-    static let resumes = 3
+    // ADR 0002 D197
+    static let silenceLimit: TimeInterval = 30
     // ADR 0014 D17
     static let markerName = ".archive-sha256"
 
@@ -50,7 +51,7 @@ public actor ModelDownloader {
     public init(
         archive: ModelArchive, source: URL, folder: URL,
         configuration: URLSessionConfiguration = .default,
-        resumeDelay: Duration = .seconds(2)
+        resumeDelay: Duration = .milliseconds(500)
     ) {
         self.archive = archive
         self.source = source
@@ -115,7 +116,9 @@ public actor ModelDownloader {
             set(.ready(installed))
             return
         }
-        var resumesLeft = Self.resumes
+        var budget = resumeBudget()
+        let begun = partSize()
+        var hasDropped = false
         var freshTries = 1
         while true {
             do {
@@ -133,6 +136,7 @@ public actor ModelDownloader {
                     )
                     guard freshTries > 0 else { throw Failure.damaged }
                     freshTries -= 1
+                    budget = resumeBudget()
                     continue
                 }
                 set(.unpacking)
@@ -140,11 +144,21 @@ public actor ModelDownloader {
                 set(.ready(installed))
                 Log.parakeet.notice("model downloaded and unpacked")
                 return
-            } catch Failure.interrupted where resumesLeft > 0 {
-                resumesLeft -= 1
+            } catch let failure as Failure
+                where failure == .interrupted
+                || failure == .offline && (hasDropped || partSize() != begun)
+            {
+                // ADR 0002 D196
+                hasDropped = true
+                guard let delay = budget.delay(having: partSize()) else {
+                    Log.parakeet.error(
+                        "model download failed after its resumes: \(String(describing: failure))")
+                    set(.failed(failure))
+                    return
+                }
                 Log.parakeet.notice("model download dropped, resuming")
                 do {
-                    try await Task.sleep(for: resumeDelay)
+                    try await Task.sleep(for: delay)
                 } catch {
                     set(.failed(.interrupted))
                     return
@@ -161,12 +175,19 @@ public actor ModelDownloader {
         }
     }
 
+    private func partSize() -> Int64 {
+        let part = folder.appending(path: archive.partName).path(percentEncoded: false)
+        return (try? FileManager.default.attributesOfItem(atPath: part))?[.size] as? Int64 ?? 0
+    }
+
+    private func resumeBudget() -> ResumeBudget {
+        ResumeBudget(byteCount: archive.byteCount, having: partSize(), firstDelay: resumeDelay)
+    }
+
     private func fetch() async throws {
         let part = folder.appending(path: archive.partName)
         let manager = FileManager.default
-        var have =
-            (try? manager.attributesOfItem(atPath: part.path(percentEncoded: false)))?[
-                .size] as? Int64 ?? 0
+        var have = partSize()
         if have > archive.byteCount {
             try? manager.removeItem(at: part)
             have = 0
@@ -178,7 +199,7 @@ public actor ModelDownloader {
         }
         let handle = try FileHandle(forWritingTo: part)
         defer { try? handle.close() }
-        var request = URLRequest(url: source)
+        var request = URLRequest(url: source, timeoutInterval: Self.silenceLimit)
         if have > 0 {
             request.setValue("bytes=\(have)-", forHTTPHeaderField: "Range")
         }
