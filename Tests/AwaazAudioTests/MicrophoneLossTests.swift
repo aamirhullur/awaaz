@@ -406,7 +406,7 @@ final class LeavingSource: CaptureSource {
         let tenth = AVAudioTime.hostTime(forSeconds: 0.1)
         microphone.deliver(try block(1, at: release - tenth))
         let stopping = Task { await capture.stop() }
-        #expect(await clock.run(budget: .zero) { clock.sleeping == 1 })
+        try #require(await clock.run(budget: .zero) { clock.sleeping == 1 })
         microphone.deliver(try block(2, at: release))
         microphone.end(.gone)
         try #require(await eventually { capture.failure != nil })
@@ -416,7 +416,7 @@ final class LeavingSource: CaptureSource {
             ended.add()
             return summary
         }
-        #expect(await clock.run { ended.value == 1 })
+        try #require(await clock.run { ended.value == 1 })
         #expect(await waiting.value == CaptureSummary(device: Self.desk))
         #expect(clock.now.offset < tail)
         #expect(await numbers(stream) == [1, 2])
@@ -434,11 +434,11 @@ final class LeavingSource: CaptureSource {
         let tenth = AVAudioTime.hostTime(forSeconds: 0.1)
         first.deliver(try block(1, at: release - tenth))
         let stopping = Task { _ = await capture.stop() }
-        #expect(await clock.run(budget: .zero) { clock.sleeping == 1 })
+        try #require(await clock.run(budget: .zero) { clock.sleeping == 1 })
         first.end(.gone)
         try #require(await eventually { second.isRunning })
         second.deliver(try block(2, at: release + tenth))
-        #expect(await clock.run { second.stops > 0 })
+        try #require(await clock.run { second.stops > 0 })
         await stopping.value
         #expect(await numbers(stream) == [1, 2])
         #expect(capture.failure == nil)
@@ -1227,7 +1227,7 @@ extension MicrophoneLossTests {
         time.withLock { $0 += host(5) }
         await clock.advance(by: .seconds(3))
         try #require(await eventually { !moves.endings.isEmpty })
-        #expect(await clock.run { stopped.value == 1 })
+        try #require(await clock.run { stopped.value == 1 })
         #expect(
             await stopping.value == CaptureSummary(device: Self.desk, missedWords: missedWords))
         #expect(moves.endings == [.ended(.deviceGone(Self.travel), heard: true)])

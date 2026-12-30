@@ -31,9 +31,18 @@ permissions:
   contents: read
 
 jobs:
+  # ADR 0014 D146
+  turn:
+    if: ${{ github.event_name == 'workflow_dispatch' && (startsWith(github.ref_name, 'bench/') || startsWith(github.ref_name, 'red/')) }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/bench-turn.yml
+
   test:
+    needs: turn
     # ADR 0014 D1
-    if: ${{ (!github.event.repository.private || github.event_name == 'workflow_dispatch') && !inputs.record_snapshots }}
+    if: ${{ !cancelled() && needs.turn.result != 'failure' && needs.turn.result != 'cancelled' && (!github.event.repository.private || github.event_name == 'workflow_dispatch') && !inputs.record_snapshots }}
     # ADR 0014 D2
     runs-on: xcode-27
     # ADR 0013 D433

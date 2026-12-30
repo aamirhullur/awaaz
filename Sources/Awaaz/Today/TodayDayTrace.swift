@@ -70,7 +70,7 @@ struct TodayDayTrace: View {
         .position(x: center, y: Self.burstTop(height: size.height) + size.height / 2)
         .accessibilityElement()
         .accessibilityLabel(
-            "Take at \(row.time), \(row.appLabel)\(!row.didNotLand ? "" : ", did not land")"
+            "Take at \(row.time), \(row.appLabel)\(Self.ending(of: row))"
         )
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("today.trace.burst")
@@ -93,6 +93,11 @@ struct TodayDayTrace: View {
         .font(Brand.Today.hours)
         .foregroundStyle(Brand.Color.textTertiary)
         .accessibilityHidden(true)
+    }
+
+    private static func ending(of row: HistoryRow) -> String {
+        if row.isCancelled { return ", cancelled" }
+        return row.didNotLand ? ", did not land" : ""
     }
 
     static func burstSize(_ row: HistoryRow) -> CGSize {

@@ -387,11 +387,14 @@ import Testing
 
     @Test(
         arguments: [
-            ("Microsoft Teams Meeting", nil, [CallService.teams]),
+            ("Microsoft Teams Meeting", nil, [CallApps.Service.teams]),
             (nil, "Join: https://meet.google.com/abc-defg-hij?authuser=0", [.meet]),
             ("https://us02web.zoom.us/j/81234567890?pwd=x", nil, [.zoom]),
             (nil, "https://kestrel.webex.com/meet/mira", [.webex]),
             (nil, "Join on teams.microsoft.com/l/meetup-join/19%3a", [.teams]),
+            (nil, "Join: https://teams.cloud.microsoft/meet/2345678901234?p=x", [.teams]),
+            ("https://example.zoomgov.com/j/1612345678", nil, [.zoom]),
+            ("Slack", "Thread: https://app.slack.com/client/T0EXAMPLE/C0EXAMPLE", []),
             ("Room 4B", "we can zoom out on the roadmap", []),
             (nil, "https://notzoom.us/j/1", []),
             ("Zoom", "or dial in", [.zoom]),
@@ -405,9 +408,9 @@ import Testing
             (nil, "Questions? Write to help@zoom.us", []),
             (nil, "Organizer: mira.castellanos@meet.google.com", []),
             (nil, "Join https://us02web.zoom.us/j/81234567890 or mail help@zoom.us", [.zoom]),
-        ] as [(String?, String?, [CallService])])
+        ] as [(String?, String?, [CallApps.Service])])
     func anEventNamesItsServiceByItsLinkOrLocation(
-        location: String?, notes: String?, services: [CallService]
+        location: String?, notes: String?, services: [CallApps.Service]
     ) {
         let event = CalendarEvent(
             title: "Call", start: Self.start, end: Self.start, origin: .own, location: location,
@@ -415,7 +418,7 @@ import Testing
         #expect(event.services == Set(services))
     }
 
-    static func runs(_ service: CallService, in app: String) -> Bool {
+    static func runs(_ service: CallApps.Service, in app: String) -> Bool {
         service.runs(in: app, isBrowser: Browsers.contains(app))
     }
 

@@ -82,6 +82,26 @@ extension OffscreenUI {
             }
         }
 
+        // ADR 0001 D83
+        @Test func takesCancelled() async throws {
+            try await UIWorld.run { world in
+                let text = "Tell the printers we need two hundred copies, no, wait."
+                let cancelled = TakeRecord(
+                    startedAt: UIWorld.now.addingTimeInterval(-600), durationMs: 7000,
+                    rawText: text, finalText: text, mode: .dictate,
+                    appBundleID: "com.apple.mail", appName: "Mail",
+                    levels: E2EFixture.levels(seconds: 7, seed: 4), cancelled: true)
+                try world.store.save(cancelled, audioData: nil)
+                world.appState.history.reload()
+                world.appState.page = .today
+                Snapshots.assertWindow(world, named: "today-cancelled")
+                world.appState.page = .takes
+                Snapshots.assertWindow(world, named: "takes-cancelled")
+                world.appState.history.select(cancelled.id, scroll: false)
+                Snapshots.assertWindow(world, named: "takes-cancelled-open")
+            }
+        }
+
         @Test func meetings() async throws {
             try await UIWorld.run { world in
                 world.appState.page = .meetings

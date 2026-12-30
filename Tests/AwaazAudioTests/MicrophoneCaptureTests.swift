@@ -385,7 +385,7 @@ final class ThreadedSource: CaptureSource, @unchecked Sendable {
         let stopping = Task { await capture.stop() }
         microphone.releaseStart()
         let stream = try await starting.value
-        #expect(await clock.run { microphone.stops > 0 })
+        try #require(await clock.run { microphone.stops > 0 })
         let summary = await stopping.value
         #expect(summary?.device == Self.builtIn, "the stop ended the take the start began")
         #expect(microphone.stops == 1)
@@ -491,7 +491,7 @@ extension MicrophoneCaptureTests {
             on: microphone, tail: .fixed(.milliseconds(150)), clock: clock, release: release)
         let stream = try await capture.start(device: Self.builtIn)
         let stopping = Task { _ = await capture.stop() }
-        #expect(await clock.run(budget: .zero) { clock.sleeping == 1 })
+        try #require(await clock.run(budget: .zero) { clock.sleeping == 1 })
         microphone.deliver(try tone(atHostTime: release))
         #expect(await pollOnce(clock, microphone))
         microphone.deliver(
@@ -510,7 +510,7 @@ extension MicrophoneCaptureTests {
             release: mach_absolute_time())
         let stream = try await capture.start(device: Self.builtIn)
         let stopping = Task { _ = await capture.stop() }
-        #expect(await clock.run { microphone.stops > 0 })
+        try #require(await clock.run { microphone.stops > 0 })
         await stopping.value
         let deadline = Duration.milliseconds(100) + MicrophoneCapture.tailGrace
         #expect(clock.now.offset >= deadline && clock.now.offset < deadline + .milliseconds(10))
@@ -545,7 +545,7 @@ extension MicrophoneCaptureTests {
         let stopping = Task { _ = await capture.stop() }
         microphone.deliver(try silence(atHostTime: release))
         microphone.deliver(try silence(atHostTime: release + tenth))
-        #expect(await clock.run { microphone.stops > 0 })
+        try #require(await clock.run { microphone.stops > 0 })
         await stopping.value
         #expect(clock.now.offset < Self.quietTail.maximum)
         _ = await drain(stream)
@@ -560,14 +560,14 @@ extension MicrophoneCaptureTests {
             on: microphone, tail: Self.quietTail, clock: clock, release: release)
         let stream = try await capture.start(device: Self.builtIn)
         let stopping = Task { _ = await capture.stop() }
-        #expect(await clock.run(budget: .zero) { clock.sleeping == 1 })
+        try #require(await clock.run(budget: .zero) { clock.sleeping == 1 })
         let tenth = AVAudioTime.hostTime(forSeconds: 0.1)
         microphone.deliver(try tone(atHostTime: release))
         #expect(await pollOnce(clock, microphone))
         // ADR 0003 D144
         microphone.deliver(try silence(atHostTime: release + tenth))
         microphone.deliver(try silence(atHostTime: release + 2 * tenth))
-        #expect(await clock.run { microphone.stops > 0 })
+        try #require(await clock.run { microphone.stops > 0 })
         await stopping.value
         #expect(clock.now.offset < Self.quietTail.maximum)
         #expect(abs(await drain(stream) - 0.3) < 0.002)

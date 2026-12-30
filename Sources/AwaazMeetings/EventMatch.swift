@@ -109,7 +109,7 @@ public enum EventMatch {
         guard isMeeting(event), start < event.end else { return false }
         let services = event.services
         // ADR 0017 D50
-        let runs = { (service: CallService) in
+        let runs = { (service: CallApps.Service) in
             bundleID.map { service.runs(in: $0, isBrowser: isBrowser) } ?? true
         }
         guard services.isEmpty || services.contains(where: runs) else { return false }

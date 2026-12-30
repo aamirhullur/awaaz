@@ -40,6 +40,9 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
     // ADR 0002 D192
     /// The words of `rawText` with when each was heard and how sure the engine was; nil when the engine kept none, or for an older take.
     public var words: [HeardWord]?
+    // ADR 0001 D83
+    /// Whether the person cancelled the take, so it was saved without being pasted.
+    public var cancelled: Bool
 
     /// Creates a record; `save` fills `audioPath` when audio is given.
     public init(
@@ -61,7 +64,8 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         bridgedMs: Int? = nil,
         dictionaryChanges: [DictionaryChange] = [],
         landing: Landing? = nil,
-        words: [HeardWord]? = nil
+        words: [HeardWord]? = nil,
+        cancelled: Bool = false
     ) {
         self.id = id
         self.startedAt = startedAt
@@ -82,6 +86,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         self.dictionaryChanges = dictionaryChanges
         self.landing = landing
         self.words = words
+        self.cancelled = cancelled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -104,6 +109,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         case dictionaryChanges
         case landing
         case words
+        case cancelled
     }
 
     public init(from decoder: any Decoder) throws {
@@ -130,6 +136,7 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
             ?? []
         landing = try? container.decodeIfPresent(Landing.self, forKey: .landing)
         words = try? container.decodeIfPresent([HeardWord].self, forKey: .words)
+        cancelled = try container.decodeIfPresent(Bool.self, forKey: .cancelled) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -157,5 +164,8 @@ public struct TakeRecord: Codable, Sendable, Identifiable, Equatable {
         }
         try container.encodeIfPresent(landing, forKey: .landing)
         try container.encodeIfPresent(words, forKey: .words)
+        if cancelled {
+            try container.encode(cancelled, forKey: .cancelled)
+        }
     }
 }

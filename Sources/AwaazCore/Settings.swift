@@ -233,20 +233,41 @@ public struct Settings: Sendable, Equatable, Codable {
         case answersOtherApps
     }
 
-    /// The stored settings, or `fallback` when nothing valid is stored.
+    // ADR 0007 D36
+    /// The stored settings, each value this build cannot read left at its default, or `fallback` when no settings are stored.
     public static func load(
         from defaults: UserDefaults, fallback: Settings = Settings()
     )
         -> Settings
     {
         guard let stored = defaults.object(forKey: defaultsKey) else { return fallback }
-        do {
-            let data = try PropertyListSerialization.data(
-                fromPropertyList: stored, format: .binary, options: 0)
-            return try PropertyListDecoder().decode(Settings.self, from: data)
-        } catch {
-            Log.core.error("stored settings are unreadable, using defaults: \(error)")
+        guard var values = stored as? [String: Any] else {
+            Log.core.error("stored settings are not a dictionary, using defaults")
             return fallback
+        }
+        while true {
+            do {
+                let data = try PropertyListSerialization.data(
+                    fromPropertyList: values, format: .binary, options: 0)
+                return try PropertyListDecoder().decode(Settings.self, from: data)
+            } catch {
+                guard let key = unreadableKey(error), values.removeValue(forKey: key) != nil else {
+                    Log.core.error("stored settings are unreadable, using defaults: \(error)")
+                    return fallback
+                }
+                Log.core.error("a stored setting is unreadable, using its default: \(error)")
+            }
+        }
+    }
+
+    private static func unreadableKey(_ error: any Error) -> String? {
+        switch error as? DecodingError {
+        case .typeMismatch(_, let context), .valueNotFound(_, let context),
+            .dataCorrupted(let context):
+            context.codingPath.first?.stringValue
+        case .keyNotFound(let key, let context):
+            (context.codingPath.first ?? key).stringValue
+        default: nil
         }
     }
 

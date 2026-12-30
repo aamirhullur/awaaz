@@ -186,6 +186,24 @@ extension E2E {
             #expect(made.isEmpty, "the refused launch wrote \(made)")
         }
 
+        // ADR 0010 D109
+        @Test(arguments: [
+            ["--listen", "abc"], ["--listen"], ["--lissten", "5"], ["--preview-demo", "nonsense"],
+            ["--realtime"],
+        ])
+        func aLaunchAwaazCannotReadEndsWithAnError(flags: [String]) async throws {
+            let root = E2EEnvironment.artifacts.appending(path: "roots/refused-\(UUID())")
+            let process = try ChildProcess(
+                E2EEnvironment.appBundle.appending(path: "Contents/MacOS/Awaaz E2E"),
+                ["--e2e", root.path(percentEncoded: false)] + flags)
+            let refused = await process.finished(within: .seconds(10))
+            #expect(refused.exited && refused.status == 64, "\(flags): \(refused.report)")
+            #expect(refused.errors.contains(flags[0]), "\(flags): \(refused.report)")
+            #expect(
+                !FileManager.default.fileExists(atPath: root.path(percentEncoded: false)),
+                "\(flags) started the app")
+        }
+
         static func openFiles(of pid: pid_t) async throws -> [String] {
             try await run("/usr/sbin/lsof", ["-p", "\(pid)", "-Fn"]).split(separator: "\n")
                 .compactMap {

@@ -54,7 +54,7 @@ The build makes `dist/Awaaz.app`, about 23 MB. `mv` will not replace an Awaaz al
 
 This app leaves out its English speech model. The first time it opens, it downloads the model once, 553 MB, from this repo's GitHub releases and checks it against the SHA-256 the app pins; until the model has loaded, English takes use the speech recognizer built into macOS. It also leaves out the speaker models, so a call recorded on the Meetings page keeps everyone on the other side as one voice, Them, instead of sorting them into Speaker 1, Speaker 2 and so on.
 
-`script/release.sh` is the maintainer's install, not this one. It runs the UI tests, and any of the other tests and the two sanitizers that GitHub has not passed on the same code; it bundles the English model, which needs a merged encoder that `script/unified-shared.sh` installs; and once you type yes at its prompt, it quits Awaaz, replaces `/Applications/Awaaz.app` and deletes its build folders.
+`script/release.sh` is the maintainer's install, not this one. It stops unless GitHub has passed the end-to-end tests on the same code. It runs the UI tests, and any of the other tests and the two sanitizers that GitHub has not passed on the same code; it bundles the English model, which needs a merged encoder that `script/unified-shared.sh` installs; and once you type yes at its prompt, it quits Awaaz, replaces `/Applications/Awaaz.app` and deletes its build folders.
 
 ## Quick start
 
@@ -109,7 +109,7 @@ These are the defaults. Turn off Tap to start and stop in Settings, Keys, to hol
 
 ## Development
 
-Checks run on GitHub CI. A pull request runs the repo lint, the build and tests (`.github/workflows/ci.yml`), and the end-to-end suites when the app changes (`.github/workflows/e2e.yml`); `gh workflow run CI --ref <branch>` runs CI on any pushed branch. Agents working in this repo build and test only there, as [AGENTS.md](AGENTS.md) says. The table below is for the maintainer at a terminal; agents do not run these.
+Checks run on GitHub CI. A pull request runs the repo lint, the build and tests (`.github/workflows/ci.yml`), and, when it is labeled `e2e`, the end-to-end suites (`.github/workflows/e2e.yml`), which also run on main when the app changes; `gh workflow run CI --ref <branch>` runs CI on any pushed branch. Agents working in this repo build and test only there, as [AGENTS.md](AGENTS.md) says. The table below is for the maintainer at a terminal; agents do not run these.
 
 | Command | Does |
 |---|---|
