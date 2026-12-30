@@ -61,6 +61,9 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         var samples: [Float] = []
         // ADR 0002 D42
         var work: Task<Void, any Error>?
+        var isWorking = false
+        var fedEnds: [Int] = []
+        var worked = 0
         var lastText = ""
         // ADR 0002 D43
         var lastChange: (at: ContinuousClock.Instant, fed: Int)?
@@ -95,6 +98,7 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
 
     private let modelsDirectory: URL
     private var session: Session?
+    var isHearingLive: Bool { session?.isWorking == true }
     private var finishing: UUID?
     private var puttingAway: (take: UUID, done: Task<Void, Never>)?
     // ADR 0002 D52
@@ -326,30 +330,53 @@ public actor UnifiedRecognizer: SpeechRecognizing, PieceHearing {
         if session?.audioZero == nil {
             session?.audioZero = .now - .seconds(Double(chunk.count) / SpeechAudio.sampleRate)
         }
-        let previous = session?.work
-        session?.work = Task {
-            try await previous?.value
-            // ADR 0002 D179
-            try self.stillHears(take)
-            guard let audio = Self.buffer(of: chunk) else { return }
-            try await manager.appendAudio(audio)
-            try await manager.processBufferedAudio()
-            let timings = await manager.consumeTokenTimings()
-            // ADR 0002 D192
-            self.keep(timings, of: take)
-            // ADR 0002 D194
-            try self.stillHears(take)
-            let spoken = timings.filter { $0.token.hasPrefix(" ") }
-            let none: (text: String, wordStarts: [Double], confidence: [Float]) = ("", [], [])
-            let peeked = await self.showsTail ? (try? await manager.peek()) ?? none : none
-            await self.publish(
-                await manager.getPartialTranscript(), tail: peeked.text,
-                confidence: peeked.confidence,
-                words: spoken.map(\.startTime) + peeked.wordStarts)
+        let end = session?.samples.count ?? 0
+        session?.fedEnds.append(end)
+        if !isHearingLive {
+            let previous = session?.work
+            session?.isWorking = true
+            session?.work = Task {
+                try await previous?.value
+                while let samples = try self.nextFed(of: take) {
+                    try await self.hearLive(samples, of: take, on: manager)
+                }
+            }
         }
         if session?.rolling != nil {
             checkForCut()
         }
+    }
+
+    // ADR 0002 D179
+    private func nextFed(of take: UUID) throws -> [Float]? {
+        try stillHears(take)
+        guard let current = session, current.worked < current.fedEnds.count else {
+            session?.isWorking = false
+            return nil
+        }
+        let start = current.worked == 0 ? 0 : current.fedEnds[current.worked - 1]
+        session?.worked += 1
+        return Array(current.samples[start..<current.fedEnds[current.worked]])
+    }
+
+    private func hearLive(
+        _ samples: [Float], of take: UUID, on manager: LiveUnifiedEngine
+    ) async throws {
+        guard let audio = Self.buffer(of: samples) else { return }
+        try await manager.appendAudio(audio)
+        try await manager.processBufferedAudio()
+        let timings = await manager.consumeTokenTimings()
+        // ADR 0002 D192
+        keep(timings, of: take)
+        // ADR 0002 D194
+        try stillHears(take)
+        let spoken = timings.filter { $0.token.hasPrefix(" ") }
+        let none: (text: String, wordStarts: [Double], confidence: [Float]) = ("", [], [])
+        let peeked = showsTail ? (try? await manager.peek()) ?? none : none
+        publish(
+            await manager.getPartialTranscript(), tail: peeked.text,
+            confidence: peeked.confidence,
+            words: spoken.map(\.startTime) + peeked.wordStarts)
     }
 
     // ADR 0002 D68
