@@ -201,6 +201,54 @@ private final class Kept: Sendable {
         #expect(FakeServer.requests(to: source).count == 1)
     }
 
+    // ADR 0002 D196
+    @Test func aPartLeftByAQuitStillFailsAtOnceWithoutANetwork() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try bytes.prefix(1000).write(to: folder.appending(path: archive.partName))
+        let source = FakeServer.serve { _, _ in .failing(.notConnectedToInternet) }
+        #expect(await states(of: downloader(archive, from: source)).last == .failed(.offline))
+        #expect(FakeServer.requests(to: source).count == 1)
+    }
+
+    // ADR 0002 D196
+    @Test(arguments: [URLError.Code.networkConnectionLost, .notConnectedToInternet])
+    func aShortLossOfTheNetworkIsRiddenOut(drop: URLError.Code) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let pace = FakeServer.Pace()
+        let source = FakeServer.serve { request, index in
+            switch index {
+            case 0:
+                FakeServer.Reply(
+                    body: Data(bytes.prefix(bytes.count / 2)), failure: drop, pace: pace)
+            case 1...ResumeBudget.resumes - 1: .failing(.notConnectedToInternet)
+            default: .serving(bytes, to: request)
+            }
+        }
+        let loading = downloader(archive, from: source)
+        let pacing = await pacing(loading, with: pace)
+        let seen = await states(of: loading)
+        pacing.cancel()
+        #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
+        #expect(FakeServer.requests(to: source).count == ResumeBudget.resumes + 1)
+    }
+
+    // ADR 0002 D196
+    @Test func aNetworkGoneForGoodAfterADropFailsAsOffline() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let source = FakeServer.serve { _, index in
+            index == 0
+                ? FakeServer.Reply(
+                    body: Data(bytes.prefix(bytes.count / 2)), failure: .networkConnectionLost)
+                : .failing(.notConnectedToInternet)
+        }
+        #expect(await states(of: downloader(archive, from: source)).last == .failed(.offline))
+        #expect(FakeServer.requests(to: source).count == ResumeBudget.resumes + 1)
+    }
+
     // ADR 0014 D37
     @Test func aBodyLongerThanThePinIsCutOff() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -230,7 +278,81 @@ private final class Kept: Sendable {
             FakeServer.Reply(body: bytes.prefix(10), failure: .networkConnectionLost)
         }
         #expect(await states(of: downloader(archive, from: source)).last == .failed(.interrupted))
-        #expect(FakeServer.requests(to: source).count == ModelDownloader.resumes + 1)
+        #expect(FakeServer.requests(to: source).count == ResumeBudget.resumes + 1)
+    }
+
+    // ADR 0002 D196
+    @Test func aConnectionThatDropsAllTheWayStillFinishesInOneStart() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let piece = bytes.count / 40 + 1
+        let source = FakeServer.serve { request, _ in
+            var reply = FakeServer.Reply.serving(bytes, to: request)
+            reply.body = Data(reply.body.prefix(piece))
+            return reply
+        }
+        let seen = await states(of: downloader(archive, from: source))
+        #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
+        let asked = FakeServer.requests(to: source).map { $0.value(forHTTPHeaderField: "Range") }
+        #expect(asked == [nil] + (1..<40).map { "bytes=\($0 * piece)-" })
+    }
+
+    // ADR 0002 D196
+    @Test func bytesFetchedAgainFromZeroAreNoHeadway() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let source = FakeServer.serve { _, _ in
+            FakeServer.Reply(body: Data(bytes.prefix(bytes.count / 2)))
+        }
+        #expect(await states(of: downloader(archive, from: source)).last == .failed(.interrupted))
+        #expect(FakeServer.requests(to: source).count == ResumeBudget.resumes + 1)
+    }
+
+    // ADR 0002 D29
+    @Test func aRangeNotAskedForStartsOverFromZero() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let source = FakeServer.serve { request, index in
+            switch index {
+            case 0: FakeServer.Reply(body: Data(bytes.prefix(bytes.count / 2)))
+            case 1:
+                FakeServer.Reply(
+                    status: 206,
+                    headers: ["Content-Range": "bytes 7-\(bytes.count - 1)/\(bytes.count)"],
+                    body: Data(bytes.dropFirst(7)))
+            default: .serving(bytes, to: request)
+            }
+        }
+        let seen = await states(of: downloader(archive, from: source))
+        #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
+        let asked = FakeServer.requests(to: source).map { $0.value(forHTTPHeaderField: "Range") }
+        #expect(asked == [nil, "bytes=\(bytes.count / 2)-", nil])
+    }
+
+    // ADR 0002 D197
+    @Test func everyRequestCarriesTheSilenceLimit() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, bytes) = try await packed()
+        let source = FakeServer.serve { request, index in
+            index == 0 ? .failing(.timedOut) : .serving(bytes, to: request)
+        }
+        let seen = await states(of: downloader(archive, from: source))
+        #expect(seen.last == ModelDownloader.installed(archive, in: folder).map { .ready($0) })
+        let limits = FakeServer.requests(to: source).map(\.timeoutInterval)
+        #expect(limits == [ModelDownloader.silenceLimit, ModelDownloader.silenceLimit])
+    }
+
+    // ADR 0002 D196
+    @Test func waitsGrowUntilATryAddsAThousandth() {
+        var budget = ResumeBudget(byteCount: 100_000, having: 500, firstDelay: .seconds(1))
+        #expect(budget.delay(having: 500) == .seconds(1))
+        #expect(budget.delay(having: 540) == .seconds(2))
+        #expect(budget.delay(having: 599) == .seconds(4))
+        #expect(budget.delay(having: 600) == .seconds(1))
+        #expect(budget.delay(having: 0) == .seconds(2))
+        for _ in 0..<4 { #expect(budget.delay(having: 600) == .seconds(4)) }
+        #expect(budget.delay(having: 699) == nil)
+        #expect(budget.delay(having: 700) == .seconds(1))
     }
 
     @Test func anInstalledModelIsReadyWithoutARequest() async throws {
