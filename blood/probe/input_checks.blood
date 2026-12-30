@@ -222,7 +222,7 @@ priv fn drop_event(move e: awaaz.input.FieldEvent) needs { awaaz.appkit.Objc } {
 }
 
 priv fn check_window_text() -> Outcome needs {
-    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Urls, std.sys.Process, std.sys.Fs, std.sys.Clock,
+    Program, awaaz.appkit.Objc, awaaz.appkit.AppSys, awaaz.appkit.WindowSys, awaaz.appkit.PipeSys, awaaz.input.Ax, awaaz.input.Urls, std.sys.Process, std.sys.Fs, std.sys.Clock,
 } {
     if !awaaz.input.is_trusted() { return failed(NO_ACCESS) }
     let .Some(pid) = open_editor("awaaz-probe-window") else { return failed("TextEdit did not come to the front, or was open") }
@@ -230,15 +230,23 @@ priv fn check_window_text() -> Outcome needs {
     let start = std.sys.Clock.now()
     let text = awaaz.input.window_text(pid)
     let took = (std.sys.Clock.now() - start) / 1000
+    // TextEdit gives its text no name, and a box without one is never found again by its print, in Swift neither. By the pointer it is.
     let print = awaaz.input.focused_print(.Some(pid))
+    let is_named = if print is .Some(p) { p.is_distinctive() } else { false }
     let landed = if print is .Some(p) {
         let prints: Vec<awaaz.core.BoxPrint> = [p.clone()]
         awaaz.input.landing_matching(prints, pid)
     } else { Option<awaaz.input.LandingField>.None }
     let found = landed.is_some()
-    if landed is .Some(f) { let _ = f.focus() }
     if move landed is .Some(f) { awaaz.input.LandingField.release(move f) }
+    let seen = awaaz.input.SeenProcesses.new()
+    let caret = if awaaz.input.focus_snapshot(mut seen, .Some(pid), true) is .Some(s) { s.insertion_point() } else { Option<awaaz.core.Point>.None }
+    let pointed = if caret is .Some(at) { awaaz.input.landing_at(awaaz.core.Point { x: at.x, y: awaaz.appkit.primary_height() - at.y }, pid) } else { Option<awaaz.input.LandingField>.None }
+    let is_pointed = pointed.is_some()
+    let took_focus = if pointed is .Some(f) { f.focus() } else { false }
+    if move pointed is .Some(f) { awaaz.input.LandingField.release(move f) }
     let site = awaaz.input.site_in(pid)
     let _ = Program.kill(pid, 9)
-    outcome(title.contains("awaaz-probe-window") && text.contains("quick brown fox") && found && site.is_none(), "title $title, ${text.len()} bytes in $took us, landing found $found")
+    outcome(title.contains("awaaz-probe-window") && text.contains("quick brown fox") && print.is_some() && found == is_named && is_pointed && took_focus && site.is_none(),
+        "title $title, ${text.len()} bytes in $took us, named $is_named, found by its print $found, by the pointer $is_pointed, focused $took_focus")
 }

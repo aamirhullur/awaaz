@@ -229,10 +229,10 @@ priv fn text_field(o: awaaz.appkit.Obj, pid: i32) -> Option<Found> needs { awaaz
     let is_secure = if subrole is .Some(s) { s == SECURE_FIELD } else { false }
     .Some(Found {
         element: o, is_secure, frame: frame(o),
-        print: awaaz.core.BoxPrint {
+        print: awaaz.core.BoxPrint.new(move awaaz.core.BoxPrint {
             role: role.clone(), subrole, placeholder: text(o, "AXPlaceholderValue"),
             label: text(o, "AXDescription"), dom_id: text(o, "AXDOMIdentifier"), dom_classes: classes ?? Vec.new<str>(),
-        },
+        }),
     })
 }
 
