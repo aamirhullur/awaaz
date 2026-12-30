@@ -125,6 +125,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     private let hears: @Sendable ([Float]) -> String
     // ADR 0002 D192
     private let heard: String?
+    private let listens: @Sendable (CapturedBuffer) -> Void
 
     init(live: String) {
         takes = [live]
@@ -135,12 +136,14 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         holdsCancels = false
         hears = { _ in "" }
         heard = nil
+        listens = { _ in }
     }
 
     init(
         takes: [String], finishHangs: Bool = false, fallback: Bool = false, refusals: Int = 0,
         slowFinishes: Int = .max, holdsCancels: Bool = false, holdsPutAways: Bool = false,
-        hears: @escaping @Sendable ([Float]) -> String = { _ in "" }, heard: String? = nil
+        hears: @escaping @Sendable ([Float]) -> String = { _ in "" }, heard: String? = nil,
+        listens: @escaping @Sendable (CapturedBuffer) -> Void = { _ in }
     ) {
         self.takes = takes
         self.finishHangs = finishHangs
@@ -150,6 +153,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
         self.holdsCancels = holdsCancels
         self.hears = hears
         self.heard = heard
+        self.listens = listens
         state.withLock {
             $0.cancelsHeld = holdsCancels
             // ADR 0002 D194
@@ -211,6 +215,7 @@ final class FakeRecognizer: SpeechRecognizing, PieceHearing {
     }
 
     func feed(_ buffer: CapturedBuffer) async {
+        listens(buffer)
         let count = state.withLock { state -> Int in
             state.fed += 1
             guard state.output != nil else {
