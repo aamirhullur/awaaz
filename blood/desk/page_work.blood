@@ -392,6 +392,8 @@ fn Desk.follow_welcome(mut d: Desk) needs { std.sys.Clock } {
 
 pub fn Desk.onboarding_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.OnboardingMsg) needs { DeskHost } {
     let keeps = d.app.store is .Open { .. }
+    let step = d.welcome.flow.step
+    let is_asked = msg is .FocusField
     match awaaz.screens.onboarding_update(d.welcome_page, mut d.welcome, d.newest_take(), keeps, move msg, wall_ms()) {
         .None => {}
         .SwitchKey => d.toggle_recording(hands, .Welcome)
@@ -411,6 +413,8 @@ pub fn Desk.onboarding_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.On
             d.app.refresh_permissions()
         }
     }
+    // ADR 0005 D8
+    if d.welcome.flow.step == .TryIt && (is_asked || step != .TryIt) { d.field_wish = .Some(.First) }
     d.do_welcome(hands)
     d.settle(hands)
 }

@@ -78,8 +78,9 @@ fn Stage.answer(mut s: Stage, mut d: Desk, hands: Hands, ask: LoopAsk) -> (bool,
                     if d.field_wish is .Some(wish) {
                         s.draw(mut d)
                         d.field_wish = .None
-                        if field_of(s.main, wish) is .Some(id) {
-                            feed(mut s.main, mut d, hands, .Main, mut s.pointer, [Stroke { kind: ui.engine.EV_A11Y_ACTION, mods: 2, a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32() }])
+                        if field_of(if window == .Onboarding { s.welcome } else { s.main }, wish) is .Some(id) {
+                            let stroke = [Stroke { kind: ui.engine.EV_A11Y_ACTION, mods: 2, a: id.bits.to_u32().to_i32(), b: (id.bits >> 32).to_u32().to_i32() }]
+                            if window == .Onboarding { feed(mut s.welcome, mut d, hands, window, mut s.pointer, stroke) } else { feed(mut s.main, mut d, hands, .Main, mut s.pointer, stroke) }
                         }
                     }
                     (true, "")

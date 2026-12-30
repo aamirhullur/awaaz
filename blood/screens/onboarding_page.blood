@@ -33,6 +33,8 @@ pub enum OnboardingMsg {
     Row(awaaz.models.PermissionAction)
     /// The text in the box of the try-it step.
     Text(str)
+    /// A click in that box beside its line of text.
+    FocusField
 }
 
 /// The window, which is `Window.ONBOARDING_SIZE` large.

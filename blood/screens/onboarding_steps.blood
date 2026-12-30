@@ -207,6 +207,7 @@ fn try_field(l: awaaz.look.Look, mut v: ui.View<OnboardingMsg>, text: str, focus
             v.field("input", "", text, ui.FieldSpec { w: .Fill, h: .Fixed(t.line()), style: bare }) { move text => .Text(move text) }
             v.describe_label("Try it")
         }
+        v.on_click(.FocusField)
     }
 }
 

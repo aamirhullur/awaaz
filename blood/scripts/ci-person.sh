@@ -146,7 +146,6 @@ person see "Right Option" 5
 person click "Continue"
 sleep 1
 shot try
-"$work/person" texts
 part "The English model comes by itself"
 for _ in $(seq 100); do
   if [ -n "$(find "$data/models" -name vocab.json 2> /dev/null)" ]; then break; fi
@@ -194,6 +193,8 @@ person click "Takes..." || "$work/person" tap escape
 sleep 2
 shot takes
 person see "review to Thursday" 8
+# Setup's own box took its words as any other app's does.
+person gone "Did not land" 2
 
 part "Every page"
 for page in Meetings Dictionary Today Privacy; do
@@ -229,7 +230,7 @@ shot dictate-key-held
 person see "right command"
 shot dictate-key-changed
 part "Holding the key instead of tapping it, in another app"
-person right-of "Tap to start and stop" 565
+person click "Tap to start and stop"
 sleep 1
 shot holds
 open -a TextEdit

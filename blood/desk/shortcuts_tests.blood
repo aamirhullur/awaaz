@@ -124,6 +124,11 @@ test "the welcome window records a key" {
             d.onboarding_did(rig.hands, .SwitchKey)
             d.onboarding_did(rig.hands, .Continue)
             assert !d.welcome_page.recorder.is_recording
+            // The box of the next step has the caret by itself, and again after a click beside its line.
+            assert d.welcome.flow.step == .TryIt && d.field_wish is .Some(.First)
+            d.field_wish = .None
+            d.onboarding_did(rig.hands, .FocusField)
+            assert d.field_wish is .Some(.First)
             assert d.app.hotkey_active
             d.release()
         }

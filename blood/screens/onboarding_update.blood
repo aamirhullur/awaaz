@@ -29,6 +29,7 @@ pub fn onboarding_update(page: OnboardingPage, mut m: awaaz.models.OnboardingMod
             }
         }
         .Text(text) => m.text_changed(move text, keeps_history)
+        .FocusField => {}
     }
     if step == .Key && m.flow.step != .Key && page.recorder.is_recording { .StopRecorder } else { .None }
 }
