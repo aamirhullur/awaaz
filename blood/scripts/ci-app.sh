@@ -23,6 +23,8 @@ fi
 "$here/scripts/bundle.sh" "$work" --opt 3 2>&1 | tail -30 | tee "$out/bundle.txt"
 app="$work/Awaaz-Blood.app/Contents/MacOS/Awaaz-Blood"
 ls -l "$app" | tee -a "$out/bundle.txt"
+# The app to download from the run and try.
+ditto -c -k --keepParent "$work/Awaaz-Blood.app" "$out/../Awaaz-Blood.zip"
 echo "=== where look/text.blood looks for the monospaced weights"
 ls /System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts /System/Library/Fonts/SFNSMono.ttf 2>&1 | head -30 || true
 say -v Samantha -o "$work/one.wav" --data-format=LEI16@16000 "Could we move the review to Thursday morning instead?"
@@ -172,6 +174,29 @@ screenshot $out/shortcut-pill.png pill
 quit
 S
 
+# As a person starts it who has no model yet: the app fetches its own from the release.
+cat > "$work/download.steps" <<S
+wait 1000
+open settings
+wait-for window
+wait 500
+click Models
+wait 1000
+screenshot $out/download.png
+wait-for model within 280000
+wait 300
+screenshot $out/download-after.png
+say $work/one.wav
+press
+wait 5000
+release
+wait-for stored 1 within 30000
+click Takes
+wait 700
+see Could we move
+quit
+S
+
 failed=0
 # One run of the app: its name, its script, its flags. One that fails or hangs stops no other.
 play() {
@@ -228,6 +253,8 @@ after() {
 play app "$work/steps" --e2e-models "$models" ${speakers:+--e2e-speaker-models "$speakers"}
 play welcome "$work/welcome.steps"
 play shortcut "$work/shortcut.steps" --e2e-models "$models" --e2e-reads-focus --e2e-real-key --e2e-shortcuts
+model_url="$(sed -n 's/.*url: "\(https:.*\.aar\)".*/\1/p' "$here/parakeet/model_archive.blood" | head -1)"
+AWAAZ_MODEL_URL="$model_url" play download "$work/download.steps"
 echo "the Mac's clipboard: $(pbpaste | head -c 300)"
 echo "=== the awaaz command"
 cat "$out/command.txt"
