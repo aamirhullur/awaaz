@@ -21,6 +21,7 @@ struct DictionaryList<Item: Identifiable>: View {
     let removal: (Item) -> (title: String, help: String)
     let remove: (Item) -> Void
     let rowKey: (Item) -> String
+    let reveal: (Item.ID) -> Void
 
     @State private var selection: Item.ID?
     @State private var isWide = true
@@ -112,16 +113,14 @@ struct DictionaryList<Item: Identifiable>: View {
 
     private func move(_ direction: MoveCommandDirection) {
         let index = items.firstIndex { $0.id == selection }
+        let next: Int
         switch direction {
-        case .up:
-            let next = index.map { max($0 - 1, 0) } ?? items.count - 1
-            selection = items[next].id
-        case .down:
-            let next = index.map { min($0 + 1, items.count - 1) } ?? 0
-            selection = items[next].id
-        default:
-            break
+        case .up: next = index.map { max($0 - 1, 0) } ?? items.count - 1
+        case .down: next = index.map { min($0 + 1, items.count - 1) } ?? 0
+        default: return
         }
+        selection = items[next].id
+        reveal(items[next].id)
     }
 
     private func take(_ item: Item) {

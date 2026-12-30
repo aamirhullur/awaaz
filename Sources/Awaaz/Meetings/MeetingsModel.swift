@@ -239,8 +239,12 @@ final class MeetingsModel {
     // ADR 0011 D365
     func deleteOpen(undo: UndoManager?) {
         guard let openID, let removed = delete(openID) else { return }
-        undo?.registerUndo(withTarget: self) { model in
-            model.restore(removed)
+        registerRestore(of: removed, undo: undo)
+    }
+
+    private func registerRestore(of removed: StoredMeeting, undo: UndoManager?) {
+        undo?.registerUndo(withTarget: self) { [weak undo] model in
+            model.restore(removed, undo: undo)
         }
         undo?.setActionName("Delete Meeting")
     }
@@ -261,13 +265,16 @@ final class MeetingsModel {
         }
     }
 
-    func restore(_ stored: StoredMeeting) {
+    private func restore(_ stored: StoredMeeting, undo: UndoManager?) {
         guard let store else { return }
         do {
             try store.restore(stored)
             error = nil
         } catch {
             fail("The meeting could not be put back", error)
+            // ADR 0011 D365
+            Task { registerRestore(of: stored, undo: undo) }
+            return
         }
         turn(to: stored.meeting.id)
         reload()

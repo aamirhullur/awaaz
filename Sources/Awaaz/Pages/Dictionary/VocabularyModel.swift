@@ -23,6 +23,8 @@ final class VocabularyModel {
     var sort = DictionarySort.fresh {
         didSet { if sort != oldValue { deriveListing() } }
     }
+    // ADR 0011 D204
+    var scrollRequest: String?
     // ADR 0011 D213
     private(set) var replacementRows: [DictionaryRow] = []
     private(set) var snippetRows: [DictionaryRow] = []
