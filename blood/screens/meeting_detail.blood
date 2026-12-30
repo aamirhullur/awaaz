@@ -26,9 +26,9 @@ fn meeting_detail(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: Meeting
     let pad = ui.Insets.xy(DETAIL_INSET, awaaz.look.Spacing.LG)
     let inner = width - 2.0 * (DETAIL_INSET + awaaz.look.Journal.ROW_PADDING) - awaaz.look.Journal.TIME_COLUMN_WIDTH - awaaz.look.Journal.COLUMN_GAP
     if m.is_searching() {
-        v.scroll("meetings.results", ui.Box { h: .Fill, pad }) { mut v => results(l, mut v, m, open, inner) }
+        v.scroll("meetings.results.${page.visits}", ui.Box { h: .Fill, pad }) { mut v => results(l, mut v, page, m, open, inner) }
     } else {
-        v.scroll("meetings.transcript", ui.Box { h: .Fill, pad }) { mut v => transcript(l, mut v, page, m, open, inner) }
+        v.scroll("meetings.transcript.${page.visits}", ui.Box { h: .Fill, pad }) { mut v => transcript(l, mut v, page, m, open, inner) }
     }
 }
 
@@ -126,9 +126,10 @@ fn transcript(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPag
     if open.turns.is_empty() {
         v.row("none", ui.Box { pad: ui.Insets { left: awaaz.look.Journal.ROW_PADDING } }) { mut v => l.text(mut v, "text", awaaz.models.empty_line(open.transcript.meeting.state is .Recording), awaaz.look.Font.TAKE_TEXT, l.text_tertiary()) }
     }
-    for i in 0..open.turns.len() {
+    let tops = page.lines.tops(open.turns.len(), { i => turn_guess(open, open.turns[i], inner) })
+    page.lines.draw(mut v, tops) { mut v, i =>
         let turn = open.turns[i]
-        v.col_ix(i, ui.Box {}) { mut v => whole_turn(l, mut v, page, m, open, turn, inner) }
+        v.col_at("turn", turn.id.to_u64(), ui.Box {}) { mut v => whole_turn(l, mut v, page, m, open, turn, inner) }
     }
 }
 
@@ -164,17 +165,18 @@ fn turn_box(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, turn: awaaz.models.
     }
 }
 
-fn results(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, m: awaaz.models.MeetingsModel, open: awaaz.models.MeetingConversation, inner: f32) {
+fn results(l: awaaz.look.Look, mut v: ui.View<MeetingsMsg>, page: MeetingsPage, m: awaaz.models.MeetingsModel, open: awaaz.models.MeetingConversation, inner: f32) {
     if m.found.is_empty() {
         v.row("none", ui.Box { pad: ui.Insets { left: TEXT_LEFT, right: awaaz.look.Journal.ROW_PADDING } }) { mut v => l.paragraph(mut v, "text", "No line says \"${m.query}\".", awaaz.look.Font.TAKE_TEXT, 0.0, 0.0, 0.0, l.text_tertiary()) }
         return
     }
     let needle = awaaz.models.Needle.loose(awaaz.core.trimmed(m.query))
     let mark = MarkLook { ink: l.text_primary(), ground: .Some(awaaz.look.wash(l.listening(), awaaz.look.Meetings.FOUND_OPACITY, l.page())) }
-    for i in 0..m.found.len() {
+    let tops = page.lines.tops(m.found.len(), { i => turn_guess(open, m.found[i], inner) })
+    page.lines.draw(mut v, tops) { mut v, i =>
         let turn = m.found[i]
         let text = open.text(turn)
-        v.col_ix(i, ui.Box {}) { mut v =>
+        v.col_at("turn", turn.id.to_u64(), ui.Box {}) { mut v =>
             turn_box(l, mut v, turn, false, awaaz.look.Meetings.TURN_PADDING) { mut v =>
                 v.col("result", ui.Box { gap: awaaz.look.Spacing.XS, pad: ui.Insets { left: awaaz.look.Meetings.NAME_WASH } }) { mut v =>
                     let speaker = fitted(mut v, turn.speaker, awaaz.look.Meetings.SPEAKER, 0.0, inner)

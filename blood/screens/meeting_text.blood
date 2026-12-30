@@ -17,14 +17,27 @@ const LINE_BYTES: u64 = 400
 fn fitted<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, tracking: f32, width: f32) -> str {
     if awaaz.look.tracked_width(mut v, text, t, tracking) <= width { return text.clone() }
     let room = width - awaaz.look.tracked_width(mut v, "\u{2026}", t, tracking)
-    let kept: u64 = 0
+    // The engine remembers about a thousand widths: the letters', which repeat, say about where the cut is, and only the starts near it are measured.
+    let ends: Vec<u64> = [0]
+    let near: u64 = 0
+    let used: f32 = 0.0
     let at: u64 = 0
     while at < text.len() && at < LINE_BYTES {
-        at += std.text.decode_char(text, at).len
-        if awaaz.look.tracked_width(mut v, text[0..at], t, tracking) <= room { kept = at }
+        let next = at + std.text.decode_char(text, at).len
+        used += wide(mut v, text[at..next], t) + tracking
+        at = next
+        ends.push(at)
+        if used <= room { near = ends.len() - 1 }
+    }
+    let kept: u64 = 0
+    for i in near.saturating_sub(CUT_REACH)..std.num.min(near + CUT_REACH + 1, ends.len()) {
+        if awaaz.look.tracked_width(mut v, text[0..ends[i]], t, tracking) <= room { kept = ends[i] }
     }
     "${awaaz.core.trimmed(text[0..kept])}\u{2026}"
 }
+
+/// How many letters kerning may move a cut by.
+const CUT_REACH: u64 = 3
 
 /// The same, cut in the middle.
 fn fitted_middle<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32) -> str {
@@ -45,18 +58,24 @@ fn fitted_middle<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width:
 /// `text` cut into lines no wider than `width`, after a space or a hyphen. The lines are places in `text`.
 fn wrapped<Msg>(mut v: ui.View<Msg>, text: str, t: awaaz.look.Type, width: f32) -> Vec<awaaz.models.TextPart> {
     let out: Vec<awaaz.models.TextPart> = []
+    let space = wide(mut v, " ", t)
     let lo: u64 = 0
     // Where the line can end, and where the next then starts.
     let (end, next) = (0u64, 0u64)
+    // The line up to `end`, and what stands between that and `next`. Words are added up, as they repeat and the line's starts do not.
+    let (used, gap) = (0.0f32, 0.0f32)
     for i in 0..text.len() + 1 {
         let is_last = i == text.len()
         let is_hyphen = !is_last && text.byte(i) == '-'
         if !is_last && !is_hyphen && text.byte(i) != ' ' { continue }
         let hi = if is_hyphen { i + 1 } else { i }
-        if end > lo && span(mut v, text, lo, hi, t) > width {
+        let word = if hi > next { wide(mut v, text[next..hi], t) } else { 0.0 }
+        if end > lo && used + gap + word > width {
             out.push(awaaz.models.TextPart { lo, hi: end })
             lo = next
-        }
+            used = word
+        } else { used += gap + word }
+        gap = if is_hyphen { 0.0 } else { space }
         end = hi
         next = i + 1
     }

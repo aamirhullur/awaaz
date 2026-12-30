@@ -15,6 +15,8 @@ pub struct TakesPage {
     pub rows: TakesRows = TakesRows {}
     /// Where a selection with Shift or an arrow goes on from.
     pub anchor: Option<std.Uuid> = .None
+    /// The end of it that Shift with an arrow moves; `.None` where the anchor is.
+    pub lead: Option<std.Uuid> = .None
 }
 
 /// The take that plays, or played last.
@@ -40,6 +42,8 @@ pub enum TakesMsg {
     SelectTo(std.Uuid)
     /// An arrow key: one row up or down.
     SelectNext(i64)
+    /// The same with Shift held: the selection grows or shrinks by one row.
+    ExtendSelection(i64)
     SelectAll
     /// The Delete key.
     DeleteKey
@@ -100,6 +104,8 @@ fn takes_keys(mut v: ui.View<TakesMsg>, page: TakesPage, m: awaaz.models.History
     if page.search_focused { return }
     v.key(ui.KeyIn.Down, ui.Mods {}, .SelectNext(1))
     v.key(ui.KeyIn.Up, ui.Mods {}, .SelectNext(-1))
+    v.key(ui.KeyIn.Down, ui.Mods { shift: true }, .ExtendSelection(1))
+    v.key(ui.KeyIn.Up, ui.Mods { shift: true }, .ExtendSelection(-1))
     v.key(ui.KeyIn.Char { ch: 'a' }, ui.Mods { cmd: true }, .SelectAll)
     if m.selection.is_empty() { return }
     v.key(ui.KeyIn.Escape, ui.Mods {}, .ClearSelection)

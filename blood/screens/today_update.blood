@@ -9,6 +9,7 @@ pub fn today_update(mut page: TodayPage, mut m: awaaz.models.HistoryModel, mut w
                 return .None
             }
             page.highlighted = .Some(id)
+            page.rows.go(.Show(row_key(id)))
             .ScrollTo(id)
         }
         .Select(id) => {

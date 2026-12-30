@@ -76,7 +76,7 @@ pub fn Desk.today_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.TodayMs
     d.beside_store(hands, { s, mut d => wish = awaaz.screens.today_update(mut d.today, mut d.app.history, mut d.app.vocabulary, s, msg.clone(), now) })
     match wish {
         .None => {}
-        // The list scrolls itself to the picked row once ui can be asked to; see STATUS.txt.
+        // `today_list_seen` takes the list there.
         .ScrollTo(_) => {}
         .ShowPage(page) => d.show_page(hands, stored_page(page))
         .CopyText(text) => {

@@ -14,6 +14,10 @@ pub struct DictionaryPage {
     /// Asks before removing this many learned words.
     pub removing_learned: Option<u64> = .None
     pub search_focused: bool = false
+    pub rows: RowsWindow = RowsWindow {}
+    /// The row that has the keys, which is drawn wherever the list is: the keys of a row that is not there go nowhere.
+    held: Option<u64> = .None
+    held_by: ui.Id = ui.Id.none()
 }
 
 /// What the person did. Rows go by their keys.

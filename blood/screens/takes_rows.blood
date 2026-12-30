@@ -9,6 +9,8 @@ pub struct TakesRows {
     pub view: f32 = 0.0
     /// The page brought the list where it is, so the day in the header stays until the person scrolls: Swift's DayTracker.
     is_led: bool = false
+    /// The take asked for came by an arrow: the list moves as little as shows it.
+    is_stepped: bool = false
     led_to: f32 = 0.0
     /// Where the list was at the last look.
     seen: f32 = 0.0
@@ -127,11 +129,14 @@ pub fn takes_list_seen<Msg>(mut page: TakesPage, mut m: awaaz.models.HistoryMode
     if m.scroll_request is .Some(wanted) {
         if page.rows.place_of(m, wanted) is .Some((top, height)) {
             let first = m.sections.len() > 0 && wanted == .Day(m.sections[0].day_ms)
-            let asked = if first { 0.0 } else if height > 0.0 { top - (frame.h - height) / 2.0 } else { top }
+            let asked = if first { 0.0 } else if height > 0.0 && page.rows.is_stepped { if top < scrolled { top } else { std.num.max(scrolled, top + height - frame.h) } } else if height > 0.0 { top - (frame.h - height) / 2.0 } else { top }
             let most = std.num.max((total ?? top + frame.h) - frame.h, 0.0)
             let to = std.num.max(std.num.min(asked, most), 0.0)
             page.rows.is_led = true
             page.rows.led_to = to
+            page.rows.is_stepped = false
+            // The rows there are drawn before it shows.
+            page.rows.scrolled = to
             m.scroll_request = .None
             if (to - scrolled).abs() >= 1.0 { out.turn = .Some(ListTurn { list, by: to - scrolled, most }) }
         } else if total is .Some(_) { m.scroll_request = .None } else { out.is_stale = true }
