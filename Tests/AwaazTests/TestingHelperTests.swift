@@ -28,6 +28,11 @@ import Testing
         pause()
     }
 
+    // ADR 0013 D397
+    @Test(.timeLimit(.minutes(1))) func anExitTestRunsItsBody() async {
+        await #expect(processExitsWith: .exitCode(7)) { _exit(7) }
+    }
+
     // ADR 0014 D95
     @Test func aCleanExitThatRanNoTestIsNotASuccess() {
         func outcome(_ summary: String) -> TestingHelper.Outcome {
