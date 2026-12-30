@@ -292,10 +292,14 @@ priv fn check_window_text() -> Outcome needs {
     let caret = if awaaz.input.focus_snapshot(mut seen, .Some(pid), true) is .Some(s) { s.insertion_point() } else { Option<awaaz.core.Point>.None }
     let pointed = if caret is .Some(at) { awaaz.input.landing_at(awaaz.core.Point { x: at.x, y: awaaz.appkit.primary_height() - at.y }, pid) } else { Option<awaaz.input.LandingField>.None }
     let is_pointed = pointed.is_some()
+    let told = if caret is .Some(at) {
+        let y = awaaz.appkit.primary_height() - at.y
+        "at ${at.x}, $y: ${awaaz.input.told_at(awaaz.core.Point { x: at.x, y })}; 40 lower: ${awaaz.input.told_at(awaaz.core.Point { x: at.x, y: y + 40.0 })}; TextEdit is $pid"
+    } else { "no caret" }
     let took_focus = if pointed is .Some(f) { f.focus() } else { false }
     if move pointed is .Some(f) { awaaz.input.LandingField.release(move f) }
     let site = awaaz.input.site_in(pid)
     let _ = Program.kill(pid, 9)
     outcome(title.contains("awaaz-probe-window") && text.contains("quick brown fox") && print.is_some() && found == is_named && is_pointed && took_focus && site.is_none(),
-        "title $title, ${text.len()} bytes in $took us, named $is_named, found by its print $found, by the pointer $is_pointed, focused $took_focus")
+        "title $title, ${text.len()} bytes in $took us, named $is_named, found by its print $found, by the pointer $is_pointed, focused $took_focus; $told")
 }
