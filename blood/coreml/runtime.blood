@@ -19,9 +19,6 @@ pub enum ComputeUnits { CpuOnly, CpuAndGpu, All, CpuAndNeuralEngine }
 @derive(Copy, Eq, Show)
 pub enum DataType { Float32, Int32 }
 
-const FLOAT32: i64 = 65_568
-const INT32: i64 = 131_104
-
 @derive(Eq, Show)
 pub struct CoreMlError {
     /// What was being done, with the file or feature it was done to.

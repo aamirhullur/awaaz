@@ -1,14 +1,14 @@
 awaaz.speakers.mac: the live SpeakerNets layer over awaaz.coreml, and a program that sorts a file of samples.
 
-NEVER RUN. It passes `blood check`, and `blood build awaaz.speakers.mac.main --target macos-arm64 --emit ir` makes its
-IR. It has not been linked, and no model has been loaded with it.
+RUN IN PART, on GitHub's Mac (macOS 26.7): the four models load, and segments came as 589 by 7. FBANK ran, and its output
+could not be read: Core ML had padded it, or gave another type of number. awaaz.coreml reads both now, which has not run
+there yet; Embedding and PldaRho have never run. This package is part of awaaz.desk.main, whose macos-arm64 IR builds. Its own
+program does not: Blood takes no entry from a package another one depends on. It builds in a copy of blood/ whose
+workspace.blood leaves "desk" out.
 
 To check first on a Mac:
-- awaaz.coreml tells no output's shape. live_nets.blood states the shapes itself: segments 589 by 7, fbank_features 80 by
-  998, weights 589, embedding 256, rho 128. The repo does not state 7, 80 or 998, and the models' metadata could not be
-  fetched here, so they are from memory of the upstream models. A wrong count fails with an error; a wrong order of
-  the same count would not.
-- awaaz.coreml reads dense outputs only. If Core ML pads fbank_features, whose strides Swift honors, it fails.
+- live_nets.blood states the shapes itself: fbank_features 80 by 998, weights 589, embedding 256, rho 128, from memory of
+  the upstream models. An output of another shape fails with an error that names both, dimensions of one apart.
 
 Left out:
 - ModelHome.settled: Swift first copies the bundled models beside the app's caches (ADR 0014 D26). This loads in place.

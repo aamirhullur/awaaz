@@ -46,6 +46,11 @@ pub fn Tensor.new(shape: [u64], data_type: DataType) -> Tensor needs { CoreMl } 
     let error: u64 = 0
     let made = CoreMl.array_init(CoreMl.alloc(CoreMl.ml_array()), dimensions, raw_type, mut error)
     let .Some(array) = made else { fail failed("making an array", error) }
+    let l = layout_of(array)
+    if !l.is_dense() {
+        CoreMl.release(array)
+        fail CoreMlError { action: "making an array", reason: "wanted a dense one, got ${l.told()}" }
+    }
     Tensor { array, data: CoreMl.data(array), count: CoreMl.count(array), data_type }
 }
 
@@ -128,14 +133,40 @@ priv fn Outputs.wanted(o: Outputs, name: str) -> Obj needs { CoreMl } fails { Co
     if o.array(name) is .Some(found) { found } else { fail CoreMlError { action: "reading $name", reason: "the model gave no such output" } }
 }
 
-/// Copies the output's first values into `out`, as many as fit. Fails when it is not dense f32.
+priv fn numbers(list: Obj) -> Vec<u64> needs { CoreMl } {
+    let out: Vec<u64> = []
+    for i in 0..CoreMl.count(list) { out.push(CoreMl.integer(CoreMl.at(list, i)).to_u64()) }
+    out
+}
+
+priv fn layout_of(array: Obj) -> Layout needs { CoreMl } {
+    Layout { data_type: CoreMl.data_type(array), shape: numbers(CoreMl.shape(array)), strides: numbers(CoreMl.strides(array)) }
+}
+
+/// The lengths of an output's dimensions.
+pub fn Outputs.shape(o: Outputs, name: str) -> Vec<u64> needs { CoreMl } fails { CoreMlError } { numbers(CoreMl.shape(o.wanted(name)?)) }
+
+/// Copies the output's first values into `out`, as many as fit, whatever padding and type of number CoreML gave them.
 pub fn Outputs.floats(o: Outputs, name: str, mut out: [f32]) needs { CoreMl } fails { CoreMlError } {
     let array = o.wanted(name)?
-    if CoreMl.data_type(array) != FLOAT32 || CoreMl.count(array) < out.len() || !is_dense(array) {
-        fail CoreMlError { action: "reading $name", reason: "not a dense f32 array of ${out.len()} values" }
+    let l = layout_of(array)
+    if !copy_out(array, l, mut out) { fail CoreMlError { action: "reading $name", reason: "wanted ${out.len()} numbers, got ${l.told()}" } }
+}
+
+/// False when the array has fewer, or numbers of a type not known here.
+priv fn copy_out(array: Obj, l: Layout, mut out: [f32]) -> bool needs { CoreMl } {
+    let size = l.element_bytes() ?? return false
+    if l.count() < out.len() { return false }
+    if out.is_empty() { return true }
+    if l.data_type == FLOAT32 && l.is_dense() {
+        let _ = CoreMl.read(mut out, CoreMl.data(array), out.len() * 4)
+        return true
     }
-    let bytes = out.len() * 4
-    let _ = CoreMl.read(mut out, CoreMl.data(array), bytes)
+    let bytes = l.span() * size
+    let words: Vec<f32> = Vec.filled((bytes + 3) / 4, 0.0f32)
+    let _ = CoreMl.read(mut words, CoreMl.data(array), bytes)
+    gather(words, l, mut out)
+    true
 }
 
 /// The output's first number, whatever its type.
@@ -150,60 +181,45 @@ pub fn Outputs.float(o: Outputs, name: str) -> Option<f32> needs { CoreMl } {
 /// Reads up to 8 of the output's integers and returns how many, 0 when there is no such output.
 pub fn Outputs.first_integers(o: Outputs, name: str, mut out: [i32; 8]) -> u64 needs { CoreMl } {
     let array = o.array(name) ?? return 0
-    let count = std.num.min(CoreMl.count(array), 8)
-    if CoreMl.data_type(array) == INT32 && is_dense(array) {
+    let l = layout_of(array)
+    let count = std.num.min(l.count(), 8)
+    if l.data_type == INT32 && l.is_dense() {
         let bits = [0.0f32; 8]
         let _ = CoreMl.read(mut bits, CoreMl.data(array), count * 4)
         for i in 0..count { out[i] = bits[i].to_bits().to_i32() }
     } else {
-        for i in 0..count { out[i] = CoreMl.integer(CoreMl.subscript(array, i.to_i64())).to_i32() }
+        // Ids stay under 2^24, so an f32 holds them.
+        let values = [0.0f32; 8]
+        if !copy_out(array, l, mut values[0..count]) { return 0 }
+        for i in 0..count { out[i] = values[i].to_i32() }
     }
     count
 }
 
 pub fn Outputs.first_floats(o: Outputs, name: str, mut out: [f32; 8]) -> u64 needs { CoreMl } {
     let array = o.array(name) ?? return 0
-    let count = std.num.min(CoreMl.count(array), 8)
-    if CoreMl.data_type(array) == FLOAT32 && is_dense(array) {
-        let _ = CoreMl.read(mut out, CoreMl.data(array), count * 4)
-    } else {
-        for i in 0..count { out[i] = CoreMl.float(CoreMl.subscript(array, i.to_i64())) }
-    }
-    count
+    let l = layout_of(array)
+    let count = std.num.min(l.count(), 8)
+    if copy_out(array, l, mut out[0..count]) { count } else { 0 }
 }
 
-/// Copies a `[1, rows, columns]` f32 output into `out` with its columns as rows, one after the other,
+/// Copies a `[1, rows, columns]` output into `out` with its columns as rows, one after the other,
 /// honoring the strides CoreML gave it, and returns (rows, columns).
 pub fn Outputs.transposed(o: Outputs, name: str, mut out: Vec<f32>) -> (u64, u64) needs { CoreMl } fails { CoreMlError } {
     let array = o.wanted(name)?
-    let shape = CoreMl.shape(array)
-    let strides = CoreMl.strides(array)
-    if CoreMl.data_type(array) != FLOAT32 { fail CoreMlError { action: "reading $name", reason: "not an f32 array" } }
-    let rows = CoreMl.integer(CoreMl.at(shape, 1)).to_u64()
-    let columns = CoreMl.integer(CoreMl.at(shape, 2)).to_u64()
-    let row_stride = CoreMl.integer(CoreMl.at(strides, 1)).to_u64()
-    let column_stride = CoreMl.integer(CoreMl.at(strides, 2)).to_u64()
-    if rows == 0 || columns == 0 { fail CoreMlError { action: "reading $name", reason: "it is empty" } }
-    let span = (rows - 1) * row_stride + (columns - 1) * column_stride + 1
+    let l = layout_of(array)
+    if l.shape.len() != 3 || l.shape[0] != 1 || l.count() == 0 { fail CoreMlError { action: "reading $name", reason: "wanted [1, rows, columns], got ${l.told()}" } }
+    let rows = l.shape[1]
+    let columns = l.shape[2]
+    if l.data_type != FLOAT32 {
+        let values: Vec<f32> = Vec.filled(rows * columns, 0.0f32)
+        if !copy_out(array, l, mut values) { fail CoreMlError { action: "reading $name", reason: "not numbers known here: ${l.told()}" } }
+        transpose(values, rows, columns, columns, 1, mut out)
+        return (rows, columns)
+    }
+    let span = l.span()
     let laid_out = Vec.filled(span, 0.0f32)
     let _ = CoreMl.read(mut laid_out, CoreMl.data(array), span * 4)
-    transpose(laid_out, rows, columns, row_stride, column_stride, mut out)
+    transpose(laid_out, rows, columns, l.strides[1], l.strides[2], mut out)
     (rows, columns)
 }
-
-/// Whether every dimension longer than one sits right after the ones inside it.
-priv fn is_dense(array: Obj) -> bool needs { CoreMl } {
-    let shape = CoreMl.shape(array)
-    let strides = CoreMl.strides(array)
-    let at = dimension_count(shape)
-    let expected: i64 = 1
-    while at > 0 {
-        at -= 1
-        let length = CoreMl.integer(CoreMl.at(shape, at))
-        if length > 1 && CoreMl.integer(CoreMl.at(strides, at)) != expected { return false }
-        expected *= length
-    }
-    true
-}
-
-priv fn dimension_count(shape: Obj) -> u64 needs { CoreMl } { CoreMl.count(shape) }

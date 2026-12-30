@@ -1,8 +1,7 @@
 /// `SpeakerNets` over the four Core ML models of FluidInference/speaker-diarization-coreml, at the
 /// commit script/fetch-models.sh pins.
 ///
-/// `awaaz.coreml` tells no output's shape, so the shapes below are this file's word for that commit's
-/// models. An output with another number of values fails; one with as many in another order would not.
+/// The shapes below are this file's word for that commit's models. An output of another shape fails, and the error names both.
 namespace awaaz.speakers.mac
 
 const AUDIO_SAMPLES: u64 = 160_000
@@ -116,12 +115,17 @@ priv fn release(n: Nets) needs { awaaz.coreml.CoreMl } {
     for m in [n.segmentation, n.fbank, n.embedding, n.plda] { m.release() }
 }
 
-/// Reads all `out.len()` values of an output, and fails when it holds more.
-priv fn read_all(o: awaaz.coreml.Outputs, name: str, mut out: [f32]) needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+/// Reads a whole output into `out`, and fails when it has another shape than `wanted`, dimensions of one apart.
+priv fn read_all(o: awaaz.coreml.Outputs, name: str, wanted: [u64], mut out: [f32]) needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
+    let shape = o.shape(name)?
+    if longer_than_one(shape) != longer_than_one(wanted) { fail awaaz.coreml.CoreMlError { action: "reading $name", reason: "wanted the shape ${wanted.to_vec()}, got $shape" } }
     o.floats(name, mut out)?
-    let more: Vec<f32> = Vec.filled(out.len() + 1, 0.0f32)
-    let longer = try { o.floats(name, mut more)?; true } catch { _ => false }
-    if longer { fail awaaz.coreml.CoreMlError { action: "reading $name", reason: "more than ${out.len()} values" } }
+}
+
+priv fn longer_than_one(shape: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in shape { if n != 1 { out.push(n) } }
+    out
 }
 
 priv fn segment_windows(n: Nets, audio: [f32], windows: u64) -> Vec<f32> needs { awaaz.coreml.CoreMl } fails { awaaz.coreml.CoreMlError } {
@@ -133,8 +137,9 @@ priv fn segment_windows(n: Nets, audio: [f32], windows: u64) -> Vec<f32> needs {
     let outputs = n.segmentation.predict(named)?
     defer outputs.end()
     let out: Vec<f32> = Vec.filled(windows * SEGMENT_FRAMES * SEGMENT_CLASSES, 0.0f32)
-    let found = try { read_all(outputs, "segments", mut out)?; true } catch { _ => false }
-    if !found { read_all(outputs, "log_probs", mut out)? }
+    // The first one's error would hide behind the second's when the model has only the first.
+    let name = if (try outputs.shape("segments")) is .Ok(_) { "segments" } else { "log_probs" }
+    read_all(outputs, name, [windows, SEGMENT_FRAMES, SEGMENT_CLASSES], mut out)?
     out
 }
 
@@ -146,7 +151,7 @@ priv fn filter_windows(n: Nets, audio: [f32], windows: u64) -> Vec<f32> needs { 
         n.window.write(audio[w * AUDIO_SAMPLES..(w + 1) * AUDIO_SAMPLES])
         let outputs = n.fbank.predict(n.window_inputs)?
         defer outputs.end()
-        read_all(outputs, "fbank_features", mut out[w * size..(w + 1) * size])?
+        read_all(outputs, "fbank_features", [BANDS, FEATURE_FRAMES], mut out[w * size..(w + 1) * size])?
     }
     out
 }
@@ -157,7 +162,7 @@ priv fn embed_window(n: Nets, features: [f32], weights: [f32]) -> Vec<f32> needs
     let outputs = n.embedding.predict(n.voice_inputs)?
     defer outputs.end()
     let out: Vec<f32> = Vec.filled(VOICE, 0.0f32)
-    read_all(outputs, "embedding", mut out)?
+    read_all(outputs, "embedding", [VOICE], mut out)?
     out
 }
 
@@ -170,6 +175,6 @@ priv fn project(n: Nets, embeddings: [f32], count: u64) -> Vec<f32> needs { awaa
     let outputs = n.plda.predict(named)?
     defer outputs.end()
     let out: Vec<f32> = Vec.filled(count * RHO, 0.0f32)
-    read_all(outputs, "rho", mut out)?
+    read_all(outputs, "rho", [count, RHO], mut out)?
     out
 }

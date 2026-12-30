@@ -2,5 +2,7 @@ awaaz.coreml: MLModel, MLMultiArray and MLModelConfiguration through the Objecti
 layer of awaaz.parakeet.Models. It covers MLModelConfigurationUtils, UnifiedFeatureProviders and the CoreML calls of
 WholeUnifiedEngine, LiveUnifiedEngine and UnifiedRnntDecoder.
 
-It has not been run, only compiled for macos-arm64 to LLVM IR on Linux. The transposition is tested on Linux.
+The English models have run on GitHub's Mac (macOS 26.7). The transposition and the layouts are tested on Linux.
+An output is copied straight when it is dense f32. One with padding between its rows, or of f16, f64 or i32, is read by
+its strides and type (layout.blood); that has run on Linux over pretend arrays only.
 Inputs are reused MLMultiArrays written in place. Outputs are read where CoreML puts them: output backings are not used.
