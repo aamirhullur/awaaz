@@ -481,6 +481,24 @@ import Testing
         }
     }
 
+    // ADR 0007 D126
+    @Test func aCancelledTakeStaysCancelledInTheStoreAndItsExport() throws {
+        try withTemporaryDirectory { directory in
+            let store = try TakeStore(
+                directory: directory.appending(path: "store"), custody: InMemoryKeyCustody())
+            var cancelled = Self.record()
+            cancelled.cancelled = true
+            try store.save(cancelled, audioData: nil)
+            let read = try #require(try store.take(id: cancelled.id))
+            #expect(read.cancelled)
+            let json = try JSONEncoder().encode(read)
+            #expect(try JSONDecoder().decode(TakeRecord.self, from: json).cancelled)
+            let landed = Self.record(id: UUID())
+            try store.save(landed, audioData: nil)
+            #expect(try store.take(id: landed.id)?.cancelled == false)
+        }
+    }
+
     @Test func updateChangesOnlyTheFinalText() throws {
         try withTemporaryDirectory { directory in
             let store = try TakeStore(

@@ -81,13 +81,17 @@ RUNS = [
     ("release.sh", True, [UI_ONLY, "verify.py address", "ditto", TIDIED],
      {"typed": "yes", "missing": "address", "never": ["verify.py thread"]}),
     ("release.sh", True, ["verify.py tests --from-release", "ditto"],
-     {"typed": "yes", "missing": None, "skip": "1", "never": ["verify.py thread", "verify.py address"]}),
+     {"typed": "yes", "missing": None, "skip": "1", "skip_e2e": "1", "never": ["verify.py thread", "verify.py address"]}),
+    # ADR 0014 D147
+    ("release.sh", True, [UI_ONLY, "ditto", TIDIED], {"typed": "yes", "missing": "e2e", "skip_e2e": "1"}),
+    ("release.sh", True, [], {"typed": "yes", "missing": "e2e", "stops": "end-to-end tests"}),
+    ("release.sh", True, [], {"typed": "yes", "missing": None, "stops": "end-to-end tests"}),
     ("run.sh", True, ["pkill -x Awaaz Dev", "Awaaz Dev --prewarm", "open --env"]),
     ("dev-sync.sh", True, ["--export-vocabulary", "--import-vocabulary", "pkill -x Awaaz Dev", "open --env"]),
 ]
 
 
-def sandboxed(root, name, terminal, typed=None, missing="", skip="0"):
+def sandboxed(root, name, terminal, typed=None, missing="", skip="0", skip_e2e="0"):
     with tempfile.TemporaryDirectory() as folder:
         record = os.path.join(folder, "ran")
         for copied in COPIED:
@@ -117,7 +121,7 @@ def sandboxed(root, name, terminal, typed=None, missing="", skip="0"):
         result = subprocess.run(
             command, stdin=stdin, capture_output=True, text=True, timeout=60,
             env={"PATH": os.path.join(folder, "bin") + os.pathsep + os.environ["PATH"],
-                 "HOME": folder, "AWAAZ_SKIP_SANITIZERS": skip})
+                 "HOME": folder, "AWAAZ_SKIP_SANITIZERS": skip, "AWAAZ_SKIP_E2E": skip_e2e})
         if typed:
             os.close(master)
             os.close(stdin)
@@ -127,9 +131,14 @@ def sandboxed(root, name, terminal, typed=None, missing="", skip="0"):
 
 def run_failure(root, name, terminal, expected, given=None):
     given = dict(given or {})
-    never = given.pop("never", [])
+    never, stops = given.pop("never", []), given.pop("stops", None)
     result, ran = sandboxed(root, name, terminal, **given)
     output = (result.stdout + result.stderr).strip()
+    if stops:
+        ran = [line for line in ran.splitlines() if not line.startswith("github-checks.py")]
+        if result.returncode != 0 and stops in result.stderr and not ran:
+            return None
+        return f"{name} should have stopped, given {given}: exit {result.returncode}, output {output!r}, ran {ran}"
     if terminal:
         missing = [step for step in expected if step not in ran]
         extra = [step for step in never if step in ran]

@@ -36,6 +36,7 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
     var dictionaryChanges: String?
     var landing: String?
     var words: Data?
+    var cancelled: Bool
 
     init(_ record: TakeRecord, createdAt: Date) throws {
         id = record.id.uuidString
@@ -60,6 +61,7 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
         landing = try record.landing.map(Self.json)
         // ADR 0007 D118
         words = record.words.flatMap { try? JSONEncoder().encode(StoredHeardWords($0)) }
+        cancelled = record.cancelled
     }
 
     func record() throws -> TakeRecord {
@@ -92,7 +94,8 @@ struct TakeRow: Codable, FetchableRecord, PersistableRecord {
                 // ADR 0007 D118
                 words: words.flatMap {
                     try? JSONDecoder().decode(StoredHeardWords.self, from: $0).words
-                })
+                },
+                cancelled: cancelled)
         } catch let error as DecodingError {
             throw TakeStoreError.corruptRow(id: id, reason: "\(error)")
         }

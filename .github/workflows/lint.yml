@@ -38,10 +38,15 @@ jobs:
         run: python3 -I script/github-checks.py --self-test
       - name: Pull request record self-test
         run: python3 -I script/pull-request-record.py --self-test
+      - name: Bench turn self-test
+        run: python3 -I script/bench-turn.py --self-test
       - name: Registries self-test
         run: python3 -I script/registries.py --self-test
       - name: Changelog self-test
         run: python3 -I script/changelog.py --self-test
+      # ADR 0014 D144
+      - name: Past bugs replay
+        run: python3 -I script/past-bugs.py --replay
       - name: Repo text
         run: python3 -I script/lint-repo.py
       - name: Pull request

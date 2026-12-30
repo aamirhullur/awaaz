@@ -198,6 +198,46 @@ import Testing
         #expect(loaded.neverMute.isEmpty)
     }
 
+    // ADR 0007 D36
+    @Test("an unreadable value goes back to its default and every other setting stays")
+    func oneUnreadableValueKeepsTheRest() throws {
+        Settings(
+            hotkey: .rightOption, microphonePriority: ["BuiltInMicrophoneDevice"],
+            keepsMicrophoneReadyAfterTakes: true, mutesOtherAudio: false,
+            neverMute: [.init(bundleID: "us.zoom.xos", name: "zoom.us")],
+            locale: Locale(identifier: "en_GB"),
+            previewPosition: ["display-1": .init(x: 40, y: -12.5)], launchAtLogin: true,
+            keepTakes: .thirtyDays, keepMeetings: .sevenDays, callRules: ["meet": .never],
+            calendarsOff: ["calendar-home"], saveAudio: false, learnFromFixes: false,
+            landsWherePointed: false, remembersBoxes: false, carriesToClick: false,
+            tapsToToggle: false, hearsLongTakesAsYouGo: false, usesScreenWords: false,
+            otherAppsMay: [.hearFiles]
+        ).save(to: defaults)
+        let stored = try #require(defaults.dictionary(forKey: Settings.defaultsKey))
+        for key in stored.keys.sorted() {
+            var changed = stored
+            changed[key] = nil
+            defaults.set(changed, forKey: Settings.defaultsKey)
+            let without = Settings.load(from: defaults)
+            changed[key] = Data([1])
+            defaults.set(changed, forKey: Settings.defaultsKey)
+            #expect(Settings.load(from: defaults) == without, "\(key) took others with it")
+        }
+    }
+
+    // ADR 0007 D36
+    @Test("several unreadable values, an older build's among them, keep the rest")
+    func severalUnreadableValuesKeepTheRest() throws {
+        defaults.set(
+            [
+                "hotkey": "rightOption", "saveAudio": false, "keepTakes": "ninetyDays",
+                "locale": 7, "otherAudio": 7, "retentionDays": "a week",
+            ],
+            forKey: Settings.defaultsKey)
+        #expect(
+            Settings.load(from: defaults) == Settings(hotkey: .rightOption, saveAudio: false))
+    }
+
     @Test(
         "days an older build stored become the nearest choice that keeps as much",
         arguments: [

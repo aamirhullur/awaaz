@@ -2,6 +2,9 @@
 public struct TakeMachine: Sendable, Equatable {
     /// The current phase.
     public private(set) var phase: TakePhase = .idle
+    // ADR 0001 D83
+    /// Whether the person cancelled the take after words were heard: it is saved, and never pasted.
+    public private(set) var isCancelled = false
     private let vocabulary: [String]
     private var raw = ""
 
@@ -29,12 +32,21 @@ public struct TakeMachine: Sendable, Equatable {
     /// Applies `event` and returns the effects to perform, in order. An event that does not apply to the current phase changes nothing.
     public mutating func handle(_ event: TakeEvent) -> [TakeEffect] {
         switch (phase, event) {
-        case (.idle, .escape):
+        case (.idle, .escape), (.idle, .discard):
             return []
-        case (_, .escape):
-            phase = .idle
-            raw = ""
-            return [.cancelAll, .hidePreview]
+        // ADR 0001 D83
+        case (.recording(let context, let mode, let committed, let volatile), .escape)
+        where !(committed + volatile).allSatisfy(\.isWhitespace):
+            isCancelled = true
+            phase = .finalizing(context, mode, committed: committed)
+            return [.stopCapture, .finishRecognition]
+        case (.finalizing, .escape), (.shaping, .escape), (.inserting, .escape):
+            isCancelled = true
+            return []
+        case (.storing, .escape):
+            return []
+        case (_, .escape), (_, .discard):
+            return [.cancelAll] + rest()
         case (_, .failed(let failure)):
             phase = .failed(failure)
             return [.cancelAll]
@@ -42,6 +54,7 @@ public struct TakeMachine: Sendable, Equatable {
             (.failed, .hotkeyDown(let context, let mode)):
             phase = .armed(context, mode)
             raw = ""
+            isCancelled = false
             return [.showPreview, .startCapture, .startRecognition(vocabulary: vocabulary)]
         // ADR 0006 D46
         case (.armed, .contextRead(let context, let mode)):
@@ -65,9 +78,7 @@ public struct TakeMachine: Sendable, Equatable {
             return [.stopCapture, .finishRecognition]
         case (.finalizing(let context, let mode, _), .transcriptFinished(let text)):
             guard !text.allSatisfy(\.isWhitespace) else {
-                phase = .idle
-                raw = ""
-                return [.hidePreview]
+                return rest()
             }
             raw = text
             phase = .shaping(context, mode, transcript: text)
@@ -75,9 +86,12 @@ public struct TakeMachine: Sendable, Equatable {
         case (.shaping(let context, let mode, _), .shaped(let text)):
             // ADR 0001 D60
             guard !text.allSatisfy(\.isWhitespace) else {
-                phase = .idle
-                raw = ""
-                return [.hidePreview]
+                return rest()
+            }
+            // ADR 0001 D83
+            guard !isCancelled else {
+                phase = .storing(context, mode, text: text, receipt: nil)
+                return [.store(text: text, raw: raw, context, nil)]
             }
             phase = .inserting(context, mode, text: text)
             return [.insert(text, context)]
@@ -89,11 +103,16 @@ public struct TakeMachine: Sendable, Equatable {
             phase = .storing(context, mode, text: text, receipt: receipt)
             return [.store(text: text, raw: raw, context, receipt)]
         case (.storing, .stored):
-            phase = .idle
-            raw = ""
-            return [.hidePreview]
+            return rest()
         default:
             return []
         }
+    }
+
+    private mutating func rest() -> [TakeEffect] {
+        phase = .idle
+        raw = ""
+        isCancelled = false
+        return [.hidePreview]
     }
 }

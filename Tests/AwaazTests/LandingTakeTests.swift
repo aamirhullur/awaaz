@@ -188,7 +188,7 @@ import Testing
     }
 
     // ADR 0013 D445
-    @Test func escapeRemovesTheTakesAudioFile() async throws {
+    @Test func escapeKeepsTheSoundInTheStoreAndRemovesTheFile() async throws {
         try await withRig(settings: Self.savesAudio) { rig in
             let recordings = try Self.recordings(of: rig)
             #expect(recordings() == 0)
@@ -199,13 +199,15 @@ import Testing
             rig.coordinator.hotkeyEvent(.escape)
             #expect(await eventually { !rig.coordinator.hasTakeInFlight })
             #expect(await eventually { recordings() == 0 })
-            let stored = try rig.store.takes(limit: 10)
-            #expect(stored.isEmpty)
+            let kept = try #require(try rig.store.takes(limit: 10).first)
+            #expect(kept.cancelled)
+            let audio = try rig.store.audio(for: kept.id)
+            #expect(!audio.isEmpty, "the cancelled take can be played")
         }
     }
 
     // ADR 0013 D445
-    @Test func escapeKeepsTheAudioFileUntilTheCaptureReturns() async throws {
+    @Test func aReplacedTakeKeepsItsAudioFileUntilTheCaptureReturns() async throws {
         try await withRig(settings: Self.savesAudio) { rig in
             let recordings = try Self.recordings(of: rig)
             defer { rig.recognizer.releaseFeed() }
@@ -213,12 +215,14 @@ import Testing
             rig.recognizer.holdFeed(number: fed + 10)
             rig.coordinator.hotkeyEvent(.down)
             #expect(await eventually { rig.recognizer.feedHeld })
-            rig.coordinator.hotkeyEvent(.escape)
-            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
-            await take(rig)
+            let held = rig.recognizer.fed
+            rig.coordinator.hotkeyEvent(.lock)
+            #expect(await eventually { rig.recognizer.fed >= held + 10 })
+            rig.coordinator.hotkeyEvent(.up)
+            #expect(await eventually { (try? rig.store.takes(limit: 10).count) == 1 })
             #expect(await eventually { !rig.coordinator.hasTakeInFlight })
             #expect(
-                recordings() == 1, "the cancelled take's file is kept while its capture task runs")
+                recordings() == 1, "the replaced take's file is kept while its capture task runs")
             rig.recognizer.releaseFeed()
             #expect(await eventually { recordings() == 0 })
             let stored = try rig.store.takes(limit: 10)
@@ -307,15 +311,14 @@ import Testing
                 await eventually {
                     rig.pressNotes.lines.contains("press read stopped, the take is over")
                 })
-            #expect(!rig.coordinator.hasTakeInFlight)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
             #expect(rig.focus.asks.all == focusAsks, "no focus read after Escape")
             #expect(rig.accessibility.reads == reads, "no context read after Escape")
             #expect(
                 !rig.pressNotes.lines.contains {
                     $0.hasPrefix("keys back") || $0.hasPrefix("read:")
                 })
-            let stored = try rig.store.takes(limit: 10)
-            #expect(stored.isEmpty)
+            #expect(rig.pastes.strokes == 0)
         }
     }
 
@@ -337,12 +340,11 @@ import Testing
                 await eventually {
                     rig.pressNotes.lines.contains("screen read stopped, the take is over")
                 })
-            #expect(!rig.coordinator.hasTakeInFlight)
+            #expect(await eventually { !rig.coordinator.hasTakeInFlight })
             let atEscape = try #require(readsAtEscape)
             #expect(rig.accessibility.reads == atEscape, "nothing is read after Escape")
             #expect(!atEscape.contains("windowText"))
-            let stored = try rig.store.takes(limit: 10)
-            #expect(stored.isEmpty)
+            #expect(rig.pastes.strokes == 0)
         }
     }
 
@@ -455,7 +457,7 @@ import Testing
             rig.coordinator.hotkeyEvent(.escape)
             gate.release()
             // ADR 0005 D254
-            await take(rig)
+            await take(rig, count: 2)
             #expect(rig.pastes.strokes == 1)
             #expect(rig.pastes.texts.allSatisfy { !$0.contains("hello there") })
         }
@@ -475,7 +477,7 @@ import Testing
             gate.release()
             rig.focus.now = FakeFocus.field
             // ADR 0005 D254
-            await take(rig)
+            await take(rig, count: 2)
             #expect(rig.pastes.strokes == 1)
             #expect(rig.landing.focusRequests == 0)
         }

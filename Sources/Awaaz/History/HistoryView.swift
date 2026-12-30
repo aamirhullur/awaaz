@@ -172,7 +172,7 @@ struct HistoryView: View {
     @ViewBuilder private func menu(for row: HistoryRow) -> some View {
         Button("Copy") { copy(row.finalText, of: row.id) }
         Button("Copy Raw Transcript") { copy(row.rawText, of: row.id) }
-        if row.didNotLand {
+        if row.didNotLand || row.isCancelled {
             Button("Paste Again") { model.startPasteAgain(row.id) }
                 .disabled(model.pastingAgain != nil)
         }

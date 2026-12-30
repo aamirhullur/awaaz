@@ -949,4 +949,54 @@ AwaazTests holds about 1,400 tests, nearly all on the main actor, so in one proc
 
 verify.py now deals AwaazTests into three filters by suite, as it already dealt AwaazUITests into four, and starts the bundles it splits first. A suite that lands whole in a shard is one filter, not one per test, since the bundle tries every filter on every test. The self-test deals a made-up list and checks that every test is run by exactly one shard. A target still passes only when every shard ran and passed, so the results cache and the FAIL line work as before.
 
-The tests check also runs three bundles at once on the 3-core runner, where it ran two. Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with six cores or more runs half as many bundles as it has cores, as before.
+The tests check also ran three bundles at once on the 3-core runner, where it had run two; it now runs four (below). Sweep run 51698629357 (2026-12-25) took turns between the two on one runner, three rounds each, every round passing: the test phase took 237, 225 and 204 s with two at once, and 170, 167 and 170 s with three. The sanitizer checks stay at two, since nobody measured them with three, and a machine with enough cores runs half as many bundles as it has cores, as before.
+
+Four at once is faster again, most likely because many tests wait rather than work. Sweep run 52464287713 (2026-12-29) took turns between the two on one runner, three rounds each: 290, 266 and 261 s with three at once, and 244, 199 and 218 s with four. Each test takes longer with four, so flakes were the worry: sweep run 52482583423 then ran the whole suite eleven times with four at once, and every round passed.
+
+### D144. The kinds of mistake that reached main are lint rules, replayed on their own bugs
+
+Where: `script/past-bugs.py` (RULES, problems, replay, self_test_no_workflow_runs), `script/lint-repo.py` (check_past_bugs, past_bug_cases), `script/verify.py` (verdict_self_test, hang_self_test), `.github/workflows/lint.yml` (Past bugs replay), `.github/workflows/e2e.yml` (E2E script self-test)
+
+On 2026-12-28 every fix on main was read, 298 bugs in all, to ask which of them some check in the repo would stop today. 45 had none. Most of those were one line of a shape a scan can see: a read of the wall clock beside the app's own clock, a store call for each item of a list, a question shown by a Bool. Each such shape is now a rule in `past-bugs.py`, and the lint runs them all.
+
+A rule states the kind of mistake, not the place it was made, and names the commits that fixed it. `--replay` runs each rule on the files those commits changed: it must find something in the code before the fix and less after it. So a rule that never caught its own bug, or stops catching it after an edit, fails Lint. `soft-wait` is the exception: the fix it comes from changed no test, so it is only held to finding the mistake before.
+
+Where a hit is right, the rule lists the file, how many hits it holds and why, as the registries of D125 do. A new hit in a listed file fails, and so does a count that has gone down. Two of the reasons say "an open gap": a listener macOS refuses is still only logged in `AudioDevices.swift` and `CallTap.swift`.
+
+Three things a scan of the app cannot see are checked by running them. `verify.py --self-test` now gives `verify` a stand-in for the build and the bundle, so a run whose tests failed, hung or never ran must fail and must drop an earlier pass, and it runs a bundle that never ends, which must be stopped with the process it started. `e2e-selftest.sh` (ADR 0013 D336) had guarded three past bugs with no workflow running it, so the E2E workflow runs it before it builds, and a rule fails on any self-test in `script/` that no workflow runs.
+
+What this gives up: a scan reads one file at a time and knows no types, so it finds the spellings it was written for. The same mistake in a new spelling, or spread over two functions, passes, and one `await` in a detached task's body clears it whatever else the body does. Three rules (`fixed-delay`, `wall-clock` and `commit-per-item`) list more right uses than their bugs had wrong ones; they stay because each new use is worth a sentence of why. A rule was left out when most of what it found on main was right and no such list would settle it, such as a clock advanced with nobody yet waiting on it.
+
+### D145. The screenshot suite is split by how long its tests took
+
+Where: `script/verify.py` (ONE_AT_A_TIME, report_of, times_in, remember, last_times, shards, self_test)
+
+AwaazUITests runs in four processes, and each got the same number of tests. The tests draw on the main thread one at a time, so a process takes as long as its tests added together, and those differ a lot: on 2026-12-29 the four took 36, 112, 180 and 62 s, since two suites that film long takes had landed in one process, and the check waited for that one.
+
+The test library now writes a report of each test's seconds, and the result verify.py keeps for a passed target (D142) holds them. The next run deals the suites out by those seconds, the longest first onto the emptiest process. A test with no time yet counts as an average one, and with no times at all every test counts the same, as before. Main's cache and the record a pull request hands to main both carry the results, so a new branch starts with main's times.
+
+Only a target whose tests run one at a time has times that add up. AwaazTests' tests wait beside each other, so a test's seconds there are mostly other tests', and it is still split by count (D143).
+
+Sweep run 52464287713 (2026-12-29) took turns on one runner: the longest of the four processes took 229 and 209 s split by count, and 136 and 127 s split by time.
+
+### D146. Benchmarks and red runs wait until no other run needs a Mac
+
+Where: `script/bench-turn.py` (in_the_way, wait, self_test), `.github/workflows/bench-turn.yml`, `.github/workflows/ci.yml` (turn), `.github/workflows/e2e.yml` (turn)
+
+From 2026-12-20 to 29 the repo's `xcode-27` jobs ran for 278 hours. Runs started by hand on `bench/` branches took 139 of them, and on `red/` branches, which show that a test fails without its fix, 21. From 2026-12-22 GitHub dropped about 28 percent of pull request jobs whether or not the repo was busy, which is its own shortage (D133). How long the others waited followed the runs started by hand: a median of 0 minutes when none was waiting or running, 9 with one to four, and 36 with five or more. This is the part the repo controls.
+
+So a run started by hand on a `bench/` or `red/` branch first holds a job on Ubuntu, which lets the Mac job start only when no other run has a job waiting for a Mac and no earlier one of these is still running, twice in a row three minutes apart. The second look covers the minute in which the runner retry (D133) puts a dropped job back. The waiting jobs share one concurrency group with `queue: max`, so only one of them asks GitHub and holds an Ubuntu slot, and a newer one does not cancel an older one, as the default would. An answer that fails counts as not clear.
+
+What this gives up: a day like 2026-12-27, with 50 Mac hours started by hand, takes more than two days one at a time. When the Macs are busy for 5 hours 40 minutes on end the run fails and is started again by hand, since a hosted job may last 6 hours. A pull request that arrives after a benchmark got its Mac waits beside it as before. The rule reaches only branches cut from a main that has it, only the jobs that say `needs: turn`, and not a matrix without `max-parallel: 1`; AGENTS.md asks for both, and nothing checks them.
+
+### D147. E2E runs on main, on a pull request that asks, and before an install
+
+Where: `.github/workflows/e2e.yml` (on, e2e), `script/github-checks.py` (CHECKS, READS, filter_problems), `script/release.sh` (e2e step), `script/agent-guard.py` (RUNS)
+
+E2E ran on every push to a pull request that touched the app: 155 Mac jobs and 30 hours from 2026-12-20 to 29, each waiting in the same queue as CI. 15 of them failed. 12 were build errors, which CI's build of the same targets finds too, 2 were failed tests, and one left no log. So it now runs on a pull request only while it has the label `e2e`, and on every push to main as before (ADR 0013 D346).
+
+A merge without it must not reach the installed app, so `script/release.sh` stops before it changes anything unless GitHub has passed E2E on the same code, by D139's rule for what is the same. It cannot run the suite itself as it does the others, since that drives the Mac the maintainer is sitting at. When GitHub cannot be reached it stops too; `AWAAZ_SKIP_E2E=1` installs anyway, with a warning. The files that count are the ones that start E2E on main, and the self-test fails when the two lists differ.
+
+Any label added to a pull request that already has `e2e` starts E2E again. A run that skipped its job for that label would show as the newest check and hide the real result.
+
+What this gives up: a mistake only E2E sees is found on main and not on its pull request, and since main runs only the newest of the merges that wait (ADR 0013 D350), it may take a look through several of them to find which one. A pull request without the label shows E2E as skipped, which GitHub counts as passed.

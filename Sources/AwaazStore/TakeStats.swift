@@ -15,7 +15,7 @@ public struct TakeStats: Sendable, Equatable {
     public var durationMs = 0
     /// How many started in each hour of the day, 24 counts from midnight, in the calendar the stats were read with.
     public var takesByHour = Array(repeating: 0, count: 24)
-    /// How many did not land: no paste receipt and a final text with something in it.
+    /// How many did not land: no paste receipt, not cancelled, and a final text with something in it.
     public var notLanded = 0
 
     /// Creates stats for the span from `from` up to `to`; the counts default to none.
@@ -38,9 +38,11 @@ public struct TakeStats: Sendable, Equatable {
     }
 
     // ADR 0007 D91
-    /// Whether a take with `finalText` and no receipt did not land, the rule the Takes page's marker uses.
-    public static func didNotLand(finalText: String, hasReceipt: Bool) -> Bool {
-        !hasReceipt && !finalText.allSatisfy(\.isWhitespace)
+    /// Whether a take with `finalText`, no receipt and no cancel did not land, the rule the Takes page's marker uses.
+    public static func didNotLand(
+        finalText: String, hasReceipt: Bool, cancelled: Bool
+    ) -> Bool {
+        !hasReceipt && !cancelled && !finalText.allSatisfy(\.isWhitespace)
     }
 
     /// How many words `text` holds, split on whitespace.

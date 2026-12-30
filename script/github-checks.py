@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Says which of the checks an install needs GitHub has already passed on this code: the tests,
-Thread Sanitizer and Address Sanitizer. script/release.sh runs only the ones it has not.
+Thread Sanitizer, Address Sanitizer and the end-to-end tests. script/release.sh runs only the ones
+it has not, and stops when the end-to-end tests are one of them.
 
 GitHub skips a commit that changes only docs, so a check also counts when it passed on an
 earlier commit of the branch that holds the same files the check reads. Of those files, any
@@ -19,10 +20,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKS = {"tests": ("ci.yml", "test"), "thread": ("sanitizers.yml", "thread"),
-          "address": ("sanitizers.yml", "address")}
+          "address": ("sanitizers.yml", "address"), "e2e": ("e2e.yml", "e2e")}
 APP = ("Package.swift", "Package.resolved", "Sources", "Tests", "Resources", "Extensions")
 # ADR 0014 D139
-READS = {"tests": (*APP, "script", ".github", ".claude"), "thread": APP, "address": APP}
+READS = {"tests": (*APP, "script", ".github", ".claude"), "thread": APP, "address": APP,
+         # ADR 0014 D147
+         "e2e": ("Sources", "Resources", "Tests/AwaazE2ETests", "Package.swift", "Package.resolved",
+                 "script/build.sh", "script/signing.sh", "script/model-layout.sh", "script/e2e.sh",
+                 "script/e2e-front-app.swift", "script/e2e-paths.sh", "script/e2e-selftest.sh",
+                 "script/e2e-verdict.py", ".github/workflows/e2e.yml",
+                 ".github/e2e-expected-skips.tsv")}
 LOOK_BACK = 20
 
 
@@ -120,6 +127,18 @@ def history_problems():
             for label, tests, address, a, b in seen if (tests, address) != (a, b)]
 
 
+# ADR 0014 D147
+def filter_problems():
+    """The files the end-to-end tests read, against the paths that start them on main: one missing
+    from either would leave an install waiting for a run that never starts, or not asking for one."""
+    text = (ROOT / ".github/workflows/e2e.yml").read_text(encoding="utf-8")
+    push = text.split("  push:\n", 1)[1].split("  pull_request:\n", 1)[0]
+    listed = {line.strip()[3:-1].removesuffix("/**") for line in push.split("\n")
+              if line.startswith('      - "')}
+    return [f"self-test: e2e.yml's push paths and READS['e2e'] differ in {path}"
+            for path in sorted(listed ^ set(READS["e2e"]))]
+
+
 def self_test():
     new, old = "a" * 40, "b" * 40
 
@@ -153,7 +172,7 @@ def self_test():
                 if got[0] != passed or wanted not in got[1]]
     if verdict("address", [], *asked({new: [[job("success")]]}))[0]:
         problems.append("self-test: a commit whose app files are not on GitHub counted as passed")
-    problems += history_problems()
+    problems += history_problems() + filter_problems()
     for problem in problems:
         print(problem)
     print(f"self-test: {'FAILED' if problems else 'passed'}")

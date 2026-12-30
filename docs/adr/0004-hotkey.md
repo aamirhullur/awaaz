@@ -136,7 +136,7 @@ An edge the stopped tap left queued is no press of the new one.
 
 Where: `Sources/Awaaz/Take/TakeCoordinator.swift` (TakeCoordinator hotkey decoder)
 
-The hotkey's modifiers were the start of another shortcut: the take goes.
+The hotkey's modifiers were the start of another shortcut: the take is cancelled as Escape cancels it, so it is never pasted, and it is saved only when words were already heard (ADR 0001 D83).
 
 ### D23. Take timings start at the tap's event
 
@@ -214,7 +214,7 @@ Escape cancels the take, and a locked take's lock with it. The press it cancelle
 
 Where: `Sources/AwaazHotkey/HotkeyDecoder.swift` (HotkeyDecoder.abandon)
 
-Another key went down while the hotkey's modifiers were held: they were part of some other shortcut, so the take they started goes, its lock with it, and their release is swallowed. A key Awaaz posted is never another key (D87).
+Another key went down while the hotkey's modifiers were held: they were part of some other shortcut, so the take they started is cancelled, its lock with it, and their release is swallowed. A key Awaaz posted is never another key (D87).
 
 ### D36. Long-lived tap sees modifiers, never keystrokes
 
@@ -276,11 +276,11 @@ Where: `Tests/AwaazE2ETests/Harness/AppSession+Hotkey.swift` (KeyStep)
 
 What a hand does with the push-to-talk key, as the journeys write it. A tap is a press and its release; a double tap is two taps, whose second press locks the take.
 
-### D46. Next take proves Escape stored nothing
+### D46. Escape on a locked take saves it unpasted
 
-Where: `Tests/AwaazE2ETests/HotkeyTests.swift` (escapeOnALockedTakeStoresNothing)
+Where: `Tests/AwaazE2ETests/HotkeyTests.swift` (escapeOnALockedTakeKeepsItUnpasted)
 
-Escape on a locked take ends it with nothing kept. The take after it lands and is stored alone, which says the Escape was read and stored nothing.
+Escape on a locked take whose words are on the pill ends it with nothing pasted and the take saved (ADR 0001 D83). The take after it is the only one that lands.
 
 ### D47. Burst stranded a locked take 2026-11-11
 
@@ -292,13 +292,13 @@ The burst that stranded a locked take no press could stop (2026-11-11): a tap, a
 
 Where: `Tests/AwaazTests/HotkeyTakeTests.swift` (HotkeyTakeTests.escapeRightAfterADoubleTapTheAppHasNotReadCancelsTheLockedTake)
 
-A double tap and Escape in one burst: the Escape still reaches the take the double tap locked. The take after it lands and is stored alone.
+A double tap and Escape in one burst: the Escape still reaches the take the double tap locked, which stores nothing, since no word was heard yet.
 
 ### D49. Escape on a tapped take
 
-Where: `Tests/AwaazE2ETests/HotkeyTests.swift` (escapeOnATappedTakeStoresNothing)
+Where: `Tests/AwaazE2ETests/HotkeyTests.swift` (escapeOnATappedTakeKeepsItUnpasted)
 
-Escape on a take a tap locked ends it with nothing kept. The tapped take after it lands and is stored alone, which says the Escape was read and stored nothing.
+Escape on a take a tap locked, whose words are on the pill, ends it with nothing pasted and the take saved (ADR 0001 D83). The tapped take after it is the only one that lands.
 
 ### D50. Escape then tap burst starts new take
 

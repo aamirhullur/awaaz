@@ -24,6 +24,8 @@ struct HistoryRow: Identifiable, Equatable {
     let bridged: Duration?
     let dictionaryChanges: [DictionaryChange]
     let didNotLand: Bool
+    // ADR 0001 D83
+    let isCancelled: Bool
     let landing: Landing?
 
     init(_ record: TakeRecord) {
@@ -49,6 +51,7 @@ struct HistoryRow: Identifiable, Equatable {
         bridged = record.bridgedMs.map { .milliseconds($0) }
         dictionaryChanges = record.dictionaryChanges
         didNotLand = MissedTake.didNotLand(record)
+        isCancelled = record.cancelled && record.receipt == nil
         landing = record.landing
     }
 
