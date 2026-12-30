@@ -138,6 +138,9 @@ RULES LEARNED
   - Scene.field_route knows only the field that has the caret. Fields are found by their role.
 
 DIFFERENT FROM THE SWIFT APP
+  - The welcome window's speech row says that Apple's recogniser is not in this build. What macOS allows is read as the
+    window opens, at each button in it and when another app comes to the front. A run with --e2e reads it then too;
+    its first pictures from a Mac showed three rows that spun, for nothing had been read.
   - Its folder is Application Support/Awaaz-Blood and its bundle identifier com.razah.awaaz.blood, so
     it never opens the Swift app's store or settings. It asks for its own grants.
   - `--e2e` works in every build of it; Swift takes it in the end-to-end bundle only.

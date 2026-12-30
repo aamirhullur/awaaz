@@ -184,8 +184,12 @@ priv fn status_of(p: awaaz.appkit.PermissionStatus) -> awaaz.models.PermissionSt
     match p { .Unknown => .Unknown, .NotDetermined => .NotDetermined, .Granted => .Granted, .Denied => .Denied }
 }
 
+priv fn globe_key_use() -> awaaz.models.GlobeKeyUsage needs { awaaz.appkit.Objc, awaaz.appkit.DefaultsSys } {
+    match awaaz.appkit.GlobeKeyUsage.current() { .DoNothing => .DoNothing, .ChangeInputSource => .ChangeInputSource, .ShowEmojiAndSymbols => .ShowEmojiAndSymbols, .StartDictation => .StartDictation, .SystemDefault => .SystemDefault }
+}
+
 /// The Mac itself. `root` is an end-to-end run's folder, whose stored takes a test reads. The hotkey of such a run is the script's when `plays_key`, so that the real key is left alone.
-pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears: view awaaz.live.CarryEars): Outside needs { MacCalls, awaaz.insert.CarryEvents } {
+pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears: view awaaz.live.CarryEars): Outside needs { MacCalls, awaaz.appkit.DefaultsSys, awaaz.insert.CarryEvents } {
     fn front() -> Option<awaaz.take.FrontApp> {
         let app = awaaz.appkit.front_running() ?? return .None
         let path: Option<str> = if app.bundle_id is .Some(id) { awaaz.appkit.app_path(id) } else { .None }
@@ -211,7 +215,7 @@ pub layer LiveOutside(s: view MacSide, root: Option<str>, plays_key: bool, ears:
     fn start_carry() { awaaz.insert.CarryEvents.start() }
     fn stop_carry() { awaaz.insert.CarryEvents.stop() }
     fn permissions() -> awaaz.models.Permissions {
-        awaaz.models.Permissions { microphone: status_of(awaaz.appkit.microphone_permission()), accessibility: status_of(awaaz.appkit.accessibility_permission()), speech: .Some(.Unsupported), has_apple_speech: false }
+        awaaz.models.Permissions { microphone: status_of(awaaz.appkit.microphone_permission()), accessibility: status_of(awaaz.appkit.accessibility_permission()), speech: .Some(.Unsupported), has_apple_speech: false, globe_key: .Some(globe_key_use()) }
     }
     fn ask_permissions() {
         if awaaz.appkit.microphone_permission() is .NotDetermined { awaaz.appkit.ask_microphone(s.pipe) }

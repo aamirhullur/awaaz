@@ -90,6 +90,9 @@ pub struct Desk {
     pub window_open: bool = false
     pub made: WindowsMade = WindowsMade {}
     pub onboarding_open: bool = false
+    // ADR 0010 D71
+    /// macOS shows its prompt once, so the row's button opens System Settings from then on.
+    asked_accessibility: bool = false
     pub quits: bool = false
     pub look: awaaz.look.Look
     /// The main window's.
@@ -163,6 +166,9 @@ pub fn Desk.new(move stored: awaaz.app.Stored, move start: DeskStart) -> Desk ne
     let hotkey = stored.main.hotkey.clone()
     let placement = stored.preview_placement.clone()
     let state = awaaz.app.AppState.new(move stored, app, now)
+    // Said before the first read too: no answer of macOS changes it.
+    state.permissions.speech = .Some(.Unsupported)
+    state.permissions.has_apple_speech = false
     let summary = awaaz.screens.today_summary(state.history, state.vocabulary, now)
     let store_path = place.directory.clone()
     let d = Desk {
@@ -484,7 +490,11 @@ fn Desk.do_app(mut d: Desk, hands: Hands, want: awaaz.app.Effect) needs { DeskHo
         // The windows are declared from the setting in every turn.
         .AllowPillCapture { .. } => {}
         .ReloadDictionary => d.reload_dictionary(hands)
-        .ReadPermissions => d.app.permissions_read(Outside.permissions())
+        .ReadPermissions => {
+            let allowed = Outside.permissions()
+            allowed.is_accessibility_prompted = d.asked_accessibility
+            d.app.permissions_read(allowed)
+        }
         .ReadCalendarAccess => hands.ask_calendar(.Access { was_asked: false })
         .AskForCalendar => Outside.ask_calendar()
         .OpenMainWindow => d.window_open = true

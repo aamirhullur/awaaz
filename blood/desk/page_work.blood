@@ -370,6 +370,9 @@ fn Desk.show_welcome(mut d: Desk, hands: Hands) needs { DeskHost } {
     d.welcome.begin(d.app.launch, d.app.stored.onboarding_completed, d.newest_take(), wall_ms())
     d.welcome.refreshed(d.app.permissions.clone())
     d.do_welcome(hands)
+    // As Swift's window does when it gets the keys; a run by a script has read nothing before.
+    d.app.refresh_permissions()
+    d.settle(hands)
 }
 
 /// Tells the welcome window what changed around it.
@@ -397,7 +400,10 @@ pub fn Desk.onboarding_did(mut d: Desk, hands: Hands, move msg: awaaz.screens.On
             match action {
                 .RequestMicrophone => Outside.ask_microphone()
                 .OpenMicrophoneSettings => Outside.open_url(awaaz.appkit.MICROPHONE_SETTINGS_URL)
-                .RequestAccessibility => Outside.ask_accessibility()
+                .RequestAccessibility => {
+                    Outside.ask_accessibility()
+                    d.asked_accessibility = true
+                }
                 .OpenAccessibilitySettings => Outside.open_url(awaaz.appkit.ACCESSIBILITY_SETTINGS_URL)
                 .OpenKeyboardSettings => Outside.open_url(awaaz.appkit.GLOBE_KEY_SETTINGS_URL)
                 .DownloadSpeech | .DownloadEnglish => {}

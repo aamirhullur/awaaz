@@ -390,3 +390,33 @@ test "the menus of Settings offer what plays now, another app, and the call apps
         rig.release()
     }
 }
+
+test "the welcome window shows what macOS allows, though a script opened it" {
+    provide { Machine, NoKeychain, NoEnclave } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let rig = Rig.new(root)?
+        provide { Pretend(rig.mac), PretendReading(rig.mac), awaaz.core.Defaults.Memory(awaaz.core.DefaultsStore {}) } {
+            let start = a_start(root)
+            start.app.is_e2e = true
+            let d = Desk.new(awaaz.app.Stored.load(.Dev), move start)
+            assert !d.app.permissions.has_apple_speech
+            d.launch(rig.hands, [])
+            std.sync.Shared.with_mutex(rig.mac, { mut p => p.permissions.accessibility = .NotDetermined })
+            d.show_welcome(rig.hands)
+            assert d.welcome.microphone_row() == .Granted("Granted")
+            assert d.welcome.accessibility_row() is .Action { action: .RequestAccessibility, .. }
+            assert d.welcome.speech_row() == .Unavailable("Not supported")
+            assert d.welcome.speech_row_detail() == awaaz.models.NO_APPLE_SPEECH
+            d.onboarding_did(rig.hands, .Row(.RequestAccessibility))
+            assert d.welcome.accessibility_row() == .Granted("Granted")
+            // One who said no is sent to System Settings.
+            std.sync.Shared.with_mutex(rig.mac, { mut p => p.permissions.accessibility = .NotDetermined })
+            d.permissions_changed(rig.hands)
+            assert d.welcome.accessibility_row() is .Action { action: .OpenAccessibilitySettings, .. }
+            d.release()
+        }
+        rig.release()
+    }
+}
